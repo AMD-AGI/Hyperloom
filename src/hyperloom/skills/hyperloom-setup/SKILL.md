@@ -13,7 +13,7 @@ pip install your_package.whl --target .
 ```
 
 The Experience KB service ships inside Hyperloom. Setup deploys one local
-service per workspace; every optimize run reads from and writes to it.
+service per workspace; every session reads from and writes to it.
 
 The current directory is the Hyperloom workspace and install target. It is normal
 for this directory to contain many Python package folders; users do not need to
@@ -162,10 +162,10 @@ value.
      `Use AMD gateway (https://llm-api.amd.com/anthropic)` / `Custom`.
    - Ask `CLAUDE_MODEL`: options `Use default (claude-opus-5-5)` / `Custom`.
 4. Explain `USER_DATA_PATH`:
-   - It is the writable root for Hyperloom runtime files, dependency checkouts, logs, optimizer runs, and generated env files.
+   - It is the writable root for Hyperloom runtime files, dependency checkouts, logs, sessions, and generated env files.
    - Offer `<workspace>/session` (the current workspace directory plus a
      `session` subdirectory) as the default/recommended option, using its
-     absolute path. Each optimizer run still creates its own UTC-stamped
+     absolute path. Each session still creates its own UTC-stamped
      subdirectory under it.
    - If an existing `USER_DATA_PATH` is visible in the current shell or terminal context, offer that exact value as one option.
      Say that another workspace using the same value shares its Experience KB data home, which only one workspace's
@@ -277,11 +277,6 @@ Common keys:
 
 - `USER_DATA_PATH`
 - `HYPERLOOM_RUN_MODE` (`baremetal` or `docker`, the resolved run mode for this session)
-- `HYPERLOOM_SKILL_PATH` — absolute path to the optimizer skill
-  (`<workspace>/hyperloom/inference_optimizer/SKILL.md` for a wheel install,
-  `<workspace>/src/hyperloom/inference_optimizer/SKILL.md` for a source checkout).
-  Write it in both modes so the demo skill can resolve it even when `docker`
-  mode skips the host setup backend.
 
 ### AMD APIM subscription header
 
@@ -435,7 +430,7 @@ After writing `.env`, tell the user:
 
 This skill does not start a container. `HYPERLOOM_RUN_MODE` is recorded so the
 example (workload) skill can decide whether to generate a Docker container when
-it runs the optimization.
+it runs the session.
 
 ## Step 5: Confirm Detected Framework
 
@@ -466,13 +461,13 @@ the demo skill runs setup inside the container. Read
 
 ## Experience KB service
 
-The workspace's Experience KB service runs wherever the optimizer runs. Its
+The workspace's Experience KB service runs wherever the sessions run. Its
 data and `service.log` live under `$HYPERLOOM_KB_HOME` when set, otherwise
 `$USER_DATA_PATH/experience-kb`, and every
-optimize launch starts it again when nothing serves `HYPERLOOM_KB_URL`.
+session launch starts it again when nothing serves `HYPERLOOM_KB_URL`.
 
 In `docker` mode, skip this step: the service starts inside the container at
-the first optimize launch.
+the first session launch.
 
 In `baremetal` mode, start it now and check its health, loading `.env` without
 printing any values:
@@ -491,8 +486,9 @@ with a different token, ask the user to set another port in `HYPERLOOM_KB_URL`
 and rerun this step. Do not continue to a demo until it succeeds.
 
 When the `.env` settings the service uses change (the Anthropic gateway or
-model), or Hyperloom is upgraded, the next run of this step or of an optimize
-launch restarts it with them.
+model), or Hyperloom is upgraded, the next run of this step restarts it with
+them; a session launch starts a service that is not serving but leaves a serving
+one as it is.
 
 The same entry point also runs the `hyperloom-kb` skill's commands on the
 workspace's service, such as
@@ -511,7 +507,7 @@ Report:
 - The detected `FRAMEWORK` value (or that it is unset).
 - Experience KB service: in `baremetal` mode, `ready` with its URL once the
   service step succeeds, or `failed`; in `docker` mode, that it starts inside
-  the container at the first optimize launch.
+  the container at the first session launch.
 - The last relevant error lines on failure.
 
 Do not print secret values back to the user.
@@ -520,21 +516,21 @@ Do not print secret values back to the user.
 
 When setup and the Experience KB service step completed in `baremetal` mode, or
 when `.env` is written in `docker` mode, ask the user whether they want to run a
-demo optimization now, and if so which option:
+demo session now, and if so which option:
 
-- `3h` — short, no-kernel run. Best for a first end-to-end check.
+- `3h` — short Qwen3-8B run. Best for a first end-to-end check.
 - `12h` — medium-length Qwen3-14B-FP8 run on SGLang, vLLM or ATOM; the demo
   follows its ATOM section when ATOM is detected or explicitly selected
   (including a Docker run awaiting detection).
-- `custom advanced` — user-selected model, framework, workload, budget, phase
-  toggles, and advanced CLI flags.
+- `custom advanced` — user-selected model, framework, workload, budget, and
+  advanced `hyperloom run` flags.
 
 If the user wants to run a custom model with a preset workload, keep using one
 of the fixed demo presets. Ask the user for a local model path, confirm that the
 directory exists and contains `config.json`, then export `MODEL_PATH=<that path>`
 before loading the selected demo skill. Explain that the model path is replaced,
 but the selected fixed demo still owns the workload preset: tensor parallelism,
-concurrency, input/output lengths, precision, target gain, and run budget are
+concurrency, input/output lengths, precision, and run budget are
 not retuned. If the user wants to choose those workload values explicitly, load
 the `custom advanced` demo skill instead.
 
@@ -555,5 +551,5 @@ The demo skills are installed under each agent's discovery dir (`.agents/skills/
 The demo skill reads the values already in `.env` (LLM keys/base URLs,
 `FRAMEWORK`, `USER_DATA_PATH`). Fixed presets do not ask the user to re-enter
 workload settings. The custom advanced skill reuses setup values, then asks for
-workload and phase choices. It resolves the optimizer skill from `.env`
-`HYPERLOOM_SKILL_PATH` (written by Step 3).
+the workload choices. Every demo loads the `hyperloom-run` skill by name for the
+checks before the launch, the launch, watching the session and the report.

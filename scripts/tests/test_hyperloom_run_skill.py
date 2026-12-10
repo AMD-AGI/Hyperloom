@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 """The hyperloom-run skill names only options the multi-branch commands it runs accept, and its health check finds a
-session before it has a session directory.
+session before it has a session directory; each demo's preset is options ``hyperloom run`` takes.
 
 Most options appear in its table and prose, not on a command line, so an option is checked against all the commands the
 skill runs rather than against the one it is given to.
@@ -24,12 +24,14 @@ from hyperloom_multibranch.cli_options import build_parser
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILL = REPO_ROOT / "src" / "hyperloom" / "skills" / "hyperloom-run" / "SKILL.md"
+DEMOS = ("hyperloom-qwen3-8b-3h", "hyperloom-qwen3-14b-fp8-12h", "hyperloom-custom-advanced")
 #: The multi-branch commands the skill runs: ``hyperloom run`` and ``final-only`` hand over to the first two.
 MB_COMMANDS = ("run", "final-only", "review")
 #: Options of the other programs the skill runs: ``rocm-smi`` and ``docker ps`` in the GPU probe, and the installer.
 OTHER_PROGRAMS_OPTIONS = frozenset({"--showmeminfo", "--json", "--filter", "--format", "--check-only"})
 _OPTION = re.compile(r"(?<![\w-])--[a-z][a-z0-9-]*")
 _BASH_BLOCK = re.compile(r"^```bash\n(.*?)^```", re.MULTILINE | re.DOTALL)
+_RUN_FLAGS_BLOCK = re.compile(r"^```bash\n(RUN_FLAGS=\(.*?)^```", re.MULTILINE | re.DOTALL)
 
 
 def _accepted() -> set[str]:
@@ -44,6 +46,23 @@ def test_every_option_in_the_skill_is_accepted() -> None:
 
     assert "--model" in named
     assert sorted(named - _accepted() - OTHER_PROGRAMS_OPTIONS) == []
+
+
+@pytest.mark.parametrize("demo", DEMOS)
+def test_each_demo_preset_parses_as_run_options(demo: str) -> None:
+    (block,) = _RUN_FLAGS_BLOCK.findall((REPO_ROOT / "examples" / demo / "SKILL.md").read_text(encoding="utf-8"))
+    printed = subprocess.run(
+        ["bash", "-c", block + '\nprintf "%s\\0" "${RUN_FLAGS[@]}"'],
+        env={"PATH": "/usr/bin:/bin", "FRAMEWORK": "vllm"},
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    flags = printed.split("\0")[:-1]
+
+    args = build_parser().parse_args(["run", "--model", "m", *flags])
+
+    assert args.framework == "vllm"
 
 
 def _first_block(heading: str) -> str:
