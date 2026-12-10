@@ -20,7 +20,7 @@ from hyperloom.common.outside_facts import AITER_LOG_TUNED_CONFIG_ENV
 from hyperloom.common.session_files import shared_options
 from hyperloom_common.io import atomic_write_text
 from hyperloom_common.unified_diff import touched_paths
-from hyperloom.inference_optimizer.breakdown.stop_reasons import ARGV_INVALID
+from hyperloom.common.failure_signature import ARGV_INVALID
 from hyperloom.orchestrator.state.base_launch import ServerBase
 from inference_suite.argv import is_flag, removal_option_names, tokenize_server_args_preserving_json
 

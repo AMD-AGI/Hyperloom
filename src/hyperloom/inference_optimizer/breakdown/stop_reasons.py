@@ -5,18 +5,13 @@
 
 from __future__ import annotations
 
-#: The argv the installed CLI parser refuses (a bring-up bad-args terminal).
-ARGV_INVALID = "server_argv_invalid"
+# ARGV_INVALID is the bring-up bad-args terminal. HOST_GPUS_UNAVAILABLE halts the run on its first occurrence, because
+# no retry or framework patch changes what else runs on the host; the operator frees the GPUs the failure names
+# before resuming.
+from hyperloom.common.failure_signature import ARGV_INVALID, HOST_GPUS_UNAVAILABLE
 
 #: The host cannot run the combo (a bring-up environment-fault terminal).
 ENV_FAULT = "environment_fault"
-
-#: The benchmark harness refused to launch a baseline because the host has fewer
-#: idle GPUs than the round needs: another workload holds them, or they are not
-#: there. Also the error class of that round. No retry or framework patch changes
-#: what else runs on the host, so the run halts on the FIRST occurrence and the
-#: operator frees the GPUs the failure names before resuming.
-HOST_GPUS_UNAVAILABLE: str = "host_gpus_unavailable"
 
 # Historical reports retain these terminal reasons after the producer is retired.
 DIED_STOP_REASON = "supervisor_coordinator_died"

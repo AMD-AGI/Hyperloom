@@ -7,8 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from hyperloom.common.failure_signature import is_engine_capacity_error
-from hyperloom.inference_optimizer.breakdown.stop_reasons import ARGV_INVALID
+from hyperloom.common.failure_signature import ARGV_INVALID, is_engine_capacity_error
 from hyperloom.rounds.failure_evidence import (
     FAILURE_ATTRIBUTION_CANDIDATE,
     FAILURE_ATTRIBUTION_ENVIRONMENT,
@@ -320,7 +319,6 @@ class TestFailedStepClasses:
     def test_replaced_failures_keep_their_class(self):
         from inference_suite.contracts import FailedStep
 
-        from hyperloom.inference_optimizer.breakdown.stop_reasons import ARGV_INVALID
         from hyperloom.rounds.failed_step import failed_step_error_class
         from hyperloom.common.failure_signature import SERVE_FLAG
         from hyperloom.rounds.stop_attribution import STOPPED_BY_THE_RUN
