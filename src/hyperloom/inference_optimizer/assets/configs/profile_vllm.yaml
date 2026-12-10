@@ -3,10 +3,10 @@
 # executor replaces it with --model / $MODEL_PATH.
 #
 # The trace analysis needs a steady-state window (--profiler-config.delay_iterations / max_iterations, which
-# _profile_setup computes from OSL, CONC and HYPERLOOM_PROFILE_MAX_STEPS_CAP), frontend filtering
+# profile_setup computes from OSL, CONC and HYPERLOOM_PROFILE_MAX_STEPS_CAP), frontend filtering
 # (--profiler-config.ignore_frontend), so the trace holds only the engine forward path, and step annotations and
 # shapes (--profiler-config.detailed_trace_annotation True and torch_profiler_record_shapes True, which
-# _profile_setup appends; stacks are on by default). vLLM writes no torch trace of its graph capture.
+# profile_setup appends; stacks are on by default). vLLM writes no torch trace of its graph capture.
 
 benchmark:
   framework: vllm

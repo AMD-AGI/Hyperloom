@@ -43,7 +43,7 @@ def load_declared_levers() -> list[dict[str, Any]]:
     """Load the lever grid a ``custom`` adapter declares for itself.
 
     A ``custom`` workload has no framework source for the model to read, so
-    ``_default_grid_for_framework`` returns ``[]`` and EXPLORE has nothing to sweep.
+    ``default_grid_for_framework`` returns ``[]`` and EXPLORE has nothing to sweep.
     The adapter declares its own knob space instead.
 
     Each entry is judged by ``is_executable(normalize_proposal(...))`` -- the same

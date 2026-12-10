@@ -82,7 +82,7 @@ def test_a_reset_session_keeps_the_prompt_dataset_it_recorded(tmp_path, monkeypa
 
 
 def test_a_reset_session_keeps_the_workload_its_rounds_render(tmp_path):
-    from hyperloom.orchestrator.actions.executors.workload._workload_envs import WorkloadShape
+    from hyperloom.rounds.workload.workload_envs import WorkloadShape
 
     cb._seed_shared_state(
         tmp_path,

@@ -50,7 +50,7 @@ def test_agentx_does_not_expand_benchmark_caps(native_benchmark, monkeypatch):
     _on(monkeypatch, native_benchmark)
     args = _budget_args()
     _apply_default_budget(args)
-    from hyperloom.orchestrator.actions.executors._subprocess_kill import resolve_benchmark_timeouts
+    from hyperloom.rounds.subprocess_kill import resolve_benchmark_timeouts
 
     monkeypatch.delenv("INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC", raising=False)
     assert resolve_benchmark_timeouts()[1] == 7800

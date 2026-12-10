@@ -591,7 +591,7 @@ class MlperfWorkload:
 _MLPERF_KEYS = field_names(MlperfWorkload)
 
 
-#: The window fields each workload's capture needs; the caller computes them (``_profile_setup``).
+#: The window fields each workload's capture needs; the caller computes them (``profile_setup``).
 _PROFILE_WINDOW = {
     WorkloadKind.FIXED: ("num_prompts", "delay_iters", "max_iters"),
     WorkloadKind.AGENTX: ("agentx_open_after_sec", "agentx_duration_sec"),

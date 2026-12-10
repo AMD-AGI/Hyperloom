@@ -727,9 +727,9 @@ def test_timeline_writer_does_not_migrate_flat_files(tmp_path):
 
 def _stub_preflight_steps(tmp_path, monkeypatch):
     from hyperloom.inference_optimizer.cli import preflight
-    from hyperloom.orchestrator.actions.executors import _benchmark_interpreter
+    from hyperloom.rounds import benchmark_interpreter
 
-    monkeypatch.setattr(_benchmark_interpreter, "_resolve_probe_python", lambda *_args, **_kwargs: "python")
+    monkeypatch.setattr(benchmark_interpreter, "resolve_probe_python", lambda *_args, **_kwargs: "python")
     monkeypatch.setattr(
         preflight.subprocess, "run", lambda argv, **_kwargs: subprocess.CompletedProcess(argv, 0, b"", b"")
     )

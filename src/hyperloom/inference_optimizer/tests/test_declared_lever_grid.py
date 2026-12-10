@@ -4,7 +4,7 @@
 """Behaviour of the ``custom`` adapter's declared lever grid.
 
 A ``custom`` workload has no framework source for the model to read, so
-``_default_grid_for_framework`` returns ``[]`` and EXPLORE has nothing to sweep.
+``default_grid_for_framework`` returns ``[]`` and EXPLORE has nothing to sweep.
 The adapter declares its knob space in ``<scripts-dir>/levers.json`` instead.
 
 These cover what the declaration *does* to the grid, not just how it parses.

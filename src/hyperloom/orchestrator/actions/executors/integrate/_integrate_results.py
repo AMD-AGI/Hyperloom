@@ -21,7 +21,7 @@ from hyperloom_common.timeutil import now_iso
 from ..framework_change import _framework_switch_manifest as _switch_manifest
 from ..patching._apply_feedback import ApplyFeedback
 from ..framework_change._enablement_config import _parse_framework_switches
-from ..grid._grid_inputs import session_grid_bounds
+from hyperloom.rounds.grid.grid_inputs import session_grid_bounds
 from .._integrate_attempt import IntegrateAttempt
 from ._integrate_refusals import _FIX_ACCURACY_UNAVAILABLE, _derive_lane, _preflight_missing_targets
 from ._integrate_vocabulary import RESULT_GRADED
@@ -287,6 +287,23 @@ def _unresolved_root_rejection(explicit_root: str | None, patch_paths: list[Path
     }
 
 
+def _uncommitted_revert(attempt: IntegrateAttempt, failure: str, what: str, **evidence: Any) -> dict[str, Any]:
+    """Revert accepted work that could not be committed: HEAD is the accepted stack, and it would not hold this."""
+    log.error("integrate_patch: %s could not be committed (%s); reverting", what, failure)
+    return {
+        "status": "reverted",
+        "error_class": "keep_commit_failed",
+        "error": failure,
+        "specialist_task_id": attempt.specialist_task_id,
+        "patches_applied": [],
+        "patches_reverted": [],
+        "artifacts_reverted": [],
+        "reason": f"{what} could not be committed: {failure}",
+        "workspace": str(attempt.output_root),
+        **evidence,
+    }
+
+
 def _pending_sentinel(
     attempt: IntegrateAttempt,
     deliverable: _Deliverable,
@@ -294,7 +311,8 @@ def _pending_sentinel(
     framework_root: Path | None,
     recovery: dict[str, Any],
 ) -> dict[str, Any]:
-    """The record of what this attempt is about to change, written before it changes anything."""
+    """The record of what this attempt is about to change, written before it changes anything. ``recovery`` names
+    the change window the attempt writes through."""
     return {
         "specialist_task_id": attempt.specialist_task_id,
         "task_id": attempt.task_id,

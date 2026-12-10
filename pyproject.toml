@@ -117,7 +117,7 @@ test = [
     "jsonschema>=4.18",
     # Property-based tests over the bring-up ladder.
     "hypothesis>=6.0",
-    # psutil-based live-compiler probe in _aiter_jit.
+    # psutil-based live-compiler probe in hyperloom.rounds.aiter_jit.
     "psutil>=5.9",
     # The inference_suite contract tests run the `.importlinter` contracts; same pin as lint.yml.
     "import-linter==2.15",
@@ -133,15 +133,6 @@ ci = [
     "tomli>=2.0.1; python_version < '3.11'",
     # The datasets cache tests load through the real library; the runner lock's pin.
     "datasets==5.1.0",
-]
-# InferaSim (Infera) serving projection for EXPLORE's projection router
-# (HYPERLOOM_EXPLORE_PROJECTION=1), lazy-imported by
-# ``orchestrator.actions.executors.explore_prefilter.inferasim_bridge``. Pinned: the
-# bridge imports Infera's internal module paths. A projection also needs Origami,
-# which is not on PyPI (see docs/reference/environment-variables/env-vars-explore-prefilters.md).
-# HYPERLOOM_INFERASIM_ROOT, pointing at an Infera checkout, takes precedence.
-inferasim = [
-    "amd-infera[projection]==0.3.3",
 ]
 # Local dev tooling: pre-commit hooks, formatters, type checker.
 dev = [
@@ -257,8 +248,6 @@ hyperloom = [
     "assets/*.sh",
     "assets/*.example",
     "assets/configs/*.yaml",
-    # Workload template for the InferaSim projection EXPLORE pre-filters with.
-    "assets/inferasim/*.yaml",
     # Host-side evidence probe, injected into the benchmark process via a
     # PYTHONPATH prefix (see _framework_rewrite_evidence). Shipped so wheel
     # installs can arm it.
@@ -360,7 +349,7 @@ omit = [
     "src/hyperloom/inference_optimizer/cli/session_resume.py",
     "src/hyperloom/inference_optimizer/cli/session_setup.py",
     # Subprocess wrappers.
-    "src/hyperloom/orchestrator/actions/executors/_subprocess_kill.py",
+    "src/hyperloom/rounds/subprocess_kill.py",
     # Kernel tools that need real traces or a live framework install.
     "src/hyperloom/orchestrator/trace_analysis/tracelens/tracelens_analysis.py",
     "src/hyperloom/orchestrator/trace_analysis/tracelens/tracelens_skill_runner.py",
@@ -646,7 +635,7 @@ ignorelist = ["aiter"]
 # Keyword names that mirror a stdlib signature callers already use:
 # ``subprocess.run(input=...)`` and ``BaseHTTPRequestHandler.log_message(format, ...)``.
 # Renaming them would break keyword callers / the override.
-"src/hyperloom/orchestrator/actions/executors/_git.py" = ["A002"]
+"src/hyperloom/rounds/git.py" = ["A002"]
 "src/kernelforge/utils/git.py" = ["A002"]
 "src/hyperloom_kb/http_service.py" = ["A002"]
 # Naive local-time timestamps are part of these files' on-disk / directory-name

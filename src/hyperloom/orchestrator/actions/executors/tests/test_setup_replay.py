@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from hyperloom.orchestrator.actions.cancel_channel import CancelScope, use_cancel_scope
+from hyperloom.rounds.cancel_channel import CancelScope, use_cancel_scope
 from hyperloom.orchestrator.actions.executors import _setup_replay
 from hyperloom.orchestrator.actions.executors._setup_replay import (
     refused_setup_commands,
