@@ -72,7 +72,7 @@ class InferenceXShape:
     ``dataset`` names one, the prompts of that ``DATASET_PATH`` file, as given when the session started, answered to at
     most ``osl``. ``max_model_len`` is the context its servers are given and its accuracy evaluation runs in, settled
     when the session started as ``hyperloom optimize`` settles it
-    (:func:`~hyperloom.inference_optimizer.cli.launch_shape.resolve_run_max_model_len`); ``None`` in a manifest an
+    (:func:`~hyperloom.launch.context_length.resolve_run_max_model_len`); ``None`` in a manifest an
     earlier build wrote, whose servers took the benchmark configuration's."""
 
     isl: int

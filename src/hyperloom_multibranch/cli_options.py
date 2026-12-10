@@ -21,6 +21,7 @@ from hyperloom.common.perf_metric import DATASET_PATH_ENV, add_latency_budget_ar
 from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_EP, DEFAULT_ISL, DEFAULT_OSL
 from hyperloom.common.concurrencies import parse_concurrencies
+from hyperloom.launch.context_length import resolve_run_max_model_len
 from hyperloom_multibranch.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.enablement.settings import EnablementSettings
@@ -676,8 +677,6 @@ def _scriptable_errors(args: argparse.Namespace) -> list[str]:
 def _workload_shape(args: argparse.Namespace) -> InferenceXShape | None:
     if WorkloadKind(args.workload) is not WorkloadKind.INFERENCEX:
         return None
-    from hyperloom.inference_optimizer.cli.launch_shape import resolve_run_max_model_len
-
     dataset = os.environ.get(DATASET_PATH_ENV, "").strip()
     served = resolve_serving_model_path(args.model)
     max_model_len, _ = resolve_run_max_model_len(served, args.isl, args.osl, lengths_from_data=bool(dataset))

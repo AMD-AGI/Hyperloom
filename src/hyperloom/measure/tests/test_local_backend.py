@@ -1357,7 +1357,7 @@ def test_a_cancel_during_the_boot_ends_the_sweep_without_stepping_down(grid, ser
 def _agentx_point(tmp_path, monkeypatch, conc: int = 4, **launch_envs: str) -> Path:
     """The point the toolbox renders for an AgentX session at ``conc`` whose recipe launches with ``launch_envs``."""
     from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
-    from hyperloom.inference_optimizer.cli.benchmark_config import AgentXWorkload, write_agentx_benchmark
+    from hyperloom.launch.agentx_benchmark import AgentXWorkload, write_agentx_benchmark
     from hyperloom.rounds.workload.workload_envs import LaunchLayer, materialize_benchmark_config
 
     monkeypatch.delenv("HYPERLOOM_AGENTX", raising=False)

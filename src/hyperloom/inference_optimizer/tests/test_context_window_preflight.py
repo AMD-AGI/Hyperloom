@@ -121,34 +121,6 @@ def test_preflight_2048_passes_when_headroom_lowered(tmp_path, monkeypatch):
     assert cli_model_gate._preflight_context_window(_args(str(model), 1024, 1024), sd) is False
 
 
-# MAX_MODEL_LEN resolution: MAX_MODEL_LEN = ISL+OSL+headroom, clamped to max_position_embeddings.
-def test_max_model_len_clamped_to_native_window(tmp_path):
-    model = tmp_path / "ctx4096"
-    _write_config(model, max_position_embeddings=4096)
-    # desired = 1024 + 1024 + 4096 = 6144, native window = 4096 -> clamp to 4096.
-    assert cli_model_gate._resolve_max_model_len(1024, 1024, str(model)) == 4096
-
-
-def test_max_model_len_uses_full_headroom_when_window_large(tmp_path):
-    model = tmp_path / "ctx32768"
-    _write_config(model, max_position_embeddings=32768)
-    # native window is comfortably above desired -> keep ISL+OSL+headroom.
-    assert (
-        cli_model_gate._resolve_max_model_len(1024, 1024, str(model))
-        == 1024 + 1024 + cli_model_gate._MAX_MODEL_LEN_HEADROOM
-    )
-
-
-def test_max_model_len_fallback_when_maxpos_unknown(tmp_path):
-    model = tmp_path / "noconfig"
-    model.mkdir()
-    # No config.json -> cannot clamp -> keep the headroom default.
-    assert (
-        cli_model_gate._resolve_max_model_len(1024, 1024, str(model))
-        == 1024 + 1024 + cli_model_gate._MAX_MODEL_LEN_HEADROOM
-    )
-
-
 # The preflight stop_reason must be a canonical STOP_REASON_VOCAB term.
 def test_context_window_stop_reason_is_canonical_vocab():
     from hyperloom.inference_optimizer.breakdown.stop_reasons import (

@@ -11,55 +11,35 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
-import gzip
 import json
 import os
 import socket
 import subprocess
-from functools import cache
 from pathlib import Path
 
 import pytest
 
-import inference_suite
 from hyperloom_common import visible_devices
 from hyperloom.inference_optimizer.cli import base_launch as bl
 from hyperloom.inference_optimizer.cli.lineup_banners import print_lineup_banners
 from hyperloom.inference_optimizer.cli.parser import _build_parser
 from hyperloom.frameworks.framework_paths import OPERATOR_SCRIPTS_DIR_ENV
+from hyperloom.launch import resolve
 from hyperloom.launch.session_base import BASE_LAUNCH_FILE, FrozenBase, frozen_base, read_base_launch
+from hyperloom.launch.tests._sources import record_fetches, snapshot
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 from hyperloom.orchestrator.policy import gate as policy
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD, publish_card
-from inference_suite import SourceFetchError, SourceSnapshot
-from inference_suite.contracts import BaseLaunch, BaseLaunchError, Redacted, SourceKind, Topology, Workload
+from inference_suite import SourceFetchError
+from inference_suite.contracts import BaseLaunch, BaseLaunchError, SourceKind, Topology, Workload
 from inference_suite.pins import INFERENCEX_CLIENT_COMMIT
 from inference_suite.recipe import sources
-from inference_suite.recipe.model import InferencexSnapshot, RepoBundle
 from inference_suite.recipe.resolve import UnreadSource
-from inference_suite.recipe.vllm_recipes import VllmRecipesSnapshot
 
-_FIXTURES = Path(inference_suite.__file__).parent / "tests" / "fixtures"
 _DSR1 = "deepseek-ai/DeepSeek-R1-0528"
 _GLM52 = "zai-org/GLM-5.2-FP8"
 _REFERENCE_FIELDS = ("reference_server_args", "reference_envs", "reference_launch_controls", "reference_model")
-
-
-def _load(*parts: str) -> dict:
-    return json.loads(gzip.decompress(_FIXTURES.joinpath(*parts).read_bytes()))
-
-
-@cache
-def _snapshot() -> SourceSnapshot:
-    return SourceSnapshot(
-        InferencexSnapshot.from_document(_load("inferencex", "ce35bc935.json.gz")["snapshot"]),
-        1_793_000_000,
-        sglang_cookbook=RepoBundle.from_document(_load("sglang", "c843608d39.json.gz")),
-        vllm_recipes=VllmRecipesSnapshot.from_document(_load("vllm_recipes", "20261106.json.gz")),
-        atom_catalog=RepoBundle.from_document(_load("atom", "b90ae9990.json.gz")),
-        latest_releases={"sglang": "v0.5.23", "vllm": "v0.32.1", "atom": "v0.1.3"},
-    )
 
 
 @pytest.fixture(autouse=True)
@@ -92,27 +72,20 @@ def _session_topology_env(monkeypatch) -> None:
 def spans(monkeypatch) -> list[int]:
     """The GPU count every resolve was asked to fit."""
     seen: list[int] = []
-    resolve = bl.resolve_base
+    resolve_base = resolve.resolve_base
 
     def spy(query, snapshot, *, gpus):
         seen.append(gpus)
-        return resolve(query, snapshot, gpus=gpus)
+        return resolve_base(query, snapshot, gpus=gpus)
 
-    monkeypatch.setattr(bl, "resolve_base", spy)
+    monkeypatch.setattr(resolve, "resolve_base", spy)
     return seen
 
 
 @pytest.fixture
 def fetched(monkeypatch) -> list:
     """Every ``(query, user_file)`` the sources were read for."""
-    calls: list = []
-
-    def fetch(query, *, user_file=None, inferencex_commit=""):
-        calls.append((query, user_file))
-        return dataclasses.replace(_snapshot(), user_file=user_file)
-
-    monkeypatch.setattr(bl, "fetch_sources", fetch)
-    return calls
+    return record_fetches(monkeypatch)
 
 
 def _args(**overrides) -> argparse.Namespace:
@@ -207,73 +180,6 @@ def test_a_model_no_recipe_serves_runs_the_default_table_and_the_banner_says_so(
     )
 
 
-@pytest.mark.parametrize(
-    ("board", "gfx", "architecture"),
-    [
-        ("r9700", "gfx1201", "Qwen3_5ForConditionalGeneration"),
-        ("r9600d", "gfx1201", "Qwen3_5MoeForConditionalGeneration"),
-        ("w7900", "gfx1100", "Qwen3_5ForConditionalGeneration"),
-    ],
-)
-def test_rdna_sglang_freezes_the_qwen35_hybrid_override(tmp_path, fetched, monkeypatch, board, gfx, architecture):
-    publish_card(monkeypatch, dataclasses.replace(MI355X_CARD, gfx=gfx))
-    model = tmp_path / "renamed-checkpoint"
-    model.mkdir()
-    (model / "config.json").write_text(json.dumps({"architectures": [architecture]}))
-
-    base = _resolve(tmp_path, _args(model=str(model), gpu_type=board, operator_tp=1))
-
-    assert base.source.kind is SourceKind.DEFAULT_TABLE
-    assert "--disable-overlap-schedule" in base.args
-    assert "--disable-radix-cache" not in base.args
-    assert read_base_launch(tmp_path) == base
-    assert any("Mamba" in warning for warning in base.warnings)
-
-
-@pytest.mark.parametrize(
-    ("gfx", "architecture", "reference"),
-    [
-        ("gfx1201", "Qwen3ForCausalLM", False),
-        ("gfx942", "Qwen3_5ForConditionalGeneration", False),
-        ("gfx1201", "Qwen3_5ForConditionalGeneration", True),
-    ],
-)
-def test_sglang_hybrid_override_leaves_other_launches_alone(
-    tmp_path, fetched, monkeypatch, gfx, architecture, reference
-):
-    publish_card(monkeypatch, dataclasses.replace(MI355X_CARD, gfx=gfx))
-    model = tmp_path / "checkpoint"
-    model.mkdir()
-    (model / "config.json").write_text(json.dumps({"architectures": [architecture]}))
-    script = tmp_path / "launch.sh"
-    script.write_text("python3 -m sglang.launch_server --tp-size 1\n")
-
-    base = _resolve(
-        tmp_path,
-        _args(model=str(model), gpu_type="r9700", operator_tp=1, reference_script=str(script) if reference else ""),
-    )
-
-    assert base.source.kind is (SourceKind.USER_FILE if reference else SourceKind.DEFAULT_TABLE)
-    assert "--disable-overlap-schedule" not in base.args
-    assert "--disable-radix-cache" not in base.args
-
-
-def test_sglang_hybrid_override_does_not_change_an_explicit_frozen_default(tmp_path, fetched, monkeypatch):
-    publish_card(monkeypatch, dataclasses.replace(MI355X_CARD, gfx="gfx1201"))
-    model = tmp_path / "checkpoint"
-    model.mkdir()
-    args = _args(model=str(model), gpu_type="r9700", operator_tp=1)
-    original = _resolve(tmp_path, args)
-    assert original.source.kind is SourceKind.DEFAULT_TABLE
-    (model / "config.json").write_text(json.dumps({"architectures": ["Qwen3_5ForConditionalGeneration"]}))
-    args.reference_script = str(tmp_path / BASE_LAUNCH_FILE)
-
-    reused = _resolve(tmp_path / "replay", args)
-
-    assert reused.args == original.args
-    assert reused.digest() == original.digest()
-
-
 def test_a_session_that_froze_no_base_has_no_base_launch_warnings_in_its_banner(tmp_path, monkeypatch, capsys):
     assert "base launch" not in _banner_err(tmp_path, monkeypatch, capsys)
 
@@ -283,9 +189,9 @@ def test_a_fixed_session_whose_recipe_source_cannot_be_read_freezes_the_default_
 ):
     unread = UnreadSource("the sglang cookbook", "git clone exited 128: could not resolve host")
     monkeypatch.setattr(
-        bl,
+        resolve,
         "fetch_sources",
-        lambda query, *, user_file=None, inferencex_commit="": dataclasses.replace(_snapshot(), unread=unread),
+        lambda query, *, user_file=None, inferencex_commit="": dataclasses.replace(snapshot(), unread=unread),
     )
 
     base = _resolve(tmp_path, _args())
@@ -316,119 +222,6 @@ def test_a_fixed_session_whose_inferencex_cannot_be_read_freezes_the_default_tab
     assert any(warning.startswith("InferenceX could not be read") for warning in frozen["warnings"])
 
 
-def test_the_operator_file_is_the_base_and_its_credentials_stay_out_of_the_frozen_file(tmp_path, fetched):
-    script = tmp_path / "launch.sh"
-    script.write_text(
-        "export SGLANG_USE_AITER=1\nexport HF_TOKEN=hunter2\nexport DEEPEP_COMBINE_TOKEN_BALANCED=1\n"
-        "python3 -m sglang.launch_server --model-path /models/r1 --tp 4 --mem-fraction-static 0.7 --port 30000"
-        " --prefill-delayer-token-usage-low-watermark 0.7\n"
-    )
-    session = tmp_path / "session"
-    session.mkdir()
-
-    base = _resolve(session, _args(operator_tp=4, reference_script=str(script)))
-
-    assert base is not None and base.source.kind is SourceKind.USER_FILE
-    assert fetched[0][1].location == str(script)
-    assert base.args == (
-        "--tp",
-        "4",
-        "--mem-fraction-static",
-        "0.7",
-        "--prefill-delayer-token-usage-low-watermark",
-        "0.7",
-    )
-    assert isinstance(base.env["HF_TOKEN"], Redacted)
-    assert "hunter2" not in (session / BASE_LAUNCH_FILE).read_text()
-    assert base.model.path == _DSR1
-    assert base.env["SGLANG_USE_AITER"] == "1"
-    assert base.env["DEEPEP_COMBINE_TOKEN_BALANCED"] == "1"
-
-
-@pytest.mark.parametrize(
-    "name", ["LD_PRELOAD", "PYTHONPATH", "HF_ENDPOINT", "HTTPS_PROXY", "TMPDIR", "TP", "CONC", "MODEL_PATH"]
-)
-def test_an_operator_file_setting_what_no_launch_may_take_from_a_source_exits_2_naming_it(
-    tmp_path, fetched, capsys, name
-):
-    script = tmp_path / "launch.sh"
-    script.write_text(
-        f"export SGLANG_USE_AITER=1\nexport {name}=/x\npython3 -m sglang.launch_server --model-path /models/r1 --tp 4\n"
-    )
-    session = tmp_path / "session"
-    session.mkdir()
-
-    err = _refused(session, _args(operator_tp=4, reference_script=str(script)), capsys)
-
-    assert f"env {name}" in err and "SGLANG_USE_AITER" not in err
-
-
-_PROBE_ENV = (
-    "AWS_ACCESS_KEY_ID",
-    "LLM_GATEWAY_KEY",
-    "HYPERLOOM_SANDBOX_KEY_MEASUREMENT",
-    "DB_PASSWD",
-    "SSH_PRIVATE_KEY",
-    "GPG_PASSPHRASE",
-    "HF_AUTH",
-    "MODELSCOPE_ACCESS_KEY",
-)
-
-
-def test_every_credential_named_env_of_the_operator_file_is_frozen_as_its_sha256(tmp_path, fetched):
-    script = tmp_path / "launch.sh"
-    exports = "".join(f"export {name}=leaked{index}\n" for index, name in enumerate(_PROBE_ENV))
-    script.write_text(exports + "python3 -m sglang.launch_server --model-path /models/r1 --tp 4\n")
-    session = tmp_path / "session"
-    session.mkdir()
-
-    base = _resolve(session, _args(operator_tp=4, reference_script=str(script)))
-
-    assert base is not None and all(isinstance(base.env[name], Redacted) for name in _PROBE_ENV)
-    assert "leaked" not in (session / BASE_LAUNCH_FILE).read_text()
-
-
-@pytest.mark.parametrize(
-    "credential",
-    ["--api-key X", "--api-key=X", "--hf-token=hf_" + "q" * 34, "--hf-token hf_" + "q" * 34],
-)
-def test_an_operator_file_passing_a_credential_as_an_arg_exits_2_naming_where_never_the_value(
-    tmp_path, fetched, capsys, credential
-):
-    script = tmp_path / "launch.sh"
-    script.write_text(f"python3 -m sglang.launch_server --model-path /models/r1 --tp 4 {credential}\n")
-    session = tmp_path / "session"
-    session.mkdir()
-
-    err = _refused(session, _args(operator_tp=4, reference_script=str(script)), capsys)
-
-    assert "passes a credential on the launch line" in err and "export it in the environment" in err
-    assert " X" not in err and "qqqq" not in err
-
-
-@pytest.mark.parametrize(
-    ("script", "tp", "reason"),
-    [
-        ("python3 -m sglang.launch_server --tp $TP\n", 8, "from shell variables"),
-        ('# hyperloom-launch-controls: {"args_mode": "replace"}\npython3 -m sglang.launch_server\n', 8, "controls"),
-        ("echo hello\n", 8, "no sglang serving entrypoint"),
-        ("python3 -m sglang.launch_server --tp 4\n", 8, "the query asks for tp 8, the launch runs 4"),
-    ],
-)
-def test_an_operator_file_that_cannot_be_the_base_exits_2(tmp_path, fetched, capsys, script, tp, reason):
-    path = tmp_path / "launch.sh"
-    path.write_text(script)
-    session = tmp_path / "session"
-    session.mkdir()
-
-    assert reason in _refused(session, _args(operator_tp=tp, reference_script=str(path)), capsys)
-
-
-def test_an_unreadable_operator_file_exits_2_before_any_source_is_read(tmp_path, fetched, capsys):
-    assert "could not be resolved" in _refused(tmp_path, _args(reference_script=str(tmp_path / "missing.sh")), capsys)
-    assert fetched == []
-
-
 def test_a_fixed_session_on_an_arch_without_a_tuned_row_runs_the_fallback_and_says_so(
     tmp_path, fetched, monkeypatch, capsys
 ):
@@ -440,26 +233,6 @@ def test_a_fixed_session_on_an_arch_without_a_tuned_row_runs_the_fallback_and_sa
     assert "no atom launch tuned for gfx1100, so its fallback launch runs it" in _banner_err(
         tmp_path, monkeypatch, capsys
     )
-
-
-@pytest.mark.parametrize(
-    ("layout", "config", "expected"),
-    [
-        ("hub/models--deepseek-ai--DeepSeek-R1-0528/snapshots/abc", {}, _DSR1),
-        ("models/DeepSeek-R1-0528", {"_name_or_path": _DSR1}, _DSR1),
-        ("models/DeepSeek-R1-0528", {"_name_or_path": "/scratch/r1"}, "DeepSeek-R1-0528"),
-        ("models/DeepSeek-R1-0528", None, "DeepSeek-R1-0528"),
-    ],
-)
-def test_a_local_checkpoint_is_queried_by_the_hub_id_it_records(tmp_path, fetched, layout, config, expected):
-    model = tmp_path / layout
-    model.mkdir(parents=True)
-    if config is not None:
-        (model / "config.json").write_text(json.dumps(config))
-
-    _resolve(tmp_path, _args(model=str(model), operator_tp=1))
-
-    assert fetched[0][0].model_id == expected
 
 
 def test_an_open_topology_is_chosen_by_the_recipe_for_eight_gpus_and_the_session_runs_it(tmp_path, fetched):
@@ -548,18 +321,6 @@ def test_an_operator_file_sets_the_topology_the_command_line_left_open(tmp_path,
     assert args.tp == 8 and os.environ["TP"] == "8"
 
 
-def test_a_hub_id_is_queried_with_its_org_and_case(tmp_path, fetched):
-    _resolve(tmp_path, _args(model="deepseek-ai/DeepSeek-R1-0528/"))
-
-    assert fetched[0][0].model_id == _DSR1
-
-
-def test_a_display_name_is_the_query_model(tmp_path, fetched):
-    _resolve(tmp_path, _args(model_display_name="DeepSeek-R1-0528-quantized", operator_tp=1))
-
-    assert fetched[0][0].model_id == "DeepSeek-R1-0528-quantized"
-
-
 def test_a_malformed_query_exits_2(tmp_path, fetched, capsys):
     assert "a query concurrency" in _refused(tmp_path, _args(), capsys, concurrencies=(0, 4))
     assert fetched == []
@@ -646,27 +407,6 @@ def test_an_operator_file_is_the_agentx_base_ahead_of_a_recipe_that_serves_it(tm
     assert base.args == ("--tp", "8", "--mem-fraction-static", "0.7")
 
 
-def test_an_agentx_session_no_recipe_serves_exits_2_without_a_default(tmp_path, fetched, capsys):
-    err = _refused(tmp_path, _args(model="Qwen/Qwen3-8B", operator_tp=1), capsys, benchmark_mode="agentx")
-
-    assert "no source serves" in err
-    assert "inferencex: no entry serves Qwen/Qwen3-8B with sglang on a mi355x" in err
-    assert "default_table" not in err
-
-
-def test_an_agentx_session_whose_sources_cannot_be_read_exits_2(tmp_path, monkeypatch, capsys):
-    unread = UnreadSource("InferenceX main", "connection refused")
-    monkeypatch.setattr(
-        bl,
-        "fetch_sources",
-        lambda query, *, user_file=None, inferencex_commit="": dataclasses.replace(_snapshot(), unread=unread),
-    )
-
-    err = _refused(tmp_path, _args(model=_GLM52, operator_tp=None, operator_ep=None), capsys, benchmark_mode="agentx")
-
-    assert "InferenceX main could not be read: connection refused" in err
-
-
 def test_a_launch_file_for_a_scriptable_workload_exits_2(tmp_path, fetched, capsys):
     err = _refused(tmp_path, _args(reference_script="launch.sh"), capsys, framework="custom")
     assert "launches no server" in err
@@ -678,7 +418,7 @@ def test_a_resume_reads_the_frozen_base_without_reading_a_source(tmp_path, fetch
     def unreachable(*args, **kwargs):
         raise AssertionError("a resume read a source")
 
-    monkeypatch.setattr(bl, "fetch_sources", unreachable)
+    monkeypatch.setattr(resolve, "fetch_sources", unreachable)
     assert read_base_launch(tmp_path) == base
 
     document = json.loads((tmp_path / BASE_LAUNCH_FILE).read_text())
@@ -693,9 +433,9 @@ def test_the_inferencex_commit_flag_is_read_at_the_commit_it_names_and_main_with
 
     def fetch(query, *, user_file=None, inferencex_commit=""):
         commits.append(inferencex_commit)
-        return _snapshot()
+        return snapshot()
 
-    monkeypatch.setattr(bl, "fetch_sources", fetch)
+    monkeypatch.setattr(resolve, "fetch_sources", fetch)
     # The parser's capacity defaults count the machine's GPUs; a unit test asks no hardware.
     monkeypatch.setattr(visible_devices, "detect_gpu_count", lambda: 8)
     monkeypatch.setattr(policy, "research_lane_ceiling", lambda: 16)
@@ -707,15 +447,4 @@ def test_the_inferencex_commit_flag_is_read_at_the_commit_it_names_and_main_with
     _resolve(tmp_path / "unpinned", _args(inferencex_commit=unpinned))
 
     assert commits == ["8a76a78e41", ""]
-    assert base.source.commit == _snapshot().inferencex.bundle.commit
-
-
-def test_a_refused_inferencex_commit_exits_2_naming_what_the_commit_lacks(tmp_path, monkeypatch, capsys):
-    def refuse(query, *, user_file=None, inferencex_commit=""):
-        raise inference_suite.InferencexCommitRefused(f"InferenceX {inferencex_commit} lacks infx.x.verifier")
-
-    monkeypatch.setattr(bl, "fetch_sources", refuse)
-
-    err = _refused(tmp_path, _args(inferencex_commit="8a76a78e41"), capsys)
-
-    assert "InferenceX 8a76a78e41 lacks infx.x.verifier" in err
+    assert base.source.commit == snapshot().inferencex.bundle.commit

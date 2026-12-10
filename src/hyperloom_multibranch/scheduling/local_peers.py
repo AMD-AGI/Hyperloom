@@ -54,6 +54,7 @@ from hyperloom_common.llm.llm_config import resolve_agent_backend, resolve_forge
 from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom.frameworks.framework_registry import model_name_env, names, native_component, torch_profiled
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
+from hyperloom.launch.agentx_benchmark import AgentXWorkload, write_agentx_benchmark
 from hyperloom_common import gpu_card
 from hyperloom_common.amd_smi import AmdSmiError
 from hyperloom_common.gpu_card import GpuCard
@@ -364,7 +365,6 @@ def _export_workload(workload: Workload, toolbox_dir: Path, image: ActiveImage) 
         os.environ.pop(DATASET_PATH_ENV, None)
     if not workload.agentx:
         return
-    from hyperloom.inference_optimizer.cli.benchmark_config import AgentXWorkload, write_agentx_benchmark
     from hyperloom.measure.pins import ImageSource
 
     path = toolbox_dir / BENCHMARK_FILE

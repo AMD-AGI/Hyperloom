@@ -157,7 +157,7 @@ from hyperloom_multibranch.specialist.dev_sandbox import DEV_DIR, DevLeases
 from hyperloom_multibranch.specialist.remote_sandbox import RemoteAgentSandbox
 from hyperloom_multibranch.tests.fakes import RefusingCritic
 from hyperloom_multibranch.tests.staging_rig import verified_tool_cache
-from hyperloom.inference_optimizer.cli import base_launch as cli_base_launch
+from hyperloom.launch import resolve as launch_resolve
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR, ENV_USER_DATA_PATH
 from hyperloom.measure.farm import BASE_BINS_ENV
 from hyperloom.measure.runner import suite_publish
@@ -1248,7 +1248,7 @@ async def test_a_fresh_session_freezes_its_base_launch_in_the_toolbox_directory_
         queries.append(query)
         return SourceSnapshot(None, 1_793_000_000, user_file=user_file, unread=UnreadSource("InferenceX", "offline"))
 
-    monkeypatch.setattr(cli_base_launch, "fetch_sources", offline)
+    monkeypatch.setattr(launch_resolve, "fetch_sources", offline)
 
     async with _peers(tmp_path, monkeypatch, WORKLOAD, freeze=False) as built:
         frozen = frozen_base(built.layout.toolbox)
@@ -1266,7 +1266,7 @@ async def test_a_fresh_session_reads_inferencex_at_the_commit_its_setup_names(
         commits.append(inferencex_commit)
         return SourceSnapshot(None, 1_793_000_000, user_file=user_file, unread=UnreadSource("InferenceX", "offline"))
 
-    monkeypatch.setattr(cli_base_launch, "fetch_sources", offline)
+    monkeypatch.setattr(launch_resolve, "fetch_sources", offline)
 
     async with _peers(tmp_path, monkeypatch, WORKLOAD, freeze=False, inferencex_commit="8a76a78e41"):
         assert commits == ["8a76a78e41"]

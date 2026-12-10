@@ -15,7 +15,7 @@ from typing import NoReturn
 
 import pytest
 
-from hyperloom.inference_optimizer.cli import base_launch as cli_base_launch
+from hyperloom.launch import resolve as launch_resolve
 from hyperloom.measure.tests.bundle_factory import base_launch
 from hyperloom.frameworks.framework_paths import OPERATOR_SCRIPTS_DIR_ENV
 from hyperloom.launch.session_base import BASE_LAUNCH_FILE, FrozenBase, freeze_base, frozen_base
@@ -49,7 +49,7 @@ def asked(monkeypatch: pytest.MonkeyPatch) -> list[tuple[object, object]]:
         calls.append((query, user_file))
         return SourceSnapshot(None, 1_793_000_000, user_file=user_file, unread=UnreadSource("InferenceX", "offline"))
 
-    monkeypatch.setattr(cli_base_launch, "fetch_sources", fetch)
+    monkeypatch.setattr(launch_resolve, "fetch_sources", fetch)
     return calls
 
 
@@ -234,7 +234,7 @@ def test_a_fresh_session_reads_inferencex_at_the_commit_it_was_given_and_a_resum
         commits.append(inferencex_commit)
         return SourceSnapshot(None, 1_793_000_000, user_file=user_file, unread=UnreadSource("InferenceX", "offline"))
 
-    monkeypatch.setattr(cli_base_launch, "fetch_sources", fetch)
+    monkeypatch.setattr(launch_resolve, "fetch_sources", fetch)
 
     first = freeze_session_base(tmp_path, WORKLOAD, "", "8a76a78e41")
     resumed = freeze_session_base(tmp_path, WORKLOAD, "", "0123456789")
@@ -250,7 +250,7 @@ def test_a_refused_inferencex_commit_leaves_the_session_unavailable(
     def refuse(query: object, *, user_file: object = None, inferencex_commit: str = "") -> NoReturn:
         raise InferencexCommitRefused(f"InferenceX {inferencex_commit} lacks infx.srt_slurm.x.verifier")
 
-    monkeypatch.setattr(cli_base_launch, "fetch_sources", refuse)
+    monkeypatch.setattr(launch_resolve, "fetch_sources", refuse)
 
     with pytest.raises(PeersUnavailable, match="8a76a78e41 lacks infx.srt_slurm.x.verifier"):
         freeze_session_base(tmp_path, WORKLOAD, "", "8a76a78e41")
