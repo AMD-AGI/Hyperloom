@@ -405,13 +405,35 @@ _EXPLORE_EVIDENCE = {
 }
 
 
-@pytest.mark.parametrize(
+_WARM_REPLAY_EVIDENCE = {"launch_evidence": {}, "launch_evidence_path": ""}
+_MEASURED_ARGS = f"--trust-remote-code --tensor-parallel-size 8 --max-model-len 8192 --speculative-config {_MTP}"
+_BEST_EVIDENCE = pytest.mark.parametrize(
     "evidence",
     [
         pytest.param(_EXPLORE_EVIDENCE, id="launch-evidence-without-the-launchers-context-flag"),
-        pytest.param({"launch_evidence": {}, "launch_evidence_path": ""}, id="no-launch-evidence"),
+        pytest.param(_WARM_REPLAY_EVIDENCE, id="no-launch-evidence"),
     ],
 )
+
+
+@_BEST_EVIDENCE
+def test_the_current_best_launch_is_the_one_its_round_recorded(tmp_path, evidence):
+    """Every reader of the current best's launch gets the args and env of its round's launch.json."""
+    state = _measured_in(tmp_path / "suite_run_0", evidence)
+
+    assert state.current_best_launch_args == _MEASURED_ARGS
+    assert state.current_best_launch_env == {"VLLM_ROCM_USE_AITER": "0", "VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS": "1200"}
+
+
+def test_a_best_whose_round_left_no_launch_json_reports_the_args_its_evidence_records(tmp_path):
+    state = _measured_in(tmp_path / "suite_run_0", _EXPLORE_EVIDENCE)
+    (tmp_path / "suite_run_0" / "launch.json").unlink()
+
+    assert state.current_best_launch_args == _EXPLORE_EVIDENCE["launch_evidence"]["requested_server_args"]
+    assert state.current_best_launch_env is None
+
+
+@_BEST_EVIDENCE
 def test_current_setting_serves_the_launch_the_best_was_measured_in(tmp_path, monkeypatch, evidence):
     """The launcher serves the context length and environment the round ran with, not only the args it declared."""
     monkeypatch.setenv("MODEL_PATH", "/models/M")

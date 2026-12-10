@@ -15,6 +15,7 @@ from typing import Any
 
 from inference_suite.contracts.launch import Launch, LayerSource
 
+from hyperloom.launch.server_args import strip_benchmark_harness_flags
 from hyperloom.rounds.round_folder import read_round_launch
 
 #: The layers of a round's launch that describe that round's runtime (model path, address, GPU mask, profiler), not
@@ -33,4 +34,23 @@ def measured_launch(measurement: Mapping[str, Any]) -> Launch | None:
     return read_round_launch(Path(workspace)) if workspace else None
 
 
-__all__ = ["ROUND_ENV_LAYERS", "ROUND_LAYERS", "measured_launch"]
+def served_args(launch: Launch) -> str:
+    """The server args ``launch`` ran with, as a serving recipe: without the round's own layers and harness flags."""
+    return strip_benchmark_harness_flags(
+        " ".join(token for arg in launch.args if arg.source not in ROUND_LAYERS for token in arg.tokens())
+    )
+
+
+def served_env(launch: Launch) -> dict[str, str]:
+    """The server environment ``launch`` ran with, without the round's own layers.
+
+    A redacted value is a credential the runner took from its host, so a consumer leaves it to the shell it runs in.
+    """
+    return {
+        entry.name: entry.value
+        for entry in launch.env_sources
+        if entry.source not in ROUND_ENV_LAYERS and isinstance(entry.value, str)
+    }
+
+
+__all__ = ["ROUND_ENV_LAYERS", "ROUND_LAYERS", "measured_launch", "served_args", "served_env"]

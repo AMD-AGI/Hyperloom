@@ -323,7 +323,9 @@ it.
   lost `--tensor-parallel-size` and every base flag. Every value stays
   literal, so the script still re-feeds as `--reference-script`; the base it
   freezes now carries the measured `--max-model-len`. Where the round left no
-  `launch.json`, the script is written as before.
+  `launch.json`, the script is written as before. The specialist prompt's
+  "current best server args" row reads the same launch, so the two agree; a
+  `launch.json` that cannot be read leaves that row out.
 
 - **`HYPERLOOM_SANDBOX_METADATA` adds the host's metadata to every sandbox
   create.** An optional host input, a JSON object of strings, added as it is

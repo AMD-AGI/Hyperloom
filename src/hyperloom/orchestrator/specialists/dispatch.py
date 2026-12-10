@@ -68,7 +68,6 @@ _STATE_PARAMS: tuple[tuple[str, str, Callable[[Any], Any]], ...] = (
     ("agentx_backend", "agentx_backend", str),
     ("baseline_tput", "baseline_tput", float),
     ("cumulative_gain_validated", "cumulative_gain_validated", float),
-    ("current_best_launch_args", "current_launch_args", lambda launched: launched or ""),
 )
 
 #: Optional round-row fields, taken from the done payload or else the dispatch params; an empty value is not carried.
@@ -240,6 +239,7 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
             value = convert(getattr(state, attr))
             if value:
                 params.setdefault(key, value)
+        self._warm_current_launch(params)
         self._warm_framework_context(params)
         self._warm_prompt_hints(params, domain)
         self._warm_gap_anchors(params)
@@ -268,6 +268,22 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
             params["runtime_findings"] = await asyncio.to_thread(render_runtime_findings, measurement)
 
         await self._warm_experience_kb(params)
+
+    def _warm_current_launch(self, params: dict[str, Any]) -> None:
+        """Carry the complete server args the current best was launched with.
+
+        A ``launch.json`` that cannot be read or is off contract carries none: the specialist is dispatched without
+        the row rather than with args the round did not run.
+        """
+        if "current_launch_args" in params:
+            return
+        try:
+            launched = self.shared_state.current_best_launch_args
+        except (OSError, ValueError):
+            log.warning("current best launch.json unreadable; specialist gets no launch args", exc_info=True)
+            return
+        if launched:
+            params["current_launch_args"] = launched
 
     def _warm_framework_context(self, params: dict[str, Any]) -> None:
         """Warm the runtime framework version and the local framework source roots."""
