@@ -23,8 +23,8 @@ integrator as the session's champion, which replays it beside the root tests and
 baseline is anchored, and EXPLORE opens on it when it beats the baseline. Their files are in the session's blob store;
 no Recipe KB, or none of its champions in this session's scope, gives none, and a KB that cannot be read is recorded
 and gives none either. Each replay is checked against the toolbox's acceptance on the root, queueing nothing: one it
-refuses stays a lead with the refusal named in place of the replay, unless the champion was built on another image,
-whose launch config alone is checked in its place, and one acceptance has not answered for when
+refuses stays a lead with the refusal named in place of the replay, unless the champion was built on another image and
+its launch config alone changes the root, which is checked in its place, and one acceptance has not answered for when
 :data:`PREFLIGHT_SECONDS` run out stays offered, its lead saying it was not checked.
 
 A resumed session runs no PRELUDE: :meth:`Prelude.landed` reads back what its first one recorded.
@@ -291,8 +291,8 @@ class Prelude:
     async def _checked(self, lead: WarmLead, root: Recipe, root_commit: str, deadline: float) -> WarmLead:
         """``lead`` as acceptance takes its replay on ``root_commit`` by ``deadline``. A refusal goes on the lead in
         place of the replay, except that a champion built on another image falls back to its launch config
-        (:meth:`PreparedReplay.launch_only`), checked in turn. A replay acceptance has not answered for by then stays
-        offered, the lead saying it was not checked."""
+        (:meth:`PreparedReplay.launch_only`), checked in turn, where that changes ``root``. A replay acceptance has not
+        answered for by then stays offered, the lead saying it was not checked."""
 
         replay = lead.replay.on(root, root_commit) if lead.replay is not None else None
         if lead.replay is None or replay is None:
@@ -303,7 +303,8 @@ class Prelude:
         except RequestRejected as refused:
             if lead.replay.source_image and lead.replay.recipe is not None:
                 launch_only = lead.replay.launch_only(f"{LAUNCH_ONLY_REASON}: {refused.code}")
-                return await self._checked(replace(lead, replay=launch_only), root, root_commit, deadline)
+                if launch_only.on(root, root_commit) is not None:
+                    return await self._checked(replace(lead, replay=launch_only), root, root_commit, deadline)
             refusal = ReplayRefusal(refused.code, refused.reason, rule_pack_identity()["version"])
             return replace(lead, replay=None, refusal=refusal)
         except asyncio.TimeoutError:
