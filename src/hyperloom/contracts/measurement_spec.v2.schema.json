@@ -422,7 +422,8 @@
                 "enum": [
                   "package",
                   "runtime",
-                  "executable"
+                  "executable",
+                  "tree"
                 ]
               },
               "import_name": {
