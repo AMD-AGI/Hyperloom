@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 """The port a round's server gets when its point names none: below the ephemeral range, never in a dev sandbox's
-block. Every local measurement round reads its point through ``_suite.rounds._round_point``."""
+block. Every local measurement round reads its point through ``suite.rounds._round_point``."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from pathlib import Path
 import yaml
 
 from hyperloom.common.ports import DEV_SANDBOX_PORTS
-from hyperloom.orchestrator.actions.executors._suite import rounds as suite_rounds
+from hyperloom.rounds.suite import rounds as suite_rounds
 
 
 def _point(tmp_path: Path) -> Path:

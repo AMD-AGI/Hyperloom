@@ -45,7 +45,7 @@ from hyperloom.common.outside_facts import (
 )
 
 if TYPE_CHECKING:
-    from hyperloom.orchestrator.actions.executors import VariantResult
+    from hyperloom.rounds.grid.grid_base import VariantResult
 
 #: A cause line longer than this is cut, so a reason stays one readable line.
 CAUSE_CHARS = 300

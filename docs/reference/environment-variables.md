@@ -40,7 +40,6 @@ Each group of variables has its own reference page:
 | [GPU card](environment-variables/env-vars-gpu-card.md) | Card identity, GFX arch override, and runner card recording |
 | [CPU placement on a shared host](environment-variables/env-vars-cpu-placement.md) | Pinning benchmark servers and native builds to specific CPU ranges |
 | [Checkpoint prefetch](environment-variables/env-vars-checkpoint-prefetch.md) | Reading model weights into the page cache while the server boots |
-| [EXPLORE pre-filters](environment-variables/env-vars-explore-prefilters.md) | Measurement store, projection, and InferaSim anchors |
 | [Reactor budgets](environment-variables/env-vars-reactor-budgets.md) | Token and time budgets for reactor phases |
 | [Optional TraceLens report](environment-variables/env-vars-tracelens-report.md) | TraceLens's report of a profile's trace beside the trace digest, as reference material |
 | [TraceLens analysis route](environment-variables/env-vars-tracelens-route.md) | The optional TraceLens report's route: agent or non-llm |

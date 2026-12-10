@@ -18,7 +18,7 @@ import pytest
 import hyperloom.orchestrator.kernel.request_handlers as krh_mod
 import hyperloom.orchestrator.phases.kernel_gemm_tuning as kernel_gemm_tuning_mod
 from hyperloom_common.env import EnvValueError
-from hyperloom.orchestrator.actions.executors import _aiter_serving_once as serving_once
+from hyperloom.rounds import aiter_serving_once as serving_once
 from hyperloom.orchestrator.knowledge.knowledge_plane import KnowledgePlane
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 from hyperloom.inference_optimizer.session.paths import make_session_dir
@@ -47,7 +47,7 @@ def _make_integrate(responses):
     """Return an async ``integrate_handler`` double yielding queued responses."""
     calls: list[dict] = []
 
-    async def _fake(payload, *, session_dir):
+    async def _fake(payload, *, session_dir, native=None):
         calls.append(payload)
         idx = len(calls) - 1
         return responses[idx] if idx < len(responses) else responses[-1]
@@ -694,7 +694,7 @@ class TestForgeGemmRuntimeConfigMerge:
         dense_candidate.write_text("M,N,K\n1,2,3\n", encoding="utf-8")
         calls: list[dict] = []
 
-        async def _fake_integrate(payload, *, session_dir):
+        async def _fake_integrate(payload, *, session_dir, native=None):
             calls.append(payload)
             if payload["kernel_id"] == "gemm_tune_fmoe_ck":
                 return {
@@ -737,7 +737,7 @@ class TestForgeGemmRuntimeConfigMerge:
         dense_candidate.write_text("M,N,K\n1,2,3\n", encoding="utf-8")
         calls: list[dict] = []
 
-        async def _fake_integrate(payload, *, session_dir):
+        async def _fake_integrate(payload, *, session_dir, native=None):
             calls.append(payload)
             if len(calls) == 1:
                 return {
@@ -777,7 +777,7 @@ class TestForgeGemmRuntimeConfigMerge:
         second.write_text("M,N,K\n1,2,3\n", encoding="utf-8")
         calls: list[dict] = []
 
-        async def _fake_integrate(payload, *, session_dir):
+        async def _fake_integrate(payload, *, session_dir, native=None):
             calls.append(payload)
             return {
                 "status": "failed",
@@ -852,7 +852,7 @@ class TestForgeGemmRuntimeConfigMerge:
             {"decision": "REVERT", "new_tput": 125.0, "gain_pct": -3.8},
         ]
 
-        async def _fake_integrate(payload, *, session_dir):
+        async def _fake_integrate(payload, *, session_dir, native=None):
             assert session_dir == tmp_path
             calls.append(payload)
             return responses[len(calls) - 1]
@@ -985,7 +985,7 @@ class TestBf16DenseFallbackIsInternalToForge:
 
         calls: list[dict] = []
 
-        async def _fake_run_gemm(payload, *, session_dir):
+        async def _fake_run_gemm(payload, *, session_dir, native=None):
             assert session_dir == tmp_path
             calls.append(payload)
             # An fp8 dense tuning that came back empty.
@@ -1399,7 +1399,7 @@ class TestKernelE2EMeasurementPromotion:
         )
         anchors = []
 
-        async def integrate(payload, *, session_dir):
+        async def integrate(payload, *, session_dir, native=None):
             persisted = SharedState.load_or_init(session_dir)
             response = await fake(payload, session_dir=session_dir)
             graded = resolve_graded_comparison(persisted, response["bench_result"])
@@ -1529,7 +1529,7 @@ class TestKernelE2EMeasurementPromotion:
         live_during_pairs = []
         paired_state_changes = []
 
-        async def integrate(payload, *, session_dir):
+        async def integrate(payload, *, session_dir, native=None):
             calls.append(payload["kernel_id"])
             if payload["source"] != "forge_gemm_paired":
                 resolved = integrate_payload._fill_integrate_defaults_from_state(payload, session_dir=session_dir)
@@ -1637,7 +1637,7 @@ class TestKernelE2EMeasurementPromotion:
         assert params["extra_server_args"] == ""
         assert params["extra_envs"] == {}
         assert "disable_run_eval" not in params
-        assert params["defer_accuracy_until_after_measure"] is True
+        assert not [name for name in params if "accuracy" in name]
         assert params["quality_ref_exempt"] is True
         assert anchor == coord.shared_state.current_best
         assert result["status"] == "ok"
@@ -2076,7 +2076,7 @@ class TestValidateForgeGemmTuningE2E:
     async def test_integrate_exception_records_fault_not_revert(self, tmp_path, monkeypatch):
         coord = _coord(tmp_path, baseline_tput=100.0, framework="sglang")
 
-        async def _boom(payload, *, session_dir):
+        async def _boom(payload, *, session_dir, native=None):
             raise RuntimeError("integrate crashed")
 
         monkeypatch.setattr(krh_mod, "integrate_handler", _boom)
@@ -2123,11 +2123,11 @@ class TestValidateForgeGemmTuningE2E:
             return {"action": "invalidate"}
 
         monkeypatch.setattr(
-            "hyperloom.orchestrator.actions.executors._aiter_jit.prepare_serving_so_for_csvs",
+            "hyperloom.rounds.aiter_jit.prepare_serving_so_for_csvs",
             _prepare,
         )
         monkeypatch.setattr(
-            "hyperloom.orchestrator.actions.executors._aiter_jit.drop_serving_so_for_envs",
+            "hyperloom.rounds.aiter_jit.drop_serving_so_for_envs",
             _drop,
         )
         monkeypatch.setattr(

@@ -203,7 +203,7 @@ value.
    3. `vllm (isolated)`: install vLLM into a dedicated venv, leaving the host
       torch/SGLang stack untouched. On ROCm 10 vLLM is built from source in a
       venv that reuses the host ROCm torch. On ROCm 7.2.x the ROCm wheel brings
-      its own torch, but vLLM 0.34.0 publishes no ROCm 7.2 wheel, so the default
+      its own torch, but vLLM 0.35.0 publishes no ROCm 7.2 wheel, so the default
       install stops there.
    4. `atom`: install ATOM and its AITER dependency from source (shared with the
       host torch). The ATOM commit defaults to the one `rocm/atom-dev:v0.1.7-rc0`
@@ -225,7 +225,7 @@ value.
 
 7. Only when the user chose `baremetal` **and** `vllm (isolated)` in question 6,
    briefly note that on ROCm 7.2.x the installer enforces the vLLM 0.28.0+
-   wheel's glibc floor (glibc >= 2.39) and refuses the default vLLM 0.34.0
+   wheel's glibc floor (glibc >= 2.39) and refuses the default vLLM 0.35.0
    because upstream publishes no ROCm 7.2 wheel for it; the ROCm 10 source build
    has neither gate. If setup later fails with either error, explain it in plain
    language and point the user to Docker mode, a ROCm 10 host, or the matching

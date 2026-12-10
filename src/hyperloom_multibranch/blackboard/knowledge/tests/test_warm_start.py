@@ -33,6 +33,7 @@ from hyperloom.orchestrator.knowledge.remote_recipe.values import (
     CURRENT_KNOWLEDGE_SCHEMA_VERSION,
     RECORD_KIND_HYPERLOOM_RECIPE,
 )
+from hyperloom_common.kb_store import IDENTITY_LABELS, labels_of
 from hyperloom_multibranch.contracts.blackboard.peers import IntentLayer
 from hyperloom_multibranch.contracts.blackboard.records import BlackboardSnapshot
 from hyperloom_multibranch.blackboard.knowledge.recipe_kb import overlay_ref
@@ -41,7 +42,6 @@ from hyperloom_multibranch.blackboard.knowledge.tests.fakes import FakeRecipeSto
 from hyperloom_multibranch.contracts.blackboard.records import REPLAY_TOOL
 from hyperloom_multibranch.blackboard.knowledge import warm_start
 from hyperloom_multibranch.blackboard.knowledge.warm_start import (
-    IDENTITY_LABELS,
     LAUNCH_ONLY_REASON,
     PreparedReplay,
     ReplayReference,
@@ -49,7 +49,6 @@ from hyperloom_multibranch.blackboard.knowledge.warm_start import (
     ReplayTarget,
     WarmLead,
     identity_labels,
-    labels_of,
     replay,
     replay_leads,
     warm_leads,
@@ -187,7 +186,7 @@ def test_leads_come_from_either_flow_exact_identity_first(
         ("block size 32 regressed",),
     )
     assert dict(older.differing) == {"framework_version": ("0.10.0", LABELS["framework_version"])}
-    assert older.render().startswith(f"- {OLDER_ID}, framework_version 0.10.0 (here ")
+    assert older.describe().startswith(f"{OLDER_ID}, framework_version 0.10.0 (here ")
     assert "inference:malformed" in caplog.text and "inference:other-scope" in caplog.text
 
 
@@ -215,7 +214,7 @@ def test_a_lead_without_values_renders_what_it_has(store: FakeRecipeStore) -> No
     older = warm_leads(RemoteRecipeClient(store), PROFILE)[1]
 
     assert (older.server_args, dict(older.envs)) == ("", {})
-    assert older.gain_pct == 0.0 and older.render().endswith(": +0.00% [older]")
+    assert older.gain_pct == 0.0 and older.describe().endswith(": +0.00% [older]")
 
 
 def test_a_lead_lists_its_launch_arguments_without_the_context_length_and_watchdog_it_was_measured_with(
@@ -238,7 +237,7 @@ def test_a_lead_keeps_the_options_its_launch_removes_from_the_resolved_launch_bu
     older = warm_leads(RemoteRecipeClient(store), PROFILE)[1]
 
     assert older.remove_args == ("--enable-linear-replayssm-spec",)
-    assert older.render().endswith("`--enable-expert-parallel` without `--enable-linear-replayssm-spec` [older]")
+    assert older.describe().endswith("`--enable-expert-parallel` without `--enable-linear-replayssm-spec` [older]")
 
 
 def _failed(cause: Exception) -> KBStoreError:
@@ -505,7 +504,7 @@ def test_only_the_best_leads_get_a_replay_and_one_that_changes_nothing_gets_none
     replayed = replay_leads(_downloads(snapshot, tmp_path), PROFILE, leads, _target(tmp_path))
 
     assert [lead.replay is not None for lead in replayed] == [True, False, False]
-    assert replayed[0].render().endswith(f"; replay on your head with {REPLAY_TOOL}: the whole recipe")
+    assert replayed[0].describe().endswith(f"; replay on your head with {REPLAY_TOOL}: the whole recipe")
     assert replay_leads(_downloads(snapshot, tmp_path), profile(kernel_optimizer=""), leads, _target(tmp_path)) == leads
 
 

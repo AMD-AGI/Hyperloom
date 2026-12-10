@@ -107,7 +107,7 @@ Requirements:
   resolves, not a child venv:
   - Python 3.10+ for SGLang and general operation.
   - **Exactly Python 3.12** when setup installs vLLM from a ROCm 7.2.x wheel
-    (vLLM 0.34.0 has none, so that route needs
+    (vLLM 0.35.0 has none, so that route needs
     `VLLM_VERSION=0.33.0 VLLM_ROCM_VARIANT=rocm72`).
     The ROCm 10.0 source-build route accepts Python >= 3.10, < 3.15.
     The isolated framework venv is created from the selected base interpreter,

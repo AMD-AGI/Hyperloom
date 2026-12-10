@@ -50,8 +50,8 @@ SPELLINGS = {
 }
 
 
-def test_a_sandbox_keeps_sglang_vllm_and_xdit_read_only_and_each_is_a_known_component() -> None:
-    assert read_only_components() == ("sglang", "vllm", "xdit")
+def test_a_sandbox_keeps_sglang_vllm_atom_and_xdit_read_only_and_each_is_a_known_component() -> None:
+    assert read_only_components() == ("sglang", "vllm", "atom", "xdit")
     assert set(read_only_components()) <= set(COMPONENT_LAYOUTS)
 
 

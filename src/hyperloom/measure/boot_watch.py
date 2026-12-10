@@ -51,7 +51,7 @@ from typing import Any
 
 from hyperloom.common.benchmark_config import BenchmarkPoint
 from hyperloom.measure.jit.modules import module_build_limit_sec
-from hyperloom.orchestrator.actions.cancel_channel import CancelScope
+from hyperloom.rounds.cancel_channel import CancelScope
 from inference_suite.contracts import DEFAULT_PRE_READY_SILENCE_SEC
 from inference_suite.contracts.layout import READY_STAMP, SERVER_LOG
 from inference_suite.frameworks import Framework, FrameworkKind, framework_facts

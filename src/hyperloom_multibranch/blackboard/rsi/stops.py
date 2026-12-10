@@ -24,8 +24,7 @@ import statistics
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from hyperloom_multibranch.contracts.blackboard.vocab import CommitOrigin
-from hyperloom_multibranch.blackboard.knowledge.warm_start import MODEL_TYPE_LABEL
+from hyperloom_common.kb_store import MODEL_TYPE_LABEL
 from hyperloom_multibranch.blackboard.rsi.archive import SearchTree, TreeBranch, TreeProbation
 from hyperloom_multibranch.blackboard.rsi.history import (
     HORIZON_TESTS,
@@ -232,12 +231,6 @@ def _anchors(branch: TreeBranch) -> list[float]:
     return sorted(commit.t_s for commit in branch.commits if not commit.merge_failed)
 
 
-def _own(branch: TreeBranch) -> list[float]:
-    return sorted(
-        commit.t_s for commit in branch.commits if commit.origin is CommitOrigin.COMMIT and not commit.merge_failed
-    )
-
-
 def _probation(branch: TreeBranch, judged: Sequence[float], held: TreeProbation) -> ProbationOutcome:
     window = [when for when in judged if when > held.t_s][: held.tests]
     end = window[-1] if len(window) == held.tests else math.inf
@@ -246,7 +239,7 @@ def _probation(branch: TreeBranch, judged: Sequence[float], held: TreeProbation)
         started_min=held.t_s / _MINUTE,
         tests=held.tests,
         ran=len(window),
-        committed=any(held.t_s < when <= end for when in _own(branch)),
+        committed=any(held.t_s < commit.t_s <= end for commit in branch.own_commits),
         stopped=branch.closed_s is not None and branch.closed_s < end,
     )
 
@@ -264,7 +257,7 @@ def _stop(branch: TreeBranch, closed_s: float, odds: StallOdds | None) -> StopRe
         reason=reason.strip() if said else branch.stop_reason,
         stalled_tests=stalled,
         stalled_min=(closed_s - since) / _MINUTE,
-        commits=sum(1 for when in _own(branch) if when <= closed_s),
+        commits=sum(1 for commit in branch.own_commits if commit.t_s <= closed_s),
         kept_odds=odds.after_stall(stalled) if odds is not None else None,
         probation=_probation(branch, judged, held[-1]) if held else None,
     )

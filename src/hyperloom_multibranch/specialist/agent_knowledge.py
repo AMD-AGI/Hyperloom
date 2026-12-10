@@ -4,9 +4,10 @@
 """What an autonomous branch's agent is told of the session beyond its branch: the integration head.
 
 The agent works from its branch's start commit and hears nothing of the gate, so what other branches merged reaches it
-only through :class:`IntegrationNotes`: a markdown file rewritten whenever the integration head moves, with the head's
-server arguments and environment, its patches and kernel files, written out beside the notes, and the changes merged
-into it, each with the intent its branch claimed. The agent's onboarding has it read the notes every iteration.
+only through :class:`IntegrationNotes`: a markdown file rewritten whenever the integration head moves, with what the
+head's recipe adds to and removes from the session's base launch, its patches and kernel files, written out beside the
+notes, and the changes merged into it, each with the intent its branch claimed. The agent's onboarding has it read the
+notes every iteration.
 """
 
 from __future__ import annotations
@@ -80,9 +81,14 @@ def render_notes(head: str, recipe: Recipe, merged: Iterable[MergedChange], file
             "",
             "## Launch",
             "",
-            f"Server arguments: `{recipe.launch.server_args or 'none'}`",
+            "What the head's recipe changes of the session's base launch, which your served_args and served_envs",
+            "already hold:",
             "",
-            "Environment:",
+            f"Server arguments it adds: `{recipe.launch.server_args or 'none'}`",
+            "",
+            f"Server arguments it removes: `{' '.join(recipe.launch.remove_args) or 'none'}`",
+            "",
+            "Environment it sets:",
             *envs,
             "",
             "## Patches",

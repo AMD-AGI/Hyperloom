@@ -197,7 +197,6 @@ class AnalysisEvidenceMixin:
         cumulative_diff = self._analysis_cumulative_diff(evidence_commit=state.evidence_commit, canonical_commit=commit)
         return replace(
             context,
-            canonical_commit=commit,
             evidence_commit=state.evidence_commit,
             evidence_stale=bool(state.evidence_commit and state.evidence_commit != commit),
             evidence_status=state.evidence_status,
@@ -590,7 +589,7 @@ class AnalysisEvidenceMixin:
         prompt_view = context.to_prompt_dict()
         lines = [
             "## Analysis Evidence (authoritative paths; read on demand)",
-            f"Canonical commit: {prompt_view['canonical_commit']}",
+            f"Canonical commit: {context.analysis_commit}",
             f"Evidence commit: {prompt_view['analysis_evidence']['commit']}",
             f"Evidence status: {prompt_view['analysis_evidence']['status']}",
             f"Evidence stale: {'yes' if context.evidence_stale else 'no'}",

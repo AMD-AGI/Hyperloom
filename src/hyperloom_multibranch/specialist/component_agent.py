@@ -16,7 +16,9 @@ This module is the host's side of that:
 * the adapter's record, and the registry of the installed ones (:func:`installed`, :func:`adapter_for`): a
   package declares its adapter under the entry-point group :data:`ENTRY_POINT_GROUP`, and this one carries none;
 * the runs MB starts in an agent's checkout (:data:`BRANCH_RUN`, :data:`DOSSIER_PASS`);
-* the launch a recipe adds to, as a launch file or a base launch record (:func:`read_launch`);
+* the launch a recipe adds to, as a launch file or a base launch record (:func:`read_launch`), the one a test starts
+  its server with for a recipe's launch (:func:`served_on`), and a spec of a branch that starts on a recipe's launch
+  (:func:`started_on`);
 * how a run ended (:func:`exit_reason`, :func:`refused_reasons`, :func:`mapped`);
 * how a spec hands an agent's review gate over (:data:`REVIEW_HOST`, :data:`REVIEW_OFF`).
 
@@ -31,16 +33,20 @@ import os
 import re
 import shlex
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from importlib import import_module, metadata
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from hyperloom_multibranch.blackboard.local.agent_manifest import REDACTED
 from hyperloom_multibranch.specialist.agent_manifest import EXIT_FILE, AgentManifest
 from hyperloom_multibranch.specialist.agent_spec import AgentSpec
 from inference_suite.argv import reserialize_json_blobs
 from inference_suite.contracts import BASE_LAUNCH_SCHEMA, BaseLaunch, BaseLaunchError, CredentialNotHeld, held_env
+
+if TYPE_CHECKING:
+    from hyperloom.contracts.recipe import LaunchConfig
+    from hyperloom.measure.points import CanonicalMeasurement
 
 ENCODING = "utf-8"
 #: Where MB writes an agent's configs and keeps its sessions, in the agent's checkout: a config must be under the
@@ -89,6 +95,10 @@ class ResolvedLaunch:
     record: str = ""
     digest: str = ""
     entrypoint: tuple[str, ...] = ()
+
+
+#: What a test starts its server with for a recipe's launch (:func:`served_on` on the session's canonical measurement).
+Served = Callable[["LaunchConfig"], ResolvedLaunch]
 
 
 def read_launch(path: Path) -> ResolvedLaunch:
@@ -165,6 +175,33 @@ def _read_record(path: Path, document: Mapping[str, Any]) -> ResolvedLaunch:
         record=str(path),
         digest=base.digest(),
         entrypoint=base.entrypoint,
+    )
+
+
+def served_on(canonical: CanonicalMeasurement, launch: LaunchConfig) -> ResolvedLaunch:
+    """What a test of a recipe of ``launch`` starts its server with on the session's ``canonical`` measurement
+    (:func:`~hyperloom.measure.points.served_launch`), its server_flags the shell line an agent launches
+    (:func:`shell_line`)."""
+
+    from hyperloom.measure.points import served_launch
+
+    served = served_launch(canonical, launch)
+    return ResolvedLaunch(shell_line(served.args), dict(served.env))
+
+
+def started_on(spec: AgentSpec, launch: LaunchConfig, served: Served) -> AgentSpec:
+    """``spec`` for a branch whose start commit's recipe launches with ``launch``: that launch as the recipe's own
+    (``server_args``, ``envs``, ``remove_args``) and what ``served`` says a test starts its server with for it as what
+    the agent's servers start with (``served_args``, ``served_envs``)."""
+
+    given = served(launch)
+    return replace(
+        spec,
+        server_args=launch.server_args,
+        envs=dict(launch.envs),
+        remove_args=launch.remove_args,
+        served_args=given.server_flags,
+        served_envs=dict(given.server_env),
     )
 
 
@@ -385,6 +422,7 @@ __all__ = [
     "ComponentAgent",
     "ComponentRun",
     "ResolvedLaunch",
+    "Served",
     "SplitFailed",
     "adapter_for",
     "agent_of",
@@ -396,5 +434,7 @@ __all__ = [
     "read_launch",
     "refused_reasons",
     "served_config",
+    "served_on",
     "shell_line",
+    "started_on",
 ]

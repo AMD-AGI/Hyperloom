@@ -525,6 +525,16 @@ def test_upstream_revisions_round_trip_and_stay_out_of_the_digest():
     assert _base(upstream=()).digest() == _base().digest()
 
 
+def test_unexpressed_entries_round_trip_stay_out_of_the_digest_and_out_of_a_document_that_names_none():
+    named = _base(unexpressed=("patch", "setup_commands"))
+    document = json.loads(json.dumps(named.to_document()))
+
+    assert document["unexpressed"] == ["patch", "setup_commands"]
+    assert BaseLaunch.from_document(document) == named
+    assert named.digest() == _base().digest()
+    assert "unexpressed" not in _base().to_document()
+
+
 def test_a_base_document_without_upstream_revisions_is_refused():
     document = _base().to_document()
     del document["upstream"]

@@ -18,7 +18,8 @@ Where the launch does not settle the count, :func:`weight_loads` gives ``None`` 
 an algorithm not listed above (``DFLASH``, a registered plugin); multi-layer EAGLE without an explicit step
 count or with adaptive steps; ``EAGLE`` or ``NEXTN`` on a model SGLang switches to multi-layer EAGLE by its architecture,
 or with a draft SGLang runs as ``FROZEN_KV_MTP``, or whose architectures cannot be read; and a launch that takes its
-flags from a config file. Every spelling argparse accepts counts: underscores for dashes and any unambiguous prefix.
+flags from a config file. A flag is read by its whole name, underscores for dashes included: the launch has passed
+the parser check, which refuses an abbreviated one.
 DSPARK with pipeline parallelism builds its draft runner on the last stage only, so the other stages' ranks log one
 load and the count every rank has ended stays below two: the caller reads until ready, as it does for ``None``.
 """
@@ -31,14 +32,8 @@ from pathlib import Path
 
 from inference_suite.argv import argv_flag_occurrences
 
-#: Each flag the count depends on, with the shortest prefix of it counted as that flag. Any prefix argparse could take
-#: for it is at least that long; a shorter one that argparse refuses as ambiguous only stops the server from starting.
-_ALGORITHM = ("speculative-algorithm", "speculative-a")
-_MULTI_LAYER = ("enable-multi-layer-eagle", "enable-m")
-_NUM_STEPS = ("speculative-num-steps", "speculative-n")
-_ADAPTIVE = ("speculative-adaptive", "speculative-a")
-_DRAFT_MODEL = ("speculative-draft-model-path", "speculative-d")
-_CONFIG_FILE = ("config", "con")
+#: SGLang registers ``--speculative-draft-model`` as a second name of ``--speculative-draft-model-path``.
+_DRAFT_MODEL = ("speculative-draft-model-path", "speculative-draft-model")
 
 _NO_DRAFT = frozenset({"NONE", "NGRAM", "UNO"})
 #: ``EAGLE`` and its alias ``NEXTN``: the spellings SGLang resolves per model, to multi-layer EAGLE or to
@@ -59,14 +54,10 @@ _MULTI_LAYER_ARCHITECTURES = (
 _FROZEN_KV_DRAFT_ARCHITECTURES = ("Gemma4AssistantForCausalLM", "Gemma4UnifiedAssistantForCausalLM")
 
 
-def _spells(name: str, flag: tuple[str, str]) -> bool:
-    full, shortest = flag
-    return full.startswith(name) and len(name) >= len(shortest)
-
-
-def _last(occurrences: list[tuple[str, str]], flag: tuple[str, str]) -> str | None:
-    """The value of the flag's last occurrence, the one argparse keeps; ``None`` when it is not given."""
-    return next((value for name, value in reversed(occurrences) if _spells(name, flag)), None)
+def _last(occurrences: list[tuple[str, str]], *names: str) -> str | None:
+    """The value of the last occurrence of the flag of these ``names``, the one argparse keeps; ``None`` when it is
+    not given."""
+    return next((value for name, value in reversed(occurrences) if name in names), None)
 
 
 def _architectures(model_dir: str) -> tuple[str, ...] | None:
@@ -85,8 +76,8 @@ def _names_any(architectures: tuple[str, ...] | None, listed: tuple[str, ...]) -
 
 
 def _multi_layer_loads(occurrences: list[tuple[str, str]]) -> int | None:
-    steps = _last(occurrences, _NUM_STEPS)
-    if _last(occurrences, _ADAPTIVE) is not None or steps is None or not steps.isdigit() or int(steps) < 1:
+    steps = _last(occurrences, "speculative-num-steps")
+    if _last(occurrences, "speculative-adaptive") is not None or steps is None or not steps.isdigit() or int(steps) < 1:
         return None
     return 1 + int(steps)
 
@@ -96,7 +87,7 @@ def _resolved_per_model(occurrences: list[tuple[str, str]], model_path: str) -> 
     architecture (or because either cannot be read)."""
     if _names_any(_architectures(model_path), _MULTI_LAYER_ARCHITECTURES):
         return True
-    draft = _last(occurrences, _DRAFT_MODEL)
+    draft = _last(occurrences, *_DRAFT_MODEL)
     return bool(draft) and _names_any(_architectures(str(draft)), _FROZEN_KV_DRAFT_ARCHITECTURES)
 
 
@@ -104,14 +95,14 @@ def weight_loads(argv: Sequence[str], model_path: str) -> int | None:
     """How many weight loads every rank of the server ``argv`` starts on ``model_path`` logs before it holds its
     weights, its draft's included; ``None`` when the launch does not settle it (see the module docstring)."""
     occurrences = argv_flag_occurrences(argv)
-    if _last(occurrences, _CONFIG_FILE) is not None:
+    if _last(occurrences, "config") is not None:
         return None
-    algorithm = (_last(occurrences, _ALGORITHM) or "NONE").upper()
+    algorithm = (_last(occurrences, "speculative-algorithm") or "NONE").upper()
     if algorithm in _NO_DRAFT:
         return 1
     if algorithm not in _ONE_DRAFT:
         return None
-    if algorithm in _MULTI_LAYER_CAPABLE and _last(occurrences, _MULTI_LAYER) is not None:
+    if algorithm in _MULTI_LAYER_CAPABLE and _last(occurrences, "enable-multi-layer-eagle") is not None:
         return _multi_layer_loads(occurrences)
     if algorithm in _RESOLVED_PER_MODEL and _resolved_per_model(occurrences, model_path):
         return None

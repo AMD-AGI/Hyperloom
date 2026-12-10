@@ -23,10 +23,10 @@ from dataclasses import dataclass, field
 
 from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.inference_optimizer.recipe_snapshot_constants import RecipeIdentity, recipe_canonical_id
+from hyperloom_common.kb_store import MODEL_LABEL, labels_of
 from hyperloom_multibranch.contracts.blackboard.records import SessionProfile
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.blackboard.knowledge.experience import DATASET_KEY, experience_identity
-from hyperloom_multibranch.blackboard.knowledge.warm_start import MODEL_LABEL, labels_of
 from hyperloom_multibranch.blackboard.knowledge.workload import session_workload
 
 #: The weight of a condition that changes little on its own: a framework release, expert parallelism.
