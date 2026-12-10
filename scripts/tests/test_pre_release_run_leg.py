@@ -38,12 +38,6 @@ LEGS = {
     "docker-vllm-12h": ("setup-image-vllm.md", "demo-12h.md", "Qwen3-14B-FP8"),
     "baremetal-atom-12h": ("setup-baremetal-atom.md", "demo-12h.md", "Qwen3-14B-FP8"),
     "docker-atom-12h": ("setup-image-atom.md", "demo-12h.md", "Qwen3-14B-FP8"),
-    "baremetal-sglang-3h": ("setup-baremetal-sglang.md", "demo-3h.md", "Qwen3-8B"),
-    "baremetal-vllm-3h": ("setup-baremetal-vllm.md", "demo-3h.md", "Qwen3-8B"),
-    "docker-sglang-3h": ("setup-image-sglang.md", "demo-3h.md", "Qwen3-8B"),
-    "docker-vllm-3h": ("setup-image-vllm.md", "demo-3h.md", "Qwen3-8B"),
-    "baremetal-atom-3h": ("setup-baremetal-atom.md", "demo-3h.md", "Qwen3-8B"),
-    "docker-atom-3h": ("setup-image-atom.md", "demo-3h.md", "Qwen3-8B"),
 }
 
 # Stub claude: turn 1 (--session-id) prints the setup completion line for the
@@ -119,9 +113,8 @@ def leg_env(tmp_path: Path) -> dict[str, str]:
     _exe(bin_dir / "claude", STUB_CLAUDE)
     _exe(bin_dir / "pip", STUB_PIP)
     models = tmp_path / "models"
-    for name in ("Qwen3-8B", "Qwen3-14B-FP8"):
-        (models / name).mkdir(parents=True)
-        (models / name / "config.json").write_text("{}", encoding="utf-8")
+    (models / "Qwen3-14B-FP8").mkdir(parents=True)
+    (models / "Qwen3-14B-FP8" / "config.json").write_text("{}", encoding="utf-8")
     return {
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
         "HOME": str(tmp_path),
@@ -158,9 +151,10 @@ def test_every_matrix_leg_resolves_to_shipped_prompts(leg: str) -> None:
     "leg",
     [
         "docker-sglang-forge-12h",
+        "docker-vllm-3h",
         "docker-sglang-4h",
-        "kube-vllm-3h",
-        "docker-vllm-3h;id",
+        "kube-vllm-12h",
+        "docker-vllm-12h;id",
     ],
 )
 def test_legs_outside_the_matrix_are_rejected(leg: str) -> None:
@@ -171,7 +165,7 @@ def test_legs_outside_the_matrix_are_rejected(leg: str) -> None:
 
 def test_missing_required_env_is_named_and_nothing_runs(leg_env: dict[str, str], tmp_path: Path) -> None:
     env = {k: v for k, v in leg_env.items() if k not in {"ANTHROPIC_BASE_URL", "LEG_MODELS_DIR", "CI_VERSION"}}
-    result = _run(["docker-vllm-3h"], env)
+    result = _run(["docker-vllm-12h"], env)
     assert result.returncode == 2
     for name in ("ANTHROPIC_BASE_URL", "CI_VERSION", "LEG_MODEL_PATH or LEG_MODELS_DIR"):
         assert name in result.stderr
@@ -179,23 +173,23 @@ def test_missing_required_env_is_named_and_nothing_runs(leg_env: dict[str, str],
 
 
 def test_a_model_dir_without_config_json_is_refused(leg_env: dict[str, str], tmp_path: Path) -> None:
-    (tmp_path / "models/Qwen3-8B/config.json").unlink()
-    result = _run(["docker-vllm-3h"], leg_env)
+    (tmp_path / "models/Qwen3-14B-FP8/config.json").unlink()
+    result = _run(["docker-vllm-12h"], leg_env)
     assert result.returncode == 2
     assert "config.json" in result.stderr
 
 
 def test_a_completed_session_passes_and_the_key_does_not_outlive_the_leg(leg_env: dict[str, str]) -> None:
-    result = _run(["docker-vllm-3h"], leg_env)
+    result = _run(["docker-vllm-12h"], leg_env)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "PASS: stop_reason=time_exhausted" in result.stdout
-    workspace = Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/docker-vllm-3h"
+    workspace = Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/docker-vllm-12h"
     dotenv = workspace / ".env"
     assert stat.S_IMODE(dotenv.stat().st_mode) == 0o600
     lines = dotenv.read_text(encoding="utf-8").splitlines()
     assert "FRAMEWORK=vllm" in lines
     assert "HYPERLOOM_RUN_MODE=baremetal" in lines
-    assert f"MODEL_PATH={leg_env['LEG_MODELS_DIR']}/Qwen3-8B" in lines
+    assert f"MODEL_PATH={leg_env['LEG_MODELS_DIR']}/Qwen3-14B-FP8" in lines
     assert f"USER_DATA_PATH={leg_env['USER_DATA_PATH']}" in lines
     for text in (dotenv.read_text(encoding="utf-8"), result.stdout, result.stderr):
         assert FAKE_KEY not in text
@@ -208,21 +202,21 @@ def test_a_group_writable_work_root_still_gives_setup_a_private_dotenv(leg_env: 
     work.mkdir()
     work.chmod(0o2775)
     result = subprocess.run(
-        ["bash", "-c", 'umask 002 && exec bash "$0" "$@"', str(RUN_LEG), "docker-vllm-3h"],
+        ["bash", "-c", 'umask 002 && exec bash "$0" "$@"', str(RUN_LEG), "docker-vllm-12h"],
         env=leg_env,
         capture_output=True,
         text=True,
         timeout=120,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    workspace = work / "attempt-1/docker-vllm-3h"
+    workspace = work / "attempt-1/docker-vllm-12h"
     assert stat.S_IMODE(workspace.stat().st_mode) & 0o022 == 0
     assert stat.S_IMODE(work.stat().st_mode) == 0o2775  # the shared parent is left as the caller made it
     assert _dotenv_not_private(workspace / ".env") is None
 
 
 def test_a_session_that_did_not_run_its_course_fails_the_leg(leg_env: dict[str, str]) -> None:
-    result = _run(["baremetal-atom-3h"], {**leg_env, "STUB_STOP_REASON": "signal"})
+    result = _run(["baremetal-atom-12h"], {**leg_env, "STUB_STOP_REASON": "signal"})
     assert result.returncode == 1
     assert "FAIL: stop_reason=signal: the session did not run its course" in result.stdout
 
@@ -237,13 +231,13 @@ def test_a_session_that_did_not_run_its_course_fails_the_leg(leg_env: dict[str, 
     ],
 )
 def test_a_completed_stop_reason_is_not_enough_to_pass(leg_env: dict[str, str], stub: dict[str, str], why: str) -> None:
-    result = _run(["docker-vllm-3h"], {**leg_env, **stub})
+    result = _run(["docker-vllm-12h"], {**leg_env, **stub})
     assert result.returncode == 1
     assert f"FAIL: stop_reason=time_exhausted: {why}" in result.stdout
 
 
 def test_a_session_killed_before_close_fails_without_waiting_out_the_deadline(leg_env: dict[str, str]) -> None:
-    result = _run(["docker-vllm-3h"], {**leg_env, "STUB_REPORT": "none", "LEG_DEADLINE_S": "600"})
+    result = _run(["docker-vllm-12h"], {**leg_env, "STUB_REPORT": "none", "LEG_DEADLINE_S": "600"})
     assert result.returncode == 1
     assert "left no MB-report.json: killed before CLOSE" in result.stdout, result.stdout
 
@@ -259,7 +253,7 @@ def test_a_zombie_session_process_counts_as_killed(leg_env: dict[str, str]) -> N
                 break
             time.sleep(0.01)
         env = {**leg_env, "STUB_REPORT": "none", "STUB_PID": str(zombie.pid), "LEG_DEADLINE_S": "5"}
-        result = _run(["docker-vllm-3h"], env)
+        result = _run(["docker-vllm-12h"], env)
     finally:
         zombie.wait()
     assert result.returncode == 1
@@ -268,35 +262,35 @@ def test_a_zombie_session_process_counts_as_killed(leg_env: dict[str, str]) -> N
 
 def test_a_running_session_without_a_report_is_waited_for(leg_env: dict[str, str]) -> None:
     env = {**leg_env, "STUB_REPORT": "none", "STUB_PID": str(os.getpid()), "LEG_DEADLINE_S": "2"}
-    result = _run(["docker-vllm-3h"], env)
+    result = _run(["docker-vllm-12h"], env)
     assert result.returncode == 1
     assert "no MB-report.json within 2s" in result.stdout, result.stdout
 
 
 def test_relative_workspace_is_refused(leg_env: dict[str, str]) -> None:
-    result = _run(["docker-vllm-3h"], {**leg_env, "LEG_WORK_DIR": "work"})
+    result = _run(["docker-vllm-12h"], {**leg_env, "LEG_WORK_DIR": "work"})
     assert result.returncode == 2
     assert "LEG_WORK_DIR must be an absolute path" in result.stderr
 
 
 def test_setup_that_never_completes_fails_after_its_turn_budget(leg_env: dict[str, str]) -> None:
     env = {**leg_env, "STUB_SETUP": "never", "LEG_SETUP_MAX_TURNS": "3"}
-    result = _run(["baremetal-sglang-3h"], env)
+    result = _run(["baremetal-sglang-12h"], env)
     assert result.returncode == 1
     assert "setup incomplete after 3 turns" in result.stdout
-    agent_log = Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/baremetal-sglang-3h/agent.log"
+    agent_log = Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/baremetal-sglang-12h/agent.log"
     assert agent_log.read_text(encoding="utf-8").count("still installing") == 3
 
 
 def test_every_claude_turn_runs_without_background_tasks(leg_env: dict[str, str]) -> None:
     # A turn's background shell ends with the turn: the session must not be started there.
     env = {**leg_env, "CLAW_SESSION_ID": "claw-own", "STUB_SETUP": "never", "LEG_SETUP_MAX_TURNS": "2"}
-    _run(["docker-vllm-3h"], env)
-    turns = (Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/docker-vllm-3h/turns.log").read_text(encoding="utf-8")
+    _run(["docker-vllm-12h"], env)
+    turns = (Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/docker-vllm-12h/turns.log").read_text(encoding="utf-8")
     assert [line.split(" kb=")[0] for line in turns.splitlines()] == ["bg_disabled=1 claw=claw-own"] * 2
-    result = _run(["docker-vllm-3h"], {**leg_env, "CI_VERSION": "attempt-2", "CLAW_SESSION_ID": "claw-own"})
+    result = _run(["docker-vllm-12h"], {**leg_env, "CI_VERSION": "attempt-2", "CLAW_SESSION_ID": "claw-own"})
     assert result.returncode == 0, result.stdout + result.stderr
-    turns = (Path(leg_env["LEG_WORK_DIR"]) / "attempt-2/docker-vllm-3h/turns.log").read_text(encoding="utf-8")
+    turns = (Path(leg_env["LEG_WORK_DIR"]) / "attempt-2/docker-vllm-12h/turns.log").read_text(encoding="utf-8")
     assert [line.split(" kb=")[0] for line in turns.splitlines()] == ["bg_disabled=1 claw=claw-own"] * 2
 
 
@@ -304,7 +298,7 @@ def test_legs_sharing_a_session_root_keep_separate_experience_kb_homes(leg_env: 
     # One Experience KB home serves one service: a second leg on the same root must
     # not be pointed at the first leg's home.
     homes = []
-    for leg in ("docker-vllm-3h", "baremetal-sglang-3h"):
+    for leg in ("docker-vllm-12h", "baremetal-sglang-12h"):
         result = _run([leg], {**leg_env, "CLAW_SESSION_ID": f"claw-{leg}"})
         assert result.returncode == 0, result.stdout + result.stderr
         workspace = Path(leg_env["LEG_WORK_DIR"]) / "attempt-1" / leg
@@ -325,11 +319,11 @@ def test_a_shared_session_root_judges_only_this_runs_session(
 ) -> None:
     # Another run's newer session under the same root must not decide this leg.
     env = {**leg_env, "CLAW_SESSION_ID": "claw-own", "STUB_STOP_REASON": own, "STUB_FOREIGN": foreign}
-    result = _run(["docker-vllm-3h"], env)
+    result = _run(["docker-vllm-12h"], env)
     assert result.returncode == verdict, result.stdout + result.stderr
     assert f"stop_reason={own}" in result.stdout
     assert "MB-20260101T000000Z-0000000a" in result.stdout
-    run_log = Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/docker-vllm-3h/run-leg.log"
+    run_log = Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/docker-vllm-12h/run-leg.log"
     assert f"stop_reason={own}" in run_log.read_text(encoding="utf-8")
 
 
@@ -345,7 +339,7 @@ def test_another_runs_progress_does_not_hold_off_the_relaunch(leg_env: dict[str,
         "LEG_DEMO_REDRIVES": "1",
         "LEG_DEADLINE_S": "20",
     }
-    result = _run(["docker-vllm-3h"], env)
+    result = _run(["docker-vllm-12h"], env)
     assert result.returncode == 1
     assert "no launch-info.json after 1 demo re-drive(s)" in result.stdout, result.stdout
 
@@ -358,13 +352,13 @@ def test_the_session_is_told_the_checkouts_revision(leg_env: dict[str, str]) -> 
     )
     if head.returncode != 0:
         pytest.skip("not a git checkout")
-    result = _run(["docker-vllm-3h"], leg_env)
+    result = _run(["docker-vllm-12h"], leg_env)
     assert result.returncode == 0, result.stdout + result.stderr
-    revisions = (Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/docker-vllm-3h/revisions.log").read_text(encoding="utf-8")
+    revisions = (Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/docker-vllm-12h/revisions.log").read_text(encoding="utf-8")
     assert set(revisions.split()) == {head.stdout.strip()}
-    pinned = _run(["docker-vllm-3h"], {**leg_env, "CI_VERSION": "attempt-2", "HYPERLOOM_CODE_REVISION": "abc1234"})
+    pinned = _run(["docker-vllm-12h"], {**leg_env, "CI_VERSION": "attempt-2", "HYPERLOOM_CODE_REVISION": "abc1234"})
     assert pinned.returncode == 0, pinned.stdout + pinned.stderr
-    revisions = (Path(leg_env["LEG_WORK_DIR"]) / "attempt-2/docker-vllm-3h/revisions.log").read_text(encoding="utf-8")
+    revisions = (Path(leg_env["LEG_WORK_DIR"]) / "attempt-2/docker-vllm-12h/revisions.log").read_text(encoding="utf-8")
     assert set(revisions.split()) == {"abc1234"}
 
 
@@ -372,9 +366,9 @@ def test_the_demo_launches_with_the_interpreter_setup_installed_into(leg_env: di
     # Setup records its interpreter as VIRTUAL_ENV in .env; a PATH that dropped the
     # image's venv must not hand the demo a python3 without the framework.
     venv = tmp_path / "framework-venv"
-    result = _run(["baremetal-sglang-3h"], {**leg_env, "STUB_VENV": str(venv)})
+    result = _run(["baremetal-sglang-12h"], {**leg_env, "STUB_VENV": str(venv)})
     assert result.returncode == 0, result.stdout + result.stderr
-    pythons = (Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/baremetal-sglang-3h/pythons.log").read_text(encoding="utf-8")
+    pythons = (Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/baremetal-sglang-12h/pythons.log").read_text(encoding="utf-8")
     setup_turn, demo_turn = pythons.splitlines()
     assert setup_turn != f"{venv}/bin/python3"
     assert demo_turn == f"{venv}/bin/python3"
@@ -387,14 +381,14 @@ def test_path_prefix_puts_the_images_interpreter_first_for_every_turn(leg_env: d
     image_bin.mkdir(parents=True)
     # The runner reads JSON with python3 itself, so the image's interpreter must work.
     _exe(image_bin / "python3", f'#!/bin/sh\nexec {sys.executable} "$@"\n')
-    result = _run(["docker-atom-3h"], {**leg_env, "LEG_PATH_PREFIX": str(image_bin)})
+    result = _run(["docker-atom-12h"], {**leg_env, "LEG_PATH_PREFIX": str(image_bin)})
     assert result.returncode == 0, result.stdout + result.stderr
-    pythons = (Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/docker-atom-3h/pythons.log").read_text(encoding="utf-8")
+    pythons = (Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/docker-atom-12h/pythons.log").read_text(encoding="utf-8")
     assert pythons.splitlines() == [f"{image_bin}/python3", f"{image_bin}/python3"]
     assert f"python3={image_bin}/python3 path_prefix={image_bin}" in result.stdout
-    unset = _run(["docker-atom-3h"], {**leg_env, "CI_VERSION": "attempt-2"})
+    unset = _run(["docker-atom-12h"], {**leg_env, "CI_VERSION": "attempt-2"})
     assert unset.returncode == 0, unset.stdout + unset.stderr
-    pythons = (Path(leg_env["LEG_WORK_DIR"]) / "attempt-2/docker-atom-3h/pythons.log").read_text(encoding="utf-8")
+    pythons = (Path(leg_env["LEG_WORK_DIR"]) / "attempt-2/docker-atom-12h/pythons.log").read_text(encoding="utf-8")
     assert f"{image_bin}/python3" not in pythons
 
 

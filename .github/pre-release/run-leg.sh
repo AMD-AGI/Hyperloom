@@ -18,8 +18,8 @@
 #   run-leg.sh <leg-id>              run the leg; exit 0 = pass, 1 = fail, 2 = bad input
 #   run-leg.sh --resolve <leg-id>    print what the leg resolves to and exit; needs no env
 #
-# Leg id: (baremetal|docker)-(sglang|vllm|atom)-(3h|12h). The 3h legs run Qwen3-8B
-# (bf16), the 12h legs Qwen3-14B-FP8 (fp8).
+# Leg id: (baremetal|docker)-(sglang|vllm|atom)-12h. Every leg runs Qwen3-14B-FP8 (fp8)
+# for 12 hours.
 #
 # Required env (no defaults: every location, model, endpoint and credential comes
 # from the caller):
@@ -31,7 +31,7 @@
 #                       launch-info.json names. Until that file exists, a write under
 #                       the root counts as this leg's progress only with CLAW_SESSION_ID unset
 #   LEG_MODEL_PATH      model directory for this leg, or
-#   LEG_MODELS_DIR      a directory holding Qwen3-8B/ and Qwen3-14B-FP8/
+#   LEG_MODELS_DIR      a directory holding Qwen3-14B-FP8/
 #   ANTHROPIC_API_KEY  ANTHROPIC_BASE_URL  CLAUDE_MODEL
 #   CLAUDE_CLI_VERSION  only when no `claude` is on PATH
 # Optional env: LEG_WHEEL (prebuilt wheel instead of building this checkout),
@@ -69,7 +69,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 PROMPTS_DIR="$SCRIPT_DIR/prompts/pre-release"
 
-LEG_ID_RE='^(baremetal|docker)-(sglang|vllm|atom)-(3h|12h)$'
+LEG_ID_RE='^(baremetal|docker)-(sglang|vllm|atom)-12h$'
 # Mirrors COMPLETED_REASONS in hyperloom_multibranch/scheduling/stops.py.
 COMPLETED_REASONS="time_exhausted gpu_hours_exhausted llm_budget_exhausted judge_stopped finished_after_restart"
 # Keys copied from the caller's env into .env when set; secret ones are scrubbed on exit.
@@ -87,20 +87,17 @@ die_usage() { echo "run-leg: $*" >&2; exit 2; }
 # Sets LEG SCENARIO BACKEND HOURS MODEL_NAME SETUP_PROMPT DEMO_PROMPT, or fails.
 resolve_leg() {
   LEG="$1"
-  [[ "$LEG" =~ $LEG_ID_RE ]] || die_usage "invalid leg id '$LEG' (expected (baremetal|docker)-(sglang|vllm|atom)-(3h|12h))"
+  [[ "$LEG" =~ $LEG_ID_RE ]] || die_usage "invalid leg id '$LEG' (expected (baremetal|docker)-(sglang|vllm|atom)-12h)"
   SCENARIO="${BASH_REMATCH[1]}"
   BACKEND="${BASH_REMATCH[2]}"
-  HOURS="${BASH_REMATCH[3]%h}"
-  case "$HOURS" in
-    3) MODEL_NAME=Qwen3-8B ;;
-    12) MODEL_NAME=Qwen3-14B-FP8 ;;
-  esac
+  HOURS=12
+  MODEL_NAME=Qwen3-14B-FP8
   if [ "$SCENARIO" = baremetal ]; then
     SETUP_PROMPT="$PROMPTS_DIR/setup-baremetal-${BACKEND}.md"
   else
     SETUP_PROMPT="$PROMPTS_DIR/setup-image-${BACKEND}.md"
   fi
-  DEMO_PROMPT="$PROMPTS_DIR/demo-${HOURS}h.md"
+  DEMO_PROMPT="$PROMPTS_DIR/demo-12h.md"
   [ -f "$SETUP_PROMPT" ] || die_usage "leg '$LEG' has no setup prompt ($SETUP_PROMPT)"
   [ -f "$DEMO_PROMPT" ] || die_usage "leg '$LEG' has no demo prompt ($DEMO_PROMPT)"
 }
