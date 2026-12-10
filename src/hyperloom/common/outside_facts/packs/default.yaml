@@ -27,7 +27,7 @@
 #   kernel_table  reserved: no rule reads one yet, so a pack that holds one is refused
 # Every entry names its project, says why the fact exists and carries examples. A pack that fails its own examples, or
 # lacks an entry the code reads, is refused when it is loaded; nothing falls back to a default.
-version: "29"
+version: "30"
 facts:
   aiter_meta_dir:
     kind: names
@@ -696,7 +696,7 @@ facts:
 
   upstream_pr_repos:
     kind: names
-    project: SGLang, vLLM, aiter, PyTorch, llama.cpp
+    project: SGLang, vLLM, aiter, PyTorch, llama.cpp, ATOM
     reason: >-
       The GitHub repositories whose pull requests a specialist may search for a change that looks relevant to the
       measurement in hand (the upstream_pr_search analysis tool). The search runs in the toolbox host process and, when
@@ -708,6 +708,7 @@ facts:
       aiter: ROCm/aiter
       pytorch: pytorch/pytorch
       llamacpp: ggml-org/llama.cpp
+      atom: ROCm/ATOM
     examples:
       - "hyperloom_multibranch.toolbox.tools.upstream_pr: a search names a repository by its GitHub URL, and is refused unless the owner/name of that URL is one of these"
 

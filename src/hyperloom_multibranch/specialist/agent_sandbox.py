@@ -36,8 +36,8 @@ launcher's: a process the command left running in the background, or detached, s
 
 Where bubblewrap can sandbox an agent (:func:`~hyperloom.common.agent_isolation.choose_sandbox_isolation`), every
 command runs in one (:class:`~hyperloom_common.bwrap.BwrapPolicy`) that starts from an empty root: only the
-toolchain, the paths its sandbox names (:class:`SandboxPaths`) and the installed frameworks are bound, the image's
-installed sglang and vllm read-only and aiter writable, as its JIT and tuning files are written beside it; the home,
+toolchain, the paths its sandbox names (:class:`SandboxPaths`) and the installed frameworks are bound, every one
+read-only but aiter, writable as its JIT and tuning files are written beside it; the home,
 the app's state and every credential location are not there. The sandbox holds one long-lived holder
 (:class:`~hyperloom_common.bwrap.Holder`) whose user and pid namespaces every command joins, so a server one command
 starts is seen and stopped by a later one; each command gets its own mount and IPC namespaces, a ``/proc`` of the
