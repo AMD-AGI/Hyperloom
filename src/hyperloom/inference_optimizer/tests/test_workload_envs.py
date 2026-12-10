@@ -17,7 +17,7 @@ from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.frameworks.framework_registry import server_args_env_name
 from hyperloom.rounds.suite.config import scriptable_workload
 from hyperloom.rounds.workload import workload_envs as we
-from hyperloom.orchestrator.state.base_launch import ServerBase
+from hyperloom.launch.session_base import ServerBase
 from inference_suite.load.scriptable import script_path
 from inference_suite.recipe.defaults import default_table
 

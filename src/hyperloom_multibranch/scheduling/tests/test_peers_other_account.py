@@ -28,7 +28,7 @@ from hyperloom.measure.bundle import LANDED_DIR_MODE, LANDED_FILE_MODE, material
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.measure.runner import suite_publish
 from hyperloom.measure.tests.bundle_factory import REQUEST_ID, base_launch, make_bundle, verify_args
-from hyperloom.orchestrator.state.base_launch import freeze_base
+from hyperloom.launch.session_base import freeze_base
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom_common import gpu_card
 from hyperloom_common.shared_storage import SHARED_FILE_MODE

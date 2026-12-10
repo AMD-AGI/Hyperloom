@@ -523,7 +523,7 @@ def sweep_plan(layout: SessionLayout, settings: RunSettings) -> SweepPlan | str:
     if document["final"] is None:
         return NO_OPTIMIZATION
     chosen = _gaining_commit(decode(FinalChoice, document["final"]))
-    from hyperloom.orchestrator.state.base_launch import BaseLaunchMismatch, frozen_base
+    from hyperloom.launch.session_base import BaseLaunchMismatch, frozen_base
     from inference_suite.contracts import BaseLaunchError
 
     try:
@@ -544,7 +544,7 @@ def sweep_plan(layout: SessionLayout, settings: RunSettings) -> SweepPlan | str:
 
 def _seeded_plan(chosen: str | None, points: SweepPoints, base: BaseLaunch) -> SweepPlan:
     """``points`` grouped by the source launch each is seeded with."""
-    from hyperloom.orchestrator.state.base_launch import server_base_at
+    from hyperloom.launch.session_base import server_base_at
 
     by_launch: dict[tuple[str, tuple[tuple[str, str], ...]], list[int]] = {}
     for conc in points.concs:

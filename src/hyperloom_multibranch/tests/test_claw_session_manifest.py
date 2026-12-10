@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.measure.tests.bundle_factory import base_launch
-from hyperloom.orchestrator.state.base_launch import freeze_base, frozen_base
+from hyperloom.launch.session_base import freeze_base, frozen_base
 from hyperloom.orchestrator.state.retest_view import RETEST_VIEW
 from hyperloom_multibranch.blackboard.knowledge.breakdown import (
     FILENAME,

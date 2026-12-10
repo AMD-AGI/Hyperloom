@@ -101,7 +101,7 @@ if TYPE_CHECKING:
     from hyperloom.measure.hosted_spec import SpecContext
     from hyperloom.measure.pins import ActiveImage
     from hyperloom.measure.points import CanonicalMeasurement
-    from hyperloom.orchestrator.state.base_launch import FrozenBase, ServerBase
+    from hyperloom.launch.session_base import FrozenBase, ServerBase
     from hyperloom_multibranch.specialist.agent_session import AgentCommand
     from hyperloom_multibranch.specialist.agent_sessions import AgentSandboxes
     from hyperloom_multibranch.specialist.dev_sandbox import DevLeases, SandboxFor
@@ -437,7 +437,7 @@ class MeasuredSession(NamedTuple):
 
 def served_base(measurement: CanonicalMeasurement) -> ServerBase:
     """The server half of the frozen base launch ``measurement`` was taken on; empty for one taken on no base."""
-    from hyperloom.orchestrator.state.base_launch import ServerBase, server_base
+    from hyperloom.launch.session_base import ServerBase, server_base
 
     frozen = measurement.frozen_base
     return ServerBase() if frozen is None else server_base(frozen)

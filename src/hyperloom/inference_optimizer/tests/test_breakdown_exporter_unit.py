@@ -14,7 +14,7 @@ import pytest
 from hyperloom_common.timeutil import iso_z
 from hyperloom.inference_optimizer.breakdown import exporter as ex
 from hyperloom.inference_optimizer.breakdown.collectors import sessions
-from hyperloom.inference_optimizer.session.base_launch import write_base_launch
+from hyperloom.launch.session_base import write_base_launch
 from hyperloom.inference_optimizer.trace import decision_trace
 from inference_suite import LaunchQuery, SourceSnapshot, resolve_base
 from inference_suite.contracts import BaseLaunch, Workload

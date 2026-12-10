@@ -840,8 +840,8 @@ def test_the_environment_is_put_back_when_the_test_raises(grid, tmp_path, monkey
 
 
 def test_the_session_base_the_old_flow_keeps_reads_empty_in_the_test_session(tmp_path, monkeypatch):
-    from hyperloom.orchestrator.state.base_launch import ServerBase, session_server_base
-    from hyperloom.orchestrator.state.tests._session_base import freeze_session_base
+    from hyperloom.launch.session_base import ServerBase, session_server_base
+    from hyperloom.launch.tests._session_base import freeze_session_base
 
     real = tmp_path / "real"
     real.mkdir()
@@ -864,8 +864,8 @@ def test_the_test_session_holds_the_calls_frozen_base_and_never_the_applications
     """The base a call carries reaches its rounds through the test's own session, frozen as a session freezes it, so
     the point routes to inference_suite with it; the application's session, with another base, is not read."""
     from hyperloom.measure.tests.bundle_factory import STAGING, base_launch
-    from hyperloom.orchestrator.state.base_launch import frozen_session_base
-    from hyperloom.orchestrator.state.tests._session_base import freeze_session_base
+    from hyperloom.launch.session_base import frozen_session_base
+    from hyperloom.launch.tests._session_base import freeze_session_base
 
     real = tmp_path / "real"
     real.mkdir()

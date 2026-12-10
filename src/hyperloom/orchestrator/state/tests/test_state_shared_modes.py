@@ -13,9 +13,8 @@ from pathlib import Path
 import pytest
 
 from hyperloom.common.session_files import SERVER_ARGS_ENV
-from hyperloom.inference_optimizer.session.base_launch import base_launch_path, write_base_launch
+from hyperloom.launch.session_base import base_launch_path, freeze_base, write_base_launch
 from hyperloom.measure.tests.bundle_factory import base_launch
-from hyperloom.orchestrator.state.base_launch import freeze_base
 from hyperloom.orchestrator.state.shared_state import SharedState
 
 TOKEN = "hf_" + "a" * 34

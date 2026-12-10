@@ -19,7 +19,7 @@ from hyperloom_common.jsonio import read_json, read_json_strict
 from . import collectors
 from .recorder.event_finalize import finalize_events
 from .recorder.recorder_warnings import RECORDING_ERRORS
-from ..session.base_launch import base_launch_metadata
+from hyperloom.launch.session_base import base_launch_metadata
 from ..session.sbd_v6 import SCHEMA_VERSION_V6
 from ..session.session_paths import (
     BREAKDOWN_FILENAME,

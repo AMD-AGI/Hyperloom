@@ -37,7 +37,7 @@ from hyperloom.common.workload_defaults import (
 )
 from ..session.paths import _SESSION_SKELETON
 from hyperloom.frameworks.framework_paths import resolve_session_framework_root
-from ..session.base_launch import shared_state_fields
+from hyperloom.launch.session_base import shared_state_fields
 from .base_launch import resolve_base_launch
 from .executors import _build_specialist_executor, _register_executors
 from .model_gate import _load_model_arch, _load_model_config_tags

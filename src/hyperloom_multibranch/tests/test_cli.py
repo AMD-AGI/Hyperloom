@@ -86,7 +86,7 @@ from hyperloom.measure.points import PointError
 from hyperloom.measure.long_context.staging import cache_root
 from hyperloom.measure.runner.cache_build import CacheBuildError
 from hyperloom.measure.stack_identity import StackIdentity
-from hyperloom.orchestrator.state.base_launch import frozen_base
+from hyperloom.launch.session_base import frozen_base
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom_multibranch import cli
 from hyperloom_multibranch import cli_options

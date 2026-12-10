@@ -41,7 +41,7 @@ from hyperloom_multibranch.contracts.repo import RebasedPatch, ReplacedPatch, Re
 from hyperloom_multibranch.contracts.toolbox import QueueState
 from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.blackboard.knowledge.recipe_writeback import FinalRecipe
-from hyperloom.inference_optimizer.session.base_launch import write_base_launch
+from hyperloom.launch.session_base import write_base_launch
 from hyperloom_multibranch.blackboard.knowledge.tests.fakes import FakeRecipeStore
 from hyperloom_multibranch.blackboard.knowledge.tests.test_breakdown import frozen_base_launch
 from hyperloom_multibranch.blackboard.knowledge.tests.test_recipe_writeback import final

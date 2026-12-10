@@ -13,7 +13,7 @@ import pytest
 
 from hyperloom.common.launch_credentials import redact_credential_env
 from hyperloom.inference_optimizer.cli import base_launch as cli_base_launch
-from hyperloom.orchestrator.state.base_launch import FrozenBase
+from hyperloom.launch.session_base import FrozenBase
 from hyperloom_multibranch.scheduling.session_base import freeze_session_base
 from hyperloom_multibranch.scheduling.settings import KernelOptimizer, Workload as SessionWorkload
 from inference_suite import INFERENCEX_CLIENT_COMMIT

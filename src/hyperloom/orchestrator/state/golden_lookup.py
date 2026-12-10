@@ -10,10 +10,9 @@ from pathlib import Path
 
 from inference_suite import GoldenLookupError, SourceGolden, candidate_golden
 
+from hyperloom.launch.session_base import frozen_base
 from hyperloom.rounds.spec_decode_golden import GoldenLookup
 from hyperloom.rounds.suite.rounds import staged_tool_cache
-
-from .base_launch import frozen_base
 
 
 def session_golden_lookup(session_dir: Path | None, framework: str) -> GoldenLookup:

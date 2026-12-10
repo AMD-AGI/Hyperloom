@@ -9,7 +9,7 @@ import pytest
 import yaml
 
 from hyperloom.rounds.workload import workload_envs as we
-from hyperloom.orchestrator.state.base_launch import ServerBase
+from hyperloom.launch.session_base import ServerBase
 
 # Env names that leak process state into the materialized YAML.
 _LEAKY_ENV = (

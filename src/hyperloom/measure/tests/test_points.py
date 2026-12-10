@@ -56,8 +56,8 @@ from hyperloom.rounds.suite.config import suite_config
 from hyperloom.rounds.agentx_point import enable_profile
 from hyperloom.orchestrator.actions.executors.tests.test_suite_accuracy_round import _agentx_base
 from hyperloom.rounds.tests.test_suite_config import _settings
-from hyperloom.orchestrator.state.base_launch import server_base
-from hyperloom.orchestrator.state.tests._session_base import freeze_base
+from hyperloom.launch.session_base import server_base
+from hyperloom.launch.tests._session_base import freeze_base
 from inference_suite.contracts import SourcePointLaunch
 
 SERVER_ARGS = "--max-running-requests 77 --enable-dp-attention"

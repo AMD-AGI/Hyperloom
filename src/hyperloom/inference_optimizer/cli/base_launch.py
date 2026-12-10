@@ -52,7 +52,7 @@ from inference_suite.contracts import BaseLaunch, BaseLaunchError, LaunchModel, 
 from hyperloom.frameworks.framework_paths import operator_benchmark_script
 from hyperloom.frameworks.framework_registry import is_scriptable
 from hyperloom.model_facts.model_config_utils import load_model_config_dict
-from ..session.base_launch import write_base_launch
+from hyperloom.launch.session_base import write_base_launch
 
 _HTTP_OK = 200
 _QWEN35_HYBRID_ARCHS = ("Qwen3_5ForConditionalGeneration", "Qwen3_5MoeForConditionalGeneration")

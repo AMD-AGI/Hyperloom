@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The orchestrator reads the session's base launch only through ``frozen_session_base``, which checks its digest."""
+"""The session's base launch is read through ``frozen_base``, which checks its digest and its client's pin."""
 
 from __future__ import annotations
 
@@ -12,9 +12,9 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.inference_optimizer.session.base_launch import BASE_LAUNCH_FILE
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
-from hyperloom.orchestrator.state.base_launch import (
+from hyperloom.launch.session_base import (
+    BASE_LAUNCH_FILE,
     BaseLaunchMismatch,
     FrozenBase,
     ServerBase,
@@ -29,7 +29,7 @@ from inference_suite.contracts import ClientLaunch, GoldenAcceptance, GoldenCurv
 
 from ._session_base import freeze_base, freeze_session_base, session_base
 
-_SRC = Path(__file__).resolve().parents[4]
+_SRC = Path(__file__).resolve().parents[3]
 _REFERENCE_FIELDS = {"reference_server_args", "reference_envs", "reference_launch_controls", "reference_model"}
 
 
@@ -74,11 +74,8 @@ def test_no_module_reads_the_reference_fields():
     assert offenders == []
 
 
-def test_only_the_state_reader_reads_the_frozen_file_besides_the_banner_printing_its_warnings():
-    assert _users("read_base_launch") == {
-        Path("hyperloom/orchestrator/state/base_launch.py"),
-        Path("hyperloom/inference_optimizer/cli/lineup_banners.py"),
-    }
+def test_only_the_banner_printing_its_warnings_reads_the_frozen_file_without_its_digest_check():
+    assert _users("read_base_launch") == {Path("hyperloom/inference_optimizer/cli/lineup_banners.py")}
 
 
 @pytest.fixture

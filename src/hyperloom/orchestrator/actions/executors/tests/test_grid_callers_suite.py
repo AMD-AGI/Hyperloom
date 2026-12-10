@@ -57,7 +57,7 @@ from hyperloom.orchestrator.rehearsal.scenario import ScenarioError
 from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.state.task_registry import Task
-from hyperloom.orchestrator.state.tests._session_base import freeze_base, session_base
+from hyperloom.launch.tests._session_base import freeze_base, session_base
 from inference_suite.contracts import FailedStep, LifecycleMode, Workload, WorkloadKind
 from inference_suite.tests.test_compose import _launch
 

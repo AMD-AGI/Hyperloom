@@ -331,7 +331,7 @@ def _fw_args(materialized: Path, env_name: str = "EXTRA_VLLM_ARGS") -> str:
 
 def _seed_reference(tmp_path, monkeypatch, *, server_args: str = "", envs: dict | None = None) -> None:
     """Pin a session whose frozen base launch carries the reference recipe."""
-    from hyperloom.orchestrator.state.tests._session_base import freeze_session_base
+    from hyperloom.launch.tests._session_base import freeze_session_base
 
     sd = tmp_path / "session"
     sd.mkdir(parents=True, exist_ok=True)
