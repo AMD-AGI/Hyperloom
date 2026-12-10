@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from hyperloom_multibranch.specialist import agent_onboarding
-from hyperloom_multibranch.specialist.agent_manifest import AgentManifest, KeepSignal
+from hyperloom_multibranch.specialist.agent_manifest import AgentManifest, ConfigSource, KeepSignal
 from hyperloom_multibranch.specialist.agent_onboard import cli_onboard
 from hyperloom_multibranch.specialist.agent_onboarding import (
     ATTEMPTS,
@@ -190,6 +190,15 @@ async def test_a_geak_checkout_whose_runner_declares_another_result_schema_is_on
     assert ready.manifest == AgentManifest.read(json.loads(_manifest().split("```json\n")[1].split("\n```")[0]))
     assert "declares result schema 3, not the result schema 2" in caplog.text
     assert "This checkout is GEAK" not in onboard.prompts[0]
+
+
+async def test_a_config_source_s_unsplit_words_are_mb_s_to_name_not_the_onboarding_model_s(tmp_path: Path) -> None:
+    source = {"path": "run/config.json", "server_args": "args", "envs": "envs", "unparsed": "unsplit"}
+    sandbox, onboard = Sandbox([Process(None)], keep="run/session.json"), Onboarder([_manifest(config_source=source)])
+
+    ready = await make_ready(str(_agent_repo(tmp_path)), SPEC, tmp_path / "agent", _setup(sandbox, onboard))
+
+    assert ready.manifest.config_source == ConfigSource("run/config.json", "args", "envs")
 
 
 async def test_each_failed_attempt_reaches_the_next_prompt_and_three_give_up(tmp_path: Path) -> None:

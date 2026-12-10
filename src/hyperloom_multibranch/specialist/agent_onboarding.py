@@ -284,7 +284,7 @@ async def _attempt(
         interface = geak_prompt(spec, checkout) if geak else ""
         answer = await setup.onboard(checkout, onboarding_prompt(spec, fetched, failures, interface))
         try:
-            manifest = AgentManifest.read(_json_object(answer))
+            manifest = _answered(_json_object(answer))
         except (ManifestError, ValueError) as error:
             raise AttemptFailed(f"the manifest: {error}") from error
         if geak:
@@ -559,6 +559,15 @@ def agent_env(agent_dir: Path) -> dict[str, str]:
     make_shared_dirs(shim.parent)
     write_shared_text(shim, DOCKER_SHIM, mode=_SHIM_MODE)
     return {"PATH": f"{shim.parent}{os.pathsep}{os.environ.get('PATH', '')}"}
+
+
+def _answered(document: object) -> AgentManifest:
+    """The manifest the onboarding model answered with, without what only MB sets: its config source's ``unparsed``."""
+
+    manifest = AgentManifest.read(document)
+    if manifest.config_source is None:
+        return manifest
+    return replace(manifest, config_source=replace(manifest.config_source, unparsed=""))
 
 
 def _json_object(answer: str) -> object:
