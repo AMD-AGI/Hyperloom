@@ -274,6 +274,9 @@ case "$MODE" in
   *) echo "HL_MODE must be perf, loss, profile, kernel_check, run, gemm_tune, memory, projection, smoke or netcheck, got $MODE" >&2; exit 2 ;;
 esac
 # shellcheck disable=SC2206
+# The profiler runs only in the profile mode: a recipe that profiles some steps (the MI355X GPT-OSS-120B one does)
+# would otherwise slow the steps it measures and write a trace on every run.
+if [ "$MODE" != profile ]; then MODE_ARGS+=(--profile false); fi
 MODE_ARGS=(${HL_SCALE_ARGS:-} "${MODE_ARGS[@]}")
 
 # A run whose log stays silent for HL_STALL_SECONDS (default 20 minutes) is hung: every rank is sent SIGABRT, on
