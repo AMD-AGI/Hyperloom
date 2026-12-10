@@ -957,6 +957,29 @@ def test_baremetal_triton_pin_is_advisory_when_installing_nothing(tmp_path: Path
     assert (res.returncode != 0) is fails, res.stderr
 
 
+def test_baremetal_preflight_accepts_an_image_with_amd_smi_and_no_rocm_smi(tmp_path: Path):
+    """The ROCm 10.1 vLLM image ships amd-smi and no rocm-smi; Phase 1 must not stop on the missing rocm-smi."""
+    res = _drive_installer(
+        tmp_path,
+        importable={"vllm", "triton", "aiter"},
+        dotenv=tmp_path / ".env",
+        install_framework="none",
+        body="\n".join(
+            [
+                'command() { if [ "$1" = -v ] && [ "$2" = rocm-smi ]; then return 1; fi; builtin command "$@"; }',
+                "amd-smi() { printf 'MARKET_NAME: AMD Instinct MI355X\\nTARGET_GRAPHICS_VERSION: gfx950\\n'; }",
+                "check_torch_rocm_shared_libs() { :; }",
+                "check_rocm_toolchain_alignment() { :; }",
+                "check_torch_triton_alignment() { :; }",
+                "base_preflight",
+            ]
+        ),
+    )
+
+    assert res.returncode == 0, res.stderr
+    assert "rocm-smi not found" not in res.stdout + res.stderr
+
+
 @pytest.mark.parametrize(
     ("asic", "line"),
     [

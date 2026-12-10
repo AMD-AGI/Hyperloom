@@ -713,6 +713,21 @@ it.
   Each card's static block in `power.json` names the file read as
   `power_channel`; an `_average` reading is smoothed by the firmware.
 
+- **The validated vLLM stack is 0.35.0 (ROCm 10.1 docker image and source
+  build).** The recommended image is
+  `docker.io/vllm/vllm-openai-rocm:v0.35.0-rocm101` (docs, examples,
+  `models.tsv` and the installer hint), and the bare-metal defaults are
+  `VLLM_VERSION=0.35.0` with `VLLM_SOURCE_REF` at the `v0.35.0` release
+  commit. vLLM 0.35.0 publishes only a ROCm 10.1 wheel, so the ROCm 7.2.x wheel
+  route still stops before any change. Upgrade note: move from
+  `v0.34.0-rocm100` to `v0.35.0-rocm101`, and drop `--disable-cascade-attn`,
+  `--disable-eagle-block-drop`, `--disable-lookahead-block-hashes`,
+  `--indexer-tp-shard-min-rows`, `--log-config-file`, `--mamba-cache-mode` and
+  `--simple-cpu-offload-num-blocks` from the vLLM server args you pass: 0.35.0
+  removed them. The ROCm 10.1 image ships `amd-smi` and no
+  `rocm-smi`, so the bare-metal installer's base preflight now accepts either
+  tool as the ROCm marker instead of stopping with "base preflight failed".
+
 ## Hyperloom 1.2.1 release
 
 ### Release notes
