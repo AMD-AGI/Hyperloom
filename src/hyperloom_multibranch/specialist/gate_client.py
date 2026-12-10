@@ -26,6 +26,7 @@ import yaml
 
 import inference_suite
 from hyperloom.common.benchmark_config import is_agentx
+from hyperloom.common.round_measurement import agentx_report_field
 from hyperloom.rounds.suite.rounds import external_agentx_config, staged_tool_cache
 from hyperloom.rounds.suite.config import fixed_workload
 from hyperloom_common.shared_storage import make_shared_dirs, write_shared_text
@@ -36,9 +37,11 @@ from inference_suite import (
     client_argv,
     fixed_client_env,
     inferencex_root,
+    result_key,
     warmup_pass,
 )
 from inference_suite.contracts import FixedWorkload, SuiteConfig
+from inference_suite.contracts.layout import REPORT_FILE
 
 #: What the gate's fixed client runs under: the image's interpreter.
 PYTHON = "python3"
@@ -50,12 +53,24 @@ HOST = "0.0.0.0"
 CONFIG_SUFFIX = ".config.yaml"
 
 
+@dataclass(frozen=True)
+class MetricReading:
+    """Where a measurement by the gate's client holds a metric: the dotted ``field`` of ``file``, in its result
+    directory."""
+
+    file: str
+    field: str
+
+
 class GateClient(Protocol):
     """The gate's client for an agent."""
 
     @property
     def seconds(self) -> float:
         """How long one measurement may take; ``0`` when the agent's own cap bounds it."""
+
+    def reading(self, metric: str) -> MetricReading:
+        """Where a measurement's result holds the gate's ``metric``."""
 
     def stage(self, port: int, result_dir: Path) -> str:
         """Write what measuring a server on ``port`` as the gate does needs, and return the shell command that measures
@@ -74,6 +89,9 @@ class FixedGateClient:
     @property
     def seconds(self) -> float:
         return 0.0
+
+    def reading(self, metric: str) -> MetricReading:
+        return MetricReading(RESULT_FILE, result_key(metric))
 
     def stage(self, port: int, result_dir: Path) -> str:
         """The shell command; it needs nothing written."""
@@ -96,6 +114,9 @@ class AgentxGateClient:
     @property
     def seconds(self) -> float:
         return self.config.deadlines.round_sec
+
+    def reading(self, metric: str) -> MetricReading:
+        return MetricReading(REPORT_FILE, agentx_report_field(metric))
 
     def stage(self, port: int, result_dir: Path) -> str:
         """Write the round's config for a server on ``port`` beside ``result_dir``, the round's run directory, and
@@ -132,4 +153,4 @@ def read_gate_client(canonical: Path, session_dir: Path, timeout_sec: float) -> 
     return AgentxGateClient(external_agentx_config(session_dir, document, url, session_dir, timeout_sec))
 
 
-__all__ = ["AgentxGateClient", "FixedGateClient", "GateClient", "read_gate_client"]
+__all__ = ["AgentxGateClient", "FixedGateClient", "GateClient", "MetricReading", "read_gate_client"]

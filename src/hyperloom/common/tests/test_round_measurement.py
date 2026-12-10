@@ -5,10 +5,18 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from hyperloom.common.gain_math import AGENTX_ERROR_RATE_THRESHOLD_PCT
-from hyperloom.common.round_measurement import AGENTX_CONTEXT_OVERFLOW_SKIPPED, LATENCY_SOURCE, round_measurement
+from hyperloom.common.agentx_objective import AgentXObjective
+from hyperloom.common.round_measurement import (
+    AGENTX_CONTEXT_OVERFLOW_SKIPPED,
+    LATENCY_SOURCE,
+    agentx_report_field,
+    round_measurement,
+)
 from hyperloom.rounds.benchmark_result import is_valid_measurement
 from inference_suite.contracts import (
     FIXED_METRIC_KEYS,
@@ -132,6 +140,17 @@ def test_an_agentx_round_maps_its_throughput_and_latency_in_milliseconds() -> No
     assert measurement["workload_identity"] == report.workload_digest
     assert measurement["valid_measurement"] is True
     assert measurement["round_succeeded"] is True
+
+
+@pytest.mark.parametrize("objective", list(AgentXObjective))
+def test_the_report_field_of_each_agentx_objective_holds_what_the_measurement_reads(
+    objective: AgentXObjective,
+) -> None:
+    report = _agentx()
+    document: Any = report.to_document()
+    for name in agentx_report_field(objective.metric).split("."):
+        document = document[name]
+    assert document == round_measurement(report, None)[objective.metric]
 
 
 def test_the_agentx_error_rate_leaves_warmup_drops_out() -> None:
