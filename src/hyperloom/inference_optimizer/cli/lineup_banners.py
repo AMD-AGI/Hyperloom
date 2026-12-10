@@ -9,7 +9,7 @@ import argparse
 import sys
 
 from ..session.base_launch import read_base_launch
-from ..session.paths import session_dir
+from hyperloom.common.workspace import session_dir
 
 
 def print_lineup_banners(args: argparse.Namespace, *, no_kernel: bool, no_framework_agent: bool) -> None:

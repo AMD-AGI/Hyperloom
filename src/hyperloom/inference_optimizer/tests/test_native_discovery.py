@@ -18,7 +18,7 @@ from hyperloom.common.tests.handed_names import (
     pull_requests_named,
     server_options_named,
 )
-from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
+from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 from hyperloom.inference_optimizer.session.session_paths import runs_root
 from hyperloom.orchestrator.prompts import native_server_blocks
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, publish_card

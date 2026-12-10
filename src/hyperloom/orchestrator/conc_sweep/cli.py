@@ -30,7 +30,7 @@ from hyperloom.inference_optimizer.cli.session_setup import read_session_card
 from hyperloom.inference_optimizer.framework_registry import SESSION_FRAMEWORK_ENV
 from hyperloom.inference_optimizer.session.lock import SessionAlreadyRunning, SessionLock
 from hyperloom.inference_optimizer.session.manifest import load_manifest
-from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
+from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 from hyperloom.rounds.cancel_channel import CancelScope, use_cancel_scope
 from hyperloom.orchestrator.state.shared_state import SharedState
 

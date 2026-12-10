@@ -99,7 +99,8 @@ from hyperloom.orchestrator.prompts.prompt_builder import (
 from hyperloom.inference_optimizer.breakdown.stop_reasons import ABORTED_STOP_REASONS, SUPERVISOR_RESTART_REASON
 
 from ..session.lock import SessionAlreadyRunning, SessionLock, SessionLockPathError
-from ..session.paths import ENV_USER_DATA_PATH, asset_system_prompts_dir, make_session_dir
+from ..session.paths import asset_system_prompts_dir, make_session_dir
+from hyperloom.common.workspace import ENV_USER_DATA_PATH
 
 
 log = logging.getLogger("hyperloom.inference_optimizer.cli")

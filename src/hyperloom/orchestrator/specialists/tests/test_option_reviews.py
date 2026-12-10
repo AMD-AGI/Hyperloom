@@ -14,7 +14,7 @@ import pytest
 
 from hyperloom.common.tests.handed_names import knob_words_named, pull_requests_named, server_options_named
 from hyperloom.inference_optimizer.native_builds import OptionVerdict
-from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
+from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 from hyperloom.measure.runner.native.server_options import build_inventory, write_inventory
 from hyperloom.orchestrator.prompts.specialist_prompt_builder import build_specialist_prompts
 from hyperloom.orchestrator.specialists import option_reviews, runner as sr

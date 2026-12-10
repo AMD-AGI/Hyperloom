@@ -59,7 +59,8 @@ from hyperloom.common.workload_defaults import (
     DEFAULT_ISL,
     DEFAULT_OSL,
 )
-from hyperloom.inference_optimizer.session.paths import asset_root, session_dir
+from hyperloom.inference_optimizer.session.paths import asset_root
+from hyperloom.common.workspace import session_dir
 from hyperloom.inference_optimizer.framework_paths import ENV_FLYDSL_EXTRA_SOURCE_DIRS, flydsl_extra_source_dirs
 from hyperloom.inference_optimizer.grid_server_args import (
     WorkloadTokenWindow,

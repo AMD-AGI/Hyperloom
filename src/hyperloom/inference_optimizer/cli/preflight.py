@@ -66,7 +66,7 @@ from hyperloom.common.preflight.credentials import (
     write_claude_config,
     validate_credentials,
 )
-from ..session.paths import (
+from hyperloom.common.workspace import (
     ENV_USER_DATA_PATH,
     default_workspace_root as _default_workspace_root,
     session_dir as _session_dir_resolve,

@@ -12,6 +12,7 @@ import pytest
 
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 from hyperloom.inference_optimizer.session import paths
+from hyperloom.common.workspace import ENV_USER_DATA_PATH
 from hyperloom.orchestrator.bus.resource_lock import SqliteLeaseBackend
 from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
 from hyperloom.orchestrator.loop.coordinator import Coordinator
@@ -27,7 +28,7 @@ _ROUND_RULE = "enablement_round_in_flight"
 
 
 def _runner(tmp_path: Path, monkeypatch) -> SubAgentRunner:
-    monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path))
+    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path))
     sd = paths.make_session_dir()
     db = SqliteConnection(tmp_path / "coord.db")
     sub = SubAgentRunner(

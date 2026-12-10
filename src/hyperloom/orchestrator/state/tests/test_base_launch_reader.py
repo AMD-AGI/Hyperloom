@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.inference_optimizer.session.base_launch import BASE_LAUNCH_FILE
-from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
+from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 from hyperloom.orchestrator.state.base_launch import (
     BaseLaunchMismatch,
     FrozenBase,

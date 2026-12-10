@@ -72,8 +72,8 @@ credentials, so it is kept on the container's own disk, never under `$USER_DATA_
 
 | Concept | Env / helper | Meaning |
 |---|---|---|
-| Workspace root | ``$USER_DATA_PATH`` → ``session.paths.workspace_root()`` | Shared ``runtime/`` + ``logs/`` and parent of all sessions |
-| Session dir | ``$INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR`` → ``session.paths.session_dir()`` | Per-run directory containing ``manifest.json`` / ``state.json`` / ``storage/coordinator.db`` |
+| Workspace root | ``$USER_DATA_PATH`` → ``hyperloom.common.workspace.workspace_root()`` | Shared ``runtime/`` + ``logs/`` and parent of all sessions |
+| Session dir | ``$INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR`` → ``hyperloom.common.workspace.session_dir()`` | Per-run directory containing ``manifest.json`` / ``state.json`` / ``storage/coordinator.db`` |
 
 **Launcher rule:** do not hand-build, create, delete, or repair paths
 under ``$USER_DATA_PATH/runtime/``.
