@@ -138,6 +138,12 @@ the deadline moved by the time it was down and by those N hours. It logs the dea
 EXPLORE no time. It is refused, holds the lock and archives as ``final-only`` does, and is refused too as
 :func:`resumable_run` says. Either, and ``conc-sweep SESSION_DIR``, is refused, exit 1, before it tests anything, when
 the image pinned now is not the one the session's root was committed on.
+
+``enablement`` runs no session: it takes ``run``'s workload and base launch options, ``--max-hours`` and ``--out DIR``,
+tries the combo's baseline on this machine's cards, repairs it one round at a time when it does not pass
+(:mod:`~hyperloom_multibranch.enablement`), and leaves ``DIR/handover``. It exits 0 when the combo is enabled and
+:data:`EXIT_FAILED` when it is not; any other option of ``run`` is a usage error, and a ``DIR`` another run holds is
+:data:`EXIT_BUSY`.
 """
 
 from __future__ import annotations
@@ -168,12 +174,14 @@ from hyperloom.measure.runner.cache_build import CacheBuildError
 from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeClient
 from hyperloom_multibranch.cli_options import (
     CONC_SWEEP_COMMAND,
+    ENABLEMENT_COMMAND,
     ENCODING,
     FINAL_ONLY_COMMAND,
     HOSTED_COMMAND,
     HOSTED_MEASUREMENT,
     PROG,
     build_parser,
+    enablement_settings,
     refuse_options_beside_resume,
     settings_from,
 )
@@ -355,7 +363,7 @@ async def _run_session(
     session = Session(settings, peer_factory, host, services)
     outcome = await session.run(None if grant is None else grant.explore_cap)
     if _sweeps_after(settings, outcome):
-        with _session_lock(layout) as held:
+        with _lock_file(layout.final_only_lock) as held:
             if held:
                 end = None if grant is None else grant.tests_end_by
                 await sweep_closed(layout, settings, peer_factory, services, end)
@@ -404,7 +412,7 @@ def conc_sweep(
     """``conc-sweep SESSION_DIR``: :func:`sweep_closed` under the session's lock file, with ``announce`` called once
     it is held; 0 once the sweep settled, :data:`EXIT_BUSY` when another run holds the lock."""
 
-    with _session_lock(layout) as held:
+    with _lock_file(layout.final_only_lock) as held:
         if not held:
             return EXIT_BUSY
         announce(layout, settings.workload)
@@ -459,7 +467,7 @@ def _over_session(
     """Run ``leg`` over the session directory ``persisted`` was read from, holding the session's lock file while it
     works; a second run over the same directory is refused rather than left to write over the first one's report."""
 
-    with _session_lock(persisted.layout) as held:
+    with _lock_file(persisted.layout.final_only_lock) as held:
         if not held:
             return EXIT_BUSY
         announce(persisted.layout, persisted.settings.workload)
@@ -468,10 +476,9 @@ def _over_session(
 
 
 @contextlib.contextmanager
-def _session_lock(layout: SessionLayout) -> Iterator[bool]:
-    """Hold the session's lock file for the block, yielding whether it was free; a held one is named on stderr."""
+def _lock_file(lock: Path) -> Iterator[bool]:
+    """Hold the lock file ``lock`` for the block, yielding whether it was free; a held one is named on stderr."""
 
-    lock = layout.final_only_lock
     try:
         holder = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError:
@@ -764,13 +771,48 @@ def _announce_new(
     announce(layout, workload)
 
 
+def _enablement(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    """Run ``enablement`` on ``args``: exit code 2 for a usage error, :data:`EXIT_FAILED` when this machine cannot run
+    it or the combo is left not enabled, :data:`EXIT_BUSY` when another run holds its directory."""
+
+    from hyperloom_multibranch.enablement import command
+
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format=LOG_FORMAT)
+    try:
+        load_operator_env()
+        ready = command.prepared(enablement_settings(args))
+    except ValueError as exc:
+        parser.error(str(exc))
+    except (EnvironmentIncomplete, PeersUnavailable) as exc:
+        return _no_enablement(exc)
+    ready.out.mkdir(parents=True, exist_ok=True)
+    with _lock_file(ready.out / command.LOCK_FILE) as held:
+        if not held:
+            return EXIT_BUSY
+        try:
+            return command.run(ready, args.launch_info_file)
+        except (EnvironmentIncomplete, PeersUnavailable) as exc:
+            return _no_enablement(exc)
+
+
+def _no_enablement(exc: Exception) -> int:
+    print(f"{PROG}: cannot run an enablement, {exc}", file=sys.stderr)
+    return EXIT_FAILED
+
+
+#: The commands that run no session on the options of ``run``, each on the parsed command line and its parser.
+_OTHER_COMMANDS: dict[str, Callable[[argparse.Namespace, argparse.ArgumentParser], int]] = {
+    HOSTED_COMMAND: lambda args, parser: hosted_run(),
+    "review": lambda args, parser: review.main(args),
+    ENABLEMENT_COMMAND: _enablement,
+}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.command == HOSTED_COMMAND:
-        return hosted_run()
-    if args.command == "review":
-        return review.main(args)
+    if args.command in _OTHER_COMMANDS:
+        return _OTHER_COMMANDS[args.command](args, parser)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format=LOG_FORMAT)
     persisted = grant = swept = pinned = None
     try:

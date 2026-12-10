@@ -310,10 +310,74 @@ type = layers
 # Each module implements the protocols contracts declares for its peers, so the contracts sit below all of them.
 # A parenthesised layer is optional: it is not on main yet.
 layers =
-    hyperloom_multibranch.cli : hyperloom_multibranch.scheduling : (hyperloom_multibranch.specialist) : (hyperloom_multibranch.blackboard) : (hyperloom_multibranch.rulegate) : (hyperloom_multibranch.repo) : (hyperloom_multibranch.toolbox)
+    hyperloom_multibranch.cli : hyperloom_multibranch.enablement : hyperloom_multibranch.scheduling : (hyperloom_multibranch.specialist) : (hyperloom_multibranch.blackboard) : (hyperloom_multibranch.rulegate) : (hyperloom_multibranch.repo) : (hyperloom_multibranch.toolbox)
     hyperloom_multibranch.frameworks
     hyperloom_multibranch.contracts
 
+
+[importlinter:contract:enablement-no-coordinator]
+name = the enablement command and the bring-up library under it do not load the Coordinator
+type = forbidden
+# Baseline: the imports of an optimizer module that reaches the Coordinator, from the modules the command stands on
+# that outlive the optimizer. The list may only shrink: an import that is removed must also be deleted here.
+source_modules =
+    hyperloom_multibranch.enablement
+    hyperloom.bringup
+forbidden_modules =
+    hyperloom.orchestrator.loop
+    hyperloom.orchestrator.phases
+    hyperloom.orchestrator.state.shared_state
+    hyperloom.orchestrator.bus
+    hyperloom.orchestrator.collaborator
+    hyperloom.orchestrator.enablement.lane
+    hyperloom.inference_optimizer.cli
+ignore_imports =
+    hyperloom.**.tests.** -> **
+    hyperloom_multibranch.**.tests.** -> **
+    hyperloom.measure.accuracy -> hyperloom.orchestrator.actions.executors
+    hyperloom.measure.checkpoint -> hyperloom.orchestrator.actions.executors
+    hyperloom.measure.fake_gain -> hyperloom.orchestrator.actions.executors
+    hyperloom.measure.farm -> hyperloom.orchestrator.actions.executors.agentx_point
+    hyperloom.measure.local -> hyperloom.orchestrator.actions.executors
+    hyperloom.measure.local -> hyperloom.orchestrator.state.base_launch
+    hyperloom.measure.local_outcome -> hyperloom.orchestrator.actions.executors
+    hyperloom.measure.points -> hyperloom.orchestrator.actions.executors
+    hyperloom.measure.points -> hyperloom.orchestrator.actions.executors.agentx_point
+    hyperloom.measure.points -> hyperloom.orchestrator.state.base_launch
+    hyperloom.measure.runner.native.session_options -> hyperloom.orchestrator.state.base_launch
+    hyperloom_multibranch.blackboard.knowledge.recipe_kb -> hyperloom.orchestrator.knowledge.remote_recipe.models
+    hyperloom_multibranch.blackboard.knowledge.recipe_writeback -> hyperloom.orchestrator.knowledge.remote_recipe
+    hyperloom_multibranch.blackboard.knowledge.recipe_writeback -> hyperloom.orchestrator.knowledge.remote_recipe.client
+    hyperloom_multibranch.blackboard.knowledge.recipe_writeback -> hyperloom.orchestrator.knowledge.remote_recipe.models
+    hyperloom_multibranch.blackboard.knowledge.recipe_writeback -> hyperloom.orchestrator.knowledge.remote_recipe.values
+    hyperloom_multibranch.blackboard.knowledge.warm_start -> hyperloom.orchestrator.knowledge.remote_recipe.client
+    hyperloom_multibranch.blackboard.knowledge.warm_start -> hyperloom.orchestrator.knowledge.remote_recipe.models
+    hyperloom_multibranch.blackboard.knowledge.warm_start -> hyperloom.orchestrator.knowledge.remote_recipe.values
+    hyperloom_multibranch.enablement.bench -> hyperloom.orchestrator.specialists.agent_runner
+    hyperloom_multibranch.enablement.bench -> hyperloom.orchestrator.state.base_launch
+    hyperloom_multibranch.scheduling.local_peers -> hyperloom.inference_optimizer.cli.benchmark_config
+    hyperloom_multibranch.scheduling.local_peers -> hyperloom.orchestrator.actions.executors
+    hyperloom_multibranch.scheduling.local_peers -> hyperloom.orchestrator.specialists.agent_runner
+    hyperloom_multibranch.scheduling.local_peers -> hyperloom.orchestrator.specialists.model_dirs
+    hyperloom_multibranch.scheduling.local_peers -> hyperloom.orchestrator.state.base_launch
+    hyperloom_multibranch.scheduling.session_base -> hyperloom.inference_optimizer.cli.base_launch
+    hyperloom_multibranch.scheduling.session_base -> hyperloom.orchestrator.state.base_launch
+    hyperloom_multibranch.scheduling.session_environment -> hyperloom.orchestrator.knowledge.remote_recipe.client
+    hyperloom_multibranch.specialist.agent_session -> hyperloom.orchestrator.specialists.agent_runner
+    hyperloom_multibranch.specialist.agent_sessions -> hyperloom.orchestrator.actions.executors
+    hyperloom_multibranch.specialist.backends.codex -> hyperloom.orchestrator.specialists.agent_runner
+    hyperloom_multibranch.specialist.component_agent -> hyperloom.orchestrator.state.base_launch
+    hyperloom_multibranch.specialist.gate_client -> hyperloom.orchestrator.actions.executors
+    hyperloom_multibranch.specialist.prompts -> hyperloom.orchestrator.actions.executors
+    hyperloom_multibranch.specialist.prompts -> hyperloom.orchestrator.prompts.specialist_prompt_builder
+    hyperloom_multibranch.toolbox.hosted_executor -> hyperloom.orchestrator.actions.executors
+    hyperloom_multibranch.toolbox.hosted_executor -> hyperloom.orchestrator.state.base_launch
+    hyperloom_multibranch.toolbox.local_hosted -> hyperloom.orchestrator.actions.executors
+    hyperloom_multibranch.toolbox.resume_guard -> hyperloom.orchestrator.state.base_launch
+    hyperloom_multibranch.toolbox.tools.base -> hyperloom.orchestrator.actions.executors
+    hyperloom_multibranch.toolbox.tools.baseline_lengths -> hyperloom.orchestrator.actions.executors
+    hyperloom_multibranch.toolbox.tools.executor_tool -> hyperloom.orchestrator.state.shared_state
+unmatched_ignore_imports_alerting = error
 
 [importlinter:contract:kf-public-interfaces]
 name = hyperloom uses kernelforge only through its package interfaces

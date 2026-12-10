@@ -48,6 +48,21 @@ it.
   completed, and found no workload or framework block to group sessions by. A
   second stop signal can still cut CLOSE short after the breakdown is written,
   so `MB-report.json` stays authoritative for how CLOSE ended.
+- **`hyperloom enablement` repairs a combo whose baseline does not serve, without an optimize session.** The new
+  command (`hyperloom-multibranch enablement`) measures the baseline once on this machine's cards and, when the
+  server does not serve or its answers fail the accuracy floor, repairs it one round at a time: one specialist
+  session per round, whose flags, environment variables, source patches, installs and whole files are tested and
+  kept when the combo serves or stops at a deeper failure. It leaves `<out>/handover/verdict.json` on every run and,
+  for an enabled combo, `base_launch.json` for `hyperloom run --reference-script` and the accepted patches by
+  component; it exits 0 only when the combo is enabled. Before, a combo could be repaired only inside a `hyperloom
+  optimize` session, and a multi-branch session whose baseline failed ended in PRELUDE with nothing to repair it.
+  The command carries out no request for another framework version or a compiled build, opens no session breakdown
+  and resumes nothing. See
+  [Repairing a combo first](how-to/run-multibranch.md#repairing-a-combo-first-hyperloom-enablement).
+- **The enablement specialist is no longer told to request a runtime or a build.** The enablement mandate drops the
+  guidance for `needs_runtime` and `needs_targeted_build`, for `hyperloom optimize --enablement` too, which shares
+  it: a session still carries out such a request and still escalates a compiled-code failure to a build by itself,
+  but its specialist is no longer prompted to ask for either.
 - **An enablement writes the repaired launch as a record `--reference-script` takes, and its kept patches by
   component.** A session whose enablement lane ends on a combo that boots writes
   `reports/enablement/handover/base_launch.json`, the launch its baseline was measured with, and
