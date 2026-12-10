@@ -72,9 +72,7 @@
   });
 
   const pods = $derived(podStarts(view.run, tick));
-  const points = $derived(
-    activityPoints(view.timeline, pods, [store.streams.event, store.streams.llm_call, store.streams.metrics]),
-  );
+  const points = $derived(activityPoints(view.timeline, pods, [store.streams.event, store.streams.llm_call]));
   const r = $derived(range.current);
   const sc = $derived(tlScale(r.t0, r.t1, W, gapsOn ? idleGaps(points, r.t0, r.t1, tick) : []));
   const ticks = $derived(axisTicks(r, W, sc));
