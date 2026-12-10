@@ -17,7 +17,7 @@ from TraceLens.Agent.Analysis.utils.arch_utils import _collect_arch_jsons
 
 from hyperloom_common.gpu_card import PEAK_PRECISIONS, GpuCard, session_card
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES, effective_devices, parse_device_list
-from hyperloom.inference_optimizer.session.paths import tracelens_arch_json
+from hyperloom.common.dep_checkouts import tracelens_arch_json
 
 try:
     import torch

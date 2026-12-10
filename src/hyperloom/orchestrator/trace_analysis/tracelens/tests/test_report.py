@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import subprocess
 import sys
@@ -21,6 +22,23 @@ def test_the_report_is_off_by_default(monkeypatch) -> None:
     assert not tl.report_enabled()
     monkeypatch.setenv(tl.TRACELENS_REPORT_ENV, "on")
     assert tl.report_enabled()
+
+
+def test_the_report_runs_a_module_python_can_find(tmp_path) -> None:
+    """The analysis module is named, not imported, so a move of the package must still leave ``python -m`` a module."""
+    command = tl._command(tl.ReportRequest(tmp_path / "trace.json.gz", None, None), tmp_path, "MI300X", "non-llm")
+
+    assert importlib.util.find_spec(command[command.index("-m") + 1]) is not None
+
+
+def test_the_report_module_stays_light() -> None:
+    """The multi-branch trace tool imports the report up front, so it must not pull in an LLM client."""
+    heavy = {"httpx", "hyperloom_common.llm.llm_config"}
+    probe = f"import sys, {tl.__name__}; print(sorted(set(sys.modules) & {heavy!r}))"
+
+    loaded = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True).stdout.strip()
+
+    assert loaded == "[]"
 
 
 def test_a_missing_checkout_is_recorded_as_failed_with_the_fix(tmp_path, monkeypatch) -> None:

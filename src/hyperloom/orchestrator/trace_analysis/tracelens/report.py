@@ -27,7 +27,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from hyperloom.inference_optimizer.session import paths
+from hyperloom.common.dep_checkouts import tracelens_root
 from hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix import Workload
 from hyperloom_common.env import env_bool
 from hyperloom_common.gpu_card import board_label, session_card
@@ -65,7 +65,7 @@ def _write_status(report: Path, state: str, **fields: object) -> None:
 
 def _command(request: ReportRequest, report: Path, platform: str, route: str) -> list[str]:
     command = [sys.executable, "-m", _ANALYSIS_MODULE, "--trace-input", str(request.trace), "--session-id", "report"]
-    command += ["--workspace-path", str(report), "--route", route, "--tracelens-root", str(paths.tracelens_root())]
+    command += ["--workspace-path", str(report), "--route", route, "--tracelens-root", str(tracelens_root())]
     command += ["--target-platform", platform, "--arch-gpus", ""]
     for flag, value in (("--framework", request.framework), ("--model-name", request.model_name)):
         command += [flag, value] if value else []
@@ -80,8 +80,8 @@ def _unmet(platform: str, route: str) -> str:
     if route not in {r.value for r in AnalysisRoute}:
         # An unknown route is not taken as ``agent``: that could turn a no-model request into a paid model session.
         return f"{ROUTE_ENV}={route!r} names no route: {', '.join(r.value for r in AnalysisRoute)}"
-    if not paths.tracelens_root().is_dir():
-        return f"no TraceLens checkout at {paths.tracelens_root()}: run assets/install.sh with {TRACELENS_REPORT_ENV}=1"
+    if not tracelens_root().is_dir():
+        return f"no TraceLens checkout at {tracelens_root()}: run assets/install.sh with {TRACELENS_REPORT_ENV}=1"
     return "" if platform else "the session published no GPU card, so the report has no target platform"
 
 
