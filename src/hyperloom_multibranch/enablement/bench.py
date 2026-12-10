@@ -88,7 +88,8 @@ Your message is the mandate for the failure the last test hit. How you work here
 
 - Your working directory is a git worktree of the source the server imports ({components}), with every repair kept
   so far applied. Edit the files there. The difference between the worktree and its head is taken as your patch,
-  one per component; write no patch file, and never edit the installed packages.
+  one per component; write no patch file, and never edit the installed packages. The source roots the mandate
+  lists are those installed packages: read them, and make the change in the worktree.
 - You have no GPU and start no server. When your session ends, your change is tested on the real server, and the
   next session is told what that test hit.
 - Nothing you install here reaches that test. Record an install in `setup_commands`; it is run for you before the

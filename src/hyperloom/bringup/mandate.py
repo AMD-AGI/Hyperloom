@@ -3,6 +3,10 @@
 
 """The authoring task handed to the enablement specialist.
 
+The mandate says what to repair and how to choose a repair. How a result is handed in (where a source edit goes, which
+file names it, who runs a recorded install) differs between the callers that render it, so each caller's own
+instructions say that and the mandate names no such mechanism.
+
 :func:`build_mandate` turns a framework/model and a :class:`.FailureSignature`
 into the task text: the failure, the source roots, the rung ladder and the
 patch invariants.
@@ -64,14 +68,14 @@ def _resolve_actual_root_hints(framework: str) -> list[str]:
 
 # Invariants every enablement deliverable must respect.
 ENABLEMENT_PATCH_INVARIANTS: tuple[str, ...] = (
-    "If the fix requires a source edit, the patch MUST be a valid unified diff "
-    "that applies cleanly (`git apply --check` must pass) against the live source "
-    "tree.  A serve-flag, env-var, or dependency-install fix requires no patch at "
-    "all — set ``patches_written: []`` and record the change in ``proposal_set`` "
-    "(for env/flag) or ``setup_commands`` (for installs).",
-    "Keep *source edits* under the source roots listed below; patching any other "
-    "path is outside this mandate. (Environment setup via ENVIRONMENT SETUP below "
-    "is separate and allowed.)",
+    "If the fix requires a source edit, it MUST apply cleanly to the source the "
+    "server imports; hand it in the way your instructions say a source change is "
+    "delivered. A serve-flag, env-var, or dependency-install fix requires no "
+    "source edit at all — record the change in ``proposal_set`` (for env/flag) "
+    "or ``setup_commands`` (for installs).",
+    "Keep *source edits* to the code of the source roots listed below; changing "
+    "any other code is outside this mandate. (Environment setup via ENVIRONMENT "
+    "SETUP below is separate and allowed.)",
     "Do NOT fabricate throughput/latency/accuracy numbers, and do NOT alter the "
     "eval dataset/task/metric/limit or the result parsing to inflate a score — the "
     "gate here is RUNNABILITY (server boots + minimal inference) or, for an "
@@ -84,22 +88,22 @@ ENABLEMENT_PATCH_INVARIANTS: tuple[str, ...] = (
     "If an upstream PR already implements the fix, adapt/backport it rather than authoring from scratch.",
 )
 
-# Environment-setup authorization: the specialist MAY run dependency/tool
-# installs during validation, and must record each verbatim in
-# ``specialist_done.setup_commands`` so integrate_patch can replay them.
+# Environment-setup authorization: a dependency or tool install is a valid
+# repair, recorded verbatim in ``specialist_done.setup_commands`` so the round
+# runs it before its test.
 ENABLEMENT_SETUP_GUIDANCE: tuple[str, ...] = (
-    "You MAY install missing/stale packages or CLI tools when that is what the "
+    "A missing/stale package or CLI tool MAY be installed when that is what the "
     "model needs to build or run — e.g. `pip install -U transformers`, "
     "`pip install <dep>`, `apt-get install -y gh`, `npm install -g <tool>`. Use "
     "non-interactive, version-pinned commands where possible.",
     "For EVERY install/setup command you rely on, record it VERBATIM in the "
     "`setup_commands` list of your final `specialist_done` (a JSON array of "
-    "shell strings). integrate_patch replays these (allowlisted) before applying "
-    "your patch and booting, so an install you depended on is reproduced rather "
-    "than lost after your session ends. An unrecorded install will NOT persist.",
+    "shell strings). The round runs these (allowlisted) before it tests your "
+    "change, so an install you depend on is there for the test. An unrecorded "
+    "install will NOT reach it.",
     "Keep setup commands minimal and deterministic (pin versions), non-"
     "interactive (`-y` / `--yes`), and limited to package/tool installation. "
-    "Replay validates every one against an install-only allowlist BEFORE "
+    "Every one is validated against an install-only allowlist BEFORE "
     "running any of them, and a single command that is not an install fails "
     "the whole round — carry anything else in a patch instead.",
     "Setup commands change the SHARED environment. Never install, upgrade or "
@@ -112,11 +116,10 @@ ENABLEMENT_SETUP_GUIDANCE: tuple[str, ...] = (
 
 # Serial-enablement progress contract. A brand-new architecture or a large
 # capability gap rarely becomes fully runnable inside a single budget window.
-# The integrate side REWARDS partial progress: a patch that only advances the
-# boot to a *new, deeper* failure is KEPT and stacked as a base for the next
-# round (see ``bringup.observe.round_advanced`` and ``integrate_patch``
-# ``status="advanced"``). Advancing the boot ONE step is therefore an explicit,
-# valid deliverable rather than grounds for returning an empty ``proposal_set``.
+# The gate REWARDS partial progress: a change that only advances the boot to a
+# *new, deeper* failure is KEPT and stacked as a base for the next round (see
+# ``bringup.observe.round_advanced``). Advancing the boot ONE step is therefore
+# an explicit, valid deliverable rather than grounds for returning nothing.
 ENABLEMENT_PROGRESS_GUIDANCE: tuple[str, ...] = (
     "INCREMENTAL PROGRESS IS A FIRST-CLASS DELIVERABLE. Enablement gaps are "
     "serial: clearing one boot failure usually reveals a deeper one. You do NOT "
@@ -127,13 +130,12 @@ ENABLEMENT_PROGRESS_GUIDANCE: tuple[str, ...] = (
     "tree; the next round builds on it from the deeper failure. One step forward "
     "is strictly better than returning nothing. The change may be a source patch, "
     "a serve flag, an env var, or a dependency install — whichever is simplest.",
-    "Record the change: a source patch in ``patches_written``, serve-flag or "
-    "env-var changes in ``proposal_set`` (each entry as ``extra_server_args`` "
-    "or ``extra_envs``), dependency installs in ``setup_commands``. Emit a "
-    "non-empty ``proposal_set`` (or ``patches_written`` / ``artifacts_written``) "
-    "and in ``summary`` state which failure you cleared and "
+    "Record the change: a source change the way your instructions say one is "
+    "delivered, serve-flag or env-var changes in ``proposal_set`` (each entry "
+    "as ``extra_server_args`` or ``extra_envs``), dependency installs in "
+    "``setup_commands``. In ``summary`` state which failure you cleared and "
     "what the next (deeper) failure now is.",
-    "Return ``proposal_set=[]`` ONLY when you cannot advance past the CURRENT failure "
+    "Deliver nothing ONLY when you cannot advance past the CURRENT failure "
     "by even one step — NOT merely because full runnability is out of reach this "
     "round.",
 )
