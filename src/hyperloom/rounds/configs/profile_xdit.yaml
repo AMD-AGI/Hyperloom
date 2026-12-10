@@ -1,0 +1,35 @@
+# Profile benchmark point for $FRAMEWORK=xdit (diffusion, server-less): baseline_xdit.yaml with the torch
+# profiler on, so the loop can attribute time across GEMM (QKV/MLP), AllToAll (Ulysses) and norm/activation.
+# `benchmark.model` is a placeholder: the executor replaces it with --model / $MODEL_PATH.
+
+benchmark:
+  framework: xdit
+  workload_kind: scriptable
+  model: /models/FLUX.1-dev
+  precision: bf16
+
+  envs:
+    TP: 8
+    XDIT_HEIGHT: 1024
+    XDIT_WIDTH: 1024
+    XDIT_NUM_STEPS: 28
+    XDIT_NUM_ITERATIONS: 10        # fewer timed iters under the profiler
+    XDIT_WARMUP_CALLS: 3
+    XDIT_GUIDANCE_SCALE: 4.0
+    XDIT_ATTENTION_BACKEND: aiter
+    # Profiling runs WITH torch.compile (unlike the raw-eager baseline in
+    # baseline_xdit.yaml): the empty/uncorrelatable-trace problem is fixed
+    # upstream (profiler side), so the trace carries the real compiled GPU
+    # kernels we actually want to attribute time across.
+    XDIT_USE_TORCH_COMPILE: 1
+    XDIT_USE_FP4_GEMMS: 0
+    XDIT_USE_FP8_GEMMS: 0
+    PROFILE: 1
+    # The xdit script runs bare `python3` and `xdit`, and AITER's runtime JIT needs `hipcc`; see baseline_xdit.yaml.
+    PATH: "/venv/bin:/opt/venv/bin:/opt/rocm/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+  timeout_seconds: 7200
+
+  profiler:
+    torch_profiler:
+      enabled: true

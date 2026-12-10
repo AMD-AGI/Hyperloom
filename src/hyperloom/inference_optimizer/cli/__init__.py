@@ -58,23 +58,19 @@ from .bootstrap import (
     resolve_session_base,
     resume_gpu_power_settings,
     SettledLaunch,
-    warn_without_target_gpu,
 )
-from hyperloom.orchestrator.actions.executors._aiter_jit import clean_stale_aiter_locks
+from hyperloom.rounds.aiter_jit import clean_stale_aiter_locks
 from hyperloom.common.launch_info import LaunchInfo, emit_launch_info
 from hyperloom.common.perf_metric import agentx_enabled as _agentx_enabled
 
-from .multi_node import (
-    _prepare_multi_node_state as _prepare_multi_node_state,
-    refuse_pd_resume_server_args,
-)
-from .model_catalog import _resolve_models_for_run
+from hyperloom.common.preflight.model_catalog import resolve_models_for_run
 from .launch_shape import (
     _export_operator_launch_shape,
     _launch_pins,
     _resolve_precision,
     _resolve_run_max_model_len,
     _resolve_run_topology,
+    recorded_session_shape,
 )
 from .quantization import (
     _run_quantization_prelude as _run_quantization_prelude,
@@ -89,7 +85,7 @@ from ..session.manifest import write_manifest
 from ..protocol.action_surfaces import ACTION_CATALOGUE
 from hyperloom.orchestrator.loop.coordinator import AdvisoryServices, Coordinator, CoordinatorSettings, RunOptions
 from hyperloom.orchestrator.collaborator import OrchestrationPrompt as _OrchestrationPrompt
-from hyperloom.inference_optimizer.framework_paths import resolve_framework_tree, resolve_kernel_search_roots
+from hyperloom.frameworks.framework_paths import resolve_framework_tree, resolve_kernel_search_roots
 from hyperloom.orchestrator.state.objective import AnyObjective, Objective, build_objective
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.prompts.prompt_builder import (
@@ -103,7 +99,8 @@ from hyperloom.orchestrator.prompts.prompt_builder import (
 from hyperloom.inference_optimizer.breakdown.stop_reasons import ABORTED_STOP_REASONS, SUPERVISOR_RESTART_REASON
 
 from ..session.lock import SessionAlreadyRunning, SessionLock, SessionLockPathError
-from ..session.paths import ENV_USER_DATA_PATH, asset_system_prompts_dir, make_session_dir
+from ..session.paths import asset_system_prompts_dir, make_session_dir
+from hyperloom.common.workspace import ENV_USER_DATA_PATH
 
 
 log = logging.getLogger("hyperloom.inference_optimizer.cli")
@@ -125,6 +122,7 @@ from .preflight import (
 )
 from .session_resume import (
     _OperatorLaunchShape,
+    _keep_launch_config_only,
     _open_next_leg,
     _open_resumed_session,
     _reexport_session_environment,
@@ -132,10 +130,8 @@ from .session_resume import (
 )
 from .session_setup import (
     _acquire_session_lock_or_exit,
-    _apply_atom_auto_tighten,
     _apply_default_budget,
     _apply_operator_supplied_paths,
-    _enforce_expected_framework,
     _export_partition_shape,
     _publish_gpu_power_settings,
     read_session_card,
@@ -179,6 +175,7 @@ class OrchestrationPromptContext:
     objective: Objective
     max_minutes: int
     no_framework_agent: bool = False
+    no_source_changes: bool = False
     transport: str = TRANSPORT_TOOLS
     benchmark_mode: str = ""
     agentx_corpus_shape: Mapping[str, Any] | None = None
@@ -203,6 +200,7 @@ def _build_orchestration_prompt(
         session=SessionContext(
             framework=framework,
             framework_agent_phase_enabled=not no_framework_agent,
+            no_source_changes=context.no_source_changes,
             objective_kind=kind,
             objective_value=value,
             max_minutes=int(context.max_minutes),
@@ -222,8 +220,10 @@ def _build_orchestration_prompt(
 def _reset_state_file(session_dir: Path, state: SharedState) -> None:
     """Back up ``state.json`` to ``state.json.preReset.<unix_ts>`` and start fresh (Recipe KB untouched).
 
-    The fresh state keeps ``framework`` and the measurement identity of *state*: the session is single-framework and
-    keeps its measurement path, nothing after this point re-derives either, and a later resume checks the latter.
+    The fresh state keeps ``framework``, the measurement identity and the workload shape of *state*: the session is
+    single-framework and keeps its measurement path and shape, nothing after this point re-derives them, the rounds
+    render the recorded shape, and a later resume checks the identity and the shape.
+    It keeps ``--no-source-changes`` too, with the phases that flag turns off: a resume never turns it off.
     """
     state_path = session_dir / "state.json"
     if not state_path.exists():
@@ -234,7 +234,10 @@ def _reset_state_file(session_dir: Path, state: SharedState) -> None:
     except OSError as exc:
         log.warning("--reset-state: could not move %s → %s: %s", state_path, backup_path, exc)
         return
-    SharedState(framework=state.framework, **fresh_measurement_fields(state)).save(session_dir)
+    fresh = SharedState(framework=state.framework, **fresh_measurement_fields(state), **recorded_session_shape(state))
+    if state.no_source_changes:
+        _keep_launch_config_only(fresh)
+    fresh.save(session_dir)
     log.info(
         "--reset-state: backed up state.json to %s; session starts blank except for framework=%s.",
         backup_path.name,
@@ -282,8 +285,7 @@ def _exit_code_for_stop_reason(stop_reason: str | None, baseline_tput: float) ->
 def _write_cli_terminal_artifacts(session_dir: Path, state: SharedState, stop_reason: str | None) -> None:
     """Write the session's terminal artifacts in their established order.
 
-    A watchdog restart ends a leg, not the session, so it produces none of them
-    -- including the close-out package, which speaks for a finished run.
+    A watchdog restart ends a leg, not the session, so it produces none of them.
     """
     if stop_reason == SUPERVISOR_RESTART_REASON:
         return
@@ -315,26 +317,6 @@ def _write_cli_terminal_artifacts(session_dir: Path, state: SharedState, stop_re
             print(f"Final report      : {final_md}")
         except (OSError, ValueError, TypeError):
             log.exception("emergency final report write failed (non-fatal)")
-    try:
-        from hyperloom.inference_optimizer.trace.langfuse_emitter import flush_session, record_session_breakdown
-
-        flush_session(session_dir)
-        from ..breakdown import patch_breakdown_langfuse
-
-        patch_breakdown_langfuse(session_dir)
-        record_session_breakdown(session_dir)
-    except (OSError, ValueError):
-        log.debug("langfuse flush_session failed", exc_info=True)
-    # Safety net for paths that leave close_sequence_done False and never run
-    # the sequencer; ordered after langfuse so the package carries its patch.
-    try:
-        from ..breakdown import package_session_artifacts
-
-        pkg_path = package_session_artifacts(session_dir, session_id=str(getattr(state, "session_id", "") or ""))
-        if pkg_path is not None:
-            print(f"Artifact package  : {pkg_path}")
-    except (OSError, ValueError):
-        log.exception("session artifact package failed (non-fatal)")
 
 
 def _new_preflight_failure_session_dir(
@@ -421,23 +403,22 @@ def _start_experience_kb() -> None:
         log.warning("Experience KB cannot take this run's Experiences (%s); the run continues without them", exc)
 
 
-def _resolve_target_gpu(args: argparse.Namespace, *, nodes: int) -> None:
+def _resolve_target_gpu(args: argparse.Namespace) -> None:
     """Read the session's card and publish it, then settle ``args.gpu_type`` and export it as ``GPU_TYPE``."""
-    card = read_session_card(nodes)
+    card = read_session_card()
     gpu_card.publish_session_card(card)
-    given = args.gpu_type or os.environ.get("TARGET_GPU_TYPE") or os.environ.get("GPU_TYPE") or ""
+    given = args.gpu_type or os.environ.get("GPU_TYPE") or ""
     gpu_type = _session_label(given.strip().lower(), card)
     args.gpu_type = gpu_type or None
     if gpu_type:
-        os.environ["TARGET_GPU_TYPE"] = os.environ["GPU_TYPE"] = gpu_type
+        os.environ["GPU_TYPE"] = gpu_type
         print(f"GPU type        : {gpu_type}")
     else:
-        os.environ.pop("TARGET_GPU_TYPE", None)
         os.environ.pop("GPU_TYPE", None)
         print("GPU type        : <unset>")
 
 
-def _create_fresh_session(args: argparse.Namespace, *, framework: str, nodes_resolved: int) -> _SessionStart:
+def _create_fresh_session(args: argparse.Namespace, *, framework: str) -> _SessionStart:
     """Create and lock the session directory, resolve its base launch, then write its manifest, launch info and state."""
     session_dir = make_session_dir(
         model_name=resolve_model_display_name(args), target=getattr(args, "session_dir", None)
@@ -450,20 +431,16 @@ def _create_fresh_session(args: argparse.Namespace, *, framework: str, nodes_res
     bind_benchmark(session_dir, args)
     manifest = write_manifest(session_dir, args=args)
     _persist_install_event(args, session_dir)
-    # One-shot Langfuse startup marker so a run killed before a breakdown still leaves a correlatable trace.
-    from hyperloom.inference_optimizer.trace.langfuse_emitter import record_session_start
-
-    record_session_start(session_dir)
     print(f"Session dir     : {session_dir}")
     print(f"Session id      : {manifest['session_id']}  (manifest label only)")
     _print_session_skeleton(session_dir)
 
-    # Machine-readable launch info: stable point for launcher scripts to harvest pid/session_dir/run_log.
+    # Machine-readable launch info: stable point for launcher scripts to harvest pid/session_dir.
     info = LaunchInfo(
         pid=os.getpid(),
         session_dir=session_dir,
         session_id=str(manifest["session_id"]),
-        run_log=os.environ.get("INFERENCE_OPTIMIZER_RUN_LOG", ""),
+        run_log="",
         manifest=session_dir / "manifest.json",
         gpu_type=args.gpu_type or "",
         framework=args.framework or "",
@@ -477,10 +454,9 @@ def _create_fresh_session(args: argparse.Namespace, *, framework: str, nodes_res
     compute_partition = _export_partition_shape(
         PartitionRequest(getattr(args, "compute_partition_mode", None), getattr(args, "streams_per_partition", None)),
         framework=framework,
-        nodes=nodes_resolved,
         model=PartitionModel(str(args.model), getattr(args, "precision", None)),
     )
-    gpu_power = resolve_launch_gpu_power(args, nodes=nodes_resolved, owner=str(manifest["session_id"]))
+    gpu_power = resolve_launch_gpu_power(args, owner=str(manifest["session_id"]))
     _publish_gpu_power_settings(gpu_power)
     _seed_shared_state(
         session_dir,
@@ -515,9 +491,6 @@ def _restore_platform_state(args: argparse.Namespace, state: SharedState, sessio
     state.compute_partition = _export_partition_shape(
         PartitionRequest(getattr(args, "compute_partition_mode", None), getattr(args, "streams_per_partition", None)),
         framework=state.framework or getattr(args, "framework", None),
-        # A resume must re-pass --nodes, so the persisted count is the one that says whether this session was ever
-        # multi-node.
-        nodes=max(int(getattr(args, "nodes", 1) or 1), int(getattr(state, "nodes", 1) or 1)),
         # Passed for the persisted model identity.
         model=PartitionModel(
             state.model_path or str(getattr(args, "model", "") or ""),
@@ -531,11 +504,6 @@ def _restore_platform_state(args: argparse.Namespace, state: SharedState, sessio
         print(f"  re-exported FRAMEWORK_REPO_PATH: {state.framework_repo_path}")
     if state.bypass_scripts_dir:
         print(f"  re-exported HYPERLOOM_BYPASS_SCRIPTS_DIR: {state.bypass_scripts_dir}")
-    # Feeds the IR-8 check.
-    if state.nodes > 1 and int(getattr(args, "nodes", 1) or 1) <= 1:
-        args.nodes = state.nodes
-        os.environ["INFERENCE_OPTIMIZER_NODES"] = str(state.nodes)
-        print(f"  re-exported nodes         : {state.nodes}")
 
 
 async def _resume_session(args: argparse.Namespace) -> _SessionStart:
@@ -547,7 +515,6 @@ async def _resume_session(args: argparse.Namespace) -> _SessionStart:
     # session whose backend came from a pin would otherwise be refused as a workload mismatch. An explicit flag
     # on this resume wins, else the persisted value.
     _resume_server_args, _resume_extra_env = _launch_pins(args, state.operator_server_args, state.operator_extra_env)
-    refuse_pd_resume_server_args(session_dir, _resume_server_args)
     _export_operator_launch_shape(server_args=_resume_server_args, extra_env=_resume_extra_env)
     _stale = measurement_state_is_stale(state)
     if _stale:
@@ -588,7 +555,7 @@ async def _resume_session(args: argparse.Namespace) -> _SessionStart:
     return session
 
 
-async def _seed_fresh_session(args: argparse.Namespace, *, nodes_resolved: int) -> _SessionStart:
+async def _seed_fresh_session(args: argparse.Namespace) -> _SessionStart:
     """Open a new session: resolve the target, seed its state, and gate the model before bring-up."""
     # Resolve model path: --model > $MODEL_PATH; fail fast rather than silently use the YAML hardcoded model.
     args.model = args.model or os.environ.get("MODEL_PATH") or ""
@@ -599,13 +566,13 @@ async def _seed_fresh_session(args: argparse.Namespace, *, nodes_resolved: int) 
             file=sys.stderr,
         )
         sys.exit(2)
-    # Re-export so the rounds _suite.config composes serve the resolved model, not the path the operator typed.
+    # Re-export so the rounds suite.config composes serve the resolved model, not the path the operator typed.
     from hyperloom.common.model_paths import resolve_serving_model_path
 
     os.environ["MODEL_PATH"] = resolve_serving_model_path(str(args.model)) or str(args.model)
     # Before the quantization prelude, which offers a scheme only where the card's arch supports it.
-    _resolve_target_gpu(args, nodes=nodes_resolved)
-    check_geak_target(args, nodes=nodes_resolved)
+    _resolve_target_gpu(args)
+    check_geak_target(args)
 
     # Quantization prelude (one-shot, before any session/baseline work): if --quantize was passed, quantize the
     # source model now and rewrite args.model to the exported quantized model.
@@ -616,12 +583,9 @@ async def _seed_fresh_session(args: argparse.Namespace, *, nodes_resolved: int) 
         args.framework or os.environ.get("FRAMEWORK", ""),
         hint="set $FRAMEWORK accordingly or pass --framework",
     )
-    _enforce_expected_framework(framework)
     os.environ["FRAMEWORK"] = framework
     print(f"Framework       : {framework}")
     _apply_operator_supplied_paths(args, framework)
-    if framework == "atom":
-        _apply_atom_auto_tighten(args)
     _require_custom_entrypoint(framework, gpu_type=args.gpu_type)
 
     # ISL/OSL/CONC/TP/EP were settled and projected before _preflight; precision could not be, because it reads
@@ -630,13 +594,8 @@ async def _seed_fresh_session(args: argparse.Namespace, *, nodes_resolved: int) 
     # MAX_MODEL_LEN is operator-overridable.
     max_model_len, max_model_len_source = _resolve_run_max_model_len(args)
     args.max_model_len = max_model_len
-    os.environ["MAX_MODEL_LEN"] = str(max_model_len)
     os.environ["ISL"] = str(args.isl)
     os.environ["OSL"] = str(args.osl)
-    # Profile-scoped OSL (issue #571): exported only when explicitly set, so the profile/roofline materializer can
-    # decouple its OSL from the served workload.
-    if getattr(args, "profile_osl", None) is not None:
-        os.environ["PROFILE_OSL"] = str(args.profile_osl)
     os.environ["PRECISION"] = args.precision
     _fw_version_for_env = resolve_framework_version(args)
     if _fw_version_for_env:
@@ -651,7 +610,7 @@ async def _seed_fresh_session(args: argparse.Namespace, *, nodes_resolved: int) 
             f"PRECISION={args.precision} FRAMEWORK_VERSION={_fw_version_for_env or '<unset>'}"
         )
 
-    session = _create_fresh_session(args, framework=framework, nodes_resolved=nodes_resolved)
+    session = _create_fresh_session(args, framework=framework)
     _start_model_gate(args, session.session_dir)
     # After the seed, before the heavy server bring-up: each check rejects a model that bring-up would fail on.
     if (
@@ -697,6 +656,7 @@ def _install_system_prompts(
     prompt_context = OrchestrationPromptContext(
         no_kernel=lineup.no_kernel,
         no_framework_agent=lineup.no_framework_agent,
+        no_source_changes=state.no_source_changes,
         framework=state.framework,
         objective=objective,
         max_minutes=int(round(float(args.max_hours) * 60)),
@@ -755,7 +715,7 @@ def _settle_custom_specialist_only(args: argparse.Namespace) -> None:
 
 @dataclass(frozen=True)
 class _ProviderIntent:
-    """Which provider side follows the other, as configured before preflight fills missing endpoints."""
+    """Which provider side follows the other, as the shell and .env configure them."""
 
     claude_follows_codex: bool
     codex_follows_claude: bool
@@ -774,10 +734,6 @@ async def _prepare_run(args: argparse.Namespace) -> _ProviderIntent:
             f"errors={aiter_sweep['errors']}"
         )
 
-    # Capture provider intent before _preflight() fills missing endpoints (preflight may populate OPENAI_BASE_URL from
-    # ANTHROPIC_BASE_URL).
-    claude_follows_codex = llm_config.is_openai_only()
-    codex_follows_claude = llm_config.is_anthropic_only()
     try:
         resolved_urls = _preflight(args)
     except Exception as exc:
@@ -786,6 +742,9 @@ async def _prepare_run(args: argparse.Namespace) -> _ProviderIntent:
         except (OSError, ValueError, TypeError):
             log.warning("failed to preserve SBD V6 preflight failure", exc_info=True)
         raise
+    # After preflight: the provider sides .env configures are the operator's as much as the shell's.
+    claude_follows_codex = llm_config.is_openai_only()
+    codex_follows_claude = llm_config.is_anthropic_only()
 
     # The orchestration role's session refuses without a sandbox; reject before model resolution makes LLM calls.
     _check_codex_sandbox(
@@ -795,7 +754,7 @@ async def _prepare_run(args: argparse.Namespace) -> _ProviderIntent:
     )
     # Model resolution makes blocking LLM calls; the subscription-token client refuses to run inside this loop.
     await asyncio.to_thread(
-        _resolve_models_for_run,
+        resolve_models_for_run,
         args,
         resolved_urls,
         claude_follows_codex=claude_follows_codex,
@@ -812,25 +771,10 @@ async def _prepare_run(args: argparse.Namespace) -> _ProviderIntent:
         if _scope_error:
             print(f"ERROR: {_scope_error}.", file=sys.stderr)
             raise SystemExit(2)
-    from hyperloom.orchestrator.actions.executors._subprocess_kill import resolve_benchmark_timeouts
+    from hyperloom.rounds.subprocess_kill import resolve_benchmark_timeouts
 
     resolve_benchmark_timeouts()
     return _ProviderIntent(claude_follows_codex=claude_follows_codex, codex_follows_claude=codex_follows_claude)
-
-
-async def _open_knowledge_plane(
-    args: argparse.Namespace, recipe_kb_client: Any, *, session_dir: Path, nodes_resolved: int
-) -> Any:
-    """Open the KnowledgePlane over the Recipe KB and bind the multi-node state to the session."""
-    # KnowledgePlane owns Recipe KB even when PR Monitor is degraded.
-    knowledge_plane = _bootstrap_knowledge_plane(args, recipe_kb_client=recipe_kb_client)
-
-    from ..multi_node.state_paths import bind_state_file_to_session
-
-    bind_state_file_to_session(session_dir)
-    if nodes_resolved >= 2:
-        await asyncio.to_thread(_prepare_multi_node_state, args, session_dir)
-    return knowledge_plane
 
 
 def _build_run_objective(args: argparse.Namespace) -> Objective:
@@ -905,7 +849,7 @@ def _run_options(args: argparse.Namespace) -> RunOptions:
 
 async def _run_optimize(args: argparse.Namespace) -> int:
     """Run the ``optimize`` subcommand end to end."""
-    nodes_resolved = _resolve_run_topology(args)
+    _resolve_run_topology(args)
     _settle_custom_specialist_only(args)
     intent = await _prepare_run(args)
     # A fresh launch has nothing to restore, so settle the budget before the
@@ -915,7 +859,7 @@ async def _run_optimize(args: argparse.Namespace) -> int:
         session = await _resume_session(args)
     else:
         _apply_default_budget(args)
-        session = await _seed_fresh_session(args, nodes_resolved=nodes_resolved)
+        session = await _seed_fresh_session(args)
     session_dir = session.session_dir
     session_lock = session.session_lock
     manifest = session.manifest
@@ -927,9 +871,8 @@ async def _run_optimize(args: argparse.Namespace) -> int:
         manifest=manifest,
         resume=bool(args.resume_from),
     )
-    knowledge_plane = await _open_knowledge_plane(
-        args, recipe_kb_client, session_dir=session_dir, nodes_resolved=nodes_resolved
-    )
+    # KnowledgePlane owns Recipe KB even when PR Monitor is degraded.
+    knowledge_plane = _bootstrap_knowledge_plane(args, recipe_kb_client=recipe_kb_client)
 
     objective = _build_run_objective(args)
     lineup = _resolve_agent_lineup(args)
@@ -950,8 +893,6 @@ async def _run_optimize(args: argparse.Namespace) -> int:
         macro_cycle=_initial_macro_cycle,
     )
     _print_backend_banner(args, backends, lineup)
-
-    warn_without_target_gpu(args)
 
     stop_reason: str | None = None
     try:

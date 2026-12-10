@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``hyperloom hosted run``: the hosted entry, which hands a campaign to the ``hyperloom-multibranch`` command.
+"""``hyperloom hosted run``: the hosted entry, which hands a campaign to the multi-branch package.
 
 The host (the application launcher) injects a campaign spec file and a set of environment variables; this entry checks
-both, runs the packaged installer and then replaces itself with ``hyperloom-multibranch hosted run``, which reads the host
-inputs itself and reports how the run ended in ``$HYPERLOOM_STATE_DIR/exit.json``.  The host decides whether to restart
-the run from that file's ``final`` field and nothing else:
+both, runs the packaged installer and then replaces itself with ``python -m hyperloom_multibranch hosted run``, which
+reads the host inputs itself and reports how the run ended in ``$HYPERLOOM_STATE_DIR/exit.json``.  The host decides
+whether to restart the run from that file's ``final`` field and nothing else:
 
 * ``final: true`` -- the run is over, or the request was refused here (return code 2, with the reason in ``error``).
   Never restarted.
@@ -19,9 +19,9 @@ validation refuses (:func:`hyperloom.hosted.campaign.parse_campaign`).
 Before the hand-over, on every leg, the entry runs the packaged ``install.sh`` -- the installer the legacy launchers run
 at every pod start -- with its output in ``$HYPERLOOM_STATE_DIR/install.log``; an installer that fails ends the run
 finally (return code 2).  The installer never sees a host-only input other than ``HYPERLOOM_STATE_DIR``, which it needs
-to install the hosted extra.  The command's environment is the entry's own, with the running interpreter's directory
-first on ``PATH`` so the command resolves to, and runs with, the interpreter the installer installed into.  The
-isolation of the run's specialists is checked by that command, not here.
+to install the hosted extra.  The command runs on the running interpreter, the one the installer installed into, in
+the entry's own environment with that interpreter's directory first on ``PATH``.
+The isolation of the run's specialists is checked by that command, not here.
 """
 
 from __future__ import annotations
@@ -29,7 +29,6 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -42,13 +41,14 @@ from hyperloom_common.shared_storage import (
     setgid_warnings,
     writable_problems,
 )
+from hyperloom.common.python_module import PythonModuleError, exec_python_module, put_interpreter_first_on_path
 from hyperloom.hosted.campaign import CampaignError, parse_campaign
+from hyperloom.host_setup import INSTALL_SCRIPT
 from hyperloom.hosted.host_info import HOST_ONLY_VARS, HostInfo, HostInfoError, Var, read_host_info
-from hyperloom.inference_optimizer.session.paths import ENV_USER_DATA_PATH
+from hyperloom.common.workspace import ENV_USER_DATA_PATH
+from hyperloom.multibranch_entry import MULTIBRANCH_MODULE
 
 EXIT_FILE = "exit.json"
-MULTIBRANCH_COMMAND = "hyperloom-multibranch"
-INSTALL_SCRIPT = Path(__file__).resolve().parent.parent / "inference_optimizer" / "assets" / "install.sh"
 INSTALL_LOG = "install.log"
 RETURNCODE_REFUSED = 2
 ENCODING = "utf-8"
@@ -92,7 +92,7 @@ def _run() -> int:
     _check_shared_storage(info.state_dir, user_data)
     _default_runtime_dir()
     # install.sh's ``ensure_hosted_extra`` step installs the wheel's ``hosted`` extra into this interpreter before the command starts.
-    _put_interpreter_first_on_path()
+    put_interpreter_first_on_path()
     _run_installer(info.state_dir)
     _exec_multibranch()
     return 0
@@ -124,16 +124,6 @@ def _default_runtime_dir() -> None:
     """
     if not os.environ.get(ENV_RUNTIME_DIR):
         os.environ[ENV_RUNTIME_DIR] = tempfile.mkdtemp(prefix="hyperloom-runtime-")
-
-
-def _put_interpreter_first_on_path() -> None:
-    """Make the directory of the running interpreter the first entry of ``PATH`` for the installer and the command.
-
-    The console scripts of the installed wheel live there, the multi-branch command among them.
-    """
-    bin_dir = str(Path(sys.executable).parent)
-    entries = [item for item in os.environ.get("PATH", "").split(os.pathsep) if item and item != bin_dir]
-    os.environ["PATH"] = os.pathsep.join([bin_dir, *entries])
 
 
 def _installer_environment(state_dir: Path) -> dict[str, str]:
@@ -202,12 +192,10 @@ def _check_spec(info: HostInfo) -> None:
 
 
 def _exec_multibranch() -> None:
-    if shutil.which(MULTIBRANCH_COMMAND) is None:
-        raise Refused(f"the hosted run needs the {MULTIBRANCH_COMMAND} command, which is not installed")
     try:
-        os.execvp(MULTIBRANCH_COMMAND, [MULTIBRANCH_COMMAND, "hosted", "run"])
-    except OSError as exc:
-        raise Refused(f"could not start {MULTIBRANCH_COMMAND}: {exc.strerror or type(exc).__name__}") from None
+        exec_python_module(MULTIBRANCH_MODULE, ["hosted", "run"])
+    except PythonModuleError as exc:
+        raise Refused(str(exc)) from None
 
 
 def write_exit(state_dir: Path, *, final: bool, returncode: int, **details: object) -> None:

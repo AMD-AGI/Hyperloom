@@ -4,11 +4,23 @@
 """``session_breakdown.json`` for a multi-branch session: the blackboard's facts, laid out for people and the RSI.
 
 The single-lineage breakdown describes one lineage of phases. A multi-branch session is a tree of branches, so this
-export has its own schema version and its own sections:
+export has its own schema version and its own sections; the single-lineage blocks it can fill keep their keys and value
+formats, and those a tree of branches has nothing for (``timeline``, ``workflow``, ``variants``, ``outcome.validation``
+and ``outcome.anchoring_eval``, among others) are left out rather than written empty:
 
+* ``outcome``: why the session stopped, its ``status`` (``completed`` exactly when the session exits 0, ``aborted``
+  when it was stopped from outside the optimization, ``failed`` otherwise), the furthest of ``prelude``, ``explore``
+  and ``final`` it entered (``stage_reached``), the root's baseline, and FINAL's reproduced value of the commit it
+  chose on the session's metric with the value's gain and ``graded_on`` naming the axis it is on, each null when FINAL
+  chose none. Both are laid out as the single-lineage breakdown lays out a measurement, the output axis under
+  ``output_throughput`` and the graded axes under ``perf``; FINAL's value is on the session's metric alone, so an
+  AgentX session's final ``output_throughput`` is null. CLOSE writes it once it has stopped everything; a second
+  signal can still cut the rest of CLOSE short, so ``MB-report.json`` is authoritative for how CLOSE ended.
 * ``metadata``: the session profile, the manifest fingerprint of each activity, and ``session``, the block Pulse reads
-  for both flows (the session id, the source revision the session ran on, and the Claw session, framework image and
-  node a hosted run is given). In a hosted run it also holds, as written, what the run leaves in the session directory:
+  for both flows (the session id, the source revision the session ran on, when the session started and when it stopped
+  everything, and the Claw session, framework image and node a hosted run is given). ``task_config``, ``grading`` and
+  ``versions`` are the single-lineage blocks of the same names, projected from the session profile and absent without
+  one. In a hosted run it also holds, as written, what the run leaves in the session directory:
   ``hosted_measurement``, and the records ``measurement_sandboxes`` (one per test, keyed by
   ``request_id`` as ``tests`` are). From the agent runner's samples it holds ``specialist_resources``, one record per
   specialist, and ``container_resources``, the container's last reading. ``base_launch`` is where the session's frozen
@@ -47,7 +59,8 @@ from pathlib import Path
 
 from hyperloom_common.io import atomic_write_json
 from hyperloom_common.jsonio import read_json, read_jsonl
-from hyperloom_common.timeutil import epoch_iso
+from hyperloom_common.timeutil import epoch_iso, iso_z
+from hyperloom.common.perf_metric import GRADED_AXIS_KEYS, GRADED_OUTPUT, graded_axes_of, snapshot_axis
 from hyperloom.contracts.measurement import BuildPayment
 from hyperloom.orchestrator.knowledge.remote_recipe.models import RemoteWriteResult
 from hyperloom.inference_optimizer.session.base_launch import base_launch_metadata
@@ -56,8 +69,14 @@ from hyperloom.inference_optimizer.session.session_paths import (
     RESOURCES_RELATIVE_PATH,
     SPECIALIST_RECORD_KIND,
 )
+from hyperloom.measure.pins import IMAGE_REF_VAR
 from hyperloom_multibranch.contracts.blackboard.peers import SandboxFacts
-from hyperloom_multibranch.contracts.blackboard.records import SECONDS_PER_HOUR, BlackboardSnapshot, TestRecord
+from hyperloom_multibranch.contracts.blackboard.records import (
+    SECONDS_PER_HOUR,
+    BlackboardSnapshot,
+    SessionProfile,
+    TestRecord,
+)
 from hyperloom_multibranch.blackboard.codec import encode
 from hyperloom_multibranch.blackboard.knowledge.recipe_writeback import FinalRecipe
 from hyperloom_multibranch.blackboard.knowledge.stranded_spans import stranded_spans
@@ -65,13 +84,14 @@ from hyperloom_multibranch.blackboard.knowledge.stranded_spans import stranded_s
 log = logging.getLogger(__name__)
 
 SCHEMA_VERSION = "multibranch-2"
-EXPORTER_VERSION = "hyperloom-multibranch-breakdown-2"
+EXPORTER_VERSION = "hyperloom-multibranch-breakdown-3"
 FILENAME = "session_breakdown.json"
 #: The environment variables a hosted run's ``metadata.session`` reads, by key; a run Claw did not host leaves them null.
-#: ``image`` is the framework image the CampaignSpec names, which Pulse keys its leaderboard on.
+#: ``image`` is the reference of the framework image the session runs (the active image), which Pulse keys its
+#: leaderboard on.
 SESSION_VARIABLES = {
     "claw_session_id": "CLAW_SESSION_ID",
-    "image": "HYPERLOOM_IMAGE",
+    "image": IMAGE_REF_VAR,
     "node_name": "NODE_NAME",
 }
 #: The :data:`SESSION_VARIABLES` key of the Claw session a hosted run belongs to, which the manifest records too.
@@ -172,20 +192,62 @@ def leg_claw_session_id(recorded: str | None, environ: Mapping[str, str]) -> str
 
 
 def session_metadata(
-    snapshot: BlackboardSnapshot,
-    environ: Mapping[str, str],
-    code_revision: str | None = None,
-    claw_session: str | None = None,
+    snapshot: BlackboardSnapshot, environ: Mapping[str, str], place: SessionPlace, ended_at: float | None
 ) -> dict[str, object]:
-    """The ``metadata.session`` block: the session id, the source revision the session ran on as it recorded it at
-    start, and what :data:`SESSION_VARIABLES` name; null where unset. ``claw_session`` is the Claw session the
-    session recorded (:data:`CLAW_SESSION_KEY`); the block names the one :func:`leg_claw_session_id` gives, the
-    exporting process's when it has one. The other variables are the exporting process's."""
+    """The ``metadata.session`` block: the session id, the source revision the session ran on as ``place`` records
+    it, and what :data:`SESSION_VARIABLES` name; null where unset. The Claw session is the one
+    :func:`leg_claw_session_id` gives for the one ``place`` records, the exporting process's when it has one. The
+    other variables are the exporting process's. ``created_at_utc`` and ``ended_at_utc`` are ``place.started_at`` and
+    ``ended_at`` (clock seconds) as the single-lineage block writes them, second-precision ISO-8601 UTC; null where
+    not known."""
 
     session_id = snapshot.profile.session_id if snapshot.profile is not None else None
     named = {key: session_variable(key, environ) for key in SESSION_VARIABLES}
-    named[CLAW_SESSION_KEY] = leg_claw_session_id(claw_session, environ)
-    return {"session_id": session_id, "code_revision": code_revision or None, **named}
+    named[CLAW_SESSION_KEY] = leg_claw_session_id(place.claw_session_id, environ)
+    return {
+        "session_id": session_id,
+        "code_revision": place.code_revision or None,
+        **named,
+        "created_at_utc": _utc(place.started_at),
+        "ended_at_utc": _utc(ended_at),
+    }
+
+
+def _utc(at: float | None) -> str | None:
+    return None if at is None else iso_z(epoch_iso(at))
+
+
+def task_metadata(profile: SessionProfile | None, metric: str, benchmark_mode: str) -> dict[str, object]:
+    """The single-lineage ``task_config``, ``grading`` and ``versions`` blocks, as far as ``profile`` fills them: the
+    workload with the single-lineage digest of it, the ``benchmark_mode`` it was measured in and the ``metric`` it was
+    graded on, and the framework it was served by. No profile, as before PRELUDE writes it, gives none of them."""
+
+    # Imported here: the single-lineage breakdown package loads its whole exporter, which only CLOSE needs.
+    from hyperloom.inference_optimizer.breakdown.session_facts import workload_signature
+
+    if profile is None:
+        return {}
+    grading: dict[str, object] = {"benchmark_mode": benchmark_mode, "objective": metric}
+    if profile.dataset:
+        grading["prompt_dataset"] = True
+    task_config = {
+        "model_name": Path(profile.model.rstrip("/")).name,
+        "model_path": profile.model,
+        "framework_name": profile.framework,
+        "framework_version": profile.framework_version,
+        "gpu_type": profile.hardware,
+        "tp": profile.tp,
+        "conc": profile.conc,
+        "isl": profile.isl,
+        "osl": profile.osl,
+        "precision": profile.precision,
+        "architecture": {"model_type": profile.model_type, "architectures": list(profile.architectures)},
+    }
+    signature = workload_signature(task_config, benchmark_mode)
+    if signature:
+        task_config["workload_signature"] = signature
+    versions = {"framework": profile.framework or None, "framework_version": profile.framework_version or None}
+    return {"task_config": task_config, "grading": grading, "versions": versions}
 
 
 def _rows(path: Path) -> list[dict[str, object]] | None:
@@ -254,14 +316,58 @@ def _final(final: FinalRecipe | None) -> dict[str, object] | None:
 
 
 @dataclass(frozen=True)
+class SessionEnding:
+    """How the session ended, for the breakdown's ``outcome``: the reason it stopped, its status, the furthest phase it
+    entered, when it stopped everything (clock seconds; ``None`` before it has), and FINAL's reproduced value of the
+    commit it chose on the session's metric with that value's gain over the baseline in percent, ``None`` when FINAL
+    chose none."""
+
+    stop_reason: str
+    status: str
+    stage_reached: str
+    ended_at: float | None = None
+    final_value: float | None = None
+    final_gain_pct: float | None = None
+
+
+def _graded(values: Mapping[str, float]) -> dict[str, object]:
+    """``values`` laid out as the single-lineage breakdown lays out a measurement: the output axis under
+    ``output_throughput``, and under ``perf`` every graded axis, null where ``values`` does not measure it."""
+
+    axes = graded_axes_of(values)
+    return {"output_throughput": values.get(GRADED_OUTPUT), "perf": {key: axes.get(key) for key in GRADED_AXIS_KEYS}}
+
+
+def session_outcome(snapshot: BlackboardSnapshot, ending: SessionEnding, metric: str) -> dict[str, object]:
+    """The ``outcome`` block: ``ending``, the root's recorded baseline, and FINAL's value of the commit it chose on
+    ``metric``, each laid out by :func:`_graded`; ``graded_on`` names the axis FINAL's value is under."""
+
+    baseline = snapshot.baseline.values if snapshot.baseline is not None else {}
+    final = {} if ending.final_value is None else {metric: ending.final_value}
+    return {
+        "stop_reason": ending.stop_reason,
+        "status": ending.status,
+        "stage_reached": ending.stage_reached,
+        "baseline": _graded(baseline),
+        "final": {
+            **_graded(final),
+            "gain_pct": ending.final_gain_pct,
+            "graded_on": snapshot_axis(metric) if final else None,
+        },
+    }
+
+
+@dataclass(frozen=True)
 class CloseOutcome:
     """What CLOSE did, for the breakdown's ``close`` section.
 
     ``final`` is the commit final selection chose; ``selection`` is how the scheduler chose it, such as its candidates
     and their measurements, as JSON-ready data. ``knowledge`` is what CLOSE's knowledge steps did, as the
-    ``rsi.session`` close reports them (``KnowledgeClose.document()``), and ``merges`` how the session's merges went,
+    ``rsi.session`` close reports them (``KnowledgeClose.steps()``), and ``merges`` how the session's merges went,
     as the integrator counts them, JSON-ready; ``close`` has each only when given. ``metric`` is the session's: given
-    it, ``close`` holds the stranded leads' spans on it (:func:`stranded_spans`).
+    it, ``close`` holds the stranded leads' spans on it (:func:`stranded_spans`). ``ending`` is how the session ended,
+    which the breakdown's ``outcome`` is written from only when given, and ``benchmark_mode`` the single-lineage mode
+    the session's workload is measured in, which ``metadata.grading`` names.
     """
 
     final: FinalRecipe | None = None
@@ -270,6 +376,8 @@ class CloseOutcome:
     knowledge: Mapping[str, object] | None = None
     merges: Mapping[str, object] | None = None
     metric: str = ""
+    ending: SessionEnding | None = None
+    benchmark_mode: str = ""
 
 
 @dataclass(frozen=True)
@@ -280,7 +388,8 @@ class SessionPlace:
     directory; ``code_revision`` is the source revision the session's manifest recorded at start, which a process that
     exports another run's session, such as ``final-only``, does not have in its environment, and ``claw_session_id``
     the Claw session the manifest records, which the breakdown names when the exporting process is given none.
-    ``toolbox_dir`` is the directory the session froze its base launch in.
+    ``toolbox_dir`` is the directory the session froze its base launch in, and ``started_at`` when the session started
+    as its manifest records it (clock seconds).
     """
 
     session_dir: Path | None = None
@@ -288,15 +397,10 @@ class SessionPlace:
     code_revision: str | None = None
     claw_session_id: str | None = None
     toolbox_dir: Path | None = None
+    started_at: float | None = None
 
 
-def build_breakdown(
-    snapshot: BlackboardSnapshot, outcome: CloseOutcome | None = None, place: SessionPlace | None = None
-) -> dict[str, object]:
-    """The breakdown document of ``snapshot``, stamped with the time the snapshot was taken; ``outcome`` is what CLOSE
-    did and ``place`` where the session's other records are, each empty by default."""
-
-    outcome, place = outcome or CloseOutcome(), place or SessionPlace()
+def _close_section(snapshot: BlackboardSnapshot, outcome: CloseOutcome) -> dict[str, object]:
     close: dict[str, object] = {
         "final": _final(outcome.final),
         "selection": dict(outcome.selection or {}),
@@ -308,14 +412,29 @@ def build_breakdown(
         close["merges"] = dict(outcome.merges)
     if outcome.metric:
         close["stranded"] = encode(stranded_spans(snapshot, outcome.metric))
+    return close
+
+
+def build_breakdown(
+    snapshot: BlackboardSnapshot, outcome: CloseOutcome | None = None, place: SessionPlace | None = None
+) -> dict[str, object]:
+    """The breakdown document of ``snapshot``, stamped with the time the snapshot was taken; ``outcome`` is what CLOSE
+    did and ``place`` where the session's other records are, each empty by default."""
+
+    outcome, place = outcome or CloseOutcome(), place or SessionPlace()
+    ending = outcome.ending
+    session = session_metadata(snapshot, os.environ, place, None if ending is None else ending.ended_at)
+    ending_block = {} if ending is None else {"outcome": session_outcome(snapshot, ending, outcome.metric)}
     return {
         "schema_version": SCHEMA_VERSION,
         "exporter_version": EXPORTER_VERSION,
         "exported_at_utc": epoch_iso(snapshot.taken_at),
+        **ending_block,
         "metadata": {
             "session_profile": encode(snapshot.profile),
             "manifest_fingerprints": encode(snapshot.fingerprints),
-            "session": session_metadata(snapshot, os.environ, place.code_revision, place.claw_session_id),
+            "session": session,
+            **task_metadata(snapshot.profile, outcome.metric, outcome.benchmark_mode),
             **hosted_records(place.session_dir),
             **agent_resources(place.runner_dir),
             **base_launch_record(place.toolbox_dir),
@@ -331,7 +450,7 @@ def build_breakdown(
         "builds": build_usage(snapshot.records),
         "environment_changes": encode(snapshot.environment_changes),
         "agent_manifests": encode(snapshot.agent_manifests),
-        "close": close,
+        "close": _close_section(snapshot, outcome),
     }
 
 
@@ -390,6 +509,7 @@ __all__ = [
     "BuildUsage",
     "CloseOutcome",
     "MeasurementUsage",
+    "SessionEnding",
     "SessionPlace",
     "agent_resources",
     "build_breakdown",
@@ -400,7 +520,9 @@ __all__ = [
     "leg_claw_session_id",
     "measurement_usage",
     "session_metadata",
+    "session_outcome",
     "session_spend",
     "session_variable",
+    "task_metadata",
     "write_breakdown",
 ]

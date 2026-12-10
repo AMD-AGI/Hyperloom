@@ -3,9 +3,8 @@
 
 """Tests for the per-round GPU telemetry artifact.
 
-The blocks below are the two shapes that actually occur, taken from production
-``benchmark_report.json`` files of archived v1 rounds rather than invented: the
-pre-aggregated ``{min,max,avg}`` form, and the flat per-sample form of a multi-node round.
+The blocks below are the pre-aggregated ``{min,max,avg}`` shape taken from production
+``benchmark_report.json`` files of archived v1 rounds rather than invented.
 """
 
 from __future__ import annotations
@@ -14,7 +13,7 @@ import json
 import logging
 from typing import Any
 
-from hyperloom.orchestrator.actions.executors.gpu._gpu_metrics import (
+from hyperloom.rounds.gpu.gpu_metrics import (
     GPU_ARTIFACT_NAME,
     gpu_metrics_from_report,
     write_gpu_metrics_from_report,
@@ -82,27 +81,11 @@ def test_a_v1_report_has_no_utilization_or_vram():
     assert out["max_vram_pct"] is None
 
 
-def test_multi_node_flat_samples_carry_utilization_and_vram():
-    """The flat per-sample shape of an archived multi-node report."""
-    flat = [
-        {"power_w": 100.0, "temperature_c": 50.0, "clock_mhz": 1000.0, "gpu_util_pct": 80.0, "vram_pct": 40.0},
-        {"power_w": 200.0, "temperature_c": 60.0, "clock_mhz": 2000.0, "gpu_util_pct": 90.0, "vram_pct": 50.0},
-    ]
-    out = gpu_metrics_from_report({"gpu_monitor": flat})
-
-    assert out["avg_gpu_util_pct"] == 85.0
-    assert out["max_gpu_util_pct"] == 90.0
-    assert out["avg_vram_pct"] == 45.0
-    assert out["max_vram_pct"] == 50.0
-    # A flat scalar is that sample's mean and its peak alike.
-    assert out["avg_power_w"] == 150.0
-    assert out["max_power_w"] == 200.0
-    assert out["samples"] == 2
-
-
 def test_a_measured_zero_is_not_a_missing_reading():
     """The original defect in one line: ``_avg(a) or _avg(b)`` could not say this."""
-    out = gpu_metrics_from_report({"gpu_monitor": {"power_w": 0.0, "power": 500.0}})
+    out = gpu_metrics_from_report(
+        {"gpu_monitor": {"power_w": {"avg": 0.0, "max": 0.0}, "power": {"avg": 500.0, "max": 500.0}}}
+    )
 
     assert out["avg_power_w"] == 0.0
     assert out["max_power_w"] == 0.0
@@ -111,7 +94,14 @@ def test_a_measured_zero_is_not_a_missing_reading():
 def test_one_alias_wins_per_block_so_the_peak_cannot_fall_below_the_mean():
     """Resolving per statistic lets the mean come from one key and the peak from
     a stale sibling, which reports a maximum below the average."""
-    out = gpu_metrics_from_report({"gpu_monitor": {"power_watts": {"avg": 300.0, "max": 316.0}, "power_w": 12.0}})
+    out = gpu_metrics_from_report(
+        {
+            "gpu_monitor": {
+                "power_watts": {"avg": 300.0, "max": 316.0},
+                "power_w": {"avg": 12.0, "max": 12.0},
+            }
+        }
+    )
 
     assert out["avg_power_w"] == 300.0
     assert out["max_power_w"] == 316.0
@@ -213,10 +203,3 @@ def test_a_failed_write_is_reported_not_swallowed(tmp_path, monkeypatch, caplog)
     with caplog.at_level(logging.WARNING):
         assert write_gpu_metrics_from_report(tmp_path, {"gpu_monitor": V1_BLOCK}, source="report.json") is None
     assert "could not be written" in caplog.text
-
-
-def test_the_artifact_is_in_the_package_globs():
-    """It lives in the round workspace, which the bundle does not otherwise reach."""
-    from hyperloom.inference_optimizer.breakdown.session_package import PACKAGE_GLOBS
-
-    assert "runs/**/gpu_metrics.json" in PACKAGE_GLOBS

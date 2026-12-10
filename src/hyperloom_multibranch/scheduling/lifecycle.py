@@ -62,8 +62,8 @@ from hyperloom_multibranch.blackboard.rsi.playbook import (
     drawn_challenger,
     session_playbook,
 )
-from hyperloom_multibranch.blackboard.rsi.archive import longest_root_test_seconds
-from hyperloom_multibranch.blackboard.rsi.session import FRONTIER_LOG, archived_history
+from hyperloom_multibranch.blackboard.rsi.archive import longest_root_test_seconds, named_archive
+from hyperloom_multibranch.blackboard.rsi.session import archived_history
 from hyperloom_multibranch.scheduling.agent_map import SharedMap
 from hyperloom_multibranch.scheduling.agent_plans import (
     AGENT_SOURCES_UNREAD,
@@ -145,10 +145,11 @@ from hyperloom_multibranch.scheduling.review import (
 )
 from hyperloom_multibranch.scheduling.root_shares import RootShares, ShareSources, root_shares
 from hyperloom_multibranch.scheduling.requests import SessionChecks, SessionTests
-from hyperloom_multibranch.scheduling.resumption import recorded_baseline
+from hyperloom_multibranch.scheduling.resumption import ResumeDeadline, recorded_baseline
 from hyperloom_multibranch.scheduling.roster import QUOTA_POLICY_VERSION, Roster, final_quota
 from hyperloom_multibranch.scheduling.settings import PlaybookMode, RunSettings
 from hyperloom_multibranch.scheduling.stops import (
+    COMPLETED_REASONS,
     TOOLBOX_CLOSE_SECONDS,
     SessionStopper,
     SessionStopReason,
@@ -156,7 +157,6 @@ from hyperloom_multibranch.scheduling.stops import (
     StopSignals,
 )
 from hyperloom_multibranch.scheduling.session_types import (
-    COMPLETED_REASONS,
     SessionHost,
     SessionOutcome,
     SessionServices,
@@ -458,12 +458,12 @@ class Session:
             await self._stopper.release(TOOLBOX_CLOSE_SECONDS)
 
     async def resume(
-        self, ended: SessionStopReason, deadline: float, explore_cap: ExploreCap | None = None
+        self, ended: SessionStopReason, deadline: ResumeDeadline, explore_cap: ExploreCap | None = None
     ) -> SessionOutcome:
         """Continue the session an earlier run left here, which ended for ``ended`` before FINAL, with EXPLORE, FINAL
         and CLOSE and no PRELUDE (:meth:`Prelude.landed`), up to ``deadline``, which the manifest keeps: the caller
-        decides whether the time the session was down is given back
-        (:func:`~hyperloom_multibranch.scheduling.resumption.deadline_after_downtime`) or not, so that its budget counts
+        decides whether the time the session was down is given back and ``--extend-hours`` added
+        (:func:`~hyperloom_multibranch.scheduling.resumption.resume_deadline`) or not, so that its budget counts
         from the original start (:func:`~hyperloom_multibranch.scheduling.hosted_run.hosted_resume_deadline`). That run's tests are withdrawn and its
         open branches stopped, the roster and the integration branch open again, and EXPLORE opens new branches on the
         integration head. ``explore_cap`` is :meth:`run`'s."""
@@ -475,26 +475,32 @@ class Session:
         aborted = SessionOutcome(SessionStopReason.ABORTED, None, None, "")
         return await self._run_and_close(self._resumed_phases(budget, ended), aborted, budget, hard_stop)
 
-    def _resumed_budget(self, ended: SessionStopReason, deadline: float) -> SessionBudget:
+    def _resumed_budget(self, ended: SessionStopReason, deadline: ResumeDeadline) -> SessionBudget:
         """The session's budget up to ``deadline``, written to the manifest and recorded as a ``resume`` phase with the
-        time the session was down."""
+        time the session was down and the seconds ``--extend-hours`` added."""
 
         manifest = read_manifest(self._layout.manifest)
         downtime = downtime_until(self._layout.decisions, self._clock.now())
-        self._write_leg_manifest(replace(manifest, deadline=deadline))
-        self._phase("resume", ended=ended.value, downtime_seconds=downtime, deadline=deadline)
-        return SessionBudget(manifest.started_at, deadline - manifest.started_at)
+        self._write_leg_manifest(replace(manifest, deadline=deadline.until))
+        self._phase(
+            "resume",
+            ended=ended.value,
+            downtime_seconds=downtime,
+            extended_seconds=deadline.extended_seconds,
+            deadline=deadline.until,
+        )
+        return SessionBudget(manifest.started_at, deadline.until - manifest.started_at)
 
     def _write_leg_manifest(self, manifest: SessionManifest) -> None:
         """Write ``manifest`` for the leg this process runs over the session, a ``run --resume`` or a ``final-only``,
         naming the Claw session that leg runs under (:func:`leg_claw_session_id`), the recorded one when it is given
-        none. A leg that relabels the session, a ``final-only`` over a closed one included, logs the old and the new
-        id."""
+        none, and the RSI archive the leg uses (:func:`named_archive`). A leg that relabels the session, a
+        ``final-only`` over a closed one included, logs the old and the new id."""
 
         claw = leg_claw_session_id(manifest.claw_session_id, os.environ)
         if claw != manifest.claw_session_id:
             logger.info("the session's Claw session id changes from %s to %s", manifest.claw_session_id, claw)
-        replace(manifest, claw_session_id=claw).write(self._layout.manifest)
+        replace(manifest, claw_session_id=claw, rsi_archive=named_archive(os.environ)).write(self._layout.manifest)
 
     async def _run_and_close(
         self, work: Awaitable[SessionOutcome], ending: SessionOutcome, budget: SessionBudget, hard_stop: HardStop
@@ -964,9 +970,8 @@ class Session:
         }
 
     def _scoring(self) -> FrontierScoring:
-        log = self._layout.reports / FRONTIER_LOG
         rule = self._play.stop_rule if self._play is not None else None
-        return FrontierScoring(self._blackboard, self._policy, self._history, log, rule)
+        return FrontierScoring(self._blackboard, self._policy, self._history, rule)
 
     def _explorer(self) -> Explorer:
         scoring = self._scoring()
@@ -1104,6 +1109,7 @@ class Session:
             policy_versions=self._policy_versions(),
             agent_isolation=self._agent_isolation,
             claw_session_id=claw_session_id(os.environ),
+            rsi_archive=named_archive(os.environ),
         ).write(self._layout.manifest)
 
 

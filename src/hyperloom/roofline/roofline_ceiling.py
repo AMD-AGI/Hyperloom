@@ -1,0 +1,934 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""Analytic performance ceilings for the roofline snapshot."""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Mapping, NamedTuple
+
+import yaml
+
+from hyperloom_common.gpu_card import GpuCard, session_card
+from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_point
+from hyperloom.common.model_paths import resolve_local_model_dir
+from hyperloom.frameworks import framework_registry
+from hyperloom.launch.server_args import server_arg_value
+from hyperloom.roofline.roofline_model_meta import (
+    HIDDEN_SIZE_KEY,
+    NUM_HIDDEN_LAYERS_KEY,
+    QUANT_WEIGHT_BYTES,
+    ModelMeta,
+    active_bytes,
+    config_int,
+    load_model_meta,
+    resolve_dtype_bytes,
+)
+
+
+#: The other tags a run's config or server args spell each precision as.
+_PRECISION_SPELLINGS: dict[str, tuple[str, ...]] = {
+    "bf16": ("bfloat16",),
+    "fp16": ("float16",),
+    "fp8": ("float8_e4m3fn", "float8_e5m2"),
+    "fp4": ("mxfp4", "float4"),
+    "fp32": ("float32",),
+}
+_PRECISION_TAGS: dict[str, str] = {
+    tag: precision for precision, spellings in _PRECISION_SPELLINGS.items() for tag in (precision, *spellings)
+}
+
+
+#: Point ``benchmark.envs`` keys that carry the runtime server args for the
+#: text-serving frameworks. The baseline yaml only ever sets the one matching
+#: its framework, so reading these and concatenating is safe.
+_RUNTIME_SERVER_ARG_ENV_KEYS = tuple(
+    spec.extra_args_env
+    for name, spec in framework_registry.FRAMEWORKS.items()
+    if not framework_registry.is_scriptable(name)
+)
+
+
+@dataclass(frozen=True)
+class RuntimeWorkload:
+    """Runtime workload config used by the roofline ceiling."""
+
+    model_path: str
+    gpu_type: str
+    card: GpuCard | None
+    precision: str
+    framework: str
+    tp: int
+    concurrency: int
+    isl: int
+    osl: int
+    server_args: str
+
+
+#: What the roofline reads when there is no accepted baseline point: every field falls back to ``state``.
+_NO_BASELINE_POINT = BenchmarkPoint.from_document({"benchmark": {}})
+
+
+def _baseline_point(state: Any) -> BenchmarkPoint:
+    """The materialized point of the accepted baseline anchor.
+
+    ``last_baseline`` is the latest attempt, which may be a rejected re-baseline or, inside promotion, the
+    attempt before the one being promoted; ``baseline_config_path`` is set when an anchor is accepted.
+    """
+    cfg_path = str(getattr(state, "baseline_config_path", "") or "")
+    if not cfg_path:
+        return _NO_BASELINE_POINT
+    try:
+        return read_benchmark_point(Path(cfg_path))
+    except (OSError, ValueError, yaml.YAMLError):  # an unreadable or malformed config falls back to state
+        return _NO_BASELINE_POINT
+
+
+def _env_int(envs: Mapping[str, Any], key: str) -> int:
+    """Read a positive integer from an env mapping."""
+    raw = envs.get(key)
+    if raw is None:
+        return 0
+    try:
+        parsed = int(raw)
+        return parsed if parsed > 0 else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def _server_args_from_envs(envs: Mapping[str, Any]) -> str:
+    """Assemble server CLI args from recognized env keys."""
+    parts = [
+        str(envs[k]).strip() for k in _RUNTIME_SERVER_ARG_ENV_KEYS if isinstance(envs.get(k), str) and envs[k].strip()
+    ]
+    return " ".join(parts)
+
+
+def read_baseline_server_args(state: Any) -> str:
+    """Read the runtime server args from the materialized baseline yaml."""
+    return _server_args_from_envs(_baseline_point(state).envs)
+
+
+def _server_args_env_override(entry: Any) -> str:
+    """Return framework server args pinned via ``extra_envs``."""
+    if not isinstance(entry, dict):
+        return ""
+    envs = entry.get("extra_envs") or {}
+    if isinstance(envs, dict):
+        return _server_args_from_envs(envs)
+    return ""
+
+
+def _server_args_payload(entry: Any) -> str:
+    """Return framework-neutral overlay server args from an entry."""
+    if not isinstance(entry, dict):
+        return ""
+    for key in ("candidate_extra_server_args", "extra_server_args", "extra_args"):
+        val = entry.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return ""
+
+
+def _achieved_arm_source(state: Any) -> str:
+    """Which arm the roofline ``achieved`` throughput comes from."""
+    t = (getattr(state, "current_best", None) or {}).get("tput")
+    if isinstance(t, (int, float)) and t > 0:
+        return "current_best"
+    return "baseline"
+
+
+def _collect_runtime_server_args(state: Any, *, arm: str | None = None) -> str:
+    """Server args for the arm the ceiling is actually compared against."""
+    base_args = read_baseline_server_args(state)
+    resolved_arm = arm or _achieved_arm_source(state)
+    if resolved_arm == "current_best":
+        current_best = getattr(state, "current_best", None)
+        override = _server_args_env_override(current_best)
+        if override:
+            return override
+        overlay = _server_args_payload(current_best)
+        return " ".join(p for p in (base_args, overlay) if p)
+    return base_args
+
+
+def _runtime_gpu_type(state: Any) -> str:
+    return str(getattr(state, "gpu_type", "") or os.environ.get("GPU_TYPE", ""))
+
+
+def resolve_runtime_workload(
+    state: Any,
+    *,
+    arm: str | None = None,
+) -> RuntimeWorkload:
+    """Resolve runtime workload fields from baseline yaml plus overlay args."""
+    point = _baseline_point(state)
+    envs = point.envs
+
+    def _state_int(name: str) -> int:
+        """Read a positive integer attribute from ``state``."""
+        try:
+            parsed = int(getattr(state, name, 0) or 0)
+            return parsed if parsed > 0 else 0
+        except (TypeError, ValueError):
+            return 0
+
+    return RuntimeWorkload(
+        model_path=str(point.model or getattr(state, "model_path", "") or ""),
+        gpu_type=_runtime_gpu_type(state),
+        card=session_card(),
+        precision=str(point.precision or getattr(state, "precision", "") or ""),
+        framework=str(point.framework or getattr(state, "framework", "") or ""),
+        tp=_env_int(envs, "TP") or _state_int("tp"),
+        concurrency=_env_int(envs, "CONC") or _state_int("conc") or 1,
+        isl=_env_int(envs, "ISL") or _state_int("isl"),
+        osl=_env_int(envs, "OSL") or _state_int("osl"),
+        server_args=_collect_runtime_server_args(state, arm=arm),
+    )
+
+
+@dataclass(frozen=True)
+class RuntimeDtype:
+    """Resolved runtime precision provenance for the roofline ceiling."""
+
+    weight_dtype_bytes: float
+    activation_dtype_bytes: float
+    weight_dtype_tag: str
+    quantization: str
+    source: str
+    compute_precision_tag: str = ""
+
+
+def resolve_runtime_dtype(
+    state: Any,
+    meta: "ModelMeta",
+    *,
+    arm: str | None = None,
+) -> RuntimeDtype:
+    """Resolve the runtime weight/activation dtype from the actual run."""
+    runtime = resolve_runtime_workload(state, arm=arm)
+    args = runtime.server_args
+    quant = server_arg_value(args, "--quantization").lower()
+    dtype_arg = server_arg_value(args, "--dtype").lower()
+
+    act_bytes = max(resolve_dtype_bytes(dtype_arg) if dtype_arg else 2.0, 2.0)
+
+    if quant and quant in QUANT_WEIGHT_BYTES:
+        wb = QUANT_WEIGHT_BYTES[quant]
+        return RuntimeDtype(
+            weight_dtype_bytes=wb,
+            activation_dtype_bytes=act_bytes,
+            weight_dtype_tag=quant,
+            quantization=quant,
+            source="server_args_quantization",
+            compute_precision_tag=_compute_tag_for_bytes(wb),
+        )
+    # On-disk weights already sub-bf16 → pre-quantized checkpoint.
+    meta_w_bytes = float(getattr(meta, "weight_dtype_bytes", 0.0) or 0.0)
+    if 0 < meta_w_bytes < 2.0:
+        wb = meta_w_bytes
+        return RuntimeDtype(
+            weight_dtype_bytes=wb,
+            activation_dtype_bytes=act_bytes,
+            weight_dtype_tag="quantization_config",
+            quantization="quantization_config",
+            source="quantization_config",
+            compute_precision_tag=_compute_tag_for_bytes(wb),
+        )
+    if dtype_arg:
+        b = resolve_dtype_bytes(dtype_arg)
+        return RuntimeDtype(
+            weight_dtype_bytes=b,
+            activation_dtype_bytes=act_bytes,
+            weight_dtype_tag=dtype_arg,
+            quantization="none",
+            source="server_args_dtype",
+            compute_precision_tag=_compute_tag_for_bytes(b),
+        )
+    # No weight-quantization signal: serve at the checkpoint dtype, floored at bf16.
+    cfg_b = min(meta_w_bytes, 2.0) if meta_w_bytes > 0 else 2.0
+    return RuntimeDtype(
+        weight_dtype_bytes=cfg_b,
+        activation_dtype_bytes=act_bytes,
+        weight_dtype_tag="config_torch_dtype",
+        quantization="none",
+        source="config_torch_dtype",
+        compute_precision_tag=_compute_tag_for_bytes(cfg_b),
+    )
+
+
+def _compute_tag_for_bytes(weight_bytes: float) -> str:
+    """Map weight bytes-per-element to the precision the compute ceiling is resolved at."""
+    if weight_bytes <= 0.5:
+        return "fp4"
+    if weight_bytes <= 1.0:
+        return "fp8"
+    if weight_bytes <= 2.0:
+        return "bf16"
+    return "fp32"
+
+
+def apply_runtime_dtype(meta: "ModelMeta", rt: RuntimeDtype) -> "ModelMeta":
+    """Rescale runtime weights; experts stored at a precision of their own keep it."""
+    import dataclasses as _dc
+
+    cfg_b = float(meta.weight_dtype_bytes or 0.0)
+    rt_b = float(rt.weight_dtype_bytes or 0.0)
+    if cfg_b <= 0 or rt_b <= 0 or abs(cfg_b - rt_b) < 1e-9:
+        return _dc.replace(meta, weight_dtype_bytes=rt_b or cfg_b)
+    scale = rt_b / cfg_b
+    # The override names one precision, so it reaches only the weights stored at the one it replaces.
+    experts_follow = meta.expert_weight_dtype_bytes == cfg_b
+    non_expert_bytes = int((meta.weight_bytes - meta.expert_weight_bytes) * scale)
+    expert_bytes = int(meta.expert_weight_bytes * scale) if experts_follow else meta.expert_weight_bytes
+    return _dc.replace(
+        meta,
+        weight_dtype_bytes=rt_b,
+        expert_weight_dtype_bytes=rt_b if experts_follow else meta.expert_weight_dtype_bytes,
+        weight_bytes=non_expert_bytes + expert_bytes,
+        active_weight_bytes=active_bytes(non_expert_bytes, expert_bytes, meta.num_experts, meta.experts_per_tok),
+        expert_weight_bytes=expert_bytes,
+    )
+
+
+def _compute_peak(target: ComputeTarget) -> tuple[float, str]:
+    """Per-GPU ``(TFLOPS, convention)``: the card's vendor peak, else ``(0.0, "unknown")``."""
+    precision = _PRECISION_TAGS.get(target.precision_tag.strip().lower())
+    if precision is None:
+        return 0.0, "unknown"
+    vendor = target.card.peak_tflops(precision) if target.card is not None else None
+    return (vendor, "vendor") if vendor else (0.0, "unknown")
+
+
+def _bandwidth_bytes_per_sec(card: GpuCard | None, num_gpus: int) -> float:
+    """The memory bandwidth of ``num_gpus`` of ``card``; ``0.0`` when unknown."""
+    per_gpu = card.memory_bandwidth_gbps if card is not None else None
+    return (per_gpu or 0.0) * 1e9 * max(num_gpus, 1)
+
+
+def compute_kv_bytes_per_token(
+    *,
+    num_layers: int,
+    num_kv_heads: int,
+    head_dim: int,
+    kv_dtype_bytes: float,
+) -> int:
+    """KV cache footprint per generated token, summed over all layers (the ``2`` covers K + V)."""
+    return int(2 * num_layers * num_kv_heads * head_dim * kv_dtype_bytes)
+
+
+@dataclass(frozen=True)
+class DecodeShape:
+    """The serving shape a decode ceiling is evaluated at: input/output sequence lengths and concurrent requests."""
+
+    isl: int
+    osl: int
+    concurrency: int
+
+
+@dataclass(frozen=True)
+class ComputeTarget:
+    """The GPUs a ceiling is resolved for: the card, how many serve the model, and the TFLOPS precision."""
+
+    card: GpuCard | None
+    num_gpus: int
+    precision_tag: str
+
+
+def compute_theoretical_peak_output_tok_per_sec(
+    meta: ModelMeta, shape: DecodeShape, *, card: GpuCard | None, num_gpus: int, kv_dtype_bytes: float
+) -> float:
+    """Decode-only memory-bound ceiling for ``output_throughput`` (returns 0.0, never raises, without a card bandwidth / on a degenerate divisor). ``meta.active_weight_bytes`` shrinks per-token IO for MoE."""
+    bw_total_bytes_per_sec = _bandwidth_bytes_per_sec(card, num_gpus)
+    if bw_total_bytes_per_sec <= 0:
+        return 0.0
+    batch = max(shape.concurrency, 1)
+    kv_bytes = compute_kv_bytes_per_token(
+        num_layers=meta.num_layers,
+        num_kv_heads=meta.num_kv_heads,
+        head_dim=meta.head_dim,
+        kv_dtype_bytes=kv_dtype_bytes,
+    )
+    # Average KV-cache length during decode (isl + half of osl).
+    kv_seq_len = max(int(shape.isl) + int(shape.osl) // 2, 1)
+    # Per-decode-step weight IO; MoE uses the coupon activated-expert fraction ``1-(1-k/n)^B``; dense reads full
+    # ``weight_bytes`` each step.
+    weight_bytes, active_weight_bytes = meta.weight_bytes, meta.active_weight_bytes
+    num_experts, experts_per_tok, expert_weight_bytes = meta.num_experts, meta.experts_per_tok, meta.expert_weight_bytes
+    if num_experts > 0 and experts_per_tok > 0 and expert_weight_bytes > 0:
+        non_expert_bytes = max(int(weight_bytes) - int(expert_weight_bytes), 0)
+        activated_fraction = 1.0 - (1.0 - experts_per_tok / num_experts) ** batch
+        effective_weight = non_expert_bytes + activated_fraction * int(expert_weight_bytes)
+    else:
+        effective_weight = float(
+            int(active_weight_bytes) if active_weight_bytes and active_weight_bytes > 0 else int(weight_bytes)
+        )
+    bytes_per_token_total = effective_weight / batch + kv_bytes * kv_seq_len
+    if bytes_per_token_total <= 0:
+        return 0.0
+    return bw_total_bytes_per_sec / bytes_per_token_total
+
+
+def compute_compute_bound_ceiling_tok_per_sec(
+    target: ComputeTarget, *, active_weight_bytes: int, weight_bytes: int, weight_dtype_bytes: float
+) -> float:
+    """Decode-only compute-bound ceiling for ``output_throughput``."""
+    peak_tflops, _ = _compute_peak(target)
+    if peak_tflops <= 0 or weight_dtype_bytes <= 0:
+        return 0.0
+    # B=1 per-token figure; fall back to dense weight_bytes when active is missing.
+    active_b1 = int(active_weight_bytes) if active_weight_bytes and active_weight_bytes > 0 else int(weight_bytes)
+    if active_b1 <= 0:
+        return 0.0
+    peak_flops_total = peak_tflops * 1e12 * max(target.num_gpus, 1)
+    flops_per_token = 2.0 * active_b1 / float(weight_dtype_bytes)
+    if flops_per_token <= 0:
+        return 0.0
+    return peak_flops_total / flops_per_token
+
+
+@dataclass(frozen=True)
+class RooflineBreakdown:
+    """Decode roofline ceiling plus memory/compute side projections (PerfModel peak sums per-op max(t_mem,t_cmp), may differ from min(T_mem,T_cmp)). ``bound_kind`` ∈ {memory, compute, unknown} (unknown ⇒ peak 0)."""
+
+    mem_tok_per_sec: float
+    cmp_tok_per_sec: float
+    peak_tok_per_sec: float
+    bound_kind: str
+
+
+_EMPTY_BREAKDOWN = RooflineBreakdown(0.0, 0.0, 0.0, "unknown")
+
+
+def select_peak_and_bound(t_mem: float, t_cmp: float) -> tuple[float, str]:
+    """Pick the dominant (lower) ceiling and its label from the memory- and compute-bound projections."""
+    if t_mem <= 0 and t_cmp <= 0:
+        return 0.0, "unknown"
+    if t_cmp <= 0:
+        return t_mem, "memory"
+    if t_mem <= 0:
+        return t_cmp, "compute"
+    if t_cmp < t_mem:
+        return t_cmp, "compute"
+    return t_mem, "memory"
+
+
+def _activation_kv_dtype_bytes(meta: ModelMeta) -> float:
+    """Return the per-element byte size for activation/KV tensors."""
+    return max(float(meta.weight_dtype_bytes or 2.0), 2.0)
+
+
+def _read_diffusion_num_steps(state: Any) -> int:
+    """Read the denoising step count from the baseline yaml."""
+    return _env_int(_baseline_point(state).envs, "XDIT_NUM_STEPS")
+
+
+def _read_diffusion_resolution(state: Any) -> tuple[int, int]:
+    """Read the image/frame resolution from the baseline yaml."""
+    try:
+        envs = _baseline_point(state).envs
+        return _env_int(envs, "XDIT_HEIGHT"), _env_int(envs, "XDIT_WIDTH")
+    except (AttributeError, TypeError, ValueError):
+        return 0, 0
+
+
+def _read_vae_geometry(model_path: str) -> tuple[int, int]:
+    """Read ``(vae_scale_factor, latent_channels)`` from ``<model>/vae/config.json``."""
+    try:
+        cfg = json.loads((Path(model_path) / "vae" / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return 8, 0
+    if not isinstance(cfg, dict):
+        return 8, 0
+    boc = cfg.get("block_out_channels")
+    vae_scale = 2 ** (len(boc) - 1) if isinstance(boc, list) and boc else 8
+    latent_channels = config_int(cfg, "latent_channels")
+    return vae_scale, latent_channels
+
+
+def compute_diffusion_mem_img_per_sec(
+    *, card: GpuCard | None, num_gpus: int, weight_bytes: int, num_steps: int
+) -> float:
+    """Memory-roofline ceiling for diffusion image throughput (images/sec)."""
+    bw = _bandwidth_bytes_per_sec(card, num_gpus)
+    if weight_bytes <= 0 or num_steps <= 0 or bw <= 0:
+        return 0.0
+    per_step_s = weight_bytes / bw
+    total_s = num_steps * per_step_s
+    return 1.0 / total_s if total_s > 0 else 0.0
+
+
+class DitGeometry(NamedTuple):
+    """The DiT transformer shape the diffusion compute ceiling counts FLOPs for."""
+
+    params: int
+    latent_tokens: int
+    num_layers: int
+    hidden_size: int
+
+
+def _read_diffusion_dit_meta(model_path: str, *, height: int = 0, width: int = 0) -> DitGeometry | None:
+    """DiT transformer shape from ``<model>/transformer/config.json`` for the compute-bound diffusion ceiling."""
+    try:
+        cfg = json.loads((Path(model_path) / "transformer" / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return None
+    if not isinstance(cfg, dict):
+        return None
+    # Every field below is attacker-shaped JSON, so a non-numeric value must degrade to "unreadable" rather than
+    # escape as TypeError past the caller.
+    try:
+        num_layers = config_int(cfg, "num_layers", NUM_HIDDEN_LAYERS_KEY)
+        num_single_layers = config_int(cfg, "num_single_layers")
+        hidden = config_int(cfg, HIDDEN_SIZE_KEY, "inner_dim")
+        if hidden <= 0:
+            hidden = config_int(cfg, "num_attention_heads") * config_int(cfg, "attention_head_dim", "head_dim")
+        _ps = cfg.get("patch_size")
+        patch = (_ps if isinstance(_ps, (list, tuple)) else [_ps]) or [1]
+        # A 3-element patch is (temporal, h, w): a video denoiser, whose token count needs the frame axis nothing in
+        # this module models.
+        video_patch = len(patch) >= 3
+        # A 2-element patch is (h, w) and need not be square, so keep both.
+        patch_h = int(patch[0] or 1) or 1
+        patch_w = int(patch[-1] or 1) or 1
+        sample = config_int(cfg, "sample_size")
+    except (TypeError, ValueError):
+        return None
+    if num_layers <= 0 or hidden <= 0:
+        return None
+
+    if video_patch:
+        # Only the compute side abstains.
+        latent_tokens = 0
+    elif sample > 0:
+        latent_tokens = (sample // patch_h) * (sample // patch_w)
+    else:
+        latent_tokens = _diffusion_latent_tokens_from_resolution(model_path, cfg, height, width)
+    if latent_tokens <= 0 and not video_patch:
+        return None
+
+    total_layers = num_layers + num_single_layers
+    param_layer_units = 2 * num_layers + num_single_layers if num_single_layers > 0 else num_layers
+    dit_params = 12 * param_layer_units * hidden * hidden
+    return DitGeometry(dit_params, latent_tokens, total_layers, hidden)
+
+
+def _diffusion_latent_tokens_from_resolution(
+    model_path: str, transformer_cfg: dict[str, Any], height: int, width: int
+) -> int:
+    """Latent-grid token count for a sample_size-less DiT from the runtime resolution."""
+    if height <= 0 or width <= 0:
+        return 0
+    vae_scale, latent_channels = _read_vae_geometry(model_path)
+    in_ch = config_int(transformer_cfg, "in_channels")
+    pack = 2
+    if in_ch > 0 and latent_channels > 0 and in_ch % latent_channels == 0:
+        ratio = in_ch // latent_channels
+        root = int(round(ratio**0.5))
+        if root >= 1 and root * root == ratio:
+            pack = root
+    downscale = max(vae_scale, 1) * max(pack, 1)
+    if downscale <= 0:
+        return 0
+    return (height // downscale) * (width // downscale)
+
+
+def compute_diffusion_compute_img_per_sec(target: ComputeTarget, dit: DitGeometry, *, num_steps: int) -> float:
+    """Compute-roofline ceiling for diffusion image throughput (images/sec)."""
+    peak_tflops, _ = _compute_peak(target)
+    latent_tokens = dit.latent_tokens
+    if peak_tflops <= 0 or dit.params <= 0 or latent_tokens <= 0 or num_steps <= 0:
+        return 0.0
+    linear = 2.0 * dit.params * latent_tokens
+    attn = 4.0 * max(dit.num_layers, 0) * (latent_tokens**2) * max(dit.hidden_size, 0)
+    flops_per_image = num_steps * (linear + attn)
+    if flops_per_image <= 0:
+        return 0.0
+    peak_flops = peak_tflops * 1e12 * max(target.num_gpus, 1)
+    return peak_flops / flops_per_image
+
+
+def _compute_diffusion_breakdown_from_state(state: Any, runtime: RuntimeWorkload) -> RooflineBreakdown:
+    """Diffusion (xDiT) roofline breakdown in images/sec."""
+    num_steps = _read_diffusion_num_steps(state)
+    if num_steps <= 0:
+        return _EMPTY_BREAKDOWN
+    # DiT geometry drives both the compute FLOP model and per-step memory IO.
+    height, width = _read_diffusion_resolution(state)
+    # ``model_path`` may be an HF repo id; resolve to the local diffusers dir so the DiT/VAE config reads work
+    # (load_model_meta re-resolves internally, so passing the resolved dir is harmless).
+    _resolved = resolve_local_model_dir(runtime.model_path)
+    model_dir = str(_resolved) if _resolved is not None else runtime.model_path
+    dit = _read_diffusion_dit_meta(model_dir, height=height, width=width)
+
+    # Need at least one weight source: DiT geometry OR the full-checkpoint size; bail only when both are missing.
+    meta = load_model_meta(model_dir, precision_hint=runtime.precision)
+    meta_bytes = int(meta.weight_bytes) if (meta is not None and meta.weight_bytes > 0) else 0
+    if dit is None and meta_bytes <= 0:
+        return _EMPTY_BREAKDOWN
+
+    # Per step only the DiT runs, so per-step memory IO is the DiT-only weight bytes; fall back to the full checkpoint
+    # when DiT geometry is unavailable.
+    cmp_img_s = 0.0
+    mem_bytes = meta_bytes
+    if dit is not None:
+        dit_weight_bytes = int(dit.params * resolve_dtype_bytes(runtime.precision or "bf16"))
+        if dit_weight_bytes > 0:
+            mem_bytes = dit_weight_bytes
+        # ``latent_tokens == 0`` means the geometry read resolved the weights but not the sequence length, so the
+        # memory bound above still holds.
+        if dit.latent_tokens > 0:
+            cmp_img_s = compute_diffusion_compute_img_per_sec(
+                ComputeTarget(
+                    card=runtime.card,
+                    num_gpus=runtime.tp,
+                    precision_tag=runtime.precision or "bf16",
+                ),
+                dit,
+                num_steps=num_steps,
+            )
+    mem_img_s = compute_diffusion_mem_img_per_sec(
+        card=runtime.card,
+        num_gpus=runtime.tp,
+        weight_bytes=mem_bytes,
+        num_steps=num_steps,
+    )
+    if mem_img_s <= 0 and cmp_img_s <= 0:
+        return _EMPTY_BREAKDOWN
+    peak, bound = select_peak_and_bound(mem_img_s, cmp_img_s)
+    return RooflineBreakdown(mem_img_s, cmp_img_s, peak, bound)
+
+
+def compute_roofline_breakdown_from_state(
+    state: Any,
+    *,
+    arm: str | None = None,
+) -> RooflineBreakdown:
+    """The run's ceiling: img/s for xDiT, none for other scriptable workloads, else the decode ceiling + T_mem/T_cmp sides."""
+    runtime = resolve_runtime_workload(state, arm=arm)
+    # Diffusion (xDiT) uses a distinct images/sec ceiling; other scriptable workloads have none.
+    # Without the memory side, the compute side alone would pass a memory-bound run off as compute-bound.
+    if runtime.card is None or not runtime.card.memory_bandwidth_gbps:
+        return _EMPTY_BREAKDOWN
+    if (runtime.framework or "").strip().lower() == "xdit":
+        return _compute_diffusion_breakdown_from_state(state, runtime)
+    if framework_registry.is_scriptable(runtime.framework):
+        return _EMPTY_BREAKDOWN
+    meta = load_model_meta(
+        runtime.model_path,
+        precision_hint=runtime.precision,
+    )
+    if meta is None:
+        return _EMPTY_BREAKDOWN
+    # Rescale weights to the dtype the run actually read.
+    rt = resolve_runtime_dtype(state, meta, arm=arm)
+    meta = apply_runtime_dtype(meta, rt)
+    target = ComputeTarget(
+        card=runtime.card,
+        num_gpus=runtime.tp,
+        precision_tag=rt.compute_precision_tag or runtime.precision or "bf16",
+    )
+    shape = DecodeShape(isl=runtime.isl, osl=runtime.osl, concurrency=runtime.concurrency)
+    mem = compute_theoretical_peak_output_tok_per_sec(
+        meta,
+        shape,
+        card=target.card,
+        num_gpus=target.num_gpus,
+        kv_dtype_bytes=_activation_kv_dtype_bytes(meta),
+    )
+    cmp = compute_compute_bound_ceiling_tok_per_sec(
+        target,
+        active_weight_bytes=meta.active_weight_bytes,
+        weight_bytes=meta.weight_bytes,
+        weight_dtype_bytes=meta.weight_dtype_bytes,
+    )
+    if mem <= 0 and cmp <= 0:
+        return _EMPTY_BREAKDOWN
+    peak, bound_kind = select_peak_and_bound(mem, cmp)
+    legacy = RooflineBreakdown(mem, cmp, peak, bound_kind)
+
+    # Prefer the bottom-up PerfModel peak; legacy is the fallback.
+    pm_bd = compute_roofline_from_perfmodel(meta=meta, target=target, shape=shape)
+    if pm_bd is not None and pm_bd.decode_tok_per_s > 0:
+        return RooflineBreakdown(
+            mem_tok_per_sec=pm_bd.decode_mem_tok_per_s,
+            cmp_tok_per_sec=pm_bd.decode_cmp_tok_per_s,
+            peak_tok_per_sec=pm_bd.decode_tok_per_s,
+            bound_kind=pm_bd.bound_kind,
+        )
+
+    return legacy
+
+
+# PerfModel per-op (bottom-up) roofline breakdown.
+
+#: Sessions recorded before vendor peaks were used everywhere can carry the ``achievable`` convention.
+_COMPUTE_PEAK_SOURCES = {
+    "vendor": "the card's vendor dense peak",
+    "unknown": "unavailable",
+}
+
+
+def resolve_compute_peak_provenance(target: ComputeTarget) -> dict[str, Any]:
+    """Provenance for the compute-peak TFLOPS used by every compute ceiling."""
+    tflops, convention = _compute_peak(target)
+    return {
+        "compute_peak_convention": convention,
+        "compute_peak_tflops": tflops,
+        "compute_peak_source": _COMPUTE_PEAK_SOURCES[convention],
+    }
+
+
+import dataclasses as _dc
+
+
+@_dc.dataclass(frozen=True)
+class _MoeShape:
+    """One MoE FFN forward: ``M`` tokens of width ``K`` routed to ``topk`` of ``num_experts`` experts of width ``N``."""
+
+    M: int
+    K: int
+    N: int
+    num_experts: int
+    topk: int
+
+
+def _fused_moe_flops(shape: _MoeShape) -> float:
+    """FLOPs for one gated SwiGLU MoE forward (gate+up+down projections)."""
+    M, K, N, topk = shape.M, shape.K, shape.N, shape.topk
+    return 2.0 * M * K * N * topk * 2 + 2.0 * M * K * N * topk + M * K * (2 * topk - 1)
+
+
+def _fused_moe_bytes(shape: _MoeShape, *, weight_bpe: float, act_bpe: float | None = None) -> float:
+    """HBM bytes for one gated SwiGLU MoE forward using the coupon-collector active-expert count."""
+    if act_bpe is None:
+        act_bpe = weight_bpe
+    M, K, N, num_experts, topk = shape.M, shape.K, shape.N, shape.num_experts, shape.topk
+    e_active = num_experts * (1.0 - ((num_experts - topk) / num_experts) ** M)
+    return (
+        M * K * act_bpe  # input read
+        + e_active * N * K * weight_bpe * 2  # gate + up weight reads
+        + e_active * N * K * weight_bpe  # down weight reads
+        + M * K * act_bpe  # output write
+    )
+
+
+@_dc.dataclass(frozen=True)
+class OpBreakdown:
+    """Per-operator roofline result from the PerfModel."""
+
+    name: str
+    flops: float  # total FLOPs across all layers
+    bytes_moved: float  # total bytes across all layers
+    ai: float  # arithmetic intensity = flops / bytes_moved
+    time_s: float  # roofline time (s) across all layers
+    bound: str  # "compute" | "memory"
+    pct_time: float  # fraction of total forward time (0–1)
+
+
+def _repeated_op_row(name: str, fl: float, by: float, rep: int, timing: tuple[float, str, float, float]) -> OpBreakdown:
+    """The breakdown row for an op that runs ``rep`` times per forward, from one run's roofline timing."""
+    t, side, _t_mem, _t_cmp = timing
+    return OpBreakdown(
+        name=name,
+        flops=fl * rep,
+        bytes_moved=by * rep,
+        ai=(fl / by if by else 0.0),
+        time_s=t * rep,
+        bound=side,
+        pct_time=0.0,  # filled after total is known
+    )
+
+
+@_dc.dataclass(frozen=True)
+class PerfModelBreakdown:
+    """Bottom-up per-op roofline breakdown via the PerfModel."""
+
+    decode_tok_per_s: float
+    prefill_tok_per_s: float
+    decode_mem_tok_per_s: float
+    decode_cmp_tok_per_s: float
+    ops: list[OpBreakdown]
+    bound_kind: str  # "compute" | "memory" | "unknown"
+    hbm_bw_gbps: float
+    peak_tflops: float
+
+
+def _gemm_flops(*, M: int, N: int, K: int) -> float:
+    """FLOPs for a bias-free matrix multiply (2*M*N*K)."""
+    return 2.0 * M * N * K
+
+
+def _gemm_bytes(
+    *,
+    M: int,
+    N: int,
+    K: int,
+    weight_bpe: float,
+    act_bpe: float | None = None,
+) -> float:
+    """HBM bytes for a bias-free matmul: read(act MK + weight KN) + write(act MN)."""
+    a = act_bpe if act_bpe is not None else weight_bpe
+    return M * K * a + K * N * weight_bpe + M * N * a
+
+
+@_dc.dataclass(frozen=True)
+class _SdpaShape:
+    """One attention call: batch ``B``, query/KV lengths and head counts, and the QK / V head widths."""
+
+    B: int
+    N_Q: int
+    H_Q: int
+    N_KV: int
+    H_KV: int
+    d_h_qk: int
+    d_h_v: int
+
+
+def _sdpa_flops(shape: _SdpaShape, causal: bool) -> float:
+    """FLOPs for scaled dot-product attention."""
+    B, N_Q, H_Q, N_KV = shape.B, shape.N_Q, shape.H_Q, shape.N_KV
+    flops_qk = B * H_Q * (2.0 * N_Q * N_KV * shape.d_h_qk)
+    flops_pv = B * H_Q * (2.0 * N_Q * shape.d_h_v * N_KV)
+    total = flops_qk + flops_pv
+    if causal and N_Q == N_KV:
+        total /= 2.0
+    return total
+
+
+def _sdpa_bytes(shape: _SdpaShape, bpe: float) -> float:
+    """HBM bytes for SDPA: read Q, K, V + write output; causal masking skips compute, not reads."""
+    s = shape
+    elems = (
+        s.B * s.N_Q * s.H_Q * s.d_h_qk  # Q read
+        + s.B * s.N_KV * s.H_KV * s.d_h_qk  # K read
+        + s.B * s.N_KV * s.H_KV * s.d_h_v  # V read
+        + s.B * s.N_Q * s.H_Q * s.d_h_v  # output write
+    )
+    return float(elems) * bpe
+
+
+def compute_roofline_from_perfmodel(
+    *, meta: "ModelMeta", target: ComputeTarget, shape: DecodeShape
+) -> "PerfModelBreakdown | None":
+    """Bottom-up decode + prefill roofline using inlined GEMM/SDPA formulas."""
+    n_gpus = max(target.num_gpus, 1)
+    bw_gbps = _bandwidth_bytes_per_sec(target.card, n_gpus) / 1e9
+    f_peak_tflops = _compute_peak(target)[0] * n_gpus
+    if bw_gbps <= 0 or f_peak_tflops <= 0:
+        return None
+    bpe = float(meta.weight_dtype_bytes or 2.0)
+    # Routed-expert weights may be a distinct precision (e.g. DeepSeek-V4 fp4 experts under fp8 attention); size the
+    # MoE reads with it.
+    expert_bpe = float(meta.expert_weight_dtype_bytes)
+    # Activations (input/output) are at least bf16 even for quantized-weight models.
+    act_bpe = _activation_kv_dtype_bytes(meta)
+
+    hidden = meta.hidden_size
+    ffn = meta.intermediate_size
+    vocab = meta.vocab_size
+    n_q_heads = meta.num_attention_heads
+    n_kv_heads = meta.num_kv_heads
+    hd = meta.head_dim or (hidden // n_q_heads if n_q_heads else 0)
+    n_layers = meta.num_layers
+
+    if not all((hidden, n_q_heads, n_kv_heads, hd, n_layers)):
+        return None
+
+    q_out = n_q_heads * hd
+    kv_out = n_kv_heads * hd
+
+    # Linear projections per layer: (name, K_in, N_out, repeat_per_forward).
+    linears: list[tuple[str, int, int, int]] = [
+        ("q_proj", hidden, q_out, n_layers),
+        ("k_proj", hidden, kv_out, n_layers),
+        ("v_proj", hidden, kv_out, n_layers),
+        ("o_proj", q_out, hidden, n_layers),
+    ]
+    is_moe = meta.num_experts > 0 and meta.moe_intermediate_size > 0
+    # A MoE checkpoint still runs a dense FFN in its ``first_k_dense_replace`` prefix, so the two are not mutually
+    # exclusive: gate/up/down repeat over the dense layers and the MoE op over the MoE layers.
+    if is_moe:
+        n_moe_layers = meta.moe_layers or n_layers
+        n_dense_ffn_layers = meta.dense_ffn_layers
+    else:
+        n_moe_layers = 0
+        n_dense_ffn_layers = meta.dense_ffn_layers or n_layers
+    if ffn and n_dense_ffn_layers > 0:
+        linears += [
+            ("gate_proj", hidden, ffn, n_dense_ffn_layers),
+            ("up_proj", hidden, ffn, n_dense_ffn_layers),
+            ("down_proj", ffn, hidden, n_dense_ffn_layers),
+        ]
+    if vocab:
+        linears.append(("lm_head", hidden, vocab, 1))
+
+    def _roofline_time(fl: float, by: float) -> tuple[float, str, float, float]:
+        """Roofline time for one op given its FLOPs and byte traffic."""
+        t_cmp = fl / (f_peak_tflops * 1e12)
+        t_mem = by / (bw_gbps * 1e9)
+        return max(t_cmp, t_mem), "compute" if t_cmp >= t_mem else "memory", t_mem, t_cmp
+
+    def _forward(batch: int, s_q: int, s_kv: int) -> tuple[float, float, float, list[OpBreakdown]]:
+        """Roofline-model one forward pass for the given shapes."""
+        total_t = 0.0
+        total_mem_t = 0.0
+        total_cmp_t = 0.0
+        op_rows: list[OpBreakdown] = []
+        M = batch * s_q
+        for name, K, N, rep in linears:
+            fl = _gemm_flops(M=M, N=N, K=K)
+            by = _gemm_bytes(M=M, N=N, K=K, weight_bpe=bpe, act_bpe=act_bpe)
+            timing = _roofline_time(fl, by)
+            t, _side, t_mem, t_cmp = timing
+            total_t += t * rep
+            total_mem_t += t_mem * rep
+            total_cmp_t += t_cmp * rep
+            op_rows.append(_repeated_op_row(name, fl, by, rep, timing))
+        # MoE FFN: FusedMoE formula with batch-aware coupon E_active.
+        if n_moe_layers > 0:
+            # Latent-MoE decoders run the experts below the residual width.
+            moe_hidden = meta.moe_hidden_size or hidden
+            moe = _MoeShape(
+                M=M, K=moe_hidden, N=meta.moe_intermediate_size, num_experts=meta.num_experts, topk=meta.experts_per_tok
+            )
+            fl_moe = _fused_moe_flops(moe)
+            by_moe = _fused_moe_bytes(moe, weight_bpe=expert_bpe, act_bpe=act_bpe)
+            timing_moe = _roofline_time(fl_moe, by_moe)
+            t_moe, _side_moe, t_mem_moe, t_cmp_moe = timing_moe
+            total_t += t_moe * n_moe_layers
+            total_mem_t += t_mem_moe * n_moe_layers
+            total_cmp_t += t_cmp_moe * n_moe_layers
+            op_rows.append(_repeated_op_row("moe_fused", fl_moe, by_moe, n_moe_layers, timing_moe))
+        # SDPA
+        attn = _SdpaShape(B=batch, N_Q=s_q, H_Q=n_q_heads, N_KV=s_kv, H_KV=n_kv_heads, d_h_qk=hd, d_h_v=hd)
+        fl_s = _sdpa_flops(attn, causal=s_q == s_kv)
+        by_s = _sdpa_bytes(attn, act_bpe)
+        timing_s = _roofline_time(fl_s, by_s)
+        t_s, _side_s, t_mem_s, t_cmp_s = timing_s
+        total_t += t_s * n_layers
+        total_mem_t += t_mem_s * n_layers
+        total_cmp_t += t_cmp_s * n_layers
+        op_rows.append(_repeated_op_row("sdpa", fl_s, by_s, n_layers, timing_s))
+        op_rows = [_dc.replace(op, pct_time=op.time_s / total_t) for op in op_rows]
+        return total_t, total_mem_t, total_cmp_t, op_rows
+
+    # Every guard above leaves positive sizes, bandwidth and peak, so every forward time below is positive.
+    batch = max(shape.concurrency, 1)
+    prefill_len = max(int(shape.isl), 1)
+    t_dec, t_dec_mem, t_dec_cmp, ops_dec = _forward(batch, 1, max(int(shape.isl) + int(shape.osl) // 2, 1))
+    t_pre, _, _, _ = _forward(1, prefill_len, prefill_len)
+    return PerfModelBreakdown(
+        decode_tok_per_s=batch / t_dec,
+        prefill_tok_per_s=prefill_len / t_pre,
+        decode_mem_tok_per_s=batch / t_dec_mem,
+        decode_cmp_tok_per_s=batch / t_dec_cmp,
+        ops=ops_dec,
+        bound_kind="memory" if t_dec_mem >= t_dec_cmp else "compute",
+        hbm_bw_gbps=bw_gbps,
+        peak_tflops=f_peak_tflops,
+    )

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from hyperloom_common import aiter_jit_cache
-from hyperloom.inference_optimizer.framework_paths import resolve_flydsl_source_roots
+from hyperloom.frameworks.framework_paths import resolve_flydsl_source_roots
 
 from .patch_jit_cache import (
     _ALLOWED_KERNEL_DEPLOY_PACKAGES,
@@ -477,18 +477,6 @@ def _runtime_jit_invalidation_error(
             f"{result.get('reason') or result.get('error') or result.get('status')}"
         )
     return ""
-
-
-def _remote_jit_invalidation_error(records_by_host: dict[str, list[dict[str, Any]]]) -> str:
-    """Name the pods whose apply records do not hold exactly one JIT backup, the one pod-side revert restores."""
-    if not records_by_host:
-        return "no pod reported an invalidation"
-    missed = sorted(
-        host
-        for host, records in records_by_host.items()
-        if sum((record.get("jit_backup") or {}).get("status") in {"ok", "clean"} for record in records) != 1
-    )
-    return f"pods {missed} did not invalidate it exactly once" if missed else ""
 
 
 def _rebuild_ok_to_proceed(result: dict[str, Any]) -> bool:

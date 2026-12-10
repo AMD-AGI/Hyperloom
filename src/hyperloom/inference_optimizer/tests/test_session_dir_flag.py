@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``optimize --session-dir``, the session skeleton, and the application-private archive directory."""
+"""``optimize --session-dir`` and the session skeleton."""
 
 from __future__ import annotations
 
@@ -15,9 +15,9 @@ from pathlib import Path
 import pytest
 
 from hyperloom.inference_optimizer.cli import session_resume
-from hyperloom.inference_optimizer.breakdown import session_package
 from hyperloom.inference_optimizer.cli.parser import _build_parser
 from hyperloom.inference_optimizer.session import paths
+from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR, ENV_USER_DATA_PATH
 
 
 _SRC = str(Path(paths.__file__).parents[3])
@@ -25,8 +25,8 @@ _SRC = str(Path(paths.__file__).parents[3])
 
 @pytest.fixture
 def workspace(tmp_path, monkeypatch):
-    monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path))
-    monkeypatch.delenv(paths.ENV_CURRENT_SESSION_DIR, raising=False)
+    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path))
+    monkeypatch.delenv(ENV_CURRENT_SESSION_DIR, raising=False)
     return tmp_path
 
 
@@ -78,7 +78,7 @@ def test_make_session_dir_creates_exactly_the_target_and_its_skeleton(workspace)
     assert made == target
     assert (target / "storage").is_dir() and (workspace / "logs").is_dir()
     assert sorted(p.name for p in (workspace / "model").iterdir()) == ["run-1"]
-    assert os.environ[paths.ENV_CURRENT_SESSION_DIR] == str(target)
+    assert os.environ[ENV_CURRENT_SESSION_DIR] == str(target)
 
 
 def test_make_session_dir_refuses_a_target_outside_the_workspace(workspace, tmp_path_factory):
@@ -116,15 +116,3 @@ def test_the_session_skeleton_is_group_shared_whatever_the_umask(workspace):
     made = [session.parent, session, *session.rglob("*")]
     assert all((session / sub).is_dir() for sub in paths._SESSION_SKELETON)
     assert {path: _mode(path) for path in made} == dict.fromkeys(made, 0o2775)
-
-
-def test_the_session_package_never_walks_into_private_subdirectories(tmp_path):
-    (tmp_path / "archive" / "r").mkdir(parents=True)
-    (tmp_path / "archive" / "r" / "result.json").write_text("{}")
-    (tmp_path / "reports").mkdir()
-    (tmp_path / "reports" / "final.json").write_text("{}")
-    (tmp_path / "nested" / "archive").mkdir(parents=True)
-    (tmp_path / "nested" / "archive" / "kept.txt").write_text("x")
-    found = {p.relative_to(tmp_path).as_posix() for p in session_package._iter_session_files(tmp_path)}
-    assert found == {"reports/final.json", "nested/archive/kept.txt"}
-    assert paths.PRIVATE_SESSION_SUBDIRS == ("archive",)

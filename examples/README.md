@@ -79,8 +79,7 @@ Setup writes placeholders for missing secrets and preserves existing
 non-placeholder credentials. Fill in secrets directly in `.env`, never in chat.
 It also asks for `USER_DATA_PATH` (recommended: `<workspace>/session`), reuses a
 valid run mode from the shell or workspace `.env`, or asks you to choose
-`docker` or `baremetal`. It records the Docker target host when applicable.
-Demo skills reuse these settings.
+`docker` or `baremetal`. Demo skills reuse these settings.
 
 See the installed setup skill for backend-specific configuration choices.
 
@@ -108,7 +107,7 @@ Requirements:
   resolves, not a child venv:
   - Python 3.10+ for SGLang and general operation.
   - **Exactly Python 3.12** when setup installs vLLM from a ROCm 7.2.x wheel
-    (vLLM 0.34.0 has none, so that route needs
+    (vLLM 0.35.0 has none, so that route needs
     `VLLM_VERSION=0.33.0 VLLM_ROCM_VARIANT=rocm72`).
     The ROCm 10.0 source-build route accepts Python >= 3.10, < 3.15.
     The isolated framework venv is created from the selected base interpreter,
@@ -150,22 +149,6 @@ Requirements:
 
 In this scenario, `/hyperloom-setup` writes `.env` only and does **not** start a
 container. The selected demo skill owns the container lifecycle.
-
-If Slurm is available, setup also checks the current user's allocation so Docker
-runs on the intended single GPU host instead of a login host. The user chooses
-whether Docker should run on:
-
-- the current host;
-- one allocated Slurm host;
-- a custom host.
-
-The chosen host is written to `.env`:
-
-```bash
-HYPERLOOM_DOCKER_TARGET_HOST=<hostname>
-```
-
-The demo skill reads this value to target the chosen host.
 
 ## Run a Demo
 

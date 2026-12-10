@@ -1,23 +1,28 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The front of one integration attempt: resolving what it integrates and provisioning its runtime."""
+"""The front of one integration attempt: resolving what it integrates, skipping what the session may not keep, and
+provisioning its runtime."""
 
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import shutil
 import subprocess
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable, TypeVar
 
 from hyperloom_common.coerce import to_float
+from hyperloom.common.env_safety import launch_settings_naming_path_under
 from hyperloom.inference_optimizer.session.session_paths import enablement_stacks_dir, runs_dir
 
+from ....delivery.change import open_windows
 from ....state.shared_state import inject_stack_base_params
 from .._integrate_attempt import IntegrateAttempt
 from ._integrate_refusals import _enablement_lane_closed_skip
+from ._integrate_results import _Deliverable
 from ..patching._patch_source_pr import _candidate_slug, materialize_candidate_patches
 from ._integrate_vocabulary import PATCH_SOURCE_UPSTREAM_PR, resolve_patch_source
 from ..patching._patch_sources import (
@@ -26,11 +31,15 @@ from ..patching._patch_sources import (
     _read_done_payload,
     _resolve_framework_root,
 )
+from .._setup_replay import resolve_setup_commands
 
 if TYPE_CHECKING:
-    from ....enablement.runtime.stack_actions import EnablementStackAction
+    from hyperloom.build_runtime.stack_actions import EnablementStackAction
 
 log = logging.getLogger(__name__)
+
+T = TypeVar("T")
+SKIPPED_REASON_NO_SOURCE_CHANGES = "no_source_changes"
 
 _LAUNCH_ONLY_MUTATION_FIELDS: tuple[str, ...] = (
     "patches",
@@ -75,32 +84,13 @@ class ResolveStageMixin:
         params: dict[str, Any],
         extra: dict[str, Any],
     ) -> dict[str, Any] | None:
-        """Guards (multi-node, task-id, workspace) + param normalisation.
+        """Guards (task-id, workspace) + param normalisation.
 
         Returns an early-exit result dict on failure, or None to continue.
         Resolved inputs belong to this attempt, not to the runner context.
         """
-        from .._multi_node_env import is_multi_node
-
         shared_state = extra.get("shared_state")
-        if is_multi_node():
-            return {
-                "status": "skipped",
-                "skipped_reason": "multi_node_unsupported",
-                "specialist_task_id": str(params.get("specialist_task_id") or "").strip(),
-                "patches_applied": [],
-                "patches_reverted": [],
-                "reason": (
-                    "specialist integrate_patch is not supported in "
-                    "multi-node mode (no git-diff pod fan-out); skipped "
-                    "without applying any patch. Other actions "
-                    "(baseline/profile/explore/roofline) continue "
-                    "normally. Use the kernel-agent integrate path (which "
-                    "fans out via `multi_node apply-patch`) or run single-node."
-                ),
-            }
-        pending = getattr(shared_state, "pending_integrate", None)
-        if isinstance(pending, dict) and pending and pending["recovery"].get("phase") not in ("restored", "accepted"):
+        if open_windows(self.session_dir):
             return {
                 "status": "failed",
                 "error_class": "integrate_restore_incomplete",
@@ -242,15 +232,15 @@ class ResolveStageMixin:
         The runtime the last kept round promoted is re-provisioned whatever this round asks for, since the rest
         of the stack was proven on it. With none kept, the framework adapter builds the runtime the specialist
         requested (``needs_runtime`` in its done payload); no-op when it requested none. Runs a disk preflight,
-        delegates provision+probe to the framework adapter (off the event loop; an in-flight pip install is not
-        killed if the await is cancelled), and on success stores the resolved runtime on the attempt for the gate
-        to activate via the YAML-layer ``runtime_override``. Returns an early-exit ``reverted`` dict on any
-        provision failure (no patch side effects yet), or ``None`` to continue.
+        delegates provision+probe to the framework adapter (off the event loop), and on success stores the
+        resolved runtime on the attempt for the gate to activate via the YAML-layer ``runtime_override``. Returns
+        an early-exit ``reverted`` dict on any provision failure (no patch side effects yet), or ``None`` to
+        continue. A cancellation is raised once the adapter has returned, with the runtime it built removed.
         """
         if not _acquiring_round(params):
             return None
 
-        from ....enablement.runtime.adapters import get_adapter
+        from hyperloom.build_runtime.adapters import get_adapter
 
         action = _attempt_stack_action(attempt)
         if action is None:
@@ -268,7 +258,7 @@ class ResolveStageMixin:
 
         adapter = get_adapter(action.framework)
         try:
-            result = await asyncio.to_thread(adapter.provision, action, attempt_dir)
+            result = await _run_to_its_return(adapter.provision, action, attempt_dir)
         except (OSError, subprocess.SubprocessError) as exc:
             log.exception("integrate_patch: attempt-runtime provision raised")
             self._gc_attempt_dir(attempt_dir)
@@ -282,6 +272,10 @@ class ResolveStageMixin:
                 "enablement": True,
                 "reason": f"attempt-runtime provision raised: {exc!r}",
             }
+        except BaseException:
+            # No result names this runtime, so nothing after this stage would remove it.
+            self._gc_attempt_dir(attempt_dir)
+            raise
 
         if not result.ok:
             self._gc_attempt_dir(attempt_dir)
@@ -347,10 +341,28 @@ class ResolveStageMixin:
             log.debug("integrate_patch: save after closure baseline failed", exc_info=True)
 
 
+async def _run_to_its_return(call: Callable[..., T], *args: Any) -> T:
+    """Run a blocking call on a worker thread and wait until it has returned, whatever cancels the wait.
+
+    A started thread cannot be interrupted, so a cancellation is raised only once the call is back and what it
+    wrote can be removed.
+    """
+    running = asyncio.get_running_loop().run_in_executor(None, contextvars.copy_context().run, call, *args)
+    cancelled: asyncio.CancelledError | None = None
+    while not running.done():
+        try:
+            await asyncio.wait({running})
+        except asyncio.CancelledError as exc:
+            cancelled = exc
+    if cancelled is not None:
+        raise cancelled from running.exception()
+    return running.result()
+
+
 def _attempt_stack_action(attempt: IntegrateAttempt) -> EnablementStackAction | None:
     """The stack action this round provisions: the kept runtime, else the one the specialist requested."""
-    from ....enablement.runtime.adapters import get_adapter
-    from ....enablement.runtime.stack_actions import EnablementStackAction, RuntimeRequest
+    from hyperloom.build_runtime.adapters import get_adapter
+    from hyperloom.build_runtime.stack_actions import EnablementStackAction, RuntimeRequest
 
     request = RuntimeRequest.from_payload(_done_field(attempt.done_payload, "needs_runtime"))
     kept = attempt.shared_state.enablement.kept_stack_action
@@ -363,6 +375,66 @@ def _attempt_stack_action(attempt: IntegrateAttempt) -> EnablementStackAction | 
         return None
     framework = str(getattr(attempt.shared_state, "framework", "") or "").strip().lower()
     return get_adapter(framework).build_stack_action(request)
+
+
+def _keeps_launch_config_only(attempt: IntegrateAttempt) -> bool:
+    """Whether the session runs under ``--no-source-changes``; an attempt without a session state does not."""
+    return bool(getattr(attempt.shared_state, "no_source_changes", False))
+
+
+def source_change_skip(attempt: IntegrateAttempt, params: dict[str, Any], session_dir: Path) -> dict[str, Any] | None:
+    """The ``skipped`` result for a round that carries a source, file or runtime change; ``None`` otherwise.
+
+    Read once the round is resolved and before anything is provisioned, stashed or applied, so a skip
+    leaves the tree and the environment as they were. It is a skip rather than an apply failure: the
+    round is not broken, the session refuses what it carries, so nothing re-authors it.
+    """
+    if not _keeps_launch_config_only(attempt):
+        return None
+    carried = _source_changes_carried(attempt, params, session_dir)
+    if not carried:
+        return None
+    result: dict[str, Any] = {
+        "status": "skipped",
+        "skipped_reason": SKIPPED_REASON_NO_SOURCE_CHANGES,
+        "specialist_task_id": attempt.specialist_task_id,
+        "patches_applied": [],
+        "patches_reverted": [],
+        "source_changes": carried,
+        "reason": (
+            f"--no-source-changes: this round carries {', '.join(carried)}; "
+            "the session keeps only server arguments and environment variables"
+        ),
+    }
+    if params.get("enablement"):
+        result["enablement"] = True
+    return result
+
+
+def _source_changes_carried(attempt: IntegrateAttempt, params: dict[str, Any], session_dir: Path) -> list[str]:
+    """What the round would land beyond server arguments, environment variables and launch controls.
+
+    A setting whose value names a file under ``session_dir`` counts: it lands a file this session wrote, by name.
+    """
+    # The bench applies a runtime_override on any round, not only on a launch-only one.
+    carried = ["a pre-built runtime"] if params.get("runtime_override") else []
+    if params.get("enablement_launch_only"):
+        return carried
+    deliverable = _Deliverable.resolve(attempt, params)
+    if deliverable.patch_paths:
+        carried.append(f"{len(deliverable.patch_paths)} patch(es)")
+    if deliverable.artifact_specs:
+        carried.append(f"{len(deliverable.artifact_specs)} tuned artifact(s)")
+    if deliverable.switch_manifest:
+        carried.append(f"{len(deliverable.switch_manifest)} rewrite switch(es)")
+    naming = launch_settings_naming_path_under(session_dir, deliverable.extra_server_args, deliverable.extra_envs)
+    if naming:
+        carried.append(f"a session file named by {', '.join(naming)}")
+    if params.get("enablement") and resolve_setup_commands(params=params, done_payload=attempt.done_payload):
+        carried.append("setup commands")
+    if _acquiring_round(params) and _attempt_stack_action(attempt) is not None:
+        carried.append("another runtime")
+    return carried
 
 
 def _attempt_disk_preflight_failure(attempt_dir: Path, specialist_task_id: str) -> dict[str, Any] | None:

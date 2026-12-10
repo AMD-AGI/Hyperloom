@@ -77,7 +77,7 @@ class _Rig:
         return (await self.blackboard.record("r1")).conclusion
 
     async def branch(self, branch: str = FORK):
-        return {node.branch: node for node in (await self.scheduler.lineage()).branches}.get(branch)
+        return {node.branch: node for node in (await self.scheduler.snapshot()).lineage.branches}.get(branch)
 
 
 async def _rig(root, status: AdmissionStatus = AdmissionStatus.ACCEPTED, wrap=None) -> _Rig:
@@ -128,7 +128,7 @@ async def test_a_landed_fork_carries_the_fix_on_its_own_branch_cut_at_the_parent
         BRANCH,
         head,
     )
-    assert (await rig.scheduler.lineage()).commit(head).branch == branch
+    assert (await rig.scheduler.snapshot()).lineage.commit(head).branch == branch
     assert await rig.blackboard.regression_cases_for(head) == (RegressionCase(FIX_CASE_ID, head, "p1"),)
     assert not await gate.land_split(branch)
 

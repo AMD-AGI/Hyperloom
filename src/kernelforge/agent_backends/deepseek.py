@@ -19,6 +19,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from hyperloom_common.paths import user_cache_root
 from hyperloom_common.llm.deepseek_session import (
     DEEPSEEK_RUNTIME_MAPPING,
     DeepSeekSessionUnavailableError,
@@ -186,9 +187,7 @@ class DeepSeekHarnessBackend:
         """
         configured = str(self.runtime.options.get("home", "")).strip()
         home = (
-            Path(configured).expanduser()
-            if configured
-            else Path.home() / ".cache" / "kernelforge" / "deepseek_harness_home"
+            Path(configured).expanduser() if configured else user_cache_root() / "kernelforge" / "deepseek_harness_home"
         )
         home.mkdir(parents=True, exist_ok=True)
         return home.resolve()

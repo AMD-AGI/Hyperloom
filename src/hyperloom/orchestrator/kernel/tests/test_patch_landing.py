@@ -40,28 +40,6 @@ def test_source_path_treats_blank_target_as_unset() -> None:
     assert pl.record_source_path({"target_file": "", "source_file": "b.py"}) == "b.py"
 
 
-# --- patch_budget: a positive ceiling, always ---------------------------------
-
-
-def test_budget_defaults_when_nothing_is_configured() -> None:
-    assert pl.patch_budget(None) == pl.DEFAULT_PATCH_BUDGET
-
-
-@pytest.mark.parametrize(("value", "expected"), [(5, 5), ("7", 7)], ids=["int", "numeric-string"])
-def test_budget_honours_a_configured_override(value: Any, expected: int) -> None:
-    assert pl.patch_budget(value) == expected
-
-
-@pytest.mark.parametrize("value", [0, -1, "0", "-4"])
-def test_a_non_positive_override_falls_back_to_default(value: Any) -> None:
-    assert pl.patch_budget(value) == pl.DEFAULT_PATCH_BUDGET
-
-
-@pytest.mark.parametrize("value", [None, "abc", object(), True, False])
-def test_an_unparsable_override_falls_back_to_default(value: Any) -> None:
-    assert pl.patch_budget(value) == pl.DEFAULT_PATCH_BUDGET
-
-
 # --- evict_terminal: the queue's only deletion point --------------------------
 
 

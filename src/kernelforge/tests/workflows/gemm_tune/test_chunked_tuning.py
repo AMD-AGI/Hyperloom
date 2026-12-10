@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 import kernelforge.workflows.gemm_tune.tuners._aiter_dense_common as ac
+from kernelforge.tests.workflows.gemm_tune._fake_aiter import no_splitk_trial
 import kernelforge.workflows.gemm_tune.tuners._dense_args as dense_args
 from kernelforge.tests.workflows.gemm_tune._sglang_dense_bf16_run import _csv, _ctx, _prep
 from kernelforge.workflows.gemm_tune.dense_shapes import compute_decode_m_values
@@ -181,7 +182,7 @@ def test_sglang_bf16_killed_chunk_loses_only_its_own_shapes(tmp_path, monkeypatc
 @pytest.fixture
 def aiter_dense(tmp_path, monkeypatch):
     """The a8w8 family's single process had the same fate: killed at the cap, rc 124, a failed run."""
-    monkeypatch.setenv("FORGE_SPLITK_TRIAL", "0")
+    no_splitk_trial(monkeypatch)
     (tmp_path / "tmp").mkdir()
     monkeypatch.setenv("TMPDIR", str(tmp_path / "tmp"))
     monkeypatch.setattr(tempfile, "tempdir", None)

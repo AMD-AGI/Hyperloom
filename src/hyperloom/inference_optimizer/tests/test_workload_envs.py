@@ -6,16 +6,19 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 
 import pytest
 import yaml
 
-from hyperloom.common.env_safety import OPERATOR_EXTRA_ENV_VAR
+from hyperloom_common.child_env import OPERATOR_EXTRA_ENV_VAR
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
-from hyperloom.inference_optimizer.framework_registry import server_args_env_name
-from hyperloom.inference_optimizer.recipe_snapshot_constants import KbTopology
-from hyperloom.orchestrator.actions.executors.workload import _workload_envs as we
+from hyperloom.frameworks.framework_registry import server_args_env_name
+from hyperloom.rounds.suite.config import scriptable_workload
+from hyperloom.rounds.workload import workload_envs as we
 from hyperloom.orchestrator.state.base_launch import ServerBase
+from inference_suite.load.scriptable import script_path
 from inference_suite.recipe.defaults import default_table
 
 from ._workload_envs_helpers import clear_env, materialize, write_config
@@ -92,59 +95,25 @@ def test_materialize_refuses_to_unset_pinned_workload_envs(tmp_path, monkeypatch
     assert "SGLANG_TUNING_KNOB" not in envs
 
 
-def test_materialize_pd_forces_string_prompts_for_lm_eval(tmp_path, monkeypatch):
-    # PD-disaggregated: force lm_eval string prompts so the sglang_router's /v1/completions (StringOrArray) does not
-    # 422 on token-id prompts.
+def test_materialize_leaves_lm_eval_default(tmp_path, monkeypatch):
+    # The server accepts token-id prompts, so the env is left unset and the default tokenized path is preserved.
     clear_env(monkeypatch)
     monkeypatch.delenv("HYPERLOOM_EVAL_TOKENIZED_REQUESTS", raising=False)
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "resolve_kb_topology", lambda: KbTopology(pd_mode="disaggregated"))
-    src = tmp_path / "base.yaml"
-    write_config(src)
-    bench = materialize(src, tmp_path / "out")
-    assert bench["envs"].get("HYPERLOOM_EVAL_TOKENIZED_REQUESTS") == "false"
-
-
-def test_materialize_aggregated_leaves_lm_eval_default(tmp_path, monkeypatch):
-    # Aggregated hits the sglang server directly (accepts token-id prompts), so the env is left unset and the default
-    # tokenized path is preserved.
-    clear_env(monkeypatch)
-    monkeypatch.delenv("HYPERLOOM_EVAL_TOKENIZED_REQUESTS", raising=False)
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "resolve_kb_topology", lambda: KbTopology(pd_mode="aggregated"))
     src = tmp_path / "base.yaml"
     write_config(src)
     bench = materialize(src, tmp_path / "out")
     assert "HYPERLOOM_EVAL_TOKENIZED_REQUESTS" not in bench["envs"]
 
 
-def test_materialize_fails_when_the_pd_topology_cannot_be_resolved(tmp_path, monkeypatch):
-    # An unresolved topology must not leave a PD run's lm_eval on token-id prompts, which reads accuracy 0.
-    clear_env(monkeypatch)
-    monkeypatch.delenv("HYPERLOOM_EVAL_TOKENIZED_REQUESTS", raising=False)
-    from hyperloom.inference_optimizer.multi_node._internal.topology_file import TopologyHandoffError
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    def _unreadable_handoff():
-        raise TopologyHandoffError("topology hand-off file is not valid JSON")
-
-    monkeypatch.setattr(mne, "resolve_kb_topology", _unreadable_handoff)
-    src = tmp_path / "base.yaml"
-    write_config(src)
-    with pytest.raises(TopologyHandoffError, match="topology hand-off file is not valid JSON"):
-        materialize(src, tmp_path / "out")
-
-
 def test_precision_pins_and_the_board_keeps_the_point_script(monkeypatch, tmp_path):
     clear_env(monkeypatch)
-    monkeypatch.setenv("PRECISION", "fp8")
     src = tmp_path / "cfg.yaml"
     src.write_text(
         yaml.safe_dump({"benchmark": {"model": "/m", "envs": {}, "benchmark_script": "old.sh"}}), encoding="utf-8"
     )
-    bench = materialize(src, tmp_path / "out", target=we.BenchmarkTarget(gpu_type="mi300x"))
+    bench = materialize(
+        src, tmp_path / "out", target=we.BenchmarkTarget(gpu_type="mi300x"), shape=dict(precision="fp8")
+    )
     assert bench["precision"] == "fp8"
     assert bench["benchmark_script"] == "old.sh"
 
@@ -167,11 +136,8 @@ def test_rocr_derives_tp(monkeypatch, tmp_path):
 )
 def test_num_prompts_factor(monkeypatch, tmp_path, isl, osl, conc, factor):
     clear_env(monkeypatch)
-    monkeypatch.setenv("ISL", str(isl))
-    monkeypatch.setenv("OSL", str(osl))
-    monkeypatch.setenv("CONC", str(conc))
     src = write_config(tmp_path / "cfg.yaml")
-    bench = materialize(src, tmp_path / "out")
+    bench = materialize(src, tmp_path / "out", shape=dict(isl=isl, osl=osl, conc=conc))
     assert bench["envs"]["NUM_PROMPTS"] == conc * factor
 
 
@@ -188,11 +154,13 @@ def _export_dataset(monkeypatch, path):
 @pytest.mark.parametrize("conc", [1, 64])
 def test_a_dataset_round_sends_every_prompt_of_the_file_once_at_any_concurrency(monkeypatch, tmp_path, conc):
     _export_dataset(monkeypatch, tmp_path / "prompts.jsonl")
-    monkeypatch.setenv("CONC", str(conc))
     # A count the shell exports is not an input of the round.
     monkeypatch.setenv("NUM_PROMPTS", "7")
 
-    assert materialize(write_config(tmp_path / "cfg.yaml"), tmp_path / "out")["envs"]["NUM_PROMPTS"] == 39
+    assert (
+        materialize(write_config(tmp_path / "cfg.yaml"), tmp_path / "out", shape=dict(conc=conc))["envs"]["NUM_PROMPTS"]
+        == 39
+    )
 
 
 def test_a_count_the_point_or_the_caller_names_overrides_the_datasets(monkeypatch, tmp_path):
@@ -210,12 +178,10 @@ def test_a_count_the_point_or_the_caller_names_overrides_the_datasets(monkeypatc
 def test_a_profile_round_keeps_its_capture_count_with_a_dataset(monkeypatch, tmp_path):
     src = write_config(tmp_path / "cfg.yaml", envs={"PROFILE": "1"})
     clear_env(monkeypatch)
-    monkeypatch.setenv("CONC", "32")
-    sized = materialize(src, tmp_path / "sized")["envs"]["NUM_PROMPTS"]
+    sized = materialize(src, tmp_path / "sized", shape=dict(conc=32))["envs"]["NUM_PROMPTS"]
     _export_dataset(monkeypatch, tmp_path / "prompts.jsonl")
-    monkeypatch.setenv("CONC", "32")
 
-    assert materialize(src, tmp_path / "dataset")["envs"]["NUM_PROMPTS"] == sized != 39
+    assert materialize(src, tmp_path / "dataset", shape=dict(conc=32))["envs"]["NUM_PROMPTS"] == sized != 39
 
 
 def test_an_agentx_round_reads_no_dataset(monkeypatch, tmp_path):
@@ -228,7 +194,7 @@ def test_an_agentx_round_reads_no_dataset(monkeypatch, tmp_path):
         src,
         tmp_path / "out",
         target=we.BenchmarkTarget(gpu_type="mi300x", model_path="/m"),
-        options=we.MaterializeOptions(agentx_mode=True),
+        shape=dict(benchmark_mode="agentx"),
     )
 
     assert bench["benchmark_script"] == "mlperf_agentic_client.sh"
@@ -246,10 +212,8 @@ def test_server_args_merge_existing(monkeypatch, tmp_path):
 def _ep_materialize(monkeypatch, tmp_path, *, framework, args, tp, ep):
     """Materialize ``framework`` at ``tp``/``ep`` and return its benchmark envs."""
     clear_env(monkeypatch)
-    monkeypatch.setenv("TP", str(tp))
-    monkeypatch.setenv("EP", str(ep))
     src = write_config(tmp_path / "cfg.yaml", framework=framework, envs={server_args_env_name(framework): args})
-    return materialize(src, tmp_path / "out")["envs"]
+    return materialize(src, tmp_path / "out", shape=dict(tp=tp, ep=ep))["envs"]
 
 
 def test_materialize_hands_sglang_its_expert_parallel_size(monkeypatch, tmp_path):
@@ -310,13 +274,14 @@ def test_materialize_drops_an_ep_that_does_not_divide_tp(monkeypatch, tmp_path, 
 def test_an_extra_env_ep_that_does_not_divide_tp_adds_no_flag(monkeypatch, tmp_path, caplog, environ, extra_envs):
     """An EP written by the extra-env merge meets the same TP rule as the run's own EP."""
     clear_env(monkeypatch)
-    monkeypatch.setenv("TP", "8")
     for name, value in environ.items():
         monkeypatch.setenv(name, value)
     src = write_config(tmp_path / "cfg.yaml", envs={"EXTRA_SGLANG_ARGS": "--mem-fraction-static 0.9"})
 
     with caplog.at_level("WARNING"):
-        envs = materialize(src, tmp_path / "out", launch=we.LaunchLayer(extra_envs=extra_envs))["envs"]
+        envs = materialize(src, tmp_path / "out", launch=we.LaunchLayer(extra_envs=extra_envs), shape=dict(tp=8))[
+            "envs"
+        ]
 
     assert "--ep-size" not in envs["EXTRA_SGLANG_ARGS"].split()
     assert "EP=3 does not divide the launched TP=8" in caplog.text
@@ -339,22 +304,6 @@ def test_an_operator_pin_wins_over_the_default_launch_tables_env(monkeypatch, tm
     assert "--gpu-memory-utilization" in envs["EXTRA_VLLM_ARGS"].split()
 
 
-@pytest.mark.parametrize("operator_pin", [False, True])
-def test_materialize_leaves_multi_node_ep_to_the_launcher(monkeypatch, tmp_path, operator_pin):
-    """The multi-node launcher passes EP itself; this pod's GPU count is not the cluster's TP."""
-    clear_env(monkeypatch)
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_NODES", "2")
-    monkeypatch.setenv("TP", "16")
-    monkeypatch.setenv("EP", "16")
-    if operator_pin:
-        monkeypatch.setenv(OPERATOR_EXTRA_ENV_VAR, json.dumps({"EP": "16"}))
-    src = write_config(tmp_path / "cfg.yaml", envs={"EXTRA_SGLANG_ARGS": "--mem-fraction-static 0.9"})
-
-    envs = materialize(src, tmp_path / "out")["envs"]
-
-    assert "--ep-size" not in envs["EXTRA_SGLANG_ARGS"].split()
-
-
 def test_mimo_v2_injects_triton_attention(monkeypatch, tmp_path):
     clear_env(monkeypatch)
     src = write_config(tmp_path / "cfg.yaml")
@@ -372,7 +321,7 @@ def test_mimo_v2_attention_pin_is_not_suppressed_by_a_compound_backend_flag(monk
 
 
 def test_sparse_block_size_is_not_suppressed_by_a_json_key(monkeypatch):
-    monkeypatch.setattr(we, "_sparse_kv_block_size", lambda _model: 128)
+    monkeypatch.setattr(we, "sparse_kv_block_size", lambda _model: 128)
     bench = {
         "framework": "vllm",
         "envs": {"EXTRA_VLLM_ARGS": '--speculative-config {"method":"mtp","block_size":4}'},
@@ -382,7 +331,7 @@ def test_sparse_block_size_is_not_suppressed_by_a_json_key(monkeypatch):
 
 
 def test_sparse_block_size_keeps_an_operator_pin(monkeypatch):
-    monkeypatch.setattr(we, "_sparse_kv_block_size", lambda _model: 128)
+    monkeypatch.setattr(we, "sparse_kv_block_size", lambda _model: 128)
     bench = {"framework": "vllm", "envs": {"EXTRA_VLLM_ARGS": "--block_size=64"}}
     we._pin_model_launch_workarounds(bench, "/models/sparse")
     assert bench["envs"]["EXTRA_VLLM_ARGS"] == "--block_size=64"
@@ -415,29 +364,14 @@ def test_run_eval_process_env_false_is_ignored(monkeypatch, tmp_path):
 
 def test_profile_negative_delay_clamped(monkeypatch, tmp_path):
     clear_env(monkeypatch)
-    monkeypatch.setenv("ISL", "1")
-    monkeypatch.setenv("OSL", "1")
-    monkeypatch.setenv("CONC", "8")
     # PROFILE triggers is_profile; bad RANDOM_RANGE_RATIO hits the except branch.
     src = write_config(tmp_path / "cfg.yaml", envs={"PROFILE": "1", "RANDOM_RANGE_RATIO": "not-a-float"})
-    bench = materialize(src, tmp_path / "out")
+    bench = materialize(src, tmp_path / "out", shape=dict(isl=1, osl=1, conc=8))
     assert json.loads(bench["envs"]["PROFILE_EXTRA_BODY"])["start_step"] == 0
-
-
-def test_a_synthetic_run_still_honors_the_delay_override(monkeypatch, tmp_path):
-    clear_env(monkeypatch)
-    monkeypatch.delenv("HYPERLOOM_AGENTX", raising=False)
-    monkeypatch.setenv("HYPERLOOM_PROFILE_MAX_ITERS", "128")
-    monkeypatch.setenv("HYPERLOOM_PROFILE_DELAY_ITERS", "64")
-    src = write_config(tmp_path / "cfg.yaml", framework="vllm", envs={"PROFILE": "1"})
-    bench = materialize(src, tmp_path / "out")
-    args = str(bench["envs"]["EXTRA_VLLM_ARGS"])
-    assert "--profiler-config.delay_iterations 64" in args
 
 
 def test_profile_atom_writes_capture_traces_annotations_and_shapes(monkeypatch, tmp_path):
     clear_env(monkeypatch)
-    monkeypatch.setenv("CONC", "8")
     src = tmp_path / "cfg.yaml"
     src.write_text(
         yaml.safe_dump(
@@ -451,7 +385,7 @@ def test_profile_atom_writes_capture_traces_annotations_and_shapes(monkeypatch, 
         ),
         encoding="utf-8",
     )
-    bench = materialize(src, tmp_path / "out")
+    bench = materialize(src, tmp_path / "out", shape=dict(conc=8))
     extra = str(bench["envs"].get("EXTRA_ATOM_ARGS", ""))
     assert bench["envs"]["NUM_PROMPTS"] == 8
     assert extra.split() == ["--trust-remote-code"]
@@ -476,35 +410,28 @@ def _profile_num_steps(bench) -> int:
 
 
 def test_profile_default_caps_steps_and_osl(monkeypatch, tmp_path):
-    # No PROFILE_OSL: capture capped at 128, profile OSL defaults to min(OSL, 1024).
+    # No --profile-osl: capture capped at 128, profile OSL defaults to min(OSL, 1024).
     clear_env(monkeypatch)
-    monkeypatch.setenv("OSL", "8192")
-    monkeypatch.setenv("CONC", "64")
     src = write_config(tmp_path / "cfg.yaml", envs={"PROFILE": "1"})
-    bench = materialize(src, tmp_path / "out")
+    bench = materialize(src, tmp_path / "out", shape=dict(osl=8192, conc=64))
     assert bench["envs"]["OSL"] == 1024  # min(8192, 1024)
     assert _profile_num_steps(bench) == 128  # default cap
 
 
 def test_profile_explicit_profile_osl_honored(monkeypatch, tmp_path):
-    # PROFILE_OSL overrides the profile OSL verbatim.
+    # The session's --profile-osl overrides the profile OSL verbatim.
     clear_env(monkeypatch)
-    monkeypatch.setenv("OSL", "8192")
-    monkeypatch.setenv("CONC", "64")
-    monkeypatch.setenv("PROFILE_OSL", "512")
     src = write_config(tmp_path / "cfg.yaml", envs={"PROFILE": "1"})
-    bench = materialize(src, tmp_path / "out")
+    bench = materialize(src, tmp_path / "out", shape=dict(osl=8192, conc=64, profile_osl=512))
     assert bench["envs"]["OSL"] == 512
     assert _profile_num_steps(bench) == 128
 
 
 def test_profile_steps_cap_env_override(monkeypatch, tmp_path):
     clear_env(monkeypatch)
-    monkeypatch.setenv("OSL", "1024")
-    monkeypatch.setenv("CONC", "64")
     monkeypatch.setenv("HYPERLOOM_PROFILE_MAX_STEPS_CAP", "256")
     src = write_config(tmp_path / "cfg.yaml", envs={"PROFILE": "1"})
-    bench = materialize(src, tmp_path / "out")
+    bench = materialize(src, tmp_path / "out", shape=dict(osl=1024, conc=64))
     assert _profile_num_steps(bench) == 256
 
 
@@ -512,75 +439,46 @@ def test_profile_high_osl_low_conc_auto_lowers_osl(monkeypatch, tmp_path, caplog
     # Low CONC pushes the steady-state floor above the cap, so the auto path lowers the profile OSL until the floor
     # fits the 128-step cap.
     clear_env(monkeypatch)
-    monkeypatch.setenv("OSL", "8192")
-    monkeypatch.setenv("CONC", "4")
     src = write_config(tmp_path / "cfg.yaml", envs={"PROFILE": "1"})
     with caplog.at_level("WARNING"):
-        bench = materialize(src, tmp_path / "out")
+        bench = materialize(src, tmp_path / "out", shape=dict(osl=8192, conc=4))
     # fitted = int(128 * 2 * 4 / (1 + 1)) = 512; floor(512, conc=4) = 128 <= 128.
     assert bench["envs"]["OSL"] == 512
     assert _profile_num_steps(bench) == 128
     assert any("lowering profile OSL" in r.message for r in caplog.records)
 
 
-def test_profile_manual_max_iters_below_floor_warns(monkeypatch, tmp_path, caplog):
-    # An explicit too-small capture is honored but warned about.
-    clear_env(monkeypatch)
-    monkeypatch.setenv("OSL", "1024")
-    monkeypatch.setenv("CONC", "8")
-    monkeypatch.setenv("HYPERLOOM_PROFILE_MAX_ITERS", "8")
-    src = write_config(tmp_path / "cfg.yaml", envs={"PROFILE": "1"})
-    with caplog.at_level("WARNING"):
-        bench = materialize(src, tmp_path / "out")
-    assert _profile_num_steps(bench) == 8  # honored verbatim
-    assert any("below the steady-state floor" in r.message for r in caplog.records)
-
-
 def test_profile_explicit_osl_over_cap_warns_not_lowered(monkeypatch, tmp_path, caplog):
-    # Explicit PROFILE_OSL whose steady floor exceeds the cap is honored as-is, but a warning is emitted.
+    # An explicit --profile-osl whose steady floor exceeds the cap is honored as-is, but a warning is emitted.
     clear_env(monkeypatch)
-    monkeypatch.setenv("OSL", "1024")
-    monkeypatch.setenv("CONC", "4")
-    monkeypatch.setenv("PROFILE_OSL", "8192")
     src = write_config(tmp_path / "cfg.yaml", envs={"PROFILE": "1"})
     with caplog.at_level("WARNING"):
-        bench = materialize(src, tmp_path / "out")
+        bench = materialize(src, tmp_path / "out", shape=dict(osl=1024, conc=4, profile_osl=8192))
     assert bench["envs"]["OSL"] == 8192  # not auto-lowered
     assert _profile_num_steps(bench) == 128
     assert any("above the profile cap" in r.message for r in caplog.records)
 
 
-def test_profile_manual_max_iters_above_cap_warns(monkeypatch, tmp_path, caplog):
-    # An explicit too-large capture is honored but warned about.
-    clear_env(monkeypatch)
-    monkeypatch.setenv("OSL", "256")
-    monkeypatch.setenv("CONC", "64")
-    monkeypatch.setenv("HYPERLOOM_PROFILE_MAX_ITERS", "2000")
-    src = write_config(tmp_path / "cfg.yaml", envs={"PROFILE": "1"})
-    with caplog.at_level("WARNING"):
-        bench = materialize(src, tmp_path / "out")
-    assert _profile_num_steps(bench) == 2000  # honored verbatim
-    assert any("exceeds the serialization-safe cap" in r.message for r in caplog.records)
-
-
 def test_quality_ref_variant_compares(monkeypatch, tmp_path):
     # A non-baseline scriptable variant must COMPARE against the operator reference and must NOT write.
     clear_env(monkeypatch)
-    monkeypatch.setenv("XDIT_QUALITY_REF", "/ref/q.png")
-    src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={"XDIT_QUALITY_REF": ""})
+    monkeypatch.setenv("HYPERLOOM_QUALITY_REF", "/ref/q.png")
+    src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={"HYPERLOOM_QUALITY_REF": ""})
     bench = materialize(src, tmp_path / "out")
-    assert bench["envs"]["XDIT_QUALITY_REF"] == "/ref/q.png"
-    assert bench["envs"]["XDIT_QUALITY_REF_WRITE"] == ""
+    assert bench["envs"]["HYPERLOOM_QUALITY_REF"] == "/ref/q.png"
+    assert bench["envs"]["HYPERLOOM_QUALITY_REF_WRITE"] == ""
 
 
 def test_quality_ref_baseline_establishes(monkeypatch, tmp_path):
     # The baseline ESTABLISHES the reference: compare off and write it fresh.
     clear_env(monkeypatch)
-    monkeypatch.setenv("XDIT_QUALITY_REF", "/ref/q.png")
-    src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={"XDIT_QUALITY_REF": ""})
-    bench = materialize(src, tmp_path / "out", options=we.MaterializeOptions(establish_quality_ref=True))
-    assert bench["envs"]["XDIT_QUALITY_REF"] == ""
-    assert bench["envs"]["XDIT_QUALITY_REF_WRITE"] == "/ref/q.png"
+    monkeypatch.setenv("HYPERLOOM_QUALITY_REF", "/ref/q.png")
+    src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={"HYPERLOOM_QUALITY_REF": ""})
+    bench = materialize(
+        src, tmp_path / "out", options=we.MaterializeOptions(shape=we.WorkloadShape(), establish_quality_ref=True)
+    )
+    assert bench["envs"]["HYPERLOOM_QUALITY_REF"] == ""
+    assert bench["envs"]["HYPERLOOM_QUALITY_REF_WRITE"] == "/ref/q.png"
 
 
 _XDIT_ONLY_ENVS = ("XDIT_MODEL_ROOT", "XDIT_ATTENTION_BACKEND")
@@ -593,7 +491,9 @@ def test_custom_baseline_gets_no_xdit_only_envs(monkeypatch, tmp_path):
     clear_env(monkeypatch)
     monkeypatch.setenv("XDIT_MODEL_ROOT", "/models")
     src = write_config(tmp_path / "cfg.yaml", framework="custom", envs={})
-    bench = materialize(src, tmp_path / "out", options=we.MaterializeOptions(establish_quality_ref=True))
+    bench = materialize(
+        src, tmp_path / "out", options=we.MaterializeOptions(shape=we.WorkloadShape(), establish_quality_ref=True)
+    )
     for key in _XDIT_ONLY_ENVS:
         assert key not in bench["envs"], f"{key} leaked into a custom baseline"
 
@@ -603,63 +503,54 @@ def test_xdit_baseline_still_gets_xdit_only_envs(monkeypatch, tmp_path):
     clear_env(monkeypatch)
     monkeypatch.setenv("XDIT_MODEL_ROOT", "/models")
     src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={})
-    bench = materialize(src, tmp_path / "out", options=we.MaterializeOptions(establish_quality_ref=True))
+    bench = materialize(
+        src, tmp_path / "out", options=we.MaterializeOptions(shape=we.WorkloadShape(), establish_quality_ref=True)
+    )
     assert bench["envs"]["XDIT_MODEL_ROOT"] == "/models"
     assert bench["envs"]["XDIT_ATTENTION_BACKEND"] == "aiter"
 
 
-def test_quality_ref_emitted_under_both_names(monkeypatch, tmp_path):
+def test_quality_ref_reaches_a_custom_workload(monkeypatch, tmp_path):
     # The gate itself IS generic, so a custom workload keeps it.
     clear_env(monkeypatch)
     monkeypatch.setenv("HYPERLOOM_QUALITY_REF", "/ref/q.png")
     src = write_config(tmp_path / "cfg.yaml", framework="custom", envs={})
     bench = materialize(src, tmp_path / "out")
     assert bench["envs"]["HYPERLOOM_QUALITY_REF"] == "/ref/q.png"
-    assert bench["envs"]["XDIT_QUALITY_REF"] == "/ref/q.png"
     assert bench["envs"]["HYPERLOOM_QUALITY_REF_WRITE"] == ""
-    assert bench["envs"]["XDIT_QUALITY_REF_WRITE"] == ""
-
-
-def test_quality_ref_legacy_name_still_resolves(monkeypatch, tmp_path):
-    # Operator scripts that predate the rename set only the XDIT_ name; it must still select the reference until they
-    # migrate.
-    clear_env(monkeypatch)
-    monkeypatch.setenv("XDIT_QUALITY_REF", "/ref/legacy.png")
-    src = write_config(tmp_path / "cfg.yaml", framework="custom", envs={})
-    bench = materialize(src, tmp_path / "out")
-    assert bench["envs"]["HYPERLOOM_QUALITY_REF"] == "/ref/legacy.png"
-    assert bench["envs"]["XDIT_QUALITY_REF"] == "/ref/legacy.png"
 
 
 def test_quality_ref_baseline_write_env_override(monkeypatch, tmp_path):
-    # Explicit XDIT_QUALITY_REF_WRITE wins over the derived path on baseline.
+    # Explicit HYPERLOOM_QUALITY_REF_WRITE wins over the derived path on baseline.
     clear_env(monkeypatch)
-    monkeypatch.setenv("XDIT_QUALITY_REF", "/ref/q.png")
-    monkeypatch.setenv("XDIT_QUALITY_REF_WRITE", "/ref/write.png")
-    src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={"XDIT_QUALITY_REF": ""})
-    bench = materialize(src, tmp_path / "out", options=we.MaterializeOptions(establish_quality_ref=True))
-    assert bench["envs"]["XDIT_QUALITY_REF_WRITE"] == "/ref/write.png"
+    monkeypatch.setenv("HYPERLOOM_QUALITY_REF", "/ref/q.png")
+    monkeypatch.setenv("HYPERLOOM_QUALITY_REF_WRITE", "/ref/write.png")
+    src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={"HYPERLOOM_QUALITY_REF": ""})
+    bench = materialize(
+        src, tmp_path / "out", options=we.MaterializeOptions(shape=we.WorkloadShape(), establish_quality_ref=True)
+    )
+    assert bench["envs"]["HYPERLOOM_QUALITY_REF_WRITE"] == "/ref/write.png"
 
 
 def test_quality_ref_profile_disabled_and_no_write(monkeypatch, tmp_path):
     # Profiling/roofline must never gate AND never write.
     clear_env(monkeypatch)
-    monkeypatch.setenv("XDIT_QUALITY_REF", "/ref/q.png")
-    monkeypatch.setenv("XDIT_QUALITY_REF_WRITE", "/ref/q.png")
+    monkeypatch.setenv("HYPERLOOM_QUALITY_REF", "/ref/q.png")
+    monkeypatch.setenv("HYPERLOOM_QUALITY_REF_WRITE", "/ref/q.png")
     src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={"PROFILE": "1"})
     bench = materialize(src, tmp_path / "out")
-    assert bench["envs"]["XDIT_QUALITY_REF"] == ""
-    assert bench["envs"]["XDIT_QUALITY_REF_WRITE"] == ""
+    assert bench["envs"]["HYPERLOOM_QUALITY_REF"] == ""
+    assert bench["envs"]["HYPERLOOM_QUALITY_REF_WRITE"] == ""
 
 
 def test_quality_ref_untouched_for_serving_framework(monkeypatch, tmp_path):
-    # Serving frameworks inject no XDIT_QUALITY_* keys even when the env is set.
+    # Serving frameworks inject no quality-reference keys even when the env is set.
     clear_env(monkeypatch)
-    monkeypatch.setenv("XDIT_QUALITY_REF", "/ref/q.png")
+    monkeypatch.setenv("HYPERLOOM_QUALITY_REF", "/ref/q.png")
     src = write_config(tmp_path / "cfg.yaml", framework="sglang", envs={})
     bench = materialize(src, tmp_path / "out")
-    assert "XDIT_QUALITY_REF" not in bench["envs"]
-    assert "XDIT_QUALITY_REF_WRITE" not in bench["envs"]
+    assert "HYPERLOOM_QUALITY_REF" not in bench["envs"]
+    assert "HYPERLOOM_QUALITY_REF_WRITE" not in bench["envs"]
 
 
 def test_quality_ref_zero_config_variant_defaults_to_session_ref(monkeypatch, tmp_path):
@@ -670,8 +561,8 @@ def test_quality_ref_zero_config_variant_defaults_to_session_ref(monkeypatch, tm
     src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={})
     bench = materialize(src, tmp_path / "out")
     expected = str(sess / "storage" / "quality_ref" / "baseline.png")
-    assert bench["envs"]["XDIT_QUALITY_REF"] == expected
-    assert bench["envs"]["XDIT_QUALITY_REF_WRITE"] == ""
+    assert bench["envs"]["HYPERLOOM_QUALITY_REF"] == expected
+    assert bench["envs"]["HYPERLOOM_QUALITY_REF_WRITE"] == ""
 
 
 def test_quality_ref_zero_config_baseline_writes_session_ref(monkeypatch, tmp_path):
@@ -681,10 +572,53 @@ def test_quality_ref_zero_config_baseline_writes_session_ref(monkeypatch, tmp_pa
     sess = tmp_path / "sess"
     monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(sess))
     src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={})
-    bench = materialize(src, tmp_path / "out", options=we.MaterializeOptions(establish_quality_ref=True))
+    bench = materialize(
+        src, tmp_path / "out", options=we.MaterializeOptions(shape=we.WorkloadShape(), establish_quality_ref=True)
+    )
     expected = str(sess / "storage" / "quality_ref" / "baseline.png")
-    assert bench["envs"]["XDIT_QUALITY_REF"] == ""
-    assert bench["envs"]["XDIT_QUALITY_REF_WRITE"] == expected
+    assert bench["envs"]["HYPERLOOM_QUALITY_REF"] == ""
+    assert bench["envs"]["HYPERLOOM_QUALITY_REF_WRITE"] == expected
+
+
+_FAKE_XDIT = """\
+import sys
+from PIL import Image
+
+out = sys.argv[sys.argv.index("--output_directory") + 1]
+Image.new("RGB", (4, 4), (200, 10, 10)).save(f"{out}/out.png")
+print("Average time over 1 runs: 0.5s")
+"""
+
+
+def test_quality_ref_baseline_write_path_reaches_the_xdit_script(monkeypatch, tmp_path):
+    # The baseline's write path travels materializer -> scriptable round params -> the shipped xdit.sh, which saves
+    # its last image there as the reference.
+    clear_env(monkeypatch)
+    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(tmp_path / "sess"))
+    src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={})
+    bench = materialize(
+        src, tmp_path / "out", options=we.MaterializeOptions(shape=we.WorkloadShape(), establish_quality_ref=True)
+    )
+    workload = scriptable_workload(bench, bench["envs"])
+    assert workload.quality_reference is None
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "python3").symlink_to(sys.executable)
+    (bin_dir / "xdit").write_text(f"#!{sys.executable}\n{_FAKE_XDIT}")
+    (bin_dir / "xdit").chmod(0o755)
+    env = {
+        **{name: str(value) for name, value in workload.params.items()},
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "RESULT_DIR": str(tmp_path / "result"),
+        "RESULT_FILENAME": "inferencex_result",
+        "MODEL": "/models/FLUX.1-dev",
+        "TP": "1",
+    }
+    subprocess.run(["bash", str(script_path("xdit"))], env=env, check=True, capture_output=True)
+    reference = tmp_path / "sess" / "storage" / "quality_ref" / "baseline.png"
+    assert reference.is_file()
+    gate = json.loads((tmp_path / "result" / "inferencex_result.json").read_text())["quality_gate"]
+    assert gate == {"skipped": True, "reason": "reference_established", "reference": str(reference)}
 
 
 # ---- naming the client's tokenizer, only when HF cannot ----------------------
@@ -723,20 +657,20 @@ def _hf_mapping(monkeypatch):
 
 def test_a_model_type_transformers_cannot_map_names_its_tokenizer(tmp_path, _hf_mapping):
     """DeepSeek-V4 is the live case: HF raises KeyError before the first request."""
-    from hyperloom.orchestrator.actions.executors.workload._workload_envs import _client_tokenizer_mode
+    from hyperloom.rounds.workload.workload_envs import _client_tokenizer_mode
 
     assert _client_tokenizer_mode(_write_model(tmp_path, "deepseek_v4")) == "deepseek_v4"
 
 
 def test_a_model_type_transformers_knows_names_nothing(tmp_path, _hf_mapping):
     """The rule is model-agnostic: a resolvable model leaves the client argv alone."""
-    from hyperloom.orchestrator.actions.executors.workload._workload_envs import _client_tokenizer_mode
+    from hyperloom.rounds.workload.workload_envs import _client_tokenizer_mode
 
     assert _client_tokenizer_mode(_write_model(tmp_path, "llama")) == ""
 
 
 def test_an_unreadable_model_names_nothing(tmp_path):
-    from hyperloom.orchestrator.actions.executors.workload._workload_envs import _client_tokenizer_mode
+    from hyperloom.rounds.workload.workload_envs import _client_tokenizer_mode
 
     assert _client_tokenizer_mode(str(tmp_path / "absent")) == ""
     assert _client_tokenizer_mode("") == ""
@@ -750,7 +684,38 @@ def test_an_unknown_model_type_is_not_assumed_to_be_a_tokenizer_mode(tmp_path):
     exactly the way the unnamed tokenizer did. Those models are served by the
     trust-remote-code path instead.
     """
-    from hyperloom.orchestrator.actions.executors.workload._workload_envs import _client_tokenizer_mode
+    from hyperloom.rounds.workload.workload_envs import _client_tokenizer_mode
 
     assert _client_tokenizer_mode(_write_model(tmp_path, "kimi_k25")) == ""
     assert _client_tokenizer_mode(_write_model(tmp_path, "some_future_model")) == ""
+
+
+def test_a_session_point_runs_at_the_shape_the_session_recorded(monkeypatch, tmp_path):
+    """The session's state is the shape's owner: an export of the same names left in the shell does not reach it."""
+    from hyperloom.orchestrator.state.shared_state import SharedState
+    from hyperloom.orchestrator.state.workload_shape import session_workload_shape
+
+    clear_env(monkeypatch)
+    session = tmp_path / "session"
+    session.mkdir()
+    SharedState(session_id="s", tp=2, ep=1, conc=16, isl=3333, osl=777, max_model_len=8192, precision="fp8").save(
+        session
+    )
+    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(session))
+    for name, value in (("TP", "8"), ("CONC", "999"), ("ISL", "1"), ("MAX_MODEL_LEN", "2"), ("PRECISION", "fp4")):
+        monkeypatch.setenv(name, value)
+
+    bench = materialize(
+        write_config(tmp_path / "cfg.yaml", envs={"CONC": 64}),
+        tmp_path / "out",
+        options=we.MaterializeOptions(shape=session_workload_shape()),
+    )
+
+    assert {key: bench["envs"][key] for key in ("TP", "CONC", "ISL", "OSL", "MAX_MODEL_LEN")} == {
+        "TP": 2,
+        "CONC": 16,
+        "ISL": 3333,
+        "OSL": 777,
+        "MAX_MODEL_LEN": 8192,
+    }
+    assert bench["precision"] == "fp8"

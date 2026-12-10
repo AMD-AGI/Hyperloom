@@ -37,8 +37,8 @@ class ConversationRecord:
 
     session_id: str
     component: str
-    # Same per-call id as the token row for this call (see ``llm_trace``); the Langfuse emitter pairs the two halves
-    # on it when both carry one.
+    # Same per-call id as the token row for this call (see ``llm_trace``), so the two halves of one call pair on it
+    # when both carry one.
     call_id: str | None = None
     role: str | None = None
     task_id: str | None = None
@@ -81,11 +81,6 @@ def append_conversation(
             record.session_id,
             exc,
         )
-
-    # Second sink (opt-in): mirror conversation text to Langfuse live.
-    from .langfuse_emitter import get_emitter
-
-    get_emitter(session_dir).record_conversation(row)
 
 
 # The closed on-disk schema: every record field plus the write-time ``ts``.

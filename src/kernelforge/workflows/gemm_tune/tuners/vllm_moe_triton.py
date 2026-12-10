@@ -8,7 +8,6 @@ from __future__ import annotations
 import itertools
 import json
 import logging
-import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -147,7 +146,6 @@ _AXES: dict[str, tuple[int, ...]] = {
 
 # The measurement above sampled 160 points of this grid; keep that as the default budget so --thorough reproduces a
 # search we have evidence for.
-_THOROUGH_CAP_ENV = "FORGE_MOE_TRITON_MAX_CONFIGS"
 _DEFAULT_THOROUGH_CAP = 160
 
 
@@ -157,15 +155,6 @@ def _grid_configs() -> list[dict[str, int]]:
     return [
         dict(zip(names, values, strict=True), SPLIT_K=1) for values in itertools.product(*(_AXES[n] for n in names))
     ]
-
-
-def _thorough_cap() -> int:
-    raw = os.environ.get(_THOROUGH_CAP_ENV, "").strip()
-    try:
-        cap = int(raw)
-    except ValueError:
-        return _DEFAULT_THOROUGH_CAP
-    return cap if cap > 0 else _DEFAULT_THOROUGH_CAP
 
 
 def build_search_space(thorough: bool) -> list[dict[str, int]]:
@@ -183,7 +172,7 @@ def build_search_space(thorough: bool) -> list[dict[str, int]]:
     # A cap below the seed count would truncate inside the seed prefix, which contradicts the reason the seeds are
     # first: a capped run is supposed to keep the configs already measured to work and give up only the generated
     # ones.
-    return space[: max(_thorough_cap(), len(_SEED_CONFIGS))]
+    return space[: max(_DEFAULT_THOROUGH_CAP, len(_SEED_CONFIGS))]
 
 
 #: Every timed batch size's config -- winner or vLLM's default -- in the layout of a vLLM tuned MoE config file.
@@ -213,8 +202,8 @@ from pathlib import Path
 # Load config from file (avoids path injection issues)
 _config = json.loads(Path("{config_path}").read_text())
 
-os.environ.setdefault("CUDA_VISIBLE_DEVICES", _config["gpu_id"])
-os.environ.setdefault("HIP_VISIBLE_DEVICES", _config["gpu_id"])
+if "HIP_VISIBLE_DEVICES" not in os.environ and "CUDA_VISIBLE_DEVICES" not in os.environ:
+    os.environ["HIP_VISIBLE_DEVICES"] = "0"
 
 import torch
 from triton.errors import TritonError
@@ -426,7 +415,7 @@ if __name__ == "__main__":
 '''
 
 
-def _generate_sweep_script(work_dir: Path, profile: Any, grid: SweepGrid, gpu_id: str, tp: int) -> Path:
+def _generate_sweep_script(work_dir: Path, profile: Any, grid: SweepGrid, tp: int) -> Path:
     """Generate a standalone Python script that performs the Triton MoE sweep."""
     script_path = work_dir / "vllm_moe_sweep.py"
     config_path = work_dir / "sweep_config.json"
@@ -440,7 +429,6 @@ def _generate_sweep_script(work_dir: Path, profile: Any, grid: SweepGrid, gpu_id
 
     # Write config to file (avoids f-string injection of paths/values)
     sweep_config = {
-        "gpu_id": gpu_id,
         "num_experts": num_experts,
         "intermediate_size": inter_size,
         "hidden_size": hidden_size,
@@ -482,8 +470,6 @@ class VllmMoeTritonTuner(BaseTuner):
             explicit_tokens=self.ctx.tokens if self.ctx.tokens else None,
         )
 
-        gpu_id = self.ctx.gpu_ids.split(",")[0] if self.ctx.gpu_ids else "0"
-
         configs = build_search_space(self.ctx.thorough)
         log.info(
             "MoE Triton sweep: %d configs x %d batch sizes (thorough=%s)",
@@ -497,7 +483,6 @@ class VllmMoeTritonTuner(BaseTuner):
             self.work_dir,
             profile,
             SweepGrid(batch_sizes=batch_sizes, configs=configs, iters=self.ctx.iters, warmup=self.ctx.warmup),
-            gpu_id,
             max(self.ctx.tp, 1),
         )
 

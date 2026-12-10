@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors.profile import PROFILE_TRACE_NOT_SHARED, profile_trace_path
+from hyperloom.orchestrator.actions.executors.profile import profile_trace_path
 from hyperloom.orchestrator.actions.executors.roofline import (
     RooflineExecutor,
     _gpu_trace_unsupported_reason,
@@ -164,40 +164,10 @@ async def test_cuda_graph_capture_failure_is_reported_not_retried_eager(tmp_path
     diagnosis = json.loads(evidence.read_text(encoding="utf-8"))
     assert diagnosis["category"] == "config"
     assert diagnosis["matched_marker"] == "capture cuda graph failed"
-    assert diagnosis["config"]["disable_cuda_graph"] is False
     assert diagnosis["config"]["framework"] == "vllm"
     assert "Capture cuda graph failed" in diagnosis["sources"]["last_error"]
     assert diagnosis["marker_hits"][0]["source"] == "last_error"
     assert diagnosis["marker_hits"][0]["line_no"] == 1
-
-
-@pytest.mark.asyncio
-async def test_capture_marker_is_not_classified_when_capture_was_already_off(tmp_path, monkeypatch):
-    """With the operator override set, a capture marker is not evidence about this run.
-
-    The server log tail can span an earlier boot, so a stale marker must not hard-fail the action as a capture
-    failure -- and "does not re-profile with graph capture disabled" would be nonsense to read on a run that already
-    had it disabled. The failure stays a plain profile failure.
-    """
-    state = _state()
-    state.framework = "sglang"
-    ctx = _ctx(tmp_path)
-    monkeypatch.setenv("HYPERLOOM_PROFILE_DISABLE_CUDA_GRAPH", "1")
-
-    async def fake_profile(profile_ctx):
-        return {"status": "failed", "error": "Capture cuda graph failed"}
-
-    monkeypatch.setattr(
-        "hyperloom.orchestrator.actions.executors.profile.profile_executor",
-        fake_profile,
-    )
-
-    result = await RooflineExecutor(shared_state=state)(ctx)
-
-    assert result["status"] == "failed"
-    assert not result["error_class"].startswith("profile_cuda_graph_capture_")
-    assert "does not re-profile with graph capture disabled" not in result["error"]
-    assert not (tmp_path / "diagnostics").exists()
 
 
 @pytest.mark.asyncio
@@ -311,24 +281,6 @@ async def test_profile_failed_with_trace_continues_to_trace_analyze(tmp_path):
     assert state.last_profile_status == "recovered"
     assert state.profile_trace_usable()
     assert state.last_trace_analyze["analysis_md_path"] == str(md)
-
-
-@pytest.mark.asyncio
-async def test_unshared_trace_dir_stops_later_automatic_profiles(tmp_path):
-    state = _state()
-    unshared = {
-        "status": "failed",
-        "error_class": PROFILE_TRACE_NOT_SHARED,
-        "error": "multi-node profile trace dir /t is not shared with the engine pods: decode pod 10.0.0.2: ssh failed",
-    }
-
-    p1, p2 = _patch_subs(unshared, AssertionError("trace_analyze must not run without trace"))
-    executor = RooflineExecutor(shared_state=state)
-    with p1, p2:
-        result = await executor(_ctx(tmp_path))
-
-    assert result["status"] == "failed"
-    assert state.gpu_trace_unsupported_reason == unshared["error"]
 
 
 @pytest.mark.asyncio

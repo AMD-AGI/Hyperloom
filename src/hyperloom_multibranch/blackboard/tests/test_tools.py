@@ -38,8 +38,6 @@ from hyperloom_multibranch.blackboard.learning_search import (
     NOTES_HEADING,
     RetrievalLog,
     SessionLearnings,
-    note_lines,
-    notes_within,
 )
 from hyperloom_multibranch.blackboard.tests.factories import TTL, FakeClock, delta, intent, judgement, request, result
 from hyperloom_multibranch.blackboard.tests.sessions import scripted_session
@@ -53,7 +51,6 @@ from hyperloom_multibranch.blackboard.tools import (
     RELATED_TITLE,
     RELATED_WORK,
     BlackboardTool,
-    lines,
     blackboard_tools,
     outcome,
     render_answer,
@@ -527,34 +524,6 @@ async def test_a_granted_claims_list_is_capped_newest_first_and_fits_a_reply(too
     assert all(", in flight: qkv projection " in line and len(line) <= LINE_CHARS for line in related)
 
 
-async def test_a_granted_claim_keeps_its_list_whole_and_drops_the_notes_that_do_not_fit(
-    tools_of: Tools, open_as: Open
-) -> None:
-    notes = [f"- note {n}: " + "the block size decides whether flash decode stalls " * 8 for n in range(5)]
-
-    class _Long:
-        async def about(
-            self, snapshot: BlackboardSnapshot, query: str, *, branch: str, room: int, family: object = None
-        ) -> list[str]:
-            return note_lines([notes[index] for index in notes_within(notes, room)])
-
-        def knows(self, lesson_id: str) -> bool:
-            return False
-
-    mechanism = "fuse the q, k and v matvecs of every decode step into one kernel launch so the gpu idles less"
-    for n in range(20):
-        await _start(open_as, f"q{n}", intent("s4", "c1", f"qkv projection {n}", mechanism), f"--fuse-qkv-{n}")
-
-    reply = await _call(tools_of("s3", learnings=_Long()), "claim", **SAMPLER_ON_C1)
-    after = _related(reply)
-    shown = after[RELATED_WORK:]
-
-    assert len(reply) <= MAX_REPLY_CHARS
-    assert [line.split(" ", 2)[1] for line in after[:RELATED_WORK]] == [f"q{n}" for n in range(19, 4, -1)]
-    assert shown[0] == NOTES_HEADING and 0 < len(shown) - 1 < len(notes)
-    assert shown[1:] == notes[: len(shown) - 1]
-
-
 async def test_the_learnings_tool_finds_this_sessions_and_what_its_finder_adds(tools_of: Tools) -> None:
     class _Past:
         def __init__(self) -> None:
@@ -597,13 +566,14 @@ async def test_a_claim_and_the_learnings_tool_log_what_they_showed_the_branch(to
     ]
 
 
-async def test_a_claims_log_line_names_just_the_notes_its_reply_had_room_for(
+async def test_a_claim_keeps_its_list_whole_and_its_log_line_names_just_the_notes_its_reply_had_room_for(
     tools_of: Tools, open_as: Open, tmp_path: Path
 ) -> None:
     path = tmp_path / "reports" / LEARNINGS_LOG
     s2 = tools_of("s2")
+    stalls = " ".join(["the block size decides whether flash decode stalls"] * 10)
     for n in range(5):
-        content = f"pitfall {n}: " + "the block size decides whether flash decode stalls " * 10
+        content = f"pitfall {n}: {stalls}"
         await _call(s2, "learn", kind="pitfall", content=content, target="flash decode", mechanism="block size")
     mechanism = "fuse the q, k and v matvecs of every decode step into one kernel launch so the gpu idles less"
     for n in range(20):
@@ -611,10 +581,13 @@ async def test_a_claims_log_line_names_just_the_notes_its_reply_had_room_for(
 
     reply = await _call(tools_of("s1", learnings=SessionLearnings(RetrievalLog(path))), "claim", **FLASH_ON_C1)
     found = reply.splitlines()
-    shown = [line[line.rindex("[") + 1 : -1] for line in found[found.index(NOTES_HEADING) + 1 :]]
+    notes = found[found.index(NOTES_HEADING) + 1 :]
+    shown = [line[line.rindex("[") + 1 : -1] for line in notes]
     (logged,) = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
     assert len(reply) <= MAX_REPLY_CHARS and 0 < len(shown) < 5
+    assert all(stalls in line for line in notes)
+    assert [line.split(" ", 2)[1] for line in _related(reply)[:RELATED_WORK]] == [f"q{n}" for n in range(19, 4, -1)]
     assert logged["here"] == shown
 
 
@@ -634,7 +607,8 @@ async def test_the_brief_comes_from_the_briefing_the_tools_are_given(tools_of: T
     ]
     assert "- moe gemm / tuned kernel on c0: committed +4.00% (add args --max-num-seqs 256)" in local
     assert "- scheduler / chunked prefill on c0: not judged" in local
-    assert "Lessons:\n- lesson 0" in briefed and "... 5 more\nLeads:\n- recipe: try expert parallel" in briefed
+    assert "Lessons:\n- lesson 0" in briefed
+    assert f"- lesson {MAX_LINES - 1}\n... 5 more\nLeads:\n- recipe: try expert parallel" in briefed
 
 
 def test_a_test_tried_without_a_change_says_so_rather_than_reading_as_no_gain() -> None:
@@ -724,13 +698,6 @@ async def test_bad_arguments_come_back_as_marked_errors(tools_of: Tools) -> None
     assert unknown_mode.startswith(f"{ERROR} RecipeError")
     assert missing == f"{ERROR} KeyError: 'query'"
     assert bad_layer.startswith(f"{ERROR} ValueError")
-
-
-def test_long_lists_stop_at_the_cap_and_say_how_many_more() -> None:
-    shown = lines([f"item {index}" for index in range(MAX_LINES + 3)] + ["x" * 500])
-
-    assert len(shown) == MAX_LINES + 1 and shown[-1] == "... 4 more"
-    assert lines(["x" * 500])[0].endswith("...") and len(lines(["x" * 500])[0]) == 160
 
 
 def test_a_withdrawn_or_unmeasured_test_says_so_and_why() -> None:

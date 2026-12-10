@@ -8,6 +8,7 @@ The registered per-op probe is the only GPU-touching call; substituting it in
 
 from __future__ import annotations
 
+import functools
 import sys
 import types
 
@@ -125,31 +126,6 @@ class TestOpAwareness:
         assert not calls, "an unregistered op must not dispatch another op's kernel"
 
 
-class TestResolveDevice:
-    """`_resolve_device` pins the in-process trial to the tuner's assigned card instead of always using device 0 (review: multi-tenant wrong-GPU)."""
-
-    def test_empty_gpu_ids_defaults_to_cuda(self, monkeypatch):
-        for k in ("HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES"):
-            monkeypatch.delenv(k, raising=False)
-        assert mod._resolve_device("") == "cuda"
-
-    def test_first_id_used_when_no_visible_env(self, monkeypatch):
-        for k in ("HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES"):
-            monkeypatch.delenv(k, raising=False)
-        assert mod._resolve_device("2,3") == "cuda:2"
-
-    def test_visible_env_maps_physical_to_local_index(self, monkeypatch):
-        monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
-        monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "4,5,6")
-        # physical id 6 is the 3rd visible device -> local torch index 2
-        assert mod._resolve_device("6") == "cuda:2"
-
-    def test_assigned_card_not_visible_falls_back(self, monkeypatch):
-        monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
-        monkeypatch.setenv("HIP_VISIBLE_DEVICES", "0,1")
-        assert mod._resolve_device("7") == "cuda"
-
-
 class TestBpreshuffleTrial:
     """bpreshuffle trials its asm kernel, scanning to the splitK=8 aiter's tuner generates asm candidates for."""
 
@@ -184,11 +160,12 @@ def _blockwise_reference(x, w, xs, ws):
 
 
 def numeric_aiter(monkeypatch, scale: float = 1.0) -> list[dict]:
-    """Install a CPU ``aiter`` whose asm op computes the blockscale GEMM times ``scale``, reading x_scale column-major;
-    skips the test where torch is not installed, as in CI."""
+    """Install a CPU ``aiter`` whose asm op computes the blockscale GEMM times ``scale``, reading x_scale column-major,
+    and measure on the CPU; skips the test where torch is not installed, as in CI."""
     torch = pytest.importorskip("torch")
 
-    monkeypatch.setattr(mod, "_resolve_device", lambda gpu_ids="": "cpu")
+    op = "a8w8_blockscale_bpreshuffle"
+    monkeypatch.setitem(mod._REL_NORM_OPS, op, functools.partial(mod._bpreshuffle_asm_rel_norm_err, device="cpu"))
 
     calls: list[dict] = []
     shuffled = []

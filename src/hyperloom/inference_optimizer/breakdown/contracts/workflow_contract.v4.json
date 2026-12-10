@@ -52,6 +52,7 @@
       "cycle_end_done",
       "emergency",
       "enablement_attempts_exhausted",
+      "enablement_blocked_by_no_source_changes",
       "environment_fault",
       "framework_agent_phase_done",
       "global_converged",
@@ -89,7 +90,6 @@
       "roofline",
       "session_breakdown",
       "specialist",
-      "target_analysis",
       "targeted_build"
     ]
   },
@@ -98,8 +98,7 @@
       "baseline",
       "profile",
       "replay_warm_recipe",
-      "roofline",
-      "target_analysis"
+      "roofline"
     ],
     "ENABLEMENT": [
       "baseline",
@@ -107,7 +106,6 @@
       "profile",
       "roofline",
       "specialist",
-      "target_analysis",
       "targeted_build"
     ],
     "FRAMEWORK_AGENT": [
@@ -131,12 +129,9 @@
   },
   "llm_proposable_actions": {
     "PRELUDE": [
-      "baseline",
-      "target_analysis"
+      "baseline"
     ],
-    "ENABLEMENT": [
-      "target_analysis"
-    ],
+    "ENABLEMENT": [],
     "FRAMEWORK_AGENT": [
       "explore",
       "integrate_patch",
@@ -221,8 +216,6 @@
       {"step": "fact_finalize", "optional": true},
       {"step": "report", "optional": false},
       {"step": "session_breakdown", "optional": false},
-      {"step": "langfuse_flush", "optional": true},
-      {"step": "artifact_package", "optional": false},
       {"step": "done", "optional": false}
     ]
   },

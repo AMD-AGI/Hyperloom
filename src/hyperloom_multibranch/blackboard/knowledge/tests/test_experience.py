@@ -178,10 +178,6 @@ def test_a_learning_citing_the_test_is_its_reflection_unless_a_later_one_superse
     assert kept.provenance.extra["reflection_source"] == "specialist_learning"
 
 
-def test_publishing_again_yields_the_same_experiences(snapshot: BlackboardSnapshot) -> None:
-    assert _collected(snapshot) == _collected(snapshot)
-
-
 def test_a_config_change_gets_the_same_fingerprint_from_either_flow(snapshot: BlackboardSnapshot) -> None:
     attempt = {
         "attempt_id": "a-1",
@@ -464,12 +460,9 @@ def test_a_commit_whose_explore_skipped_its_eval_exports_the_accuracy_its_confir
 
 
 def test_a_blocked_gain_sent_for_repair_exports_the_accuracy_it_failed() -> None:
-    import dataclasses
-
-    from hyperloom_multibranch.contracts.blackboard.peers import AccuracyValue, Verdict
-    from hyperloom_multibranch.contracts.blackboard.vocab import Conclusion
+    from hyperloom_multibranch.contracts.blackboard.peers import Verdict
     from hyperloom_multibranch.blackboard.knowledge import experience
-    from hyperloom_multibranch.blackboard.tests.factories import intent, judgement, request, result
+    from hyperloom_multibranch.blackboard.tests.factories import intent, judgement, request
 
     blocked = dataclasses.replace(
         judgement(5.0, ("r9", "r9b"), verdict=Verdict.BLOCKED), accuracy=AccuracyVerdict.FAILED

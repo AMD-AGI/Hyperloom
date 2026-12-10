@@ -7,9 +7,9 @@
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://github.com/AMD-AGI/Hyperloom/blob/main/pyproject.toml)
 
 **ROCm™ Hyperloom** is a multi-agent harness that autonomously optimizes inference
-on AMD Instinct™ GPUs. It profiles each workload, searches framework and kernel
-optimizations, validates every candidate end to end, and carries proven results
-into a recipe knowledge base — without per-model human tuning.
+on AMD Instinct™ and AMD Radeon™ GPUs. It profiles each workload, searches framework
+and kernel optimizations, validates every candidate end to end, and carries proven
+results into a recipe knowledge base — without per-model human tuning.
 
 It supports text generation, image generation, and custom pipelines on vLLM,
 SGLang, and xDiT.
@@ -38,6 +38,8 @@ operating points where the gain does not apply.
 correctness; the eight with the largest measured effect are above.
 [Upstream optimizations merged into vLLM and SGLang](https://github.com/AMD-AGI/Hyperloom/blob/main/docs/upstream-results.md)
 has the full list, the per-row caveats, and the rule for what enters it.
+
+If Hyperloom is useful to you, starring this repository helps others find it.
 
 ## Why Hyperloom
 
@@ -124,7 +126,7 @@ the knowledge base are described further in
 | Feature | Options |
 |------|-------|
 | Workload | Text generation, image generation, and custom / scriptable pipelines |
-| Platform | MI300X, MI325X, MI355X validated; any AMD GPU `amd-smi` describes runs (see [compatibility](docs/compatibility.rst)) |
+| Platform | Instinct MI300X, MI325X, MI355X validated; Radeon AI PRO R9700, Radeon AI PRO R9600D, Radeon PRO W7900 and Radeon PRO W7900D with the frameworks the [compatibility matrix](docs/compatibility.rst) lists for each; any other AMD GPU `amd-smi` describes runs untested |
 | Framework | SGLang, vLLM, xDiT |
 | Kernel language | HIP, Triton, FlyDSL |
 | Kernel backends | GEAK, KernelForge |
@@ -170,7 +172,7 @@ feedback through the
 - Contributor & AI authoring contract: [`AGENTS.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/AGENTS.md)
 - Main agent instructions: [`src/hyperloom/inference_optimizer/SKILL.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/inference_optimizer/SKILL.md)
 - CLI entry point: `hyperloom <command>` (or `python -m hyperloom <command>`)
-- Operator tools: `python -m hyperloom session <breakdown|backfill|events|state>`
+- Operator tools: `python -m hyperloom session <breakdown|events|state>`
 - Compute-partition sweep: `python3 scripts/partition_mode_sweep.py` — sets each
   AMD partition mode (`SPX`/`DPX`/`QPX`/`CPX`) on one card in turn, runs the same
   benchmark on every partition that mode creates, sums the throughput and restores
@@ -212,10 +214,10 @@ the terms of the MIT license, provided the copyright notice and the
 permission notice are retained in all copies or substantial portions of
 the software.
 
-Third-party tools and agents (Cursor, Visual Studio, Claude Code, and Codex)
+Third-party tools and agents (Claude Code, Codex, DeepSeek Harness, and Cursor)
 that Hyperloom invokes are governed by their own separate license terms
-and are NOT covered by the MIT license above — see the "Third-Party
-Tools and Agents" section in [`LICENSE`](https://github.com/AMD-AGI/Hyperloom/blob/main/LICENSE). You are responsible
+and are NOT covered by the MIT license above — see the "Third-party
+tools and agents" section in [`THIRD_PARTY.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/THIRD_PARTY.md). You are responsible
 for reviewing and complying with each tool's individual license.
 
 A few files distributed *inside* Hyperloom are also third-party — reference

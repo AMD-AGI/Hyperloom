@@ -20,9 +20,6 @@ from hyperloom.orchestrator.actions.executors.baseline import (
 )
 
 
-_ACCURACY_LOGGER = "hyperloom.orchestrator.actions.executors.benchmark_run.accuracy"
-
-
 def _make_ctx(params: dict, *, enablement_mode: str = "off") -> SimpleNamespace:
     task = SimpleNamespace(task_id="t-eval-1", params=params)
     return SimpleNamespace(task=task, extra={"shared_state": SharedState(enablement_mode=enablement_mode)})
@@ -72,9 +69,6 @@ def test_eval_rooted_failure_climbs_from_round_subdir(tmp_path: Path):
     measure.mkdir(parents=True)
     result = {"status": "failed", "error": "100% request failures", "output_dir": str(measure)}
     assert BaselineExecutor._is_eval_rooted_failure(result) is True
-
-
-# --- eval-failure fallback end-to-end --------------------------------------
 
 
 # --- baseline accuracy missing -> stop the whole run -----------------------
@@ -246,10 +240,10 @@ def test_no_stop_when_baseline_failed():
     assert reason == ""
 
 
-# --- session-level salvage (sibling attempt already measured accuracy) -------
-def _write_gsm8k_results(measure_round: Path, score: float) -> None:
-    """Write a minimal lm-eval ``results*.json`` under a measure round dir."""
-    d = measure_round / "benchmark_vllm_x"
+# --- the eval reader ---------------------------------------------------------
+def _write_gsm8k_results(round_dir: Path, score: float) -> None:
+    """Write a minimal lm-eval ``results*.json`` under a round dir."""
+    d = round_dir / "benchmark_vllm_x"
     d.mkdir(parents=True, exist_ok=True)
     (d / "results_x.json").write_text(
         json.dumps({"results": {"gsm8k": {"exact_match,strict-match": score}}}),
@@ -257,131 +251,20 @@ def _write_gsm8k_results(measure_round: Path, score: float) -> None:
     )
 
 
-def test_salvage_sibling_attempt_accuracy_prevents_stop(tmp_path):
-    # A sibling attempt already produced a valid gsm8k result; the deciding attempt's own RESULT_DIR is empty.
-    runs_baseline = tmp_path / "runs" / "baseline"
-    good = runs_baseline / "786a793e" / "measure_round"
-    _write_gsm8k_results(good, 0.9128)
-    deciding = runs_baseline / "retry2_bootsafe"
-    deciding.mkdir(parents=True, exist_ok=True)
-
-    executor = BaselineExecutor()
-    rec = SharedState(enablement_mode="off")
-    result = {
-        "status": "succeeded",
-        "run_eval_disabled": False,
-        "output_dir": str(deciding),
-    }
-    executor._maybe_stop_on_missing_baseline_accuracy(_stop_ctx("vllm", rec), result)
-
-    assert rec.stop_reason == ""
-    assert result["accuracy"] == pytest.approx(0.9128)
-    assert rec.baseline_accuracy == pytest.approx(0.9128)
-    assert "baseline_accuracy_salvaged_from_sibling_attempt" in result.get("nonfatal_warnings", [])
-
-
-def test_an_unreachable_server_does_not_discard_a_salvaged_under_floor_accuracy(tmp_path):
-    """A salvaged score is a real verdict; the unreachable short-circuit must not eat it.
-
-    The short-circuit exists because a broken measurement says nothing about accuracy.
-    But the salvage runs first, and a sibling round that DID reach a verdict can supply
-    one. Returning on the marker alone throws that away, so a genuinely under-floor
-    model anchors nothing and the run continues with no verdict at all.
-    """
-    # Enablement is what puts a real floor under the score: without it any positive
-    # accuracy counts as usable and the salvage returns before this branch is reached.
-    runs_baseline = tmp_path / "runs" / "baseline"
-    _write_gsm8k_results(runs_baseline / "786a793e" / "measure_round", 0.12)
-    deciding = runs_baseline / "retry2_bootsafe"
-    deciding.mkdir(parents=True, exist_ok=True)
-
-    executor = BaselineExecutor()
-    rec = SharedState(enablement_mode="eval")
-    result = {
-        "status": "failed",
-        "run_eval_disabled": False,
-        "output_dir": str(deciding),
-        # Verbatim shape: the client's request is refused first, and only then does
-        # run_eval report a non-zero exit -- so both markers are present.
-        "error": (
-            "aiohttp.client_exceptions.ClientConnectorError: Cannot connect to host 0.0.0.0:41099\n"
-            "ERROR: run_eval failed with exit code 1\n"
-        ),
-    }
-    executor._maybe_stop_on_missing_baseline_accuracy(_stop_ctx("vllm", rec), result)
-
-    assert result["accuracy"] == pytest.approx(0.12)
-    assert result.get("baseline_eval_failed") is True, "the salvaged under-floor score must still be stamped"
-
-
-def test_salvage_uses_a_warmup_score_when_it_is_the_only_one(tmp_path):
-    """A warmup-round eval is a valid accuracy source, so the run must not stop."""
-    runs_baseline = tmp_path / "runs" / "baseline"
-    _write_gsm8k_results(runs_baseline / "786a793e" / "warmup_round", 0.9)
-    deciding = runs_baseline / "retry2_bootsafe"
-    deciding.mkdir(parents=True, exist_ok=True)
-
-    reason = _stopped(
-        "vllm",
-        {"status": "succeeded", "run_eval_disabled": False, "output_dir": str(deciding)},
-    )
-    assert reason == ""
-
-
-def test_the_double_run_handoff_is_not_reported_as_a_recovery(tmp_path, caplog):
-    """Every healthy double-run baseline reads its accuracy from the warmup round."""
+def test_the_eval_reader_prefers_a_measured_rounds_file_over_a_warmups(tmp_path):
     attempt = tmp_path / "runs" / "baseline" / "786a793e"
-    _write_gsm8k_results(attempt / "warmup_round", 0.9128)
-    deciding = attempt / "measure_round"
-    deciding.mkdir(parents=True, exist_ok=True)
+    _write_gsm8k_results(attempt / "warmup_round", 0.10)
+    _write_gsm8k_results(attempt / "measure_round", 0.90)
 
-    executor = BaselineExecutor()
-    rec = SharedState(enablement_mode="off")
-    result = {"status": "succeeded", "run_eval_disabled": False, "output_dir": str(deciding)}
-    with caplog.at_level(logging.INFO, logger=_ACCURACY_LOGGER):
-        executor._maybe_stop_on_missing_baseline_accuracy(_stop_ctx("vllm", rec), result)
+    from hyperloom.rounds.accuracy_gate import parse_eval_results
 
-    assert rec.stop_reason == ""
-    assert result["accuracy"] == pytest.approx(0.9128)
-    assert not [r for r in caplog.records if r.levelno >= logging.WARNING and "salvag" in r.getMessage()]
-    assert any("cold-start guard" in r.getMessage() for r in caplog.records)
-    assert "baseline_accuracy_salvaged_from_sibling_attempt" not in result.get("nonfatal_warnings", [])
-
-
-def test_an_unexpected_gap_is_still_reported_as_a_salvage(tmp_path, caplog):
-    """A retry attempt reading another attempt's score is a recovery, and says so."""
-    runs_baseline = tmp_path / "runs" / "baseline"
-    _write_gsm8k_results(runs_baseline / "786a793e" / "measure_round", 0.9128)
-    deciding = runs_baseline / "retry2_bootsafe"
-    deciding.mkdir(parents=True, exist_ok=True)
-
-    executor = BaselineExecutor()
-    rec = SharedState(enablement_mode="off")
-    result = {"status": "succeeded", "run_eval_disabled": False, "output_dir": str(deciding)}
-    with caplog.at_level(logging.INFO, logger=_ACCURACY_LOGGER):
-        executor._maybe_stop_on_missing_baseline_accuracy(_stop_ctx("vllm", rec), result)
-
-    assert any(r.levelno == logging.WARNING and "salvaged" in r.getMessage() for r in caplog.records)
-    assert "baseline_accuracy_salvaged_from_sibling_attempt" in result.get("nonfatal_warnings", [])
-
-
-def test_salvage_prefers_a_measured_round_over_a_warmup(tmp_path):
-    """The warmup is a fallback, not a substitute: a real round still wins."""
-    runs_baseline = tmp_path / "runs" / "baseline"
-    _write_gsm8k_results(runs_baseline / "786a793e" / "warmup_round", 0.10)
-    _write_gsm8k_results(runs_baseline / "786a793e" / "measure_round", 0.90)
-    deciding = runs_baseline / "retry2_bootsafe"
-    deciding.mkdir(parents=True, exist_ok=True)
-
-    from hyperloom.orchestrator.actions.executors._accuracy_gate import parse_eval_results
-
-    parsed = parse_eval_results(runs_baseline, framework="vllm")
+    parsed = parse_eval_results(attempt, framework="vllm")
     assert parsed["accuracy"] == pytest.approx(0.90)
 
 
 # --- eval-origin enablement routing (flag on) ------------------------------
 from hyperloom.common.gain_math import DEFAULT_ENABLEMENT_ACCURACY_FLOOR
-from hyperloom.orchestrator.actions.executors._accuracy_gate import (
+from hyperloom.rounds.accuracy_gate import (
     BASELINE_EVAL_ACCURACY_FLOOR_KEY,
     BASELINE_EVAL_EVIDENCE_KEY,
     BASELINE_EVAL_FAILED_KEY,
@@ -409,9 +292,7 @@ def _write_minimal_route_yaml(tmp_path: Path, framework: str = "sglang") -> Path
     return p
 
 
-def _route(monkeypatch, framework, result, *, nodes=None, tmp_path=None):
-    if nodes is not None:
-        monkeypatch.setenv("INFERENCE_OPTIMIZER_NODES", str(nodes))
+def _route(framework, result, *, tmp_path=None):
     if tmp_path is not None and "materialized_config" not in result:
         result["materialized_config"] = str(_write_minimal_route_yaml(tmp_path, framework))
     executor = BaselineExecutor()
@@ -420,10 +301,10 @@ def _route(monkeypatch, framework, result, *, nodes=None, tmp_path=None):
     return rec.stop_reason
 
 
-def test_eval_enablement_missing_accuracy_routes_not_stop(monkeypatch, tmp_path):
+def test_eval_enablement_missing_accuracy_routes_not_stop(tmp_path):
     cfg_path = str(_write_minimal_route_yaml(tmp_path))
     result = {"status": "succeeded", "run_eval_disabled": False, "materialized_config": cfg_path}
-    reason = _route(monkeypatch, "sglang", result, tmp_path=tmp_path)
+    reason = _route("sglang", result, tmp_path=tmp_path)
     assert reason == ""
     assert result[BASELINE_EVAL_FAILED_KEY] is True
     assert result[BASELINE_EVAL_FAILURE_KIND_KEY] == EVAL_KIND_ACCURACY_UNAVAILABLE
@@ -434,16 +315,16 @@ def test_eval_enablement_missing_accuracy_routes_not_stop(monkeypatch, tmp_path)
 
 
 @pytest.mark.parametrize("observed", [0.0, DEFAULT_ENABLEMENT_ACCURACY_FLOOR / 2], ids=["zero", "positive"])
-def test_eval_enablement_accuracy_below_floor(monkeypatch, observed):
+def test_eval_enablement_accuracy_below_floor(observed):
     result = {"status": "succeeded", "accuracy": observed, "run_eval_disabled": False}
-    reason = _route(monkeypatch, "sglang", result)
+    reason = _route("sglang", result)
     assert reason == ""
     assert result[BASELINE_EVAL_FAILURE_KIND_KEY] == EVAL_KIND_ACCURACY_BELOW_FLOOR
     assert result[BASELINE_EVAL_OBSERVED_ACCURACY_KEY] == observed
     assert result[BASELINE_EVAL_ACCURACY_FLOOR_KEY] == DEFAULT_ENABLEMENT_ACCURACY_FLOOR
 
 
-def test_eval_enablement_probe_reports_generation_pathology(monkeypatch):
+def test_eval_enablement_probe_reports_generation_pathology():
     """A tripped probe changes what a ~0 score means: the eval was cut short because the model never stopped generating, not because it answered and got them wrong."""
     result = {
         "status": "succeeded",
@@ -456,7 +337,7 @@ def test_eval_enablement_probe_reports_generation_pathology(monkeypatch):
             "length_ratio_observed": 1.0,
         },
     }
-    reason = _route(monkeypatch, "sglang", result)
+    reason = _route("sglang", result)
     assert reason == ""
     assert result[BASELINE_EVAL_FAILURE_KIND_KEY] == EVAL_KIND_GENERATION_PATHOLOGY
     assert result[BASELINE_EVAL_OBSERVED_ACCURACY_KEY] == 0.0
@@ -464,38 +345,30 @@ def test_eval_enablement_probe_reports_generation_pathology(monkeypatch):
     assert "100% of 128 sampled responses" in evidence
 
 
-def test_eval_enablement_accuracy_at_floor_passes(monkeypatch):
+def test_eval_enablement_accuracy_at_floor_passes():
     result = {
         "status": "succeeded",
         "accuracy": DEFAULT_ENABLEMENT_ACCURACY_FLOOR,
         "run_eval_disabled": False,
     }
-    reason = _route(monkeypatch, "sglang", result)
+    reason = _route("sglang", result)
     assert reason == ""
     assert BASELINE_EVAL_FAILED_KEY not in result
 
 
-def test_eval_enablement_multi_node_falls_back_to_stop(monkeypatch):
-    result = {"status": "succeeded", "run_eval_disabled": False}
-    reason = _route(monkeypatch, "sglang", result, nodes=2)
-    assert reason == "baseline_accuracy_failed"
-    assert BASELINE_EVAL_FAILED_KEY not in result
-
-
-def test_eval_enablement_operator_optout_is_routed(monkeypatch):
+def test_eval_enablement_operator_optout_is_routed():
     """A disabled eval is not an opt-out: with enablement on it routes there."""
     result = {"status": "succeeded", "run_eval_disabled": True}
-    reason = _route(monkeypatch, "sglang", result)
+    reason = _route("sglang", result)
     assert reason == ""
     assert result[BASELINE_EVAL_FAILED_KEY] is True
 
 
-def test_eval_enablement_quality_ref_exempt_not_routed(monkeypatch):
+def test_eval_enablement_quality_ref_exempt_not_routed():
     """Synthetic kernel-lane re-baselines are neither routed nor stopped."""
     result = {"status": "succeeded", "run_eval_disabled": True}
     executor = BaselineExecutor()
     rec = SharedState(enablement_mode="eval")
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_NODES", raising=False)
     executor._maybe_stop_on_missing_baseline_accuracy(_stop_ctx("sglang", rec, {"quality_ref_exempt": True}), result)
     assert rec.stop_reason == ""
     assert BASELINE_EVAL_FAILED_KEY not in result
@@ -504,7 +377,7 @@ def test_eval_enablement_quality_ref_exempt_not_routed(monkeypatch):
 def test_scriptable_baseline_without_a_quality_gate_stops_instead_of_enablement(tmp_path, caplog):
     """An operator script that writes no ``quality_gate`` is no capability gap a specialist can fix: stop at once."""
     from hyperloom.measure.tests.run_dirs import write_scriptable_run_dir
-    from hyperloom.orchestrator.actions.executors._accuracy_gate import parse_eval_results
+    from hyperloom.rounds.accuracy_gate import parse_eval_results
     from inference_suite.contracts import RunLayout
     from hyperloom.orchestrator.actions.executors.benchmark_run.records import record_eval_score
 
@@ -514,7 +387,7 @@ def test_scriptable_baseline_without_a_quality_gate_stops_instead_of_enablement(
     record_eval_score(result, parse_eval_results(attempt, framework="custom"))
 
     rec = SharedState(enablement_mode="all")
-    with caplog.at_level(logging.WARNING, logger="hyperloom.orchestrator.actions.executors._accuracy_gate"):
+    with caplog.at_level(logging.WARNING, logger="hyperloom.rounds.accuracy_gate"):
         BaselineExecutor()._maybe_stop_on_missing_baseline_accuracy(_stop_ctx("custom", rec), result)
 
     assert rec.stop_reason == "baseline_accuracy_failed"
@@ -522,3 +395,113 @@ def test_scriptable_baseline_without_a_quality_gate_stops_instead_of_enablement(
     stop_line = next(r.getMessage() for r in caplog.records if "stopping run" in r.getMessage())
     assert "quality_gate" in stop_line
     assert str(report) in stop_line
+
+
+# --- the ruling reads the attempt's own result, never a results file outside it ---
+def _attempt_beside_a_scored_one(tmp_path: Path) -> Path:
+    """A single-round attempt's directory, next to an earlier attempt whose measured round scored 0.93."""
+    runs_baseline = tmp_path / "runs" / "baseline"
+    _write_gsm8k_results(runs_baseline / "786a793e" / "measure_round", 0.93)
+    deciding = runs_baseline / "retry2_bootsafe"
+    deciding.mkdir(parents=True)
+    return deciding
+
+
+def _measured_round_beside_a_scored_warmup(tmp_path: Path) -> Path:
+    """A pair's measured round directory, next to a warm-up round directory that holds a 0.93 results file."""
+    attempt = tmp_path / "runs" / "baseline" / "786a793e"
+    _write_gsm8k_results(attempt / "warmup_round", 0.93)
+    deciding = attempt / "measure_round"
+    deciding.mkdir(parents=True)
+    return deciding
+
+
+_SCORED_OUTSIDE_THE_RESULT = pytest.mark.parametrize(
+    "output_dir",
+    [_attempt_beside_a_scored_one, _measured_round_beside_a_scored_warmup],
+    ids=["by_another_attempt", "in_the_pairs_warmup_directory"],
+)
+
+
+def _ruled(
+    output_dir: Path, *, enablement_mode: str, accuracy: float | None = None, reference: float = 0.0
+) -> tuple[dict, SharedState]:
+    """Rule a succeeded genuine baseline whose result carries ``accuracy``, in a session that holds ``reference``."""
+    state = SharedState(enablement_mode=enablement_mode, baseline_accuracy=reference)
+    result = {"status": "succeeded", "run_eval_disabled": False, "output_dir": str(output_dir)}
+    if accuracy is not None:
+        result["accuracy"] = accuracy
+    BaselineExecutor()._maybe_stop_on_missing_baseline_accuracy(_stop_ctx("vllm", state), result)
+    return result, state
+
+
+@_SCORED_OUTSIDE_THE_RESULT
+@pytest.mark.parametrize("reference", [0.0, 0.81], ids=["first_baseline", "session_holds_a_reference"])
+def test_a_baseline_without_a_score_stops_whatever_was_scored_outside_its_result(tmp_path, output_dir, reference):
+    result, state = _ruled(output_dir(tmp_path), enablement_mode="off", reference=reference)
+
+    assert state.stop_reason == "baseline_accuracy_failed"
+    assert "accuracy" not in result
+    assert "nonfatal_warnings" not in result
+    assert state.baseline_accuracy == reference
+
+
+@_SCORED_OUTSIDE_THE_RESULT
+def test_a_baseline_without_a_score_is_an_eval_failure_whatever_was_scored_outside_its_result(tmp_path, output_dir):
+    result, state = _ruled(output_dir(tmp_path), enablement_mode="eval", reference=0.81)
+
+    assert state.stop_reason == ""
+    assert result[BASELINE_EVAL_FAILED_KEY] is True
+    assert result[BASELINE_EVAL_FAILURE_KIND_KEY] == EVAL_KIND_ACCURACY_UNAVAILABLE
+    assert result[BASELINE_EVAL_OBSERVED_ACCURACY_KEY] is None
+    assert "accuracy" not in result
+    assert state.baseline_accuracy == 0.81
+
+
+@pytest.mark.parametrize(
+    ("enablement_mode", "measured", "stop_reason"),
+    [
+        ("off", 0.0, "baseline_accuracy_failed"),
+        ("eval", 0.0, ""),
+        ("eval", DEFAULT_ENABLEMENT_ACCURACY_FLOOR / 2, ""),
+    ],
+    ids=["zero_stops", "zero_is_an_eval_failure", "under_the_floor_is_an_eval_failure"],
+)
+def test_a_baseline_is_ruled_on_the_unusable_score_it_measured(tmp_path, enablement_mode, measured, stop_reason):
+    result, state = _ruled(_attempt_beside_a_scored_one(tmp_path), enablement_mode=enablement_mode, accuracy=measured)
+
+    assert state.stop_reason == stop_reason
+    assert result["accuracy"] == measured
+    assert result.get(BASELINE_EVAL_OBSERVED_ACCURACY_KEY) == (measured if enablement_mode == "eval" else None)
+    assert state.baseline_accuracy == 0.0
+
+
+@pytest.mark.parametrize("enablement_mode", ["off", "eval"])
+def test_an_eval_that_never_reached_the_server_is_neither_stopped_nor_an_eval_failure(
+    tmp_path, monkeypatch, enablement_mode
+):
+    """A refused connection is a broken measurement: it carries no verdict, and no other attempt's score fills in."""
+    state = SharedState(enablement_mode=enablement_mode, baseline_accuracy=0.81)
+    played = {
+        "status": "failed",
+        "run_eval_disabled": False,
+        "output_dir": str(_attempt_beside_a_scored_one(tmp_path)),
+        # The client's request is refused first, and only then does run_eval report a non-zero exit.
+        "error": (
+            "aiohttp.client_exceptions.ClientConnectorError: Cannot connect to host 0.0.0.0:41099\n"
+            "ERROR: run_eval failed with exit code 1\n"
+        ),
+    }
+    executor = BaselineExecutor()
+
+    async def run_pass(ctx, *, recorder=None):
+        return played
+
+    monkeypatch.setattr(executor, "_run_pass", run_pass)
+    result = _run(executor._run_with_accuracy(_stop_ctx("vllm", state)))
+
+    assert state.stop_reason == ""
+    assert BASELINE_EVAL_FAILED_KEY not in result
+    assert "accuracy" not in result
+    assert result["nonfatal_warnings"] == ["eval_failed_server_unreachable"]
+    assert state.baseline_accuracy == 0.81

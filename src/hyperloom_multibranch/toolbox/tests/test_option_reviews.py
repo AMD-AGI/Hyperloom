@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.contracts.recipe import ConfigDelta, RecipeDelta
-from hyperloom.inference_optimizer.native_builds import OptionVerdict
+from hyperloom.frameworks.native_builds import OptionVerdict
 from hyperloom.measure.runner.native.server_options import (
     build_inventory,
 )

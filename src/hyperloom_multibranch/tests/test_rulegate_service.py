@@ -214,7 +214,7 @@ async def test_an_agentx_baseline_is_one_root_test_and_names_it(tmp_path):
     record = await session.gate.establish_baseline(ROOT, [request_id])
 
     measured = (await session.blackboard.record(request_id)).result
-    assert record.request_ids == (request_id,) and (record.source, record.wall_seconds) == ("", None)
+    assert record.request_ids == (request_id,)
     metrics = measured.rounds[-1].metrics
     assert record.values == {**metrics, DECODE_SPEED_P50: pytest.approx(1000.0 / metrics[TPOT_P50_MS])}
     assert record.threshold_pct == {GRADED_INTVTY_P50: 2.0}

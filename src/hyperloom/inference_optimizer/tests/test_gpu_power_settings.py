@@ -112,7 +112,7 @@ def test_a_failing_amd_smi_is_caught_where_the_declared_settings_are_checked(amd
     amd_smi(lambda cmd, **_kwargs: subprocess.CompletedProcess(cmd, 2, "", "permission denied"))
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "0")
     monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
-    record, error = resolve_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0), nodes=1)
+    record, error = resolve_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0))
     assert record == {"declared": {"power_cap_w": 1000.0}}
     assert "cannot be checked: amd-smi static --limit --json exited 2: permission denied" in error
 
@@ -209,7 +209,7 @@ class TestSclkLimit:
         monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
         cards = {0: {"power_cap_w": 1400.0, "perf_level": "auto", "sclk_max_mhz": 2400.0}}
         monkeypatch.setattr(gpu_power_settings, "read_gpu_power_settings", lambda: cards)
-        record, error = resolve_gpu_power_settings(DeclaredPowerSettings(sclk_max_mhz=2400), nodes=1)
+        record, error = resolve_gpu_power_settings(DeclaredPowerSettings(sclk_max_mhz=2400))
         assert (error, record["declared"]) == ("", {"sclk_max_mhz": 2400})
 
     def test_a_limit_mismatch_after_an_apply_is_not_blamed_on_the_apply(self, monkeypatch):
@@ -221,7 +221,7 @@ class TestSclkLimit:
         cards = {0: {"power_cap_w": 1400.0, "perf_level": "auto", "sclk_max_mhz": 2400.0}}
         declared = DeclaredPowerSettings(power_cap_w=1000.0, sclk_max_mhz=1500)
         monkeypatch.setattr(gpu_power_settings, "read_gpu_power_settings", lambda: cards)
-        _, error = resolve_gpu_power_settings(declared, nodes=1, just_applied=True)
+        _, error = resolve_gpu_power_settings(declared, just_applied=True)
         assert error == (
             "the GPUs did not take the power settings just applied: GPU 0 power cap is 1400.0 W, declared 1000 W; "
             "the GPUs are not at the declared power settings (set them with amd-smi before launch): "
@@ -237,7 +237,7 @@ class TestSclkLimit:
         monkeypatch.setattr(
             bootstrap, "_established_gpu_power_settings", lambda declared, **kw: seen.append(declared) or ({}, "")
         )
-        bootstrap.resolve_launch_gpu_power(SimpleNamespace(gpu_sclk_max_mhz=1500), nodes=1, owner="s")
+        bootstrap.resolve_launch_gpu_power(SimpleNamespace(gpu_sclk_max_mhz=1500), owner="s")
         assert seen[0].sclk_max_mhz == 1500
 
     def test_a_resume_reasserts_the_archived_limit(self, monkeypatch):
@@ -249,7 +249,7 @@ class TestSclkLimit:
         monkeypatch.setattr(
             bootstrap, "_established_gpu_power_settings", lambda declared, **kw: seen.append(declared) or ({}, "")
         )
-        state = SimpleNamespace(gpu_power_settings={"declared": {"sclk_max_mhz": 1500}}, nodes=1, session_id="s")
+        state = SimpleNamespace(gpu_power_settings={"declared": {"sclk_max_mhz": 1500}}, session_id="s")
         bootstrap.resume_gpu_power_settings(SimpleNamespace(apply_gpu_power_settings=False), state)
         assert seen[0].sclk_max_mhz == 1500
 
@@ -271,7 +271,6 @@ class TestResolve:
 
         monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
         monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
-        kw.setdefault("nodes", 1)
         monkeypatch.setattr(amd_smi_module.subprocess, "run", _fake_run)
         if "read" in kw:
             monkeypatch.setattr(gpu_power_settings, "read_gpu_power_settings", kw.pop("read"))
@@ -336,10 +335,6 @@ class TestResolve:
         _, error = self._resolve(monkeypatch, npm="disabled")
         assert "node power management is 'enabled', declared 'disabled'" in error
 
-    def test_a_multi_node_npm_declaration_refuses(self, monkeypatch):
-        _, error = self._resolve(monkeypatch, npm="enabled", nodes=2)
-        assert "multi-node" in error
-
     def test_nothing_declared_records_what_the_cards_report(self, monkeypatch):
         record, error = self._resolve(monkeypatch)
         assert error == ""
@@ -354,9 +349,7 @@ class TestResolve:
         from hyperloom.inference_optimizer.cli.bootstrap import resolve_gpu_power_settings
 
         monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "1")
-        record, error = resolve_gpu_power_settings(
-            DeclaredPowerSettings(power_cap_w=1000.0, perf_level="determinism"), nodes=1
-        )
+        record, error = resolve_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0, perf_level="determinism"))
         assert error == ""
         assert list(record["observed"]) == ["1"]
 
@@ -366,9 +359,9 @@ class TestResolve:
 
         monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
         monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
-        _, error = resolve_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0), nodes=1, just_applied=True)
+        _, error = resolve_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0), just_applied=True)
         assert error.startswith("the GPUs did not take the power settings just applied: GPU 0 power cap is 1400.0 W")
-        _, error = resolve_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0), nodes=1)
+        _, error = resolve_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0))
         assert "(set them with amd-smi before launch)" in error
 
     def test_a_declaration_that_cannot_be_read_refuses(self, monkeypatch):
@@ -383,10 +376,6 @@ class TestResolve:
             raise GpuPowerSettingsError("amd-smi is not on PATH")
 
         assert self._resolve(monkeypatch, read=_unreadable, read_node=_no_node_command) == ({}, "")
-
-    def test_a_multi_node_declaration_refuses(self, monkeypatch):
-        _, error = self._resolve(monkeypatch, power_cap_w=1000.0, nodes=2)
-        assert "multi-node" in error
 
 
 #: An MI355X board's amd-smi indices in ROCm order: ROCm numbers cards in KFD node order, amd-smi in PCI order.
@@ -477,7 +466,7 @@ class TestVisibleCards:
         monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "0")
         cards = {gpu: {"power_cap_w": 1000.0 if gpu == 3 else 1400.0, "perf_level": "auto"} for gpu in range(8)}
         monkeypatch.setattr(gpu_power_settings, "read_gpu_power_settings", lambda: cards)
-        record, error = resolve_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0), nodes=1)
+        record, error = resolve_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0))
         assert (error, list(record["observed"])) == ("", ["3"])
 
     def test_a_declaration_whose_cards_cannot_be_named_refuses(self, monkeypatch):
@@ -486,7 +475,7 @@ class TestVisibleCards:
         monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "GPU-745a0e162570d044")
         cards = {0: {"power_cap_w": 1000.0, "perf_level": "auto"}}
         monkeypatch.setattr(gpu_power_settings, "read_gpu_power_settings", lambda: cards)
-        _, error = resolve_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0), nodes=1)
+        _, error = resolve_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0))
         assert "cannot be checked" in error and "device numbers" in error
 
     def test_a_per_gpu_budget_whose_cards_cannot_be_named_refuses_the_launch(self, monkeypatch, capsys):
@@ -498,7 +487,7 @@ class TestVisibleCards:
         monkeypatch.setattr(bootstrap, "power_budget_unmeasurable_error", lambda **kw: "")
         args = SimpleNamespace(max_per_gpu_power_w={"3": 700.0}, apply_gpu_power_settings=False)
         with pytest.raises(SystemExit) as exc:
-            bootstrap.resolve_launch_gpu_power(args, nodes=1, owner="s")
+            bootstrap.resolve_launch_gpu_power(args, owner="s")
         assert exc.value.code == 2
         assert "--max-per-gpu-power-w cannot be checked against the visible cards" in capsys.readouterr().err
 
@@ -558,8 +547,8 @@ class TestSharedNpmNode:
         monkeypatch.setattr(gpu_power_settings, "read_gpu_power_settings", lambda: cards)
         reader = _no_node_command if npm is None else _node_reader(npm, 8000)
         monkeypatch.setattr(gpu_power_settings, "read_node_power_settings", reader)
-        state = SimpleNamespace(gpu_power_settings=archived or {}, nodes=1, session_id="s")
-        return resume_gpu_power_settings(SimpleNamespace(allow_shared_npm_node=allow, nodes=1), state)
+        state = SimpleNamespace(gpu_power_settings=archived or {}, session_id="s")
+        return resume_gpu_power_settings(SimpleNamespace(allow_shared_npm_node=allow), state)
 
     @pytest.mark.parametrize("mask", ["0,1,2,3,4,5,6,7", None], ids=["whole-mask", "no-mask"])
     def test_a_session_with_the_whole_npm_node_runs(self, monkeypatch, mask):
@@ -611,7 +600,7 @@ class TestSharedNpmNode:
             "_established_gpu_power_settings",
             lambda declared, **kw: seen.append(kw["allow_shared_npm_node"]) or ({}, ""),
         )
-        bootstrap.resolve_launch_gpu_power(SimpleNamespace(allow_shared_npm_node=True), nodes=1, owner="s")
+        bootstrap.resolve_launch_gpu_power(SimpleNamespace(allow_shared_npm_node=True), owner="s")
         assert seen == [True]
 
     def test_the_flag_defaults_off(self):
@@ -633,8 +622,8 @@ def test_a_resume_re_asserts_the_archived_npm_declaration(monkeypatch, amd_smi):
     monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
     monkeypatch.setattr(gpu_power_apply, "warn_about_orphaned_cards", lambda: None)
     monkeypatch.setattr(gpu_power_settings, "read_node_power_settings", _node_reader("DISABLED", 0))
-    state = SimpleNamespace(gpu_power_settings={"declared": {"npm": "enabled"}}, nodes=1, session_id="s")
-    args = SimpleNamespace(gpu_power_cap_w=None, gpu_perf_level=None, node_power_management=None, nodes=1)
+    state = SimpleNamespace(gpu_power_settings={"declared": {"npm": "enabled"}}, session_id="s")
+    args = SimpleNamespace(gpu_power_cap_w=None, gpu_perf_level=None, node_power_management=None)
     record, error = resume_gpu_power_settings(args, state)
     assert record["declared"] == {"npm": "enabled"}
     assert "node power management is 'disabled', declared 'enabled'" in error

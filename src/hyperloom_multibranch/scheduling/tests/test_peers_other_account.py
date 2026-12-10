@@ -22,7 +22,7 @@ import pytest
 
 import hyperloom_multibranch
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
-from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
+from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 from hyperloom.measure.archive import BUNDLE_DIR_MODE, DirResultArchive
 from hyperloom.measure.bundle import LANDED_DIR_MODE, LANDED_FILE_MODE, materialize, verify_bundle
 from hyperloom.measure.compile import LocalBlobStore

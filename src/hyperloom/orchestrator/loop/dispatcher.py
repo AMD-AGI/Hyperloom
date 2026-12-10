@@ -16,9 +16,8 @@ from hyperloom.common.deadline import Deadline
 from hyperloom_common.llm.llm_attribution import current_action_scope
 from hyperloom_common.proctree import TERM_GRACE_SEC
 from hyperloom.inference_optimizer.session.optimization_journal import Verdict
-from hyperloom.inference_optimizer.trace.trajectory_trace import trajectory_scope
-from ..actions.cancel_channel import CancelScope, use_cancel_scope
-from ..actions.executors._subprocess_kill import (
+from hyperloom.rounds.cancel_channel import CancelScope, use_cancel_scope
+from hyperloom.rounds.subprocess_kill import (
     COOPERATIVE_REAP_BUDGET_SEC,
     STOP_GATE_POLL_SECONDS,
 )
@@ -395,8 +394,8 @@ class DispatcherCollaborator(AdmissionMixin, DeadHolderAccountingMixin, Coordina
     async def wait_for_running_work_or_stop(self, stop: asyncio.Event, *, timeout: float) -> None:
         """Wait until a running action finishes, ``stop`` is set, or ``timeout`` elapses, even when none runs.
 
-        Only the handles in :attr:`_inflight_actions` wake it: work outside them -- the predictor's own request, an
-        execution still settling after its caller was cancelled -- is seen when ``timeout`` elapses.
+        Only the handles in :attr:`_inflight_actions` wake it: work outside them -- an execution still settling
+        after its caller was cancelled -- is seen when ``timeout`` elapses.
         """
         running = [entry.atask for entry in self._inflight_actions.values() if not entry.atask.done()]
         stopped = asyncio.ensure_future(stop.wait())
@@ -608,11 +607,7 @@ class DispatcherCollaborator(AdmissionMixin, DeadHolderAccountingMixin, Coordina
                 self._inflight_actions.pop(task.task_id, None)
                 self._executions.discard(asyncio.current_task())
 
-        with (
-            use_cancel_scope(cancel_scope),
-            current_action_scope(task.kind),
-            trajectory_scope(task_id=task.task_id, parent_span_id=task.task_id),
-        ):
+        with use_cancel_scope(cancel_scope), current_action_scope(task.kind):
             execution = asyncio.create_task(execute_and_complete())
         self._executions.add(execution)
         self._execution_of[task.task_id] = execution
@@ -697,7 +692,7 @@ class DispatcherCollaborator(AdmissionMixin, DeadHolderAccountingMixin, Coordina
             float: A positive wall-clock budget in seconds.
         """
         from ..specialists.profile import NO_LEASE_EXTENSION, resolve_specialist_profile, wall_budget_base_min
-        from ..actions.executors._subprocess_kill import resolve_benchmark_timeouts
+        from hyperloom.rounds.subprocess_kill import resolve_benchmark_timeouts
 
         macro_cycle = int(self.shared_state.macro_cycle or 0)
         cap_min = 240.0

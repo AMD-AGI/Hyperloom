@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 import json
+import os
 import types
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,6 +16,7 @@ from unittest.mock import AsyncMock
 import pytest
 import yaml
 
+from hyperloom.rounds.candidate_builds import TreeBuild, TreeBuildStatus
 from hyperloom.orchestrator.kernel import request_handlers as krh
 from hyperloom.orchestrator.actions.executors.report import ReportExecutor
 from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
@@ -152,13 +154,9 @@ def graded_integrate_case(native_benchmark, session_dir, tmp_path, monkeypatch):
 
     async def _measure(ctx):
         assert ctx.task.kind == "baseline"
-        assert ctx.task.params["defer_accuracy_until_after_measure"] is True
-        assert ctx.task.params["post_measure_accuracy_min_tput"] == 101.0
-        assert ctx.task.params["post_measure_accuracy_keep_policy"] == {
-            "base_tput": 100.0,
-            "keep_threshold_pct": 1.0,
-            "stack_incremental_keep_threshold_pct": 0.5,
-        }
+        # The re-baseline's measured round runs the eval: no parameter places or gates it.
+        assert ctx.task.params["quality_ref_exempt"] is True
+        assert not [name for name in ctx.task.params if "accuracy" in name]
         assert target.read_text(encoding="utf-8") == patch_file.read_text(encoding="utf-8")
         workspace = Path(ctx.task.params["output_dir"]) / "benchmark_sglang_e2e"
         workspace.mkdir(parents=True, exist_ok=True)
@@ -182,9 +180,7 @@ def graded_integrate_case(native_benchmark, session_dir, tmp_path, monkeypatch):
 def integrate_recipe_case(session_dir, tmp_path, monkeypatch):
     from hyperloom.orchestrator.actions.executors.baseline import BaselineExecutor
 
-    monkeypatch.setattr(
-        "hyperloom.orchestrator.actions.executors.baseline.double_run_requested", lambda params, config_path: False
-    )
+    monkeypatch.setattr("hyperloom.orchestrator.actions.executors.baseline.warms_up", lambda config_path: False)
     monkeypatch.delenv("HYPERLOOM_BENCHMARK_CONFIG", raising=False)
     monkeypatch.delenv("HYPERLOOM_PERF_METRIC", raising=False)
     monkeypatch.delenv("INFERENCEX_PATH", raising=False)
@@ -235,8 +231,8 @@ def integrate_recipe_case(session_dir, tmp_path, monkeypatch):
     state.save(session_dir)
     benchmarks = []
 
-    async def _measure(executor, _attempt, *, config_path, output_dir, **_kwargs):
-        benchmark = yaml.safe_load(config_path.read_text(encoding="utf-8"))["benchmark"]
+    async def _measure(executor, attempt, *, output_dir, **_kwargs):
+        benchmark = yaml.safe_load(attempt.materialized_config_path.read_text(encoding="utf-8"))["benchmark"]
         benchmarks.append(benchmark)
         tput = 100.0 if benchmark["envs"].get("LEG") == "A" else 110.0
         return {
@@ -544,6 +540,112 @@ async def test_integrate_handler_reverts_a_patch_into_a_copy_the_measured_server
     assert target.read_text(encoding="utf-8") == "def kernel():\n    return 'original'\n"
 
 
+class _NativeBuilds:
+    """A session's builds of a server built from its checkout: every build request recorded, one canned outcome."""
+
+    def __init__(self, checkout: Path, build: TreeBuild) -> None:
+        self.checkout = checkout
+        self.build = build
+        self.requests: list[list[str]] = []
+        self.accepted: list[TreeBuild] = []
+
+    def build_tree(self, paths=()) -> TreeBuild:
+        self.requests.append(list(paths))
+        return self.build
+
+    def accept(self, build: TreeBuild) -> None:
+        self.accepted.append(build)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("intvty,decision", [(110.0, "KEEP"), (100.0, "REVERT")])
+async def test_a_kernel_patch_to_a_checkout_built_server_is_measured_on_the_build_of_the_patched_checkout(
+    session_dir, graded_integrate_case, tmp_path, intvty, decision
+):
+    from hyperloom.orchestrator.actions.executors.baseline import BaselineExecutor
+
+    state, payload, measurement, target = graded_integrate_case
+    state.framework = "llamacpp"
+    state.save(session_dir)
+    del payload["skip_rebuild"]
+    farm = tmp_path / "farm" / "bin"
+    farm.mkdir(parents=True)
+    native = _NativeBuilds(tmp_path, TreeBuild(TreeBuildStatus.BUILT, key="k1", bin=farm))
+    measurement.update(e2e_norm_intvty_p90=intvty, e2e_norm_intvty_p50=intvty)
+
+    result = await krh.integrate_handler(payload, session_dir=session_dir, native=native)
+
+    assert result["decision"] == decision
+    assert native.requests == [[target.name]]
+    ctx = BaselineExecutor.__call__.call_args.args[0]
+    assert ctx.task.params["runtime_override"]["path_prefix"] == str(farm)
+    assert native.accepted == ([native.build] if decision == "KEEP" else [])
+
+
+@pytest.fixture
+def unbenched_native_case(session_dir, tmp_path, monkeypatch):
+    from hyperloom.orchestrator.actions.executors.baseline import BaselineExecutor
+
+    base_yaml = tmp_path / "base.yaml"
+    _write_baseline_yaml(base_yaml)
+    target, patch_file = _write_patch_pair(tmp_path)
+    state = SharedState.load_or_init(session_dir)
+    state.framework = "llamacpp"
+    state.baseline_tput = 100.0
+    state.current_best = {"action": "baseline", "tput": 100.0}
+    state.save(session_dir)
+    payload = {
+        "base_tput": 100.0,
+        "config_path": str(base_yaml),
+        "kernel_id": "k_native",
+        "patch_path": str(patch_file),
+        "target_file": str(target),
+        "allow_unknown_target": True,
+    }
+    executor = AsyncMock()
+    monkeypatch.setattr(BaselineExecutor, "__call__", executor)
+    yield payload, target
+    executor.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "outcome,error_class,decision",
+    [
+        pytest.param(TreeBuildStatus.COMPILE_ERROR, "native_compile_error", "REVERT", id="does-not-compile"),
+        pytest.param(TreeBuildStatus.INFRA, "native_build_infra", "NEEDS_REVIEW", id="machine-failed-the-build"),
+    ],
+)
+async def test_a_kernel_patch_whose_checkout_does_not_build_is_reverted_without_a_bench(
+    tmp_path, session_dir, unbenched_native_case, outcome, error_class, decision
+):
+    payload, target = unbenched_native_case
+    native = _NativeBuilds(tmp_path, TreeBuild(outcome, detail="mmq.cuh:12: error: expected ';'"))
+
+    result = await krh.integrate_handler(payload, session_dir=session_dir, native=native)
+
+    assert (result["status"], result["error_class"], result["decision"]) == ("failed", error_class, decision)
+    assert "mmq.cuh:12" in result["error"]
+    assert native.accepted == []
+    assert target.read_text(encoding="utf-8") == "def kernel():\n    return 'original'\n"
+
+
+@pytest.mark.asyncio
+async def test_a_kernel_patch_outside_the_checkout_the_server_is_built_from_is_reverted_unbuilt(
+    tmp_path, session_dir, unbenched_native_case
+):
+    payload, target = unbenched_native_case
+    checkout = tmp_path / "llama.cpp"
+    checkout.mkdir()
+    native = _NativeBuilds(checkout, TreeBuild(TreeBuildStatus.BUILT, key="k1", bin=tmp_path))
+
+    result = await krh.integrate_handler(payload, session_dir=session_dir, native=native)
+
+    assert (result["error_class"], result["decision"]) == ("patch_outside_served_roots", "REVERT")
+    assert native.requests == []
+    assert target.read_text(encoding="utf-8") == "def kernel():\n    return 'original'\n"
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("missing_from", ["candidate", "reference"])
 @pytest.mark.parametrize("missing_axis", ["total", "intvty"])
@@ -772,7 +874,7 @@ async def test_integrate_retries_once_after_aiter_jit_registry_mismatch(tmp_path
         integrate_rebaseline, "_sweep_integrate_aiter_locks", lambda **_kwargs: {"scanned": 0, "deleted": 0}
     )
     monkeypatch.setattr(
-        "hyperloom.orchestrator.actions.executors._aiter_jit.drop_serving_so_for_envs",
+        "hyperloom.rounds.aiter_jit.drop_serving_so_for_envs",
         _drop,
     )
     calls = 0
@@ -817,7 +919,7 @@ async def test_integrate_registry_retry_does_not_restamp_unrelated_retry_failure
         integrate_rebaseline, "_sweep_integrate_aiter_locks", lambda **_kwargs: {"scanned": 0, "deleted": 0}
     )
     monkeypatch.setattr(
-        "hyperloom.orchestrator.actions.executors._aiter_jit.drop_serving_so_for_envs",
+        "hyperloom.rounds.aiter_jit.drop_serving_so_for_envs",
         lambda *args, **kwargs: {"action": "invalidate"},
     )
     calls = 0
@@ -1046,7 +1148,6 @@ def tmp_path_helper(session_dir: Path) -> Path:
 
 
 def test_single_node_cpp_itfs_patch_takes_the_rebuild_verdict_of_its_backup(monkeypatch) -> None:
-    from hyperloom.orchestrator.actions.executors import _multi_node_env
 
     backup = {"is_cpp_itfs": True, "build_dir": "/aiter/jit/build", "module_names": ["module_custom"]}
     seen: list[dict] = []
@@ -1055,10 +1156,42 @@ def test_single_node_cpp_itfs_patch_takes_the_rebuild_verdict_of_its_backup(monk
         seen.append(cpp_itfs_backup)
         return {"verified": False, "status": "stale_cpp_itfs_cache"}
 
-    monkeypatch.setattr(_multi_node_env, "is_multi_node", lambda: False)
     monkeypatch.setattr(integrate_rebaseline.patch_jit_cache, "verify_cpp_itfs_rebuilt", verify)
 
     result = integrate_rebaseline._cpp_itfs_rebuild_check({"cpp_itfs_cache_backup": backup})
 
     assert result == {"verified": False, "status": "stale_cpp_itfs_cache"}
     assert seen == [backup]
+
+
+@pytest.mark.asyncio
+async def test_a_cpp_itfs_rebaseline_rebuilds_aiter_in_its_own_launch_only(
+    session_dir, integrate_recipe_case, monkeypatch
+):
+    """A child spawned from the process env during the re-baseline must not inherit AITER_REBUILD and wipe aiter's
+    build dir under it."""
+    from hyperloom.orchestrator.actions.executors.baseline import BaselineExecutor
+
+    _, _, benchmarks = integrate_recipe_case
+    backup = {"is_cpp_itfs": True, "build_dir": "/aiter/jit/build", "module_names": ["module_custom"]}
+    monkeypatch.setattr(
+        krh, "_apply_for_integrate", lambda payload, **_kw: {"status": "ok", "cpp_itfs_cache_backup": backup}
+    )
+    monkeypatch.setattr(integrate_rebaseline.patch_jit_cache, "verify_cpp_itfs_rebuilt", lambda _b: {"verified": True})
+    monkeypatch.delenv("AITER_REBUILD", raising=False)
+    measure = BaselineExecutor._run_single_benchmark
+    process_env: list[dict[str, str]] = []
+
+    async def _launch(executor, attempt, **kwargs):
+        process_env.append(dict(os.environ))
+        return await measure(executor, attempt, **kwargs)
+
+    monkeypatch.setattr(BaselineExecutor, "_run_single_benchmark", _launch)
+
+    await krh.integrate_handler(
+        {"kernel_id": "mha_fwd", "mode": "env_only", "extra_server_args": "", "extra_envs": {}},
+        session_dir=session_dir,
+    )
+
+    assert benchmarks[0]["envs"]["AITER_REBUILD"] == "1"
+    assert "AITER_REBUILD" not in process_env[0]

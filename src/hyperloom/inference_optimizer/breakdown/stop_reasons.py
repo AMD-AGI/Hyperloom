@@ -5,18 +5,13 @@
 
 from __future__ import annotations
 
-#: The argv the installed CLI parser refuses (a bring-up bad-args terminal).
-ARGV_INVALID = "server_argv_invalid"
+# ARGV_INVALID is the bring-up bad-args terminal. HOST_GPUS_UNAVAILABLE halts the run on its first occurrence, because
+# no retry or framework patch changes what else runs on the host; the operator frees the GPUs the failure names
+# before resuming.
+from hyperloom.common.failure_signature import ARGV_INVALID, HOST_GPUS_UNAVAILABLE
 
 #: The host cannot run the combo (a bring-up environment-fault terminal).
 ENV_FAULT = "environment_fault"
-
-#: The benchmark harness refused to launch a baseline because the host has fewer
-#: idle GPUs than the round needs: another workload holds them, or they are not
-#: there. Also the error class of that round. No retry or framework patch changes
-#: what else runs on the host, so the run halts on the FIRST occurrence and the
-#: operator frees the GPUs the failure names before resuming.
-HOST_GPUS_UNAVAILABLE: str = "host_gpus_unavailable"
 
 # Historical reports retain these terminal reasons after the producer is retired.
 DIED_STOP_REASON = "supervisor_coordinator_died"
@@ -45,6 +40,11 @@ PATCH_RECOVERY_INCOMPLETE_STOP_REASON: str = "patch_recovery_incomplete"
 #: successful turn, or kept answering without ever emitting an intent.
 #: Without it nothing is decided, so the rest of the budget would buy nothing.
 BACKEND_UNHEALTHY_STOP_REASON: str = "backend_unhealthy"
+
+#: Under ``--no-source-changes`` an enablement round delivered a source, file or runtime change as its fix, which
+#: the session refuses. Another round would author a change that is refused again, so the run halts on the FIRST
+#: such round instead of spending the enablement attempts, and the reason names the flag that decided it.
+SOURCE_CHANGE_REFUSED_STOP_REASON: str = "enablement_blocked_by_no_source_changes"
 
 #: Terminals that mean the run optimized and closed normally.
 SUCCESS_STOP_REASONS: frozenset[str] = frozenset(
@@ -130,6 +130,7 @@ STOP_REASON_VOCAB: frozenset[str] = frozenset(
         # Enablement attempt cap: too many consecutive rounds bought no ground.
         # A bring-up that is still advancing is bounded by the run's wall clock.
         "enablement_attempts_exhausted",
+        SOURCE_CHANGE_REFUSED_STOP_REASON,
         # The baseline could not produce an accuracy result even though the
         # accuracy test was expected to run (broken eval / missing quality
         # gate). Optimizing against an unvalidated baseline is unsafe, so the
@@ -199,6 +200,7 @@ __all__ = [
     "INFRASTRUCTURE_STOP_REASONS",
     "MODEL_GATE_STOP_REASONS",
     "PATCH_RECOVERY_INCOMPLETE_STOP_REASON",
+    "SOURCE_CHANGE_REFUSED_STOP_REASON",
     "STOP_REASON_VOCAB",
     "SUCCESS_STOP_REASONS",
     "SUPERVISOR_RESTART_REASON",

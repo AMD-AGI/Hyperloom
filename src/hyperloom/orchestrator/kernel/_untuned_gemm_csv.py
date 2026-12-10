@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from hyperloom.inference_optimizer.model_config_utils import config_scopes, load_model_config_dict
+from hyperloom.model_facts.model_config_utils import config_scopes, load_model_config_dict
 
 log = logging.getLogger(__name__)
 

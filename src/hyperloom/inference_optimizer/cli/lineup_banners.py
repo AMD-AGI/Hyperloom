@@ -9,7 +9,7 @@ import argparse
 import sys
 
 from ..session.base_launch import read_base_launch
-from ..session.paths import session_dir
+from hyperloom.common.workspace import session_dir
 
 
 def print_lineup_banners(args: argparse.Namespace, *, no_kernel: bool, no_framework_agent: bool) -> None:
@@ -22,6 +22,12 @@ def print_lineup_banners(args: argparse.Namespace, *, no_kernel: bool, no_framew
         )
     else:
         print("Optimize phase  : ENABLED")
+    if bool(getattr(args, "no_source_changes", False)):
+        print(
+            "Source changes  : SKIPPED (--no-source-changes); a round that carries more than "
+            "server arguments and environment variables is not kept, and the kernel phase "
+            "and the warm replay are off"
+        )
     if no_framework_agent and no_kernel:
         print(
             "WARNING: --no-framework-agent and --no-kernel are both set; the "
@@ -39,10 +45,6 @@ def print_lineup_banners(args: argparse.Namespace, *, no_kernel: bool, no_framew
         )
     else:
         print("Research scout  : DISABLED (--no-research-scout)")
-    if bool(getattr(args, "target_advisory", True)):
-        print("Target advisory : ENABLED (External target gap injected into prompts; advisory-only)")
-    else:
-        print("Target advisory : DISABLED (--no-target-advisory)")
     if bool(getattr(args, "recipe_sediment", True)):
         print("Recipe sediment : ENABLED (KEEP/REVERT provenance written to persistent recipe)")
     else:

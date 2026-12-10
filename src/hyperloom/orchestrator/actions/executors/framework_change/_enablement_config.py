@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom.common.env_safety import filter_untrusted_env_mapping, is_allowed_variant_env_key
-from hyperloom.inference_optimizer.grid_server_args import dedupe_extra_server_args, merge_server_args
+from hyperloom.launch.server_args import dedupe_extra_server_args, merge_server_args
 from inference_suite.argv import tokenize_server_args_preserving_json
 
 from . import _framework_switch_manifest as _switch_manifest

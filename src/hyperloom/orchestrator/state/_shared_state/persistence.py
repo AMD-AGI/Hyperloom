@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Saving state.json, validating a resumed state, and the status summary written with it."""
+"""Saving state.json and validating a resumed state."""
 
 from __future__ import annotations
 
@@ -123,7 +123,7 @@ class _PersistenceMixin:
 
                 launched = self.current_best_launch_args
                 text = reference_script.render_reference_script(
-                    framework=str(self.framework or os.environ.get("FRAMEWORK", "sglang")),
+                    framework=self.framework,
                     launch=reference_script.LaunchSettings(
                         server_args=str(cb.get("extra_server_args") or "") if launched is None else launched,
                         envs=dict(cb.get("extra_envs") or {}),
@@ -148,17 +148,10 @@ class _PersistenceMixin:
             except OSError:
                 log.warning("Could not remove stale current_setting.sh", exc_info=True)
             log.warning("current_setting.sh render failed", exc_info=True)
-        # Live status mirror: reflect the persisted snapshot into Langfuse for real-time status.
-        try:
-            from hyperloom.inference_optimizer.trace.langfuse_emitter import record_status as _lf_record_status
-
-            _lf_record_status(session_dir, self._langfuse_status_summary())
-        except (TypeError, ValueError):
-            log.debug("langfuse status mirror failed", exc_info=True)
 
     def _backfill_scriptable_latency(self) -> None:
         """Derive ``current_best.e2el_mean_ms`` from ``tput`` for scriptable runs."""
-        from hyperloom.inference_optimizer import framework_registry
+        from hyperloom.frameworks import framework_registry
 
         fw = str(getattr(self, "framework", "") or "")
         if not framework_registry.is_scriptable(fw):
@@ -172,47 +165,3 @@ class _PersistenceMixin:
         e2el = framework_registry.primary_metric_value(fw, float(tput))
         if e2el is not None and e2el > 0:
             cb["e2el_mean_ms"] = round(float(e2el), 4)
-
-    def _langfuse_status_summary(self) -> dict[str, Any]:
-        """Flatten the state into an OTEL-friendly scalar status snapshot."""
-        summary: dict[str, Any] = {
-            "phase": self.phase or "",
-            "stop_reason": self.stop_reason or "",
-            "closing_phase": bool(self.closing_phase),
-            "degraded_mode": bool(self.degraded_mode),
-            "cumulative_gain_validated": round(
-                float(self.cumulative_gain_validated or 0.0),
-                2,
-            ),
-            "baseline_failure_streak": int(self.baseline_failure_streak or 0),
-            "macro_cycle": int(self.macro_cycle or 0),
-            "session_id": self.session_id or "",
-            "model_name": self.model_name or "",
-            "framework": self.framework or os.environ.get("FRAMEWORK", ""),
-            "kb_hit": str((self.warm_start_context or {}).get("status") or ""),
-        }
-        from ...phases.machine_state import PHASE_FRAMEWORK_AGENT, phase_cumulative_seconds
-
-        session_elapsed_s = max(0.0, self.elapsed_minutes() * 60.0)
-        summary["session_elapsed_s"] = int(round(session_elapsed_s))
-        explore_elapsed_s = phase_cumulative_seconds(self, phase=PHASE_FRAMEWORK_AGENT)
-        summary["explore_elapsed_s"] = int(round(explore_elapsed_s))
-        summary["explore_ratio"] = round(explore_elapsed_s / session_elapsed_s, 4) if session_elapsed_s > 0.0 else 0.0
-        tput = self.current_best.get("tput")
-        if isinstance(tput, (int, float)) and not isinstance(tput, bool):
-            summary["current_best_tput"] = round(float(tput), 1)
-        summary.update(self._last_lifecycle_summary())
-        return {k: v for k, v in summary.items() if isinstance(v, (str, bool, int, float))}
-
-    def _last_lifecycle_summary(self) -> dict[str, Any]:
-        """The newest lifecycle row's sequence, status and phase, for whichever of them it recorded."""
-        last = self.lifecycle[-1] if self.lifecycle else {}
-        summary: dict[str, Any] = {}
-        if isinstance(last, dict):
-            if last.get("seq") is not None:
-                summary["last_seq"] = last.get("seq")
-            if last.get("status"):
-                summary["last_lifecycle_status"] = str(last.get("status"))
-            if last.get("phase"):
-                summary["last_lifecycle_phase"] = str(last.get("phase"))
-        return summary

@@ -14,7 +14,7 @@ from hyperloom_common.coerce import to_float
 from hyperloom.inference_optimizer.breakdown.recorder import enablement_event
 from hyperloom.inference_optimizer.breakdown.stop_reasons import AGENTX_PREFLIGHT_STOP_REASON, HOST_GPUS_UNAVAILABLE
 
-from ..actions.executors._accuracy_gate import (
+from hyperloom.rounds.accuracy_gate import (
     ACCURACY_DEFINITION_DIGEST_KEY,
     BASELINE_EVAL_ACCURACY_FLOOR_KEY,
     BASELINE_EVAL_EVIDENCE_KEY,
@@ -23,13 +23,13 @@ from ..actions.executors._accuracy_gate import (
     BASELINE_EVAL_OBSERVED_ACCURACY_KEY,
     ENABLEMENT_REVALIDATION_REASON,
 )
-from ..actions.executors.workload._agentx_prefix_cache import PREFIX_CACHE_OFF_ERROR_CLASS
-from ..actions.executors import failed_step_error_class
-from ..actions.executors._subprocess_kill import AGENTX_PREFLIGHT_ERROR_CLASS
-from ..actions.stop_attribution import stopped_by_the_run_class
+from hyperloom.rounds.workload.agentx_prefix_cache import PREFIX_CACHE_OFF_ERROR_CLASS
+from hyperloom.rounds.failed_step import failed_step_error_class
+from hyperloom.rounds.subprocess_kill import AGENTX_PREFLIGHT_ERROR_CLASS
+from hyperloom.rounds.stop_attribution import stopped_by_the_run_class
 from ..bringup import ARGV_INVALID
 from ..phases.machine_state import PHASE_ENABLEMENT, PHASE_PRELUDE
-from ..state.failure_evidence import ROUND_NONZERO_INVALID_MEASUREMENT
+from hyperloom.rounds.failure_evidence import ROUND_NONZERO_INVALID_MEASUREMENT
 from ..state.shared_state import BaselineAttempt
 from ..state.round_store import ABANDONED, FAILED
 from ..state.task_registry import Task
@@ -321,8 +321,7 @@ class BaselineFailureMixin:
         result_payload: dict[str, Any],
         err_class: str,
     ) -> None:
-        from ..actions.executors._accuracy_gate import eval_enablement_allowed
-        from ..actions.executors._multi_node_env import is_multi_node
+        from hyperloom.rounds.accuracy_gate import eval_enablement_allowed
 
         stopped_by_the_run = stopped_by_the_run_class(err_class) is not None
         eval_failed = bool(result_payload.get(BASELINE_EVAL_FAILED_KEY))
@@ -333,14 +332,14 @@ class BaselineFailureMixin:
                 err_class=err_class,
                 stopped_by_the_run=stopped_by_the_run,
             )
-        # Single-node eval-pending failure: throughput measured fine and the eval
+        # Eval-pending failure: throughput measured fine and the eval
         # is expected to re-run under enablement, so do not spend the
-        # baseline_failed budget yet. Multi-node keeps the strict backstop, and
-        # so does a session that never admitted the eval lane -- nothing would
+        # baseline_failed budget yet. A session that never admitted the eval
+        # lane keeps the strict backstop -- nothing would
         # re-run the eval, so holding the budget just stalls the run. Baseline
         # failures are also the ENABLEMENT phase's own input, and its attempt cap
         # bounds them -- including a PRELUDE retry that settles before the transition.
-        eval_pending_suppress = eval_failed and not is_multi_node() and eval_enablement_allowed(self.shared_state)
+        eval_pending_suppress = eval_failed and eval_enablement_allowed(self.shared_state)
         phase = str(self.shared_state.phase or "").strip().upper()
         in_enablement = phase == PHASE_ENABLEMENT or (
             phase == PHASE_PRELUDE and self._coord.enablement_lane.enablement_admitted()

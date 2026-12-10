@@ -43,11 +43,6 @@ serving framework and no partition flags, the shape is recorded and nothing is
 refused, because nothing in that session places work per partition and, since
 whole cards enumerate before partitions, its benchmark may not even land on one.
 
-Multi-node sessions (`--nodes >= 2`) record no shape at all. The card this
-process can read is not the card the benchmark runs on, and a shape recorded from
-the wrong node is the exact mislabelling this feature exists to prevent. A
-declared mode there is a usage error rather than a silently unchecked assertion.
-
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `HYPERLOOM_PARTITION_GPU` | `0` | Which GPU's partition state describes this session. A value that is not a GPU id falls back to `0` with a warning rather than silently — the fallback reads a different card, and every number the session files afterwards would carry that card's shape. |
@@ -114,9 +109,9 @@ a measurement — a mode with six of eight reporting is unmeasured, not slow.
 
 It publishes the same `HYPERLOOM_PARTITION_*` variables as a session, so a
 benchmark entrypoint written against the table above works unchanged under
-either. It pins each process with `ROCR_VISIBLE_DEVICES` and removes any
-inherited `HIP_VISIBLE_DEVICES`, because two masks apply in sequence and the
-second indexes into the first.
+either. It pins each process with `ROCR_VISIBLE_DEVICES`, drops every
+inherited mask and sets `HIP_VISIBLE_DEVICES=0`, because two masks apply in
+sequence and the second indexes into the first.
 
 The privileged `amd-smi set` lives here and nowhere else. An operator-run script
 between benchmarks is a reasonable place for a card-wide mutation that evicts

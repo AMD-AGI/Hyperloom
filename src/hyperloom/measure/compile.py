@@ -89,7 +89,8 @@ from hyperloom.measure.jit.modules import (
 )
 from hyperloom.measure.framework.table_modules import named_table_modules
 from hyperloom.measure.framework.tables import AITER_VARIABLE_PREFIX
-from hyperloom.inference_optimizer.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV
+from hyperloom.frameworks.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV
+from hyperloom_common.tunableop import DEVICE_ORDINALS
 
 
 ATTACH_PLACEHOLDER = "${HL_ATTACH:%s}"
@@ -107,7 +108,6 @@ LOADABLE_KERNEL_KINDS = frozenset({KernelKind.GEMM})
 #: on N cards reads 0..N-1). A table loaded through one of them is placed under the name the variable holds and under the
 #: name of each of the ``DEVICE_ORDINALS`` of a node, so a test on any number of its cards finds its file.
 PER_DEVICE_TABLE_ENVS = frozenset({TUNABLEOP_TABLE_ENV})
-DEVICE_ORDINALS = range(8)
 TABLE_EXTENSION = ".csv"
 #: Directories an editable-installed source tree may live in and still count as part of the image.
 IMAGE_SOURCE_ROOTS = (SGLANG_IMAGE_WORKSPACE, "/opt", "/app", "/usr")
@@ -245,7 +245,9 @@ class PackageBase:
 PackageLocator = Callable[[ComponentLayout], PackageBase]
 
 
-def _editable_source_dir(dist: importlib.metadata.Distribution) -> Path | None:
+def editable_source_dir(dist: importlib.metadata.Distribution) -> Path | None:
+    """The source tree ``dist`` is installed editable from (PEP 610 ``direct_url.json``); ``None`` for any other install."""
+
     raw = dist.read_text("direct_url.json")
     if not raw:
         return None
@@ -278,7 +280,7 @@ def locate_installed_package(layout: ComponentLayout, image_roots: tuple[str, ..
     dist_names = importlib.metadata.packages_distributions().get(name, [])
     dist = importlib.metadata.distribution(dist_names[0]) if dist_names else None
     in_site = any(part in _PACKAGE_DIST_DIRS for part in path.parts)
-    editable = _editable_source_dir(dist) if dist else None
+    editable = editable_source_dir(dist) if dist else None
     in_image = any(path == Path(root) or Path(root) in path.parents for root in image_roots)
     if not in_site and not (editable is not None and in_image):
         raise UnsupportedComponentError(
@@ -882,6 +884,7 @@ __all__ = [
     "apply_patch_stack",
     "attachment_placeholder",
     "check_base_image",
+    "editable_source_dir",
     "kernel_attachments",
     "kernel_load_env",
     "kernel_rows_only",

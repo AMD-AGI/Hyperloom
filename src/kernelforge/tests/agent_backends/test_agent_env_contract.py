@@ -13,15 +13,10 @@ from __future__ import annotations
 
 import pytest
 
+from hyperloom_common.llm.llm_config import DEFAULT_CLAUDE_MODEL, DEFAULT_CODEX_MODEL
 from kernelforge.config import Config, resolve_agent_model, resolve_agent_reasoning_effort
 
-_MODEL_VARS = (
-    "FORGE_AGENT_MODEL",
-    "FORGE_CLAUDE_MODEL",
-    "FORGE_CODEX_MODEL",
-    "CLAUDE_MODEL",
-    "CODEX_MODEL",
-)
+_MODEL_VARS = ("CLAUDE_MODEL", "CODEX_MODEL", "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL")
 _EFFORT_VARS = ("FORGE_AGENT_REASONING_EFFORT", "HYPERLOOM_REASONING_EFFORT")
 
 
@@ -33,10 +28,12 @@ def clean_env(monkeypatch):
     return monkeypatch
 
 
-def test_nothing_configured_defers_to_the_provider(clean_env) -> None:
-    """No env var set means no model, so the provider default stands."""
-    assert resolve_agent_model("claude") == ""
-    assert resolve_agent_model("codex") == ""
+def test_nothing_configured_takes_hyperloom_default_or_the_gateway_host_model(clean_env) -> None:
+    """No model variable set: the model the configured gateway host serves, else Hyperloom's default."""
+    assert resolve_agent_model("claude") == DEFAULT_CLAUDE_MODEL
+    assert resolve_agent_model("codex") == DEFAULT_CODEX_MODEL
+    clean_env.setenv("ANTHROPIC_BASE_URL", "https://api.deepseek.com/anthropic")
+    assert resolve_agent_model("claude") == "deepseek-v4-pro"
 
 
 def test_orchestration_model_is_inherited(clean_env) -> None:
@@ -47,27 +44,6 @@ def test_orchestration_model_is_inherited(clean_env) -> None:
     assert resolve_agent_model("codex") == "gpt-5.6"
     # ``auto`` has no answer yet: the model variable is per-provider and which
     # provider runs is only known once the CLI check has run.
-    assert resolve_agent_model("auto") == ""
-
-
-def test_the_forge_private_model_vars_are_not_read(clean_env) -> None:
-    """Forge has no model variable of its own -- none of the three is read.
-
-    ``FORGE_CLAUDE_MODEL`` / ``FORGE_CODEX_MODEL`` were Forge naming its own
-    settings back when it was a separate project, and ``FORGE_AGENT_MODEL`` was
-    the provider-neutral one above them. Inside Hyperloom each is a second
-    spelling of ``CLAUDE_MODEL`` / ``CODEX_MODEL``, and a second spelling of one
-    setting is only ever a second place for a box to be misconfigured. The
-    Hyperloom-side resolver reads only the platform pair, so Forge reading more
-    than that is the two ladders disagreeing.
-    """
-    clean_env.setenv("CLAUDE_MODEL", "claude-opus-5")
-    clean_env.setenv("CODEX_MODEL", "gpt-5.6")
-    clean_env.setenv("FORGE_AGENT_MODEL", "claude-opus-4-8")
-    clean_env.setenv("FORGE_CLAUDE_MODEL", "claude-sonnet-5")
-    clean_env.setenv("FORGE_CODEX_MODEL", "gpt-5.5")
-    assert resolve_agent_model("claude") == "claude-opus-5"
-    assert resolve_agent_model("codex") == "gpt-5.6"
     assert resolve_agent_model("auto") == ""
 
 
@@ -157,12 +133,11 @@ def test_a_backend_switch_reads_the_new_provider_s_model(clean_env, monkeypatch)
     """Switching provider re-reads the pair; it never carries the old id over.
 
     ``make_supervisor_fn`` and ``make_agent_fn`` rebuild the runtime when the
-    caller names a backend other than the resolved one -- the supervisor's
-    ``--supervisor-backend`` defaults to ``codex`` on ``forge-rewrite``, so a
-    Claude implementer takes this branch on an ordinary run. The model variable
-    is per-provider, so the switch has to read it again: passing nothing ran
-    the new provider on the registry default, and passing the old provider's id
-    sent a Claude model to the OpenAI-protocol gateway.
+    caller names a backend other than the resolved one, as forge-loop's
+    ``--supervisor-backend`` does. The model variable is per-provider, so the
+    switch has to read it again: passing nothing ran the new provider on the
+    registry default, and passing the old provider's id sent a Claude model to
+    the OpenAI-protocol gateway.
     """
     from kernelforge.agent_backends.registry import resolve_agent_runtime
 

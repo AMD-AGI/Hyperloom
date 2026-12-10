@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from ..knowledge.static_recon_checklist import STATIC_RECON_GAP_PREFIX
-from ..measurement.runtime_findings import RESTORED_PATH_RULES, lists_disabled_path
+from hyperloom.rounds.runtime_findings import RESTORED_PATH_RULES, lists_disabled_path
 
 
 def bridge_switch_rule(*, gap_canonical_id: str, runtime_findings: str) -> list[str]:

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Mapping
 from hyperloom_common.coerce import to_float
 from hyperloom.inference_optimizer.protocol.intent import IntentType
 from hyperloom.orchestrator.lever import LEVER_CONFIG
-from ..actions.executors.benchmark_result import is_valid_measurement
+from hyperloom.rounds.benchmark_result import is_valid_measurement
 from ..actions.executors.integrate._integrate_vocabulary import RESULT_BENCHED
 from ..phases import machine_state as _phase_state
 from ..policy.denial import PolicyDenied
@@ -120,17 +120,6 @@ class ProposalsCollaborator(CoordinatorCollaborator):
             json.dumps(payload, sort_keys=True, default=str).encode(), usedforsecurity=False
         ).hexdigest()[:16]
         return f"{action_name}:{digest}"
-
-    def credit_predictor_proposals(self, params: dict) -> None:
-        """Credit the predictor for an orchestration grid's copies of its rows (see ``predictor.attribution``)."""
-        grid = params.get("grid")
-        if not isinstance(grid, list) or not grid:
-            return
-        from ..predictor.attribution import stamp_predictor_provenance
-
-        stamped = stamp_predictor_provenance(grid, self.shared_state.specialist_rounds or [])
-        if stamped:
-            log.info("explore grid: %d/%d variant(s) credited to the predictor", stamped, len(grid))
 
     def floor_keep_threshold(self, params: dict[str, Any]) -> None:
         """Set ``keep_threshold_pct`` to the session's bar, or to the agent's value when that is a finite higher one.

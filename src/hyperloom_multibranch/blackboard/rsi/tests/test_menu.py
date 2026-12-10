@@ -129,8 +129,8 @@ def test_the_code_list_folds_a_familys_source_and_kernel_layers_into_one_line_an
     assert line.marks == (TRIED_HERE, "held by zz", ON_INTEGRATION)
     # r1 committed and r4 failed on c1 itself, over a base rate between the source layer's and the kernel layer's.
     assert (line.tests, line.odds) == (2.0, pytest.approx((1 + CODE_RATE * PRIOR_TRIALS) / (2 + PRIOR_TRIALS)))
-    assert len(menu.settings) == MENU_ITEMS and len(menu.lines(SETTINGS)) == MENU_ITEMS
-    assert menu.lines(CODE) == line.lines() and line.lines()[0].startswith(f"{line.label}: odds 0.34 over 2.0 tests")
+    assert len(menu.settings) == MENU_ITEMS
+    assert line.lines()[0].startswith(f"{line.label}: odds 0.34 over 2.0 tests")
     (logged,) = MenuLog(tmp_path / MENU_LOG).menus()
     assert (logged.branch, logged.commit, logged.control) == (branch, "c1", False)
     assert logged.families[-2:] == tuple(family.label for family in line.families)
@@ -147,13 +147,15 @@ def test_the_menu_log_reads_on_past_a_line_that_is_not_utf8_json_or_a_menu(tmp_p
     assert [logged.commit for logged in MenuLog(tmp_path / MENU_LOG).menus()] == ["c0", "c1"]
 
 
-def test_one_branch_in_four_is_the_menus_control_and_sees_neither_list(snapshot: BlackboardSnapshot) -> None:
+def test_one_branch_in_four_is_the_menus_control_and_its_menu_is_drawn_all_the_same(
+    snapshot: BlackboardSnapshot,
+) -> None:
     controls = [name for name in (f"b{n}" for n in range(400)) if in_control("sess-1", name)]
 
     menu = DirectionMenus(metric=METRIC).menu(snapshot, controls[0], "c1")
 
     assert 60 < len(controls) < 140
-    assert menu.control and menu.settings and menu.lines(SETTINGS) == () == menu.lines(CODE)
+    assert menu.control and menu.settings
 
 
 def test_a_setting_this_session_tried_is_on_no_list_while_another_way_to_set_it_is(
@@ -208,7 +210,7 @@ def test_the_code_list_offers_a_hot_op_no_code_test_acted_on_and_names_the_ops_o
     assert moe.lines()[1] == f"{OPS_LINE}30.0% of the profile of c1: fused_moe_kernel 30.0%"
     assert Family("moe", Mechanism.OTHER, None) not in found
     # norm's 2% is under HOT_OP_SHARE_PCT: with no test of it, no list offers it.
-    assert 2.0 < HOT_OP_SHARE_PCT and not any(item.family.target == "norm" for item in menu.items)
+    assert 2.0 < HOT_OP_SHARE_PCT and not any(item.family.target == "norm" for item in (*menu.settings, *menu.code))
 
 
 def test_a_code_line_of_a_large_operator_ranks_above_one_of_a_small_operator_with_better_odds(
@@ -267,7 +269,8 @@ def test_a_family_whose_ceiling_is_under_the_sessions_bar_is_on_no_list(snapshot
     unbarred = direction_menu(dataclasses.replace(profiled, baselines=()), "s1", "c1", evidence, metric=METRIC)
 
     # A norm of 1% of the profile can bring 1.01% at most, under the session's bar of 1.6%.
-    assert amdahl_ceiling_pct(1.0) < 1.6 and not any(item.family.target == "norm" for item in barred.items)
+    assert amdahl_ceiling_pct(1.0) < 1.6
+    assert not any(item.family.target == "norm" for item in (*barred.settings, *barred.code))
     assert _line(norm_kernel) in {item.family for item in unbarred.code}
 
 
@@ -317,7 +320,7 @@ def test_a_server_on_one_gpu_is_offered_no_parallelism_or_communication_on_any_l
     on_one = direction_menu(single, "s1", "c1", evidence, metric=METRIC)
     on_eight = direction_menu(snapshot, "s1", "c1", evidence, metric=METRIC)
 
-    assert not any(item.family.target == Component.PARALLEL.value for item in on_one.items)
+    assert not any(item.family.target == Component.PARALLEL.value for item in (*on_one.settings, *on_one.code))
     assert parallel in {item.family for item in on_eight.settings}
 
 
@@ -330,7 +333,7 @@ def test_an_op_family_the_nearest_profile_shows_no_op_of_is_on_no_line(snapshot:
 
     def offered(shares: dict[str, OpShares]) -> set[Family]:
         menu = direction_menu(dataclasses.replace(snapshot, op_shares=shares), "s1", "c1", evidence, metric=METRIC)
-        return {family for item in menu.items for family in item.families}
+        return {family for item in (*menu.settings, *menu.code) for family in item.families}
 
     # c1 builds on the root c0, so the root's profile stands for c1's until c1 has one of its own.
     assert not any(family.target == "moe" for family in offered({"c1": dense}) | offered({"c0": root}))
@@ -342,7 +345,7 @@ def test_neither_list_offers_a_warm_start_replay_as_replays_come_from_the_kb(sna
 
     menu = direction_menu(snapshot, "s1", "c1", evidence, metric=METRIC)
 
-    assert menu.settings and not any(item.family.target == _REPLAY for item in menu.items)
+    assert menu.settings and not any(item.family.target == _REPLAY for item in (*menu.settings, *menu.code))
 
 
 def test_a_claims_note_says_its_familys_odds_and_its_tests_on_the_claimed_commit(snapshot: BlackboardSnapshot) -> None:
@@ -487,3 +490,6 @@ async def test_a_brief_shows_its_branchs_two_lists_and_a_claims_note_comes_from_
         blackboard, recalls=RecallCache(), champions={}, refused={}, branch=branch
     ).startup_brief("c1")
     assert plain.settings_menu == () == plain.code_menu
+    control = next(name for name in (f"b{n}" for n in range(400)) if in_control("sess-1", name))
+    held_back = await dataclasses.replace(briefing, branch=control).startup_brief("c1")
+    assert held_back.settings_menu == () == held_back.code_menu

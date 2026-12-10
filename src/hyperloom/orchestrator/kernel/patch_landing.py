@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping
 
-from hyperloom_common.coerce import optional_positive_int, to_float
+from hyperloom_common.coerce import to_float
 
 #: How many patches one nomination round may land by default. The integrate lane
 #: is serial -- benchmark capacity one, ~25 minutes modelled per patch -- so this
@@ -90,11 +90,6 @@ class IntegratedStack:
             record_matches_task(entry, kernel_id=kernel_id, task_group_key=task_group_key, source_file=source_file)
             for entry in self._entries
         )
-
-
-def patch_budget(configured: object) -> int:
-    """Resolve the per-round patch ceiling, never below one."""
-    return optional_positive_int(configured, DEFAULT_PATCH_BUDGET)
 
 
 def evict_terminal(

@@ -359,7 +359,7 @@ async def test_a_champion_that_improves_on_the_root_is_where_explore_opens(bench
     record = await bench.handle(Role.OBSERVER).record(request_id)
     assert (record.conclusion, record.commit_id) == (Conclusion.MERGED, head)
     assert record.judgement is not None and record.judgement.gain_pct == pytest.approx(3.0)
-    lineage = await bench.handle(Role.OBSERVER).lineage()
+    lineage = (await bench.handle(Role.OBSERVER).snapshot()).lineage
     assert lineage.commit(head).recipe_digest == replayed.digest()
     [logged] = bench.logged()
     assert logged["detail"] == {
@@ -505,7 +505,7 @@ async def test_an_improving_merge_is_tested_and_confirmed_from_the_head_then_wri
     assert (record.conclusion, record.commit_id) == (Conclusion.MERGED, head)
     assert record.judgement is not None and record.judgement.gain_pct == pytest.approx(3.0)
     assert (report.gain_pct, report.threshold_pct) == (record.judgement.gain_pct, record.judgement.threshold_pct)
-    lineage = await bench.handle(Role.OBSERVER).lineage()
+    lineage = (await bench.handle(Role.OBSERVER).snapshot()).lineage
     assert lineage.commit(head).recipe_digest == merged.digest()
     [logged] = bench.logged()
     assert (logged["kind"], logged["branch"]) == (DecisionKind.MERGE.value, INTEGRATION_BRANCH)
@@ -787,7 +787,7 @@ async def test_a_merge_carries_the_commits_its_candidate_builds_on_that_were_nev
         c1: carrying.merged_commit,
         c2: carrying.merged_commit,
     }
-    assert (await observer.lineage()).commit(str(carrying.merged_commit)).merged_from == (c1, c2)
+    assert (await observer.snapshot()).lineage.commit(str(carrying.merged_commit)).merged_from == (c1, c2)
     assert await _one(bench) is None
 
 

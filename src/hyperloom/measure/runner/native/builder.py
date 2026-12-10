@@ -43,7 +43,7 @@ from hyperloom.measure.jit.native.record import EXECUTABLE, FAILED, READY
 from hyperloom.measure.runner.native.recipes import NativeRecipe
 from hyperloom.measure.runner.native.service import Staged
 from hyperloom.measure.jit.native.store import BuildInfraError
-from hyperloom.orchestrator.enablement.runtime.build_utils import run_argv
+from hyperloom.build_runtime.build_utils import run_argv
 
 __all__ = [
     "BUILD_PYTHON_ENV",

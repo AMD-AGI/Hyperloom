@@ -248,14 +248,14 @@ def test_a_failed_dispatch_keeps_its_error_class(tmp_path):
 
 def test_every_kind_is_recorded_not_just_the_audited_four(tmp_path):
     _enter("CLOSE", sequence=1, at=10.0)
-    for index, kind in enumerate(("report", "recover", "session_breakdown", "target_analysis")):
+    for index, kind in enumerate(("report", "recover", "session_breakdown")):
         phase_event.record_dispatch(
             ActionDispatch(at=PhaseCycle("CLOSE", 0), action=kind, task_id=f"t-{index}", dispatched_unix=11.0 + index)
         )
 
     actions = _ext("CLOSE")["actions"]
-    assert actions["count"] == 4
-    assert actions["kinds"] == ["recover", "report", "session_breakdown", "target_analysis"]
+    assert actions["count"] == 3
+    assert actions["kinds"] == ["recover", "report", "session_breakdown"]
 
 
 def test_a_settle_with_no_dispatch_row_does_not_invent_provenance(tmp_path):

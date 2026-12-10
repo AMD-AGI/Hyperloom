@@ -18,7 +18,7 @@ if errorlevel 9009 (
 	echo.to the full path of the 'sphinx-build' executable. Alternatively you
 	echo.may add the Sphinx directory to PATH.
 	echo.
-	echo.Install Sphinx with:  pip install -r requirements.txt
+	echo.Install Sphinx with:  pip install -r sphinx/requirements.txt
 	exit /b 1
 )
 

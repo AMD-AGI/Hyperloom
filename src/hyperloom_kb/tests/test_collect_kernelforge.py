@@ -37,7 +37,6 @@ def files(tmp_path: Path) -> dict[str, Path]:
     return {
         "kernel": _file(tmp_path / "candidates" / "iter_001" / "softmax_kernel.py", "BLOCK = 128\n"),
         "diff": _file(tmp_path / "candidates" / "iter_001" / "change.diff", "--- a/softmax_kernel.py\n"),
-        "raw_log": _file(tmp_path / "raw-logs-not-collected.log", ""),
     }
 
 
@@ -115,7 +114,7 @@ def test_the_mapping_produces_the_packaged_kernelforge_declaration() -> None:
 def test_a_session_unit_projects_a_complete_experience(files: dict[str, Path]) -> None:
     unit = _session_unit(files)
 
-    report = collect(MAPPING, {"runs": [unit], "raw_logs": [str(files["raw_log"])]}, dry_run=True).to_dict()
+    report = collect(MAPPING, {"runs": [unit]}, dry_run=True).to_dict()
 
     assert report["skipped"] == [] and report["counts"]["collected"] == 1
     experience = report["collected"][0]["experience"]
@@ -142,24 +141,14 @@ def test_a_session_unit_projects_a_complete_experience(files: dict[str, Path]) -
         "candidate_origin": "session",
         "meta": {"commit_hash": "abc1234", "wall_ms": 0.044, "mean_case_speedup": 1.18},
     }
-    assert (
-        experience["raw_logs"]
-        == [_ref(files["raw_log"])]
-        == [
-            {
-                "name": "raw-logs-not-collected.log",
-                "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                "bytes": 0,
-            }
-        ]
-    )
+    assert "raw_logs" not in experience
 
 
 def test_fields_an_older_export_wrote_for_a_plan_are_not_collected(files: dict[str, Path]) -> None:
     """A document written before rounds had no plan still names one; the mapping reads none of it."""
     unit = _session_unit(files, plan=TOKEN_PLAN, plan_file=str(files["kernel"]), analysis_report="# Analysis report")
 
-    report = collect(MAPPING, {"runs": [unit], "raw_logs": [str(files["raw_log"])]}, dry_run=True).to_dict()
+    report = collect(MAPPING, {"runs": [unit]}, dry_run=True).to_dict()
 
     assert report["skipped"] == [] and report["counts"]["collected"] == 1
     experience = report["collected"][0]["experience"]
@@ -207,7 +196,7 @@ def test_a_kernel_and_its_diff_are_screened_with_the_token_formats_only(
     files["kernel"].write_text(source, encoding="utf-8")
     files["diff"].write_text(source, encoding="utf-8")
 
-    report = collect(MAPPING, {"runs": [_session_unit(files)], "raw_logs": [str(files["raw_log"])]}, dry_run=True)
+    report = collect(MAPPING, {"runs": [_session_unit(files)]}, dry_run=True)
 
     if reason is None:
         assert report.to_dict()["skipped"] == [] and report.to_dict()["counts"]["collected"] == 1
@@ -222,7 +211,7 @@ def test_reasoning_that_names_a_per_token_quantity_is_collected(files: dict[str,
     """The lesson is prose: a sentence about tokens is not a credential assignment."""
     unit = _session_unit(files, reasoning=TOKEN_PLAN)
 
-    report = collect(MAPPING, {"runs": [unit], "raw_logs": [str(files["raw_log"])]}, dry_run=True).to_dict()
+    report = collect(MAPPING, {"runs": [unit]}, dry_run=True).to_dict()
 
     assert report["skipped"] == [] and report["counts"]["collected"] == 1
     assert report["collected"][0]["experience"]["rationale"]["reasoning"] == TOKEN_PLAN
@@ -241,7 +230,7 @@ def test_a_token_named_case_and_plan_prose_in_meta_are_not_published(files: dict
         }
     )
 
-    report = collect(MAPPING, {"runs": [unit], "raw_logs": [str(files["raw_log"])]}, dry_run=True).to_dict()
+    report = collect(MAPPING, {"runs": [unit]}, dry_run=True).to_dict()
 
     assert report["skipped"] == [] and report["counts"]["collected"] == 1
     meta = report["collected"][0]["experience"]["provenance"]["extra"]["meta"]

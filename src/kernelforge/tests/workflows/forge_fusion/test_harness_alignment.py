@@ -79,7 +79,7 @@ class _Author:
 
 def _run(tmp_path: Path, monkeypatch, author: _Author) -> tuple[bool, str]:
     monkeypatch.setattr(harness_authoring, "run_author", author)
-    monkeypatch.setattr(harness_authoring, "_agent_timeout_sec", lambda: 60)
+    monkeypatch.setattr(harness_authoring, "_AGENT_TIMEOUT_SEC", 60)
     out = tmp_path / "out"
     out.mkdir()
     repo = tmp_path / "repo"
@@ -117,7 +117,7 @@ def test_a_harness_on_a_dead_path_is_sent_back_with_what_it_actually_ran(tmp_pat
 
 def test_a_harness_that_never_finds_the_path_fails_the_recipe(tmp_path, monkeypatch):
     """Better no campaign than hours of numbers describing the wrong software."""
-    monkeypatch.setenv("FORGE_HARNESS_ALIGN_ATTEMPTS", "2")
+    monkeypatch.setattr(harness_authoring, "_HARNESS_ALIGN_ATTEMPTS", 2)
     author = _Author(_harness_src([_DEAD]))
 
     published, reason = _run(tmp_path, monkeypatch, author)
@@ -139,7 +139,7 @@ def test_a_silent_harness_leaves_the_gate_unchecked_rather_than_failed(tmp_path,
 
 def test_a_harness_that_admits_the_mismatch_is_believed(tmp_path, monkeypatch):
     """Its own verdict counts even when it cannot produce the names behind it."""
-    monkeypatch.setenv("FORGE_HARNESS_ALIGN_ATTEMPTS", "1")
+    monkeypatch.setattr(harness_authoring, "_HARNESS_ALIGN_ATTEMPTS", 1)
     author = _Author("print(%r)\n" % json.dumps({"compiled": True, "eager_matches_trace": False}))
 
     published, reason = _run(tmp_path, monkeypatch, author)

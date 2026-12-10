@@ -47,7 +47,6 @@ class BranchTask:
     direction: str = ""
     agent: str = ""
     deadline: float = 0.0
-    focus: str = ""
     #: The file of an agent branch's share of the session's directions, ``""`` for none.
     plan: str = ""
     #: For a mapping branch, the component agents its map is split among: it runs the first one's dossier pass, and
@@ -65,10 +64,8 @@ class SpecialistLifecycle(Protocol):
     the specialist's first prompt and every restart prompt. Its ``repair`` is the request an admitted repair branch was
     opened for, started at its intent's parent commit; every prompt of the branch's specialist shows it as the
     branch's task, whatever brief a launch is rebuilt with. Its ``direction`` is the text a user wrote for the branch;
-    every launch and restart prompt shows it as the branch's task, the way ``repair`` is shown. Its ``focus`` is the
-    bottleneck the scheduler opened the branch on, which the brief names, and the branch's task in place of a direction
-    the runtime would deal it. Its ``agent`` names the third-party agent an autonomous branch runs, a git URL
-    (``URL@ref`` for a ref) or a local path, and is empty for a specialist branch. Its ``deadline`` is the clock time (``time.time``) EXPLORE ends at, 0 when the branch has none:
+    every launch and restart prompt shows it as the branch's task, the way ``repair`` is shown. Its ``agent`` names the third-party agent an autonomous branch runs, a git URL
+    (``URL@ref`` for a ref) or a local path, and is empty for a specialist branch. Its ``deadline`` is the clock time (``time.time``) EXPLORE ends at:
     an agent that signals no keep has its workspace collected ahead of it. A started branch may
     have its task's ``k`` tests running until ``set_k`` says otherwise, and shrinking a branch to nothing is ``stop``, not
     ``set_k(branch, 0)``. Every process the runtime starts goes through the session's process registry, so the session
@@ -87,10 +84,6 @@ class SpecialistLifecycle(Protocol):
     async def status(self, branch: str) -> SpecialistStatus | None:
         """The state of the branch's specialist; ``None`` for a branch the runtime does not run (never started or
         stopped)."""
-
-    async def undealt_directions(self, start_commit: str) -> tuple[str, ...]:
-        """The names of the session's directions no branch has held yet, in the order branches started at
-        ``start_commit`` on no task of their own would be dealt them; none once each was held or is closed there."""
 
 
 __all__ = ["BranchTask", "SpecialistLifecycle", "SpecialistStatus"]

@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from hyperloom.inference_optimizer.baseline_comparison import research_hints
+from hyperloom.inference_optimizer.session import research_hints
 from hyperloom.orchestrator.knowledge.recipe_journal import recipe_attrs_from_state
 from hyperloom.orchestrator.loop.sub_agent_runner import SubAgentResult
 from hyperloom.orchestrator.state.gaps import _GAPS_ATTEMPTS_HISTORY, _GAPS_MAX_ENTRIES

@@ -26,7 +26,7 @@ from hyperloom.common.perf_metric import (
     snapshot_axis,
 )
 from hyperloom.inference_optimizer.grading import resolved_grading
-from hyperloom.orchestrator.measurement.runtime_findings import (
+from hyperloom.rounds.runtime_findings import (
     CORRECTNESS_FIX_MAX_DROP_PCT,
     correctness_fix_refusal,
     load_runtime_findings,

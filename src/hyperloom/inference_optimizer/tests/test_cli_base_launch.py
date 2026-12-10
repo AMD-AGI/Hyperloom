@@ -22,13 +22,13 @@ from pathlib import Path
 import pytest
 
 import inference_suite
-from hyperloom.common import visible_devices
+from hyperloom_common import visible_devices
 from hyperloom.inference_optimizer.cli import base_launch as bl
 from hyperloom.inference_optimizer.cli.lineup_banners import print_lineup_banners
 from hyperloom.inference_optimizer.cli.parser import _build_parser
-from hyperloom.inference_optimizer.framework_paths import OPERATOR_SCRIPTS_DIR_ENV
+from hyperloom.frameworks.framework_paths import OPERATOR_SCRIPTS_DIR_ENV
 from hyperloom.inference_optimizer.session.base_launch import BASE_LAUNCH_FILE, read_base_launch, shared_state_fields
-from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
+from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 from hyperloom.orchestrator.policy import gate as policy
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD, publish_card
@@ -76,6 +76,8 @@ def _no_io(monkeypatch):
 @pytest.fixture(autouse=True)
 def visible_gpus(monkeypatch) -> list[int]:
     """The GPU count this host reports, ``0`` (cannot tell) unless a test sets it."""
+    for name in visible_devices.GPU_MASK_ENV_NAMES:
+        monkeypatch.delenv(name, raising=False)
     count = [0]
     monkeypatch.setattr(bl, "detect_gpu_count", lambda: count[0])
     return count
@@ -84,7 +86,6 @@ def visible_gpus(monkeypatch) -> list[int]:
 @pytest.fixture(autouse=True)
 def _session_topology_env(monkeypatch) -> None:
     monkeypatch.setenv("TP", "1")
-    monkeypatch.setenv("EP", "1")
 
 
 @pytest.fixture
@@ -123,7 +124,6 @@ def _args(**overrides) -> argparse.Namespace:
         isl=8192,
         osl=1024,
         reference_script="",
-        nodes=1,
         gpus_per_node=None,
     )
     values.update(overrides)
@@ -212,11 +212,15 @@ def test_a_model_no_recipe_serves_runs_the_default_table_and_the_banner_says_so(
 
 
 @pytest.mark.parametrize(
-    ("board", "architecture"),
-    [("r9700", "Qwen3_5ForConditionalGeneration"), ("r9600d", "Qwen3_5MoeForConditionalGeneration")],
+    ("board", "gfx", "architecture"),
+    [
+        ("r9700", "gfx1201", "Qwen3_5ForConditionalGeneration"),
+        ("r9600d", "gfx1201", "Qwen3_5MoeForConditionalGeneration"),
+        ("w7900", "gfx1100", "Qwen3_5ForConditionalGeneration"),
+    ],
 )
-def test_gfx1201_sglang_freezes_the_qwen35_hybrid_override(tmp_path, fetched, monkeypatch, board, architecture):
-    publish_card(monkeypatch, dataclasses.replace(MI355X_CARD, gfx="gfx1201"))
+def test_rdna_sglang_freezes_the_qwen35_hybrid_override(tmp_path, fetched, monkeypatch, board, gfx, architecture):
+    publish_card(monkeypatch, dataclasses.replace(MI355X_CARD, gfx=gfx))
     model = tmp_path / "renamed-checkpoint"
     model.mkdir()
     (model / "config.json").write_text(json.dumps({"architectures": [architecture]}))
@@ -434,10 +438,10 @@ def test_a_fixed_session_on_an_arch_without_a_tuned_row_runs_the_fallback_and_sa
 ):
     """An arch nobody tuned a default for still launches; ENABLEMENT takes it from there."""
     publish_card(monkeypatch, dataclasses.replace(MI355X_CARD, name="AMD Radeon PRO W7900", gfx="gfx1100"))
-    base = _resolve(tmp_path, _args(model="Kimi-K2.6", gpu_type="w7900", operator_tp=1))
+    base = _resolve(tmp_path, _args(model="Kimi-K2.6", gpu_type="w7900", operator_tp=1), framework="atom")
 
     assert base is not None and base.source.kind is SourceKind.DEFAULT_TABLE
-    assert "no sglang launch tuned for gfx1100, so its fallback launch runs it" in _banner_err(
+    assert "no atom launch tuned for gfx1100, so its fallback launch runs it" in _banner_err(
         tmp_path, monkeypatch, capsys
     )
 
@@ -471,7 +475,7 @@ def test_an_open_topology_is_chosen_by_the_recipe_for_eight_gpus_and_the_session
     assert base is not None and base.source.kind is SourceKind.INFERENCEX
     assert base.topology.tp == 8
     assert (args.tp, args.ep) == (base.topology.tp, base.topology.ep)
-    assert (os.environ["TP"], os.environ["EP"]) == (str(base.topology.tp), str(base.topology.ep))
+    assert os.environ["TP"] == str(base.topology.tp)
 
 
 def test_an_open_topology_takes_the_largest_recipe_that_fits_the_gpus_per_node(tmp_path, fetched):
@@ -512,6 +516,14 @@ def test_a_single_node_session_whose_base_needs_more_gpus_than_the_host_sees_exi
     assert f"needs {needed} GPUs" in err and "this host sees 1" in err
 
 
+def test_a_mask_that_leaves_no_gpu_refuses_the_base(tmp_path, fetched, monkeypatch, capsys):
+    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "")
+
+    err = _refused(tmp_path, _args(model="Kimi-K2.6", gpu_type="mi300x", operator_tp=2), capsys)
+
+    assert "needs 2 GPUs" in err and "this host sees 0" in err
+
+
 def test_a_host_that_sees_the_cards_the_base_needs_runs_it(tmp_path, fetched, visible_gpus):
     visible_gpus[0] = 2
 
@@ -538,20 +550,6 @@ def test_an_operator_file_sets_the_topology_the_command_line_left_open(tmp_path,
     assert base is not None and base.source.kind is SourceKind.USER_FILE
     assert base.topology.tp == 8 and base.query.tp is None
     assert args.tp == 8 and os.environ["TP"] == "8"
-
-
-def test_a_multi_node_session_fits_the_base_to_eight_gpus_on_every_node(
-    tmp_path, fetched, spans, monkeypatch, visible_gpus
-):
-    monkeypatch.delenv("TOPOLOGY_HANDOFF_FILE", raising=False)
-    visible_gpus[0] = 1
-    args = _args(nodes=2, tp=16, operator_tp=16, operator_ep=None)
-
-    base = _resolve(tmp_path, args)
-
-    assert spans == [16]
-    assert base is not None and base.topology.tp == 16
-    assert args.tp == 16 and os.environ["TP"] == "16"
 
 
 def test_a_hub_id_is_queried_with_its_org_and_case(tmp_path, fetched):

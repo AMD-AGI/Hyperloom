@@ -24,7 +24,7 @@ from hyperloom.measure.tests.test_local_backend import (  # noqa: F401 (fixtures
     _run,
     grid,
 )
-from hyperloom.orchestrator.actions.executors import VariantResult
+from hyperloom.rounds.grid.grid_base import VariantResult
 from inference_suite.contracts import RunLayout
 
 NAME = "stand-in"

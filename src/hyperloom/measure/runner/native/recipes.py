@@ -3,8 +3,8 @@
 
 """What compiling one component's native tree takes: where it builds, with what, within which budget, and what it makes.
 
-The sgl-kernel and vLLM recipes reuse the single-lineage runner's (:class:`~hyperloom.orchestrator.enablement.runtime.
-targeted_build.SglKernelBuild` and :class:`~hyperloom.orchestrator.enablement.runtime.targeted_build.VllmBuild`): their
+The sgl-kernel and vLLM recipes reuse the single-lineage runner's (:class:`~hyperloom.build_runtime.
+targeted_build.SglKernelBuild` and :class:`~hyperloom.build_runtime.targeted_build.VllmBuild`): their
 disk and toolchain preflight, their ``MAX_JOBS`` default, their wall-clock budget and the variables they name the GPU
 architecture and the ROCm root by. Their front and back are new: the tree is a copy of the pinned upstream checkout with
 the stack laid over it, the compile builds the extensions in place instead of installing into a venv, and the outputs
@@ -32,10 +32,11 @@ from functools import partial
 from pathlib import Path, PurePosixPath
 
 from hyperloom.common.outside_facts import component_layouts
+from hyperloom_common.rocm import rocm_root
 from hyperloom.measure.compile import ComponentLayout
 from hyperloom.measure.runner.native.preflight import Preflight, native_preflight
-from hyperloom.orchestrator.enablement.runtime.build_actions import TargetedBuildAction
-from hyperloom.orchestrator.enablement.runtime.targeted_build import SglKernelBuild, VllmBuild, default_budget_sec
+from hyperloom.build_runtime.build_actions import TargetedBuildAction
+from hyperloom.build_runtime.targeted_build import SglKernelBuild, VllmBuild, default_budget_sec
 
 __all__ = [
     "NATIVE_BUILD_REFUSE",
@@ -77,9 +78,7 @@ _MAX_OUTPUT_BYTES = 2 * 1024**3
 _IN_PLACE = ("build_ext", "--inplace")
 #: The variables that name the ROCm root, in the order the single-lineage vLLM build reads them, and where it is when
 #: none is set.
-_ROCM_ROOT_VARIABLES = ("ROCM_HOME", "CUDA_HOME", "ROCM_PATH", "HIP_PATH")
 _ROCM_ROOT_SET = ("CUDA_HOME", "ROCM_HOME", "ROCM_PATH", "HIP_HOME")
-_DEFAULT_ROCM_ROOT = "/opt/rocm"
 _LLAMACPP = "llamacpp"
 _LLAMACPP_RECIPE_VERSION = "llamacpp/3"
 _LLAMACPP_BUILD = "build"
@@ -280,11 +279,8 @@ def native_recipes() -> dict[str, NativeRecipe]:
 
 def rocm_variables(environ: Mapping[str, str] | None = None) -> dict[str, str]:
     """The ROCm root as the single-lineage vLLM build names it: vLLM's ROCm build reads the toolchain root from
-    ``CUDA_HOME`` as well. The first of ``ROCM_HOME``, ``CUDA_HOME``, ``ROCM_PATH`` and ``HIP_PATH`` set, else
-    ``/opt/rocm``."""
-    environ = os.environ if environ is None else environ
-    root = next((environ[name].strip() for name in _ROCM_ROOT_VARIABLES if environ.get(name, "").strip()), "")
-    return dict.fromkeys(_ROCM_ROOT_SET, root or _DEFAULT_ROCM_ROOT)
+    ``CUDA_HOME`` as well. The root is :func:`hyperloom_common.rocm.rocm_root`."""
+    return dict.fromkeys(_ROCM_ROOT_SET, rocm_root(environ))
 
 
 def _hip_clang(root: str) -> str:

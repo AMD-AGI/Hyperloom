@@ -7,9 +7,9 @@ aiperf's setup and warmup take minutes and vary between replays, so a window at 
 (1-2 requests running instead of the concurrency). The window opens ``agentx_open_after_sec`` after the round's measured
 mark, the first profiling-phase request, and closes ``agentx_duration_sec`` later or at the finished mark, when the
 profiling phase's last request returns or the client exits, whichever comes first; either way before the export is
-aggregated. When it opens it reads the server's running-request count once. ``profile/capture.json`` records the
-profiling start, both window instants, that count, and a control request the server refused or did not answer; a
-``/start_profile`` it refused ends the round at once (:func:`~inference_suite.profile.inject.start_refusal`).
+aggregated. ``profile/capture.json`` records the profiling start, the window's close, and a control request the
+server refused or did not answer; a ``/start_profile`` it refused ends the round at once
+(:func:`~inference_suite.profile.inject.start_refusal`).
 """
 
 from __future__ import annotations
@@ -28,9 +28,6 @@ from inference_suite.profile.inject import (
 )
 from inference_suite.runtime.phases import Phase, PhaseClock, PhaseMark
 from inference_suite.runtime.watch import Stop
-from inference_suite.telemetry.kv_poll import parse_prometheus_text, running_requests
-
-METRICS_PATH = "/metrics"
 
 
 def _unix(mark: PhaseMark | None) -> float | None:
@@ -53,7 +50,6 @@ class AgentxWindow:
         self._key = key
         self._opened: PhaseMark | None = None
         self._closed: PhaseMark | None = None
-        self._running: int | None = None
         self._error: str | None = None
 
     def hear(self, now: float) -> Stop | None:
@@ -79,16 +75,7 @@ class AgentxWindow:
             self._error = f"{START_PROFILE_PATH}: {exc}"
             return start_refusal(self._error)
         self._opened = self._clock.mark(Phase.PROFILE_OPEN, now)
-        self._running = self._running_requests()
         return None
-
-    def _running_requests(self) -> int | None:
-        try:
-            text = server_request(self._base_url + METRICS_PATH, None).decode("utf-8", "ignore")
-        except SERVER_REQUEST_ERRORS:
-            return None
-        running = running_requests(parse_prometheus_text(text))
-        return None if running is None else int(running)
 
     def _close(self, now: float) -> None:
         self._closed = self._clock.mark(Phase.PROFILE_CLOSE, now)
@@ -99,13 +86,7 @@ class AgentxWindow:
 
     def finish(self, layout: RunLayout) -> WindowCapture:
         """Write ``profile/capture.json`` and return what it holds."""
-        capture = WindowCapture(
-            _unix(self._clock.first(Phase.MEASURED)),
-            _unix(self._opened),
-            _unix(self._closed),
-            self._running,
-            self._error,
-        )
+        capture = WindowCapture(_unix(self._clock.first(Phase.MEASURED)), _unix(self._closed), self._error)
         capture.write(layout)
         return capture
 

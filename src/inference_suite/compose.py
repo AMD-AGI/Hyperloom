@@ -10,7 +10,9 @@ layer's flag beats every earlier group of the same flag; a later alias of it win
 last one. Neither the user nor the candidate may set what the guard or the runner owns, nor, under a golden layer, what
 golden owns; such a layer is refused, not overridden, so the refusal names whose layer it was. The framework's own
 ready timeout and crash-dump switch are the exception: recipes raise the timeout for a slow start, and a round's user
-layer re-states its base's environment, so the guard's value replaces whatever a layer below set.
+layer re-states its base's environment, so the guard's value replaces whatever a layer below set. A flag the server
+config pins must end the composition at its pinned values, and no layer may set a flag it pins unset; a launch that
+does either is refused, naming the layer that changed, removed or set the flag.
 
 The server runs as the framework's server module under ``server.framework_python``, the interpreter the version probe
 and the parser check run, never the base's entrypoint through ``PATH``; a native server (llama.cpp's) runs as its
@@ -26,12 +28,17 @@ import shlex
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES, ROCR_LEVEL_VARS, pin_cards
 from inference_suite.argv import (
+    PinDecision,
     argv_flag_occurrences,
     canonical_flag_name,
+    decide_pin,
+    flag_groups,
     is_flag,
     normalize_argv,
     parse_removal_specs,
+    unset_pin_setter,
 )
 from inference_suite.contracts.base_launch import BaseLaunch, EnvValue, RunnerOwned
 from inference_suite.contracts.config import GoldenUse, LaunchDelta, RunnerLayer, ServerConfig, SuiteConfig
@@ -62,12 +69,7 @@ from inference_suite.golden import GOLDEN_OWNED_ENV_PREFIXES, golden_owned_setti
 #: The mask that names the server's cards, by their machine numbers. ROCr enumerates only these, so no process of the
 #: server opens another card: under a HIP mask alone ROCr opens every GPU and keeps memory on each, which a test running
 #: beside the round on the other cards takes for a foreign holder of its own.
-GPU_MASK_ENV = "ROCR_VISIBLE_DEVICES"
-#: HIP's mask beneath it: ROCr numbers the cards it enumerates from 0, so HIP takes all of them, in that order. It must
-#: be set, since Ray (which vLLM imports at start) refuses a ROCr mask without it.
-HIP_MASK_ENV = "HIP_VISIBLE_DEVICES"
-#: Every device mask a launch's processes read; the guard sets the first two and no layer may set any.
-_DEVICE_MASK_ENVS = (GPU_MASK_ENV, HIP_MASK_ENV, "CUDA_VISIBLE_DEVICES")
+GPU_MASK_ENV = ROCR_LEVEL_VARS[0]
 #: What the guard sets a framework's ready timeout (``FrameworkFacts.ready_timeout_env``) to: the largest value an
 #: InferenceX recipe sets, and above Hyperloom's default boot limit (7200 s), so the round's ``boot_sec`` ends a slow
 #: start and names the step before the server gives up on its own. ``boot_sec`` leaves aiter builds out and the
@@ -141,9 +143,8 @@ def runner_owned(base: BaseLaunch) -> RunnerOwned:
     """What no user or candidate layer on ``base`` may set: the base's runner-owned keys, the guard's and the metrics
     flag. A launch a round composed spells them, so a layer replayed from it leaves them out."""
     spec = framework_facts(Framework(base.framework))
-    guard = spec.server_flags.guarded() if spec.server_flags is not None else ()
-    flags = {*base.runner_owned.args, *(flag for flag in (*guard, spec.metrics_flag) if flag)}
-    return RunnerOwned(args=tuple(sorted(flags)), env=tuple(sorted({*base.runner_owned.env, *_DEVICE_MASK_ENVS})))
+    flags = {*base.runner_owned.args, *spec.round_flags()}
+    return RunnerOwned(args=tuple(sorted(flags)), env=tuple(sorted({*base.runner_owned.env, *GPU_MASK_ENV_NAMES})))
 
 
 def _owned(base: BaseLaunch) -> _Touch:
@@ -166,16 +167,11 @@ def _first_refusal(server: ServerConfig, base: BaseLaunch, owned: _Touch) -> Ref
 
 
 def _groups(tokens: Iterable[str]) -> list[tuple[str, tuple[str, ...]]]:
-    """``tokens`` as flag groups: each flag with the values that follow it."""
-    groups: list[tuple[str, list[str]]] = []
-    for token in tokens:
-        if is_flag(token):
-            groups.append((token, []))
-        elif groups:
-            groups[-1][1].append(token)
-        else:
-            raise LaunchError(f"a launch's args start with a flag, got {token!r}")
-    return [(flag, tuple(values)) for flag, values in groups]
+    """:func:`~inference_suite.argv.flag_groups`, refusing args that start with a value as a :class:`LaunchError`."""
+    try:
+        return flag_groups(tokens)
+    except ValueError as error:
+        raise LaunchError(str(error)) from error
 
 
 class _Composer:
@@ -251,6 +247,42 @@ def _beaten_sources(entries: Iterable[LaunchArg | LaunchEnv]) -> tuple[LayerSour
     return tuple(sources)
 
 
+def _pin_refusal(server: ServerConfig, composer: _Composer, options: tuple[tuple[str, ...], ...]) -> Refusal | None:
+    """Why the composed launch breaks a pin of ``server``: a pinned group as
+    :func:`~inference_suite.argv.decide_pin` decides it on the launch's groups, else a flag pinned unset that a group
+    sets; ``options`` holds the server options the framework's flags name, each by every spelling of it."""
+    groups = [(arg.flag, arg.values) for arg in composer.args]
+    for flag, values in _groups(server.pinned_args):
+        decision = decide_pin((flag, values), groups, options)
+        if not decision.keeps:
+            return _broken_pin_refusal((flag, *values), decision, composer)
+    for flag in server.pinned_unset:
+        index = unset_pin_setter(flag, groups, options)
+        if index is not None:
+            return _set_pin_refusal(f"{flag} is pinned unset", composer.args[index])
+    return None
+
+
+def _set_pin_refusal(pinned: str, served: LaunchArg) -> Refusal:
+    """The refusal naming the layer whose group ``served`` breaks the pin ``pinned`` describes."""
+    detail = f"{pinned}; the {served.source.value} layer sets {shlex.join((served.flag, *served.values))}"
+    return Refusal(FailedStep.PINNED_ARG_CHANGED, served.source, detail)
+
+
+def _broken_pin_refusal(pin: tuple[str, ...], decision: PinDecision, composer: _Composer) -> Refusal:
+    """The refusal naming the layer that broke ``pin``: the one whose group decides it, else the last that removed it."""
+    pinned = shlex.join(pin)
+    if decision.index is not None:
+        return _set_pin_refusal(f"{pinned} is pinned", composer.args[decision.index])
+    # A removal names a flag or an environment variable, and max_model_len reads as --max-model-len once canonical.
+    flag_removals = (r for r in reversed(composer.removed) if is_flag(r.name))
+    removal = next((r for r in flag_removals if canonical_flag_name(r.name) in decision.removed_under), None)
+    if removal is not None:
+        detail = f"{pinned} is pinned; the {removal.by.value} layer removes {removal.name}"
+        return Refusal(FailedStep.PINNED_ARG_CHANGED, removal.by, detail)
+    return Refusal(FailedStep.PINNED_ARG_CHANGED, LayerSource.BASE, f"{pinned} is pinned; no layer sets {pin[0]}")
+
+
 def _number_text(value: float) -> str:
     return str(int(value)) if float(value).is_integer() else str(value)
 
@@ -277,10 +309,8 @@ def _guard(
     args = [server_flags.model, model, server_flags.host, server.host, server_flags.port, str(server.port)]
     if server_flags.served_model_name is not None:
         args += [server_flags.served_model_name, server.served_model_name]
-    env: dict[str, EnvValue] = {
-        GPU_MASK_ENV: ",".join(map(str, server.gpus)),
-        HIP_MASK_ENV: ",".join(map(str, range(len(server.gpus)))),
-    }
+    env: dict[str, EnvValue] = {}
+    pin_cards(env, server.gpus)
     if spec.ready_timeout_env is not None:
         env[spec.ready_timeout_env] = str(ready_timeout_sec(boot_budget_sec))
     if spec.crash_dump_env is not None:
@@ -347,6 +377,9 @@ def compose(config: SuiteConfig, base: BaseLaunch, facts: RoundFacts) -> Launch 
     composer.apply_runner(server.runner, spec.metrics_flag if config.telemetry.kv else None)
     if facts.profiler is not None:
         composer.apply_delta(facts.profiler, LayerSource.PROFILE)
+    refusal = _pin_refusal(server, composer, spec.options())
+    if refusal is not None:
+        return refusal
 
     return Launch(
         base=base,

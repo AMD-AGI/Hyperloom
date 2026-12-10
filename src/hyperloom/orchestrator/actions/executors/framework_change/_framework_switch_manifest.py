@@ -11,12 +11,8 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from hyperloom.common.env_safety import (
-    BLOCKED_EXTERNAL_ENV_NAMES,
-    is_launch_provided_env_name,
-    is_secret_shaped_env_name,
-    valid_env_key,
-)
+from hyperloom.common.env_safety import BLOCKED_EXTERNAL_ENV_NAMES, is_launch_provided_env_name, valid_env_key
+from hyperloom_common.credential_names import is_credential_env_name
 
 from ._framework_rewrite_evidence import _CATEGORY_TAXONOMY
 
@@ -108,7 +104,7 @@ def _accept_switches(entries: list[dict[str, Any]], reserved: set[str]) -> _Acce
             problems.append(f"dropped {name!r}: reserved benchmark variable, not a rewrite switch")
             continue
         value = _declared_value(entry)
-        if is_secret_shaped_env_name(upper) and not _LITERAL_VALUE.fullmatch(value):
+        if is_credential_env_name(upper) and not _LITERAL_VALUE.fullmatch(value):
             problems.append(f"dropped {name!r}: credential-shaped name, not a rewrite switch")
             continue
         if upper in reserved:
@@ -296,7 +292,7 @@ def _could_be_a_round_switch(name: str) -> bool:
     """
     return (
         name not in BLOCKED_EXTERNAL_ENV_NAMES
-        and not is_secret_shaped_env_name(name)
+        and not is_credential_env_name(name)
         and not is_launch_provided_env_name(name)
     )
 

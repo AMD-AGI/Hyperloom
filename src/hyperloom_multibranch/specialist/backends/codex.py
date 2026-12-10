@@ -16,7 +16,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from hyperloom.orchestrator.specialists.launch_env import CODEX_BYPASS_FLAG
-from hyperloom_common.llm.llm_config import AGENT_BACKEND_CODEX, provider_model_defaults, resolve_forge_llm_model
+from hyperloom_common.llm.llm_config import AGENT_BACKEND_CODEX, resolve_forge_llm_model
+from hyperloom_common.llm.reasoning_effort import REASONING_EFFORT_ENV
 from hyperloom_multibranch.specialist.backends.base import (
     CHAT_COMPLETIONS,
     AgentBackend,
@@ -39,6 +40,8 @@ HOME_DIRNAME = ".codex"
 
 class Codex(AgentBackend):
     name = AGENT_BACKEND_CODEX
+    #: The effort the bridge runs the thread at.
+    operator_env = (REASONING_EFFORT_ENV,)
 
     def executable(self, env: Mapping[str, str]) -> str:
         """The Python the specialists run the bridge on: this one, whose Codex SDK ships the app-server. Raises
@@ -88,7 +91,7 @@ class Codex(AgentBackend):
             resolve_codex_provider_config(env=dict(env))
         except CodexSessionUnavailableError as exc:
             raise BackendUnavailable(f"the Codex the specialists run cannot reach a model: {exc}") from exc
-        model = resolve_forge_llm_model(self.name, env={**env, **provider_model_defaults(env)})
+        model = resolve_forge_llm_model(self.name, env=env)
         return SingleCall(model, protocol=CHAT_COMPLETIONS)
 
     def wire(self, wiring: Wiring) -> None:

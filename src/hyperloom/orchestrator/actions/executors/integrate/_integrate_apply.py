@@ -8,16 +8,19 @@ from __future__ import annotations
 import asyncio
 import logging
 import tempfile
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from hyperloom.inference_optimizer.session.session_paths import runs_dir
+from hyperloom_common.patch_apply import Refusal, Refused
 
+from ....delivery.change import ChangeWindow, Present, open_window
+from ....delivery.checkout import Checkout, checkout_of, read_blob
 from ....specialists.patch_safety import is_unified_diff, patch_escapes_tree
-from ..patching._apply_feedback import ApplyFeedback, PatchApplyResult
+from ..patching._apply_feedback import ApplyFeedback, PresenceCheck, build_apply_feedback
 from ..framework_change._enablement_config import _established_enablement_config, _merge_established_server_args
-from .._git import _git_head_sha, _run_git_cp
 from .._integrate_attempt import IntegrateAttempt
 from ._integrate_refusals import (
     UNSWITCHED_BRIDGE_ADVISORY,
@@ -34,36 +37,38 @@ from ._integrate_results import (
     _reauthor_fields,
     _unresolved_root_rejection,
 )
-from ..patching._nogit_patch import _apply_patch_no_git, _is_git_tree
-from ..patching._patch_git import _git_apply_collect_feedback, _git_stash_if_dirty
+from ..patching._patch_artifacts import _ArtifactSpec
 from ..patching._patch_sources import (
     _resolve_framework_root,
     _sole_patch_root,
     resolved_explicit_root,
 )
 from .._setup_replay import replay_setup_commands
-from ..patching.patch_conflict_merge import ConflictQuery, apply_patch_resolving_conflicts
-from ..source_tree_identity import new_recovery_record
+from ..patching.patch_conflict_merge import MergeRefused, merge_onto
 
 log = logging.getLogger(__name__)
 
-
-async def _return_overlap_to_author(_query: ConflictQuery) -> None:
-    """Decline an overlapping region, so its specialist re-authors the patch on the kept stack under review."""
+_ACTION = "integrate_patch"
 
 
-async def _merge_onto_kept_stack(attempt: IntegrateAttempt, patch: Path, strict: PatchApplyResult) -> PatchApplyResult:
-    """Land a patch the strict apply refused by merging it onto HEAD, which carries every KEEP so far.
+async def _merge_onto_kept_stack(
+    attempt: IntegrateAttempt, patch: Path, text: str, checkout: Checkout
+) -> MergeRefused | None:
+    """Land a patch the tree refused by merging it onto the tree, which carries every KEEP so far.
 
-    Only mechanical merges land. A refused merge restores the files it touched to HEAD and keeps the strict failure,
-    with its steps appended, for the apply_failed re-author.
+    Only mechanical merges land: a region both sides rewrote goes back to its specialist, who re-authors the patch
+    on the kept stack. A refused merge has written nothing and is returned, its steps being part of the
+    apply_failed re-author; a merge that landed returns nothing.
     """
-    merge = await apply_patch_resolving_conflicts(attempt.framework_root, patch, resolver=_return_overlap_to_author)
-    if not merge.applied:
-        return replace(strict, error=strict.error + merge.note())
+    root = attempt.framework_root
+    with tempfile.TemporaryDirectory(prefix="hyperloom-merge-") as scratch:
+        merge = await merge_onto(root, text, Path(scratch), read_base=partial(read_blob, checkout))
+        if isinstance(merge, MergeRefused):
+            return merge
+        attempt.window.place(root, merge.change, merge.strategy, text, patch.name)
     log.info("integrate_patch: %s landed by %s merge%s", patch.name, merge.strategy, merge.note())
     attempt.merged_patches.append({"patch": str(patch), "strategy": merge.strategy, "steps": list(merge.steps)})
-    return PatchApplyResult(ok=True)
+    return None
 
 
 @dataclass(frozen=True)
@@ -83,56 +88,99 @@ class _PatchSeries:
         return bool(self.patches) and len(self.already_present) == len(self.patches)
 
 
-async def _apply_patch_series(
-    attempt: IntegrateAttempt,
-    patch_paths: list[Path],
-    *,
-    git_head: str,
-    backup_root: Path,
-) -> _PatchSeries:
-    """Apply each delivered patch to the attempt's tree, stopping at the first one that does not land.
+def _vetted_patch_text(patch: Path) -> tuple[str, str]:
+    """The patch as git is to be given it, or why it may not be applied: ``(text, refusal)``, one of them empty.
 
-    A patch the tree already holds still lands, so one subset patch inside a larger
-    series does not fail the series. ``attempt.applied`` is appended to in place, so
-    a cancellation mid-series still leaves the undo able to see what reached the tree.
+    ``vet_patches`` runs at authoring time inside the specialist runner, so a patch from anywhere else --
+    ``params.patches``, every remotely-fetched ``upstream_pr`` diff -- arrives unvetted.
     """
-    framework_root = attempt.framework_root
+    try:
+        shown = patch.read_text(encoding="utf-8", errors="replace")
+        text = patch.read_bytes().decode("utf-8", "surrogateescape")
+    except OSError as exc:
+        return "", f"unreadable: {exc!r}"
+    if not is_unified_diff(shown):
+        return "", "not a unified diff"
+    escaping = patch_escapes_tree(shown)
+    if escaping is not None:
+        return "", f"path escapes tree: {escaping!r}"
+    return text, ""
+
+
+async def _apply_patch_series(attempt: IntegrateAttempt, patch_paths: list[Path]) -> _PatchSeries:
+    """Land each delivered patch in the attempt's tree through its change window, stopping at the first one that
+    does not land.
+
+    A patch the tree already holds still counts as landed, so one subset patch inside a larger series does not fail
+    the series. A patch a checkout refuses is merged from the blobs it was written against, where they are there.
+    ``attempt.applied`` is appended to in place, so a cancellation mid-series still reports what reached the tree.
+
+    Raises:
+        OSError: Git could not be run, or a file could not be recorded or written; the window holds what was.
+    """
+    root = attempt.framework_root
+    checkout = checkout_of(root)
     errors: list[dict[str, str]] = []
     feedback: list[ApplyFeedback] = []
     already_present: list[dict[str, str]] = []
-    nogit_backups: list[dict[str, Any]] = []
     for patch in patch_paths:
-        # ``vet_patches`` runs at authoring time inside the specialist runner, so a
-        # patch from anywhere else -- ``params.patches``, every remotely-fetched
-        # ``upstream_pr`` diff -- arrives unvetted.
-        try:
-            text = patch.read_text(encoding="utf-8", errors="replace")
-        except OSError as exc:
-            errors.append({"patch": str(patch), "stderr": f"unreadable: {exc!r}"})
+        text, refusal = _vetted_patch_text(patch)
+        if refusal:
+            errors.append({"patch": str(patch), "stderr": refusal})
             break
-        if not is_unified_diff(text):
-            errors.append({"patch": str(patch), "stderr": "not a unified diff"})
+        landed = attempt.window.land(root, text, patch.name)
+        if isinstance(landed, Refused):
+            detail = landed.detail
+            if landed.reason is Refusal.DOES_NOT_APPLY and checkout is not None:
+                merge_refused = await _merge_onto_kept_stack(attempt, patch, text, checkout)
+                if merge_refused is None:
+                    attempt.applied.append(patch)
+                    continue
+                detail += merge_refused.note()
+            errors.append({"patch": str(patch), "stderr": detail})
+            feedback.append(
+                build_apply_feedback(
+                    patch,
+                    channel="git" if checkout is not None else "nogit",
+                    tried_levels=list(landed.tried_levels),
+                    stderr=detail,
+                    framework_root=root,
+                )
+            )
             break
-        escaping = patch_escapes_tree(text)
-        if escaping is not None:
-            errors.append({"patch": str(patch), "stderr": f"path escapes tree: {escaping!r}"})
-            break
-        if git_head:
-            result = _git_apply_collect_feedback(framework_root, patch)
-            if not result.ok:
-                result = await _merge_onto_kept_stack(attempt, patch, result)
-        else:
-            result = _apply_patch_no_git(framework_root, patch, backup_root, seq_offset=len(nogit_backups))
-            nogit_backups.extend(result.backups)
-        if not result.ok:
-            errors.append({"patch": str(patch), "stderr": result.error})
-            if result.feedback is not None:
-                feedback.append(result.feedback)
-            break
-        if result.present_by is not None:
-            already_present.append({"patch": str(patch), "check": result.present_by.value})
+        if isinstance(landed, Present):
+            already_present.append({"patch": str(patch), "check": PresenceCheck.GIT_REVERSE_APPLY.value})
         attempt.applied.append(patch)
     return _PatchSeries(patch_paths, errors, tuple(feedback), already_present)
+
+
+def _install_artifacts(
+    window: ChangeWindow, specs: list[_ArtifactSpec]
+) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    """Install each tuned artifact whole through the window: the record of each one now installed, in order, and
+    one error record per artifact that could not be."""
+    applied: list[dict[str, Any]] = []
+    errors: list[dict[str, str]] = []
+    for spec in specs:
+        try:
+            window.install(spec.source, spec.target, spec.root)
+        except OSError as exc:
+            errors.append({"artifact": spec.rel_target, "error": repr(exc)})
+            continue
+        first = next((write for write in window.written(spec.root) if write.path == spec.rel_target), None)
+        held = first is None or bool(first.pre.sha256)
+        applied.append(
+            {
+                "target": str(spec.target),
+                "rel_target": spec.rel_target,
+                "root": str(spec.root),
+                "kind": spec.kind,
+                "existed": held,
+                "backup": str(window.directory / first.pre_copy) if first is not None and first.pre_copy else None,
+                "source": str(spec.source),
+            }
+        )
+    return applied, errors
 
 
 def _changes_beyond_patches(attempt: IntegrateAttempt, deliverable: _Deliverable) -> bool:
@@ -145,22 +193,6 @@ def _changes_beyond_patches(attempt: IntegrateAttempt, deliverable: _Deliverable
         or attempt.setup_commands_applied
         or (attempt.attempt_venv_root and not attempt.shared_state.enablement.kept_stack_action)
     )
-
-
-def _applied_no_bench_result(attempt: IntegrateAttempt, deliverable: _Deliverable) -> dict[str, Any]:
-    """The result of an ``apply_only`` round, which leaves its changes applied and skips the bench."""
-    return {
-        "status": "applied_no_bench",
-        "specialist_task_id": attempt.specialist_task_id,
-        "patches_applied": [str(patch) for patch in attempt.applied],
-        "patches_reverted": [],
-        "artifacts_applied": attempt.applied_artifacts,
-        "extra_server_args_applied": attempt.extra_server_args_applied,
-        "extra_envs_applied": attempt.extra_envs_applied,
-        "dropped_env_overrides": deliverable.dropped_env_overrides,
-        "reason": "apply_only=True; benchmark skipped",
-        "workspace": str(attempt.output_root),
-    }
 
 
 def _refuse_unswitched_bridge(
@@ -225,7 +257,7 @@ class ApplyStageMixin:
     ) -> dict[str, Any] | None:
         """Setup replay, patch/artifact apply, pending_integrate sentinel.
 
-        Returns an early-exit result dict on failure/no-patches/already_present/apply_only,
+        Returns an early-exit result dict on failure/no-patches/already_present,
         or None to continue to bench+gate. Records mutations on the attempt.
         """
         shared_state = attempt.shared_state
@@ -261,7 +293,7 @@ class ApplyStageMixin:
         if not (deliverable.patch_paths or _changes_beyond_patches(attempt, deliverable)):
             if params.get("enablement_launch_only"):
                 # Launch-only mode: skip the no-patches early-return and fall through to bench.
-                output_root = runs_dir(self.session_dir, "integrate_patch", attempt.specialist_task_id)
+                output_root = runs_dir(self.session_dir, _ACTION, attempt.specialist_task_id)
                 output_root.mkdir(parents=True, exist_ok=True)
                 attempt.output_root = output_root
                 attempt.extra_envs_applied = dict(inherited_envs)
@@ -273,9 +305,7 @@ class ApplyStageMixin:
         if root_refusal is not None:
             return root_refusal
 
-        stash_refusal = self._begin_mutation(attempt, deliverable, params, extra, framework_root=framework_root)
-        if stash_refusal is not None:
-            return stash_refusal
+        self._begin_mutation(attempt, deliverable, params, extra, framework_root=framework_root)
 
         applied_refusal = await self._apply_deliverable(attempt, params, deliverable)
         if applied_refusal is not None:
@@ -288,8 +318,6 @@ class ApplyStageMixin:
         attempt.extra_envs_applied = {**inherited_envs, **deliverable.extra_envs}
         attempt.launch_controls = deliverable.launch_controls
         attempt.dropped_env_overrides = deliverable.dropped_env_overrides
-        if params.get("apply_only"):
-            return _applied_no_bench_result(attempt, deliverable)
         return None
 
     async def _apply_deliverable(
@@ -298,58 +326,24 @@ class ApplyStageMixin:
         params: dict[str, Any],
         deliverable: _Deliverable,
     ) -> dict[str, Any] | None:
-        """Apply the deliverable's patches and artifacts inside the open mutation window; a refusal on failure."""
-        shared_state = attempt.shared_state
-        recovery = attempt.pending["recovery"]
-        recovery_root = Path(recovery["root"])
-        recovery["phase"] = "ready"
-        if shared_state is not None:
-            shared_state.save(self.session_dir)
+        """Apply the deliverable's patches and artifacts inside the open change window; a refusal on failure.
 
-        # An artifact preimage has to describe the tree as this attempt found
-        # it, so it is taken before the patches run: a patch that creates the
-        # very file an artifact then overwrites would otherwise be recorded as
-        # pre-existing, and the recovery would leave it behind instead of
-        # deleting it. Nothing is installed here, so a failure leaves the tree
-        # exactly as the stash left it.
-        if deliverable.artifact_specs:
-            backup_errors = self._backup_artifacts(
-                deliverable.artifact_specs,
-                backup_root=recovery_root / "artifact_backups",
-            )
-            if backup_errors:
-                return _apply_failed(
-                    attempt,
-                    "artifact_backup_failed",
-                    deliverable.artifact_resolve_errors + backup_errors,
-                    artifacts_applied=[],
-                    workspace=str(attempt.output_root),
-                )
-            recovery["artifacts_prepared"] = True
-            if shared_state is not None:
-                shared_state.save(self.session_dir)
-
-        series = await _apply_patch_series(
-            attempt,
-            deliverable.patch_paths,
-            git_head=recovery["git_head"],
-            backup_root=recovery_root / "patch_backups",
-        )
-        ended = self._end_patch_series(attempt, params, deliverable, series)
-        if ended is not None:
-            return ended
+        The window keeps, per file, what the file held before the first write, so an artifact that overwrites a file
+        a patch of this attempt created is still taken back to nothing.
+        """
+        if deliverable.patch_paths:
+            series = await _apply_patch_series(attempt, deliverable.patch_paths)
+            ended = self._end_patch_series(attempt, params, deliverable, series)
+            if ended is not None:
+                return ended
 
         if deliverable.artifact_specs:
-            applied_artifacts, artifact_apply_errors = self._apply_artifacts(
-                deliverable.artifact_specs,
-                backup_root=recovery_root / "artifact_backups",
-            )
-            attempt.applied_artifacts = applied_artifacts
-            if artifact_apply_errors:
+            attempt.applied_artifacts, install_errors = _install_artifacts(attempt.window, deliverable.artifact_specs)
+            if install_errors:
                 return _apply_failed(
                     attempt,
                     "artifact_install_failed",
-                    deliverable.artifact_resolve_errors + artifact_apply_errors,
+                    deliverable.artifact_resolve_errors + install_errors,
                     artifacts_applied=[],
                     workspace=str(attempt.output_root),
                 )
@@ -417,57 +411,42 @@ class ApplyStageMixin:
         extra: dict[str, Any],
         *,
         framework_root: Path | None,
-    ) -> dict[str, Any] | None:
-        """Open this attempt's workspace and recovery evidence, then bank the operator's work.
+    ) -> None:
+        """Open this attempt's workspace and change window, then set the checkout's uncommitted work aside.
 
-        The sentinel and the recovery record are written before any framework tree
-        mutation; the Coordinator clears the sentinel after promoting the final result.
+        The window and the sentinel naming it are durable before any framework tree is written; the Coordinator
+        clears the sentinel after promoting the final result. The candidate is measured on the checkout's HEAD, so
+        work the operator left uncommitted is set aside through the window, which gives it back on every exit.
+
+        A window that cannot be opened, or a sentinel that cannot be saved, raises with no tree touched and no
+        sentinel left; uncommitted work that cannot be set aside raises with the window holding what was.
         """
         shared_state = attempt.shared_state
-        task_runs = runs_dir(self.session_dir, "integrate_patch", attempt.task_id)
+        task_runs = runs_dir(self.session_dir, _ACTION, attempt.task_id)
         output_root = Path(params.get("output_dir") or extra.get("workspace") or task_runs)
         output_root.mkdir(parents=True, exist_ok=True)
         attempt.output_root = output_root
-        git_head = ""
-        if framework_root is not None and _is_git_tree(framework_root):
-            git_head = _git_head_sha(framework_root)
-            if deliverable.patch_paths and not git_head:
-                # Patches on a git tree keep no per-file backups, so the recorded HEAD is their only way back.
-                raise OSError(f"cannot read the HEAD of {framework_root} to restore to")
-        task_runs.mkdir(parents=True, exist_ok=True)
-        recovery_root = Path(tempfile.mkdtemp(prefix="recovery-", dir=task_runs)).resolve()
-        recovery = new_recovery_record(framework_root, git_head=git_head, recovery_root=recovery_root)
-        attempt.pending = _pending_sentinel(attempt, deliverable, framework_root=framework_root, recovery=recovery)
+        window = open_window(self.session_dir, _ACTION, attempt.task_id)
+        attempt.pending = _pending_sentinel(
+            attempt, deliverable, framework_root=framework_root, recovery={"window": window.id}
+        )
         if shared_state is not None:
             shared_state.pending_integrate = attempt.pending
             try:
                 shared_state.save(self.session_dir)
-            except OSError:
-                log.exception("integrate_patch: failed to persist pending_integrate sentinel")
-
-        stash_state, stash_note = _git_stash_if_dirty(framework_root)
-        if stash_state == "failed":
-            recovery["phase"] = "restored"
-            log.error(
-                "integrate_patch: cannot stash user changes in %s: %s; aborting to avoid data loss",
-                framework_root,
-                stash_note,
-            )
-            return _apply_failed(
-                attempt,
-                "stash_failed",
-                f"refusing to proceed: user changes could not be stashed ({stash_note})",
-            )
-
-        # The stash is on the stack and the tree is about to be mutated, so
-        # ``__call__``'s undo has to be able to see both before anything writes.
+            except BaseException:
+                # No tree was written yet, and a sentinel that is not on disk may not outlive the window it names.
+                shared_state.pending_integrate = {}
+                attempt.pending = {}
+                window.undo()
+                raise
+        # ``__call__``'s undo has to be able to see the window before anything writes.
+        attempt.window = window
         attempt.framework_root = framework_root
-        if stash_state == "stashed":
-            cp = _run_git_cp(["-C", str(framework_root), "rev-parse", stash_note], timeout=30.0)
-            if cp is None or cp.returncode != 0:
-                raise OSError("cannot persist the exact pre-candidate stash identity")
-            recovery["stash_oid"] = cp.stdout.strip()
-        return None
+
+        checkout = checkout_of(framework_root) if framework_root is not None else None
+        if checkout is not None:
+            window.set_aside_uncommitted(checkout, exclude=(self.session_dir, output_root))
 
     def _end_patch_series(
         self,

@@ -18,7 +18,7 @@ from typing import Any, Callable, Mapping
 
 from hyperloom_common.git_safety import safe_directory_args
 from hyperloom_common.unified_diff import PatchOp, repo_relative_manifest
-from hyperloom.inference_optimizer.trace.task_progress import heartbeat_while_output_flows
+from hyperloom.rounds.task_progress import heartbeat_while_output_flows
 from hyperloom.orchestrator.kernel import apply_kernel_patch
 
 log = logging.getLogger(__name__)
@@ -99,9 +99,8 @@ def _maybe_apply_kernel_patch(
 ) -> HandlerResult:
     """Apply a kernel patch via the kernel-agent ``apply_kernel_patch`` tool.
 
-    Backs the apply up under the session's patches dir, where a multi-node
-    resume finds kept patches to restore, then delegates to the tool with
-    rebuild / dry-run / target options pulled from the payload.
+    Backs the apply up under the session's patches dir, then delegates to the
+    tool with rebuild / dry-run / target options pulled from the payload.
 
     Args:
         payload (dict): Request payload carrying ``patch_path`` plus
@@ -121,7 +120,8 @@ def _maybe_apply_kernel_patch(
             "status": "skipped",
             "reason": "missing patch_path or target_file/source_file",
         }
-    from hyperloom.inference_optimizer.session.session_paths import fs_safe_id, kernel_patch_backup_root
+    from hyperloom.inference_optimizer.session.session_paths import kernel_patch_backup_root
+    from hyperloom.common.path_segment import fs_safe_id
 
     kid = str(kernel_id or payload.get("kernel_id") or "")
     # Same fold as the integrate workspace: a fusion sibling keys this dir by its
@@ -343,8 +343,7 @@ async def _run_subprocess(
     def _run(on_output: Callable[[], None]) -> tuple[int, str, str]:
         """Run the command synchronously in a worker thread.
 
-        Copies the environment, routes GEAK GPU work to an Infera pod over SSH
-        in multi-node mode, and prepends the venv ``bin`` to ``PATH``. Launches
+        Copies the environment and prepends the venv ``bin`` to ``PATH``. Launches
         the child in its own POSIX session and, on timeout, reaps the whole
         process group so a hung grandchild dies with the wrapper. Mirrors
         ``subprocess.run``: captures stdout/stderr and re-raises
@@ -360,13 +359,8 @@ async def _run_subprocess(
             subprocess.TimeoutExpired: When the command exceeds ``timeout_sec``.
         """
         child_env = dict(base_env) if base_env is not None else os.environ.copy()
-        from ._multi_node_env import infera_ssh_env_from_state, is_multi_node
-        from ._subprocess_kill import RoundWatch, run_with_session_kill
+        from hyperloom.rounds.subprocess_kill import RoundWatch, run_with_session_kill
 
-        if is_multi_node():
-            ssh_env = infera_ssh_env_from_state()
-            if ssh_env:
-                child_env.update(ssh_env)
         child_env["PATH"] = f"/opt/venv/bin:{child_env.get('PATH', '')}"
         # The heartbeat around this call is only as honest as the child's
         # flushing: block-buffered on a pipe, it looks dead between flushes.

@@ -66,7 +66,6 @@ def test_success_report_includes_timing_and_effect_metrics() -> None:
         report.ForgeE2ERun(
             result_label="✅ Succeeded",
             max_hours="1.0",
-            max_iters="100",
             gpus="1",
             head_ref="ci/forge-e2e-path-gate",
             head_sha="f8fb6e2d",
@@ -93,7 +92,6 @@ def test_missing_logs_degrade_to_timing_only() -> None:
         report.ForgeE2ERun(
             result_label="❌ Failed",
             max_hours="1.0",
-            max_iters="100",
             gpus="1",
             head_ref="branch",
             head_sha="deadbeef",

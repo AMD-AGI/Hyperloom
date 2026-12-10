@@ -7,20 +7,19 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from pathlib import Path
 from typing import Any
 
 from hyperloom_common.fs_utils import read_text_nofollow
-from hyperloom.inference_optimizer.framework_paths import (
+from hyperloom.frameworks.framework_paths import (
     framework_apply_tree,
     resolve_framework_tree,
     resolve_kernel_search_roots,
     resolve_session_framework_root,
 )
 
+from hyperloom.frameworks.framework_registry import session_framework
 from ....specialists.patch_safety import resolve_patch_apply_root
-from ._nogit_patch import _is_within
 
 log = logging.getLogger(__name__)
 
@@ -239,10 +238,7 @@ def _resolve_framework_root(
     session_root = resolve_session_framework_root()
     if session_root and Path(session_root).is_dir():
         return Path(session_root)
-    framework = os.environ.get("FRAMEWORK", "")
-    if not framework:
-        return None
-    tree = framework_apply_tree(resolve_framework_tree(framework))
+    tree = framework_apply_tree(resolve_framework_tree(session_framework()))
     return tree.root if tree is not None else None
 
 
@@ -302,7 +298,7 @@ def _resolve_patch_paths(
             )
             continue
         resolved = p.resolve()
-        if not any(_is_within(resolved, root) for root in allowed_roots):
+        if not any(resolved.is_relative_to(root) for root in allowed_roots):
             log.warning(
                 "integrate_patch: patch %r resolves outside the specialist workspace (%s); dropping for safety",
                 c,

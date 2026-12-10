@@ -22,7 +22,7 @@ def _preflight_agentx_backend(args: argparse.Namespace) -> None:
     """Reject the combinations where AgentX labels work it did not do."""
     if not agentx_enabled():
         return
-    from hyperloom.inference_optimizer import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     framework = str(getattr(args, "framework", "") or "").strip().lower()
     if framework and framework_registry.is_scriptable(framework):

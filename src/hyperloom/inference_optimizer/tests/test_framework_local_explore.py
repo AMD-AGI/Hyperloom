@@ -435,7 +435,7 @@ def test_the_discovery_contract_names_every_framework_the_phase_keeps():
     """The phase drops any other spelling, so the agent has to be handed the closed vocabulary."""
     import re
 
-    from hyperloom.inference_optimizer import framework_registry
+    from hyperloom.frameworks import framework_registry
     from hyperloom.orchestrator.prompts.proposal_schemas import (
         UPSTREAM_CANDIDATE_CONTRACT,
         UPSTREAM_CANDIDATE_EXAMPLE,

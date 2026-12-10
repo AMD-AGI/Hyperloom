@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 import yaml
 
-from hyperloom.orchestrator.actions.executors.workload import _workload_envs as we
+from hyperloom.rounds.workload import workload_envs as we
 from hyperloom.orchestrator.state.base_launch import ServerBase
 
 # Env names that leak process state into the materialized YAML.
@@ -31,13 +31,10 @@ _LEAKY_ENV = (
     "MODEL_PATH",
     "INFERENCEX_PATH",
     "PORT",
-    "PROFILE_OSL",
-    "HYPERLOOM_PROFILE_MAX_ITERS",
-    "HYPERLOOM_PROFILE_DELAY_ITERS",
     "HYPERLOOM_PROFILE_MAX_STEPS_CAP",
     "INFERENCE_OPTIMIZER_SERVER_ARGS",
-    "XDIT_QUALITY_REF",
-    "XDIT_QUALITY_REF_WRITE",
+    "HYPERLOOM_QUALITY_REF",
+    "HYPERLOOM_QUALITY_REF_WRITE",
 )
 
 
@@ -121,6 +118,7 @@ def test_golden_sglang_baseline(monkeypatch, tmp_path):
         src,
         tmp_path / "out",
         launch=we.LaunchLayer(extra_server_args="--variant 4", args_mode="append"),
+        options=we.MaterializeOptions(shape=we.WorkloadShape()),
     )
     assert res.read_text(encoding="utf-8") == _GOLDEN_SGLANG_BASELINE
 
@@ -132,19 +130,18 @@ def test_golden_vllm(monkeypatch, tmp_path):
         src,
         tmp_path / "out",
         launch=we.LaunchLayer(extra_server_args="--max-num-seqs 256"),
+        options=we.MaterializeOptions(shape=we.WorkloadShape()),
     )
     assert res.read_text(encoding="utf-8") == _GOLDEN_VLLM
 
 
 def test_golden_profile_mode(monkeypatch, tmp_path):
     _isolate(monkeypatch)
-    monkeypatch.setenv("ISL", "1024")
-    monkeypatch.setenv("OSL", "1024")
-    monkeypatch.setenv("CONC", "64")
-    # PROFILE is read from benchmark.envs (YAML), not the process env: the loop that copies process env into envs does
-    # not include PROFILE.
+    # PROFILE is read from benchmark.envs (YAML), not the process env.
     src = _write(tmp_path / "profile.yaml", {"framework": "sglang", "model": "/models/foo", "envs": {"PROFILE": "1"}})
-    res = we.materialize_config_with_envs(src, tmp_path / "out")
+    res = we.materialize_config_with_envs(
+        src, tmp_path / "out", options=we.MaterializeOptions(shape=we.WorkloadShape(conc=64, isl=1024, osl=1024))
+    )
     assert res.read_text(encoding="utf-8") == _GOLDEN_PROFILE
 
 
@@ -160,6 +157,7 @@ def test_unset_env_wins_over_extra_envs_for_the_same_key(monkeypatch, tmp_path):
         src,
         tmp_path / "out",
         launch=we.LaunchLayer(extra_envs={"KEEP": "from_extra"}, unset_envs="KEEP"),
+        options=we.MaterializeOptions(shape=we.WorkloadShape()),
     )
     envs = yaml.safe_load(res.read_text())["benchmark"]["envs"]
     assert "KEEP" not in envs
@@ -174,6 +172,7 @@ def test_unset_env_dropped_when_not_in_extra_envs(monkeypatch, tmp_path):
         src,
         tmp_path / "out",
         launch=we.LaunchLayer(unset_envs="KEEP"),
+        options=we.MaterializeOptions(shape=we.WorkloadShape()),
     )
     envs = yaml.safe_load(res.read_text())["benchmark"]["envs"]
     assert "KEEP" not in envs
@@ -193,6 +192,7 @@ def _flydsl_env(monkeypatch, tmp_path, **kwargs):
         tmp_path / "cfg.yaml",
         {"framework": "vllm", "model": "/m", "envs": dict(kwargs.pop("yaml_envs", {}))},
     )
+    kwargs.setdefault("options", we.MaterializeOptions(shape=we.WorkloadShape()))
     res = we.materialize_config_with_envs(src, tmp_path / "out", **kwargs)
     return yaml.safe_load(res.read_text())["benchmark"]["envs"], str(root)
 
@@ -206,7 +206,9 @@ def test_an_ordinary_benchmark_is_not_given_the_flydsl_source_dirs(monkeypatch, 
 
 
 def test_the_run_that_applied_a_flydsl_patch_asks_for_the_source_dirs(monkeypatch, tmp_path):
-    envs, root = _flydsl_env(monkeypatch, tmp_path, options=we.MaterializeOptions(flydsl_source_dirs=True))
+    envs, root = _flydsl_env(
+        monkeypatch, tmp_path, options=we.MaterializeOptions(shape=we.WorkloadShape(), flydsl_source_dirs=True)
+    )
 
     # A host with its own FlyDSL install contributes further roots, so the configured one being named is what matters,
     # not the whole list.
@@ -220,7 +222,7 @@ def test_an_explicitly_configured_value_is_never_clobbered(monkeypatch, tmp_path
         monkeypatch,
         tmp_path,
         yaml_envs={"FLYDSL_EXTRA_SOURCE_DIRS": "/operator/yaml"},
-        options=we.MaterializeOptions(flydsl_source_dirs=True),
+        options=we.MaterializeOptions(shape=we.WorkloadShape(), flydsl_source_dirs=True),
     )
     assert from_yaml["FLYDSL_EXTRA_SOURCE_DIRS"] == "/operator/yaml"
 
@@ -228,7 +230,7 @@ def test_an_explicitly_configured_value_is_never_clobbered(monkeypatch, tmp_path
         monkeypatch,
         tmp_path / "second",
         launch=we.LaunchLayer(extra_envs={"FLYDSL_EXTRA_SOURCE_DIRS": "/operator/extra"}),
-        options=we.MaterializeOptions(flydsl_source_dirs=True),
+        options=we.MaterializeOptions(shape=we.WorkloadShape(), flydsl_source_dirs=True),
     )
     assert from_extra["FLYDSL_EXTRA_SOURCE_DIRS"] == "/operator/extra"
 
@@ -241,7 +243,7 @@ _LLAMACPP_BASE = "-ngl 99 -fa on -np 1 -c 32768 --jinja -md /models/mtp.gguf --s
 def _materialize_twice(monkeypatch, tmp_path, framework, base, round_args):
     _isolate(monkeypatch)
     src = _write(tmp_path / "cfg.yaml", {"framework": framework, "model": "/m", "envs": {}})
-    options = we.MaterializeOptions(server_base=ServerBase(args=base))
+    options = we.MaterializeOptions(shape=we.WorkloadShape(), server_base=ServerBase(args=base))
     baseline = we.materialize_config_with_envs(src, tmp_path / "baseline", options=options)
     rendered = we.materialize_config_with_envs(
         baseline, tmp_path / "round", launch=we.LaunchLayer(extra_server_args=round_args), options=options
@@ -259,9 +261,14 @@ def test_a_re_materialized_config_carries_the_session_base_once(monkeypatch, tmp
     base = "-tp 1 --trust-remote-code --max-num-seqs 64"
     monkeypatch.setattr(we, "session_server_base", lambda: ServerBase(args=base))
     src = _write(tmp_path / "cfg.yaml", {"framework": "vllm", "model": "/m", "envs": {}})
-    baseline = we.materialize_config_with_envs(src, tmp_path / "baseline")
+    baseline = we.materialize_config_with_envs(
+        src, tmp_path / "baseline", options=we.MaterializeOptions(shape=we.WorkloadShape())
+    )
     rendered = we.materialize_config_with_envs(
-        baseline, tmp_path / "round", launch=we.LaunchLayer(extra_server_args="--enable-prefix-caching")
+        baseline,
+        tmp_path / "round",
+        launch=we.LaunchLayer(extra_server_args="--enable-prefix-caching"),
+        options=we.MaterializeOptions(shape=we.WorkloadShape()),
     )
     envs = yaml.safe_load(rendered.read_text())["benchmark"]["envs"]
     assert envs["EXTRA_VLLM_ARGS"] == f"{base} --enable-prefix-caching"
@@ -277,6 +284,6 @@ def test_a_llamacpp_config_gets_no_flag_of_an_hf_loader(monkeypatch, tmp_path, m
         src,
         tmp_path,
         target=we.BenchmarkTarget(model_path=model),
-        options=we.MaterializeOptions(server_base=ServerBase(args=_LLAMACPP_BASE)),
+        options=we.MaterializeOptions(shape=we.WorkloadShape(), server_base=ServerBase(args=_LLAMACPP_BASE)),
     )
     assert yaml.safe_load(rendered.read_text())["benchmark"]["envs"]["EXTRA_LLAMACPP_ARGS"] == _LLAMACPP_BASE
