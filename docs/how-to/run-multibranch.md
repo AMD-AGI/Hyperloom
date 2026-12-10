@@ -367,15 +367,18 @@ other GEAK switch for a session.
   the result schema 2. The onboarding model writes GEAK's handoff for the branch's spec, and the install; MB writes
   that handoff to `hyperloom-mb/geak-handoff.json` in the checkout, with `accepted_flags` and `accepted_env` set to the
   launch the gate serves the branch's start commit with, `exp_root` set to `hyperloom-mb/geak` in the checkout, and
-  any `baseline_env_spec` or `launch_recipe` left out, since either lays a launch of its own under that seed. It runs
+  any `baseline_env_spec`, `launch_recipe`, `max_model_len` or `mem_fraction` left out: the first two lay a launch of
+  their own under that seed, and GEAK folds the other two into it as flags. It runs
   `python3 interface/run_e2e.py hyperloom-mb/geak-handoff.json hyperloom-mb/geak-result.json --timeout-s SECONDS`,
-  `SECONDS` being the time left to the branch's deadline when GEAK starts, a restart after a crash included, and at
-  least 1 (GEAK reads 0 or less as no budget and runs for its own default of 12 hours). Each
-  write of `geak-result.json` is a keep (GEAK writes it when its run ends, and may write it up to twice more to add
-  its knowledge-base receipts); the `accepted_config` (`flags`, and `env_map`) of a result of GEAK's own workflow
-  return (`result_source` `workflow_return`) is read as GEAK's whole launch, which grows from that seed, so only what
-  it changes of the served launch is imported. A checkout whose `run_e2e.py` declares another schema, or none, is
-  onboarded by the model alone, as any other source, with a WARNING naming what it declares.
+  `SECONDS` being the time left, when GEAK starts (a restart after a crash included), to the agent's deadline: the
+  branch's EXPLORE end less the margin the import of its last keep needs to be measured and judged in EXPLORE. It is
+  at least 1, as GEAK reads 0 or less as no budget and runs for its own default of 12 hours. Each new
+  `accepted_config` in `geak-result.json` is a keep: GEAK writes the result when its run ends, and may write it up to
+  twice more to add its knowledge-base receipts, which is the same keep. The `accepted_config` (`flags`, and `env_map`)
+  of a result of GEAK's own workflow return (`result_source` `workflow_return`) is read as GEAK's whole launch, which
+  grows from that seed, so only what it changes of the served launch is imported; a variable GEAK could not split,
+  which its `env_unparsed` lists, keeps the value it was served. A checkout whose `run_e2e.py` declares another schema,
+  or none, is onboarded by the model alone, as any other source, with a WARNING naming what it declares.
 - **Concurrency:** the agent's branch is one of `--max-branches`. With two or more slots GEAK runs while the
   specialists fill the others; with `--max-branches 1` only GEAK runs.
 - **Prerequisites:** at least twice `--tp` GPUs on the host, as GEAK's sandbox leases `--tp` cards for its own
@@ -398,12 +401,13 @@ other GEAK switch for a session.
   head has, if any, and the branch log names each one.
 - **A run cut by its time budget:** GEAK then writes its result with status `timeout`, salvaged from its run
   directory when its own recovery finds an accepted result there. Of a salvaged result (any `result_source` but
-  `workflow_return`, which the branch log's import line names) only the kernel tables its `env_map` loads are
-  imported, as additions, with the launch GEAK was started with: its `accepted_config` holds what the recovery could
+  `workflow_return`, which the branch log's import line names) only the kernel tables its `env_map` loads, other
+  than one at the value GEAK was served, are imported, as additions, with the launch GEAK was started with: its `accepted_config` holds what the recovery could
   find, often only what tuning added, which read as a whole launch would remove every served flag. What GEAK left in
-  its worktree and in the image's aiter tables goes in with it. A GEAK run that exits 0 while its result cannot be
-  read has those trees taken as its last keep, on the launch it was started with, and the branch log names the
-  file.
+  its worktree and in the image's aiter tables goes in with it. A `timeout` result with nothing salvaged holds no
+  `accepted_config`; GEAK exits 0 with it, and those trees are taken as its last keep, on the launch it was started
+  with, the branch log naming the file. An `error` result makes GEAK exit 1, a crash of the branch's agent, which is
+  restarted as any agent's crash is.
 
 ## Resuming a stopped session
 

@@ -247,21 +247,20 @@ it.
   value names a path in the agent's checkout or the branch's worktree, and
   that loads no kernel table the import carries, is now left out, keeping
   the value the branch head has, and named in the branch log, where it used
-  to go into the recipe naming a file no test has. A GEAK checkout whose `interface/run_e2e.py` declares result
-  schema 2 is now launched and read by MB itself: the onboarding model
-  writes only GEAK's handoff and install, MB seeds the handoff with the
-  launch the gate serves and its run directory in the checkout, runs
-  `run_e2e.py` with its result at `hyperloom-mb/geak-result.json` and the
-  time left to the branch's deadline, and reads each write of that result
-  as a keep and, for a result of GEAK's own workflow return, its
-  `accepted_config` as the launch (of a result GEAK salvaged when its
-  budget cut its run, only the kernel tables it loads); the model used to
-  pick the
-  keep file and the config source, differently from run to run, sometimes
-  one GEAK never wrote. Another schema is onboarded as before, with a
-  WARNING. See
-  [GEAK on an autonomous
-  branch](how-to/run-multibranch.md#geak-on-an-autonomous-branch).
+  to go into the recipe naming a file no test has. A GEAK checkout whose
+  `interface/run_e2e.py` declares result schema 2 is now launched and read
+  by MB itself: the onboarding model writes only GEAK's handoff and install,
+  MB seeds the handoff with the launch the gate serves and its run directory
+  in the checkout, leaves out the handoff fields that would lay another
+  launch under that seed, runs `run_e2e.py` with its result at
+  `hyperloom-mb/geak-result.json` and the time left to the agent's
+  deadline, and reads each new `accepted_config` of that result as a keep
+  and, for a result of GEAK's own workflow return, as the launch (of a
+  result GEAK salvaged when its budget cut its run, only the kernel tables
+  it loads); the model used to pick the keep file and the config source,
+  differently from run to run, sometimes one GEAK never wrote. Another
+  schema is onboarded as before, with a WARNING. See
+  [GEAK on an autonomous branch](how-to/run-multibranch.md#geak-on-an-autonomous-branch).
 
 - **`HYPERLOOM_SANDBOX_METADATA` adds the host's metadata to every sandbox
   create.** An optional host input, a JSON object of strings, added as it is
