@@ -94,7 +94,8 @@ async def _bench(tmp_path: Path, package: PackageBase) -> LocalBench:
     blobs = LocalBlobStore(layout.blobs)
     repo = GitExperimentRepo(layout.repo, blobs)
     toolbox = FakeToolbox(FakeToolboxConfig(image_digest=IMAGE, main_concurrency=(CONC,)), wiring=FakeWiring(repo=repo))
-    measured = MeasuredSession(FrozenBase(layout.toolbox / "base_launch.json", base_launch()), {}, repo, toolbox)
+    frozen = FrozenBase(layout.toolbox / "base_launch.json", base_launch())
+    measured = MeasuredSession(frozen, {}, repo, canonical=None, toolbox=toolbox)  # type: ignore[arg-type]
     setup = BenchSetup(layout, workload(str(package.path)), blobs, "", "", EarlyStopMode.SHADOW)
     return await LocalBench.on(measured, setup, AgentCommand("claude", "claude"), IMAGE)
 
