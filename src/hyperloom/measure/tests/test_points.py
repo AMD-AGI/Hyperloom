@@ -43,7 +43,7 @@ from hyperloom.measure.points import (
 from hyperloom.measure.points import _limit_agentx_capture, _seeded
 from hyperloom.measure.surface import SurfaceViolation
 from hyperloom.measure.tests._recipes import IMAGE, clear_workload_env, recipe_with, sha
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
+from hyperloom.rounds.workload.workload_envs import (
     BenchmarkTarget,
     LaunchLayer,
     WorkloadShape,
@@ -51,10 +51,10 @@ from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
     materialize_benchmark_config,
     materialize_config_with_envs,
 )
-from hyperloom.orchestrator.actions.executors._suite.config import suite_config
-from hyperloom.orchestrator.actions.executors.agentx_point import enable_profile
+from hyperloom.rounds.suite.config import suite_config
+from hyperloom.rounds.agentx_point import enable_profile
 from hyperloom.orchestrator.actions.executors.tests.test_suite_accuracy_round import _agentx_base
-from hyperloom.orchestrator.actions.executors.tests.test_suite_config import _settings
+from hyperloom.rounds.tests.test_suite_config import _settings
 from hyperloom.orchestrator.state.base_launch import server_base
 from hyperloom.orchestrator.state.tests._session_base import freeze_base
 from inference_suite.contracts import SourcePointLaunch

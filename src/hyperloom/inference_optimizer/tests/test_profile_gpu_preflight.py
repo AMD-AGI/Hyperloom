@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from hyperloom.orchestrator.actions.executors._aiter_jit import is_aiter_jit_registry_mismatch
+from hyperloom.rounds.aiter_jit import is_aiter_jit_registry_mismatch
 
 
 def test_compiled_registry_mismatch_is_not_a_cuda_graph_class():

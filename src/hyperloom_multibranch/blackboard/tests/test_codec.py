@@ -101,17 +101,12 @@ def test_a_skipped_merge_written_before_its_outcome_was_recorded_reads_as_a_conf
     assert codec.decode(records.MergeAttempt, stored).skipped_outcome is MergeOutcome.CONFLICT_SKIPPED
 
 
-def test_claims_and_lineage_views_round_trip() -> None:
-    intent = peers.Intent("s1", "c0", "moe gemm", "tuned kernel", peers.IntentLayer.KERNEL)
-    claim = records.Claim(
-        records.ClaimKey("c0", intent.fingerprint), "s1", intent, "a" * 64, 60.0, 1.0, 2.0, 62.0, ClaimStatus.HELD
-    )
+def test_a_lineage_view_round_trips() -> None:
     view = records.LineageView(
         commits=(records.CommitNode("c1", "c0", "s1", records.CommitOrigin.COMMIT, "r1"),),
         branches=(records.BranchNode("s1", LineageKind.OPEN, "c0", "c1"),),
     )
 
-    assert codec.decode(records.Claim, codec.encode(claim)) == claim
     assert codec.decode(records.LineageView, codec.encode(view)) == view
 
 

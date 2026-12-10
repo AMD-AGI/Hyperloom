@@ -77,18 +77,23 @@ the line's keys to PATH as JSON. Every command but ``hosted run`` and ``review``
 its environment leaves unset from the checkout's ``.env`` and the kernel-agent env file install.sh wrote, if there is
 one, as ``hyperloom optimize`` does
 (:func:`~hyperloom_multibranch.scheduling.session_environment.load_operator_env`). The environment and the peers a
-session needs are checked before anything is created, so a missing one fails the command without leaving a session
-directory behind: LLM credentials ``hyperloom optimize`` refuses, and for roles that run on Claude a gateway whose model
+session needs are checked before the session directory is created (a session on this machine's cards may by then have
+made the two workspace directories it takes by default, named below, and they stay), so a missing one fails the command
+without leaving a session directory behind: LLM credentials ``hyperloom optimize`` refuses, and for roles that run on
+Claude a gateway whose model
 catalog cannot be read or does not list their model, are refused, except by ``conc-sweep``, which calls no LLM; the
 Recipe KB that PRELUDE reads warm-start leads from and CLOSE writes the final recipe back to is the KB Store's when
 ``KB_STORE_URL`` and ``KB_STORE_TOKEN`` are both set, one alone being refused, and without them the local one in
 ``multibranch`` under the local knowledge root (``KNOWLEDGE_LOCAL_ROOT``, else ``$USER_DATA_PATH/knowledge``), which
 must be writable, or none for a hosted session; ``--degraded-kb``, which ``run`` and ``final-only`` take, gives the
 session none and reads none of these, and ``conc-sweep`` reads none at all; the RSI archive ``HYPERLOOM_RSI_ARCHIVE``
-names must be set and a writable directory (no path is assumed: each deployment names its own shared folder); a
-session's runners read the inference_suite staging from ``HYPERLOOM_RUNNER_CACHE``, this host's directory of the runner
-cache, which a session measured in hosted sandboxes must set and one on this machine's cards takes as ``/runner-cache``
-when unset and publishes the staging into once the session directory exists; the image the session runs on is named
+names must be a writable directory, which a session measured on this machine's cards takes, when it is unset, as
+``rsi-archive`` in its workspace, made when missing, and one measured in hosted sandboxes must set (a deployment names
+its shared folder), and a command over an existing session, run with it unset, takes the one that session's manifest
+records; a session's runners read the inference_suite staging from ``HYPERLOOM_RUNNER_CACHE``, this host's
+directory of the runner cache, which must be writable, which a session measured in hosted sandboxes must set and one on
+this machine's cards takes as ``runner-cache`` in its workspace when unset, made when missing, and publishes the
+staging into once the session directory exists; the image the session runs on is named
 by both ``HYPERLOOM_ACTIVE_IMAGE_REF`` and ``HYPERLOOM_ACTIVE_IMAGE_DIGEST``, one of them alone is refused, and a
 session on this machine's cards given neither runs on the identity of its software stack, which must be probed in full
 (:mod:`~hyperloom_multibranch.scheduling.session_image`), while a hosted one is refused; the application's
@@ -124,7 +129,7 @@ also what its exit code says: a session that did not run its course stays a fail
 session that was killed with its machine wrote no report at all; it ends for ``killed``, and so fails too. The
 search tree the session's own CLOSE archived is left as it was. It is refused with exit code 2, having written
 nothing, when the directory is no session that ran, was written by another tree than this one, committed no
-root or already chose in FINAL, and with exit code 3, having written nothing, when the session is still
+root or already chose in FINAL, and with exit code 3, having written nothing in it, when the session is still
 running -- any process ``MB-pids.jsonl`` records, the scheduler included, still alive in this environment -- or
 another run over it holds its lock file.
 ``run --resume SESSION_DIR`` continues such a session on its manifest's settings and no option but ``-v``,
@@ -234,6 +239,7 @@ from hyperloom_multibranch.scheduling.session_environment import (
     EnvironmentIncomplete,
     hosted_runner_cache,
     load_operator_env,
+    name_local_storage,
     recipe_kb_from_env,
     recipe_kb_or_local,
     require_llm_access,
@@ -765,7 +771,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "review":
         return review.main(args)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format=LOG_FORMAT)
-    persisted = grant = swept = None
+    persisted = grant = swept = pinned = None
     try:
         load_operator_env()
         if args.command == CONC_SWEEP_COMMAND:
@@ -800,7 +806,9 @@ def main(argv: list[str] | None = None) -> int:
     kb: _RecipeKbOverride = {"recipe_kb": _no_recipe_kb} if args.degraded_kb else {}
     try:
         taken_up = swept if persisted is None else persisted.layout
-        pinned = None if grant is not None else pin_local_image(settings.workload.framework, taken_up)
+        if grant is None:
+            pinned = pin_local_image(settings.workload.framework, taken_up)
+            name_local_storage(os.environ, workspace_root(), taken_up)
         if swept is not None:
             ready = ready_session(settings.workload, load_peers, recipe_kb=_swept_recipe_kb)
             return conc_sweep(swept, settings, ready, announce=announce)

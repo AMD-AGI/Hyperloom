@@ -86,8 +86,9 @@ Nothing else is compared, so these are not refused:
 
 * A session measured under other measurement semantics whose database this
   release could have written is admitted, and new candidates are graded against
-  the baseline and the KEEPs the earlier tree measured. 1.2.0 and this release
-  measure alike.
+  the baseline and the KEEPs the earlier tree measured. A session 1.2.x
+  measured is one: see
+  [the accuracy eval runs after the measured bench](#required-the-accuracy-eval-runs-after-the-measured-bench).
 * A `state.json` another tree wrote beside such a database loads with the keys
   this release does not know dropped.
 
@@ -238,6 +239,72 @@ Importing a removed name fails with `ImportError`.
   and its manifest fingerprint's `sockets` (in `session_breakdown.json`) is
   always empty.
 
+### Required: the accuracy eval runs after the measured bench
+
+On a single node, `hyperloom optimize` tests a served fixed workload that is
+not profiled in two rounds on one server: a bench that boots the server and is
+discarded, then the measured bench, which the accuracy eval follows. In 1.2.x
+the eval ran in the discarded round. This holds for a baseline, a PRELUDE warm
+replay, the KERNEL stack validation and integrate re-baseline, the FRAMEWORK
+integrate bench, an EXPLORE variant and a specialist's rebench. AgentX,
+scriptable and profiled rounds run the rounds they ran.
+
+* **Throughput shifts once.** Do not resume a session started on an earlier
+  build, and do not compare sessions, reports or Recipe KB records taken
+  before and after the upgrade.
+* A baseline, a KERNEL stack validation or a KERNEL integrate re-baseline
+  whose eval fails or is stopped after the measured bench keeps its bench: the
+  result is `succeeded`, carries `accuracy_stage` (`status: failed`) and
+  `post_measure_accuracy_failed`, and has no `accuracy`. A baseline is then
+  ruled as one without a score (next section) unless the session clock stopped
+  the eval. An EXPLORE variant, a FRAMEWORK integrate bench or a specialist's
+  rebench whose eval fails is a failed variant, `error_class: eval_failed`,
+  and is not kept, with or without an accuracy reference. A warm replay
+  without its score fails and is rolled back, also when the budget or the
+  clock keeps its measured round from finishing (`session_time_exhausted`).
+* The KERNEL integrate re-baseline evaluates every candidate, so each costs
+  one more eval. It writes no `accuracy_round/` and no longer reads
+  `defer_accuracy_until_after_measure`, `post_measure_accuracy_min_tput` and
+  `post_measure_accuracy_keep_policy`. A candidate whose measured round the
+  budget refuses or the clock stops ends `NEEDS_REVIEW` with
+  `session_time_exhausted`.
+* Drop `INFERENCE_OPTIMIZER_RUN_GRID_WARMUP` from your launches: it is no
+  longer read (`0` made the integrate bench one round on a cold server). An
+  `explore` task's `baseline_double_run` parameter is no longer read, and the
+  error class `warmup_yaml_build_error` no longer occurs.
+* `python -m hyperloom.orchestrator.specialists.rebench` takes about two
+  benches of wall time; `output_throughput` is the second bench's, and
+  `warnings` gains `run_grid_warmup_discarded_first` and
+  `warmup_round_tput:<value>`. Flags and result keys are unchanged.
+* `baseline_lifecycle.yaml` and a variant's `warmup_round/config.yaml` are no
+  longer written, and a variant's `config.yaml` carries no `server_lifecycle`
+  block or picked `PORT`: read `config.yaml` in a round's run directory
+  (`suite_run_<n>/`) instead. An EXPLORE variant's eval results lie under
+  `vNN_<name>/variant_00_<name>/`, no longer under `vNN_<name>/warmup_round/`.
+* In `state.json`, `baseline_runtime_sec` and
+  `baseline_post_ready_runtime_sec` no longer include the eval and
+  `baseline_warm_runtime_sec` now does; do not compare them across the
+  upgrade. `priced_by` reads `warmup_post_ready` where it read
+  `warmup_post_ready_less_eval`. In `session_breakdown.json`, a baseline has
+  no round row labelled `accuracy`; its `measure` row carries the eval.
+
+### Required: a baseline takes its accuracy from its own attempt
+
+A genuine baseline whose own attempt left no usable score no longer continues
+on a score found under another attempt of the session. With `--enablement
+eval` or `all` it is recorded as an eval failure and not promoted; otherwise
+the run stops with `stop_reason: baseline_accuracy_failed`. Fix the failure
+the stop line names, then start the session again. A native AgentX baseline
+whose accuracy round did not run is ruled the same way.
+
+* `baseline_accuracy_salvaged_from_sibling_attempt` no longer appears in
+  `nonfatal_warnings`.
+* A warm replay is judged on the score its result carries: `eval_ran` in
+  `warm_replay_outcome` is `true` exactly when there is one.
+* `baseline_accuracy` and its digest in `state.json` are written when a
+  baseline is promoted, not when it is measured. A promoted baseline that
+  scored nothing leaves the reference as it was.
+
 ### Required: `hyperloom-multibranch` reads `.env` and checks the LLM credentials and model
 
 Every `hyperloom-multibranch` command but `hosted run` and `review` now takes
@@ -258,6 +325,51 @@ means with no credential in the environment no longer starts one; and, when
 its roles run on Claude, when the gateway's model catalog does not list
 `CLAUDE_MODEL` or cannot be read. Set the credentials in the shell or `.env`,
 and `CLAUDE_MODEL` to a model the gateway lists.
+
+### Recommended: name the RSI archive a local multi-branch session should use
+
+A `hyperloom-multibranch` session measured on the host's own cards no longer
+refuses to start without `HYPERLOOM_RSI_ARCHIVE`: unset, it uses `rsi-archive`
+in the workspace (`USER_DATA_PATH`), made when missing, so its sessions learn
+only from the sessions of that workspace. Keep exporting it to share one
+archive across workspaces; a named directory that does not exist is still
+refused, and a hosted session still requires it.
+
+A session now records the archive it uses in `MB-manifest.json`
+(`rsi_archive`). A `run --resume`, `final-only` or `conc-sweep` of it that
+leaves the variable unset was refused and now takes the recorded archive,
+wherever it is run from; a recorded archive that was moved or removed is
+refused, so name the archive in the variable then. A leg that names another
+archive than the recorded one takes it and logs a warning: unless that archive
+already holds the session's tree, its CLOSE archives the tree there and runs
+the knowledge steps, again when an earlier CLOSE ran them on the recorded
+one. A session an earlier release wrote records none. `run --resume` and
+`final-only` are refused over it whatever is named
+([finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading));
+a `conc-sweep` over it that leaves the variable unset is refused as before, so
+keep naming the archive that session used.
+
+### Required: a local multi-branch session's runner cache is the workspace's own, and must be writable
+
+Unset, the runner cache of a `hyperloom-multibranch` session measured on the
+host's own cards is now `runner-cache` in the workspace (`USER_DATA_PATH`)
+rather than `/runner-cache`. A host that kept the staging in `/runner-cache`
+sets `HYPERLOOM_RUNNER_CACHE=/runner-cache`, or lets the next session publish
+it again in the workspace. That fetches it once more: a session that cannot
+fetch it fails when it publishes. The model's own long-context prompt set is
+staged again in the workspace's cache as well. A set `HYPERLOOM_LONG_CONTEXT`
+names is only read: one built into `/runner-cache` is not found in the
+workspace's cache, and the session stops when it builds its toolbox, saying
+that the set is not staged. Set `HYPERLOOM_RUNNER_CACHE=/runner-cache` for
+such a set, or build it into the new cache.
+
+Named or not, the directory is made when missing and checked for a write, by
+creating and removing a file in it, before the session directory is created;
+the command exits 1 naming the variable when it cannot be made, with the
+error the make met, or written. Before, the cache was not checked when the
+session started: a session whose named cache already held the staging ran
+even where its account could not write the cache. Give the account write
+access to the cache, or leave the variable unset.
 
 ### Required: the preflight modules moved out of `hyperloom.inference_optimizer.cli`
 
@@ -338,7 +450,7 @@ installs or runs it unless asked to.
   and a test record no longer gets the `profile_patch_not_laid` note.
 * **Only the latest framework versions are supported for profiling**: those the
   [compatibility matrix](https://rocm.docs.amd.com/projects/hyperloom/en/latest/compatibility.html)
-  recommends (SGLang 1.0.0, vLLM 0.34.0, ATOM at its pinned commit). On an
+  recommends (SGLang 1.0.0, vLLM 0.35.0, ATOM at its pinned commit). On an
   older version that lacks the step annotations or capture traces the digest
   reads, the digest covers less of the trace and warns.
 * **xDiT profiles are digested in one window.** xDiT annotates no serving
@@ -409,6 +521,112 @@ installs or runs it unless asked to.
   [the dispositions](session-breakdown.md) for the analysis keys it no longer
   writes.
 
+### Recommended: drop the EXPLORE pre-filter settings
+
+The opt-in EXPLORE pre-filters are removed: the cross-session measurement
+store, the InferaSim projection, the recording of measured anchors and the
+anchor harvest. A session that set none of their switches is unchanged, except
+that its explore result no longer carries `projection`. These variables are no
+longer read and are silently ignored, so drop them:
+
+* `HYPERLOOM_MEASUREMENT_STORE` and `HYPERLOOM_MEASUREMENT_MAX_AGE_DAYS`;
+* `HYPERLOOM_EXPLORE_PROJECTION`, `HYPERLOOM_EXPLORE_PROJECTION_MARGIN_PCT`,
+  `HYPERLOOM_EXPLORE_PROJECTION_CALIBRATED_MARGIN_PCT` and
+  `HYPERLOOM_EXPLORE_PROJECTION_TOP_K`;
+* `HYPERLOOM_INFERASIM_ROOT`, `HYPERLOOM_INFERASIM_MODE`,
+  `HYPERLOOM_INFERASIM_ESTIMATOR`, `HYPERLOOM_INFERASIM_MODEL`,
+  `HYPERLOOM_INFERASIM_WORKLOAD`, `HYPERLOOM_INFERASIM_GPU_ARCH`,
+  `HYPERLOOM_INFERASIM_HBM_GB` and `HYPERLOOM_INFERASIM_SERVING_MODEL`;
+* `HYPERLOOM_INFERASIM_ANCHOR_STORE`, `HYPERLOOM_INFERASIM_ANCHOR`,
+  `HYPERLOOM_INFERASIM_ANCHOR_SCALING`, `HYPERLOOM_INFERASIM_HARVEST`,
+  `HYPERLOOM_INFERASIM_HARVEST_PYTHON`, `HYPERLOOM_INFERASIM_HARVEST_GPUS` and
+  `HYPERLOOM_INFERASIM_HARVEST_TIMEOUT_SEC`.
+
+A session that had set a switch now benchmarks every variant: the
+`skipped_dup` reasons `measured_revert_before`, `projection_decisively_slower`
+and `projection_outranked` no longer occur. A round writes no `_projection/`
+or `_anchor_spec/` directory, and the measurement-store and anchor-store
+directories are no longer read or written; what they hold can be deleted.
+
+Drop the `inferasim` extra from install commands. The wheel no longer ships
+`hyperloom/inference_optimizer/assets/inferasim/inferasim_workload.yaml`.
+
+### Recommended: a candidate change is written, kept and reverted without a stash or a reset
+
+`integrate_patch`, a PRELUDE warm replay's recipe patches and the kernel
+Controller's integration no longer run `git stash`, `git reset --hard`,
+`git clean` or `git apply -R` in a framework tree. Each records what every
+file held under `runtime/change_windows/<id>/` in the session and reverts by
+restoring those files.
+
+* `git` must be on `PATH` on every host, also for a tree without a checkout.
+* A session that an earlier build stopped with a pending integration or warm
+  replay does not resume (`patch_recovery_incomplete`,
+  `warm_replay_rollback_failed`): finish it under the build that started it.
+* A REVERT removes the files a candidate created that git ignores. Earlier
+  builds left them for later rounds to measure, so check such a session's
+  tree before comparing its numbers.
+* Uncommitted work in a checkout is set aside for the measurement and given
+  back after a REVERT, a cancelled round and a resume after a kill, the index
+  included; no `hyperloom-auto-stash` stash entry is made. After a KEEP it
+  goes back on top of the kept commit. Work that does not merge with the KEEP
+  ends the task `integrate_restore_incomplete` and stops the session with
+  `patch_recovery_incomplete`; `recovery_errors` names the file and the copy
+  kept of it, and `hyperloom optimize --resume` takes the KEEP back.
+* A KEEP commit holds exactly the kept files and runs no hook, signing
+  program or clean filter. A kept file git ignores stays in the tree
+  uncommitted and the KEEP stands (it ended `keep_commit_failed`).
+* A tree inside a repository that does not track it, and a repository without
+  a commit, get no KEEP commit and the enclosing repository is not touched;
+  the KEEP's source layer records `is_git: false` and an empty `base_sha`.
+* Controller integration: a patch the repository already holds ends
+  `skipped_already_present` without an E2E round, and
+  `skipped_dirty_worktree` also covers an untracked file the patch edits.
+* A kill at any point is rolled back by the resume
+  (`rolled_back_pending_integrate`, `undid_open_change_window` in its
+  report). A change that cannot be undone is reported as
+  `change_window_undo_failed` and stops the resume with
+  `patch_recovery_incomplete`. In the report, `tree_replaced` is a list of
+  roots and `unrestored_stash_oid` becomes `unrestored_operator_files`.
+* A warm replay whose required patch does not apply ends
+  `required_patch_failed` and the session goes on; it stopped with
+  `warm_replay_rollback_failed`.
+* `apply_only` on an `integrate_patch` task is ignored: the task is benched
+  and graded, and the status `applied_no_bench` no longer occurs.
+* `state.json`: `pending_integrate.recovery` is `{"window": "<id>"}`;
+  `warm_replay_pending` gains `recipe_window` and loses the `recipe_patch_*`
+  keys and `recipe_overlays_committed`.
+* Results: `stash_failed`, `artifact_backup_failed`,
+  `retry_feedback[].rejected_hunks`, `warm_patch_trees`, `warm_patch_pre_sha`,
+  `warm_patch_target`, `warm_patch_snapshot_manifest` and
+  `warm_kernel_rolled_back` no longer occur, and
+  `runs/integrate_patch/<task>/recovery-*/` is no longer written.
+
+### Recommended: the round library is `hyperloom.rounds`
+
+The modules that run one benchmark round moved from
+`hyperloom.orchestrator.actions` to `hyperloom.rounds`. No flag, environment
+variable, artifact, persisted key or log message changes.
+
+* A log line of one of these modules names the logger
+  `hyperloom.rounds.<module>` instead of
+  `hyperloom.orchestrator.actions.executors._<module>`: change a log filter
+  that matches the old names.
+* Out-of-tree Python that imports one of these modules fails with
+  `ModuleNotFoundError`, and `hyperloom.orchestrator.actions.executors` no
+  longer re-exports their names. Import each name from its module:
+
+  | 1.2.0 module under `hyperloom.orchestrator.actions` | Now under `hyperloom.rounds` |
+  |---|---|
+  | `cancel_channel`, `stop_attribution` | same names |
+  | `executors.agentx_point`, `executors.benchmark_config`, `executors.benchmark_result` | same names |
+  | `executors._accuracy_gate`, `_aiter_jit`, `_aiter_serving_once`, `_benchmark_interpreter`, `_failed_step`, `_git`, `_profile_setup`, `_round_folder`, `_spec_decode_context_copy`, `_spec_decode_pin`, `_subprocess_kill` | same names without the underscore |
+  | `executors._gpu_metrics`, `_gpu_pin`, `_gpu_power` | `gpu.gpu_metrics`, `gpu.gpu_pin`, `gpu.gpu_power` |
+  | `executors._grid_base`, `_grid_runner` | `grid.grid_base`, `grid.grid_runner` |
+  | `executors._server_argv`, `_server_lifecycle` | `serving.server_argv`, `serving.server_lifecycle` |
+  | `executors._agentx_checkpoint`, `_agentx_prefix_cache`, `_benchmark_runtime`, `_launch_evidence`, `_workload_envs` | `workload.` and the same names without the underscore |
+  | `executors._suite.config`, `executors._suite.rounds` | `suite.config`, `suite.rounds` |
+  | `failure_evidence` (was under `hyperloom.orchestrator.state`) | same name |
 ### Recommended: drop `HYPERLOOM_SHORT_PROMPTS`; the short-prompt consistency check is removed
 
 No test runs the short-prompt check any more. What it wrote is gone, and
@@ -507,8 +725,6 @@ the default.
 | `AITER_LOG_TUNED_CONFIG` (Forge GEMM-tune demand parse) | off | any value but blank and `0` meant on | any off value means off; an unrecognised one too |
 | `HYPERLOOM_VLLM_IMAGE_SOURCE` | off | only `1` turned it on | any on value turns it on; an unrecognised value is refused |
 | `HYPERLOOM_QUANT_STRICT_VALIDATION` | on | `off` and any unrecognised value meant on | `off` turns it off; an unrecognised value is refused |
-| `HYPERLOOM_EXPLORE_PROJECTION` | off | an unrecognised value meant off | an unrecognised value is refused |
-| `HYPERLOOM_INFERASIM_HARVEST` | on | blank and any unrecognised value meant on | blank turns it off; an unrecognised value is refused |
 | `HYPERLOOM_TRACELENS_REPORT` and `HYPERLOOM_COLLECTIVE_ALLOW_INFERRED_SHAPES` | off | an unrecognised value meant off | an unrecognised value is refused |
 | `INFERENCE_OPTIMIZER_REQUIRE_KERNEL_ACCURACY` and `HYPERLOOM_GPU_POWER_SAMPLING` | on | an unrecognised value meant on | an unrecognised value is refused |
 
@@ -536,9 +752,7 @@ a blank number means the default. Check the launchers and environment files that
   a bad value stops the command at start).
 * `TP`, `EP`, `CONC`, `ISL`, `OSL`, `MAX_MODEL_LEN` and `RANDOM_RANGE_RATIO` wherever the launch shape or a fallback
   reads them (a negative pin is refused; `0` still means unset).
-* `HYPERLOOM_KERNEL_OPT_GATE_TOP_N`, `HYPERLOOM_INFERASIM_HARVEST_{GPUS,TIMEOUT_SEC}`,
-  `HYPERLOOM_MEASUREMENT_MAX_AGE_DAYS`, `CU_NUM` (prewarm), `HYPERLOOM_EXPLORE_PROJECTION_TOP_K` (negative refused) and
-  the two `HYPERLOOM_EXPLORE_PROJECTION_*MARGIN_PCT` (non-positive refused, no longer defaulted).
+* `HYPERLOOM_KERNEL_OPT_GATE_TOP_N` and `CU_NUM` (prewarm).
 
 ### Required: a session's workload, topology and model come from its flags and state
 
@@ -781,6 +995,61 @@ and the helpers only the dashboard called: `direction_occupancy` and
 `hypothesis_ledger` in `hyperloom_multibranch.blackboard.rsi.analysis`, and
 `PENDING_CONFIRM_HOLD` in `hyperloom_multibranch.blackboard.rsi.frontier`.
 
+### Required: multi-branch blackboard names nothing uses are removed
+
+Nothing inside Hyperloom uses any of these any more, and no session file
+changes. Reading a removed attribute fails with `AttributeError`, importing a
+removed name with `ImportError`, and passing a removed field with
+`TypeError`. Every name is under `hyperloom_multibranch`.
+
+- `blackboard.LocalBlackboard.lineage()`, `manifest_fingerprints()` and
+  `learnings()`, with `ProgressQuery.lineage`,
+  `SessionRecords.manifest_fingerprints` and `LearningStore.learnings` in
+  `contracts.blackboard.interfaces`: read `lineage`, `fingerprints` and
+  `learnings` off `await blackboard.snapshot()`. `learnings` there holds
+  every branch's; `learnings(branch=...)` kept one branch's, so filter on
+  `record.learning.branch`.
+- `LocalBlackboard.current_plan()` and `BranchLogStore.current_plan`: read
+  `branch_log(branch)` and take the last `PLAN` entry no other entry
+  supersedes.
+- `blackboard.rsi.frontier.FrontierScoring.lineage()`: read the lineage off
+  the blackboard's snapshot.
+- In `blackboard.rsi.archive`, `TreeBranch.as_of`, `tests_by`,
+  `final_gain_pct`, `spent_times`, `judged_by`, `ended_by` and `settled_by`,
+  and `SearchTree.as_of`: read the branch's `commits` and its `test_times`,
+  `measured_times`, `judged_times`, `ended_times` and `settled_times`.
+  `final_gain_pct` was `gain_at(math.inf)`; `tests_by(t)`, `judged_by(t)`,
+  `ended_by(t)` and `settled_by(t)` counted the entries of `test_times`,
+  `judged_times`, `ended_times` and `settled_times` no later than `t`, the
+  last three giving `None` for a tuple that is `None`; `spent_times` was
+  `measured_times`, else `test_times`; and `as_of(t)` gave the branch, or the
+  tree's branches opened by then, with the commits and tests no later than
+  `t`.
+  `blackboard.rsi.frontier.is_young` counts `settled_times` alone: for a tree
+  archived before they were kept it counts none, where it used to fall back
+  to the ended tests, the judged tests and the window. The `tests` component
+  of `trend_estimate` and `score_at` counts `measured_times` alone, where it
+  fell back to `test_times`. A session scores only its own tree, which has
+  both.
+- `blackboard.rsi.menu.DirectionMenu.items` and `lines`: read `settings` and
+  `code`, or `lists`, and each item's `lines()`. `lines` gave a menu whose
+  `control` is set no line, so check `control` first.
+- `blackboard.rsi.session.KnowledgeClose.document()`: encode each step of
+  `steps()` with `blackboard.codec.encode`.
+- `blackboard.rsi.family_stats.Discrimination.tells_apart`: it was true when
+  `family_auc` and `layer_auc` are both set and the first is the larger.
+- `blackboard.rsi.playbook.PlaybookChoice.render()`: use
+  `PlaybookPlay(choice).render()`.
+- `blackboard.rsi.learning_eval.BranchTest.intent` and `ended`: a
+  `BranchTest` is `(at, committed, change, families)`.
+- `blackboard.rsi.stranded.FAILED`: use
+  `contracts.blackboard.vocab.FAILED_MERGES`.
+- `blackboard.learning_search.learning_family(record, snapshot)`: call
+  `family_of_learning(record.learning, snapshot.records, snapshot.intents)`.
+- `blackboard.knowledge.warm_start.WarmLead.render()` and
+  `blackboard.knowledge.reference_leads.ReferenceLead.render()`: use
+  `describe()`, the same text without the leading `- `.
+
 ### Recommended: hosted runners are served the compiled-code cache
 
 A hosted multi-branch session with `HYPERLOOM_JIT_STORE` set now serves the
@@ -802,6 +1071,21 @@ sets `AITER_JIT_DIR` itself, say). To deploy:
    step 1: a runner on the previous release that loses the variable builds
    cold and refuses `csrc` patches. See
    [the hosted guide](../how-to/hosted-multibranch-new-cluster.md).
+
+### Required: a rule pack of your own names ATOM's repository
+
+`upstream_pr_search` now also searches the pull requests of ROCm/ATOM. The
+shipped rule pack moves from version 29 to 30 and names `atom` under
+`upstream_pr_repos`, mapped to `ROCm/ATOM`. A rule pack named by
+`HYPERLOOM_RULE_PACK` that does not name it fails every import of
+`hyperloom.common.outside_facts`:
+
+```text
+hyperloom.common.outside_facts.rule_pack.RulePackError: rule pack PATH: entry 'upstream_pr_repos': has no name for the role(s) ['atom'], which the code reads
+```
+
+Add `atom: ROCm/ATOM` under `upstream_pr_repos` in your pack, or start again
+from the shipped one.
 
 ### Recommended: drop variables Hyperloom no longer reads
 

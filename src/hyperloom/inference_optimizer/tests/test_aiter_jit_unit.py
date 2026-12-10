@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors import _aiter_jit as aj
+from hyperloom.rounds import aiter_jit as aj
 
 #: ``rocminfo``'s reader itself, and the card it caches once read: the fixture below puts an unknown card in place of the
 #: second for every test.

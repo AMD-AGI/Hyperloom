@@ -23,7 +23,7 @@ from hyperloom_common.coerce import to_str_list
 from hyperloom.common.launch_log_evidence import launch_flag_setting_name
 from hyperloom.inference_optimizer.framework_registry import server_args_env_name
 
-from ..serving._server_argv import config_point, config_server_argv
+from hyperloom.rounds.serving.server_argv import config_point, config_server_argv
 
 
 def config_envs(config_path: Path) -> dict[str, str]:

@@ -13,8 +13,9 @@ from typing import Any
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors.candidate_builds import TreeBuild, TreeBuildStatus
+from hyperloom.rounds.candidate_builds import TreeBuild, TreeBuildStatus
 from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
+from hyperloom.orchestrator.delivery.change import open_window
 from hyperloom.orchestrator.state.shared_state import SharedState
 
 PATCH = """\
@@ -49,12 +50,10 @@ class Run:
     builds: FakeBuilds
 
 
-async def _integrate(
-    tmp_path: Path, answer: TreeBuild, *, verdict: str = "kept", apply_only: bool = False, root: Path | None = None
-) -> Run:
+async def _integrate(tmp_path: Path, answer: TreeBuild, *, verdict: str = "kept", root: Path | None = None) -> Run:
     checkout = tmp_path / "llama.cpp"
     (checkout / "ggml").mkdir(parents=True)
-    (checkout / "ggml" / "a.c").write_text("int a = 2;\n")
+    (checkout / "ggml" / "a.c").write_text("int a;\n")
     patch = tmp_path / "001.patch"
     patch.write_text(PATCH)
     builds = FakeBuilds(checkout, answer)
@@ -68,8 +67,9 @@ async def _integrate(
     async def _apply(attempt, params, extra):
         attempt.framework_root = root or checkout
         attempt.output_root = tmp_path / "run"
+        attempt.window = open_window(tmp_path / "session", "integrate_patch", attempt.task_id)
+        attempt.window.land(checkout, PATCH, patch.name)
         attempt.applied.append(patch)
-        return {"status": "applied_no_bench"} if apply_only else None
 
     async def _gate(attempt, params):
         benched.append(attempt.benchmark_params(params))
@@ -109,11 +109,10 @@ async def test_a_reverted_candidate_leaves_the_accepted_build_as_it_is(tmp_path:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("apply_only", [False, True], ids=["bench", "apply_only"])
-async def test_a_candidate_that_does_not_compile_is_reverted_unmeasured(tmp_path: Path, apply_only: bool) -> None:
+async def test_a_candidate_that_does_not_compile_is_reverted_unmeasured(tmp_path: Path) -> None:
     failed = TreeBuild(TreeBuildStatus.COMPILE_ERROR, "e" * 64, False, "compile_error: ggml/a.c:1: error: stop")
 
-    run = await _integrate(tmp_path, failed, apply_only=apply_only)
+    run = await _integrate(tmp_path, failed)
 
     assert (run.result["status"], run.result["error_class"]) == ("reverted", "native_compile_error")
     assert "ggml/a.c:1: error: stop" in run.result["reason"]
@@ -132,15 +131,6 @@ async def test_a_build_the_machine_failed_is_no_verdict_on_the_candidate(tmp_pat
         "environment",
     )
     assert (run.benched, run.builds.accepted) == ([], [])
-
-
-@pytest.mark.asyncio
-async def test_an_apply_only_round_is_built_and_its_build_runs_from_then_on(tmp_path: Path) -> None:
-    run = await _integrate(tmp_path, BUILT, apply_only=True)
-
-    assert run.result["status"] == "applied_no_bench"
-    assert run.result["native_build"]["key"] == "k" * 64
-    assert (run.benched, run.builds.accepted) == ([], [BUILT])
 
 
 @pytest.mark.asyncio

@@ -13,7 +13,7 @@ from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePa
 from hyperloom.orchestrator.actions.executors._integrate_attempt import IntegrateAttempt
 from hyperloom.orchestrator.actions.executors.integrate._integrate_bench import _bench_row
 from hyperloom.orchestrator.actions.executors.tests.test_explore_decode_speed_guard import _grid_row
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import LaunchLayer
+from hyperloom.rounds.workload.workload_envs import LaunchLayer
 from hyperloom.orchestrator.loop.coordinator import Coordinator
 from hyperloom.orchestrator.measurement.runtime_findings import persist_runtime_findings, scan_server_log
 from hyperloom.orchestrator.state.shared_state import SharedState

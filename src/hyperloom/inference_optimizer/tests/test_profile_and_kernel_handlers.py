@@ -25,7 +25,7 @@ from hyperloom.orchestrator.actions.executors.baseline import (
     BaselineExecutor,
     BenchmarkRunExecutor,
 )
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
+from hyperloom.rounds.workload.workload_envs import (
     default_baseline_config,
     materialize_benchmark_config,
     BenchmarkTarget,
@@ -1686,7 +1686,7 @@ async def test_coordinator_request_integrate_uses_handler(session_dir):
 
     captured: dict = {}
 
-    async def fake_handler(payload, *, session_dir):
+    async def fake_handler(payload, *, session_dir, native=None):
         captured["payload"] = payload
         captured["session_dir"] = session_dir
         return {"status": "ok", "decision": "NEEDS_REVIEW", "kernel_id": "k009"}
@@ -1755,7 +1755,7 @@ async def test_a_padded_target_agent_reaches_its_handler(session_dir):
     c = Coordinator(session_dir, backends=_backends_silent())
     c.shared_state.baseline_tput = 1234.5
 
-    async def fake_handler(payload, *, session_dir):
+    async def fake_handler(payload, *, session_dir, native=None):
         return {"status": "ok", "decision": "NEEDS_REVIEW", "kernel_id": "k009"}
 
     with patch.dict(krh.KERNEL_REQUEST_HANDLERS, {"integrate": fake_handler}):
@@ -1779,7 +1779,7 @@ async def test_coordinator_request_handler_exception_recorded(session_dir):
     c = Coordinator(session_dir, backends=_backends_silent())
     c.shared_state.baseline_tput = 1234.5
 
-    async def bad_handler(payload, *, session_dir):
+    async def bad_handler(payload, *, session_dir, native=None):
         raise RuntimeError("boom")
 
     with patch.dict(krh.KERNEL_REQUEST_HANDLERS, {"integrate": bad_handler}):

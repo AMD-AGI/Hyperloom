@@ -28,7 +28,8 @@ runner the regression set uses and has the setup's critic review it. The runtime
 its own, briefed by the session's :class:`SessionBriefs`, whose warm-start leads the session binds once PRELUDE has read
 them and which reads the repository for a replay's branch head. :func:`load_peers` reads the measurement host, checks
 the workload's model is a directory here, that the image holds the framework package those worktrees branch off and
-resolves that CLI first, and refuses when any cannot be had, so the command line fails before it creates anything.
+resolves that CLI first, and refuses when any cannot be had, so the command line fails before it creates a session
+directory.
 
 On either backend a test of an AgentX workload may run for its trace window and the boot and warmup around it
 (:func:`attempt_timeout_sec`).
@@ -88,13 +89,13 @@ from hyperloom_multibranch.specialist.judging import Judging
 from hyperloom_multibranch.specialist.runtime import RuntimePacing, SpecialistRuntime
 
 if TYPE_CHECKING:
-    from hyperloom.orchestrator.actions.executors import GoldenLookup
+    from hyperloom.orchestrator.actions.executors.explore_prefilter.spec_decode_golden import GoldenLookup
     from hyperloom_multibranch.specialist.agent_onboarding import AgentSpec
     from hyperloom_multibranch.specialist.gate_client import GateClient
     from pathlib import Path
 
     from hyperloom.hosted.mcp_server import McpServer
-    from hyperloom.orchestrator.actions.executors import WorkloadShape
+    from hyperloom.rounds.workload.workload_envs import WorkloadShape
     from inference_suite.contracts import BaseLaunch
     from hyperloom.measure.compile import ComponentLayout
     from hyperloom.measure.hosted_spec import SpecContext
@@ -319,7 +320,7 @@ def workload_shape(workload: Workload) -> WorkloadShape:
     """The topology, concurrency and precision every point of ``workload`` is rendered at, and for an InferenceX
     workload its sequence lengths and the context it was settled at."""
 
-    from hyperloom.orchestrator.actions.executors import WorkloadShape
+    from hyperloom.rounds.workload.workload_envs import WorkloadShape
 
     request = workload.inferencex
     lengths = {} if request is None else {"isl": request.isl, "osl": request.osl}
@@ -610,7 +611,7 @@ def _golden_lookup(toolbox_dir: Path, workload: Workload) -> GoldenLookup | None
     model of the base launch frozen in ``toolbox_dir``; ``None`` for an AgentX workload and for one that sends a
     prompt dataset, whose prompts are real."""
 
-    from hyperloom.orchestrator.actions.executors import session_golden_lookup
+    from hyperloom.orchestrator.actions.executors.explore_prefilter.spec_decode_golden import session_golden_lookup
 
     if workload.inferencex is None or workload.inferencex.dataset:
         return None
@@ -736,7 +737,7 @@ def staged_client() -> InferenceXCheckout:
     """The InferenceX client inference_suite staged in this application's tool cache at its pin, which every round of
     either workload runs; raises :class:`PeersUnavailable` when the cache holds no staging that verifies."""
 
-    from hyperloom.orchestrator.actions.executors import staged_tool_cache
+    from hyperloom.rounds.suite.rounds import staged_tool_cache
     from inference_suite import INFERENCEX_CLIENT_COMMIT, inferencex_root, verified_manifest_sha256
 
     tool_cache = staged_tool_cache()
@@ -932,7 +933,7 @@ def _gate_client(wiring: SessionWiring) -> GateClient:
     """The gate's client of the session's rendered canonical configuration, an AgentX replay bounded as one attempt of
     a test is; raises :class:`PeersUnavailable` when the session's base or staged tools cannot run one."""
 
-    from hyperloom.orchestrator.actions.executors import SuiteRoundRefused
+    from hyperloom.rounds.suite.rounds import SuiteRoundRefused
     from hyperloom_multibranch.specialist.gate_client import read_gate_client
 
     try:

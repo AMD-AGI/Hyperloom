@@ -61,7 +61,7 @@ from hyperloom.measure.runner.native.session import (
     pinned_checkouts,
 )
 from hyperloom.measure.spec import EnvRoot as SpecEnvRoot
-from hyperloom.orchestrator.actions.executors.candidate_builds import TreeBuild, TreeBuildStatus
+from hyperloom.rounds.candidate_builds import TreeBuild, TreeBuildStatus
 
 __all__ = [
     "SessionNativeBuilds",
@@ -88,7 +88,7 @@ _UTF8 = "utf-8"
 
 class SessionNativeBuilds:
     """The native builds of one single-branch session (see the module); integration's
-    :class:`~hyperloom.orchestrator.actions.executors.candidate_builds.CandidateBuilds`."""
+    :class:`~hyperloom.rounds.candidate_builds.CandidateBuilds`."""
 
     def __init__(self, root: Path, component: str, checkout: Path, session: NativeBuildSession) -> None:
         self.root, self.component, self.checkout, self.session = root, component, checkout, session

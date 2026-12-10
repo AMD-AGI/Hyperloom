@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 
 from hyperloom.common.url_safety import require_http_url
 
-from .._git import _git_head_sha, _run_git
+from hyperloom.rounds.git import git_head_sha, run_git
 
 log = logging.getLogger(__name__)
 
@@ -117,7 +117,7 @@ def _candidate_is_same_repo(
     cand_repo = _normalize_repo_id(str(candidate.get("repo") or candidate.get("discovered_repo_url") or ""))
     if not cand_repo or "/" not in cand_repo:
         return True
-    ok, out, _err = _run_git(
+    ok, out, _err = run_git(
         ["-C", str(framework_root), "remote", "get-url", "origin"],
         timeout=30.0,
     )
@@ -154,7 +154,7 @@ def _materialize_pr_diff_from_head(
 
     # Fetch the head ref.
     if fetch_ref:
-        ok, _out, err = _run_git(
+        ok, _out, err = run_git(
             ["-C", root, "fetch", "--no-tags", "origin", fetch_ref],
             timeout=timeout_sec,
         )
@@ -162,7 +162,7 @@ def _materialize_pr_diff_from_head(
             return False, f"git fetch {fetch_ref!r} failed: {err}"
         if not head_sha:
             # FETCH_HEAD now points at the fetched head.
-            ok2, out2, err2 = _run_git(
+            ok2, out2, err2 = run_git(
                 ["-C", root, "rev-parse", "FETCH_HEAD"],
                 timeout=30.0,
             )
@@ -174,14 +174,14 @@ def _materialize_pr_diff_from_head(
 
     # Diff against the merge-base so applying introduces only the PR's own commits, not the full divergence from the
     # live HEAD.
-    live_head = _git_head_sha(framework_root)
+    live_head = git_head_sha(framework_root)
     merge_base = ""
     if live_head:
-        ok_mb, mb_out, _mb_e = _run_git(["-C", root, "merge-base", live_head, head_sha], timeout=60.0)
+        ok_mb, mb_out, _mb_e = run_git(["-C", root, "merge-base", live_head, head_sha], timeout=60.0)
         if ok_mb and mb_out.strip():
             merge_base = mb_out.strip()
     diff_range = f"{merge_base}..{head_sha}" if merge_base else head_sha
-    ok_d, diff_out, err_d = _run_git(["-C", root, "diff", "--binary", diff_range], timeout=timeout_sec)
+    ok_d, diff_out, err_d = run_git(["-C", root, "diff", "--binary", diff_range], timeout=timeout_sec)
     if not ok_d:
         return False, f"git diff {diff_range!r} failed: {err_d}"
     if not diff_out.strip():

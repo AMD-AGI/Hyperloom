@@ -139,7 +139,8 @@ async def test_a_bad_repo_is_refused_at_submit(tmp_path: Path) -> None:
         runner.submit(ToolRequest("upstream_pr_search", "s1", {"repo_url": "nope"}))
 
 
-def test_the_llamacpp_repository_the_framework_registry_names_is_searched() -> None:
-    url = framework_registry.repo_url("llamacpp")
+@pytest.mark.parametrize("framework", ["llamacpp", "atom"])
+def test_the_repository_the_framework_registry_names_is_searched(framework: str) -> None:
+    url = framework_registry.repo_url(framework)
     search = build_search({"repo_url": url})
     assert (search.repo_url, search.state_qualifier()) == (url, "is:open")

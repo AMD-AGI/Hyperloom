@@ -22,6 +22,17 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **An enablement writes the repaired launch as a record `--reference-script` takes, and its kept patches by
+  component.** A session whose enablement lane ends on a combo that boots writes
+  `reports/enablement/handover/base_launch.json`, the launch its baseline was measured with, and
+  `reports/enablement/handover/patches/<component>/`, the kept patches relative to each upstream repository in the
+  order they were applied. Before, the repaired launch was only in `current_setting.sh`, which `--reference-script`
+  refuses whenever the repair used a removed flag or replaced args, so a multi-branch session could not
+  start from it. A repair that runs on a provisioned runtime or an overlay reaches the server through `PATH`,
+  `PYTHONPATH` or `LD_LIBRARY_PATH`, which no launch file may set: the session logs a WARNING and writes the patches
+  without a record. A record written after patches, installed files or setup commands were left in place lists them
+  under `unexpressed`; a multi-branch session that starts from it marks its recipes incomplete and writes none back
+  to the Recipe KB. See [Choose the base launch](how-to/optimize.md#choose-the-base-launch).
 - **Files and fields nothing read are no longer written.** **Breaking** for an outside reader of one:
   `kernelforge gemm-tune run` writes no `tuning_artifact_manifest.json`; a forge-loop KB kernel record has no
   `dtypes`; a forge-loop experiment record keeps an `iteration_count` instead of `iterations` and drops its unread
@@ -97,10 +108,10 @@ it.
 - **Boolean switches share one vocabulary, and malformed values stop the run.** **Breaking:** `1/true/yes/on` is on,
   `0/false/no/off` or blank is off, and anything else is an `EnvValueError` naming the variable
   (`AITER_LOG_TUNED_CONFIG` and `SGLANG_USE_AITER` read it as off). Changed for valid
-  values: `HYPERLOOM_SKIP_FRAMEWORK_CHECK=0` no longer skips the check; blank turns off `FORGE_FUSION_SERVING_CHECK`,
-  `MULTI_NODE_RESTART_RESUME_RUNNING` and `HYPERLOOM_INFERASIM_HARVEST`; `HYPERLOOM_QUANT_STRICT_VALIDATION=off` is off;
+  values: `HYPERLOOM_SKIP_FRAMEWORK_CHECK=0` no longer skips the check; blank turns off `FORGE_FUSION_SERVING_CHECK`
+  and `MULTI_NODE_RESTART_RESUME_RUNNING`; `HYPERLOOM_QUANT_STRICT_VALIDATION=off` is off;
   any on word (not only `1`) turns on the switches that took only `1`. Malformed workload, topology, Forge budget,
-  multi-node profile, KB planner and explore-prefilter numbers, and an unknown `HYPERLOOM_AGENTIC_BACKEND` or
+  multi-node profile and KB planner numbers, and an unknown `HYPERLOOM_AGENTIC_BACKEND` or
   `KNOWLEDGE_STORE_MODE`, are refused instead of defaulted; `GEAK_FLUSH_GRACE_S=0` means no grace (not 180 s).
   `VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS=1200.0` no longer crashes AgentX profile setup. The upgrade guide lists every
   variable: see [Upgrade](reference/upgrade.md).
@@ -306,6 +317,27 @@ it.
   lives in a separate venv is still refused at its start. See
   [Run a multi-branch session](how-to/run-multibranch.md).
 
+- **A multi-branch session on this machine's cards starts without an RSI
+  archive or a runner cache named.** `hyperloom-multibranch` refused to start
+  without `HYPERLOOM_RSI_ARCHIVE`, and took `/runner-cache` as its runner
+  cache, which an account other than root cannot create and which failed only
+  once the session directory existed. Unset, the archive is now `rsi-archive`
+  and the runner cache `runner-cache` in the workspace (`USER_DATA_PATH`),
+  each made when missing, logged when the session starts and checked for a
+  write before the session directory is created. A runner cache
+  `HYPERLOOM_RUNNER_CACHE` names is made and checked the same way, so a
+  session whose named cache its account cannot write is now refused when it
+  starts, where it ran if the cache already held the staging. A workspace's
+  own archive is read and written by that workspace's sessions alone: name
+  one directory in `HYPERLOOM_RSI_ARCHIVE` for every workspace whose sessions
+  should learn from each other. A session records the archive it uses in
+  `MB-manifest.json` (`rsi_archive`), and a `run --resume`, `final-only` or
+  `conc-sweep` of it that leaves the variable unset, which used to be
+  refused, takes the recorded one, wherever it is run from; a leg that names
+  another archive takes it and logs a warning, and one over a session that
+  recorded none is still refused. A hosted session still requires both
+  variables. See [Upgrade](reference/upgrade.md).
+
 - **Hyperloom's own trace digest analyses every profile; TraceLens is
   optional.** No session needs TraceLens, and no profile round patches the
   framework. The digest reads the profile's trace in process, with no model,
@@ -397,6 +429,13 @@ it.
   like the `AITER_CONFIG_*` tables, and warm replay points the variable at the download, also copied to each
   device-ordinal name (`<name>0.csv` … `<name>7.csv`); publishing used to drop it, so a replay served untuned. A
   variant naming a `PYTORCH_TUNABLEOP_FILENAME` not on disk is refused like an `AITER_CONFIG_*` one.
+- **Multi-branch blackboard names nothing uses are removed.** A session
+  reads the blackboard's snapshot, so `LocalBlackboard.lineage`,
+  `manifest_fingerprints`, `learnings` and `current_plan` are gone with their
+  protocol members, and so are the helpers of the RSI and knowledge modules
+  that only tests called, such as `TreeBranch.as_of`, `DirectionMenu.lines`
+  and `WarmLead.render`. No session file and no scheduling decision changes.
+  See [Upgrade](reference/upgrade.md).
 - **A hosted result carries aiperf's diagnostic exports gzipped.** The
   runner replaces `server_metrics_export.json` and
   `profile_export_aiperf_timeslices.csv` / `.json` in each round's
@@ -632,7 +671,7 @@ it.
   path, Hyperloom adds `--disable-overlap-schedule` to keep radix cache enabled
   without selecting the unsupported Mamba `extra_buffer` strategy on ROCm. An
   arch without a tuned row still runs the fallback with a warning (`the default
-  table has no sglang launch tuned for gfx1100, so its fallback launch runs
+  table has no sglang launch tuned for <gfx>, so its fallback launch runs
   it`).
 - **A synthetic session grades speculative decoding a candidate turns on at
   the acceptance InferenceX records for its draft.** On a base launch that
@@ -670,6 +709,12 @@ it.
   log a count only when its credentials preflight found a variable still
   empty.
 
+- **On gfx1100 (W7900), SGLang uses the gfx1201 default when no recipe serves
+  the workload:** Triton attention, `--mem-fraction-static 0.9` and
+  `SGLANG_USE_AITER=0`, with the radix cache on. Qwen3.5 hybrid checkpoints
+  also get `--disable-overlap-schedule`, as on gfx1201. It previously ran the
+  bare SGLang fallback with a warning.
+
 - **The validated SGLang stack is 1.0.0.** The recommended images are
   `lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206` and
   `-mi35x-20261206` (docs and examples), and a bare-metal install defaults to `SGLANG_REF` at the
@@ -699,6 +744,22 @@ it.
   `multibranch.make_before_break is ignored`; the key is not read, as before.
   See [Upgrade](reference/upgrade.md).
 
+- **A multi-branch sandbox keeps ATOM's installed package read-only, and
+  `upstream_pr_search` searches ROCm/ATOM.** Where an agent or dev sandbox runs
+  without bubblewrap, a command can no longer change ATOM's installed package
+  (`/app/ATOM/atom` in ATOM's images), as it already could not change SGLang's
+  or vLLM's: the package is mounted read-only for the command or, on a host
+  that gives a command no mount namespace of its own, what the command writes
+  there is restored and logged with the command. On such a host the package is
+  copied to the temporary directory before the first command it protects, which
+  waits for the copy, and that directory needs room for it: over a gigabyte in
+  an image that keeps ATOM's Rust build directory (`atom/mesh/target`, which
+  holds the `libmesh.so` ATOM loads). Under bubblewrap the package was
+  read-only already. A specialist's `upstream_pr_search` now accepts
+  ROCm/ATOM, which it refused before. The shipped rule pack moves from version
+  29 to 30, so a rule pack of your own must name `atom` under
+  `upstream_pr_repos`. See [Upgrade](reference/upgrade.md).
+
 - **A round on a Radeon card that publishes only `power1_average` records GPU
   power and energy.** amdgpu gives a Radeon PRO W7900 (gfx1100) and a Radeon
   AI PRO R9700 (gfx1201) a `PPT` hwmon channel with `power1_average` and no
@@ -708,6 +769,59 @@ it.
   has no `power1_input`, and still reads `power1_input` where it has one.
   Each card's static block in `power.json` names the file read as
   `power_channel`; an `_average` reading is smoothed by the firmware.
+
+- **The validated vLLM stack is 0.35.0 (ROCm 10.1 docker image and source
+  build).** The recommended image is
+  `docker.io/vllm/vllm-openai-rocm:v0.35.0-rocm101` (docs, examples,
+  `models.tsv` and the installer hint), and the bare-metal defaults are
+  `VLLM_VERSION=0.35.0` with `VLLM_SOURCE_REF` at the `v0.35.0` release
+  commit. vLLM 0.35.0 publishes only a ROCm 10.1 wheel, so the ROCm 7.2.x wheel
+  route still stops before any change. Upgrade note: move from
+  `v0.34.0-rocm100` to `v0.35.0-rocm101`, and drop `--disable-cascade-attn`,
+  `--disable-eagle-block-drop`, `--disable-lookahead-block-hashes`,
+  `--indexer-tp-shard-min-rows`, `--log-config-file`, `--mamba-cache-mode` and
+  `--simple-cpu-offload-num-blocks` from the vLLM server args you pass: 0.35.0
+  removed them. The ROCm 10.1 image ships `amd-smi` and no
+  `rocm-smi`, so the bare-metal installer's base preflight now accepts either
+  tool as the ROCm marker instead of stopping with "base preflight failed".
+- **The EXPLORE measurement store and InferaSim projection are removed.** The
+  opt-in pre-filters behind `HYPERLOOM_MEASUREMENT_STORE` and
+  `HYPERLOOM_EXPLORE_PROJECTION=1` are gone, with the anchor store and
+  harvest and the `inferasim` extra. Their 21 `HYPERLOOM_MEASUREMENT_*`,
+  `HYPERLOOM_EXPLORE_PROJECTION*` and `HYPERLOOM_INFERASIM_*` settings are no
+  longer read, and every variant of a round is benchmarked. See
+  [Upgrade](reference/upgrade.md).
+- **The accuracy eval runs after the measured bench.** On a single node a
+  served fixed workload is tested by a discarded bench that boots the server,
+  then the measured bench and its eval; the eval ran in the discarded round.
+  **Breaking:** every throughput such a session measures shifts once, so a
+  session started on an earlier build must not be resumed, and results from
+  before and after are not comparable. An eval that fails after a baseline's
+  measured bench leaves the throughput standing with `accuracy_stage`
+  (`status: failed`); a candidate whose eval fails is a failed variant
+  (`eval_failed`). `hyperloom optimize` no longer reads
+  `INFERENCE_OPTIMIZER_RUN_GRID_WARMUP`. See [Upgrade](reference/upgrade.md).
+- **A baseline takes its accuracy from its own attempt.** A genuine baseline
+  without a usable score of its own no longer continues on a score found under
+  another attempt: it is recorded as an eval failure under `--enablement eval`
+  or `all`, else the run stops with `baseline_accuracy_failed`. The warning
+  `baseline_accuracy_salvaged_from_sibling_attempt` is gone. See
+  [Upgrade](reference/upgrade.md).
+- **A candidate change is written, kept and reverted without a stash or a
+  reset.** `integrate_patch`, a warm replay's recipe patches and the kernel
+  Controller's integration revert by restoring the files they recorded under
+  `runtime/change_windows/<id>/` in the session. A REVERT now removes the
+  files a candidate created that git ignores, uncommitted work in the checkout
+  is given back on every exit, a kill at any point is rolled back by the
+  resume, and a KEEP commit holds exactly the kept files and runs no hook.
+  `git` is required on every host, a session an earlier build stopped with a
+  pending integration or warm replay does not resume, and `apply_only` is
+  ignored. See [Upgrade](reference/upgrade.md).
+- **The round library is `hyperloom.rounds`.** Its log lines name the logger
+  `hyperloom.rounds.<module>` instead of
+  `hyperloom.orchestrator.actions.executors._<module>`, and out-of-tree Python
+  must import its modules from `hyperloom.rounds`. See
+  [Upgrade](reference/upgrade.md).
 
 ## Hyperloom 1.2.1 release
 

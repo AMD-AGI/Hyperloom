@@ -10,7 +10,7 @@ import kernelforge.workflows.forge_loop.gate.insession_gate as gate_module
 import pytest
 from kernelforge.workflows.forge_loop.gate.gate_settings import GateMeasurement, GateScope
 from kernelforge.workflows.forge_loop.gate.insession_gate import InSessionGate
-from kernelforge.workflows.forge_loop.gate.insession_scope import _python_command_payloads
+from kernelforge.utils.command_scope import _python_command_payloads
 from kernelforge.utils.git import GitError
 from kernelforge.tests.workflows.forge_loop.gate._gate_workspace import committed_task_workspace
 

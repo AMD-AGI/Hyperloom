@@ -17,7 +17,7 @@ from hyperloom.common.round_measurement import (
     agentx_report_field,
     round_measurement,
 )
-from hyperloom.orchestrator.actions.executors.benchmark_result import is_valid_measurement
+from hyperloom.rounds.benchmark_result import is_valid_measurement
 from inference_suite.contracts import (
     FIXED_METRIC_KEYS,
     AgentxResult,

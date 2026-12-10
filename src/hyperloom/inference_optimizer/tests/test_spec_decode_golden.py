@@ -21,9 +21,9 @@ from inference_suite import GoldenLookupError, SourceGolden
 from inference_suite.contracts.base_launch import GoldenCurve
 
 from hyperloom.inference_optimizer.tests.test_explore_executor import _noop_filter_kwargs
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridVariant
-from hyperloom.orchestrator.actions.executors.framework_change._spec_decode_context_copy import CONTEXT_COPY_REFUSAL
-from hyperloom.orchestrator.actions.executors.framework_change._spec_decode_pin import (
+from hyperloom.rounds.grid.grid_runner import GridVariant
+from hyperloom.rounds.spec_decode_context_copy import CONTEXT_COPY_REFUSAL
+from hyperloom.rounds.spec_decode_pin import (
     declared_acceptance_reason,
     speculative_pin_reason,
 )

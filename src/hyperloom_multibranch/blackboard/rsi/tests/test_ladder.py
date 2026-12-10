@@ -63,7 +63,7 @@ from hyperloom_multibranch.blackboard.rsi.playbook import (
     PlaybookRule,
     replaced,
 )
-from hyperloom_multibranch.blackboard.rsi.replay import OLD_RULE
+from hyperloom_multibranch.blackboard.rsi.replay import OLD_RULE, OPTIMISTIC, PESSIMISTIC
 from hyperloom_multibranch.blackboard.rsi.similarity import TaskConditions, model_name, task_conditions
 from hyperloom_multibranch.blackboard.rsi.stops import stop_audit
 from hyperloom_multibranch.blackboard.rsi.tests.trees import HOUR, branch, tree
@@ -516,7 +516,8 @@ def test_the_replay_standing_reads_every_playbook_against_the_champion_and_keeps
     standing, comparisons = replay_standing((SESSION,), pool, session_id="s", at=10.0)
 
     labels = {row.label for row in standing.rows}
-    assert (standing.champion, standing.sessions, standing.runs, len(comparisons)) == (H0.label, 1, 2, 2)
+    assert (standing.champion, standing.sessions, standing.runs) == (H0.label, 1, 2)
+    assert [comparison.beyond for comparison in comparisons] == [OPTIMISTIC, PESSIMISTIC]
     assert {OLD_RULE, "stall-4", PATIENT.label, "archive"} <= labels and H0.label not in labels
     assert record_standing(pool, standing) and not record_standing(pool, standing)
     assert standings(pool) == (standing,)

@@ -9,7 +9,7 @@ import pytest
 
 from hyperloom_common import gpu_telemetry
 from inference_suite.contracts import PowerSummary
-from hyperloom.orchestrator.actions.executors.gpu._gpu_power import POWER_FIELDS, round_power_fields
+from hyperloom.rounds.gpu.gpu_power import POWER_FIELDS, round_power_fields
 
 
 def _power_summary(*, valid: bool = True, cards: int = 4) -> PowerSummary:
@@ -70,7 +70,7 @@ def test_a_sampled_round_whose_energy_is_invalid_stays_unmeasured():
 def test_an_interval_too_long_for_the_sample_gap_limit_is_refused_where_it_is_set(monkeypatch, value, sampled):
     """A round sampled at an interval whose gaps could reach the 3 s limit would be invalid every time, so the
     setting is refused and the round samples nothing; below the floor it is raised to the floor."""
-    from hyperloom.orchestrator.actions.executors.gpu._gpu_power import round_gpu_telemetry
+    from hyperloom.rounds.gpu.gpu_power import round_gpu_telemetry
 
     monkeypatch.delenv("HYPERLOOM_GPU_POWER_SAMPLING", raising=False)
     monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/amd-smi")
@@ -91,7 +91,7 @@ def test_a_recorder_refuses_an_interval_too_long_for_the_sample_gap_limit(tmp_pa
 def test_the_gpu_monitor_block_is_read_whole_by_the_gpu_metrics_reader(tmp_path):
     from hyperloom_common.gpu_telemetry import gpu_monitor
     from hyperloom_common.power_recording import PowerRecording, RecorderScope
-    from hyperloom.orchestrator.actions.executors.gpu._gpu_metrics import gpu_metrics_from_report
+    from hyperloom.rounds.gpu.gpu_metrics import gpu_metrics_from_report
 
     fast = [(float(t), 0.0, 4, 700.0, 62.0, 50.0, 1730.0, 2000.0, 52790.0, 98.0, 30.0, 2.5e11, 1e7) for t in range(3)]
     recording = PowerRecording(

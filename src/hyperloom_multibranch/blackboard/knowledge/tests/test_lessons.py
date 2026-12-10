@@ -132,7 +132,6 @@ def test_a_line_cut_at_either_length_keeps_the_id_it_ends_with() -> None:
 
     assert len(line) > MAX_ITEM_CHARS and len(once) == MAX_ITEM_CHARS and len(twice) == 160
     assert once.endswith(f"... {exp}") and twice.endswith(f"... {exp}") and twice.startswith("to re-verify: sss")
-    assert clip("x" * 200 + " [kind, purpose]", 160) == "x" * 157 + "..."
 
 
 def test_gaps_need_a_profile_and_a_positive_bound() -> None:

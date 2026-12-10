@@ -708,6 +708,9 @@ class BaseLaunch:
     ``args`` and ``env`` hold neither runner-owned keys nor, when there is a golden layer, golden-owned ones.
     ``stripped`` names what was taken out of the source because the runner owns it; ``warnings`` are shown at launch.
     ``upstream`` is the revision of every upstream source resolving read, the one the launch came from or not.
+    ``unexpressed`` names what the environment the launch was measured in holds that the launch does not carry, such as
+    patches an enablement left applied in place; a session that starts from the base cannot rebuild it from the image.
+    It describes the environment, not the launch, so it stays out of the digest.
 
     A scriptable base (``query.workload`` scriptable) runs its entrypoint's last word, :attr:`script`, and nothing
     else: no client, args, env or golden layer, and ``source.files`` records the script's sha256.
@@ -730,6 +733,7 @@ class BaseLaunch:
     stripped: tuple[str, ...] = ()
     warnings: tuple[str, ...] = ()
     upstream: tuple[UpstreamRevision, ...] = ()
+    unexpressed: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         _FIELDS.text(self.framework, "the framework")
@@ -739,6 +743,7 @@ class BaseLaunch:
         object.__setattr__(self, "env", _env(self.env, "the env"))
         _FIELDS.string_tuple(self.stripped, "the stripped flags")
         _FIELDS.string_tuple(self.warnings, "the warnings")
+        _FIELDS.string_tuple(self.unexpressed, "the unexpressed entries")
         _FIELDS.integer(self.resolved_unix, "the resolve time", minimum=0)
         self._check_source()
         self._check_layers()
@@ -840,7 +845,11 @@ class BaseLaunch:
         }
 
     def to_document(self) -> dict[str, object]:
-        return {**self._body(), "digest": self.digest()}
+        """The record; ``unexpressed`` is written only when the base names something."""
+        document = {**self._body(), "digest": self.digest()}
+        if self.unexpressed:
+            document["unexpressed"] = list(self.unexpressed)
+        return document
 
     @classmethod
     def from_document(cls, document: object) -> BaseLaunch:
@@ -871,6 +880,7 @@ class BaseLaunch:
             upstream=tuple(
                 map(UpstreamRevision.from_document, _FIELDS.items(fields.get("upstream"), "the upstream revisions"))
             ),
+            unexpressed=_FIELDS.strings(fields.get("unexpressed", ()), "the unexpressed entries"),
         )
         recorded = fields.get("digest")
         if recorded != base.digest():

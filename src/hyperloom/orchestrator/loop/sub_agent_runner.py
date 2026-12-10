@@ -21,7 +21,7 @@ from typing import Any, Awaitable, Callable
 import logging
 
 from hyperloom.inference_optimizer.session.session_paths import _RUNS_ACTIONS, runs_dir
-from ..actions.cancel_channel import current_cancel_scope
+from hyperloom.rounds.cancel_channel import current_cancel_scope
 from ..bus.resource_lock import (
     CLEANUP_CONFIRMED_KEY,
     CLEANUP_TREE_PGID_KEY,

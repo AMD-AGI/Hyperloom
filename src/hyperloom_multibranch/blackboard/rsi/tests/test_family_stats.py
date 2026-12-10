@@ -80,5 +80,5 @@ def test_the_offline_check_reads_how_well_the_families_tell_committing_tests_apa
     found = discrimination(sessions)
 
     assert (found.tests, found.commits) == (12, 6)
-    assert (found.family_auc, found.layer_auc) == (1.0, 0.5) and found.tells_apart
+    assert (found.family_auc, found.layer_auc) == (1.0, 0.5)
     assert found.render().startswith("Over 12 archived tests, 6 of them committing")

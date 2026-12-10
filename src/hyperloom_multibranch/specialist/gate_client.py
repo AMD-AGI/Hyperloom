@@ -10,7 +10,7 @@ the agent's own sends other prompts, which route MoE tokens otherwise, so its A/
 
 On an AgentX workload it is the gate's round itself, the trace replay of the canonical point on the session's frozen
 base and staged tools, run by ``python -m inference_suite run`` against the agent's server, which serves a launch of
-its own (:func:`~hyperloom.orchestrator.actions.executors.external_agentx_config`). Its ``report.json`` is the gate's
+its own (:func:`~hyperloom.rounds.suite.rounds.external_agentx_config`). Its ``report.json`` is the gate's
 reading of that server, and the agent needs no client or trace of its own.
 """
 
@@ -27,7 +27,8 @@ import yaml
 import inference_suite
 from hyperloom.common.benchmark_config import is_agentx
 from hyperloom.common.round_measurement import agentx_report_field
-from hyperloom.orchestrator.actions.executors import external_agentx_config, fixed_workload, staged_tool_cache
+from hyperloom.rounds.suite.rounds import external_agentx_config, staged_tool_cache
+from hyperloom.rounds.suite.config import fixed_workload
 from hyperloom_common.shared_storage import make_shared_dirs, write_shared_text
 from inference_suite import (
     ClientPass,

@@ -24,8 +24,8 @@ from ...enablement.runtime.targeted_build import (
 )
 from ...loop.build_lifecycle import _driver_command
 from ...loop.sub_agent_runner import ExecutionCleanupUnconfirmed, SubAgentResult
-from ..cancel_channel import cancel_scope_listener
-from ._subprocess_kill import STOP_GATE_POLL_SECONDS
+from hyperloom.rounds.cancel_channel import cancel_scope_listener
+from hyperloom.rounds.subprocess_kill import STOP_GATE_POLL_SECONDS
 
 if TYPE_CHECKING:
     from ...loop.sub_agent_runner import RunnerContext
@@ -181,6 +181,6 @@ class TargetedBuildExecutor:
                 "failure_class": result.failure_class,
                 "failure_summary": result.failure_summary or result.error,
             }
-            from ._aiter_jit import sweep_stale_aiter_locks_if_dead
+            from hyperloom.rounds.aiter_jit import sweep_stale_aiter_locks_if_dead
 
             sweep_stale_aiter_locks_if_dead(aiter_jit_dir=Path(str(result.attempt_root or "")) / "aiter_jit")
