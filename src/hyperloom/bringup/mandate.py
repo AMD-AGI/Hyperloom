@@ -166,12 +166,12 @@ _LADDER_RUNGS: tuple[str, ...] = (
     "merged PR. Pure Python, no compile; a change touching compiled or "
     "build-backend files defers to Rung 5.",
     "Rung 3 - Another version: the capability lives in a DIFFERENT version of the "
-    "framework or of a pure-Python dependency. No round installs one: do not "
-    "request it and do not install it with a setup command. Name the version or "
-    "PR that carries the fix in ``summary`` and deliver what a lower rung can.",
+    "framework or of a pure-Python dependency. Do not request one and do not "
+    "install it with a setup command. Name the version or PR that carries the "
+    "fix in ``summary`` and deliver what a lower rung can.",
     "Rung 5 - Compiled build: the gap needs AITER / sgl-kernel / vLLM built from "
-    "source. No round builds one: do not request it and do not compile inline. "
-    "Name the component and the ref in ``summary`` and deliver what a lower rung can.",
+    "source. Do not request a build and do not compile inline. Name the "
+    "component and the ref in ``summary`` and deliver what a lower rung can.",
 )
 
 _LADDER_KIND_TO_RUNG: tuple[str, ...] = (
