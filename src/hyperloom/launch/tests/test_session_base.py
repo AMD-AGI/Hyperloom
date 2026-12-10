@@ -174,11 +174,11 @@ def test_a_recorded_base_whose_file_is_gone_is_refused(session):
         session_server_base()
 
 
-def test_a_base_file_in_a_session_that_recorded_none_is_refused(session):
+def test_a_base_file_in_a_session_that_recorded_none_is_refused_as_another_releases_session(session):
     freeze_session_base(session)
     (session / BASE_LAUNCH_DIGEST_FILE).unlink()
 
-    with pytest.raises(BaseLaunchMismatch, match="recorded \\(none\\)"):
+    with pytest.raises(BaseLaunchMismatch, match="recorded \\(none\\).*another Hyperloom release wrote this session"):
         session_server_base()
 
 

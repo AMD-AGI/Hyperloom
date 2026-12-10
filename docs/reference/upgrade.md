@@ -383,9 +383,9 @@ already holds the session's tree, its CLOSE archives the tree there and runs
 the knowledge steps, again when an earlier CLOSE ran them on the recorded
 one. A session an earlier release wrote records none. `run --resume` and
 `final-only` are refused over it whatever is named
-([finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading));
-a `conc-sweep` over it that leaves the variable unset is refused as before, so
-keep naming the archive that session used.
+([finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading)),
+and so is a `conc-sweep` over it: its base launch records no digest this
+release reads (see the base launch entry below).
 
 ### Required: a local multi-branch session's runner cache is the workspace's own, and must be writable
 
@@ -446,8 +446,22 @@ loaded the optimize Coordinator's state. A `base_launch.json` that is not the
 base the digest names, or that is gone, is refused with the same message as
 before. Freezing a base no longer creates or rewrites `state.json`; a
 `hyperloom optimize` session still records `base_launch_digest` there, as a
-copy. A session an earlier release wrote has no `base_launch.digest` and is
-refused where its base is read, which the first entry of this section covers.
+copy.
+
+A session an earlier release wrote has no `base_launch.digest`, and this
+release does not read the digest from its `state.json`. `optimize
+--resume-from`, `recover`, `run --resume` and `final-only` already refuse such
+a session when they admit it
+([finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading)).
+A concurrency sweep over one that finished under the earlier release, which
+was not refused before, now is, before any point is measured:
+`hyperloom-multibranch conc-sweep` refuses the sweep, naming the reason:
+
+```text
+<session>/MB-toolbox/base_launch.json has digest sha256:… but the session recorded (none) in base_launch.digest: another Hyperloom release wrote this session, or the file was removed. A session is continued only by the release that wrote it: finish it under that release, or start a new one
+```
+
+Sweep such a session under the release that wrote it.
 
 ### Required: an enablement no longer writes replay scripts, a replay recipe or a byte snapshot
 

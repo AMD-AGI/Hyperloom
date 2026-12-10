@@ -109,7 +109,8 @@ def _redacted_source(source: Any) -> Any:
 
 
 class BaseLaunchMismatch(RuntimeError):
-    """``base_launch.json`` is not the base the session recorded, or its client is off the InferenceX pin."""
+    """``base_launch.json`` is not the base the session recorded, the session recorded none as this release does, or
+    its client is off the InferenceX pin."""
 
 
 @dataclass(frozen=True)
@@ -202,6 +203,12 @@ def frozen_base(session: Path) -> FrozenBase | None:
     recorded = _recorded_digest(session)
     base = read_base_launch(session)
     found = base.digest() if base is not None else ""
+    if base is not None and not recorded:
+        raise BaseLaunchMismatch(
+            f"{base_launch_path(session)} has digest {found} but the session recorded (none) in "
+            f"{BASE_LAUNCH_DIGEST_FILE}: another Hyperloom release wrote this session, or the file was removed. A "
+            "session is continued only by the release that wrote it: finish it under that release, or start a new one"
+        )
     if found != recorded:
         raise BaseLaunchMismatch(
             f"{base_launch_path(session)} has digest {found or '(no file)'} but the session recorded "

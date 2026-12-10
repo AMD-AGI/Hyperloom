@@ -13,7 +13,6 @@ from pathlib import Path
 
 import inference_suite
 from hyperloom.launch import resolve
-from inference_suite import SourceSnapshot
 from inference_suite.recipe.model import InferencexSnapshot, RepoBundle
 from inference_suite.recipe.vllm_recipes import VllmRecipesSnapshot
 
@@ -25,8 +24,8 @@ def _load(*parts: str) -> dict:
 
 
 @cache
-def snapshot() -> SourceSnapshot:
-    return SourceSnapshot(
+def snapshot() -> inference_suite.SourceSnapshot:
+    return inference_suite.SourceSnapshot(
         InferencexSnapshot.from_document(_load("inferencex", "ce35bc935.json.gz")["snapshot"]),
         1_793_000_000,
         sglang_cookbook=RepoBundle.from_document(_load("sglang", "c843608d39.json.gz")),
