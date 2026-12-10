@@ -45,6 +45,9 @@
 #                   e.g. a proxy's --num_layers 12 --global_batch_size 128 (proxy.py)
 #   HL_TARGET_NODES, HL_TARGET_ARGS  the memory mode's target: its nodes, and the overrides that make the recipe its
 #                   layout (e.g. --global_batch_size 1024)
+#   HL_BUILD_DIR    where a changed Primus-Turbo csrc is built (default /tmp: writable in every container)
+#   HL_LOCAL_TREE   a node-local directory (e.g. /tmp) the checkout is copied to before the run, for a checkout on a
+#                   network file system many ranks read slowly at once
 #   HL_STALL_SECONDS  how long a training run's log may stay silent before the run is taken as hung (default 1200):
 #                   its ranks' stacks are written to train.log and it exits 124
 #   HL_CACHE_ROOT   where the compile caches every container and node of the session shares live (default
@@ -57,6 +60,17 @@
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 cd "$HERE/.."
+# On a cluster whose project copies sit on a network file system that many ranks read slowly at once (one cluster's NFS home:
+# 64 ranks took 14 minutes to import what one node imports in 15 seconds), HL_LOCAL_TREE names a node-local
+# directory the checkout is copied to first, and the run continues from that copy.
+if [ -n "${HL_LOCAL_TREE:-}" ] && [ -z "${HL_IN_LOCAL_TREE:-}" ]; then
+  LOCAL=$HL_LOCAL_TREE/hl-tree-$$
+  mkdir -p "$LOCAL"
+  tar -C "$PWD" --exclude=./output --exclude=.git -cf - . | tar -C "$LOCAL" -xf -
+  trap 'rm -rf "$LOCAL"' EXIT
+  HL_IN_LOCAL_TREE=1 bash "$LOCAL/$(basename "$HERE")/$(basename "$0")" "$@"
+  exit $?
+fi
 
 OUT=${RGPU_OUT:-$PWD/output/hl/$(date +%H%M%S)}
 MODE=${HL_MODE:-perf}
@@ -86,7 +100,9 @@ if [ -d "$TURBO_CSRC" ]; then
   if [ "$WANT" != "$(tree_hash "$TURBO_CSRC" "$TURBO_IMAGE_SRC/csrc")" ]; then
     TURBO_BUILD=${HL_ROOT:?the shared directory keeps the Primus-Turbo builds}/turbo-builds/$WANT
     if [ ! -f "$TURBO_BUILD/done" ]; then
-      WORK=/workspace/hl-turbo-build
+      # Built where any container can write: a cluster whose containers' root is read-only (apptainer without a
+      # writable layer) has /tmp from the host.
+      WORK=${HL_BUILD_DIR:-/tmp}/hl-turbo-build
       [ -d "$WORK" ] || cp -a "$TURBO_IMAGE_SRC" "$WORK"
       (cd "$TURBO_CSRC" && find . -type f) | while read -r f; do
         cmp -s "$TURBO_CSRC/$f" "$WORK/csrc/$f" || { mkdir -p "$(dirname "$WORK/csrc/$f")"; cp "$TURBO_CSRC/$f" "$WORK/csrc/$f"; }
@@ -126,6 +142,11 @@ if [ -n "$TURBO_BUILD" ]; then
   echo "Primus-Turbo's compiled kernels: the build of csrc $(basename "$TURBO_BUILD")"
 fi
 echo "export PYTHONPATH=\"$OVERLAY\${PYTHONPATH:+:\$PYTHONPATH}\"" > "$OVERLAY/turbo.env"
+
+# FlyDSL's caches take file locks, which a network home's lock service can hold forever (one cluster's NFS home: every rank
+# waited in Primus-Turbo's autotuner lock at import): they live on the node, under /tmp.
+echo "export FLYDSL_AUTOTUNE_CACHE_DIR=/tmp/hl-flydsl/autotune FLYDSL_RUNTIME_CACHE_DIR=/tmp/hl-flydsl/runtime" \
+  >> "$OVERLAY/turbo.env"
 
 # Compile caches on shared storage: both key their entries by the kernel's source and options, so one directory per
 # image (its torch and Triton) serves every tree.
@@ -180,8 +201,10 @@ fi
 # Primus's projections run in one process, as rank 0 of the layout NNODES names: they simulate the other ranks.
 project() {  # kind nodes log args...: kind memory or performance
   local kind=$1 nodes=$2 log=$3; shift 3
-  python3 -c 'import origami' 2>/dev/null || pip install -q --no-deps "${HL_ROOT:?}"/wheels/origami-*/*.whl > /dev/null
-  PYTHONPATH=$PWD:$PWD/third_party/Megatron-LM RANK=0 LOCAL_RANK=0 WORLD_SIZE=1 GPUS_PER_NODE=8 NNODES=$nodes \
+  # Installed beside the image's packages, not into them: a container's root may be read-only.
+  PYTHONPATH=/tmp/hl-pylib python3 -c 'import origami' 2>/dev/null \
+    || pip install -q --no-deps --target /tmp/hl-pylib "${HL_ROOT:?}"/wheels/origami-*/*.whl > /dev/null
+  PYTHONPATH=$PWD:$PWD/third_party/Megatron-LM:/tmp/hl-pylib RANK=0 LOCAL_RANK=0 WORLD_SIZE=1 GPUS_PER_NODE=8 NNODES=$nodes \
     MASTER_ADDR=127.0.0.1 MASTER_PORT=$((29500 + RANDOM % 1000)) \
     python3 primus/cli/main.py projection "$kind" --config "$CONFIG" "$@" > "$log" 2>&1
 }
