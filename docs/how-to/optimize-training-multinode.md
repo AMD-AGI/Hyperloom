@@ -21,7 +21,8 @@ funnel (`python -m hyperloom_multibranch.training.funnel`) does the following in
 3. **Confirm in a window.** The kept tree and the root are measured on a few nodes, booked for about an hour, checked
    by Primus's preflight, measured interleaved with no agent in the loop, and given back. Real cross-node traffic is in
    these runs.
-4. **Optionally confirm at the target's scale** in a second window, on the target's nodes.
+4. **Tune host settings** (optional): the kept tree under communication and overlap variants, in one window.
+5. **Confirm at the target's scale**, on the target's nodes, when the window was smaller.
 
 Every window's gain, beside the gain the search predicted for it, is a calibration pair. Once enough pairs exist, a
 proxy whose gains no longer rank like the windows' pauses promotion.
@@ -32,20 +33,31 @@ The layout (TP, PP, EP, micro-batch) decides what each GPU holds and computes. I
 all, and it bounds what the kernels a search tunes can reach. With `--search-layouts`, the funnel chooses it before
 anything else (`training/layouts.py`, recorded in `t0/layout.json`):
 
-1. **Enumerate.** Every combination of `--layout-tp`, `--layout-pp`, `--layout-ep` and `--layout-micro-batch` that
-   the target's GPUs, depth and global batch admit. A pipeline whose stages cannot split the layers evenly gives its
+1. **Enumerate.** Every combination of `--layout-tp`, `--layout-pp`, `--layout-vpp`, `--layout-ep` and
+   `--layout-micro-batch` that the target's GPUs, depth and global batch admit. Experts are never tensor-parallel
+   (Primus-Turbo's grouped GEMM refuses it), and virtual pipeline stages need stages that split the layers evenly and
+   micro-batches that are a multiple of the stages. A pipeline whose stages cannot split the layers evenly gives its
    first and last stages fewer layers (`--decoder_first_pipeline_num_layers`, `--decoder_last_pipeline_num_layers`).
 2. **Project.** Primus's simulated memory and performance projection of each layout at the target, in one run of the
    bench script's `projection` mode on one node. `--projection-args` passes the performance projection's own options,
    such as `--gpu-arch mi325x --enable-deepep --sync-free-stage 2`. Layouts whose simulated memory alone exceeds the
    target's are dropped. The rest are ranked by projected tokens/s/GPU.
-3. **Measure.** The recipe's own layout and the best `--layout-arms` projected layouts that the window's nodes can
-   express are measured as shape-faithful proxies in one window: the same per-GPU work and micro-batches per rank,
-   12 layers. A pipeline the window cannot hold (four stages of an expert group of 8 need 4 nodes) is not measured,
-   and only its projection speaks for it.
-4. **Choose** the fastest measured layout whose estimated peak at the target is within 95% of its memory. A layout's
-   estimate is its target projection plus the gap between its proxy's measured and simulated peaks. With no measured
-   layout that fits, the funnel takes the best projected one.
+3. **Measure.**
+   - With `--layouts-at-target` (a cluster that books the target's nodes in one job), the recipe's own layout and
+     the best `--layout-arms` projected layouts are each tried whole, full depth, on the target's nodes. That gives
+     each layout's real speed and peak memory. A layout that fails (out of memory, a layout the framework refuses) is
+     tried no more and stops nothing.
+   - Otherwise, the same layouts that the window's nodes can express are measured as shape-faithful proxies at two
+     depths (`--proxy-layers` and twice that). Each layout's speed relative to the recipe's is carried to the target's
+     depth, because a shallow proxy overweights a pipeline's one-sided stages. Its memory gap (measured minus
+     simulated) is fitted along the depth too. A pipeline the window cannot hold (four stages of an expert group of 8
+     need 4 nodes) is not measured, and only its projection speaks for it.
+4. **Choose** the fastest measured layout whose peak (measured at the target, or estimated) is within 95% of the
+   target's memory. With no measured layout that fits, the funnel takes the best projected one.
+
+Do not trust a projected memory figure for a target you cannot measure. On Qwen3-235B FP8 at 8 MI325X nodes, the
+simulated memory of a two-stage pipeline was 172 GB, and the run used about 249 GB. Prefer the trial at the target
+wherever the cluster allows it.
 
 Every later tier runs the chosen layout. The search's 1-node proxy runs one stage of a pipeline it cannot hold; the
 windows keep the pipeline where their nodes hold it; the target window runs the layout itself.
@@ -84,19 +96,23 @@ target has, and may not make a target that is already short of memory shorter.
 
 `training/windows.py` runs one window:
 
-1. **Book** one rgpu session of the window's nodes.
+1. **Book** one rgpu session of the window's nodes, the cluster's quarantined nodes left out (`rgpu alloc --exclude`).
 2. **Preflight.** The bench script's `smoke` mode (Primus `node_smoke --tier2-perf`) runs on every node, and its
    `netcheck` mode (Primus `preflight --tests inter-allreduce,inter-alltoall --quick`) across them. A window with a
    failing node, a quarantined node, or an inter-node bandwidth under 85% of the cluster's baseline (the median of the
    measured windows' readings) is **not measured**: its failing nodes are quarantined and the nodes are released at
    once.
-3. **Warm up** with one short run of the root.
-4. **Measure** in rounds: one throughput run of every arm per round, the order rotated each round. A failed run is
-   run again once. An arm's gain is
-   the mean of its ratios to the root's run in the same round. The bar is the training rule's, from the spread of the
-   root's runs.
-5. **Check loss** (optional): two loss runs of the root and one of each arm, held to the root's curves and gradient
-   fingerprint.
+3. **Warm up** with one short run of the root. A root that fails it twice stops the window: every run would fail the
+   same way.
+4. **Measure** in rounds: one throughput run of every arm per round, the order rotated each round.
+   - A failed run is run again once, unless it ran out its time. An arm that fails both is measured no more, and the
+     root failing both stops the window.
+   - The window starts no run past its cap of charged GPU-hours. The funnel sets the cap to what is left of the budget,
+     at most 1.5 times the window's expected cost.
+   - An arm's gain is the mean of its ratios to the root's run in the same round. The bar is the training rule's, from
+     the spread of the root's runs.
+5. **Check loss** (optional): two loss runs of the root and one of each arm, each `--window-loss-iters` iterations,
+   held to the root's curves and gradient fingerprint.
 6. **Release** the nodes and write `window.json`, with the readings, the verdicts, the preflight, the queue wait and
    the GPU-hours, at the cluster's charge.
 
@@ -112,6 +128,19 @@ python -m hyperloom_multibranch.training.windows --out <dir> --runner-config <ca
 
 The state directory holds what the windows on a cluster share: `net-baseline.json`, `quarantine.json` and
 `calibration.jsonl`.
+
+A training run whose log stays silent for `HL_STALL_SECONDS` (default 20 minutes) is taken as hung. The bench script
+sends every rank SIGABRT, Python's fault handler writes each thread's stack to `train.log`, and the run exits 124,
+read as a timeout. The window then has a stack to diagnose rather than a silent run that ran out its time.
+
+## Host settings
+
+With `--sweep <file>`, the funnel measures the kept tree under host variants against itself in one window. The file
+maps each variant's name to `{"args": "<Primus overrides>", "envs": {...}}`; the example's
+`sweep-multinode.json` tries a larger DDP bucket, expert-parallel overlap, more RCCL channels and more queue pairs per
+connection. The variant's overrides follow the layout's in `HL_SCALE_ARGS`. The fastest variant the window finds
+faster than the kept tree becomes the run's host settings, and goes to the target window with the kept tree. The
+sweep runs on the target's nodes with `--layouts-at-target`, and on the window's nodes otherwise.
 
 ## Run the funnel: Qwen3-235B-A22B FP8 on 8 MI325X nodes
 
@@ -160,15 +189,16 @@ What the measurements on cluster-b showed for this target:
 | 8-node projection | the micro-batches' compute is 99% of the step: a proxy gain transfers almost whole |
 | Memory at 8 nodes | simulated 241.4 GB per GPU; with the proxy's measured gap, an estimated 273.5 GB of 256 |
 
-The recipe as shipped is likely to run out of memory at 8 nodes at sequence 4096. The search therefore holds every
-candidate to the root's estimate. A memory lever (recompute, bf16 optimizer state) that brings the estimate under
-256 GB is worth more than its throughput cost, and the first target window confirms the memory alongside the gain.
+The recipe as shipped (PP1) does not fit at 8 nodes at sequence 4096. The layout search chose PP2 EP8 at micro-batch 1
+from 2-node proxies, and the kept tree measured 14.3% faster than the root there. At 8 nodes, PP2 ran out of memory
+as well: its simulated 172 GB was about 249 GB in fact. On a cluster that cannot book the target's nodes in one
+ordinary job, treat a layout chosen from proxies as unverified until a short trial at the target confirms its memory.
 
 ## Limits
 
 - **No checkpoint start or convergence continuation yet.** Throughput runs use forced load balancing. Loss checks
   use 10 iterations of real data from a random initialization.
-- **A hang does not bisect.** A window whose runs hang is lost to its timeout. `tools/preflight_bisect` is not wired in.
-- **Quarantine is a record, not an exclusion.** rgpu cannot exclude nodes from a Slurm allocation, so a quarantined
-  node that the next allocation gets leaves that window unmeasured.
-- **Pipeline-parallel targets** get a proxy of one stage's layers. Their bubble comes from projection only.
+- **A hang is diagnosed, not bisected.** A hung run's stacks are kept, but `tools/preflight_bisect` is not wired in
+  to find the node behind it.
+- **Pipeline-parallel targets** get a 1-node search proxy of one stage's layers. Their bubble is measured only in the
+  windows.

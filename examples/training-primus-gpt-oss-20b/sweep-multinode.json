@@ -1,0 +1,6 @@
+{
+  "ddp-bucket-200m": {"args": "--ddp_bucket_size 200000000"},
+  "ep-overlap": {"args": "--overlap_moe_expert_parallel_comm true"},
+  "nccl-channels-32": {"envs": {"NCCL_MIN_NCHANNELS": "32"}},
+  "ib-qps-4": {"envs": {"NCCL_IB_QPS_PER_CONNECTION": "4"}}
+}
