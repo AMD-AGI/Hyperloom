@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from hyperloom.measure.compile import BlobStore
 from hyperloom_multibranch.contracts.fork import ForkAdmissionService, ReservedBranches
@@ -117,6 +117,30 @@ class PeerSetup:
     test_points: int = 1
 
 
+class MeasuredSetup(Protocol):
+    """What the measuring half of a session's peers is built on, the fields a :class:`PeerSetup` names so: of a
+    session, or of a command that measures and opens no branch."""
+
+    @property
+    def layout(self) -> SessionLayout: ...
+    @property
+    def workload(self) -> Workload: ...
+    @property
+    def blobs(self) -> BlobStore: ...
+    @property
+    def dev_leases(self) -> int: ...
+    @property
+    def agents(self) -> tuple[str, ...]: ...
+    @property
+    def reference_script(self) -> str: ...
+    @property
+    def inferencex_commit(self) -> str: ...
+    @property
+    def agentx_early_stop(self) -> EarlyStopMode: ...
+    @property
+    def test_points(self) -> int: ...
+
+
 PeerFactory = Callable[[PeerSetup], Peers]
 
 
@@ -125,6 +149,7 @@ class PeersUnavailable(RuntimeError):
 
 
 __all__ = [
+    "MeasuredSetup",
     "PeerFactory",
     "PeerSetup",
     "Peers",
