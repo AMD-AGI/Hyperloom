@@ -71,7 +71,6 @@ def capture_handoff(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         coord._record_geak_kernel_journey = lambda _result: None
         monkeypatch.setenv("FRAMEWORK", framework)
         monkeypatch.delenv("MAX_MODEL_LEN", raising=False)
-        monkeypatch.delenv("GPU_MEMORY_UTILIZATION", raising=False)
 
         stop_geak_before_launch(monkeypatch)
         await coord.phase_kernel._run_geak_kernel_phase(from_phase="KERNEL")

@@ -36,15 +36,15 @@ launcher's: a process the command left running in the background, or detached, s
 
 Where bubblewrap can sandbox an agent (:func:`~hyperloom.common.agent_isolation.choose_sandbox_isolation`), every
 command runs in one (:class:`~hyperloom_common.bwrap.BwrapPolicy`) that starts from an empty root: only the
-toolchain, the paths its sandbox names (:class:`SandboxPaths`) and the installed frameworks are bound, the image's
-installed sglang and vllm read-only and aiter writable, as its JIT and tuning files are written beside it; the home,
+toolchain, the paths its sandbox names (:class:`SandboxPaths`) and the installed frameworks are bound, every one
+read-only but aiter, writable as its JIT and tuning files are written beside it; the home,
 the app's state and every credential location are not there. The sandbox holds one long-lived holder
 (:class:`~hyperloom_common.bwrap.Holder`) whose user and pid namespaces every command joins, so a server one command
 starts is seen and stopped by a later one; each command gets its own mount and IPC namespaces, a ``/proc`` of the
 sandbox's processes only, and the sandbox's one private ``/tmp`` and full-size ``/dev/shm``, so a file a command
 leaves there is the next one's to read. The launcher runs inside, its subreaper in the sandbox's pid namespace, and
 the markers are set inside only, so the kills and the watch reach the command's processes, never bubblewrap's. The
-environment is no longer the app's: only what a command needs (:func:`confined_env`), with a home, Claude config,
+environment is its lease's, not the app's (:func:`confined_env`), with a home, Claude config,
 pip install target and Triton cache of the sandbox's own; aiter keeps its JIT modules and FlyDSL cache in its own tree,
 where the image's prebuilt ones are. A sandbox whose paths bubblewrap cannot bind safely runs unconfined, as before,
 with a WARNING; in a hosted run it is refused. Where bubblewrap cannot sandbox an agent at all, commands run as before,
@@ -81,13 +81,14 @@ from hyperloom.common.agent_isolation import (
     choose_sandbox_isolation,
 )
 from hyperloom.common.confinement import Confinement, credential_paths, toolchain_paths
-from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
+from hyperloom.common.env_safety import is_launch_provided_env_name
 from hyperloom_common.proctree import descendants, running
-from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES, pin_cards
 from hyperloom.measure.compile import COMPONENT_LAYOUTS, UnsupportedComponentError, locate_installed_package
-from hyperloom.measure.local_templates import image_env
+from hyperloom.measure.local_templates import launch_env
 from hyperloom.sandbox.launcher import LAUNCHER_SOURCE, StatusPipe, launcher_argv, runs_launcher
 from hyperloom_common.bwrap import BwrapPolicy, BwrapPolicyError, Holder, Scratch
+from hyperloom_common.hf_cache import hub_cache
 from hyperloom_common.shared_storage import make_shared_dirs
 from hyperloom_multibranch.frameworks import read_only_components, sandbox_env
 from hyperloom_multibranch.repo.isolated_git import AGENT_IDENTITY
@@ -160,13 +161,13 @@ SITE_DIR = "site-packages"
 AGENT_PROGRAMS = ("bash", "claude", "codex")
 #: The cards' device nodes, bound into a confined sandbox where the host has them.
 GPU_DEVICES = (Path("/dev/kfd"), Path("/dev/dri"))
-#: What a confined command takes from the app's environment by name and by prefix (:func:`confined_env`), besides the
-#: framework image's own settings and what its factory forwards: the search paths, the locale and terminal, and the
-#: models and benchmark checkout it reads.
-BASIC_NAMES = frozenset(
-    {"PATH", "PYTHONPATH", "LANG", "LANGUAGE", "TZ", "TERM", "HF_HOME", "HF_HUB_CACHE", "MODEL_PATH", "INFERENCEX_PATH"}
-)
-BASIC_PREFIXES = ("LC_",)
+#: What a confined command takes from the app's environment by name (:func:`confined_env`), besides its lease's and
+#: what its factory forwards: the search paths and locale, which a lease's environment leaves to the sandbox
+#: (:func:`~hyperloom.measure.local_templates.launch_env`).
+BASIC_NAMES = frozenset({"PATH", "PYTHONPATH", "LANG", "LC_ALL"})
+#: What a confined command never takes from its lease besides the job topology (is_launch_provided_env_name): the XDG
+#: directories and git's settings, which the sandbox sets its own of.
+CONFINED_DROPPED_PREFIXES = ("XDG_", "GIT_")
 #: The registry that adopted each launcher still uncollected, told when it is collected (:func:`_collected`).
 _adopted: dict[subprocess.Popen[bytes], Processes] = {}
 GUARDED_NOTE = (
@@ -554,6 +555,8 @@ class LocalAgentSandbox:
     """Commands on this host, confined to ``cards`` (absolute GPU ids) and marked as the sandbox's, importing
     ``python_path`` first; ``root`` is the sandbox's own directory, for its logs and wrappers.
     ``processes`` adopts every command it starts for ``branch``; ``base_env`` is ``os.environ`` when ``None``.
+    ``lease_env`` is the environment of the lease a confined sandbox's commands start from (:func:`confined_env`):
+    the one this process was launched with (:func:`~hyperloom.measure.local_templates.launch_env`) when ``None``.
     ``niceness`` lowers every command's CPU priority, for a sandbox whose host work must not slow the tests beside it.
     ``frameworks`` keeps every command from writing the image's installed frameworks (:func:`framework_protection`);
     the default protects none. ``isolation`` runs every command in bubblewrap (see the module doc), with ``paths``
@@ -578,6 +581,7 @@ class LocalAgentSandbox:
     isolation: SandboxIsolation = UNCONFINED
     paths: SandboxPaths = field(default_factory=SandboxPaths)
     forwarded: Mapping[str, str] = field(default_factory=dict)
+    lease_env: Mapping[str, str] | None = None
     _numbers: Iterator[int] = field(init=False, repr=False)
     _told: bool = field(default=False, init=False, repr=False)
     _guarding: set[asyncio.Task[None]] = field(default_factory=set, init=False, repr=False)
@@ -630,9 +634,7 @@ class LocalAgentSandbox:
         merged["TMPDIR"] = str(self.tmp)
         merged.update(sandbox_env(self.cache_root))
         merged.update(env)
-        merged = {name: value for name, value in merged.items() if name not in GPU_MASK_ENV_NAMES}
-        merged[ROCR_VISIBLE_DEVICES_ENV] = ",".join(map(str, self.cards))
-        merged["HIP_VISIBLE_DEVICES"] = ",".join(map(str, range(len(self.cards))))
+        pin_cards(merged, self.cards)
         merged[MARKER] = str(self.root)
         merged["PATH"] = os.pathsep.join(filter(None, [str(self.root / BIN_DIR), merged.get("PATH")]))
         return merged
@@ -823,7 +825,8 @@ class LocalAgentSandbox:
         """
         home = self.paths.home or self.root / HOME_DIR
         make_shared_dirs(home / CLAUDE_DIR)
-        env = confined_env(self._base(), home, self.forwarded)
+        lease = launch_env() if self.lease_env is None else self.lease_env
+        env = confined_env(lease, self._base(), home, self.forwarded)
         scratch = Scratch.create()
         try:
             policy = self._policy(env, home, scratch)
@@ -941,19 +944,29 @@ def sandbox_isolation() -> SandboxIsolation:
     return isolation
 
 
-def confined_env(environ: Mapping[str, str], home: Path, forwarded: Mapping[str, str]) -> dict[str, str]:
-    """What a confined sandbox's commands start from, taken from ``environ`` (the app's, a lease's on top): the
-    search paths, locale, terminal and the models and benchmark checkout it names (:data:`BASIC_NAMES`), the framework
-    image's own settings (:func:`~hyperloom.measure.local_templates.image_env`), and ``forwarded`` (the LLM gateway,
-    its credentials and models, proxies and CA bundle); with ``home`` as the home, Claude config, cache, Python's user
-    base, pip's install target (:data:`SITE_DIR`) and Triton's cache, which the image's settings may name in the app's
-    home; and the agent's git identity (:data:`~hyperloom_multibranch.repo.isolated_git.AGENT_IDENTITY`), which
-    a commit of the agent's own needs in a home with no git config. aiter's JIT directory and FlyDSL's cache are left to aiter: its own tree, which a confined command writes,
-    where the image's prebuilt modules and FlyDSL kernels are, which a directory of the home would hide. No other
-    variable of the app's: not its other credentials, nor its home or tools' configuration. Without a Hugging Face
-    location of its own, the hub cache is the app's, which a model id resolves in."""
-    kept = {name: value for name, value in environ.items() if name in BASIC_NAMES or name.startswith(BASIC_PREFIXES)}
-    kept.update(image_env(environ))
+def confined_env(
+    lease: Mapping[str, str], environ: Mapping[str, str], home: Path, forwarded: Mapping[str, str]
+) -> dict[str, str]:
+    """What a confined sandbox's commands start from: ``lease``, the environment of the sandbox's lease (the one a
+    test's runner starts from, its credentials out), but for the job topology, XDG directories and git settings
+    (the job topology, :func:`~hyperloom.common.env_safety.is_launch_provided_env_name`, and :data:`CONFINED_DROPPED_PREFIXES`); the search paths and locale of ``environ``
+    (the app's, a lease's on top) it leaves out (:data:`BASIC_NAMES`); and ``forwarded`` (the LLM gateway, its
+    credentials and models, proxies and CA bundle). Then ``home`` as the home, Claude config, cache, Python's user
+    base, pip's install target (:data:`SITE_DIR`) and Triton's cache, which the lease may name in the app's home; and
+    the agent's git identity (:data:`~hyperloom_multibranch.repo.isolated_git.AGENT_IDENTITY`), which a commit of the
+    agent's own needs in a home with no git config. aiter's JIT directory and FlyDSL's cache are left to aiter: its
+    own tree, which a confined command writes, where the image's prebuilt modules and FlyDSL kernels are, which a
+    directory of the home would hide. No other variable of the app's: not its other credentials, nor what it set
+    for itself. Without a Hugging Face location of its own, the hub cache is the app's, which a model id resolves
+    in."""
+    kept = {name: environ[name] for name in BASIC_NAMES if name in environ}
+    kept.update(
+        {
+            name: value
+            for name, value in lease.items()
+            if not is_launch_provided_env_name(name) and not name.startswith(CONFINED_DROPPED_PREFIXES)
+        }
+    )
     kept.update(forwarded)
     hub = _hub_cache(environ)
     if hub is not None:
@@ -977,11 +990,10 @@ def confined_env(environ: Mapping[str, str], home: Path, forwarded: Mapping[str,
 def _hub_cache(environ: Mapping[str, str]) -> Path | None:
     """The app's Hugging Face hub cache where ``environ`` names no Hugging Face location and it exists, else
     ``None``."""
-    if environ.get("HF_HOME") or environ.get("HF_HUB_CACHE") or not os.path.isabs(environ.get("HOME", "")):
+    if environ.get("HF_HOME") or environ.get("HF_HUB_CACHE"):
         return None
-    cache = environ.get("XDG_CACHE_HOME") or os.path.join(environ["HOME"], ".cache")
-    hub = Path(cache, "huggingface", "hub")
-    return hub if os.path.isabs(cache) and hub.is_dir() else None
+    hub = hub_cache(environ)
+    return hub if hub is not None and hub.is_dir() else None
 
 
 @dataclass(frozen=True)

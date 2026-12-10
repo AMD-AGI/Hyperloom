@@ -11,17 +11,16 @@ from pathlib import Path
 
 import pytest
 
-from kernelforge.workflows.forge_loop.campaign.schema import CampaignSegment, ExperimentSubject
+from kernelforge.workflows.forge_loop.campaign.schema import CampaignSegment
 from kernelforge.workflows.forge_loop.campaign.experiment import ExperimentTracker
 
 from kernelforge.tests.workflows.forge_loop._experiment_records import persisted_experiments
 from kernelforge.tests.conftest import SRC_ROOT
 
 
-def _log_iterations_worker(
+def _count_iterations_worker(
     experiments_dir,
     experiment_id,
-    worker_index,
     count,
     ready_queue,
     start_event,
@@ -36,12 +35,8 @@ def _log_iterations_worker(
     tracker._save = delayed_save
     ready_queue.put(True)
     start_event.wait()
-    for index in range(count):
-        tracker.log_iteration(
-            experiment_id,
-            wall_ms=float(worker_index * count + index),
-            notes=f"worker-{worker_index}-iteration-{index}",
-        )
+    for _ in range(count):
+        tracker.count_iteration(experiment_id)
 
 
 def _create_segment_worker(
@@ -68,7 +63,6 @@ def _create_segment_worker(
         CampaignSegment(
             campaign_id=campaign_id, segment_index=segment_index, parent_experiment_id=parent_experiment_id
         ),
-        ExperimentSubject(task_id="gemm"),
     )
     result_queue.put(segment.experiment_id)
 
@@ -76,19 +70,9 @@ def _create_segment_worker(
 def test_create_experiment():
     with tempfile.TemporaryDirectory() as tmpdir:
         tracker = ExperimentTracker(tmpdir)
-        exp = tracker.create(
-            ExperimentSubject(
-                task_id="test_gemm",
-                backend="triton",
-                kernel_backend="triton",
-                description="Test GEMM experiment",
-                target_wall_ms=1.0,
-                baseline_wall_ms=2.0,
-            )
-        )
+        exp = tracker.create(baseline_wall_ms=2.0)
         assert exp.experiment_id
-        assert exp.task_id == "test_gemm"
-        assert exp.backend == "triton"
+        assert tracker.get(exp.experiment_id).baseline_wall_ms == 2.0
         assert (Path(tmpdir) / f"{exp.experiment_id}.json").exists()
 
 
@@ -96,7 +80,7 @@ def test_create_experiment_with_caller_owned_id():
     with tempfile.TemporaryDirectory() as tmpdir:
         tracker = ExperimentTracker(tmpdir)
 
-        exp = tracker.create(ExperimentSubject(task_id="test"), experiment_id="hyperloom")
+        exp = tracker.create(experiment_id="hyperloom")
 
         assert exp.experiment_id == "hyperloom"
         assert (Path(tmpdir) / "hyperloom.json").exists()
@@ -105,7 +89,7 @@ def test_create_experiment_with_caller_owned_id():
 def test_set_checkpoint_persists_best_commit():
     with tempfile.TemporaryDirectory() as tmpdir:
         tracker = ExperimentTracker(tmpdir)
-        exp = tracker.create(ExperimentSubject(task_id="test"), experiment_id="hyperloom")
+        exp = tracker.create(experiment_id="hyperloom")
         checkpoint = {
             "state": "best_committed",
             "best_commit": "abc123",
@@ -122,47 +106,24 @@ def test_create_experiment_rejects_path_like_id():
         tracker = ExperimentTracker(tmpdir)
 
         with pytest.raises(ValueError):
-            tracker.create(ExperimentSubject(task_id="test"), experiment_id="../escape")
+            tracker.create(experiment_id="../escape")
 
 
-def test_log_iteration():
+def test_count_iteration():
     with tempfile.TemporaryDirectory() as tmpdir:
         tracker = ExperimentTracker(tmpdir)
-        exp = tracker.create(ExperimentSubject(task_id="test", backend="ck"))
+        exp = tracker.create()
 
-        it = tracker.log_iteration(
-            exp.experiment_id,
-            config={"BLOCK_M": 128, "BLOCK_N": 128},
-            snr_db=35.0,
-            wall_ms=1.5,
-            vgpr=240,
-            decision="Try BLOCK_K=128",
-        )
-        assert it.iteration_id == 1
-        assert it.snr_db == 35.0
+        tracker.count_iteration(exp.experiment_id)
+        tracker.count_iteration(exp.experiment_id)
 
-        # Log another iteration
-        it2 = tracker.log_iteration(
-            exp.experiment_id,
-            config={"BLOCK_M": 128, "BLOCK_N": 128, "BLOCK_K": 128},
-            snr_db=34.5,
-            wall_ms=1.2,
-            decision="Improved. Try num_stages=3",
-        )
-        assert it2.iteration_id == 2
-
-        # Verify persistence
-        loaded = tracker.get(exp.experiment_id)
-        assert len(loaded.iterations) == 2
-        assert loaded.iterations[1].wall_ms == 1.2
+        assert tracker.get(exp.experiment_id).iteration_count == 2
 
 
 def test_create_segment_persists_directly_in_experiments_root(tmp_path):
     tracker = ExperimentTracker(tmp_path)
 
-    segment = tracker.create_segment(
-        CampaignSegment(campaign_id="campaign-1", segment_index=1), ExperimentSubject(task_id="gemm", backend="triton")
-    )
+    segment = tracker.create_segment(CampaignSegment(campaign_id="campaign-1", segment_index=1))
 
     assert segment.campaign_id == "campaign-1"
     assert segment.segment_index == 1
@@ -175,18 +136,14 @@ def test_create_segment_persists_directly_in_experiments_root(tmp_path):
 
 def test_create_child_segment_links_parent_and_interrupts_abandoned_run(tmp_path):
     tracker = ExperimentTracker(tmp_path)
-    parent = tracker.create_segment(
-        CampaignSegment(campaign_id="campaign-1", segment_index=1), ExperimentSubject(task_id="gemm")
-    )
+    parent = tracker.create_segment(CampaignSegment(campaign_id="campaign-1", segment_index=1))
 
     child = tracker.create_segment(
         CampaignSegment(campaign_id="campaign-1", segment_index=2, parent_experiment_id=parent.experiment_id),
-        ExperimentSubject(task_id="gemm"),
     )
 
     reloaded_parent = tracker.get(parent.experiment_id)
     assert reloaded_parent.status == "interrupted"
-    assert reloaded_parent.ended_at
     assert child.parent_experiment_id == parent.experiment_id
     assert child.segment_index == 2
     assert child.status == "running"
@@ -194,23 +151,18 @@ def test_create_child_segment_links_parent_and_interrupts_abandoned_run(tmp_path
 
 def test_create_segment_crash_retry_reuses_persisted_child(tmp_path):
     tracker = ExperimentTracker(tmp_path)
-    parent = tracker.create_segment(
-        CampaignSegment(campaign_id="campaign-1", segment_index=1), ExperimentSubject(task_id="gemm")
-    )
+    parent = tracker.create_segment(CampaignSegment(campaign_id="campaign-1", segment_index=1))
     child = tracker.create_segment(
         CampaignSegment(campaign_id="campaign-1", segment_index=2, parent_experiment_id=parent.experiment_id),
-        ExperimentSubject(task_id="gemm"),
     )
-    parent_ended_at = tracker.get(parent.experiment_id).ended_at
     (tmp_path / "unrelated.json").write_text("{not valid json")
 
     retried = tracker.create_segment(
         CampaignSegment(campaign_id="campaign-1", segment_index=2, parent_experiment_id=parent.experiment_id),
-        ExperimentSubject(task_id="gemm"),
     )
 
     assert retried.experiment_id == child.experiment_id
-    assert tracker.get(parent.experiment_id).ended_at == parent_ended_at
+    assert tracker.get(parent.experiment_id).status == "interrupted"
     matching_segments = [
         experiment
         for experiment in persisted_experiments(tracker.dir)
@@ -254,31 +206,27 @@ def test_create_child_segment_rejects_broken_lineage(tmp_path):
         )
 
 
-def test_mark_complete_is_idempotent_and_fires_callbacks_once(tmp_path):
+def test_mark_complete_is_idempotent(tmp_path):
     tracker = ExperimentTracker(tmp_path)
-    completed = []
-    tracker.on_complete(lambda exp: completed.append(exp.experiment_id))
-    exp = tracker.create(ExperimentSubject(task_id="gemm"))
+    exp = tracker.create()
 
     first = tracker.mark_complete(exp.experiment_id)
     second = tracker.mark_complete(exp.experiment_id)
 
     assert first.status == "completed"
-    assert first.ended_at
-    assert second.ended_at == first.ended_at
-    assert completed == [exp.experiment_id]
+    assert second.status == "completed"
 
 
 def test_mark_interrupted_is_idempotent_and_does_not_overwrite_completion(tmp_path):
     tracker = ExperimentTracker(tmp_path)
-    exp = tracker.create(ExperimentSubject(task_id="gemm"))
+    exp = tracker.create()
 
     first = tracker._mark_interrupted_locked(tracker.get(exp.experiment_id))
     second = tracker._mark_interrupted_locked(tracker.get(exp.experiment_id))
     assert first.status == "interrupted"
-    assert second.ended_at == first.ended_at
+    assert second.status == "interrupted"
 
-    completed = tracker.create(ExperimentSubject(task_id="completed"))
+    completed = tracker.create()
     tracker.mark_complete(completed.experiment_id)
     tracker._mark_interrupted_locked(tracker.get(completed.experiment_id))
     assert tracker.get(completed.experiment_id).status == "completed"
@@ -286,7 +234,7 @@ def test_mark_interrupted_is_idempotent_and_does_not_overwrite_completion(tmp_pa
 
 def test_experiment_save_is_atomic(tmp_path, monkeypatch):
     tracker = ExperimentTracker(tmp_path)
-    exp = tracker.create(ExperimentSubject(task_id="gemm"))
+    exp = tracker.create()
 
     def fail_replace(src, dst):
         raise OSError("simulated replace failure")
@@ -299,9 +247,9 @@ def test_experiment_save_is_atomic(tmp_path, monkeypatch):
     assert list(tmp_path.glob(".experiment.*.tmp")) == []
 
 
-def test_concurrent_processes_preserve_all_logged_iterations(tmp_path):
+def test_concurrent_processes_preserve_all_counted_iterations(tmp_path):
     tracker = ExperimentTracker(tmp_path)
-    exp = tracker.create(ExperimentSubject(task_id="gemm"))
+    exp = tracker.create()
     process_count = 4
     iterations_per_process = 8
     context = multiprocessing.get_context("spawn")
@@ -309,17 +257,16 @@ def test_concurrent_processes_preserve_all_logged_iterations(tmp_path):
     start_event = context.Event()
     processes = [
         context.Process(
-            target=_log_iterations_worker,
+            target=_count_iterations_worker,
             args=(
                 tmp_path,
                 exp.experiment_id,
-                worker_index,
                 iterations_per_process,
                 ready_queue,
                 start_event,
             ),
         )
-        for worker_index in range(process_count)
+        for _ in range(process_count)
     ]
 
     for process in processes:
@@ -331,18 +278,12 @@ def test_concurrent_processes_preserve_all_logged_iterations(tmp_path):
         process.join(timeout=15)
         assert process.exitcode == 0
 
-    loaded = tracker.get(exp.experiment_id)
-    expected_count = process_count * iterations_per_process
-    assert len(loaded.iterations) == expected_count
-    assert [iteration.iteration_id for iteration in loaded.iterations] == list(range(1, expected_count + 1))
-    assert len({iteration.notes for iteration in loaded.iterations}) == expected_count
+    assert tracker.get(exp.experiment_id).iteration_count == process_count * iterations_per_process
 
 
 def test_concurrent_processes_create_one_campaign_segment(tmp_path):
     tracker = ExperimentTracker(tmp_path)
-    parent = tracker.create_segment(
-        CampaignSegment(campaign_id="campaign-1", segment_index=1), ExperimentSubject(task_id="gemm")
-    )
+    parent = tracker.create_segment(CampaignSegment(campaign_id="campaign-1", segment_index=1))
     process_count = 4
     context = multiprocessing.get_context("spawn")
     ready_queue = context.Queue()
@@ -383,13 +324,10 @@ def test_concurrent_processes_create_one_campaign_segment(tmp_path):
     assert [experiment.experiment_id for experiment in matching_segments] == [experiment_ids[0]]
 
 
-def test_concurrent_subprocess_updates_preserve_fields_and_single_transition(tmp_path):
+def test_concurrent_subprocess_updates_preserve_fields(tmp_path):
     tracker = ExperimentTracker(tmp_path)
-    exp = tracker.create_segment(
-        CampaignSegment(campaign_id="campaign-1", segment_index=1), ExperimentSubject(task_id="gemm")
-    )
+    exp = tracker.create_segment(CampaignSegment(campaign_id="campaign-1", segment_index=1))
     gate = tmp_path / "start"
-    callback_log = tmp_path / "callbacks.log"
     script = """
 import sys
 import time
@@ -398,7 +336,7 @@ from pathlib import Path
 from kernelforge.workflows.forge_loop.campaign.schema import CampaignSegment
 from kernelforge.workflows.forge_loop.campaign.experiment import ExperimentTracker
 
-experiments_dir, experiment_id, operation, ready_path, gate_path, callback_path = sys.argv[1:]
+experiments_dir, experiment_id, operation, ready_path, gate_path = sys.argv[1:]
 tracker = ExperimentTracker(experiments_dir)
 save = tracker._save
 
@@ -408,11 +346,6 @@ def delayed_save(experiment):
 
 tracker._save = delayed_save
 
-def record_completion(_experiment):
-    with open(callback_path, "a") as callback_file:
-        callback_file.write("completed\\n")
-
-tracker.on_complete(record_completion)
 Path(ready_path).touch()
 gate = Path(gate_path)
 while not gate.exists():
@@ -449,7 +382,6 @@ else:
                 operation,
                 str(ready_paths[index]),
                 str(gate),
-                str(callback_log),
             ],
             cwd=tmp_path,
             env=env,
@@ -480,8 +412,6 @@ else:
     assert loaded.kb_experience == {"read": "hit"}
     assert loaded.baseline_wall_ms == 1.25
     assert loaded.status in {"completed", "interrupted"}
-    callbacks = callback_log.read_text().splitlines() if callback_log.exists() else []
-    assert len(callbacks) <= 1
 
 
 def test_create_segment_rejects_an_unusable_campaign_or_index(tmp_path):
@@ -515,7 +445,7 @@ def test_segment_lookup_ignores_unreadable_and_non_experiment_json(tmp_path):
 
 def test_set_checkpoint_ignores_an_empty_payload(tmp_path):
     tracker = ExperimentTracker(tmp_path)
-    exp = tracker.create(ExperimentSubject(task_id="test"), experiment_id="hyperloom")
+    exp = tracker.create(experiment_id="hyperloom")
     checkpoint = {"state": "best_committed", "best_commit": "abc123"}
     tracker.set_checkpoint(exp.experiment_id, checkpoint)
 

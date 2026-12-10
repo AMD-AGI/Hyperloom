@@ -13,8 +13,8 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 import yaml
 
-from hyperloom.orchestrator.actions.executors.serving._server_lifecycle import GpuHandoff
-from hyperloom.orchestrator.actions.executors.workload._agentx_switch import (
+from hyperloom.rounds.serving.server_lifecycle import GpuHandoff
+from hyperloom.rounds.workload.agentx_switch import (
     build_agentx_workload_spec,
     geak_grading_fields,
 )
@@ -36,7 +36,6 @@ def _isolate_workload_env(monkeypatch: pytest.MonkeyPatch) -> None:
             "HYPERLOOM_AGENTX",
             "HYPERLOOM_PERF_METRIC",
             "E2E_METRIC",
-            "FRAMEWORK",
             "MODEL_PATH",
             "GPU_TYPE",
             "INFERENCEX_PATH",
@@ -52,7 +51,6 @@ def _isolate_workload_env(monkeypatch: pytest.MonkeyPatch) -> None:
             "SEED",
             "TP",
             "MAX_MODEL_LEN",
-            "GPU_MEMORY_UTILIZATION",
             "ROCR_VISIBLE_DEVICES",
             "HIP_VISIBLE_DEVICES",
             "CUDA_VISIBLE_DEVICES",
@@ -171,9 +169,7 @@ def _gpus_at_handoff(
             raise answer
         return answer
 
-    monkeypatch.setattr(
-        "hyperloom.orchestrator.actions.executors.serving._server_lifecycle.free_gpus_for_handoff", _check
-    )
+    monkeypatch.setattr("hyperloom.rounds.serving.server_lifecycle.free_gpus_for_handoff", _check)
     return asked
 
 
@@ -453,7 +449,8 @@ async def test_gpus_that_cannot_be_checked_are_still_handed_to_geak(
     coord = _coord(tmp_path)
     launches = _launch_mock_runner(coord, monkeypatch, tmp_path)
     _gpus_at_handoff(
-        monkeypatch, GpuHandoff(reaped=[], busy=[], holders=[], unverified="rocm-smi could not report VRAM")
+        monkeypatch,
+        GpuHandoff(reaped=[], busy=[], holders=[], unverified="card(s) [7] are not among the 4 GPUs the kernel lists"),
     )
 
     with caplog.at_level("WARNING", logger="hyperloom.orchestrator.phases.kernel_geak_dispatch"):
@@ -490,9 +487,7 @@ def _gpu_checks(monkeypatch: pytest.MonkeyPatch, answers: list[GpuHandoff]) -> l
         asked.append(cards)
         return answers[min(len(asked), len(answers)) - 1]
 
-    monkeypatch.setattr(
-        "hyperloom.orchestrator.actions.executors.serving._server_lifecycle.free_gpus_for_handoff", _check
-    )
+    monkeypatch.setattr("hyperloom.rounds.serving.server_lifecycle.free_gpus_for_handoff", _check)
     return asked
 
 

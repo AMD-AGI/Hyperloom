@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import yaml
 
-from hyperloom.orchestrator.actions.executors.workload import _workload_envs as we
+from hyperloom.rounds.workload import workload_envs as we
 
 _WORKLOAD_ENV_KEYS = (
     "TP",
@@ -34,12 +34,7 @@ _WORKLOAD_ENV_KEYS = (
     "FRAMEWORK_REPO_PATH",
     "MYFW_BENCH",
     "MYFW_ACTION_CKPT",
-    "HYPERLOOM_PROFILE_MAX_ITERS",
-    "HYPERLOOM_PROFILE_DELAY_ITERS",
     "HYPERLOOM_PROFILE_MAX_STEPS_CAP",
-    "PROFILE_OSL",
-    "XDIT_QUALITY_REF",
-    "XDIT_QUALITY_REF_WRITE",
     "HYPERLOOM_QUALITY_REF",
     "HYPERLOOM_QUALITY_REF_WRITE",
     "XDIT_MODEL_ROOT",
@@ -59,6 +54,8 @@ def write_config(path, **bench_extra):
     return path
 
 
-def materialize(src, out, **kw):
+def materialize(src, out, *, shape=None, **kw):
+    """Render ``src`` at the ``shape`` fields given (the point's own when none), returning its ``benchmark``."""
+    kw.setdefault("options", we.MaterializeOptions(shape=we.WorkloadShape(**(shape or {}))))
     res = we.materialize_config_with_envs(src, out, **kw)
     return yaml.safe_load(res.read_text())["benchmark"]

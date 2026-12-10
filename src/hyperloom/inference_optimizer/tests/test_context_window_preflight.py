@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 
 
-from hyperloom.inference_optimizer import model_config_utils
+from hyperloom.model_facts import model_config_utils
 from hyperloom.inference_optimizer.cli import model_gate as cli_model_gate
 
 
@@ -27,24 +27,24 @@ def _args(model: str, isl: int = 1024, osl: int = 1024) -> argparse.Namespace:
 def test_loads_max_position_embeddings(tmp_path):
     m = tmp_path / "model"
     _write_config(m, model_type="llama", max_position_embeddings=2048)
-    assert model_config_utils._load_model_max_position_embeddings(str(m)) == 2048
+    assert model_config_utils.load_model_max_position_embeddings(str(m)) == 2048
 
 
 def test_loads_alias_and_nested_text_config(tmp_path):
     m = tmp_path / "alias"
     _write_config(m, n_positions=4096)
-    assert model_config_utils._load_model_max_position_embeddings(str(m)) == 4096
+    assert model_config_utils.load_model_max_position_embeddings(str(m)) == 4096
     n = tmp_path / "nested"
     n.mkdir()
     (n / "config.json").write_text(
         json.dumps({"text_config": {"max_position_embeddings": 8192}}),
         encoding="utf-8",
     )
-    assert model_config_utils._load_model_max_position_embeddings(str(n)) == 8192
+    assert model_config_utils.load_model_max_position_embeddings(str(n)) == 8192
 
 
 def test_missing_config_returns_none(tmp_path):
-    assert model_config_utils._load_model_max_position_embeddings(str(tmp_path / "nope")) is None
+    assert model_config_utils.load_model_max_position_embeddings(str(tmp_path / "nope")) is None
 
 
 # headroom resolution
@@ -160,10 +160,9 @@ def test_context_window_stop_reason_is_canonical_vocab():
     assert is_valid_stop_reason("model_context_window_too_small")
 
 
-def test_preflight_persists_stop_reason_under_strict_env(tmp_path, monkeypatch):
-    """Under ``INFERENCE_OPTIMIZER_STRICT_STOP_REASON=1`` the preflight still persists the canonical stop_reason (proving the validated writer path + vocab registration)."""
+def test_preflight_persists_the_canonical_stop_reason(tmp_path, monkeypatch):
+    """The preflight persists the canonical stop_reason, not ``unknown`` (proving the validated writer path + vocab registration)."""
     monkeypatch.delenv(cli_model_gate._CONTEXT_HEADROOM_ENV, raising=False)
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_STRICT_STOP_REASON", "1")
     model = tmp_path / "ctx2048strict"
     _write_config(model, model_type="llama", max_position_embeddings=2048)
     sd = tmp_path / "session_strict"

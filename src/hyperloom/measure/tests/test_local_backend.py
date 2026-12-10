@@ -11,7 +11,6 @@ import subprocess
 import threading
 from pathlib import Path
 from typing import Any
-from unittest import mock
 
 import pytest
 import yaml
@@ -21,7 +20,6 @@ from hyperloom.contracts.measurement import AccuracyValue, AttachmentRef
 from hyperloom.measure import log_causes
 from hyperloom.measure import local
 from hyperloom.measure.local import LocalMeasurementBackend, TestCallRefused
-from hyperloom.measure.points import AMBIENT_SHAPE_ENVS
 from hyperloom.measure.repro import read_verdict
 from hyperloom.measure.returncodes import HOSTED_INFRA_FAILURE_RC
 from hyperloom.measure.runner.rounds import rounds_document
@@ -29,14 +27,13 @@ from hyperloom.measure.socket import RoundPlan, SessionFacts, TestCall
 from hyperloom.measure.tests import eval_refusal_logs, test_hf_cache_permission, test_log_causes
 from hyperloom.measure.tests._inferencex import CLIENT, CLIENT_PATH, LIBRARY, LIBRARY_PATH, stock_checkout
 from hyperloom.measure.tests.run_dirs import write_run_dir
-from hyperloom.orchestrator.actions.executors import (
-    ORCHESTRATOR_CANCELLED_RETURNCODE,
-    SESSION_TIME_EXHAUSTED_RETURNCODE,
-    VariantResult,
-)
-from hyperloom.orchestrator.actions.executors._subprocess_kill import resolve_boot_budget_sec
+from hyperloom.rounds.subprocess_kill import ORCHESTRATOR_CANCELLED_RETURNCODE, SESSION_TIME_EXHAUSTED_RETURNCODE
+from hyperloom.rounds.grid.grid_runner import GridLaunch
+from hyperloom.rounds.grid.grid_base import VariantResult
+from hyperloom.rounds.subprocess_kill import resolve_boot_budget_sec
 from inference_suite.contracts import Deadlines, FailedStep, RunLayout
 from inference_suite.tests import test_config_contract
+from hyperloom.rounds.workload.workload_envs import MaterializeOptions, WorkloadShape
 
 
 def _point(directory: Path, name: str, *, conc: int = 4, run_eval: object = "false", **counts: object) -> Path:
@@ -68,7 +65,6 @@ class _Grid:
         self.answers: dict[str, VariantResult] = {}
         self.env_seen: list[dict[str, str | None]] = []
         self.configs: list[dict[str, Any]] = []  # what each call's point held while it ran: a copy is gone after
-        self.shapes: list[dict[str, str]] = []  # the round's shape run_grid would read from the environment
         self.datasets: list[str | None] = []  # the prompt dataset it would read there
 
     def result(self, name: str, **kwargs: Any) -> VariantResult:
@@ -87,7 +83,6 @@ class _Grid:
     async def __call__(self, **kwargs: Any) -> list[VariantResult]:
         self.calls.append(kwargs)
         self.configs.append(yaml.safe_load(Path(kwargs["recipe"].base_yaml_path).read_text()))
-        self.shapes.append({key: os.environ[key] for key in AMBIENT_SHAPE_ENVS if key in os.environ})
         self.datasets.append(os.environ.get("DATASET_PATH"))
         self.env_seen.append(
             {
@@ -96,7 +91,6 @@ class _Grid:
                     "INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR",
                     "INFERENCEX_PATH",
                     "HL_TEST_FLAG",
-                    "PROFILE_EXTRA_BODY",
                 )
             }
         )
@@ -163,11 +157,11 @@ def test_a_single_point_test_is_one_run_grid_call_with_one_variant(grid, unheld,
     assert outcome.sandbox.backend == "local"
 
 
-@pytest.mark.parametrize(("plan", "expected"), [(None, None), (0, False), (1, True)])
-def test_the_warmup_plan_reaches_run_grid_as_it_was_stated(grid, unheld, tmp_path, plan, expected):
+@pytest.mark.parametrize("plan", [None, 0, 1])
+def test_a_test_whose_server_cannot_be_held_is_left_to_run_grid_whatever_warmup_it_plans(grid, unheld, tmp_path, plan):
     _run(_call(tmp_path, rounds=RoundPlan(warmup_rounds=plan)))
 
-    assert grid.calls[0]["launch"].warmup_before_measure is expected
+    assert [c["launch"] for c in grid.calls] == [GridLaunch()]
 
 
 def test_a_discarded_warmup_round_is_reported_as_its_own_round(grid, tmp_path):
@@ -323,7 +317,6 @@ def test_the_rounds_of_a_graded_test_share_one_server_that_its_last_round_reclai
         {**held, "cleanup": True},
     ]
     assert [c["launch"].server_already_ready for c in grid.calls] == [False, True, True], "one boot, in the warmup"
-    assert all(c["launch"].warmup_before_measure is False for c in grid.calls), "run_grid does not warm up"
     assert not any(c["launch"].lifecycle_boot_only for c in grid.calls), "every round runs its client"
     assert [c["recipe"].base.extra_envs for c in grid.calls] == [
         {"RUN_EVAL": "false"},
@@ -521,7 +514,7 @@ def _stalled_profile_round(run_dir: Path, marks: dict[str, float], window_error:
     layout.phase_marks.write_text(json.dumps(document), encoding="utf-8")
     layout.server_log.write_text(f"INFO serving\n{_TRACER_HANG}\n\n", encoding="utf-8")
     layout.profile_capture.parent.mkdir(parents=True, exist_ok=True)
-    capture = {"window_open_unix": None, "window_close_unix": None, "error": window_error}
+    capture = {"window_close_unix": None, "error": window_error}
     layout.profile_capture.write_text(json.dumps(capture), encoding="utf-8")
     return workspace
 
@@ -722,7 +715,7 @@ def test_a_graded_test_without_a_warmup_boots_in_its_measured_round_and_evaluate
 @pytest.mark.parametrize("plan", [None, 1])
 def test_an_agentx_test_is_measured_once_with_no_warmup_round_before_it(monkeypatch, grid, tmp_path, held, plan):
     """An AgentX replay is long and stable and warms its own client inside the round: one round, whatever the plan."""
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_RUN_GRID_WARMUP", "1")
+    monkeypatch.setattr(local, "_warms_by_default", lambda: True)
     _Server(monkeypatch, eligible=held)
     point = _agentx_point(tmp_path, monkeypatch)
 
@@ -730,7 +723,7 @@ def test_an_agentx_test_is_measured_once_with_no_warmup_round_before_it(monkeypa
 
     (kwargs,) = grid.calls
     assert kwargs["grid"][0].name == "test"
-    assert kwargs["launch"].warmup_before_measure is False and not kwargs["launch"].server_already_ready
+    assert not kwargs["launch"].server_already_ready
     assert [r.phase for r in outcome.rounds] == ["measure"]
 
 
@@ -743,14 +736,14 @@ def test_a_graded_test_on_a_framework_that_cannot_hold_a_server_evaluates_in_its
     outcome = _run(_graded_call(tmp_path))
 
     (kwargs,) = grid.calls
-    assert kwargs["grid"][0].name == "test" and kwargs["launch"].warmup_before_measure is True
+    assert kwargs["grid"][0].name == "test"
     assert kwargs["launch"].server_lifecycle is None and kwargs["recipe"].base.extra_envs is None
     assert [r.phase for r in outcome.rounds] == ["measure", "accuracy"]
     assert outcome.rounds[1].accuracy[0].score == 0.64
 
 
 def test_the_default_warmup_of_run_grid_decides_for_a_graded_test_that_states_none(grid, server, tmp_path, monkeypatch):
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_RUN_GRID_WARMUP", "1")
+    monkeypatch.setattr(local, "_warms_by_default", lambda: True)
     _graded_answers(grid)
 
     _run(_graded_call(tmp_path, rounds=RoundPlan(warmup_rounds=None)))
@@ -1007,21 +1000,16 @@ def _lifecycle(call: dict[str, Any]) -> dict[str, Any] | None:
 BOOT_ENVS = {"RUN_EVAL": "false", "NUM_PROMPTS": "1"}
 
 
-def _envs_handed_to_the_round(grid: _Grid, tmp_path: Path, call: dict[str, Any]) -> dict[str, Any]:
+def _envs_handed_to_the_round(tmp_path: Path, call: dict[str, Any]) -> dict[str, Any]:
     """The ``benchmark.envs`` ``run_grid`` makes of one recorded call: its own layering of the point and the recipe's
-    base variables over the round's shape the process environment held while the call ran."""
-    from hyperloom.orchestrator.actions.executors.grid._grid_runner import _build_variant_yaml
+    base variables."""
+    from hyperloom.rounds.grid.grid_runner import build_variant_yaml
 
-    shape = grid.shapes[next(index for index, recorded in enumerate(grid.calls) if recorded is call)]
-    with mock.patch.dict(os.environ):
-        for key in AMBIENT_SHAPE_ENVS:
-            os.environ.pop(key, None)
-        os.environ.update(shape)
-        candidate = _build_variant_yaml(
-            call["recipe"],
-            call["grid"][0],
-            output_subdir=tmp_path / "candidates" / str(len(list((tmp_path / "candidates").glob("*")))),
-        )
+    candidate = build_variant_yaml(
+        call["recipe"],
+        call["grid"][0],
+        output_subdir=tmp_path / "candidates" / str(len(list((tmp_path / "candidates").glob("*")))),
+    )
     return yaml.safe_load(candidate.read_text())["benchmark"]["envs"]
 
 
@@ -1039,7 +1027,6 @@ def test_a_sweep_boots_the_server_once_and_measures_the_levels_from_high_to_low_
     assert {(_lifecycle(c)["pid_dir"], _lifecycle(c)["port"]) for c in grid.calls} == {
         (str(tmp_path / "out" / "server_arm"), 8123)
     }
-    assert all(c["launch"].warmup_before_measure is False for c in grid.calls)
     assert [r.point for r in outcome.rounds] == [1, 0 + 2, 0]  # c8, c4, c2 by their positions in the call
     assert len(server.teardowns) == 1
 
@@ -1077,15 +1064,15 @@ def test_the_boot_of_a_sweep_arm_does_not_evaluate_and_asks_one_request_and_no_b
         {"RUN_EVAL": "true", "EVAL_ONLY": "true"},
     ]
     assert [Path(p).read_text() for p in call.points] == points, "the points are the ones the call was accepted on"
-    envs = _envs_handed_to_the_round(grid, tmp_path, boots[0])
+    envs = _envs_handed_to_the_round(tmp_path, boots[0])
     assert (envs["RUN_EVAL"], envs["NUM_PROMPTS"]) == ("false", "1")
     assert "HYPERLOOM_RUN_PHASE" not in envs and envs["CONC"] == 8
     assert envs["NUM_WARMUPS"] == 8, "a variable outside the reuse check is the point's own"
     for level, round_ in zip((8, 4, 2, 8), measured, strict=True):
-        envs = _envs_handed_to_the_round(grid, tmp_path, round_)
+        envs = _envs_handed_to_the_round(tmp_path, round_)
         assert (envs["NUM_PROMPTS"], envs["NUM_WARMUPS"], envs["CONC"]) == (level * 10, min(level, 8), level)
         assert "HYPERLOOM_RUN_PHASE" not in envs
-    assert [_envs_handed_to_the_round(grid, tmp_path, c)["RUN_EVAL"] for c in measured] == [
+    assert [_envs_handed_to_the_round(tmp_path, c)["RUN_EVAL"] for c in measured] == [
         "false",
         "false",
         "false",
@@ -1284,6 +1271,7 @@ def test_a_dataset_sweep_boots_a_server_of_its_own_for_each_level(grid, server, 
 
     assert [c["grid"][0].name for c in grid.calls] == ["c8", "c4"]
     assert all(_lifecycle(c) is None and not c["launch"].lifecycle_boot_only for c in grid.calls)
+    assert all(c["launch"].measured_cold for c in grid.calls), "a level's one bench is its measured one"
     assert COLD_SWEEP_NOTE in outcome.stderr
     assert outcome.returncode == 0 and server.teardowns == []
 
@@ -1299,7 +1287,7 @@ def test_a_round_the_lifecycle_holds_runs_from_the_point_itself_on_the_lifecycle
 
 
 def test_a_sweep_that_restarts_per_level_runs_every_level_from_its_own_point(monkeypatch, grid, tmp_path):
-    # Each level's server gets a free port of its own where its round reads the point (_suite.rounds._round_point).
+    # Each level's server gets a free port of its own where its round reads the point (suite.rounds._round_point).
     _Server(monkeypatch, eligible=False)
     call = _sweep_call(tmp_path, 8, 4)
 
@@ -1370,7 +1358,7 @@ def _agentx_point(tmp_path, monkeypatch, conc: int = 4, **launch_envs: str) -> P
     """The point the toolbox renders for an AgentX session at ``conc`` whose recipe launches with ``launch_envs``."""
     from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
     from hyperloom.inference_optimizer.cli.benchmark_config import AgentXWorkload, write_agentx_benchmark
-    from hyperloom.orchestrator.actions.executors import LaunchLayer, materialize_benchmark_config
+    from hyperloom.rounds.workload.workload_envs import LaunchLayer, materialize_benchmark_config
 
     monkeypatch.delenv("HYPERLOOM_AGENTX", raising=False)
     monkeypatch.setenv(BENCHMARK_CONFIG_ENV, "")
@@ -1378,16 +1366,19 @@ def _agentx_point(tmp_path, monkeypatch, conc: int = 4, **launch_envs: str) -> P
     workload = AgentXWorkload(framework="sglang", model="Qwen/Qwen3-8B", precision="fp8", tp=2, ep=1, conc=conc)
     write_agentx_benchmark(source, workload)
     envs = {**launch_envs, "RUN_EVAL": "false"}
-    return materialize_benchmark_config(source, tmp_path / f"agentx-c{conc}", launch=LaunchLayer(extra_envs=envs))
+    return materialize_benchmark_config(
+        source,
+        tmp_path / f"agentx-c{conc}",
+        launch=LaunchLayer(extra_envs=envs),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
 
 
 # --- profile test -------------------------------------------------------------------------------------------------
 
 
-def _profile_point(directory: Path, *, profile: object = "1", enabled: bool = True, body: str | None = None) -> Path:
+def _profile_point(directory: Path, *, profile: object = "1", enabled: bool = True) -> Path:
     envs: dict[str, object] = {"TP": 1, "CONC": 4, "RUN_EVAL": "false"}
-    if body is not None:
-        envs["PROFILE_EXTRA_BODY"] = body
     if profile is not None:
         envs["PROFILE"] = profile
     config = {"benchmark": {"framework": "sglang", "envs": envs, "profiler": {"torch_profiler": {"enabled": enabled}}}}
@@ -1413,20 +1404,8 @@ def test_a_profile_test_is_one_profiled_round_with_no_warmup_before_it(grid, tmp
 
     (kwargs,) = grid.calls
     assert [v.name for v in kwargs["grid"]] == ["test"]
-    assert kwargs["launch"].warmup_before_measure is False, "a profiled round is not a statistic: no warmup before it"
+    assert kwargs["launch"] == GridLaunch(), "a profiled round is not a statistic: run_grid warms no profiled point"
     assert outcome.returncode == 0 and [r.phase for r in outcome.rounds] == ["measure"]
-
-
-def test_a_profile_test_puts_the_points_start_profile_body_in_the_process_environment(grid, tmp_path, monkeypatch):
-    """The benchmark client reads PROFILE_EXTRA_BODY from its own environment; the point's envs never reach it."""
-    monkeypatch.delenv("PROFILE_EXTRA_BODY", raising=False)
-    _with_trace(grid)
-    body = '{"start_step": 320, "num_steps": 128, "profile_by_stage": false}'
-
-    _run(_call(tmp_path, _profile_point(tmp_path, body=body), kind="profile"))
-
-    assert [seen["PROFILE_EXTRA_BODY"] for seen in grid.env_seen] == [body]
-    assert "PROFILE_EXTRA_BODY" not in os.environ, "the test's environment is put back afterwards"
 
 
 def test_a_test_that_does_not_profile_leaves_the_checkout_as_upstream_ships_it(grid, tmp_path):
@@ -1498,7 +1477,7 @@ def test_a_profile_call_that_would_not_profile_or_asks_for_more_is_refused(grid,
 def test_an_agentx_profile_test_is_one_profiled_round_that_turns_the_profiler_on_in_the_yaml(
     grid, tmp_path, monkeypatch
 ):
-    from hyperloom.orchestrator.actions.executors.agentx_point import enable_profile
+    from hyperloom.rounds.agentx_point import enable_profile
 
     point = _agentx_point(tmp_path, monkeypatch)
     enable_profile(point)
@@ -1508,7 +1487,7 @@ def test_an_agentx_profile_test_is_one_profiled_round_that_turns_the_profiler_on
     outcome = _run(_call(tmp_path, point, kind="profile", rounds=RoundPlan(warmup_rounds=1)))
 
     (kwargs,) = grid.calls
-    assert kwargs["launch"].warmup_before_measure is False and grid.configs[0] == yaml.safe_load(point.read_text())
+    assert grid.configs[0] == yaml.safe_load(point.read_text())
     assert outcome.returncode == 0
     assert (tmp_path / "out" / "profile" / "torch_trace" / capture / "rank0.pt.trace.json.gz").is_file()
 
@@ -1579,7 +1558,7 @@ def test_a_repro_test_boots_the_server_runs_the_case_against_it_and_reports_the_
 
     (kwargs,) = grid.calls
     assert [v.name for v in kwargs["grid"]] == ["repro"]
-    assert kwargs["launch"].lifecycle_boot_only is True and kwargs["launch"].warmup_before_measure is False
+    assert kwargs["launch"].lifecycle_boot_only is True
     assert kwargs["recipe"].base.extra_envs == BOOT_ENVS, "the repro boot is not an evaluation"
     assert kwargs["launch"].server_lifecycle["cleanup"] is False and kwargs["launch"].server_lifecycle["port"] == 8123
     assert (tmp_path / "case-ran").read_text() == "http://127.0.0.1:8123 /models/m\n"
@@ -1594,7 +1573,7 @@ def test_a_repro_test_runs_no_warmup_even_when_the_call_plans_one(grid, server, 
 
     _run(_repro_call(tmp_path, rounds=RoundPlan(warmup_rounds=1)))
 
-    assert [c["launch"].warmup_before_measure for c in grid.calls] == [False]
+    assert [(c["grid"][0].name, c["launch"].lifecycle_boot_only) for c in grid.calls] == [("repro", True)]
 
 
 @pytest.mark.parametrize(

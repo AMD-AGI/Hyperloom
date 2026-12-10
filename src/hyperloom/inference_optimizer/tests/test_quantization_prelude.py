@@ -210,9 +210,9 @@ def test_prelude_noop_without_flag(monkeypatch):
 
 
 def test_prelude_rewrites_model_on_success(tmp_path, monkeypatch):
-    import hyperloom.inference_optimizer.session.paths as paths
+    from hyperloom.common import workspace as workspace_paths
 
-    monkeypatch.setattr(paths, "workspace_root", lambda: tmp_path)
+    monkeypatch.setattr(workspace_paths, "workspace_root", lambda: tmp_path)
 
     async def _fake_async(*, prompt, source_model, workspace):
         return str(tmp_path / "out" / "quantized")
@@ -242,9 +242,9 @@ def test_prelude_noop_when_scheme_none(monkeypatch):
 
 
 def test_prelude_uses_scheme_enum_when_no_freetext(tmp_path, monkeypatch):
-    import hyperloom.inference_optimizer.session.paths as paths
+    from hyperloom.common import workspace as workspace_paths
 
-    monkeypatch.setattr(paths, "workspace_root", lambda: tmp_path)
+    monkeypatch.setattr(workspace_paths, "workspace_root", lambda: tmp_path)
     seen = {}
 
     async def _fake_async(*, prompt, source_model, workspace):
@@ -271,23 +271,20 @@ def test_prelude_skips_on_gpu_scheme_mismatch(tmp_path, monkeypatch, capsys):
     # The label is a name; the card decides.
     monkeypatch.setenv("GPU_TYPE", "mi355x")
     publish_card(monkeypatch, MI325X_CARD)
-    # Register the key so the marker the prelude writes does not leak into other tests.
-    monkeypatch.setenv("HYPERLOOM_QUANTIZATION_SKIPPED", "")
     args = _Args(model="/models/src", quantize_scheme="mxfp4")
     asyncio.run(cli_quantization._run_quantization_prelude(args))
     assert called["n"] == 0
     assert str(args.model) == "/models/src"  # unchanged -> downstream un-quantized
     captured = capsys.readouterr()
-    # Skip is detectable via stdout marker + env var.
+    # Skip is detectable via the stdout marker.
     assert "QUANTIZATION_SKIPPED" in captured.out
     assert "gfx942" in (captured.out + captured.err)
-    assert os.environ.get("HYPERLOOM_QUANTIZATION_SKIPPED")
 
 
 def test_prelude_runs_mxfp4_on_a_gfx950_card(tmp_path, monkeypatch):
-    import hyperloom.inference_optimizer.session.paths as paths
+    from hyperloom.common import workspace as workspace_paths
 
-    monkeypatch.setattr(paths, "workspace_root", lambda: tmp_path)
+    monkeypatch.setattr(workspace_paths, "workspace_root", lambda: tmp_path)
     monkeypatch.delenv("GPU_TYPE", raising=False)
     publish_card(monkeypatch, MI355X_CARD)
     seen = {}
@@ -304,9 +301,9 @@ def test_prelude_runs_mxfp4_on_a_gfx950_card(tmp_path, monkeypatch):
 
 
 def test_prelude_freetext_takes_priority_over_scheme(tmp_path, monkeypatch):
-    import hyperloom.inference_optimizer.session.paths as paths
+    from hyperloom.common import workspace as workspace_paths
 
-    monkeypatch.setattr(paths, "workspace_root", lambda: tmp_path)
+    monkeypatch.setattr(workspace_paths, "workspace_root", lambda: tmp_path)
     seen = {}
 
     async def _fake_async(*, prompt, source_model, workspace):
@@ -323,9 +320,9 @@ def test_prelude_preserves_source_model_identity(tmp_path, monkeypatch):
     """The prelude rewrites args.model to the generic ``.../quantized`` export dir, but the session / display model
     identity must NOT collapse to ``quantized`` (else runs collide and the report loses the real model name).
     """
-    import hyperloom.inference_optimizer.session.paths as paths
+    from hyperloom.common import workspace as workspace_paths
 
-    monkeypatch.setattr(paths, "workspace_root", lambda: tmp_path)
+    monkeypatch.setattr(workspace_paths, "workspace_root", lambda: tmp_path)
 
     async def _fake_async(*, prompt, source_model, workspace):
         # Mirror the real adapter: export dir basename is always "quantized".
@@ -359,7 +356,6 @@ def test_prelude_no_display_name_without_quantization(monkeypatch):
 def test_prelude_env_gate_skips_when_disabled(monkeypatch, capsys):
     """With $HYPERLOOM_QUANTIZE_ENABLED off, the prelude skips quantization even when --quantize is present."""
     monkeypatch.setenv("HYPERLOOM_QUANTIZE_ENABLED", "0")
-    monkeypatch.setenv("HYPERLOOM_QUANTIZATION_SKIPPED", "")
     called = {"n": 0}
 
     async def _should_not_run(**kwargs):  # pragma: no cover - asserts non-call
@@ -374,7 +370,6 @@ def test_prelude_env_gate_skips_when_disabled(monkeypatch, capsys):
     assert str(args.model) == "/models/src"  # unchanged -> downstream un-quantized
     captured = capsys.readouterr()
     assert "QUANTIZATION_SKIPPED" in captured.out
-    assert os.environ.get("HYPERLOOM_QUANTIZATION_SKIPPED")
 
 
 def test_prelude_env_gate_skips_when_unset(monkeypatch):

@@ -163,3 +163,42 @@ async def test_no_enqueue_when_it_must_not_run():
     for fp in blocked:
         await fp._maybe_bench_untested_proposals()
         assert not _explores(fp)
+
+
+@pytest.mark.parametrize(
+    ("params", "benched"),
+    [
+        ({"no_source_changes": True}, ["plain"]),
+        ({"no_source_changes": True, "enablement": True}, ["plain"]),
+        ({}, ["plain", "templated"]),
+    ],
+    ids=["under the flag", "an enablement round under the flag", "without the flag"],
+)
+@pytest.mark.parametrize("session_file_first", [True, False])
+async def test_a_proposal_naming_a_session_file_is_not_benched_under_no_source_changes(
+    tmp_path, params, benched, session_file_first
+):
+    """A round integrates one row and records them all: the proposal is dropped when the specialist's payload is
+    admitted, in every round, so neither the row a round integrates nor the queue this bench reads is ever it. A row
+    the queue held before the flag is the explore round's to refuse (``test_grid_callers_suite``)."""
+    from hyperloom.orchestrator.phases.framework_records import _framework_config_levers_from_done
+    from hyperloom.orchestrator.specialists.runner import SpecialistRunner, SpecialistSubprocessConfig
+
+    session = tmp_path / "session"
+    template = session / "runs" / "specialist" / "spec-1" / "scratch" / "template.jinja"
+    rows = [
+        {"name": "templated", "extra_args": f"--chat-template {template}", "reason": "why"},
+        {"name": "plain", "extra_args": "--plain", "reason": "why"},
+    ]
+    payload = {"proposal_set": rows if session_file_first else rows[::-1]}
+    runner = SpecialistRunner(subprocess_config=SpecialistSubprocessConfig(), session_dir=session)
+    ctx = SimpleNamespace(task=SimpleNamespace(task_id="spec-1", params=params))
+    runner._patch_safety_notes(ctx, payload, ([], [], {}, False), {})
+    fp = _phase(rounds=[{**_round(), "proposal_set": payload["proposal_set"]}])
+
+    await fp._maybe_bench_untested_proposals()
+
+    (call,) = _explores(fp)
+    assert sorted(v["name"] for v in call["params"]["grid"]) == benched
+    integrated = _framework_config_levers_from_done(payload)["name"]
+    assert integrated == ("plain" if params or not session_file_first else "templated")

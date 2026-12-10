@@ -142,12 +142,11 @@ class CeilingInputs:
 
 @dataclass(frozen=True)
 class AnalystOptions:
-    """The analyst session's provider, model, budget and sandbox."""
+    """The analyst session's provider, model and budget."""
 
     agent_provider: str
     agent_model: str
     agent_timeout_sec: int
-    agent_sandbox_mode: str | None
 
 
 @dataclass(frozen=True)
@@ -185,16 +184,13 @@ def prepare_workspace_ceiling(request: CeilingRequest) -> PreparedCeiling:
 
     config_file = Path(inputs.config_path).expanduser() if inputs.config_path.strip() else workspace / CONFIG_FILENAME
     document = _load_config(config_file)
-    sandbox = request.analyst.agent_sandbox_mode
     return PreparedCeiling(
         request=request,
         workspace=workspace,
         document=document,
         command=_resolve_performance_command(inputs.performance_command, document, config_file),
         sources=_resolve_kernel_files(inputs.kernel_files, document, workspace),
-        sandbox_mode=Config.from_env(
-            **({"agent_sandbox_mode": sandbox} if sandbox is not None else {})
-        ).agent_sandbox_mode,
+        sandbox_mode=Config.from_env().agent_sandbox_mode,
     )
 
 

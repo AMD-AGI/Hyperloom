@@ -86,10 +86,10 @@ def _install(monkeypatch, ledger, *, observed=None, vram=None, mask=_MASK, smi=N
     return smi
 
 
-def _apply(monkeypatch, tmp_path, *, nodes=1, power_cap_w=1000.0, perf_level=None, sclk_max_mhz=None, **install_kw):
+def _apply(monkeypatch, tmp_path, *, power_cap_w=1000.0, perf_level=None, sclk_max_mhz=None, **install_kw):
     smi = _install(monkeypatch, tmp_path, **install_kw)
     declared = DeclaredPowerSettings(power_cap_w=power_cap_w, perf_level=perf_level or "", sclk_max_mhz=sclk_max_mhz)
-    record = apply_declared_gpu_power_settings(declared, nodes=nodes, owner="sess")
+    record = apply_declared_gpu_power_settings(declared, owner="sess")
     return record, smi
 
 
@@ -291,7 +291,7 @@ class TestApplyDeclared:
 
         monkeypatch.setattr(gpu_power_apply, "apply_gpu_power_settings", _apply_and_look)
         with pytest.raises(GpuPowerSettingsError, match="boom"):
-            apply_declared_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0), nodes=1, owner="s")
+            apply_declared_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0), owner="s")
         assert seen[0] == {}, "held, so not visible as an orphan"
         assert seen[1]["original"] == {"power_cap_w": 1400.0}, "the originals are on disk before the first set"
 
@@ -320,14 +320,14 @@ class TestApplyDeclared:
 
             monkeypatch.setattr(gpu_power_apply, "read_partition_modes", _unreadable)
         with pytest.raises(GpuPowerSettingsError, match="compute-partition"):
-            apply_declared_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0), nodes=1, owner="s")
+            apply_declared_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0), owner="s")
         assert smi.calls == [] and list(tmp_path.iterdir()) == []
 
     def test_a_card_the_partition_reading_does_not_list_is_refused(self, tmp_path, monkeypatch):
         smi = _install(monkeypatch, tmp_path)
         monkeypatch.setattr(gpu_power_apply, "read_partition_modes", lambda: {4: "SPX", 5: "SPX", 7: "SPX"})
         with pytest.raises(GpuPowerSettingsError, match=r"GPU\(s\) 6 are not in SPX"):
-            apply_declared_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0), nodes=1, owner="s")
+            apply_declared_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0), owner="s")
         assert smi.calls == []
 
     def test_a_fractional_cap_is_refused_before_anything_is_leased(self, tmp_path, monkeypatch):
@@ -366,7 +366,7 @@ class TestApplyDeclared:
 
         smi = _install(monkeypatch, tmp_path, observed=[_cards(cap=900.0), _cards(cap=900.0), _cards()])
         monkeypatch.setattr(gpu_power_apply, "restore_gpu_power_settings", _signal_then_restore)
-        record = apply_declared_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0), nodes=1, owner="s")
+        record = apply_declared_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0), owner="s")
         assert record["recovered_from_orphan"] == [4]
         assert smi.calls[0] == ["amd-smi", "set", "-g", "4", "-o", "ppt0", "1400"]
 
@@ -381,11 +381,10 @@ class TestApplyDeclared:
     @pytest.mark.parametrize(
         ("kw", "needle"),
         [
-            ({"nodes": 2}, "multi-node"),
             ({"power_cap_w": None, "perf_level": None}, "needs --gpu-power-cap-w"),
             ({"power_cap_w": None, "sclk_max_mhz": 1500}, "needs --gpu-power-cap-w"),
         ],
-        ids=["multi-node", "nothing", "clock-limit-only"],
+        ids=["nothing", "clock-limit-only"],
     )
     def test_refusals_before_touching_anything(self, tmp_path, kw, needle, monkeypatch):
         smi = _AmdSmi()
@@ -636,7 +635,7 @@ class TestRestoreGuard:
         monkeypatch.setattr(gpu_power_apply, "apply_gpu_power_settings", _set_then_interrupt)
         with pytest.raises((SystemExit, KeyboardInterrupt)):
             with gpu_power_apply.gpu_power_restore_guard():
-                apply_declared_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0), nodes=1, owner="s")
+                apply_declared_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0), owner="s")
         assert smi.calls[-1] == ["amd-smi", "set", "-g", "4", "-o", "ppt0", "1400"], "the original is put back"
         assert orphaned_power_records(tmp_path) == {}
 
@@ -652,14 +651,14 @@ class TestRestoreGuard:
 
         monkeypatch.setattr(gpu_power_apply, "restore_gpu_power_settings", _signal_then_restore)
         with pytest.raises(GpuPowerSettingsError):
-            apply_declared_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0), nodes=1, owner="s")
+            apply_declared_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0), owner="s")
         assert smi.calls[-1][-1] == "1400", "the original was put back despite the signal"
         assert orphaned_power_records(tmp_path) == {}
 
     def test_a_failed_set_restores_once_and_disarms(self, guard, tmp_path, monkeypatch):
         smi = _install(monkeypatch, tmp_path, mask={4}, smi=_AmdSmi(fail_on="1000"))
         with pytest.raises(GpuPowerSettingsError):
-            apply_declared_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0), nodes=1, owner="s")
+            apply_declared_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0), owner="s")
         assert signal.getsignal(signal.SIGTERM) is not _RestoreGuard._exit_on_signal, "the stop signals are given back"
         assert guard.run() == []
         assert [call[-1] for call in smi.calls] == ["1000", "1400"], "restored once, by the failed apply"
@@ -735,11 +734,11 @@ class TestSessionWiring:
     def test_a_resume_stops_its_own_left_over_servers_before_it_applies(self, monkeypatch, tmp_path):
         """After a SIGKILL the session's server outlives it; the apply must not take it for another tenant's model."""
         from hyperloom.inference_optimizer import cli
-        from hyperloom.orchestrator.actions.executors.serving import _server_lifecycle
+        from hyperloom.rounds.serving import server_lifecycle
 
         steps: list[str] = []
         monkeypatch.setattr(cli, "_restore_partition_shape_from_state", lambda args, state: None)
-        monkeypatch.setattr(_server_lifecycle, "reap_orphaned_servers", lambda d: steps.append(f"reap {d}") or [4242])
+        monkeypatch.setattr(server_lifecycle, "reap_orphaned_servers", lambda d: steps.append(f"reap {d}") or [4242])
 
         def _resume(args, state):
             steps.append("apply")
@@ -760,7 +759,7 @@ class TestSessionWiring:
             lambda *a, **kw: pytest.fail("must not take the lease without root"),
         )
         with pytest.raises(GpuPowerSettingsError, match="needs root"):
-            gpu_power_apply.apply_for_session(DeclaredPowerSettings(power_cap_w=1000.0), nodes=1, owner="s")
+            gpu_power_apply.apply_for_session(DeclaredPowerSettings(power_cap_w=1000.0), owner="s")
 
     def test_without_permission_nothing_is_applied_and_orphans_are_reported(self, monkeypatch, capsys):
         monkeypatch.setattr(
@@ -771,12 +770,12 @@ class TestSessionWiring:
         monkeypatch.setattr(gpu_power_apply, "orphaned_power_settings_warning", lambda: "GPU 4 left")
         monkeypatch.setattr(bootstrap, "resolve_gpu_power_settings", lambda *a, **kw: ({"declared": {}}, ""))
         args = SimpleNamespace(apply_gpu_power_settings=False)
-        record = bootstrap.resolve_launch_gpu_power(args, nodes=1, owner="s")
+        record = bootstrap.resolve_launch_gpu_power(args, owner="s")
         assert "applied" not in record
         assert "GPU 4 left" in capsys.readouterr().err
 
     def test_a_launch_refused_on_its_budget_sets_nothing(self, monkeypatch):
-        monkeypatch.setattr(bootstrap, "power_budget_unmeasurable_error", lambda **kw: "multi-node")
+        monkeypatch.setattr(bootstrap, "power_budget_unmeasurable_error", lambda **kw: "unmeasurable")
         monkeypatch.setattr(
             gpu_power_apply,
             "apply_for_session",
@@ -784,7 +783,7 @@ class TestSessionWiring:
         )
         args = SimpleNamespace(max_power_w=2000.0, apply_gpu_power_settings=True, gpu_power_cap_w=1000.0)
         with pytest.raises(SystemExit) as exc:
-            bootstrap.resolve_launch_gpu_power(args, nodes=2, owner="s")
+            bootstrap.resolve_launch_gpu_power(args, owner="s")
         assert exc.value.code == 2
 
     def test_a_launch_refused_on_its_per_gpu_budget_sets_nothing(self, monkeypatch, capsys):
@@ -798,7 +797,7 @@ class TestSessionWiring:
         )
         args = SimpleNamespace(max_per_gpu_power_w={"7": 700.0}, apply_gpu_power_settings=True, gpu_power_cap_w=1000.0)
         with pytest.raises(SystemExit):
-            bootstrap.resolve_launch_gpu_power(args, nodes=1, owner="s")
+            bootstrap.resolve_launch_gpu_power(args, owner="s")
         assert "names GPU(s) 7" in capsys.readouterr().err
 
     def test_a_launch_records_what_it_applied(self, monkeypatch):
@@ -807,7 +806,7 @@ class TestSessionWiring:
             bootstrap, "resolve_gpu_power_settings", lambda *a, **kw: ({"declared": {"power_cap_w": 1000.0}}, "")
         )
         args = SimpleNamespace(apply_gpu_power_settings=True, gpu_power_cap_w=1000.0)
-        record = bootstrap.resolve_launch_gpu_power(args, nodes=1, owner="s")
+        record = bootstrap.resolve_launch_gpu_power(args, owner="s")
         assert record["applied"] == {"by": "hyperloom", "gpus": [4]}
 
     def test_a_resume_of_an_applied_session_says_to_pass_the_flag_again(self, monkeypatch):
@@ -817,7 +816,6 @@ class TestSessionWiring:
         )
         state = SimpleNamespace(
             gpu_power_settings={"declared": {"power_cap_w": 1000.0}, "applied": {"by": "hyperloom"}},
-            nodes=1,
             session_id="s",
         )
         _, error = bootstrap.resume_gpu_power_settings(SimpleNamespace(apply_gpu_power_settings=False), state)
@@ -830,5 +828,5 @@ class TestSessionWiring:
         monkeypatch.setattr(gpu_power_apply, "apply_for_session", _refuse)
         args = SimpleNamespace(apply_gpu_power_settings=True, gpu_power_cap_w=1000.0)
         with pytest.raises(SystemExit):
-            bootstrap.resolve_launch_gpu_power(args, nodes=1, owner="s")
+            bootstrap.resolve_launch_gpu_power(args, owner="s")
         assert "cannot apply the declared GPU power settings: needs an integer" in capsys.readouterr().err

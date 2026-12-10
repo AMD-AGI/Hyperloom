@@ -52,7 +52,7 @@ from hyperloom.contracts.long_context import (
 )
 from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest, TestResult
 from hyperloom.contracts.recipe import Recipe
-from hyperloom.inference_optimizer.model_config_utils import load_model_max_position_embeddings
+from hyperloom.model_facts.model_config_utils import load_model_max_position_embeddings
 from hyperloom.measure.long_context.build import build_entry, entry_inputs, set_length
 from hyperloom.measure.long_context.grade import passes
 from hyperloom.measure.long_context.held import served_by

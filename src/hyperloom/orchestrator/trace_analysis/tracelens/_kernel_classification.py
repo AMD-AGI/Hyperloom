@@ -14,7 +14,7 @@ from typing import Any
 
 from hyperloom.common.outside_facts import AITER_META_DIR_ENV
 from hyperloom.common.aiter_layout import image_aiter_meta
-from hyperloom.inference_optimizer.framework_paths import (
+from hyperloom.frameworks.framework_paths import (
     resolve_flydsl_source_roots as _resolve_flydsl_source_roots,
     resolve_known_source_prefixes as _resolve_known_source_prefixes,
 )
@@ -233,7 +233,7 @@ def _aiter_csrc_root() -> str:
 def _flydsl_reusable_roots() -> tuple[str, ...]:
     """Resolve FlyDSL checkout root(s) for moe_flydsl pseudo-ops.
 
-    ``$DSL2_ROOT`` / ``$FLYDSL_ROOT`` take precedence over the WekaFS default.
+    ``$FLYDSL_ROOT`` takes precedence over the WekaFS default.
     Uncached, so an env override applies without a process restart.
 
     Returns:

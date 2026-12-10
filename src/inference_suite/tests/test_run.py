@@ -375,7 +375,7 @@ def test_a_fixed_round_with_eval_reports_what_it_measured_and_leaves_its_run_dir
     assert report.run_status is RunStatus.COMPLETED, report.failure_detail
     assert Report.from_document(json.loads(layout.report.read_text())) == report
     launch = Launch.from_document(json.loads(layout.launch.read_text()))
-    assert (report.launch_digest, report.base_digest) == (launch.digest(), rig.base.digest())
+    assert launch.base.digest() == rig.base.digest()
     assert _SECRET not in layout.launch.read_text()
     assert SuiteConfig.from_document(yaml.safe_load(layout.config.read_text())) == config
     assert report.fixed is not None and report.fixed.values["output_throughput"] == 812.5
@@ -406,7 +406,6 @@ def test_the_server_runs_in_the_interpreter_the_round_probed_and_launch_json_rec
     assert rig.probed == [str(rig.framework_python)]
     assert tuple(rig.served.read_text().splitlines()) == launch.argv
     assert launch.argv[:3] == (str(rig.framework_python), "-m", "sglang.launch_server")
-    assert result.report.launch_digest == launch.digest()
 
 
 def test_power_json_bounds_each_phase_by_its_mark_and_the_report_carries_its_energy(rig):
@@ -440,7 +439,7 @@ def test_power_json_bounds_each_phase_by_its_mark_and_the_report_carries_its_ene
     assert document["scope"]["gpus_configured"] == list(range(8))
 
     power = result.report.power
-    assert power is not None and power.file == "power.json"
+    assert power is not None
     assert power.energy_gpus == tuple(range(8))
     assert power.power_valid == document["energy"]["power_valid"]
     assert power.metrics["total_gpu_energy_j"] == document["energy"]["total_gpu_energy_j"]
@@ -544,13 +543,9 @@ def test_a_fixed_profile_round_opens_its_window_after_the_warmup_and_closes_it_a
     assert marks[Phase.WARMUP.value] <= marks[Phase.PROFILE_OPEN.value] <= marks[Phase.MEASURED.value]
     assert marks[Phase.FINISHED.value] <= marks[Phase.PROFILE_CLOSE.value] <= marks[Phase.TEARDOWN.value]
     profile = report.profile
-    assert profile is not None and profile.trace_dirs == ("profile/torch_trace",) and profile.has_step_traces
+    assert profile is not None and profile.trace_dirs == ("profile/torch_trace",)
     capture = json.loads(layout.profile_capture.read_text())
-    assert (capture["window_open_unix"], capture["window_close_unix"]) == (
-        profile.window_open_unix,
-        profile.window_close_unix,
-    )
-    assert capture["error"] is None and profile.running_requests_in_window is None
+    assert capture["window_close_unix"] is not None and capture["error"] is None
 
 
 def _serving(config: SuiteConfig, monkeypatch: pytest.MonkeyPatch, **env: str) -> SuiteConfig:
@@ -570,9 +565,9 @@ def test_a_fixed_profile_window_the_server_refuses_ends_the_round_before_the_mea
     assert report.failure_detail == "/start_profile: HTTP Error 500: Internal Server Error"
     assert [json.loads(line).get("path") for line in rig.calls.read_text().splitlines()] == [None, "/start_profile"]
     assert Phase.PROFILE_OPEN.value not in _marks(layout)
-    assert report.profile is not None and not report.profile.has_step_traces and report.profile.trace_dirs == ()
+    assert report.profile is not None and report.profile.trace_dirs == ()
     capture = json.loads(layout.profile_capture.read_text())
-    assert capture["window_open_unix"] is None and capture["error"] == report.failure_detail
+    assert capture["window_close_unix"] is None and capture["error"] == report.failure_detail
 
 
 @pytest.mark.parametrize("args", [(), ("--admin-api-key", "operator-key")])
@@ -588,7 +583,7 @@ def test_a_profile_round_opens_the_window_of_an_sglang_that_gates_its_profiler_b
 
     report, layout = result.report, result.layout
     assert report.run_status is RunStatus.COMPLETED, report.failure_detail
-    assert report.profile is not None and report.profile.has_step_traces
+    assert report.profile is not None and "profile/torch_trace" in report.profile.trace_dirs
     assert json.loads(layout.profile_capture.read_text())["error"] is None
     for record in (layout.launch, layout.config, layout.report):
         assert "SGLANG_ADMIN_API_KEY" not in record.read_text()
@@ -628,11 +623,8 @@ def test_an_agentx_profile_round_replays_and_opens_its_window_from_the_first_pro
     marks = _marks(layout)
     assert marks[Phase.WARMUP.value] < marks[Phase.MEASURED.value] < marks[Phase.FINISHED.value]
     capture = json.loads(layout.profile_capture.read_text())
-    assert capture["window_open_unix"] - capture["profiling_start_unix"] >= 0.2
-    assert capture["running_requests_in_window"] == 8 and capture["error"] is None
-    profile = report.profile
-    assert profile is not None and profile.has_step_traces and profile.running_requests_in_window == 8
-    assert profile.window_open_unix == capture["window_open_unix"]
+    assert marks[Phase.PROFILE_OPEN.value] - marks[Phase.MEASURED.value] >= 0.2 and capture["error"] is None
+    assert report.profile is not None and "profile/torch_trace" in report.profile.trace_dirs
 
 
 def test_an_agentx_profile_window_the_server_refuses_ends_the_replay_at_once(rig, monkeypatch):
@@ -1130,9 +1122,8 @@ def test_a_scriptable_profile_round_runs_its_base_script_and_keeps_the_trace_it_
     report = result.report
     assert report.run_status is RunStatus.COMPLETED, report.failure_detail
     assert report.scriptable is not None and report.scriptable.result == {"output_throughput": 2, "profile": "1"}
-    assert report.profile is not None and report.profile.has_step_traces
-    assert report.profile.window_open_unix <= report.profile.window_close_unix
-    assert report.server is None and report.launch_digest is None and not result.layout.launch.exists()
+    assert report.profile is not None and "profile/torch_trace" in report.profile.trace_dirs
+    assert report.server is None and not result.layout.launch.exists()
 
 
 def test_a_scriptable_round_on_a_serving_base_is_refused(rig):

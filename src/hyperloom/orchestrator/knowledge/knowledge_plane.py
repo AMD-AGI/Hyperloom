@@ -9,7 +9,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
-from .config import KnowledgeConfig
+from kernelforge.config import KnowledgeConfig, KnowledgeStoreMode
 
 
 log = logging.getLogger(__name__)
@@ -54,4 +54,5 @@ class KnowledgePlane:
 __all__ = [
     "KnowledgeConfig",
     "KnowledgePlane",
+    "KnowledgeStoreMode",
 ]

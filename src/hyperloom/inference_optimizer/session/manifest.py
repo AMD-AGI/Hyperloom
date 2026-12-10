@@ -19,12 +19,14 @@ from typing import Any
 
 from hyperloom_common import gpu_card
 from hyperloom_common.io import atomic_write_json
+from hyperloom_common.paths import user_data_path
 from hyperloom.common.provenance import build_provenance
 from hyperloom.common.session_files import shared_options
 from hyperloom.common.url_userinfo import strip_url_userinfo
 from hyperloom_common.timeutil import now_iso, utc_now_compact
 
 from . import paths as _paths
+from hyperloom.common.workspace import ENV_USER_DATA_PATH, workspace_root
 from .session_paths import manifest_path
 
 log = logging.getLogger(__name__)
@@ -64,11 +66,11 @@ _POD_LOCAL_PREFIXES = ("/workspace", "/tmp", "/root")  # nosec B108 - path-prefi
 
 def _warn_if_dependency_escapes_user_data(env_var: str, raw: str) -> None:
     """Warn when a dependency checkout points at a pod-local, non-persistent path (erased on pod recycle); a shared checkout outside USER_DATA_PATH is legitimate and does not warn."""
-    user_data = (os.environ.get(_paths.ENV_USER_DATA_PATH) or "").strip()
+    user_data = user_data_path()
     if not user_data:
         return
     dep_path = Path(raw)
-    if _paths.is_path_within(dep_path, Path(user_data)):
+    if _paths.is_path_within(dep_path, user_data):
         return
     try:
         resolved = str(dep_path.resolve(strict=False))
@@ -85,7 +87,7 @@ def _warn_if_dependency_escapes_user_data(env_var: str, raw: str) -> None:
         "HYPERLOOM_CACHE_DIR only when the checkout must persist.",
         env_var,
         raw,
-        _paths.ENV_USER_DATA_PATH,
+        ENV_USER_DATA_PATH,
         user_data,
         env_var,
     )
@@ -142,10 +144,10 @@ def build_session_id(model_name: str = "") -> str:
     return f"{stem}_{utc_now_compact()}_{uuid.uuid4().hex[:8]}"
 
 
-def _env_digits(name: str) -> int | None:
-    """The env var as an ``int`` when it is all digits, else ``None``."""
-    raw = os.environ.get(name, "")
-    return int(raw) if raw.strip().isdigit() else None
+def _arg_int(args: argparse.Namespace | None, name: str) -> int | None:
+    """The settled ``args`` knob ``name`` as an ``int``, ``None`` when it is unset."""
+    value = getattr(args, name, None)
+    return int(value) if value else None
 
 
 def _archived_card() -> dict[str, Any] | None:
@@ -172,9 +174,9 @@ def build_manifest(
     framework = str(getattr(args, "framework", None) or os.environ.get("FRAMEWORK", ""))
     gpu_type = str(getattr(args, "gpu_type", None) or os.environ.get("GPU_TYPE", ""))
     workload: dict[str, Any] = {
-        "max_model_len": _env_digits("MAX_MODEL_LEN"),
-        "precision": str(getattr(args, "precision", None) or os.environ.get("PRECISION", "")) or None,
-        "conc": _env_digits("CONC"),
+        "max_model_len": _arg_int(args, "max_model_len"),
+        "precision": str(getattr(args, "precision", None) or "") or None,
+        "conc": _arg_int(args, "conc"),
     }
     # An agentic replay takes its request shape from the corpus, so $ISL/$OSL
     # are inert, and this block carries the distribution instead.
@@ -184,10 +186,9 @@ def build_manifest(
     if agentx_enabled():
         workload.update(benchmark_mode="agentx", benchmark_config=str(benchmark_config_path() or ""))
     else:
-        isl, osl = getattr(args, "isl", None), getattr(args, "osl", None)
-        workload["isl"] = _env_digits("ISL") if isl is None else int(isl)
-        workload["osl"] = _env_digits("OSL") if osl is None else int(osl)
-    # Shared provenance builder (WP-0) so a trace consumer can pin gfx arch / EP / graph mode / server args.
+        workload["isl"] = _arg_int(args, "isl")
+        workload["osl"] = _arg_int(args, "osl")
+    # Shared provenance builder (WP-0) so a trace consumer can pin gfx arch / EP / server args.
     _prov = build_provenance(args, env=os.environ)
     return {
         "schema_version": SCHEMA_VERSION,
@@ -197,14 +198,14 @@ def build_manifest(
         "created_at_utc": now_iso(timespec="seconds"),
         "session_dir": str(session_dir),
         # USER_DATA_PATH root snapshotted so a trace-based consumer can locate the on-disk artifacts.
-        "user_data_path": str(_paths.workspace_root()),
+        "user_data_path": str(workspace_root()),
         "model_path": model_path,
         "model_name": model_name,
         "framework": framework or "sglang",
         "gpu_type": gpu_type,
         "gpu_card": _archived_card(),
-        "tp": _env_digits("TP"),
-        **{key: _prov.get(key) for key in ("gfx_arch", "ep", "graph_mode", "server_args", "server_args_hash")},
+        "tp": _arg_int(args, "tp"),
+        **{key: _prov.get(key) for key in ("gfx_arch", "ep", "server_args", "server_args_hash")},
         "workload": workload,
         "objective": _objective_summary(args),
         "max_minutes": int((getattr(args, "max_hours", 0) or 0) * 60),

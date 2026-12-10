@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 
 import pytest
 
@@ -42,7 +41,8 @@ def _prepare_run(
         monkeypatch.setenv(name, value)
 
     def preflight(_args):
-        os.environ.update(preflight_sets or {})
+        for name, value in (preflight_sets or {}).items():
+            monkeypatch.setenv(name, value)
         return ("", "")
 
     def checked(backend):
@@ -54,27 +54,31 @@ def _prepare_run(
     )
     monkeypatch.setattr(cli, "_preflight", preflight)
     monkeypatch.setattr(cli, "_check_codex_sandbox", checked)
-    monkeypatch.setattr(cli, "_resolve_models_for_run", lambda *_a, **_kw: steps.append("models"))
+    monkeypatch.setattr(
+        cli,
+        "resolve_models_for_run",
+        lambda *_a, **follows: steps.append(f"models:{sorted(name for name, on in follows.items() if on)}"),
+    )
     monkeypatch.setattr(cli, "_start_experience_kb", lambda: None)
     monkeypatch.setattr(cli, "_preflight_agentx_backend", lambda _args: None)
-    # Registered so teardown removes what the stub preflight writes to os.environ.
-    for name in preflight_sets or {}:
-        monkeypatch.delenv(name, raising=False)
-
     asyncio.run(cli._prepare_run(argparse.Namespace(resume_from="session")))
 
 
-def test_the_gate_follows_the_intent_captured_before_preflight_filled_the_other_side(monkeypatch):
+@pytest.mark.parametrize(
+    ("shell", "dotenv", "follows"),
+    [
+        pytest.param({}, {"ANTHROPIC_API_KEY": "k"}, ["codex_follows_claude"], id="anthropic-side-only-in-dotenv"),
+        pytest.param({}, {"OPENAI_API_KEY": "k"}, ["claude_follows_codex"], id="openai-side-only-in-dotenv"),
+        pytest.param({"OPENAI_API_KEY": "k"}, {"ANTHROPIC_API_KEY": "k"}, [], id="dotenv-adds-the-other-side"),
+    ],
+)
+def test_the_provider_sides_dotenv_configures_decide_which_model_follows(monkeypatch, shell, dotenv, follows):
+    """Preflight loads ``.env``, so the sides it configures count as the shell's do."""
     steps: list[str] = []
 
-    _prepare_run(
-        monkeypatch,
-        {"OPENAI_BASE_URL": "https://gateway.example/v1"},
-        steps,
-        preflight_sets={"ANTHROPIC_BASE_URL": "https://gateway.example"},
-    )
+    _prepare_run(monkeypatch, shell, steps, preflight_sets=dotenv)
 
-    assert steps == [f"gate:{AGENT_BACKEND_CODEX}", "models"]
+    assert steps[-1] == f"models:{follows}"
 
 
 def test_a_refused_sandbox_stops_the_run_before_model_resolution(monkeypatch):

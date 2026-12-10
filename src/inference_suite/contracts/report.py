@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``report.json`` (``inference-suite-report/3``): what one round measured, or the one step it failed at.
+"""``report.json`` (``inference-suite-report/4``): what one round measured, or the one step it failed at.
 
 Every key table here is fixed: a metric nobody measured is written ``null``, never 0, and a reader never meets a
 key it was not told about. ``gpu_monitor`` blocks use the names Hyperloom's ``gpu_metrics_from_report`` reads, so
@@ -20,8 +20,7 @@ from hyperloom_common.contract_fields import ContractFields, field_names
 from inference_suite.contracts.base_launch import DIGEST_PREFIX
 from inference_suite.contracts.config import ConfigError, EvalProbe, WorkloadKind
 
-REPORT_SCHEMA = "inference-suite-report/3"
-AGENTX_ERROR_RATE_DEFINITION = "inferencex-agentx/1"
+REPORT_SCHEMA = "inference-suite-report/4"
 
 _DIGEST = re.compile(re.escape(DIGEST_PREFIX) + r"[0-9a-f]{64}")
 _MAX_PORT = 65535
@@ -67,6 +66,8 @@ class FailedStep(str, Enum):
     FLAG_UNKNOWN = "flag_unknown"
     #: ``speculative_decoding_pinned``.
     GOLDEN_OWNED_TOUCHED = "golden_owned_touched"
+    #: The composed launch does not serve a flag the config pins at its pinned values.
+    PINNED_ARG_CHANGED = "pinned_arg_changed"
     PORT_IN_USE = "port_in_use"
     #: A requested GPU is not visible or another process holds it; refused before boot.
     GPUS_UNAVAILABLE = "gpus_unavailable"
@@ -108,6 +109,7 @@ STEPS_BEFORE_SPAWN: frozenset[FailedStep] = frozenset(
         FailedStep.SOURCE_FILES_CHANGED,
         FailedStep.FLAG_UNKNOWN,
         FailedStep.GOLDEN_OWNED_TOUCHED,
+        FailedStep.PINNED_ARG_CHANGED,
         FailedStep.PORT_IN_USE,
         FailedStep.GPUS_UNAVAILABLE,
     }
@@ -241,8 +243,6 @@ POWER_METRIC_KEYS = (
 )
 _POWER_GPU_LISTS = ("serving_gpus", "energy_gpus", "unread_gpus")
 POWER_SUMMARY_KEYS = (
-    "file",
-    "window_s",
     *_POWER_GPU_LISTS,
     *POWER_METRIC_KEYS,
     "per_gpu_avg_power_w",
@@ -261,14 +261,12 @@ def _gpu_list(value: object, what: str) -> tuple[int, ...]:
 
 @dataclass(frozen=True)
 class PowerSummary:
-    """The measured window's energy, as ``power.json`` (named by ``file``) records it; the file holds the rest.
+    """The measured window's energy, as ``power.json`` records it; the file holds the rest.
 
     ``power_valid`` is 1 when the energy is; every energy figure is then measured, and otherwise ``None``. A per-token
     figure is ``None`` also when its count is, with its reason listed.
     """
 
-    file: str
-    window_s: float | None
     serving_gpus: tuple[int, ...]
     energy_gpus: tuple[int, ...]
     unread_gpus: tuple[int, ...]
@@ -281,8 +279,6 @@ class PowerSummary:
     warnings: tuple[str, ...]
 
     def __post_init__(self) -> None:
-        _FIELDS.text(self.file, "the power file")
-        _FIELDS.optional_number(self.window_s, "the power window")
         for name in _POWER_GPU_LISTS:
             _gpu_list(getattr(self, name), f"the power {name}")
         _measured(self.metrics, POWER_METRIC_KEYS, frozenset(), _POWER)
@@ -297,7 +293,7 @@ class PowerSummary:
         _text_tuple(self.warnings, "the power warnings")
 
     @classmethod
-    def of(cls, file: str, document: Mapping[str, object]) -> PowerSummary:
+    def of(cls, document: Mapping[str, object]) -> PowerSummary:
         """The summary of a ``power.json`` document."""
         energy = _section(document, "energy")
         scope = _section(document, "scope")
@@ -305,8 +301,6 @@ class PowerSummary:
         valid = energy.get("power_valid") == 1
         return cls.from_document(
             {
-                "file": file,
-                "window_s": duration,
                 **{name: scope.get(name) or [] for name in _POWER_GPU_LISTS},
                 **{key: energy.get(key) for key in POWER_METRIC_KEYS},
                 "per_gpu_avg_power_w": _per_gpu_watts(_section(energy, "per_gpu"), duration) if valid else None,
@@ -320,8 +314,6 @@ class PowerSummary:
 
     def to_document(self) -> dict[str, object]:
         return {
-            "file": self.file,
-            "window_s": self.window_s,
             **{name: list(getattr(self, name)) for name in _POWER_GPU_LISTS},
             **_ordered(self.metrics, POWER_METRIC_KEYS),
             "per_gpu_avg_power_w": None if self.per_gpu_avg_power_w is None else dict(self.per_gpu_avg_power_w),
@@ -337,8 +329,6 @@ class PowerSummary:
         fields = _complete(document, POWER_SUMMARY_KEYS, _POWER)
         watts = fields["per_gpu_avg_power_w"]
         return cls(
-            file=fields["file"],
-            window_s=fields["window_s"],
             **{name: _gpu_list(fields[name], f"the power {name}") for name in _POWER_GPU_LISTS},
             metrics={key: fields[key] for key in POWER_METRIC_KEYS},
             per_gpu_avg_power_w=None if watts is None else dict(_FIELDS.mapping(watts, "the per-card power")),
@@ -476,8 +466,6 @@ class AgentxResult:
     stopped_by_threshold: bool
     fast_mode: bool
     dataset_cache_hit: bool | None
-    request_export: str | None = None
-    pairing_key: str | None = None
 
     def __post_init__(self) -> None:
         _measured(self.counts, AGENTX_COUNT_KEYS, frozenset(AGENTX_COUNT_KEYS), "the AgentX counts")
@@ -488,21 +476,16 @@ class AgentxResult:
         _measured(self.e2e_norm_intvty, AGENTX_INTVTY_KEYS, frozenset(), "the AgentX e2e_norm_intvty")
         _FIELDS.boolean(self.stopped_by_threshold, "the AgentX stopped_by_threshold")
         _FIELDS.boolean(self.fast_mode, "the AgentX fast_mode")
-        _FIELDS.optional_text(self.request_export, "the AgentX request export")
-        _FIELDS.optional_text(self.pairing_key, "the AgentX pairing key")
         _FIELDS.optional_boolean(self.dataset_cache_hit, "the AgentX dataset_cache_hit")
 
     def to_document(self) -> dict[str, object]:
         return {
             "counts": _ordered(self.counts, AGENTX_COUNT_KEYS),
-            "error_rate_definition": AGENTX_ERROR_RATE_DEFINITION,
             "stopped_by_threshold": self.stopped_by_threshold,
             "fast_mode": self.fast_mode,
             "throughput": _ordered(self.throughput, AGENTX_THROUGHPUT_KEYS),
             "latency_seconds": _ordered(self.latency_seconds, AGENTX_LATENCY_KEYS),
             "e2e_norm_intvty": _ordered(self.e2e_norm_intvty, AGENTX_INTVTY_KEYS),
-            "request_export": self.request_export,
-            "pairing_key": self.pairing_key,
             "dataset_cache_hit": self.dataset_cache_hit,
         }
 
@@ -510,22 +493,14 @@ class AgentxResult:
     def from_document(cls, document: object) -> AgentxResult:
         keys = (
             "counts",
-            "error_rate_definition",
             "stopped_by_threshold",
             "fast_mode",
             "throughput",
             "latency_seconds",
             "e2e_norm_intvty",
-            "request_export",
-            "pairing_key",
             "dataset_cache_hit",
         )
         fields = _complete(document, keys, "the AgentX result")
-        if fields["error_rate_definition"] != AGENTX_ERROR_RATE_DEFINITION:
-            raise ReportError(
-                f"the AgentX error rate definition {fields['error_rate_definition']!r} "
-                f"is not {AGENTX_ERROR_RATE_DEFINITION}"
-            )
         return cls(
             counts=dict(_complete(fields["counts"], AGENTX_COUNT_KEYS, "the AgentX counts")),
             throughput=dict(_complete(fields["throughput"], AGENTX_THROUGHPUT_KEYS, "the AgentX throughput")),
@@ -533,8 +508,6 @@ class AgentxResult:
             e2e_norm_intvty=dict(_complete(fields["e2e_norm_intvty"], AGENTX_INTVTY_KEYS, "the AgentX intvty")),
             stopped_by_threshold=fields["stopped_by_threshold"],
             fast_mode=fields["fast_mode"],
-            request_export=fields["request_export"],
-            pairing_key=fields["pairing_key"],
             dataset_cache_hit=fields["dataset_cache_hit"],
         )
 
@@ -544,22 +517,20 @@ _SCRIPTABLE_RESULT = "the scriptable result"
 
 @dataclass(frozen=True)
 class ScriptableResult:
-    """The scriptable script's own result document, kept verbatim; the file it was read from is run_dir-relative."""
+    """The scriptable script's own result document, kept verbatim."""
 
-    result_file: str
     result: Mapping[str, object]
 
     def __post_init__(self) -> None:
-        _FIELDS.text(self.result_file, "the scriptable result file")
         _FIELDS.mapping(self.result, _SCRIPTABLE_RESULT)
 
     def to_document(self) -> dict[str, object]:
-        return {"result_file": self.result_file, "result": dict(self.result)}
+        return {"result": dict(self.result)}
 
     @classmethod
     def from_document(cls, document: object) -> ScriptableResult:
         fields = _complete(document, field_names(cls), _SCRIPTABLE_RESULT)
-        return cls(fields["result_file"], dict(_FIELDS.mapping(fields["result"], _SCRIPTABLE_RESULT)))
+        return cls(dict(_FIELDS.mapping(fields["result"], _SCRIPTABLE_RESULT)))
 
 
 _MLPERF_RESULT = "the MLPerf result"
@@ -568,32 +539,25 @@ _MLPERF_RESULT = "the MLPerf result"
 @dataclass(frozen=True)
 class MlperfResult:
     """The MLPerf harness's run: the files it wrote, run_dir-relative, and their mapping into the InferenceX result
-    schema, which ``result_file`` holds. ``scores_file`` is ``None`` when the harness scored nothing inline."""
+    schema. ``scores_file`` is ``None`` when the harness scored nothing inline."""
 
     summary_file: str
     scores_file: str | None
-    result_file: str
     result: Mapping[str, object]
 
     def __post_init__(self) -> None:
         _FIELDS.text(self.summary_file, "the MLPerf summary file")
         _FIELDS.optional_text(self.scores_file, "the MLPerf scores file")
-        _FIELDS.text(self.result_file, "the MLPerf result file")
         _FIELDS.mapping(self.result, _MLPERF_RESULT)
 
     def to_document(self) -> dict[str, object]:
-        return {
-            "summary_file": self.summary_file,
-            "scores_file": self.scores_file,
-            "result_file": self.result_file,
-            "result": dict(self.result),
-        }
+        return {"summary_file": self.summary_file, "scores_file": self.scores_file, "result": dict(self.result)}
 
     @classmethod
     def from_document(cls, document: object) -> MlperfResult:
         fields = _complete(document, field_names(cls), _MLPERF_RESULT)
         result = dict(_FIELDS.mapping(fields["result"], _MLPERF_RESULT))
-        return cls(fields["summary_file"], fields["scores_file"], fields["result_file"], result)
+        return cls(fields["summary_file"], fields["scores_file"], result)
 
 
 @dataclass(frozen=True)
@@ -719,44 +683,22 @@ class EvalResult:
         )
 
 
-_PROFILE_RESULT_KEYS = (
-    "trace_dirs",
-    "has_step_traces",
-    "window_open_unix",
-    "window_close_unix",
-    "running_requests_in_window",
-)
-
-
 @dataclass(frozen=True)
 class ProfileResult:
-    """The profiler's capture. No step trace is ``has_step_traces=False``, not a failed round."""
+    """The profiler's capture: the trace dirs that hold a file. No step trace is not a failed round."""
 
     trace_dirs: tuple[str, ...]
-    has_step_traces: bool
-    window_open_unix: float | None = None
-    window_close_unix: float | None = None
-    running_requests_in_window: int | None = None
 
     def __post_init__(self) -> None:
         _text_tuple(self.trace_dirs, "the profile trace dirs")
-        _FIELDS.boolean(self.has_step_traces, "the profile's has_step_traces")
-        opened = _FIELDS.optional_number(self.window_open_unix, "the profile window open")
-        closed = _FIELDS.optional_number(self.window_close_unix, "the profile window close")
-        if opened is not None and closed is not None and closed < opened:
-            raise ReportError(f"the profile window closes at {closed} before it opens at {opened}")
-        _optional_count(self.running_requests_in_window, "the running requests in the profile window")
 
     def to_document(self) -> dict[str, object]:
-        document: dict[str, object] = {key: getattr(self, key) for key in _PROFILE_RESULT_KEYS}
-        document["trace_dirs"] = list(self.trace_dirs)
-        return document
+        return {"trace_dirs": list(self.trace_dirs)}
 
     @classmethod
     def from_document(cls, document: object) -> ProfileResult:
-        fields = _complete(document, _PROFILE_RESULT_KEYS, "the profile result")
-        trace_dirs = _FIELDS.strings(fields["trace_dirs"], "the profile trace dirs")
-        return cls(**{**{key: fields[key] for key in _PROFILE_RESULT_KEYS}, "trace_dirs": trace_dirs})
+        fields = _complete(document, field_names(cls), "the profile result")
+        return cls(_FIELDS.strings(fields["trace_dirs"], "the profile trace dirs"))
 
 
 @dataclass(frozen=True)
@@ -840,8 +782,6 @@ REPORT_KEYS = (
     "failed_step",
     "failure_detail",
     "codes",
-    "base_digest",
-    "launch_digest",
     "workload_digest",
     "workload_kind",
     "concurrency",
@@ -884,8 +824,6 @@ class Report:
     codes: ExitCodes = field(default_factory=ExitCodes)
     failed_step: FailedStep | None = None
     failure_detail: str | None = None
-    base_digest: str | None = None
-    launch_digest: str | None = None
     workload_digest: str | None = None
     concurrency: int | None = None
     server: ServerFacts | None = None
@@ -916,8 +854,6 @@ class Report:
         self._check_sections(kind)
 
     def _check_identity(self) -> None:
-        _optional_digest(self.base_digest, "the base digest")
-        _optional_digest(self.launch_digest, "the launch digest")
         _optional_digest(self.workload_digest, "the workload digest")
         _FIELDS.optional_integer(self.concurrency, "the concurrency", minimum=1)
         started = _FIELDS.number(self.started_unix, "the round start")
@@ -955,8 +891,6 @@ class Report:
             "failed_step": None if self.failed_step is None else self.failed_step.value,
             "failure_detail": self.failure_detail,
             "codes": self.codes.to_document(),
-            "base_digest": self.base_digest,
-            "launch_digest": self.launch_digest,
             "workload_digest": self.workload_digest,
             "workload_kind": self.workload_kind.value,
             "concurrency": self.concurrency,
@@ -983,8 +917,6 @@ class Report:
             failed_step=fields["failed_step"],
             failure_detail=fields["failure_detail"],
             codes=ExitCodes.from_document(fields["codes"]),
-            base_digest=fields["base_digest"],
-            launch_digest=fields["launch_digest"],
             workload_digest=fields["workload_digest"],
             workload_kind=fields["workload_kind"],
             concurrency=fields["concurrency"],
@@ -1000,7 +932,6 @@ class Report:
 __all__ = [
     "AGENTX_CONTEXT_OVERFLOW",
     "AGENTX_COUNT_KEYS",
-    "AGENTX_ERROR_RATE_DEFINITION",
     "AGENTX_INTVTY_KEYS",
     "AGENTX_LATENCY_KEYS",
     "AGENTX_THROUGHPUT_KEYS",

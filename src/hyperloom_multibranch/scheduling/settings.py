@@ -18,6 +18,7 @@ from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
 from hyperloom_multibranch.scheduling.reference import ReferenceSource
 from hyperloom_multibranch.scheduling.roster import RosterCaps
+from inference_suite.contracts import AGENTX_DEFAULT_DURATION_SEC
 
 #: FINAL's sweep concs as multiples of an InferenceX workload's conc; the primary operating point is not one of them.
 SWEEP_FACTORS = (0.5, 2.0)
@@ -134,6 +135,19 @@ class Workload:
     @property
     def agentx(self) -> bool:
         return self.kind is WorkloadKind.AGENTX
+
+    @property
+    def trace_window_sec(self) -> int:
+        """The trace window each test of an AgentX workload replays: its own, else the measuring harness's default."""
+
+        return self.agentx_duration_sec or AGENTX_DEFAULT_DURATION_SEC
+
+    @property
+    def benchmark_mode(self) -> str:
+        """The single-lineage benchmark mode the workload is measured in: ``agentx``, or ``synthetic`` for an
+        InferenceX or a scriptable workload."""
+
+        return "agentx" if self.agentx else "synthetic"
 
     @property
     def metric(self) -> str:

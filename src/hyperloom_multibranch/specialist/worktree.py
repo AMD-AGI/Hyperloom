@@ -43,10 +43,13 @@ from hyperloom.measure.compile import (
 from hyperloom.measure.pins import ImagePinError, active_image
 from hyperloom_multibranch.contracts.sources import NativeTree, SourceRoot, laid_sections, meta_sections, source_roots
 from hyperloom_common.git_safety import (
+    NO_EXCLUDES_FILE,
     app_git,
     check_session_repository,
     check_shared_repository,
+    git_argv,
     git_dir_umask,
+    git_env,
     share_objects_and_refs,
     trusted_admin_dir,
 )
@@ -60,10 +63,7 @@ from hyperloom_common.shared_storage import (
 from hyperloom_multibranch.repo.isolated_git import (
     SESSION_IDENTITY,
     INIT,
-    NO_EXCLUDES_FILE,
     blank_driver_programs,
-    git_argv,
-    git_env,
     leading_options,
     trusting,
 )
@@ -759,6 +759,28 @@ class BranchWorktree:
         """Whether the source base laid out ``component``; a recipe's patches to any other component are not here."""
         layout = COMPONENT_LAYOUTS.get(component)
         return layout is not None and (self.path / layout.upstream_prefix).is_dir()
+
+    def laid_otherwise(self, component: str, package: Path, paths: Sequence[str]) -> dict[str, str]:
+        """Each of ``paths``, files below ``package``, an install of ``component``, that differs from the file the
+        source base laid out at that path from the image as the session found it, with the text the base holds there,
+        ``""`` where it laid out none; a path with no file below ``package`` is left out."""
+        prefix = f"{COMPONENT_LAYOUTS[component].upstream_prefix}/"
+        present = [path for path in paths if (package / path).is_file()]
+        if not present:
+            return {}
+        listed = self._git(
+            "--literal-pathspecs", "ls-tree", "-r", "-z", BASE_BRANCH, "--", *(prefix + p for p in present)
+        )
+        laid = {
+            name.removeprefix(prefix): meta.split()[2]
+            for meta, name in (entry.split("\t", 1) for entry in listed.split("\0") if entry)
+        }
+        now = self._git("hash-object", "--no-filters", "--", *(str(package / path) for path in present)).split()
+        return {
+            path: self._git("cat-file", "blob", laid[path]) if path in laid else ""
+            for path, blob in zip(present, now, strict=True)
+            if laid.get(path) != blob
+        }
 
     def native_upstream(self, component: str) -> Upstream | None:
         """The commit ``component``'s native tree was laid out from, which a change to it is a diff against; ``None``

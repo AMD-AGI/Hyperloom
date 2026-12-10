@@ -36,7 +36,7 @@
               "const": "hyperloom.workflow_evaluation.v4"
             },
             "contract_digest": {
-              "const": "f095ea5704e31135e2a07a2697f43c2781eaa9080d782cc9ec5f965bd1198238"
+              "const": "267dc82b507eadfbdfdea61ad48a8857009bbc98e03016947cfc7fa3bb9aa271"
             },
             "run_flags": {
               "type": "object",
@@ -69,8 +69,7 @@
                   "baseline",
                   "profile",
                   "replay_warm_recipe",
-                  "roofline",
-                  "target_analysis"
+                  "roofline"
                 ],
                 "ENABLEMENT": [
                   "baseline",
@@ -78,7 +77,6 @@
                   "profile",
                   "roofline",
                   "specialist",
-                  "target_analysis",
                   "targeted_build"
                 ],
                 "FRAMEWORK_AGENT": [
@@ -104,12 +102,9 @@
             "llm_proposable_actions": {
               "const": {
                 "PRELUDE": [
-                  "baseline",
-                  "target_analysis"
+                  "baseline"
                 ],
-                "ENABLEMENT": [
-                  "target_analysis"
-                ],
+                "ENABLEMENT": [],
                 "FRAMEWORK_AGENT": [
                   "explore",
                   "integrate_patch",
@@ -723,6 +718,7 @@
             "cycle_end_done",
             "emergency",
             "enablement_attempts_exhausted",
+            "enablement_blocked_by_no_source_changes",
             "environment_fault",
             "framework_agent_phase_done",
             "global_converged",
@@ -815,7 +811,6 @@
             "roofline",
             "session_breakdown",
             "specialist",
-            "target_analysis",
             "targeted_build"
           ]
         },

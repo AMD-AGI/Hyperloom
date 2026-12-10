@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors import _git as gitmod
+from hyperloom.rounds import git as gitmod
 from hyperloom.orchestrator.actions.executors.patching import _patch_source_pr as fp
 
 
@@ -40,19 +40,19 @@ def _seq_runner(results: list[Any]):
 
 def test_run_git_success(monkeypatch) -> None:
     monkeypatch.setattr(gitmod.subprocess, "run", _seq_runner([_CP(0, "out", "")]))
-    ok, out, err = fp._run_git(["status"])
+    ok, out, err = fp.run_git(["status"])
     assert ok is True and out == "out"
 
 
 def test_run_git_spawn_failure(monkeypatch) -> None:
     monkeypatch.setattr(gitmod.subprocess, "run", _seq_runner([FileNotFoundError("git")]))
-    ok, out, err = fp._run_git(["status"])
+    ok, out, err = fp.run_git(["status"])
     assert ok is False and "spawn/timeout failed" in err
 
 
 def test_run_git_nonzero(monkeypatch) -> None:
     monkeypatch.setattr(gitmod.subprocess, "run", _seq_runner([_CP(2, "partial", "boom")]))
-    ok, out, err = fp._run_git(["status"])
+    ok, out, err = fp.run_git(["status"])
     assert ok is False and out == "partial" and err == "boom"
 
 
@@ -78,19 +78,19 @@ def test_candidate_is_same_repo_no_candidate_repo() -> None:
 
 
 def test_candidate_is_same_repo_origin_unreadable(monkeypatch) -> None:
-    monkeypatch.setattr(fp, "_run_git", lambda *a, **k: (False, "", "no origin"))
+    monkeypatch.setattr(fp, "run_git", lambda *a, **k: (False, "", "no origin"))
     assert fp._candidate_is_same_repo({"repo": "Owner/Name"}, Path("/repo")) is True
 
 
 def test_candidate_is_same_repo_non_github_origin(monkeypatch) -> None:
-    monkeypatch.setattr(fp, "_run_git", lambda *a, **k: (True, "/local/path/repo\n", ""))
+    monkeypatch.setattr(fp, "run_git", lambda *a, **k: (True, "/local/path/repo\n", ""))
     assert fp._candidate_is_same_repo({"repo": "Owner/Name"}, Path("/repo")) is True
 
 
 def test_candidate_is_same_repo_matching_github(monkeypatch) -> None:
     monkeypatch.setattr(
         fp,
-        "_run_git",
+        "run_git",
         lambda *a, **k: (True, "https://github.com/Owner/Name.git\n", ""),
     )
     assert fp._candidate_is_same_repo({"repo": "Owner/Name"}, Path("/repo")) is True
@@ -99,7 +99,7 @@ def test_candidate_is_same_repo_matching_github(monkeypatch) -> None:
 def test_candidate_is_same_repo_differing_github(monkeypatch) -> None:
     monkeypatch.setattr(
         fp,
-        "_run_git",
+        "run_git",
         lambda *a, **k: (True, "https://github.com/Other/Repo.git\n", ""),
     )
     assert fp._candidate_is_same_repo({"repo": "Owner/Name"}, Path("/repo")) is False

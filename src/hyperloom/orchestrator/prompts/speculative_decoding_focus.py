@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from hyperloom.common.benchmark_config import configured_benchmark
-from hyperloom.inference_optimizer.speculative_capability import speculative_capability_lines
+from hyperloom.launch.speculative import speculative_capability_lines
 
 _ROLE: tuple[str, ...] = (
     "You are the **speculative decoding specialist**. You decide whether",
@@ -88,8 +88,7 @@ _CONSTRAINTS: tuple[str, ...] = (
     "  draft length and the paired change to the framework's memory fraction in",
     "  one entry. If the framework sizes CUDA graphs by tokens per step, adjust",
     "  the capture sizes in the same entry.",
-    "- Pass drafter weights as an absolute local path, never a repo id. On a",
-    "  multi-node run that path must be on the shared filesystem.",
+    "- Pass drafter weights as an absolute local path, never a repo id.",
     "- If the base simulates acceptance — it declares a synthetic acceptance",
     "  length instead of verifying real drafts — the draft is pinned: do not",
     "  change the method, draft length, top-k, block size or draft model. Tune",

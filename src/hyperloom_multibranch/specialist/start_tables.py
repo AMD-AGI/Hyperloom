@@ -23,7 +23,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from hyperloom.contracts.recipe import KernelArtifact
+from hyperloom.contracts.recipe import KernelArtifact, LaunchConfig
 from hyperloom.measure.compile import (
     DEVICE_ORDINALS,
     PER_DEVICE_TABLE_ENVS,
@@ -104,6 +104,12 @@ def _lay(kernel: KernelArtifact, file: Path, directory: Path, configs: Path) -> 
     return env, StartTable(os.pathsep.join([*copies, str(file)]), tuple(copies))
 
 
+def with_start_tables(launch: LaunchConfig, tables: Mapping[str, StartTable]) -> LaunchConfig:
+    """``launch`` with each variable of ``tables`` given what it is given for its table, as the agent starts with it."""
+
+    return replace(launch, envs={**launch.envs, **{name: table.value for name, table in tables.items()}})
+
+
 def from_start_tables(kept: KeptChange, tables: Mapping[str, StartTable]) -> KeptChange:
     """``kept`` without each variable it runs with as it was given, and with the private default tables any other
     value of such a variable lists read as the image's default tables."""
@@ -148,4 +154,5 @@ __all__ = [
     "lay_start_tables",
     "load_start_tables",
     "save_start_tables",
+    "with_start_tables",
 ]

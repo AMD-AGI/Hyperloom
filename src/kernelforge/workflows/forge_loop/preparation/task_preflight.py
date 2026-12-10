@@ -22,6 +22,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from hyperloom_common.env import env_int
 from kernelforge.evaluation.benchmark.runner import BenchRun, bench_wallclock
 from kernelforge.evaluation.correctness.driver import test_correctness
 from kernelforge.evaluation.scoring import DEFAULT_SNR_THRESHOLD_DB
@@ -222,15 +223,15 @@ atexit.register(_dump)
 # routinely blows the old 120s correctness / 300s bench preflight budgets, so task_preparation fails ("could not
 # produce a conforming driver within the budget") before the loop even starts — even though the driver is fine and
 # just needs to compile once.
-PREFLIGHT_CORRECTNESS_TIMEOUT_S = int(os.environ.get("FORGE_PREFLIGHT_CORRECTNESS_TIMEOUT", "1800") or "1800")
-PREFLIGHT_BENCH_TIMEOUT_S = int(os.environ.get("FORGE_PREFLIGHT_BENCH_TIMEOUT", "1800") or "1800")
+PREFLIGHT_CORRECTNESS_TIMEOUT_S = env_int("FORGE_PREFLIGHT_CORRECTNESS_TIMEOUT", 1800)
+PREFLIGHT_BENCH_TIMEOUT_S = env_int("FORGE_PREFLIGHT_BENCH_TIMEOUT", 1800)
 # The graph-replay preflight runs *after* bench, so the JIT cache is usually warm by then, but on a cold first run a
 # fresh module can still compile here.
-PREFLIGHT_GRAPH_TIMEOUT_S = int(os.environ.get("FORGE_PREFLIGHT_GRAPH_TIMEOUT", "900") or "900")
+PREFLIGHT_GRAPH_TIMEOUT_S = env_int("FORGE_PREFLIGHT_GRAPH_TIMEOUT", 900)
 
 
 # How much of a failed stage's stdout+stderr to carry into the audit record and the repair agent's next prompt.
-DIAG_TAIL_CHARS = int(os.environ.get("FORGE_PREFLIGHT_DIAG_CHARS", "1500") or "1500")
+DIAG_TAIL_CHARS = env_int("FORGE_PREFLIGHT_DIAG_CHARS", 1500)
 
 
 def _record_stage_output(diagnostics: dict, stage: str, result: dict) -> None:

@@ -19,7 +19,6 @@ The Hyperloom source code is hosted on GitHub at `https://github.com/AMD-AGI/Hyp
   .. grid-item-card:: Install
 
     * :doc:`Install on Docker or bare metal </install/install>`
-    * :doc:`Install on a Slurm cluster </install/slurm>`
 
   .. grid-item-card:: Components
 
@@ -48,8 +47,6 @@ The Hyperloom source code is hosted on GitHub at `https://github.com/AMD-AGI/Hyp
     * :doc:`Knowledge base integration </reference/integrate-kb>`
     * :doc:`Experience KB service </reference/experience-kb>`
     * :doc:`Operator scripts </reference/operator-scripts>`
-    * :doc:`Multi-node inference optimization </reference/multi-node>`
-    * :doc:`PrimaTune predictor </reference/primatune-predictor>`
     * :doc:`Troubleshooting </reference/troubleshooting>`
 
 To contribute to the documentation, see `Contributing to Hyperloom <https://github.com/AMD-AGI/Hyperloom/blob/main/CONTRIBUTING.md>`_.

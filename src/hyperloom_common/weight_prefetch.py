@@ -96,8 +96,6 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from hyperloom_common.env import is_truthy
-
 log = logging.getLogger(__name__)
 
 __all__ = [
@@ -850,11 +848,9 @@ class WeightPrefetch:
                     tally.files.add(item.path)
 
 
-def start_weight_prefetch(model_path: str, environ: Mapping[str, str]) -> WeightPrefetch | None:
-    """Start reading the checkpoint at ``model_path`` when ``environ`` turns the prefetch on; ``None`` when it is off
-    or its thread could not start. Why a started prefetch read nothing is in its :attr:`~WeightPrefetch.outcome`."""
-    if not is_truthy(environ.get(WEIGHT_PREFETCH_ENV)):
-        return None
+def start_weight_prefetch(model_path: str) -> WeightPrefetch | None:
+    """Start reading the checkpoint at ``model_path``; ``None`` when its thread could not start. Why a started
+    prefetch read nothing is in its :attr:`~WeightPrefetch.outcome`."""
     prefetch = WeightPrefetch(Path(model_path))
     try:
         prefetch.start()

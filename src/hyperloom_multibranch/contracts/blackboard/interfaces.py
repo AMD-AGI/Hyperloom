@@ -42,7 +42,6 @@ from hyperloom_multibranch.contracts.blackboard.records import (
     LeaseEnd,
     LeaseStart,
     LineageEvent,
-    LineageView,
     LlmUsage,
     LlmUsageRecord,
     ManifestFingerprint,
@@ -257,20 +256,16 @@ class BranchLogStore(Protocol):
     ) -> tuple[BranchLogRecord, ...]:
         """The branch's entries, oldest first, of ``kinds`` (all when empty), after the entry ``after``."""
 
-    async def current_plan(self, branch: str) -> BranchLogRecord | None: ...
-
 
 class LearningStore(Protocol):
-    """What the specialists learnt: a branch's own runtime appends its learnings, and every branch reads them all.
+    """What the specialists learnt: a branch's own runtime appends its learnings, and every branch reads them all in
+    the snapshot.
 
     An append raises ``ValueError`` for a learning too short, too long or too generic to help a later decision, and
     :class:`NotRecorded` when it cites a test or supersedes a learning the blackboard does not hold.
     """
 
     async def append_learning(self, learning: Learning) -> LearningRecord: ...
-
-    async def learnings(self, *, branch: str = "") -> tuple[LearningRecord, ...]:
-        """The learnings of ``branch``, every branch's when empty, oldest first, the superseded ones included."""
 
 
 class AgentRecords(Protocol):
@@ -299,8 +294,6 @@ class ProgressQuery(Protocol):
     """What the scheduler reads."""
 
     async def progress(self) -> tuple[BranchProgress, ...]: ...
-
-    async def lineage(self) -> LineageView: ...
 
 
 class CommitQuery(Protocol):
@@ -339,8 +332,6 @@ class SessionRecords(Protocol):
         """The latest profile; raises :class:`NotRecorded` before PRELUDE wrote one."""
 
     async def write_manifest_fingerprint(self, fingerprint: ManifestFingerprint) -> None: ...
-
-    async def manifest_fingerprints(self) -> tuple[ManifestFingerprint, ...]: ...
 
     async def write_agent_map(self, directions: Sequence[MapDirection]) -> None:
         """Keep the agent map, its ``directions`` in the map's order; the latest map written is in force. Raises

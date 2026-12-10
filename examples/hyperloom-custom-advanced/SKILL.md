@@ -6,7 +6,7 @@ description: Run an advanced configurable Hyperloom optimization session with ex
 # Hyperloom Custom Advanced Run
 
 Use this skill after `/hyperloom-setup` has prepared the current Hyperloom
-workspace. Setup writes `.env` with the run mode, target host, framework, LLM
+workspace. Setup writes `.env` with the run mode, framework, LLM
 configuration, and `USER_DATA_PATH`; this skill reuses those values and asks
 only for the advanced workload choices that differ from the fixed demo presets.
 
@@ -20,9 +20,9 @@ shell, including inside Docker, before setup or runtime installation:
 ```bash
 set -e
 export REPO_ROOT="$(pwd -P)"
-INSTALL_SH="${REPO_ROOT}/hyperloom/inference_optimizer/assets/install.sh"
+INSTALL_SH="${REPO_ROOT}/hyperloom/host_setup/assets/install.sh"
 if [ ! -f "$INSTALL_SH" ]; then
-  INSTALL_SH="${REPO_ROOT}/src/hyperloom/inference_optimizer/assets/install.sh"
+  INSTALL_SH="${REPO_ROOT}/src/hyperloom/host_setup/assets/install.sh"
 fi
 . "${INSTALL_SH%/*}/runtime_env.sh"
 load_dotenv_no_clobber
@@ -55,7 +55,7 @@ skip the user-approval step (#1314).
 
 Suggested Docker images:
 
-- `vllm`: `docker.io/vllm/vllm-openai-rocm:v0.34.0-rocm100`
+- `vllm`: `docker.io/vllm/vllm-openai-rocm:v0.35.0-rocm101`
 - `sglang` MI300X: `docker.io/lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206`
 - `sglang` MI355X: `docker.io/lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261206`
 
@@ -144,7 +144,6 @@ resolved values in the launch plan before starting the optimizer.
 - `MODEL_CLASS`: unset, so Hyperloom infers it from model metadata.
 - `GPU_TYPE`: unset, so Hyperloom auto-detects the target GPU.
 - `FRAMEWORK_VERSION`: unset, so Hyperloom auto-detects it when possible.
-- `COMPARE_AGAINST_GPU`: unset.
 - `SKIP_VARIANTS`: empty.
 - `SERVER_ARGS`: empty.
 - `REFERENCE_SCRIPT`: unset.
@@ -173,8 +172,7 @@ Collect these optional advanced values:
   Explain what each phase does before asking. Accept only values where
   `0 < pct <= 1`; leave a value unset to use the optimizer default.
 - Routing and baseline options: `--skip-variants`, `--server-args`,
-  `--reference-script`, `--model-class`, `--gpu-type`, `--framework-version`,
-  `--compare-against-gpu`.
+  `--reference-script`, `--model-class`, `--gpu-type`, `--framework-version`.
 - Concurrency sweep: `--conc-sweep-concs`.
 - Benchmark limits: `INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC` (default `7800`
   seconds per actual spawn, including boot and accuracy) and
@@ -325,7 +323,6 @@ OPT_FLAGS=(
 [ -n "${MODEL_CLASS:-}" ] && OPT_FLAGS+=(--model-class "$MODEL_CLASS")
 [ -n "${GPU_TYPE:-}" ] && OPT_FLAGS+=(--gpu-type "$GPU_TYPE")
 [ -n "${FRAMEWORK_VERSION:-}" ] && OPT_FLAGS+=(--framework-version "$FRAMEWORK_VERSION")
-[ -n "${COMPARE_AGAINST_GPU:-}" ] && OPT_FLAGS+=(--compare-against-gpu "$COMPARE_AGAINST_GPU")
 [ -n "${SKIP_VARIANTS:-}" ] && OPT_FLAGS+=(--skip-variants "$SKIP_VARIANTS")
 [ -n "${SERVER_ARGS:-}" ] && OPT_FLAGS+=(--server-args "$SERVER_ARGS")
 [ -n "${REFERENCE_SCRIPT:-}" ] && OPT_FLAGS+=(--reference-script "$REFERENCE_SCRIPT")

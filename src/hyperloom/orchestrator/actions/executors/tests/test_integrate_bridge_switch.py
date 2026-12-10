@@ -19,7 +19,7 @@ from hyperloom.orchestrator.actions.executors.integrate._integrate_refusals impo
 )
 from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
 from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
-from hyperloom.orchestrator.measurement.runtime_findings import RESTORED_PATH_RULES, restores_disabled_path
+from hyperloom.rounds.runtime_findings import RESTORED_PATH_RULES, restores_disabled_path
 from hyperloom.orchestrator.prompts.specialist_prompt_builder import SpecialistPromptInputs, _section_output_protocol
 from hyperloom.orchestrator.specialists.domains import get_domain
 from hyperloom.orchestrator.state.shared_state import SharedState

@@ -26,7 +26,7 @@ from pathlib import Path
 
 from hyperloom_common.aiter_jit_cache import resolve_jit_build_dir, resolve_package_root
 
-from .aiter_splitk_validate import _operands, _resolve_device
+from .aiter_splitk_validate import _operands
 from .utils import run_subprocess
 
 # Weight copies rotated per call so each call reads weights evicted by the others: above MI355X's 256 MiB MALL.
@@ -63,11 +63,10 @@ class Timing:
 
 @dataclass(frozen=True)
 class RetimeTarget:
-    """Whose rows are timed and where: ``op``, the tuner's ``gpu_ids``, and the clock time (``time.time``) the tuner's
-    budget ends at, which the timing must finish by."""
+    """Whose rows are timed and by when: ``op``, and the clock time (``time.time``) the tuner's budget ends at, which
+    the timing must finish by."""
 
     op: str
-    gpu_ids: str
     deadline: float
 
 
@@ -94,15 +93,11 @@ _BPRESHUFFLE_MODULES = _ProductionModules(
 
 
 class _WorkerRetime:
-    """Times rows in a worker process on ``device``, with ``production``'s modules built from the rows themselves."""
+    """Times rows in a worker process on the first card the device masks leave it, with ``production``'s modules built
+    from the rows themselves."""
 
     def __init__(self, target: RetimeTarget, production: _ProductionModules, run_dir: Path):
-        self._target, self._device, self._production, self._run_dir = (
-            target,
-            _resolve_device(target.gpu_ids),
-            production,
-            run_dir,
-        )
+        self._target, self._production, self._run_dir = target, production, run_dir
 
     def __call__(self, rows: Sequence[dict[str, str]]) -> list[Timing]:
         seconds_left = self._target.deadline - time.time()
@@ -115,7 +110,7 @@ class _WorkerRetime:
         _write_rows(build, [{**row, "M": str(i + 1)} for i, row in enumerate(rows)])
         results.unlink(missing_ok=True)
         env = {"AITER_JIT_DIR": str(jit_dir), self._production.config_env: str(build)}
-        command = [sys.executable, "-m", __name__, self._target.op, self._device, str(jobs), str(results)]
+        command = [sys.executable, "-m", __name__, self._target.op, "cuda", str(jobs), str(results)]
         log_path = self._run_dir / "worker.log"
         try:
             rc, _, _ = run_subprocess(command, timeout_s=int(seconds_left), log_file=log_path, env_override=env)
@@ -252,7 +247,7 @@ _RETIME_OPS = {"a8w8_blockscale_bpreshuffle": _RetimeOp(_BpreshuffleGraphTimer, 
 
 
 def make_retime_fn(target: RetimeTarget, run_dir: Path) -> RetimeFn | None:
-    """The in-graph timer for ``target``'s op on its card, working under ``run_dir``; None when unregistered."""
+    """The in-graph timer for ``target``'s op, working under ``run_dir``; None when unregistered."""
     if target.op not in _RETIME_OPS:
         return None
     run_dir.mkdir(parents=True, exist_ok=True)

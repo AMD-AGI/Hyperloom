@@ -35,7 +35,7 @@ import stat
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -45,13 +45,20 @@ from typing import NoReturn
 import pytest
 
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
+from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_ISL, DEFAULT_OSL
+from hyperloom.inference_optimizer.cli import base_launch as cli_base_launch
+from hyperloom.inference_optimizer.cli.base_launch import SessionLaunch
+from hyperloom.common.preflight import model_catalog
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD
 from hyperloom_common import bwrap as bwrap_module
 from hyperloom_common import gpu_card
 from hyperloom_common.gpu_card import SESSION_CARD_ENV
 from hyperloom_common.bwrap import BwrapProbe
+from hyperloom_common.kb_store import KBStoreClient
+from hyperloom_common.kb_store_local import LocalKBStore
 from hyperloom_common.shared_storage import current_umask
-from hyperloom.common import agent_isolation, codex_session, visible_devices
+from hyperloom.common import agent_isolation, codex_session
+from hyperloom_common import visible_devices
 from hyperloom.common.env_safety import RunAs
 from hyperloom_common.llm import llm_config
 from hyperloom_common.llm.llm_config import (
@@ -66,13 +73,18 @@ from hyperloom_common.llm.llm_config import (
 from hyperloom.common.owner_scope import local_owner_scope
 from hyperloom.common.perf_metric import GRADED_INTVTY_P50, GRADED_OUTPUT, TOTAL_TOKEN_THROUGHPUT
 from hyperloom.hosted.campaign import CampaignSpec, parse_campaign
+from hyperloom.hosted.host_info import take_host_info
 from hyperloom.hosted.tests.test_campaign import MINIMAL
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
+from hyperloom.contracts.recipe import Recipe
 from hyperloom.measure import compile as compile_module
-from hyperloom.measure import points
-from hyperloom.measure.compile import PackageBase
+from hyperloom.measure import points, stack_identity
+from hyperloom.measure.compile import ComponentLayout, PackageBase, UnsupportedComponentError
+from hyperloom.measure.pins import ActiveImage, PinnedImage
 from hyperloom.measure.points import PointError
+from hyperloom.measure.long_context.staging import cache_root
 from hyperloom.measure.runner.cache_build import CacheBuildError
+from hyperloom.measure.stack_identity import StackIdentity
 from hyperloom.orchestrator.state.base_launch import frozen_base
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom_multibranch import cli
@@ -83,7 +95,7 @@ from hyperloom_multibranch.contracts.blackboard.records import BaselineRecord
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.blackboard.codec import encode
 from hyperloom_multibranch.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
-from hyperloom_multibranch.blackboard.rsi.archive import ARCHIVE_ENV
+from hyperloom_multibranch.blackboard.rsi.archive import ARCHIVE_ENV, TreeArchive
 from hyperloom_multibranch.scheduling.budget import (
     MB_CLOSE_GRACE_CAP_SECONDS,
     MB_DEFAULT_MAX_HOURS,
@@ -106,14 +118,16 @@ from hyperloom_multibranch.scheduling.prelude import BASELINE_ESTABLISHED
 from hyperloom_multibranch.scheduling import review
 from hyperloom_multibranch.scheduling.layout import REVIEW_DIR, SessionLayout, create_session
 from hyperloom_multibranch.scheduling import lifecycle
-from hyperloom_multibranch.scheduling.resumption import PersistedRun, ResumeRefused, persisted_run
-from hyperloom_multibranch.scheduling.session_types import COMPLETED_REASONS, SessionOutcome
+from hyperloom_multibranch.scheduling import resumption
+from hyperloom_multibranch.scheduling.resumption import PersistedRun, ResumeDeadline, ResumeRefused, persisted_run
+from hyperloom_multibranch.scheduling.session_image import record_stack
+from hyperloom_multibranch.scheduling.session_types import SessionOutcome
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
 from hyperloom_multibranch.rulegate.critic import CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS
 from hyperloom_multibranch.scheduling.manifest import SessionManifest, code_version, read_manifest
 from hyperloom_multibranch.scheduling import llm as llm_module
 from hyperloom_multibranch.scheduling import local_peers
-from hyperloom.orchestrator.actions.executors import TOOL_CACHE_ENV
+from hyperloom.rounds.suite.rounds import TOOL_CACHE_ENV
 from hyperloom_multibranch.scheduling.launch_isolation import LaunchIsolation, launch_isolation
 from hyperloom_multibranch.scheduling.local_peers import AGENTX_ENV
 from hyperloom_multibranch.scheduling.peers import PeerFactory, PeersUnavailable
@@ -132,13 +146,18 @@ from hyperloom_multibranch.scheduling.settings import (
     Workload,
 )
 from hyperloom_multibranch.scheduling.session_base import freeze_session_base
-from hyperloom_multibranch.scheduling.session_environment import hosted_runner_cache, require_writable_storage
-from hyperloom_multibranch.scheduling.stops import SessionStopReason
+from hyperloom_multibranch.scheduling.session_environment import (
+    hosted_runner_cache,
+    require_writable_storage,
+)
+from hyperloom_multibranch.scheduling.stops import COMPLETED_REASONS, SessionStopReason
 from hyperloom_multibranch.scheduling import specialist_reach
 from hyperloom_multibranch.scheduling.specialist_reach import ProbeResult
 from hyperloom_multibranch.tests.agent_rig import install_stand_in
-from hyperloom_multibranch.tests.base_records import write_record
+from hyperloom_multibranch.tests.base_records import MODEL_ID, base_record, write_record
 from hyperloom_multibranch.tests.staging_rig import verified_tool_cache
+from hyperloom_multibranch.toolbox.local_hosted import runner_cache_dir
+from inference_suite.contracts import BaseLaunch, Topology
 from inference_suite.recipe import sources
 
 #: What the session's launcher sets to name the image the session runs on.
@@ -154,6 +173,14 @@ ANOTHER_POD = "0" * 32 + ":1:1"
 AGENTX_ARGS = [
     "--model", "/models/Llama-3-8B", "--framework", "vllm", "--tp", "2", "--conc", "16", "--precision", "fp8",
     "--workload", "agentx", "--gpu-type", "mi300x",
+]  # fmt: skip
+
+
+#: The workload the base launch record of :func:`~hyperloom_multibranch.tests.base_records.write_record` was resolved
+#: for.
+RECORD_ARGS = [
+    "--model", MODEL_ID, "--framework", "vllm", "--tp", "2", "--conc", "8", "--precision", "fp8", "--workload", "agentx",
+    "--gpu-type", "mi355x",
 ]  # fmt: skip
 
 
@@ -176,10 +203,20 @@ MAIN_FLOW_RUNTIME = (
     "hyperloom.orchestrator.kernel.patch_conflict_merge",
     "hyperloom.inference_optimizer.cli",
 )
+#: The round library is main-flow runtime too, but for the modules that say how a round is stopped and why and the
+#: server-log readers a specialist prompt takes its rule names from; none of them holds process state.
+ROUND_LIBRARY = "hyperloom.rounds."
+ROUND_STATELESS_MODULES = (
+    "hyperloom.rounds.cancel_channel",
+    "hyperloom.rounds.stop_attribution",
+    "hyperloom.rounds.runtime_findings",
+    "hyperloom.rounds.aiter_shape_lookups",
+)
 IMPORT_PROBE = (
     "import sys, hyperloom_multibranch.cli, hyperloom_multibranch.scheduling.lifecycle, "
     "hyperloom_multibranch.scheduling.exports; "
-    f"print([m for m in sys.modules if m.startswith({MAIN_FLOW_RUNTIME!r})])"
+    f"print([m for m in sys.modules if m.startswith({MAIN_FLOW_RUNTIME!r})"
+    f" or m.startswith({ROUND_LIBRARY!r}) and m not in {ROUND_STATELESS_MODULES!r}])"
 )
 
 
@@ -510,12 +547,8 @@ def test_parallel_tests_default_fills_the_machine() -> None:
         ["run", *WORKLOAD_ARGS, "--agent-share-minutes", "nan"],
         ["run", *WORKLOAD_ARGS, "--agent-share-minutes", "inf"],
         ["run", *WORKLOAD_ARGS, "--conc", "many"],
-        ["run", *WORKLOAD_ARGS[:-2]],
         ["run", *WORKLOAD_ARGS, "--kernel-optimizer", "triton"],
-        ["run", *_without(WORKLOAD_ARGS, "--workload")],
         ["run", *WORKLOAD_ARGS, "--workload", "sharegpt"],
-        ["run", *_without(WORKLOAD_ARGS, "--isl")],
-        ["run", *_without(WORKLOAD_ARGS, "--osl")],
         ["run", *WORKLOAD_ARGS, "--isl", "0"],
         ["run", *AGENTX_ARGS, "--isl", "1024"],
         ["run", *AGENTX_ARGS, "--osl", "512"],
@@ -666,20 +699,27 @@ def test_an_unfilled_template_is_a_usage_error(tmp_path: Path) -> None:
     "agent", [[], ["--autonomous-agent", "/agents/component"]], ids=["specialists-only", "component-agent"]
 )
 @pytest.mark.parametrize(
-    "launch",
+    ("launch", "workload"),
     [
-        lambda path: write_record(path.with_suffix(".json")),
-        lambda path: path.write_text("vllm serve /models/Llama-3-8B --tensor-parallel-size 2\n") and path,
+        (lambda path: write_record(path.with_suffix(".json")), RECORD_ARGS),
+        (
+            lambda path: path.write_text("vllm serve /models/Llama-3-8B --tensor-parallel-size 2\n") and path,
+            WORKLOAD_ARGS,
+        ),
     ],
     ids=["record", "shell"],
 )
 def test_a_reference_script_is_kept_by_its_absolute_path_with_or_without_an_agent(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, agent: list[str], launch: Callable[[Path], Path]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    agent: list[str],
+    launch: Callable[[Path], Path],
+    workload: list[str],
 ) -> None:
     monkeypatch.chdir(tmp_path)
     name = launch(tmp_path / "launch.sh").name
 
-    settings = _settings(*agent, "--reference-script", name)
+    settings = _settings(*agent, "--reference-script", name, workload=workload)
 
     assert settings.reference_script == str(tmp_path / name)
     assert (settings.agent_launch, _settings(*agent).reference_script) == ("", "")
@@ -718,7 +758,13 @@ def test_an_agent_launch_beside_a_reference_script_is_a_usage_error(tmp_path: Pa
         ValueError, match="--agent-launch is not taken with --reference-script: the agents are served the frozen base"
     ):
         _settings(
-            "--autonomous-agent", "/agents/component", "--reference-script", str(record), "--agent-launch", str(launch)
+            "--autonomous-agent",
+            "/agents/component",
+            "--reference-script",
+            str(record),
+            "--agent-launch",
+            str(launch),
+            workload=RECORD_ARGS,
         )
 
 
@@ -963,6 +1009,41 @@ def isolated_launches(monkeypatch: pytest.MonkeyPatch) -> LaunchesAsked:
     return asked
 
 
+#: The models the stand-in Anthropic gateway's catalog lists: only Claude's, so a session that asked it about a Codex
+#: or DeepSeek Harness model would be refused.
+GATEWAY_CATALOG = frozenset({DEFAULT_CLAUDE_MODEL})
+#: Every provider variable a developer's shell may carry into a test.
+PROVIDER_VARS = (
+    *ANTHROPIC_CREDENTIAL_ENV_ORDER,
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_CUSTOM_HEADERS",
+    "OPENAI_BASE_URL",
+    "OPENAI_API_KEY",
+    "OPENAI_CUSTOM_HEADERS",
+    "DEEPSEEK_API_KEY",
+    "DEEPSEEK_BASE_URL",
+)
+
+
+@pytest.fixture(autouse=True)
+def operator_env(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
+    """The checkout ``cli.main`` reads ``.env`` from, empty, in place of the developer's, and no kernel-agent env file;
+    an Anthropic key on its official endpoint, whose catalog lists :data:`GATEWAY_CATALOG`; and whatever the command
+    loads into the environment dropped when the test ends. Yields the checkout."""
+
+    saved = dict(os.environ)
+    checkout = tmp_path_factory.mktemp("checkout")
+    monkeypatch.setenv("REPO_ROOT", str(checkout))
+    monkeypatch.setenv("KERNEL_AGENT_ENV", str(checkout / "no-kernel-agent.env.sh"))
+    for name in PROVIDER_VARS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **_: set(GATEWAY_CATALOG))
+    yield checkout
+    os.environ.clear()
+    os.environ.update(saved)
+
+
 @pytest.fixture(autouse=True)
 def eight_cards(monkeypatch: pytest.MonkeyPatch) -> None:
     """This machine shows eight cards, and the operator names no AgentX switch or benchmark YAML."""
@@ -1012,10 +1093,11 @@ def test_a_benchmark_yaml_the_operator_names_exits_two(
 
 @pytest.fixture
 def ready_environment(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
-    """No Experience KB, no Recipe KB, the launcher's image named, the InferenceX client staged in the application's
-    tool cache, a model the price sheet lists, a writable RSI archive outside the test's workspace, the framework's
-    package installed in the image, the workloads' checkpoints under ``HL_MODEL_BASE``, and eight MI355Xs on this
-    machine, whose card the session publishes and leaves unpublished afterwards."""
+    """No Experience KB, no KB Store, so a local Recipe KB outside the test's workspace, the launcher's image named, the
+    InferenceX client staged in the application's tool cache, a model the price sheet lists, a writable RSI archive
+    and runner cache outside the test's workspace, the framework's package installed in the image, the workloads'
+    checkpoints under ``HL_MODEL_BASE``, and eight MI355Xs on this machine, whose card the session publishes and
+    leaves unpublished afterwards."""
 
     monkeypatch.setattr(gpu_card, "read_cards", lambda: [MI355X_CARD] * 8)
     monkeypatch.setenv(SESSION_CARD_ENV, "")
@@ -1026,8 +1108,10 @@ def ready_environment(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.
     verified_tool_cache(tmp_path_factory.mktemp("inference-suite-tools"), monkeypatch)
     monkeypatch.delenv("KB_STORE_URL", raising=False)
     monkeypatch.delenv("KB_STORE_TOKEN", raising=False)
+    monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", str(tmp_path_factory.mktemp("knowledge")))
     monkeypatch.setenv("CLAUDE_MODEL", DEFAULT_CLAUDE_MODEL)
     monkeypatch.setenv(ARCHIVE_ENV, str(tmp_path_factory.mktemp("rsi-archive")))
+    monkeypatch.setenv("HYPERLOOM_RUNNER_CACHE", str(tmp_path_factory.mktemp("runner-cache")))
     installed = PackageBase("vllm", tmp_path_factory.mktemp("site-packages") / "vllm", "vllm", "0.0.0")
     monkeypatch.setattr(compile_module, "locate_installed_package", lambda layout: installed)
     models = tmp_path_factory.mktemp("models")
@@ -1080,18 +1164,20 @@ def agent_cli(agent_binaries: None, monkeypatch: pytest.MonkeyPatch) -> list[Run
     def resume(
         persisted: PersistedRun,
         ready: cli.ReadySession,
-        until: float,
+        until: ResumeDeadline,
         grant: GrantEnd | None,
         announce: object = None,
     ) -> int:
         runs.append(persisted.settings)
-        RESUMED_TO.append(until)
+        RESUMED_TO.append(until.until)
+        EXTENDED_SECONDS.append(until.extended_seconds)
         EXPLORE_CAPS.append(None if grant is None else grant.explore_cap)
         return 0
 
     EXPLORE_CAPS.clear()
     FINISHED_AS_RESTART.clear()
     RESUMED_TO.clear()
+    EXTENDED_SECONDS.clear()
     monkeypatch.setattr(cli, "run_session", run_session)
     monkeypatch.setattr(cli, "final_only", final_only)
     monkeypatch.setattr(cli, "resume", resume)
@@ -1104,6 +1190,8 @@ EXPLORE_CAPS: list[ExploreCap | None] = []
 FINISHED_AS_RESTART: list[bool] = []
 #: The deadline of each resume :func:`agent_cli` noted.
 RESUMED_TO: list[float] = []
+#: The seconds ``--extend-hours`` gave each resume :func:`agent_cli` noted.
+EXTENDED_SECONDS: list[float] = []
 
 
 @pytest.mark.usefixtures("ready_environment")
@@ -1131,6 +1219,149 @@ def test_the_specialists_inherit_gateway_headers_with_their_credential_reference
     assert cli.main(["run", *WORKLOAD_ARGS]) == 0
 
     assert os.environ["ANTHROPIC_CUSTOM_HEADERS"] == "Ocp-Apim-Subscription-Key: ak-gateway-token"
+
+
+def _private_file(path: Path, text: str) -> Path:
+    path.write_text(text, encoding="utf-8")
+    path.chmod(0o600)
+    return path
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_run_takes_what_the_shell_leaves_unset_from_the_checkouts_dotenv_and_the_kernel_agent_env_file(
+    agent_cli: list[RunSettings],
+    operator_env: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    for name in ("ANTHROPIC_API_KEY", "KB_STORE_URL", "KB_STORE_TOKEN", "GITHUB_TOKEN", "TRACELENS_ROOT"):
+        monkeypatch.delenv(name, raising=False)
+    dotenv = {
+        "ANTHROPIC_API_KEY": "dotenv-key",
+        "CLAUDE_MODEL": "claude-the-shell-overrides",
+        "KB_STORE_URL": "https://kb.invalid",
+        "KB_STORE_TOKEN": "kb-token",
+        "GITHUB_TOKEN": "gh-token",
+    }
+    _private_file(operator_env / ".env", "".join(f"{name}={value}\n" for name, value in dotenv.items()))
+    kernel_env = _private_file(operator_env / "kernel-agent.env.sh", "export TRACELENS_ROOT=/opt/tracelens\n")
+    monkeypatch.setenv("KERNEL_AGENT_ENV", str(kernel_env))
+
+    assert cli.main(["run", *WORKLOAD_ARGS]) == 0
+
+    assert len(agent_cli) == 1
+    assert {name: os.environ.get(name) for name in (*dotenv, "TRACELENS_ROOT")} == {
+        **dotenv,
+        "CLAUDE_MODEL": DEFAULT_CLAUDE_MODEL,
+        "TRACELENS_ROOT": "/opt/tracelens",
+    }
+    captured = capsys.readouterr()
+    assert captured.out == "", "stdout carries the session directory alone"
+    names = "ANTHROPIC_API_KEY, GITHUB_TOKEN, KB_STORE_TOKEN, KB_STORE_URL"
+    assert f"loaded 4 missing var(s) from {operator_env / '.env'} (env wins): {names}\n" in captured.err
+    assert not any(value in captured.err for value in ("dotenv-key", "kb-token", "gh-token")), "names, never values"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [["run", *WORKLOAD_ARGS], ["run", "--resume", "SESSION"], ["final-only", "SESSION"], ["conc-sweep", "SESSION"]],
+    ids=["run", "resume", "final-only", "conc-sweep"],
+)
+def test_every_local_command_reads_the_operator_environment_before_anything_else(
+    command: list[str],
+    operator_env: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A kernel-agent env file another account can write is refused before the session directory is even read."""
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    kernel_env = _private_file(operator_env / "kernel-agent.env.sh", "export TRACELENS_ROOT=/opt/tracelens\n")
+    kernel_env.chmod(0o620)
+    monkeypatch.setenv("KERNEL_AGENT_ENV", str(kernel_env))
+    argv = [str(tmp_path / "no-such-session") if word == "SESSION" else word for word in command]
+
+    assert cli.main(argv) == cli.EXIT_FAILED
+
+    captured = capsys.readouterr()
+    assert f"cannot run a session, Preflight: ERROR — refusing the kernel-agent env file {kernel_env}" in captured.err
+    assert captured.out == ""
+    assert not any(tmp_path.iterdir())
+
+
+def test_a_hosted_run_reads_no_dotenv(operator_env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A host injects the hosted run's environment; the checkout's .env is not the run's."""
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    _private_file(operator_env / ".env", "GITHUB_TOKEN=gh-token\n")
+    monkeypatch.setattr(cli, "hosted_run", lambda: 0)
+
+    assert cli.main(["hosted", "run"]) == 0
+
+    assert "GITHUB_TOKEN" not in os.environ
+
+
+@pytest.mark.parametrize(
+    ("environment", "catalog", "said"),
+    [
+        (
+            {"OPENAI_BASE_URL": "https://gateway.invalid/v1"},
+            GATEWAY_CATALOG,
+            "Conflicting LLM credentials: OPENAI_BASE_URL is set without an OPENAI_API_KEY",
+        ),
+        ({"ANTHROPIC_API_KEY": None}, GATEWAY_CATALOG, "Missing required credential(s)"),
+        (
+            {"CLAUDE_MODEL": "claude-unlisted"},
+            GATEWAY_CATALOG,
+            "the gateway's model catalog does not list the model 'claude-unlisted'",
+        ),
+        ({}, None, "the gateway's model catalog cannot be read"),
+    ],
+    ids=["cross-provider-pairing", "no-credential", "model-not-in-catalog", "catalog-unreadable"],
+)
+@pytest.mark.usefixtures("ready_environment")
+def test_llm_access_the_gateway_would_refuse_fails_before_anything_is_created(
+    environment: dict[str, str | None],
+    catalog: frozenset[str] | None,
+    said: str,
+    agent_cli: list[RunSettings],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    for name, value in environment.items():
+        if value is None:
+            monkeypatch.delenv(name)
+        else:
+            monkeypatch.setenv(name, value)
+    monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **_: None if catalog is None else set(catalog))
+
+    assert cli.main(["run", *WORKLOAD_ARGS]) == cli.EXIT_FAILED
+
+    captured = capsys.readouterr()
+    assert "cannot run a session" in captured.err and said in captured.err
+    assert captured.out == ""
+    assert agent_cli == [] and not any(tmp_path.iterdir())
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_claude_session_on_a_subscription_token_asks_no_other_sides_catalog(
+    agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A subscription token authenticates no catalog request, and the OpenAI side's catalog is not the one the Claude
+    CLI is served from: an OpenAI key beside the token must not get the session refused for a Claude model the OpenAI
+    side does not list."""
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-test")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-test")
+    monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **_: {"gpt-5"})
+
+    assert cli.main(["run", *WORKLOAD_ARGS]) == 0
+
+    assert len(agent_cli) == 1
 
 
 @pytest.mark.usefixtures("ready_environment")
@@ -1222,8 +1453,8 @@ def test_a_canonical_measurement_that_cannot_be_taken_fails_like_the_other_start
 
     captured = capsys.readouterr()
     assert (
-        captured.err
-        == f"{cli_options.PROG}: cannot run a session, the canonical measurement cannot be taken: {refusal}\n"
+        captured.err.splitlines()[-1]
+        == f"{cli_options.PROG}: cannot run a session, the canonical measurement cannot be taken: {refusal}"
     )
     session_dir = Path(captured.out.splitlines()[0])
     assert session_dir.is_dir() and tmp_path in session_dir.parents
@@ -1245,27 +1476,88 @@ def test_a_tool_cache_without_the_staged_client_fails_loudly_before_creating_any
     assert not (tmp_path / "workspace").exists()
 
 
-@pytest.mark.usefixtures("ready_environment", "agent_cli")
-def test_an_unnamed_image_fails_loudly_before_creating_anything(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+#: The software stack of this machine, which a session whose launcher names no image runs on.
+STACK = StackIdentity("vllm", "0.9.0", {"python": "3.12.3", "vllm.version": "0.9.0", "vllm.record": "a" * 64})
+
+
+@pytest.fixture
+def unnamed_image(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The launcher names no image, and this machine's software stack is :data:`STACK`."""
+
     for name in IMAGE_VARS:
         monkeypatch.delenv(name)
+    monkeypatch.setattr(stack_identity, "stack_identity", lambda framework: STACK)
 
-    assert cli.main(["run", *WORKLOAD_ARGS]) == cli.EXIT_FAILED
+
+@pytest.mark.usefixtures("ready_environment", "agent_binaries", "unnamed_image")
+def test_a_local_run_whose_launcher_names_no_image_runs_on_the_stack_and_records_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "workspace"))
+    hosts: list[object] = []
+
+    def run_session(
+        settings: RunSettings, peer_factory: PeerFactory, services: object, announce: Callable, *_: object
+    ) -> int:
+        announce(SessionLayout(tmp_path / "MB-session"), settings.workload)
+        hosts.append(peer_factory.args[0])  # type: ignore[attr-defined]
+        return 0
+
+    monkeypatch.setattr(cli, "run_session", run_session)
+
+    assert cli.main(["run", *WORKLOAD_ARGS]) == 0
+
+    on_stack = ActiveImage(STACK.ref, STACK.digest)
+    assert [host.image for host in hosts] == [on_stack]  # type: ignore[attr-defined]
+    assert {name: os.environ[name] for name in IMAGE_VARS} == on_stack.env(), "every later reader reads the stack"
+    assert f"the session runs on the stack image {STACK.ref}@{STACK.digest}" in caplog.text
+    recorded = json.loads(SessionLayout(tmp_path / "MB-session").stack_identity.read_text())
+    assert recorded == {"ref": STACK.ref, "digest": STACK.digest, "facts": dict(STACK.facts)}
+
+
+@pytest.mark.usefixtures("ready_environment", "unnamed_image")
+def test_a_hosted_run_whose_launcher_names_no_image_fails_loudly_before_creating_anything(
+    handed: Started, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["run", *WORKLOAD_ARGS, "--measurement", "hosted"]) == cli.EXIT_FAILED
 
     captured = capsys.readouterr()
     assert "measurement image cannot be pinned" in captured.err and all(name in captured.err for name in IMAGE_VARS)
-    assert captured.out == ""
-    assert not any(tmp_path.iterdir())
+    assert captured.out == "" and not handed.sessions
+    assert not (tmp_path / "workspace").exists()
+
+
+@pytest.mark.parametrize("command", [["run", "--resume"], ["final-only"], ["conc-sweep"]], ids=lambda c: c[-1])
+@pytest.mark.usefixtures("ready_environment", "unnamed_image")
+def test_a_session_taken_up_on_another_stack_than_its_root_is_refused_before_it_tests_anything(
+    command: list[str],
+    agent_cli: list[RunSettings],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    swept: list[SessionLayout] = []
+    monkeypatch.setattr(cli, "conc_sweep", lambda layout, *_: swept.append(layout) or 0)
+    earlier = StackIdentity("vllm", "0.9.0", {**STACK.facts, "vllm.record": "b" * 64})
+    layout = _ended_before_final(tmp_path / "session")
+    _killed(layout, ANOTHER_POD)
+    _write(layout.root_recipe, Recipe(earlier.digest).to_document())
+    record_stack(layout, PinnedImage(ActiveImage(earlier.ref, earlier.digest), earlier))
+
+    assert cli.main([*command, str(layout.root)]) == cli.EXIT_FAILED
+
+    err = " ".join(capsys.readouterr().err.split())
+    assert f"rooted on the image {earlier.digest} and this machine runs {STACK.ref}@{STACK.digest}" in err
+    assert "the stack facts that changed: vllm.record" in err
+    assert agent_cli == [] and swept == []
 
 
 def _codex_specialists(monkeypatch: pytest.MonkeyPatch, model: str) -> None:
     """Credential only the OpenAI side, so every agent of the session runs Codex on ``model``; its SDK counts as
     installed."""
 
-    for name in (*ANTHROPIC_CREDENTIAL_ENV_ORDER, "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"):
+    for name in (*ANTHROPIC_CREDENTIAL_ENV_ORDER, "CLAUDE_CODE_USE_BEDROCK"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "dummy")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://gateway.invalid/v1")
@@ -1370,6 +1662,7 @@ def test_a_session_whose_operator_names_the_deepseek_harness_runs_its_specialist
     monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
     monkeypatch.setenv(AGENT_BACKEND_ENV, "deepseek")
     monkeypatch.setattr(llm_config, "deepseek_harness_sdk_installed", lambda: True)
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://gateway.invalid/v1")
     monkeypatch.setenv("OPENAI_API_KEY", "dummy")
     monkeypatch.delenv("DSH_MODEL", raising=False)
@@ -1539,17 +1832,301 @@ def test_a_half_configured_recipe_kb_fails_loudly_before_creating_anything(
 
 
 @pytest.mark.usefixtures("ready_environment", "agent_cli")
-def test_an_unset_rsi_archive_is_refused_naming_the_variable_before_anything_is_created(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_without_the_kb_store_the_recipe_kb_is_the_local_one_under_the_local_knowledge_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace, named = tmp_path / "workspace", tmp_path / "named"
+    workspace.mkdir()
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
+    monkeypatch.delenv("KNOWLEDGE_LOCAL_ROOT")
+    default = cli.ready_session(None, lambda workload: None).services.recipe_kb
+    monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", str(named))
+    chosen = cli.ready_session(None, lambda workload: None).services.recipe_kb
+    monkeypatch.setenv("KB_STORE_URL", "http://127.0.0.1:9/kb-store")
+    monkeypatch.setenv("KB_STORE_TOKEN", "dummy-token")
+    configured = cli.ready_session(None, lambda workload: None).services.recipe_kb
+
+    assert default is not None and isinstance(default.store, LocalKBStore)
+    assert chosen is not None and isinstance(chosen.store, LocalKBStore)
+    assert (default.store.root, chosen.store.root) == (workspace / "knowledge" / "multibranch", named / "multibranch")
+    assert configured is not None and isinstance(configured.store, KBStoreClient)
+    assert default.store.root.is_dir() and chosen.store.root.is_dir(), "made when missing, then probed"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["run", *WORKLOAD_ARGS, "--degraded-kb"],
+        ["run", *WORKLOAD_ARGS, "--measurement", "hosted", "--degraded-kb"],
+        ["run", "--resume", "{session}", "--degraded-kb"],
+        ["final-only", "{session}", "--degraded-kb"],
+        ["conc-sweep", "{session}"],
+    ],
+    ids=["run", "run --measurement hosted", "run --resume", "final-only", "conc-sweep without the flag"],
+)
+@pytest.mark.parametrize("environment", ["a half-configured KB Store", "a local knowledge root that cannot be made"])
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_degraded_kb_and_a_conc_sweep_run_with_no_recipe_kb_whatever_the_environment_names(
+    command: list[str],
+    environment: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    request: pytest.FixtureRequest,
+) -> None:
+    session = _ended_before_final(tmp_path / "MB-20300102T030405Z-0123abcd").root if "{session}" in command else None
+    if "hosted" in command:
+        request.getfixturevalue("handed")
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    if environment == "a half-configured KB Store":
+        monkeypatch.setenv("KB_STORE_URL", "http://127.0.0.1:9/kb-store")
+    else:
+        (tmp_path / "blocker").write_text("")
+        monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", str(tmp_path / "blocker" / "knowledge"))
+    chosen: list[object] = []
+
+    async def sweep_closed(*_: object) -> dict[str, str]:
+        return {"status": "succeeded"}
+
+    monkeypatch.setattr(cli, "session_services", chosen.append)
+    monkeypatch.setattr(cli, "load_peers", lambda workload: None)
+    monkeypatch.setattr(cli, "require_specialist_reach", lambda branches: None)
+    monkeypatch.setattr(cli, "sweep_closed", sweep_closed)
+    caplog.set_level(logging.INFO, logger=cli.__name__)
+
+    assert cli.main([arg.format(session=session) for arg in command]) == 0
+
+    assert chosen == [None]
+    assert ("Recipe KB: disabled (--degraded-kb)" in caplog.text) == ("--degraded-kb" in command)
+
+
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+@pytest.mark.parametrize("blocked", ["a file in the path", "a read-only parent"])
+def test_a_local_recipe_kb_that_cannot_be_made_fails_naming_the_variable_and_the_cause_before_anything_is_created(
+    blocked: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    workspace, blocker = tmp_path / "workspace", tmp_path / "blocker"
+    workspace.mkdir()
+    if blocked == "a file in the path":
+        blocker.write_text("")
+        cause = "not a directory"
+    else:
+        if os.geteuid() == 0:
+            pytest.skip("root writes through a read-only mode")
+        blocker.mkdir()
+        blocker.chmod(0o555)
+        cause = "Permission denied"
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
+    monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", str(blocker / "knowledge"))
+
+    try:
+        assert cli.main(["run", *WORKLOAD_ARGS]) == cli.EXIT_FAILED
+    finally:
+        if blocker.is_dir():
+            blocker.chmod(0o755)
+
+    captured = capsys.readouterr()
+    assert f"KNOWLEDGE_LOCAL_ROOT {blocker / 'knowledge' / 'multibranch'} cannot be made" in captured.err
+    assert cause in captured.err and "Recipe KB" in captured.err
+    assert not any(workspace.iterdir())
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_an_unset_rsi_archive_is_the_workspaces_own_which_the_session_reads_and_archives_in(
+    agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    archive = tmp_path / "rsi-archive"
+
+    for _ in range(2):  # the second command starts in the workspace where the first made the archive
+        monkeypatch.delenv(ARCHIVE_ENV)
+        with caplog.at_level(logging.INFO):
+            assert cli.main(["run", *WORKLOAD_ARGS]) == 0
+        named = TreeArchive.from_env()
+        assert named is not None and named.root == archive / "trees", "where every reader and CLOSE take it from"
+
+    assert len(agent_cli) == 2 and archive.is_dir()
+    assert caplog.text.count(f"the RSI archive is {archive}, this workspace's own") == 2
+
+
+#: The commands that run over a session that exists, each given its directory.
+LEGS = [["final-only"], ["run", "--resume"], ["conc-sweep"]]
+LEG_IDS = ["final-only", "run --resume", "conc-sweep"]
+
+
+@pytest.mark.parametrize("command", LEGS, ids=LEG_IDS)
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_a_leg_over_a_session_takes_the_archive_the_session_recorded_where_none_is_named(
+    command: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    recorded, workspace = tmp_path / "first-workspace" / "rsi-archive", tmp_path / "workspace"
+    recorded.mkdir(parents=True)
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
     monkeypatch.delenv(ARCHIVE_ENV)
+    layout = _ended_before_final(tmp_path / "elsewhere" / "session")
+    _manifest(layout, rsi_archive=str(recorded))
+    monkeypatch.setattr(cli, "conc_sweep", lambda *_, **__: 0)
+
+    with caplog.at_level(logging.INFO):
+        assert cli.main([*command, str(layout.root)]) == 0
+
+    assert os.environ[ARCHIVE_ENV] == str(recorded), "where the session archived, not the leg's own workspace"
+    assert not (workspace / "rsi-archive").exists()
+    assert f"the RSI archive is {recorded}, which the session recorded" in caplog.text
+
+
+@pytest.mark.parametrize("command", LEGS, ids=LEG_IDS)
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_a_leg_over_a_session_that_recorded_no_archive_is_refused_where_none_is_named(
+    command: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    workspace = tmp_path / "workspace"
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
+    monkeypatch.delenv(ARCHIVE_ENV)
+    layout = _ended_before_final(tmp_path / "elsewhere" / "session")
+    document = json.loads(layout.manifest.read_text(encoding="utf-8"))
+    del document["rsi_archive"]  # the manifest of a build that recorded none
+    _write(layout.manifest, document)
+    before = _tree(layout.root)
+
+    assert cli.main([*command, str(layout.root)]) == cli.EXIT_FAILED
+
+    captured = capsys.readouterr()
+    assert f"{ARCHIVE_ENV} is not set" in captured.err and captured.out == ""
+    assert ARCHIVE_ENV not in os.environ and not (workspace / "rsi-archive").exists(), "the workspace's is not taken"
+    assert _tree(layout.root) == before, "the session directory is as it was"
+
+
+@pytest.mark.parametrize(
+    ("named", "warned"),
+    [("other-archive", True), ("first-archive", False), ("other-archive/../first-archive", False)],
+    ids=["another", "same", "same by another path"],
+)
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_a_leg_takes_the_archive_it_is_given_and_is_warned_when_the_session_recorded_another(
+    named: str, warned: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    recorded, given = tmp_path / "first-archive", tmp_path / named
+    recorded.mkdir()
+    (tmp_path / "other-archive").mkdir()
+    monkeypatch.setenv(ARCHIVE_ENV, str(given))
+    layout = _ended_before_final(tmp_path / "session")
+    _manifest(layout, rsi_archive=str(recorded))
+
+    with caplog.at_level(logging.WARNING):
+        assert cli.main(["final-only", str(layout.root)]) == 0
+
+    assert os.environ[ARCHIVE_ENV] == str(given)
+    assert (f"names the RSI archive {given}, not {recorded}, which the session recorded" in caplog.text) is warned
+
+
+@pytest.mark.parametrize("command", LEGS, ids=LEG_IDS)
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_a_leg_over_a_session_whose_recorded_archive_is_gone_is_refused_and_makes_none_in_its_place(
+    command: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gone, workspace = tmp_path / "gone-archive", tmp_path / "workspace"
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
+    monkeypatch.delenv(ARCHIVE_ENV)
+    layout = _ended_before_final(tmp_path / "session")
+    _manifest(layout, rsi_archive=str(gone))
+    before = _tree(layout.root)
+
+    assert cli.main([*command, str(layout.root)]) == cli.EXIT_FAILED
+
+    captured = capsys.readouterr()
+    assert f"{ARCHIVE_ENV} {gone}: ENOENT" in captured.err and captured.out == ""
+    assert not gone.exists() and not (workspace / "rsi-archive").exists()
+    assert _tree(layout.root) == before, "the session directory is as it was"
+
+
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_an_archive_and_a_runner_cache_the_dotenv_names_are_taken_and_not_the_workspaces_own(
+    operator_env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive, cache, workspace = tmp_path / "shared-archive", tmp_path / "shared-cache", tmp_path / "workspace"
+    archive.mkdir()
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
+    monkeypatch.delenv(ARCHIVE_ENV)
+    monkeypatch.delenv("HYPERLOOM_RUNNER_CACHE")
+    _private_file(operator_env / ".env", f"{ARCHIVE_ENV}={archive}\nHYPERLOOM_RUNNER_CACHE={cache}\n")
+
+    assert cli.main(["run", *WORKLOAD_ARGS]) == 0
+
+    assert (os.environ[ARCHIVE_ENV], os.environ["HYPERLOOM_RUNNER_CACHE"]) == (str(archive), str(cache))
+    assert cache.is_dir(), "a named runner cache is made when missing"
+    assert not (workspace / "rsi-archive").exists() and not (workspace / "runner-cache").exists()
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_an_unset_runner_cache_is_the_workspaces_own_which_the_runners_are_told(
+    agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = tmp_path / "workspace"  # not there yet, and neither directory named: a new workspace's first command
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
+    monkeypatch.delenv("HYPERLOOM_RUNNER_CACHE")
+    monkeypatch.delenv(ARCHIVE_ENV)
+
+    assert cli.main(["run", *WORKLOAD_ARGS]) == 0
+
+    cache = workspace / "runner-cache"
+    assert len(agent_cli) == 1 and cache.is_dir() and (workspace / "rsi-archive").is_dir()
+    assert runner_cache_dir(os.environ) == cache_root(os.environ).resolve() == cache.resolve()
+
+
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_a_runner_cache_that_cannot_be_made_fails_naming_the_variable_and_the_cause_before_anything_is_created(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    workspace, blocker = tmp_path / "workspace", tmp_path / "blocker"
+    blocker.write_text("")
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
+    monkeypatch.setenv("HYPERLOOM_RUNNER_CACHE", str(blocker / "runner-cache"))
 
     assert cli.main(["run", *WORKLOAD_ARGS]) == cli.EXIT_FAILED
 
-    assert f"{ARCHIVE_ENV} is not set" in capsys.readouterr().err
-    assert ARCHIVE_ENV not in os.environ, "no archive is assumed on the deployment's behalf"
-    assert not any(tmp_path.iterdir())
+    captured = capsys.readouterr()
+    assert f"HYPERLOOM_RUNNER_CACHE {blocker / 'runner-cache'} cannot be made" in captured.err
+    assert "not a directory" in captured.err.lower() and captured.out == ""
+    assert not workspace.exists()
+
+
+@pytest.mark.usefixtures("ready_environment", "agent_cli")
+def test_a_runner_cache_this_account_cannot_write_is_refused_before_the_session_directory_is_created(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    if os.geteuid() == 0:
+        pytest.skip("root writes through a read-only mode")
+    named, workspace = tmp_path / "named-cache", tmp_path / "workspace"
+    named.mkdir()
+    named.chmod(0o555)
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
+    monkeypatch.setenv("HYPERLOOM_RUNNER_CACHE", str(named))
+
+    try:
+        assert cli.main(["run", *WORKLOAD_ARGS]) == cli.EXIT_FAILED
+    finally:
+        named.chmod(0o755)
+
+    captured = capsys.readouterr()
+    assert f"HYPERLOOM_RUNNER_CACHE {named}: EACCES" in captured.err and "0555)" in captured.err
+    assert captured.out == "" and not workspace.exists()
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_runner_cache_named_below_the_home_directory_is_made_and_checked_where_the_session_reads_it(
+    agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "workspace"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("HYPERLOOM_RUNNER_CACHE", "~/cache")  # as a .env line gives it: no shell expanded it
+    monkeypatch.chdir(tmp_path)
+
+    assert cli.main(["run", *WORKLOAD_ARGS]) == 0
+
+    cache = tmp_path / "home" / "cache"
+    assert len(agent_cli) == 1 and cache.is_dir() and not (tmp_path / "~").exists()
+    assert runner_cache_dir(os.environ) == cache_root(os.environ) == cache
 
 
 @pytest.mark.usefixtures("ready_environment", "agent_cli")
@@ -1592,7 +2169,7 @@ def _ended_before_final(root: Path, *, baseline: bool = True) -> SessionLayout:
     layout.reports.mkdir(parents=True)
     layout.prelude.mkdir(parents=True)
     _manifest(layout)
-    _write(layout.root_recipe, {"components": []})
+    _write(layout.root_recipe, Recipe(IMAGE[1]).to_document())
     if baseline:
         gate = LocalBlackboard(layout.blackboard, Writer(Role.GATE, "gate"))
         asyncio.run(gate.write_baseline(BaselineRecord("r0", {TOTAL_TOKEN_THROUGHPUT: 1.0}, {}, {}, ("t1",))))
@@ -1614,7 +2191,8 @@ def _killed_in_prelude(root: Path) -> SessionLayout:
 
 
 def _manifest(layout: SessionLayout, **fields: object) -> None:
-    """The manifest a run of :func:`_settings` wrote, with ``fields`` written over it to damage one of them."""
+    """The manifest a run of :func:`_settings` wrote, with ``fields`` written over it: to damage one of them, or to
+    record what a run that named an RSI archive would."""
 
     settings = _settings()
     document = encode(
@@ -1738,7 +2316,7 @@ def test_a_final_only_holds_the_session_against_a_second_run_and_releases_it(
         assert layout.final_only_lock.read_text(encoding="utf-8") == f"{os.getpid()}\n"
         before = _tree(layout.root)
         assert cli.final_only(run, ready) == cli.EXIT_BUSY
-        assert cli.resume(run, ready, 3600.0, None) == cli.EXIT_BUSY
+        assert cli.resume(run, ready, ResumeDeadline(3600.0), None) == cli.EXIT_BUSY
         assert cli.conc_sweep(layout, run.settings, ready) == cli.EXIT_BUSY
         assert _tree(layout.root) == before
         return 0
@@ -1805,7 +2383,7 @@ def test_a_new_session_tells_its_launcher_which_process_serves_which_directory_b
         announced.append(capsys.readouterr().out)
         raise PeersUnavailable("no peer was built")
 
-    monkeypatch.setattr(cli, "ready_session", lambda workload, load: cli.ReadySession(None, None))
+    monkeypatch.setattr(cli, "ready_session", lambda workload, load, **_: cli.ReadySession(None, None))
     monkeypatch.setattr(cli, "require_specialist_reach", lambda branches: None)
     monkeypatch.setattr(cli, "Session", no_peers)
     handlers = list(logging.getLogger().handlers)
@@ -1843,7 +2421,7 @@ def test_a_run_over_a_session_tells_its_launcher_once_it_holds_the_session(
         held.append(layout.final_only_lock.exists())
         return {"status": "succeeded"}
 
-    monkeypatch.setattr(cli, "ready_session", lambda workload, load: cli.ReadySession(None, None))
+    monkeypatch.setattr(cli, "ready_session", lambda workload, load, **_: cli.ReadySession(None, None))
     monkeypatch.setattr(cli, "require_specialist_reach", lambda branches: None)
     monkeypatch.setattr(cli, "_run_leg", run_leg)
     monkeypatch.setattr(cli, "sweep_closed", sweep_closed)
@@ -1854,6 +2432,41 @@ def test_a_run_over_a_session_tells_its_launcher_once_it_holds_the_session(
     assert held == [True]
     assert _launch_line(out) == _launch_info(layout)
     assert json.loads(info_file.read_text(encoding="utf-8"))["pid"] == os.getpid()
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_conc_sweep_of_a_directory_no_multibranch_session_ran_in_is_refused_as_usage(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An optimize session's directory, for one: it has no session manifest, and the sweep says so in one line."""
+    (tmp_path / "state.json").write_text("{}", encoding="utf-8")
+
+    with pytest.raises(SystemExit) as refused:
+        cli.main(["conc-sweep", str(tmp_path)])
+
+    assert refused.value.code == cli.EXIT_USAGE
+    assert f"error: {tmp_path} is no multi-branch session that ran" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("ready_environment", "agent_binaries")
+def test_a_conc_sweep_calls_no_llm_so_it_runs_without_llm_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout = _ended_before_final(tmp_path / "MB-20300102T030405Z-0123abcd")
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **_: None)
+    swept: list[Path] = []
+
+    async def sweep_closed(swept_layout: SessionLayout, *_: object) -> dict[str, str]:
+        swept.append(swept_layout.root)
+        return {"status": "succeeded"}
+
+    monkeypatch.setattr(cli, "ready_session", lambda workload, load, **_: cli.ReadySession(None, None))
+    monkeypatch.setattr(cli, "sweep_closed", sweep_closed)
+
+    assert cli.main(["conc-sweep", str(layout.root)]) == 0
+
+    assert swept == [layout.root]
 
 
 @pytest.mark.usefixtures("ready_environment")
@@ -1937,20 +2550,309 @@ def test_a_resume_takes_no_other_run_option(
         cli.main(["run", "--resume", str(layout.root), "--tp", "2", "--max-hours", "3"])
 
     assert exc.value.code == cli.EXIT_USAGE
-    assert "no option but -v and --launch-info-file; given: tp, max_hours" in capsys.readouterr().err
-    beside = ["--tp", "2", "--launch-info-file", str(tmp_path / "launch.json"), "-v"]
+    assert "no other option but --extend-hours, -v, --launch-info-file and --degraded-kb; given: tp, max_hours" in (
+        capsys.readouterr().err
+    )
+    beside = ["--tp", "2", "--launch-info-file", str(tmp_path / "launch.json"), "-v", "--extend-hours", "1"]
     with pytest.raises(SystemExit):
         cli.main(["run", "--resume", str(layout.root), *beside])
     assert "; given: tp\n" in capsys.readouterr().err
     assert agent_cli == []
 
 
-def test_run_without_resume_still_requires_the_workload(capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize(
+    ("argv", "error"),
+    [
+        (["--resume", "{session}", "--extend-hours", "0"], "expected a positive number of hours, got 0"),
+        (["--resume", "{session}", "--extend-hours", "-1"], "expected a positive number of hours, got -1"),
+        (["--resume", "{session}", "--extend-hours", "nan"], "expected a positive number of hours, got nan"),
+        ([*WORKLOAD_ARGS, "--extend-hours", "1"], "it is given beside --resume only"),
+    ],
+    ids=["zero", "negative", "not finite", "without --resume"],
+)
+@pytest.mark.usefixtures("ready_environment")
+def test_extend_hours_is_a_positive_number_of_hours_given_beside_resume(
+    argv: list[str], error: str, agent_cli: list[RunSettings], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    layout = _ended_before_final(tmp_path / "session")
+    before = _tree(layout.root)
+
     with pytest.raises(SystemExit) as exc:
-        cli.main(["run", "--model", "m"])
+        cli.main(["run", *(arg.format(session=layout.root) for arg in argv)])
 
     assert exc.value.code == cli.EXIT_USAGE
-    assert "required: --framework, --gpu-type, --workload, --tp, --conc, --precision" in capsys.readouterr().err
+    assert error in capsys.readouterr().err
+    assert agent_cli == [] and _tree(layout.root) == before
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_extend_hours_is_refused_for_a_session_with_no_time_limit(
+    agent_cli: list[RunSettings], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    layout = _ended_before_final(tmp_path / "session")
+    _manifest(layout, settings=encode(replace(_settings(), max_hours=0.0)))
+    before = _tree(layout.root)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run", "--resume", str(layout.root), "--extend-hours", "1"])
+
+    assert exc.value.code == cli.EXIT_USAGE
+    assert "has no time limit (--max-hours 0), so --extend-hours has nothing to extend" in capsys.readouterr().err
+    assert agent_cli == [] and _tree(layout.root) == before
+
+
+@pytest.mark.parametrize(
+    ("deadline", "extend", "warning"),
+    [
+        (3600.0, ["--extend-hours", "1.5"], None),
+        (30.0, [], "has no EXPLORE and goes straight to FINAL: give --extend-hours"),
+        (0.0, [], "ends at once as time_exhausted, with no EXPLORE and no FINAL: give --extend-hours"),
+    ],
+    ids=["extended", "left less than FINAL's reserve", "deadline passed"],
+)
+@pytest.mark.usefixtures("ready_environment")
+def test_a_resume_says_the_deadline_it_runs_up_to_and_warns_when_that_leaves_explore_no_time(
+    deadline: float,
+    extend: list[str],
+    warning: str | None,
+    agent_cli: list[RunSettings],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    layout = _ended_before_final(tmp_path / "session")
+    _manifest(layout, deadline=deadline)
+
+    before = time.time()
+    with caplog.at_level(logging.INFO, logger=resumption.__name__):
+        assert cli.main(["run", "--resume", str(layout.root), *extend]) == 0
+
+    extended = 5400.0 if extend else 0.0
+    [until] = RESUMED_TO
+    assert deadline + extended + before <= until <= deadline + extended + time.time()
+    assert EXTENDED_SECONDS == [extended]
+    [summary, *warnings] = [record for record in caplog.records if record.name == resumption.__name__]
+    assert f"and {extended / 3600:.2f} h by --extend-hours, which leaves it {(deadline + extended) / 3600:.2f} h" in (
+        summary.getMessage()
+    )
+    assert [record.levelname for record in warnings] == ["WARNING"] * (warning is not None)
+    assert (warning or "") in "".join(record.getMessage() for record in warnings)
+
+
+def test_run_without_resume_still_requires_the_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run"])
+
+    assert exc.value.code == cli.EXIT_USAGE
+    assert "the following arguments are required: --model" in capsys.readouterr().err
+    assert not any(tmp_path.iterdir())
+
+
+def _installed(monkeypatch: pytest.MonkeyPatch, *frameworks: str) -> None:
+    """This machine holds the packages of ``frameworks`` alone."""
+
+    def locate(layout: ComponentLayout) -> PackageBase:
+        if layout.import_name not in frameworks:
+            raise UnsupportedComponentError(f"package {layout.import_name} is not installed in this image")
+        return PackageBase(layout.import_name, Path("/site-packages") / layout.import_name, None, None)
+
+    monkeypatch.setattr(compile_module, "locate_installed_package", locate)
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_run_given_only_the_model_takes_the_defaults_and_what_the_machine_checkpoint_and_recipe_tell(
+    agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The framework is the one whose package this machine holds, the precision the checkpoint's, the GPU type this
+    machine's cards', and the TP and EP those of the base launch the recipe sources resolve on its eight cards."""
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    monkeypatch.delenv("MAX_MODEL_LEN", raising=False)
+    _installed(monkeypatch, "vllm")
+    (Path(os.environ["HL_MODEL_BASE"]) / "Llama-3-8B" / "config.json").write_text('{"torch_dtype": "bfloat16"}')
+    asked: list[SessionLaunch] = []
+
+    def recipe(launch: SessionLaunch) -> BaseLaunch:
+        asked.append(launch)
+        return base_record(query=replace(base_record().query, tp=None), topology=Topology(tp=8, ep=8))
+
+    monkeypatch.setattr(cli_base_launch, "resolve_server_base", recipe)
+
+    with caplog.at_level(logging.INFO):
+        assert cli.main(["run", "--model", "/models/Llama-3-8B"]) == 0
+
+    [launch] = asked
+    assert (launch.framework, launch.tp, launch.ep, launch.gpus) == ("vllm", None, None, 8)
+    [settings] = agent_cli
+    workload = settings.workload
+    assert (workload.kind, workload.framework, workload.tp, workload.ep, workload.conc) == (
+        WorkloadKind.INFERENCEX,
+        "vllm",
+        8,
+        8,
+        DEFAULT_CONC,
+    )
+    assert (workload.inferencex.isl, workload.inferencex.osl) == (DEFAULT_ISL, DEFAULT_OSL)
+    assert (workload.precision, workload.gpu_type) == ("bf16", "mi355x")
+    assert (
+        "workload: workload=inferencex (default), framework=vllm (detected), tp=8 (detected), ep=8 (detected),"
+        f" conc={DEFAULT_CONC} (default), isl={DEFAULT_ISL} (default), osl={DEFAULT_OSL} (default),"
+        " precision=bf16 (detected), gpu-type=mi355x (detected)"
+    ) in caplog.text
+
+
+@pytest.mark.parametrize(("installed", "found"), [((), "none"), (("sglang", "vllm"), "sglang, vllm")])
+@pytest.mark.usefixtures("ready_environment")
+def test_a_framework_this_machine_does_not_tell_must_be_given_before_anything_is_created(
+    installed: tuple[str, ...],
+    found: str,
+    agent_cli: list[RunSettings],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    _installed(monkeypatch, *installed)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run", *_without(WORKLOAD_ARGS, "--framework")])
+
+    assert exc.value.code == cli.EXIT_USAGE
+    assert (
+        f"the framework cannot be told from the packages this machine holds ({found}); pass --framework"
+        in capsys.readouterr().err
+    )
+    assert agent_cli == [] and not any(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("config", [None, {"architectures": ["LlamaForCausalLM"]}], ids=["unreadable", "names-none"])
+@pytest.mark.usefixtures("ready_environment")
+def test_a_precision_the_checkpoint_does_not_tell_must_be_given_before_anything_is_created(
+    config: dict[str, object] | None,
+    agent_cli: list[RunSettings],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    if config is not None:
+        (Path(os.environ["HL_MODEL_BASE"]) / "Llama-3-8B" / "config.json").write_text(json.dumps(config))
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run", *_without(WORKLOAD_ARGS, "--precision")])
+
+    assert exc.value.code == cli.EXIT_USAGE
+    assert (
+        "the checkpoint of /models/Llama-3-8B names no precision this machine can read (no config.json, or none in"
+        " it); pass --precision" in capsys.readouterr().err
+    )
+    assert agent_cli == [] and not any(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    ("config", "given", "precision", "warned"),
+    [
+        ({"quantization_config": {"quant_method": "fp8"}}, [], "fp8", False),
+        ({"dtype": "float16"}, [], "fp16", False),
+        ({"quantization_config": {"quant_method": "fp8"}}, ["--precision", "fp4"], "fp4", True),
+    ],
+    ids=["quantized", "dtype", "given"],
+)
+def test_a_run_takes_its_precision_from_the_checkpoint_unless_it_is_given(
+    config: dict[str, object],
+    given: list[str],
+    precision: str,
+    warned: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The checkpoint is read where the session serves it from: an id found under ``HL_MODEL_BASE`` here."""
+    (tmp_path / "Llama-3-8B").mkdir()
+    (tmp_path / "Llama-3-8B" / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    monkeypatch.setenv("HL_MODEL_BASE", str(tmp_path))
+    argv = ["run", "--model", "/models/Llama-3-8B", "--framework", "vllm", "--tp", "1", "--gpu-type", "mi355x", *given]
+
+    settings = cli_options.settings_from(cli_options.build_parser().parse_args(argv))
+
+    assert settings.workload.precision == precision
+    assert ("--precision fp4 is kept, though the checkpoint's config names fp8" in caplog.text) is warned
+
+
+def test_an_agentx_workload_is_the_default_when_the_operator_switches_agentx_on_and_needs_its_conc(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(AGENTX_ENV, "1")
+    parse = cli_options.build_parser().parse_args
+    model = ["run", *_without(_without(AGENTX_ARGS, "--workload"), "--conc")]
+
+    with pytest.raises(ValueError, match="--conc is required for an agentx workload"):
+        cli_options.settings_from(parse(model))
+    workload = cli_options.settings_from(parse([*model, "--conc", "8"])).workload
+
+    assert (workload.kind, workload.conc, workload.inferencex) == (WorkloadKind.AGENTX, 8, None)
+
+
+def test_a_scriptable_workload_takes_the_one_concurrency_its_script_runs_at() -> None:
+    workload = _settings(workload=_without(SCRIPTABLE_ARGS, "--conc")).workload
+
+    assert (workload.kind, workload.conc) == (WorkloadKind.SCRIPTABLE, 1)
+
+
+def test_a_base_launch_record_gives_the_framework_workload_and_topology_the_run_does_not_name(tmp_path: Path) -> None:
+    """Whatever packages this machine holds: the record names the framework."""
+    record = str(write_record(tmp_path / "base_launch.json"))
+    parse = cli_options.build_parser().parse_args
+    run = ["run", *_without(_without(_without(RECORD_ARGS, "--framework"), "--workload"), "--tp")]
+    run += ["--reference-script", record]
+
+    workload = cli_options.settings_from(parse(run)).workload
+
+    assert (workload.framework, workload.kind, workload.tp, workload.ep) == ("vllm", WorkloadKind.AGENTX, 2, 1)
+    with pytest.raises(ValueError, match="the query asks for tp 4, the launch runs 2"):
+        cli_options.settings_from(parse([*run, "--tp", "4"]))
+    for option, given, recorded in (("--framework", "sglang", "vllm"), ("--workload", "inferencex", "agentx")):
+        with pytest.raises(
+            ValueError,
+            match=f"{option} {given} is not the {recorded} the base launch record --reference-script names was resolved",
+        ):
+            cli_options.settings_from(parse([*run, option, given]))
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_gpu_type_this_machine_cannot_tell_must_be_given_before_anything_is_created(
+    agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+
+    def no_cards() -> NoReturn:
+        raise ValueError("amd-smi describes no card")
+
+    monkeypatch.setattr(gpu_card, "read_cards", no_cards)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run", *_without(WORKLOAD_ARGS, "--gpu-type")])
+
+    assert exc.value.code == cli.EXIT_USAGE
+    err = capsys.readouterr().err
+    assert "this machine's GPU type cannot be read" in err and "pass --gpu-type" in err
+    assert agent_cli == [] and not any(tmp_path.iterdir())
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_hosted_measurement_reads_no_gpu_type_off_this_machine(
+    handed: Started, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run", *_without(WORKLOAD_ARGS, "--gpu-type"), "--measurement", "hosted"])
+
+    assert exc.value.code == cli.EXIT_USAGE
+    assert (
+        "--gpu-type is required where the session does not measure on this machine's cards" in capsys.readouterr().err
+    )
+    assert not handed.sessions
 
 
 @pytest.mark.usefixtures("ready_environment")
@@ -1962,11 +2864,17 @@ def test_a_resume_continues_the_session_on_the_settings_its_manifest_holds(
     monkeypatch.setenv("USER_DATA_PATH", str(workspace))
     layout = _ended_before_final(tmp_path / "session")
     _killed(layout, ANOTHER_POD)
+    recorded = _settings()
+
+    def no_defaults(*_: object) -> NoReturn:
+        raise AssertionError("a resume takes every workload value from its manifest")
+
+    monkeypatch.setattr(cli_options, "fill_run_defaults", no_defaults)
 
     before = time.time()
     assert cli.main(["run", "--resume", str(layout.root), "-v"]) == 0
 
-    assert agent_cli == [_settings()]
+    assert agent_cli == [recorded]
     assert not any(workspace.iterdir())
     [deadline] = RESUMED_TO
     assert 3600.0 + before <= deadline <= 3600.0 + time.time(), "the first deadline, moved by the time it was down"
@@ -2003,8 +2911,8 @@ def test_a_restart_leg_warns_its_conc_sweep_at_the_grants_tests_end(
     grant = GrantEnd(at=10_000.0)
 
     cli.final_only(persisted, None, restart=True, grant=grant)  # type: ignore[arg-type]
-    cli.resume(persisted, None, 3600.0, grant)  # type: ignore[arg-type]
-    cli.resume(persisted, None, 3600.0, None)  # type: ignore[arg-type]
+    cli.resume(persisted, None, ResumeDeadline(3600.0), grant)  # type: ignore[arg-type]
+    cli.resume(persisted, None, ResumeDeadline(3600.0), None)  # type: ignore[arg-type]
 
     assert ends == [grant.tests_end_by, grant.tests_end_by, None]
 
@@ -2557,6 +3465,7 @@ def test_a_session_run_with_no_grant_has_no_explore_cap(
         ({"multibranch": {"max_branches": 3}}, "multibranch.workload"),
         ({"workload": {"isl": 1024, "osl": 512, "precision": "fp8"}}, "workload.conc"),
         ({"workload": {"conc": 16, "isl": 1024, "osl": 512}}, "workload.precision"),
+        ({"workload": {"conc": 16, "precision": "fp8"}}, "workload.isl, workload.osl"),
         ({"multibranch": {"workload": "agentx"}}, "--isl is not taken by an agentx workload"),
         ({"multibranch": {"workload": "inferencex", "inferencex_commit": "main"}}, "'main' is not a commit"),
         ({"multibranch": {"workload": "inferencex", "inferencex_commit": 1234567}}, "must be a string"),
@@ -3231,7 +4140,7 @@ def test_a_spec_measured_locally_whose_tp_this_container_cannot_hold_ends_the_ru
 def test_a_spec_measured_locally_on_a_container_given_fewer_cards_than_rocm_smi_shows_ends_the_run_for_good(
     host: Host, agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for name in visible_devices.COUNTING_VISIBLE_DEVICE_VARS:
+    for name in visible_devices.VISIBLE_DEVICE_VARS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(visible_devices, "rocm_smi_gpu_count", lambda: 8)
     (tmp_path / "dri").mkdir()
@@ -3435,6 +4344,14 @@ def test_a_hosted_run_measures_in_the_sandboxes_of_the_grant_handed_to_it(handed
     assert "HYPERLOOM_SANDBOX_KEY_MEASUREMENT" not in os.environ, "no child process inherits a grant key"
 
 
+@pytest.mark.usefixtures("ready_environment", "handed")
+def test_a_hosted_session_without_the_kb_store_has_no_recipe_kb(monkeypatch: pytest.MonkeyPatch) -> None:
+    host = take_host_info(os.environ, require=cli.HANDED_GRANT, require_run=False)
+    monkeypatch.setattr(cli, "load_hosted_peers", lambda workload, inputs: None)
+
+    assert cli.hosted_ready_session(host, None).services.recipe_kb is None
+
+
 @pytest.mark.usefixtures("ready_environment")
 def test_a_hosted_run_names_every_shared_directory_it_cannot_write_in_one_message_before_a_session_starts(
     handed: Started, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -3450,6 +4367,19 @@ def test_a_hosted_run_names_every_shared_directory_it_cannot_write_in_one_messag
     assert f"HYPERLOOM_RUNNER_CACHE {blocker / 'runner-cache'}: ENOTDIR" in line
     assert f"{ARCHIVE_ENV} {tmp_path / 'no-such-archive'}: ENOENT" in line
     assert not handed.sessions
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_hosted_run_handed_a_grant_takes_no_workspace_archive_and_is_refused_where_none_is_named(
+    handed: Started, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv(ARCHIVE_ENV)
+
+    assert cli.main(["run", *WORKLOAD_ARGS, "--measurement", "hosted"]) == cli.EXIT_FAILED
+
+    assert f"{ARCHIVE_ENV} is not set" in capsys.readouterr().err
+    assert ARCHIVE_ENV not in os.environ and not (tmp_path / "workspace" / "rsi-archive").exists()
+    assert not handed.sessions and not handed.stops
 
 
 @pytest.mark.usefixtures("ready_environment")
@@ -3659,7 +4589,10 @@ def test_a_sweep_spec_sweeps_the_closed_session_it_names_on_its_points_and_tests
     host = _sweep_host(tmp_path, monkeypatch)
     swept: list[tuple[Path, RunSettings, float | None]] = []
     ready = SimpleNamespace(peer_factory="peers", services="services")
-    monkeypatch.setattr(cli, "hosted_ready_session", lambda host, workload, *, local: ready)
+    sources: list[object] = []
+    monkeypatch.setattr(
+        cli, "hosted_ready_session", lambda host, workload, *, local, recipe_kb: sources.append(recipe_kb) or ready
+    )
     monkeypatch.setattr(cli, "machine_parallel_tests", lambda tp: 2)
     monkeypatch.setattr(
         cli,
@@ -3673,6 +4606,7 @@ def test_a_sweep_spec_sweeps_the_closed_session_it_names_on_its_points_and_tests
 
     assert start.run() == 0
     assert hosted_run_module.recorded_session(host.state_dir) == layout.root
+    assert sources == [cli._swept_recipe_kb], "a sweep reads no Recipe KB"
     [(root, settings, deadline)] = swept
     assert root == layout.root and deadline is None
     assert (settings.conc_sweep_concs, settings.conc_sweep_parallel) == ((2, 8), 4)

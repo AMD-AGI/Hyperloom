@@ -18,7 +18,7 @@ from hyperloom.common.env_safety import (
     is_allowed_external_env_key,
     is_allowed_variant_env_key,
 )
-from hyperloom.inference_optimizer.grid_server_args import without_runner_owned
+from hyperloom.launch.server_args import without_runner_owned
 from inference_suite.argv import remove_server_args
 from inference_suite.contracts import RunnerOwned
 

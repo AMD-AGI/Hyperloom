@@ -158,7 +158,7 @@ def test_a_candidate_that_cannot_be_timed_is_skipped_and_reported(tmp_path):
 
 
 def test_an_op_without_a_registered_retime_keeps_the_tuners_picks(tmp_path):
-    assert make_retime_fn(RetimeTarget("a8w8_blockscale", "", time.time() + 600), tmp_path) is None
+    assert make_retime_fn(RetimeTarget("a8w8_blockscale", time.time() + 600), tmp_path) is None
     art = _write(tmp_path / "tuned.csv", [_CK])
     prof = _write(tmp_path / "profile.csv", [_CK, _ASM_SK4])
     before = art.read_text()
@@ -227,7 +227,7 @@ def _worker(tmp_path, monkeypatch, *, rc: int = 0, results=None, seconds_left: f
         return rc, "", ""
 
     monkeypatch.setattr(retime, "run_subprocess", run)
-    return make_retime_fn(RetimeTarget(_OP, "", time.time() + seconds_left), tmp_path / "run"), seen
+    return make_retime_fn(RetimeTarget(_OP, time.time() + seconds_left), tmp_path / "run"), seen
 
 
 def test_the_worker_rebuilds_the_production_modules_from_the_candidates(tmp_path, monkeypatch):
@@ -299,7 +299,6 @@ def _ctx(tmp_path: Path) -> TuneContext:
 
 
 def test_the_bpreshuffle_tuner_reports_the_retimed_row(tmp_path, monkeypatch):
-    monkeypatch.delenv("FORGE_SPLITK_TRIAL", raising=False)
     monkeypatch.setitem(validate._TRIAL_OPS, _OP, lambda m, n, k, sk, device="cuda": True)
     timer = _GraphTimes({"ck_pick": 14.28, "asm_sk4": 13.54})
     monkeypatch.setattr(retime, "_WorkerRetime", lambda target, production, run_dir: timer)

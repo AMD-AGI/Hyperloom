@@ -21,7 +21,7 @@ from typing import Any, Awaitable, Callable
 import logging
 
 from hyperloom.inference_optimizer.session.session_paths import _RUNS_ACTIONS, runs_dir
-from ..actions.cancel_channel import current_cancel_scope
+from hyperloom.rounds.cancel_channel import current_cancel_scope
 from ..bus.resource_lock import (
     CLEANUP_CONFIRMED_KEY,
     CLEANUP_TREE_PGID_KEY,
@@ -31,7 +31,7 @@ from ..bus.resource_lock import (
 from ..policy.bringup_round import bringup_round_denial
 from ..state.round_store import RoundStore
 from ..state.task_registry import IllegalTransition, Task, TaskRegistry
-from hyperloom.inference_optimizer.trace.task_progress import ProgressReporter, progress_scope
+from hyperloom.rounds.task_progress import ProgressReporter, progress_scope
 
 log = logging.getLogger(__name__)
 
@@ -460,7 +460,7 @@ class SubAgentRunner:
     def _progress_reporter(self, task_id: str) -> ProgressReporter:
         """Build the ambient progress sink for one task's executor.
 
-        Composite actions call :func:`~...trace.task_progress.report_progress`
+        Composite actions call :func:`hyperloom.rounds.task_progress.report_progress`
         as each internal unit lands, which reaches this sink and lands on the
         task row as a heartbeat instead of the row going dark for the whole
         run.

@@ -42,8 +42,8 @@ log = logging.getLogger(__name__)
 #: (_DEFAULT_GEMM_TUNING_TIMEOUT_SEC=5h in Hyperloom) so mp_tuner keeps its
 #: per-group fault isolation: a genuinely hung group is killed here and the tuner
 #: salvages the remaining shapes, instead of one bad group eating the whole outer
-#: budget and losing every shape. Overridable via env FORGE_TUNE_TASK_TIMEOUT.
-DEFAULT_TASK_TIMEOUT_S = int(os.environ.get("FORGE_TUNE_TASK_TIMEOUT", "7200") or "7200")
+#: budget and losing every shape.
+DEFAULT_TASK_TIMEOUT_S = 7200
 
 #: Opt-in switch for per-shape process isolation + blocklist.
 ISOLATE_ENV = "FORGE_ISOLATE_SHAPES"
@@ -51,13 +51,11 @@ ISOLATE_ENV = "FORGE_ISOLATE_SHAPES"
 #: ``run_subprocess``'s exit code for a run it killed at its timeout.
 _TIMED_OUT = 124
 
-#: Default blocklist location (provenance-keyed JSON), overridable via env.
+#: Default blocklist location (provenance-keyed JSON).
 #: The directory name predates this package moving under ``kernelforge`` and is
 #: deliberately left alone: it is a user-home cache, so renaming it would orphan
 #: every blocklist an operator has already accumulated.
-_DEFAULT_BLOCKLIST = os.path.expanduser(
-    os.environ.get("FORGE_FAULTED_BLOCKLIST", "~/.forge_gemm_tune/faulted_shapes.json")
-)
+_DEFAULT_BLOCKLIST = os.path.expanduser("~/.forge_gemm_tune/faulted_shapes.json")
 
 # Fault signatures in tuner output.
 _HARD_FAULT_RE = re.compile(
@@ -159,15 +157,9 @@ class FaultBlocklist:
         return kept, skipped
 
 
-def gpu_healthy(gpu_ids: str = "") -> bool:
-    """Best-effort: rocm-smi responds and the target GPU(s) are not wedged."""
-    gpus = check_gpu_status()
-    if not gpus:
-        return False
-    wanted = {g.strip() for g in gpu_ids.split(",") if g.strip()}
-    if not wanted:
-        return True
-    return any(str(g.gpu_id) in wanted for g in gpus)
+def gpu_healthy() -> bool:
+    """Best-effort: rocm-smi responds and reports a GPU."""
+    return bool(check_gpu_status())
 
 
 def compare_temp_env() -> dict[str, str]:
@@ -249,7 +241,6 @@ class IsolationGuard:
     """How each isolated shape run is bounded, and where a fault is checked and recorded."""
 
     outer_timeout_s: int
-    gpu_ids: str
     # None outside isolation mode: a faulting shape is then dropped from this run without being persisted.
     blocklist: FaultBlocklist | None
     # Absolute end shared by every shape, 0 for none: each shape then gets what is left of it, and a shape
@@ -335,7 +326,7 @@ def run_isolated(invocation: TunerInvocation, guard: IsolationGuard) -> tuple[in
         if fault is not None:
             log.warning("shape %d/%d faulted (%s); dropping it", idx + 1, len(rows), fault)
             guard.record_fault(row, fault)
-            if not gpu_healthy(guard.gpu_ids):
+            if not gpu_healthy():
                 log.error("GPU unhealthy after fault; aborting remaining shapes")
                 merged_err.append("gpu_unhealthy_abort")
                 break

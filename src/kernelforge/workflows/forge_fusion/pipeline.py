@@ -17,7 +17,8 @@ from typing import Any, Optional
 
 from kernelforge.agent_backends.usage import UsageAccumulator
 from kernelforge.agent_backends.usage_ledger import UsageLedgerFile
-from kernelforge.utils.gpu_arch import canon_arch, detect_arch
+from hyperloom_common.gpu_card import canon_arch
+from kernelforge.utils.gpu_arch import detect_arch
 
 from . import __version__
 from .author import (
@@ -68,7 +69,7 @@ from .report import (
 )
 from .shapes import load_model_config
 from .validate import DEFAULT_TARGET_SPEEDUP, HarnessKernelRunner, validate_recipe
-from .agent_selection import _agent_timeout_sec, _campaign_agent_provider, _create_agent_backend
+from .agent_selection import _AGENT_TIMEOUT_SEC, _campaign_agent_provider, _create_agent_backend
 from .compile_pass_claim import ClaimExport, ClaimGate, ClaimServing, _run_single_compile_pass_claim
 from .harness_authoring import (
     _author_baseline_harness,
@@ -274,7 +275,7 @@ def _run_author_only(authored: list, run: _FusionRun, ab_hint: str) -> int:
             target_files=[*author_sources, prompt_harness_path],
             new_module_dirs=_author_module_dirs(author_sources),
         ),
-        dataclasses.replace(run.author, timeout_s=_agent_timeout_sec()),
+        dataclasses.replace(run.author, timeout_s=_AGENT_TIMEOUT_SEC),
     )
     harness_ok, harness_error = _finish_author_harness(author_harness_path, harness_path, author_ok=rc == 0)
     if not harness_ok:
@@ -439,9 +440,7 @@ class _ManifestPublisher:
 
 def _diagnose(request: FuseRequest) -> Any:
     """Diagnose the decode trace: how launch-bound it is, and what fusing could gain end to end."""
-    diagnosis = diagnose_trace(
-        request.trace_path, decode_steps=request.decode.decode_steps, decode_batch=request.decode.decode_batch
-    )
+    diagnosis = diagnose_trace(request.trace_path, decode_batch=request.decode.decode_batch)
     log.info(
         "diagnosis: candidate=%s launch_bound_share=%.3f predicted_e2e_gain=%.3f busy_of_wall=%s reason=%s",
         diagnosis.is_candidate,

@@ -11,6 +11,7 @@ import os
 
 import pytest
 
+from hyperloom_common.env import EnvValueError
 from hyperloom.inference_optimizer.cli.launch_shape import _export_operator_launch_shape
 from hyperloom.inference_optimizer.cli.bootstrap import parse_operator_extra_env
 from hyperloom.orchestrator.state.shared_state import SharedState
@@ -59,18 +60,6 @@ def test_an_explicit_flag_outranks_a_pin_of_the_same_knob(monkeypatch):
     assert args.isl == 2048
 
 
-def test_pin_outranks_persisted_state_for_a_workload_knob(monkeypatch):
-    """A pin sits above the resumed session's recorded value, below an explicit flag."""
-    from hyperloom.inference_optimizer.cli.launch_shape import _resolve_workload_knobs
-
-    _pin(monkeypatch, CONC="16")
-    args = _knob_args()
-
-    _resolve_workload_knobs(args, state=_ns(conc=4, isl=0, osl=0, tp=0, ep=0, precision=""))
-
-    assert args.conc == 16
-
-
 def test_a_pin_and_an_export_of_the_same_name_are_equivalent(monkeypatch):
     """No name is withheld from the export, so a ladder sees a pin exactly as it sees an operator's own export."""
     from hyperloom.inference_optimizer.cli.launch_shape import _resolve_workload_knobs
@@ -108,18 +97,17 @@ def test_a_pinned_tp_reaches_the_environment_on_the_fresh_branch(monkeypatch):
 
     _export_operator_launch_shape(server_args="", extra_env={"TP": "4", "EP": "2", "CONC": "63"})
     _resolve_workload_knobs(args)
-    _export_workload_envs_for_optimize(args, tp_resolved=int(args.tp), ep_resolved=int(args.ep))
+    _export_workload_envs_for_optimize(args, tp_resolved=int(args.tp))
 
     assert (args.tp, args.ep, args.conc) == (4, 2, 63)
-    assert (os.environ["TP"], os.environ["EP"], os.environ["CONC"]) == ("4", "2", "63")
+    assert (os.environ["TP"], os.environ["CONC"]) == ("4", "63")
 
 
 def test_the_fresh_launch_anchors_stay_in_order():
     """The ordering is the fix, and the behavioural test above cannot see it: it calls them in the order it wants.
 
     Every anchor is here rather than one pair, because each time this order was corrected for one of them it broke
-    for another: resolving the ladder late left the projection publishing a default over a pin, and moving the
-    projection after the ladder carried it past ``_preflight``, whose ``check_gpu_visibility`` reads ``$TP``.
+    for another: resolving the ladder late left the projection publishing a default over a pin.
     """
     from .conftest import cli_call_sequence
 
@@ -127,11 +115,6 @@ def test_the_fresh_launch_anchors_stay_in_order():
     for position, name in enumerate(cli_call_sequence("_run_optimize")):
         calls.setdefault(name, []).append(position)
     first = {name: min(positions) for name, positions in calls.items()}
-    # The ladder runs on both branches; the resume anchor needs that branch's call, not the fresh one. -1 when the
-    # seeding has drifted past every ladder call, so the comparison below fails rather than skipping.
-    if "_seed_env_from_resumed_state" in first:
-        after = [at for at in calls.get("_resolve_workload_knobs", []) if at > first["_seed_env_from_resumed_state"]]
-        first["_resolve_workload_knobs_resume"] = min(after) if after else -1
 
     # (earlier, later, why the order matters)
     anchors = [
@@ -143,22 +126,7 @@ def test_the_fresh_launch_anchors_stay_in_order():
         (
             "_resolve_workload_knobs",
             "_export_workload_envs_for_optimize",
-            "projecting first publishes the flag-derived default over a pinned TP/CONC/EP",
-        ),
-        (
-            "_seed_env_from_resumed_state",
-            "_resolve_workload_knobs_resume",
-            "seeding after the resume ladder leaves a stale shell export as the session's workload",
-        ),
-        (
-            "_export_workload_envs_for_optimize",
-            "_preflight",
-            "check_gpu_visibility compares $TP against the visible GPU count",
-        ),
-        (
-            "_resolve_workload_knobs",
-            "_enforce_topology_gates",
-            "a pinned TP must be refused by the same gate an explicit --tp is",
+            "projecting first publishes the flag-derived default over a pinned TP/CONC",
         ),
     ]
     for earlier, later, why in anchors:
@@ -170,9 +138,9 @@ def test_the_fresh_launch_anchors_stay_in_order():
         )
 
 
-@pytest.mark.parametrize("pin", ["not-a-number", "0", "-4", ""], ids=["not-a-number", "zero", "negative", "blank"])
-def test_a_malformed_pinned_knob_does_not_take_the_run_down(monkeypatch, pin):
-    """A pin that is not a positive integer falls through to the rest of the ladder rather than raising."""
+@pytest.mark.parametrize("pin", ["0", ""], ids=["zero", "blank"])
+def test_an_empty_pinned_knob_falls_through_the_ladder(monkeypatch, pin):
+    """A pin of 0 or nothing falls through to the rest of the ladder."""
     from hyperloom.inference_optimizer.cli.launch_shape import _resolve_workload_knobs
     from hyperloom.common.workload_defaults import DEFAULT_ISL
 
@@ -186,55 +154,96 @@ def test_a_malformed_pinned_knob_does_not_take_the_run_down(monkeypatch, pin):
     assert args.isl == DEFAULT_ISL
 
 
-def test_a_stale_shell_export_does_not_re_measure_a_resumed_session(monkeypatch):
-    """The recorded workload outranks the shell; a name this resume re-pins still changes it.
+@pytest.mark.parametrize("pin", ["not-a-number", "-4"])
+def test_a_malformed_pinned_knob_stops_the_run_naming_it(monkeypatch, pin):
+    from hyperloom.inference_optimizer.cli.launch_shape import _resolve_workload_knobs
+
+    monkeypatch.setenv("INFERENCE_OPTIMIZER_EXTRA_ENV", "")
+    monkeypatch.setenv("ISL", "")
+    _export_operator_launch_shape(server_args="", extra_env={"ISL": pin})
+
+    with pytest.raises(EnvValueError, match="ISL"):
+        _resolve_workload_knobs(_knob_args())
+
+
+def _recorded_session(tmp_path, request, **workload):
+    """A resumable ``state.json`` measured at ``workload``; the environment is restored after the test."""
+    saved_environ = dict(os.environ)
+    request.addfinalizer(lambda: (os.environ.clear(), os.environ.update(saved_environ)))
+    session_dir = tmp_path / "session"
+    session_dir.mkdir()
+    SharedState(session_id="s", **workload).save(session_dir)
+    return session_dir
+
+
+_RECORDED_WORKLOAD = dict(tp=8, ep=2, conc=99, isl=3333, osl=777, max_model_len=32768, precision="fp8")
+
+
+def test_a_resume_runs_the_recorded_workload_whatever_the_shell_exported(tmp_path, monkeypatch, request, capsys):
+    """The recorded workload reaches ``args`` and the environment; a shell export is not read and a flag equal to the
+    recorded value is accepted.
 
     Hyperloom's own repro scripts ``export TP``/``CONC``/``ISL``/``OSL``, so sourcing one before a resume would
-    otherwise re-measure the session at a different shape and record the shell's numbers as its own.
+    otherwise re-measure the session at a different shape and record the shell's numbers as its own. The checkpoint
+    reads bf16 and the session fp8: the recorded precision is taken without the mismatch warning no operator asked
+    for.
     """
-    from hyperloom.inference_optimizer.cli.launch_shape import _resolve_workload_knobs, _seed_env_from_resumed_state
+    from hyperloom.inference_optimizer.cli import _build_parser
+    from hyperloom.inference_optimizer.cli.launch_shape import _resolve_run_topology
+    from hyperloom.inference_optimizer.cli.session_resume import _reexport_recorded_workload
 
-    state = _ns(isl=3333, osl=777, conc=99, tp=8, ep=2, precision="int4", max_model_len=32768)
-    # What sourcing a generated repro script leaves behind, plus the one knob this resume re-pins.
-    for name, value in (("TP", "4"), ("CONC", "256"), ("ISL", "4096"), ("OSL", ""), ("EP", ""), ("PRECISION", "")):
-        monkeypatch.setenv(name, value)
-    monkeypatch.setenv("MAX_MODEL_LEN", "")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_EXTRA_ENV", "")
-    repinned = {"CONC": "16"}
-    _export_operator_launch_shape(server_args="", extra_env=repinned)
-
-    _seed_env_from_resumed_state(state, repinned)
-    args = _knob_args()
-    _resolve_workload_knobs(args, state)
-
-    assert (args.tp, args.isl) == (8, 3333), "a stale shell export replaced the recorded workload"
-    assert args.conc == 16, "a re-passed pin must still change the workload"
-    assert os.environ["MAX_MODEL_LEN"] == "32768"
-
-
-def test_a_plain_resume_does_not_warn_about_the_recorded_precision(tmp_path, monkeypatch, capsys):
-    """The recorded precision reaches ``args`` without taking the flag branch, whose warning no operator asked for.
-
-    A seeded ``PRECISION`` is indistinguishable from ``--precision``, so a resume of an fp8 session whose checkpoint
-    reads bf16 would warn on every restart while changing nothing.
-    """
-    from hyperloom.inference_optimizer.cli.launch_shape import _resolve_precision, _seed_env_from_resumed_state
-
+    session_dir = _recorded_session(tmp_path, request, **_RECORDED_WORKLOAD)
     model = tmp_path / "model"
     model.mkdir()
     (model / "config.json").write_text('{"torch_dtype": "bfloat16"}', encoding="utf-8")
-    # Every name the seeding writes, so monkeypatch restores it: an unscoped EP reaches the next test in the shard.
-    for name in ("ISL", "OSL", "CONC", "TP", "EP", "MAX_MODEL_LEN", "PRECISION"):
-        monkeypatch.setenv(name, "")
+    for name, value in (("TP", "4"), ("CONC", "256"), ("ISL", "4096"), ("MAX_MODEL_LEN", "1"), ("PRECISION", "int4")):
+        monkeypatch.setenv(name, value)
     monkeypatch.setenv("INFERENCE_OPTIMIZER_EXTRA_ENV", "")
-    state = _ns(isl=3333, osl=777, conc=99, tp=8, ep=2, precision="fp8", max_model_len=0)
+    args = _build_parser().parse_args(
+        ["optimize", "--resume-from", str(session_dir), "--model", str(model), "--conc", "99"]
+    )
 
-    _seed_env_from_resumed_state(state, {})
-    args = _knob_args(model=str(model))
-    _resolve_precision(args, state)
+    _resolve_run_topology(args)
+    _reexport_recorded_workload(SharedState.load_or_init(session_dir))
 
-    assert args.precision == "fp8"
+    assert {name: getattr(args, name) for name in _RECORDED_WORKLOAD} == _RECORDED_WORKLOAD
+    assert {name: os.environ[name] for name in ("TP", "CONC", "PRECISION")} == {
+        "TP": "8",
+        "CONC": "99",
+        "PRECISION": "fp8",
+    }
     assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize(
+    ("argv", "named"),
+    [
+        (["--tp", "4"], "TP=8 and this resume passes --tp 4"),
+        (["--ep", "1"], "EP=2 and this resume passes --ep 1"),
+        (["--conc", "16"], "CONC=99 and this resume passes --conc 16"),
+        (["--isl", "1024"], "ISL=3333 and this resume passes --isl 1024"),
+        (["--osl", "1024"], "OSL=777 and this resume passes --osl 1024"),
+        (["--max-model-len", "8192"], "MAX_MODEL_LEN=32768 and this resume passes --max-model-len 8192"),
+        (["--precision", "bf16"], "PRECISION=fp8 and this resume passes --precision bf16"),
+        (["--extra-env", "CONC=16"], "CONC=99 and this resume passes --extra-env CONC=16"),
+    ],
+)
+def test_a_resume_that_changes_the_workload_is_refused(tmp_path, monkeypatch, request, capsys, argv, named):
+    """A flag or a pin on the resume naming another value exits 2 before anything is written, naming both values."""
+    from hyperloom.inference_optimizer.cli import _build_parser
+    from hyperloom.inference_optimizer.cli.launch_shape import _resolve_run_topology
+
+    session_dir = _recorded_session(tmp_path, request, **_RECORDED_WORKLOAD)
+    recorded = (session_dir / "state.json").read_bytes()
+    monkeypatch.setenv("INFERENCE_OPTIMIZER_EXTRA_ENV", "")
+    args = _build_parser().parse_args(["optimize", "--resume-from", str(session_dir), *argv])
+
+    with pytest.raises(SystemExit) as exc:
+        _resolve_run_topology(args)
+
+    assert exc.value.code == 2
+    assert named in capsys.readouterr().err
+    assert (session_dir / "state.json").read_bytes() == recorded
 
 
 def test_resume_restores_pins_before_the_agentx_staleness_guard(tmp_path, monkeypatch, request):
@@ -251,9 +260,9 @@ def test_resume_restores_pins_before_the_agentx_staleness_guard(tmp_path, monkey
 
     cli_mod = "hyperloom.inference_optimizer.cli"
 
-    # ``_run_optimize`` writes the environment directly -- SKIP_VARIANTS, PD_MODE, INFERENCE_OPTIMIZER_NODES and
-    # more -- so monkeypatch has nothing recorded to undo for them. Driving the real entry point means restoring the
-    # whole environment here, or a later test in the same worker grades on what this one left behind.
+    # ``_run_optimize`` writes the environment directly -- SKIP_VARIANTS and more -- so monkeypatch has nothing
+    # recorded to undo for them. Driving the real entry point means restoring the whole environment here, or a later
+    # test in the same worker grades on what this one left behind.
     saved_environ = dict(os.environ)
     request.addfinalizer(lambda: (os.environ.clear(), os.environ.update(saved_environ)))
 
@@ -287,6 +296,8 @@ def test_resume_restores_pins_before_the_agentx_staleness_guard(tmp_path, monkey
     )
     monkeypatch.setattr(f"{cli_mod}._preflight", lambda args: ("", ""))
     monkeypatch.setattr(f"{cli_mod}._check_codex_sandbox", lambda backend: None)
+    monkeypatch.setattr(f"{cli_mod}.resolve_models_for_run", lambda *a, **kw: None)
+    monkeypatch.setattr(f"{cli_mod}._start_experience_kb", lambda: None)
 
     def past_the_guard(*a, **kw):
         raise RuntimeError("resume cleared the staleness guard")
@@ -360,7 +371,7 @@ def _resume_through_the_sandbox_gate(tmp_path, monkeypatch, request, *, env, per
     def past_the_gate(*a, **kw):
         raise _PastTheSandboxGate
 
-    monkeypatch.setattr(f"{cli_mod}._resolve_models_for_run", past_the_gate)
+    monkeypatch.setattr(f"{cli_mod}.resolve_models_for_run", past_the_gate)
     args = _build_parser().parse_args(["optimize", "--resume-from", str(resume_dir), *flags])
     asyncio.run(_run_optimize(args))
 
@@ -411,11 +422,8 @@ def test_a_pin_passed_on_the_resume_outranks_the_persisted_one(tmp_path, monkeyp
     assert exc.value.code == 2
 
 
-def _prepare_resume_session(tmp_path, monkeypatch, request, *, name, operator_extra_env=None, pd_record=False):
-    """Write a resumable session named ``name`` and patch the CLI up to the first step the resume tests inspect.
-
-    ``pd_record`` also writes a node-list PD record, so the resume takes the PD branch.
-    """
+def _prepare_resume_session(tmp_path, monkeypatch, request, *, name, operator_extra_env=None):
+    """Write a resumable session named ``name`` and patch the CLI up to the first step the resume tests inspect."""
 
     cli_mod = "hyperloom.inference_optimizer.cli"
     saved_environ = dict(os.environ)
@@ -435,11 +443,6 @@ def _prepare_resume_session(tmp_path, monkeypatch, request, *, name, operator_ex
     (resume_dir / "manifest.json").write_text(
         json.dumps({"schema_version": 4, "session_id": f"resume-{name}"}), encoding="utf-8"
     )
-    if pd_record:
-        from inference_suite.multinode import RECORD_NAME
-
-        (resume_dir / RECORD_NAME).write_text("{}", encoding="utf-8")
-
     monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(resume_dir))
     monkeypatch.setenv("USER_DATA_PATH", str(workspace))
     monkeypatch.setenv("INFERENCE_OPTIMIZER_EXTRA_ENV", "")
@@ -451,6 +454,8 @@ def _prepare_resume_session(tmp_path, monkeypatch, request, *, name, operator_ex
     )
     monkeypatch.setattr(f"{cli_mod}._preflight", lambda args: ("", ""))
     monkeypatch.setattr(f"{cli_mod}._check_codex_sandbox", lambda backend: None)
+    monkeypatch.setattr(f"{cli_mod}.resolve_models_for_run", lambda *a, **kw: None)
+    monkeypatch.setattr(f"{cli_mod}._start_experience_kb", lambda: None)
     return resume_dir
 
 
@@ -476,30 +481,6 @@ def test_the_resume_exports_its_pins_again_after_the_topology_step_rewrote_them(
         asyncio.run(_run_optimize(args))
 
     assert os.environ["SKIP_VARIANTS"] == "pinned"
-
-
-def test_a_resumed_pd_session_refuses_server_args_before_it_persists(tmp_path, monkeypatch, request):
-    """A node-list PD session freezes no ``--server-args``, so a resume that passes one exits 2 before any state write."""
-    import asyncio
-
-    from hyperloom.inference_optimizer.cli import _build_parser, _run_optimize
-
-    cli_mod = "hyperloom.inference_optimizer.cli"
-    resume_dir = _prepare_resume_session(tmp_path, monkeypatch, request, name="pd", pd_record=True)
-
-    def past_the_refusal(*a, **kw):
-        raise RuntimeError("resume passed the server-args refusal")
-
-    # The first call after the refusal point in ``_resume_session``.
-    monkeypatch.setattr(f"{cli_mod}.latency_budget_scope_error", past_the_refusal)
-    args = _build_parser().parse_args(
-        ["optimize", "--resume-from", str(resume_dir), "--server-args=--mem-fraction-static 0.8"]
-    )
-
-    with pytest.raises(SystemExit) as exc:
-        asyncio.run(_run_optimize(args))
-
-    assert exc.value.code == 2
 
 
 def test_parse_operator_extra_env_keeps_pairs_and_drops_junk():
@@ -591,7 +572,6 @@ def test_launch_shape_survives_a_state_roundtrip():
         session_id="s",
         operator_server_args="--max-num-seqs 512",
         operator_extra_env={"SGLANG_USE_AITER": "0"},
-        nodes=4,
         warm_replay_enabled=False,
         warm_replay_min_confidence=0.55,
         bypass_scripts_dir="/scripts",
@@ -602,7 +582,6 @@ def test_launch_shape_survives_a_state_roundtrip():
 
     assert restored.operator_server_args == "--max-num-seqs 512"
     assert restored.operator_extra_env == {"SGLANG_USE_AITER": "0"}
-    assert restored.nodes == 4
     assert restored.warm_replay_enabled is False
     assert restored.warm_replay_min_confidence == 0.55
     assert restored.bypass_scripts_dir == "/scripts"
@@ -615,7 +594,6 @@ def test_pre_existing_state_without_the_fields_loads_defaults():
 
     assert restored.operator_server_args == ""
     assert restored.operator_extra_env == {}
-    assert restored.nodes == 1
     assert restored.warm_replay_enabled is True
     assert restored.warm_replay_min_confidence == 0.7
     assert restored.bypass_scripts_dir == ""
@@ -649,6 +627,33 @@ def test_restore_operator_paths_fills_env_from_state(monkeypatch):
     assert os.environ["HYPERLOOM_BYPASS_SCRIPTS_DIR"] == "/archived/scripts"
 
 
+@pytest.mark.parametrize("stale_env", ["SGLANG_REPO_PATH", "SGLANG_DIR", "FRAMEWORK_REPO_PATH"])
+def test_a_resume_keeps_its_recorded_framework_root_over_a_stale_export(
+    monkeypatch, tmp_path, stale_env, process_environ
+):
+    from hyperloom.inference_optimizer.cli.session_setup import (
+        _apply_operator_supplied_paths,
+        _restore_operator_supplied_paths_from_state,
+    )
+    from hyperloom.frameworks.framework_paths import resolve_session_framework_root
+
+    recorded, stale = tmp_path / "recorded", tmp_path / "stale"
+    recorded.mkdir()
+    stale.mkdir()
+    for name in ("SGLANG_REPO_PATH", "SGLANG_DIR", "HYPERLOOM_BYPASS_SCRIPTS_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("FRAMEWORK", "sglang")
+    monkeypatch.setenv("FRAMEWORK_REPO_PATH", str(recorded))
+    monkeypatch.setenv(stale_env, str(stale))
+    state = SharedState(session_id="s", framework="sglang", framework_repo_path=str(recorded))
+    args = _ns(framework_path=None, benchmark_scripts_dir=None)
+
+    _restore_operator_supplied_paths_from_state(args, state)
+    _apply_operator_supplied_paths(args, state.framework)
+
+    assert resolve_session_framework_root() == f"{recorded}/"
+
+
 def test_restore_operator_paths_leaves_env_when_cli_repasses(monkeypatch):
     from hyperloom.inference_optimizer.cli.session_setup import _restore_operator_supplied_paths_from_state
 
@@ -665,3 +670,31 @@ def test_restore_operator_paths_leaves_env_when_cli_repasses(monkeypatch):
     )
     assert os.environ.get("FRAMEWORK_REPO_PATH", "") == ""
     assert os.environ.get("HYPERLOOM_BYPASS_SCRIPTS_DIR", "") == ""
+
+
+def test_a_resume_serves_the_directory_a_fresh_launch_resolved_the_model_to(tmp_path, monkeypatch, request):
+    """``--model org/Name`` under ``HL_MODEL_BASE`` serves ``$HL_MODEL_BASE/Name`` on a fresh launch; a resume of that
+    session must export the same directory, not the hub id that no round can load."""
+    import asyncio
+
+    from hyperloom.inference_optimizer.cli import _build_parser, _run_optimize, session_resume
+
+    resume_dir = _prepare_resume_session(tmp_path, monkeypatch, request, name="model-base")
+    SharedState(
+        session_id="resume-model-base", model_name="Name", model_path="org/Name", benchmark_mode="synthetic"
+    ).save(resume_dir)
+    base = tmp_path / "models"
+    (base / "Name").mkdir(parents=True)
+    monkeypatch.setenv("HL_MODEL_BASE", str(base))
+
+    def past_the_model_path(*a, **kw):
+        raise RuntimeError("resume exported its model path")
+
+    # The first call after the MODEL_PATH export in ``_reexport_session_identity``.
+    monkeypatch.setattr(session_resume, "_registered_framework_or_exit", past_the_model_path)
+    args = _build_parser().parse_args(["optimize", "--resume-from", str(resume_dir)])
+
+    with pytest.raises(RuntimeError, match="resume exported its model path"):
+        asyncio.run(_run_optimize(args))
+
+    assert os.environ["MODEL_PATH"] == str(base / "Name")

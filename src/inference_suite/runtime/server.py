@@ -37,7 +37,8 @@ from pathlib import Path
 
 from hyperloom_common.cpu_list import runnable_cpus
 from hyperloom_common.proctree import proc_identity, tree_cpu_sec, tree_io_bytes, tree_rss_bytes
-from hyperloom_common.weight_prefetch import WeightPrefetch, start_weight_prefetch
+from hyperloom_common.env import env_bool
+from hyperloom_common.weight_prefetch import WEIGHT_PREFETCH_ENV, WeightPrefetch, start_weight_prefetch
 
 from inference_suite.contracts.config import LifecycleMode, ServerConfig, SuiteConfig
 from inference_suite.contracts.layout import SERVER_LOG, SERVER_PID, ReadyStamp, RunLayout
@@ -263,6 +264,8 @@ class ServerLifecycle:
         return None
 
     def _boot(self) -> Server | Stop:
+        # Before the spawn: a bad value raised after it would leave a boot round's server running with no pidfile.
+        prefetch_on = env_bool(WEIGHT_PREFETCH_ENV)
         cpus = self._config.server.cpus
         absent = sorted(set(cpus) - runnable_cpus(cpus))
         if absent:
@@ -281,7 +284,7 @@ class ServerLifecycle:
         env = server_process_env(self._config.server, launch.framework, launch.env)
         spawned = self._spawned = spawn(launch.argv, env, self._log, place=place)
         # Alongside the boot, not before it: the boot's own steps overlap the reads (hyperloom_common.weight_prefetch).
-        prefetch = start_weight_prefetch(self._config.server.model_path, os.environ)
+        prefetch = start_weight_prefetch(self._config.server.model_path) if prefetch_on else None
         self._record(spawned)
         pid = spawned.proc.pid
         watch = ServerWatch(

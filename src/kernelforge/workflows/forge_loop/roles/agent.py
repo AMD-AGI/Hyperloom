@@ -70,16 +70,7 @@ _REPO_TASK_TYPES = {"repository", "image_kernel"}
 _DEFAULT_SESSION_TIMEOUT_SEC = 90 * 60
 
 # PR KB settings forwarded to the MCP child.
-_PR_KB_CHILD_ENV_VARS = (
-    "KB_STORE_URL",
-    "HYPERLOOM_PR_MONITOR_ENABLED",
-    "PR_KB_TIMEOUT_SEC",
-    "PR_KB_BUDGET_SEC",
-    "PR_KB_TOP_K",
-    "PR_KB_CANDIDATE_CAP",
-    "PR_KB_MIN_WORTH",
-    "PR_KB_FALLBACK_MIN_WORTH",
-)
+_PR_KB_CHILD_ENV_VARS = ("KB_STORE_URL",)
 
 _WORKSPACE_HYGIENE_RULE = (
     "Do NOT create or leave new non-ignored files outside the campaign's "
@@ -103,7 +94,8 @@ _DELIVERABLE_HYGIENE_RULE = (
 )
 
 # Other campaigns on the host run the same driver, profiler and script names, so a kill by name is never scoped to
-# the session that issues it. The gate denies one; this says what to use instead before the session reaches for it.
+# the session that issues it. The gate, or the provider's own check, denies one; this says what to use instead before
+# the session reaches for it.
 # One line of the gated prompt's rule list, present only where both halves of it are true.
 _PROCESS_HYGIENE_RULE = (
     "- Stop only what this session started. `{session_kill} '<pattern>'` signals the processes of this session whose "
@@ -117,9 +109,10 @@ def _process_hygiene_rule(capabilities: AgentCapabilities) -> str:
     """The process rule for a provider that makes it true, else nothing.
 
     The rule offers the scoped kill, which finds a session's processes by the mark the provider sets, and says a kill
-    by name is denied, which the provider's hooks do. A session of a provider that does neither is told nothing.
+    by name is denied, which the provider's hooks or its own check do. A session of a provider that does not do both
+    is told nothing.
     """
-    if capabilities.session_process_mark and capabilities.stop_hooks:
+    if capabilities.session_process_mark and capabilities.kill_by_name_denied:
         return _PROCESS_HYGIENE_RULE.format(session_kill=session_kill_command())
     return ""
 

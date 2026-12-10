@@ -24,7 +24,7 @@ from hyperloom.measure.runner.native.isolated import Isolation
 from hyperloom.measure.runner.native.session import open_session
 from hyperloom.measure.tests import _native_llamacpp as stand_in
 from hyperloom.measure.tests._recipes import write_tree
-from hyperloom.orchestrator.actions.cancel_channel import CancelScope, use_cancel_scope
+from hyperloom.rounds.cancel_channel import CancelScope, use_cancel_scope
 from hyperloom_multibranch.contracts.toolbox import BranchLease, LeaseCharge
 from hyperloom_multibranch.toolbox.analysis import AnalysisAsk, analysis_request
 from hyperloom_multibranch.contracts.toolbox import RequestRejected
@@ -33,7 +33,7 @@ from hyperloom_multibranch.toolbox import mcp_tools
 from hyperloom_multibranch.toolbox.tests.test_analysis_route import _stack, _text, read_pages
 from hyperloom_multibranch.toolbox.tools import knob_tune
 from hyperloom_multibranch.toolbox.tools.base import InvalidRequest, ToolFailure, ToolRequest
-from hyperloom.orchestrator.actions.executors.candidate_builds import TreeBuild, TreeBuildStatus
+from hyperloom.rounds.candidate_builds import TreeBuild, TreeBuildStatus
 
 _MMVQ = "int f() {\n    if (table_id == MMVQ_PARAMETERS_RDNA3_0) {\n        return 1;\n    }\n}\n"
 _HEADER = (
@@ -104,7 +104,7 @@ def envs(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, str]]:
 async def test_a_sweep_leases_a_card_for_each_round_and_gives_it_back(
     tmp_path: Path, envs: list[dict[str, str]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("HF_TOKEN", "secret")
+    monkeypatch.setenv("OPENAI_API_KEY", "secret")
     monkeypatch.setenv("HIP_VISIBLE_DEVICES", "0")
     leases = _Leases()
     tool = knob_tune.KnobTuneTool(leases, {"llamacpp": _Builds(tmp_path / "builds")})
@@ -118,7 +118,7 @@ async def test_a_sweep_leases_a_card_for_each_round_and_gives_it_back(
     assert leases.leased == [("tool:job-7", "b1")] * (1 + 3 + 1)
     assert leases.released == [f"lease-{index}" for index in range(1, 6)]
     assert {env["ROCR_VISIBLE_DEVICES"] for env in envs} == {"5"}
-    assert not any({"HF_TOKEN", "HIP_VISIBLE_DEVICES"} & set(env) for env in envs)
+    assert not any({"OPENAI_API_KEY", "HIP_VISIBLE_DEVICES"} & set(env) for env in envs)
 
 
 @pytest.mark.parametrize(
@@ -288,7 +288,8 @@ async def test_the_full_sweep_whose_checks_all_fail_with_long_output_is_read_who
     ("pinned", "gfx", "served"),
     [
         ("llamacpp", "gfx1100", True),
-        ("llamacpp", "gfx1201", False),
+        ("llamacpp", "gfx1201", True),
+        ("llamacpp", "gfx942", False),
         ("sgl_kernel", "gfx1100", False),
         (None, "", False),
     ],

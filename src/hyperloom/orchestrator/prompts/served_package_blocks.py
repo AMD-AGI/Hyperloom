@@ -8,7 +8,7 @@ is set."""
 from __future__ import annotations
 
 from hyperloom.common.outside_facts import SERVED_PACKAGE
-from hyperloom.inference_optimizer.framework_registry import serves_framework_source
+from hyperloom.frameworks.framework_registry import serves_framework_source
 
 from ..specialists.prompt_inputs import SpecialistPromptInputs
 

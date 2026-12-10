@@ -29,7 +29,7 @@ from hyperloom.contracts.recipe import RecipeDelta, apply
 from hyperloom.measure.compile import BlobStore, LocalBlobStore, PackageBase
 from hyperloom.measure.points import AcceptedMeasurement, default_canonical
 from hyperloom.measure.tests.hosted_fixtures import spec_context
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import default_baseline_config
+from hyperloom.rounds.workload.workload_envs import default_baseline_config
 from hyperloom_multibranch.contracts.judgement import Verdict
 from hyperloom_multibranch.contracts.blackboard.vocab import INTEGRATION_BRANCH, Conclusion
 from hyperloom_multibranch.rulegate.decision import Action
@@ -38,6 +38,7 @@ from hyperloom_multibranch.toolbox.merge_smoke import MERGE_SMOKE_ENV
 from hyperloom_multibranch.toolbox.tests.integration_inputs import (
     IMAGE,
     PATCHED_FILE,
+    WORKLOAD_SHAPE,
     baseline_recipe,
     comment_patch_delta,
     probes,
@@ -113,7 +114,11 @@ def _variant(root: Path, planners: list[FakeRunnerPlanner]) -> tuple[Variant, Re
     package = PackageBase("sglang", framework, "sglang", "0.0")
     spec = spec_context(root, image_ref="local", image_digest=IMAGE, blobs=blobs)
     canonical = default_canonical(
-        root / "canonical", primary_concurrency=4, config_path=default_baseline_config(), model_path=str(root / "model")
+        root / "canonical",
+        primary_concurrency=4,
+        config_path=default_baseline_config(),
+        model_path=str(root / "model"),
+        shape=WORKLOAD_SHAPE,
     )
 
     def wrap(inner: HostedPlanner) -> FakeRunnerPlanner:

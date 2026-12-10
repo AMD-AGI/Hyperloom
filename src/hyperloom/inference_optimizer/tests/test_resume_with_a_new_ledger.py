@@ -31,6 +31,7 @@ from hyperloom.inference_optimizer.session.paths import (
     shared_db_path_for,
 )
 from hyperloom.orchestrator.bus.storage.connection import DatabaseNotPrivate, SqliteConnection
+from hyperloom.orchestrator.delivery.change import open_window
 from hyperloom.orchestrator.loop._promote_outcome import IntegrateRecoveryIncomplete
 from hyperloom.orchestrator.loop.coordinator import Coordinator
 from hyperloom.orchestrator.state.shared_state import SharedState
@@ -78,10 +79,12 @@ async def _lost_with_an_integrate_window_open(session: Path) -> None:
         TaskSpec(kind="integrate_patch", params={}, idempotency_key="ti-kept", task_id="ti-kept")
     )
     await record_outcome(coord, task.task_id, _KEPT)
+    window = open_window(session, "integrate_patch", "ti-kept")
+    window.accept()
     coord.shared_state.pending_integrate = {
         "task_id": "ti-kept",
         "specialist_task_id": "spec-kept",
-        "recovery": {"phase": "accepted"},
+        "recovery": {"window": window.id},
     }
     coord.shared_state.save(session)
     coord.db.raw.close()

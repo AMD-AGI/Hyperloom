@@ -11,7 +11,7 @@ import tempfile
 import unittest
 import unittest.mock as mock
 
-from hyperloom.inference_optimizer.framework_paths import resolve_known_source_prefixes
+from hyperloom.frameworks.framework_paths import resolve_known_source_prefixes
 from hyperloom.orchestrator.trace_analysis.tracelens._candidate_assembly import derive_kernel_category
 from hyperloom.orchestrator.trace_analysis.tracelens._kernel_classification import (
     _defines_traced_triton_kernel,
@@ -150,7 +150,7 @@ class TestReusableSourceRoots(unittest.TestCase):
         self.assertEqual(skip, "")
 
     def test_flydsl_env_configured_root_is_reusable(self) -> None:
-        # A DSL2_ROOT/FLYDSL_ROOT-configured checkout is reusable; no personal or internal storage path is assumed as
+        # A FLYDSL_ROOT-configured checkout is reusable; no personal or internal storage path is assumed as
         # a built-in default.
         with mock.patch.dict(os.environ, {"FLYDSL_ROOT": "/opt/flydsl"}):
             cand = self._flydsl_candidate(
@@ -165,10 +165,10 @@ class TestReusableSourceRoots(unittest.TestCase):
         self.assertFalse(reusable)
         self.assertIn("reusable framework root", skip)
 
-    def test_dsl2_root_env_injects_flydsl_root(self) -> None:
-        # $DSL2_ROOT checkout is surfaced lower-cased with a trailing slash.
+    def test_flydsl_root_env_injects_flydsl_root(self) -> None:
+        # $FLYDSL_ROOT checkout is surfaced lower-cased with a trailing slash.
         extra = "/path/user-local/FlyDSL"
-        with mock.patch.dict(os.environ, {"DSL2_ROOT": extra}):
+        with mock.patch.dict(os.environ, {"FLYDSL_ROOT": extra}):
             roots = _flydsl_reusable_roots()
             self.assertIn("/path/user-local/flydsl/", roots)
             cand = self._flydsl_candidate(
@@ -236,9 +236,9 @@ class TestOrchestratorReusableRootsInSync(unittest.TestCase):
         roots = resolve_known_source_prefixes()
         self.assertIn("/sgl-workspace/flydsl/", roots)
 
-    def test_orchestrator_honours_dsl2_root_env(self) -> None:
+    def test_orchestrator_honours_flydsl_root_env(self) -> None:
         extra = "/path/user-local/FlyDSL"
-        with mock.patch.dict(os.environ, {"DSL2_ROOT": extra}):
+        with mock.patch.dict(os.environ, {"FLYDSL_ROOT": extra}):
             self.assertIn(
                 "/path/user-local/flydsl/",
                 resolve_known_source_prefixes(),

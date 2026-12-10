@@ -242,6 +242,11 @@ def fixed_metrics(result: Mapping[str, object]) -> FixedMetrics:
     return FixedMetrics.of(measured)
 
 
+def result_key(metric: str) -> str:
+    """The key of the client's saved result the fixed metric ``metric`` is read from."""
+    return _RESULT_KEYS[metric]
+
+
 def timed_run(result: Mapping[str, object]) -> TimedRun | None:
     """The client's timed run from its saved result; ``None`` when the result does not stamp it."""
     start, end, duration = (json_number(result.get(key)) for key in _TIMED_RUN_KEYS)
@@ -387,6 +392,7 @@ __all__ = [
     "fixed_client_env",
     "fixed_metrics",
     "measured_invocation",
+    "result_key",
     "run_fixed",
     "timed_run",
     "warmup_pass",

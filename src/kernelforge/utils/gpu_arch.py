@@ -10,37 +10,12 @@ import subprocess
 from dataclasses import dataclass
 from enum import Enum
 
+from hyperloom_common.gpu_card import GFX_TARGET_RE, GPU_TYPE_BY_ARCH, canon_arch
+
 
 def _spelling(value: str) -> str:
     """``value`` lowercase with spaces and dashes as underscores, the one spelling names are compared in."""
     return re.sub(r"[\s-]+", "_", str(value or "").strip().lower())
-
-
-# The labels KB records are stored under; changing one strands the records filed under it. gfx1201 stays an ISA
-# because it names more than one board.
-_GPU_TYPE_BY_ARCH = {
-    "gfx942": "mi300x",
-    "gfx950": "mi355x",
-    "gfx1100": "w7900",
-    "gfx1151": "radeon8060s",
-}
-_ARCH_BY_GPU_TYPE = {gpu_type: arch for arch, gpu_type in _GPU_TYPE_BY_ARCH.items()}
-# A concrete target only: rocminfo also lists generic ISAs such as ``gfx12-generic`` beside the chip's own.
-_GFX_RE = re.compile(r"\bgfx[0-9a-f]+\b(?!-)", re.IGNORECASE)
-
-
-def canon_arch(value: str) -> str:
-    """The canonical lowercase gfx target ``value`` names; ``""`` when it names none.
-
-    A spelling that contains a gfx target names it (``gfx942:sramecc+`` is ``gfx942``), and a stored label names its
-    target; any other value names none. Use it to pick a target, not to key stored records;
-    :func:`canonical_gpu_type` does that.
-    """
-    raw = str(value or "").strip().lower()
-    match = _GFX_RE.search(raw)
-    if match:
-        return match.group(0)
-    return _ARCH_BY_GPU_TYPE.get(raw, "")
 
 
 def canonical_gpu_type(value: str) -> str:
@@ -51,7 +26,7 @@ def canonical_gpu_type(value: str) -> str:
     under.
     """
     normalized = _spelling(value)
-    return _GPU_TYPE_BY_ARCH.get(normalized, normalized)
+    return GPU_TYPE_BY_ARCH.get(normalized, normalized)
 
 
 @dataclass(frozen=True)
@@ -220,7 +195,7 @@ def detect_arch(timeout_s: float = 15.0) -> str:
         return ""
     if completed.returncode != 0:
         return ""
-    targets = {match.lower() for match in _GFX_RE.findall(completed.stdout or "")}
+    targets = {match.lower() for match in GFX_TARGET_RE.findall(completed.stdout or "")}
     return targets.pop() if len(targets) == 1 else ""
 
 
@@ -230,7 +205,6 @@ __all__ = [
     "OccupancyRule",
     "Profiler",
     "arch_profile",
-    "canon_arch",
     "canonical_gpu_type",
     "detect_arch",
 ]

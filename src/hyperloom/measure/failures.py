@@ -250,6 +250,8 @@ _FAILED_STEP_VERDICTS: dict[FailedStep, tuple[FailureClass, str]] = {
     FailedStep.FLAG_UNKNOWN: (FailureClass.CANDIDATE, SERVE_FLAG),
     # The candidate's layer sets or removes a setting the golden launch owns; refused before the server starts.
     FailedStep.GOLDEN_OWNED_TOUCHED: (FailureClass.CANDIDATE, SERVE_FLAG),
+    # The composed launch no longer serves a flag the operator pinned; refused before the server starts.
+    FailedStep.PINNED_ARG_CHANGED: (FailureClass.CANDIDATE, FailedStep.PINNED_ARG_CHANGED.value),
     FailedStep.PORT_IN_USE: (FailureClass.INFRA, PORT_IN_USE_REASON),
     FailedStep.GPUS_UNAVAILABLE: (FailureClass.INFRA, HOST_GPUS_UNAVAILABLE_REASON),
     FailedStep.SERVER_SILENT_BEFORE_READY: (FailureClass.INFRA, HUNG_BEFORE_READY),
@@ -258,7 +260,14 @@ _FAILED_STEP_VERDICTS: dict[FailedStep, tuple[FailureClass, str]] = {
     FailedStep.PROFILE_REFUSED: (FailureClass.INFRA, PROFILE_REFUSED),
 }
 #: The steps whose reason quotes the report's ``failure_detail``, as ``<reason>: <detail>``.
-_DETAILED_STEPS = frozenset({FailedStep.FLAG_UNKNOWN, FailedStep.GOLDEN_OWNED_TOUCHED, FailedStep.PROFILE_REFUSED})
+_DETAILED_STEPS = frozenset(
+    {
+        FailedStep.FLAG_UNKNOWN,
+        FailedStep.GOLDEN_OWNED_TOUCHED,
+        FailedStep.PINNED_ARG_CHANGED,
+        FailedStep.PROFILE_REFUSED,
+    }
+)
 #: The two causes an unclear failure names when its log carries them; the reason is ``<prefix>: <the log's line>``.
 #: A failure the log only calls a crashed evaluation names the refused request too, when the log carries one.
 LM_EVAL_BAD_REQUEST_REASON = "lm_eval_http_400"
@@ -290,11 +299,12 @@ _DECISIVE_REASONS = frozenset(
         SERVER_BOOT_TIMEOUT_REASON,
         AGENTX_CONTEXT_OVERFLOW,
         CANDIDATE_CODE_ERROR,
+        FailedStep.PINNED_ARG_CHANGED.value,
     }
 )
 _PORT_IN_USE = re.compile(r"address already in use|\[Errno 98\]", re.IGNORECASE)
 
-# Sentinel return codes of the local flow (``orchestrator/actions/executors/_subprocess_kill.py``). The names stay
+# Sentinel return codes of the local flow (``rounds/subprocess_kill.py``). The names stay
 # literal here because ``measure`` must not import another package's private module; ``test_failures`` pins every
 # value to its definition.
 _SESSION_TIME_EXHAUSTED_RC = -915

@@ -28,7 +28,7 @@ from hyperloom_multibranch.contracts.blackboard.records import BlackboardSnapsho
 from hyperloom_multibranch.contracts.blackboard.vocab import CommitOrigin, LineageKind
 from hyperloom_multibranch.contracts.llm import CompletionFailed
 from hyperloom_multibranch.blackboard.rsi.archive import NO_ARCHIVE, SKIPPED, SearchTree, TreeArchive
-from hyperloom_multibranch.blackboard.rsi.history import stall_odds
+from hyperloom_multibranch.blackboard.rsi.history import first_commit_minutes, stall_odds
 from hyperloom_multibranch.blackboard.rsi.ladder import WORSE, Complete, measured, r1_reading, session_task, trials
 from hyperloom_multibranch.blackboard.rsi.playbook import (
     BOUNDS,
@@ -106,11 +106,12 @@ def _opening_lines(tree: SearchTree) -> list[str]:
     for branch in tree.branches:
         if not branch.steered or branch.origin is LineageKind.ROOT:
             continue
-        own = sorted(commit.t_s for commit in branch.commits if commit.origin is CommitOrigin.COMMIT)
-        first = f"first commit after {(own[0] - branch.opened_s) / _MINUTE:.0f} min" if own else "no commit"
+        minutes = first_commit_minutes(branch)
+        first = "no commit" if minutes is None else f"first commit after {minutes:.0f} min"
+        made = sum(1 for commit in branch.commits if commit.origin is CommitOrigin.COMMIT)
         ended = branch.stop_reason or "running at the end"
         lines.append(
-            f"- {branch.name}: opened at {branch.opened_s / _MINUTE:.0f} min, {first}, {len(own)} commits; {ended}"
+            f"- {branch.name}: opened at {branch.opened_s / _MINUTE:.0f} min, {first}, {made} commits; {ended}"
         )
     return lines
 

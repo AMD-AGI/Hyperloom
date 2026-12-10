@@ -10,7 +10,7 @@ import traceback
 from typing import Any
 from hyperloom.common.env_safety import redact_secret_values
 from hyperloom_common.timeutil import now_iso
-from ..failure_evidence import tail_excerpt
+from hyperloom.rounds.failure_evidence import tail_excerpt
 
 
 # Upper bound on retained crash timestamps (trailing-window rate needs only the recent tail).
@@ -31,7 +31,6 @@ _INTEGRATE_FAULT_ERROR_CLASSES = frozenset(
         # The served context cannot host an eval request, so the accuracy gate can never return a verdict under this
         # configuration.
         "eval_context_too_small",
-        "mn_server_restart_failed_post_patch",
         "rebaseline_exception",
         "cpp_itfs_rebuild_not_verified",
         "framework_script_mismatch",

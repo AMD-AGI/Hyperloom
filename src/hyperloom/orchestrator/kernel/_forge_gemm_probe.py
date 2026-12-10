@@ -5,10 +5,8 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import logging
-import os
 import re
 import subprocess
 import sys
@@ -18,7 +16,7 @@ from typing import Any
 from hyperloom_common import gpu_card
 from hyperloom_common.checkpoint_quant import checkpoint_format
 from hyperloom_common.env import is_truthy
-from hyperloom.inference_optimizer.model_config_utils import load_model_config_dict
+from hyperloom.model_facts.model_config_utils import load_model_config_dict
 
 from . import forge_gemm_tuning
 from ._integrate_payload import _normalize_precision, _state_framework, _state_setting
@@ -119,36 +117,6 @@ def _forge_gemm_tune_available() -> bool:
     return False
 
 
-def _resolve_aiter_root_for_forge() -> str:
-    """Resolve AITER's source root from split wheels or editable installs."""
-    explicit = os.environ.get("AITER_ROOT_DIR", "").strip()
-    if explicit:
-        return explicit
-    try:
-        spec = importlib.util.find_spec("aiter_meta")
-    except (ModuleNotFoundError, ValueError):
-        spec = None
-    locations = getattr(spec, "submodule_search_locations", None) or []
-    for location in locations:
-        root = Path(location)
-        if (root / "csrc").is_dir():
-            return str(root)
-    try:
-        spec = importlib.util.find_spec("aiter")
-    except (ModuleNotFoundError, ValueError):
-        spec = None
-    locations = list(getattr(spec, "submodule_search_locations", None) or [])
-    origin = getattr(spec, "origin", None)
-    if origin:
-        locations.append(str(Path(origin).parent))
-    for location in locations:
-        package = Path(location)
-        root = package.parent
-        if package.name == "aiter" and (root / "csrc").is_dir():
-            return str(root)
-    return ""
-
-
 def _resolve_forge_precision_and_quant(state) -> tuple[str, str]:
     """Resolve the actual runtime precision and quant_type for forge tuning.
 
@@ -159,8 +127,8 @@ def _resolve_forge_precision_and_quant(state) -> tuple[str, str]:
 
     Returns (precision, quant_type) tuple.
     """
-    from hyperloom.inference_optimizer.grid_server_args import server_arg_value
-    from hyperloom.inference_optimizer.roofline_ceiling import resolve_runtime_workload
+    from hyperloom.launch.server_args import server_arg_value
+    from hyperloom.roofline.roofline_ceiling import resolve_runtime_workload
 
     from ..state.base_launch import session_server_base
 

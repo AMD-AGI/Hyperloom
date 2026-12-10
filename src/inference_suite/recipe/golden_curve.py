@@ -31,7 +31,7 @@ from inference_suite.argv import (
 )
 from inference_suite.contracts.base_launch import DEFAULT_THINKING_MODE, GoldenCurve, LaunchQuery
 from inference_suite.frameworks import DraftSpelling, framework_facts, framework_named
-from inference_suite.golden import SIMULATED_FLAG_PREFIXES
+from inference_suite.golden import SGLANG_ALGORITHM_FLAGS, SIMULATED_FLAG_PREFIXES
 from inference_suite.recipe.inferencex import GOLDEN_DIR, model_prefixes
 from inference_suite.recipe.model import (
     RecipeSourceError,
@@ -45,7 +45,6 @@ _FIELDS = ContractFields(RecipeSourceError)
 
 # The values below are InferenceX's infx/srt_slurm/synthetic_acceptance.py: how it reads a draft from a launch
 # (spec_parameters, verifier) and how it forces the golden length on one (build_overrides).
-_SGLANG_ALGORITHM = frozenset({"speculative-algorithm", "speculative-algo"})
 _SGLANG_SIMULATION = ("SGLANG_SIMULATE_ACC_LEN", "SGLANG_SIMULATE_ACC_METHOD", "SGLANG_SIMULATE_ACC_TOKEN_MODE")
 _SIMULATION_METHOD = "match-expected"
 _SIMULATION_TOKEN_MODE = "real-draft-token"
@@ -164,7 +163,7 @@ class LaunchDraft:
 
 def _sglang_draft(occurrences: list[tuple[str, str]], env: Mapping[str, str]) -> LaunchDraft:
     values = dict(occurrences)
-    algorithm = (last_alias_value(occurrences, _SGLANG_ALGORITHM) or "").lower()
+    algorithm = (last_alias_value(occurrences, SGLANG_ALGORITHM_FLAGS) or "").lower()
     if not algorithm:
         return LaunchDraft({}, "")
     model = values.get("speculative-draft-model-path", "")
@@ -181,6 +180,9 @@ def _sglang_draft(occurrences: list[tuple[str, str]], env: Mapping[str, str]) ->
 
 def _vllm_draft(occurrences: list[tuple[str, str]], env: Mapping[str, str]) -> LaunchDraft:
     spec = speculative_config(occurrences)
+    if "num_speculative_tokens" in spec:
+        # A per-key flag carries the count as text, and golden_length reads only an integer.
+        spec["num_speculative_tokens"] = _count(str(spec["num_speculative_tokens"]))
     method = spec.get("rejection_sample_method")
     verify = "block" if method == _SYNTHETIC else str(method or "standard")
     # vLLM's synthetic sampler streams the drafted tokens it accepts, as sglang's real-draft-token mode does.
@@ -251,20 +253,29 @@ def _force(framework: str) -> Callable[[SourceLaunch, GoldenRequest, float], Sou
     return force
 
 
-def _golden_plan(
-    launch: SourceLaunch, query: LaunchQuery, bundle: RepoBundle, base_model: str | None
+def draft_request(
+    draft: LaunchDraft, model_id: str, bundle: RepoBundle, base_model: str | None
 ) -> GoldenRequest | SourceGolden | None:
-    """What ``golden_length`` is asked for ``launch``; ``None`` when it drafts nothing, else why it is not asked."""
-    draft = launch_draft(launch.framework, launch.args, launch.env)
+    """What ``golden_length`` is asked for ``draft`` (:func:`launch_draft`); ``None`` when it drafts nothing, else why
+    it is not asked. ``bundle`` carries InferenceX's master config, which gives ``model_id`` its prefix;
+    ``base_model`` is as for :func:`golden_requests`."""
     if not draft.spec:
         return None
     adaptive = adaptive_verification_reason(draft.spec)
     if adaptive is not None:
         return SourceGolden(None, reason=adaptive)
-    prefix = _model_prefix(bundle, query.model_id, base_model)
+    prefix = _model_prefix(bundle, model_id, base_model)
     if isinstance(prefix, SourceGolden):
         return prefix
     return GoldenRequest(prefix, draft.spec, DEFAULT_THINKING_MODE, draft.verify)
+
+
+def _golden_plan(
+    launch: SourceLaunch, query: LaunchQuery, bundle: RepoBundle, base_model: str | None
+) -> GoldenRequest | SourceGolden | None:
+    """What ``golden_length`` is asked for ``launch``; ``None`` when it drafts nothing, else why it is not asked."""
+    draft = launch_draft(launch.framework, launch.args, launch.env)
+    return draft_request(draft, query.model_id, bundle, base_model)
 
 
 def golden_requests(
@@ -307,6 +318,7 @@ __all__ = [
     "GoldenRequest",
     "GoldenTable",
     "LaunchDraft",
+    "draft_request",
     "golden_requests",
     "launch_draft",
     "with_golden",

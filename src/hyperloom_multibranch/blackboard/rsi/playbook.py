@@ -36,12 +36,11 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
-from hyperloom_multibranch.blackboard.codec import decode, encode
-from hyperloom_multibranch.blackboard.local.files import encode_json, publish_once
+from hyperloom_multibranch.blackboard.codec import decode
 from hyperloom_multibranch.blackboard.rsi.archive import TreeArchive, written_by
 from hyperloom_multibranch.blackboard.rsi.frontier import PROBATION_SHARE, PROBATION_TESTS, SETTLED_TESTS, StopRule
 from hyperloom_multibranch.blackboard.rsi.history import MAX_STALL_TESTS, MIN_STALL_TESTS
-from hyperloom_multibranch.blackboard.rsi.lessons import published_records
+from hyperloom_multibranch.blackboard.rsi.lessons import publish_record, published_records
 
 PLAYBOOK_FORMAT = "multibranch.scheduling-playbook"
 #: The key of the playbook a session played in its policy versions, as the scheduler records it.
@@ -252,12 +251,6 @@ class PlaybookConflict(FileExistsError):
     """Another playbook is registered under the label."""
 
 
-def _published(path: Path, document: Mapping[str, object]) -> bool:
-    """``document`` written once at ``path``; ``False`` when ``path`` was written already."""
-
-    return publish_once(path, encode_json(document))
-
-
 def _read(path: Path, kind: type, fmt: str) -> object:
     document = json.loads(path.read_text(encoding=_ENCODING))
     if document.get("format") != fmt:
@@ -290,12 +283,9 @@ class PlaybookPool:
     def playbooks(self) -> tuple[Playbook, ...]:
         """Every readable playbook, the earliest registered first."""
 
-        found = [
-            item
-            for item in published_records(self.root, Playbook, PLAYBOOK_FORMAT, "playbook")
-            if isinstance(item, Playbook) and written_by(self.as_of, item.registered_at)
-        ]
-        return tuple(sorted(found, key=lambda item: item.registered_at))
+        found = published_records(self.root, Playbook, PLAYBOOK_FORMAT, "playbook")
+        held = (item for item in found if written_by(self.as_of, item.registered_at))
+        return tuple(sorted(held, key=lambda item: item.registered_at))
 
     def register(self, playbook: Playbook) -> Playbook:
         """``playbook`` written once under its label, or the one already there with the same numbers and rules;
@@ -304,7 +294,7 @@ class PlaybookPool:
         if not PLAYBOOK_LABEL.fullmatch(playbook.label) or playbook.label == H0_LABEL:
             raise ValueError(f"{playbook.label!r} is no label a written playbook may take")
         path = self.root / f"{playbook.label}.json"
-        if _published(path, {"format": PLAYBOOK_FORMAT, "record": encode(playbook)}):
+        if publish_record(path, PLAYBOOK_FORMAT, playbook):
             return playbook
         held = _read(path, Playbook, PLAYBOOK_FORMAT)
         if not isinstance(held, Playbook) or (held.numbers, held.rules) != (playbook.numbers, playbook.rules):
@@ -317,20 +307,14 @@ class PlaybookPool:
         return next((item for item in self.playbooks() if item.label == label), None)
 
     def crowned(self) -> tuple[Crowned, ...]:
-        found = [
-            item
-            for item in published_records(self.root / _CROWNED, Crowned, CROWNED_FORMAT, "crowned playbook")
-            if isinstance(item, Crowned) and written_by(self.as_of, item.crowned_at)
-        ]
-        return tuple(sorted(found, key=lambda item: item.crowned_at))
+        found = published_records(self.root / _CROWNED, Crowned, CROWNED_FORMAT, "crowned playbook")
+        held = (item for item in found if written_by(self.as_of, item.crowned_at))
+        return tuple(sorted(held, key=lambda item: item.crowned_at))
 
     def retired(self) -> tuple[Retired, ...]:
-        found = [
-            item
-            for item in published_records(self.root / _RETIRED, Retired, RETIRED_FORMAT, "retired playbook")
-            if isinstance(item, Retired) and written_by(self.as_of, item.retired_at)
-        ]
-        return tuple(sorted(found, key=lambda item: item.retired_at))
+        found = published_records(self.root / _RETIRED, Retired, RETIRED_FORMAT, "retired playbook")
+        held = (item for item in found if written_by(self.as_of, item.retired_at))
+        return tuple(sorted(held, key=lambda item: item.retired_at))
 
     def champion(self) -> Playbook:
         """The latest champion crowned whose playbook the pool still reads; :data:`H0` before any."""
@@ -343,13 +327,13 @@ class PlaybookPool:
 
     def crown(self, record: Crowned) -> Crowned:
         path = self.root / _CROWNED / f"{record.crowned_at:.6f}-{record.label}.json"
-        _published(path, {"format": CROWNED_FORMAT, "record": encode(record)})
+        publish_record(path, CROWNED_FORMAT, record)
         return record
 
     def retire(self, record: Retired) -> None:
         """Retire ``record``'s playbook, once: a second retirement of it adds nothing."""
 
-        _published(self.root / _RETIRED / f"{record.label}.json", {"format": RETIRED_FORMAT, "record": encode(record)})
+        publish_record(self.root / _RETIRED / f"{record.label}.json", RETIRED_FORMAT, record)
 
     def on_trial(self) -> tuple[Playbook, ...]:
         """The playbooks neither crowned nor retired that pass R0 against their parent, the earliest first."""
@@ -370,9 +354,6 @@ class PlaybookChoice:
     playbook: Playbook
     champion: Playbook
     challenger: bool = False
-
-    def render(self) -> str:
-        return self.playbook.render(challenger=self.challenger)
 
 
 def session_playbook(pool: PlaybookPool | None, *, challenger: bool) -> PlaybookChoice:

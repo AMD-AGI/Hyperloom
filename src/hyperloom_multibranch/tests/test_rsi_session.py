@@ -201,7 +201,7 @@ def _knowledge(stage: Stage) -> dict[str, dict[str, Any]]:
 
 
 async def _stops(stage: Stage) -> dict[str, str]:
-    return {node.branch: node.stop_reason for node in (await stage.handle(Role.OBSERVER).lineage()).branches}
+    return {node.branch: node.stop_reason for node in (await stage.handle(Role.OBSERVER).snapshot()).lineage.branches}
 
 
 def _once_on_probation(stage: Stage, changes: Sequence[RecipeDelta]) -> SessionStep:
@@ -216,7 +216,7 @@ def _once_on_probation(stage: Stage, changes: Sequence[RecipeDelta]) -> SessionS
 
 async def _after_probation(stage: Stage, branch: str, changes: Sequence[RecipeDelta]) -> None:
     observer = stage.handle(Role.OBSERVER)
-    while not any(node.branch == branch and node.probations for node in (await observer.lineage()).branches):
+    while not any(node.branch == branch and node.probations for node in (await observer.snapshot()).lineage.branches):
         await stage.time.sleep(VIRTUAL_POLL_SECONDS)
     head = await stage.repo.head(branch)
     for change in changes:
@@ -246,7 +246,7 @@ async def test_a_session_with_an_archive_plays_its_champion_stops_a_stalled_bran
     outcome = await stage.run()
 
     assert outcome.exit_code == 0
-    [fingerprint] = await stage.handle(Role.OBSERVER).manifest_fingerprints()
+    [fingerprint] = (await stage.handle(Role.OBSERVER).snapshot()).fingerprints
     versions = fingerprint.policy_versions
     assert (versions[PLAYBOOK_KEY], versions[JUDGE_PROMPT_KEY], versions[GRACE_KEY]) == (
         "stall-4",
@@ -293,7 +293,7 @@ async def test_a_branch_drawn_for_probation_runs_its_probation_tests_through_a_s
     outcome = await stage.run()
 
     assert outcome.exit_code == 0
-    [b02] = [node for node in (await stage.handle(Role.OBSERVER).lineage()).branches if node.branch == "b02"]
+    [b02] = [node for node in (await stage.handle(Role.OBSERVER).snapshot()).lineage.branches if node.branch == "b02"]
     assert [(item.tests, item.since_commit) for item in b02.probations] == [(4, "")]
     rounds = [rows["b02"] for rows in _rounds(stage) if "b02" in rows and "components" in rows["b02"]]
     drawn = [row for row in rounds if row["components"].get(PROBATION_COMPONENT)]
@@ -303,7 +303,7 @@ async def test_a_branch_drawn_for_probation_runs_its_probation_tests_through_a_s
     [stopped] = [row for row in rounds if _candidate(row)]
     assert stopped["components"][STALLED_COMPONENT] >= 8.0
     assert b02.stop_reason == f"judge: {STALLED}"
-    [fingerprint] = await stage.handle(Role.OBSERVER).manifest_fingerprints()
+    [fingerprint] = (await stage.handle(Role.OBSERVER).snapshot()).fingerprints
     assert FALLBACK_KEY not in fingerprint.policy_versions
 
 
@@ -328,7 +328,7 @@ async def test_a_challenger_the_command_line_asks_for_plays_until_its_judge_brea
 
     assert outcome.exit_code == 0 and settings.playbook is PlaybookMode.CHALLENGER
     breach = f"stop of b02 refused for {HoldReason.PROBATION.value}"
-    first, fell_back = await stage.handle(Role.OBSERVER).manifest_fingerprints()
+    first, fell_back = (await stage.handle(Role.OBSERVER).snapshot()).fingerprints
     assert first.policy_versions[PLAYBOOK_KEY] == "stall-4" and FALLBACK_KEY not in first.policy_versions
     assert (fell_back.policy_versions[PLAYBOOK_KEY], fell_back.policy_versions[FALLBACK_KEY]) == ("stall-4", breach)
     assert fell_back.policy_versions[GRACE_KEY] == str(H0.numbers.grace_tests)
@@ -369,7 +369,7 @@ async def test_a_session_the_command_line_names_no_playbook_for_plays_the_one_on
 
     assert outcome.exit_code == 0 and stage.settings.playbook is PlaybookMode.AUTO
     assert asked == [stage.layout.session_id]
-    first = (await stage.handle(Role.OBSERVER).manifest_fingerprints())[0]
+    first = (await stage.handle(Role.OBSERVER).snapshot()).fingerprints[0]
     assert first.policy_versions[PLAYBOOK_KEY] == ("stall-4" if drawn else H0.label)
     [chosen] = [row for row in _decisions(stage) if row["reason"] == "scheduling playbook"]
     assert chosen["detail"]["challenger"] is drawn
@@ -390,7 +390,7 @@ async def test_a_session_that_plays_no_playbook_runs_as_one_without_the_rsi(
     outcome = await stage.run()
 
     assert outcome.exit_code == 0
-    [fingerprint] = await stage.handle(Role.OBSERVER).manifest_fingerprints()
+    [fingerprint] = (await stage.handle(Role.OBSERVER).snapshot()).fingerprints
     versions = fingerprint.policy_versions
     assert PLAYBOOK_KEY not in versions
     assert (versions[JUDGE_PROMPT_KEY], versions[GRACE_KEY]) == (JUDGE_PROMPT_VERSION, str(SETTLED_TESTS))
@@ -402,7 +402,7 @@ async def test_a_session_that_plays_no_playbook_runs_as_one_without_the_rsi(
     assert not any(STALL_EVIDENCE & set(row.get("components", {})) for row in rows)
     assert not any(row.get("held") in (HoldReason.STRANDED.value, HoldReason.PROBATION.value) for row in rows)
     assert (await _stops(stage))["b02"] == f"judge: {INSISTED}"
-    assert not any(node.probations for node in (await stage.handle(Role.OBSERVER).lineage()).branches)
+    assert not any(node.probations for node in (await stage.handle(Role.OBSERVER).snapshot()).lineage.branches)
     assert not [row for row in _decisions(stage) if row["reason"] == "scheduling playbook"]
     briefs = stage.sessions.briefs.values()
     assert briefs and not any(title in brief for brief in briefs for title in (SETTINGS_TITLE, CODE_TITLE))
@@ -431,7 +431,7 @@ async def test_the_playbook_s_grace_holds_a_stalled_branch_against_the_judge_s_s
     outcome = await stage.run()
 
     assert outcome.exit_code == 0
-    [fingerprint] = await stage.handle(Role.OBSERVER).manifest_fingerprints()
+    [fingerprint] = (await stage.handle(Role.OBSERVER).snapshot()).fingerprints
     assert fingerprint.policy_versions[GRACE_KEY] == "8"
     stalled = [rows["b02"] for rows in _rounds(stage) if "components" in rows.get("b02", {})]
     assert stalled and all(row["held"] == HoldReason.GRACE.value and not _candidate(row) for row in stalled)
@@ -500,30 +500,6 @@ async def test_with_too_little_of_explore_left_for_a_first_commit_every_refill_t
     assert "b03" not in await _stops(stage)
 
 
-async def test_a_slot_freed_once_too_little_of_explore_is_left_for_a_first_commit_opens_for_no_unheld_direction(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    archive = _archive(tmp_path, monkeypatch)
-    numbers = replaced(H0, last_open_minutes=240.0, grace_tests=1, probation_share=0.0).numbers
-    _crowned(archive, Playbook("open-early", numbers, parent=H0.label))
-    stage = _stage(tmp_path)
-    stage.settings = replace(SETTINGS, max_hours=2.0)
-    stage.judge = PlaybookJudge(insist=frozenset({"b02"}))
-    stage.scripts = {"b01": (tagged("c1"),), "b02": FLAT[:2]}
-
-    outcome = await stage.run()
-
-    assert outcome.exit_code == 0
-    opening, *steering = [_judge_state(prompt) for prompt in _judge_prompts(stage)]
-    assert opening["undealt_directions"] and "b03" in await _stops(stage)
-    assert (await _stops(stage))["b02"] == f"judge: {INSISTED}"
-    in_time = [state for state in steering if state["explore_remaining_seconds"] >= state["min_useful_seconds"]]
-    assert any(state["free_branch_slots"] == 1 for state in in_time)
-    assert all(state["undealt_directions"] == [] for state in steering)
-    assert "b04" not in await _stops(stage)
-    assert not [row for row in _decisions(stage) if row["reason"] == PLAYBOOK_OPEN_CUT_REASON]
-
-
 def _focused_stage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, judge: PlaybookJudge) -> Stage:
     """A session on the root's profile of ``moe_gemm`` and ``attention`` with room for four branches and one test at a
     time, so its judge may open one branch alone, whose branches test on without a commit, under a champion whose
@@ -540,7 +516,7 @@ def _focused_stage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, judge: Playb
 
 
 async def _lineage_focus(stage: Stage) -> dict[str, str]:
-    return {node.branch: node.focus for node in (await stage.handle(Role.OBSERVER).lineage()).branches}
+    return {node.branch: node.focus for node in (await stage.handle(Role.OBSERVER).snapshot()).lineage.branches}
 
 
 async def test_refills_the_judge_names_no_focus_for_take_the_open_areas_in_turn_then_are_cut_once_none_is_left(

@@ -14,6 +14,7 @@ import re
 from collections.abc import Collection, Mapping
 from pathlib import Path
 
+from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom_kb.schema import JsonValue
 
 _TOKEN_FORMATS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -62,8 +63,6 @@ _CONFIGURATION_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 _EMBEDDED_KEY = re.compile(r"\"([A-Za-z_][A-Za-z0-9_.-]*)\"\s*:")
-_SECRET_NAME_FRAGMENTS = ("APIKEY", "API_KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")
-_SECRET_NAME_EXEMPTIONS = ("TOKENIZER",)
 
 #: The fields screened as prose: the reasoning and the alternatives weighed, how the outcome reads, labelled notes,
 #: and the top-level raw logs that produced the Experience. A raw log is not prose, but it is full of benchmark key
@@ -80,15 +79,6 @@ FREE_TEXT_FIELDS = frozenset(
 )
 
 
-def is_secret_shaped_name(name: str) -> bool:
-    """Return whether a key or variable name looks like a credential rather than a knob."""
-
-    upper = name.strip().upper()
-    for exemption in _SECRET_NAME_EXEMPTIONS:
-        upper = upper.replace(exemption, "")
-    return any(fragment in upper for fragment in _SECRET_NAME_FRAGMENTS)
-
-
 def _text_finding(text: str, *, free_text: bool) -> str | None:
     for kind, pattern in _TOKEN_FORMATS:
         if pattern.search(text):
@@ -99,7 +89,7 @@ def _text_finding(text: str, *, free_text: bool) -> str | None:
         if pattern.search(text):
             return kind
     for match in _EMBEDDED_KEY.finditer(text):
-        if is_secret_shaped_name(match.group(1)):
+        if is_credential_env_name(match.group(1)):
             return "credential-shaped key"
     return None
 
@@ -127,7 +117,7 @@ def find_sensitive(
     if isinstance(value, Mapping):
         for key, item in value.items():
             child = f"{path}.{key}" if path else str(key)
-            if child not in declared and is_secret_shaped_name(str(key)):
+            if child not in declared and is_credential_env_name(str(key)):
                 return f"{child}: credential-shaped key"
             finding = find_sensitive(item, child, free_text=free_text, declared=declared)
             if finding:
@@ -155,4 +145,4 @@ def find_sensitive_in_file(path: Path, *, free_text: bool) -> str | None:
     return None
 
 
-__all__ = ["FREE_TEXT_FIELDS", "find_sensitive", "find_sensitive_in_file", "is_secret_shaped_name"]
+__all__ = ["FREE_TEXT_FIELDS", "find_sensitive", "find_sensitive_in_file"]

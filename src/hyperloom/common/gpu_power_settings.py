@@ -33,9 +33,8 @@ from hyperloom_common.amd_smi import (
     read_amd_smi_json,
     single_clock_limit,
 )
-from hyperloom_common.env import env_flag
-
-from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
+from hyperloom_common.env import env_bool
+from hyperloom_common.visible_devices import HIP_LEVEL_VARS, ROCR_LEVEL_VARS, effective_devices, effective_mask_tokens
 
 __all__ = [
     "GPU_POWER_SAMPLING_ENV",
@@ -94,7 +93,7 @@ GPU_POWER_SAMPLING_ENV = "HYPERLOOM_GPU_POWER_SAMPLING"
 
 def gpu_power_sampling_unavailable() -> str:
     """Why no round on this host can be sampled, or ``""``."""
-    if not env_flag(GPU_POWER_SAMPLING_ENV, default=True):
+    if not env_bool(GPU_POWER_SAMPLING_ENV, default=True):
         return f"{GPU_POWER_SAMPLING_ENV}=0 turns the GPU power sampler off"
     if shutil.which("amd-smi") is None:
         return "amd-smi is not on PATH, so the GPU power sampler has nothing to read"
@@ -113,35 +112,37 @@ def normalize_perf_level(value: Any) -> str:
     return text.lower()
 
 
-#: The masks the ROCm runtime honours, ROCr level then HIP level. HSA_VISIBLE_DEVICES and GPU_DEVICE_ORDINAL are left
-#: out: ROCm ignores them, so a card they name is not one the session's servers are limited to.
-_ROCR_MASKS = (ROCR_VISIBLE_DEVICES_ENV,)
-_HIP_MASKS = ("HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES")
-
-
 #: The only spelling the HIP runtime reads as written: it stops at a space, an empty or ``;``-joined token or a leading
 #: zero, so a looser parse would name cards the session's servers never see.
 _MASK_SPELLING = re.compile(r"(0|[1-9][0-9]*)(,(0|[1-9][0-9]*))*")
 
 
-def _first_mask(source: Mapping[str, str], names: tuple[str, ...]) -> list[int] | None:
-    """The visible-device ordinals of the first of *names* that is set; ``None`` when none is."""
-    for name in names:
-        if name not in source:
-            continue
-        raw = str(source.get(name) or "")
-        if not raw.strip():
-            raise GpuPowerSettingsError(f"{name} is set but empty, so the session sees no cards")
-        if not _MASK_SPELLING.fullmatch(raw):
-            raise GpuPowerSettingsError(
-                f"{name}={raw!r} is not a plain comma-separated list of device numbers, so the cards the runtime "
-                "exposes for it cannot be named"
-            )
-        ordinals = [int(token) for token in raw.split(",")]
-        if len(set(ordinals)) != len(ordinals):
-            raise GpuPowerSettingsError(f"{name}={raw} repeats a card, which the runtime does not expose as written")
-        return ordinals
-    return None
+def _require_nameable_mask(name: str, raw: str) -> None:
+    """Refuse a mask whose cards cannot be named: set but empty, not plain numbers, or repeating a card."""
+    if not raw.strip():
+        raise GpuPowerSettingsError(f"{name} is set but empty, so the session sees no cards")
+    if not _MASK_SPELLING.fullmatch(raw):
+        raise GpuPowerSettingsError(
+            f"{name}={raw!r} is not a plain comma-separated list of device numbers, so the cards the runtime "
+            "exposes for it cannot be named"
+        )
+    if not effective_mask_tokens(raw):
+        raise GpuPowerSettingsError(f"{name}={raw} repeats a card, which the runtime does not expose as written")
+
+
+def _session_cards(env: Mapping[str, str] | None) -> list[int] | None:
+    """The ROCm numbers of the cards the visible-device masks expose (:func:`effective_devices`); ``None`` with no
+    mask. Raises :class:`GpuPowerSettingsError` on a mask whose cards cannot be named."""
+    source = os.environ if env is None else env
+    rocr = ROCR_LEVEL_VARS[0]
+    hip = next((name for name in HIP_LEVEL_VARS if name in source), None)
+    for name in (rocr, hip):
+        if name is not None and name in source:
+            _require_nameable_mask(name, str(source[name]))
+    devices = effective_devices(source)
+    if devices == []:
+        raise GpuPowerSettingsError(f"{hip}={source[hip]} names a card beyond those {rocr}={source[rocr]} leaves")
+    return None if devices is None else [int(token) for token in devices]
 
 
 def visible_gpu_indices(env: Mapping[str, str] | None = None) -> set[int] | None:
@@ -155,10 +156,10 @@ def visible_gpu_indices(env: Mapping[str, str] | None = None) -> set[int] | None
         GpuPowerSettingsError: a mask is set but empty, not numeric, repeats a card or names one that does not exist.
         AmdSmiError: amd-smi could not be read, or lists a card without its KFD node.
     """
-    rocr, hip = _masks(env)
-    if rocr is None and hip is None:
+    cards = _session_cards(env)
+    if cards is None:
         return None
-    return _masked_cards(gpus_in_rocm_order(), rocr, hip)
+    return _amd_smi_indices(gpus_in_rocm_order(), cards)
 
 
 def gpus_outside_session(env: Mapping[str, str] | None = None) -> list[int]:
@@ -167,27 +168,17 @@ def gpus_outside_session(env: Mapping[str, str] | None = None) -> list[int]:
     Raises:
         GpuPowerSettingsError: as :func:`visible_gpu_indices`.
     """
-    rocr, hip = _masks(env)
-    if rocr is None and hip is None:
+    cards = _session_cards(env)
+    if cards is None:
         return []
     by_node = gpus_in_rocm_order()
-    return sorted(set(by_node) - _masked_cards(by_node, rocr, hip))
+    return sorted(set(by_node) - _amd_smi_indices(by_node, cards))
 
 
-def _masks(env: Mapping[str, str] | None) -> tuple[list[int] | None, list[int] | None]:
-    source = os.environ if env is None else env
-    return _first_mask(source, _ROCR_MASKS), _first_mask(source, _HIP_MASKS)
-
-
-def _masked_cards(by_node: list[int], rocr: list[int] | None, hip: list[int] | None) -> set[int]:
-    visible = list(range(len(by_node))) if rocr is None else rocr
-    if hip is not None:
-        if any(index >= len(visible) for index in hip):
-            raise GpuPowerSettingsError(f"HIP_VISIBLE_DEVICES names a card beyond the {len(visible)} visible")
-        visible = [visible[index] for index in hip]
-    if any(ordinal >= len(by_node) for ordinal in visible):
+def _amd_smi_indices(by_node: list[int], cards: list[int]) -> set[int]:
+    if any(ordinal >= len(by_node) for ordinal in cards):
         raise GpuPowerSettingsError(f"the visible-device mask names a card beyond the {len(by_node)} amd-smi lists")
-    return {by_node[ordinal] for ordinal in visible}
+    return {by_node[ordinal] for ordinal in cards}
 
 
 def socket_power_cap_w(limit: Any) -> float | None:

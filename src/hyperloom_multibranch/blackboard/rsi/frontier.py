@@ -28,7 +28,6 @@ and the Amdahl ceiling cap it; and it is never negative.
 ``frontier-v1`` expects the trend, and a branch under observation keeps at least ``observation_floor_pct``.
 ``basis`` names which part of either layer the score rests on, and ``scorer`` the formula, :data:`FRONTIER_V1_LABEL`.
 The formula is a prototype: what the score means is the scheduler's call, and it stays here until then.
-:func:`score_at` scores a branch as an archived tree has it, so the live scoring and a replay score alike.
 
 In a session that plays a scheduling playbook the scoring writes, beside every score of a running branch, its stall
 evidence (:func:`stall_evidence`), the facts the judge's stop rule turns on: ``stalled_tests``, its tests judged
@@ -38,22 +37,15 @@ branch; ``stranded_lead_pct``, the stranded lead it holds; and ``stop_candidate`
 with nothing of the safety envelope holding it (:func:`envelope_hold`), no candidate waiting for its confirm and its
 grace over. A ``probation_share`` of the candidates is drawn, once a stall, to run ``probation_tests`` more first, with
 ``probation`` 1 meanwhile: what such a branch does next is how the stop rule learns whether stopping it was right.
-
-Given a ``log`` path, the scoring appends one :data:`FRONTIER_LOG_FORMAT` line per round it scored anything: when, on
-the session clock too, the policy's parameters, the scorer, and each scored branch's spend, head value and score.
 """
 
 from __future__ import annotations
 
 import hashlib
-import logging
 import math
-import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from pathlib import Path
 
-from hyperloom_common.shared_storage import open_shared_append
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, NotRecorded
 from hyperloom_multibranch.contracts.blackboard.interfaces import ProgressQuery, SnapshotQuery
 from hyperloom_multibranch.contracts.blackboard.peers import IntentLayer
@@ -61,7 +53,6 @@ from hyperloom_multibranch.contracts.blackboard.records import (
     BranchProgress,
     FrontierScore,
     LineageEvent,
-    LineageView,
     BlackboardSnapshot,
     OpShares,
     TestRecord,
@@ -74,21 +65,15 @@ from hyperloom_multibranch.contracts.blackboard.vocab import (
     FrontierBasis,
     LineageKind,
 )
-from hyperloom_multibranch.blackboard.codec import encode
-from hyperloom_multibranch.blackboard.local.files import encode_json
 from hyperloom_multibranch.blackboard.rsi.archive import (
     SearchTree,
     TreeBranch,
-    longest_root_test_seconds,
     session_start,
     tree_from_snapshot,
 )
 from hyperloom_multibranch.blackboard.rsi.history import HORIZON_TESTS, stall_odds
 from hyperloom_multibranch.blackboard.rsi.stranded import StrandedLead, stranded_leads
 
-log = logging.getLogger(__name__)
-
-FRONTIER_LOG_FORMAT = "multibranch.frontier-log.v1"
 HOUR = 3600.0
 WINDOW_SECONDS = HOUR / 2
 OBSERVATION_SECONDS = HOUR
@@ -215,20 +200,15 @@ class Estimate:
 def is_young(branch: TreeBranch, t_s: float, policy: FrontierPolicy) -> bool:
     """Too new to have a trend: fewer than ``policy.settled_tests`` explore tests succeeded and were judged, as the
     judge's grace counts them, so the floor and the grace end at the same test, and a branch whose tests failed keeps
-    its floor. A tree archived before that was kept counts its ended explore tests, then its judged tests; one
-    archived before judgements were kept, too, is young while open less than a window and without a commit."""
+    its floor."""
 
-    for counted in (branch.settled_by, branch.ended_by, branch.judged_by):
-        settled = counted(t_s)
-        if settled is not None:
-            return settled < policy.settled_tests
-    return t_s - branch.opened_s < policy.window_seconds and not branch.commits
+    return sum(1 for when in branch.settled_times or () if when <= t_s) < policy.settled_tests
 
 
 def trend_start(branch: TreeBranch, t_s: float, window_seconds: float) -> float:
     """Where the trend window starts: ``window_seconds`` back, or earlier, at the branch's :data:`WINDOW_TESTS`-th
-    last explore test that ended by ``t_s``, so a long profile or a wait for a slot cannot empty the window; a tree
-    archived before ended tests were kept, or a branch with fewer, keeps the wall-clock window."""
+    last explore test that ended by ``t_s``, so a long profile or a wait for a slot cannot empty the window; a branch
+    with fewer keeps the wall-clock window."""
 
     start = t_s - window_seconds
     ended = sorted(when for when in branch.ended_times or () if when <= t_s)
@@ -242,7 +222,7 @@ def trend_estimate(branch: TreeBranch, t_s: float, policy: FrontierPolicy, readi
     trend = branch.gain_at(t_s) - branch.gain_at(trend_start(branch, t_s, policy.window_seconds))
     components = {
         TREND_COMPONENT: trend,
-        "tests": float(len(branch.spent_times)),
+        "tests": float(len(branch.measured_times or ())),
         "gpu_hours": branch.gpu_seconds / HOUR,
         "observing": float(readings.observing),
     }
@@ -285,8 +265,7 @@ def enveloped(
 
 def score_at(branch: TreeBranch, t_s: float, policy: FrontierPolicy, readings: Readings = Readings()) -> FrontierScore:
     """The frontier score of ``branch`` as it stood at ``t_s`` on its session's clock: ``frontier-v1``'s estimate held
-    to the envelope. The scoring reads the ``readings`` off the blackboard; a replay reads them, and the branch as of
-    ``t_s``, off an archived tree."""
+    to the envelope. The scoring reads the ``readings`` off the blackboard."""
 
     estimate = trend_estimate(branch, t_s, policy, readings)
     return replace(enveloped(estimate, branch, t_s, policy, readings), scorer=FRONTIER_V1_LABEL)
@@ -530,78 +509,26 @@ def score_progress(
     )
 
 
-def frontier_log_line(
-    snapshot: BlackboardSnapshot, rows: Sequence[BranchProgress], policy: FrontierPolicy
-) -> dict[str, object] | None:
-    """One round of scores as a log line; ``None`` when the round scored no branch."""
-
-    scored = [row for row in rows if row.frontier is not None]
-    if not scored:
-        return None
-    return {
-        "format": FRONTIER_LOG_FORMAT,
-        "at": snapshot.taken_at,
-        "t_s": snapshot.taken_at - session_start(snapshot),
-        "metric": policy.metric,
-        "scorer": FRONTIER_V1_LABEL,
-        "window_seconds": policy.window_seconds,
-        "observation_seconds": policy.observation_seconds,
-        "new_branch_floor_pct": policy.new_branch_floor_pct,
-        "branches": [
-            {
-                "branch": row.branch,
-                "tests": row.tests,
-                "commits": row.commits,
-                "gpu_seconds": row.gpu_seconds,
-                "head_value": dict(row.head_value),
-                "frontier": encode(row.frontier),
-            }
-            for row in scored
-        ],
-    }
-
-
 @dataclass(frozen=True)
 class FrontierScoring(ProgressQuery):
-    """The blackboard's progress with frontier scores, against the archived ``history``; ``log`` keeps every round.
+    """The blackboard's progress with frontier scores, against the archived ``history``.
     ``stop_rule`` gives the stop rule each round's stall evidence reads: the playbook's the session plays, which a
     fallback changes; ``None`` for a session that plays none, whose rows carry no stall evidence."""
 
     blackboard: SnapshotQuery
     policy: FrontierPolicy
     history: tuple[SearchTree, ...] = ()
-    log: Path | None = None
     stop_rule: Callable[[], StopRule] | None = None
 
     async def progress(self) -> tuple[BranchProgress, ...]:
         snapshot = await self.blackboard.snapshot()
         rule = self.stop_rule() if self.stop_rule is not None else None
-        rows = score_progress(snapshot, self.history, self.policy, rule)
-        if self.log is not None:
-            policy = paced(self.policy, longest_root_test_seconds(snapshot))
-            line = frontier_log_line(snapshot, rows, policy)
-            if line is not None:
-                self._append(self.log, encode_json(line))
-        return rows
-
-    @staticmethod
-    def _append(path: Path, data: bytes) -> None:
-        # Losing a round of the log costs the record one round; the scheduler's decision must not wait on it.
-        try:
-            # 664 below shared storage: a resumed leg appends to it
-            with os.fdopen(open_shared_append(path, make_parents=True), "ab") as handle:
-                handle.write(data)
-        except OSError as exc:
-            log.warning("could not append the frontier scores to %s: %s", path, exc)
-
-    async def lineage(self) -> LineageView:
-        return (await self.blackboard.snapshot()).lineage
+        return score_progress(snapshot, self.history, self.policy, rule)
 
 
 __all__ = [
     "AMDAHL_COMPONENT",
     "CANDIDATE_COMPONENT",
-    "FRONTIER_LOG_FORMAT",
     "FRONTIER_V1_LABEL",
     "HEADROOM_COMPONENT",
     "MERGED_COMPONENT",
@@ -633,7 +560,6 @@ __all__ = [
     "drawn_for_probation",
     "envelope_hold",
     "enveloped",
-    "frontier_log_line",
     "headroom_pct",
     "is_young",
     "largest_ceiling_pct",

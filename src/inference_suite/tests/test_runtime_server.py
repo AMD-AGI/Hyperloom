@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom_common.env import EnvValueError
 from hyperloom_common.proctree import proc_identity, running
 from hyperloom_common.weight_prefetch import WEIGHT_PREFETCH_ENV
 from inference_suite.contracts import (
@@ -593,11 +594,11 @@ class _Prefetch:
 def calls(monkeypatch) -> list[str]:
     seen: list[str] = []
 
-    def start(model_path, environ):
-        assert environ is os.environ, "the round's own environment, where the sandbox's switch is"
+    def start(model_path):
         seen.append(f"start {model_path}")
         return _Prefetch(seen)
 
+    monkeypatch.setenv(WEIGHT_PREFETCH_ENV, "1")
     monkeypatch.setattr(server, "start_weight_prefetch", start)
     return seen
 
@@ -642,6 +643,17 @@ def test_a_prefetch_that_is_on_leaves_what_it_did_in_the_run_dir(tmp_path, monke
     assert record["model_dir"] == config.server.model_path
     assert record["skipped"] and record["read_bytes"] == 0 and record["unreadable"] == 0
     assert record["stopped_by"] == "ready" and record["stopped_at"]
+
+
+def test_a_bad_prefetch_switch_refuses_the_round_before_its_server_starts(tmp_path, monkeypatch) -> None:
+    """A boot round's server outlives the round, so a refusal after the spawn would leave it running unrecorded."""
+    monkeypatch.setenv(WEIGHT_PREFETCH_ENV, "ture")
+    spawned: list[object] = []
+    monkeypatch.setattr(server, "spawn", lambda *args, **kwargs: spawned.append(args))
+    rig = _Rig(tmp_path)
+    with pytest.raises(EnvValueError, match=WEIGHT_PREFETCH_ENV):
+        rig.lifecycle(rig.config("boot", LifecycleMode.BOOT)).acquire()
+    assert spawned == []
 
 
 _LOAD_END_LINE = "[2026-11-28 10:00:00 TP0] Load weight end. elapsed=600.00 s, type=DeepseekV4ForCausalLM"
@@ -705,7 +717,9 @@ def _speculative(rig: _Rig, run: str, tmp_path: Path, architecture: str):
     (model / "config.json").write_text(json.dumps({"architectures": [architecture]}), encoding="utf-8")
     config = rig.config(run)
     config = replace(config, server=replace(config.server, model_path=str(model)))
-    launch = replace(rig.launch, argv=(*rig.launch.argv, "--speculative-algo", "EAGLE", "--speculative-num-steps", "3"))
+    launch = replace(
+        rig.launch, argv=(*rig.launch.argv, "--speculative-algorithm", "EAGLE", "--speculative-num-steps", "3")
+    )
     return rig.lifecycle(config, launch=launch)
 
 
@@ -721,7 +735,8 @@ def stops(monkeypatch, tmp_path) -> list[str]:
                 reason = f"{reason} draft_logged={_DRAFT_END_LINE in log}"
             super().stop(reason)
 
-    monkeypatch.setattr(server, "start_weight_prefetch", lambda model_path, environ: _Watching(seen))
+    monkeypatch.setenv(WEIGHT_PREFETCH_ENV, "1")
+    monkeypatch.setattr(server, "start_weight_prefetch", lambda model_path: _Watching(seen))
     return seen
 
 

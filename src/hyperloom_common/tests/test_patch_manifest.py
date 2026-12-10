@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Contract for ``parse_patch_manifest``: the git header vocabulary it must recognize."""
+"""Contract for ``parse_patch_manifest`` and ``base_blobs``: the git header vocabulary they must recognize."""
 
 import pytest
 
-from hyperloom_common.unified_diff import PatchOp, PatchTarget, parse_patch_manifest
+from hyperloom_common.unified_diff import PatchOp, PatchTarget, base_blobs, parse_patch_manifest
 
 WRITE = PatchOp.WRITE
 DELETE = PatchOp.DELETE
@@ -166,3 +166,18 @@ def test_unusable_patch_is_rejected(patch, message):
     """A section naming no real path cannot be applied or reverted, so it raises rather than resolving to nothing."""
     with pytest.raises(ValueError, match=message):
         parse_patch_manifest(patch)
+
+
+_HUNK = "@@ -1 +1 @@\n-a\n+b\n"
+
+
+def test_base_blobs_names_the_old_blob_of_each_file_a_git_diff_rewrites():
+    full = "1" * 40
+    patch = (
+        "From: someone\nindex 9999999..8888888 is prose, not a header\n\n"
+        f"diff --git a/one.py b/one.py\nindex 0a1b2c3..4d5e6f7 100644\n--- a/one.py\n+++ b/one.py\n{_HUNK}"
+        f"diff --git a/two.py b/two.py\nold mode 100644\nnew mode 100755\nindex {full}..{'2' * 40}\n"
+        f"--- a/two.py\n+++ b/two.py\n{_HUNK}"
+    )
+
+    assert base_blobs(patch) == {"b/one.py": "0a1b2c3", "b/two.py": full}

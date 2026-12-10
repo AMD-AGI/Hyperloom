@@ -80,11 +80,6 @@ def _emit(report: CeilingReport, *, source: str, report_path: Path | None) -> No
         ),
         click.option("--agent-model", default="", help="Agent model. Falls back to the provider default."),
         click.option("--agent-timeout-sec", default=3600, type=int, help="Wall-clock budget for the analyst session"),
-        click.option(
-            "--agent-sandbox-mode",
-            default=None,
-            help="Provider sandbox mode. Defaults to FORGE_AGENT_SANDBOX_MODE, as for every other command.",
-        ),
     ),
     click.option("--run-timeout-sec", default=1800, type=int, help="Wall-clock budget for each measurement subprocess"),
 )

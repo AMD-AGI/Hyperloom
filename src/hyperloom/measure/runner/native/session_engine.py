@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""What :mod:`hyperloom.inference_optimizer.native_builds` asks for a session's builds: a single-branch session's
+"""What :mod:`hyperloom.frameworks.native_builds` asks for a session's builds: a single-branch session's
 native builds (:mod:`~hyperloom.measure.runner.native.session_builds`) and the option list it keeps of the server it
 built (:mod:`~hyperloom.measure.runner.native.session_options`).
 

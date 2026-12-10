@@ -7,11 +7,9 @@ Returns ``(system_prompt, user_prompt)``: the system prompt carries the
 immutable contract (identity / output protocol / iron rules) so the
 backend can cache it across specialists; the user prompt carries per-task
 context (hardware / gap / KB / recipe / PR / source hint). Most sections
-render a ``(none)`` placeholder when empty; the execution-budget and
-PD-disaggregation sections are omitted entirely. Not pure: the PD section
-reads multi-node state (env + on-disk ``multi_node_state.json``) and the
-enablement section builds the enablement mandate, which probes framework
-source roots on disk.
+render a ``(none)`` placeholder when empty; the execution-budget section
+is omitted entirely. Not pure: the enablement section builds the
+enablement mandate, which probes framework source roots on disk.
 """
 
 from __future__ import annotations
@@ -22,7 +20,7 @@ from typing import Any
 
 from hyperloom_common.coerce import first_text
 from hyperloom.common.prompt_safety import defang_prompt_structure
-from hyperloom.inference_optimizer.framework_registry import python_package
+from hyperloom.frameworks.framework_registry import python_package
 from .native_server_blocks import carries_timing_lines, native_server_blocks
 from .served_package_blocks import served_package_blocks
 from .roofline_evidence_section import roofline_evidence_section
@@ -35,11 +33,14 @@ from .proposal_schemas import (
 from .specialist_focus import _DOMAIN_FOCUS_TEMPLATES
 from .specialist_prompt_text import (
     IDENTITY_MANDATE_LINES,
+    ENABLEMENT_LAUNCH_CONFIG_ONLY_LINES,
+    KEPT_LAUNCH_CONFIG_ONLY_ROW,
+    KEPT_PROPOSALS_ONLY_ROW,
     ORCHESTRATOR_CHANNEL_LINES,
     PATCH_FIELD_LINES,
     PROPOSAL_SET_RULES,
 )
-from ..measurement.runtime_findings import CORRECTNESS_FIX_MAX_DROP_PCT, CORRECTNESS_FIX_RULES
+from hyperloom.rounds.runtime_findings import CORRECTNESS_FIX_MAX_DROP_PCT, CORRECTNESS_FIX_RULES
 from .bridge_switch_rule import bridge_switch_rule
 
 from ..specialists.domains import domain_for_tag
@@ -123,7 +124,7 @@ _THROUGHPUT_AUTHORING_DOMAINS = frozenset(
 
 def _source_patch_altitude_block(inp: SpecialistPromptInputs) -> list[str]:
     """Where the durable wins are, for a throughput dispatch that may author code."""
-    if not (_authors_patches(inp) and inp.domain.key in _THROUGHPUT_AUTHORING_DOMAINS):
+    if not (_authors_patches(inp) and inp.domain.key in _THROUGHPUT_AUTHORING_DOMAINS) or inp.no_source_changes:
         return []
     return [
         "",
@@ -290,13 +291,15 @@ def _gpu_autonomy_block(inp: SpecialistPromptInputs) -> list[str]:
         + "not a requirement.",
         "",
         "Optional helper: a ``rebench`` convenience runs the gate's own "
-        + "inference_suite round on your leased cards, so you can get numbers "
-        + "directly comparable to the ``integrate_patch`` gate in one call:",
+        + "inference_suite rounds on your leased cards, so you can get numbers "
+        + "directly comparable to the ``integrate_patch`` gate in one call. As "
+        + "the gate does, it discards a first bench and reports the second, "
+        + "measured on the same server:",
         "    python -m hyperloom.orchestrator.specialists.rebench \\",
         "        [--config <point.yaml>] --output ./scratch/rebench " + "[--extra-args '<server args>']",
-        "  It prints a JSON result with ``output_throughput``. It is OPTIONAL "
-        + "— you may instead write your own bench/autotune script. Throughput "
-        + "does NOT have to come from rebench.",
+        "  It prints a JSON result with ``output_throughput`` and takes about "
+        + "two benchmark passes. It is OPTIONAL — you may instead write your own "
+        + "bench/autotune script. Throughput does NOT have to come from rebench.",
     ]
 
 
@@ -381,6 +384,13 @@ def _cross_domain_block(inp: SpecialistPromptInputs) -> list[str]:
     ]
 
 
+def _mandate_kept_row(inp: SpecialistPromptInputs) -> list[str]:
+    """What a ``--no-source-changes`` session keeps, as the dispatch delivers it: patches or proposals only."""
+    if not inp.no_source_changes:
+        return []
+    return [KEPT_LAUNCH_CONFIG_ONLY_ROW if _authors_patches(inp) else KEPT_PROPOSALS_ONLY_ROW]
+
+
 # Section 0 — Mandate (deliverable contract + run status)
 def _section_mandate(inp: SpecialistPromptInputs) -> list[str]:
     """Render §0: deliverable contract, run status, and task-kind brief."""
@@ -404,6 +414,7 @@ def _section_mandate(inp: SpecialistPromptInputs) -> list[str]:
     ]
     if anchor:
         rows.append(f"- anchor: `{anchor}`")
+    rows.extend(_mandate_kept_row(inp))
     rows.extend(_mandate_run_status(inp))
 
     rows.extend(
@@ -454,7 +465,7 @@ def _section_mandate(inp: SpecialistPromptInputs) -> list[str]:
 
 def _mandate_run_status(inp: SpecialistPromptInputs) -> list[str]:
     """Render §0's read-only run status; empty until a baseline or a KEEP threshold exists."""
-    from hyperloom.inference_optimizer.framework_registry import format_primary_metric
+    from hyperloom.frameworks.framework_registry import format_primary_metric
 
     if not (inp.baseline_tput > 0 or inp.keep_threshold_pct > 0):
         return []
@@ -744,9 +755,9 @@ def _section_iron_rules(inp: SpecialistPromptInputs) -> list[str]:
         *integration_rule,
         "3. Only ``specialist_done``, ``send_message``, and ``alert`` are accepted intents; all others are dropped.",
         "4. End with exactly one ``specialist_done`` exit signal.",
-        f"5. Use ``{workspace}/`` for ALL writes. It and ``SESSION_DIR`` are the",
-        "   only directories the dispatcher hands you to write; the source trees",
-        "   are yours to read.",
+        f"5. Use ``{workspace}/`` for ALL writes. It and ``SESSION_DIR`` are the only directories the dispatcher",
+        "   hands you to write; the source trees are yours to read. Keep your own probe scripts, logs and any",
+        "   server you start under ``scratch/`` there: that folder is never part of what you deliver.",
         "6. On tool error or no useful action left, emit",
         "   ``specialist_done{proposal_set=[], summary='<why>'}``.",
         f"7. {BASH_KILL_SAFETY_PREAMBLE}",
@@ -784,6 +795,7 @@ def _section_enablement_playbook(inp: SpecialistPromptInputs) -> list[str]:
     )
     rows = ["## 1b. ENABLEMENT PLAYBOOK", ""]
     rows.extend(mandate.splitlines())
+    rows.extend(ENABLEMENT_LAUNCH_CONFIG_ONLY_LINES if inp.no_source_changes else ())
     acc_cfg = inp.enablement_accepted_config or {}
     acc_envs = {str(k): str(v) for k, v in (acc_cfg.get("extra_envs") or {}).items()}
     acc_args = str(acc_cfg.get("extra_server_args") or "").strip()
@@ -800,62 +812,13 @@ def _section_enablement_playbook(inp: SpecialistPromptInputs) -> list[str]:
     return rows
 
 
-# Section 1a — PD-disaggregation
-def _section_pd_disaggregation(inp: SpecialistPromptInputs) -> list[str]:
-    """§1a — PD-disaggregation context (omitted unless pd_mode==disaggregated).
-
-    Surfaces the prefill/decode split so the specialist targets each role's
-    distinct bottleneck (prefill: compute / TTFT; decode: memory-bandwidth /
-    TPOT) and the KV-transfer path, instead of treating the server as one pool.
-    Reads the multi-node state directly; returns ``[]`` on the single-node /
-    aggregated paths so the section is dropped.
-
-    Args:
-        inp (SpecialistPromptInputs): The assembled prompt inputs (unused; the
-            PD topology is read from multi-node state).
-
-    Returns:
-        list[str]: The PD-disaggregation section lines, or ``[]`` when not
-        disaggregated.
-    """
-    from hyperloom.orchestrator.actions.executors._multi_node_env import (
-        pd_topology_from_state,
-    )
-
-    pd = pd_topology_from_state()
-    if not pd:
-        return []
-    tb = pd.get("transfer_backend") or "the KV transfer backend"
-    return [
-        "## 1a. PD-DISAGGREGATION (prefill/decode separated)",
-        "",
-        "This deployment runs **prefill/decode disaggregation**: prefill and "
-        "decode execute on SEPARATE GPU nodes, exchanging KV cache via "
-        f"`{tb}`. Optimize each role for its OWN bottleneck — do NOT treat the "
-        "server as a single pool:",
-        "",
-        f"- **Prefill** ({pd.get('prefill_nodes')} node(s), tp={pd.get('prefill_tp')}, "
-        f"ep={pd.get('prefill_ep')}): compute-bound; drives **TTFT**. Levers: "
-        "chunked-prefill size, attention backend for long ISL, MoE dispatch, "
-        "prefill token/batch budget.",
-        f"- **Decode** ({pd.get('decode_nodes')} node(s), tp={pd.get('decode_tp')}, "
-        f"ep={pd.get('decode_ep')}): memory-bandwidth-bound; drives **TPOT/ITL**. "
-        "Levers: KV-cache / mem-fraction, max-running-requests, dp-attention, "
-        "decode MoE a2a backend.",
-        f"- **KV transfer** (`{tb}`): watch bootstrap / transfer stalls; RDMA/IB "
-        "device selection affects decode start latency.",
-        "- **Balance**: tune the prefill:decode node/TP ratio to the workload shape "
-        + "— a saturated role caps end-to-end throughput.",
-    ]
-
-
 # Top-level assembler
 def build_specialist_prompts(inp: SpecialistPromptInputs) -> tuple[str, str]:
     """Assemble the full specialist prompt from its section builders.
 
     The system prompt carries the immutable contract (identity, output
     protocol, iron rules) and the user prompt carries the per-task context
-    (hardware, optional PD-disaggregation, execution budget, gap, KB,
+    (hardware, execution budget, gap, KB,
     roofline, recipe, lessons, pitfalls, PR feed, source hint and
     orchestration notes). The split lets the LLM backend cache the system
     prompt across specialists.
@@ -880,7 +843,6 @@ def build_specialist_prompts(inp: SpecialistPromptInputs) -> tuple[str, str]:
         user_sections = [
             _section_mandate(inp),
             _section_hardware(inp),
-            _section_pd_disaggregation(inp),  # § 1a (omitted unless disaggregated)
             _section_execution_budget(inp),  # omitted when no budget
             _section_gap(inp),
             _section_enablement_playbook(inp),  # § 1b (mandate + ladder book)
@@ -893,7 +855,6 @@ def build_specialist_prompts(inp: SpecialistPromptInputs) -> tuple[str, str]:
         user_sections = [
             _section_mandate(inp),
             _section_hardware(inp),
-            _section_pd_disaggregation(inp),
             _section_execution_budget(inp),
             _section_gap(inp),
             _section_experience_kb(inp),
@@ -904,7 +865,6 @@ def build_specialist_prompts(inp: SpecialistPromptInputs) -> tuple[str, str]:
         user_sections = [
             _section_mandate(inp),
             _section_hardware(inp),
-            _section_pd_disaggregation(inp),  # § 1a (PD-disaggregation; omitted unless disaggregated)
             _section_execution_budget(inp),  # omitted when no budget
             _section_gap(inp),
             _section_kb_context(inp),

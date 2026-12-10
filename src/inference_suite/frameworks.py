@@ -120,9 +120,14 @@ class ContextLengthFlag:
 
     aliases: tuple[str, ...]
 
+    @property
+    def names(self) -> frozenset[str]:
+        """The canonical names of every spelling: one option, so the last copy under any of them is the one served."""
+        return frozenset(map(canonical_flag_name, self.aliases))
+
     def value(self, args: Sequence[str]) -> str | None:
         """The context ``args`` set last, as they spell it; ``None`` when they set none."""
-        return last_alias_value(argv_flag_occurrences(args), frozenset(map(canonical_flag_name, self.aliases)))
+        return last_alias_value(argv_flag_occurrences(args), self.names)
 
 
 @dataclass(frozen=True)
@@ -318,6 +323,8 @@ class FrameworkFacts:
     ``crash_dump_env`` is the switch, on unless set to ``0``, with which a crashing server has its workers write GPU
     core dumps and waits for them before it exits; ``None`` when it has none.
     ``tensor_parallel`` is every spelling of the TP size option, the first the one written; empty when it has none.
+    ``published_prefixes`` are the prefixes of an option its project publishes launches with, each listed among that
+    option's spellings here; its parser takes any unambiguous prefix, and a launch is refused every other one.
     ``allocated_flags`` are the options a launcher sets on each worker beside the runner's guard (ports it allocates,
     the node's rank and rendezvous), which the runner owns as well. ``profiler`` is ``None`` when the server has no
     profiler a round turns on. ``adaptive_verification`` is whether its speculative config can turn on adaptive
@@ -336,6 +343,8 @@ class FrameworkFacts:
     and whose ``name`` it answers to (a Loom deployment document referencing the card, which sets deployment options
     such as ``pending_requests``); ``None`` when there is none. ``prepare_status`` is where a server that stays up when
     it cannot prepare its model says so; ``None`` when such a server exits instead.
+    ``aliased_options`` holds the other options the server takes under more than one spelling, each by every
+    spelling.
     """
 
     kind: FrameworkKind
@@ -351,6 +360,7 @@ class FrameworkFacts:
     request_slots: RequestSlotsFlag | None = None
     crash_dump_env: str | None = None
     tensor_parallel: tuple[str, ...] = ()
+    published_prefixes: tuple[str, ...] = ()
     allocated_flags: tuple[str, ...] = ()
     profiler: ServerProfiler | None = None
     adaptive_verification: bool = False
@@ -365,6 +375,7 @@ class FrameworkFacts:
     model_card: str | None = None
     model_document: str | None = None
     prepare_status: PrepareStatus | None = None
+    aliased_options: tuple[tuple[str, ...], ...] = ()
 
     def _document(self, model_path: str) -> Path | None:
         """The model document of the directory at ``model_path``, ``None`` when the framework or directory has none."""
@@ -386,6 +397,27 @@ class FrameworkFacts:
         if document is not None:
             return _json_name(document, ("name",), "a model document")
         return _json_name(Path(model_path) / self.model_card, ("model", "id"), "a model card")
+
+    def round_flags(self) -> tuple[str, ...]:
+        """The flags the runner owns on a round, which no layer may set: the guard's, which every round sets, and the
+        metrics flag, which a round sets when it scrapes ``/metrics``."""
+        guarded = self.server_flags.guarded() if self.server_flags is not None else ()
+        return (*guarded, *((self.metrics_flag,) if self.metrics_flag else ()))
+
+    def options(self) -> tuple[tuple[str, ...], ...]:
+        """Each server option these facts name, by every spelling of it: the server options the pin rule knows."""
+        flags = self.server_flags
+        context = () if flags is None else (flags.context_length.aliases,)
+        owned = (*self.round_flags(), *self.allocated_flags)
+        named = (*context, *((flag,) for flag in owned))
+        spelled: tuple[ExpertParallelFlag | DataParallelFlag | RequestSlotsFlag | None, ...] = (
+            self.expert_parallel,
+            self.data_parallel,
+            self.request_slots,
+        )
+        tensor_parallel = (self.tensor_parallel,) if self.tensor_parallel else ()
+        aliased = (*tensor_parallel, *(fact.aliases for fact in spelled if fact is not None), *self.aliased_options)
+        return (*named, *aliased)
 
     def served_model(self, model_path: str) -> str:
         """What the server's model flag names for the model at ``model_path``: its model document when it holds one,
@@ -509,6 +541,32 @@ SGLANG_PROFILER_DIR_ENV = "SGLANG_TORCH_PROFILER_DIR"
 _SGLANG_SERVER_MODULE = "sglang.launch_server"
 #: The section of each model loom-serve's ``/v1/status`` lists that reports its preparation.
 _LOOM_STATUS_SECTION = "loom"
+#: vLLM's other short spellings, read from vLLM 0.33.0's serve parser (``-tp``, ``-dp`` and ``-ep`` are its facts'),
+#: and the ``-O`` its parser rewrites to ``--optimization-level``. One a version lacks is harmless: that version refuses
+#: the flag, and the pin rule only refuses more.
+_VLLM_ALIASED_OPTIONS = (
+    ("--pipeline-parallel-size", "-pp"),
+    ("--decode-context-parallel-size", "-dcp"),
+    ("--prefill-context-parallel-size", "-pcp"),
+    ("--data-parallel-rank", "-dpn"),
+    ("--data-parallel-start-rank", "-dpr"),
+    ("--data-parallel-size-local", "-dpl"),
+    ("--data-parallel-address", "-dpa"),
+    ("--data-parallel-rpc-port", "-dpp"),
+    ("--data-parallel-backend", "-dpb"),
+    ("--data-parallel-hybrid-lb", "-dph"),
+    ("--data-parallel-external-lb", "-dpe"),
+    ("--data-parallel-multi-port-external-lb", "-dpm"),
+    ("--nnodes", "-n"),
+    ("--node-rank", "-r"),
+    ("--quantization", "-q"),
+    ("--speculative-config", "-sc"),
+    ("--diffusion-config", "-dc"),
+    ("--compilation-config", "-cc"),
+    ("--attention-config", "-ac"),
+    ("--api-server-count", "-asc"),
+    ("--optimization-level", "-O"),
+)
 
 _FACTS: dict[Framework, FrameworkFacts] = {
     Framework.SGLANG: FrameworkFacts(
@@ -533,6 +591,7 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         # Its crash handler waits 60 s for the dumps (``SGLANG_CUDA_COREDUMP_BEFORE_CRASH_WAIT_SECS``).
         crash_dump_env="SGLANG_CUDA_COREDUMP_BEFORE_CRASH",
         tensor_parallel=(_TENSOR_PARALLEL_SIZE, "--tp-size", "--tp"),
+        published_prefixes=("--tp",),
         allocated_flags=("--nccl-port", "--grpc-http-sidecar-port", "--smg-http-sidecar-port"),
         profiler=ServerProfiler(
             dir_env=SGLANG_PROFILER_DIR_ENV,
@@ -571,6 +630,7 @@ _FACTS: dict[Framework, FrameworkFacts] = {
             frontend="vllm", unported=frozenset({"connector"}), json_args=frozenset({"kv-transfer-config"})
         ),
         agentx=True,
+        aliased_options=_VLLM_ALIASED_OPTIONS,
     ),
     Framework.ATOM: FrameworkFacts(
         kind=FrameworkKind.SERVING,
