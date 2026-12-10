@@ -28,6 +28,7 @@ from hyperloom_common.llm.llm_config import (
     resolve_forge_llm_model,
 )
 from hyperloom_common.llm.llm_headers import parse_custom_headers
+from hyperloom.host_setup import ASSETS_DIR
 from hyperloom.inference_optimizer import cli
 from hyperloom.common.preflight import credentials as cli_credentials
 from hyperloom.inference_optimizer.cli import framework_probe as cli_framework_probe
@@ -210,7 +211,7 @@ def test_dotenv_model_reaches_every_backend(monkeypatch, tmp_path, backend):
 @pytest.fixture
 def credential_emitter():
     """Read the production emitter without running the installer or sourcing its output."""
-    script = Path(cli_preflight.__file__).resolve().parents[1] / "assets" / "install_kernel_tools.sh"
+    script = ASSETS_DIR / "install_kernel_tools.sh"
     source = script.read_text(encoding="utf-8")
     match = re.search(r"^  _emit_credential_fallback\(\) \{\n.*?^  \}", source, re.MULTILINE | re.DOTALL)
     assert match, "production credential emitter not found"

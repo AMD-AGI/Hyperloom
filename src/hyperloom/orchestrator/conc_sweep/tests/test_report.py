@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import VariantResult
+from hyperloom.rounds.grid.grid_runner import VariantResult
 from hyperloom.orchestrator.conc_sweep.report import (
     RAW_FILE,
     ArmCurves,
@@ -21,7 +21,7 @@ from hyperloom.orchestrator.conc_sweep.report import (
     point_from_variant,
     write_report,
 )
-from hyperloom.inference_optimizer.roofline_model_meta import ModelMeta
+from hyperloom.roofline.roofline_model_meta import ModelMeta
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, publish_card
 from hyperloom_common.gpu_card import SESSION_CARD_ENV

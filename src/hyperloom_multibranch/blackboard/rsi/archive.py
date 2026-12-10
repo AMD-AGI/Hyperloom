@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 import os
 import re
 from collections import defaultdict
@@ -62,6 +61,8 @@ log = logging.getLogger(__name__)
 TREE_FORMAT = "multibranch.search-tree.v1"
 SOURCE_BLACKBOARD = "multibranch-notebook"
 ARCHIVE_ENV = "HYPERLOOM_RSI_ARCHIVE"
+#: The archive of a session measured on this machine's cards, in its workspace, where :data:`ARCHIVE_ENV` names none.
+LOCAL_ARCHIVE_DIR = "rsi-archive"
 #: The time the archive is read as of, for sessions run as repeats or as pairs. Lessons and playbooks are read by
 #: when they were written, a tree by its nominal end, its session's start plus its budget, not by when CLOSE wrote
 #: it: a tree that ended by this time and that CLOSE writes after it is read by a session that loads the archive
@@ -155,66 +156,16 @@ class TreeBranch:
         return self.name != INTEGRATION_BRANCH and self.driver is BranchDriver.SPECIALIST
 
     @property
-    def spent_times(self) -> tuple[float, ...]:
-        """When the branch's tests were measured; their request times in a tree archived before that was kept."""
+    def own_commits(self) -> tuple[TreeCommit, ...]:
+        """The commits the branch made itself that did not fail to merge."""
 
-        return self.measured_times if self.measured_times is not None else self.test_times
-
-    def judged_by(self, t_s: float) -> int | None:
-        """How many of the branch's tests were judged by ``t_s``; ``None`` in a tree archived before that was kept."""
-
-        return None if self.judged_times is None else sum(1 for when in self.judged_times if when <= t_s)
-
-    def ended_by(self, t_s: float) -> int | None:
-        """How many of the branch's explore tests had a result by ``t_s``; ``None`` in a tree archived before that was
-        kept."""
-
-        return None if self.ended_times is None else sum(1 for when in self.ended_times if when <= t_s)
-
-    def settled_by(self, t_s: float) -> int | None:
-        """How many of the branch's explore tests had succeeded and been judged by ``t_s``; ``None`` in a tree
-        archived before that was kept."""
-
-        return None if self.settled_times is None else sum(1 for when in self.settled_times if when <= t_s)
+        return tuple(c for c in self.commits if c.origin is CommitOrigin.COMMIT and not c.merge_failed)
 
     def gain_at(self, t_s: float) -> float:
         """The cumulative gain of the branch's latest commit at ``t_s``, or the gain it forked at."""
 
         landed = [commit.gain_pct for commit in self.commits if commit.t_s <= t_s]
         return landed[-1] if landed else self.fork_gain_pct
-
-    @property
-    def final_gain_pct(self) -> float:
-        return self.gain_at(math.inf)
-
-    def tests_by(self, t_s: float) -> int:
-        return sum(1 for when in self.test_times if when <= t_s)
-
-    def as_of(self, t_s: float) -> TreeBranch:
-        """The branch as it stood at ``t_s``: its commits and tests by then, open unless it had stopped by then.
-
-        The GPU time is the share of the branch's tests requested by then, the archive keeping only the total; the
-        directions, which the archive does not date, are left out.
-        """
-
-        tests = tuple(when for when in self.test_times if when <= t_s)
-        return replace(
-            self,
-            closed_s=self.closed_s if self.closed_s is not None and self.closed_s <= t_s else None,
-            gpu_seconds=self.gpu_seconds * len(tests) / len(self.test_times) if self.test_times else 0.0,
-            commits=tuple(commit for commit in self.commits if commit.t_s <= t_s),
-            test_times=tests,
-            directions=(),
-            measured_times=_by(self.measured_times, t_s),
-            judged_times=_by(self.judged_times, t_s),
-            ended_times=_by(self.ended_times, t_s),
-            settled_times=_by(self.settled_times, t_s),
-            probations=tuple(item for item in self.probations if item.t_s <= t_s),
-        )
-
-
-def _by(times: tuple[float, ...] | None, t_s: float) -> tuple[float, ...] | None:
-    return None if times is None else tuple(when for when in times if when <= t_s)
 
 
 @dataclass(frozen=True)
@@ -254,14 +205,6 @@ class SearchTree:
     roofline_ceiling_pct: float | None = None
     longest_root_test_seconds: float | None = None
     started_at: float | None = None
-
-    def as_of(self, t_s: float) -> SearchTree:
-        """The tree as it stood at ``t_s`` on its clock: the branches opened by then, each as of then, and the best
-        gain reached by then."""
-
-        branches = tuple(branch.as_of(t_s) for branch in self.branches if branch.opened_s <= t_s)
-        reached = (commit.gain_pct for branch in branches for commit in branch.commits)
-        return replace(self, branches=branches, final_gain_pct=max(reached, default=0.0))
 
 
 def tree_document(tree: SearchTree) -> dict[str, object]:
@@ -336,7 +279,7 @@ def _judged_times(records: Sequence[TestRecord], start: float) -> tuple[float, .
 
 
 def _ended_times(records: Sequence[TestRecord], start: float) -> tuple[float, ...]:
-    """When the explore tests got a result, whatever its validity: what the judge's grace counts."""
+    """When the explore tests got a result, whatever its validity: what the trend window reaches back over."""
 
     return tuple(
         sorted(
@@ -559,6 +502,18 @@ def as_of_from_env(env: Mapping[str, str] | None = None) -> float | None:
         return datetime.fromisoformat(raw).timestamp()
 
 
+def _archive_variable(env: Mapping[str, str] | None) -> str:
+    return str((os.environ if env is None else env).get(ARCHIVE_ENV) or "").strip()
+
+
+def named_archive(env: Mapping[str, str]) -> str | None:
+    """The directory :data:`ARCHIVE_ENV` names, absolute, as a session's manifest records it for the legs that take
+    the session up again; ``None`` when it names none."""
+
+    root = _archive_variable(env)
+    return str(Path(root).absolute()) if root else None
+
+
 class TreeArchive:
     """The shared folder of archived search trees; with ``as_of``, only the trees of sessions whose budget ran out by
     then, whenever CLOSE wrote them (:data:`AS_OF_ENV`). Every archive beside it, the lesson pool and the playbook
@@ -573,7 +528,7 @@ class TreeArchive:
         """The archive :data:`ARCHIVE_ENV` names, read as of the time :data:`AS_OF_ENV` names; ``None`` when it names
         none."""
 
-        root = str((os.environ if env is None else env).get(ARCHIVE_ENV) or "").strip()
+        root = _archive_variable(env)
         return cls(Path(root), as_of_from_env(env)) if root else None
 
     @classmethod
@@ -686,6 +641,7 @@ __all__ = [
     "AS_OF_ENV",
     "NO_ARCHIVE",
     "ARCHIVE_ENV",
+    "LOCAL_ARCHIVE_DIR",
     "SINGLE_HOST",
     "SKIPPED",
     "SOURCE_BLACKBOARD",
@@ -703,6 +659,7 @@ __all__ = [
     "archive_session",
     "as_of_from_env",
     "longest_root_test_seconds",
+    "named_archive",
     "session_start",
     "tree_document",
     "tree_from_document",

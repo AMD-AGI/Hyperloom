@@ -27,6 +27,7 @@ def _begin_install_event(args: argparse.Namespace | None) -> dict[str, Any]:
         "ext": {
             "run_kind": "resume" if bool(getattr(args, "resume_from", None)) else "fresh",
             "hard_fail_step_id": None,
+            "failure": None,
             "runtime_snapshot": {},
             "steps": [],
         },
@@ -68,18 +69,22 @@ def _fail_install_step(
     category: str,
     exc: BaseException,
 ) -> None:
+    from ..breakdown.recorder.event_fields import failure_row
+
     failure_fields: dict[str, Any] = {}
     if isinstance(exc, SystemExit):
         failure_fields["detail"] = {"exit_code": exc.code}
+    message = str(exc) or type(exc).__name__
     _record_install_step(
         event,
-        InstallStep(step_id, category, "failed", message=str(exc) or type(exc).__name__),
+        InstallStep(step_id, category, "failed", message=message),
         error_class=type(exc).__name__,
         **failure_fields,
     )
     event["status"] = "failed"
     event["end_time"] = now_iso(timespec="seconds")
     event["ext"]["hard_fail_step_id"] = step_id
+    event["ext"]["failure"] = failure_row(stage=step_id, exc=exc, message=message)
 
 
 def _mark_pending_install_event_failed(
@@ -129,10 +134,12 @@ def _run_install_step(
 
 def _persist_install_event(args: argparse.Namespace | None, session_dir: Path) -> None:
     """Persist the pre-session install trace without changing launch behavior."""
-    from ..session.sbd_v6 import persist_pending_install_event, record_write_warning
+    from ..breakdown.recorder.event_timeline import preflight_envelope
+    from ..session.sbd_v6 import pending_install_event, record_write_warning, write_timeline_event_at
 
     try:
-        path = persist_pending_install_event(args, session_dir)
+        event = pending_install_event(args)
+        path = None if event is None else write_timeline_event_at(session_dir, preflight_envelope(event))
     except (OSError, ValueError, TypeError) as exc:
         log.warning("failed to persist SBD V6 install event", exc_info=True)
         if not record_write_warning(session_dir, component="install.event", exc=exc):

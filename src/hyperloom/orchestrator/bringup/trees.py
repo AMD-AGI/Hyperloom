@@ -15,10 +15,10 @@ from typing import Any
 
 from hyperloom_common.git_safety import repo_root, safe_directory_args
 from hyperloom_common.io import SHARED, JsonFormat, atomic_write_json
-from hyperloom.inference_optimizer.session import paths as session_paths
+from hyperloom.common import workspace
 from hyperloom.inference_optimizer.session import session_paths as session_layout
 from hyperloom.inference_optimizer.session.session_paths import BRINGUP_SEGMENT
-from hyperloom.inference_optimizer.framework_paths import resolve_kernel_search_roots
+from hyperloom.frameworks.framework_paths import resolve_kernel_search_roots
 
 #: Seconds allowed for the commit probe run against a candidate tree.
 _GIT_TIMEOUT_SEC = 10.0
@@ -167,7 +167,7 @@ def trees_path(session_dir: Path | None = None) -> Path:
     Args:
         session_dir: Session root; defaults to the current session.
     """
-    sd = session_dir if session_dir is not None else session_paths.session_dir()
+    sd = session_dir if session_dir is not None else workspace.session_dir()
     return session_layout.reports_dir(sd) / BRINGUP_SEGMENT / "trees.json"
 
 

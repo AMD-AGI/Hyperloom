@@ -24,9 +24,9 @@ fills dotenv gaps without replacing existing non-empty exports.
 ```bash
 set -e
 export REPO_ROOT="$(pwd -P)"
-INSTALL_SH="${REPO_ROOT}/hyperloom/inference_optimizer/assets/install.sh"
+INSTALL_SH="${REPO_ROOT}/hyperloom/host_setup/assets/install.sh"
 if [ ! -f "$INSTALL_SH" ]; then
-  INSTALL_SH="${REPO_ROOT}/src/hyperloom/inference_optimizer/assets/install.sh"
+  INSTALL_SH="${REPO_ROOT}/src/hyperloom/host_setup/assets/install.sh"
 fi
 . "${INSTALL_SH%/*}/runtime_env.sh"
 load_dotenv_no_clobber
@@ -59,7 +59,7 @@ skip the user-approval step (#1314).
 
 Suggested Docker images:
 
-- `vllm`: `docker.io/vllm/vllm-openai-rocm:v0.34.0-rocm100`
+- `vllm`: `docker.io/vllm/vllm-openai-rocm:v0.35.0-rocm101`
 - `sglang` MI300X: `docker.io/lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206`
 - `sglang` MI355X: `docker.io/lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261206`
 - `atom`: see [ATOM Docker container](#atom-docker-container)
@@ -278,9 +278,9 @@ Python isolation without a new shell.
 ```bash
 set -e
 export REPO_ROOT="$(pwd -P)"
-INSTALL_SH="${REPO_ROOT}/hyperloom/inference_optimizer/assets/install.sh"
+INSTALL_SH="${REPO_ROOT}/hyperloom/host_setup/assets/install.sh"
 if [ ! -f "$INSTALL_SH" ]; then
-  INSTALL_SH="${REPO_ROOT}/src/hyperloom/inference_optimizer/assets/install.sh"
+  INSTALL_SH="${REPO_ROOT}/src/hyperloom/host_setup/assets/install.sh"
 fi
 . "${INSTALL_SH%/*}/runtime_env.sh"
 load_dotenv_no_clobber

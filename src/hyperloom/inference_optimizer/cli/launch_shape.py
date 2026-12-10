@@ -21,10 +21,10 @@ from hyperloom.common.workload_defaults import (
     DEFAULT_EP,
     DEFAULT_PRECISION,
 )
-from ..model_config_utils import detect_checkpoint_precision
+from hyperloom.model_facts.model_config_utils import detect_checkpoint_precision
 from .bootstrap import parse_operator_extra_env
 from .model_gate import (
-    _load_model_max_position_embeddings,
+    load_model_max_position_embeddings,
     _resolve_max_model_len,
 )
 from .parser import _positive_int_arg
@@ -71,7 +71,7 @@ def resolve_run_max_model_len(model: str, isl: int, osl: int, *, lengths_from_da
     # here (they default to 1024/1024) and ``ISL+OSL+headroom`` would pin the server at ~6k against traces reaching
     # ~1M tokens -- the corpus would then be silently reduced to whatever fits. A prompt dataset is the same case.
     if lengths_from_data:
-        native = _load_model_max_position_embeddings(model)
+        native = load_model_max_position_embeddings(model)
         if native:
             return int(native), "native-context"
         resolved_later = "The AgentX serving context is resolved from its workload configuration."

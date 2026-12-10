@@ -103,21 +103,21 @@ def test_seed_keeps_the_model_arch_of_an_hf_cache_snapshot_launch(
 
 
 def test_detect_checkpoint_precision_bf16_from_torch_dtype(tmp_path):
-    from hyperloom.inference_optimizer.model_config_utils import detect_checkpoint_precision
+    from hyperloom.model_facts.model_config_utils import detect_checkpoint_precision
 
     (tmp_path / "config.json").write_text('{"torch_dtype": "bfloat16"}', encoding="utf-8")
     assert detect_checkpoint_precision(str(tmp_path)) == "bf16"
 
 
 def test_detect_checkpoint_precision_fp8_from_quant_method(tmp_path):
-    from hyperloom.inference_optimizer.model_config_utils import detect_checkpoint_precision
+    from hyperloom.model_facts.model_config_utils import detect_checkpoint_precision
 
     (tmp_path / "config.json").write_text('{"quantization_config": {"quant_method": "fp8"}}', encoding="utf-8")
     assert detect_checkpoint_precision(str(tmp_path)) == "fp8"
 
 
 def test_detect_checkpoint_precision_fallback_on_missing():
-    from hyperloom.inference_optimizer.model_config_utils import detect_checkpoint_precision
+    from hyperloom.model_facts.model_config_utils import detect_checkpoint_precision
 
     assert detect_checkpoint_precision("/nonexistent/model/path") == ""
     assert detect_checkpoint_precision(None) == ""
@@ -126,8 +126,8 @@ def test_detect_checkpoint_precision_fallback_on_missing():
 def test_detect_checkpoint_precision_propagates_summary_failure(monkeypatch):
     import pytest
 
-    from hyperloom.inference_optimizer import model_config_utils
-    from hyperloom.inference_optimizer.model_config_utils import detect_checkpoint_precision
+    from hyperloom.model_facts import model_config_utils
+    from hyperloom.model_facts.model_config_utils import detect_checkpoint_precision
 
     def summary_fails(_path):
         raise RuntimeError("summary bug")
@@ -139,14 +139,14 @@ def test_detect_checkpoint_precision_propagates_summary_failure(monkeypatch):
 
 
 def test_detect_checkpoint_precision_reads_the_dtype_newer_configs_write(tmp_path):
-    from hyperloom.inference_optimizer.model_config_utils import detect_checkpoint_precision
+    from hyperloom.model_facts.model_config_utils import detect_checkpoint_precision
 
     (tmp_path / "config.json").write_text('{"dtype": "bfloat16"}', encoding="utf-8")
     assert detect_checkpoint_precision(str(tmp_path)) == "bf16"
 
 
 def test_detect_checkpoint_precision_float8_e4m3fn(tmp_path):
-    from hyperloom.inference_optimizer.model_config_utils import detect_checkpoint_precision
+    from hyperloom.model_facts.model_config_utils import detect_checkpoint_precision
 
     (tmp_path / "config.json").write_text('{"torch_dtype": "float8_e4m3fn"}', encoding="utf-8")
     assert detect_checkpoint_precision(str(tmp_path)) == "fp8"

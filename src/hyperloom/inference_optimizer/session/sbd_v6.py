@@ -264,18 +264,9 @@ def pending_install_event(args: Namespace | None) -> dict[str, Any] | None:
     return event if isinstance(event, dict) else None
 
 
-def persist_pending_install_event(args: Namespace | None, session_dir: Path | str) -> Path | None:
-    """Persist the install event once the session directory exists."""
-    event = pending_install_event(args)
-    if event is None:
-        return None
-    return write_timeline_event_at(session_dir, event)
-
-
 __all__ = [
     "SCHEMA_VERSION_V6",
     "pending_install_event",
-    "persist_pending_install_event",
     "read_write_warnings",
     "read_timeline_event_for_update",
     "read_timeline_events",

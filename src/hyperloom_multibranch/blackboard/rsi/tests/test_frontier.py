@@ -59,7 +59,6 @@ from hyperloom_multibranch.blackboard.rsi.frontier import (
     drawn_for_probation,
     envelope_hold,
     enveloped,
-    is_young,
     paced,
     probation_event,
     score_at,
@@ -191,14 +190,6 @@ async def test_the_floor_ends_with_the_judges_grace_at_the_explore_tests_that_su
     assert failed is not None and failed.basis is FrontierBasis.NEW
     assert unjudged is not None and unjudged.basis is FrontierBasis.NEW
     assert settled is not None and settled.basis is FrontierBasis.TREND
-
-
-def test_a_tree_kept_before_settled_tests_counts_its_ended_tests_for_the_floor() -> None:
-    failing = branch("s9", [], ended_times=(0.0,) * SETTLED_TESTS, settled_times=(0.0,))
-    older = branch("s9", [], ended_times=(0.0,) * SETTLED_TESTS)
-
-    assert is_young(failing, 60.0, POLICY)
-    assert not is_young(older, 60.0, POLICY)
 
 
 def test_the_trend_reaches_back_to_the_branchs_last_four_ended_explore_tests() -> None:
@@ -379,14 +370,6 @@ def test_a_stalled_branch_whose_last_test_fell_just_short_of_the_bar_is_a_stop_c
     assert envelope_hold(leading) == STRANDED_HOLD
 
 
-def test_an_archived_branch_without_judged_times_keeps_the_floor_for_one_window_only() -> None:
-    late = WINDOW_SECONDS + 1.0
-
-    assert score_at(branch("s9", []), 60.0, POLICY).basis is FrontierBasis.NEW
-    assert score_at(branch("s9", []), late, POLICY).basis is FrontierBasis.TREND
-    assert score_at(branch("s9", [], judged_times=()), late, POLICY).basis is FrontierBasis.NEW
-
-
 def test_a_candidate_waiting_for_its_confirm_lifts_the_score_to_its_gain_in_points_of_the_baseline(
     snapshot: BlackboardSnapshot,
 ) -> None:
@@ -524,13 +507,12 @@ async def test_the_scoring_is_the_blackboards_progress_query(tmp_path: Path) -> 
     played = {row.branch: row for row in await ruled.progress()}
 
     assert rows["s1"].frontier is not None and rows["s1"].frontier.expected_gain_pct == pytest.approx(4.0)
-    assert (await scoring.lineage()) == (await blackboard.lineage())
     assert STALLED_COMPONENT not in rows["s1"].frontier.components
     assert played["s1"].frontier is not None and STALLED_COMPONENT in played["s1"].frontier.components
 
 
 def test_the_envelope_floors_a_young_branchs_own_trend_lifts_it_to_a_pending_gain_and_caps_it() -> None:
-    young, settled = branch("s9", []), branch("s9", [], ended_times=(0.0,) * SETTLED_TESTS)
+    young, settled = branch("s9", []), branch("s9", [], settled_times=(0.0,) * SETTLED_TESTS)
 
     floored = enveloped(Estimate(-1.0), young, 60.0, POLICY, Readings())
     observed = enveloped(Estimate(0.2, basis=FrontierBasis.OBSERVING), young, 60.0, POLICY, Readings())
@@ -542,4 +524,5 @@ def test_the_envelope_floors_a_young_branchs_own_trend_lifts_it_to_a_pending_gai
     assert (capped.expected_gain_pct, capped.basis) == (2.0, FrontierBasis.HEADROOM)
     assert capped.components == {"pending_pct": 1.0, "headroom_pct": 2.0}
     assert (lifted.expected_gain_pct, lifted.basis) == (1.0, FrontierBasis.PENDING)
-    assert score_at(settled, 60.0, POLICY).scorer == FRONTIER_V1_LABEL
+    scored = score_at(settled, 60.0, POLICY)
+    assert (scored.scorer, scored.basis) == (FRONTIER_V1_LABEL, FrontierBasis.TREND)

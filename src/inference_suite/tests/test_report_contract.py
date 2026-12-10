@@ -12,7 +12,7 @@ from dataclasses import replace
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors.gpu._gpu_metrics import gpu_metrics_from_report
+from hyperloom.rounds.gpu.gpu_metrics import gpu_metrics_from_report
 from inference_suite.contracts import (
     AGENTX_CONTEXT_OVERFLOW,
     FIXED_METRIC_KEYS,
@@ -175,6 +175,7 @@ def test_failed_step_is_a_closed_list() -> None:
         "source_files_changed",
         "flag_unknown",
         "golden_owned_touched",
+        "pinned_arg_changed",
         "port_in_use",
         "gpus_unavailable",
         "server_exited_before_ready",

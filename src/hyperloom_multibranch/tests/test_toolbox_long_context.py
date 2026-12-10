@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.inference_optimizer.framework_registry import FRAMEWORKS
+from hyperloom.frameworks.framework_registry import FRAMEWORKS
 from hyperloom_multibranch.toolbox.long_context import launch_served_context
 
 

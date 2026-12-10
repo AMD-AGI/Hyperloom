@@ -80,14 +80,14 @@ _BLOCKED_VERBS = ("rev-parse", "status", "tag", "show", "clean", "ls-files", "ch
 
 _GUARDED_MODULES = (
     "orchestrator/actions/executors/_kernel_agent_tool.py",
-    "orchestrator/enablement/runtime/targeted_build.py",
+    "build_runtime/targeted_build.py",
     "orchestrator/actions/executors/benchmark_run/warm_patches.py",
 )
 
 
 @pytest.mark.parametrize("relpath", _GUARDED_MODULES)
 def test_no_unguarded_git_call_for_a_blocked_verb(relpath):
-    """These modules build argv themselves instead of using executors/_git.py."""
+    """These modules build argv themselves instead of using rounds/git.py."""
     from pathlib import Path
 
     import hyperloom

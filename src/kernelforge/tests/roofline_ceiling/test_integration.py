@@ -679,7 +679,7 @@ def test_the_library_estimate_writes_nothing_to_stdout(monkeypatch, capsys, tmp_
         inputs=standalone.CeilingInputs(str(tmp_path), (), "driver.py", "", ""),
         output_dir="",
         arch="gfx942",
-        analyst=standalone.AnalystOptions("claude", "", 60, None),
+        analyst=standalone.AnalystOptions("claude", "", 60),
         run_timeout_sec=60,
     )
     prepared = standalone.PreparedCeiling(request, tmp_path, {}, ["true"], [], "workspace-write")

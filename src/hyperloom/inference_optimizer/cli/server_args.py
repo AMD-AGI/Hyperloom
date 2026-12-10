@@ -12,7 +12,7 @@ import shlex
 
 from inference_suite.argv import compact_json_server_args
 
-from ..model_config_utils import _load_model_max_position_embeddings
+from hyperloom.model_facts.model_config_utils import load_model_max_position_embeddings
 
 
 def _explicit_limits(server_args: str) -> dict[str, str]:
@@ -42,7 +42,7 @@ def _vllm_context_length(raw: str) -> int | None:
 
 def validate_server_args(args: argparse.Namespace | None, model_path: str) -> None:
     """Validate explicit limits against locally available model context."""
-    native = _load_model_max_position_embeddings(model_path)
+    native = load_model_max_position_embeddings(model_path)
     explicit = getattr(args, "max_model_len", None)
     context = explicit if explicit is not None else os.environ.get("MAX_MODEL_LEN", "").strip() or None
     checks = [("--max-model-len" if explicit is not None else "$MAX_MODEL_LEN", context, int, native)]

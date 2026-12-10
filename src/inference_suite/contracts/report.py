@@ -66,6 +66,8 @@ class FailedStep(str, Enum):
     FLAG_UNKNOWN = "flag_unknown"
     #: ``speculative_decoding_pinned``.
     GOLDEN_OWNED_TOUCHED = "golden_owned_touched"
+    #: The composed launch does not serve a flag the config pins at its pinned values.
+    PINNED_ARG_CHANGED = "pinned_arg_changed"
     PORT_IN_USE = "port_in_use"
     #: A requested GPU is not visible or another process holds it; refused before boot.
     GPUS_UNAVAILABLE = "gpus_unavailable"
@@ -105,6 +107,7 @@ STEPS_BEFORE_SPAWN: frozenset[FailedStep] = frozenset(
         FailedStep.SOURCE_FILES_CHANGED,
         FailedStep.FLAG_UNKNOWN,
         FailedStep.GOLDEN_OWNED_TOUCHED,
+        FailedStep.PINNED_ARG_CHANGED,
         FailedStep.PORT_IN_USE,
         FailedStep.GPUS_UNAVAILABLE,
     }

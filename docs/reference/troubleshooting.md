@@ -42,9 +42,9 @@ configured upstream gateway.
 2. Re-run preflight (idempotent — rewrites `~/.claude/config.json`
    `customApiUrl` and `primaryApiKey` and re-derives all alias keys):
    ```bash
-   bash "$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh" --check-only
+   bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh" --check-only
    # If check-only reports issues, re-run without --check-only:
-   bash "$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh"
+   bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh"
    ```
 3. Inspect `~/.claude/config.json` — `customApiUrl` must point at the
    upstream gateway (for example, `https://<your-gateway-host>/api/v1/llm-proxy/v1`).
@@ -68,8 +68,8 @@ still exported by the launching shell therefore wins over a rotated `.env` value
 
 1. Reconcile any stale credential export, then use the shared workspace loader:
    ```bash
-   INSTALL_SH="$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh"
-   [ -f "$INSTALL_SH" ] || INSTALL_SH="$REPO_ROOT/src/hyperloom/inference_optimizer/assets/install.sh"
+   INSTALL_SH="$REPO_ROOT/hyperloom/host_setup/assets/install.sh"
+   [ -f "$INSTALL_SH" ] || INSTALL_SH="$REPO_ROOT/src/hyperloom/host_setup/assets/install.sh"
    . "${INSTALL_SH%/*}/runtime_env.sh"
    load_dotenv_no_clobber
    ```
@@ -77,7 +77,7 @@ still exported by the launching shell therefore wins over a rotated `.env` value
    snapshot; do not source it over the current launch environment.
 2. To refresh the snapshot itself, re-run the installer:
    ```bash
-   bash "$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh"
+   bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh"
    ```
    On a checkout another account can write, `.env` holds no credentials, so a key
    written there is not one `install.sh` keeps: export the new key in the shell that
@@ -159,9 +159,9 @@ hiccup and the installer continued.
 **Fix**:
 
 ```bash
-bash "$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh" --check-only
+bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh" --check-only
 # If --check-only reports missing packages, re-run without --check-only:
-bash "$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh"
+bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh"
 ```
 
 The installer is idempotent and re-installs only what's missing.

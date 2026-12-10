@@ -11,10 +11,11 @@ stop. The integrator keeps its merges in a log of its own, ``MB-integration/MB-m
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
+from typing import Any
 
 from hyperloom_common.io import append_shared_jsonl
 from hyperloom_common.jsonio import read_jsonl
@@ -74,4 +75,19 @@ def downtime_until(path: Path, now: float) -> float:
     return max(now - float(read_jsonl(path)[-1]["at"]), 0.0)
 
 
-__all__ = ["Decision", "DecisionKind", "DecisionLog", "downtime_until"]
+def stage_reached(rows: Iterable[Mapping[str, Any]]) -> str:
+    """The furthest phase toward the final choice, ``prelude``, ``explore`` or ``final``, the scheduler's decision log
+    ``rows`` record the session entering; empty when they record none. ``resume`` and ``close`` reach no further."""
+
+    entered = {row["reason"] for row in rows if row["kind"] == DecisionKind.PHASE.value}
+    return next((phase for phase in ("final", "explore", "prelude") if phase in entered), "")
+
+
+def stopped_at(rows: Iterable[Mapping[str, Any]]) -> float | None:
+    """When the session last stopped everything, by the scheduler's decision log ``rows``; ``None`` before it has."""
+
+    stops = [float(row["at"]) for row in rows if row["kind"] == DecisionKind.SESSION_STOP.value]
+    return stops[-1] if stops else None
+
+
+__all__ = ["Decision", "DecisionKind", "DecisionLog", "downtime_until", "stage_reached", "stopped_at"]

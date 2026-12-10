@@ -3,8 +3,8 @@
 
 """What compiling one component's native tree takes: where it builds, with what, within which budget, and what it makes.
 
-The sgl-kernel and vLLM recipes reuse the single-lineage runner's (:class:`~hyperloom.orchestrator.enablement.runtime.
-targeted_build.SglKernelBuild` and :class:`~hyperloom.orchestrator.enablement.runtime.targeted_build.VllmBuild`): their
+The sgl-kernel and vLLM recipes reuse the single-lineage runner's (:class:`~hyperloom.build_runtime.
+targeted_build.SglKernelBuild` and :class:`~hyperloom.build_runtime.targeted_build.VllmBuild`): their
 disk and toolchain preflight, their ``MAX_JOBS`` default, their wall-clock budget and the variables they name the GPU
 architecture and the ROCm root by. Their front and back are new: the tree is a copy of the pinned upstream checkout with
 the stack laid over it, the compile builds the extensions in place instead of installing into a venv, and the outputs
@@ -35,8 +35,8 @@ from hyperloom.common.outside_facts import component_layouts
 from hyperloom_common.rocm import rocm_root
 from hyperloom.measure.compile import ComponentLayout
 from hyperloom.measure.runner.native.preflight import Preflight, native_preflight
-from hyperloom.orchestrator.enablement.runtime.build_actions import TargetedBuildAction
-from hyperloom.orchestrator.enablement.runtime.targeted_build import SglKernelBuild, VllmBuild, default_budget_sec
+from hyperloom.build_runtime.build_actions import TargetedBuildAction
+from hyperloom.build_runtime.targeted_build import SglKernelBuild, VllmBuild, default_budget_sec
 
 __all__ = [
     "NATIVE_BUILD_REFUSE",

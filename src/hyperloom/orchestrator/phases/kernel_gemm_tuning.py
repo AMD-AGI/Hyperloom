@@ -17,7 +17,7 @@ from .kernel_round_budget import integrate_within_phase
 from hyperloom_common.coerce import to_float
 from hyperloom_common.env import env_int
 from hyperloom_common.io import WriteOptions, atomic_write_json
-from ..actions.stop_attribution import stopped_by_the_run_class
+from hyperloom.rounds.stop_attribution import stopped_by_the_run_class
 from hyperloom.inference_optimizer.session.optimization_journal import KIND_GEMM_TUNING, OUTCOME_KEEP, JournalEntry
 from ..state.shared_state import resolve_graded_comparison
 from ..kernel import kernel_decisions
@@ -30,7 +30,7 @@ log = logging.getLogger(__name__)
 _CONTAINER_AITER_CONFIG_DIR = Path("/sgl-workspace/aiter/aiter/configs")
 #: Where aiter writes the merged runtime config tables it loads.
 _AITER_RUNTIME_CONFIG_DIR = Path("/tmp/aiter_configs")
-#: What the lane says it does while it holds this host's preflight lock (``_aiter_serving_once``), moving serving modules
+#: What the lane says it does while it holds this host's preflight lock (``hyperloom.rounds.aiter_serving_once``), moving serving modules
 #: aside: never while a launch preflight of another session builds or installs them.
 _GEMM_LANE_MOVE = "the GEMM tuning lane's move of serving modules"
 
@@ -255,13 +255,12 @@ class _GemmTuningMixin:
         """Replay aiter's lookup against the round's log (see the caller)."""
         if tuner_name == "fmoe_ck":
             return self._fmoe_tuned_config_coverage(envs)
-        from ..kernel.gemm_shape_coverage import (
+        from hyperloom.rounds.aiter_shape_lookups import (
             parse_aiter_consulted_tables,
             parse_aiter_shape_lookups,
             parse_aiter_shape_lookups_for_tables,
-            tuned_config_coverage,
-            tuned_csv_shapes,
         )
+        from ..kernel.gemm_shape_coverage import tuned_config_coverage, tuned_csv_shapes
 
         csv_paths = [value for key, value in envs.items() if key.startswith("AITER_CONFIG")]
         if not csv_paths:
@@ -760,7 +759,7 @@ class _GemmTuningMixin:
         self._replace_latest_gemm_tuning_attempt(result)
 
     def _gemm_candidate_skip_reason(self, tuner_name: str, *, triton_moe_inert: bool) -> str:
-        from hyperloom.inference_optimizer.model_config_utils import model_supports_aiter_ck_fused_moe
+        from hyperloom.model_facts.model_config_utils import model_supports_aiter_ck_fused_moe
 
         if tuner_name == "vllm_moe_triton" and triton_moe_inert:
             log.warning(
@@ -833,8 +832,8 @@ class _GemmTuningMixin:
         base_tput: float,
     ) -> dict[str, Any] | None:
         # The integrate verdict, a row carrying ``fault``, or ``None`` when the run itself was stopped.
-        from ..actions.executors._aiter_jit import drop_serving_so_for_envs, prepare_serving_so_for_csvs
-        from ..actions.executors._aiter_serving_once import under_host_lock
+        from hyperloom.rounds.aiter_jit import drop_serving_so_for_envs, prepare_serving_so_for_csvs
+        from hyperloom.rounds.aiter_serving_once import under_host_lock
         from ..state.kernel_decision_settings import _MAX_INTEGRATE_FAULT_ATTEMPTS
 
         tuner_name = cand["tuner"]
@@ -862,7 +861,7 @@ class _GemmTuningMixin:
             )
             try:
                 integrate_result = await integrate_within_phase(
-                    payload, state=self.shared_state, session_dir=self.session_dir
+                    payload, state=self.shared_state, session_dir=self.session_dir, native=self._coord.native_builds
                 )
             except Exception as exc:  # isolation boundary: one integrate attempt for one GEMM candidate
                 log.warning(
@@ -1070,8 +1069,8 @@ class _GemmTuningMixin:
 
     async def _validate_gemm_tuning_e2e(self, result: dict[str, Any]) -> None:
         """Sequentially E2E-validate each tuning candidate's env independently."""
-        from ..actions.executors._aiter_jit import drop_serving_so_for_envs
-        from ..actions.executors._aiter_serving_once import under_host_lock
+        from hyperloom.rounds.aiter_jit import drop_serving_so_for_envs
+        from hyperloom.rounds.aiter_serving_once import under_host_lock
 
         candidates = self._gemm_canonical_candidates(result)
         if not candidates:

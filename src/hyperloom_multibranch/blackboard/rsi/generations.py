@@ -38,7 +38,7 @@ from hyperloom_multibranch.blackboard.rsi.ladder import (
     r2_sessions,
 )
 from hyperloom_multibranch.blackboard.rsi.playbook import BOUNDS, H0, Crowned, Playbook, PlaybookPool, Retired, changes
-from hyperloom_multibranch.blackboard.rsi.replay import OPTIMISTIC, PESSIMISTIC, Draws, SchedulingComparison, compare
+from hyperloom_multibranch.blackboard.rsi.replay import Draws, SchedulingComparison, compare, compare_both_ways
 from hyperloom_multibranch.blackboard.rsi.stops import stall_study
 
 HELD_OUT = 4
@@ -220,10 +220,7 @@ async def generations(
         done.append(Generation(number, proposed.label, ", ".join(changes(champion, proposed)), verdict, crowned))
     champion = pool.champion()
     pair = {H0.label: H0, **({} if champion.label == H0.label else {champion.label: champion})}
-    optimistic, pessimistic = (
-        compare(held, pair, baseline=H0.label, drawn=Draws(runs=evolving.runs, beyond=beyond))
-        for beyond in (OPTIMISTIC, PESSIMISTIC)
-    )
+    optimistic, pessimistic = compare_both_ways(held, pair, evolving.runs)
     return GenerationsReport(
         tuple(tree.session_id for tree in evolution),
         tuple(tree.session_id for tree in held),

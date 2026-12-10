@@ -14,7 +14,7 @@ from typing import Any, NamedTuple
 from hyperloom.common.env_safety import ENV_FILE_LIST_SEP, env_file_list_elements, is_file_referencing_env_name
 from hyperloom.common.outside_facts import TUNABLEOP_TABLE_ENV
 from hyperloom_common.tunableop import place_device_tables
-from hyperloom.inference_optimizer import framework_paths
+from hyperloom.frameworks import framework_paths
 from hyperloom.inference_optimizer.breakdown.recorder.warm_replay_event import SKIP_KERNEL_PREPARATION_FAILED
 from inference_suite.argv import tokenize_server_args_preserving_json
 

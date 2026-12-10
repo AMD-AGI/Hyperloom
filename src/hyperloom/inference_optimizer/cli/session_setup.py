@@ -21,7 +21,7 @@ from hyperloom.common.gpu_partition import PartitionModel
 from hyperloom.common.perf_metric import agentx_enabled as _agentx_enabled
 from hyperloom_common.visible_devices import effective_devices
 
-from .. import framework_registry
+from hyperloom.frameworks import framework_registry
 from ..session.lock import SessionAlreadyRunning, SessionLock
 from .parser import DEFAULT_MAX_HOURS
 
@@ -36,7 +36,7 @@ _XDIT_MODEL_NAME_ENV = "XDIT_MODEL_NAME"
 def _apply_operator_supplied_paths(args: Any, framework: str) -> None:
     """Publish ``--framework-path`` / ``--benchmark-scripts-dir`` / ``--xdit-model-name`` as env; a flag beats an
     exported value. The framework tree, however it was named, is published under every name a resolver reads."""
-    from hyperloom.inference_optimizer.framework_paths import (
+    from hyperloom.frameworks.framework_paths import (
         point_session_framework_root,
         resolve_session_framework_root,
     )
@@ -91,7 +91,7 @@ def _restore_operator_supplied_paths_from_state(args: Any, state: SharedState) -
 
     The recorded framework root also beats an exported one: the shell a session resumes from may hold another tree.
     """
-    from hyperloom.inference_optimizer.framework_paths import point_session_framework_root
+    from hyperloom.frameworks.framework_paths import point_session_framework_root
 
     cli_repo = str(getattr(args, "framework_path", None) or "").strip()
     cli_scripts = str(getattr(args, "benchmark_scripts_dir", None) or "").strip()
@@ -169,7 +169,7 @@ def _require_custom_entrypoint(framework: str, gpu_type: str | None = None) -> N
     """Fail at launch when a custom framework has no entrypoint."""
     if str(framework or "").strip().lower() != "custom":
         return
-    from hyperloom.orchestrator.actions.executors.workload._framework_runtime import (
+    from hyperloom.rounds.workload.framework_runtime import (
         apply_scriptable_runtime_defaults,
     )
     from hyperloom.orchestrator.actions.executors.explore_prefilter.declared_levers import (
@@ -200,7 +200,7 @@ def _require_custom_entrypoint(framework: str, gpu_type: str | None = None) -> N
 def _persist_operator_supplied_paths(state: SharedState) -> None:
     """Mirror the live custom-workload env back onto ``state`` for the next resume: the framework tree as the
     resolver names it, so the recorded root is the one this session patches."""
-    from hyperloom.inference_optimizer.framework_paths import resolve_session_framework_root
+    from hyperloom.frameworks.framework_paths import resolve_session_framework_root
 
     state.framework_repo_path = resolve_session_framework_root()
     state.bypass_scripts_dir = os.environ.get("HYPERLOOM_BYPASS_SCRIPTS_DIR", "").strip()

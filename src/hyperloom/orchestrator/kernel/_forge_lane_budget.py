@@ -138,8 +138,8 @@ def _fusion_attn_tp_size(state: object, *, tp: int) -> int:
     forge-fuse cannot infer the attention shard from ``--tp`` alone -- and it
     stamps the harness group/head dims from exactly this number.
     """
-    from hyperloom.inference_optimizer.grid_server_args import server_arg_value
-    from hyperloom.inference_optimizer.roofline_ceiling import resolve_runtime_workload
+    from hyperloom.launch.server_args import server_arg_value
+    from hyperloom.roofline.roofline_ceiling import resolve_runtime_workload
     from inference_suite.argv import (
         DP_ATTENTION_SWITCH,
         attention_dp_size,
@@ -168,11 +168,11 @@ def _fusion_session_serve_args(state: object, *, framework: str, model_path: str
     max_model_len = optional_positive_int(getattr(state, "max_model_len", 0), 0)
     block_size = 0
     if "vllm" in (framework or "").strip().lower():
-        from hyperloom.inference_optimizer.model_config_utils import (
-            _sparse_kv_block_size,
+        from hyperloom.model_facts.model_config_utils import (
+            sparse_kv_block_size,
         )
 
-        block_size = optional_positive_int(_sparse_kv_block_size(model_path), 0)
+        block_size = optional_positive_int(sparse_kv_block_size(model_path), 0)
     args: dict[str, int] = {}
     if tp:
         args["tp"] = tp

@@ -111,6 +111,11 @@ repos:
         language: system
         pass_filenames: false
         files: (SKILL\.md|/actions/[^/]+\.md|/prompts/.+|/references/.+\.md|^src/hyperloom/cli\.py)$
+      - id: check-optimizer-references
+        name: check references to the optimizer packages
+        entry: python scripts/check_optimizer_references.py
+        language: system
+        pass_filenames: false
 
   # --- Architecture contracts in .importlinter (mirrors lint.yml) ---
   - repo: local

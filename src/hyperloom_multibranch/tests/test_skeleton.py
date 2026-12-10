@@ -29,7 +29,7 @@ import subprocess
 import sys
 from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, NoReturn, cast
 
@@ -38,7 +38,7 @@ import pytest
 import hyperloom_multibranch
 from hyperloom_common.jsonio import read_jsonl
 from hyperloom_common.tests.shared_accounts import Accounts, other_accounts
-from hyperloom.common.perf_metric import GRADED_INTVTY_P50, GRADED_OUTPUT
+from hyperloom.common.perf_metric import GRADED_AXIS_KEYS, GRADED_INTVTY_P50, GRADED_OUTPUT
 from hyperloom_common.proctree import running
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.contracts.measurement import (
@@ -151,7 +151,6 @@ from hyperloom_multibranch.scheduling.resumption import (
     resume_deadline,
 )
 from hyperloom_multibranch.scheduling.session_types import (
-    COMPLETED_REASONS,
     SessionHost,
     SessionOutcome,
     SessionServices,
@@ -170,6 +169,7 @@ from hyperloom_multibranch.scheduling.settings import (
     Workload,
 )
 from hyperloom_multibranch.scheduling.stops import (
+    COMPLETED_REASONS,
     STOP_OVERRAN,
     TOOLBOX_CLOSE_OVERRAN,
     TOOLBOX_CLOSE_SECONDS,
@@ -704,12 +704,12 @@ async def test_a_session_runs_every_phase_and_leaves_nothing_behind(tmp_path: Pa
     assert (outcome.stop_reason, outcome.error, outcome.exit_code) == (SessionStopReason.TIME_EXHAUSTED, "", 0)
     assert (stage.setup.workload, stage.setup.processes) == (WORKLOAD, stage.processes)
     observer = stage.handle(Role.OBSERVER)
-    lineage = await observer.lineage()
+    lineage = (await observer.snapshot()).lineage
     branches = {branch.branch: branch for branch in lineage.branches}
     root, c1, c2 = await stage.root(), await stage.repo.head("b01"), await stage.repo.head("b02")
     assert lineage.commit(root) is not None and (await stage.repo.read_recipe(root)).components
     assert (await observer.session_profile()).session_id == stage.layout.session_id
-    [fingerprint] = await observer.manifest_fingerprints()
+    [fingerprint] = (await observer.snapshot()).fingerprints
     assert fingerprint.policy_versions["judge_prompt"] == JUDGE_PROMPT_VERSION
     assert fingerprint.policy_versions["scheduling"] == policy_version(SCHEDULING_POLICY)
     assert fingerprint.policy_versions[GRACE_KEY] == str(judge.session_grace(None))
@@ -792,6 +792,26 @@ async def test_a_session_runs_every_phase_and_leaves_nothing_behind(tmp_path: Pa
     breakdown = json.loads((stage.layout.reports / "session_breakdown.json").read_text())
     assert breakdown["close"]["final"]["commit_id"] == head
     assert breakdown["close"]["selection"]["chosen"]["commit"] == head
+    check = outcome.final.chosen_check
+    assert check is not None
+    assert breakdown["outcome"] == {
+        "stop_reason": SessionStopReason.TIME_EXHAUSTED.value,
+        "status": "completed",
+        "stage_reached": "final",
+        "baseline": {
+            "output_throughput": (await observer.baseline()).values[GRADED_OUTPUT],
+            "perf": dict.fromkeys(GRADED_AXIS_KEYS),
+        },
+        "final": {
+            "output_throughput": check.curve[outcome.final.primary_conc],
+            "perf": dict.fromkeys(GRADED_AXIS_KEYS),
+            "gain_pct": check.gain_pct,
+            "graded_on": GRADED_OUTPUT,
+        },
+    }
+    [stopped_at] = [row["at"] for row in _decisions(stage) if row["kind"] == "session_stop"]
+    ended = datetime.fromtimestamp(float(stopped_at), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert breakdown["metadata"]["session"]["ended_at_utc"] == ended
     attempts = breakdown["close"]["merges"]["attempts"]
     assert (attempts["merged"], attempts["not_stackable"], attempts["conflict_skipped"]) == (1, 4, 0)
     merge_log = [json.loads(line) for line in stage.layout.merges.read_text().splitlines()]
@@ -861,6 +881,20 @@ async def test_an_agentx_session_is_judged_on_p50_interactivity_and_validated_at
     head = await stage.repo.head(INTEGRATION_BRANCH)
     assert outcome.final is not None and outcome.final.chosen is not None and outcome.final.chosen.commit == head
     assert outcome.final.metric == GRADED_INTVTY_P50 and outcome.final.reason.endswith(PRIMARY_POINT_ONLY)
+    breakdown = json.loads((stage.layout.reports / "session_breakdown.json").read_text())
+    check = outcome.final.chosen_check
+    assert check is not None and breakdown["metadata"]["grading"]["benchmark_mode"] == "agentx"
+    laid_out = breakdown["outcome"]["baseline"]
+    assert (laid_out["output_throughput"], laid_out["perf"][GRADED_INTVTY_P50]) == (
+        baseline.values[GRADED_OUTPUT],
+        baseline.values[GRADED_INTVTY_P50],
+    )
+    assert breakdown["outcome"]["final"] == {
+        "output_throughput": None,
+        "perf": {**dict.fromkeys(GRADED_AXIS_KEYS), GRADED_INTVTY_P50: check.curve[outcome.final.primary_conc]},
+        "gain_pct": check.gain_pct,
+        "graded_on": GRADED_INTVTY_P50,
+    }
     final = [request for request in stage.toolbox.requests.values() if request.purpose is Purpose.FINAL]
     assert sorted(request.parent_commit for request in final) == sorted((head, c2))
     assert {(request.kind, request.concurrency) for request in final} == {(TestKind.TEST, ())}
@@ -948,7 +982,7 @@ async def test_a_session_with_an_rsi_archive_plays_the_champion_playbook_and_clo
     outcome = await stage.run()
 
     assert outcome.exit_code == 0
-    [fingerprint] = await stage.handle(Role.OBSERVER).manifest_fingerprints()
+    [fingerprint] = (await stage.handle(Role.OBSERVER).snapshot()).fingerprints
     assert fingerprint.policy_versions[PLAYBOOK_KEY] == H0.label and FALLBACK_KEY not in fingerprint.policy_versions
     [chosen] = [row for row in _decisions(stage) if row["reason"] == "scheduling playbook"]
     assert chosen["detail"] == {"playbook": H0.label, "champion": H0.label, "challenger": False}
@@ -1115,6 +1149,10 @@ async def test_a_prelude_whose_root_tests_do_not_measure_fails_and_skips_to_clos
     assert stage.judge.calls == []
     assert {request.purpose for request in stage.toolbox.requests.values()} <= {Purpose.BASELINE, Purpose.PROFILE}
     assert json.loads(stage.layout.report.read_text())["stop_reason"] == SessionStopReason.PRELUDE_FAILED.value
+    ending = json.loads((stage.layout.reports / "session_breakdown.json").read_text())["outcome"]
+    unmeasured = {"output_throughput": None, "perf": dict.fromkeys(GRADED_AXIS_KEYS)}
+    assert (ending["status"], ending["stage_reached"], ending["baseline"]) == ("failed", "prelude", unmeasured)
+    assert ending["final"] == {**unmeasured, "gain_pct": None, "graded_on": None}
 
 
 async def test_a_session_on_this_machines_cards_starts_no_prelude_process_and_measures_the_root_through_the_toolbox(
@@ -2101,7 +2139,9 @@ async def test_final_only_validates_the_branches_a_session_that_never_reached_fi
     assert float(str(final["at"])) > SessionBudget.from_hours(SETTINGS.max_hours, START).deadline
     # The session that opened the integration branch recorded its STOP; a second one is a conflicting write.
     assert [row["branch"] for row in _decisions(stage) if row["kind"] == "stop"].count(INTEGRATION_BRANCH) == 1
-    branches_by_name = {branch.branch: branch for branch in (await recovery.handle(Role.OBSERVER).lineage()).branches}
+    branches_by_name = {
+        branch.branch: branch for branch in (await recovery.handle(Role.OBSERVER).snapshot()).lineage.branches
+    }
     assert branches_by_name[INTEGRATION_BRANCH].stop_reason == f"session_end: {SessionStopReason.TIME_EXHAUSTED.value}"
     assert json.loads(stage.layout.roster.read_text()) == before
     assert json.loads(stage.layout.manifest.read_text())["policy_versions"] == policies
@@ -2475,7 +2515,7 @@ async def test_a_resume_after_a_stop_signal_continues_explore_on_new_branches_an
     assert {"b01", "b02"} < roster.keys() and roster["b03"]["origin"] == BranchOrigin.FIRST_BATCH.value
     # The resumed leg's judge sizes two branches; the opening batch fills the third slot.
     assert resumed.sessions.started == dict.fromkeys(("b03", "b04", "b05"), await stage.root())
-    lineage = {branch.branch: branch for branch in (await resumed.handle(Role.OBSERVER).lineage()).branches}
+    lineage = {branch.branch: branch for branch in (await resumed.handle(Role.OBSERVER).snapshot()).lineage.branches}
     assert lineage[INTEGRATION_BRANCH].stop_reason == f"session_end: {SessionStopReason.TIME_EXHAUSTED.value}"
     report = json.loads(stage.layout.report.read_text())
     knowledge = report["exports"]["knowledge"]
@@ -2607,6 +2647,38 @@ async def test_a_resume_after_a_close_whose_exports_failed_once_it_archived_arch
     knowledge = json.loads(stage.layout.report.read_text())["exports"]["knowledge"]
     assert {(step["status"], step["reason"]) for step in knowledge.values()} == {(SKIPPED, ARCHIVED_BEFORE)}
     assert tree.read_bytes() == archived and resumed.author.calls == []
+
+
+async def test_a_session_records_the_rsi_archive_it_uses_and_a_resume_the_one_it_is_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(ARCHIVE_ENV, str(tmp_path / "rsi"))
+    stage = _stage(tmp_path)
+    stage.steps = _signalling(stage)
+    await stage.run()
+    assert read_manifest(stage.layout.manifest).rsi_archive == str(tmp_path / "rsi")
+    monkeypatch.setenv(ARCHIVE_ENV, str(tmp_path / "given-rsi"))
+
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+    await _resumed(stage, persisted.settings).resume(persisted.ended)
+
+    assert read_manifest(stage.layout.manifest).rsi_archive == str(tmp_path / "given-rsi")
+
+
+async def test_a_final_only_records_the_rsi_archive_it_is_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stage = _stage(tmp_path)
+    stage.scripts = SCRIPTS
+    stage.toolbox_type = StuckStopToolbox
+    await stage.run()
+    assert read_manifest(stage.layout.manifest).rsi_archive is None
+    monkeypatch.setenv(ARCHIVE_ENV, str(tmp_path / "rsi"))
+
+    persisted = persisted_run(stage.layout.root)
+    await _recovery(stage, persisted.settings).finish(persisted.ended)
+
+    assert read_manifest(stage.layout.manifest).rsi_archive == str(tmp_path / "rsi")
 
 
 async def test_a_resume_of_a_killed_session_stops_the_branches_it_left_open(tmp_path: Path) -> None:

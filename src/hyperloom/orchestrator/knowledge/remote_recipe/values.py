@@ -21,7 +21,7 @@ from hyperloom.common.env_safety import (
     env_file_list_elements,
     is_file_referencing_env_name,
 )
-from hyperloom.inference_optimizer.grid_server_args import (
+from hyperloom.launch.server_args import (
     compose_server_args,
     dedupe_extra_server_args,
     strip_benchmark_harness_flags,

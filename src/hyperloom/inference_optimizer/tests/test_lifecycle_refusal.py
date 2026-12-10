@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from hyperloom.orchestrator.actions.executors.serving import _server_lifecycle as sl
+from hyperloom.rounds.serving import server_lifecycle as sl
 
 _PORT = 8888
 

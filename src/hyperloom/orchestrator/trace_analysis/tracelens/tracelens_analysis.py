@@ -22,7 +22,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from hyperloom.inference_optimizer.framework_paths import (
+from hyperloom.frameworks.framework_paths import (
     FRAMEWORK_SOURCE_PACKAGES as _FRAMEWORK_SOURCE_PACKAGES,
 )
 
@@ -47,7 +47,7 @@ from .tracelens_skill_runner import (
     run_tracelens_skill,
     write_run_config,
 )
-from hyperloom.inference_optimizer.framework_registry import (
+from hyperloom.frameworks.framework_registry import (
     tracelens_analysis_mode,
 )
 from TraceLens.Agent.Analysis.category_analyses.analysis_utils import perf_report_csv_dir
@@ -202,7 +202,7 @@ def _check_tracelens_checkout(args: argparse.Namespace, log_path: Path) -> _Trac
     if not tl_root_arg:
         raise SystemExit(
             "TraceLens root not provided: set TRACELENS_ROOT in env "
-            "(src/hyperloom/inference_optimizer/assets/install.sh writes it to "
+            "(src/hyperloom/host_setup/assets/install.sh writes it to "
             "kernel-agent.env.sh) or pass --tracelens-root."
         )
     tl_root = Path(tl_root_arg)
@@ -563,7 +563,7 @@ def _add_root_args(parser: argparse.ArgumentParser) -> None:
         "--tracelens-root",
         default=os.environ.get("TRACELENS_ROOT", ""),
         help="TraceLens public checkout (TRACELENS_ROOT). Required: "
-        "src/hyperloom/inference_optimizer/assets/install.sh exports it from "
+        "src/hyperloom/host_setup/assets/install.sh exports it from "
         "kernel-agent.env.sh; pass --tracelens-root only when running outside the installer-managed env.",
     )
     parser.add_argument(

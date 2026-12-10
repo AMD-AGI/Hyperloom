@@ -36,7 +36,7 @@ from hyperloom.common.provenance import (
 from hyperloom_common.timeutil import now_iso
 from hyperloom.common.model_paths import resolve_serving_model_path
 
-from .. import framework_registry
+from hyperloom.frameworks import framework_registry
 from .bootstrap import parse_operator_extra_env
 from .framework_probe import (
     SKIP_FRAMEWORK_CHECK_ENV,
@@ -66,7 +66,7 @@ from hyperloom.common.preflight.credentials import (
     write_claude_config,
     validate_credentials,
 )
-from ..session.paths import (
+from hyperloom.common.workspace import (
     ENV_USER_DATA_PATH,
     default_workspace_root as _default_workspace_root,
     session_dir as _session_dir_resolve,
@@ -413,8 +413,8 @@ def _emit_preflight_diagnostics(
     args: argparse.Namespace,
 ) -> dict[str, Any]:
     """One canonical, grep-friendly diagnostics block at the end of preflight."""
-    from hyperloom.orchestrator.actions.executors._aiter_jit import probe_aiter_jit_cache as _probe_aiter_jit_cache
-    from hyperloom.orchestrator.actions.executors._subprocess_kill import resolve_benchmark_timeouts
+    from hyperloom.rounds.aiter_jit import probe_aiter_jit_cache as _probe_aiter_jit_cache
+    from hyperloom.rounds.subprocess_kill import resolve_benchmark_timeouts
     from ..session.paths import asset_root
 
     probe = _probe_aiter_jit_cache()
@@ -654,10 +654,10 @@ def _preflight(args: argparse.Namespace) -> tuple[str, str]:
     install_event = _begin_install_event(args)
     _normalize_preflight_env(args, install_event)
 
-    from hyperloom.orchestrator.actions.executors._benchmark_interpreter import _resolve_probe_python
+    from hyperloom.rounds.benchmark_interpreter import resolve_probe_python
 
     # The load client runs on the server's interpreter, so the client installs go there.
-    benchmark_python = _resolve_probe_python(_selected_framework(args))
+    benchmark_python = resolve_probe_python(_selected_framework(args))
 
     # Outside a venv, add --break-system-packages so pip installs on bare-metal Debian/Ubuntu.
     pip_extra: list[str] = []

@@ -5,7 +5,7 @@
 
 The prewarm (:mod:`hyperloom.measure.runner.native.prewarm`) builds a module once, on CPU, for the card's ``gfx`` and CU
 count, under the environment a test's server has when nothing of the test sets a build variable, and lists it in the
-manifest beside it (:data:`~hyperloom.orchestrator.actions.executors._aiter_jit.AITER_PREWARM_MANIFEST`, whose format the
+manifest beside it (:data:`~hyperloom.rounds.aiter_jit.AITER_PREWARM_MANIFEST`, whose format the
 launch preflight owns) with the target and the build's variables (:func:`build_record`): each variable the module's
 build reads, and the value of each that was set.
 
@@ -23,7 +23,7 @@ from typing import Any
 
 from hyperloom.common.outside_facts import AITER_META_DIR_ENV
 from hyperloom.measure.jit.key import plain_build_names, without_card_arch
-from hyperloom.orchestrator.actions.executors._aiter_jit import read_prewarm_manifest
+from hyperloom.rounds.aiter_jit import read_prewarm_manifest
 
 __all__ = ["CU_NUM", "build_record", "unlike_prewarmed"]
 

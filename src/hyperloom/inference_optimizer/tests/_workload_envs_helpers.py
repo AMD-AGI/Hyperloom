@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import yaml
 
-from hyperloom.orchestrator.actions.executors.workload import _workload_envs as we
+from hyperloom.rounds.workload import workload_envs as we
 
 _WORKLOAD_ENV_KEYS = (
     "TP",
@@ -55,8 +55,7 @@ def write_config(path, **bench_extra):
 
 
 def materialize(src, out, *, shape=None, **kw):
-    """Render ``src`` at the ``shape`` fields given (the session's when none), returning its ``benchmark``."""
-    if shape is not None:
-        kw["options"] = we.MaterializeOptions(shape=we.WorkloadShape(**shape))
+    """Render ``src`` at the ``shape`` fields given (the point's own when none), returning its ``benchmark``."""
+    kw.setdefault("options", we.MaterializeOptions(shape=we.WorkloadShape(**(shape or {}))))
     res = we.materialize_config_with_envs(src, out, **kw)
     return yaml.safe_load(res.read_text())["benchmark"]

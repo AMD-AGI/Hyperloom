@@ -19,7 +19,7 @@ from typing import Any
 
 from hyperloom_common.timeutil import now_iso
 
-from .failure_evidence import ENGINE_EXECUTE_TIMEOUT
+from hyperloom.rounds.failure_evidence import ENGINE_EXECUTE_TIMEOUT
 
 log = logging.getLogger(__name__)
 
@@ -92,7 +92,7 @@ def no_gpu_trace_reason(state: Any) -> str:
     runs under no torch profiler (and so ships no profile configuration); empty while tracing is presumed usable."""
     if state.gpu_trace_unsupported_reason:
         return str(state.gpu_trace_unsupported_reason)
-    from hyperloom.inference_optimizer import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     fw = str(state.framework or "")
     if not framework_registry.torch_profiled(fw):

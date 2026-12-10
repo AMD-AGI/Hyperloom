@@ -8,12 +8,12 @@ from __future__ import annotations
 import pytest
 
 from hyperloom.common.failure_signature import SERVE_FLAG
-from hyperloom.inference_optimizer.grid_server_args import (
+from hyperloom.launch.server_args import (
     HarnessFlagChangeError,
     harness_flag_change_reason,
     refuse_harness_flag_change,
 )
-from hyperloom.orchestrator.actions.executors.grid._grid_base import GridVariant
+from hyperloom.rounds.grid.grid_base import GridVariant
 from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import ServingStack, apply_compatibility_filter
 
 NO_PC = "--no-enable-prefix-caching"
@@ -156,7 +156,7 @@ def test_the_filter_reads_the_harness_the_launch_will_run(base, variant):
 def _vllm_recipe(tmp_path, operator_args: str):
     import yaml
 
-    from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridRecipe
+    from hyperloom.rounds.grid.grid_runner import GridRecipe
 
     base_yaml = tmp_path / "base.yaml"
     base_yaml.write_text(
@@ -168,28 +168,28 @@ def _vllm_recipe(tmp_path, operator_args: str):
 
 def test_the_launch_refuses_a_variant_that_adds_a_harness_flag(tmp_path):
     """The launch is the last point every path crosses, integrate_patch included, which skips the filter."""
-    from hyperloom.orchestrator.actions.executors.grid._grid_runner import _build_variant_yaml
+    from hyperloom.rounds.grid.grid_runner import build_variant_yaml
 
     variant = GridVariant("patch_no_prefix_cache", f"--max-num-batched-tokens 16384 {NO_PC}")
     with pytest.raises(HarnessFlagChangeError, match=NO_PC) as refused:
-        _build_variant_yaml(_vllm_recipe(tmp_path, "--max-num-seqs 256"), variant, output_subdir=tmp_path / "v")
+        build_variant_yaml(_vllm_recipe(tmp_path, "--max-num-seqs 256"), variant, output_subdir=tmp_path / "v")
     assert refused.value.error_class == SERVE_FLAG
 
 
 def test_the_launch_keeps_a_variant_inheriting_the_operators_harness_flag(tmp_path):
     import yaml
 
-    from hyperloom.orchestrator.actions.executors.grid._grid_runner import _build_variant_yaml
+    from hyperloom.rounds.grid.grid_runner import build_variant_yaml
 
     variant = GridVariant("mnbt_16k", "--max-num-batched-tokens 16384")
-    path = _build_variant_yaml(
+    path = build_variant_yaml(
         _vllm_recipe(tmp_path, f"--max-num-seqs 256 {NO_PC}"), variant, output_subdir=tmp_path / "v"
     )
     assert NO_PC in yaml.safe_load(path.read_text(encoding="utf-8"))["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
 
 
 def test_an_agentx_candidate_adding_a_harness_flag_is_refused():
-    from hyperloom.orchestrator.actions.executors.agentx_point import LaunchChanges, apply_launch_changes
+    from hyperloom.rounds.agentx_point import LaunchChanges, apply_launch_changes
 
     benchmark = {"agentx": {"enabled": True, "launch_overrides": {"version": 1, "append_args": ["--max-num-seqs=256"]}}}
     with pytest.raises(HarnessFlagChangeError, match=NO_PC):
@@ -203,7 +203,7 @@ def _agentx_launch_with_the_operators_flag() -> dict:
 
 
 def test_an_agentx_candidate_inheriting_the_accepted_harness_flag_is_launched():
-    from hyperloom.orchestrator.actions.executors.agentx_point import LaunchChanges, apply_launch_changes
+    from hyperloom.rounds.agentx_point import LaunchChanges, apply_launch_changes
 
     benchmark = _agentx_launch_with_the_operators_flag()
     apply_launch_changes(benchmark, LaunchChanges(args="--max-num-batched-tokens 16384"))
@@ -211,35 +211,35 @@ def test_an_agentx_candidate_inheriting_the_accepted_harness_flag_is_launched():
 
 
 def test_an_agentx_candidate_removing_the_accepted_harness_flag_is_refused():
-    from hyperloom.orchestrator.actions.executors.agentx_point import LaunchChanges, apply_launch_changes
+    from hyperloom.rounds.agentx_point import LaunchChanges, apply_launch_changes
 
     with pytest.raises(HarnessFlagChangeError, match=NO_PC):
         apply_launch_changes(_agentx_launch_with_the_operators_flag(), LaunchChanges(remove_args=[NO_PC]))
 
 
 def test_the_launch_refuses_a_harness_flag_set_through_the_variants_env(tmp_path):
-    from hyperloom.orchestrator.actions.executors.grid._grid_runner import _build_variant_yaml
+    from hyperloom.rounds.grid.grid_runner import build_variant_yaml
 
     variant = GridVariant("env_sets_carrier", "", extra_envs={"EXTRA_VLLM_ARGS": f"--max-num-seqs 256 {NO_PC}"})
     with pytest.raises(HarnessFlagChangeError, match=NO_PC):
-        _build_variant_yaml(_vllm_recipe(tmp_path, "--max-num-seqs 256"), variant, output_subdir=tmp_path / "v")
+        build_variant_yaml(_vllm_recipe(tmp_path, "--max-num-seqs 256"), variant, output_subdir=tmp_path / "v")
 
 
 def test_a_repeated_harness_flag_in_the_composed_args_is_read_where_the_launch_dedupe_keeps_it(tmp_path):
     """The launch dedupes composed args to each flag's first position, so appending the negative again changes nothing."""
-    from hyperloom.orchestrator.actions.executors.grid._grid_runner import _build_variant_yaml
+    from hyperloom.rounds.grid.grid_runner import build_variant_yaml
 
     reference = f"{NO_PC} --enable-prefix-caching"
     variant = GridVariant("restates_negative", f"--max-num-batched-tokens 16384 {NO_PC}")
 
     kept, dropped = _filter(variant, base=reference)
     assert kept == [variant] and dropped == []
-    _build_variant_yaml(_vllm_recipe(tmp_path, reference), variant, output_subdir=tmp_path / "v")
+    build_variant_yaml(_vllm_recipe(tmp_path, reference), variant, output_subdir=tmp_path / "v")
 
 
 def test_an_env_override_of_the_args_carrier_is_read_undeduped(tmp_path):
     """An env layer replaces the carrier after the launch's dedupe, so the server reads its last spelling as written."""
-    from hyperloom.orchestrator.actions.executors.grid._grid_runner import _build_variant_yaml
+    from hyperloom.rounds.grid.grid_runner import build_variant_yaml
 
     carrier = f"{NO_PC} --enable-prefix-caching {NO_PC}"
     variant = GridVariant("env_repeats_negative", "", extra_envs={"EXTRA_VLLM_ARGS": carrier})
@@ -247,7 +247,7 @@ def test_an_env_override_of_the_args_carrier_is_read_undeduped(tmp_path):
     kept, dropped = _filter(variant, base="")
     assert kept == [] and dropped[0]["source"] == SERVE_FLAG
     with pytest.raises(HarnessFlagChangeError, match=NO_PC):
-        _build_variant_yaml(_vllm_recipe(tmp_path, ""), variant, output_subdir=tmp_path / "v")
+        build_variant_yaml(_vllm_recipe(tmp_path, ""), variant, output_subdir=tmp_path / "v")
 
 
 # A recorded vLLM campaign (MXFP4 hybrid model, MI355X, TP=1) whose kept stack measured prefix caching on and off in
@@ -303,8 +303,8 @@ def test_no_recorded_round_measures_against_a_reference_with_another_prefix_cach
     """Every round of the recorded stack either launches with its reference's setting or does not launch at all."""
     import yaml
 
-    from hyperloom.orchestrator.actions.executors.grid._grid_runner import _build_variant_yaml
-    from hyperloom.orchestrator.actions.executors.workload._workload_envs import LaunchLayer
+    from hyperloom.rounds.grid.grid_runner import build_variant_yaml
+    from hyperloom.rounds.workload.workload_envs import LaunchLayer
 
     variant = GridVariant(f"recorded_{action}", delta)
     if action == "explore":
@@ -313,6 +313,6 @@ def test_no_recorded_round_measures_against_a_reference_with_another_prefix_cach
         return
     recipe = _vllm_recipe(tmp_path, "")
     recipe = type(recipe)(base_yaml_path=recipe.base_yaml_path, base=LaunchLayer(extra_server_args=reference))
-    path = _build_variant_yaml(recipe, variant, output_subdir=tmp_path / "v")
+    path = build_variant_yaml(recipe, variant, output_subdir=tmp_path / "v")
     launched = yaml.safe_load(path.read_text(encoding="utf-8"))["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
     assert _prefix_caching(launched) == _prefix_caching(reference) is True

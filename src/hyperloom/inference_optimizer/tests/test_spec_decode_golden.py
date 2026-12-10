@@ -21,17 +21,19 @@ from inference_suite import GoldenLookupError, SourceGolden
 from inference_suite.contracts.base_launch import GoldenCurve
 
 from hyperloom.inference_optimizer.tests.test_explore_executor import _noop_filter_kwargs
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridVariant
-from hyperloom.orchestrator.actions.executors.framework_change._spec_decode_context_copy import CONTEXT_COPY_REFUSAL
-from hyperloom.orchestrator.actions.executors.framework_change._spec_decode_pin import (
+from hyperloom.orchestrator.state import golden_lookup
+from hyperloom.orchestrator.state.golden_lookup import session_golden_lookup
+from hyperloom.orchestrator.state.tests._session_base import freeze_session_base
+from hyperloom.rounds.grid.grid_runner import GridVariant
+from hyperloom.rounds.spec_decode_context_copy import CONTEXT_COPY_REFUSAL
+from hyperloom.rounds.spec_decode_pin import (
     declared_acceptance_reason,
     speculative_pin_reason,
 )
-from hyperloom.orchestrator.actions.executors.explore_prefilter.spec_decode_golden import (
+from hyperloom.rounds.spec_decode_golden import (
     GOLDEN_ACCEPTANCE_REFUSAL,
     GoldenLookup,
     golden_acceptance_refusal,
-    session_golden_lookup,
     synthetic_draft_refusal,
 )
 from hyperloom.orchestrator.actions.executors.explore_prefilter.launch_filters import (
@@ -249,6 +251,19 @@ def test_a_session_without_a_frozen_base_cannot_look_a_draft_up(tmp_path: Path) 
     for session in (None, tmp_path):
         with pytest.raises(GoldenLookupError, match="froze no base launch"):
             session_golden_lookup(session, "vllm").answer(("--speculative-config", "{}"))
+
+
+def test_a_session_looks_a_draft_up_for_the_model_of_its_frozen_base(tmp_path: Path, monkeypatch) -> None:
+    freeze_session_base(tmp_path)
+    monkeypatch.setattr(golden_lookup, "staged_tool_cache", lambda: tmp_path / "tools")
+    asked: list[tuple] = []
+    monkeypatch.setattr(golden_lookup, "candidate_golden", lambda *call: asked.append(call))
+
+    lookup = golden_lookup.session_golden_lookup(tmp_path, "sglang")
+    lookup.answer(("--speculative-config", "{}"))
+
+    assert lookup.framework == "sglang"
+    assert asked == [(tmp_path / "tools", "sglang", "org/model", ("--speculative-config", "{}"))]
 
 
 # --------------------------------------------------------------------------

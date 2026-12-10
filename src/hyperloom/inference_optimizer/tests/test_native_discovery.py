@@ -18,7 +18,7 @@ from hyperloom.common.tests.handed_names import (
     pull_requests_named,
     server_options_named,
 )
-from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
+from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 from hyperloom.inference_optimizer.session.session_paths import runs_root
 from hyperloom.orchestrator.prompts import native_server_blocks
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, publish_card
@@ -133,7 +133,14 @@ def test_a_patch_specialist_with_cards_is_offered_the_knob_sweep_of_its_session_
 
 
 @pytest.mark.parametrize(
-    "dispatch", [{"mode": "research"}, {"allocated_gpu_ids": []}, {"framework": "sglang"}, {"gfx": "gfx942"}]
+    "dispatch",
+    [
+        {"mode": "research"},
+        {"allocated_gpu_ids": []},
+        {"framework": "sglang"},
+        {"gfx": "gfx942"},
+        {"no_source_changes": True},
+    ],
 )
 def test_the_knob_sweep_is_not_offered_where_it_cannot_be_timed_or_applied_or_the_arch_has_no_knob(
     monkeypatch, dispatch

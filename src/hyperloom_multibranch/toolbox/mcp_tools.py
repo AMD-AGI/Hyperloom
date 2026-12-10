@@ -66,7 +66,7 @@ from hyperloom.hosted.mcp_server import (
     ToolError,
     ToolForbidden,
 )
-from hyperloom.inference_optimizer.native_builds import OptionVerdict
+from hyperloom.frameworks.native_builds import OptionVerdict
 from hyperloom.measure.compile import LOADABLE_KERNEL_KINDS
 from hyperloom_multibranch.contracts.blackboard.interfaces import Blackboard, BlackboardError, StartupBriefProvider
 from hyperloom_multibranch.contracts.blackboard.records import InboxItem

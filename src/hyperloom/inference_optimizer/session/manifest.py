@@ -26,6 +26,7 @@ from hyperloom.common.url_userinfo import strip_url_userinfo
 from hyperloom_common.timeutil import now_iso, utc_now_compact
 
 from . import paths as _paths
+from hyperloom.common.workspace import ENV_USER_DATA_PATH, workspace_root
 from .session_paths import manifest_path
 
 log = logging.getLogger(__name__)
@@ -86,7 +87,7 @@ def _warn_if_dependency_escapes_user_data(env_var: str, raw: str) -> None:
         "HYPERLOOM_CACHE_DIR only when the checkout must persist.",
         env_var,
         raw,
-        _paths.ENV_USER_DATA_PATH,
+        ENV_USER_DATA_PATH,
         user_data,
         env_var,
     )
@@ -197,7 +198,7 @@ def build_manifest(
         "created_at_utc": now_iso(timespec="seconds"),
         "session_dir": str(session_dir),
         # USER_DATA_PATH root snapshotted so a trace-based consumer can locate the on-disk artifacts.
-        "user_data_path": str(_paths.workspace_root()),
+        "user_data_path": str(workspace_root()),
         "model_path": model_path,
         "model_name": model_name,
         "framework": framework or "sglang",

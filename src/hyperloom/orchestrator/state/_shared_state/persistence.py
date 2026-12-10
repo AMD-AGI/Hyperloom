@@ -151,7 +151,7 @@ class _PersistenceMixin:
 
     def _backfill_scriptable_latency(self) -> None:
         """Derive ``current_best.e2el_mean_ms`` from ``tput`` for scriptable runs."""
-        from hyperloom.inference_optimizer import framework_registry
+        from hyperloom.frameworks import framework_registry
 
         fw = str(getattr(self, "framework", "") or "")
         if not framework_registry.is_scriptable(fw):

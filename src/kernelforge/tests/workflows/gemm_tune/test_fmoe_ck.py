@@ -380,7 +380,7 @@ def test_a_faulting_row_reaches_the_persistent_blocklist_only_under_isolation(tm
         monkeypatch.delenv(fm._tr.ISOLATE_ENV, raising=False)
     blocklist = tmp_path / "faulted_shapes.json"
     monkeypatch.setattr(fm._tr, "_DEFAULT_BLOCKLIST", str(blocklist))
-    monkeypatch.setattr(fm._tr, "gpu_healthy", lambda _gpus: True)
+    monkeypatch.setattr(fm._tr, "gpu_healthy", lambda: True)
     external = _write_runtime_csv(tmp_path)
     tuner = fm.FmoeCKTuner(_moe_ctx(tmp_path, moe_untuned_csv=external, timeout_s=3600))
     monkeypatch.setattr(fm, "find_tuner_script", lambda _: Path("/fake/tune.py"))

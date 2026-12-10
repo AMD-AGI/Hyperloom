@@ -33,7 +33,7 @@ from hyperloom.common import agent_isolation, codex_session
 from hyperloom.common.agent_isolation import BWRAP, NONE
 from hyperloom.common.env_safety import SPECIALIST_USER_ENV
 from hyperloom.contracts.measurement import AttachmentRef, Purpose, TestKind, TestRequest
-from hyperloom.contracts.recipe import Recipe, RecipeDelta
+from hyperloom.contracts.recipe import LaunchConfig, Recipe, RecipeDelta
 from hyperloom_common import bwrap as bwrap_module
 from hyperloom_common import gpu_card
 from hyperloom_common.amd_smi import AmdSmiError
@@ -55,7 +55,8 @@ from hyperloom.measure.compile import (
 )
 from hyperloom.measure.hosted_spec import SpecContext
 from hyperloom.measure.pins import ActiveImage
-from hyperloom.orchestrator.actions.executors import TOOL_CACHE_ENV, WorkloadShape
+from hyperloom.rounds.suite.rounds import TOOL_CACHE_ENV
+from hyperloom.rounds.workload.workload_envs import WorkloadShape
 from hyperloom_multibranch.contracts.gate import RegressionOutcome
 from hyperloom_multibranch.contracts.llm_prices import price_of
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
@@ -105,7 +106,6 @@ from hyperloom_multibranch.scheduling.launch_isolation import HOSTED, launch_iso
 from hyperloom_multibranch.scheduling.local_peers import (
     AGENTX_ENV,
     AGENTX_OUTSIDE_TRACE_SEC,
-    AGENTX_TRACE_SEC,
     OUTSIDE_BOOT_SEC,
     InferenceXCheckout,
     LocalCards,
@@ -150,13 +150,15 @@ from hyperloom_multibranch.specialist import model_sessions as model_sessions_mo
 from hyperloom_multibranch.specialist import worktree as worktree_module
 from hyperloom_multibranch.specialist.agent_session import AgentCommand, AgentSetup
 from hyperloom_multibranch.specialist.agent_sessions import LocalAgentSandboxes, RemoteAgentSandboxes
+from hyperloom_multibranch.specialist.agent_spec import AgentSpec
+from hyperloom_multibranch.specialist.component_agent import Served
 from hyperloom_multibranch.specialist.backends.claude import PROMPT_CACHE_TTL_ENV
 from hyperloom_multibranch.specialist.dev_sandbox import DEV_DIR, DevLeases
 from hyperloom_multibranch.specialist.remote_sandbox import RemoteAgentSandbox
 from hyperloom_multibranch.tests.fakes import RefusingCritic
 from hyperloom_multibranch.tests.staging_rig import verified_tool_cache
 from hyperloom.inference_optimizer.cli import base_launch as cli_base_launch
-from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR, ENV_USER_DATA_PATH
+from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR, ENV_USER_DATA_PATH
 from hyperloom.measure.farm import BASE_BINS_ENV
 from hyperloom.measure.runner import suite_publish
 from hyperloom.measure.runner.native.server_options import SERVER_OPTIONS_FILE, read_inventory
@@ -170,7 +172,7 @@ from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD
 from hyperloom_common.proctree import REAP_MARK_ENV
 from inference_suite import SourceSnapshot
 from inference_suite.recipe.resolve import UnreadSource
-from inference_suite.contracts import BaseLaunch
+from inference_suite.contracts import AGENTX_DEFAULT_DURATION_SEC, BaseLaunch
 from hyperloom_multibranch.toolbox.hosted_leases import HostedBranchLease
 from hyperloom_multibranch.specialist.gate_client import AgentxGateClient, GateClient
 from hyperloom_multibranch.specialist.model_sessions import ModelSessions
@@ -347,6 +349,12 @@ def test_the_agents_are_asked_for_the_metric_the_session_is_graded_on() -> None:
         "e2e_norm_intvty_p50",
         "total_token_throughput",
     )
+
+
+def test_the_agents_are_handed_the_trace_window_an_agentx_test_replays_and_an_inferencex_workload_none() -> None:
+    assert _agent_spec(replace(TOTAL_AGENTX, agentx_duration_sec=1800)).workload["duration_s"] == 1800
+    assert _agent_spec(TOTAL_AGENTX).workload["duration_s"] == AGENTX_DEFAULT_DURATION_SEC
+    assert "duration_s" not in _agent_spec(WORKLOAD).workload
 
 
 def test_the_specialists_are_told_an_agentx_workload_and_no_sequence_lengths() -> None:
@@ -954,8 +962,8 @@ async def test_an_agentx_session_replays_the_trace_window_it_names_and_its_tests
     [
         (WORKLOAD, DEFAULT_TEST_TIMEOUT_SEC),
         (replace(WORKLOAD, boot_budget_sec=5400), OUTSIDE_BOOT_SEC + 5400),
-        (AGENTX, AGENTX_TRACE_SEC + AGENTX_OUTSIDE_TRACE_SEC),
-        (replace(AGENTX, boot_budget_sec=5400), AGENTX_TRACE_SEC + OUTSIDE_BOOT_SEC + 5400),
+        (AGENTX, AGENTX_DEFAULT_DURATION_SEC + AGENTX_OUTSIDE_TRACE_SEC),
+        (replace(AGENTX, boot_budget_sec=5400), AGENTX_DEFAULT_DURATION_SEC + OUTSIDE_BOOT_SEC + 5400),
         (replace(AGENTX, agentx_duration_sec=600, boot_budget_sec=5400), 600 + OUTSIDE_BOOT_SEC + 5400),
     ],
     ids=["inferencex", "inferencex-budget", "agentx", "agentx-budget", "agentx-window-budget"],
@@ -982,7 +990,7 @@ def test_an_inferencex_budget_under_half_an_hour_keeps_the_hour_and_its_half_hou
 def test_an_agentx_budget_of_half_an_hour_keeps_the_window_s_timeout_and_its_hour_long_boot() -> None:
     timeout = attempt_timeout_sec(replace(AGENTX, boot_budget_sec=1800))
 
-    assert timeout == AGENTX_TRACE_SEC + AGENTX_OUTSIDE_TRACE_SEC
+    assert timeout == AGENTX_DEFAULT_DURATION_SEC + AGENTX_OUTSIDE_TRACE_SEC
     assert boot_limit_sec(_serving_point(timeout), timeout, 1800) == timeout * BOOT_SHARE, (
         "not halved to the 1800 s budget"
     )
@@ -1078,7 +1086,7 @@ async def test_an_agentx_test_may_outlast_its_trace_window_and_an_inferencex_tes
         pass
 
     [agentx, inferencex] = given
-    assert agentx.timeout_sec > max(AGENTX_TRACE_SEC, AGENTX_TEST_PAST_AN_HOUR_SEC)
+    assert agentx.timeout_sec > max(AGENTX_DEFAULT_DURATION_SEC, AGENTX_TEST_PAST_AN_HOUR_SEC)
     assert inferencex.timeout_sec == DEFAULT_TEST_TIMEOUT_SEC
 
 
@@ -1605,7 +1613,7 @@ async def test_an_agentx_test_in_the_services_sandboxes_may_outlast_its_trace_wi
         pass
 
     [agentx] = given
-    assert agentx.timeout_sec > max(AGENTX_TRACE_SEC, AGENTX_TEST_PAST_AN_HOUR_SEC)
+    assert agentx.timeout_sec > max(AGENTX_DEFAULT_DURATION_SEC, AGENTX_TEST_PAST_AN_HOUR_SEC)
 
 
 async def test_the_boot_budget_and_the_timeout_it_sets_reach_the_toolbox_in_the_services_sandboxes(
@@ -1680,6 +1688,29 @@ async def test_the_agents_are_given_the_reviewed_dossier_the_run_names_and_none_
     )
 
     assert dossiers == [dossier]
+
+
+async def test_the_agents_servers_start_with_what_a_test_of_the_session_serves(
+    built: _Built, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The agents are served what the session's canonical measurement renders for a recipe: the frozen base's
+    arguments among them."""
+
+    served: list[Served] = []
+
+    def agents(spec: AgentSpec, *args: object, **_: object) -> object:
+        served.append(args[5])  # type: ignore[arg-type]
+        return SimpleNamespace()
+
+    _agent_clients(monkeypatch)
+    monkeypatch.setattr(agent_sessions_module, "AgentSessions", agents)
+
+    model_backed_sessions(AgentCommand("claude", "claude"))(_with_agent(built.wiring))
+
+    [serve] = served
+    flags = serve(LaunchConfig("--chunked-prefill-size 4096")).server_flags.split()
+    base = [word for word in built.wiring.base.args.split() if word.startswith("--")]
+    assert base and set(base) <= set(flags) and "--chunked-prefill-size" in flags
 
 
 def _agentx_base() -> BaseLaunch:
@@ -1781,6 +1812,7 @@ def _specialist_setup(
         native={},
         agent_sandboxes=None,
         base=BASE,
+        measurement=None,
     )
     model_backed_sessions(AgentCommand(backend, backend))(wiring)
     [setup] = built
@@ -1910,6 +1942,7 @@ async def test_the_specialists_are_told_of_and_give_back_the_dev_sandboxes_the_s
             native={},
             agent_sandboxes=None,
             base=BASE,
+            measurement=None,
         )
         model_backed_sessions(AgentCommand("claude", "claude"))(wiring)
 
@@ -2053,6 +2086,7 @@ def _source_wiring(tmp_path: Path, source: str, native: Mapping[str, object]) ->
         native=native,
         agent_sandboxes=None,
         base=BASE,
+        measurement=None,
     )
 
 

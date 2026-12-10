@@ -13,9 +13,10 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors.workload._framework_runtime import _apply_vllm_source_runtime
+from hyperloom.host_setup import INSTALL_SCRIPT
+from hyperloom.rounds.workload.framework_runtime import _apply_vllm_source_runtime
 
-_INSTALL = Path(__file__).resolve().parents[1] / "assets" / "install.sh"
+_INSTALL = INSTALL_SCRIPT
 _COMMIT = "f46a9dfe2c5f57bebbd29556cbbb25eabd874226"
 
 

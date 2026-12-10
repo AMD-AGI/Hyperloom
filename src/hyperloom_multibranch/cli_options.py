@@ -14,7 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from hyperloom.common.model_paths import resolve_serving_model_path
-from hyperloom.inference_optimizer.framework_registry import is_scriptable, is_supported, model_name_env
+from hyperloom.frameworks.framework_registry import is_scriptable, is_supported, model_name_env
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_EP, DEFAULT_ISL, DEFAULT_OSL
@@ -571,7 +571,7 @@ def _add_agent_review_options(run: argparse.ArgumentParser) -> None:
         action="store_false",
         help=(
             "Open the component agents' branches without a person's review: by default they wait once their map"
-            " is made, holding no cards, until `hyperloom-multibranch review --session DIR approve` (or reject); the"
+            " is made, holding no cards, until `hyperloom review --session DIR approve` (or reject); the"
             " other branches go on, and a --agent-directions map is reviewed before EXPLORE. With this flag nothing"
             " waits, and the component agents are started with their own review gate off. For unattended runs, and for"
             " the second stage of a reviewed run."

@@ -157,15 +157,9 @@ class FaultBlocklist:
         return kept, skipped
 
 
-def gpu_healthy(gpu_ids: str = "") -> bool:
-    """Best-effort: rocm-smi responds and the target GPU(s) are not wedged."""
-    gpus = check_gpu_status()
-    if not gpus:
-        return False
-    wanted = {g.strip() for g in gpu_ids.split(",") if g.strip()}
-    if not wanted:
-        return True
-    return any(str(g.gpu_id) in wanted for g in gpus)
+def gpu_healthy() -> bool:
+    """Best-effort: rocm-smi responds and reports a GPU."""
+    return bool(check_gpu_status())
 
 
 def compare_temp_env() -> dict[str, str]:
@@ -247,7 +241,6 @@ class IsolationGuard:
     """How each isolated shape run is bounded, and where a fault is checked and recorded."""
 
     outer_timeout_s: int
-    gpu_ids: str
     # None outside isolation mode: a faulting shape is then dropped from this run without being persisted.
     blocklist: FaultBlocklist | None
     # Absolute end shared by every shape, 0 for none: each shape then gets what is left of it, and a shape
@@ -333,7 +326,7 @@ def run_isolated(invocation: TunerInvocation, guard: IsolationGuard) -> tuple[in
         if fault is not None:
             log.warning("shape %d/%d faulted (%s); dropping it", idx + 1, len(rows), fault)
             guard.record_fault(row, fault)
-            if not gpu_healthy(guard.gpu_ids):
+            if not gpu_healthy():
                 log.error("GPU unhealthy after fault; aborting remaining shapes")
                 merged_err.append("gpu_unhealthy_abort")
                 break

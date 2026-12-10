@@ -150,6 +150,7 @@ def test_optimize_does_not_forward_shapes_to_forge_loop(tmp_path, monkeypatch):
 
     assert result["best_ms"] == 0.7
     assert "--shapes-json" not in captured["command"]
+    assert "--supervisor-backend" not in captured["command"]
     assert "--no-experience-kb" in captured["command"]
     assert "--no-prepare-task" in captured["command"]
 

@@ -155,7 +155,7 @@ def sanitize_publish_server_args(value: str) -> str:
     The launch guards size ``INJECTED_LAUNCH_FLAGS`` for the run they launch and add them again to any later run that
     leaves them out, so a shared recipe that kept them would hand one run's context cap to every replay.
     """
-    from hyperloom.inference_optimizer.grid_server_args import INJECTED_LAUNCH_FLAGS
+    from hyperloom.launch.server_args import INJECTED_LAUNCH_FLAGS
 
     try:
         tokens = shlex.split(str(value or ""))

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Consolidated tests for ``orchestrator.actions.executors.grid._grid_runner``."""
+"""Consolidated tests for ``hyperloom.rounds.grid.grid_runner``."""
 
 from __future__ import annotations
 
@@ -13,26 +13,27 @@ from unittest.mock import MagicMock, patch
 import pytest
 import yaml
 
-from hyperloom.orchestrator.actions.executors.grid import _grid_runner
-from hyperloom.orchestrator.actions.executors.grid import _grid_inputs, _variant_rows
-from hyperloom.inference_optimizer.grid_server_args import (
+from hyperloom.rounds.grid import grid_runner
+from hyperloom.orchestrator.actions.executors.grid import _grid_inputs
+from hyperloom.rounds.grid import variant_rows
+from hyperloom.launch.server_args import (
     compose_server_args,
     dedup_vllm_server_args,
 )
-from hyperloom.orchestrator.actions.executors.workload._benchmark_runtime import apply_runtime_benchmark_overrides
+from hyperloom.rounds.workload.benchmark_runtime import apply_runtime_benchmark_overrides
 from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import (
     apply_user_skip_list,
     resolve_skip_spec,
 )
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import (
+from hyperloom.rounds.grid.grid_runner import (
     GridVariant,
     VariantResult,
-    _build_variant_yaml,
+    build_variant_yaml,
     GridRecipe,
     run_grid,
 )
 
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import BenchmarkTarget, LaunchLayer
+from hyperloom.rounds.workload.workload_envs import BenchmarkTarget, LaunchLayer
 
 from .conftest import write_benchmark_yaml
 
@@ -49,7 +50,7 @@ def _read_marker(slot):
 
 def test_write_variant_abort_marker_creates_file_with_expected_fields(tmp_path):
     slot = tmp_path / "variant_00_max_num_seqs_128"
-    _variant_rows._write_variant_abort_marker(
+    variant_rows._write_variant_abort_marker(
         slot,
         variant_name="max_num_seqs_128",
         error_class="disk_full",
@@ -70,7 +71,7 @@ def test_write_variant_abort_marker_creates_file_with_expected_fields(tmp_path):
 def test_write_variant_abort_marker_truncates_huge_error_summary(tmp_path):
     slot = tmp_path / "variant"
     huge = "x" * 5000
-    _variant_rows._write_variant_abort_marker(
+    variant_rows._write_variant_abort_marker(
         slot,
         variant_name="big",
         error_class="round_timeout",
@@ -82,7 +83,7 @@ def test_write_variant_abort_marker_truncates_huge_error_summary(tmp_path):
 
 def test_write_variant_abort_marker_creates_parent_dirs(tmp_path):
     slot = tmp_path / "deeper" / "than" / "expected" / "variant"
-    _variant_rows._write_variant_abort_marker(
+    variant_rows._write_variant_abort_marker(
         slot,
         variant_name="x",
         error_class="yaml_build_error",
@@ -98,9 +99,9 @@ def test_write_variant_abort_marker_swallows_oserror(monkeypatch, tmp_path, capl
     def boom(*_args, **_kwargs):
         raise OSError("read-only fs")
 
-    monkeypatch.setattr(_variant_rows.Path, "write_text", boom)
+    monkeypatch.setattr(variant_rows.Path, "write_text", boom)
     with caplog.at_level("WARNING"):
-        _variant_rows._write_variant_abort_marker(
+        variant_rows._write_variant_abort_marker(
             slot,
             variant_name="x",
             error_class="disk_full",
@@ -112,7 +113,7 @@ def test_write_variant_abort_marker_swallows_oserror(monkeypatch, tmp_path, capl
 def test_grid_evidence_skips_prelaunch_failure(tmp_path: Path) -> None:
     """A refused launch has an abort marker, not a measurement evidence record."""
     output_root = tmp_path / "runs"
-    result = _grid_runner.VariantResult(
+    result = grid_runner.VariantResult(
         name="unsupported",
         extra_server_args="--unsupported",
         extra_envs={},
@@ -120,9 +121,9 @@ def test_grid_evidence_skips_prelaunch_failure(tmp_path: Path) -> None:
         error_class="capability_unsupported",
     )
 
-    _grid_runner._attach_grid_launch_evidence(
+    grid_runner._attach_grid_launch_evidence(
         [result],
-        grid=[_grid_runner.GridVariant("unsupported")],
+        grid=[grid_runner.GridVariant("unsupported")],
         output_root=output_root,
         caller_reused_ready_server=False,
     )
@@ -146,11 +147,11 @@ def test_grid_evidence_writes_runtime_findings_next_to_launch_evidence(tmp_path:
         "WARNING [interface.py:1461] Unknown vLLM environment variable detected: VLLM_REPO_PATH\n",
         encoding="utf-8",
     )
-    result = _grid_runner.VariantResult(name="v", extra_server_args="", extra_envs={}, status="succeeded")
+    result = grid_runner.VariantResult(name="v", extra_server_args="", extra_envs={}, status="succeeded")
 
-    _grid_runner._attach_grid_launch_evidence(
+    grid_runner._attach_grid_launch_evidence(
         [result],
-        grid=[_grid_runner.GridVariant("v")],
+        grid=[grid_runner.GridVariant("v")],
         output_root=output_root,
         caller_reused_ready_server=False,
     )
@@ -163,7 +164,7 @@ def test_grid_evidence_writes_runtime_findings_next_to_launch_evidence(tmp_path:
 
 
 def test_variant_result_carries_error_class_field():
-    vr = _grid_runner.VariantResult(
+    vr = grid_runner.VariantResult(
         name="x",
         extra_server_args="--foo",
         extra_envs={},
@@ -175,7 +176,7 @@ def test_variant_result_carries_error_class_field():
     assert d["error_class"] == "disk_full"
     assert d["status"] == "failed"
 
-    vr_ok = _grid_runner.VariantResult(
+    vr_ok = grid_runner.VariantResult(
         name="ok",
         extra_server_args="",
         extra_envs={},
@@ -192,7 +193,7 @@ async def test_a_variant_whose_config_cannot_be_built_fails_as_yaml_build_error(
     def _boom(*_a, **_k):
         raise ValueError("bad yaml render")
 
-    monkeypatch.setattr(_grid_runner, "_build_variant_yaml", _boom)
+    monkeypatch.setattr(grid_runner, "build_variant_yaml", _boom)
     results = await run_grid(
         grid=[GridVariant("vA")],
         output_root=tmp_path / "out",
@@ -430,7 +431,7 @@ def test_apply_runtime_overrides_keep_the_rendered_shape_over_any_export(monkeyp
 def test_build_variant_yaml_propagates_benchmark_script(tmp_path):
     base = tmp_path / "base.yaml"
     _write_baseline_yaml_overrides(base)
-    out = _build_variant_yaml(
+    out = build_variant_yaml(
         GridRecipe(base_yaml_path=base, target=BenchmarkTarget(gpu_type="mi300x", benchmark_script="sglang_mi300x.sh")),
         GridVariant("vA", "--attention-backend aiter"),
         output_subdir=tmp_path / "vA",
@@ -450,7 +451,7 @@ def test_build_variant_yaml_can_remove_base_args_and_unset_envs(tmp_path):
     cfg["benchmark"]["envs"]["SGLANG_ENABLE_FOO"] = "1"
     base.write_text(yaml.safe_dump(cfg), encoding="utf-8")
 
-    out = _build_variant_yaml(
+    out = build_variant_yaml(
         GridRecipe(base_yaml_path=base, base=LaunchLayer(extra_server_args="--enable-bar --block-size 128")),
         GridVariant(
             "without_user_foo",
@@ -479,7 +480,7 @@ def test_build_variant_yaml_keeps_a_value_the_replacing_variant_re_adds(tmp_path
     base = tmp_path / "base.yaml"
     _write_baseline_yaml_overrides(base)
 
-    out = _build_variant_yaml(
+    out = build_variant_yaml(
         GridRecipe(base_yaml_path=base, base=LaunchLayer(extra_server_args="--cuda-graph-max-bs 8 --tp 8")),
         GridVariant(
             "bigger_graphs",
@@ -497,7 +498,7 @@ def test_build_variant_yaml_keeps_a_value_the_replacing_variant_re_adds(tmp_path
 
 def test_agentx_removals_reach_the_launch_as_bare_names_without_losing_the_re_added_value():
     """An AgentX launch takes one bare option name per removal; only that boundary drops the value a spec is scoped to."""
-    from hyperloom.orchestrator.actions.executors.agentx_point import LaunchChanges, apply_launch_changes
+    from hyperloom.rounds.agentx_point import LaunchChanges, apply_launch_changes
 
     bench = {"framework": "sglang", "agentx": {"enabled": True}}
     apply_launch_changes(
@@ -526,7 +527,7 @@ def test_build_variant_yaml_refuses_to_unset_pinned_envs(tmp_path):
     )
     base.write_text(yaml.safe_dump(cfg), encoding="utf-8")
 
-    out = _build_variant_yaml(
+    out = build_variant_yaml(
         GridRecipe(base_yaml_path=base),
         GridVariant(
             "unset_the_world",
@@ -812,7 +813,7 @@ class TestServerArgTokenizerOnTheSyntheticPath:
 
 def test_the_json_tripwire_sees_damage_from_the_removal_pass(caplog):
     """The window must cover ``remove_server_args``, which is what it is about."""
-    from hyperloom.inference_optimizer import grid_server_args as gsa
+    from hyperloom.launch import server_args as gsa
     from inference_suite import argv
 
     real = argv.remove_server_args

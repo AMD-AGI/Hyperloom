@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from hyperloom_common.timeutil import utc_now_compact
+from hyperloom.common.workspace import ENV_USER_DATA_PATH, workspace_root
 from hyperloom.inference_optimizer.session import manifest as mf
 
 
@@ -145,16 +146,16 @@ def test_manifest_versions_a_framework_installed_in_its_own_venv(monkeypatch, tm
 
 def test_build_manifest_snapshots_user_data_path_from_env(monkeypatch, tmp_path):
     monkeypatch.setattr(mf, "_build_dependencies", dict)
-    monkeypatch.setenv(mf._paths.ENV_USER_DATA_PATH, str(tmp_path / "ud"))
+    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path / "ud"))
     m = mf.build_manifest(tmp_path / "ud" / "sess")
     assert m["user_data_path"] == str(tmp_path / "ud")
 
 
 def test_build_manifest_user_data_path_falls_back_to_workspace_root(monkeypatch):
     monkeypatch.setattr(mf, "_build_dependencies", dict)
-    monkeypatch.delenv(mf._paths.ENV_USER_DATA_PATH, raising=False)
+    monkeypatch.delenv(ENV_USER_DATA_PATH, raising=False)
     m = mf.build_manifest(Path("/tmp/sd"))
-    assert m["user_data_path"] == str(mf._paths.workspace_root())
+    assert m["user_data_path"] == str(workspace_root())
     assert m["user_data_path"]
 
 

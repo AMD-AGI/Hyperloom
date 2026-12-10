@@ -20,11 +20,13 @@ from hyperloom.inference_optimizer.cli.launch_shape import (
     _resolve_workload_knobs,
 )
 from hyperloom.inference_optimizer.cli.parser import _redact_unknown_args
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
-    FrameworkScriptMismatchError,
-    materialize_config_with_envs,
+from hyperloom.rounds.workload.workload_envs import (
     BenchmarkTarget,
+    FrameworkScriptMismatchError,
     LaunchLayer,
+    materialize_config_with_envs,
+    MaterializeOptions,
+    WorkloadShape,
 )
 
 
@@ -119,6 +121,7 @@ def test_framework_script_mismatch_fails_fast(tmp_path):
             src,
             tmp_path / "out",
             target=BenchmarkTarget(model_path="/m", gpu_type="mi300x", benchmark_script="sglang_mi300x.sh"),
+            options=MaterializeOptions(shape=WorkloadShape()),
         )
 
 
@@ -130,6 +133,7 @@ def test_framework_script_match_ok(tmp_path):
         src,
         tmp_path / "out",
         target=BenchmarkTarget(model_path="/m", gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     bench = yaml.safe_load(out.read_text())["benchmark"]
     assert bench["benchmark_script"] == "vllm_custom.sh"
@@ -142,6 +146,7 @@ def test_the_board_writes_no_runner_label_or_script(tmp_path):
         src,
         tmp_path / "out",
         target=BenchmarkTarget(model_path="/m", gpu_type="r9700"),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     bench = yaml.safe_load(out.read_text())["benchmark"]
     assert "runner_type" not in bench
@@ -150,7 +155,7 @@ def test_the_board_writes_no_runner_label_or_script(tmp_path):
 
 def test_r9700_materialized_config_is_lifecycle_eligible(tmp_path, monkeypatch):
     """An R9700 session's materialized config may hold one server across rounds (baseline, explore, conc sweep)."""
-    from hyperloom.orchestrator.actions.executors.serving import _server_lifecycle as sl
+    from hyperloom.rounds.serving import server_lifecycle as sl
 
     monkeypatch.setattr(sl, "pick_server_port", lambda: 8888)
     src = tmp_path / "cfg.yaml"
@@ -159,6 +164,7 @@ def test_r9700_materialized_config_is_lifecycle_eligible(tmp_path, monkeypatch):
         src,
         tmp_path / "out",
         target=BenchmarkTarget(model_path="/m", gpu_type="r9700"),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
 
     info = sl.resolve_lifecycle_params(out)
@@ -197,7 +203,7 @@ def test_operator_server_args_env_routes_to_vllm_args(tmp_path, monkeypatch):
     src = tmp_path / "cfg.yaml"
     _write_yaml(src, "vllm")
 
-    out = materialize_config_with_envs(src, tmp_path / "out")
+    out = materialize_config_with_envs(src, tmp_path / "out", options=MaterializeOptions(shape=WorkloadShape()))
     envs = yaml.safe_load(out.read_text())["benchmark"]["envs"]
 
     assert "EXTRA_VLLM_ARGS" in envs
@@ -215,7 +221,7 @@ def test_operator_server_args_dedup_vllm_single_value_flags(tmp_path, monkeypatc
         {"EXTRA_VLLM_ARGS": "--gpu-memory-utilization 0.95 --trust-remote-code"},
     )
 
-    out = materialize_config_with_envs(src, tmp_path / "out")
+    out = materialize_config_with_envs(src, tmp_path / "out", options=MaterializeOptions(shape=WorkloadShape()))
     args = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
 
     assert args.count("--gpu-memory-utilization") == 1
@@ -236,6 +242,7 @@ def test_json_serve_arg_survives_append_merge_as_valid_json(tmp_path):
             extra_server_args="--compilation-config {cudagraph_mode:FULL} --speculative-config {method:ngram,num_speculative_tokens:7}",
             args_mode="append",
         ),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     args = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
     blobs = re.findall(r"\{[^{}]*\}", args)
@@ -269,6 +276,7 @@ def test_unquoted_json_with_a_path_value_is_repaired_for_warm_replay(tmp_path):
             "attention_backend:ROCM_AITER_MLA,kv_cache_dtype:fp8,disable_eagle_block_drop:true}",
             args_mode="append",
         ),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     args = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
 
@@ -297,6 +305,7 @@ def test_json_serve_arg_survives_shape_capture_port_removal(tmp_path):
         src,
         tmp_path / "out",
         launch=LaunchLayer(remove_args=["--port"]),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     args = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
 

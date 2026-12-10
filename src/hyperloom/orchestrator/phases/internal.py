@@ -8,8 +8,8 @@ import logging as _logging
 from typing import Any
 
 
+from hyperloom.rounds.runtime_findings import fix_finding_id_refusal
 from ..knowledge.static_recon_checklist import STATIC_RECON_GAP_PREFIX
-from ..measurement.runtime_findings import fix_finding_id_refusal
 from ..state.task_registry import Task, TaskSpec
 from ..collaborator import CoordinatorCollaborator
 from . import machine_state as _phase_state

@@ -11,10 +11,10 @@ from pathlib import Path
 import pytest
 
 from hyperloom.common.round_measurement import round_measurement
-from hyperloom.orchestrator.actions.executors.grid import _round_report
-from hyperloom.orchestrator.actions.executors.gpu._gpu_metrics import GPU_ARTIFACT_NAME
-from hyperloom.orchestrator.actions.executors._round_folder import RoundFolder
-from hyperloom.orchestrator.actions.executors.benchmark_result import extract_benchmark_measurement
+from hyperloom.rounds.grid import round_report
+from hyperloom.rounds.gpu.gpu_metrics import GPU_ARTIFACT_NAME
+from hyperloom.rounds.round_folder import RoundFolder
+from hyperloom.rounds.benchmark_result import extract_benchmark_measurement
 from inference_suite.contracts import FailedStep, FixedMetrics, ReportError, RunLayout, RunStatus
 from inference_suite.tests.test_compose import _launch
 from inference_suite.tests.test_report_contract import _report
@@ -126,5 +126,5 @@ def test_gpu_metrics_are_written_from_the_report_into_the_round_dir_not_the_run_
 
 def test_recording_a_grid_round_writes_its_gpu_artifact_into_the_round_dir(tmp_path: Path) -> None:
     run_dir = _run_dir(tmp_path)
-    _round_report.record_round(run_dir)
+    round_report.record_round(run_dir)
     assert (run_dir.parent / GPU_ARTIFACT_NAME).is_file()

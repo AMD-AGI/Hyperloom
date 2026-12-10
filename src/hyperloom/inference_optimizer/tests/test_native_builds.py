@@ -14,10 +14,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from hyperloom.inference_optimizer import native_builds
+from hyperloom.frameworks import native_builds
 from hyperloom.inference_optimizer.cli import bootstrap
 from hyperloom.inference_optimizer.cli.bootstrap import _install_executors
-from hyperloom.inference_optimizer.native_builds import OptionCoverage
+from hyperloom.frameworks.native_builds import OptionCoverage
 from hyperloom.orchestrator.state.tests._session_base import freeze_session_base
 
 _HELP = """\

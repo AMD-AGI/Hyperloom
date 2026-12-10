@@ -167,8 +167,8 @@ The seven rules from the retired `kernel_agent.md` live in executable Python:
 | IR-1 submit all candidates in parallel | None in Hyperloom: #1408 moved kernel selection into KernelForge |
 | IR-2 never modify source before GEAK submission | `_is_runtime_generated_kernel` gate in `request_handlers.py` |
 | IR-3 integration is mandatory after every KEEP | `phases/kernel_stack.py::KernelStackPhase.drain_pending_keep_integrates` (called by `intent_router.py`) |
-| IR-4 kill stale servers before restart | `serving/_server_lifecycle.py::reap_orphaned_servers` |
-| IR-5 safe process management | `orchestrator/actions/executors/_subprocess_kill.py` |
+| IR-4 kill stale servers before restart | `rounds/serving/server_lifecycle.py::reap_orphaned_servers` |
+| IR-5 safe process management | `rounds/subprocess_kill.py` |
 | IR-6 apply patches through `apply_kernel_patch()` | `actions/executors/_kernel_agent_tool.py::_maybe_apply_kernel_patch` → `orchestrator/kernel/apply_kernel_patch.py::apply_kernel_patch` |
 | IR-7 never modify GEAK config | GEAK invocation wrappers in `request_handlers.py` / `geak_runner.py` |
 
@@ -285,7 +285,7 @@ export REPO_ROOT="$(pwd -P)"    # workspace holding the hyperloom package
 # Pin the artifact root so the env file below has a known path. Left unset, the
 # CLI picks /workspace/hyperloom when writable and session/ under $PWD otherwise.
 export USER_DATA_PATH="${USER_DATA_PATH:-$REPO_ROOT/session}"
-bash "$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh"
+bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh"
 ```
 
 `install.sh` is idempotent. It sets up GEAK and writes the

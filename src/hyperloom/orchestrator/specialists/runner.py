@@ -55,7 +55,7 @@ from .workspace_files import (
     write_heartbeat,
     write_specialist_done,
 )
-from hyperloom.inference_optimizer.framework_paths import (
+from hyperloom.frameworks.framework_paths import (
     FrameworkTree,
     framework_apply_tree,
     resolve_framework_tree,
@@ -437,6 +437,7 @@ class SpecialistRunner:
             gap_symptom=_param(params, "gap_symptom", str),
             gap_layer=_param(params, "gap_layer", str),
             gap_evidence=_param(params, "gap_evidence", dict),
+            no_source_changes=bool(params.get("no_source_changes")),
             experience_kb_block=_param(params, "experience_kb_block", str),
             # Coordinator-populated roofline pre-fetch; empty when not warmed.
             roofline_evidence=_param(params, "roofline_evidence", dict),
@@ -880,7 +881,18 @@ class SpecialistRunner:
                 patch_roots=sub_result.patch_roots,
             ),
         )
-        return notes + _patch_safety.admit_payload(done_payload, vetted, sub_result.patch_roots).notes()
+        return notes + self._patch_safety_notes(ctx, done_payload, vetted, sub_result.patch_roots)
+
+    def _patch_safety_notes(
+        self, ctx: RunnerContext, done_payload: dict[str, Any], vetted: Any, patch_roots: dict[str, str]
+    ) -> list[str]:
+        """Apply the patch-safety gate to ``done_payload`` in place; its audit notes.
+
+        Under ``--no-source-changes`` no proposal may name a file of this session, in any round: the row a round
+        integrates is one that passed.
+        """
+        refused = self.session_dir if (ctx.task.params or {}).get("no_source_changes") else None
+        return _patch_safety.admit_payload(done_payload, vetted, patch_roots, refused).notes()
 
     # Worktree helpers
     def _maybe_setup_worktree(
@@ -936,17 +948,18 @@ class SpecialistRunner:
         return linked.path, source, linked.error, linked.admin
 
     def _integrate_in_flight(self) -> bool:
-        """Whether an integrate has mutated the framework tree without deciding on it yet."""
+        """Whether a change has been written into a framework tree without a decision on it yet."""
+        from ..delivery.change import open_windows
         from ..state.shared_state import SharedState
 
         if self.session_dir is None:
             return False
         try:
-            return bool(SharedState.load_or_init(self.session_dir).pending_integrate)
+            return bool(SharedState.load_or_init(self.session_dir).pending_integrate or open_windows(self.session_dir))
         except (OSError, ValueError):
             # An unreadable state cannot vouch for the tree.
             log.warning(
-                "specialist worktree: cannot read pending_integrate; not refreshing the snapshot", exc_info=True
+                "specialist worktree: cannot read the pending changes; not refreshing the snapshot", exc_info=True
             )
             return True
 

@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from ..protocol.action_surfaces import ACTION_CATALOGUE
@@ -74,12 +73,6 @@ def _validate_id_component(value: str, *, field: str) -> str:
     return v
 
 
-def fs_safe_id(value: str, *, fallback: str = "anon") -> str:
-    """Fold an identifier into a single path segment every filesystem accepts."""
-    folded = re.sub(r"[^A-Za-z0-9._-]+", "-", str(value or "")).strip("-._")
-    return folded or fallback
-
-
 def runs_root(session_dir: Path) -> Path:
     """Compute ``<sd>/runs/``, the parent of all per-action subtrees."""
     return Path(session_dir) / "runs"
@@ -121,6 +114,12 @@ _KERNEL_PATCH_BACKUPS: str = "backup"
 def kernel_patch_backup_root(session_dir: Path, kernel_id: str) -> Path:
     """``<sd>/patches/<kernel_id>/backup/`` — one subdirectory per kernel-patch apply, holding its manifest and backups."""
     return patches_dir(session_dir, kernel_id) / _KERNEL_PATCH_BACKUPS
+
+
+def change_windows_dir(session_dir: Path) -> Path:
+    """``<sd>/runtime/change_windows/`` — one directory per change applied to a live tree: its record, its ledger and
+    the files as they were before it."""
+    return Path(session_dir) / "runtime" / "change_windows"
 
 
 # Session-breakdown record fragments (recorder write-side spool).
