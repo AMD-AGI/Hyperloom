@@ -424,6 +424,7 @@ def _session_profile(
         kernel_optimizer=workload.kernel_optimizer.value,
         agentx_objective=workload.agentx_objective,
         dataset="" if shape is None else shape.dataset,
+        partition_mode=workload.declared.partition_mode,
     )
 
 

@@ -23,6 +23,7 @@ from hyperloom.contracts.measurement import Purpose, TestKind, TestResult
 from hyperloom.inference_optimizer.roofline_ceiling import compute_roofline_breakdown_from_state
 from hyperloom.contracts.recipe import PATCH_ROOT, LaunchConfig, PatchRef, RecipeDelta
 from hyperloom.measure.compile import LocalBlobStore
+from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.orchestrator.state.tests._session_base import freeze_base, session_base
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, publish_card
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
@@ -491,6 +492,28 @@ async def test_the_session_profile_records_the_prompt_dataset_of_the_workload_no
     result = await _run(_prelude(layout, _peers(layout)), workload)
 
     assert result.profile.dataset == recorded
+    assert await _blackboard(layout).session_profile() == result.profile
+
+
+@pytest.mark.parametrize(
+    ("declared", "recorded", "searched"),
+    [
+        (DeclaredHardware(partition_mode="CPX"), "CPX", "mi355x_cpx"),
+        (DeclaredHardware(partition_mode="SPX"), "SPX", "mi355x"),
+        (DeclaredHardware(), "", "mi355x"),
+    ],
+    ids=["divided cards", "whole cards", "nothing declared"],
+)
+async def test_the_session_profile_records_the_partition_mode_the_workload_declares_and_the_recipe_kb_is_read_under_it(
+    tmp_path: Path, declared: DeclaredHardware, recorded: str, searched: str
+) -> None:
+    layout = _layout(tmp_path)
+    kb = OneChampionKB()
+
+    result = await _run(_prelude(layout, _peers(layout), recipe_kb=kb), replace(WORKLOAD, declared=declared))
+
+    assert result.profile.partition_mode == recorded
+    assert kb.searched[0]["match"]["hardware"] == searched
     assert await _blackboard(layout).session_profile() == result.profile
 
 

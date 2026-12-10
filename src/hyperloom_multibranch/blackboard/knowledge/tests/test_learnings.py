@@ -25,7 +25,7 @@ from hyperloom_multibranch.blackboard.knowledge.learnings import (
 )
 from hyperloom_multibranch.blackboard.knowledge.tests.kb_service import experience_service
 from hyperloom_multibranch.blackboard.learning_search import current_learnings
-from hyperloom_multibranch.blackboard.tests.factories import START
+from hyperloom_multibranch.blackboard.tests.factories import START, profile
 
 GEMM = Learning(
     "s1",
@@ -146,3 +146,19 @@ def test_a_service_started_on_the_recipe_schema_registers_the_learning_schema_on
     assert [row.status for row in again.collected] == ["unchanged"] * 4
     assert {item["experience_id"] for item in listed.items} == {row.experience_id for row in first.collected}
     assert recipe_listed.items == ()
+
+
+def test_the_learnings_of_a_session_on_divided_cards_keep_their_partitions_which_the_learning_schema_does_not_declare(
+    snapshot: BlackboardSnapshot, tmp_path: Path
+) -> None:
+    learnings = load_mapping(MAPPING_PATH).declaration
+    divided = dataclasses.replace(_with_learnings(snapshot), profile=profile(partition_mode="CPX"))
+    with experience_service(tmp_path, load_mapping(EXPERIENCE_MAPPING).declaration) as client:
+        published = publish_learnings(divided, kb=RemoteExperienceKB(client, learnings))
+        listed = client.list_experiences(schema_ref=learnings.schema_ref)
+
+    assert [row.status for row in published.collected] == ["created"] * 4 and not published.skipped
+    partitions = {(item["identity"]["compute_partition_mode"], item["identity"]["partitions"]) for item in listed.items}
+    assert partitions == {("CPX", 8)}
+    on_whole_cards = export_document(_with_learnings(snapshot))["learnings"]
+    assert not any({"compute_partition_mode", "partitions"} & set(row["identity"]) for row in on_whole_cards)
