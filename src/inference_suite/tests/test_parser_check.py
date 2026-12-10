@@ -152,18 +152,21 @@ def test_a_framework_with_no_server_parser_has_no_probe():
 
 
 def test_an_answer_reads_unknown_flags_without_values_and_once():
-    answer = read_answer({"status": "invalid", "message": "unrecognized", "unknown": ["--a=1", "x", "--a", "--b"]})
+    answer = read_answer(
+        {"status": "invalid", "message": "unrecognized", "unknown": ["--a=1", "x", "--a", "--b"], "options": []}
+    )
     assert answer.status is ParseStatus.REJECTED
     assert answer.unknown_flags == ("--a", "--b")
 
 
 def test_an_answer_names_every_spelling_of_the_rejected_argument():
-    answer = read_answer({"status": "invalid", "message": "argument --tp/--tensor-parallel-size: invalid int"})
+    answer = read_answer(
+        {"status": "invalid", "message": "argument --tp/--tensor-parallel-size: invalid int", "options": []}
+    )
     assert answer.unknown_flags == ()
     assert answer.rejected_option == ("--tp", "--tensor-parallel-size")
 
 
-@pytest.mark.parametrize(("answer", "error"), [({"status": "maybe"}, "'maybe'"), ({"status": "ok"}, "options")])
-def test_an_answer_the_program_never_prints_is_an_error(answer, error):
-    with pytest.raises(ParserCheckError, match=error):
-        read_answer(answer)
+def test_an_answer_with_a_status_the_program_never_prints_is_an_error():
+    with pytest.raises(ParserCheckError, match="'maybe'"):
+        read_answer({"status": "maybe"})

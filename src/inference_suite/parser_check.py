@@ -23,6 +23,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from typing import cast
 
 from inference_suite.contracts.launch import Launch, LaunchArg, LayerSource
 from inference_suite.contracts.report import FailedStep
@@ -160,16 +161,13 @@ def read_answer(answer: Mapping[str, object]) -> ParserAnswer:
     if status not in {item.value for item in ParseStatus}:
         raise ParserCheckError(detail or f"parser probe reported {status!r}")
     unknown = answer.get("unknown")
-    options = answer.get("options")
-    if status == ParseStatus.ACCEPTED.value and not isinstance(options, list):
-        raise ParserCheckError("parser probe accepted the launch without listing the parser's options")
     rejected = _REJECTED_ARGUMENT.search(message)
     return ParserAnswer(
         status=ParseStatus(status),
         detail=detail,
         unknown_flags=_flag_names(unknown if isinstance(unknown, list) else ()),
         rejected_option=tuple(rejected.group(1).split("/")) if rejected else (),
-        options=frozenset(map(str, options if isinstance(options, list) else ())),
+        options=frozenset(cast("list[str]", answer["options"])),
     )
 
 
