@@ -460,7 +460,7 @@ def _draft_spec_args(tmp_path, *, heads=16, **overrides):
 
 
 def test_a_native_variant_drafting_without_a_kernel_is_refused_before_it_is_written(vllm_source, tmp_path):
-    from hyperloom.inference_optimizer.speculative_capability import CAPABILITY_UNSUPPORTED
+    from hyperloom.launch.speculative import CAPABILITY_UNSUPPORTED
 
     base = materialize_benchmark_config(
         vllm_source, tmp_path / "base", options=MaterializeOptions(shape=WorkloadShape())
@@ -485,7 +485,7 @@ def test_a_native_variant_drafting_without_a_kernel_is_refused_before_it_is_writ
 
 
 def test_a_native_variant_outside_the_recipes_draft_bounds_is_refused_before_it_is_written(source, tmp_path):
-    from hyperloom.inference_optimizer.speculative_capability import CAPABILITY_UNSUPPORTED, DRAFT_LIMITS_KEY
+    from hyperloom.launch.speculative import CAPABILITY_UNSUPPORTED, DRAFT_LIMITS_KEY
 
     config = yaml.safe_load(source.read_text())
     config["benchmark"][DRAFT_LIMITS_KEY] = {"draft_tokens": {"max": 4}}
@@ -520,7 +520,7 @@ def test_a_malformed_draft_bound_stops_the_session_before_it_starts(source):
 
 
 def test_a_native_variant_is_judged_at_the_tensor_parallel_size_its_launch_carries(vllm_source, tmp_path):
-    from hyperloom.inference_optimizer.speculative_capability import CAPABILITY_UNSUPPORTED
+    from hyperloom.launch.speculative import CAPABILITY_UNSUPPORTED
 
     # The recipe spells TP only in the environment; the launcher appends it to argv, so the draft is sharded.
     config = yaml.safe_load(vllm_source.read_text())

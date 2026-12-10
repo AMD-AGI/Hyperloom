@@ -18,8 +18,8 @@ from hyperloom.common.deadline import Deadline
 from hyperloom.inference_optimizer.breakdown.recorder import enablement_event
 from hyperloom.inference_optimizer.breakdown.stop_reasons import SOURCE_CHANGE_REFUSED_STOP_REASON
 
-from hyperloom.inference_optimizer.framework_paths import point_session_framework_root
-from hyperloom.inference_optimizer.grid_server_args import merge_server_args
+from hyperloom.frameworks.framework_paths import point_session_framework_root
+from hyperloom.launch.server_args import merge_server_args
 from ..bringup import ENV_FAULT
 from ..collaborator import CoordinatorCollaborator
 from hyperloom.inference_optimizer.breakdown.round_archive import ROLE_LAUNCH_CONFIG, RoundArchive

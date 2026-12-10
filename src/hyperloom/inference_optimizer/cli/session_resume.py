@@ -17,7 +17,7 @@ from hyperloom_common import gpu_card
 from hyperloom.common.launch_info import LaunchInfo, emit_launch_info
 from hyperloom.common.model_paths import resolve_serving_model_path
 
-from ..model_config_utils import summarize_model_config
+from hyperloom.model_facts.model_config_utils import summarize_model_config
 from ..session.manifest import load_manifest
 from .bootstrap import (
     _begin_resume_leg,

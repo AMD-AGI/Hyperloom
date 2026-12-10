@@ -7,7 +7,7 @@ from __future__ import annotations
 
 
 def test_scriptable_framework_registry_specs() -> None:
-    from hyperloom.inference_optimizer import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     xdit_spec = framework_registry.FRAMEWORKS["xdit"]
     assert xdit_spec.repo_url == "https://github.com/xdit-project/xDiT.git"

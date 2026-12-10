@@ -15,7 +15,7 @@ from pathlib import Path, PurePosixPath
 from typing import Callable
 
 from hyperloom.agents.framework.isolation import checkout_ref, create_venv
-from hyperloom.inference_optimizer import framework_registry
+from hyperloom.frameworks import framework_registry
 
 from .build_actions import resolve_build_ref
 from .build_utils import ROCM_CONSTRAINTS_FILE, VLLM_ROCM_PROBE, sglang_rocm_install_target, write_rocm_constraints

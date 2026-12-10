@@ -22,7 +22,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from hyperloom.inference_optimizer.framework_paths import (
+from hyperloom.frameworks.framework_paths import (
     FRAMEWORK_SOURCE_PACKAGES as _FRAMEWORK_SOURCE_PACKAGES,
 )
 
@@ -47,7 +47,7 @@ from .tracelens_skill_runner import (
     run_tracelens_skill,
     write_run_config,
 )
-from hyperloom.inference_optimizer.framework_registry import (
+from hyperloom.frameworks.framework_registry import (
     tracelens_analysis_mode,
 )
 from TraceLens.Agent.Analysis.category_analyses.analysis_utils import perf_report_csv_dir

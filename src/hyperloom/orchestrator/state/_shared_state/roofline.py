@@ -80,7 +80,7 @@ class _RooflineStateMixin:
 
     def _roofline_throughput_unit(self) -> str:
         """Return the throughput unit for roofline snapshots of this workload."""
-        from hyperloom.inference_optimizer import framework_registry
+        from hyperloom.frameworks import framework_registry
 
         framework = str(getattr(self, "framework", "") or "").strip().lower()
         return framework_registry.throughput_unit(framework)
@@ -139,7 +139,7 @@ class _RooflineStateMixin:
 
         Runs after the canonical write above, so a failure here cannot undo it.
         """
-        from hyperloom.inference_optimizer.roofline_ceiling import compute_roofline_breakdown_from_state
+        from hyperloom.roofline.roofline_ceiling import compute_roofline_breakdown_from_state
         from hyperloom.inference_optimizer.roofline_snapshot import (
             RooflineReading,
             attach_perfmodel_breakdown,

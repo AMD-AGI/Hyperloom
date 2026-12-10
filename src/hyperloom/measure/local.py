@@ -48,7 +48,7 @@ from hyperloom.common.outside_facts import (
 )
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.contracts.measurement import SandboxFacts
-from hyperloom.inference_optimizer.framework_registry import SESSION_FRAMEWORK_ENV
+from hyperloom.frameworks.framework_registry import SESSION_FRAMEWORK_ENV
 from hyperloom.measure.boot_watch import BootGuard, boot_limit_sec
 from hyperloom.measure.failures import (
     Disposition,

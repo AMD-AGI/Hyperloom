@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from typing import Any, Mapping, NamedTuple
 
 from hyperloom_common.coerce import to_str_list
-from hyperloom.inference_optimizer.grid_server_args import (
+from hyperloom.launch.server_args import (
     compose_server_args,
     dedupe_extra_server_args,
     merge_cumulative_extra_server_args,

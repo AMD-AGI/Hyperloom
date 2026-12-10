@@ -17,7 +17,7 @@ import pytest
 
 from hyperloom.inference_optimizer.cli import base_launch as cli_base_launch
 from hyperloom.measure.tests.bundle_factory import base_launch
-from hyperloom.inference_optimizer.framework_paths import OPERATOR_SCRIPTS_DIR_ENV
+from hyperloom.frameworks.framework_paths import OPERATOR_SCRIPTS_DIR_ENV
 from hyperloom.inference_optimizer.session.base_launch import write_base_launch
 from hyperloom.orchestrator.state.base_launch import FrozenBase, freeze_base, frozen_base
 from hyperloom_multibranch.scheduling.peers import PeersUnavailable

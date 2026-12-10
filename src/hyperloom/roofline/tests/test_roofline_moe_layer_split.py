@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.inference_optimizer import roofline_ceiling as rc
-from hyperloom.inference_optimizer import roofline_model_meta as rmm
+from hyperloom.roofline import roofline_ceiling as rc
+from hyperloom.roofline import roofline_model_meta as rmm
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD
 
 

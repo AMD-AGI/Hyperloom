@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from hyperloom.inference_optimizer.grid_server_args import (
+from hyperloom.launch.server_args import (
     ServerArgsDelta,
     dedupe_extra_server_args,
     merge_cumulative_extra_server_args,

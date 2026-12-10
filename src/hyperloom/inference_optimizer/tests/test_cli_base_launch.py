@@ -26,7 +26,7 @@ from hyperloom_common import visible_devices
 from hyperloom.inference_optimizer.cli import base_launch as bl
 from hyperloom.inference_optimizer.cli.lineup_banners import print_lineup_banners
 from hyperloom.inference_optimizer.cli.parser import _build_parser
-from hyperloom.inference_optimizer.framework_paths import OPERATOR_SCRIPTS_DIR_ENV
+from hyperloom.frameworks.framework_paths import OPERATOR_SCRIPTS_DIR_ENV
 from hyperloom.inference_optimizer.session.base_launch import BASE_LAUNCH_FILE, read_base_launch, shared_state_fields
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 from hyperloom.orchestrator.policy import gate as policy

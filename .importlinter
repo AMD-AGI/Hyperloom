@@ -39,7 +39,7 @@ exclude_type_checking_imports = True
 
 
 [importlinter:contract:hl-top-layers]
-name = hyperloom top-level layers (cli > orchestrator > rounds > agents > contracts > inference_optimizer > common)
+name = hyperloom top-level layers (cli > orchestrator > rounds > agents > contracts > inference_optimizer > roofline > launch > frameworks, model_facts > common)
 type = layers
 layers =
     hyperloom.cli
@@ -48,6 +48,9 @@ layers =
     hyperloom.agents
     hyperloom.contracts
     hyperloom.inference_optimizer
+    hyperloom.roofline
+    hyperloom.launch
+    hyperloom.frameworks | hyperloom.model_facts
     hyperloom.common
 # Baseline: hyperloom.inference_optimizer.cli is an entry point that lives
 # inside the inference_optimizer layer, so its imports of orchestrator/agents
@@ -266,13 +269,17 @@ unmatched_ignore_imports_alerting = none
 
 
 [importlinter:contract:kf-entry-protected]
-name = hyperloom.agents, inference_optimizer and common do not import kernelforge directly
+name = hyperloom.agents, inference_optimizer, the packages below it and common do not import kernelforge directly
 type = forbidden
 # kernelforge is reached from hyperloom only through hyperloom.cli and the
 # orchestrator (kernel, measurement, trace_analysis).
 source_modules =
     hyperloom.agents
     hyperloom.inference_optimizer
+    hyperloom.roofline
+    hyperloom.launch
+    hyperloom.frameworks
+    hyperloom.model_facts
     hyperloom.common
 forbidden_modules = kernelforge
 allow_indirect_imports = True

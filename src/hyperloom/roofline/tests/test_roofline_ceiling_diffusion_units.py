@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.inference_optimizer import roofline_ceiling as rc
+from hyperloom.roofline import roofline_ceiling as rc
 from hyperloom.inference_optimizer import roofline_snapshot as rs
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, publish_card
 

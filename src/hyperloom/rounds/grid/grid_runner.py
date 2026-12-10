@@ -54,7 +54,7 @@ from ..spec_decode_pin import SpeculativeDecodingPinnedError, refuse_unpinned_sp
 from hyperloom.common.agentx_workload import pin_mlperf_round_concurrency
 from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_point
 from hyperloom_common.coerce import to_str_list
-from hyperloom.inference_optimizer import speculative_capability
+from hyperloom.launch import speculative
 from hyperloom.inference_optimizer.runtime_environment import apply_runtime_override, prepend_launch_path
 from hyperloom.common.workspace import session_dir
 from ..serving.server_argv import seal_server_argv
@@ -79,8 +79,8 @@ from .grid_base import (
     runnable_moe_backend_args,
     variant_slot,
 )
-from hyperloom.inference_optimizer.framework_registry import server_args_env_name, session_framework
-from hyperloom.inference_optimizer.grid_server_args import (
+from hyperloom.frameworks.framework_registry import server_args_env_name, session_framework
+from hyperloom.launch.server_args import (
     compose_server_args,
     dedupe_extra_server_args,
     refuse_harness_flag_change,
@@ -385,7 +385,7 @@ def _refuse_unsupported_capability(run: _GridRun, at: _VariantSlot) -> None:
         _variant_tag(run, at),
         reason,
     )
-    _abort_variant(at, _VariantFailure(speculative_capability.CAPABILITY_UNSUPPORTED, reason))
+    _abort_variant(at, _VariantFailure(speculative.CAPABILITY_UNSUPPORTED, reason))
 
 
 async def _variant_yaml_or_abort(run: _GridRun, at: _VariantSlot) -> Path:
@@ -756,7 +756,7 @@ def _attach_grid_launch_evidence(
         if idx >= len(grid):
             break
         if result.status == "skipped" or result.error_class in {  # skipped or refused: never launched a measurement
-            speculative_capability.CAPABILITY_UNSUPPORTED,
+            speculative.CAPABILITY_UNSUPPORTED,
             failure_evidence.YAML_BUILD_ERROR,
             _BENCHMARK_CAP_ERROR,
             SpeculativeDecodingPinnedError.error_class,
@@ -860,7 +860,7 @@ def build_variant_yaml(
     # The carrier as the server will read it: deduped at composition, then a variant's own env layer may replace it.
     refuse_harness_flag_change(dedupe_extra_server_args(base_args), envs.get(extra_args_env, ""))
     # ``envs`` is the launch's environment, TP included; the AgentX branch meets it in ``materialize_variant``.
-    speculative_capability.refuse_unrunnable_speculative_stack(combined, bench, envs=envs, model_path=target.model_path)
+    speculative.refuse_unrunnable_speculative_stack(combined, bench, envs=envs, model_path=target.model_path)
 
     pin_xdit_tool_path(envs, point.framework)
 

@@ -10,7 +10,7 @@ import argparse
 from hyperloom.common.concurrencies import parse_concurrencies
 from hyperloom.common.workload_defaults import DEFAULT_PRECISION
 
-from .. import framework_registry
+from hyperloom.frameworks import framework_registry
 from .benchmark_config import add_benchmark_argument
 
 

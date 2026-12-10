@@ -286,7 +286,7 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
         # Local-source navigation hint.
         if "framework_source_roots" not in params:
             try:
-                from hyperloom.inference_optimizer.framework_paths import (
+                from hyperloom.frameworks.framework_paths import (
                     resolve_framework_tree,
                     resolve_kernel_search_roots,
                 )

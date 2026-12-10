@@ -4,7 +4,7 @@
 """A single-branch session's native builds: the server of a framework built from its source, never a binary ``PATH``
 happens to find.
 
-A framework whose server is built from a checkout (:func:`~hyperloom.inference_optimizer.framework_registry.
+A framework whose server is built from a checkout (:func:`~hyperloom.frameworks.framework_registry.
 native_component`) is built from ``FRAMEWORK_REPO_PATH`` at the ``HEAD`` it has when the session starts, its base, which
 ``native/base.json`` keeps for every later leg. A checkout whose tracked files differ from its ``HEAD`` is refused when
 the session starts; a later leg takes the checkout as the session left it (a candidate kept, applied only, or left
@@ -39,9 +39,9 @@ from pathlib import Path
 
 from hyperloom_common.gpu_card import GFX_ARCH_ENV, session_gfx
 from hyperloom.contracts.recipe import PATCH_ROOT, ComponentPatches, PatchRef
-from hyperloom.inference_optimizer import framework_registry
-from hyperloom.inference_optimizer.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV
-from hyperloom.inference_optimizer.native_builds import NativeBuildsRefused
+from hyperloom.frameworks import framework_registry
+from hyperloom.frameworks.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV
+from hyperloom.frameworks.native_builds import NativeBuildsRefused
 from hyperloom.measure import signing
 from hyperloom.measure.compile import CompileError, CompiledEnvironment, LocalBlobStore
 from hyperloom.measure.jit.native.config import BuildStoreConfigError

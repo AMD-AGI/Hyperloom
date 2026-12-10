@@ -25,8 +25,8 @@ from typing import Any
 
 from hyperloom.common.confinement import credential_paths
 from hyperloom.common.outside_facts import NATIVE_AUX_MODEL_FLAGS
-from hyperloom.inference_optimizer.framework_registry import native_component
-from hyperloom.inference_optimizer.native_builds import server_options
+from hyperloom.frameworks.framework_registry import native_component
+from hyperloom.frameworks.native_builds import server_options
 from hyperloom.orchestrator.state.base_launch import frozen_base, server_base
 from inference_suite.argv import canonical_flag_name, flag_occurrences
 from inference_suite.frameworks import Framework, ModelFileError, framework_facts

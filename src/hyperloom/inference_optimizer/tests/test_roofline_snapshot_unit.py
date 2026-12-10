@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 
 from hyperloom.inference_optimizer import roofline_snapshot as rs
-from hyperloom.inference_optimizer.roofline_ceiling import RooflineBreakdown
+from hyperloom.roofline.roofline_ceiling import RooflineBreakdown
 
 
 _WORKLOAD = {

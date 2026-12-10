@@ -17,7 +17,7 @@ from ._kernel_partition import build_kernel_candidates_document
 from ._kernel_roofline import add_framework_and_input_shapes, build_kernel_roofline_payload
 from .._trace_inputs import TraceInputs
 from .tracelens_skill_runner import aggregate_by_source_function
-from hyperloom.inference_optimizer.framework_registry import tracelens_analysis_mode
+from hyperloom.frameworks.framework_registry import tracelens_analysis_mode
 
 
 def build_task_groups(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:

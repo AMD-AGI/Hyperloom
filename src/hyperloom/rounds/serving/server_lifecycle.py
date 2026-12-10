@@ -16,7 +16,7 @@ import yaml
 from hyperloom.common.benchmark_config import BenchmarkPointError, read_benchmark_point
 from hyperloom.common.kfd_topology import KfdUnreadable, card_vram, vram_busy
 from hyperloom.common.ports import pick_server_port
-from hyperloom.inference_optimizer import framework_registry
+from hyperloom.frameworks import framework_registry
 from inference_suite import PidfileError, stop
 from inference_suite.contracts.layout import SERVER_PID
 

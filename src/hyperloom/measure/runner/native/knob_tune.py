@@ -42,7 +42,7 @@ from hyperloom.measure.runner.native.knob_sweep import (
     plan_sweep,
     run_sweep,
 )
-from hyperloom.inference_optimizer.native_builds import NativeBuildsRefused
+from hyperloom.frameworks.native_builds import NativeBuildsRefused
 from hyperloom.measure.runner.native.session_builds import SessionNativeBuilds, tune_native_builds
 
 __all__ = ["main"]

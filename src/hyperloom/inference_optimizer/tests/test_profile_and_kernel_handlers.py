@@ -1050,7 +1050,7 @@ def test_profile_server_args_sanitizer_degrades_on_unbalanced_quote():
 
 def test_server_args_env_name_atom():
     """atom maps to EXTRA_ATOM_ARGS (the atom branch sits before vllm to avoid substring collisions)."""
-    from hyperloom.inference_optimizer.framework_registry import server_args_env_name
+    from hyperloom.frameworks.framework_registry import server_args_env_name
 
     assert server_args_env_name("atom") == "EXTRA_ATOM_ARGS"
     assert server_args_env_name("ATOM") == "EXTRA_ATOM_ARGS"

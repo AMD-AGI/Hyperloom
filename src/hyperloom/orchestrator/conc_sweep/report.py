@@ -19,14 +19,14 @@ from typing import TYPE_CHECKING, Any
 from hyperloom_common import io as _common_io
 from hyperloom_common.gpu_card import session_card
 from hyperloom.inference_optimizer.breakdown import patch_breakdown_conc_sweep
-from hyperloom.inference_optimizer.roofline_ceiling import (
+from hyperloom.roofline.roofline_ceiling import (
     ComputeTarget,
     DecodeShape,
     compute_compute_bound_ceiling_tok_per_sec,
     compute_theoretical_peak_output_tok_per_sec,
     select_peak_and_bound,
 )
-from hyperloom.inference_optimizer.roofline_model_meta import load_model_meta
+from hyperloom.roofline.roofline_model_meta import load_model_meta
 from hyperloom.inference_optimizer.session.session_paths import CONC_SWEEP_SUMMARY_FILENAME, reports_dir
 
 from .plot import ConcCurveOptions, render_conc_sweep_curve

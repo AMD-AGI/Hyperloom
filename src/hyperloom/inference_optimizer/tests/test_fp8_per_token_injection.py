@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from hyperloom_common.gpu_card import SESSION_CARD_ENV, GpuCard
-from hyperloom.inference_optimizer.model_config_utils import _fp8_is_per_channel_per_token
+from hyperloom.model_facts.model_config_utils import fp8_is_per_channel_per_token
 from hyperloom.rounds.workload.workload_envs import (
     BenchmarkTarget,
     LaunchLayer,
@@ -114,7 +114,7 @@ def fp8_dynamic_model(tmp_path) -> str:
 
 # ── pure config-detection layer ────────────────────────────────────────────
 def test_detect_true_for_fp8_dynamic_no_block(fp8_dynamic_model):
-    assert _fp8_is_per_channel_per_token(fp8_dynamic_model) is True
+    assert fp8_is_per_channel_per_token(fp8_dynamic_model) is True
 
 
 def test_detect_true_when_activation_scheme_absent(tmp_path):
@@ -124,7 +124,7 @@ def test_detect_true_when_activation_scheme_absent(tmp_path):
         {"quantization_config": {"quant_method": "fp8", "fmt": "e4m3"}},
     )
     _write_fp8_weights(Path(path), per_channel=True)
-    assert _fp8_is_per_channel_per_token(path) is True
+    assert fp8_is_per_channel_per_token(path) is True
 
 
 def test_detect_false_for_per_tensor_weight(tmp_path):
@@ -134,7 +134,7 @@ def test_detect_false_for_per_tensor_weight(tmp_path):
         {"quantization_config": _fp8_quant_config()},
     )
     _write_fp8_weights(Path(path), per_channel=False)
-    assert _fp8_is_per_channel_per_token(path) is False
+    assert fp8_is_per_channel_per_token(path) is False
 
 
 def test_detect_false_when_weight_granularity_undeterminable(tmp_path):
@@ -143,7 +143,7 @@ def test_detect_false_when_weight_granularity_undeterminable(tmp_path):
         tmp_path / "no-weights",
         {"quantization_config": _fp8_quant_config()},
     )
-    assert _fp8_is_per_channel_per_token(path) is False
+    assert fp8_is_per_channel_per_token(path) is False
 
 
 def test_detect_false_for_static_activation(tmp_path):
@@ -152,7 +152,7 @@ def test_detect_false_for_static_activation(tmp_path):
         tmp_path / "m",
         {"quantization_config": _fp8_quant_config(activation_scheme="static")},
     )
-    assert _fp8_is_per_channel_per_token(path) is False
+    assert fp8_is_per_channel_per_token(path) is False
 
 
 def test_detect_false_for_block_scale(tmp_path):
@@ -161,7 +161,7 @@ def test_detect_false_for_block_scale(tmp_path):
         tmp_path / "m",
         {"quantization_config": _fp8_quant_config(weight_block_size=[128, 128])},
     )
-    assert _fp8_is_per_channel_per_token(path) is False
+    assert fp8_is_per_channel_per_token(path) is False
 
 
 def test_detect_false_for_non_fp8_quant_method(tmp_path):
@@ -169,7 +169,7 @@ def test_detect_false_for_non_fp8_quant_method(tmp_path):
         tmp_path / "m",
         {"quantization_config": {"quant_method": "compressed-tensors"}},
     )
-    assert _fp8_is_per_channel_per_token(path) is False
+    assert fp8_is_per_channel_per_token(path) is False
 
 
 def test_detect_false_for_unquantized_model(tmp_path):
@@ -177,11 +177,11 @@ def test_detect_false_for_unquantized_model(tmp_path):
         tmp_path / "m",
         {"architectures": ["LlamaForCausalLM"], "model_type": "llama"},
     )
-    assert _fp8_is_per_channel_per_token(path) is False
+    assert fp8_is_per_channel_per_token(path) is False
 
 
 def test_detect_false_for_missing_config(tmp_path):
-    assert _fp8_is_per_channel_per_token(str(tmp_path / "nope")) is False
+    assert fp8_is_per_channel_per_token(str(tmp_path / "nope")) is False
 
 
 # ── materialize_config_with_envs (production choke point) ───────────────────

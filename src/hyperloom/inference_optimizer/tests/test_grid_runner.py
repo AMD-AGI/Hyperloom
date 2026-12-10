@@ -16,7 +16,7 @@ import yaml
 from hyperloom.rounds.grid import grid_runner
 from hyperloom.orchestrator.actions.executors.grid import _grid_inputs
 from hyperloom.rounds.grid import variant_rows
-from hyperloom.inference_optimizer.grid_server_args import (
+from hyperloom.launch.server_args import (
     compose_server_args,
     dedup_vllm_server_args,
 )
@@ -813,7 +813,7 @@ class TestServerArgTokenizerOnTheSyntheticPath:
 
 def test_the_json_tripwire_sees_damage_from_the_removal_pass(caplog):
     """The window must cover ``remove_server_args``, which is what it is about."""
-    from hyperloom.inference_optimizer import grid_server_args as gsa
+    from hyperloom.launch import server_args as gsa
     from inference_suite import argv
 
     real = argv.remove_server_args

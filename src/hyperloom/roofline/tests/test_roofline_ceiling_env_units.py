@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.inference_optimizer import roofline_ceiling as rc
+from hyperloom.roofline import roofline_ceiling as rc
 
 
 @pytest.mark.parametrize("text", ["benchmark:\n  model: /point\n  envs: nope\n", "benchmark: [\n", "other: {}\n"])

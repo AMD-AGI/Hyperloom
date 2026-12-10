@@ -75,7 +75,7 @@ def config_scopes(data: dict) -> list[dict]:
     return scopes
 
 
-def _load_model_max_position_embeddings(model_path: str) -> int | None:
+def load_model_max_position_embeddings(model_path: str) -> int | None:
     """Best-effort read of max sequence length from config.json (first positive among known keys, incl. nested ``text_config``), or None."""
     data = load_model_config_dict(model_path)
     if data is None:
@@ -90,11 +90,7 @@ def _load_model_max_position_embeddings(model_path: str) -> int | None:
     return None
 
 
-#: Public name for packages outside ``inference_optimizer`` (export only).
-load_model_max_position_embeddings = _load_model_max_position_embeddings
-
-
-def _model_has_dual_chunk_attention(model_path: str) -> bool:
+def model_has_dual_chunk_attention(model_path: str) -> bool:
     """Best-effort detect a ``dual_chunk_attention_config`` in config.json."""
     data = load_model_config_dict(model_path)
     if data is None:
@@ -120,7 +116,7 @@ def _is_quark_mx_fp4_entry(entry: Any) -> bool:
     return weight.get("is_dynamic") is not True and inputs.get("is_dynamic") is not False
 
 
-def _model_moe_runner_requires_aiter(model_path: str) -> bool:
+def model_moe_runner_requires_aiter(model_path: str) -> bool:
     """Best-effort detect a MoE quant scheme that only the aiter runner serves."""
     if not model_path:
         return False
@@ -160,7 +156,7 @@ def _model_is_moe(model_path: str) -> bool:
             return True
         if "moe" in str(cfg.get("model_type") or "").lower():
             return True
-        if any("moe" in arch.lower() for arch in _config_architectures(cfg)):
+        if any("moe" in arch.lower() for arch in config_architectures(cfg)):
             return True
     return False
 
@@ -181,7 +177,7 @@ def model_supports_aiter_ck_fused_moe(model_path: str, tp: int) -> bool:
     return True
 
 
-def _model_declared_quant_method(model_path: str) -> str:
+def model_declared_quant_method(model_path: str) -> str:
     """Return the checkpoint's declared ``quant_method``, lowercased."""
     if not model_path:
         return ""
@@ -197,7 +193,7 @@ def _model_declared_quant_method(model_path: str) -> str:
     return ""
 
 
-def _config_architectures(config: dict) -> list[str]:
+def config_architectures(config: dict) -> list[str]:
     """Normalise ``config[\"architectures\"]`` to a list of non-empty strings (scalar wrapped; absent -> [])."""
     arches_raw = config.get("architectures")
     if isinstance(arches_raw, list):
@@ -264,7 +260,7 @@ def _fp8_weight_scale_is_per_channel(model_path: str) -> bool | None:
     return None
 
 
-def _fp8_is_per_channel_per_token(model_path: str) -> bool:
+def fp8_is_per_channel_per_token(model_path: str) -> bool:
     """True when a serialized FP8 checkpoint uses per-channel weight + per-token (dynamic) activation."""
     data = load_model_config_dict(model_path)
     if not isinstance(data, dict):
@@ -296,7 +292,7 @@ _TEXT_SCOPE_KEYS = ("text_config", "llm_config", "language_config")
 _FAMILY_TOKENS = ("qwen3", "qwen2", "deepseek", "llama", "gemma", "mistral", "phi", "glm")
 
 
-def _merge_config_scopes(data: dict) -> dict:
+def merge_config_scopes(data: dict) -> dict:
     """Flatten nested text-tower config(s) over the top level (nested wins)."""
     merged = dict(data)
     seen: set[str] = set()
@@ -493,7 +489,7 @@ def summarize_model_config(model_path: str) -> dict:
     data = load_model_config_dict(model_path)
     if data is None:
         return {}
-    cfg = _merge_config_scopes(data)
+    cfg = merge_config_scopes(data)
     out: dict = {}
 
     # Prefer the merged (nested text-tower wins) model_type so multimodal wrappers report the real decoder rather than
@@ -501,7 +497,7 @@ def summarize_model_config(model_path: str) -> dict:
     model_type = str(cfg.get("model_type") or data.get("model_type") or "").strip()
     if model_type:
         out["model_type"] = model_type
-    arches = _config_architectures(data) or _config_architectures(cfg)
+    arches = config_architectures(data) or config_architectures(cfg)
     if arches:
         out["architectures"] = arches
 
@@ -563,15 +559,15 @@ def detect_checkpoint_precision(model_path: str | None) -> str:
 
 def _config_dtype(model_path: str) -> str:
     """The ``dtype`` newer configs write in place of ``torch_dtype``, ``""`` when there is none."""
-    return str(_merge_config_scopes(load_model_config_dict(model_path) or {}).get("dtype") or "")
+    return str(merge_config_scopes(load_model_config_dict(model_path) or {}).get("dtype") or "")
 
 
-def _sparse_kv_block_size(model_path: str) -> int | None:
+def sparse_kv_block_size(model_path: str) -> int | None:
     """Return the KV-cache block size a sparse-attention model requires, or None."""
     data = load_model_config_dict(model_path)
     if not isinstance(data, dict):
         return None
-    sparse = _merge_config_scopes(data).get("sparse_attention_config")
+    sparse = merge_config_scopes(data).get("sparse_attention_config")
     if not isinstance(sparse, dict):
         return None
     return to_int(sparse.get("sparse_block_size"))
@@ -595,7 +591,7 @@ def infer_model_class(model_path: str) -> str:
     has_experts = any(optional_positive_int(s.get(k)) for s in scopes for k in expert_keys)
     text = " ".join(
         [raw_path.lower()]
-        + [a.lower() for s in scopes for a in _config_architectures(s)]
+        + [a.lower() for s in scopes for a in config_architectures(s)]
         + [str(s[k]).lower() for s in scopes for k in _MODEL_CLASS_TEXT_KEYS if s.get(k)]
     )
     is_moe = has_experts or any(k in text for k in _MOE_KEYWORDS)

@@ -61,21 +61,21 @@ from hyperloom.common.workload_defaults import (
 )
 from hyperloom.inference_optimizer.session.paths import asset_root
 from hyperloom.common.workspace import session_dir
-from hyperloom.inference_optimizer.framework_paths import ENV_FLYDSL_EXTRA_SOURCE_DIRS, flydsl_extra_source_dirs
-from hyperloom.inference_optimizer.grid_server_args import (
+from hyperloom.frameworks.framework_paths import ENV_FLYDSL_EXTRA_SOURCE_DIRS, flydsl_extra_source_dirs
+from hyperloom.launch.server_args import (
     WorkloadTokenWindow,
     dedup_vllm_server_args,
     inject_sglang_attention_backend,
     inject_sglang_context_length,
     inject_sglang_watchdog_timeout,
 )
-from hyperloom.inference_optimizer.grid_server_args import merge_server_args
-from hyperloom.inference_optimizer.grid_server_args import remove_moe_runner_backend_arg
-from hyperloom.inference_optimizer.grid_server_args import validate_server_args_shell_safe
+from hyperloom.launch.server_args import merge_server_args
+from hyperloom.launch.server_args import remove_moe_runner_backend_arg
+from hyperloom.launch.server_args import validate_server_args_shell_safe
 from inference_suite.argv import compact_json_server_args, remove_server_args
 from inference_suite import read_prompts
-from hyperloom.inference_optimizer import framework_registry
-from hyperloom.inference_optimizer.framework_registry import server_args_env_name
+from hyperloom.frameworks import framework_registry
+from hyperloom.frameworks.framework_registry import server_args_env_name
 from hyperloom.orchestrator.state.base_launch import ServerBase, session_cards, session_server_base
 from hyperloom.rounds.failure_evidence import YAML_BUILD_ERROR
 from ..gpu.gpu_pin import pin_rocr_visible_devices
@@ -95,10 +95,10 @@ from .framework_runtime import (
     _sync_repo_aliases,
     apply_scriptable_runtime_defaults,
 )
-from hyperloom.inference_optimizer.model_config_utils import (
-    _fp8_is_per_channel_per_token,
+from hyperloom.model_facts.model_config_utils import (
+    fp8_is_per_channel_per_token,
     load_model_config_dict,
-    _sparse_kv_block_size,
+    sparse_kv_block_size,
 )
 
 log = logging.getLogger(__name__)
@@ -315,7 +315,7 @@ def _refuse_framework_script_mismatch(bench: dict[str, Any]) -> None:
     # custom/non-prefixed scripts are not falsely rejected.
     _script = str(bench.get("benchmark_script") or "").lower()
     _fw = str(bench.get("framework") or "").lower()
-    from hyperloom.inference_optimizer import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     _known_fw = framework_registry.names()
     if _script and _fw in _known_fw:
@@ -397,7 +397,7 @@ def _sent_dataset(bench: Mapping[str, Any]) -> str:
 
 
 def _shape_request_window(bench: dict[str, Any], profile_osl: int) -> _RequestWindow:
-    from hyperloom.inference_optimizer import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     envs = bench["envs"]
     # Last-resort fallbacks, resolved from the CLI workload defaults so the
@@ -456,7 +456,7 @@ def _seed_base_launch(bench: dict[str, Any], framework_env: str, base: ServerBas
     names is not seeded again, so a materialized config re-materialized carries the base once."""
     envs = bench["envs"]
     if base.args:
-        from hyperloom.inference_optimizer.grid_server_args import base_args_not_restated, compose_server_args
+        from hyperloom.launch.server_args import base_args_not_restated, compose_server_args
 
         yaml_args = str(envs.get(framework_env, ""))
         envs[framework_env] = compose_server_args(
@@ -643,7 +643,7 @@ def _pin_model_launch_workarounds(bench: dict[str, Any], model_path: str | None)
     # any duplicate last-wins anyway. Config unreadable (e.g. an uncached
     # hub-id) -> None -> no injection, prior behaviour preserved.
     if "vllm" in str(bench.get("framework") or "").lower():
-        if _sparse_bs := _sparse_kv_block_size(str(model_path or bench.get("model") or "")):
+        if _sparse_bs := sparse_kv_block_size(str(model_path or bench.get("model") or "")):
             add_server_arg_unless_pinned(
                 envs,
                 bench.get("framework"),
@@ -722,7 +722,7 @@ def _pin_runtime_build_envs(bench: dict[str, Any], model_path: str | None, flyds
         and str(bench.get("precision") or "").strip().lower() == "fp8"
         and card is not None
         and card.gfx == "gfx942"
-        and _fp8_is_per_channel_per_token(str(model_path or os.environ.get("MODEL_PATH", "")))
+        and fp8_is_per_channel_per_token(str(model_path or os.environ.get("MODEL_PATH", "")))
     ):
         envs.setdefault("SGLANG_USE_AITER_FP8_PER_TOKEN", "1")
 
