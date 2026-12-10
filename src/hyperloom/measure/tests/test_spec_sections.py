@@ -14,7 +14,9 @@ import yaml
 
 from hyperloom_common.gpu_card import GpuCard
 from hyperloom.common.agentx_early_stop import EarlyStopMode
+from hyperloom.common.gpu_power_settings import DeclaredPowerSettings
 from hyperloom.measure.checkpoint import CheckpointPlan
+from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.hosted_spec import SpecRefused, build_spec
 from hyperloom.measure.socket import SessionFacts
 from hyperloom.measure.tests.bundle_factory import STAGING, base_launch
@@ -191,6 +193,17 @@ def test_the_sheet_carries_the_session_s_card_and_says_so_when_the_session_read_
 
     assert carried.hardware.card == card
     assert without.hardware.card is None and without.to_document()["hardware"]["card"] is None
+
+
+def test_the_sheet_carries_what_the_session_declares_its_cards_run_at_and_declares_nothing_otherwise(tmp_path):
+    declared = DeclaredHardware(DeclaredPowerSettings(power_cap_w=1000.0, perf_level="auto"), partition_mode="CPX")
+    call = make_call(tmp_path)
+
+    carried = build_spec(call, request_id="req-1", ctx=spec_context(tmp_path, declared=declared), deadline_unix=1234.0)
+    without = build_spec(call, request_id="req-1", ctx=spec_context(tmp_path), deadline_unix=1234.0)
+
+    assert carried.hardware.declared == declared
+    assert without.hardware.declared == DeclaredHardware()
 
 
 @pytest.mark.parametrize("text", ["other: {}\n", "benchmark:\n  envs: [TP]\n", "benchmark:\n  envs:\n    TP: x\n"])
