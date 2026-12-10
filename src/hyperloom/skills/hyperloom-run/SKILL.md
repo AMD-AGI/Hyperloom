@@ -559,8 +559,8 @@ their branches wait, holding no cards, for a person's review; the other branches
 Show the review to the user and pass on their decision:
 
 ```bash
-python3 -m hyperloom_multibranch review show --session "$SESSION_DIR"
-python3 -m hyperloom_multibranch review approve --session "$SESSION_DIR"
+"$PYTHON" -m hyperloom review show --session "$SESSION_DIR"
+"$PYTHON" -m hyperloom review approve --session "$SESSION_DIR"
 ```
 
 (`reject` in place of `approve` to refuse it.) For an unattended run, pass
