@@ -745,6 +745,11 @@ it.
   `HF_TOKEN`, `ANTHROPIC_BASE_URL` or a proxy shows it in the log. It used to
   log a count only when its credentials preflight found a variable still
   empty.
+- **The preflight `.env` load names the variables it set.** `hyperloom optimize`
+  and `hyperloom-multibranch run` now print `Preflight: loaded N missing var(s)
+  from <.env> (env wins): A, B, C`, the names sorted as `install.sh` sorts them
+  and never their values. They printed only the count, so the log did not show
+  which variables a stale `.env` supplied.
 
 - **On gfx1100 (W7900), SGLang uses the gfx1201 default when no recipe serves
   the workload:** Triton attention, `--mem-fraction-static 0.9` and
