@@ -635,6 +635,11 @@ it.
   `HF_TOKEN`, `ANTHROPIC_BASE_URL` or a proxy shows it in the log. It used to
   log a count only when its credentials preflight found a variable still
   empty.
+- **The preflight `.env` load names the variables it set.** `hyperloom optimize`
+  and `hyperloom-multibranch run` now print `Preflight: loaded N missing var(s)
+  from <.env> (env wins): A, B, C`, the names sorted as `install.sh` sorts them
+  and never their values. They printed only the count, so the log did not show
+  which variables a stale `.env` supplied.
 
 - **The validated SGLang stack is 1.0.0.** The recommended images are
   `lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206` and
