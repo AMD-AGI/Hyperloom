@@ -79,7 +79,7 @@ async def test_drain_pending_keep_integrates_records_result_once(
     seed_kernel_keep(c.shared_state, "k004", micro=4.21, source_file="/tmp/kernel.cu", artifact="/tmp/optimized.cu")
     calls: list[str] = []
 
-    async def _fake_integrate_handler(payload, *, session_dir):
+    async def _fake_integrate_handler(payload, *, session_dir, native=None):
         calls.append(payload["kernel_id"])
         return {
             "status": "ok",
@@ -751,7 +751,7 @@ async def test_drain_uses_current_best_tput_not_baseline(
     seed_kernel_keep(c.shared_state, "k_new", micro=2.0, source_file="/tmp/new.cu", artifact="/tmp/new_opt.cu")
     captured_payloads = []
 
-    async def _fake_integrate_handler(payload, *, session_dir):
+    async def _fake_integrate_handler(payload, *, session_dir, native=None):
         captured_payloads.append(payload)
         return {
             "status": "ok",

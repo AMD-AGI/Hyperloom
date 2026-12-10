@@ -862,7 +862,7 @@ class _GemmTuningMixin:
             )
             try:
                 integrate_result = await integrate_within_phase(
-                    payload, state=self.shared_state, session_dir=self.session_dir
+                    payload, state=self.shared_state, session_dir=self.session_dir, native=self._coord.native_builds
                 )
             except Exception as exc:  # isolation boundary: one integrate attempt for one GEMM candidate
                 log.warning(

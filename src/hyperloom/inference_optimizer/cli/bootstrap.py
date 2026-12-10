@@ -591,11 +591,12 @@ def _install_executors(
             session_dir=session_dir,
             knowledge_plane=knowledge_plane,
         )
+    coordinator.native_builds = _start_native_builds(coordinator, session_dir)
     _register_executors(
         coordinator,
         session_dir=session_dir,
         specialist_executor=specialist_executor,
-        native=_start_native_builds(coordinator, session_dir),
+        native=coordinator.native_builds,
     )
 
 
