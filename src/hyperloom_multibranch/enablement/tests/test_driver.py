@@ -28,6 +28,7 @@ from hyperloom_multibranch.enablement.setup_commands import LEDGER_FILE
 from hyperloom_multibranch.enablement.tests.rig import (
     IMPORT_FAILURE,
     WEIGHT_FAILURE,
+    IMAGE_PYTHON,
     Fate,
     Rig,
     Shell,
@@ -247,6 +248,43 @@ def test_a_round_whose_trial_fails_is_discarded_with_the_environment_untouched(t
     assert ending.verdict.enabled and ending.verdict.left_in_place == ()
     assert shell.installs() == [] and made.bench.restacked == []
     assert "the trial install failed" in made.bench.tasks[1]
+
+
+def test_a_round_whose_whole_file_is_refused_is_voided_before_its_install_is_made(tmp_path: Path, shell: Shell) -> None:
+    outside = ArtifactRequest("template.json", str(tmp_path / "elsewhere" / "template.json"))
+    both = dataclasses.replace(TRANSFORMERS, artifacts=(outside,))
+    made = rig(tmp_path, [dies()], [both] * STALLED_ROUNDS, shell=shell)
+
+    ending = _ended(made)
+
+    assert ending.verdict.stop_reason is StopReason.ATTEMPTS_EXHAUSTED and ending.verdict.left_in_place == ()
+    assert shell.calls == [] and made.bench.restacked == []
+    assert "whole files were not installed" in made.bench.tasks[1]
+
+
+def test_a_run_cut_short_while_an_install_is_made_names_what_it_left(tmp_path: Path, shell: Shell) -> None:
+    made = rig(tmp_path, [dies()], [TRANSFORMERS], shell=shell)
+    running, release = threading.Event(), threading.Event()
+
+    def installing(argv: list[str], **options: object) -> object:
+        if argv[:4] == [IMAGE_PYTHON, "-m", "pip", "install"]:
+            running.set()
+            release.wait()
+        return shell(argv, **options)
+
+    made.driver.installer.run = installing
+
+    async def cut_short() -> Ending:
+        repair = asyncio.ensure_future(made.driver.run())
+        await asyncio.to_thread(running.wait)
+        repair.cancel()
+        await asyncio.gather(repair, return_exceptions=True)
+        ending = made.driver.stopped(StopReason.TIME_EXHAUSTED, "the hours passed")
+        release.set()
+        return ending
+
+    verdict = asyncio.run(cut_short()).verdict
+    assert verdict.left_in_place == ("environment_closure",) and "restart the container" in verdict.detail
 
 
 def test_an_install_delivered_with_a_patch_is_not_made(tmp_path: Path, shell: Shell) -> None:

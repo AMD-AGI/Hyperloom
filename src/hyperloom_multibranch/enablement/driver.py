@@ -248,7 +248,7 @@ class Driver:
     async def _prepared(self, number: int, delivered: Deliverable) -> tuple[Replaced, ...]:
         """Change the environment as the round asks before its test: run its setup commands, make its install, then
         install its whole files, returned with what they replaced. Raises :class:`_Void` for a deliverable that is
-        not tested."""
+        not tested; what can void the round is settled before the install is made, since nothing undoes that."""
         if delivered.refusal:
             raise _Void(delivered.refusal)
         if delivered.changes_nothing:
@@ -258,6 +258,10 @@ class Driver:
                 "a round that asks for an install delivers no patch: its worktree holds the packages the install "
                 "replaces. Ask for the install alone, and patch what it installed in a later round"
             )
+        try:
+            changes = artifact_changes(delivered.artifacts, sources=delivered.sources, targets=self._tree_roots())
+        except (ArtifactRefused, OSError) as exc:
+            raise _Void(f"the round's whole files were not installed: {exc}") from exc
         if delivered.setup_commands:
             ran = await asyncio.to_thread(self.setup.run_round, number, delivered.setup_commands)
             self._steps += delivered.setup_commands[: ran.applied]
@@ -267,10 +271,12 @@ class Driver:
         if delivered.install is not None:
             await self._install(number, delivered.install)
         try:
-            changes = artifact_changes(delivered.artifacts, sources=delivered.sources, targets=self._tree_roots())
             return change_in_place(changes, self.work / f"round-{number:03d}" / "replaced")
-        except (ArtifactRefused, OSError) as exc:
-            raise _Void(f"the round's whole files were not installed: {exc}") from exc
+        except OSError as exc:
+            why = f"the round's whole files were not installed: {exc}"
+            if delivered.install is not None:
+                raise _Stopped(StopReason.ENVIRONMENT_CHANGED, f"the round's install is made, and {why}") from exc
+            raise _Void(why) from exc
 
     async def _after_setup(self, applied: int) -> None:
         """Take in what ``applied`` setup commands changed: the bench lays its copies of the packages out again, and
