@@ -180,7 +180,7 @@ async def run_kernel_handler(router: Any, request: KernelRequest, handler: Any) 
     )
     try:
         async with kernel_step_heartbeat(router):
-            result = await handler(request.payload, session_dir=router.session_dir)
+            result = await handler(request.payload, session_dir=router.session_dir, native=router._coord.native_builds)
     except Exception as exc:
         log.exception(
             "kernel_request_handler[%s] crashed for source=%s",

@@ -612,14 +612,8 @@ def _marked_round(directory: Path, marks: dict[str, float], capture: dict[str, o
 
 
 def _agentx_capture(error: str | None) -> dict[str, object]:
-    """An AgentX window's ``profile/capture.json``: opened 300 s into the profiling phase and closed, with ``error``."""
-    return {
-        "profiling_start_unix": 1_000.0,
-        "window_open_unix": 1_300.0,
-        "window_close_unix": 1_400.3,
-        "running_requests_in_window": 64,
-        "error": error,
-    }
+    """An AgentX window's ``profile/capture.json``: closed 400 s into the profiling phase, with ``error``."""
+    return {"profiling_start_unix": 1_000.0, "window_close_unix": 1_400.3, "error": error}
 
 
 #: An AgentX round whose replay ended at 500 (``finished`` is back-dated to the replay's end), which closed the window

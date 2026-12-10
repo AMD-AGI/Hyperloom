@@ -107,7 +107,6 @@ def mlperf_result(layout: RunLayout, workload: MlperfWorkload) -> MlperfResult |
     return MlperfResult(
         summary_file=summary.relative_to(layout.root).as_posix(),
         scores_file=None if scores is None else scores.relative_to(layout.root).as_posix(),
-        result_file=layout.inferencex_result.relative_to(layout.root).as_posix(),
         result=result,
     )
 

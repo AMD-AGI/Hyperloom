@@ -398,6 +398,8 @@ register_agent_provider(
             session_env=True,
             # ClaudeBackend starts the CLI under a SessionMark and reaps what carries it when the session ends.
             session_process_mark=True,
+            # The in-session gate and the Analysis protection deny one in the PreToolUse hooks ClaudeBackend runs.
+            kill_by_name_denied=True,
             workspace_guard=True,
             # ClaudeBackend sends AgentRunSpec.shared_prompt_prefix as a text block with its own cache breakpoint and
             # reports on_response_started from the SDK's partial stream events.
@@ -424,6 +426,10 @@ register_agent_provider(
             # CodexBackend._sdk_config applies spec.env over the child environment of the app server that parents the
             # session.
             session_env=True,
+            # CodexBackend starts the app-server under a SessionMark and reaps what carries it when the turn ends.
+            session_process_mark=True,
+            # CodexBackend has Codex run codex_command_guard before every command, and starts no session without it.
+            kill_by_name_denied=True,
             workspace_guard=True,
         ),
         availability=_codex_available,

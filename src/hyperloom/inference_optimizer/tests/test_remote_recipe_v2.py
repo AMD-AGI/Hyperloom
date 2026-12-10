@@ -1268,38 +1268,16 @@ def test_remote_close_writes_new_kb_once_and_skips_legacy_finalize(
             remote_client,
         )
     ]
-    from hyperloom.inference_optimizer.session.session_paths import (
-        recipe_snapshot_audit_jsonl,
-    )
-
-    audit_rows = [
-        json.loads(line) for line in recipe_snapshot_audit_jsonl(tmp_path).read_text(encoding="utf-8").splitlines()
-    ]
-    assert audit_rows[-1]["status"] == "written"
-    assert audit_rows[-1]["generator"] == "close"
-    assert audit_rows[-1]["result"]["canonical_id"] == ("inference:m:h:f:mt:a:v:p")
-    assert audit_rows[-1]["result"]["primary_metric"] == "optimized_throughput"
-    assert audit_rows[-1]["result"]["primary_value"] == 10.0
-    assert audit_rows[-1]["result"]["best_throughput"] == 10.0
 
 
 @pytest.mark.parametrize(
     "cause, expected_error",
     [
-        (None, {"type": "OSError"}),
-        (
-            HTTPError("https://private.invalid/secret", 403, "private body", {}, None),
-            {"type": "KBStoreError", "cause_type": "HTTPError", "http_status": 403},
-        ),
-        (
-            URLError(ConnectionRefusedError(111, "private host")),
-            {"type": "KBStoreError", "cause_type": "URLError", "reason_type": "ConnectionRefusedError", "errno": 111},
-        ),
-        (
-            b"private non-JSON response",
-            {"type": "KBStoreError", "cause_type": "JSONDecodeError"},
-        ),
-        (KBStoreError("private error"), {"type": "KBStoreError"}),
+        (None, "OSError"),
+        (HTTPError("https://private.invalid/secret", 403, "private body", {}, None), "KBStoreError"),
+        (URLError(ConnectionRefusedError(111, "private host")), "KBStoreError"),
+        (b"private non-JSON response", "KBStoreError"),
+        (KBStoreError("private error"), "KBStoreError"),
     ],
 )
 def test_remote_close_transport_failure_is_nonfatal(
@@ -1358,21 +1336,13 @@ def test_remote_close_transport_failure_is_nonfatal(
     outcome = journal.finalize_recipe_and_journal()
     assert outcome == {
         "status": "error",
-        "reason": expected_error["type"],
+        "reason": expected_error,
         "backend": "kb-store",
         "canonical_id": "inference:m:h:f:mt:a:v:p",
         "session_id": tmp_path.name,
         "result_type": "transport_failed",
-        "error_class": expected_error["type"],
+        "error_class": expected_error,
     }
-    from hyperloom.inference_optimizer.session.session_paths import (
-        recipe_snapshot_audit_jsonl,
-    )
-
-    row = json.loads(recipe_snapshot_audit_jsonl(tmp_path).read_text(encoding="utf-8"))
-    assert row["status"] == "error"
-    assert row["error"] == expected_error
-    assert "private" not in json.dumps(row)
 
 
 def _remote_journal_failing_with(tmp_path: Path, monkeypatch, failure: Exception) -> RecipeJournalCollaborator:

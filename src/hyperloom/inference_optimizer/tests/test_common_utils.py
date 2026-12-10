@@ -112,22 +112,22 @@ def test_llm_config_parse_edges() -> None:
     assert claude_sdk_env_options(env={}) == {}
 
 
-# inference_optimizer.cli.credentials
+# hyperloom.common.preflight.credentials
 
 
 def test_credentials_validate_and_reset_claude_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from hyperloom.inference_optimizer.cli import credentials
+    from hyperloom.common.preflight import credentials
 
     for key in ("OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("REPO_ROOT", str(tmp_path))
     with pytest.raises(SystemExit) as exc:
-        credentials._validate_credentials()
+        credentials.validate_credentials()
     assert exc.value.code == 2
 
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://anthropic.example")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "anthropic-test-key")
-    credentials._validate_credentials()
+    credentials.validate_credentials()
 
     monkeypatch.setenv("HOME", str(tmp_path))
     credentials._reset_claude_config_to_upstream("anthropic-test-key", "https://anthropic.example")
@@ -141,7 +141,7 @@ def test_credentials_validate_and_reset_claude_config(tmp_path: Path, monkeypatc
 
 def test_reset_claude_config_leaves_file_alone_for_oauth_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """primaryApiKey is API-credits billing; with only a subscription token there is no key to write, so the installers' no-op behaviour applies here too."""
-    from hyperloom.inference_optimizer.cli import credentials
+    from hyperloom.common.preflight import credentials
 
     oauth_env = "_".join(("CLAUDE", "CODE", "OAUTH", "TOKEN"))
     monkeypatch.setenv(oauth_env, "sk-ant-oat01-fake")
@@ -162,7 +162,7 @@ def test_reset_claude_config_refuses_a_token_that_also_sits_in_the_key_var(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The one shape where this guard is the only thing standing in the way."""
-    from hyperloom.inference_optimizer.cli import credentials
+    from hyperloom.common.preflight import credentials
 
     token = "sk-ant-oat01-same"
     monkeypatch.setenv("_".join(("CLAUDE", "CODE", "OAUTH", "TOKEN")), token)
@@ -181,7 +181,7 @@ def test_reset_claude_config_preserves_existing_file_for_oauth_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An operator's logged-in Claude config survives an oauth-only preflight."""
-    from hyperloom.inference_optimizer.cli import credentials
+    from hyperloom.common.preflight import credentials
 
     oauth_env = "_".join(("CLAUDE", "CODE", "OAUTH", "TOKEN"))
     monkeypatch.setenv(oauth_env, "sk-ant-oat01-fake")
@@ -204,21 +204,14 @@ def test_reset_claude_config_preserves_existing_file_for_oauth_only(
 def test_recover_session_status_and_run_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from hyperloom.inference_optimizer.cli import recover
     import hyperloom.inference_optimizer.breakdown as breakdown_mod
-    import hyperloom.inference_optimizer.trace.langfuse_emitter as emitter
     from hyperloom.inference_optimizer.session.session_paths import BREAKDOWN_FILENAME
 
     session = tmp_path / "session"
     session.mkdir()
     (session / "state.json").write_text('{"close_sequence_done": true}', encoding="utf-8")
     (session / BREAKDOWN_FILENAME).write_text("{}", encoding="utf-8")
-    monkeypatch.setattr(
-        emitter,
-        "read_receipt",
-        lambda _session_dir: {"counts": {"breakdown_recorded": 1}, "counts_final": True},
-    )
     status = recover._session_recovery_status(session)
-    assert status["looks_complete"] is True
-    assert status["counts_final"] is True
+    assert status == {"close_done": True, "breakdown_exists": True, "looks_complete": True}
 
     assert recover._run_recover_session(argparse.Namespace(session_dir=tmp_path / "missing", force=False)) == 2
     assert recover._run_recover_session(argparse.Namespace(session_dir=session, force=False)) == 0
@@ -227,37 +220,24 @@ def test_recover_session_status_and_run_paths(tmp_path: Path, monkeypatch: pytes
     monkeypatch.setattr(
         recover,
         "_session_recovery_status",
-        lambda _s: {
-            "looks_complete": False,
-            "close_done": False,
-            "breakdown_exists": False,
-            "breakdown_recorded": False,
-            "counts_final": False,
-        },
+        lambda _s: {"looks_complete": False, "close_done": False, "breakdown_exists": False},
     )
     monkeypatch.setattr(
         breakdown_mod,
         "write_breakdown_json",
         lambda s: calls.append("write") or s / BREAKDOWN_FILENAME,
     )
-    monkeypatch.setattr(breakdown_mod, "patch_breakdown_langfuse", lambda s: calls.append("patch"))
-    monkeypatch.setattr(
-        breakdown_mod, "package_session_artifacts", lambda s: calls.append("package") or s / "bundle.zip"
-    )
-    monkeypatch.setattr(emitter, "flush_session", lambda s: calls.append("flush"))
-    monkeypatch.setattr(emitter, "record_session_breakdown", lambda s: calls.append("record"))
     rc = recover._run_recover_session(argparse.Namespace(session_dir=session, force=True))
     assert rc == 0
-    assert calls == ["write", "flush", "patch", "record", "package"]
+    assert calls == ["write"]
 
     monkeypatch.setattr(breakdown_mod, "write_breakdown_json", lambda _s: (_ for _ in ()).throw(RuntimeError("boom")))
     assert recover._run_recover_session(argparse.Namespace(session_dir=session, force=True)) == 1
 
 
-def test_recover_session_nonfatal_langfuse_and_package_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_recover_session_runs_from_local_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from hyperloom.inference_optimizer.cli import recover
     import hyperloom.inference_optimizer.breakdown as breakdown_mod
-    import hyperloom.inference_optimizer.trace.langfuse_emitter as emitter
 
     session = tmp_path / "session"
     session.mkdir()
@@ -265,20 +245,10 @@ def test_recover_session_nonfatal_langfuse_and_package_errors(tmp_path: Path, mo
     monkeypatch.setattr(
         recover,
         "_session_recovery_status",
-        lambda _s: {
-            "looks_complete": False,
-            "close_done": False,
-            "breakdown_exists": False,
-            "breakdown_recorded": False,
-            "counts_final": False,
-        },
+        lambda _s: {"looks_complete": False, "close_done": False, "breakdown_exists": False},
     )
     monkeypatch.setattr(
         breakdown_mod, "write_breakdown_json", lambda s: calls.append("write") or s / "session_breakdown.json"
-    )
-    monkeypatch.setattr(emitter, "flush_session", lambda _s: (_ for _ in ()).throw(OSError("langfuse down")))
-    monkeypatch.setattr(
-        breakdown_mod, "package_session_artifacts", lambda _s: (_ for _ in ()).throw(OSError("zip failed"))
     )
 
     rc = recover._run_recover_session(argparse.Namespace(session_dir=session, force=True))
@@ -289,22 +259,15 @@ def test_recover_session_nonfatal_langfuse_and_package_errors(tmp_path: Path, mo
 def test_recover_looks_complete_requires_breakdown_on_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from hyperloom.inference_optimizer.cli import recover
     import hyperloom.inference_optimizer.breakdown as breakdown_mod
-    import hyperloom.inference_optimizer.trace.langfuse_emitter as emitter
     from hyperloom.inference_optimizer.session.session_paths import BREAKDOWN_FILENAME
 
     session = tmp_path / "session"
     session.mkdir()
     (session / "state.json").write_text('{"close_sequence_done": true}', encoding="utf-8")
-    monkeypatch.setattr(
-        emitter,
-        "read_receipt",
-        lambda _session_dir: {"counts": {"breakdown_recorded": 1}, "counts_final": True},
-    )
 
-    # A recorded breakdown that is no longer on disk must not read as complete.
+    # A closed session whose breakdown is no longer on disk must not read as complete.
     status = recover._session_recovery_status(session)
     assert status["close_done"] is True
-    assert status["breakdown_recorded"] is True
     assert status["breakdown_exists"] is False
     assert status["looks_complete"] is False
 
@@ -314,10 +277,6 @@ def test_recover_looks_complete_requires_breakdown_on_disk(tmp_path: Path, monke
         "write_breakdown_json",
         lambda s: rebuilt.append(s) or s / BREAKDOWN_FILENAME,
     )
-    monkeypatch.setattr(breakdown_mod, "patch_breakdown_langfuse", lambda _s: None)
-    monkeypatch.setattr(breakdown_mod, "package_session_artifacts", lambda _s: None)
-    monkeypatch.setattr(emitter, "flush_session", lambda _s: None)
-    monkeypatch.setattr(emitter, "record_session_breakdown", lambda _s: None)
 
     assert recover._run_recover_session(argparse.Namespace(session_dir=session, force=False)) == 0
     assert rebuilt == [session]

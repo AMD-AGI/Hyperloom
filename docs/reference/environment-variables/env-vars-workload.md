@@ -22,7 +22,7 @@ label of the card the session reads when the card names its model; otherwise
   `--framework-version`, `--precision`, `--tp`, `--ep`, `--isl`, `--osl`,
   `--conc`, `--max-model-len`, `--profile-osl`.
 - **Goal / budget:** `--target-gain`, `--target-roofline`, `--max-hours`,
-  `--target-tput`, `--compare-against-gpu`. The roofline target composes with
+  `--target-tput`. The roofline target composes with
   the others: whichever is met first ends the run.
   `--max-latency-ms` is a constraint on KEEP rather than a target, and applies
   to scriptable frameworks (`xdit`, `custom`) only; the CLI refuses it for a
@@ -58,7 +58,8 @@ label of the card the session reads when the card names its model; otherwise
 - **GPU topology:** `--gpus-per-node`, `--gpu-type`, `--server-args`.
 - **Phase toggles:** `--enable-roofline` / `--no-enable-roofline`,
   `--enable-conc-sweep` / `--no-enable-conc-sweep`, `--conc-sweep-concs`,
-  `--no-framework-agent`, `--no-framework-local-explore`, `--no-kernel`.
+  `--no-framework-agent`, `--no-framework-local-explore`, `--no-kernel`,
+  `--no-source-changes`.
 - **Agent models:** `--claude-model`, `--codex-model`.
 - **Session / resume:** `--resume-from`, `--force-resume`, `--reset-state`,
   `--extend-hours`.

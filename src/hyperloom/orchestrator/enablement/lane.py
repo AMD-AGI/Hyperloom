@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 from hyperloom.common.deadline import Deadline
 
 from hyperloom.inference_optimizer.breakdown.recorder import enablement_event
+from hyperloom.inference_optimizer.breakdown.stop_reasons import SOURCE_CHANGE_REFUSED_STOP_REASON
 
 from hyperloom.inference_optimizer.framework_paths import point_session_framework_root
 from hyperloom.inference_optimizer.grid_server_args import merge_server_args
@@ -26,6 +27,7 @@ from ..phases.machine_state import ENABLEMENT_MAX_ATTEMPTS as _ENABLEMENT_MAX_AT
 from ..loop.offload import offload
 from .params import ENABLEMENT_PARAMS_BUDGET_SEC
 from .artifacts import snapshot_round
+from .handover.writer import write_handover
 from ..state.round_store import ADVANCED, BOOTED, FAILED, Round
 from ..state.task_registry import TaskSpec, create_in_cursor, task_dispatch_origin
 
@@ -119,9 +121,9 @@ class EnablementLane(CoordinatorCollaborator):
             if await self._round_has_live_work(round_row.holder_task_id):
                 await self._renew_enablement_round(round_row)
             return ""
-        # The terminal below writes stop_reason, which routes the phase to CLOSE on the
+        # A terminal writes stop_reason, which routes the phase to CLOSE on the
         # next tick; returning keeps a new round from opening in the meantime.
-        if self._check_environment_terminal():
+        if await self._reached_terminal():
             return ""
         stalled = await self.rounds.consecutive_stalled()
         if stalled >= _ENABLEMENT_MAX_ATTEMPTS:
@@ -171,6 +173,34 @@ class EnablementLane(CoordinatorCollaborator):
             spec_tid,
         )
         return spec_tid
+
+    async def _reached_terminal(self) -> bool:
+        """Whether the lane is at one of its terminals, each of which has then written ``stop_reason``."""
+        return self._check_environment_terminal() or await self._check_source_change_terminal()
+
+    async def _check_source_change_terminal(self) -> bool:
+        """Stop the run if the last round's fix was a change ``--no-source-changes`` refuses.
+
+        Returns:
+            bool: True when the last round delivered such a change. Another round would author one that is refused
+            again, so the lane ends here rather than at the attempt cap, and closes its own event as the cap does.
+        """
+        state = self.shared_state
+        refused = state.enablement.last_refused_source_changes
+        if not refused:
+            return False
+        if not state.stop_reason:
+            state.set_stop_reason(SOURCE_CHANGE_REFUSED_STOP_REASON)
+            state.save(self.session_dir)
+            await self.close_lane_event(
+                outcome=enablement_event.OUTCOME_STALLED, reason=SOURCE_CHANGE_REFUSED_STOP_REASON
+            )
+            log.error(
+                "ENABLEMENT: the last round's fix is %s, which --no-source-changes refuses; stopping the run "
+                "rather than authoring another change the session will not keep",
+                ", ".join(refused),
+            )
+        return True
 
     def _check_environment_terminal(self) -> bool:
         """Write environment_fault to stop_reason if the host cannot run the combo.
@@ -361,8 +391,9 @@ class EnablementLane(CoordinatorCollaborator):
         if await self.tasks.cancel_if_queued(holder, kind="specialist", reason="enablement_round_settled"):
             log.info("ENABLEMENT: cancelled specialist %s; its round was settled before it started", holder)
 
-    async def on_baseline_promoted(self) -> None:
-        """Take a baseline promoted outside a pending revalidation: an anchor ends a boot-origin lane.
+    async def on_baseline_promoted(self, run_dir: str) -> None:
+        """Take a baseline promoted outside a pending revalidation, measured in ``run_dir``: an anchor ends a
+        boot-origin lane.
 
         A boot-origin lane exists to make the combo boot, so an anchor reached by any route leaves it nothing to
         bring up. An eval-origin lane starts from a combo that already boots; only its revalidation ends it.
@@ -374,12 +405,13 @@ class EnablementLane(CoordinatorCollaborator):
             and state.enablement.accepts_rounds
             and float(state.baseline_tput or 0.0) > 0.0
         ):
-            await self.close_booted(reason="baseline anchored")
+            await self.close_booted(reason="baseline anchored", baseline_run_dir=run_dir)
             return
         state.enablement.origin = ""
 
-    async def close_booted(self, *, reason: str) -> None:
-        """End the lane on a combo that boots: mark it succeeded, settle its open round and close its event."""
+    async def close_booted(self, *, reason: str, baseline_run_dir: str) -> None:
+        """End the lane on a combo the baseline in ``baseline_run_dir`` showed to boot: mark it succeeded, settle its
+        open round, close its event and write what it hands over."""
         enablement = self.shared_state.enablement
         enablement.succeeded = True
         enablement.validation_pending = False
@@ -387,6 +419,11 @@ class EnablementLane(CoordinatorCollaborator):
         enablement.origin = ""
         await self.settle_enablement_round(BOOTED)
         await self.close_lane_event(outcome=enablement_event.OUTCOME_SUCCEEDED, reason=reason)
+        try:
+            write_handover(Path(self.session_dir), self.shared_state, baseline_run_dir)
+        except (OSError, ValueError):
+            # The lane has ended; what it could not hand over does not change its verdict.
+            log.exception("ENABLEMENT: the repaired launch and the kept patches were not written")
 
     async def close_lane_event(self, *, outcome: str, reason: str) -> None:
         """Close the enablement lane's event on the terminal it just reached.

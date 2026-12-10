@@ -22,6 +22,24 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **An enablement writes the repaired launch as a record `--reference-script` takes, and its kept patches by
+  component.** A session whose enablement lane ends on a combo that boots writes
+  `reports/enablement/handover/base_launch.json`, the launch its baseline was measured with, and
+  `reports/enablement/handover/patches/<component>/`, the kept patches relative to each upstream repository in the
+  order they were applied. Before, the repaired launch was only in `current_setting.sh`, which `--reference-script`
+  refuses whenever the repair used a removed flag or replaced args, so a multi-branch session could not
+  start from it. A repair that runs on a provisioned runtime or an overlay reaches the server through `PATH`,
+  `PYTHONPATH` or `LD_LIBRARY_PATH`, which no launch file may set: the session logs a WARNING and writes the patches
+  without a record. A record written after patches, installed files or setup commands were left in place lists them
+  under `unexpressed`; a multi-branch session that starts from it marks its recipes incomplete and writes none back
+  to the Recipe KB. See [Choose the base launch](how-to/optimize.md#choose-the-base-launch).
+- **Files and fields nothing read are no longer written.** **Breaking** for an outside reader of one:
+  `kernelforge gemm-tune run` writes no `tuning_artifact_manifest.json`; a forge-loop KB kernel record has no
+  `dtypes`; a forge-loop experiment record keeps an `iteration_count` instead of `iterations` and drops its unread
+  descriptive keys; forge-loop writes no `pr_refs/provenance.json`; a multi-branch session writes no
+  `MB-reports/frontier.jsonl`; a measured test's signed output has no `farm_inventory.json`; `report.json` is
+  `inference-suite-report/4` without its constant, empty or duplicated keys, and a `/3` report is refused. See
+  [Upgrade](reference/upgrade.md).
 - **A resumed multi-branch session can be given more time.**
   `hyperloom-multibranch run --resume SESSION_DIR --extend-hours N` moves the
   session's deadline N hours later, on top of the time it was down; `resume`
@@ -148,9 +166,8 @@ it.
   [Upgrade](reference/upgrade.md) for the full list.
 - **KernelForge options nothing passed are removed.** **Breaking:** `kernelforge forge-loop --agent-precheck` /
   `--no-agent-precheck` and `kernelforge gemm-tune run --kb-current-lib` fail with `No such option`. The provider
-  preflight runs where it ran by default; `tuning_artifact_manifest.json` drops the always-empty
-  `provenance.tuner_lib_version` and its `invalidation.keys` entry, and the aiter a tuning run used stays in
-  `aiter_preflight.json`. See [Upgrade](reference/upgrade.md).
+  preflight runs where it ran by default, and the aiter a tuning run used stays in `aiter_preflight.json`. See
+  [Upgrade](reference/upgrade.md).
 - **One knowledge-store configuration.** Hyperloom reads the store through KernelForge's `KnowledgeConfig`
   (`hyperloom.orchestrator.knowledge.config` is gone); a remote store without `KB_STORE_URL` / `KB_STORE_TOKEN` gets the
   same refusal, naming `GBRAIN_*`, everywhere. See [Upgrade](reference/upgrade.md).
@@ -239,6 +256,57 @@ it.
   the service ignores the metadata for it, so a hosted run on a grant should
   leave it unset. See [Environment
   variables](reference/environment-variables.md).
+- **A local multi-branch session starts without a named image.**
+  `hyperloom-multibranch run`, `run --resume`, `final-only` and `conc-sweep` on
+  this machine's cards no longer need `HYPERLOOM_ACTIVE_IMAGE_REF` and
+  `HYPERLOOM_ACTIVE_IMAGE_DIGEST`; with neither set, the session runs on the
+  identity of its software stack: a `sha256` over the Python, ROCm and `hipcc`
+  versions (ROCm's read under the root `hipconfig --rocmpath` prints, so ROCm
+  installed as Python wheels is identified too) and the version and `RECORD`
+  hash of the installed torch, Triton, aiter and framework distributions, with
+  the git `HEAD`, diff and untracked files of an editable install, under the
+  reference
+  `hyperloom-stack/<framework>-<version>`. The session logs which image it runs
+  on and sets both variables to it as it starts, and a new session records the
+  stack's facts in `MB-toolbox/stack-identity.json`. Its recipes carry that
+  digest as their base image, its compiled-code cache, native builds and
+  regression cases are shared with sessions on the same stack, the Recipe KB
+  write-back's provenance says `base_image_source: stack` (`declared` for a
+  named image), and an AgentX benchmark it writes names no `docker_image`. A
+  stack fact that cannot be probed, such as no `hipcc` or `hipconfig` on
+  `PATH`, no `.info/version` under that root, or an aiter installed by a legacy
+  `setup.py develop` (no `RECORD`), refuses the session as one variable without
+  the other always did. The same image named
+  by its digest and identified by its stack is two images to the caches and
+  the Recipe KB, so a container should keep naming its image. `run --resume`,
+  `final-only` and `conc-sweep` now refuse, exit 1, before any test, a session
+  whose root was committed on another image than the one pinned now, named
+  image or stack, naming both and the stack facts that changed; such a session
+  used to have every test refused as built on another image. `--measurement hosted`
+  and `hosted run` still need both variables. A bare-metal host whose framework
+  lives in a separate venv is still refused at its start. See
+  [Run a multi-branch session](how-to/run-multibranch.md).
+
+- **A multi-branch session on this machine's cards starts without an RSI
+  archive or a runner cache named.** `hyperloom-multibranch` refused to start
+  without `HYPERLOOM_RSI_ARCHIVE`, and took `/runner-cache` as its runner
+  cache, which an account other than root cannot create and which failed only
+  once the session directory existed. Unset, the archive is now `rsi-archive`
+  and the runner cache `runner-cache` in the workspace (`USER_DATA_PATH`),
+  each made when missing, logged when the session starts and checked for a
+  write before the session directory is created. A runner cache
+  `HYPERLOOM_RUNNER_CACHE` names is made and checked the same way, so a
+  session whose named cache its account cannot write is now refused when it
+  starts, where it ran if the cache already held the staging. A workspace's
+  own archive is read and written by that workspace's sessions alone: name
+  one directory in `HYPERLOOM_RSI_ARCHIVE` for every workspace whose sessions
+  should learn from each other. A session records the archive it uses in
+  `MB-manifest.json` (`rsi_archive`), and a `run --resume`, `final-only` or
+  `conc-sweep` of it that leaves the variable unset, which used to be
+  refused, takes the recorded one, wherever it is run from; a leg that names
+  another archive takes it and logs a warning, and one over a session that
+  recorded none is still refused. A hosted session still requires both
+  variables. See [Upgrade](reference/upgrade.md).
 
 - **Hyperloom's own trace digest analyses every profile; TraceLens is
   optional.** No session needs TraceLens, and no profile round patches the
@@ -319,8 +387,7 @@ it.
   call, CLOSE and `final-only` no longer write them, `MB-report.json` drops
   `exports.dashboard` and `MB-report.md` its `Dashboard:` line. Nothing in a
   session read the page: the judge, the open areas and the playbook read the
-  blackboard. `MB-reports/frontier.jsonl` no longer gets a second line after
-  each judge call from the rebuild. `MB-reports/session_breakdown.json` and
+  blackboard. `MB-reports/session_breakdown.json` and
   `MB-scheduling/MB-decisions.jsonl` are written as before. See
   [Upgrade](reference/upgrade.md).
 - **`XDIT_QUALITY_REF` and `XDIT_QUALITY_REF_WRITE` are no longer read or written.** The quality gate, a round's
@@ -416,8 +483,8 @@ it.
   longer carries `runner.ecc_delta` or the six `timing` fields besides
   `phases` (`runner_started_unix`, `spec_received_unix`, `server_ready_unix`,
   `finished_unix`, `jit_compile_sec`, `model_load_sec`); the
-  `measurement_result.v2` schema marks them deprecated, and a manifest an
-  older runner signed with them still loads, the keys ignored. A
+  `measurement_result.v2` schema no longer lists them, and a manifest an
+  older runner signed with them is refused (`unknown key`). A
   `specialist_resources` record drops `worktree_disk_bytes` and
   `selfcheck_venv_disk_bytes`, which were always `null`. The three copies of a
   ready build's name are one, `hyperloom.measure.jit.native.needs.BuildRef`
@@ -451,9 +518,9 @@ it.
   `consistency_check` is no longer read: a lead adoption's merge test no
   longer forces anything, and a retraction now counts when its forced
   long-context check ran to the end. An instruction sheet that still carries
-  `procedure.short_prompts`, a result that carries `short_prompt_consistency`
-  and a request that carries `consistency_check` still load, the key
-  ignored. The rule pack's `short_prompt_check` and `short_prompt_touch`
+  `procedure.short_prompts` is refused (`unknown key`); a result that carries
+  `short_prompt_consistency` and a request that carries `consistency_check`
+  still load, the key ignored. The rule pack's `short_prompt_check` and `short_prompt_touch`
   entries keep their ids and now say when the long-context check runs; their
   `max_new_tokens` and `phase_cap_sec` names are no longer read. See
   [Upgrade](reference/upgrade.md).
@@ -464,7 +531,7 @@ it.
   sheet that carries `procedure.long_context` for an AgentX point now records
   the check as not held instead of booting a check server. A long-context
   result and `outputs.json` no longer carry `server` (an older `outputs.json`
-  with `"server": "held"` still loads), `run_long_context` takes
+  that carries it is refused), `run_long_context` takes
   `served_context` in place of a `CheckServer`, InferenceSuite drops the golden use
   `real_acceptance` (`inference_suite.golden.real_acceptance` stays), and
   `HYPERLOOM_RUN_PHASE=check_server` no longer boots anything of its own. The
@@ -567,7 +634,7 @@ it.
   path, Hyperloom adds `--disable-overlap-schedule` to keep radix cache enabled
   without selecting the unsupported Mamba `extra_buffer` strategy on ROCm. An
   arch without a tuned row still runs the fallback with a warning (`the default
-  table has no sglang launch tuned for gfx1100, so its fallback launch runs
+  table has no sglang launch tuned for <gfx>, so its fallback launch runs
   it`).
 - **A synthetic session grades speculative decoding a candidate turns on at
   the acceptance InferenceX records for its draft.** On a base launch that
@@ -598,11 +665,22 @@ it.
   and `configs/amd-master.yaml`, so a tool cache staged before is staged again
   once, and a shared runner cache publishes a new staging directory beside the
   old one.
+- **`install.sh` names the variables it loads from `.env`.** It logs the
+  names of the variables its `.env` load set (never their values) after the
+  count, once, for the load at its start that sets them, so a `.env` that sets
+  `HF_TOKEN`, `ANTHROPIC_BASE_URL` or a proxy shows it in the log. It used to
+  log a count only when its credentials preflight found a variable still
+  empty.
+
+- **On gfx1100 (W7900), SGLang uses the gfx1201 default when no recipe serves
+  the workload:** Triton attention, `--mem-fraction-static 0.9` and
+  `SGLANG_USE_AITER=0`, with the radix cache on. Qwen3.5 hybrid checkpoints
+  also get `--disable-overlap-schedule`, as on gfx1201. It previously ran the
+  bare SGLang fallback with a warning.
 
 - **The validated SGLang stack is 1.0.0.** The recommended images are
   `lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206` and
-  `-mi35x-20261206` (docs, examples, `models.tsv` and the quick-start
-  Dockerfile), and a bare-metal install defaults to `SGLANG_REF` at the
+  `-mi35x-20261206` (docs and examples), and a bare-metal install defaults to `SGLANG_REF` at the
   `v1.0.0` release commit with `SGLANG_PRETEND_VERSION=1.0.0`. SGLang 1.0.0
   rejects `--disable-cuda-graph` and `--enable-dp-attention` at launch, so
   Hyperloom switches the graphs off with `--disable-decode-cuda-graph
@@ -610,6 +688,34 @@ it.
   `v0.5.23-rocm10-*-20261111` to `v1.0.0-rocm10-*-20261206`, and replace
   `--enable-dp-attention` in the SGLang server args you pass with
   `--attn-dp-size <n>`, a command-line flag from SGLang 0.5.22.
+- **The `ast`, `claude` and `runtime` extras are removed.** Nothing imported `libcst`,
+  `patch-ng` or the `claude` extra's `claude-agent-sdk` (`[llm]` carries it);
+  `[forge]` stops installing `anthropic` and `[test]` stops installing
+  `libcst`, `patch-ng`, `respx` and `requests`, which nothing imports either.
+  `[runtime]` is removed too: install `[llm,forge]`, as `install.sh` does.
+  See [Upgrade](reference/upgrade.md).
+- **The quick-start image build context is removed.** `assets/quick-start/`
+  (`Dockerfile`, `setup_env.sh`, `check_env.sh`) never shipped in the wheel and
+  no doc named it. See [Upgrade](reference/upgrade.md).
+
+- **A multi-branch breakdown's `baseline` drops `source` and
+  `wall_seconds`.** Nothing set them, so they were always `""` and `null` in
+  `MB-reports/session_breakdown.json`. See [Upgrade](reference/upgrade.md).
+
+- **A campaign spec's `multibranch.make_before_break` is no longer
+  special-cased.** A spec that still carries it starts without the warning
+  `multibranch.make_before_break is ignored`; the key is not read, as before.
+  See [Upgrade](reference/upgrade.md).
+
+- **A round on a Radeon card that publishes only `power1_average` records GPU
+  power and energy.** amdgpu gives a Radeon PRO W7900 (gfx1100) and a Radeon
+  AI PRO R9700 (gfx1201) a `PPT` hwmon channel with `power1_average` and no
+  `power1_input`, the only file the 1 s power stream read, so every round on
+  such a card ended with `power_valid: 0`, no `power_watts` and no energy or
+  joules-per-token figure. The stream now reads `power1_average` where a card
+  has no `power1_input`, and still reads `power1_input` where it has one.
+  Each card's static block in `power.json` names the file read as
+  `power_channel`; an `_average` reading is smoothed by the firmware.
 
 ## Hyperloom 1.2.1 release
 

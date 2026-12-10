@@ -6,6 +6,7 @@
 from __future__ import annotations
 from hyperloom.orchestrator.actions.executors.workload._workload_envs import prepare_grid_benchmark_config
 from hyperloom.common.benchmark_config import BenchmarkPoint
+from hyperloom.common.env_safety import launch_settings_naming_path_under
 import asyncio
 import functools
 import logging
@@ -139,6 +140,8 @@ ALREADY_MEASURED: str = "already_measured"
 # ... for one that starts the stack's own server, or a server this round already launched.
 BASELINE_NOOP: str = "baseline_noop"
 ROUND_DUP: str = "round_dup"
+# ... for one that points the server at a file under the session directory, under ``--no-source-changes``.
+NAMES_SESSION_FILE: str = "names_session_file"
 
 #: The provenance of a grid row that names none: the model proposed it directly.
 _DIRECT_PROVENANCE = "llm_direct"
@@ -519,6 +522,9 @@ class _ExploreRound:
     # ----- one variant -----------------------------------------------------
 
     async def _refused(self, gv: GridVariant, idx: int) -> bool:
+        if self._names_session_file(gv):
+            self.judged_without_measuring += 1
+            return True
         if twin := self.launched.get(launch_identity(self._recipe(), gv)):
             self._decided_without_measuring(gv, ROUND_DUP, duplicate_of=twin)
             return True
@@ -530,6 +536,20 @@ class _ExploreRound:
             self.judged_without_measuring += 1
             return True
         return self._out_of_budget(idx) or await self._refuses_synthetic_draft(gv)
+
+    def _names_session_file(self, gv: GridVariant) -> bool:
+        """Whether ``--no-source-changes`` refuses ``gv`` for naming a file under the session directory, recording it.
+
+        Every grid reaches this whoever wrote it, the automatic bench included, which admits nothing. A stack
+        revalidation re-measures what the session kept, which the flag leaves in place.
+        """
+        if not getattr(self.ss, "no_source_changes", False) or is_stack_revalidation(self.params):
+            return False
+        named = launch_settings_naming_path_under(self.session_dir, gv.extra_server_args, gv.extra_envs)
+        if named:
+            detail = f"{', '.join(named)} name a file under the session directory, which --no-source-changes refuses"
+            self._decided_without_measuring(gv, NAMES_SESSION_FILE, detail=detail)
+        return bool(named)
 
     def _decided_without_measuring(
         self, gv: GridVariant, reason: str, *, detail: str = "", duplicate_of: str = ""

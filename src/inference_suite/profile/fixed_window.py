@@ -68,7 +68,7 @@ class FixedWindow:
 
     def finish(self, layout: RunLayout) -> WindowCapture:
         """Write ``profile/capture.json`` and return what it holds."""
-        capture = WindowCapture(None, self._opened, self._closed, None, self._error)
+        capture = WindowCapture(None, self._closed, self._error)
         capture.write(layout)
         return capture
 

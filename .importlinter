@@ -270,7 +270,6 @@ ignore_imports =
     hyperloom.**.tests.** -> **
     kernelforge.tests.** -> **
     kernelforge.**.tests.** -> **
-    kernelforge.conftest -> **
 unmatched_ignore_imports_alerting = none
 
 
@@ -448,8 +447,6 @@ ignore_imports =
     hyperloom.inference_optimizer.session.manifest -> hyperloom.inference_optimizer.breakdown.workflow_contract
     hyperloom.inference_optimizer.trace.decision_trace -> hyperloom.inference_optimizer.breakdown.collectors._common
     hyperloom.inference_optimizer.trace.decision_trace -> hyperloom.inference_optimizer.breakdown.recorder.phase_event
-    hyperloom.inference_optimizer.trace.langfuse_emitter -> hyperloom.inference_optimizer.breakdown.recorder
-    hyperloom.inference_optimizer.trace.llm_trace -> hyperloom.inference_optimizer.trace.langfuse_emitter
     hyperloom.orchestrator.actions.executors.grid._grid_inputs -> hyperloom.orchestrator.phases.machine_state
     hyperloom.orchestrator.actions.executors._kernel_agent_tool -> hyperloom.orchestrator.kernel.apply_kernel_patch
     hyperloom.orchestrator.actions.executors.baseline -> hyperloom.orchestrator.loop.sub_agent_runner
@@ -458,7 +455,6 @@ ignore_imports =
     hyperloom.orchestrator.actions.executors.report -> hyperloom.orchestrator.kernel.kernel_decisions
     hyperloom.orchestrator.actions.executors.roofline -> hyperloom.orchestrator.loop.sub_agent_runner
     hyperloom.orchestrator.actions.executors.roofline -> hyperloom.orchestrator.phases.machine_state
-    hyperloom.orchestrator.actions.executors.target_analysis -> hyperloom.orchestrator.loop.sub_agent_runner
     hyperloom.orchestrator.actions.executors.targeted_build_executor -> hyperloom.orchestrator.loop.build_lifecycle
     hyperloom.orchestrator.actions.executors.targeted_build_executor -> hyperloom.orchestrator.loop.sub_agent_runner
     hyperloom.orchestrator.bus.resource_lock -> hyperloom.orchestrator.state.task_states
@@ -498,8 +494,6 @@ ignore_imports =
     hyperloom.orchestrator.state._shared_state.render -> hyperloom.orchestrator.actions.executors._proposal_identity
     hyperloom.orchestrator.state._shared_state.render -> hyperloom.orchestrator.kernel.kernel_decisions
     hyperloom.orchestrator.state._shared_state.action_records -> hyperloom.orchestrator.kernel.kernel_decisions
-    hyperloom.orchestrator.state._shared_state.persistence -> hyperloom.orchestrator.phases.machine_state
-    hyperloom.orchestrator.trace_analysis.tracelens.tracelens_skill_runner -> hyperloom.orchestrator.roles.claude_requests
     kernelforge.workflows.gemm_tune.dense_shapes -> kernelforge.workflows.gemm_tune.tuners._aiter_dense_inputs
     kernelforge.kernel_backends.fusion.prompts -> kernelforge.workflows.forge_fusion.harness_contract
     kernelforge.kernel_backends.fusion.prompts -> kernelforge.workflows.forge_fusion.validate

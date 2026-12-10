@@ -27,8 +27,6 @@ name: Tests with Coverage
 # run -- so the 90% gate is unchanged.
 #
 # Coverage per-tree summary reads ``[tool.coverage.run].source`` the same way.
-# When ``OOB/`` is present, ``pip install -e "./OOB"`` enables ``agent_mcp_server``
-# UTs; if absent, install is skipped (``importorskip`` in OOB tests).
 # Two Python legs (3.10 + 3.11).
 # pull_request runs use the workflow definition from the PR merge ref.
 on:
@@ -112,11 +110,6 @@ jobs:
         run: |
           pip install --upgrade pip
           pip install -e ".[test,ci]"
-          if [ -f OOB/pyproject.toml ]; then
-            pip install -e "./OOB"
-          else
-            echo "::notice::OOB/ not in checkout (no pyproject.toml); skipping editable OOB install."
-          fi
 
       # Kernel tool tests import TraceLens as a module, so it must be importable for
       # collection. It is not on PyPI: derive the repo+SHA from install_kernel_tools.sh

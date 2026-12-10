@@ -55,8 +55,12 @@ checkout another account can write:
 | `$KERNEL_AGENT_ENV` (container-local)       | Only for the Anthropic-side credentials missing from the shell, when `.env` keeps none and lends none ([below](#a-checkout-another-account-can-write)). |
 
 Shell environment variables always win over `.env`.
-Both the inference optimizer CLI dotenv loader and
-`src/hyperloom/inference_optimizer/assets/install.sh` honor this rule. Do *not*
+`hyperloom optimize`, every `hyperloom-multibranch` command but `hosted run`
+and `review`, and `src/hyperloom/inference_optimizer/assets/install.sh` honor
+this rule. `hyperloom optimize` requires the `$KERNEL_AGENT_ENV` file
+`install.sh` writes; `hyperloom-multibranch` reads it when it is there and runs
+without it when it is not. Both read `$REPO_ROOT/.env`, else the `.env` of the
+checkout or `pip install --target` workspace they run from. Do *not*
 manually `source .env` from chat: it inverts the precedence and can
 overwrite an exported key with a stale value from disk.
 
@@ -68,7 +72,9 @@ If neither source supplies a provider side that can authenticate (one of
 `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` / `CLAUDE_CODE_OAUTH_TOKEN` /
 `CLAUDE_CODE_USE_BEDROCK`, or `OPENAI_API_KEY`), the CLI, `install.sh` and
 `install_baremetal.sh` fail fast with a message naming the missing pieces. The
-installers apply the CLI's rules, not a copy of them.
+installers apply the CLI's rules, not a copy of them. `hyperloom-multibranch`
+applies the same rule and fails with exit code 1, before it creates the session
+directory.
 
 Preflight also rejects a *mispaired* configuration: a base URL whose only key
 belongs to the other provider, or a key whose only endpoint would come from the
@@ -82,7 +88,7 @@ The Anthropic-side credentials `install.sh` persists (`ANTHROPIC_BASE_URL`,
 you put in `.env`) stay out of the checkout's `.env` when another account can
 write it: the checkout directory or `.env` is writable by a group or others,
 belongs to another account, or `.env` is a link. A source directory bind-mounted
-from shared storage, as the Slurm job's `--source-dir` is, is the usual case.
+from shared storage is the usual case.
 There another account could read or rewrite them, so `install.sh` writes them
 into the container-local `kernel-agent.env.sh` (`KERNEL_AGENT_ENV`) alone. The
 checkout is judged where it is, so one you reach through your own link (`~/hl ->
@@ -114,7 +120,7 @@ Readers that took the credentials from `.env` take them from that file instead,
 after the shell: `install.sh` itself, so a re-install in the same
 container keeps them, and the CLI preflight, which counts them as `.env`'s when
 it decides whether a single provider side is configured. The documented `source`
-line and the Slurm job load that file anyway. A new container has no such file,
+line loads that file anyway. A new container has no such file,
 so export the credentials in the shell that runs `install.sh` there; to rotate a
 key, export the new one and re-run `install.sh`.
 
@@ -270,6 +276,16 @@ stricter AMD Claude allowlist (`claude-opus-5-5` preferred, `claude-opus-5` /
 
 A gateway that exposes no `/models` route cannot be probed; preflight warns and
 proceeds instead of refusing to start, so no opt-in is needed for that case.
+
+`hyperloom-multibranch` asks the same catalog for the model its roles run on
+when they run on Claude, and is stricter: a catalog that does not list
+`CLAUDE_MODEL` refuses the session rather than falling back to another model,
+and so does a catalog that cannot be read (a network, certificate or
+authentication failure), exit code 1 before anything is created. It asks only
+the Anthropic side's catalog: a gateway with no `/models` route, and an
+Anthropic side with no API key (a subscription token), are not probed, even
+with an OpenAI key beside it. A session whose roles run on Codex or the
+DeepSeek Harness asks no catalog.
 
 ### Gateways that require extra headers
 

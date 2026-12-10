@@ -516,7 +516,7 @@ def _stalled_profile_round(run_dir: Path, marks: dict[str, float], window_error:
     layout.phase_marks.write_text(json.dumps(document), encoding="utf-8")
     layout.server_log.write_text(f"INFO serving\n{_TRACER_HANG}\n\n", encoding="utf-8")
     layout.profile_capture.parent.mkdir(parents=True, exist_ok=True)
-    capture = {"window_open_unix": None, "window_close_unix": None, "error": window_error}
+    capture = {"window_close_unix": None, "error": window_error}
     layout.profile_capture.write_text(json.dumps(capture), encoding="utf-8")
     return workspace
 

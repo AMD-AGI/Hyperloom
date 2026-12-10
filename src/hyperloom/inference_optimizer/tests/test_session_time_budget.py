@@ -355,7 +355,7 @@ class TestTheLeaseCoversTheExpectedCost:
     def test_a_session_with_no_baseline_yet_reads_the_catalogue_lease(self, coord: Coordinator, kind: str):
         assert coord.dispatcher.registry_lanes_ttl(kind)[1] == ACTION_CATALOGUE[kind].lease_ttl_sec
 
-    @pytest.mark.parametrize("kind", ["report", "specialist", "target_analysis"])
+    @pytest.mark.parametrize("kind", ["report", "specialist", "session_breakdown"])
     def test_an_action_that_never_benches_keeps_its_catalogue_lease(self, coord: Coordinator, kind: str):
         coord.shared_state.baseline_runtime_sec = _SLOW_BASELINE_SEC
         assert coord.dispatcher.registry_lanes_ttl(kind)[1] == ACTION_CATALOGUE[kind].lease_ttl_sec

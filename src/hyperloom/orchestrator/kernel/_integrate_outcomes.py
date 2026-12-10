@@ -28,6 +28,11 @@ _FRAMEWORK_APPLYBACK_ARTIFACT_KIND = "framework_applyback"
 _INTEGRATE_ACCURACY_VALIDATION_TIER = "integrate_e2e_accuracy"
 
 
+def _patch_written_paths(apply_result: Mapping[str, Any]) -> list[str]:
+    """The paths an applied kernel patch wrote: every file it touched, or its one target."""
+    return list(apply_result.get("touched") or [str(apply_result.get("target_file") or "")])
+
+
 def _applied_patch_result(
     payload: dict[str, Any],
     *,

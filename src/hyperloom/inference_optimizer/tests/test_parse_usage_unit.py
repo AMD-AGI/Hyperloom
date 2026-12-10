@@ -484,3 +484,18 @@ def test_parse_codex_error_redacts_credentials_and_ignores_request_payload(tmp_p
     assert bearer_secret not in parsed
     assert payload_secret not in parsed
     assert "request" not in parsed
+
+
+def test_claude_stream_json_usage_names_the_serving_model(tmp_path):
+    log = tmp_path / "process.log"
+    rows = [
+        {"type": "system", "subtype": "init", "model": "claude-init"},
+        {"type": "assistant", "message": {"id": "m1", "model": "<synthetic>", "usage": {"input_tokens": 1}}},
+        {"type": "assistant", "message": {"id": "m2", "model": "claude-real", "usage": {"input_tokens": 2}}},
+        {"type": "result", "usage": {"input_tokens": 3, "output_tokens": 4}},
+    ]
+    log.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    usage = pu.parse_claude_stream_json_usage(log)
+    assert usage is not None
+    assert usage["model"] == "claude-real"
+    assert usage["input_tokens"] == 3

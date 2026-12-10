@@ -98,6 +98,13 @@ NO_PROGRAMS = (
 )
 #: The environment that allows git no transport, so a fetch (a promisor remote's lazy one too) starts nothing.
 NO_TRANSPORT = MappingProxyType({"GIT_ALLOW_PROTOCOL": ""})
+#: The operator's excludes file kept out: command-line scope outranks every config file, and the excludes file
+#: defaults to ``$XDG_CONFIG_HOME/git/ignore`` even when no global config is read. The attributes file and the hooks
+#: are pinned by :data:`NO_PROGRAMS`.
+NO_EXCLUDES_FILE = ("-c", f"core.excludesFile={os.devnull}")
+#: No object is fetched behind a command's back: a config can make a repository a partial clone whose promisor
+#: remote's transport (an ssh command, a local ``uploadpack`` program) runs when an object is missing.
+NO_LAZY_FETCH = {"GIT_NO_LAZY_FETCH": "1"}
 # A driver has a free-form name that any in-tree .gitattributes can apply to any path, and a hook defined in config
 # (git 2.54 on) a free-form name that core.hooksPath does not reach, so no fixed pin covers either: each such key the
 # repository's config defines is blanked by name. Git runs no filter whose program is empty; for an empty diff, merge
@@ -108,6 +115,26 @@ _DRIVER_PROGRAMS = (
 )
 _NO_SUCH_KEY = 1  # git config's exit status when no key matches
 _ADD_BATCH = 256  # paths per add: at PATH_MAX each, 1 MiB, inside the kernel's 2 MiB for arguments
+
+
+def git_argv(*args: str) -> list[str]:
+    """The command line of ``git <args>``."""
+    return ["git", *NO_EXCLUDES_FILE, *NO_PROGRAMS, *args]
+
+
+def git_env(**pinned: str) -> dict[str, str]:
+    """The environment of a git command: the process's without any ``GIT_*``, allowing no transport, then ``pinned``."""
+    inherited = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
+    return {
+        **inherited,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_ATTR_NOSYSTEM": "1",
+        "LC_ALL": "C",
+        **NO_LAZY_FETCH,
+        **NO_TRANSPORT,
+        **pinned,
+    }
 
 
 #: What the next account of the group writes when it commits in a repository another account made: the objects and
@@ -593,6 +620,8 @@ def app_git_diff(
 
 
 __all__ = [
+    "NO_EXCLUDES_FILE",
+    "NO_LAZY_FETCH",
     "NO_PROGRAMS",
     "NO_TRANSPORT",
     "app_git",
@@ -600,7 +629,9 @@ __all__ = [
     "blank_driver_programs",
     "check_session_repository",
     "check_shared_repository",
+    "git_argv",
     "git_dir_umask",
+    "git_env",
     "recorded_admin_dir",
     "repo_root",
     "safe_directory_args",

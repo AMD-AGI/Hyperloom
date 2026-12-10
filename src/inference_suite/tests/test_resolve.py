@@ -643,7 +643,7 @@ _ROWS = [
     ("sglang", {"gfx1151"},
      "--trust-remote-code --mem-fraction-static 0.5 --attention-backend triton --disable-decode-cuda-graph --disable-prefill-cuda-graph",
      {"SGLANG_USE_AITER": "0"}),
-    ("sglang", {"gfx1201"},
+    ("sglang", {"gfx1100", "gfx1201"},
      "--trust-remote-code --mem-fraction-static 0.9 --attention-backend triton",
      {"SGLANG_USE_AITER": "0"}),
     ("sglang", set(), "--trust-remote-code", {}),
@@ -706,17 +706,27 @@ def test_a_fixed_query_no_recipe_at_a_pinned_inferencex_serves_is_a_miss_naming_
 
 
 @pytest.mark.parametrize(
-    ("gfx", "why"),
+    ("framework", "gfx", "tp_flag", "why"),
     [
-        ("gfx1100", "the default table has no sglang launch tuned for gfx1100, so its fallback launch runs it"),
-        (None, "the GPU's architecture is unknown, so the sglang fallback launch, tuned for none, runs it"),
+        (
+            "atom",
+            "gfx1100",
+            "-tp",
+            "the default table has no atom launch tuned for gfx1100, so its fallback launch runs it",
+        ),
+        (
+            "sglang",
+            None,
+            "--tensor-parallel-size",
+            "the GPU's architecture is unknown, so the sglang fallback launch, tuned for none, runs it",
+        ),
     ],
 )
-def test_an_architecture_the_table_names_no_row_for_runs_the_fallback_row_and_says_so(gfx, why):
-    base = _base(_fixed("Qwen/Qwen3-8B", board="w7900", isl=1024, osl=1024, gfx=gfx))
+def test_an_architecture_the_table_names_no_row_for_runs_the_fallback_row_and_says_so(framework, gfx, tp_flag, why):
+    base = _base(_fixed("Qwen/Qwen3-8B", framework=framework, board="w7900", isl=1024, osl=1024, gfx=gfx))
 
     assert base.source.kind is SourceKind.DEFAULT_TABLE
-    assert base.args == ("--trust-remote-code", "--tensor-parallel-size", "1")
+    assert base.args == ("--trust-remote-code", tp_flag, "1")
     assert base.env == {}
     assert base.warnings[-1] == f"no recipe serves Qwen/Qwen3-8B; {why}"
 

@@ -1889,8 +1889,7 @@ async def test_warm_specialist_params_rich_context(coord: Coordinator, monkeypat
             "attempts": [{"r": 1}],
         },
     )
-    monkeypatch.setattr(coord.conversation, "target_gap_advisory_block", lambda: "GAP-NOTES")
-    from hyperloom.inference_optimizer.baseline_comparison import research_hints as rh
+    from hyperloom.inference_optimizer.session import research_hints as rh
 
     monkeypatch.setattr(rh, "summarise_for_prompt", lambda sd: "HINTS-TEXT")
     from hyperloom.orchestrator.state._shared_state import render as render_mod
@@ -1904,7 +1903,6 @@ async def test_warm_specialist_params_rich_context(coord: Coordinator, monkeypat
     params: dict = {"domain": "kernel_agent", "gap_canonical_id": "g1"}
     await coord.specialist_dispatch.warm_specialist_params(params)
     assert params["framework_version"] == "0.4.1"
-    assert params["target_gap_notes"] == "GAP-NOTES"
     assert params["research_hints"] == "HINTS-TEXT"
     assert params["arch_notes"] == "ARCH-NOTES"
     assert params["framework_source_roots"] == ["/src/root"]
@@ -2116,9 +2114,49 @@ async def test_record_specialist_result_logs_proposals_whose_env_files_are_missi
 
 
 @pytest.mark.asyncio
+async def test_record_specialist_result_logs_proposals_that_named_a_session_file(coord: Coordinator) -> None:
+    """A proposal dropped at admission under --no-source-changes reaches the failure log the same way."""
+    task = _ptask("rec-spec-file", "specialist")
+    await coord.specialist_dispatch.record_specialist_result(
+        task=task,
+        done_payload={
+            "domain": "candidate_discovery_specialist",
+            "gap_canonical_id": "g1",
+            "proposal_set": [],
+            "proposals_naming_session_file": ["proposal 'templated': server arguments name a file under the session"],
+        },
+        source="specialist:rec-spec-file",
+    )
+    failures = [f for f in coord.shared_state.last_action_failures if f["task_id"] == "rec-spec-file"]
+    assert [f["error_class"] for f in failures] == ["proposal_names_session_file"]
+    assert "templated" in failures[0]["error_excerpt"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enablement", [True, False])
+async def test_a_session_file_proposal_dropped_in_an_enablement_round_is_held_against_the_lane(
+    coord: Coordinator, enablement: bool
+) -> None:
+    """The lane stops on what the flag refused of its round; a round of another phase has no lane to stop."""
+    task = _ptask("rec-spec-lane", "specialist")
+    task.params = {"enablement": enablement}
+    await coord.specialist_dispatch.record_specialist_result(
+        task=task,
+        done_payload={
+            "domain": "enablement_specialist",
+            "proposal_set": [],
+            "proposals_naming_session_file": ["proposal 'templated': server arguments name a file"],
+        },
+        source="specialist:rec-spec-lane",
+    )
+    held = ["a proposal that names a session file"] if enablement else []
+    assert coord.shared_state.enablement.last_refused_source_changes == held
+
+
+@pytest.mark.asyncio
 async def test_record_specialist_result_harvests_findings(coord: Coordinator) -> None:
     """Findings are harvested from any domain that reports them, not just the scout."""
-    from hyperloom.inference_optimizer.baseline_comparison import research_hints
+    from hyperloom.inference_optimizer.session import research_hints
 
     task = _ptask("rec-spec-2", "specialist")
     await coord.specialist_dispatch.record_specialist_result(
