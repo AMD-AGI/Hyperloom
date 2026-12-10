@@ -28,7 +28,7 @@ from hyperloom.inference_optimizer.breakdown.recorder.warm_replay_event import (
 )
 
 from . import machine_state as _phase_state
-from hyperloom.inference_optimizer.grid_server_args import compose_server_args, merge_cumulative_extra_server_args
+from hyperloom.launch.server_args import compose_server_args, merge_cumulative_extra_server_args
 from hyperloom.inference_optimizer.roofline_ceiling import read_baseline_server_args
 from ..state.analysis_failures import RECIPE_PARAM, no_gpu_trace_reason, repeated_roofline_failure, roofline_recipe
 from ..state.shared_state import inject_stack_base_params
@@ -521,7 +521,7 @@ class PreludePhase(_WarmReplaySettleMixin, _WarmKernelPrepMixin, _WarmLaunchSkip
     def _workload_compatible_launch(self, combined_args: str, overlay: dict[str, Any]) -> dict[str, Any] | None:
         state = self.shared_state
         try:
-            from hyperloom.inference_optimizer.grid_server_args import validate_warm_replay_context_length
+            from hyperloom.launch.server_args import validate_warm_replay_context_length
 
             workload_compatibility = validate_warm_replay_context_length(
                 combined_args, state.framework, int(state.isl or 0), int(state.osl or 0), state.max_model_len or None

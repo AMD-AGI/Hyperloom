@@ -387,7 +387,7 @@ class _GeakDispatchMixin:
             from hyperloom.inference_optimizer.roofline_ceiling import read_baseline_server_args
 
             inherited = read_baseline_server_args(self.shared_state) or ""
-            from hyperloom.inference_optimizer.grid_server_args import compose_server_args
+            from hyperloom.launch.server_args import compose_server_args
 
             server_args = compose_server_args(
                 inherited_args=inherited,

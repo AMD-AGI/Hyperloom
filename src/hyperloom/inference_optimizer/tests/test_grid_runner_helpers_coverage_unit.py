@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from hyperloom.inference_optimizer.grid_server_args import (
+from hyperloom.launch.server_args import (
     compose_server_args,
     removals_absent_from_args,
 )

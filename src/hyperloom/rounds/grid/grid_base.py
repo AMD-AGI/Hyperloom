@@ -31,7 +31,7 @@ from hyperloom.common.env_safety import (
 )
 from hyperloom.common.overlay import is_safe_path_entry
 from hyperloom.inference_optimizer.breakdown.stop_reasons import ARGV_INVALID
-from hyperloom.inference_optimizer.grid_server_args import (
+from hyperloom.launch.server_args import (
     SGLANG_MOE_RUNNER_BACKEND_RE,
     moe_runner_requires_aiter,
     remove_moe_runner_backend_arg,

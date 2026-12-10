@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from hyperloom.inference_optimizer.grid_server_args import (
+from hyperloom.launch.server_args import (
     DEFAULT_SGLANG_CONTEXT_FLOOR_TOKENS,
     DEFAULT_SGLANG_CONTEXT_HEADROOM_TOKENS,
     WorkloadTokenWindow,

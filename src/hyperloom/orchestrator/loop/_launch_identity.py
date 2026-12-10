@@ -16,7 +16,7 @@ from typing import Any, Mapping
 from hyperloom_common.coerce import to_str_list
 from hyperloom.common.env_safety import is_allowed_external_env_key
 from hyperloom.common.launch_log_evidence import launch_argv_from_log, observed_server_identity_from_log
-from hyperloom.inference_optimizer.grid_server_args import merge_cumulative_extra_server_args
+from hyperloom.launch.server_args import merge_cumulative_extra_server_args
 from inference_suite.contracts.launch import Launch, LayerSource
 from inference_suite.contracts.layout import RunLayout
 

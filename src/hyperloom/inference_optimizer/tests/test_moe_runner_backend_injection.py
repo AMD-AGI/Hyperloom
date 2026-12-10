@@ -23,7 +23,7 @@ import pytest
 import yaml
 
 from hyperloom.model_facts import model_config_utils
-from hyperloom.inference_optimizer.grid_server_args import remove_moe_runner_backend_arg
+from hyperloom.launch.server_args import remove_moe_runner_backend_arg
 from hyperloom.orchestrator.actions.executors.baseline import BaselineExecutor
 from hyperloom.rounds.workload.workload_envs import (
     LaunchLayer,

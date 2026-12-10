@@ -21,7 +21,7 @@ from hyperloom.common.launch_credentials import (
     env_no_source_may_set,
     redact_credential_env,
 )
-from hyperloom.inference_optimizer.grid_server_args import merge_server_args, server_arg_groups, server_args_delta
+from hyperloom.launch.server_args import merge_server_args, server_arg_groups, server_args_delta
 from inference_suite.argv import remove_server_args
 from inference_suite.contracts import BaseLaunch, LaunchPoint
 from inference_suite.contracts.base_launch import SourcePointLaunch

@@ -114,7 +114,7 @@ from .grid._grid_variant_filter import (
     resolve_skip_spec,
 )
 from hyperloom.frameworks.framework_registry import is_scriptable, server_args_env_name
-from hyperloom.inference_optimizer.grid_server_args import compose_server_args, removals_absent_from_args
+from hyperloom.launch.server_args import compose_server_args, removals_absent_from_args
 from ...state.golden_lookup import session_golden_lookup
 from hyperloom.rounds.spec_decode_context_copy import CONTEXT_COPY_REFUSAL
 

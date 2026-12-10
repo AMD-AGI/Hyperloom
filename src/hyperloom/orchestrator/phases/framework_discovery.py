@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from hyperloom_common.coerce import first_str, first_text, to_list, to_mapping
 from hyperloom.frameworks import framework_registry
-from hyperloom.inference_optimizer.grid_server_args import dedupe_extra_server_args, merge_server_args
+from hyperloom.launch.server_args import dedupe_extra_server_args, merge_server_args
 from hyperloom.orchestrator.lever import LEVER_UPSTREAM_PR
 from ..actions.executors import controls_of, normalize_proposal
 from ..state.task_registry import TaskSpec

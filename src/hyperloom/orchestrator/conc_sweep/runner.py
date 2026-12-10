@@ -30,7 +30,7 @@ from hyperloom.common.perf_metric import (
     prompt_dataset_session,
 )
 from hyperloom.frameworks.framework_registry import is_scriptable, native_component
-from hyperloom.inference_optimizer.grid_server_args import (
+from hyperloom.launch.server_args import (
     merge_server_args,
     server_args_delta,
 )

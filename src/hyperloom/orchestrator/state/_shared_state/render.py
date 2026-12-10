@@ -12,7 +12,7 @@ from typing import Any, NamedTuple
 from hyperloom_common.coerce import to_float
 from hyperloom.common.prompt_safety import flatten_for_prompt as _flatten_for_prompt
 from hyperloom.inference_optimizer.breakdown.recorder.kernel_records import GEAK_DROPPED_STATUSES
-from hyperloom.inference_optimizer.grid_server_args import dedupe_extra_server_args
+from hyperloom.launch.server_args import dedupe_extra_server_args
 from hyperloom.inference_optimizer.session.geak_rebench_verdict import (
     REBENCH_FAILED_STATUSES,
     REBENCH_UNMEASURED_GIVEN_UP,

@@ -62,16 +62,16 @@ from hyperloom.common.workload_defaults import (
 from hyperloom.inference_optimizer.session.paths import asset_root
 from hyperloom.common.workspace import session_dir
 from hyperloom.frameworks.framework_paths import ENV_FLYDSL_EXTRA_SOURCE_DIRS, flydsl_extra_source_dirs
-from hyperloom.inference_optimizer.grid_server_args import (
+from hyperloom.launch.server_args import (
     WorkloadTokenWindow,
     dedup_vllm_server_args,
     inject_sglang_attention_backend,
     inject_sglang_context_length,
     inject_sglang_watchdog_timeout,
 )
-from hyperloom.inference_optimizer.grid_server_args import merge_server_args
-from hyperloom.inference_optimizer.grid_server_args import remove_moe_runner_backend_arg
-from hyperloom.inference_optimizer.grid_server_args import validate_server_args_shell_safe
+from hyperloom.launch.server_args import merge_server_args
+from hyperloom.launch.server_args import remove_moe_runner_backend_arg
+from hyperloom.launch.server_args import validate_server_args_shell_safe
 from inference_suite.argv import compact_json_server_args, remove_server_args
 from inference_suite import read_prompts
 from hyperloom.frameworks import framework_registry
@@ -456,7 +456,7 @@ def _seed_base_launch(bench: dict[str, Any], framework_env: str, base: ServerBas
     names is not seeded again, so a materialized config re-materialized carries the base once."""
     envs = bench["envs"]
     if base.args:
-        from hyperloom.inference_optimizer.grid_server_args import base_args_not_restated, compose_server_args
+        from hyperloom.launch.server_args import base_args_not_restated, compose_server_args
 
         yaml_args = str(envs.get(framework_env, ""))
         envs[framework_env] = compose_server_args(

@@ -17,7 +17,7 @@ from hyperloom_common.gpu_card import GpuCard, session_card
 from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_point
 from hyperloom.common.model_paths import resolve_local_model_dir
 from hyperloom.frameworks import framework_registry
-from hyperloom.inference_optimizer.grid_server_args import server_arg_value
+from hyperloom.launch.server_args import server_arg_value
 from hyperloom.inference_optimizer.roofline_model_meta import (
     HIDDEN_SIZE_KEY,
     NUM_HIDDEN_LAYERS_KEY,

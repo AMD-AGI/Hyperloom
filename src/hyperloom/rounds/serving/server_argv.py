@@ -16,8 +16,8 @@ import yaml
 from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_point
 from hyperloom.frameworks.framework_registry import expert_parallel_flag, server_args_env_name
 
-from hyperloom.inference_optimizer.grid_server_args import merge_server_args
-from hyperloom.inference_optimizer.grid_server_args import validate_server_args_shell_safe
+from hyperloom.launch.server_args import merge_server_args
+from hyperloom.launch.server_args import validate_server_args_shell_safe
 from inference_suite.argv import tokenize_server_args_preserving_json
 
 log = logging.getLogger(__name__)

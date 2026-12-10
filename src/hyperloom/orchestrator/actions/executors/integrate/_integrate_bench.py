@@ -13,7 +13,7 @@ from typing import Any
 from hyperloom_common.coerce import to_float, to_str_list
 from hyperloom.common.model_paths import resolve_session_model_path
 from hyperloom.common.perf_metric import agentx_active, constraint_fields
-from hyperloom.inference_optimizer.grid_server_args import compose_server_args
+from hyperloom.launch.server_args import compose_server_args
 from hyperloom.rounds.workload.workload_envs import prepare_grid_benchmark_config
 
 from hyperloom.frameworks.framework_registry import session_framework

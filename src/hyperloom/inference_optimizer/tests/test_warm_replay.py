@@ -461,13 +461,13 @@ async def test_warm_replay_does_not_misclassify_preflight_code_bug(
     tmp_path,
     monkeypatch,
 ):
-    from hyperloom.inference_optimizer import grid_server_args
+    from hyperloom.launch import server_args
 
     def _bug(*_args, **_kwargs):
         raise AttributeError("preflight implementation bug")
 
     monkeypatch.setattr(
-        grid_server_args,
+        server_args,
         "validate_warm_replay_context_length",
         _bug,
     )
