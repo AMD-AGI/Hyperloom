@@ -9,10 +9,14 @@ import asyncio
 import os
 import signal
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from hyperloom.measure.pins import IMAGE_DIGEST_VAR, IMAGE_REF_VAR, ActiveImage, PinnedImage
+from hyperloom.measure.stack_identity import StackIdentity
 from hyperloom_multibranch import cli, cli_options
+from hyperloom_multibranch.enablement import bench as bench_module
 from hyperloom_multibranch.enablement import command
 from hyperloom_multibranch.enablement.driver import STALLED_ROUNDS
 from hyperloom_multibranch.enablement.settings import EnablementSettings
@@ -188,3 +192,44 @@ async def test_a_repair_that_ends_in_time_keeps_its_own_ending(tmp_path: Path) -
     ending = await command._until_stopped(rig(tmp_path, [serves()]).driver, max_hours=1.0)
 
     assert ending.verdict.enabled and ending.base is not None
+
+
+async def test_after_an_install_the_image_is_pinned_again_as_the_stack_and_measured_in_a_new_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    declared = PinnedImage(ActiveImage("registry.test/vllm:rocm7.2", "sha256:" + "a" * 64), None)
+    monkeypatch.setenv(IMAGE_REF_VAR, declared.image.ref)
+    monkeypatch.setenv(IMAGE_DIGEST_VAR, declared.image.digest)
+    stack = StackIdentity("vllm", "0.11.0", {"vllm.version": "0.11.0"})
+    named: list[str | None] = []
+    staged: list[tuple[object, object]] = []
+
+    def pin(framework: str, session: object) -> PinnedImage:
+        named.extend(os.environ.get(name) for name in (IMAGE_REF_VAR, IMAGE_DIGEST_VAR))
+        return PinnedImage(ActiveImage(stack.ref, stack.digest), stack)
+
+    def stage_on(host: object, setup: bench_module.BenchSetup, base: object = None) -> SimpleNamespace:
+        staged.append((host, base))
+        return SimpleNamespace(measured=SimpleNamespace(frozen=SimpleNamespace(launch="the base")), setup=setup)
+
+    monkeypatch.setattr(command, "pin_local_image", pin)
+    monkeypatch.setattr(command, "measurement_host", lambda env, backend: "the host after the install")
+    monkeypatch.setattr(command, "machine_cards", lambda: (0, 1))
+    monkeypatch.setattr(command, "require_specialist_reach", lambda branches: None)
+    monkeypatch.setattr(command, "stack_identity", lambda framework: stack)
+    monkeypatch.setattr(bench_module, "stage_on", stage_on)
+    ready = command.Prepared(_settings(), tmp_path, host="the first host", pinned=declared, command=None)  # type: ignore[arg-type]
+    stages = command._Stages(ready, declared)
+
+    first = stages.first()
+    assert stages.stack_changed() == "" and stages.facts() == {}, "a launcher's image is its statement"
+    second = await stages.again()
+
+    assert named == [None, None], "the stack is identified, whatever the launcher named"
+    assert staged == [("the first host", None), ("the host after the install", "the base")]
+    assert first.setup.layout.root != second.setup.layout.root and first.setup.blobs is second.setup.blobs
+    assert stages.pinned.stack is stack and stages.facts() == stack.facts
+    monkeypatch.setattr(
+        command, "stack_identity", lambda framework: StackIdentity("vllm", "0.11.1", {"vllm.version": "0.11.1"})
+    )
+    assert stages.stack_changed() == "vllm.version"

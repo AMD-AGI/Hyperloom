@@ -4,10 +4,15 @@
 """The serial repair of one combo: one baseline, then one round at a time until it serves or nothing moves.
 
 A round classifies where the accepted recipe stops, hands a specialist the mandate for that failure, takes what the
-session delivers (a launch change, patches, setup commands, whole files), tests the accepted recipe with it and
-grades the test (:class:`RoundOutcome`). An enabled round ends the repair; an advanced one is kept and the next round
-starts from the deeper failure; a discarded one leaves the accepted recipe as it was. :data:`STALLED_ROUNDS`
+session delivers (a launch change, patches, setup commands, whole files, an install), tests the accepted recipe with
+it and grades the test (:class:`RoundOutcome`). An enabled round ends the repair; an advanced one is kept and the next
+round starts from the deeper failure; a discarded one leaves the accepted recipe as it was. :data:`STALLED_ROUNDS`
 discarded rounds in a row end it.
+
+An install (another version of the framework or of a dependency, a compiled build) is tried in a throwaway venv before
+it is made in this environment, where nothing undoes it: the round's test is measured on what it left, and a test
+that moves nothing then ends the run, since the next round would start from an environment no baseline was measured
+on.
 
 The driver stands on a :class:`Bench`: what measures a recipe and runs a specialist. It keeps no session of its own
 beyond the accepted recipe the bench holds, so a run that is cut short starts over.
@@ -31,11 +36,13 @@ from hyperloom.common.bringup import BootObservation
 from hyperloom.contracts.recipe import Recipe, RecipeDelta
 from hyperloom_common.jsonio import read_json_strict
 from hyperloom_multibranch.enablement.artifacts import ArtifactRefused, artifact_changes
-from hyperloom_multibranch.enablement.deliverable import Deliverable
+from hyperloom_multibranch.enablement.deliverable import Deliverable, InstallRequest
 from hyperloom_multibranch.enablement.grading import Graded, Records, TestRun, grade_test
 from hyperloom_multibranch.enablement.in_place import Replaced, change_in_place, restore
+from hyperloom_multibranch.enablement.installs import EnvironmentChanged, Installed, Installer, InstallRefused
 from hyperloom_multibranch.enablement.setup_commands import SetupRunner
 from hyperloom_multibranch.enablement.verdict import Origin, StopReason, Verdict
+from hyperloom_multibranch.scheduling.peers import PeersUnavailable
 from hyperloom_multibranch.scheduling.settings import Workload
 from inference_suite.contracts import BaseLaunch
 from inference_suite.contracts.launch import Launch
@@ -45,7 +52,10 @@ log = logging.getLogger(__name__)
 
 #: Discarded rounds in a row before the repair gives up, as many as ``hyperloom optimize`` allowed its lane.
 STALLED_ROUNDS = 8
-_PATCH, _ARTIFACTS, _SETUP = "patch", "kept_artifacts", "setup_commands"
+_PATCH, _ARTIFACTS, _SETUP, _CLOSURE = "patch", "kept_artifacts", "setup_commands", "environment_closure"
+_STILL_INSTALLED = (
+    "Packages this run installed are still in this environment: restart the container to run on the image's own."
+)
 
 
 class RoundOutcome(Enum):
@@ -84,9 +94,14 @@ class Bench(Protocol):
     def source_changed(self) -> None:
         """The installed packages changed under the bench: its copies of them are laid out again."""
 
-    def land(self, backups: Path) -> None:
-        """Lay the accepted recipe's patches over the installed packages, keeping what they replace in ``backups``;
-        raises ``ValueError`` or ``OSError`` when they cannot be, with the packages as they were."""
+    async def restack(self) -> None:
+        """An install replaced packages the tests are measured on: measure on the stack this machine runs now, with
+        every kept change; raises :class:`PeersUnavailable` when no test can be measured on it."""
+
+    def land(self, backups: Path) -> Sequence[Replaced]:
+        """Lay the accepted recipe's patches over the installed packages, keeping what they replace in ``backups``,
+        and return the files changed; raises ``ValueError`` or ``OSError`` when they cannot be, with the packages as
+        they were."""
 
 
 @dataclass(frozen=True)
@@ -99,12 +114,23 @@ class Combo:
 
 
 @dataclass(frozen=True)
+class Left:
+    """What an enabled run left in this environment that no launch carries: the setup commands it ran and the
+    installs it made, in the order they were made, and the files it wrote or replaced."""
+
+    steps: tuple[str | Installed, ...] = ()
+    files: tuple[Path, ...] = ()
+
+
+@dataclass(frozen=True)
 class Ending:
-    """How a run ended, and, for an enabled combo, the base launch and the recipe it hands over."""
+    """How a run ended, and, for an enabled combo, the base launch and the recipe it hands over and what it left in
+    this environment."""
 
     verdict: Verdict
     base: BaseLaunch | None = None
     recipe: Recipe | None = None
+    left: Left = Left()
 
 
 class _Stopped(Exception):
@@ -130,14 +156,15 @@ def _measured_launch(directory: Path | None) -> Launch:
 @dataclass
 class Driver:
     """Repairs ``combo`` on ``bench``. ``work`` holds the files of its rounds, ``records`` what the gate observed,
-    ``setup`` runs the rounds' setup commands, and ``stack_changed`` names the facts of the measured stack that differ
-    from the ones the bench was built on, ``""`` when none does."""
+    ``setup`` runs the rounds' setup commands, ``installer`` tries and makes their installs, and ``stack_changed``
+    names the facts of the measured stack that differ from the ones the bench was built on, ``""`` when none does."""
 
     bench: Bench
     combo: Combo
     records: Records
     work: Path
     setup: SetupRunner
+    installer: Installer
     stack_changed: Callable[[], str]
     _origin: Origin = field(default=Origin.NONE, init=False)
     _rounds: int = field(default=0, init=False)
@@ -145,6 +172,8 @@ class Driver:
     _last: Graded = field(default=Graded(), init=False)
     _served: Graded = field(default=Graded(), init=False)
     _note: str = field(default="", init=False)
+    #: The setup commands that ran and the installs made, in order.
+    _steps: list[str | Installed] = field(default_factory=list, init=False)
     _kept: list[Replaced] = field(default_factory=list, init=False)
     _unsupported: list[Mapping[str, object]] = field(default_factory=list, init=False)
 
@@ -171,7 +200,10 @@ class Driver:
         what could not be."""
         restore(self._kept)
         self._kept.clear()
-        return Ending(self._verdict(False, reason, detail, (_SETUP,) if self.setup.executed else ()))
+        left = {_SETUP: bool(self.setup.executed), _CLOSURE: self.installer.touched}
+        if self.installer.touched:
+            detail = f"{detail} {_STILL_INSTALLED}"
+        return Ending(self._verdict(False, reason, detail, tuple(kind for kind, there in left.items() if there)))
 
     async def _repaired(self) -> Ending:
         stalled = 0
@@ -187,7 +219,6 @@ class Driver:
 
     async def _round(self, number: int) -> RoundOutcome:
         delivered = await self.bench.author(number, self._task())
-        self._unsupported += delivered.unsupported
         try:
             replaced = await self._prepared(number, delivered)
         except _Void as void:
@@ -200,6 +231,11 @@ class Driver:
             raise
         if outcome is RoundOutcome.DISCARDED:
             restore(replaced)
+            if delivered.install is not None:
+                raise _Stopped(
+                    StopReason.ENVIRONMENT_CHANGED,
+                    f"the round's install is in this environment, and its test moved nothing: {after.failure}",
+                )
             return self._discarded(number, after.failure)
         await self.bench.keep(delivered.change)
         self._kept += replaced
@@ -210,18 +246,26 @@ class Driver:
         return outcome
 
     async def _prepared(self, number: int, delivered: Deliverable) -> tuple[Replaced, ...]:
-        """Change the environment as the round asks before its test: run its setup commands, then install its whole
-        files, returned with what they replaced. Raises :class:`_Void` for a deliverable that is not tested."""
-        requests = ", ".join(str(request["kind"]) for request in delivered.unsupported)
+        """Change the environment as the round asks before its test: run its setup commands, make its install, then
+        install its whole files, returned with what they replaced. Raises :class:`_Void` for a deliverable that is
+        not tested."""
         if delivered.refusal:
             raise _Void(delivered.refusal)
         if delivered.changes_nothing:
-            raise _Void(f"unsupported repair requested: {requests}" if requests else "the session delivered no change")
+            raise _Void("the session delivered no change")
+        if delivered.install is not None and delivered.patches:
+            raise _Void(
+                "a round that asks for an install delivers no patch: its worktree holds the packages the install "
+                "replaces. Ask for the install alone, and patch what it installed in a later round"
+            )
         if delivered.setup_commands:
             ran = await asyncio.to_thread(self.setup.run_round, number, delivered.setup_commands)
+            self._steps += delivered.setup_commands[: ran.applied]
             await self._after_setup(ran.applied)
             if ran.failure:
                 raise _Void(ran.failure)
+        if delivered.install is not None:
+            await self._install(number, delivered.install)
         try:
             changes = artifact_changes(delivered.artifacts, sources=delivered.sources, targets=self._tree_roots())
             return change_in_place(changes, self.work / f"round-{number:03d}" / "replaced")
@@ -241,6 +285,28 @@ class Driver:
                 "this environment no longer runs what the baseline was measured on",
             )
         self.bench.source_changed()
+
+    async def _install(self, number: int, request: InstallRequest) -> None:
+        """Try ``request`` where nothing depends on it, make it in this environment, and measure on what it left.
+        Raises :class:`_Void` for one that was not made, :class:`_Stopped` once this environment is changed and no
+        test can be measured on it."""
+        patched = [component.component for component in self.bench.accepted.components if component.patches]
+        try:
+            tried = await asyncio.to_thread(self.installer.try_out, number, request, patched)
+            made = await asyncio.to_thread(self.installer.install, tried)
+        except InstallRefused as refused:
+            if refused.unsupported:
+                self._unsupported.append(request.named())
+            raise _Void(f"the install was not made: {refused}") from refused
+        except EnvironmentChanged as changed:
+            raise _Stopped(StopReason.ENVIRONMENT_CHANGED, f"the round's install broke off: {changed}") from changed
+        self._steps.append(made)
+        try:
+            await self.bench.restack()
+        except PeersUnavailable as lost:
+            raise _Stopped(
+                StopReason.ENVIRONMENT_CHANGED, f"no test can be measured on what the round installed: {lost}"
+            ) from lost
 
     def _task(self) -> str:
         """The mandate for where the accepted recipe stops, with where its test landed and what became of the round
@@ -271,14 +337,20 @@ class Driver:
         """The ending of an enabled combo: its accepted patches laid over the installed packages, and the launch its
         passing test measured with as a base that names what the run left in place."""
         recipe = self.bench.accepted
-        kept = {_PATCH: any(c.patches for c in recipe.components), _ARTIFACTS: self._kept, _SETUP: self.setup.executed}
+        kept = {
+            _PATCH: any(c.patches for c in recipe.components),
+            _ARTIFACTS: self._kept,
+            _SETUP: self.setup.executed,
+            _CLOSURE: self.installer.touched,
+        }
         left = tuple(kind for kind, there in kept.items() if there)
         try:
             base = measured_base(_measured_launch(self._last.directory), left)
-            self.bench.land(self.work / "landed")
+            landed = self.bench.land(self.work / "landed")
         except (OSError, ValueError) as exc:
             return self.stopped(StopReason.NOT_HANDED_OVER, f"the combo passes, but is not handed over: {exc}")
-        return Ending(self._verdict(True, None, "", left), base, recipe)
+        files = tuple(replaced.target for replaced in (*self._kept, *landed))
+        return Ending(self._verdict(True, None, "", left), base, recipe, Left(tuple(self._steps), files))
 
     def _verdict(self, enabled: bool, reason: StopReason | None, detail: str, left: tuple[str, ...]) -> Verdict:
         return Verdict(
@@ -286,4 +358,4 @@ class Driver:
         )
 
 
-__all__ = ["STALLED_ROUNDS", "Bench", "Combo", "Driver", "Ending", "RoundOutcome", "grade"]
+__all__ = ["STALLED_ROUNDS", "Bench", "Combo", "Driver", "Ending", "Left", "RoundOutcome", "grade"]

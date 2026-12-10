@@ -151,11 +151,14 @@ def test_ladder_book_folds_setup_and_progress_guidance() -> None:
     assert "PROGRESS DELIVERABLE" in book
 
 
-def test_ladder_book_asks_for_no_runtime_and_no_build() -> None:
-    """No round installs another version or builds from source, so the book names neither request."""
+def test_ladder_book_asks_for_another_version_and_a_build_as_installs_that_are_not_undone() -> None:
+    """Both requests are named with their schema, and the book says where an install lands and what it costs."""
     book = build_enablement_ladder_book()
-    assert "needs_runtime" not in book
-    assert "needs_targeted_build" not in book
+    assert "ANOTHER VERSION" in book and "``needs_runtime`` schema" in book
+    assert "COMPILED BUILD" in book and "``needs_targeted_build`` schema" in book
+    assert "INSTALLED INTO THE ENVIRONMENT THE SERVER RUNS IN" in book
+    assert "AN INSTALL IS NOT UNDONE" in book
+    assert "shared environment is untouched" not in book
 
 
 def test_ladder_book_personalizes_from_signature_kind() -> None:
