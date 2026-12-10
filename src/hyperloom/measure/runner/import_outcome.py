@@ -18,9 +18,12 @@ ends the same way: the patch never ran, or whether it ran cannot be told.
 A test of the operator's own checkout (a farm with a ``tree``) ends the same way when one of its processes opened a
 file of the checkout or of the session's snapshot of it rather than of the test's copy: what it ran there is not the
 patch. A confined runner cannot read the checkout at all; an unconfined one could, through a path the script names
-itself. A patched copy that ended well although no process noted opening a file of it ends so too, as a package no
-process imported does: the server ran another copy of the framework (one installed in its environment), or a process
-that never loaded the watch (a script that set its own ``PYTHONPATH``), so whether the patch ran cannot be told.
+itself. Such a test that ended well must also show it ran the copy, the baseline too, or it ends so as well: when no
+process loaded the watch (a script that set its own ``PYTHONPATH``, or ran Python with ``-I``, ``-E`` or ``-S``) nothing
+can be told; a test whose patch writes files must have opened one of them in some process, since a process may run one
+file of the copy and import the patched module from elsewhere (the framework installed in its environment); a baseline,
+or a patch that only deletes files, must have opened some file of the copy. A baseline that fails so stops the session
+in its prelude, rather than every candidate failing later.
 
 The notes are read after the run rather than polled at readiness: the processes write them when they import, which is
 before the server answers, and the file read is the same. The runner's own processes write them too (its check of the
@@ -39,7 +42,14 @@ from typing import Any
 from hyperloom.contracts.measurement import FailureClass
 from hyperloom.measure.farm import Farm, TreeCopy
 from hyperloom.measure.runner import import_origin_hook
-from hyperloom.measure.runner.import_origin_hook import COPY_READ, FORBIDDEN_READ, ORIGIN_FIELD, PACKAGE_FIELD
+from hyperloom.measure.runner.import_origin_hook import (
+    COPY_READ,
+    FORBIDDEN_READ,
+    ORIGIN_FIELD,
+    PACKAGE_FIELD,
+    PATCH_READ,
+    WATCHED,
+)
 from hyperloom.measure.runner.jit_outcome import failed_outcome
 from hyperloom_common.fs_utils import path_aliases
 
@@ -90,10 +100,14 @@ def install_import_watch(farm: Farm) -> None:
 
 
 def _watched(tree: TreeCopy) -> dict[str, Any]:
-    """The checkout and the snapshot, by both of their names, the snapshot's files the copy links to, and the copy."""
+    """The checkout and the snapshot, by both of their names, the snapshot's files the copy links to, the copy, and the
+    files the patch writes in it, by both of their names."""
     snapshot = tree.snapshot
     roots = {str(alias) for root in (snapshot.origin, snapshot.path) for alias in path_aliases(root)}
     return {
+        import_origin_hook.PATCHED_KEY: sorted(
+            str(alias) for path in tree.upserted for alias in path_aliases(tree.path / path)
+        ),
         import_origin_hook.FORBIDDEN_KEY: sorted(roots),
         import_origin_hook.EXEMPT_KEY: sorted(
             str(base / path) for base in path_aliases(snapshot.path) for path in snapshot.linked
@@ -150,13 +164,30 @@ def _read_beside_copy(tree: TreeCopy | None, notes: list[ImportNote]) -> str | N
     )
 
 
-def _never_read(tree: TreeCopy | None, notes: list[ImportNote]) -> str | None:
-    if tree is None or not tree.patched or any(n.package == COPY_READ for n in notes):
+def _never_read(farm: Farm, notes: list[ImportNote]) -> str | None:
+    tree = farm.tree
+    if tree is None:
         return None
-    return (
-        f"{INERT_PATCH}: no process of the server noted opening a file of the test's copy of the operator's checkout at "
-        f"{tree.path}, so the patch to it never ran, or whether it ran cannot be told"
-    )
+    read = {n.package for n in notes}
+    ran = "the patch never ran" if tree.patched else "the test did not measure the operator's checkout"
+    if WATCHED not in read:
+        return (
+            f"{INERT_PATCH}: no process of the server loaded the watch the runner puts first on its PYTHONPATH "
+            f"({farm.site}): the script sets its own PYTHONPATH or runs Python with -I, -E or -S, so whether it ran the "
+            f"test's copy of the operator's checkout at {tree.path} cannot be told; keep the runner's PYTHONPATH in front"
+        )
+    if tree.upserted and PATCH_READ not in read:
+        return (
+            f"{INERT_PATCH}: no process of the server opened a file the patch writes ({_shown(list(tree.upserted))}) in "
+            f"the test's copy of the operator's checkout at {tree.path}: it ran another copy of them (the framework "
+            f"installed in its environment), so {ran}"
+        )
+    if COPY_READ not in read:
+        return (
+            f"{INERT_PATCH}: no process of the server opened a file of the test's copy of the operator's checkout at "
+            f"{tree.path}: it ran another copy of the framework (one installed in its environment), so {ran}"
+        )
+    return None
 
 
 def _never_imported(farm: Farm, notes: list[ImportNote]) -> str | None:
@@ -171,13 +202,13 @@ def _never_imported(farm: Farm, notes: list[ImportNote]) -> str | None:
 
 def refine_imports(document: dict[str, Any], farm: Farm | None) -> dict[str, Any]:
     """``document`` (the outcome the runner reports) as an ``inert_patch`` infrastructure failure when the patch did not
-    run in the server, or as it was. A package no process imported, or a patched copy of the operator's checkout no
-    process read, counts only for a test that otherwise ended well: a server that failed may have failed before it
-    imported anything."""
+    run in the server, or as it was. A package no process imported, or a copy of the operator's checkout no process
+    shows it ran (:func:`_never_read`), counts only for a test that otherwise ended well: a server that failed may have
+    failed before it imported anything."""
     if farm is None or not (farm.packages or farm.tree):
         return document
     notes = read_import_notes(farm)
     reason = _misplaced(farm, notes) or _read_beside_copy(farm.tree, notes)
     if reason is None and document["failure_class"] is None and document["returncode"] == 0:
-        reason = _never_imported(farm, notes) or _never_read(farm.tree, notes)
+        reason = _never_imported(farm, notes) or _never_read(farm, notes)
     return document if reason is None else failed_outcome(document, FailureClass.INFRA, reason)

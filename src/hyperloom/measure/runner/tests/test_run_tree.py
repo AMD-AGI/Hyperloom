@@ -170,35 +170,59 @@ def _outcome(tmp_path: Path) -> dict:
     return json.loads((tmp_path / "out" / "manifest.json").read_text())["outcome"]
 
 
-@pytest.mark.parametrize(("patched", "refused"), [(True, True), (False, False)], ids=["candidate", "baseline"])
-def test_a_test_that_ran_another_copy_of_the_framework_is_an_inert_patch_only_when_it_has_a_patch(
-    tmp_path, env, monkeypatch, tree, patched, refused
+@pytest.mark.parametrize(
+    ("patched", "read", "reason"),
+    [
+        (True, "", "inert_patch: no process of the server opened a file the patch writes (pkg/mod.py)"),
+        (
+            True,
+            "open(os.path.join(os.environ['FRAMEWORK_REPO_PATH'], 'pkg', '__init__.py')).read()",
+            "inert_patch: no process of the server opened a file the patch writes (pkg/mod.py)",
+        ),
+        (False, "", "inert_patch: no process of the server opened a file of the test's copy"),
+    ],
+    ids=["candidate", "candidate_reading_another_file_of_its_copy", "baseline"],
+)
+def test_a_test_that_ran_another_copy_of_the_framework_is_an_inert_patch_even_its_baseline(
+    tmp_path, env, monkeypatch, tree, patched, read, reason
 ):
     installed = tmp_path / "site-packages"
     (installed / "pkg").mkdir(parents=True)
     (installed / "pkg" / "__init__.py").write_text("")
     (installed / "pkg" / "mod.py").write_text("VALUE = 'installed'\n")
 
-    _measured(tmp_path, env, tree, monkeypatch, patched=patched, pythonpath=str(installed))
+    script = SCRIPT.replace("# READ", read)
+    _measured(tmp_path, env, tree, monkeypatch, script=script, patched=patched, pythonpath=str(installed))
 
     outcome = _outcome(tmp_path)
-    if refused:
-        assert outcome["failure_class"] == "infra", outcome
-        assert outcome["failure_reason"].startswith("inert_patch: no process of the server noted opening a file of")
-    else:
-        assert outcome["failure_class"] is None and outcome["returncode"] == 0, outcome
+    assert outcome["failure_class"] == "infra" and outcome["failure_reason"].startswith(reason), outcome
+    result = json.loads((tmp_path / "out" / "files" / f"{RESULT}.json").read_text())
+    assert result["value"] == "installed"
 
 
-def test_a_script_that_sets_its_own_pythonpath_leaves_no_proof_its_patch_ran_and_is_an_inert_patch(
-    tmp_path, env, monkeypatch, tree
-):
-    script = SCRIPT.replace('"$PY" -', 'PYTHONPATH="$FRAMEWORK_REPO_PATH" "$PY" -')
+def test_a_patched_module_run_from_its_cached_byte_code_counts_as_the_patch_run(tmp_path, env, monkeypatch, tree):
+    """A process that imports a module whose byte code an earlier process cached opens the byte code only."""
+    compiled = 'env -u PYTHONPATH "$PY" -m py_compile "$FRAMEWORK_REPO_PATH/pkg/mod.py"\n'
+    script = SCRIPT.replace("set -e\n", "set -e\n" + compiled)
 
     _measured(tmp_path, env, tree, monkeypatch, script=script, patched=True)
 
     outcome = _outcome(tmp_path)
-    assert outcome["failure_class"] == "infra" and outcome["failure_reason"].startswith("inert_patch: no process"), (
-        outcome
-    )
+    assert outcome["failure_class"] is None and outcome["returncode"] == 0, outcome
+    notes = [json.loads(path.read_text()) for path in (tmp_path / "scratch").rglob("imports/*-patch-read.json")]
+    assert [Path(note["origin"]).name for note in notes] == ["mod.py"], notes
+
+
+@pytest.mark.parametrize("patched", [True, False], ids=["candidate", "baseline"])
+def test_a_script_that_sets_its_own_pythonpath_leaves_no_proof_it_ran_its_copy_and_is_an_inert_patch(
+    tmp_path, env, monkeypatch, tree, patched
+):
+    script = SCRIPT.replace('"$PY" -', 'PYTHONPATH="$FRAMEWORK_REPO_PATH" "$PY" -')
+
+    _measured(tmp_path, env, tree, monkeypatch, script=script, patched=patched)
+
+    outcome = _outcome(tmp_path)
+    assert outcome["failure_class"] == "infra", outcome
+    assert outcome["failure_reason"].startswith("inert_patch: no process of the server loaded the watch"), outcome
     result = json.loads((tmp_path / "out" / "files" / f"{RESULT}.json").read_text())
-    assert result["value"] == "patched", "the patch ran, but nothing a hook saw says so"
+    assert result["value"] == ("patched" if patched else "original"), "the copy ran, but nothing a hook saw says so"

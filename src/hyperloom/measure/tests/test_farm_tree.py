@@ -48,7 +48,7 @@ def test_a_test_that_patches_nothing_still_runs_on_a_writable_copy_with_the_link
 
     copy = farm.tree.path
     assert copy == tmp_path / "farm" / "custom_tree" and farm.packages == () and not farm.imports
-    assert not farm.tree.patched
+    assert not farm.tree.patched and farm.tree.upserted == ()
     module = copy / "pkg" / "mod.py"
     assert not module.is_symlink() and module.read_text() == CHECKOUT["pkg/mod.py"] and module.stat().st_mode & 0o200
     for linked in ("pkg/_ext.so", "pkg/_version.py"):
@@ -61,7 +61,7 @@ def test_the_candidates_entries_are_laid_over_the_copy_and_the_snapshot_is_not_w
     laid = _build(tmp_path, tree, *entries).tree
     copy = laid.path
 
-    assert laid.patched
+    assert laid.patched and laid.upserted == ("pkg/mod.py",)
     assert (copy / "pkg" / "mod.py").read_bytes() == PATCHED and not (copy / "pkg" / "old.py").exists()
     assert (tree.path / "pkg" / "mod.py").read_text() == CHECKOUT["pkg/mod.py"]
     assert (tree.path / "pkg" / "old.py").exists() and not (tree.path / "pkg" / "mod.py").stat().st_mode & 0o222

@@ -155,11 +155,13 @@ class NativeModule:
 @dataclass(frozen=True)
 class TreeCopy:
     """A test's private copy, at ``path``, of the session's ``snapshot`` of the operator's checkout, the test's entries
-    laid over it; ``patched`` when it has any."""
+    laid over it; ``patched`` when it has any. ``upserted`` are the paths, in the checkout, of the files an entry
+    writes."""
 
     path: Path
     snapshot: UserTree
     patched: bool
+    upserted: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -488,7 +490,8 @@ def _lay_tree(root: EnvRoot, snapshot: UserTree, farm_dir: Path, read_blob: Call
     for entry in root.entries:
         if entry.op != _DELETE:
             _write_upsert(entry, target / entry.path, read_blob)
-    return TreeCopy(target, snapshot, bool(root.entries))
+    upserted = tuple(entry.path for entry in root.entries if entry.op != _DELETE)
+    return TreeCopy(target, snapshot, bool(root.entries), upserted)
 
 
 def _build_package_root(
