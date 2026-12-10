@@ -1609,19 +1609,6 @@ async def test_an_agent_in_component_mode_without_a_root_profile_gets_no_profile
     assert not (checkout / SNAPSHOTS["session"] / "op_shares.json").exists()
 
 
-async def test_an_agent_in_component_mode_with_no_explore_end_has_a_deadline_mb_s_stop_comes_before(
-    tmp_path: Path,
-) -> None:
-    now = time.time()
-    rig = await _rig(tmp_path, Component(keeps=(), tail=30.0), clock=lambda: now, start_seconds=0.2)
-
-    await rig.session.preflight()
-    await rig.session.stop()
-
-    config = json.loads((tmp_path / BRANCH / "session" / AGENT_DIR / "src" / "campaign.json").read_text())
-    assert config["component"]["deadline"] >= now + 30 * 24 * 3600.0
-
-
 async def test_the_latest_snapshot_is_imported_with_every_keep_it_is_chained_from_and_its_table(
     tmp_path: Path,
 ) -> None:

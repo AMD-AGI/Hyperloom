@@ -178,9 +178,6 @@ START_TABLES_FILE = "agent-start-tables.json"
 SETTLE_SECONDS = 120.0
 #: The toolbox's refusal of a delta it cannot compile, among them a launch the measurement's launcher overrides.
 LAUNCH_REFUSED = "delta_not_applicable"
-#: The deadline of an agent run as a component when EXPLORE has none, which it refuses to run without; MB stops it
-#: long before.
-NO_DEADLINE_SECONDS = 365 * 24 * 3600.0
 #: How often a branch whose cards are taken asks the toolbox for them again: a dev lease or a tool job holding them
 #: ends within minutes of its lifetime, and each ask is one call that holds nothing when refused.
 LEASE_POLL_SECONDS = MINUTE
@@ -327,7 +324,7 @@ class AutonomousSession:
             seconds=seconds,
             baseline=None if baseline is None else baseline.values.get(self._setup.spec.metric),
             knowledge=str(self._notes.path),
-            deadline=self._setup.clock() + (seconds or NO_DEADLINE_SECONDS),
+            deadline=self._setup.clock() + seconds,
             root=root,
             root_shares=None if baseline is None else snapshot.op_shares.get(baseline.root_commit),
             source_unkept=unkept,
