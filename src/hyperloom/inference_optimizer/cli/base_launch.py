@@ -54,6 +54,7 @@ from ..session.base_launch import write_base_launch
 
 _HTTP_OK = 200
 _QWEN35_HYBRID_ARCHS = ("Qwen3_5ForConditionalGeneration", "Qwen3_5MoeForConditionalGeneration")
+_QWEN35_HYBRID_OVERRIDE_GFX = ("gfx1100", "gfx1201")
 
 
 def _refuse(message: str) -> NoReturn:
@@ -218,8 +219,18 @@ def _scriptable_base(launch: SessionLaunch, args: argparse.Namespace) -> BaseLau
 
 
 def _apply_qwen35_rocm_model_default(base: BaseLaunch) -> BaseLaunch:
-    """Keep radix caching usable for Qwen3.5 hybrid models on the gfx1201 default launch."""
-    if base.source.kind is not SourceKind.DEFAULT_TABLE or base.framework != "sglang" or base.query.gfx != "gfx1201":
+    """Keep radix caching usable for Qwen3.5 hybrid models on the gfx1100 and gfx1201 default launch.
+
+    Limited to the architectures of the default table's RDNA SGLang row (``recipe/defaults/table.yaml``, Triton
+    attention), where a Qwen3.5 hybrid with radix cache and the overlap schedule selects SGLang's Mamba
+    ``extra_buffer`` strategy and fails to start. Whether Instinct launches need it has not been checked, so an
+    architecture added to that row has to be added to ``_QWEN35_HYBRID_OVERRIDE_GFX`` too.
+    """
+    if (
+        base.source.kind is not SourceKind.DEFAULT_TABLE
+        or base.framework != "sglang"
+        or base.query.gfx not in _QWEN35_HYBRID_OVERRIDE_GFX
+    ):
         return base
     architectures = (load_model_config_dict(base.model.path or "") or {}).get("architectures")
     if not isinstance(architectures, list) or not architectures or architectures[0] not in _QWEN35_HYBRID_ARCHS:
@@ -229,7 +240,7 @@ def _apply_qwen35_rocm_model_default(base: BaseLaunch) -> BaseLaunch:
         args=(*base.args, "--disable-overlap-schedule"),
         warnings=(
             *base.warnings,
-            "Qwen3.5 hybrid on gfx1201: using --disable-overlap-schedule to keep radix cache enabled "
+            f"Qwen3.5 hybrid on {base.query.gfx}: using --disable-overlap-schedule to keep radix cache enabled "
             "without selecting the unsupported Mamba extra_buffer strategy on ROCm",
         ),
     )

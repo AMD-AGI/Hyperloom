@@ -619,7 +619,7 @@ it.
   path, Hyperloom adds `--disable-overlap-schedule` to keep radix cache enabled
   without selecting the unsupported Mamba `extra_buffer` strategy on ROCm. An
   arch without a tuned row still runs the fallback with a warning (`the default
-  table has no sglang launch tuned for gfx1100, so its fallback launch runs
+  table has no sglang launch tuned for <gfx>, so its fallback launch runs
   it`).
 - **A synthetic session grades speculative decoding a candidate turns on at
   the acceptance InferenceX records for its draft.** On a base launch that
@@ -656,6 +656,12 @@ it.
   `HF_TOKEN`, `ANTHROPIC_BASE_URL` or a proxy shows it in the log. It used to
   log a count only when its credentials preflight found a variable still
   empty.
+
+- **On gfx1100 (W7900), SGLang uses the gfx1201 default when no recipe serves
+  the workload:** Triton attention, `--mem-fraction-static 0.9` and
+  `SGLANG_USE_AITER=0`, with the radix cache on. Qwen3.5 hybrid checkpoints
+  also get `--disable-overlap-schedule`, as on gfx1201. It previously ran the
+  bare SGLang fallback with a warning.
 
 - **The validated SGLang stack is 1.0.0.** The recommended images are
   `lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206` and

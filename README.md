@@ -126,7 +126,7 @@ the knowledge base are described further in
 | Feature | Options |
 |------|-------|
 | Workload | Text generation, image generation, and custom / scriptable pipelines |
-| Platform | Instinct MI300X, MI325X, MI355X validated; Radeon AI PRO R9700, Radeon AI PRO R9600D and Radeon PRO W7900D with the frameworks the [compatibility matrix](docs/compatibility.rst) lists for each; any other AMD GPU `amd-smi` describes runs untested |
+| Platform | Instinct MI300X, MI325X, MI355X validated; Radeon AI PRO R9700, Radeon AI PRO R9600D, Radeon PRO W7900 and Radeon PRO W7900D with the frameworks the [compatibility matrix](docs/compatibility.rst) lists for each; any other AMD GPU `amd-smi` describes runs untested |
 | Framework | SGLang, vLLM, xDiT |
 | Kernel language | HIP, Triton, FlyDSL |
 | Kernel backends | GEAK, KernelForge |
