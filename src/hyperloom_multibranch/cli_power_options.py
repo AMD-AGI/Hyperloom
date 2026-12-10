@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The options of ``run`` that declare the GPU settings a session's cards run at, and what they make of the parsed
-arguments."""
+"""The options of ``run`` that declare the GPU settings a session's cards run at and set its power budget, and what
+they make of the parsed arguments."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from hyperloom_common.amd_smi import NPM_STATES
 from hyperloom.common.gpu_partition import MODE_PARTITION_COUNTS
 from hyperloom.common.gpu_power_settings import PERF_LEVELS, DeclaredPowerSettings
 from hyperloom.measure.declared_hardware import DeclaredHardware
+from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 
 
 def _positive_error(option: str, value: float, rule: str) -> list[str]:
@@ -111,6 +112,36 @@ def add_node_power_options(run: argparse.ArgumentParser) -> None:
     )
 
 
+def add_power_budget_options(run: argparse.ArgumentParser) -> None:
+    """The ceilings on what a test's serving cards may draw, as their mean power over its measured rounds. A budget is
+    held to what was measured: it sets no card."""
+
+    run.add_argument(
+        "--max-power-w",
+        type=float,
+        default=None,
+        metavar="W",
+        help=(
+            "Commit no candidate whose test's serving GPUs together draw more than W watts, summed over their mean"
+            " power across its measured rounds (e.g. 2800 for a TP of 4 budgeted at 700 W a card). A ceiling on each"
+            " test, not on the machine. A test that reports no power is refused too, and the root's baseline tests"
+            " must keep the budget or the session ends in PRELUDE; a session measured on this machine does not start"
+            " where GPU power cannot be sampled. Not taken by a scriptable workload. Off by default."
+        ),
+    )
+    run.add_argument(
+        "--max-per-gpu-power-w",
+        type=float,
+        default=None,
+        metavar="W",
+        help=(
+            "Commit no candidate in whose test a serving GPU draws more than W watts, as its mean power across the"
+            " measured rounds: one ceiling for every serving card of every test, where `hyperloom optimize` takes one"
+            " per card. Held to like --max-power-w, and may be given without it."
+        ),
+    )
+
+
 def declared_errors(args: argparse.Namespace) -> list[str]:
     """What is wrong with the GPU settings the session declares: a power or a clock limit no card runs at."""
 
@@ -138,9 +169,26 @@ def declared_hardware(args: argparse.Namespace) -> DeclaredHardware:
     return DeclaredHardware(power, args.compute_partition_mode or "", args.allow_shared_npm_node)
 
 
+def power_budget_errors(args: argparse.Namespace) -> list[str]:
+    """What is wrong with the session's power budget: a ceiling that is no positive number of watts, or one given to a
+    scriptable workload, whose power is recorded over its whole script, model load and warmup included, and so says
+    nothing of the runs it times."""
+
+    budget = (("--max-power-w", args.max_power_w), ("--max-per-gpu-power-w", args.max_per_gpu_power_w))
+    given = [(option, watts) for option, watts in budget if watts is not None]
+    if WorkloadKind(args.workload) is WorkloadKind.SCRIPTABLE:
+        return [
+            f"{option} is not taken by a scriptable workload, whose power is recorded over its whole script"
+            for option, _ in given
+        ]
+    return [error for option, watts in given for error in _positive_error(option, watts, "a positive number of watts")]
+
+
 __all__ = [
     "add_gpu_settings_options",
     "add_node_power_options",
+    "add_power_budget_options",
     "declared_errors",
     "declared_hardware",
+    "power_budget_errors",
 ]
