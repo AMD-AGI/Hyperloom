@@ -1389,15 +1389,6 @@ fact, and no longer writes the trajectory ledger that only Langfuse read.
   and `RemoteRecipeAudit`, `hyperloom.orchestrator.knowledge.remote_recipe.audit`
   and `hyperloom_common.timeutil.elapsed_ms` are gone, with no replacement.
 
-### Recommended: `ci-e2e-dispatch.sh` no longer passes `--model-class`
-
-`.github/scripts/ci-e2e-dispatch.sh` no longer reads `MODEL_CLASS` and no longer
-passes `--model-class` to `dispatron-ci`, and `ci-e2e.yml` no longer reads the
-`CI_E2E_MODEL_CLASS` secret: `hyperloom run` has no model class. `dispatron-ci`
-defaults the option to `dense`. The CI E2E report comment's model row no longer
-shows a class. A repository that copied the script drops `MODEL_CLASS` from its
-workflow and deletes the secret.
-
 ## Upgrading from 1.2.0
 
 ### Required: finish sessions started by 1.2.0 before upgrading

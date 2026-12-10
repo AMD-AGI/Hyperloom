@@ -13,26 +13,11 @@ import yaml
 _RUN_LABEL = "run-e2e"
 
 
-def _find_workflow() -> Path | None:
-    """Locate ``ci-e2e.yml``; returns None when running from an installed wheel."""
-    for parent in Path(__file__).resolve().parents:
-        candidate = parent / ".github" / "workflows" / "ci-e2e.yml"
-        if candidate.is_file():
-            return candidate
-    return None
-
-
-_WORKFLOW = _find_workflow()
-
-pytestmark = pytest.mark.skipif(
-    _WORKFLOW is None,
-    reason="ci-e2e guard needs the source checkout (.github/workflows/)",
-)
+_WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci-e2e.yml"
 
 
 @pytest.fixture(scope="module")
 def workflow() -> dict:
-    assert _WORKFLOW is not None
     return yaml.safe_load(_WORKFLOW.read_text(encoding="utf-8"))
 
 
@@ -82,7 +67,6 @@ def test_a_run_that_ends_early_still_closes_its_check(workflow: dict) -> None:
     """REGRESSION GUARD. A cancelled or killed job never reaches the dispatch step's
     terminal status, and the commit kept `ci-e2e/run` pending for good. The backstop
     runs on every outcome and stands down only on the marker the script writes."""
-    assert _WORKFLOW is not None
     backstop = next(
         step for step in workflow["jobs"]["e2e"]["steps"] if step.get("name") == "Backstop terminal commit status"
     )
