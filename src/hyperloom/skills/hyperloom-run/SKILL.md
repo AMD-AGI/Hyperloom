@@ -556,15 +556,20 @@ is gone, delete the file and run the command again.
 
 Only for a session given `--autonomous-agent`. Once the component agents' map is made,
 their branches wait, holding no cards, for a person's review; the other branches go on.
-Show the review to the user and pass on their decision:
+Show the review to the user and pass on their decision. Run this after the execution
+shell, where the health check runs (inside the container in `docker` mode): the session
+directory comes from `RUN_ENV`, which the health check filled.
 
 ```bash
-"$PYTHON" -m hyperloom review show --session "$SESSION_DIR"
-"$PYTHON" -m hyperloom review approve --session "$SESSION_DIR"
+RUN_ENV="${RUN_ENV:-${USER_DATA_PATH:?USER_DATA_PATH missing}/run-launches/run_env_${CLAW_SESSION_ID:-$(hostname)}.sh}"
+. "$RUN_ENV"
+export PYTHONPATH="${REPO_ROOT}${PYTHONPATH:+:$PYTHONPATH}"
+"${PYTHON:-python3}" -m hyperloom review show --session "${SESSION_DIR:?SESSION_DIR missing}"
 ```
 
-(`reject` in place of `approve` to refuse it.) For an unattended run, pass
-`--no-review-gate` at launch and nothing waits.
+Once the user has decided, run the same block with `approve --note "<their reason>"` (or
+`reject --note ...`) in place of `show`. For an unattended run, pass `--no-review-gate`
+at launch and nothing waits.
 
 A session given `--stop-after-map` does not wait: it ends `mapped` once the map is
 made, and the map is reviewed offline. `MB-agent-map/agent-map.json` in its directory

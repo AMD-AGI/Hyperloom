@@ -65,10 +65,14 @@ def test_each_demo_preset_parses_as_run_options(demo: str) -> None:
     assert args.framework == "vllm"
 
 
-def _first_block(heading: str) -> str:
+def _section_blocks(heading: str) -> list[str]:
     section = re.search(rf"^## {heading}\n(.*?)(?=^## )", SKILL.read_text(encoding="utf-8"), re.MULTILINE | re.DOTALL)
     assert section is not None, heading
-    return _BASH_BLOCK.findall(section.group(1))[0]
+    return _BASH_BLOCK.findall(section.group(1))
+
+
+def _first_block(heading: str) -> str:
+    return _section_blocks(heading)[0]
 
 
 def _health_check(workspace: Path, run_env: Path) -> str:
@@ -130,3 +134,26 @@ def test_health_check_tells_a_starting_session_from_one_that_exited(tmp_path: Pa
         session.wait()
 
     assert "starting=false" in _health_check(tmp_path, run_env).splitlines()
+
+
+def test_the_review_block_runs_in_a_later_shell_of_its_own(tmp_path: Path) -> None:
+    """An agent shows the review hours after the launch, in a new shell: the execution shell and the review block
+    alone reach the multi-branch review command, with the session from ``RUN_ENV`` and the workspace's packages."""
+    session = tmp_path / "MB-session"
+    session.mkdir()
+    run_env = tmp_path / "run_env.sh"
+    run_env.write_text(f"export SESSION_DIR={shlex.quote(str(session))}\n", encoding="utf-8")
+    (block,) = _section_blocks("Agent map review")
+    env = {
+        "PATH": f"{Path(sys.executable).parent}{os.pathsep}/usr/bin{os.pathsep}/bin",
+        "HOME": str(tmp_path),
+        "REPO_ROOT": str(REPO_ROOT / "src"),
+        "USER_DATA_PATH": str(tmp_path),
+        "RUN_ENV": str(run_env),
+    }
+
+    done = subprocess.run(
+        ["bash", "-c", _first_block("Execution shell") + block], cwd=tmp_path, env=env, capture_output=True, text=True
+    )
+
+    assert (done.returncode, f"no review in {session / 'MB-review'}" in done.stderr) == (2, True), done.stderr
