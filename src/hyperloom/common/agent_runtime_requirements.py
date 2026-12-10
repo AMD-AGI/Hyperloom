@@ -14,7 +14,7 @@ from hyperloom_common.llm.llm_config import AGENT_BACKEND_DEEPSEEK, AGENT_BACKEN
 #: through one of them, and a deployment may be Anthropic-only, OpenAI-only, or both.
 _DEFAULT_RUNTIMES: tuple[tuple[str, str], ...] = (
     ("claude_agent_sdk", "claude-agent-sdk>=0.2.110"),
-    ("openai_codex", "openai-codex>=0.144"),
+    ("openai_codex", "openai-codex>=0.173"),
     ("openai", "openai>=1.50"),
     ("httpx", "httpx>=0.27"),
 )
