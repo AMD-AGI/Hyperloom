@@ -12,7 +12,7 @@ import pytest
 from hyperloom.agents.framework import isolation
 from hyperloom.measure.tests.gpu_free_host import own_test_scratch  # noqa: F401  (autouse fixture)
 from hyperloom.orchestrator.enablement.runtime import adapters, build_utils
-from hyperloom_multibranch.enablement import installs
+from hyperloom_multibranch.enablement import installs, rebuild
 from hyperloom_multibranch.enablement.tests.rig import Shell, sglang_tree
 
 
@@ -36,6 +36,7 @@ def shell(monkeypatch: pytest.MonkeyPatch) -> Shell:
     monkeypatch.setattr(isolation, "disk_preflight", lambda *args, **options: None)
     monkeypatch.setattr(build_utils, "check_rocm_toolchain_alignment", lambda **options: (True, "ok"))
     monkeypatch.setattr(installs, "probe_environment_closure", closure)
+    monkeypatch.setattr(rebuild, "installed_version", made.image.get)
     monkeypatch.setattr(installs.gpu_card, "session_gfx", lambda: "gfx950")
     monkeypatch.setattr(installs, "_providers", lambda component: frozenset({component}))
     return made

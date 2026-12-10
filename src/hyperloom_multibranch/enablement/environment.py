@@ -68,6 +68,14 @@ class EnvironmentRecord:
         )
 
 
+def installed_version(name: str) -> str | None:
+    """The version of the distribution ``name`` this interpreter holds, ``None`` when it holds none."""
+    try:
+        return importlib.metadata.version(name)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
 def differences(record: EnvironmentRecord) -> list[str]:
     """What this interpreter's environment shows that ``record`` does not, one line each. Blocks.
 
@@ -76,10 +84,7 @@ def differences(record: EnvironmentRecord) -> list[str]:
     """
     found = []
     for name, version in sorted(record.distributions.items()):
-        try:
-            installed = importlib.metadata.version(name)
-        except importlib.metadata.PackageNotFoundError:
-            installed = "not installed"
+        installed = installed_version(name) or "not installed"
         if installed != version:
             found.append(f"{name} is {installed}, recorded as {version}")
     if record.stack:
@@ -109,7 +114,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
-__all__ = ["ENVIRONMENT_FILE", "ENVIRONMENT_SCHEMA", "EnvironmentRecord", "differences", "main"]
+__all__ = ["ENVIRONMENT_FILE", "ENVIRONMENT_SCHEMA", "EnvironmentRecord", "differences", "installed_version", "main"]
 
 
 if __name__ == "__main__":

@@ -36,7 +36,7 @@ from hyperloom.bringup.environment_closure import probe_environment_closure
 from hyperloom.measure.compile import COMPONENT_LAYOUTS
 from hyperloom.orchestrator.enablement.runtime.adapters import BaseAdapter, get_adapter
 from hyperloom.orchestrator.enablement.runtime.build_actions import TargetedBuildAction, resolve_build_ref
-from hyperloom.orchestrator.enablement.runtime.build_utils import UNLABELLED_ROCM_DISTRIBUTIONS
+from hyperloom.orchestrator.enablement.runtime.build_utils import UNLABELLED_ROCM_DISTRIBUTIONS, WheelBuild
 from hyperloom.orchestrator.enablement.runtime.stack_actions import RuntimeRequest
 from hyperloom.orchestrator.enablement.runtime.targeted_build import BUILD_COMPONENTS, build_wheels
 from hyperloom_common import gpu_card
@@ -65,9 +65,10 @@ class EnvironmentChanged(RuntimeError):
 @dataclass(frozen=True)
 class Tried:
     """A request as its trial resolved it. ``directory`` holds the ROCm constraints the trial ran under and its log;
-    ``wheels`` are the wheels it built, ``requirements`` the requested packages at the versions it resolved,
-    ``replaces`` the distributions the install changes by name, and ``resolved`` what the request named as the trial
-    found it (a commit, versions)."""
+    ``wheels`` are the wheels it built, ``extras`` the extra a wheel's tree was installed with in the trial, by the
+    wheel's file name, ``requirements`` the requested packages at the versions it resolved, ``replaces`` the
+    distributions the install changes by name, and ``resolved`` what the request named as the trial found it (a
+    commit, versions)."""
 
     request: InstallRequest
     directory: Path
@@ -75,12 +76,28 @@ class Tried:
     requirements: tuple[str, ...] = ()
     index_url: str = ""
     resolved: Mapping[str, object] = field(default_factory=dict)
+    extras: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def built(self) -> tuple[str, ...]:
         """Each wheel as ``name==version``, which installs it from its directory and no index."""
         parsed = (parse_wheel_filename(wheel.name) for wheel in self.wheels)
         return tuple(f"{name}=={version}" for name, version, _build, _tags in parsed)
+
+    @property
+    def built_with_extras(self) -> tuple[str, ...]:
+        """Each wheel as the trial installed its tree, ``name[extra]==version`` where it was with an extra: what
+        brings in the dependencies the extra holds."""
+        return tuple(
+            requirement.replace("==", f"[{self.extras[wheel.name]}]==") if wheel.name in self.extras else requirement
+            for wheel, requirement in zip(self.wheels, self.built)
+        )
+
+    @property
+    def direct(self) -> Mapping[str, str]:
+        """The requested packages that name their own file or URL, by distribution: no index serves them by
+        version."""
+        return {_name(requirement): requirement for requirement in self.requirements if _names_a_url(requirement)}
 
     @property
     def replaces(self) -> frozenset[str]:
@@ -100,6 +117,17 @@ def _name(requirement: str) -> str:
         return canonicalize_name(Requirement(requirement).name)
     except InvalidRequirement:
         return requirement
+
+
+def _names_a_url(requirement: str) -> bool:
+    try:
+        return bool(Requirement(requirement).url)
+    except InvalidRequirement:
+        return False
+
+
+def _by_file_name(extras: Mapping[str, str]) -> dict[str, str]:
+    return {Path(wheel).name: extra for wheel, extra in extras.items()}
 
 
 def _providers(component: str) -> frozenset[str]:
@@ -168,7 +196,7 @@ class Installer:
         if tried.wheels:
             source = ["--no-index", "--no-deps", "--force-reinstall", "--find-links", str(tried.wheels[0].parent)]
             failure = adapter.install_in_place(self.python, [*source, *tried.built], tried.directory)
-        resolved = [*tried.built, *tried.requirements]
+        resolved = [*tried.built_with_extras, *tried.requirements]
         failure = failure or adapter.install_in_place(self.python, resolved, tried.directory, index_url=tried.index_url)
         failure = failure or adapter.rocm_failure(self.python)
         after = self._distributions()
@@ -215,19 +243,17 @@ class Installer:
                 f"the install would bring in an index's build of {', '.join(swapped)}, which is not a ROCm one; "
                 "pick a version that runs on what is installed, or ask for a build of it"
             )
-        wheels: tuple[str, ...] = ()
-        if action.acquisition_method == _EDITABLE_REF:
-            built = adapter.checkout_wheel(directory)
-            if built.error:
-                raise InstallRefused(f"the checkout of {action.ref} did not build: {built.error}")
-            wheels = built.wheels
+        built = adapter.checkout_wheel(directory) if action.acquisition_method == _EDITABLE_REF else WheelBuild()
+        if built.error:
+            raise InstallRefused(f"the checkout of {action.ref} did not build: {built.error}")
         return Tried(
             request,
             directory,
-            tuple(Path(wheel) for wheel in wheels),
+            tuple(Path(wheel) for wheel in built.wheels),
             tuple(_exact(requirement, result.resolved_packages) for requirement in action.packages),
             action.index_url,
             {"ref": result.resolved_ref, "packages": {k: dict(v) for k, v in result.resolved_packages.items()}},
+            _by_file_name(built.extras),
         )
 
     def _build(self, request: InstallRequest, directory: Path) -> Tried:
@@ -267,6 +293,7 @@ class Installer:
             directory,
             tuple(Path(wheel) for wheel in built.wheels),
             resolved={"versions": dict(built.build.installed_versions)},
+            extras=_by_file_name(built.extras),
         )
 
 

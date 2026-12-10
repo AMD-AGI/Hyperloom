@@ -23,9 +23,8 @@ from .build_utils import (
     VLLM_ROCM_PROBE,
     WHEELS_DIR,
     WheelBuild,
-    collect_wheels,
-    pip_wheel_argv,
     sglang_rocm_install_target,
+    sglang_wheel,
     write_rocm_constraints,
 )
 from .stack_actions import EnablementStackAction, FrameworkRuntime, ProvisionResult, RuntimeRequest
@@ -474,8 +473,9 @@ class SglangAdapter(_VenvProvisionMixin):
         torch_version = _installed_version(python_path, _TORCH, run=self._run)
         try:
             with sglang_rocm_install_target(attempt_dir / "src" / "python", torch_version) as target:
-                return collect_wheels(
-                    pip_wheel_argv(python_path, target, dest),
+                return sglang_wheel(
+                    python_path,
+                    target,
                     dest,
                     cwd=attempt_dir,
                     run=lambda argv, **kwargs: self._run(argv, dict(os.environ), kwargs.get("cwd")),

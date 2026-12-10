@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.measure.stack_identity import StackIdentity, StackProbeError
-from hyperloom_multibranch.enablement import environment
+from hyperloom_multibranch.enablement import environment, rebuild
 from hyperloom_multibranch.enablement.deliverable import RUNTIME, InstallRequest
 from hyperloom_multibranch.enablement.driver import Left
 from hyperloom_multibranch.enablement.environment import ENVIRONMENT_FILE, ENVIRONMENT_SCHEMA, EnvironmentRecord
@@ -34,6 +34,14 @@ def _install(tmp_path: Path) -> Installed:
     request = InstallRequest(RUNTIME, {"ref": "v0.5.9", "packages": ["transformers==4.57.1"]})
     tried = Tried(request, tmp_path / "trial", (wheel,), ("transformers==4.57.1",), "https://idx.test/simple")
     return Installed(tried, {"sglang": "0.5.9", "tokenizers": "0.22.0", "transformers": "4.57.1"})
+
+
+@pytest.fixture(autouse=True)
+def versions_now(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    """The versions this interpreter holds as the handover is written; a distribution not named holds none."""
+    now: dict[str, str] = {}
+    monkeypatch.setattr(rebuild, "installed_version", now.get)
+    return now
 
 
 def _written(tmp_path: Path, left: Left) -> Path:
@@ -70,6 +78,25 @@ def test_the_script_makes_each_change_again_in_order_and_ends_with_the_check(tmp
     assert record["installs"] == [
         {"kind": RUNTIME, "ref": "v0.5.9", "packages": ["transformers==4.57.1"], "resolved": {}}
     ]
+
+
+def test_a_requirement_that_named_its_own_url_is_installed_again_as_it_was_written(tmp_path: Path) -> None:
+    url = "transformers @ git+https://github.com/huggingface/transformers@v4.58.0"
+    tried = Tried(InstallRequest(RUNTIME, {"packages": [url]}), tmp_path / "trial", requirements=(url, "demo==1.0"))
+    made = Installed(tried, {"demo": "1.0", "transformers": "4.58.0.dev0"})
+
+    script = (_written(tmp_path, Left((made,))) / REBUILD_FILE).read_text(encoding="utf-8")
+
+    assert f"--no-deps demo==1.0 '{url}'" in script and "transformers==" not in script
+
+
+def test_the_record_holds_the_versions_as_the_handover_is_written(tmp_path: Path, versions_now: dict[str, str]) -> None:
+    versions_now["transformers"] = "4.57.3"
+    left = Left((_install(tmp_path), "pip install transformers==4.57.3"))
+
+    record = json.loads((_written(tmp_path, left) / ENVIRONMENT_FILE).read_text(encoding="utf-8"))
+
+    assert record["distributions"] == {"sglang": "0.5.9", "tokenizers": "0.22.0", "transformers": "4.57.3"}
 
 
 def test_a_setup_command_that_held_a_credential_is_named_and_not_written(tmp_path: Path) -> None:

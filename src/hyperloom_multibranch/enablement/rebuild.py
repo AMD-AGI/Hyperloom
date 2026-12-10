@@ -6,9 +6,11 @@
 Everything an enabled run left in its environment that its base launch does not carry is lost when the container
 restarts. The handover therefore holds ``rebuild.sh``, which makes those changes again in the order the run made them:
 its setup commands, its installs (the wheels it built, from ``installs/NN/``, and every other distribution an install
-changed, at the version it left), then the whole files and the patched files it wrote, from ``files/``. The script
-ends by checking the environment against ``environment.json``
-(:mod:`~hyperloom_multibranch.enablement.environment`), and exits non-zero when it is not the recorded one.
+changed, at the version it left, or as the requirement that named its own URL), then the whole files and the patched
+files it wrote, from ``files/``. The script ends by checking the environment against ``environment.json``
+(:mod:`~hyperloom_multibranch.enablement.environment`), and exits non-zero when it is not the recorded one. The
+record holds the versions as they are when the handover is written: a setup command of a later round may have moved
+a distribution an install left.
 
 A setup command that held a credential is not written: the script names it without the credential and says so when
 it runs.
@@ -27,7 +29,7 @@ from packaging.utils import canonicalize_name, parse_wheel_filename
 from hyperloom.bringup.credentials import classify_credential_class, sanitize_command_text
 from hyperloom_common.io import atomic_write_json
 from hyperloom_multibranch.enablement.driver import Left
-from hyperloom_multibranch.enablement.environment import ENVIRONMENT_FILE, EnvironmentRecord
+from hyperloom_multibranch.enablement.environment import ENVIRONMENT_FILE, EnvironmentRecord, installed_version
 from hyperloom_multibranch.enablement.installs import Installed
 
 REBUILD_FILE = "rebuild.sh"
@@ -65,7 +67,11 @@ def _install_lines(directory: Path, number: int, made: Installed) -> list[str]:
             shutil.copy2(wheel, place / wheel.name)
         found = f'--no-index --no-deps --force-reinstall --find-links "$HERE/{INSTALLS_DIR}/{place.name}"'
         lines.append(f"{_PIP} {found} {shlex.join(tried.built)}")
-    pins = [f"{name}=={version}" for name, version in made.changed.items() if canonicalize_name(name) not in built]
+    pins = [
+        tried.direct.get(canonicalize_name(name), f"{name}=={version}")
+        for name, version in made.changed.items()
+        if canonicalize_name(name) not in built
+    ]
     if pins:
         index = ["--extra-index-url", tried.index_url] if tried.index_url else []
         lines.append(f"{_PIP} --no-deps {shlex.join([*index, *pins])}")
@@ -107,7 +113,7 @@ def write_rebuild(directory: Path, left: Left, framework: str, stack: Mapping[st
         framework,
         sys.executable,
         tuple({**made.tried.request.named(), "resolved": dict(made.tried.resolved)} for made in installs),
-        {name: version for made in installs for name, version in made.changed.items()},
+        {name: installed_version(name) or version for made in installs for name, version in made.changed.items()},
         stack,
     )
     atomic_write_json(directory / ENVIRONMENT_FILE, record.to_document())

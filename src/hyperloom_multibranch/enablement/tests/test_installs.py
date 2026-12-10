@@ -63,9 +63,21 @@ def test_a_framework_ref_is_installed_as_the_wheel_built_from_its_checkout_never
     assert tried.wheels == (wheels / SGLANG_WHEEL,) and tried.resolved["ref"] == "c" * 40
     assert shell.installs() == [
         [*constraints, "--no-index", "--no-deps", "--force-reinstall", "--find-links", str(wheels), "sglang==0.5.9"],
-        [*constraints, "sglang==0.5.9", "transformers==4.57.1"],
+        [*constraints, "sglang[srt_hip]==0.5.9", "transformers==4.57.1"],
     ]
     assert made.changed == {"sglang": "0.5.9", "transformers": "4.57.1"}
+
+
+def test_a_ref_is_installed_with_the_rocm_extra_its_trial_installed_which_holds_its_dependencies(
+    tmp_path: Path, shell: Shell
+) -> None:
+    shell.lands = {"sglang": "0.5.9", "transformers": "4.60.0"}
+    installer = _installer(tmp_path, shell)
+
+    made = installer.install(installer.try_out(1, InstallRequest(RUNTIME, {"ref": "v0.5.9"}), ()))
+
+    assert shell.installs()[-1][2:] == ["sglang[srt_hip]==0.5.9"]
+    assert made.changed == {"sglang": "0.5.9", "transformers": "4.60.0"}, "what the extra brought in is recorded"
 
 
 def test_a_compiled_build_is_installed_as_the_wheel_packaged_from_its_tree(tmp_path: Path, shell: Shell) -> None:

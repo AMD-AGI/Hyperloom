@@ -403,6 +403,7 @@ def test_a_sglang_checkout_is_built_into_a_wheel_with_its_rocm_dependency_set(tm
     built = SglangAdapter(run=writing).checkout_wheel(attempt)
 
     assert built.error == "" and built.wheels == (str(dest / "sglang-0.5.9-py3-none-any.whl"),)
+    assert built.extras == {built.wheels[0]: "srt_hip"}
     assert run.calls[-1] == [
         str(attempt / "venv" / "bin" / "python"), "-m", "pip", "wheel", "--no-deps", "--wheel-dir", str(dest),
         f"{attempt / 'src' / 'python'}[srt_hip]",

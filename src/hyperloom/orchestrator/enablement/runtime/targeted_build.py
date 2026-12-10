@@ -13,9 +13,9 @@ import sys
 
 from hyperloom_common.git_safety import safe_directory_args
 from hyperloom_common.rocm import rocm_root
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from .build_actions import BuildResult, FrameworkRuntime, TargetedBuildAction
 from .build_utils import (
@@ -26,6 +26,7 @@ from .build_utils import (
     collect_wheels,
     pip_wheel_argv,
     sglang_rocm_install_target,
+    sglang_wheel,
 )
 
 log = logging.getLogger(__name__)
@@ -587,12 +588,10 @@ class _SglKernelBuild(_TargetedRecipe):
             return kernel
         try:
             with sglang_rocm_install_target(self.worktree_dir / "python", self.abi["torch_version"]) as target:
-                sglang = collect_wheels(
-                    pip_wheel_argv(self.attempt_py, target, dest), dest, cwd=self.root, run=self._run
-                )
+                sglang = sglang_wheel(self.attempt_py, target, dest, cwd=self.root, run=self._run)
         except (OSError, ValueError) as exc:
             return WheelBuild(error=f"no ROCm wheel of the SGLang checkout: {exc}")
-        return sglang if sglang.error else WheelBuild(kernel.wheels + sglang.wheels)
+        return sglang if sglang.error else WheelBuild(kernel.wheels + sglang.wheels, extras=sglang.extras)
 
 
 def run_sgl_kernel_build(
@@ -756,10 +755,12 @@ BUILD_COMPONENTS: tuple[str, ...] = tuple(_RECIPES)
 
 @dataclass(frozen=True)
 class BuiltWheels:
-    """A build and, when it succeeded, the wheels that install what it built into another interpreter."""
+    """A build and, when it succeeded, the wheels that install what it built into another interpreter, each named
+    in ``extras`` with the extra its tree was installed with, when it was with one."""
 
     build: BuildResult
     wheels: tuple[str, ...] = ()
+    extras: Mapping[str, str] = field(default_factory=dict)
 
 
 def build_wheels(
@@ -775,7 +776,7 @@ def build_wheels(
     packaged = recipe.wheels(Path(attempt_root) / WHEELS_DIR)
     if packaged.error:
         return BuiltWheels(recipe._fail("compile_error", packaged.error))
-    return BuiltWheels(result, packaged.wheels)
+    return BuiltWheels(result, packaged.wheels, packaged.extras)
 
 
 # Off-loop driver entrypoint

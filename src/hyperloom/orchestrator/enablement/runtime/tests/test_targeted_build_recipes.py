@@ -1305,6 +1305,7 @@ def test_an_sgl_kernel_build_is_packaged_as_the_kernels_wheel_and_sglangs_rocm_o
     )
 
     assert built.build.ok and [Path(wheel).name for wheel in built.wheels] == wheels
+    assert built.extras == {built.wheels[1]: "srt_hip"}, "the SGLang wheel is installed with its ROCm extra"
     assert [str(tmp_path / "venv" / "bin" / "python"), "setup_rocm.py", "bdist_wheel"] == seen[-2][:3]
     assert seen[-1][-1] == f"{wt / 'python'}[srt_hip]"
 

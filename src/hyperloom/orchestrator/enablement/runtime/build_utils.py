@@ -8,7 +8,7 @@ from __future__ import annotations
 import subprocess
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -136,10 +136,20 @@ _WHEEL_TIMEOUT_SEC = 5400
 
 @dataclass(frozen=True)
 class WheelBuild:
-    """The wheels a command wrote, or why it wrote none."""
+    """The wheels a command wrote, or why it wrote none. ``extras`` names, by wheel, the extra its tree was installed
+    with where it was tried, which holds dependencies the wheel alone does not ask for."""
 
     wheels: tuple[str, ...] = ()
     error: str = ""
+    extras: Mapping[str, str] = field(default_factory=dict)
+
+
+def sglang_wheel(python_exe: str, target: str, dest: str | Path, *, cwd: str | Path, run: _RunCallable) -> WheelBuild:
+    """Build the SGLang checkout ``target`` names (:func:`sglang_rocm_install_target`) into a wheel under ``dest``,
+    recorded with the ROCm extra ``target`` installs it with."""
+    built = collect_wheels(pip_wheel_argv(python_exe, target, dest), dest, cwd=cwd, run=run)
+    extra = target.rpartition("[")[2].rstrip("]")
+    return built if built.error else WheelBuild(built.wheels, extras=dict.fromkeys(built.wheels, extra))
 
 
 def pip_wheel_argv(python_exe: str, source: str, dest: str | Path, *, isolated: bool = True) -> list[str]:
@@ -388,6 +398,7 @@ __all__ = [
     "probe_torch_abi",
     "run_argv",
     "sglang_rocm_install_target",
+    "sglang_wheel",
     "sort_tags_desc",
     "write_rocm_constraints",
 ]
