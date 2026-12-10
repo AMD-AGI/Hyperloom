@@ -169,21 +169,33 @@ async def test_geak_s_result_imports_only_what_it_accepted_over_the_served_launc
     )
 
 
-def test_a_geak_result_salvaged_from_its_run_directory_holds_no_launch() -> None:
+async def test_a_geak_result_salvaged_from_its_run_directory_imports_only_its_kernel_tables(tmp_path: Path) -> None:
     """A run GEAK's budget cut, recovered from its tuning artifacts, reports only what tuning added: read as the whole
-    launch, it would remove every served flag."""
+    launch, it would remove every served flag. Its table still goes in, as rows over the image's."""
 
-    tuned = {TABLE_ENV: "/geak/e2e/tuning/tuned.csv"}
-    accepted = {"flags": "", "env": shlex.join(f"{k}={v}" for k, v in tuned.items()), "env_map": tuned}
+    table = tmp_path / "geak" / "tuning" / "tuned.csv"
+    table.parent.mkdir(parents=True)
+    table.write_text("M,N,K\n64,5120,5120\n", encoding="utf-8")
+    env_map = {TABLE_ENV: str(table), "SGLANG_B": "1"}
+    accepted = {
+        "flags": "--page-size 16",
+        "env": shlex.join(f"{k}={v}" for k, v in env_map.items()),
+        "env_map": env_map,
+    }
     state = {
         "status": "timeout",
         "result_source": "disk_tuning_skillset_overlay_provisional",
-        "recovered_from_disk": True,
         "accepted_config": accepted,
     }
+    start = Recipe(ROOT.base_image_digest, launch=START_LAUNCH, components=ROOT.components)
 
-    with pytest.raises(KeptChangeError, match="disk_tuning_skillset_overlay_provisional"):
-        read_kept_change(_started(START_LAUNCH), state, RESULT_CONFIG, SERVED, SGLANG_FRAMEWORK)
+    kept = read_kept_change(_started(START_LAUNCH), state, RESULT_CONFIG, SERVED, SGLANG_FRAMEWORK)
+    kept = with_own_files(kept, (tmp_path,))
+    delta = await import_delta(kept, root=start, head=start, components=("sglang",), stores=_stores(Store(), _table))
+
+    assert delta is not None
+    made = apply(start, delta)
+    assert made.kernels == (_artifact("M,N,K\n64,5120,5120\n"),) and made.launch == START_LAUNCH
 
 
 #: A vLLM base that writes the TP size short, as InferenceX's ATOM and vLLM launches do, under a start recipe's flag.

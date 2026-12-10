@@ -144,7 +144,8 @@ class ConfigSource:
     :data:`WORKSPACE`) or in its own checkout (:data:`CHECKOUT`), with the server arguments as one string under
     ``server_args`` and the environment under ``envs``, as an object or as one string of ``NAME=VALUE`` words. With
     ``adds`` the two hold only what the agent accepted on top of the arguments and environment it was started with.
-    The file holds them only while its top-level fields match every pair of ``where``."""
+    The file holds them only while its top-level fields match every pair of ``where``; otherwise only its variables
+    that load a kernel table are read, as additions."""
 
     path: str
     server_args: str

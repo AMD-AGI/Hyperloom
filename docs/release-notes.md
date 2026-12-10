@@ -254,7 +254,9 @@ it.
   `run_e2e.py` with its result at `hyperloom-mb/geak-result.json` and the
   time left to the branch's deadline, and reads each write of that result
   as a keep and, for a result of GEAK's own workflow return, its
-  `accepted_config` as the launch; the model used to pick the
+  `accepted_config` as the launch (of a result GEAK salvaged when its
+  budget cut its run, only the kernel tables it loads); the model used to
+  pick the
   keep file and the config source, differently from run to run, sometimes
   one GEAK never wrote. Another schema is onboarded as before, with a
   WARNING. See

@@ -9,7 +9,8 @@ return (``result_source`` ``workflow_return``) has in ``accepted_config`` what i
 with: ``flags``, and ``env_map``, its environment split and checked, both grown from the handoff's ``accepted_flags``
 and ``accepted_env``, unless a ``baseline_env_spec`` or ``launch_recipe`` lays its own launch under them. MB sets the
 two to the launch the agent is served and leaves the other two out, so that config is whole. A result GEAK salvaged
-from its run directory holds what its recovery could find, often only what tuning added, and is read as no launch.
+from its run directory holds what its recovery could find, often only what tuning added: only the kernel tables its
+environment loads are read from it, as additions.
 MB also fixes the rest of what the result is read by, whatever the onboarding model answers: where the handoff, the
 result and GEAK's run directory (``exp_root``) are, the command, its budget, every write of the result as a keep, and
 the result as the keep's config. The model writes what takes reading the spec: the handoff's other fields and the
@@ -40,7 +41,7 @@ RESULT_FILE = f"{MB_DIR}/geak-result.json"
 #: Where GEAK's runs go, below the checkout, where the agent's own files are read from; GEAK wants it named ``geak``.
 RUN_DIR = f"{MB_DIR}/geak"
 #: Where a keep's launch is read: the result's ``accepted_config``, whole over the seed MB gives, of the workflow's own
-#: return only.
+#: return; of a salvaged result, only its kernel tables.
 RESULT_CONFIG = ConfigSource(
     RESULT_FILE,
     "accepted_config.flags",
@@ -93,14 +94,16 @@ def with_geak_interface(manifest: AgentManifest, spec: AgentSpec, checkout: Path
         resume="",
         keep=KeepSignal(RESULT_FILE),
         config_source=RESULT_CONFIG,
-        summary_field="",
+        summary_field="result_source",
     )
 
 
 def _launch(spec: AgentSpec) -> str:
-    """GEAK's command, its budget the time left to ``spec``'s deadline as it starts, a resume's included."""
+    """GEAK's command, its budget the time left to ``spec``'s deadline as it starts, a resume's included, and at least
+    a second: GEAK reads a budget below 1 as none and runs its own default."""
 
-    return f"{shlex.join(['python3', RUNNER, HANDOFF_FILE, RESULT_FILE])} --timeout-s $(( {int(spec.deadline)} - $(date +%s) ))"
+    budget = f"$(( (left = {int(spec.deadline)} - $(date +%s)) > 1 ? left : 1 ))"
+    return f"{shlex.join(['python3', RUNNER, HANDOFF_FILE, RESULT_FILE])} --timeout-s {budget}"
 
 
 GEAK_PROMPT = """

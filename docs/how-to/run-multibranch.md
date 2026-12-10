@@ -369,7 +369,8 @@ other GEAK switch for a session.
   launch the gate serves the branch's start commit with, `exp_root` set to `hyperloom-mb/geak` in the checkout, and
   any `baseline_env_spec` or `launch_recipe` left out, since either lays a launch of its own under that seed. It runs
   `python3 interface/run_e2e.py hyperloom-mb/geak-handoff.json hyperloom-mb/geak-result.json --timeout-s SECONDS`,
-  `SECONDS` being the time left to the branch's deadline when GEAK starts, a restart after a crash included. Each
+  `SECONDS` being the time left to the branch's deadline when GEAK starts, a restart after a crash included, and at
+  least 1 (GEAK reads 0 or less as no budget and runs for its own default of 12 hours). Each
   write of `geak-result.json` is a keep (GEAK writes it when its run ends, and may write it up to twice more to add
   its knowledge-base receipts); the `accepted_config` (`flags`, and `env_map`) of a result of GEAK's own workflow
   return (`result_source` `workflow_return`) is read as GEAK's whole launch, which grows from that seed, so only what
@@ -396,11 +397,13 @@ other GEAK switch for a session.
   imported, since a recipe does not carry that file and a test runs where it is not: the branch keeps the value its
   head has, if any, and the branch log names each one.
 - **A run cut by its time budget:** GEAK then writes its result with status `timeout`, salvaged from its run
-  directory when its own recovery finds an accepted result there. A salvaged result (any `result_source` but
-  `workflow_return`) is read as no launch: its `accepted_config` holds what the recovery could find, often only what
-  tuning added. A GEAK run that exits 0 while its result holds no launch MB reads has what it left in its worktree and
-  in the image's aiter tables taken as its last keep, with the launch it was started with, and the branch log says
-  why its result was not read.
+  directory when its own recovery finds an accepted result there. Of a salvaged result (any `result_source` but
+  `workflow_return`, which the branch log's import line names) only the kernel tables its `env_map` loads are
+  imported, as additions, with the launch GEAK was started with: its `accepted_config` holds what the recovery could
+  find, often only what tuning added, which read as a whole launch would remove every served flag. What GEAK left in
+  its worktree and in the image's aiter tables goes in with it. A GEAK run that exits 0 while its result cannot be
+  read has those trees taken as its last keep, on the launch it was started with, and the branch log names the
+  file.
 
 ## Resuming a stopped session
 

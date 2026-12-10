@@ -35,7 +35,7 @@ from hyperloom_multibranch.specialist.agent_onboarding import (
 )
 from hyperloom_multibranch.specialist.agent_session import AgentCommand
 from hyperloom_multibranch.specialist.component_agent import AgentCheckout
-from hyperloom_multibranch.specialist.geak_interface import RESULT_CONFIG
+from hyperloom_multibranch.specialist.geak_interface import RESULT_CONFIG, with_geak_interface
 from hyperloom_multibranch.specialist.runtime import PreflightFailed
 from hyperloom_multibranch.tests.agent_rig import Onboarder, Process, Sandbox, _setup
 
@@ -137,6 +137,13 @@ def _geak_repo(tmp_path: Path, schema: int) -> Path:
     return repo
 
 
+def _budget(launch: str) -> int:
+    """The ``--timeout-s`` GEAK's ``launch`` gives it, run now."""
+
+    echoed = subprocess.run(["bash", "-c", launch.replace("python3", "echo", 1)], capture_output=True, text=True)
+    return int(echoed.stdout.split()[-1])
+
+
 GEAK_SPEC = replace(SPEC, served_args="--tp 1 --mem-fraction-static 0.9", served_envs={"SGLANG_USE_AITER": "1"})
 
 
@@ -156,8 +163,9 @@ async def test_a_geak_checkout_runs_through_its_interface_with_the_keep_and_conf
     launch = ready.manifest.launch
     assert sandbox.ran[-1][0] == launch and launch in onboard.prompts[0]
     assert launch.startswith(f"python3 interface/run_e2e.py hyperloom-mb/geak-handoff.json {result} --timeout-s ")
-    budget = subprocess.run(["bash", "-c", launch.replace("python3", "echo", 1)], capture_output=True, text=True)
-    assert 590 <= int(budget.stdout.split()[-1]) <= 600
+    assert 590 <= _budget(launch) <= 600
+    late = with_geak_interface(ready.manifest, replace(spec, deadline=time.time() - 60), ready.source_dir)
+    assert _budget(late.launch) == 1, "GEAK reads a budget below 1 as none and runs for its own 12 hours"
     assert ready.manifest.keep == KeepSignal(result)
     assert ready.manifest.config_source == RESULT_CONFIG and RESULT_CONFIG.path == result
     assert AgentManifest.read(ready.manifest.to_document()) == ready.manifest, "a resumed branch reads it back"
