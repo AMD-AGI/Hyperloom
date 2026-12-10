@@ -260,6 +260,7 @@ docker() {
         payload += '[ -z "${INFERENCE_OPTIMIZER_FORCE_PYTHON:-}" ]\n[[ "$PATH" != /host-only/bin:* ]]\n'
     payload += _atom_shell() + "\n"
     payload += "\n".join(_atom_section_blocks("ATOM Python and setup")[0]) + "\n"
+    payload += "\n".join(_atom_section_blocks("ATOM launch")[0]) + "\n"
     payload += _launch_with(_preset(ATOM_DOC)) + "\n: > launch-finished\n"
     mode_script = "\n".join("\n".join(block) for block in mode_blocks)
     fragment = docker + mode_script

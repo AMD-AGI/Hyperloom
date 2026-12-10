@@ -288,7 +288,10 @@ pgrep -af "openai_server|spawn_main"
 ### ATOM Python and setup
 
 Activate the existing ATOM venv or select an explicit `PYTHON`; otherwise use
-`python3` from PATH. Do not create a fresh venv or require `/opt/venv`.
+`python3` from PATH. Do not create a fresh venv or require `/opt/venv`. Repeat this
+selection in every shell, on bare metal as in docker: a shell starts with no `PYTHON`
+of its own, and a session launched or resumed on another interpreter runs on another
+stack.
 
 ```bash
 export PYTHON="${PYTHON:-$(command -v python3)}"
@@ -347,8 +350,17 @@ it with `"$PYTHON" -m pip install huggingface_hub`.
 
 Run [Run It](#run-it) in the ATOM execution shell, with the Python selected above:
 `hyperloom-run` § Launch takes `$PYTHON` as it is, and the preset's `--framework`
-reads the `atom` that shell exports. The installer in § Before every launch prepares
-the runtime for that Python; it needs approval because it installs dependencies. If
+reads the `atom` that shell exports. Start the script of every launch, a resume or
+`final-only` included, with the ATOM execution shell, the Python selection and these
+lines, then the launch block:
+
+```bash
+: "${PYTHON:?select the ATOM Python in this shell}"
+[ "$FRAMEWORK" = atom ] || { echo "FRAMEWORK is '$FRAMEWORK', not atom: run the ATOM execution shell first" >&2; exit 1; }
+```
+
+The installer in § Before every launch prepares the runtime for that Python; it needs
+approval because it installs dependencies. If
 the shell and setup's `.env` disagree on `USER_DATA_PATH`, reconcile the selected root
 first: the installer treats setup's `.env` as authoritative. Never silently replace
 the artifact root.
