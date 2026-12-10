@@ -264,7 +264,7 @@ def _unparsed(state: object, path: str, served: Mapping[str, str]) -> dict[str, 
         words = read_field(state, path)
     except KeyError:
         return {}
-    names = {piece.partition("=")[0] for word in words for piece in str(word).split(";")}
+    names = {piece.partition("=")[0].strip() for word in words for piece in str(word).split(";")}
     return {name: served[name] for name in names & served.keys()}
 
 
