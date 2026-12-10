@@ -29,7 +29,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 PKG_ROOT = REPO_ROOT / "src" / "hyperloom" / "inference_optimizer"
 # ATOM is a framework option of the 12h demo; its procedure lives in that skill's "## ATOM" section.
 ATOM_DOC = REPO_ROOT / "examples" / "hyperloom-qwen3-14b-fp8-12h" / "SKILL.md"
-FORGE_DOC = REPO_ROOT / "examples" / "hyperloom-qwen3-14b-fp8-12h-forge" / "SKILL.md"
 SETUP_DOC = REPO_ROOT / "src" / "hyperloom" / "skills" / "hyperloom-setup" / "SKILL.md"
 
 # In-package docs ship in the wheel; examples/ only exists in a source checkout.
@@ -38,7 +37,6 @@ RECIPE_DOCS = (
     REPO_ROOT / "examples" / "hyperloom-custom-advanced" / "SKILL.md",
     REPO_ROOT / "examples" / "hyperloom-qwen3-8b-3h" / "SKILL.md",
     ATOM_DOC,
-    FORGE_DOC,
 )
 CREDENTIAL_ONLY_DOC = REPO_ROOT / "docs" / "how-to" / "optimize-custom-workload.md"
 
@@ -142,15 +140,6 @@ def test_atom_run_mode_requires_user_choice() -> None:
     readme_entry = readme.split("- [`12h`]", 1)[1].split("- [`", 1)[0]
     assert "ATOM" in readme_entry
     assert "Docker as the default" not in readme_entry
-
-
-def test_atom_forge_demo_opts_into_forge_in_the_atom_shell() -> None:
-    """The forge demo reuses the 12h ATOM procedure and adds only the backend export."""
-    text = FORGE_DOC.read_text(encoding="utf-8")
-    atom = re.search(r"^## ATOM\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
-    assert atom is not None, "missing ## ATOM section in the 12h forge demo"
-    assert "../hyperloom-qwen3-14b-fp8-12h/SKILL.md#atom" in atom.group(1)
-    assert "export KERNEL_OPT_BACKEND_ORDER=forge" in atom.group(1)
 
 
 @pytest.mark.parametrize("mode", ["baremetal", "docker"])
@@ -461,35 +450,6 @@ def test_atom_docker_recipe_passes_selected_python_to_setup(tmp_path: Path, doc:
             "/selected/data",
         ]
         assert (tmp_path / "setup-finished").exists()
-
-
-@pytest.mark.parametrize(
-    ("shell_backend", "dotenv_backend", "expected"),
-    [("geak", "forge", "geak"), (None, "forge", "forge"), (None, "geak", "geak"), (None, None, "")],
-    ids=["caller-wins", "dotenv-forge", "dotenv-geak", "cli-default"],
-)
-def test_atom_recipe_preserves_backend_selection(
-    tmp_path: Path, shell_backend: str | None, dotenv_backend: str | None, expected: str
-) -> None:
-    """The workload selection must not discard an explicit kernel backend choice."""
-    fragment = _atom_shell()
-    exported = {"USER_DATA_PATH": tmp_path.as_posix(), "PYTHON": "/selected/bin/python3"}
-    if shell_backend is not None:
-        exported["KERNEL_OPT_BACKEND_ORDER"] = shell_backend
-    dotenv = f"KERNEL_OPT_BACKEND_ORDER={dotenv_backend}\n" if dotenv_backend is not None else ""
-    result = _run_recipe(
-        fragment,
-        tmp_path,
-        exported,
-        dotenv_extra=dotenv + "FRAMEWORK=sglang\n",
-        observed=("FRAMEWORK", "KERNEL_OPT_BACKEND_ORDER", "PYTHON", "USER_DATA_PATH"),
-    )
-    assert result == {
-        "FRAMEWORK": "atom",
-        "KERNEL_OPT_BACKEND_ORDER": expected,
-        "PYTHON": "/selected/bin/python3",
-        "USER_DATA_PATH": tmp_path.as_posix(),
-    }
 
 
 @pytest.mark.parametrize("doc", [ATOM_DOC, SETUP_DOC], ids=["atom-demo", "setup-skill"])

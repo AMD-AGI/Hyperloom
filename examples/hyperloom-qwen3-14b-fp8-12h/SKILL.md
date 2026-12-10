@@ -246,9 +246,7 @@ generic execution shell, run mode, setup, runtime install and launch command for
 `FRAMEWORK=atom`; everything else above applies unchanged. See IR-8 in the
 optimizer skill. The KERNEL_AGENT phase runs GEAK, the same backend
 every other framework gets when the operator names none; preserve an explicit
-`KERNEL_OPT_BACKEND_ORDER` from the caller or `.env` rather than clearing it. For
-the per-kernel KernelForge backend use the
-[12h forge demo](../hyperloom-qwen3-14b-fp8-12h-forge/SKILL.md).
+`KERNEL_OPT_BACKEND_ORDER` from the caller or `.env` rather than clearing it.
 
 ### ATOM run mode
 

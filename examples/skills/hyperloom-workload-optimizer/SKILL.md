@@ -98,7 +98,6 @@ its instructions instead of this one:
 
 - `hyperloom-qwen3-8b-3h` — short no-kernel Qwen3-8B run; best first end-to-end check.
 - `hyperloom-qwen3-14b-fp8-12h` — medium-length Qwen3-14B-FP8 run.
-- `hyperloom-qwen3-14b-fp8-12h-forge` — the same run on the KernelForge kernel backend.
 - `hyperloom-custom-advanced` — explicit model, framework, workload, budget, and phase toggles.
 
 A preset keeps its workload even if the user supplies their own `MODEL_PATH`;

@@ -167,8 +167,6 @@ run:
   Docker); setup verifies an existing ATOM with `--install-framework none
   --frameworks atom --require-frameworks` or, with approval, installs it with
   `--install-framework atom`.
-- [`12h forge`](hyperloom-qwen3-14b-fp8-12h-forge/SKILL.md) — the same run, on any
-  of the three frameworks, with the KernelForge kernel backend.
 - [`custom advanced`](hyperloom-custom-advanced/SKILL.md) — user-selected model,
   framework, TP/EP, concurrency, ISL/OSL, precision, budget, phase toggles, and
   advanced CLI flags.

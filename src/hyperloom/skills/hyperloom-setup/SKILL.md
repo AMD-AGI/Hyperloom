@@ -282,11 +282,6 @@ Common keys:
   `<workspace>/src/hyperloom/inference_optimizer/SKILL.md` for a source checkout).
   Write it in both modes so the demo skill can resolve it even when `docker`
   mode skips the host setup backend.
-- `KERNEL_OPT_BACKEND_ORDER` (write `forge` when explicitly selected in Step 7).
-  Preserve an existing explicit value from `.env` or the shell. With no selection,
-  do not add a key: every framework, ATOM included, resolves an unset value to
-  GEAK. Keep the original value; exact `forge` opts in, anything else routes to
-  GEAK.
 
 ### AMD APIM subscription header
 
@@ -534,50 +529,6 @@ demo optimization now, and if so which option:
 - `custom advanced` — user-selected model, framework, workload, budget, phase
   toggles, and advanced CLI flags.
 
-### Kernel backend follow-up (only for `12h`)
-
-When — and only when — the user picks `12h`, ask one follow-up question with the
-structured UI: which kernel optimization backend the KERNEL_AGENT phase should
-use. Do not ask this for `3h` (it runs `--no-kernel`, so there is no kernel
-phase to route) or for `custom advanced` (that skill collects its own flags).
-
-When `FRAMEWORK=atom`, or the user selected ATOM in Docker mode before
-container-side detection, ask the same backend question; the same two demo
-skills cover ATOM. If no backend was selected, write nothing
-to `.env`. Preserve an explicit shell or `.env` value; if it is non-empty and
-does not opt in, report the original value and ask whether to keep it or
-explicitly switch before launch. Never silently unset or delete it.
-
-Present exactly these two option labels in this order:
-
-1. `geak` — the default backend, which owns the whole kernel phase.
-2. `forge` — the per-kernel KernelForge backend.
-
-Both options run the identical Qwen3-14B-FP8 workload and budget; only the
-kernel backend differs, so the two runs stay directly comparable.
-
-The choice selects which demo skill to load and sets
-`KERNEL_OPT_BACKEND_ORDER`:
-
-- `geak` → load `hyperloom-qwen3-14b-fp8-12h`. Leave
-  `KERNEL_OPT_BACKEND_ORDER` unset, or write `geak`; anything that does not opt
-  in means GEAK.
-- `forge` → load `hyperloom-qwen3-14b-fp8-12h-forge`, and write
-  `KERNEL_OPT_BACKEND_ORDER=forge` to `.env`. The session records the backend
-  when it is created, so a `--resume-from` relaunch keeps it either way.
-
-`KERNEL_OPT_BACKEND_ORDER` is the only switch, and the opt-in is an **exact**
-match on `forge` after trimming whitespace and lowercasing. There is no CLI flag
-for it; do not invent one. KernelForge is vendored into Hyperloom and reuses the
-LLM credentials written above, so do not ask for any other `FORGE_*` value.
-Leave CLI dependency preparation to the existing runtime installer for the
-selected backend. Report actual installer or runtime failures before proposing
-an approved repair; do not infer failure from `command -v claude` or add a new
-API probe.
-
-If `.env` was already written before this question, update it with the selected
-value rather than re-running the whole setup backend.
-
 If the user wants to run a custom model with a preset workload, keep using one
 of the fixed demo presets. Ask the user for a local model path, confirm that the
 directory exists and contains `config.json`, then export `MODEL_PATH=<that path>`
@@ -598,8 +549,7 @@ The demo skills are installed under each agent's discovery dir (`.agents/skills/
 `.claude/skills/`, `.cursor/skills/`); load the matching one by name:
 
 - `3h` → `hyperloom-qwen3-8b-3h`
-- `12h` + `geak` → `hyperloom-qwen3-14b-fp8-12h` (SGLang, vLLM or ATOM)
-- `12h` + `forge` → `hyperloom-qwen3-14b-fp8-12h-forge` (SGLang, vLLM or ATOM)
+- `12h` → `hyperloom-qwen3-14b-fp8-12h` (SGLang, vLLM or ATOM)
 - `custom advanced` → `hyperloom-custom-advanced`
 
 The demo skill reads the values already in `.env` (LLM keys/base URLs,
