@@ -145,15 +145,36 @@ def pin_cards(env: MutableMapping[str, Any], cards: Iterable[int | str]) -> None
     env[HIP_LEVEL_VARS[0]] = ",".join(str(index) for index in range(len(named)))
 
 
-def rocm_smi_gpu_count() -> int:
-    """Distinct GPU indices ``rocm-smi --showid`` lists (it prints several ``GPU[<index>]`` lines per device).
+def _amd_smi_gpu_count() -> int:
+    """The cards ``amd-smi list`` shows.
 
     Raises:
-        subprocess.CalledProcessError: ``rocm-smi`` exited non-zero.
-        OSError, subprocess.TimeoutExpired: ``rocm-smi`` could not run.
+        subprocess.SubprocessError: ``amd-smi`` failed or printed no JSON.
     """
     import subprocess
 
+    from hyperloom_common.amd_smi import AmdSmiError, gpu_rows, read_amd_smi_json
+
+    try:
+        return len(gpu_rows(read_amd_smi_json("list")))
+    except AmdSmiError as exc:
+        raise subprocess.SubprocessError(str(exc)) from exc
+
+
+def rocm_smi_gpu_count() -> int:
+    """Distinct GPU indices ``rocm-smi --showid`` lists (it prints several ``GPU[<index>]`` lines per device); on a host
+    that has ``amd-smi`` and no ``rocm-smi`` (the vLLM ROCm 10.1 image), the cards ``amd-smi list`` shows.
+
+    Raises:
+        subprocess.CalledProcessError: ``rocm-smi`` exited non-zero.
+        subprocess.SubprocessError: ``amd-smi`` failed.
+        OSError, subprocess.TimeoutExpired: neither tool could run.
+    """
+    import shutil
+    import subprocess
+
+    if shutil.which("rocm-smi") is None and shutil.which("amd-smi") is not None:
+        return _amd_smi_gpu_count()
     proc = subprocess.run(["rocm-smi", "--showid"], capture_output=True, text=True, timeout=5)
     if proc.returncode != 0:
         raise subprocess.CalledProcessError(proc.returncode, "rocm-smi")
@@ -168,8 +189,8 @@ def rocm_smi_gpu_count() -> int:
 
 
 def detect_gpu_count() -> int:
-    """How many GPUs this process sees: its masks' :func:`effective_devices`, else ``rocm-smi``; 0 when nothing can
-    be probed."""
+    """How many GPUs this process sees: its masks' :func:`effective_devices`, else the SMI tool's count
+    (:func:`rocm_smi_gpu_count`); 0 when nothing can be probed."""
     devices = effective_devices(os.environ)
     if devices is not None:
         return len(devices)
