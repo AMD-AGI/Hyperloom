@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from hyperloom_common.coerce import dict_rows, first_str
-from hyperloom.inference_optimizer import framework_registry
+from hyperloom.frameworks import framework_registry
 from hyperloom.inference_optimizer.roofline_ceiling import (
     ComputeTarget,
     DecodeShape,

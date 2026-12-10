@@ -49,8 +49,8 @@ from inference_suite import (
 )
 from inference_suite.contracts import BaseLaunch, BaseLaunchError, LaunchModel, SourceKind, Topology, Workload
 
-from ..framework_paths import operator_benchmark_script
-from ..framework_registry import is_scriptable
+from hyperloom.frameworks.framework_paths import operator_benchmark_script
+from hyperloom.frameworks.framework_registry import is_scriptable
 from hyperloom.model_facts.model_config_utils import load_model_config_dict
 from ..session.base_launch import write_base_launch
 

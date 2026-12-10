@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
-from hyperloom.inference_optimizer.framework_registry import session_framework
+from hyperloom.frameworks.framework_registry import session_framework
 from . import geak_rebench as _geak_rebench, machine_state as _phase_state
 from .kernel_round_budget import rebench_round_sec
 from hyperloom_common.env import env_float, env_int

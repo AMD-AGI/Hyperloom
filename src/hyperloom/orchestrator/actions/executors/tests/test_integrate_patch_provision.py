@@ -400,7 +400,7 @@ def test_accepted_runtime_records_only_when_provision_succeeded(tmp_path):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", ["kept", "advanced"])
 async def test_an_accepted_runtime_survives_rearm_as_the_session_framework_tree(monkeypatch, tmp_path, status):
-    from hyperloom.inference_optimizer.framework_paths import resolve_session_framework_root
+    from hyperloom.frameworks.framework_paths import resolve_session_framework_root
     from hyperloom.orchestrator.state.shared_state import SharedState
 
     checkout = tmp_path / "attempt-src"

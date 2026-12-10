@@ -22,7 +22,7 @@ from hyperloom.common.codex_session import (
     DEFAULT_CODEX_SANDBOX_MODE,
 )
 from hyperloom.orchestrator.actions.executors import _kernel_agent_tool as tool
-from hyperloom.inference_optimizer.framework_paths import resolve_known_source_prefixes
+from hyperloom.frameworks.framework_paths import resolve_known_source_prefixes
 from hyperloom.orchestrator.kernel import request_handlers as krh
 from hyperloom.orchestrator.kernel import lane_budget
 from hyperloom_common.llm.llm_config import (

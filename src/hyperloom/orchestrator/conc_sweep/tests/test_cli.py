@@ -109,7 +109,7 @@ def test_a_sweep_of_a_session_that_archived_no_card_reads_this_machines(
 def test_the_command_serves_the_framework_its_session_recorded(
     session_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from hyperloom.inference_optimizer.framework_registry import session_framework
+    from hyperloom.frameworks.framework_registry import session_framework
 
     served: list[str] = []
 

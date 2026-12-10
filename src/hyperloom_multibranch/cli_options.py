@@ -14,7 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from hyperloom.common.model_paths import resolve_serving_model_path
-from hyperloom.inference_optimizer.framework_registry import is_scriptable, is_supported, model_name_env
+from hyperloom.frameworks.framework_registry import is_scriptable, is_supported, model_name_env
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_EP, DEFAULT_ISL, DEFAULT_OSL

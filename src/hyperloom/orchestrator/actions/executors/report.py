@@ -325,7 +325,7 @@ def _build_summary_dict(
 def _format_throughput_section(summary: dict[str, Any]) -> list[str]:
     # Per-framework primary metric: serving reports throughput (tok/s), scriptable xDiT reports per-image latency
     # (e2el_mean_ms).
-    from hyperloom.inference_optimizer import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     cb = summary.get("current_best") or {}
     fw = summary.get("framework")

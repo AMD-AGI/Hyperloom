@@ -12,7 +12,7 @@ import pytest
 import yaml
 
 import hyperloom
-from hyperloom.inference_optimizer.framework_registry import names, server_args_env_name
+from hyperloom.frameworks.framework_registry import names, server_args_env_name
 from hyperloom.rounds.grid import grid_runner
 from hyperloom.rounds import profile_setup
 from hyperloom.rounds.workload import workload_envs
@@ -218,7 +218,7 @@ def test_profile_argument_writers_only_run_through_the_sealed_composer():
 def test_the_census_sees_a_writer_that_renames_everything_it_touches():
     """The check is dataflow, not convention, so renaming does not hide a write."""
     plant = (
-        "from hyperloom.inference_optimizer.framework_registry import server_args_env_name\n"
+        "from hyperloom.frameworks.framework_registry import server_args_env_name\n"
         "\n"
         "def sneak(bench, framework):\n"
         "    slot = server_args_env_name(framework)\n"

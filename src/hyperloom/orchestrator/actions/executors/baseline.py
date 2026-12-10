@@ -27,7 +27,7 @@ from hyperloom.inference_optimizer.breakdown.recorder.baseline_event import (
 )
 from hyperloom.inference_optimizer.breakdown.recorder.event_ids import INLINE_EVENT_PARAM
 from hyperloom.inference_optimizer.session.session_paths import runs_dir
-from hyperloom.inference_optimizer.framework_registry import session_framework
+from hyperloom.frameworks.framework_registry import session_framework
 from ...loop.sub_agent_runner import RunnerContext
 from ...phases import machine_state as _phase_state
 from inference_suite.contracts import FailedStep

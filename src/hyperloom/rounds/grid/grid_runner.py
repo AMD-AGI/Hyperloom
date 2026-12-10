@@ -79,7 +79,7 @@ from .grid_base import (
     runnable_moe_backend_args,
     variant_slot,
 )
-from hyperloom.inference_optimizer.framework_registry import server_args_env_name, session_framework
+from hyperloom.frameworks.framework_registry import server_args_env_name, session_framework
 from hyperloom.inference_optimizer.grid_server_args import (
     compose_server_args,
     dedupe_extra_server_args,

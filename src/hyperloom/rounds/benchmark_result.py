@@ -64,7 +64,7 @@ def _add_agentx_timeline_fields(measurement: dict[str, Any], workspace: Path | N
 
 def _is_scriptable_measurement(result: dict[str, Any]) -> bool:
     """Return whether a measurement came from a scriptable (server-less) run."""
-    from hyperloom.inference_optimizer import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     if str(result.get("workload_kind") or "").strip().lower() == framework_registry.SCRIPTABLE:
         return True

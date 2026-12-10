@@ -46,7 +46,7 @@ from hyperloom.common.outside_facts import (
 )
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.contracts.recipe import RecipeError
-from hyperloom.inference_optimizer import framework_registry
+from hyperloom.frameworks import framework_registry
 from hyperloom_common.fs_utils import file_sha256
 from inference_suite.argv import option_occurrences
 

@@ -110,7 +110,7 @@ Artefact paths emitted by agents must resolve under the **session dir**;
 PolicyGate enforces that. `source_file` and `framework_source_root` are exempt —
 they name framework source, which lives outside the session dir by construction,
 and where a patch may land is decided when `integrate_patch` applies it.
-`hyperloom.inference_optimizer.framework_paths.resolve_framework_tree` names the tree a
+`hyperloom.frameworks.framework_paths.resolve_framework_tree` names the tree a
 session optimises and `resolve_kernel_search_roots` the trees worth searching;
 `$INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS` (colon-separated) supplements the
 latter and is auto-probed by

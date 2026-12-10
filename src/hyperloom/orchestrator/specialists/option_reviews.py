@@ -5,7 +5,7 @@
 server it built.
 
 Such a session keeps what its server's own ``--help`` prints, with the options its base launch leaves unset
-(:func:`~hyperloom.inference_optimizer.native_builds.server_options`). A research specialist is asked for one verdict
+(:func:`~hyperloom.frameworks.native_builds.server_options`). A research specialist is asked for one verdict
 on each of those (``options_review`` in its done file), so that an option it does not propose is one it looked at, not
 one it never read. What it returns is held against the list: the result's notes say whether the review covers it, and
 one that does not is said at WARNING. The proposals are admitted either way.
@@ -18,7 +18,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from hyperloom.inference_optimizer.native_builds import OptionVerdict, server_options
+from hyperloom.frameworks.native_builds import OptionVerdict, server_options
 from hyperloom.common.workspace import session_dir
 
 from .profile import MODE_RESEARCH

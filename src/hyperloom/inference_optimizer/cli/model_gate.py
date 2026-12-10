@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .. import framework_registry
+from hyperloom.frameworks import framework_registry
 from ...common.model_paths import resolve_local_model_dir
 from ..session import sbd_v6
 from hyperloom_common.timeutil import now_iso

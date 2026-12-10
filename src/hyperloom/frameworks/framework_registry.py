@@ -140,7 +140,7 @@ def session_framework() -> str:
     framework = os.environ.get(SESSION_FRAMEWORK_ENV, "").strip().lower()
     if not framework:
         raise RuntimeError(
-            f"{SESSION_FRAMEWORK_ENV} is not set: the session's framework is settled by `hyperloom optimize` and "
+            f"{SESSION_FRAMEWORK_ENV} is not set: the session's framework is settled when the session starts and "
             f"exported to the processes it starts; set {SESSION_FRAMEWORK_ENV} to run this outside one"
         )
     return framework

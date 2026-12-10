@@ -18,7 +18,7 @@ from hyperloom_common.io import SHARED, JsonFormat, atomic_write_json
 from hyperloom.common import workspace
 from hyperloom.inference_optimizer.session import session_paths as session_layout
 from hyperloom.inference_optimizer.session.session_paths import BRINGUP_SEGMENT
-from hyperloom.inference_optimizer.framework_paths import resolve_kernel_search_roots
+from hyperloom.frameworks.framework_paths import resolve_kernel_search_roots
 
 #: Seconds allowed for the commit probe run against a candidate tree.
 _GIT_TIMEOUT_SEC = 10.0

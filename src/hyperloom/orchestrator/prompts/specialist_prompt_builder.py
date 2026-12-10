@@ -20,7 +20,7 @@ from typing import Any
 
 from hyperloom_common.coerce import first_text
 from hyperloom.common.prompt_safety import defang_prompt_structure
-from hyperloom.inference_optimizer.framework_registry import python_package
+from hyperloom.frameworks.framework_registry import python_package
 from .native_server_blocks import carries_timing_lines, native_server_blocks
 from .roofline_evidence_section import roofline_evidence_section
 from .proposal_schemas import (
@@ -463,7 +463,7 @@ def _section_mandate(inp: SpecialistPromptInputs) -> list[str]:
 
 def _mandate_run_status(inp: SpecialistPromptInputs) -> list[str]:
     """Render §0's read-only run status; empty until a baseline or a KEEP threshold exists."""
-    from hyperloom.inference_optimizer.framework_registry import format_primary_metric
+    from hyperloom.frameworks.framework_registry import format_primary_metric
 
     if not (inp.baseline_tput > 0 or inp.keep_threshold_pct > 0):
         return []

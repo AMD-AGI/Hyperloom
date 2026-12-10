@@ -36,13 +36,13 @@ from hyperloom.common.workload_defaults import (
     DEFAULT_PRECISION,
 )
 from ..session.paths import _SESSION_SKELETON
-from ..framework_paths import resolve_session_framework_root
+from hyperloom.frameworks.framework_paths import resolve_session_framework_root
 from ..session.base_launch import shared_state_fields
 from .base_launch import resolve_base_launch
 from .executors import _build_specialist_executor, _register_executors
 from .model_gate import _load_model_arch, _load_model_config_tags
 from hyperloom.model_facts.model_config_utils import summarize_model_config
-from ..native_builds import NativeBuildsRefused, record_server_options, start_candidate_builds
+from hyperloom.frameworks.native_builds import NativeBuildsRefused, record_server_options, start_candidate_builds
 from inference_suite import FrameworkProbeError
 
 if TYPE_CHECKING:
@@ -114,7 +114,7 @@ def seed_grading(framework: str, benchmark_mode: str) -> dict[str, Any]:
         parse_intvty_noise_pct,
     )
 
-    from .. import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     on_intvty = intvty_serving_grading_enabled(
         scriptable=framework_registry.is_scriptable(framework),
@@ -174,7 +174,7 @@ def latency_budget_scope_error(framework: str | None, requested_ms: float | None
     serving sessions already REVERT that trade on interactivity, and the fixed ISL/OSL serving mode takes no new
     capability, so the budget is refused there rather than silently doing nothing.
     """
-    from .. import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     if requested_ms is None or framework_registry.is_scriptable(framework):
         return ""
@@ -241,7 +241,7 @@ def power_budget_unmeasurable_error(
     """
     if not (total_w and float(total_w) > 0) and not per_gpu_w:
         return ""
-    from .. import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     if framework_registry.is_scriptable(framework):
         return (
@@ -848,7 +848,7 @@ def _print_final_summary(
     print(f"  stop_reason          : {stop_reason}")
     print(f"  session_id           : {state.session_id}")
     print(f"  model                : {state.model_name}")
-    from .. import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     print(
         f"  baseline             : {framework_registry.format_primary_metric(getattr(state, 'framework', ''), state.baseline_tput)}"

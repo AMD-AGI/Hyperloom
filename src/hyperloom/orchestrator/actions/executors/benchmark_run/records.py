@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterator, Mapping, NamedTuple
 
-from hyperloom.inference_optimizer.framework_registry import session_framework
+from hyperloom.frameworks.framework_registry import session_framework
 from hyperloom.rounds.stop_attribution import StoppedByTheRun
 from hyperloom.rounds.accuracy_gate import ACCURACY_DEFINITION_DIGEST_KEY, EVAL_DEFINITION_DIGEST_KEY
 from hyperloom.rounds.serving.server_argv import ConfigUnreadable, config_point
@@ -45,7 +45,7 @@ def _config_framework(config_path: Path | str) -> str:
 
 def _watchdog_server_log_path(output_dir: Path, framework: str) -> str | None:
     """``server.log`` path for the subprocess watchdogs, or None when server-less."""
-    from hyperloom.inference_optimizer import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     if framework_registry.is_scriptable(framework):
         return None

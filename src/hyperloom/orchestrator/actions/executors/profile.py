@@ -18,8 +18,8 @@ from hyperloom_common.io import atomic_write_json, safe_size
 from hyperloom.common.profile_args import sanitize_profile_server_args as _sanitize_profile_server_args
 from hyperloom_common.timeutil import now_iso
 from hyperloom.inference_optimizer.session.paths import asset_root
-from hyperloom.inference_optimizer import framework_registry
-from hyperloom.inference_optimizer.framework_registry import session_framework
+from hyperloom.frameworks import framework_registry
+from hyperloom.frameworks.framework_registry import session_framework
 from hyperloom.rounds.benchmark_result import round_succeeded
 from hyperloom.rounds.profile_setup import profile_writes_graph_captures
 from inference_suite.contracts import RunLayout
@@ -418,7 +418,7 @@ def _validate_trace_structure(
     framework = str(framework or session_framework())
     # Scriptable image frameworks (xDiT diffusion) produce a plain torch-profiler trace, so checks 1-3
     # (LLM/serving-specific) would emit spurious warnings; only check 4 (zero_ops) is meaningful and always runs.
-    from hyperloom.inference_optimizer import framework_registry as _fw_reg
+    from hyperloom.frameworks import framework_registry as _fw_reg
 
     scriptable = _fw_reg.is_scriptable(framework)
     capture_files: list[Path] = []
@@ -697,7 +697,7 @@ class ProfileExecutor(BenchmarkRunExecutor):
             log.warning("profile_executor: cannot create host-probe dir %s: %s", probe_dir, exc)
             return {}
 
-        from hyperloom.inference_optimizer.framework_paths import resolve_kernel_search_roots
+        from hyperloom.frameworks.framework_paths import resolve_kernel_search_roots
 
         return _evidence.build_probe_env(
             probe_dir=probe_dir,

@@ -16,7 +16,7 @@ from hyperloom.common.perf_metric import agentx_active, constraint_fields
 from hyperloom.inference_optimizer.grid_server_args import compose_server_args
 from hyperloom.rounds.workload.workload_envs import prepare_grid_benchmark_config
 
-from hyperloom.inference_optimizer.framework_registry import session_framework
+from hyperloom.frameworks.framework_registry import session_framework
 from ....bringup import write_boot_observation
 from ....state.workload_shape import session_workload_shape
 from hyperloom.rounds.accuracy_gate import (

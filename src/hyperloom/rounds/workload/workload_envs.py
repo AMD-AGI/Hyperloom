@@ -61,7 +61,7 @@ from hyperloom.common.workload_defaults import (
 )
 from hyperloom.inference_optimizer.session.paths import asset_root
 from hyperloom.common.workspace import session_dir
-from hyperloom.inference_optimizer.framework_paths import ENV_FLYDSL_EXTRA_SOURCE_DIRS, flydsl_extra_source_dirs
+from hyperloom.frameworks.framework_paths import ENV_FLYDSL_EXTRA_SOURCE_DIRS, flydsl_extra_source_dirs
 from hyperloom.inference_optimizer.grid_server_args import (
     WorkloadTokenWindow,
     dedup_vllm_server_args,
@@ -74,8 +74,8 @@ from hyperloom.inference_optimizer.grid_server_args import remove_moe_runner_bac
 from hyperloom.inference_optimizer.grid_server_args import validate_server_args_shell_safe
 from inference_suite.argv import compact_json_server_args, remove_server_args
 from inference_suite import read_prompts
-from hyperloom.inference_optimizer import framework_registry
-from hyperloom.inference_optimizer.framework_registry import server_args_env_name
+from hyperloom.frameworks import framework_registry
+from hyperloom.frameworks.framework_registry import server_args_env_name
 from hyperloom.orchestrator.state.base_launch import ServerBase, session_cards, session_server_base
 from hyperloom.rounds.failure_evidence import YAML_BUILD_ERROR
 from ..gpu.gpu_pin import pin_rocr_visible_devices
@@ -315,7 +315,7 @@ def _refuse_framework_script_mismatch(bench: dict[str, Any]) -> None:
     # custom/non-prefixed scripts are not falsely rejected.
     _script = str(bench.get("benchmark_script") or "").lower()
     _fw = str(bench.get("framework") or "").lower()
-    from hyperloom.inference_optimizer import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     _known_fw = framework_registry.names()
     if _script and _fw in _known_fw:
@@ -397,7 +397,7 @@ def _sent_dataset(bench: Mapping[str, Any]) -> str:
 
 
 def _shape_request_window(bench: dict[str, Any], profile_osl: int) -> _RequestWindow:
-    from hyperloom.inference_optimizer import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     envs = bench["envs"]
     # Last-resort fallbacks, resolved from the CLI workload defaults so the

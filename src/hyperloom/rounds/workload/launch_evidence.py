@@ -23,7 +23,7 @@ from hyperloom.common.launch_log_evidence import (
     observed_server_identity_from_log,
     operand_digest,
 )
-from hyperloom.inference_optimizer.framework_registry import server_args_env_name
+from hyperloom.frameworks.framework_registry import server_args_env_name
 from hyperloom.rounds.runtime_findings import persist_runtime_findings, scan_server_log
 from .framework_runtime import VLLM_SOURCE_ROOT_ENVS
 

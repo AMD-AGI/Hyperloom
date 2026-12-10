@@ -30,7 +30,7 @@ from hyperloom.orchestrator.trace_analysis import _capture_shapes as capture_sha
 from hyperloom.orchestrator.trace_analysis.tracelens import _idle_gate as idle_gate
 from hyperloom.orchestrator.trace_analysis.tracelens import _task_group_contract as task_group_contract
 from hyperloom.orchestrator.trace_analysis.tracelens import tracelens_skill_runner as tlr
-from hyperloom.inference_optimizer.framework_registry import tracelens_analysis_mode
+from hyperloom.frameworks.framework_registry import tracelens_analysis_mode
 
 
 def _skill_request(tmp_path: Path, output_dir: Path, **fields: object) -> tlr.TraceLensSkillRequest:

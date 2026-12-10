@@ -11,7 +11,7 @@ import pytest
 import yaml
 
 from hyperloom.common.benchmark_config import BenchmarkPoint
-from hyperloom.inference_optimizer.framework_registry import is_scriptable, shipped_config_name
+from hyperloom.frameworks.framework_registry import is_scriptable, shipped_config_name
 from hyperloom.inference_optimizer.session.paths import asset_root
 from hyperloom.rounds.suite.config import scriptable_workload
 

@@ -14,7 +14,7 @@ from typing import Any
 import yaml
 
 from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_point
-from hyperloom.inference_optimizer.framework_registry import expert_parallel_flag, server_args_env_name
+from hyperloom.frameworks.framework_registry import expert_parallel_flag, server_args_env_name
 
 from hyperloom.inference_optimizer.grid_server_args import merge_server_args
 from hyperloom.inference_optimizer.grid_server_args import validate_server_args_shell_safe

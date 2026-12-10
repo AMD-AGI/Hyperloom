@@ -61,8 +61,8 @@ from hyperloom.common.outside_facts import (
     ENV_RUN_EVAL,
     ENV_TP,
 )
-from hyperloom.inference_optimizer.framework_paths import KERNEL_LIBRARY_PACKAGES
-from hyperloom.inference_optimizer.framework_registry import extra_args_env, shipped_config_name
+from hyperloom.frameworks.framework_paths import KERNEL_LIBRARY_PACKAGES
+from hyperloom.frameworks.framework_registry import extra_args_env, shipped_config_name
 from hyperloom.inference_optimizer.session.paths import asset_root
 from inference_suite.argv import (
     argv_flag_occurrences,

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from hyperloom_common import gpu_card
 
-from .. import framework_registry
+from hyperloom.frameworks import framework_registry
 from ...common.model_paths import resolve_local_model_dir
 from hyperloom.model_facts.model_config_utils import (
     load_model_config_dict,

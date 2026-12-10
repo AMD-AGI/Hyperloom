@@ -14,7 +14,7 @@ import yaml
 
 from hyperloom_common.child_env import OPERATOR_EXTRA_ENV_VAR
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
-from hyperloom.inference_optimizer.framework_registry import server_args_env_name
+from hyperloom.frameworks.framework_registry import server_args_env_name
 from hyperloom.rounds.suite.config import scriptable_workload
 from hyperloom.rounds.workload import workload_envs as we
 from hyperloom.orchestrator.state.base_launch import ServerBase

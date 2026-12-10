@@ -11,14 +11,14 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom_common.fs_utils import read_text_nofollow
-from hyperloom.inference_optimizer.framework_paths import (
+from hyperloom.frameworks.framework_paths import (
     framework_apply_tree,
     resolve_framework_tree,
     resolve_kernel_search_roots,
     resolve_session_framework_root,
 )
 
-from hyperloom.inference_optimizer.framework_registry import session_framework
+from hyperloom.frameworks.framework_registry import session_framework
 from ....specialists.patch_safety import resolve_patch_apply_root
 
 log = logging.getLogger(__name__)

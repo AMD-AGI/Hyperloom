@@ -26,7 +26,7 @@ import subprocess  # nosec B404 - local interpreter probe, argv-only, no shell.
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
-from hyperloom.inference_optimizer.framework_registry import session_framework
+from hyperloom.frameworks.framework_registry import session_framework
 from hyperloom_common.child_env import without_credentials
 
 log = logging.getLogger(__name__)

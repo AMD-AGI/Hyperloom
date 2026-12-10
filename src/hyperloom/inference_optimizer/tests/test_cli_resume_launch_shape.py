@@ -635,7 +635,7 @@ def test_a_resume_keeps_its_recorded_framework_root_over_a_stale_export(
         _apply_operator_supplied_paths,
         _restore_operator_supplied_paths_from_state,
     )
-    from hyperloom.inference_optimizer.framework_paths import resolve_session_framework_root
+    from hyperloom.frameworks.framework_paths import resolve_session_framework_root
 
     recorded, stale = tmp_path / "recorded", tmp_path / "stale"
     recorded.mkdir()

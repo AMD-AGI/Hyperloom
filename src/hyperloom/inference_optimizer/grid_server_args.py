@@ -16,7 +16,7 @@ from hyperloom_common.coerce import optional_positive_int
 from inference_suite import argv as _argv
 from inference_suite.contracts import RunnerOwned
 from hyperloom.common.failure_signature import SERVE_FLAG
-from hyperloom.inference_optimizer.framework_registry import server_args_env_name
+from hyperloom.frameworks.framework_registry import server_args_env_name
 
 
 log = logging.getLogger(__name__)

@@ -31,7 +31,7 @@ from unittest import mock
 import pytest
 
 from hyperloom.common import env_safety
-from hyperloom.inference_optimizer import framework_registry
+from hyperloom.frameworks import framework_registry
 from hyperloom.common.preflight import preflight_env
 
 from ._kernel_tools_harness import RUNTIME_ENV_SH, packaged_assets

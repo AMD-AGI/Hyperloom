@@ -6,7 +6,7 @@ making a build the one every later round runs.
 
 The builds themselves are the measurement layer's (:mod:`hyperloom.measure.runner.native.session_builds`); this module
 declares what an integration needs of them, so the entry point that opens a session hands them in
-(:func:`~hyperloom.inference_optimizer.native_builds.start_candidate_builds`).
+(:func:`~hyperloom.frameworks.native_builds.start_candidate_builds`).
 """
 
 from __future__ import annotations

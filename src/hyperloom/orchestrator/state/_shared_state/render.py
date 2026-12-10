@@ -214,7 +214,7 @@ class _RenderMixin:
             )
         else:
             geak_pending_tag = ""
-        from hyperloom.inference_optimizer import framework_registry
+        from hyperloom.frameworks import framework_registry
         from ...kernel import kernel_decisions
 
         lines = [
@@ -235,7 +235,7 @@ class _RenderMixin:
         """Render the ``current_best`` one-liner for the mission summary."""
         if not self.current_best:
             return "(none)"
-        from hyperloom.inference_optimizer import framework_registry
+        from hyperloom.frameworks import framework_registry
 
         cb_tput = self.current_best.get("tput")
         perf = (

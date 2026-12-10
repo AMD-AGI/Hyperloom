@@ -29,7 +29,7 @@ from hyperloom.common.perf_metric import (
     is_agentx_mode,
     prompt_dataset_session,
 )
-from hyperloom.inference_optimizer.framework_registry import is_scriptable, native_component
+from hyperloom.frameworks.framework_registry import is_scriptable, native_component
 from hyperloom.inference_optimizer.grid_server_args import (
     merge_server_args,
     server_args_delta,

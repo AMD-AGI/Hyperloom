@@ -80,7 +80,7 @@ class _RooflineStateMixin:
 
     def _roofline_throughput_unit(self) -> str:
         """Return the throughput unit for roofline snapshots of this workload."""
-        from hyperloom.inference_optimizer import framework_registry
+        from hyperloom.frameworks import framework_registry
 
         framework = str(getattr(self, "framework", "") or "").strip().lower()
         return framework_registry.throughput_unit(framework)

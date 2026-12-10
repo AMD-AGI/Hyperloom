@@ -39,7 +39,7 @@ from hyperloom.common.outside_facts import (
 )
 from hyperloom.contracts.measurement import AttachmentRef, TestKind, TestRequest
 from hyperloom.contracts.recipe import LaunchConfig, Recipe, RecipeError
-from hyperloom.inference_optimizer import framework_registry
+from hyperloom.frameworks import framework_registry
 from hyperloom.inference_optimizer.grid_server_args import merge_server_args
 from hyperloom.measure.accuracy import QUALITY_REFERENCE_FILE
 from hyperloom.measure.compile import CompiledEnvironment, EnvironmentCompiler, attachment_placeholder

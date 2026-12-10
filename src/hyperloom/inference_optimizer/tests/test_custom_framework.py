@@ -373,7 +373,7 @@ class TestLaunchValidation:
     def test_the_flag_outranks_a_stale_export(self, monkeypatch, tmp_path, stale_env):
         """The tree the session patches is the one the flag names, whatever alias a stale export used."""
         from hyperloom.inference_optimizer.cli.session_setup import _apply_operator_supplied_paths
-        from hyperloom.inference_optimizer.framework_paths import (
+        from hyperloom.frameworks.framework_paths import (
             resolve_framework_tree,
             resolve_session_framework_root,
         )
