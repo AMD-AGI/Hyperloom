@@ -630,6 +630,25 @@ variable, artifact, persisted key or log message changes.
   | `failure_evidence` (was under `hyperloom.orchestrator.state`) | same name |
   | `runtime_findings` (was under `hyperloom.orchestrator.measurement`) | same name |
   | `parse_aiter_shape_lookups`, `parse_aiter_shape_lookups_for_tables`, `parse_aiter_consulted_tables` (were in `hyperloom.orchestrator.kernel.gemm_shape_coverage`) | `aiter_shape_lookups` |
+  | `runtime_environment` (was under `hyperloom.inference_optimizer`) | same name |
+  | `agentx.preflight`, `agentx.report` (were under `hyperloom.inference_optimizer`) | `workload.agentx_preflight`, `workload.agentx_report` |
+  | `trace.task_progress` (was under `hyperloom.inference_optimizer`) | `task_progress` |
+
+* `ARGV_INVALID` and `HOST_GPUS_UNAVAILABLE` are defined in
+  `hyperloom.common.failure_signature`;
+  `hyperloom.inference_optimizer.breakdown.stop_reasons` still exports both.
+* The build runtime `hyperloom.orchestrator.enablement.runtime` (`adapters`,
+  `build_actions`, `build_utils`, `stack_actions`, `targeted_build`) is
+  `hyperloom.build_runtime`, with the same module names. Its log lines name
+  the logger `hyperloom.build_runtime.<module>`, and a detached targeted build
+  runs as `python -m hyperloom.build_runtime.targeted_build`: change a log
+  filter or a process match that names the old path.
+* The shipped baseline and profile configurations moved from
+  `hyperloom/inference_optimizer/assets/configs/` to `hyperloom/rounds/configs/`,
+  in the wheel as in a source checkout, with the same file names. Change a
+  script or a document that names one by path;
+  `hyperloom.rounds.shipped_configs.shipped_config(kind, framework)` returns
+  the path of one.
 
 * The renderers of a point (`materialize_config_with_envs`,
   `prepare_grid_benchmark_config`, `materialize_benchmark_config` in
@@ -638,6 +657,19 @@ variable, artifact, persisted key or log message changes.
   (`MaterializeOptions(shape=WorkloadShape(...))`), and
   `hyperloom.measure.points.default_canonical` is passed `shape` with its other
   rendering arguments.
+
+### Required: `INFERENCE_OPTIMIZER_ASSET_ROOT` no longer selects the baseline and profile configurations
+
+A round is rendered from the configurations the package ships
+(`hyperloom/rounds/configs/baseline_<framework>.yaml` and
+`profile_<framework>.yaml`). With `INFERENCE_OPTIMIZER_ASSET_ROOT` set, 1.2.1
+read them from `$INFERENCE_OPTIMIZER_ASSET_ROOT/assets/configs/` instead; the
+variable is no longer read for them, so a run that relied on edited copies
+there measures the shipped configuration without a warning.
+
+To run `hyperloom optimize` on a point of your own, pass its YAML with
+`--benchmark-config`, and remove `assets/configs/` from the asset root. The
+variable still selects the agent prompts and the host probe.
 
 ### Recommended: drop `HYPERLOOM_SHORT_PROMPTS`; the short-prompt consistency check is removed
 

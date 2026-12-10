@@ -862,6 +862,12 @@ it.
   `hyperloom.orchestrator.actions.executors._<module>`, and out-of-tree Python
   must import its modules from `hyperloom.rounds`. See
   [Upgrade](reference/upgrade.md).
+- **`INFERENCE_OPTIMIZER_ASSET_ROOT` no longer selects the baseline and
+  profile configurations.** A round is rendered from the configurations the
+  package ships, now under `hyperloom/rounds/configs/`; pass a point of your
+  own with `--benchmark-config`. The build runtime is `hyperloom.build_runtime`
+  (was `hyperloom.orchestrator.enablement.runtime`). See
+  [Upgrade](reference/upgrade.md).
 
 ## Hyperloom 1.2.1 release
 
