@@ -15,8 +15,7 @@ every rank has ended all the weight loads the launch runs (SGLang logs
 the target's, then each draft runner's), or until the server is ready when it
 never says so, as vLLM does not (it logs its load time from one rank only)
 (`hyperloom_common.weight_prefetch`). The number of loads comes from the
-launch's flags (every spelling argparse accepts, prefixes such as
-`--speculative-algo` included) and, for `EAGLE` and `NEXTN`, the checkpoint's
+launch's flags and, for `EAGLE` and `NEXTN`, the checkpoint's
 `config.json`: one without `--speculative-algorithm` or with `NONE`, `NGRAM` or `UNO`, which build no draft runner; two with `EAGLE`,
 `NEXTN`, `EAGLE3`, `STANDALONE` or `DSPARK` (whatever its
 `--speculative-dspark-block-size`), so the reads go on until the draft is

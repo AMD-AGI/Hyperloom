@@ -131,8 +131,11 @@ the installed framework:
   assumed_not_held`.
 - **Flags.** The composed launch is parsed by the installed framework's own argument
   parser, after every patch on the server's path has taken effect. A flag the parser
-  does not know is refused, never dropped (`flag_unknown`). A candidate's flag fails
-  the candidate; a flag from the base or the operator stops the session.
+  does not know is refused, never dropped (`flag_unknown`). A flag the parser would
+  take only as a prefix of an option (`--por` for `--port`) is refused the same way,
+  naming the option to spell in full; SGLang's `--tp` is the one prefix that passes.
+  A candidate's flag fails the candidate; a flag from the base or the operator stops
+  the session.
 - **Import roots.** The same probe records, under `framework.import_roots` in
   `launch.json`, the directory the interpreter imports the framework package from,
   and each package the server config names in `import_packages` that it can import.
