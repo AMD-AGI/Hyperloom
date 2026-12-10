@@ -42,6 +42,9 @@ def test_a_credential_name_is_one(name):
         "GIT_AUTHOR_NAME",
         "HYPERLOOM_SETUP_ENV_AUTHORITATIVE",
         "NODE_TLS_REJECT_UNAUTHORIZED",
+        "HIPDNN_TOKEN_MAJOR_GQA_WMMA",
+        "HIPDNN_TOKEN_MAJOR_GQA_DECODE_VEC",
+        "HIPDNN_TOKEN_MAJOR_GQA_DECODE_VEC_BPC",
     ],
 )
 def test_a_tuning_knob_is_not_a_credential(name):

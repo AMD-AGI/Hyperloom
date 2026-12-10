@@ -148,6 +148,7 @@ def test_render_redacts_secret_shaped_envs():
                 "AWS_SECRET_ACCESS_KEY": "aws_realsecret",
                 "VLLM_ROCM_USE_AITER": "1",
                 "SGLANG_SIMULATE_ACC_TOKEN_MODE": "1",
+                "HIPDNN_TOKEN_MAJOR_GQA_WMMA": "1",
             },
         ),
     )
@@ -156,6 +157,7 @@ def test_render_redacts_secret_shaped_envs():
     assert "# export AWS_SECRET_ACCESS_KEY=<redacted; supply manually>" in text
     assert "export VLLM_ROCM_USE_AITER=1" in text
     assert "export SGLANG_SIMULATE_ACC_TOKEN_MODE=1" in text.splitlines()
+    assert "export HIPDNN_TOKEN_MAJOR_GQA_WMMA=1" in text.splitlines()
 
 
 def test_launch_controls_may_unset_a_token_named_knob():
