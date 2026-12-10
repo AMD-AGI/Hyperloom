@@ -21,7 +21,7 @@ from hyperloom.inference_optimizer.session.optimization_journal import classify_
 from hyperloom.orchestrator.lever import lever_kind_for_task
 
 from ..launch_controls import LAUNCH_CONTROL_KEYS, kept_launch_controls
-from ..measurement.runtime_findings import KEEP_REASON_CORRECTNESS_FIX
+from hyperloom.rounds.runtime_findings import KEEP_REASON_CORRECTNESS_FIX
 from ..source_snapshot import report_missing_source_snapshot
 from ..state.shared_state import resolve_graded_comparison
 from typing import TYPE_CHECKING
