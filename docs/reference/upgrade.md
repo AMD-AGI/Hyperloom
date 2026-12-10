@@ -873,6 +873,39 @@ To run `hyperloom optimize` on a point of your own, pass its YAML with
 `--benchmark-config`, and remove `assets/configs/` from the asset root. The
 variable still selects the agent prompts and the host probe.
 
+### Recommended: the agent runtime is `hyperloom.agent_runtime`
+
+The modules that start an agent CLI in its isolation, watch it and reap it
+moved from `hyperloom.orchestrator.specialists` to `hyperloom.agent_runtime`.
+The prompt text both specialist prompt builders share (the native discovery
+section and the shell-kill rule) moved to `hyperloom.specialist_prompts`.
+No flag, environment variable, artifact, persisted key, exit code or log
+message changes.
+
+* A log line of one of these modules names the logger
+  `hyperloom.agent_runtime.<module>` instead of
+  `hyperloom.orchestrator.specialists.<module>`: change a log filter that
+  matches the old names.
+* Out-of-tree Python that imports one of these modules fails with
+  `ModuleNotFoundError`. Import each name from its new module:
+
+  | 1.2.1 module | Now |
+  |---|---|
+  | `hyperloom.orchestrator.specialists.agent_backend`, `agent_cli_config`, `agent_runner`, `dsh_launch`, `launch_env`, `mcp_config`, `model_dirs`, `reap_watch`, `resources`, `sandbox_network` | the same names under `hyperloom.agent_runtime` |
+  | `hyperloom.orchestrator.prompts.native_discovery` | `hyperloom.specialist_prompts.native_discovery` |
+  | `BASH_KILL_SAFETY_PREAMBLE` in `hyperloom.orchestrator.prompts.specialist_prompt_builder` | `hyperloom.specialist_prompts.prompt_rules` |
+  | `ReapKillUnconfirmed` in `hyperloom.orchestrator.specialists.subprocess_`, `ExecutionCleanupUnconfirmed` in `hyperloom.orchestrator.loop.sub_agent_runner`, `UNBOUNDED_REAP_CAP_SEC` in `hyperloom.orchestrator.specialists.subprocess_types` | `hyperloom.agent_runtime.reap` |
+  | `RESOURCES_RELATIVE_PATH`, `SPECIALIST_RECORD_KIND`, `CONTAINER_RECORD_KIND` in `hyperloom.inference_optimizer.session.session_paths` | `hyperloom.agent_runtime.resources` |
+  | `session_reads` in `hyperloom.orchestrator.specialists.model_dirs` | `hyperloom.orchestrator.specialists.session_reads` |
+
+* The names other packages used lost their leading underscore:
+  `build_specialist_env` (no longer re-exported by `agent_runner`),
+  `codex_mcp_config`, `write_private_codex_config`,
+  `codex_provider_resolver_overlay`, `launch_env.point_into_sandbox` and
+  `dsh_launch.prepare_home`. The reap loop and the tree kill are
+  `hyperloom.agent_runtime.reap.reap` and `kill_tree_of`, with the poll
+  interval and quiet window in a `ReapPolicy`.
+
 ### Recommended: drop `HYPERLOOM_SHORT_PROMPTS`; the short-prompt consistency check is removed
 
 No test runs the short-prompt check any more. What it wrote is gone, and
