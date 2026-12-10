@@ -6,7 +6,7 @@ session's frozen base launch, the one multi-branch (MB) measures every change on
 (InferenceX, then the framework's cookbook) or `--reference-script`; no flag is needed:
 
 ```bash
-hyperloom-multibranch run ... --autonomous-agent <agent> --agent-pack <pack>
+hyperloom run ... --autonomous-agent <agent> --agent-pack <pack>
 ```
 
 `--agent-launch FILE` (below) serves a launch file instead.
@@ -14,10 +14,10 @@ hyperloom-multibranch run ... --autonomous-agent <agent> --agent-pack <pack>
 ## A base launch record: `--reference-script`
 
 A `base_launch.json` (`"schema": "hyperloom-base-launch/1"`) frozen by another session, or on another host, is not an
-`--agent-launch` file: give it as the session's base, as `hyperloom optimize` takes one, and leave `--agent-launch` out:
+`--agent-launch` file: give it as the session's base, `--reference-script`, and leave `--agent-launch` out:
 
 ```bash
-hyperloom-multibranch run ... --reference-script base_launch.json --autonomous-agent <agent> --agent-pack <pack>
+hyperloom run ... --reference-script base_launch.json --autonomous-agent <agent> --agent-pack <pack>
 ```
 
 The session freezes it as its base without reading any recipe source, so this is also how a host that cannot reach
@@ -50,5 +50,5 @@ against it.
 
 A kept change imports as what it changes from this launch, so the root's recipe gets only that change.
 
-`hyperloom-multibranch run` refuses a file it cannot read as a launch before PRELUDE, with every reason. That includes
+`hyperloom run` refuses a file it cannot read as a launch before PRELUDE, with every reason. That includes
 the template with its `<...>` placeholders unfilled.

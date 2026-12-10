@@ -3,8 +3,7 @@
 
 """``hyperloom-multibranch``: command-line entry for a multi-branch session.
 
-``run`` takes the fixed workload, spelled as ``hyperloom optimize`` spells it, the wall-clock budget and the kernel
-optimizer its recipes are scoped to, and the hard limits the judge works within. Of the workload only ``--model`` is
+``run`` takes the fixed workload, the wall-clock budget and the kernel optimizer its recipes are scoped to, and the hard limits the judge works within. Of the workload only ``--model`` is
 required: the other options take the values :mod:`~hyperloom_multibranch.run_defaults` gives, logged with where each
 came from. ``--workload`` names the workload
 kind: ``inferencex`` takes ``--isl`` and ``--osl``, and ``agentx`` refuses them, as the trace it replays fixes its
@@ -51,8 +50,8 @@ one directory, or one given with no agent, is a usage error, and a pack the agen
 branch starts. The component agents are served the session's frozen base launch, resolved from the recipe sources or
 ``--reference-script``, and check their launch against it. ``--agent-launch FILE`` serves them that launch file
 instead; a file the adapter cannot use, an unfilled template among them, a base launch record, or one given with no
-agent or with ``--reference-script``, is a usage error. ``--reference-script FILE`` is the session's base launch, as for
-``hyperloom optimize``: a shell launch script, or a base launch record (``hyperloom-base-launch/1``) frozen elsewhere,
+agent or with ``--reference-script``, is a usage error. ``--reference-script FILE`` is the session's base launch, a
+local file: a shell launch script, or a base launch record (``hyperloom-base-launch/1``) frozen elsewhere,
 which the session freezes without reading any recipe source. A file that cannot serve as a base of the session's
 framework is a usage error, and one on another topology than the workload's is refused when the session freezes it. ``--inferencex-commit SHA`` resolves a fresh
 session's base launch from InferenceX at that commit instead of the head of its ``main``; one that is not 7 to 40 hex
@@ -75,12 +74,11 @@ lock, stdout carries the directory on one line and the ``HYPERLOOM_LAUNCH`` line
 (:func:`announce_session`); ``--launch-info-file PATH``, which ``run``, ``final-only`` and ``conc-sweep`` take, writes
 the line's keys to PATH as JSON. Every command but ``hosted run`` and ``review`` first fills what
 its environment leaves unset from the checkout's ``.env`` and the kernel-agent env file install.sh wrote, if there is
-one, as ``hyperloom optimize`` does
-(:func:`~hyperloom_multibranch.scheduling.session_environment.load_operator_env`). The environment and the peers a
+one (:func:`~hyperloom_multibranch.scheduling.session_environment.load_operator_env`). The environment and the peers a
 session needs are checked before the session directory is created (a session on this machine's cards may by then have
 made the two workspace directories it takes by default, named below, and they stay), so a missing one fails the command
-without leaving a session directory behind: LLM credentials ``hyperloom optimize`` refuses, and for roles that run on
-Claude a gateway whose model
+without leaving a session directory behind: LLM credentials that pair one provider's key with the other's endpoint or
+leave no usable endpoint and key, and for roles that run on Claude a gateway whose model
 catalog cannot be read or does not list their model, are refused, except by ``conc-sweep``, which calls no LLM; the
 Recipe KB that PRELUDE reads warm-start leads from and CLOSE writes the final recipe back to is the KB Store's when
 ``KB_STORE_URL`` and ``KB_STORE_TOKEN`` are both set, one alone being refused, and without them the local one in
@@ -296,7 +294,7 @@ SessionAnnouncer = Callable[[SessionLayout, Workload], None]
 
 def announce_session(layout: SessionLayout, workload: Workload, launch_info_file: Path | None = None) -> None:
     """Tell the launcher that started this process detached which session it serves: the session directory on one
-    stdout line, then the launch line ``hyperloom optimize`` prints too, its keys written to ``launch_info_file`` when
+    stdout line, then the ``HYPERLOOM_LAUNCH`` line, its keys written to ``launch_info_file`` when
     one is given. ``run_log`` names the scheduler's own log, and ``manifest`` a file a new session has yet to write."""
 
     print(layout.root, flush=True)

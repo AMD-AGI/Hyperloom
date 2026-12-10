@@ -1,67 +1,72 @@
 ---
 myst:
     html_meta:
-        "description": "Enable and configure the optional AMD Quark quantization prelude in Hyperloom. Covers structured quantization schemes, Quark checkout, and environment variable configuration."
-        "keywords": "Hyperloom, quantization, AMD Quark, fp8, mxfp4, ptq, MI355X, AMD GPU, ROCm, LLM inference, quantize-scheme"
+        "description": "Quantize a model with AMD Quark using hyperloom quantize, then optimize the quantized model with hyperloom run. Covers the two commands, the JSON summary, and the Quark checkout."
+        "keywords": "Hyperloom, quantization, AMD Quark, hyperloom quantize, fp8, mxfp4, ptq, MI355X, AMD GPU, ROCm, LLM inference"
 ---
-# Enable quantization with AMD Quark in Hyperloom
+# Quantize a model with AMD Quark before a session
 
-The optional quantization prelude drives [AMD Quark](https://quark.docs.amd.com/)
-before the optimization loop starts, then rewrites `--model` to the exported
-quantized model so the rest of Hyperloom optimizes that artifact.
-
-Quantization is disabled unless you explicitly enable the deterministic primary
-switch:
+A session optimizes the model it is given; it does not quantize it. To optimize a
+quantized model, quantize it first with `hyperloom quantize`, which drives
+[AMD Quark](https://quark.docs.amd.com/) from a natural-language request, then
+start the session on the model it writes:
 
 ```bash
-export HYPERLOOM_QUANTIZE_ENABLED=1
+hyperloom quantize --prompt "fp8 global scheme, fp8 kv_cache, exclude lm_head" \
+  --workspace /data/quantize/my-model --quark-root /opt/amd/Quark
+hyperloom run --model <quantized_model_dir> --precision fp8
 ```
 
-Then choose one request style:
+## The first command: `hyperloom quantize`
 
-```bash
-# Free-text power-user path. Failure hard-stops the run with exit code 4.
-python3 -m hyperloom optimize \
-  --model /models/source \
-  --quantize "fp8 global scheme, fp8 kv_cache, exclude lm_head"
+`--prompt` (the request) and `--workspace` are required. Each run writes its
+manifest, reports and the quantized model under `runs/<run_id>/` in the
+workspace. When it ends, the command prints a JSON summary on stdout:
 
-# Structured path. `none` or omit means no quantization.
-python3 -m hyperloom optimize \
-  --model /models/source \
-  --quantize-scheme fp8
-```
+| Key | What it holds |
+|---|---|
+| `status` | How the run ended. |
+| `quantized_model_dir` | The quantized model: the `--model` of the session. |
+| `run_dir` | The run's directory under the workspace. |
+| `assessment` | The run's assessment of the quantized model. |
 
-Structured schemes are `fp8`, `ptpc_fp8`, `mxfp4`, and `mxfp4_fp8`.
-`mxfp4` / `mxfp4_fp8` need a card whose arch has an FP4 rate (gfx950: MI350X,
-MI355X); a session that read no card does not check. When a structured scheme
-is unsupported on the session's card, Hyperloom prints a `QUANTIZATION_SKIPPED:` line on
-stdout and continues on the unquantized model.
+When `status` is `failed` the command exits 1, so a script that runs both
+commands with `set -e` starts no session. The prompt names the scheme, for
+example `fp8`, `ptpc_fp8`, `mxfp4` or `mxfp4_fp8`, and what to leave out.
+`mxfp4` and `mxfp4_fp8` need a card whose arch has an FP4 rate (gfx950:
+MI350X, MI355X).
+
+The other options:
+
+- `--quark-root DIR`: the Quark checkout; default `QUARK_ROOT`.
+- `--acceptable-eval-gap FLOAT`: the largest relative quality gap the run accepts
+  (`0.03` is 3%); default the gap the prompt states, else 0.03.
+- `--max-requantize-attempts N`: how many times the run may quantize again after
+  an outcome that asks for it; default 1.
+- `--interactive auto|on|off`: whether Quark's checkpoints are relayed to the
+  terminal; `auto` (default) decides by whether it is one.
+- `--model-id`: the Claude model the run drives Quark with; default the SDK's.
+- `--verbose`: stream the run's output lines to stderr.
+
+## The second command: `hyperloom run`
+
+Give the session `quantized_model_dir` as `--model`, and `--precision` for the
+scheme the model was quantized to (for example `fp8` or `fp4`), since the
+checkpoint's own `config.json` may name the quantizer rather than the precision.
+The rest of the session is any session's; see
+[Run a Hyperloom session](run-multibranch.md).
 
 ## Quark checkout
 
-`quantization_agent` requires an AMD Quark checkout at runtime. Hyperloom does
-not bundle Quark or implement quantization itself; it invokes Quark's published
-skills (`quark-torch-ptq` -> `quark-torch-result-validator` ->
-`quark-torch-llm-eval`) end to end.
+`hyperloom quantize` requires an AMD Quark checkout. Hyperloom does not bundle
+Quark or implement quantization itself; it invokes Quark's published skills
+(`quark-torch-ptq` -> `quark-torch-result-validator` -> `quark-torch-llm-eval`)
+end to end.
 
 Quark is open-sourced at
 [`https://github.com/amd/Quark.git`](https://github.com/amd/Quark.git) and is
 also published on PyPI (`pip install amd-quark`). The
 `.claude/skills/quark-torch-*` skill entry points that Hyperloom drives ship on
-the `release/0.12` branch (and later), so clone that branch when you need the
-agent-driven prelude.
-
-When you run `python -m hyperloom optimize`, set the
-Quark checkout explicitly with `QUARK_ROOT`:
-
-`python -m hyperloom optimize` has no `--quark-root`
-flag; that argument only exists on the standalone `hyperloom quantize` command. For
-the `optimize` path, set `QUARK_ROOT` explicitly. The path must contain
-`.claude/skills/quark-torch-ptq/SKILL.md` plus the validator and eval skills. If
-the resolved checkout is missing after quantization is enabled, the run fails
-fast instead of silently optimizing the unquantized source model.
-
-```text
-HYPERLOOM_QUANTIZE_ENABLED=1
-QUARK_ROOT=/opt/amd/Quark
-```
+the `release/0.12` branch (and later), so clone that branch. The checkout given
+as `--quark-root` or `QUARK_ROOT` must contain
+`.claude/skills/quark-torch-ptq/SKILL.md` plus the validator and eval skills.
