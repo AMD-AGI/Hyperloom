@@ -767,6 +767,8 @@ These options are rejected with `No such option`:
   supervisor and the provider checks, never an implementer or Analysis session (those have `--session-timeout-sec`
   and `--profile-timeout-sec`), and they keep its 1800 s default. For the second, set `FORGE_AGENT_REASONING_EFFORT`,
   which every Forge session reads.
+* `kernelforge forge-fuse --decode-steps`: drop it. It only divided the `kernels_per_step` the diagnosis reports, and
+  no verdict reads that figure; it is the trace's kernel count, as it was whenever the option was left at `0`.
 * `kernelforge gemm-tune run --kb-current-lib`: drop it. Nothing has passed it since Hyperloom's GEMM lane stopped
   forwarding `FORGE_GEMM_TUNE_KB_CURRENT_LIB`, and it has done nothing since the run stopped writing
   `tuning_artifact_manifest.json` (see
