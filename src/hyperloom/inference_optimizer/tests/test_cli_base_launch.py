@@ -10,6 +10,7 @@ and sockets are refused throughout.
 from __future__ import annotations
 
 import argparse
+import ast
 import dataclasses
 import json
 import os
@@ -24,7 +25,7 @@ from hyperloom.inference_optimizer.cli import base_launch as bl
 from hyperloom.inference_optimizer.cli.lineup_banners import print_lineup_banners
 from hyperloom.inference_optimizer.cli.parser import _build_parser
 from hyperloom.frameworks.framework_paths import OPERATOR_SCRIPTS_DIR_ENV
-from hyperloom.launch import resolve
+from hyperloom.launch import resolve, session_base
 from hyperloom.launch.session_base import BASE_LAUNCH_FILE, FrozenBase, frozen_base, read_base_launch
 from hyperloom.launch.tests.recorded_sources import record_fetches, snapshot
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
@@ -448,3 +449,20 @@ def test_the_inferencex_commit_flag_is_read_at_the_commit_it_names_and_main_with
 
     assert commits == ["8a76a78e41", ""]
     assert base.source.commit == snapshot().inferencex.bundle.commit
+
+
+def test_only_the_banner_printing_its_warnings_reads_the_frozen_file_without_its_digest_check():
+    src = Path(session_base.__file__).resolve().parents[2]
+    users = set()
+    for path in sorted(src.rglob("*.py")):
+        relative = path.relative_to(src)
+        if "tests" in relative.parts or path == Path(session_base.__file__).resolve():
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            imported = isinstance(node, ast.ImportFrom) and any(
+                alias.name == "read_base_launch" for alias in node.names
+            )
+            if imported or (isinstance(node, ast.Attribute) and node.attr == "read_base_launch"):
+                users.add(relative)
+
+    assert users == {Path("hyperloom/inference_optimizer/cli/lineup_banners.py")}

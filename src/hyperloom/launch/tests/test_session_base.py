@@ -59,25 +59,11 @@ def _attribute_reads(tree: ast.AST, names: set[str]) -> list[int]:
     return lines
 
 
-def _users(name: str) -> set[Path]:
-    users = set()
-    for relative, tree in _modules():
-        for node in ast.walk(tree):
-            imported = isinstance(node, ast.ImportFrom) and any(alias.name == name for alias in node.names)
-            if imported or (isinstance(node, ast.Attribute) and node.attr == name):
-                users.add(relative)
-    return users
-
-
 def test_no_module_reads_the_reference_fields():
     offenders = [
         f"{relative}:{line}" for relative, tree in _modules() for line in _attribute_reads(tree, _REFERENCE_FIELDS)
     ]
     assert offenders == []
-
-
-def test_only_the_banner_printing_its_warnings_reads_the_frozen_file_without_its_digest_check():
-    assert _users("read_base_launch") == {Path("hyperloom/inference_optimizer/cli/lineup_banners.py")}
 
 
 @pytest.fixture
