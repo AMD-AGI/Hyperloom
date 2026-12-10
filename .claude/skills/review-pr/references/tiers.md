@@ -16,13 +16,13 @@ a failure surfaces, not by file size or churn.
 | 2 | `actions/executors/baseline.py`, `actions/executors/benchmark_run/` | The anchor every gain % is measured against |
 | 2 | `actions/executors/integrate_patch.py` | Patches live framework trees. A failed revert contaminates every later measurement |
 | 2 | `rounds/workload/workload_envs.py`, `workload/agentx_switch.py`, `workload/framework_runtime.py` | Single source of the rendered point YAML that `rounds/suite/config.py` turns into the round's inference_suite launch (`launch.json`, layered on the session's frozen `base_launch.json`); `seal_server_argv` settles the arg string. Divergence invalidates the A/B while both runs look healthy |
-| 2 | `rounds/grid/grid_runner.py`, `grid/capability_probe.py`, `grid/round_report.py`, `grid/grid_inputs.py`, `grid/variant_rows.py` | Shared by explore and sweep |
+| 2 | `rounds/grid/grid_runner.py`, `grid/capability_probe.py`, `grid/round_report.py`, `grid/variant_rows.py`, `actions/executors/grid/_grid_inputs.py` | Shared by explore and sweep |
 | 2 | `orchestrator/phases/framework.py`, `phases/framework_reauthor.py`, `phases/framework_local_explore.py`, `phases/framework_proposals.py`, `phases/framework_records.py`, `phases/framework_discovery.py`, `phases/kernel.py`, `phases/kernel_geak_dispatch.py`, `phases/kernel_geak_promotion.py`, `phases/kernel_gemm_tuning.py` | One phase produces nothing or loops |
 | 2 | `protocol/action_surfaces.py` | Consumed by the CLI catalogue, the gate, the phase machine and the dispatcher. An action here but not in the owning role's set is unroutable |
 | 2 | `protocol/intent.py` | The intent schema every role backend validates its reply against (`validate_envelope`). A change reaches every emitter and the gate at once; a reply that stops validating is discarded mid-session, not caught at import |
 | 2 | `hyperloom_common/llm/llm_config.py`, `common/perf_metric.py` | Gateway env resolution and client construction for every role; `graded_axes_of` is what the phase handlers and writeback grade against |
 | 2 | `breakdown/schema.py`, `schema_framework.py`, `schema_kernel.py` | Typed shape of the persisted `session_breakdown.json`. Zero import fan-in, so nothing catches writer/reader drift |
-| 2 | `inference_optimizer/framework_paths.py` | Three non-interchangeable resolvers. Patches land in the wrong tree, or the session optimizes a tree it is not measuring |
+| 2 | `hyperloom/frameworks/framework_paths.py` | Three non-interchangeable resolvers. Patches land in the wrong tree, or the session optimizes a tree it is not measuring |
 | 2 | `kernelforge/cli/`, `kernelforge/config/` | Dispatched as `python -m kernelforge.cli` — a subprocess contract |
 | 3 | everything else | one phase handler, one executor helper, one agent tool, one KB view |
 

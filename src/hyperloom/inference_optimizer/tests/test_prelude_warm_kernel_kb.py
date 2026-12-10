@@ -43,7 +43,7 @@ class _StubPrelude:
 
     def _resolve_kernel_target_paths(self, entry: dict) -> list[str]:
         """Resolve fixture Patch headers under the fixture's framework root."""
-        from hyperloom.inference_optimizer.framework_paths import (
+        from hyperloom.frameworks.framework_paths import (
             resolve_session_framework_root,
         )
         from hyperloom.orchestrator.specialists.patch_safety import (

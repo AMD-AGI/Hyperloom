@@ -16,8 +16,8 @@ from hyperloom.common.failure_signature import CAPABILITY_DISABLED_PATTERNS
 from hyperloom.common.launch_log_evidence import LAUNCH_RECORD_FRAMEWORKS, engine_adjusted_settings_from_log
 from hyperloom.common.prompt_safety import flatten_for_prompt
 from hyperloom.common.server_timing import read_timing_lines
-from hyperloom.inference_optimizer.framework_registry import native_component
-from hyperloom.orchestrator.kernel.gemm_shape_coverage import parse_aiter_shape_lookups
+from hyperloom.frameworks.framework_registry import native_component
+from hyperloom.rounds.aiter_shape_lookups import parse_aiter_shape_lookups
 
 CORRECTNESS = "correctness"
 PERF_PATH = "perf_path"

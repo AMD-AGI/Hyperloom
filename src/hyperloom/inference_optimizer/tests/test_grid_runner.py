@@ -14,8 +14,9 @@ import pytest
 import yaml
 
 from hyperloom.rounds.grid import grid_runner
-from hyperloom.rounds.grid import grid_inputs, variant_rows
-from hyperloom.inference_optimizer.grid_server_args import (
+from hyperloom.orchestrator.actions.executors.grid import _grid_inputs
+from hyperloom.rounds.grid import variant_rows
+from hyperloom.launch.server_args import (
     compose_server_args,
     dedup_vllm_server_args,
 )
@@ -323,7 +324,7 @@ class TestSanitizeScriptName:
         ],
     )
     def test_accepts_safe_names(self, raw, expected):
-        assert grid_inputs.sanitize_script_name(raw) == expected
+        assert _grid_inputs.sanitize_script_name(raw) == expected
 
     @pytest.mark.parametrize(
         "raw",
@@ -331,7 +332,7 @@ class TestSanitizeScriptName:
     )
     def test_rejects_unsafe(self, raw):
         with pytest.raises(ValueError):
-            grid_inputs.sanitize_script_name(raw)
+            _grid_inputs.sanitize_script_name(raw)
 
 
 class TestGridVariantEnvSafety:
@@ -693,30 +694,30 @@ class TestSessionGridBounds:
     """One definition of the two numbers every benching arm needs."""
 
     def test_no_session_means_no_bounds(self):
-        assert grid_inputs.session_grid_bounds(None) == (None, None)
+        assert _grid_inputs.session_grid_bounds(None) == (None, None)
 
     def test_reads_the_deadline_and_the_measured_baseline(self):
         state = MagicMock()
         state.grid_session_deadline_sec.return_value = 4242.0
         state.baseline_runtime_sec = 600.0
-        assert grid_inputs.session_grid_bounds(state) == (4242.0, 600.0)
+        assert _grid_inputs.session_grid_bounds(state) == (4242.0, 600.0)
 
     def test_unmeasured_baseline_yields_no_estimate(self):
         """Zero is "not measured yet", which must not read as "needs 0 seconds"."""
         state = MagicMock()
         state.grid_session_deadline_sec.return_value = 4242.0
         state.baseline_runtime_sec = 0.0
-        assert grid_inputs.session_grid_bounds(state) == (4242.0, None)
+        assert _grid_inputs.session_grid_bounds(state) == (4242.0, None)
 
     def test_unparseable_baseline_yields_no_estimate(self):
         state = MagicMock()
         state.grid_session_deadline_sec.return_value = None
         state.baseline_runtime_sec = "not-a-number"
-        assert grid_inputs.session_grid_bounds(state) == (None, None)
+        assert _grid_inputs.session_grid_bounds(state) == (None, None)
 
     def test_state_without_the_deadline_accessor_is_tolerated(self):
         state = SimpleNamespace(baseline_runtime_sec=600.0)
-        assert grid_inputs.session_grid_bounds(state) == (None, 600.0)
+        assert _grid_inputs.session_grid_bounds(state) == (None, 600.0)
 
     def test_a_variant_is_priced_as_a_boot_and_a_benchmark(self):
         """What a variant actually spends, rather than what the baseline spent."""
@@ -727,7 +728,7 @@ class TestSessionGridBounds:
             baseline_warm_runtime_sec=400.0,
         )
 
-        deadline, variant_sec = grid_inputs.session_grid_bounds(state)
+        deadline, variant_sec = _grid_inputs.session_grid_bounds(state)
 
         assert deadline == 4242.0
         assert variant_sec == pytest.approx(750.0)
@@ -740,7 +741,7 @@ class TestSessionGridBounds:
             baseline_post_ready_runtime_sec=550.0,
         )
 
-        assert grid_inputs.session_grid_bounds(state)[1] == pytest.approx(900.0)
+        assert _grid_inputs.session_grid_bounds(state)[1] == pytest.approx(900.0)
 
     def test_a_baseline_that_never_reported_its_boot_falls_back_to_the_whole_round(self):
         """A scriptable workload runs no server, so there is no split to read."""
@@ -750,7 +751,7 @@ class TestSessionGridBounds:
             baseline_warm_runtime_sec=400.0,
         )
 
-        assert grid_inputs.session_grid_bounds(state)[1] == pytest.approx(900.0)
+        assert _grid_inputs.session_grid_bounds(state)[1] == pytest.approx(900.0)
 
 
 def test_compose_preserves_json_for_every_args_mode():
@@ -812,7 +813,7 @@ class TestServerArgTokenizerOnTheSyntheticPath:
 
 def test_the_json_tripwire_sees_damage_from_the_removal_pass(caplog):
     """The window must cover ``remove_server_args``, which is what it is about."""
-    from hyperloom.inference_optimizer import grid_server_args as gsa
+    from hyperloom.launch import server_args as gsa
     from inference_suite import argv
 
     real = argv.remove_server_args

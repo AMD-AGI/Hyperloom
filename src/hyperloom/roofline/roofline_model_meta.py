@@ -13,7 +13,7 @@ from typing import Any
 
 from hyperloom_common.checkpoint_quant import WeightDeclaration, weight_declarations
 from hyperloom.common.model_paths import resolve_local_model_dir
-from hyperloom.inference_optimizer.model_config_utils import load_model_config_dict, _merge_config_scopes
+from hyperloom.model_facts.model_config_utils import load_model_config_dict, merge_config_scopes
 
 log = logging.getLogger(__name__)
 
@@ -307,7 +307,7 @@ def load_model_meta(
     # text_config/llm_config/language_config; flatten it (nested wins) so num_experts / hidden_size /
     # moe_intermediate_size / kv-heads reach the ceiling readers instead of degrading to a dense full-weight roofline
     # (num_experts=0 -> active_weight_bytes = full weight_bytes; PerfModel falls back to the legacy top-down formula).
-    cfg = _merge_config_scopes(data)
+    cfg = merge_config_scopes(data)
     weight_bytes = _read_total_size(p)
     if not weight_bytes:
         return None

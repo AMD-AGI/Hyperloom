@@ -80,7 +80,7 @@ def suite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     (cache / "staging_manifest.json").write_text("{}", encoding="utf-8")
     monkeypatch.setenv(TOOL_CACHE_ENV, str(cache))
     monkeypatch.setenv(_SCRUBBED_ENV, "1")
-    monkeypatch.setattr(grid_runner, "_resolve_session_dir", lambda: session)
+    monkeypatch.setattr(grid_runner, "session_dir", lambda: session)
     monkeypatch.setattr(suite_rounds, "resolve_probe_python", lambda framework: sys.executable)
     monkeypatch.setattr(suite_rounds, "client_only_server_url", lambda: None)
     stopped: list[Path] = []
@@ -364,7 +364,7 @@ def test_server_cpus_that_name_no_cpu_list_refuse_the_round_as_an_invalid_config
 
 
 def test_a_point_without_a_frozen_base_is_refused_as_an_invalid_config_and_runs_nothing(monkeypatch, suite, tmp_path):
-    monkeypatch.setattr(grid_runner, "_resolve_session_dir", lambda: tmp_path / "no_base")
+    monkeypatch.setattr(grid_runner, "session_dir", lambda: tmp_path / "no_base")
     row, calls, _ = _play(monkeypatch, suite, LaunchAttempt(outcome=READY))
 
     assert row.status == "failed" and row.error_class == failed_step_error_class(FailedStep.CONFIG_INVALID), row

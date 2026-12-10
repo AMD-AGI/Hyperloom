@@ -53,7 +53,7 @@ from typing import TYPE_CHECKING, ClassVar, Protocol
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
 from hyperloom_common.llm.llm_config import resolve_agent_backend, resolve_forge_llm_model
 from hyperloom.common.model_paths import resolve_serving_model_path
-from hyperloom.inference_optimizer.framework_registry import model_name_env
+from hyperloom.frameworks.framework_registry import model_name_env, names, native_component, torch_profiled
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom_common import gpu_card
 from hyperloom_common.amd_smi import AmdSmiError
@@ -89,7 +89,7 @@ from hyperloom_multibranch.specialist.judging import Judging
 from hyperloom_multibranch.specialist.runtime import RuntimePacing, SpecialistRuntime
 
 if TYPE_CHECKING:
-    from hyperloom.orchestrator.actions.executors.explore_prefilter.spec_decode_golden import GoldenLookup
+    from hyperloom.rounds.spec_decode_golden import GoldenLookup
     from hyperloom_multibranch.specialist.agent_onboarding import AgentSpec
     from hyperloom_multibranch.specialist.gate_client import GateClient
     from pathlib import Path
@@ -441,7 +441,6 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     """
 
     from hyperloom.hosted.mcp_server import McpServer, McpServerConfig
-    from hyperloom.inference_optimizer.framework_registry import native_component
     from hyperloom_multibranch.toolbox.mcp_tools import McpSpecialistTokens, SpecialistToolOptions
     from hyperloom_multibranch.specialist.blocked import BlockedCandidates, register_blocked_tools
     from hyperloom_multibranch.specialist.tools import register_worktree_tools
@@ -611,7 +610,7 @@ def _golden_lookup(toolbox_dir: Path, workload: Workload) -> GoldenLookup | None
     model of the base launch frozen in ``toolbox_dir``; ``None`` for an AgentX workload and for one that sends a
     prompt dataset, whose prompts are real."""
 
-    from hyperloom.orchestrator.actions.executors.explore_prefilter.spec_decode_golden import session_golden_lookup
+    from hyperloom.orchestrator.state.golden_lookup import session_golden_lookup
 
     if workload.inferencex is None or workload.inferencex.dataset:
         return None
@@ -866,7 +865,6 @@ def model_backed_sessions(command: AgentCommand) -> SpecialistSessions:
     """
 
     def build(wiring: SessionWiring) -> ModelSessions:
-        from hyperloom.inference_optimizer.framework_registry import torch_profiled
         from hyperloom.orchestrator.specialists.agent_runner import Liveness, LocalAgentRunner
         from hyperloom_multibranch.specialist.agent_session import SPECIALIST_LOST_AFTER_S, AgentSetup
         from hyperloom_multibranch.specialist.agent_sessions import AgentSessions, with_agents
@@ -1118,8 +1116,6 @@ def require_local_model(workload: Workload) -> None:
 def served_frameworks() -> tuple[str, ...]:
     """The frameworks whose source the specialists' worktrees branch off this host holds
     (:func:`require_framework_package`), in the framework registry's order."""
-
-    from hyperloom.inference_optimizer.framework_registry import names
 
     served = []
     for framework in names():

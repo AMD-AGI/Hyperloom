@@ -16,7 +16,7 @@ from hyperloom_common.coerce import optional_positive_int
 from inference_suite import argv as _argv
 from inference_suite.contracts import RunnerOwned
 from hyperloom.common.failure_signature import SERVE_FLAG
-from hyperloom.inference_optimizer.framework_registry import server_args_env_name
+from hyperloom.frameworks.framework_registry import server_args_env_name
 
 
 log = logging.getLogger(__name__)
@@ -531,9 +531,9 @@ def inject_sglang_context_length(
         return args
     if _SGLANG_CONTEXT_LENGTH_RE.search(args):
         return args
-    from hyperloom.inference_optimizer.model_config_utils import _load_model_max_position_embeddings
+    from hyperloom.model_facts.model_config_utils import load_model_max_position_embeddings
 
-    max_pos = _load_model_max_position_embeddings(str(model_path or ""))
+    max_pos = load_model_max_position_embeddings(str(model_path or ""))
     if not max_pos:
         return args
     # The run's MAX_MODEL_LEN is the max_length its accuracy evaluation runs in, and a launch serving less answers
@@ -567,9 +567,9 @@ def inject_sglang_attention_backend(
         return args
     if _SGLANG_ATTN_BACKEND_RE.search(args):
         return args
-    from hyperloom.inference_optimizer.model_config_utils import _model_has_dual_chunk_attention
+    from hyperloom.model_facts.model_config_utils import model_has_dual_chunk_attention
 
-    if not _model_has_dual_chunk_attention(str(model_path or "")):
+    if not model_has_dual_chunk_attention(str(model_path or "")):
         return args
     return merge_server_args(
         args,
@@ -620,18 +620,18 @@ def _online_quant_requires_aiter_moe_runner(server_args: str, model_path: str) -
         return True
     if quantization != _AITER_ONLY_UNLESS_SERIALIZED_QUANT_METHOD:
         return False
-    from hyperloom.inference_optimizer.model_config_utils import _model_declared_quant_method
+    from hyperloom.model_facts.model_config_utils import model_declared_quant_method
 
     # Mirrors sglang: is_checkpoint_mxfp4_serialized = "mxfp4" in quant_method.
-    return "mxfp4" not in _model_declared_quant_method(model_path)
+    return "mxfp4" not in model_declared_quant_method(model_path)
 
 
 def moe_runner_requires_aiter(server_args: str | None, model_path: str | None) -> bool:
     """Whether this model + server args resolve to an aiter-only MoE scheme."""
-    from hyperloom.inference_optimizer.model_config_utils import _model_moe_runner_requires_aiter
+    from hyperloom.model_facts.model_config_utils import model_moe_runner_requires_aiter
 
     path = str(model_path or "")
-    return _model_moe_runner_requires_aiter(path) or _online_quant_requires_aiter_moe_runner(
+    return model_moe_runner_requires_aiter(path) or _online_quant_requires_aiter_moe_runner(
         str(server_args or ""),
         path,
     )

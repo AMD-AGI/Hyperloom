@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from hyperloom.common.model_paths import resolve_serving_model_path
+from hyperloom.frameworks.framework_paths import OPERATOR_SCRIPTS_DIR_ENV
 from hyperloom_multibranch.scheduling.peers import PeersUnavailable
 from hyperloom_multibranch.scheduling.settings import Workload
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
@@ -68,7 +69,6 @@ def freeze_session_base(
 def _scriptable_base(launch: SessionLaunch, workload: Workload) -> BaseLaunch:
     """The base of a scriptable session: the script its framework ships, at the workload's topology."""
 
-    from hyperloom.inference_optimizer.framework_paths import OPERATOR_SCRIPTS_DIR_ENV
     from inference_suite import scriptable_base
     from inference_suite.contracts import LaunchModel, Topology
 

@@ -24,10 +24,9 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
-from inference_suite import GoldenLookupError, SourceGolden, candidate_golden
+from inference_suite import GoldenLookupError, SourceGolden
 from inference_suite.argv import tokenize_server_args_preserving_json
 
 from hyperloom.rounds.spec_decode_context_copy import CONTEXT_COPY_REFUSAL, context_copy_method, context_copy_refusal
@@ -37,15 +36,11 @@ from hyperloom.rounds.spec_decode_pin import (
     simulates_acceptance,
     speculative_identity,
 )
-from hyperloom.rounds.suite.rounds import staged_tool_cache
-
-from ....state.base_launch import frozen_base
 
 __all__ = [
     "GOLDEN_ACCEPTANCE_REFUSAL",
     "GoldenLookup",
     "golden_acceptance_refusal",
-    "session_golden_lookup",
     "synthetic_draft_refusal",
 ]
 
@@ -154,19 +149,6 @@ def golden_acceptance_refusal(
 def _tokens(argv: str) -> list[str]:
     parsed = tokenize_server_args_preserving_json(argv)
     return list(parsed[1]) if parsed is not None else argv.split()
-
-
-def session_golden_lookup(session_dir: Path | None, framework: str) -> GoldenLookup:
-    """The lookup a candidate of the session at ``session_dir`` is graded with: the model its frozen base was resolved
-    for, on ``framework``, from the staged InferenceX. The base is read when a draft is first looked up."""
-
-    def answer(argv: Sequence[str]) -> SourceGolden | None:
-        frozen = None if session_dir is None else frozen_base(Path(session_dir))
-        if frozen is None:
-            raise GoldenLookupError(f"the session {session_dir} froze no base launch to name its model")
-        return candidate_golden(staged_tool_cache(), framework, frozen.launch.query.model_id, argv)
-
-    return GoldenLookup(framework, answer)
 
 
 def synthetic_draft_refusal(

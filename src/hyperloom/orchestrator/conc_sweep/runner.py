@@ -29,8 +29,8 @@ from hyperloom.common.perf_metric import (
     is_agentx_mode,
     prompt_dataset_session,
 )
-from hyperloom.inference_optimizer.framework_registry import is_scriptable, native_component
-from hyperloom.inference_optimizer.grid_server_args import (
+from hyperloom.frameworks.framework_registry import is_scriptable, native_component
+from hyperloom.launch.server_args import (
     merge_server_args,
     server_args_delta,
 )
@@ -59,6 +59,7 @@ from hyperloom.rounds.workload.workload_envs import (
 from hyperloom.rounds.stop_attribution import ORCHESTRATOR_CANCELLED_CLASS
 from hyperloom.orchestrator.state.base_launch import frozen_base, launch_change, server_base, server_base_at
 from hyperloom.orchestrator.state.shared_state import SharedState
+from hyperloom.orchestrator.state.workload_shape import session_workload_shape
 from hyperloom_common.coerce import to_str_list
 from hyperloom_common.timeutil import utc_now_compact
 from inference_suite.argv import argv_flag_occurrences, canonical_flag_name, remove_server_args
@@ -214,7 +215,9 @@ def _prepare(state: SharedState, session_dir: Path) -> _Setup | str:
             base_yaml,
             workspace,
             target=target,
-            options=MaterializeOptions(out_name="conc_sweep_base.with_envs.yaml", grading=state.grading),
+            options=MaterializeOptions(
+                shape=session_workload_shape(), out_name="conc_sweep_base.with_envs.yaml", grading=state.grading
+            ),
         )
     except FrameworkScriptMismatchError:
         log.warning("conc_sweep: the baseline config does not match the session's framework", exc_info=True)

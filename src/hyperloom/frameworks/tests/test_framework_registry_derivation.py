@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from hyperloom.inference_optimizer import framework_registry as fr
+from hyperloom.frameworks import framework_registry as fr
 from inference_suite.frameworks import Framework
 
 # The answers the registry gave while it held these facts itself.

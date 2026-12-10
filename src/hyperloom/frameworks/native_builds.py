@@ -20,7 +20,7 @@ from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
 
-from hyperloom.inference_optimizer import framework_registry
+from hyperloom.frameworks import framework_registry
 
 if TYPE_CHECKING:
     from hyperloom.rounds.candidate_builds import CandidateBuilds

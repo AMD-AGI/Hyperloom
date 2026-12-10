@@ -19,7 +19,7 @@ def _check_mlperf_framework(env: Mapping[str, str]) -> None:
     *serving* framework qualifies -- sglang, vllm and atom all expose that surface. A scriptable framework has no endpoint to drive and is refused by kind rather than by name, so a
     framework added to the registry later does not silently inherit a guard written before it existed.
     """
-    from .. import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     framework = str(env.get("FRAMEWORK") or "").strip().lower()
     if not framework:

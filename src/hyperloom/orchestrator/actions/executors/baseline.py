@@ -27,7 +27,7 @@ from hyperloom.inference_optimizer.breakdown.recorder.baseline_event import (
 )
 from hyperloom.inference_optimizer.breakdown.recorder.event_ids import INLINE_EVENT_PARAM
 from hyperloom.inference_optimizer.session.session_paths import runs_dir
-from hyperloom.inference_optimizer.framework_registry import session_framework
+from hyperloom.frameworks.framework_registry import session_framework
 from ...loop.sub_agent_runner import RunnerContext
 from ...phases import machine_state as _phase_state
 from inference_suite.contracts import FailedStep
@@ -37,7 +37,7 @@ from hyperloom.rounds.suite.rounds import SuiteRoundRefused, suite_route
 
 # The grid module is the namespace the helpers both benching arms share ended up in: how a round's cap is clamped to
 # the budget, how the two session bounds are resolved, and the hygiene every launch needs.
-from hyperloom.rounds.grid.grid_inputs import SessionDirField, session_grid_bounds
+from .grid._grid_inputs import SessionDirField, session_grid_bounds
 from hyperloom.rounds.grid.grid_base import sync_benchmark_timeout
 from hyperloom.rounds.subprocess_kill import (
     AGENTX_PREFLIGHT_ERROR_CLASS,

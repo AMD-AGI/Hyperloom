@@ -133,7 +133,7 @@ def apply_launch_changes(
         HarnessFlagChangeError: When a candidate runs a benchmark-harness flag its accepted launch does not, or
             drops one it does.
     """
-    from hyperloom.inference_optimizer.grid_server_args import (
+    from hyperloom.launch.server_args import (
         compose_server_args,
         dedupe_extra_server_args,
         refuse_harness_flag_change,
@@ -200,7 +200,7 @@ def _refuse_unrunnable_speculative_launch(benchmark: Mapping[str, Any], *, model
         SpeculativeCapabilityUnsupportedError: When the launch drafts with a kernel the stack does not ship, or outside
             the draft bounds the recipe declares.
     """
-    from hyperloom.inference_optimizer.speculative_capability import refuse_unrunnable_speculative_stack
+    from hyperloom.launch.speculative import refuse_unrunnable_speculative_stack
 
     launch = (benchmark.get("agentx") or {}).get("launch_overrides") or {}
     refuse_unrunnable_speculative_stack(

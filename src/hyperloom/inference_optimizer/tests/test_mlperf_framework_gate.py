@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 
-from hyperloom.inference_optimizer import framework_registry
+from hyperloom.frameworks import framework_registry
 from hyperloom.inference_optimizer.agentx.preflight import (
     AgentXPreflightError,
     _check_mlperf_framework,

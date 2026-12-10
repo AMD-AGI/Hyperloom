@@ -21,7 +21,7 @@ from hyperloom_common.visible_devices import (
     mask_tokens,
     parse_device_list,
 )
-from hyperloom.inference_optimizer.grid_server_args import server_arg_value
+from hyperloom.launch.server_args import server_arg_value
 
 log = logging.getLogger(__name__)
 

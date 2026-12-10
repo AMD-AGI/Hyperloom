@@ -10,13 +10,15 @@ from pathlib import Path
 import pytest
 import yaml
 
-from hyperloom.inference_optimizer.grid_server_args import (
+from hyperloom.launch.server_args import (
     DEFAULT_SGLANG_WATCHDOG_TIMEOUT_SEC,
     inject_sglang_watchdog_timeout,
 )
 from hyperloom.rounds.workload.workload_envs import (
-    materialize_config_with_envs,
     LaunchLayer,
+    materialize_config_with_envs,
+    MaterializeOptions,
+    WorkloadShape,
 )
 
 
@@ -74,6 +76,7 @@ def _materialize_envs(
         base,
         out,
         launch=LaunchLayer(extra_server_args=extra_server_args, extra_envs=extra_envs),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     cfg = yaml.safe_load(materialized.read_text())
     return cfg["benchmark"]["envs"]

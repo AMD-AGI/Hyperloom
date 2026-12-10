@@ -58,7 +58,7 @@ from .reactor_turn import (
     trace_mcp_setup,
     trace_reactor_llm_call,
 )
-from hyperloom.inference_optimizer.model_config_utils import infer_model_class
+from hyperloom.model_facts.model_config_utils import infer_model_class
 from .sub_agent_runner import SubAgentRunner
 from .turn_pump import PumpBesideTurn
 from ..state.task_registry import TaskRegistry, task_dispatch_origin

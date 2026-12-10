@@ -38,7 +38,7 @@ from pathlib import Path
 
 from hyperloom_common.aiter_jit_cache import resolved_vllm_venv
 from hyperloom_common.git_safety import safe_directory_args
-from hyperloom.inference_optimizer import framework_registry as _reg
+from hyperloom.frameworks import framework_registry as _reg
 
 log = logging.getLogger(__name__)
 

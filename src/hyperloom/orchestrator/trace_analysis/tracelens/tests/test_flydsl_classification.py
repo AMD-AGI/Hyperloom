@@ -11,7 +11,7 @@ import tempfile
 import unittest
 import unittest.mock as mock
 
-from hyperloom.inference_optimizer.framework_paths import resolve_known_source_prefixes
+from hyperloom.frameworks.framework_paths import resolve_known_source_prefixes
 from hyperloom.orchestrator.trace_analysis.tracelens._candidate_assembly import derive_kernel_category
 from hyperloom.orchestrator.trace_analysis.tracelens._kernel_classification import (
     _defines_traced_triton_kernel,

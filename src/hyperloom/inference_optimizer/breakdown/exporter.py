@@ -487,7 +487,7 @@ def write_minimal_final_report(session_dir: Path | str) -> Path:
         )[:600]
         return f"- **{label}** (`{ts}`): `{body}`"
 
-    from .. import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     framework = str(state.get("framework") or "")
     baseline_tput = state.get("baseline_tput") or 0.0

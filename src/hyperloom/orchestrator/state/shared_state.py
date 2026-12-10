@@ -35,7 +35,7 @@ from hyperloom.common.perf_metric import (
 from hyperloom_common.timeutil import now_iso
 from hyperloom_common.jsonio import read_json_strict
 from hyperloom.inference_optimizer.grading import resolved_grading
-from hyperloom.inference_optimizer.grid_server_args import strip_benchmark_harness_flags
+from hyperloom.launch.server_args import strip_benchmark_harness_flags
 
 from ._shared_state.budget import _BudgetStateMixin
 from ._shared_state.enablement_round import EnablementRound

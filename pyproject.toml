@@ -625,7 +625,7 @@ ignorelist = ["aiter"]
 "src/hyperloom/orchestrator/state/shared_state.py" = ["E402"]
 "src/hyperloom/inference_optimizer/cli/__init__.py" = ["E402"]
 "src/hyperloom/orchestrator/specialists/runner.py" = ["E402"]
-"src/hyperloom/inference_optimizer/roofline_ceiling.py" = ["E402"]
+"src/hyperloom/roofline/roofline_ceiling.py" = ["E402"]
 "src/hyperloom/orchestrator/prompts/specialist_prompt_builder.py" = ["E402"]
 # The import sits under the comment block explaining why the attribute name is
 # shared with kernelforge.agent_backends rather than redeclared here.
@@ -650,7 +650,7 @@ ignorelist = ["aiter"]
 # first use when nothing else has, so moving them to a module logger changes
 # what an unconfigured process prints.
 "src/hyperloom/inference_optimizer/cli/model_gate.py" = ["LOG015"]
-"src/hyperloom/inference_optimizer/model_config_utils.py" = ["LOG015"]
+"src/hyperloom/model_facts/model_config_utils.py" = ["LOG015"]
 
 # Markdown formatting in Ruff is still preview/experimental; keep ``ruff format``
 # scoped to Python so CI ``ruff format --check`` does not rewrite docs/skills.

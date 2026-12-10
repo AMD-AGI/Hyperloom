@@ -57,7 +57,7 @@ from pathlib import Path
 from typing import Any, Protocol, TypeVar
 
 from hyperloom.contracts.recipe import LaunchConfig, Recipe, RecipeDelta, RecipeError, apply, delta_between
-from hyperloom.inference_optimizer.grid_server_args import INJECTED_LAUNCH_FLAGS, merge_server_args
+from hyperloom.launch.server_args import INJECTED_LAUNCH_FLAGS, merge_server_args
 from hyperloom.inference_optimizer.recipe_snapshot_constants import recipe_canonical_id
 from hyperloom.measure.compile import LOADABLE_KERNEL_KINDS, BlobError, BlobStore
 from hyperloom.measure.eval_context import CONTEXT_FLAGS

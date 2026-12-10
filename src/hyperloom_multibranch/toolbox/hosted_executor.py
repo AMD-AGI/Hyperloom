@@ -59,7 +59,7 @@ from hyperloom.measure.boot_watch import boot_seconds
 from hyperloom.measure.checkpoint import read_ruling
 from hyperloom.measure.bundle import RecordedBundle, ResultRejected
 from hyperloom.measure.hosted import HostedMeasurementBackend, Reverified
-from hyperloom.inference_optimizer.framework_registry import native_component
+from hyperloom.frameworks.framework_registry import native_component
 from hyperloom.measure.hosted_log import FAILURE_DETAIL_CHARS, STATE_FINISHED, STATE_SENT, STATE_SUBMITTED, Record
 from hyperloom.measure.manifest import ResultManifest
 from hyperloom.measure.phases import RESULT_READ, account

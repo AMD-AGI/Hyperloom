@@ -25,7 +25,7 @@ from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePa
 from hyperloom.orchestrator.actions.executors.targeted_build_executor import TargetedBuildExecutor
 from hyperloom.orchestrator.actions.executors.profile import profile_executor
 from hyperloom.orchestrator.actions.executors.roofline import RooflineExecutor
-from hyperloom.inference_optimizer.framework_paths import resolve_kernel_search_roots
+from hyperloom.frameworks.framework_paths import resolve_kernel_search_roots
 
 if TYPE_CHECKING:  # pragma: no cover - type-only import to avoid a runtime cycle
     from hyperloom.rounds.candidate_builds import CandidateBuilds

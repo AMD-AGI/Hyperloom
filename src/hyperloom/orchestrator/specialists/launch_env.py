@@ -66,7 +66,7 @@ from hyperloom_common.proctree import (
     signal_processes,
 )
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES, pin_cards
-from hyperloom.inference_optimizer.framework_paths import resolve_kernel_search_roots
+from hyperloom.frameworks.framework_paths import resolve_kernel_search_roots
 from hyperloom_common.llm.llm_attribution import inject_env as inject_attribution_env
 from hyperloom_common.llm.llm_config import has_anthropic_credential
 

@@ -202,7 +202,7 @@ Imports between packages point one way, and CI enforces it: the `import-linter (
 
 | Contract | Rule |
 |----------|------|
-| `hl-top-layers` | `hyperloom.cli` > `orchestrator` > `rounds` > `agents` > `inference_optimizer` > `common`: a package imports only from layers below it |
+| `hl-top-layers` | `hyperloom.cli` > `orchestrator` > `rounds` > `agents` > `contracts` > `inference_optimizer` > `roofline` > `launch` > `frameworks`, `model_facts` > `common`: a package imports only from layers below it |
 | `rounds-below-measure` | `hyperloom.rounds` imports nothing from `hyperloom.measure`, `hyperloom.sandbox` or `hyperloom.hosted`: they drive the round library, as the Coordinator does |
 | `kf-no-hyperloom` | `kernelforge` imports nothing from `hyperloom`; what the two packages share lives in `hyperloom_common` |
 | `kf-evaluation-foundation` | `kernelforge.evaluation` imports no kernelforge product or entry package |
@@ -212,13 +212,13 @@ Imports between packages point one way, and CI enforces it: the `import-linter (
 | `hl-common-is-leaf` | `hyperloom.common` imports nothing from the project but `hyperloom_common`, `kernelforge` included |
 | `agents-independent` | `hyperloom.agents.*` packages do not import each other |
 | `kf-backends-independent` | `kernelforge.kernel_backends.*` packages do not import each other |
-| `kf-entry-protected` | `hyperloom.agents`, `inference_optimizer` and `common` do not import `kernelforge` directly; the orchestrator and `hyperloom.cli` are the way in |
+| `kf-entry-protected` | `hyperloom.agents`, `inference_optimizer`, the packages below it (`roofline`, `launch`, `frameworks`, `model_facts`) and `common` do not import `kernelforge` directly; the orchestrator and `hyperloom.cli` are the way in |
 | `kf-public-interfaces` | `hyperloom` imports a kernelforge package only through what its `__init__` exports (or `kernelforge.workflows.forge_loop.api` for the loop), never one of its modules |
 | `acyclic` | no import cycle between sibling packages anywhere under `hyperloom` or `kernelforge` |
 
 Imports inside functions count; imports under `if TYPE_CHECKING:` and test code do not. A new package under `hyperloom/agents/` or `kernelforge/kernel_backends/` is added to its independence list in the same PR, a new stdio MCP server module is added to the `kf-mcp-servers-light` sources, and a new top-level kernelforge package or workflow under `kernelforge/workflows/` is added to the `kf-public-interfaces` list.
 
-Two contracts carry the violations that existed when the gate landed, as exact `importer -> imported` lines under `ignore_imports`: `hl-top-layers` lists the upward imports of `hyperloom.inference_optimizer.cli` (an entry point that sits inside the core layer), and `acyclic` lists the imports that break today's cycles. Both also list the imports `hyperloom.rounds` makes upward into the Coordinator's package: the session state the library reads for itself (the base launch, the machine state, the runtime findings), which go when a round's inputs are passed to it. These baselines only shrink. The contracts fail on an `ignore_imports` line that no longer matches an import, so a PR that removes one of those imports deletes its line in the same commit. Do not add a line to get a new import through: move the code to the layer it belongs in, or invert the dependency (pass a callable or a protocol down instead of importing up). The baseline is per module pair, so another import between two modules already listed is not caught; do not lean on that.
+Two contracts carry the violations that existed when the gate landed, as exact `importer -> imported` lines under `ignore_imports`: `hl-top-layers` lists the upward imports of `hyperloom.inference_optimizer.cli` (an entry point that sits inside the core layer), and `acyclic` lists the imports that break today's cycles. Both also list the imports `hyperloom.rounds` makes upward into the Coordinator's package: the frozen base launch the library reads for itself, which go when a round is handed its base. These baselines only shrink. The contracts fail on an `ignore_imports` line that no longer matches an import, so a PR that removes one of those imports deletes its line in the same commit. Do not add a line to get a new import through: move the code to the layer it belongs in, or invert the dependency (pass a callable or a protocol down instead of importing up). The baseline is per module pair, so another import between two modules already listed is not caught; do not lean on that.
 
 Run it locally without installing the project:
 
