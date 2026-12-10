@@ -49,7 +49,6 @@ hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
   `--max-branches 1` to the command line it hands over unless that line gives `--max-branches` or `--resume`, in any
   spelling `hyperloom-multibranch` reads as one of them (`--max-b 2`, `--res=DIR`); `final-only` and `review` are
   handed over as given.
-  They exit 2, naming the package, when it is not installed.
 
 `hyperloom optimize` is unchanged and is not a multi-branch session.
 

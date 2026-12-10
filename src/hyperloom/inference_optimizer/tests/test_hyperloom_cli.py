@@ -6,9 +6,7 @@
 from __future__ import annotations
 
 import importlib
-import importlib.util
 import os
-import shutil
 import subprocess
 import sys
 import types
@@ -91,7 +89,6 @@ def handed(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[str], str]]:
     on ``PATH``, as in a ``pip install --target`` workspace, whose console scripts land in a ``bin`` no ``PATH`` names."""
     handovers: list[tuple[str, list[str], str]] = []
     monkeypatch.setenv("PATH", "/opt/elsewhere/bin")
-    monkeypatch.setattr(shutil, "which", lambda name: None)
     monkeypatch.setattr(os, "execv", lambda file, argv: handovers.append((file, list(argv), os.environ["PATH"])))
     return handovers
 
@@ -127,22 +124,6 @@ def test_a_run_that_gives_its_branch_count_or_a_session_final_only_and_review_ar
     assert cli.main(argv) == 0
 
     assert [handover[1] for handover in handed] == [[*MODULE, *argv]]
-
-
-def test_run_without_the_multibranch_package_exits_two_naming_it(
-    handed: list[tuple[str, list[str], str]], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    find_spec = importlib.util.find_spec
-    monkeypatch.setattr(
-        importlib.util,
-        "find_spec",
-        lambda name, *rest: None if name == "hyperloom_multibranch" else find_spec(name, *rest),
-    )
-
-    assert cli.main(["run", "--model", "m"]) == 2
-
-    assert "hyperloom_multibranch" in capsys.readouterr().err
-    assert handed == []
 
 
 def test_python_dash_m_hyperloom_runs_the_dispatcher() -> None:

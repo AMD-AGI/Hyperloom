@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import stat
@@ -144,18 +143,6 @@ def test_the_installer_runs_before_the_exec_without_host_secrets(run):
     entry.main(["run"])
     assert (run.work / "order").read_text().split("\n")[:-1] == ["installer 0", "unset"]  # no flags, like the launchers
     assert len(run.handed.calls) == 1
-
-
-def test_without_its_package_the_run_is_final_with_return_code_2(run, monkeypatch):
-    find_spec = importlib.util.find_spec
-    monkeypatch.setattr(
-        importlib.util,
-        "find_spec",
-        lambda name, *rest: None if name == "hyperloom_multibranch" else find_spec(name, *rest),
-    )
-    assert entry.main(["run"]) == 2
-    written = _exit(run)
-    assert (written["final"], written["returncode"]) == (True, 2) and "hyperloom_multibranch" in written["error"]
 
 
 def test_a_command_that_cannot_start_is_final_with_return_code_2(run, monkeypatch):
