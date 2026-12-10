@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from hyperloom_common.env import is_truthy
+from hyperloom.bringup.log_reader import read_bringup_log
 from hyperloom.common.model_paths import resolve_session_model_path
 from hyperloom.common.env_safety import redact_secret_values
 from hyperloom.inference_optimizer.breakdown.recorder.baseline_event import BaselineInvocation
@@ -43,7 +44,7 @@ from hyperloom.rounds.round_folder import RoundFolder
 from hyperloom.rounds.suite.held_test import HeldRound, RoundPurpose
 from hyperloom.rounds.suite.rounds import SuiteRound, SuiteRoundRefused, SuiteRoute, deadline_unix, run_suite_round
 from hyperloom.rounds.agentx_point import ServerArgvInvalidError
-from .bringup import open_bringup_attempt, read_bringup_log
+from .bringup import open_bringup_attempt
 from .records import (
     BenchmarkAttempt,
     _BenchmarkRound,
@@ -346,7 +347,7 @@ class _BenchmarkLaunchMixin:
 
     def _record_argv_refusal(self, round_: _BenchmarkRound, attempt_index: int, detail: str) -> None:
         """Record the parser's refusal at the parse rung."""
-        from ....bringup import argv_invalid_observation, write_boot_observation
+        from hyperloom.bringup import argv_invalid_observation, write_boot_observation
 
         round_.capture_meta["boot_observation_path"] = write_boot_observation(
             argv_invalid_observation(detail, session_dir=self.session_dir),
@@ -365,7 +366,7 @@ class _BenchmarkLaunchMixin:
         wrapper_stdout: str = "",
     ) -> str:
         """Classify the round's bring-up from its server log, record the observation, and return the log read."""
-        from ....bringup import observe_bringup, write_boot_observation
+        from hyperloom.bringup import observe_bringup, write_boot_observation
 
         read = read_bringup_log(log_path)
         verdict = observe_bringup(

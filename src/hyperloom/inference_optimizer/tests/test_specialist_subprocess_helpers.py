@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from hyperloom.orchestrator.bringup.trees import head_commit
+from hyperloom.bringup.trees import head_commit
 from hyperloom_common.git_safety import recorded_admin_dir
 
 from hyperloom.orchestrator.specialists import patch_safety as ps

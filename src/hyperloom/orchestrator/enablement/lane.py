@@ -20,7 +20,7 @@ from hyperloom.inference_optimizer.breakdown.stop_reasons import SOURCE_CHANGE_R
 
 from hyperloom.inference_optimizer.framework_paths import point_session_framework_root
 from hyperloom.inference_optimizer.grid_server_args import merge_server_args
-from ..bringup import ENV_FAULT
+from hyperloom.bringup import ENV_FAULT
 from ..collaborator import CoordinatorCollaborator
 from hyperloom.inference_optimizer.breakdown.round_archive import ROLE_LAUNCH_CONFIG, RoundArchive
 from ..phases.machine_state import ENABLEMENT_MAX_ATTEMPTS as _ENABLEMENT_MAX_ATTEMPTS, PHASE_ENABLEMENT
@@ -32,7 +32,7 @@ from ..state.round_store import ADVANCED, BOOTED, FAILED, Round
 from ..state.task_registry import TaskSpec, create_in_cursor, task_dispatch_origin
 
 if TYPE_CHECKING:
-    from ..bringup import EnvVerdict
+    from hyperloom.bringup import EnvVerdict
     from ..state.task_registry import Task
 
 import logging as _logging
@@ -232,7 +232,7 @@ class EnablementLane(CoordinatorCollaborator):
             could not be made -- it stats a checkout on a network mount, and
             that failing is no evidence about the host.
         """
-        from ..bringup import check_environment
+        from hyperloom.bringup import check_environment
 
         try:
             # The session's own resolved checkpoint; only the CLI exports

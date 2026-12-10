@@ -24,7 +24,7 @@ from inference_suite.contracts.launch import Launch
 
 from ...state.shared_state import SharedState
 from ..artifacts import archived_patch
-from .launch import LaunchNotHandedOver, measured_base
+from hyperloom.bringup.launch import LaunchNotHandedOver, measured_base
 from .patches import NamedPatch, sort_patches
 
 log = logging.getLogger(__name__)

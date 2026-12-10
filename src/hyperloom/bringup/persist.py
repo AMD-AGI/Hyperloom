@@ -12,8 +12,8 @@ from pathlib import Path
 
 from hyperloom.common.bringup import BootObservation
 from hyperloom.inference_optimizer.session.session_paths import BRINGUP_SEGMENT, reports_dir
-from hyperloom.orchestrator.bringup.ladder import observation_summary
-from hyperloom.orchestrator.bringup.trees import path_slug
+from hyperloom.bringup.ladder import observation_summary
+from hyperloom.bringup.trees import path_slug
 
 log = logging.getLogger(__name__)
 

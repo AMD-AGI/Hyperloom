@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from hyperloom.common.bringup import BootObservation, failure_digest
-from hyperloom.orchestrator.bringup.persist import LoadedObservation, load_boot_observation
+from hyperloom.bringup.persist import LoadedObservation, load_boot_observation
 
 if TYPE_CHECKING:
     from hyperloom.common.failure_signature import FailureSignature
@@ -51,7 +51,7 @@ def observe_bringup(
         selected.
     """
     from hyperloom.common.failure_signature import classify_failure
-    from hyperloom.orchestrator.bringup.ladder import (
+    from hyperloom.bringup.ladder import (
         SERVER_LOG,
         WRAPPER_STDERR,
         WRAPPER_STDOUT,
@@ -59,7 +59,7 @@ def observe_bringup(
         classify,
         failure_region,
     )
-    from hyperloom.orchestrator.bringup.trees import read_trees
+    from hyperloom.bringup.trees import read_trees
 
     observation = classify(
         BootStreams(server_log, wrapper_stderr, wrapper_stdout),

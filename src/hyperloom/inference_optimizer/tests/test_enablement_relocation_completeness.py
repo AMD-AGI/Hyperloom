@@ -189,7 +189,7 @@ def test_relocated_modules_are_importable() -> None:
 
     for module in (
         "hyperloom.common.failure_signature",
-        "hyperloom.orchestrator.enablement.mandate",
+        "hyperloom.bringup.mandate",
         "hyperloom.orchestrator.enablement.artifacts",
         "hyperloom.orchestrator.enablement.runtime.adapters",
         "hyperloom.orchestrator.enablement.runtime.stack_actions",

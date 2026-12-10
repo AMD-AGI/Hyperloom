@@ -9,7 +9,7 @@ from pathlib import Path
 
 from hyperloom.common.bringup import LadderStage
 from hyperloom.orchestrator.actions.executors.tests.test_baseline_suite_round import _play, suite  # noqa: F401
-from hyperloom.orchestrator.bringup import ARGV_INVALID, load_boot_observation
+from hyperloom.bringup import ARGV_INVALID, load_boot_observation
 from hyperloom.orchestrator.rehearsal import STAGE_FAILED, LaunchAttempt
 
 _REFUSAL = "argument --attention-backend: invalid choice: 'fa4'"

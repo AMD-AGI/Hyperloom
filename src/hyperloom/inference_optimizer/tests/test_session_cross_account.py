@@ -37,7 +37,7 @@ _FIRST_LEG = textwrap.dedent(
     from hyperloom.inference_optimizer.session import optimization_journal, paths, sbd_v6
     from hyperloom.inference_optimizer.session.lock import SessionLock
     from hyperloom.inference_optimizer.session.manifest import write_manifest
-    from hyperloom.orchestrator.bringup.trees import write_trees
+    from hyperloom.bringup.trees import write_trees
     from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
     from hyperloom.orchestrator.state.shared_state import SharedState
 
