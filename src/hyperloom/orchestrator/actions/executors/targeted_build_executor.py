@@ -24,7 +24,7 @@ from hyperloom.build_runtime.targeted_build import (
 )
 from ...loop.build_lifecycle import _driver_command
 from ...loop.sub_agent_runner import ExecutionCleanupUnconfirmed, SubAgentResult
-from hyperloom.rounds.cancel_channel import cancel_scope_listener
+from hyperloom.common.deadline import cancel_scope_listener
 from hyperloom.rounds.subprocess_kill import STOP_GATE_POLL_SECONDS
 
 if TYPE_CHECKING:

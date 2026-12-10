@@ -819,7 +819,8 @@ variable, artifact, persisted key or log message changes.
 
   | 1.2.0 module under `hyperloom.orchestrator.actions` | Now under `hyperloom.rounds` |
   |---|---|
-  | `cancel_channel`, `stop_attribution` | same names |
+  | `cancel_channel` | `hyperloom.common.deadline` |
+  | `stop_attribution` | same name |
   | `executors.agentx_point`, `executors.benchmark_config`, `executors.benchmark_result` | same names |
   | `executors._accuracy_gate`, `_aiter_jit`, `_aiter_serving_once`, `_benchmark_interpreter`, `_failed_step`, `_git`, `_profile_setup`, `_round_folder`, `_spec_decode_context_copy`, `_spec_decode_pin`, `_subprocess_kill` | same names without the underscore |
   | `executors._gpu_metrics`, `_gpu_pin`, `_gpu_power` | `gpu.gpu_metrics`, `gpu.gpu_pin`, `gpu.gpu_power` |

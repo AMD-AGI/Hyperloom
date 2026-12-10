@@ -85,7 +85,7 @@ from .launch_env import (
 from .dsh_launch import DshLaunchRequest, build_dsh_launch, remove_dsh_profiles, resolve_dsh_executable
 from .reap_watch import PROCESS_LOG_NAME, ReapWatch, cli_alive
 from .trace_harvest import harvest_agent_trace
-from hyperloom.rounds.cancel_channel import CancelScope, cancel_scope_listener, current_cancel_scope
+from hyperloom.common.deadline import CancelScope, cancel_scope_listener, current_cancel_scope
 from .worktrees import HeldWorktree
 from .subprocess_harvest import collect_patches, read_done
 from .subprocess_types import UNBOUNDED_REAP_CAP_SEC, SpecialistSpawn, SpecialistSubprocessResult

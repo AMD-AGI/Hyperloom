@@ -218,11 +218,10 @@ MAIN_FLOW_RUNTIME = (
     "hyperloom.orchestrator.specialists.runner",
     "hyperloom.orchestrator.kernel.patch_conflict_merge",
 )
-#: The round library is main-flow runtime too, but for the modules that say how a round is stopped and why and the
-#: server-log readers a specialist prompt takes its rule names from; none of them holds process state.
+#: The round library is main-flow runtime too, but for the module that says why a round is stopped and the server-log
+#: readers a specialist prompt takes its rule names from; none of them holds process state.
 ROUND_LIBRARY = "hyperloom.rounds."
 ROUND_STATELESS_MODULES = (
-    "hyperloom.rounds.cancel_channel",
     "hyperloom.rounds.stop_attribution",
     "hyperloom.rounds.runtime_findings",
     "hyperloom.rounds.aiter_shape_lookups",

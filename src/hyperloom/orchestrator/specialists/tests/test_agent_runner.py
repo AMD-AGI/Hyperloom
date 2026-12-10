@@ -639,7 +639,7 @@ async def test_default_token_variable_matches_the_tool_layer() -> None:
 
 
 async def test_a_fired_cancel_scope_stops_the_session_and_kills_its_tree(tmp_path: Path) -> None:
-    from hyperloom.rounds.cancel_channel import CancelScope, use_cancel_scope
+    from hyperloom.common.deadline import CancelScope, use_cancel_scope
 
     runner = make_runner(tmp_path / "session")
     scope = CancelScope()

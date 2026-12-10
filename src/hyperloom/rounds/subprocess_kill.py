@@ -28,7 +28,7 @@ from hyperloom_common.proctree import (
 )
 
 
-from .cancel_channel import CancelScope, cancel_scope_listener
+from hyperloom.common.deadline import CancelScope, cancel_scope_listener
 
 log = logging.getLogger(__name__)
 

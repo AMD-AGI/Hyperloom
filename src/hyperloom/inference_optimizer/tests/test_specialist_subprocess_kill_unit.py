@@ -18,7 +18,7 @@ from hyperloom.common.deadline import Deadline
 
 import pytest
 
-from hyperloom.rounds.cancel_channel import CancelScope, use_cancel_scope
+from hyperloom.common.deadline import CancelScope, use_cancel_scope
 from hyperloom.orchestrator.loop.sub_agent_runner import ExecutionCleanupUnconfirmed
 
 from hyperloom.common.agent_isolation import AccountIsolation
