@@ -21,7 +21,7 @@ class AgentSpec:
     """What MB asks of the agent, which its config must be derived from: the workload, the metric it is judged on,
     ``served_args`` and ``served_envs``, the whole server arguments and environment a test starts its server with
     for the commit its branch starts on (:func:`~.component_agent.started_on`), ``workspace``, the framework
-    checkout it edits, ``cards``, the GPUs it may use, ``seconds``, how long it may run (0: until MB stops it),
+    checkout it edits, ``cards``, the GPUs it may use, ``seconds``, how long it may run,
     ``port``, the first of the ports its servers may listen on, ``client``, the command the gate measures a server
     on ``port`` with (empty when the session has none to give), ``client_seconds``, how long one measurement by it
     may take (``0`` when the agent's own cap bounds it), ``metric_file``, the file of its result directory

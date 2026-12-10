@@ -623,7 +623,7 @@ The sandbox:
 - shares the host with other servers: `pkill`, `pgrep` and `killall` reach only the agent's own processes, but turn
   off any other sweep that kills what holds GPU memory, and give the agent's servers a port no one else uses;
 - the agent edits the framework source in "workspace", in place, and launches its servers from it;
-- "seconds" is how long the agent may run, 0 when MB stops it: then give it a time budget it cannot reach.
+- "seconds" is how long the agent may run.
 
 If the agent can run inside a host (a component mode its own documentation describes: an absolute deadline, the
 commit its patches are made against, and a snapshot directory written for each kept change), run it in that mode: MB
