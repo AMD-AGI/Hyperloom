@@ -132,7 +132,8 @@ class GridLaunch:
 
     Without ``server_lifecycle`` and ``held`` the grid holds each variant's server: a variant whose point warms up
     (:func:`..suite.held_test.warms_up`) is tested on one server, a discarded bench and then the measured one, and any
-    other variant in one round on a server of its own. ``port`` is the port a server the grid holds answers on,
+    other variant in one round on a server of its own; ``measured_cold`` makes that one round of every variant, for
+    a caller whose measurements must each start on a server nothing ran on. ``port`` is the port a server the grid holds answers on,
     whatever the variant's point names; without it a variant's test takes a free port, and a variant measured in one
     round the port its point names or a free one. With ``server_lifecycle`` the caller holds the server, and each
     variant is the one round the other fields describe. With ``held`` the caller holds a test, and the grid's one
@@ -150,11 +151,17 @@ class GridLaunch:
     evaluation_only: bool = False  # the round only evaluates (its caller sets EVAL_ONLY): a clean exit is its success
     held: HeldPass | None = None
     port: int | None = None
+    measured_cold: bool = False
 
     @property
     def caller_holds_server(self) -> bool:
         """Whether the grid's caller, not the grid, holds and stops the server its rounds run on."""
         return self.server_lifecycle is not None or self.held is not None
+
+    @property
+    def discards_a_warmup(self) -> bool:
+        """Whether the grid tests a variant whose point warms up with a discarded bench before the measured one."""
+        return not self.caller_holds_server and not self.measured_cold
 
 
 @dataclass(frozen=True)
@@ -427,7 +434,7 @@ async def _prepare_variant_rounds(run: _GridRun, at: _VariantSlot) -> _VariantRo
     cfg_path = await _variant_yaml_or_abort(run, at)
     return _VariantRounds(
         cfg_path,
-        not run.launch.caller_holds_server and warms_up(cfg_path),
+        run.launch.discards_a_warmup and warms_up(cfg_path),
         _variant_cap_or_abort(run, at, cfg_path),
     )
 
@@ -681,7 +688,7 @@ async def run_grid(
     """
     # Admission precedes a variant's config, which is what says whether this host can hold its server for a
     # discarded bench: a default launch of a point not measured once is admitted for that bench too.
-    admits_warmup = not launch.caller_holds_server and not read_benchmark_point(recipe.base_yaml_path).measured_once
+    admits_warmup = launch.discards_a_warmup and not read_benchmark_point(recipe.base_yaml_path).measured_once
     # This function names the working directory, so it creates it: callers and the per-variant config writer both
     # happen to create it first today, and neither is a contract.
     output_root.mkdir(parents=True, exist_ok=True)

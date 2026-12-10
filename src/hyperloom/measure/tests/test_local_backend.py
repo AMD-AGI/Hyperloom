@@ -1270,6 +1270,7 @@ def test_a_dataset_sweep_boots_a_server_of_its_own_for_each_level(grid, server, 
 
     assert [c["grid"][0].name for c in grid.calls] == ["c8", "c4"]
     assert all(_lifecycle(c) is None and not c["launch"].lifecycle_boot_only for c in grid.calls)
+    assert all(c["launch"].measured_cold for c in grid.calls), "a level's one bench is its measured one"
     assert COLD_SWEEP_NOTE in outcome.stderr
     assert outcome.returncode == 0 and server.teardowns == []
 

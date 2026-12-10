@@ -665,9 +665,9 @@ async def _reuse(run: Run, lifecycle: _Lifecycle, order: list[int]) -> None:
 
 
 async def _sweep_by_restart(run: Run, order: list[int]) -> None:
-    """One server per level, booted and torn down by the level's own round."""
+    """One server per level, booted and torn down by the level's own round, which is its only bench."""
     for point in order:
-        result = await _grid(run, point, f"c{_levels(run.call.points)[point]}")
+        result = await _grid(run, point, f"c{_levels(run.call.points)[point]}", measured_cold=True)
         if not run.add(point, result):
             return
 

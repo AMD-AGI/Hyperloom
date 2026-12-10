@@ -231,6 +231,17 @@ def test_a_variant_whose_point_does_not_warm_up_is_one_round_that_owns_its_serve
     assert suite.stopped == [slot]
 
 
+def test_a_variant_measured_cold_is_one_round_that_owns_its_server_though_its_point_warms_up(monkeypatch, suite):
+    launch = GridLaunch(measured_cold=True)
+
+    row, calls, slot = _play(monkeypatch, suite, LaunchAttempt(outcome=READY, metrics=_HOT), launch=launch)
+
+    assert row.status == "succeeded", row
+    (config,) = (call.config for call in calls)
+    assert (config.lifecycle.mode, config.fixed.seed) == (LifecycleMode.OWN, MEASURED_SEED)
+    assert "run_grid_warmup_discarded_first" not in row.nonfatal_warnings
+
+
 @pytest.mark.parametrize("extra_envs", [{}, {"RUN_EVAL": "true", "NUM_PROMPTS": "1"}])
 def test_a_callers_boot_round_boots_its_server_and_leaves_it_up(monkeypatch, suite, tmp_path, extra_envs):
     """A boot-only launch runs no load and no eval, whatever the point's client knobs say and without a phase env."""
@@ -378,8 +389,14 @@ _CALLER_HELD_TEST = GridLaunch(held=HeldPass(HeldTest(Path("/held")), RoundPurpo
 
 @pytest.mark.parametrize(
     ("agentx", "launch", "rounds"),
-    [(False, GridLaunch(), 2), (True, GridLaunch(), 1), (False, _CALLER_HELD, 1), (False, _CALLER_HELD_TEST, 1)],
-    ids=["inferencex", "agentx", "caller-held", "caller-held-test"],
+    [
+        (False, GridLaunch(), 2),
+        (True, GridLaunch(), 1),
+        (False, _CALLER_HELD, 1),
+        (False, _CALLER_HELD_TEST, 1),
+        (False, GridLaunch(measured_cold=True), 1),
+    ],
+    ids=["inferencex", "agentx", "caller-held", "caller-held-test", "measured-cold"],
 )
 def test_a_grid_left_its_servers_admits_a_variant_for_a_warmup_unless_its_point_is_measured_once(
     monkeypatch, suite, agentx, launch, rounds
