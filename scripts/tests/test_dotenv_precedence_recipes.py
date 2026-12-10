@@ -34,12 +34,8 @@ SETUP_DOC = REPO_ROOT / "src" / "hyperloom" / "skills" / "hyperloom-setup" / "SK
 RUN_DOC = REPO_ROOT / "src" / "hyperloom" / "skills" / "hyperloom-run" / "SKILL.md"
 PRESET_DOCS = (REPO_ROOT / "examples" / "hyperloom-qwen3-8b-3h" / "SKILL.md", ATOM_DOC)
 
-# In-package docs ship in the wheel; examples/ only exists in a source checkout.
-RECIPE_DOCS = (
-    PKG_ROOT / "SKILL.md",
-    RUN_DOC,
-    ATOM_DOC,
-)
+# The wheel installs both skills; examples/ only exists in a source checkout.
+RECIPE_DOCS = (RUN_DOC, ATOM_DOC)
 CREDENTIAL_ONLY_DOC = REPO_ROOT / "docs" / "how-to" / "optimize-custom-workload.md"
 
 _FENCE = re.compile(r"^```(?:bash|sh)\s*$")

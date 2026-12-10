@@ -306,13 +306,11 @@ def test_workspace_labels_restores_and_exclusions_act_on_the_schema_its_runs_wri
     assert "Experience KB exclude failed" in refused and "404" in refused
 
 
-def test_skills_describe_the_service_by_the_commands_and_variables_it_reads() -> None:
+def test_setup_skill_describes_the_service_by_the_commands_and_variables_it_reads() -> None:
     setup = (_PACKAGE / "skills/hyperloom-setup/SKILL.md").read_text(encoding="utf-8")
-    optimizer = (_PACKAGE / "inference_optimizer/SKILL.md").read_text(encoding="utf-8")
 
     for name in ("HYPERLOOM_KB_URL", "HYPERLOOM_KB_TOKEN", experience_kb_service.HOME_ENV):
         assert name in setup
-        assert name in optimizer
     # Every workspace gets its local service: setup generates its .env entries and starts it; nobody opts out.
     assert "hyperloom.inference_optimizer.experience_kb_service init-env" in setup
     assert "hyperloom.inference_optimizer.experience_kb_service ensure" in setup
@@ -320,18 +318,12 @@ def test_skills_describe_the_service_by_the_commands_and_variables_it_reads() ->
     assert "pip install your_package.whl --target ." in setup
     assert "hyperloom_kb-" not in setup
     assert "[kb]" not in setup
-    assert "experience_kb_injections" in optimizer
     # Labels, restores, and exclusions are the hyperloom-kb skill's commands, run through the workspace entry point.
     assert "hyperloom.inference_optimizer.experience_kb_service labels" in setup
-    assert "experience_kb_service restore <label_id>" in optimizer
-    for text in (setup, optimizer):
-        assert "`hyperloom-kb` skill" in " ".join(text.split())
-    for text in (setup, optimizer):
-        assert "HYPERLOOM_GLOBAL_KB" not in text
-        assert "HYPERLOOM_FLEET_KB" not in text
-        assert "HYPERLOOM_KB_ENABLE" not in text
-        assert "HYPERLOOM_KB_DECL" not in text
-        assert "Hyperloom-KB.git" not in text
-        assert "trust_state" not in text
-        assert "unverified" not in text
-        assert "slack" not in text.lower()
+    assert "`hyperloom-kb` skill" in " ".join(setup.split())
+    for retired in ("HYPERLOOM_GLOBAL_KB", "HYPERLOOM_FLEET_KB", "HYPERLOOM_KB_ENABLE", "HYPERLOOM_KB_DECL"):
+        assert retired not in setup
+    assert "Hyperloom-KB.git" not in setup
+    assert "trust_state" not in setup
+    assert "unverified" not in setup
+    assert "slack" not in setup.lower()

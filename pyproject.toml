@@ -243,7 +243,6 @@ hyperloom = [
     "common/outside_facts/packs/*.yaml",
 ]
 "hyperloom.inference_optimizer" = [
-    "SKILL.md",
     "README.md",
     # Release-contract shell installers + configs.
     "assets/*.sh",

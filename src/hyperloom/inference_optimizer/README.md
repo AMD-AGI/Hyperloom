@@ -10,15 +10,13 @@ and programmatic Kernel handlers through baseline measurement, profiling,
 parameter search, kernel optimization, and validated promotion. There is no
 runtime RCA agent or automatic supervision/resume loop.
 
-This is the package referenced by `src/hyperloom/inference_optimizer/SKILL.md`;
-it is installed from the `hyperloom-inference_optimizer` wheel published on
+It is installed from the `hyperloom-inference_optimizer` wheel published on
 GitHub Releases (see `examples/README.md`), not from PyPI.
 
 ## Where to read next
 
-* **[SKILL.md](SKILL.md)** — the agent-facing instructions: full
-  optimization protocol, prompt templates, failure handling, and
-  knowledge-base usage. Cursor and Claw load this on demand.
+* **[../skills/hyperloom-run/SKILL.md](../skills/hyperloom-run/SKILL.md)** — the
+  agent-facing instructions for launching and watching a `hyperloom run` session.
 * **[../../../README.md](../../../README.md)** — repository-level overview,
   quickstart links, and the documentation index.
 * **[../../../docs/conceptual/optimization-loop.md](../../../docs/conceptual/optimization-loop.md)**
