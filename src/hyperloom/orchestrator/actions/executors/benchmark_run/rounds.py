@@ -20,7 +20,7 @@ from hyperloom.inference_optimizer.breakdown.recorder.baseline_event import (
     ROUND_WARMUP,
     BaselineRound,
 )
-from hyperloom.inference_optimizer.trace.task_progress import report_progress
+from hyperloom.rounds.task_progress import report_progress
 from hyperloom.frameworks.framework_registry import session_framework
 from hyperloom.rounds.stop_attribution import SESSION_TIME_EXHAUSTED_CLASS, STOPPED_BY_THE_RUN
 from hyperloom.rounds.suite.held_test import HeldPass, HeldTest, RoundPurpose
