@@ -122,23 +122,40 @@ class MeasuredSetup(Protocol):
     session, or of a command that measures and opens no branch."""
 
     @property
-    def layout(self) -> SessionLayout: ...
+    def layout(self) -> SessionLayout:
+        """The session directory."""
+
     @property
-    def workload(self) -> Workload: ...
+    def workload(self) -> Workload:
+        """The measurement surface every test is measured on."""
+
     @property
-    def blobs(self) -> BlobStore: ...
+    def blobs(self) -> BlobStore:
+        """Holds the patch and kernel files the recipes name."""
+
     @property
-    def dev_leases(self) -> int: ...
+    def dev_leases(self) -> int:
+        """How many dev sandboxes the session lends at once."""
+
     @property
-    def agents(self) -> tuple[str, ...]: ...
+    def agents(self) -> tuple[str, ...]:
+        """The third-party agents the session runs."""
+
     @property
-    def reference_script(self) -> str: ...
+    def reference_script(self) -> str:
+        """The operator's launch file the session freezes as its base, ``""`` for none."""
+
     @property
-    def inferencex_commit(self) -> str: ...
+    def inferencex_commit(self) -> str:
+        """The commit the base launch reads InferenceX at, ``""`` for the head of its ``main``."""
+
     @property
-    def agentx_early_stop(self) -> EarlyStopMode: ...
+    def agentx_early_stop(self) -> EarlyStopMode:
+        """The session's AgentX checkpoint mode."""
+
     @property
-    def test_points(self) -> int: ...
+    def test_points(self) -> int:
+        """How many points one test measures one after the other."""
 
 
 PeerFactory = Callable[[PeerSetup], Peers]

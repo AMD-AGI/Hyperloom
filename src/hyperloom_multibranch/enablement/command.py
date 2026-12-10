@@ -35,7 +35,7 @@ from hyperloom_multibranch.enablement.driver import Combo, Driver, Ending
 from hyperloom_multibranch.enablement.grading import Records
 from hyperloom_multibranch.enablement.handover import VERDICT_FILE, handover_dir, write_handover
 from hyperloom_multibranch.enablement.settings import EnablementSettings
-from hyperloom_multibranch.enablement.setup_commands import SetupRunner
+from hyperloom_multibranch.enablement.setup_commands import SetupRunner, run_in_shell
 from hyperloom_multibranch.enablement.verdict import StopReason
 from hyperloom_multibranch.scheduling.clock import Clock
 from hyperloom_multibranch.scheduling.layout import SESSION_TIMESTAMP_FORMAT, create_session
@@ -141,7 +141,7 @@ async def _run(ready: Prepared, launch_info_file: Path | None) -> int:
             Combo(workload, await asyncio.to_thread(resolve_trees)),
             Records(out, layout.root / _RECORDS_DIR),
             rounds,
-            SetupRunner(rounds),
+            SetupRunner(rounds, run_in_shell),
             _stack_changes(ready.pinned, workload.framework),
         )
         ending = await _until_stopped(driver, settings.max_hours)
