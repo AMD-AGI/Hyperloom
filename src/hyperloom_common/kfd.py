@@ -111,6 +111,19 @@ def gpu_ids(kfd: Path = KFD_ROOT) -> list[int]:
     return [gpu_id for _node, gpu_id in _gpu_nodes(kfd)]
 
 
+def _properties(path: Path) -> dict[str, str]:
+    """The ``key value`` lines of a topology node's ``properties`` file.
+
+    Raises:
+        KfdUnreadable: The file cannot be read.
+    """
+    try:
+        lines = path.read_text(encoding="ascii").splitlines()
+    except OSError as exc:
+        raise KfdUnreadable(f"{path} cannot be read ({type(exc).__name__})") from exc
+    return dict(line.split(None, 1) for line in lines if len(line.split(None, 1)) == 2)
+
+
 def gpu_ids_by_pci_bus(kfd: Path = KFD_ROOT) -> dict[str, int]:
     """The kernel's id of every GPU this view can read, keyed by its PCI address as ``dddd:bb:dd.f`` in lowercase
     (the ``domain`` and ``location_id`` of the node's properties). An address two nodes share is left out.
@@ -121,11 +134,7 @@ def gpu_ids_by_pci_bus(kfd: Path = KFD_ROOT) -> dict[str, int]:
     found: dict[str, list[int]] = {}
     for node, gpu_id in _gpu_nodes(kfd):
         path = kfd / _NODES / str(node) / _NODE_PROPERTIES
-        try:
-            lines = path.read_text(encoding="ascii").splitlines()
-        except OSError as exc:
-            raise KfdUnreadable(f"{path} cannot be read ({type(exc).__name__})") from exc
-        props = dict(line.split(None, 1) for line in lines if len(line.split(None, 1)) == 2)
+        props = _properties(path)
         try:
             domain, location = int(props["domain"]), int(props["location_id"])
         except (KeyError, ValueError) as exc:
@@ -145,12 +154,7 @@ def render_minors(kfd: Path = KFD_ROOT) -> list[int]:
     minors = []
     for node, _gpu_id in _gpu_nodes(kfd):
         path = kfd / _NODES / str(node) / _NODE_PROPERTIES
-        try:
-            lines = path.read_text(encoding="ascii").splitlines()
-        except OSError as exc:
-            raise KfdUnreadable(f"{path} cannot be read ({type(exc).__name__})") from exc
-        props = dict(line.split(None, 1) for line in lines if len(line.split(None, 1)) == 2)
-        value = props.get(_RENDER_MINOR, "").strip()
+        value = _properties(path).get(_RENDER_MINOR, "").strip()
         if not value.isdigit() or not int(value):
             raise KfdUnreadable(f"{path} names no {_RENDER_MINOR}")
         minors.append(int(value))
