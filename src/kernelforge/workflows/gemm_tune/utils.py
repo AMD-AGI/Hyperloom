@@ -249,12 +249,8 @@ def _drain(proc: subprocess.Popen) -> tuple[str, str]:
     return stdout or "", stderr or ""
 
 
-def visible_gpu_count(gpu_ids: str = "") -> int:
-    """The cards a tuner here can spread over: ``gpu_ids`` when given, else what the device masks leave this process,
-    else what torch counts."""
-    listed = [gpu for gpu in gpu_ids.split(",") if gpu.strip()]
-    if listed:
-        return len(listed)
+def visible_gpu_count() -> int:
+    """The cards a tuner here can spread over: what the device masks leave this process, else what torch counts."""
     devices = effective_devices(os.environ)
     if devices is not None:
         return len(devices)

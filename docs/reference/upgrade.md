@@ -782,6 +782,9 @@ These options are rejected, the `kernelforge` ones with `No such option` and the
   [files and fields nothing read are no longer written](#required-files-and-fields-nothing-read-are-no-longer-written)).
   The aiter a run tuned against is recorded as `aiter_commit` in its `aiter_preflight.json`: `AITER_COMMIT`, else
   the installed aiter version.
+* `kernelforge gemm-tune run --gpu-ids`: drop it, and set `HIP_VISIBLE_DEVICES` to the cards the run may use. The
+  option counted the cards for `--mp 0` and chose the card the in-process split-K checks ran on, but left the aiter
+  tuner subprocesses on whatever the process could see; the mask confines them as well.
 * `hyperloom quantize --model-id`: drop it. The session runs on the Claude Agent SDK's default model, as it did
   without the option; a Python caller still names one with `QuantSkillRunOptions(model=...)`.
 * `hyperloom-kb-serve --seed-jsonl`: drop it, and write Experiences to the running service, for example with

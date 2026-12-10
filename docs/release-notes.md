@@ -168,7 +168,8 @@ it.
   `kernelforge forge-loop --agent-precheck` / `--no-agent-precheck`, `--agent-timeout-sec` and
   `--agent-reasoning-effort`; `kernelforge forge-fuse --decode-steps`;
   `kernelforge forge-rewrite-by-flydsl --supervisor-backend`; `kernelforge roofline-ceiling --agent-sandbox-mode`;
-  and `kernelforge gemm-tune run --kb-current-lib`. `hyperloom quantize --model-id` and
+  and `kernelforge gemm-tune run --kb-current-lib` and `--gpu-ids` (set `HIP_VISIBLE_DEVICES` instead).
+  `hyperloom quantize --model-id` and
   `hyperloom-kb-serve --seed-jsonl` fail with `unrecognized arguments`. Each run does what it did without the option,
   except that a `forge-rewrite-by-flydsl` OPTIMIZE campaign's supervisor now follows the active Agent profile instead
   of being pinned to Codex. See [Upgrade](reference/upgrade.md).
