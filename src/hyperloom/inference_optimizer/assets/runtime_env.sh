@@ -86,7 +86,8 @@ runtime_env_repo_root() {
 }
 
 # The workspace root when USER_DATA_PATH is unset: /workspace/hyperloom where /workspace can be made (container images
-# ship a writable one), else <physical cwd>/session. default_workspace_root in session/paths.py is the Python copy.
+# ship a writable one), else <physical cwd>/session. default_workspace_root in
+# hyperloom/common/workspace.py is the Python copy.
 runtime_env_default_workspace_root() {
   # The nearest existing ancestor decides: -w is false for a path that does not exist yet.
   local probe=/workspace

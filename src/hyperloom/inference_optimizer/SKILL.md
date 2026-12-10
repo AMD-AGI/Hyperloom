@@ -64,7 +64,8 @@ session path example::
 
 ### Path resolution (do not guess)
 
-`session/paths.py` is the single authority for Hyperloom paths. The launching
+`hyperloom/common/workspace.py` is the single authority for the workspace root and
+the session dir; `session/paths.py` owns the session skeleton and asset paths. The launching
 agent does not need to recreate that logic in shell; it only needs to run
 `install.sh` and read the session dir printed by the CLI. CLI preflight loads
 the generated `kernel-agent.env.sh` (`$KERNEL_AGENT_ENV`) in-process; it carries
