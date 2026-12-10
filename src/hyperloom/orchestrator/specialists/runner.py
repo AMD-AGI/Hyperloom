@@ -437,6 +437,7 @@ class SpecialistRunner:
             gap_symptom=_param(params, "gap_symptom", str),
             gap_layer=_param(params, "gap_layer", str),
             gap_evidence=_param(params, "gap_evidence", dict),
+            no_source_changes=bool(params.get("no_source_changes")),
             experience_kb_block=_param(params, "experience_kb_block", str),
             # Coordinator-populated roofline pre-fetch; empty when not warmed.
             roofline_evidence=_param(params, "roofline_evidence", dict),
@@ -880,7 +881,18 @@ class SpecialistRunner:
                 patch_roots=sub_result.patch_roots,
             ),
         )
-        return notes + _patch_safety.admit_payload(done_payload, vetted, sub_result.patch_roots).notes()
+        return notes + self._patch_safety_notes(ctx, done_payload, vetted, sub_result.patch_roots)
+
+    def _patch_safety_notes(
+        self, ctx: RunnerContext, done_payload: dict[str, Any], vetted: Any, patch_roots: dict[str, str]
+    ) -> list[str]:
+        """Apply the patch-safety gate to ``done_payload`` in place; its audit notes.
+
+        Under ``--no-source-changes`` no proposal may name a file of this session, in any round: the row a round
+        integrates is one that passed.
+        """
+        refused = self.session_dir if (ctx.task.params or {}).get("no_source_changes") else None
+        return _patch_safety.admit_payload(done_payload, vetted, patch_roots, refused).notes()
 
     # Worktree helpers
     def _maybe_setup_worktree(
