@@ -9,6 +9,10 @@ repository; so the bench keeps a session directory with a blackboard store, a re
 its tests as the session's own, on the integration branch: the accepted recipe as PRELUDE submits its baseline, a
 change to it as the integrator submits a merge. There is no scheduler, roster, branch, rule gate or MCP service.
 
+An install that replaces packages the tests are measured on ends that session: the bench is given the measuring half
+of a new one (:data:`Restage`), on the stack this machine runs after the install, and carries its kept changes onto
+its root.
+
 A specialist session is one launch of the agent CLI through the AI work socket, in a worktree of the installed
 packages with the accepted recipe's patches applied. It is given no card and no tool of the session: the round's test
 is what tries its change. What it delivers is the worktree's change, as a patch per component, and the
@@ -23,6 +27,7 @@ import logging
 import os
 import shutil
 import time
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -42,7 +47,7 @@ from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom_multibranch.contracts.toolbox import RequestRejected
 from hyperloom_multibranch.enablement.deliverable import Deliverable, DeliverableError, read_deliverable
 from hyperloom_multibranch.enablement.grading import TestRun
-from hyperloom_multibranch.enablement.in_place import FileChange, change_in_place
+from hyperloom_multibranch.enablement.in_place import FileChange, Replaced, change_in_place
 from hyperloom_multibranch.scheduling.clock import Clock
 from hyperloom_multibranch.scheduling.layout import SessionLayout
 from hyperloom_multibranch.scheduling.local_peers import (
@@ -73,6 +78,7 @@ from hyperloom_multibranch.specialist.worktree import (
     with_optional_aiter,
 )
 from hyperloom_multibranch.toolbox.hosted_executor import OUTPUTS_DIR
+from inference_suite.contracts import BaseLaunch
 
 log = logging.getLogger(__name__)
 
@@ -106,6 +112,20 @@ When you are done, write `{done}` as one JSON object and end your session:
   "setup_commands": a list of package or tool installs, each one shell command.
   "artifacts_written": a list of whole files to install, each an object with "source" (a path in your worktree or in
     {workspace}) and "target" (the absolute path it is written to, inside a source tree the mandate lists).
+  "needs_runtime" or "needs_targeted_build": one install, as the mandate describes each request.
+
+An install here is NOT UNDONE. A request that resolves, builds and imports in its throwaway venv is installed into
+the environment the server runs in (a ref and a build as wheels, a package at the version the venv resolved), where
+it replaces packages every later round, and every session started from this repair, runs on. Your change is tested
+AFTER the install: if that test does not pass or stop at a deeper failure than before, the whole repair ENDS there,
+with the environment changed. So:
+
+- Ask for an install only when no lower rung can clear the failure, and only for a version or ref you have evidence
+  carries the fix. A request that would bring in an index's build of amd-aiter or sglang-kernel is refused.
+- A session that asks for an install delivers NO source patch: your worktree holds the packages the install
+  replaces. Patch what was installed in the next session, whose worktree holds it. An install that replaces a
+  component an earlier kept patch is cut against is refused, so when both are needed, ask for the install first.
+- Launch changes ("proposal_set") and whole files may accompany an install.
 """
 
 
@@ -125,46 +145,80 @@ class BenchSetup:
     test_points: int = 1
 
 
+@dataclass(frozen=True)
+class Stage:
+    """The measuring half of a session, what it was built on, and the digest of the image it measures on."""
+
+    measured: MeasuredSession
+    setup: BenchSetup
+    image: str
+
+
+def stage_on(host: MeasurementHost, setup: BenchSetup, base: BaseLaunch | None = None) -> Stage:
+    """The stage of a session measured on ``host``. ``base`` is the base launch the stage before it froze, which this
+    one runs on too; ``None`` resolves one. Raises what :func:`measured_session` raises."""
+    from hyperloom.orchestrator.state.base_launch import freeze_base
+
+    if base is not None:
+        freeze_base(setup.layout.toolbox, base)
+    return Stage(measured_session(host, setup), setup, host.image.digest)
+
+
+#: Pins the stack this machine runs now and returns the measuring half of a new session on it; raises
+#: :class:`PeersUnavailable` when none can be built.
+Restage = Callable[[], Awaitable[Stage]]
+
+
 class LocalBench:
-    """The :class:`~hyperloom_multibranch.enablement.driver.Bench` of one run; :meth:`opened` builds it, and
+    """The :class:`~hyperloom_multibranch.enablement.driver.Bench` of one run; :meth:`on` builds it, and
     :meth:`close` releases its sandboxes."""
 
-    def __init__(self, setup: BenchSetup, measured: MeasuredSession, command: AgentCommand, root: Recipe) -> None:
+    def __init__(self, command: AgentCommand, restage: Restage) -> None:
+        self._command, self._restage = command, restage
+        self._kept: list[RecipeDelta] = []
+
+    @classmethod
+    async def on(cls, stage: Stage, command: AgentCommand, restage: Restage) -> LocalBench:
+        """The bench on ``stage``, its toolbox started and its repository rooted on the framework this machine runs;
+        ``restage`` gives the stage it moves to after an install. Raises :class:`PeersUnavailable` when that
+        framework's checkout cannot be read."""
+        bench = cls(command, restage)
+        await bench._stand_on(stage)
+        return bench
+
+    async def _stand_on(self, stage: Stage) -> None:
         from hyperloom.orchestrator.specialists.agent_runner import Liveness, LocalAgentRunner
         from hyperloom.orchestrator.state.base_launch import server_base
 
-        layout = setup.layout
-        self._setup, self._measured, self._command = setup, measured, command
+        setup, measured = stage.setup, stage.measured
+        layout, launch = setup.layout, measured.frozen.launch
+        try:
+            root = await asyncio.to_thread(
+                launched_root, setup.workload.framework, os.environ, stage.image, launch.unexpressed
+            )
+        except PreludeReadError as exc:
+            raise PeersUnavailable(f"the framework checkout this machine runs cannot be read: {exc}") from exc
+        self._setup, self._measured = setup, measured
         self._tests = SessionTests(measured.toolbox, Clock())
-        self._accepted, self._head = root, ""
         self._source = SourceBase(layout.source, native=measured.native)
         self._compiler = EnvironmentCompiler(setup.blobs, root.base_image_digest, locate_source)
         self._runner = LocalAgentRunner(
             session_dir=layout.logs, liveness=Liveness(lost_after_seconds=SPECIALIST_LOST_AFTER_S)
         )
-        base = server_base(measured.frozen.launch)
-        self._readable = (*specialist_readable({}, setup.workload, base, layout.root), layout.toolbox / OUTPUTS_DIR)
-
-    @classmethod
-    async def opened(cls, host: MeasurementHost, setup: BenchSetup, command: AgentCommand) -> LocalBench:
-        """The bench of a session measured on ``host``: :meth:`on` its measuring half. Raises what
-        :func:`measured_session` raises too."""
-        return await cls.on(measured_session(host, setup), setup, command, host.image.digest)
-
-    @classmethod
-    async def on(cls, measured: MeasuredSession, setup: BenchSetup, command: AgentCommand, image: str) -> LocalBench:
-        """The bench on the measuring half ``measured`` of a session on the image ``image``, its toolbox started and
-        its repository rooted on the framework this machine runs. Raises :class:`PeersUnavailable` when that
-        framework's checkout cannot be read."""
-        unexpressed = measured.frozen.launch.unexpressed
-        try:
-            root = await asyncio.to_thread(launched_root, setup.workload.framework, os.environ, image, unexpressed)
-        except PreludeReadError as exc:
-            raise PeersUnavailable(f"the framework checkout this machine runs cannot be read: {exc}") from exc
-        bench = cls(setup, measured, command, root)
+        self._readable = (
+            *specialist_readable({}, setup.workload, server_base(launch), layout.root),
+            layout.toolbox / OUTPUTS_DIR,
+        )
         await measured.toolbox.start()
-        bench._head = await measured.repo.init_root(root)
-        return bench
+        self._accepted, self._head = root, await measured.repo.init_root(root)
+        for change in self._kept:
+            self._accepted = apply(self._accepted, change)
+        if self._kept:
+            self._head = await measured.repo.commit(INTEGRATION_BRANCH, self._head, self._accepted, "kept rounds")
+
+    async def restack(self) -> None:
+        await self._measured.toolbox.close()
+        await self._stand_on(await self._restage())
 
     async def close(self) -> None:
         await self._measured.toolbox.close()
@@ -185,6 +239,7 @@ class LocalBench:
         return TestRun(result, landed)
 
     async def keep(self, change: RecipeDelta) -> None:
+        self._kept.append(change)
         self._accepted = apply(self._accepted, change)
         self._head = await self._measured.repo.commit(INTEGRATION_BRANCH, self._head, self._accepted, "kept round")
 
@@ -193,7 +248,7 @@ class LocalBench:
         self._source = SourceBase(self._source.path, native=self._measured.native)
         self._compiler = EnvironmentCompiler(self._setup.blobs, self._accepted.base_image_digest, locate_source)
 
-    def land(self, backups: Path) -> None:
+    def land(self, backups: Path) -> Sequence[Replaced]:
         environment = self._compiler.compile(self._accepted, RecipeDelta())
         blobs = self._setup.blobs
         changes = [
@@ -205,7 +260,7 @@ class LocalBench:
             for root in environment.roots
             for entry in root.entries
         ]
-        change_in_place(changes, backups)
+        return change_in_place(changes, backups)
 
     async def author(self, round_number: int, task: str) -> Deliverable:
         place = self._setup.layout.branch_dir(f"round-{round_number:03d}")
@@ -302,4 +357,4 @@ def _diff(worktree: BranchWorktree, component: str) -> str:
         return worktree.diff(component)
 
 
-__all__ = ["AUTHORING_SECONDS", "BenchSetup", "LocalBench"]
+__all__ = ["AUTHORING_SECONDS", "BenchSetup", "LocalBench", "Restage", "Stage", "stage_on"]

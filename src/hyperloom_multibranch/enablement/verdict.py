@@ -34,6 +34,8 @@ class StopReason(str, Enum):
     MEASUREMENT_FAILED = "measurement_failed"
     #: A setup command replaced a component of the stack the tests are measured on.
     STACK_CHANGED = "stack_changed"
+    #: An install was made in this environment, and the repair cannot go on from what it left.
+    ENVIRONMENT_CHANGED = "environment_changed"
     TIME_EXHAUSTED = "time_exhausted"
     SIGNAL = "signal"
     #: The combo passed, but its launch or its patches cannot be left for the next session.
@@ -52,7 +54,7 @@ class Reading:
 @dataclass(frozen=True)
 class Verdict:
     """The conclusion of one run. ``enabled`` says a base launch was handed over; ``reading`` is the last baseline
-    that served; ``unsupported`` are the repairs a specialist asked for that no round carries out, by request;
+    that served; ``unsupported`` are the installs a specialist asked for that no round of this framework carries out;
     ``left_in_place`` names what the run left in the environment that no launch carries, as a recipe names it."""
 
     enabled: bool

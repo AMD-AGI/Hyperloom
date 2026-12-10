@@ -445,9 +445,23 @@ has no GPU: the round's test is what tries its change.
 
 - **What a round can deliver:** server flags and environment variables, source patches to the framework and aiter as
   installed, package or tool installs (`setup_commands`, run for the specialist before the test, each held to an
-  install-only allowlist) and whole files written into a source tree. A request for another framework or dependency
-  version (`needs_runtime`) or for a compiled build (`needs_targeted_build`) is not carried out: the round counts as
-  dropped and `verdict.json` lists the request.
+  install-only allowlist), whole files written into a source tree, and one install: another version of the framework
+  or of a dependency (`needs_runtime`) or a compiled build of aiter, sgl-kernel or vLLM (`needs_targeted_build`).
+- **An install changes the environment, and is not undone.** A request is first tried in a throwaway venv laid over
+  the installed packages and held to the image's ROCm builds: a version is installed there, a component is built
+  there in its own tree. A request that does not resolve, build or import there, or that would replace amd-aiter or
+  sglang-kernel with an index's build, is dropped with the environment as it was. One that does is installed into
+  the interpreter the server runs: a framework ref and a build as the wheels built from their trees, each requested
+  package at the version the trial resolved. No test is measured on the venv, since a test's server runs in the
+  interpreter its files were compiled over; the round's test runs after the install. When that test passes or stops
+  deeper, the repair goes on from the new environment. When it does neither, or the install breaks off part-way, the
+  run ends (`environment_changed`): restart the container to get the image's packages back. From the first install
+  on, the tests are measured under the identity of the software stack this machine then runs, whatever image the
+  launcher named. A round that asks for an install delivers no patch, and an install that replaces a component an
+  earlier kept patch is cut against is dropped. SGLang takes a ref and packages, vLLM packages only (a vLLM ref is
+  a build), and the other frameworks neither; a request a framework cannot carry out is dropped and listed in
+  `verdict.json`. Nothing but this command should be using the environment while it runs: a session measuring in
+  the same container would have its packages replaced under it.
 - **Options:** the workload and base launch options of `run` (`--model`, `--framework`, `--gpu-type`, `--workload`,
   `--tp`, `--ep`, `--conc`, `--isl`, `--osl`, the `--agentx-*` options, `--precision`, `--boot-budget-sec`,
   `--kernel-optimizer`, `--reference-script`, `--inferencex-commit`), with the same defaults; `--max-hours` (default
@@ -460,19 +474,37 @@ has no GPU: the round's test is what tries its change.
 
   | File | When | Holds |
   |---|---|---|
-  | `verdict.json` | always | `enabled`; `origin` (`none`: the baseline passed, `boot`: its server did not serve, `eval`: it served below the floor); `rounds`; the baseline's `metric`, `value` and `accuracy` with the `accuracy_floor`; `stop_reason` and `detail` when not enabled; `unsupported`, the runtime and build requests that were not carried out; `left_in_place`, what the run left in the environment that no launch carries |
+  | `verdict.json` | always | `enabled`; `origin` (`none`: the baseline passed, `boot`: its server did not serve, `eval`: it served below the floor); `rounds`; the baseline's `metric`, `value` and `accuracy` with the `accuracy_floor`; `stop_reason` and `detail` when not enabled; `unsupported`, the install requests the framework could not carry out; `left_in_place`, what the run left in the environment that no launch carries |
   | `base_launch.json` | enabled | The launch the passing baseline was measured with, a `hyperloom-base-launch/1` record for `--reference-script`; its `unexpressed` names what `left_in_place` names |
   | `patches/<component>/NNNN-<sha256>.patch` | enabled, with patches | The accepted patches, relative to the component's upstream repository, in the order they apply |
+  | `environment.json` | enabled, with anything left in place | A `hyperloom-enablement-environment/1` record: the `installs` made, each with its request and what it resolved to; `distributions`, the version of every distribution they changed; `stack`, the facts of the software stack afterwards (empty when the launcher named the image and no install was made) |
+  | `rebuild.sh`, `installs/NN/*.whl`, `files/` | enabled, with anything left in place | The script that makes the changes again on the image the run started on, and the wheels and files it installs |
 
 - **What it changes in the environment:** the installs of every round that ran them, kept or not; the whole files of
   the kept rounds, put back when the run ends not enabled; and, when the run ends enabled, the accepted patches,
   laid over the installed packages, since a session started from the record measures the installed packages. The
-  record names these as `unexpressed` (`setup_commands`, `kept_artifacts`, `patch`). An install that replaces a
+  record names these as `unexpressed` (`setup_commands`, `kept_artifacts`, `patch`), and the installs of a
+  `needs_runtime` or `needs_targeted_build` request as `environment_closure`. A setup command that replaces a
   component of the stack the tests are measured on (torch, Triton, aiter or the framework) ends the run
-  (`stack_changed`): no round measures on the stack the baseline was measured on any more.
+  (`stack_changed`): another framework version is asked for as an install, not run as a setup command.
+- **After a container restart, run `DIR/handover/rebuild.sh` before the session.** What the run left in the
+  environment is gone with the container. The script makes the changes again in the order the run made them: the
+  setup commands, the installs (the built wheels from `installs/`, by name and from no index, then every other
+  distribution an install changed, at the version it left), the whole files and the patched files. A setup command
+  that held a credential is not in the script; it names the command without the credential and says so when it
+  runs. It ends with `python -m hyperloom_multibranch.enablement.environment environment.json`, which compares the
+  versions and the stack facts with the record and exits 1 when they differ, 2 when they cannot be read; `PYTHON`
+  names another interpreter than the one the run used. A session whose launcher names no image is identified by
+  those stack facts, so one that was not rebuilt is refused on resume as running on another image.
+- **A base launch that names `environment_closure` is refused under a named image.** The installs replaced
+  packages of the image, so `HYPERLOOM_ACTIVE_IMAGE_REF` and `HYPERLOOM_ACTIVE_IMAGE_DIGEST` no longer name the
+  environment, and the compiled-code cache, the native builds and the RSI cases of a session would be kept under
+  the wrong image. `hyperloom run` and `hyperloom enablement` refuse to start on such a record while either
+  variable is set; unset both, and the session runs under the identity of the software stack this machine runs.
 - **Stop reasons:** `enablement_attempts_exhausted` (eight dropped rounds in a row), `environment_fault` (the model
   path does not exist; nothing was tested), `measurement_failed` (a test failed for the machine, or the baseline
-  could not be tested), `stack_changed`, `time_exhausted` (`--max-hours`), `signal`, and `not_handed_over` (the combo
+  could not be tested), `stack_changed`, `environment_changed` (an install was made, and its test moved nothing, it
+  broke off, or no test could be measured on what it left), `time_exhausted` (`--max-hours`), `signal`, and `not_handed_over` (the combo
   passes, but its launch sets a variable no record may carry, such as `PYTHONPATH`, or its patches could not be laid
   over the installed packages).
 - **Exit codes:** 0 the combo is enabled and `base_launch.json` is written; 1 it is not, or this machine cannot run
@@ -480,7 +512,9 @@ has no GPU: the round's test is what tries its change.
 - **Launch line:** as [a session's](#launch-line), with `session_dir` the run's `DIR`, `run_log`
   `DIR/enablement.log` and `manifest` `DIR/handover/verdict.json`, which appears when the run ends.
 
-A run that is stopped starts over: nothing is resumed, and the installs it ran stay installed.
+A run that is stopped starts over: nothing is resumed, and the installs it ran stay installed. A run that ends not
+enabled after a `needs_runtime` or `needs_targeted_build` install says so in `detail` and writes no `rebuild.sh`:
+restart the container before the next run.
 
 ## Resuming a stopped session
 

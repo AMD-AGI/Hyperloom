@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""What one specialist session delivers: a change to the launch, patches, setup commands and whole files.
+"""What one specialist session delivers: a change to the launch, patches, setup commands, whole files and at most one
+request for an install.
 
 The specialist writes ``specialist_done.json`` as the mandate names its fields. The launch changes of its
 ``proposal_set`` are laid one over the other, in order, into the one change the round is tested with. The patches are
@@ -16,8 +17,9 @@ from pathlib import Path
 
 from hyperloom.contracts.recipe import ComponentChange, ConfigDelta, RecipeDelta, RecipeError
 
-#: The requests of the mandate's Rung 3 and Rung 5, which no round of this command carries out.
-UNSUPPORTED_REQUESTS = ("needs_runtime", "needs_targeted_build")
+#: The requests of the mandate's Rung 3 and Rung 5: another version of the framework or of a dependency, and a
+#: compiled build.
+RUNTIME, BUILD = "needs_runtime", "needs_targeted_build"
 
 
 class DeliverableError(ValueError):
@@ -33,16 +35,29 @@ class ArtifactRequest:
 
 
 @dataclass(frozen=True)
+class InstallRequest:
+    """What a session asks installed into this environment: ``kind`` is :data:`RUNTIME` or :data:`BUILD`, and
+    ``document`` what it wrote under that name."""
+
+    kind: str
+    document: Mapping[str, object]
+
+    def named(self) -> dict[str, object]:
+        """The request as a verdict or an environment record lists it, its name under ``kind``."""
+        return {"kind": self.kind, **self.document}
+
+
+@dataclass(frozen=True)
 class Deliverable:
-    """One session's result. ``unsupported`` holds each request of :data:`UNSUPPORTED_REQUESTS` it made, with the
-    request's name under ``kind``; ``refusal`` says why the result cannot be taken, empty when it can; ``sources``
-    are the trees its whole files may come from, the session's worktree and workspace."""
+    """One session's result. ``install`` is the install it asks for, ``None`` for none; ``refusal`` says why the
+    result cannot be taken, empty when it can; ``sources`` are the trees its whole files may come from, the session's
+    worktree and workspace."""
 
     config: ConfigDelta = field(default_factory=ConfigDelta)
     patches: tuple[ComponentChange, ...] = ()
     setup_commands: tuple[str, ...] = ()
     artifacts: tuple[ArtifactRequest, ...] = ()
-    unsupported: tuple[Mapping[str, object], ...] = ()
+    install: InstallRequest | None = None
     summary: str = ""
     refusal: str = ""
     sources: tuple[Path, ...] = ()
@@ -55,7 +70,7 @@ class Deliverable:
     @property
     def changes_nothing(self) -> bool:
         unchanged = self.change.fingerprint() == RecipeDelta().fingerprint()
-        return unchanged and not self.setup_commands and not self.artifacts
+        return unchanged and not self.setup_commands and not self.artifacts and self.install is None
 
 
 def _strings(value: object, what: str) -> tuple[str, ...]:
@@ -110,6 +125,18 @@ def _artifacts(value: object) -> tuple[ArtifactRequest, ...]:
     return tuple(found)
 
 
+def _install(document: Mapping[str, object]) -> InstallRequest | None:
+    asked = [(kind, document[kind]) for kind in (RUNTIME, BUILD) if document.get(kind)]
+    if not asked:
+        return None
+    if len(asked) > 1:
+        raise DeliverableError(f"a round asks for {RUNTIME} or {BUILD}, not both")
+    kind, request = asked[0]
+    if not isinstance(request, Mapping):
+        raise DeliverableError(f"{kind} must be an object")
+    return InstallRequest(kind, dict(request))
+
+
 def read_deliverable(document: object) -> Deliverable:
     """The deliverable ``specialist_done.json`` holds, without its patches.
 
@@ -118,18 +145,21 @@ def read_deliverable(document: object) -> Deliverable:
     """
     if not isinstance(document, Mapping):
         raise DeliverableError("specialist_done.json must hold an object")
-    unsupported = tuple(
-        {"kind": name, **(request if isinstance(request, Mapping) else {"request": request})}
-        for name in UNSUPPORTED_REQUESTS
-        if (request := document.get(name))
-    )
     return Deliverable(
         config=_launch_change(document.get("proposal_set")),
         setup_commands=_strings(document.get("setup_commands"), "setup_commands"),
         artifacts=_artifacts(document.get("artifacts_written")),
-        unsupported=unsupported,
+        install=_install(document),
         summary=str(document.get("summary") or "").strip(),
     )
 
 
-__all__ = ["UNSUPPORTED_REQUESTS", "ArtifactRequest", "Deliverable", "DeliverableError", "read_deliverable"]
+__all__ = [
+    "BUILD",
+    "RUNTIME",
+    "ArtifactRequest",
+    "Deliverable",
+    "DeliverableError",
+    "InstallRequest",
+    "read_deliverable",
+]

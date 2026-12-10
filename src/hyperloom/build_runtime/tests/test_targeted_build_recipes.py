@@ -21,6 +21,7 @@ from hyperloom.build_runtime.targeted_build import (
     _driver_main,
     load_result_json,
     _read_build_system_requires,
+    build_wheels,
     run_aiter_build,
     run_sgl_kernel_build,
     run_vllm_source_build,
@@ -1232,3 +1233,127 @@ def test_build_system_requires_propagates_an_unexpected_parser_failure(monkeypat
     monkeypatch.setattr(tomllib, "loads", _explode)
     with pytest.raises(RuntimeError, match="parser exploded"):
         _read_build_system_requires(tmp_path)
+
+
+# wheels of what a build built
+
+
+@pytest.fixture
+def _room_on_disk(monkeypatch):
+    import hyperloom.agents.framework.isolation as iso_mod
+
+    monkeypatch.setattr(iso_mod, "disk_preflight", _noop_disk)
+
+
+def _writing_wheels(run, names):
+    """``run`` with each wheel-building command writing the next of ``names`` into the directory it is told."""
+    names = list(names)
+
+    def _run(argv, **kw):
+        for option in ("--wheel-dir", "--dist-dir"):
+            if option in argv and names:
+                (Path(argv[argv.index(option) + 1]) / names.pop(0)).write_bytes(b"wheel")
+        return run(argv, **kw)
+
+    return _run
+
+
+def test_an_aiter_build_is_packaged_as_a_wheel_in_the_environment_it_compiled_in(monkeypatch, tmp_path, _room_on_disk):
+    worktree, venv = _patch_aiter_isolation(monkeypatch, tmp_path)
+    seen = []
+
+    def run(argv, **kw):
+        seen.append((list(argv), kw.get("env") or {}))
+        return _make_aiter_run()(argv, **kw)
+
+    built = build_wheels(
+        _aiter_action(ref="v0.1.0"),
+        str(tmp_path / "attempt"),
+        run=_writing_wheels(run, ["amd_aiter-0.1.0-cp312-cp312-linux_x86_64.whl"]),
+    )
+
+    assert built.build.ok and built.wheels == (
+        str(tmp_path / "attempt" / "wheels" / "amd_aiter-0.1.0-cp312-cp312-linux_x86_64.whl"),
+    )
+    argv, env = next(call for call in seen if "wheel" in call[0])
+    assert argv == [
+        str(venv / "bin" / "python"), "-m", "pip", "wheel", "--no-deps", "--wheel-dir", str(tmp_path / "attempt" / "wheels"),
+        str(worktree),
+    ]  # fmt: skip
+    assert env["PYTORCH_ROCM_ARCH"] == "gfx950" and env["AITER_REBUILD"] == "1"
+
+
+def test_an_sgl_kernel_build_is_packaged_as_the_kernels_wheel_and_sglangs_rocm_one(
+    monkeypatch, tmp_path, _room_on_disk
+):
+    wt = tmp_path / "worktree"
+    (wt / "sgl-kernel").mkdir(parents=True)
+    _sglang_python_dir(wt)
+    (tmp_path / "venv" / "bin").mkdir(parents=True)
+    _patch_isolation(monkeypatch, wt, tmp_path / "venv")
+    wheels = ["sglang_kernel-0.4.0-cp312-cp312-linux_x86_64.whl", "sglang-0.5.9-py3-none-any.whl"]
+    seen = []
+
+    def run(argv, **kw):
+        seen.append(list(argv))
+        return _make_rocm_run()(argv, **kw)
+
+    built = build_wheels(
+        _sgl_action(),
+        str(tmp_path / "attempt"),
+        run=_writing_wheels(run, wheels),
+    )
+
+    assert built.build.ok and [Path(wheel).name for wheel in built.wheels] == wheels
+    assert built.extras == {built.wheels[1]: "srt_hip"}, "the SGLang wheel is installed with its ROCm extra"
+    assert [str(tmp_path / "venv" / "bin" / "python"), "setup_rocm.py", "bdist_wheel"] == seen[-2][:3]
+    assert seen[-1][-1] == f"{wt / 'python'}[srt_hip]"
+
+
+def test_a_vllm_build_is_packaged_with_the_packages_its_venv_already_has(monkeypatch, tmp_path, _room_on_disk):
+    wt = tmp_path / "worktree"
+    wt.mkdir()
+    (tmp_path / "venv" / "bin").mkdir(parents=True)
+    _patch_isolation(monkeypatch, wt, tmp_path / "venv")
+    seen = []
+
+    def run(argv, **kw):
+        seen.append(list(argv))
+        if "inspect.getfile(vllm)" in " ".join(argv):
+            return _completed(stdout=f"{wt}/vllm/__init__.py\n")
+        return _make_rocm_run()(argv, **kw)
+
+    built = build_wheels(
+        _vllm_action(),
+        str(tmp_path / "attempt"),
+        run=_writing_wheels(run, ["vllm-0.11.1-cp312-cp312-linux_x86_64.whl"]),
+    )
+
+    assert built.build.ok and len(built.wheels) == 1
+    assert "--no-build-isolation" in seen[-1] and seen[-1][-1] == str(wt)
+
+
+def test_a_build_whose_tree_cannot_be_packaged_is_a_failed_build(monkeypatch, tmp_path, _room_on_disk):
+    _patch_aiter_isolation(monkeypatch, tmp_path)
+
+    built = build_wheels(
+        _aiter_action(ref="v0.1.0"),
+        str(tmp_path / "attempt"),
+        run=_make_aiter_run(),
+    )
+
+    assert not built.build.ok and built.wheels == ()
+    assert built.build.failure_class == "compile_error" and "no wheel was built" in built.build.failure_summary
+
+
+def test_a_build_that_fails_is_not_packaged(monkeypatch, tmp_path, _room_on_disk):
+    _patch_aiter_isolation(monkeypatch, tmp_path)
+    seen = []
+
+    def run(argv, **kw):
+        seen.append(list(argv))
+        return _make_aiter_run(pip_ok=False)(argv, **kw)
+
+    built = build_wheels(_aiter_action(ref="v0.1.0"), str(tmp_path / "attempt"), run=run)
+
+    assert not built.build.ok and not any("wheel" in argv for argv in seen)

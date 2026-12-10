@@ -1,15 +1,17 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A bench that measures nothing: scripted tests and specialist sessions for the driver, and the files a real test
-lands."""
+"""A bench that measures nothing: scripted tests and specialist sessions for the driver, the files a real test
+lands, and a stand-in for the commands an install runs."""
 
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 
 from hyperloom.common.gain_math import ACCURACY_METRICS
 from hyperloom.common.perf_metric import GRADED_OUTPUT
@@ -20,6 +22,8 @@ from hyperloom.measure.compile import LocalBlobStore
 from hyperloom_multibranch.enablement.deliverable import Deliverable
 from hyperloom_multibranch.enablement.driver import Combo, Driver
 from hyperloom_multibranch.enablement.grading import Records, TestRun
+from hyperloom_multibranch.enablement.in_place import Replaced
+from hyperloom_multibranch.enablement.installs import Installer
 from hyperloom_multibranch.enablement.setup_commands import SetupRunner
 from hyperloom_multibranch.scheduling.settings import InferenceXShape, KernelOptimizer, Workload
 from inference_suite import INFERENCEX_CLIENT_COMMIT
@@ -61,6 +65,76 @@ WEIGHT_FAILURE = (
     '  File "/opt/sglang/sglang/srt/model_loader/loader.py", line 88, in load_weights\n'
     "KeyError: 'model.layers.0.mlp.gate_proj.weight'\n"
 )
+
+
+#: The interpreter the rig's server runs, and the wheel a checkout or a build tree is packaged as unless a test names
+#: others.
+IMAGE_PYTHON = "/image/bin/python"
+SGLANG_WHEEL = "sglang-0.5.9-py3-none-any.whl"
+_ABI = 'HYPERLOOM_TORCH_ABI={"torch_version": "2.11.0+rocm7.2", "hip_version": "7.2", "python_version": "3.12", "is_rocm": true}'
+
+
+def sglang_tree(root: Path) -> None:
+    """An SGLang checkout at ``root``: its ``python/`` with a ROCm extra, and its ``sgl-kernel/``."""
+    (root / "python").mkdir(parents=True, exist_ok=True)
+    (root / "sgl-kernel").mkdir(exist_ok=True)
+    (root / "python" / "pyproject.toml").write_text(
+        "[project.optional-dependencies]\nsrt_hip = ['torch']\n", encoding="utf-8"
+    )
+
+
+@dataclass
+class Shell:
+    """Stands in for ``subprocess.run`` under an installer. A command fails when it holds a word of ``failing``. A
+    probe of installed packages answers from ``image``, the distributions of the server's interpreter, or, in a
+    trial venv, from ``image`` with ``venv`` over it. A clone is an SGLang checkout, and a wheel build writes the
+    next of ``wheels``. An install into the server's interpreter that succeeds lays ``lands`` over ``image``."""
+
+    image: dict[str, str] = field(default_factory=lambda: {"sglang": "0.5.0", "amd-aiter": "0.1.5"})
+    venv: dict[str, str] = field(default_factory=dict)
+    lands: dict[str, str] = field(default_factory=dict)
+    wheels: list[str] = field(default_factory=lambda: [SGLANG_WHEEL])
+    failing: tuple[str, ...] = ()
+    calls: list[list[str]] = field(default_factory=list)
+
+    def __call__(self, argv: Sequence[object], **options: object) -> SimpleNamespace:
+        words = [str(word) for word in argv]
+        self.calls.append(words)
+        command = " ".join(words)
+        if any(word in command for word in self.failing):
+            return SimpleNamespace(returncode=1, stdout="", stderr="it failed")
+        return SimpleNamespace(returncode=0, stdout=self._said(words, command), stderr="")
+
+    def installs(self, python: str = IMAGE_PYTHON) -> list[list[str]]:
+        """The arguments of each ``pip install`` run with ``python``, after ``install``."""
+        return [call[4:] for call in self.calls if call[:4] == [python, "-m", "pip", "install"]]
+
+    def _said(self, words: list[str], command: str) -> str:
+        in_venv = "/venv/bin/python" in words[0]
+        if "named={'torch'" in command:
+            return "torch==2.11.0+rocm7.2\n"
+        if "artifact_digest" in command:
+            held = {**self.image, **self.venv} if in_venv else self.image
+            names = [re.split(r"[\[<>=!~ ;@]", spec)[0] for spec in words[3:]]
+            return json.dumps({n: {"version": held[n], "artifact_digest": "sha256:0"} for n in names if n in held})
+        if "is_rocm" in command:
+            return _ABI
+        if "sysconfig" in command:
+            return "/venv/site-packages\n"
+        if "m.version(" in command:
+            return "2.11.0\n"
+        if "rev-parse" in command:
+            return "c" * 40 + "\n"
+        if "tag -l" in command:
+            return "v0.1.0\n"
+        if words[:2] == ["git", "-C"] and "init" in words:
+            sglang_tree(Path(words[2]))
+        for option in ("--wheel-dir", "--dist-dir"):
+            if option in words:
+                (Path(words[words.index(option) + 1]) / self.wheels.pop(0)).write_bytes(b"wheel")
+        if not in_venv and words[1:4] == ["-m", "pip", "install"]:
+            self.image.update(self.lands)
+        return ""
 
 
 def workload(model: str = "org/model") -> Workload:
@@ -148,6 +222,8 @@ class FakeBench:
     tasks: list[str] = field(default_factory=list)
     landed: list[Path] = field(default_factory=list)
     sources_changed: int = 0
+    #: How many tests had run when the bench was moved to another stack, one entry each time.
+    restacked: list[int] = field(default_factory=list)
 
     async def test(self, change: RecipeDelta) -> TestRun:
         fate = self.fates[len(self.tested)]
@@ -182,8 +258,12 @@ class FakeBench:
     def source_changed(self) -> None:
         self.sources_changed += 1
 
-    def land(self, backups: Path) -> None:
+    async def restack(self) -> None:
+        self.restacked.append(len(self.tested))
+
+    def land(self, backups: Path) -> Sequence[Replaced]:
         self.landed.append(backups)
+        return ()
 
 
 def _failed(number: int, validity: Validity, failure: FailureClass, reason: str) -> TestResult:
@@ -199,6 +279,7 @@ class Rig:
     driver: Driver
     blobs: LocalBlobStore
     commands: list[str]
+    shell: Shell
 
 
 def rig(
@@ -210,9 +291,11 @@ def rig(
     trees: tuple[TreeIdentity, ...] = (),
     exit_codes: Sequence[int] = (),
     stack_changed: Callable[[], str] = lambda: "",
+    shell: Shell | None = None,
 ) -> Rig:
     """A rig whose setup commands are recorded in ``Rig.commands`` and exit with ``exit_codes`` in order, 0 past
-    them."""
+    them, and whose installs run on ``shell``."""
+    shell = shell or Shell()
     commands: list[str] = []
 
     def run(command: str, env: dict[str, str]) -> tuple[int, str]:
@@ -226,6 +309,7 @@ def rig(
         Records(directory, directory / "bringup"),
         directory / "rounds",
         SetupRunner(directory / "rounds", run),
+        Installer("sglang", directory / "rounds", shell, IMAGE_PYTHON),
         stack_changed,
     )
-    return Rig(directory, bench, driver, LocalBlobStore(directory / "blobs"), commands)
+    return Rig(directory, bench, driver, LocalBlobStore(directory / "blobs"), commands, shell)

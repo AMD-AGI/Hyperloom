@@ -21,7 +21,7 @@ from hyperloom.measure.tests._recipes import write_tree
 from hyperloom.orchestrator.specialists import agent_runner
 from hyperloom.orchestrator.state.base_launch import FrozenBase
 from hyperloom_multibranch.enablement import bench as bench_module
-from hyperloom_multibranch.enablement.bench import BenchSetup, LocalBench
+from hyperloom_multibranch.enablement.bench import BenchSetup, LocalBench, Stage
 from hyperloom_multibranch.enablement.grading import Records, grade_test
 from hyperloom_multibranch.enablement.tests.rig import CONC, IMAGE, base_launch, workload
 from hyperloom_multibranch.repo.git_repo import GitExperimentRepo
@@ -89,15 +89,25 @@ def sessions(monkeypatch: pytest.MonkeyPatch) -> Sessions:
     return stand_in
 
 
-async def _bench(tmp_path: Path, package: PackageBase) -> LocalBench:
-    layout = create_session(tmp_path / "work", "model", Clock())
-    blobs = LocalBlobStore(layout.blobs)
+def _stage(directory: Path, package: PackageBase, blobs: LocalBlobStore | None = None) -> Stage:
+    """The measuring half of a session in ``directory`` on a fake toolbox, its patches in ``blobs`` when given."""
+    layout = create_session(directory, "model", Clock())
+    blobs = blobs or LocalBlobStore(layout.blobs)
     repo = GitExperimentRepo(layout.repo, blobs)
     toolbox = FakeToolbox(FakeToolboxConfig(image_digest=IMAGE, main_concurrency=(CONC,)), wiring=FakeWiring(repo=repo))
     frozen = FrozenBase(layout.toolbox / "base_launch.json", base_launch())
     measured = MeasuredSession(frozen, {}, repo, canonical=None, toolbox=toolbox)  # type: ignore[arg-type]
-    setup = BenchSetup(layout, workload(str(package.path)), blobs, "", "", EarlyStopMode.SHADOW)
-    return await LocalBench.on(measured, setup, AgentCommand("claude", "claude"), IMAGE)
+    return Stage(measured, BenchSetup(layout, workload(str(package.path)), blobs, "", "", EarlyStopMode.SHADOW), IMAGE)
+
+
+async def _bench(tmp_path: Path, package: PackageBase) -> LocalBench:
+    """A bench that moves, after an install, to a new session beside its first one."""
+    first = _stage(tmp_path / "work", package)
+
+    async def restage() -> Stage:
+        return _stage(tmp_path / "work-after-install", package, first.setup.blobs)
+
+    return await LocalBench.on(first, AgentCommand("claude", "claude"), restage)
 
 
 def _repairs(done: dict[str, object]) -> Work:
@@ -190,6 +200,29 @@ async def test_the_installed_packages_are_laid_out_again_once_they_changed(
     await bench.author(2, "the mandate")
 
     assert seen == [INSTALLED, REPAIRED]
+
+
+async def test_after_an_install_the_bench_measures_in_a_new_session_that_carries_every_kept_change(
+    tmp_path: Path, package: PackageBase, sessions: Sessions
+) -> None:
+    bench = await _bench(tmp_path, package)
+    sessions.work = _repairs({})
+    patch = (await bench.author(1, "the mandate")).change
+    flag = RecipeDelta(config=ConfigDelta(server_args="--disable-cuda-graph"))
+    await bench.keep(patch)
+    await bench.keep(flag)
+    kept = bench.accepted
+
+    await bench.restack()
+    run = await bench.test(RecipeDelta())
+    seen: list[str] = []
+    sessions.work = lambda worktree, workspace: seen.append((worktree / "python/sglang/srt/a.py").read_text())
+    await bench.author(2, "the mandate")
+    await bench.close()
+
+    assert bench.accepted == kept and seen == [REPAIRED]
+    assert run.result is not None and run.result.validity is Validity.SUCCEEDED
+    assert run.directory is not None and run.directory.is_relative_to(tmp_path / "work-after-install")
 
 
 async def test_a_test_is_measured_on_the_accepted_recipe_and_a_refused_change_says_why(

@@ -56,13 +56,26 @@ it.
   for an enabled combo, `base_launch.json` for `hyperloom run --reference-script` and the accepted patches by
   component; it exits 0 only when the combo is enabled. Before, a combo could be repaired only inside a `hyperloom
   optimize` session, and a multi-branch session whose baseline failed ended in PRELUDE with nothing to repair it.
-  The command carries out no request for another framework version or a compiled build, opens no session breakdown
-  and resumes nothing. See
+  The command opens no session breakdown and resumes nothing. See
   [Repairing a combo first](how-to/run-multibranch.md#repairing-a-combo-first-hyperloom-enablement).
-- **The enablement specialist is no longer told to request a runtime or a build.** The enablement mandate drops the
-  guidance for `needs_runtime` and `needs_targeted_build`, for `hyperloom optimize --enablement` too, which shares
-  it: a session still carries out such a request and still escalates a compiled-code failure to a build by itself,
-  but its specialist is no longer prompted to ask for either.
+- **`hyperloom enablement` installs another framework or dependency version, or a compiled build, and hands the
+  combo over with what rebuilds its environment.** A round may ask for a version (`needs_runtime`) or for a build
+  of aiter, sgl-kernel or vLLM (`needs_targeted_build`). The request is tried in a throwaway venv and, when it
+  resolves, builds and imports there, installed into the interpreter the server runs: a ref and a build as wheels,
+  a package at the version the trial resolved. The install is not undone: a round whose test then moves nothing
+  ends the run (`environment_changed`), and the container must be restarted. An enabled combo's handover names the
+  installs as `environment_closure` and holds `environment.json` and `rebuild.sh` with the built wheels, the whole
+  files and the patched files, so the environment can be made again after a restart; the script ends with a check
+  that exits non-zero when the environment is not the recorded one. Before, a combo that only another version or a
+  compiled build enables could be repaired only inside a `hyperloom optimize` session, which kept the runtime in a
+  venv no base launch record can name, so it could not be handed to a multi-branch session. The enablement mandate
+  carries the guidance for both requests again, for `hyperloom optimize --enablement` too; that an install is made
+  in place and is not undone is told to the command's specialist alone.
+- **A base launch measured after an in-place install is refused under a named image.** `hyperloom run` and
+  `hyperloom enablement` refuse to start on a record that names `environment_closure` while
+  `HYPERLOOM_ACTIVE_IMAGE_REF` or `HYPERLOOM_ACTIVE_IMAGE_DIGEST` is set: the image they name is no longer what the
+  environment holds, and the session's caches and RSI cases would be kept under it. Unset both to run under the
+  identity of the software stack.
 - **An enablement writes the repaired launch as a record `--reference-script` takes, and its kept patches by
   component.** A session whose enablement lane ends on a combo that boots writes
   `reports/enablement/handover/base_launch.json`, the launch its baseline was measured with, and

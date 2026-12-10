@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import threading
 from pathlib import Path
@@ -17,16 +18,20 @@ from hyperloom.bringup.setup_ledger import command_digest
 from hyperloom.bringup.trees import TreeIdentity
 from hyperloom.contracts.recipe import ComponentChange, ConfigDelta, PatchRef
 from hyperloom.inference_optimizer.cli.base_launch import SessionLaunch, resolve_server_base
-from hyperloom_multibranch.enablement.deliverable import ArtifactRequest, Deliverable
+from hyperloom_multibranch.enablement.deliverable import BUILD, RUNTIME, ArtifactRequest, Deliverable, InstallRequest
 from hyperloom_multibranch.enablement.driver import STALLED_ROUNDS, Ending, RoundOutcome, grade
 from hyperloom_multibranch.enablement.grading import Graded, Records, grade_test
+from hyperloom_multibranch.enablement.environment import ENVIRONMENT_FILE
 from hyperloom_multibranch.enablement.handover import VERDICT_FILE, handover_dir, write_handover
+from hyperloom_multibranch.enablement.rebuild import REBUILD_FILE
 from hyperloom_multibranch.enablement.setup_commands import LEDGER_FILE
 from hyperloom_multibranch.enablement.tests.rig import (
     IMPORT_FAILURE,
     WEIGHT_FAILURE,
+    IMAGE_PYTHON,
     Fate,
     Rig,
+    Shell,
     dies,
     rig,
     serves,
@@ -48,7 +53,7 @@ def _ended(made: Rig) -> Ending:
 
 
 def _handed(made: Rig, ending: Ending) -> Path:
-    return write_handover(made.directory / "out", ending, made.blobs)
+    return write_handover(made.directory / "out", ending, made.blobs, {})
 
 
 def _verdict(directory: Path) -> dict[str, object]:
@@ -187,16 +192,122 @@ def test_a_model_path_this_host_lacks_ends_the_run_before_any_test(tmp_path: Pat
     assert "does not exist" in ending.verdict.detail
 
 
-def test_a_runtime_or_build_request_is_unsupported_and_counts_as_a_round_that_moved_nothing(tmp_path: Path) -> None:
-    runtime = Deliverable(unsupported=({"kind": "needs_runtime", "ref": "v0.6.0"},))
-    build = Deliverable(unsupported=({"kind": "needs_targeted_build", "component": "aiter"},))
-    made = rig(tmp_path, [dies()], [runtime, build] * (STALLED_ROUNDS // 2))
+TRANSFORMERS = Deliverable(install=InstallRequest(RUNTIME, {"packages": ["transformers==4.57.1"]}))
+
+
+def test_an_install_is_made_before_its_rounds_test_and_handed_over_with_what_rebuilds_it(
+    tmp_path: Path, shell: Shell
+) -> None:
+    shell.venv = shell.lands = {"transformers": "4.57.1"}
+    made = rig(tmp_path, [dies(), serves()], [TRANSFORMERS], shell=shell)
+
+    ending = _ended(made)
+    directory = _handed(made, ending)
+
+    assert ending.verdict.enabled and made.bench.restacked == [1], "the test after the install is measured on it"
+    assert shell.installs()[-1][-1] == "transformers==4.57.1"
+    resolved = _resolved(directory)
+    assert resolved.unexpressed == ("environment_closure",)
+    assert not {"PATH", "PYTHONPATH", "LD_LIBRARY_PATH", "HYPERLOOM_FRAMEWORK_PYTHON"} & resolved.env.keys()
+    record = json.loads((directory / ENVIRONMENT_FILE).read_text(encoding="utf-8"))
+    assert record["distributions"] == {"transformers": "4.57.1"}
+    assert record["installs"][0]["kind"] == RUNTIME
+    assert "transformers==4.57.1" in (directory / REBUILD_FILE).read_text(encoding="utf-8")
+
+
+def test_an_install_whose_test_moves_nothing_ends_the_run_saying_the_environment_is_changed(
+    tmp_path: Path, shell: Shell
+) -> None:
+    made = rig(tmp_path, [dies(), dies()], [TRANSFORMERS], shell=shell)
+
+    ending = _ended(made)
+    directory = _handed(made, ending)
+
+    verdict = ending.verdict
+    assert verdict.stop_reason is StopReason.ENVIRONMENT_CHANGED and verdict.exit_code == 1
+    assert "restart the container" in verdict.detail and verdict.left_in_place == ("environment_closure",)
+    assert sorted(path.name for path in directory.iterdir()) == [VERDICT_FILE]
+
+
+def test_an_install_that_breaks_off_in_place_ends_the_run_without_a_test(tmp_path: Path, shell: Shell) -> None:
+    shell.failing = ("/image/bin/python -m pip install",)
+    made = rig(tmp_path, [dies()], [TRANSFORMERS], shell=shell)
+
+    ending = _ended(made)
+
+    assert ending.verdict.stop_reason is StopReason.ENVIRONMENT_CHANGED and len(made.bench.tested) == 1
+    assert ending.verdict.left_in_place == ("environment_closure",)
+
+
+def test_a_round_whose_trial_fails_is_discarded_with_the_environment_untouched(tmp_path: Path, shell: Shell) -> None:
+    shell.failing = ("/venv/bin/python -m pip install",)
+    made = rig(tmp_path, [dies(), serves()], [TRANSFORMERS, FLAG], shell=shell)
+
+    ending = _ended(made)
+
+    assert ending.verdict.enabled and ending.verdict.left_in_place == ()
+    assert shell.installs() == [] and made.bench.restacked == []
+    assert "the trial install failed" in made.bench.tasks[1]
+
+
+def test_a_round_whose_whole_file_is_refused_is_voided_before_its_install_is_made(tmp_path: Path, shell: Shell) -> None:
+    outside = ArtifactRequest("template.json", str(tmp_path / "elsewhere" / "template.json"))
+    both = dataclasses.replace(TRANSFORMERS, artifacts=(outside,))
+    made = rig(tmp_path, [dies()], [both] * STALLED_ROUNDS, shell=shell)
+
+    ending = _ended(made)
+
+    assert ending.verdict.stop_reason is StopReason.ATTEMPTS_EXHAUSTED and ending.verdict.left_in_place == ()
+    assert shell.calls == [] and made.bench.restacked == []
+    assert "whole files were not installed" in made.bench.tasks[1]
+
+
+def test_a_run_cut_short_while_an_install_is_made_names_what_it_left(tmp_path: Path, shell: Shell) -> None:
+    made = rig(tmp_path, [dies()], [TRANSFORMERS], shell=shell)
+    running, release = threading.Event(), threading.Event()
+
+    def installing(argv: list[str], **options: object) -> object:
+        if argv[:4] == [IMAGE_PYTHON, "-m", "pip", "install"]:
+            running.set()
+            release.wait()
+        return shell(argv, **options)
+
+    made.driver.installer.run = installing
+
+    async def cut_short() -> Ending:
+        repair = asyncio.ensure_future(made.driver.run())
+        await asyncio.to_thread(running.wait)
+        repair.cancel()
+        await asyncio.gather(repair, return_exceptions=True)
+        ending = made.driver.stopped(StopReason.TIME_EXHAUSTED, "the hours passed")
+        release.set()
+        return ending
+
+    verdict = asyncio.run(cut_short()).verdict
+    assert verdict.left_in_place == ("environment_closure",) and "restart the container" in verdict.detail
+
+
+def test_an_install_delivered_with_a_patch_is_not_made(tmp_path: Path, shell: Shell) -> None:
+    made = rig(tmp_path, [dies()], shell=shell)
+    made.bench.deliveries = [dataclasses.replace(_patch(made), install=TRANSFORMERS.install)] * STALLED_ROUNDS
+
+    ending = _ended(made)
+
+    assert ending.verdict.stop_reason is StopReason.ATTEMPTS_EXHAUSTED and shell.calls == []
+    assert "delivers no patch" in made.bench.tasks[1]
+
+
+def test_an_install_the_framework_cannot_carry_out_is_named_unsupported_and_moves_nothing(
+    tmp_path: Path, shell: Shell
+) -> None:
+    build = Deliverable(install=InstallRequest(BUILD, {"component": "torch"}))
+    made = rig(tmp_path, [dies()], [build] * STALLED_ROUNDS, shell=shell)
 
     ending = _ended(made)
 
     assert ending.verdict.stop_reason is StopReason.ATTEMPTS_EXHAUSTED and len(made.bench.tested) == 1
-    assert ending.verdict.unsupported[:2] == runtime.unsupported + build.unsupported
-    assert "unsupported repair requested: needs_runtime" in made.bench.tasks[1]
+    assert ending.verdict.unsupported[0] == {"kind": BUILD, "component": "torch"}
+    assert "no build of 'torch'" in made.bench.tasks[1]
 
 
 def test_a_setup_command_that_is_no_install_runs_none_of_the_round(tmp_path: Path) -> None:

@@ -8,7 +8,7 @@ from __future__ import annotations
 import subprocess
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -60,6 +60,9 @@ def run_argv(
 # ROCm constraint file
 
 ROCM_CONSTRAINTS_FILE = "rocm_constraints.txt"
+#: The distributions built for ROCm whose versions do not say so: no constraint holds them, and an index serves only
+#: their CUDA builds.
+UNLABELLED_ROCM_DISTRIBUTIONS: tuple[str, ...] = ("amd-aiter", "sglang-kernel")
 
 _TORCH_HIP_PROBE = (
     "import sys, importlib.metadata; "
@@ -122,6 +125,58 @@ def write_rocm_constraints(
     if not any(p.startswith("torch==") for p in pins):
         raise RuntimeError(f"could not determine torch version from {python_exe!r}")
     Path(constraint_path).write_text("\n".join(pins) + "\n", encoding="utf-8")
+
+
+# Wheels of a source tree
+
+#: Where an attempt keeps the wheels built from its checkout or its build tree, below the attempt's directory.
+WHEELS_DIR = "wheels"
+_WHEEL_TIMEOUT_SEC = 5400
+
+
+@dataclass(frozen=True)
+class WheelBuild:
+    """The wheels a command wrote, or why it wrote none. ``extras`` names, by wheel, the extra its tree was installed
+    with where it was tried, which holds dependencies the wheel alone does not ask for."""
+
+    wheels: tuple[str, ...] = ()
+    error: str = ""
+    extras: Mapping[str, str] = field(default_factory=dict)
+
+
+def sglang_wheel(python_exe: str, target: str, dest: str | Path, *, cwd: str | Path, run: _RunCallable) -> WheelBuild:
+    """Build the SGLang checkout ``target`` names (:func:`sglang_rocm_install_target`) into a wheel under ``dest``,
+    recorded with the ROCm extra ``target`` installs it with."""
+    built = collect_wheels(pip_wheel_argv(python_exe, target, dest), dest, cwd=cwd, run=run)
+    extra = target.rpartition("[")[2].rstrip("]")
+    return built if built.error else WheelBuild(built.wheels, extras=dict.fromkeys(built.wheels, extra))
+
+
+def pip_wheel_argv(python_exe: str, source: str, dest: str | Path, *, isolated: bool = True) -> list[str]:
+    """The command that builds the distribution at ``source`` into a wheel under ``dest``, its dependencies left out;
+    ``isolated`` off builds with the packages ``python_exe`` already has."""
+    argv = [python_exe, "-m", "pip", "wheel", "--no-deps", "--wheel-dir", str(dest)]
+    return [*argv, *([] if isolated else ["--no-build-isolation"]), source]
+
+
+def collect_wheels(
+    argv: list[str],
+    dest: str | Path,
+    *,
+    cwd: str | Path,
+    env: Mapping[str, str] | None = None,
+    run: _RunCallable = subprocess.run,
+) -> WheelBuild:
+    """Run ``argv``, which writes wheels into ``dest``, and return the ones it wrote."""
+    directory = Path(dest)
+    directory.mkdir(parents=True, exist_ok=True)
+    before = set(directory.glob("*.whl"))
+    res = run_argv(argv, cwd=cwd, env=env, timeout_sec=_WHEEL_TIMEOUT_SEC, run=run)
+    written = sorted(str(path) for path in set(directory.glob("*.whl")) - before)
+    if res.returncode != 0 or not written:
+        tail = (res.stderr_tail or res.stdout_tail).strip()[-800:]
+        return WheelBuild(error=f"no wheel was built (rc={res.returncode}): {tail}")
+    return WheelBuild(tuple(written))
 
 
 # SGLang's ROCm dependency set
@@ -331,13 +386,19 @@ def sort_tags_desc(tags: list[str] | tuple[str, ...]) -> list[str]:
 
 __all__ = [
     "ROCM_CONSTRAINTS_FILE",
+    "UNLABELLED_ROCM_DISTRIBUTIONS",
     "AbiMismatchError",
     "VLLM_ROCM_PROBE",
+    "WHEELS_DIR",
     "RunResult",
+    "WheelBuild",
     "check_rocm_toolchain_alignment",
+    "collect_wheels",
+    "pip_wheel_argv",
     "probe_torch_abi",
     "run_argv",
     "sglang_rocm_install_target",
+    "sglang_wheel",
     "sort_tags_desc",
     "write_rocm_constraints",
 ]
