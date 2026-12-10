@@ -505,8 +505,8 @@ _T = TypeVar("_T")
 
 
 def pin_key(flag: str) -> str:
-    """The name the pin rule reads ``flag`` by: its canonical name, but a one-letter flag as spelled, case included,
-    since the servers read the case (llama-server's ``-c`` sets the context size, ``-C`` a CPU mask)."""
+    """The name the pin rule reads ``flag`` by: its canonical name, but a one-letter flag as spelled, since no server
+    reads ``--c`` as its ``-c``, which share a canonical name."""
     return flag if _ONE_LETTER_FLAG.fullmatch(flag) else canonical_flag_name(flag)
 
 
@@ -675,7 +675,7 @@ def pin_touch(
     spellings of one option. :func:`decide_pin` reads the added groups, so a change that restates a pin keeps it even
     when it also removes the flag. With no added group deciding it, the change breaks the pin when it removes the
     flag, unscoped or scoped to the pinned values, or adds a group ``compose`` files under the same canonical name
-    (``-C`` beside a launch's ``-c``), which drops the launch's copy. :func:`unset_pin_setter` reads the added groups
+    (``--c`` beside a launch's ``-c``), which drops the launch's copy. :func:`unset_pin_setter` reads the added groups
     for an unset pin, which a removal keeps.
 
     Raises:
