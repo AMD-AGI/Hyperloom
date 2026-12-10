@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from typing import Any, Mapping, NamedTuple
 
 from hyperloom_common.coerce import to_str_list
-from hyperloom.inference_optimizer.grid_server_args import (
+from hyperloom.launch.server_args import (
     compose_server_args,
     dedupe_extra_server_args,
     merge_cumulative_extra_server_args,
@@ -21,7 +21,7 @@ from hyperloom.inference_optimizer.session.optimization_journal import classify_
 from hyperloom.orchestrator.lever import lever_kind_for_task
 
 from ..launch_controls import LAUNCH_CONTROL_KEYS, kept_launch_controls
-from ..measurement.runtime_findings import KEEP_REASON_CORRECTNESS_FIX
+from hyperloom.rounds.runtime_findings import KEEP_REASON_CORRECTNESS_FIX
 from ..source_snapshot import report_missing_source_snapshot
 from ..state.shared_state import resolve_graded_comparison
 from typing import TYPE_CHECKING

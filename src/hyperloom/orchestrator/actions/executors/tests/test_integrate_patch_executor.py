@@ -129,7 +129,7 @@ def _stub_external_integrate_operations(monkeypatch):
     from types import SimpleNamespace
 
     from hyperloom.orchestrator.enablement.recipe import keep_probe
-    from hyperloom.orchestrator.enablement.runtime import adapters
+    from hyperloom.build_runtime import adapters
 
     def forbidden(*_args, **_kwargs):
         pytest.fail("external integration operations must be stubbed by the test")
@@ -332,7 +332,7 @@ def test_target_aware_match_still_wins_when_one_tree_holds_everything(
 def test_session_framework_root_is_named_not_guessed(tmp_path: Path, monkeypatch):
     """``resolve_session_framework_root`` answers "which tree is this session
     optimising", which is a different question from "what may be edited"."""
-    from hyperloom.inference_optimizer.framework_paths import (
+    from hyperloom.frameworks.framework_paths import (
         _scriptable_frameworks,
         resolve_session_framework_root,
     )
@@ -364,7 +364,7 @@ def test_session_framework_root_ignores_other_framework_env(
     tmp_path: Path,
     monkeypatch,
 ):
-    from hyperloom.inference_optimizer.framework_paths import resolve_session_framework_root
+    from hyperloom.frameworks.framework_paths import resolve_session_framework_root
 
     active = tmp_path / "active-sglang"
     stale = tmp_path / "stale-vllm"
@@ -421,8 +421,8 @@ async def test_same_executor_second_attempt_does_not_reuse_runtime(tmp_path, mon
     from types import SimpleNamespace
 
     from hyperloom.agents.framework import isolation
-    from hyperloom.orchestrator.enablement.runtime import adapters
-    from hyperloom.orchestrator.enablement.runtime.stack_actions import (
+    from hyperloom.build_runtime import adapters
+    from hyperloom.build_runtime.stack_actions import (
         EnablementStackAction,
         FrameworkRuntime,
         ProvisionResult,
@@ -510,8 +510,8 @@ async def test_a_cancelled_provision_is_discarded_once_the_adapter_returns(tmp_p
     from types import SimpleNamespace
 
     from hyperloom.agents.framework import isolation
-    from hyperloom.orchestrator.enablement.runtime import adapters
-    from hyperloom.orchestrator.enablement.runtime.stack_actions import (
+    from hyperloom.build_runtime import adapters
+    from hyperloom.build_runtime.stack_actions import (
         EnablementStackAction,
         FrameworkRuntime,
         ProvisionResult,

@@ -25,7 +25,7 @@ from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePa
 from hyperloom.orchestrator.actions.executors.targeted_build_executor import TargetedBuildExecutor
 from hyperloom.orchestrator.actions.executors.profile import profile_executor
 from hyperloom.orchestrator.actions.executors.roofline import RooflineExecutor
-from hyperloom.inference_optimizer.framework_paths import resolve_kernel_search_roots
+from hyperloom.frameworks.framework_paths import resolve_kernel_search_roots
 
 if TYPE_CHECKING:  # pragma: no cover - type-only import to avoid a runtime cycle
     from hyperloom.rounds.candidate_builds import CandidateBuilds
@@ -94,7 +94,7 @@ def _specialist_agent_cli_config(args: argparse.Namespace) -> dict[str, Any]:
         config["claude_executable"] = _required_cli(
             resolve_claude_executable(),
             "specialists run on the claude CLI, but none was found in $HYPERLOOM_CLAUDE_CLI_PATH, "
-            "$GEAK_CLAUDE_BIN or on PATH. src/hyperloom/inference_optimizer/assets/install.sh puts it on PATH.",
+            "$GEAK_CLAUDE_BIN or on PATH. src/hyperloom/host_setup/assets/install.sh puts it on PATH.",
         )
     config["model"] = str(getattr(args, "specialist_model", None) or "").strip() or default_model
     return config

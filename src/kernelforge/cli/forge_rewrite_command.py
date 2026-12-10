@@ -293,11 +293,6 @@ class RewriteRequest:
             help="Development branch used by the nested FlyDSL forge-loop.",
         ),
         click.option(
-            "--supervisor-backend",
-            default="codex",
-            help="OPTIMIZE supervisor backend on stall: 'codex' (default) or 'claude'",
-        ),
-        click.option(
             "--profile-timeout-sec",
             default=3600,
             type=int,

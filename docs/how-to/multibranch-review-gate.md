@@ -42,14 +42,18 @@ map as edited and copies the dossier as edited into each share branch's checkout
 ## Approve or reject
 
 ```bash
-hyperloom-multibranch review --session <MB session dir> show
-hyperloom-multibranch review --session <MB session dir> approve --note "why"
-hyperloom-multibranch review --session <MB session dir> reject --note "why"
+hyperloom review --session <MB session dir> show
+hyperloom review --session <MB session dir> approve --note "why"
+hyperloom review --session <MB session dir> reject --note "why"
 ```
+
+`hyperloom review` is `hyperloom-multibranch review`; either name works where it is installed.
 
 - **`--by NAME`** records who decided (the login name by default).
 - **Exit codes:** 0 when done; 2 when there is no review, or it is already decided.
-- **Where to run it:** anywhere that sees the session directory. The command only reads and writes `review.json`, so
+- **Where to run it:** anywhere that sees the session directory, the same way the session was started: in a
+  `pip install --target` workspace, `PYTHONPATH=<workspace> python3 -m hyperloom review ...`, as for `run`. The
+  command only reads and writes `review.json`, so
   a login node on the same shared storage will do. Without MB's virtualenv there, its module needs only the standard
   library:
 

@@ -440,7 +440,7 @@ def _import_sdk() -> tuple[Any, Any]:
         spec = importlib.util.find_spec("claude_agent_sdk")
         if spec is None:
             raise RuntimeError(
-                "claude_agent_sdk not installed; run src/hyperloom/inference_optimizer/assets/install.sh first"
+                "claude_agent_sdk not installed; run src/hyperloom/host_setup/assets/install.sh first"
             ) from exc
         raise RuntimeError(
             f"claude_agent_sdk failed to import from {spec.origin} in {sys.executable}: {type(exc).__name__}: {exc}"

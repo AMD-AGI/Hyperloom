@@ -9,7 +9,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Any, Callable
 
-from hyperloom.orchestrator.measurement.runtime_findings import render_runtime_findings
+from hyperloom.rounds.runtime_findings import render_runtime_findings
 from hyperloom.orchestrator.state.failure_packets import read_failure, recent_failures
 from hyperloom.orchestrator.mcp_tool_names import (
     CONTEXT_MCP_SERVER_NAME as MCP_SERVER_NAME,

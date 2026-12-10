@@ -34,8 +34,8 @@ def check_mlperf_round(config_path: Path, env: Mapping[str, str]) -> None:
         AgentXPreflightError: The session froze no base launch for the round's server, or the harness cannot run.
         BaseLaunchMismatch: The session's base launch is not the one it froze, or its client is off the InferenceX pin.
     """
-    # The default benchmark path never imports the agentx package.
-    from hyperloom.inference_optimizer.agentx.preflight import AgentXPreflightError, check_mlperf_harness
+    # The default benchmark path never imports the AgentX harness preflight.
+    from hyperloom.rounds.workload.agentx_preflight import AgentXPreflightError, check_mlperf_harness
 
     if not is_agentx_client_script(read_benchmark_point(config_path).benchmark_script):
         return
@@ -100,7 +100,7 @@ def prepare_agentx_runtime(
         return None
     if os.environ.get("PYTEST_CURRENT_TEST"):
         return None
-    from hyperloom.inference_optimizer.agentx.preflight import AgentXPreflightError
+    from hyperloom.rounds.workload.agentx_preflight import AgentXPreflightError
 
     try:
         check_mlperf_round(Path(config_path or ""), runtime_env)

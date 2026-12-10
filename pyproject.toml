@@ -236,18 +236,23 @@ exclude = [
 hyperloom = [
     "contracts/*.json",
     "hosted/*.sh",
+    # The baseline and profile point configurations, resolved by hyperloom.rounds.shipped_configs.
+    "rounds/configs/*.yaml",
     "orchestrator/prompts/*.md",
     "orchestrator/prompts/references/*.md",
     # The reference rule pack a session reads when HYPERLOOM_RULE_PACK names no other; importing outside_facts fails without it.
     "common/outside_facts/packs/*.yaml",
 ]
+# Release-contract shell installers.
+"hyperloom.host_setup" = [
+    "assets/*.sh",
+    "assets/*.example",
+]
 "hyperloom.inference_optimizer" = [
     "SKILL.md",
     "README.md",
-    # Release-contract shell installers + configs.
+    # preflight_kb.sh, which the optimize preflight runs.
     "assets/*.sh",
-    "assets/*.example",
-    "assets/configs/*.yaml",
     # Host-side evidence probe, injected into the benchmark process via a
     # PYTHONPATH prefix (see _framework_rewrite_evidence). Shipped so wheel
     # installs can arm it.
@@ -369,6 +374,7 @@ omit = [
     "src/hyperloom/inference_optimizer/breakdown/collectors/*",
     # Operator CLIs, not library code.
     "src/hyperloom/inference_optimizer/tools/*",
+    "src/hyperloom/host_setup/check.py",
     # Subprocess-heavy benchmark drivers.
     "src/hyperloom/orchestrator/actions/executors/profile.py",
     "src/hyperloom/orchestrator/actions/executors/baseline.py",
@@ -625,7 +631,7 @@ ignorelist = ["aiter"]
 "src/hyperloom/orchestrator/state/shared_state.py" = ["E402"]
 "src/hyperloom/inference_optimizer/cli/__init__.py" = ["E402"]
 "src/hyperloom/orchestrator/specialists/runner.py" = ["E402"]
-"src/hyperloom/inference_optimizer/roofline_ceiling.py" = ["E402"]
+"src/hyperloom/roofline/roofline_ceiling.py" = ["E402"]
 "src/hyperloom/orchestrator/prompts/specialist_prompt_builder.py" = ["E402"]
 # The import sits under the comment block explaining why the attribute name is
 # shared with kernelforge.agent_backends rather than redeclared here.
@@ -650,7 +656,7 @@ ignorelist = ["aiter"]
 # first use when nothing else has, so moving them to a module logger changes
 # what an unconfigured process prints.
 "src/hyperloom/inference_optimizer/cli/model_gate.py" = ["LOG015"]
-"src/hyperloom/inference_optimizer/model_config_utils.py" = ["LOG015"]
+"src/hyperloom/model_facts/model_config_utils.py" = ["LOG015"]
 
 # Markdown formatting in Ruff is still preview/experimental; keep ``ruff format``
 # scoped to Python so CI ``ruff format --check`` does not rewrite docs/skills.

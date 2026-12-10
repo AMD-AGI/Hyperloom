@@ -143,6 +143,13 @@ class Workload:
         return self.agentx_duration_sec or AGENTX_DEFAULT_DURATION_SEC
 
     @property
+    def benchmark_mode(self) -> str:
+        """The single-lineage benchmark mode the workload is measured in: ``agentx``, or ``synthetic`` for an
+        InferenceX or a scriptable workload."""
+
+        return "agentx" if self.agentx else "synthetic"
+
+    @property
     def metric(self) -> str:
         """The metric the session's values are read in: the frontier policy, final selection and the final recipe's
         metric. AgentX is graded on its objective's metric, the key its rule gate's baseline is written under."""

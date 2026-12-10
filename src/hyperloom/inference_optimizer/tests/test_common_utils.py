@@ -384,14 +384,15 @@ def test_validate_envelope_structural_errors() -> None:
 
 def test_paths_helpers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     from hyperloom.inference_optimizer.session import paths
+    from hyperloom.common.workspace import ENV_USER_DATA_PATH, workspace_root
 
     assert paths._sanitize_model_basename("   ") == "session"
     assert paths._sanitize_model_basename("/a/b/Model:X") == "Model_X"
 
     monkeypatch.setenv(paths.ENV_OVERRIDE_ASSET_ROOT, str(tmp_path))
     assert paths.asset_root() == tmp_path
-    monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path / "does_not_exist"))
-    assert paths.workspace_root() == tmp_path / "does_not_exist"
+    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path / "does_not_exist"))
+    assert workspace_root() == tmp_path / "does_not_exist"
 
 
 # orchestrator.specialists.profile

@@ -32,7 +32,7 @@ from hyperloom.common.env_safety import is_lent_not_private_dotenv_assignment as
 from hyperloom.inference_optimizer.cli import preflight as cli_preflight
 from hyperloom.common.preflight import preflight_env
 
-from ._kernel_tools_harness import (
+from hyperloom.host_setup.tests.kernel_tools_harness import (
     INSTALL_SH,
     RUNTIME_ENV_SH,
     install_sh_function,
@@ -1121,7 +1121,7 @@ def test_a_packaged_workspace_reads_its_own_dotenv_without_repo_root(tmp_path, m
 def test_preflight_exports_the_workspace_it_defaulted_to(tmp_path, container, monkeypatch):
     """Without USER_DATA_PATH anywhere, the run's children (the knowledge base, Forge) follow the default workspace,
     and preflight finds the kernel-agent env file install.sh wrote for that same default."""
-    from hyperloom.inference_optimizer.session import paths as session_paths
+    from hyperloom.common import workspace as workspace_paths
 
     checkout, workspace = container
     _install(_write_installer(tmp_path / "assets"), checkout, workspace, _no_credentials())
@@ -1130,7 +1130,7 @@ def test_preflight_exports_the_workspace_it_defaulted_to(tmp_path, container, mo
         line for line in dotenv.read_text(encoding="utf-8").splitlines(True) if not line.startswith("USER_DATA_PATH=")
     ]
     dotenv.write_text("".join(kept), encoding="utf-8")
-    monkeypatch.setattr(session_paths, "default_workspace_root", lambda: workspace)
+    monkeypatch.setattr(workspace_paths, "default_workspace_root", lambda: workspace)
     env = _launch_env(checkout, workspace)
     del env["USER_DATA_PATH"]
 

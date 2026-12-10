@@ -9,7 +9,7 @@ from typing import Any
 
 from hyperloom.common.perf_metric import GRADED_INTVTY, intvty_serving_grading_enabled
 
-from . import framework_registry
+from hyperloom.frameworks import framework_registry
 
 __all__ = ["recorded_grading", "resolved_grading", "session_grading"]
 

@@ -39,8 +39,8 @@ from hyperloom.common.outside_facts import (
 )
 from hyperloom.contracts.measurement import AttachmentRef, TestKind, TestRequest
 from hyperloom.contracts.recipe import LaunchConfig, Recipe, RecipeError
-from hyperloom.inference_optimizer import framework_registry
-from hyperloom.inference_optimizer.grid_server_args import merge_server_args
+from hyperloom.frameworks import framework_registry
+from hyperloom.launch.server_args import merge_server_args
 from hyperloom.measure.accuracy import QUALITY_REFERENCE_FILE
 from hyperloom.measure.compile import CompiledEnvironment, EnvironmentCompiler, attachment_placeholder
 from hyperloom.measure.eval_context import check_eval_context
@@ -105,10 +105,10 @@ class QualityGate:
 class CanonicalMeasurement:
     """The active canonical measurement configuration: a base YAML, how it is rendered, and its surface.
 
-    ``materialize`` holds the keyword arguments the base is rendered with (model path, GPU type, InferenceX path,
-    benchmark script), the same for every test of the session. ``frozen_base`` is the session's frozen base launch,
-    whose source launch at a level a point at that level is seeded with; ``None`` seeds every level alike. ``quality``
-    is how a scriptable test's quality gate runs; ``None`` for none.
+    ``materialize`` holds the keyword arguments the base is rendered with (workload shape, model path, GPU type,
+    InferenceX path, benchmark script), the same for every test of the session. ``frozen_base`` is the session's
+    frozen base launch, whose source launch at a level a point at that level is seeded with; ``None`` seeds every
+    level alike. ``quality`` is how a scriptable test's quality gate runs; ``None`` for none.
     """
 
     config_path: Path
@@ -207,6 +207,7 @@ def default_canonical(
 ) -> CanonicalMeasurement:
     """Render the shipped baseline configuration at the primary operating point and take its surface.
 
+    ``materialize`` names the workload ``shape`` the session runs at, with the rest of what the base is rendered with.
     The evaluation settings are part of the surface, so an InferenceX canonical is rendered with ``RUN_EVAL`` on; an
     AgentX one has no evaluation round, and the main flow refuses it.
     """

@@ -255,13 +255,12 @@ class _GemmTuningMixin:
         """Replay aiter's lookup against the round's log (see the caller)."""
         if tuner_name == "fmoe_ck":
             return self._fmoe_tuned_config_coverage(envs)
-        from ..kernel.gemm_shape_coverage import (
+        from hyperloom.rounds.aiter_shape_lookups import (
             parse_aiter_consulted_tables,
             parse_aiter_shape_lookups,
             parse_aiter_shape_lookups_for_tables,
-            tuned_config_coverage,
-            tuned_csv_shapes,
         )
+        from ..kernel.gemm_shape_coverage import tuned_config_coverage, tuned_csv_shapes
 
         csv_paths = [value for key, value in envs.items() if key.startswith("AITER_CONFIG")]
         if not csv_paths:
@@ -760,7 +759,7 @@ class _GemmTuningMixin:
         self._replace_latest_gemm_tuning_attempt(result)
 
     def _gemm_candidate_skip_reason(self, tuner_name: str, *, triton_moe_inert: bool) -> str:
-        from hyperloom.inference_optimizer.model_config_utils import model_supports_aiter_ck_fused_moe
+        from hyperloom.model_facts.model_config_utils import model_supports_aiter_ck_fused_moe
 
         if tuner_name == "vllm_moe_triton" and triton_moe_inert:
             log.warning(

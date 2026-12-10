@@ -89,7 +89,7 @@ from hyperloom.measure.jit.modules import (
 )
 from hyperloom.measure.framework.table_modules import named_table_modules
 from hyperloom.measure.framework.tables import AITER_VARIABLE_PREFIX
-from hyperloom.inference_optimizer.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV
+from hyperloom.frameworks.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV
 from hyperloom_common.tunableop import DEVICE_ORDINALS
 
 

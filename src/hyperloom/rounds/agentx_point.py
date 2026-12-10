@@ -20,7 +20,7 @@ from hyperloom.common.outside_facts import AITER_LOG_TUNED_CONFIG_ENV
 from hyperloom.common.session_files import shared_options
 from hyperloom_common.io import atomic_write_text
 from hyperloom_common.unified_diff import touched_paths
-from hyperloom.inference_optimizer.breakdown.stop_reasons import ARGV_INVALID
+from hyperloom.common.failure_signature import ARGV_INVALID
 from hyperloom.orchestrator.state.base_launch import ServerBase
 from inference_suite.argv import is_flag, removal_option_names, tokenize_server_args_preserving_json
 
@@ -133,7 +133,7 @@ def apply_launch_changes(
         HarnessFlagChangeError: When a candidate runs a benchmark-harness flag its accepted launch does not, or
             drops one it does.
     """
-    from hyperloom.inference_optimizer.grid_server_args import (
+    from hyperloom.launch.server_args import (
         compose_server_args,
         dedupe_extra_server_args,
         refuse_harness_flag_change,
@@ -200,7 +200,7 @@ def _refuse_unrunnable_speculative_launch(benchmark: Mapping[str, Any], *, model
         SpeculativeCapabilityUnsupportedError: When the launch drafts with a kernel the stack does not ship, or outside
             the draft bounds the recipe declares.
     """
-    from hyperloom.inference_optimizer.speculative_capability import refuse_unrunnable_speculative_stack
+    from hyperloom.launch.speculative import refuse_unrunnable_speculative_stack
 
     launch = (benchmark.get("agentx") or {}).get("launch_overrides") or {}
     refuse_unrunnable_speculative_stack(
@@ -330,7 +330,7 @@ def runtime_executable(runtime: Mapping[str, Any]) -> str:
 
 def apply_native_runtime(config_path: Path, runtime: Mapping[str, Any], overlay: str = "") -> None:
     """Activate the attempt runtime in the round's server, never the replay client."""
-    from hyperloom.inference_optimizer.runtime_environment import apply_runtime_override
+    from hyperloom.rounds.runtime_environment import apply_runtime_override
 
     config = yaml.safe_load(config_path.read_text(encoding=_ENCODING))
     bench = config["benchmark"]
@@ -362,7 +362,7 @@ def activate_runtime(config_path: Path, runtime: Mapping[str, str]) -> None:
     if native_config(config_path):
         apply_native_runtime(config_path, runtime)
         return
-    from hyperloom.inference_optimizer.runtime_environment import apply_runtime_override
+    from hyperloom.rounds.runtime_environment import apply_runtime_override
 
     config = yaml.safe_load(config_path.read_text(encoding=_ENCODING))
     apply_runtime_override(config["benchmark"].setdefault("envs", {}), dict(runtime))

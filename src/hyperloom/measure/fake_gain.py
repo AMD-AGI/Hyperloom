@@ -24,7 +24,7 @@ from typing import Any
 
 from hyperloom.common.launch_log_evidence import observed_server_config_from_log
 from hyperloom.contracts.recipe import LaunchConfig
-from hyperloom.orchestrator.actions.executors.explore_prefilter.spec_decode_golden import (
+from hyperloom.rounds.spec_decode_golden import (
     GOLDEN_ACCEPTANCE_REFUSAL,
     GoldenLookup,
     golden_acceptance_refusal,

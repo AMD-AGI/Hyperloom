@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 import hyperloom.orchestrator.kernel.campaign_baseline as campaign_baseline
-from hyperloom.inference_optimizer.framework_paths import FrameworkTree
+from hyperloom.frameworks.framework_paths import FrameworkTree
 from hyperloom.inference_optimizer.tree_snapshot import snapshot_repository
 from hyperloom.orchestrator.kernel.campaign_baseline import (
     RepoBaseline,

@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from ..bringup.observe import BringupVerdict
     from ..bringup.persist import LoadedObservation
     from ..state.task_registry import Task
-    from .runtime.build_actions import TargetedBuildAction
+    from hyperloom.build_runtime.build_actions import TargetedBuildAction
 
 import logging as _logging
 
@@ -131,7 +131,7 @@ class EnablementBuild(CoordinatorCollaborator):
             NOT_IMPLEMENTED,
             is_targeted_build_candidate,
         )
-        from .runtime.build_actions import TargetedBuildAction
+        from hyperloom.build_runtime.build_actions import TargetedBuildAction
 
         state = self.shared_state
         # The round's own filed observation; wrapper text is the fallback,
@@ -249,15 +249,15 @@ class EnablementBuild(CoordinatorCollaborator):
 
     def _specialist_build_action(self, req: dict[str, Any], capability: str) -> TargetedBuildAction | None:
         """The targeted build a specialist request names, or ``None`` when its repo cannot build the component."""
-        from .runtime.build_actions import (
-            _COMPONENTS,
+        from hyperloom.build_runtime.build_actions import (
+            COMPONENTS,
             TargetedBuildAction,
             resolve_build_ref,
         )
 
         state = self.shared_state
         component = first_text(req.get("component")).lower()
-        if component not in _COMPONENTS:
+        if component not in COMPONENTS:
             # A from-source framework build is the safest default for an arch/model request that named no valid
             # compiled component.
             component = "vllm_source"
@@ -315,9 +315,9 @@ class EnablementBuild(CoordinatorCollaborator):
         attempt_root = str((getattr(task, "params", {}) or {}).get("attempt_root") or "")
         br = None
         if attempt_root:
-            from .runtime.targeted_build import _load_result_json
+            from hyperloom.build_runtime.targeted_build import load_result_json
 
-            br = _load_result_json(attempt_root)
+            br = load_result_json(attempt_root)
 
         if br is None or not br.ok or not br.runtime.to_runtime_override():
             log.info("ENABLEMENT: targeted_build artifact-unreadable task=%s; nothing to launch", task_id)

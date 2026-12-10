@@ -118,6 +118,9 @@ class V6TaskConfig(TypedDict, total=False):
     launch_env: dict[str, str]
     launch_server_args: str
     architecture: V6ModelArchitecture
+    #: Digest of the benchmark mode and ``conc``, ``isl``, ``osl``, ``precision``
+    #: and ``tp``; absent when none of those five is known.
+    workload_signature: str
 
 
 class V6GradedAxes(TypedDict, total=False):
@@ -330,6 +333,12 @@ class V6Outcome(TypedDict, total=False):
     stop_reason: str
     status: Literal["completed", "failed", "aborted"]
     stage_reached: str
+    #: The milestone the run recorded itself, which ``stage_reached`` reports;
+    #: absent when it recorded none and ``stage_reached`` is derived.
+    stage_reached_recorded: str
+    #: The ids of the timeline events ``baseline`` and ``validation`` were read
+    #: from, under those two keys; an empty list when no event supplied one.
+    derived_from_event_ids: dict[str, list[str]]
     baseline: dict[str, Any]
     anchoring_eval: dict[str, Any] | None
     final: dict[str, Any]
@@ -668,6 +677,10 @@ class V6Close(TypedDict, total=False):
     """
 
     status: Literal["running", "succeeded", "failed", "degraded"]
+    # The close sequence's contract version and which writer recorded the
+    # close-out; both absent when nothing recorded one.
+    sequence_schema_version: str
+    source: Literal["normal_close", "safety_net"]
     start_time: str
     end_time: str
     close_sequence_done: bool
@@ -704,7 +717,7 @@ class SessionBreakdown(TypedDict, total=False):
     timeline: list[V6TimelineEvent]
     close: V6Close
     # The concurrency sweep's ``reports/conc_sweep_summary.json``, verbatim. Absent until a sweep runs, which is after
-    # CLOSE (``--enable-conc-sweep`` or ``hyperloom conc-sweep``); the sweep adds it each time it rewrites its report.
+    # CLOSE (``--enable-conc-sweep``); the sweep adds it each time it rewrites its report.
     conc_sweep_summary: dict[str, Any]
 
 

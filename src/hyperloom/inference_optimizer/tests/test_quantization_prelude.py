@@ -204,9 +204,9 @@ def test_prelude_noop_without_flag(monkeypatch):
 
 
 def test_prelude_rewrites_model_on_success(tmp_path, monkeypatch):
-    import hyperloom.inference_optimizer.session.paths as paths
+    from hyperloom.common import workspace as workspace_paths
 
-    monkeypatch.setattr(paths, "workspace_root", lambda: tmp_path)
+    monkeypatch.setattr(workspace_paths, "workspace_root", lambda: tmp_path)
 
     async def _fake_async(*, prompt, source_model, workspace):
         return str(tmp_path / "out" / "quantized")
@@ -236,9 +236,9 @@ def test_prelude_noop_when_scheme_none(monkeypatch):
 
 
 def test_prelude_uses_scheme_enum_when_no_freetext(tmp_path, monkeypatch):
-    import hyperloom.inference_optimizer.session.paths as paths
+    from hyperloom.common import workspace as workspace_paths
 
-    monkeypatch.setattr(paths, "workspace_root", lambda: tmp_path)
+    monkeypatch.setattr(workspace_paths, "workspace_root", lambda: tmp_path)
     seen = {}
 
     async def _fake_async(*, prompt, source_model, workspace):
@@ -276,9 +276,9 @@ def test_prelude_skips_on_gpu_scheme_mismatch(tmp_path, monkeypatch, capsys):
 
 
 def test_prelude_runs_mxfp4_on_a_gfx950_card(tmp_path, monkeypatch):
-    import hyperloom.inference_optimizer.session.paths as paths
+    from hyperloom.common import workspace as workspace_paths
 
-    monkeypatch.setattr(paths, "workspace_root", lambda: tmp_path)
+    monkeypatch.setattr(workspace_paths, "workspace_root", lambda: tmp_path)
     monkeypatch.delenv("GPU_TYPE", raising=False)
     publish_card(monkeypatch, MI355X_CARD)
     seen = {}
@@ -295,9 +295,9 @@ def test_prelude_runs_mxfp4_on_a_gfx950_card(tmp_path, monkeypatch):
 
 
 def test_prelude_freetext_takes_priority_over_scheme(tmp_path, monkeypatch):
-    import hyperloom.inference_optimizer.session.paths as paths
+    from hyperloom.common import workspace as workspace_paths
 
-    monkeypatch.setattr(paths, "workspace_root", lambda: tmp_path)
+    monkeypatch.setattr(workspace_paths, "workspace_root", lambda: tmp_path)
     seen = {}
 
     async def _fake_async(*, prompt, source_model, workspace):
@@ -314,9 +314,9 @@ def test_prelude_preserves_source_model_identity(tmp_path, monkeypatch):
     """The prelude rewrites args.model to the generic ``.../quantized`` export dir, but the session / display model
     identity must NOT collapse to ``quantized`` (else runs collide and the report loses the real model name).
     """
-    import hyperloom.inference_optimizer.session.paths as paths
+    from hyperloom.common import workspace as workspace_paths
 
-    monkeypatch.setattr(paths, "workspace_root", lambda: tmp_path)
+    monkeypatch.setattr(workspace_paths, "workspace_root", lambda: tmp_path)
 
     async def _fake_async(*, prompt, source_model, workspace):
         # Mirror the real adapter: export dir basename is always "quantized".

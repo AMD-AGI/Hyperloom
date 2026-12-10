@@ -49,7 +49,10 @@ from hyperloom.measure.tests.bundle_factory import (
 )
 from hyperloom.measure.tests.test_spec import _long_context
 from hyperloom.contracts.measurement import SandboxFacts
-from hyperloom.rounds.workload.workload_envs import default_baseline_config
+from hyperloom.rounds.workload.workload_envs import (
+    default_baseline_config,
+    WorkloadShape,
+)
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD
 from inference_suite import staging_key
 from inference_suite.telemetry.kv_poll import server_metrics_exports
@@ -992,7 +995,11 @@ def accepted(tmp_path, monkeypatch):
     model.mkdir()
     (model / "config.json").write_text("{}")
     canonical = default_canonical(
-        tmp_path / "canonical", primary_concurrency=32, config_path=default_baseline_config(), model_path=str(model)
+        tmp_path / "canonical",
+        primary_concurrency=32,
+        config_path=default_baseline_config(),
+        model_path=str(model),
+        shape=WorkloadShape(),
     )
     base = PackageBase("sglang", tmp_path, None, None)
     environment = EnvironmentCompiler(

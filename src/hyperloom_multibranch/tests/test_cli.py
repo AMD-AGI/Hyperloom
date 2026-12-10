@@ -121,7 +121,7 @@ from hyperloom_multibranch.scheduling import lifecycle
 from hyperloom_multibranch.scheduling import resumption
 from hyperloom_multibranch.scheduling.resumption import PersistedRun, ResumeDeadline, ResumeRefused, persisted_run
 from hyperloom_multibranch.scheduling.session_image import record_stack
-from hyperloom_multibranch.scheduling.session_types import COMPLETED_REASONS, SessionOutcome
+from hyperloom_multibranch.scheduling.session_types import SessionOutcome
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
 from hyperloom_multibranch.rulegate.critic import CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS
 from hyperloom_multibranch.scheduling.manifest import SessionManifest, code_version, read_manifest
@@ -150,7 +150,7 @@ from hyperloom_multibranch.scheduling.session_environment import (
     hosted_runner_cache,
     require_writable_storage,
 )
-from hyperloom_multibranch.scheduling.stops import SessionStopReason
+from hyperloom_multibranch.scheduling.stops import COMPLETED_REASONS, SessionStopReason
 from hyperloom_multibranch.scheduling import specialist_reach
 from hyperloom_multibranch.scheduling.specialist_reach import ProbeResult
 from hyperloom_multibranch.tests.agent_rig import install_stand_in
@@ -203,14 +203,20 @@ MAIN_FLOW_RUNTIME = (
     "hyperloom.orchestrator.kernel.patch_conflict_merge",
     "hyperloom.inference_optimizer.cli",
 )
-#: The round library is main-flow runtime too, but for the two modules that say how a round is stopped and why.
+#: The round library is main-flow runtime too, but for the modules that say how a round is stopped and why and the
+#: server-log readers a specialist prompt takes its rule names from; none of them holds process state.
 ROUND_LIBRARY = "hyperloom.rounds."
-ROUND_STOP_MODULES = ("hyperloom.rounds.cancel_channel", "hyperloom.rounds.stop_attribution")
+ROUND_STATELESS_MODULES = (
+    "hyperloom.rounds.cancel_channel",
+    "hyperloom.rounds.stop_attribution",
+    "hyperloom.rounds.runtime_findings",
+    "hyperloom.rounds.aiter_shape_lookups",
+)
 IMPORT_PROBE = (
     "import sys, hyperloom_multibranch.cli, hyperloom_multibranch.scheduling.lifecycle, "
     "hyperloom_multibranch.scheduling.exports; "
     f"print([m for m in sys.modules if m.startswith({MAIN_FLOW_RUNTIME!r})"
-    f" or m.startswith({ROUND_LIBRARY!r}) and m not in {ROUND_STOP_MODULES!r}])"
+    f" or m.startswith({ROUND_LIBRARY!r}) and m not in {ROUND_STATELESS_MODULES!r}])"
 )
 
 
@@ -1253,7 +1259,9 @@ def test_a_run_takes_what_the_shell_leaves_unset_from_the_checkouts_dotenv_and_t
     }
     captured = capsys.readouterr()
     assert captured.out == "", "stdout carries the session directory alone"
-    assert f"loaded 4 missing var(s) from {operator_env / '.env'}" in captured.err
+    names = "ANTHROPIC_API_KEY, GITHUB_TOKEN, KB_STORE_TOKEN, KB_STORE_URL"
+    assert f"loaded 4 missing var(s) from {operator_env / '.env'} (env wins): {names}\n" in captured.err
+    assert not any(value in captured.err for value in ("dotenv-key", "kb-token", "gh-token")), "names, never values"
 
 
 @pytest.mark.parametrize(
@@ -2424,6 +2432,20 @@ def test_a_run_over_a_session_tells_its_launcher_once_it_holds_the_session(
     assert held == [True]
     assert _launch_line(out) == _launch_info(layout)
     assert json.loads(info_file.read_text(encoding="utf-8"))["pid"] == os.getpid()
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_conc_sweep_of_a_directory_no_multibranch_session_ran_in_is_refused_as_usage(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An optimize session's directory, for one: it has no session manifest, and the sweep says so in one line."""
+    (tmp_path / "state.json").write_text("{}", encoding="utf-8")
+
+    with pytest.raises(SystemExit) as refused:
+        cli.main(["conc-sweep", str(tmp_path)])
+
+    assert refused.value.code == cli.EXIT_USAGE
+    assert f"error: {tmp_path} is no multi-branch session that ran" in capsys.readouterr().err
 
 
 @pytest.mark.usefixtures("ready_environment", "agent_binaries")

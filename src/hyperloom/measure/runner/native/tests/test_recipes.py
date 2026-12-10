@@ -20,8 +20,8 @@ from hyperloom.measure.runner.native.recipes import (
     sgl_kernel_recipe,
     vllm_recipe,
 )
-from hyperloom.orchestrator.enablement.runtime.build_actions import BuildResult
-from hyperloom.orchestrator.enablement.runtime.targeted_build import SglKernelBuild, VllmBuild
+from hyperloom.build_runtime.build_actions import BuildResult
+from hyperloom.build_runtime.targeted_build import SglKernelBuild, VllmBuild
 
 
 def test_the_sgl_kernel_recipe_builds_where_the_rule_pack_places_the_package() -> None:

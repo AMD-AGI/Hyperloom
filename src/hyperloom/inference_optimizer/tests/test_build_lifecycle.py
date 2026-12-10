@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.orchestrator.enablement.runtime.build_actions import TargetedBuildAction
+from hyperloom.build_runtime.build_actions import TargetedBuildAction
 from hyperloom.orchestrator.loop.build_lifecycle import _driver_command
 from hyperloom.orchestrator.state.task_registry import TaskSpec
 from ._lease_helpers import lane_holders
@@ -305,7 +305,7 @@ async def test_scope_cancellation_reaps_build_and_preserves_cleanup_evidence(
 
     from hyperloom.rounds.cancel_channel import CancelScope, use_cancel_scope
     from hyperloom.orchestrator.actions.executors import targeted_build_executor as tbe
-    from hyperloom.orchestrator.enablement.runtime.targeted_build import BuildHandle
+    from hyperloom.build_runtime.targeted_build import BuildHandle
     from hyperloom.orchestrator.loop.sub_agent_runner import ExecutionCleanupUnconfirmed, RunnerContext
 
     entered = asyncio.Event()
@@ -643,7 +643,7 @@ async def test_an_unconfirmed_build_records_the_group_not_the_dead_root(tmp_path
     from unittest.mock import Mock
 
     from hyperloom.orchestrator.actions.executors import targeted_build_executor as tbe
-    from hyperloom.orchestrator.enablement.runtime.targeted_build import BuildHandle
+    from hyperloom.build_runtime.targeted_build import BuildHandle
     from hyperloom.orchestrator.loop.sub_agent_runner import ExecutionCleanupUnconfirmed, RunnerContext
 
     action = _action(attempt_root=str(tmp_path))

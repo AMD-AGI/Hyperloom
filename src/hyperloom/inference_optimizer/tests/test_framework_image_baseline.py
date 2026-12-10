@@ -11,11 +11,12 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from hyperloom.host_setup import INSTALL_SCRIPT
 from hyperloom.orchestrator.delivery.change import Undone, Written, open_window
 from hyperloom.orchestrator.delivery.checkout import checkout_of
 from hyperloom.orchestrator.specialists.worktrees import _setup_worktree
 
-_INSTALL = Path(__file__).resolve().parents[1] / "assets" / "install.sh"
+_INSTALL = INSTALL_SCRIPT
 _FUNCTIONS = (
     "commit_image_baseline",
     "_image_baseline_exclude_runtime_caches",

@@ -32,7 +32,7 @@ from hyperloom.inference_optimizer.recipe_snapshot_constants import (
     detect_framework_version,
     kb_hardware_slug,
 )
-from hyperloom.inference_optimizer.framework_registry import session_framework
+from hyperloom.frameworks.framework_registry import session_framework
 
 
 log = logging.getLogger(__name__)

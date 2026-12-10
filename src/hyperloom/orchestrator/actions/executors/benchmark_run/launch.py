@@ -17,10 +17,11 @@ from hyperloom_common.env import is_truthy
 from hyperloom.common.model_paths import resolve_session_model_path
 from hyperloom.common.env_safety import redact_secret_values
 from hyperloom.inference_optimizer.breakdown.recorder.baseline_event import BaselineInvocation
-from hyperloom.inference_optimizer.trace.task_progress import heartbeat_while_output_flows
+from hyperloom.rounds.task_progress import heartbeat_while_output_flows
 from inference_suite import RoundResult
 from inference_suite.contracts import FailedStep, Lifecycle, LifecycleMode, RunLayout
-from hyperloom.rounds.grid.grid_inputs import sanitize_script_name
+from ....state.workload_shape import session_workload_shape
+from ..grid._grid_inputs import sanitize_script_name
 from hyperloom.rounds.workload.launch_evidence import (
     RequestedLaunch,
     build_launch_evidence,
@@ -168,6 +169,7 @@ def _attempt_options(ctx: RunnerContext, shared_state: Any) -> MaterializeOption
     """How the attempt's config is materialized: quality-reference role, FlyDSL, grading."""
     params = ctx.task.params
     return MaterializeOptions(
+        shape=session_workload_shape(),
         # Only a genuine ``baseline`` task may establish/overwrite the quality reference;
         # ``replay_warm_recipe`` reuses this executor but must compare against the pure baseline reference
         # rather than redefine it.

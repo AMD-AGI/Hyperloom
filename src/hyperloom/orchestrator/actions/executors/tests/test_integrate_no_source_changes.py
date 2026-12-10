@@ -17,8 +17,8 @@ from hyperloom.orchestrator.actions.executors import _setup_replay
 from hyperloom.orchestrator.actions.executors._integrate_attempt import IntegrateAttempt
 from hyperloom.orchestrator.actions.executors.integrate._integrate_resolve import source_change_skip
 from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
-from hyperloom.orchestrator.enablement.runtime import adapters
-from hyperloom.orchestrator.enablement.runtime.stack_actions import EnablementStackAction
+from hyperloom.build_runtime import adapters
+from hyperloom.build_runtime.stack_actions import EnablementStackAction
 from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.state.task_registry import Task

@@ -219,7 +219,7 @@ def apply_agentx_switch(
 
     if not active or not is_mlperf_backend():
         return
-    from hyperloom.inference_optimizer import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     framework = str(bench.get("framework") or "").strip().lower()
     if not framework or framework_registry.is_scriptable(framework):

@@ -17,7 +17,7 @@ from hyperloom_common import gpu_card
 from hyperloom.common.launch_info import LaunchInfo, emit_launch_info
 from hyperloom.common.model_paths import resolve_serving_model_path
 
-from ..model_config_utils import summarize_model_config
+from hyperloom.model_facts.model_config_utils import summarize_model_config
 from ..session.manifest import load_manifest
 from .bootstrap import (
     _begin_resume_leg,
@@ -252,7 +252,8 @@ def _open_resumed_session(args: argparse.Namespace) -> _SessionStart:
 
     ``--resume-from`` names a subdirectory under the workspace root; USER_DATA_PATH itself stays where it is.
     """
-    from ..session.paths import ENV_CURRENT_SESSION_DIR, ensure_session_skeleton, is_path_within, workspace_root
+    from ..session.paths import ensure_session_skeleton, is_path_within
+    from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR, workspace_root
 
     ws = workspace_root()
     session_dir = Path(args.resume_from).expanduser().resolve()

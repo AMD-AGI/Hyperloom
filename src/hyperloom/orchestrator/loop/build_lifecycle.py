@@ -14,7 +14,7 @@ import uuid
 from hyperloom.inference_optimizer.session.session_paths import enablement_builds_dir
 from ..collaborator import CoordinatorCollaborator
 
-from ..enablement.runtime.build_actions import TargetedBuildAction, build_novelty_key
+from hyperloom.build_runtime.build_actions import TargetedBuildAction, build_novelty_key
 from ..state.task_registry import TaskSpec
 
 _BUILD_KIND = "targeted_build"
@@ -36,7 +36,7 @@ class BuildLifecycleCollaborator(CoordinatorCollaborator):
 
     async def enqueue_targeted_build(self, action: TargetedBuildAction) -> str:
         """Enqueue a ``targeted_build`` row (idempotent by novelty key)."""
-        from ..enablement.runtime.targeted_build import default_budget_sec
+        from hyperloom.build_runtime.targeted_build import default_budget_sec
 
         # The default attempt_root derives from the task_id, so the id is minted
         # here rather than by the insert: the params must carry the path they name.
@@ -60,7 +60,7 @@ class BuildLifecycleCollaborator(CoordinatorCollaborator):
 
 def _driver_command(action: TargetedBuildAction, attempt_root: str) -> list[str]:
     """Return the spawn argv for this action."""
-    import hyperloom.orchestrator.enablement.runtime.targeted_build as _tb_mod
+    import hyperloom.build_runtime.targeted_build as _tb_mod
     from pathlib import Path as _Path
 
     root = _Path(str(attempt_root))

@@ -481,7 +481,7 @@ def build_coord(tmp_path):
 
 def patch_integrate_patch_roots(monkeypatch, tmp_path: Path) -> None:
     """Register common tmp_path framework repos as integrate_patch search roots."""
-    from hyperloom.inference_optimizer import framework_paths as fp
+    from hyperloom.frameworks import framework_paths as fp
     from hyperloom.orchestrator.actions.executors.patching import _patch_artifacts, _patch_sources
 
     real = fp.resolve_kernel_search_roots
@@ -566,7 +566,7 @@ class ProgressCadence:
 @pytest.fixture
 def progress_cadence(monkeypatch) -> "ProgressCadence":
     """A :class:`ProgressCadence` with the heartbeat tick on the same timescale."""
-    from hyperloom.inference_optimizer.trace import task_progress
+    from hyperloom.rounds import task_progress
 
     monkeypatch.setattr(
         task_progress,

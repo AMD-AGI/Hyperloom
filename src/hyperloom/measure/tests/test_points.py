@@ -24,7 +24,7 @@ from hyperloom.measure.compile import (
     LocalBlobStore,
     PackageBase,
 )
-from hyperloom.inference_optimizer.session.paths import asset_root
+from hyperloom.rounds.shipped_configs import SHIPPED_CONFIGS_DIR
 from hyperloom.measure import points
 from hyperloom.measure.points import (
     AGENTX_PROFILE_STEPS,
@@ -45,11 +45,12 @@ from hyperloom.measure.surface import SurfaceViolation
 from hyperloom.measure.tests._recipes import IMAGE, clear_workload_env, recipe_with, sha
 from hyperloom.rounds.workload.workload_envs import (
     BenchmarkTarget,
-    LaunchLayer,
-    WorkloadShape,
     default_baseline_config,
+    LaunchLayer,
     materialize_benchmark_config,
     materialize_config_with_envs,
+    MaterializeOptions,
+    WorkloadShape,
 )
 from hyperloom.rounds.suite.config import suite_config
 from hyperloom.rounds.agentx_point import enable_profile
@@ -82,7 +83,11 @@ def model(tmp_path):
 @pytest.fixture()
 def canonical(tmp_path, model):
     return default_canonical(
-        tmp_path / "canonical", primary_concurrency=32, config_path=default_baseline_config(), model_path=str(model)
+        tmp_path / "canonical",
+        primary_concurrency=32,
+        config_path=default_baseline_config(),
+        model_path=str(model),
+        shape=WorkloadShape(),
     )
 
 
@@ -197,7 +202,14 @@ def test_every_point_of_a_dataset_session_sends_the_whole_file_at_any_concurrenc
     assert [_num_prompts(path) for path in (tmp_path / "canonical" / CANONICAL_FILE, *paths)] == [39] * 4
     # A runner renders the point again where the file may not be: the point's own count stands.
     dataset.unlink()
-    assert _num_prompts(materialize_config_with_envs(paths[0], tmp_path / "again")) == 39
+    assert (
+        _num_prompts(
+            materialize_config_with_envs(
+                paths[0], tmp_path / "again", options=MaterializeOptions(shape=WorkloadShape())
+            )
+        )
+        == 39
+    )
 
 
 def test_a_dataset_this_host_cannot_count_refuses_the_canonical_and_the_request(dataset, canonical, blobs, tmp_path):
@@ -206,7 +218,9 @@ def test_a_dataset_this_host_cannot_count_refuses_the_canonical_and_the_request(
     with pytest.raises(PointError, match=f"{dataset} cannot be counted on this host.*{dataset}:1 holds no 'prompt'"):
         generate_points(environment(blobs, tmp_path), canonical, tmp_path / "points")
     with pytest.raises(PointError, match=str(dataset)):
-        default_canonical(tmp_path / "again", primary_concurrency=32, config_path=default_baseline_config())
+        default_canonical(
+            tmp_path / "again", primary_concurrency=32, config_path=default_baseline_config(), shape=WorkloadShape()
+        )
     assert not list((tmp_path / "points").glob("*.yaml"))
 
 
@@ -331,7 +345,7 @@ def test_a_profile_point_names_the_c_stacks_of_its_snapshot_dump_without_addr2li
 def test_every_shipped_profile_configuration_replays_graphs_node_by_node_and_no_baseline_does(framework):
     """The setting is the HIP runtime's, so the vLLM and ATOM profiles carry it as the SGLang one does."""
 
-    configs = asset_root() / "assets" / "configs"
+    configs = SHIPPED_CONFIGS_DIR
     profile = load(configs / f"profile_{framework}.yaml")["benchmark"]["envs"]
     baseline = load(configs / f"baseline_{framework}.yaml")["benchmark"]["envs"]
 
@@ -340,9 +354,9 @@ def test_every_shipped_profile_configuration_replays_graphs_node_by_node_and_no_
 
 
 def test_a_framework_that_runs_no_torch_profiler_has_no_profile_point(tmp_path, model, blobs):
-    config = asset_root() / "assets" / "configs" / "baseline_llamacpp.yaml"
+    config = SHIPPED_CONFIGS_DIR / "baseline_llamacpp.yaml"
     canonical = default_canonical(
-        tmp_path / "canonical", primary_concurrency=8, config_path=config, model_path=str(model)
+        tmp_path / "canonical", primary_concurrency=8, config_path=config, model_path=str(model), shape=WorkloadShape()
     )
 
     with pytest.raises(ProfileUnsupported, match="llamacpp"):
@@ -390,13 +404,19 @@ def agentx_canonical(tmp_path, model):
         primary_concurrency=32,
         config_path=agentx_source(tmp_path / "bench" / "benchmark.yaml", 32),
         model_path=str(model),
+        shape=WorkloadShape(),
     )
 
 
 def test_an_agentx_canonical_is_what_the_main_flow_renders_for_the_workload(tmp_path, model, agentx_canonical):
     source = agentx_source(tmp_path / "single" / "benchmark.yaml", 32)
 
-    main_flow = materialize_benchmark_config(source, tmp_path / "main", target=BenchmarkTarget(model_path=str(model)))
+    main_flow = materialize_benchmark_config(
+        source,
+        tmp_path / "main",
+        target=BenchmarkTarget(model_path=str(model)),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
 
     rendered = load(tmp_path / "canonical" / "canonical.yaml")
     assert CANONICAL_FILE == "canonical.yaml", "the name callers read the rendered canonical by"
@@ -423,6 +443,7 @@ def test_an_agentx_point_is_what_the_main_flow_hands_the_round_for_the_recipe_an
         tmp_path / "main",
         launch=LaunchLayer(SERVER_ARGS, {"HSA_FORCE_FINE_GRAIN_PCIE": "1", "RUN_EVAL": "false"}),
         target=BenchmarkTarget(model_path=str(model)),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     rendered = load(point)
     assert rendered == load(main_flow)
@@ -442,6 +463,7 @@ def test_an_inferencex_point_is_seeded_with_the_server_base_it_is_rendered_with(
         config_path=default_baseline_config(),
         model_path=str(model),
         server_base=server_base(base),
+        shape=WorkloadShape(),
     )
     delta = RecipeDelta(config=ConfigDelta(server_args=SERVER_ARGS))
 
@@ -469,6 +491,7 @@ def test_each_point_is_seeded_with_the_source_launch_at_its_own_concurrency(tmp_
         config_path=default_baseline_config(),
         model_path=str(model),
         frozen_base=base,
+        shape=WorkloadShape(),
     )
     delta = RecipeDelta(config=ConfigDelta(server_args=server_args))
 
@@ -499,6 +522,7 @@ def test_an_agentx_point_runs_on_the_sessions_frozen_base_as_the_main_flow_compo
         config_path=agentx_source(tmp_path / "bench" / "benchmark.yaml", 32),
         model_path=str(model),
         server_base=server_base(base),
+        shape=WorkloadShape(),
     )
     delta = RecipeDelta(config=ConfigDelta(server_args=SERVER_ARGS, envs={"HSA_FORCE_FINE_GRAIN_PCIE": "1"}))
 
@@ -510,6 +534,7 @@ def test_an_agentx_point_runs_on_the_sessions_frozen_base_as_the_main_flow_compo
         tmp_path / "main",
         launch=LaunchLayer(SEEDED_ARGS, {"HSA_FORCE_FINE_GRAIN_PCIE": "1", "RUN_EVAL": "false"}),
         target=BenchmarkTarget(model_path=str(model)),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     rendered = load(point)
     assert rendered == load(main_flow)
@@ -537,7 +562,12 @@ def test_what_a_test_serves_a_recipe_with_is_the_launch_its_point_carries(tmp_pa
     )
     config = agentx_source(tmp_path / "bench" / "benchmark.yaml", 32) if agentx else default_baseline_config()
     canonical = default_canonical(
-        tmp_path / "canonical", primary_concurrency=32, config_path=config, model_path=str(model), frozen_base=base
+        tmp_path / "canonical",
+        primary_concurrency=32,
+        config_path=config,
+        model_path=str(model),
+        frozen_base=base,
+        shape=WorkloadShape(),
     )
     delta = RecipeDelta(config=ConfigDelta(server_args=SERVER_ARGS, envs={"HSA_FORCE_FINE_GRAIN_PCIE": "1"}))
     compiled = environment(blobs, tmp_path, delta=delta)
@@ -566,6 +596,7 @@ def test_a_recipe_is_served_on_the_session_s_own_launch_not_the_source_s_at_the_
         config_path=default_baseline_config(),
         model_path=str(model),
         frozen_base=base,
+        shape=WorkloadShape(),
     )
 
     served = served_launch(canonical, recipe_with().launch)
@@ -592,6 +623,7 @@ def _canonical_on_a_base_with(option, tmp_path, model):
         config_path=agentx_source(tmp_path / "bench" / "benchmark.yaml", 32),
         model_path=str(model),
         server_base=server_base(base),
+        shape=WorkloadShape(),
     )
     return base, canonical
 
@@ -664,6 +696,7 @@ def test_an_agentx_point_on_the_frozen_base_keeps_the_seed_the_base_sets(tmp_pat
         config_path=agentx_source(tmp_path / "bench" / "benchmark.yaml", 32),
         model_path=str(model),
         server_base=server_base(base),
+        shape=WorkloadShape(),
     )
     env = environment(blobs, tmp_path, delta=RecipeDelta(config=ConfigDelta(server_args=SERVER_ARGS)))
 
@@ -758,6 +791,7 @@ def test_an_agentx_profile_point_is_the_main_flows_agentx_profile_of_the_recipe(
         tmp_path / "main",
         launch=LaunchLayer(SERVER_ARGS, {"RUN_EVAL": "false"}),
         target=BenchmarkTarget(model_path=str(model)),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     _limit_agentx_capture(main_flow)  # the one difference: the window is sized to the result's cap
     enable_profile(main_flow)
@@ -806,6 +840,7 @@ def test_an_inferencex_point_is_what_the_inferencex_renderer_hands_the_round(can
         tmp_path / "direct",
         launch=LaunchLayer(SEEDED_ARGS, {"HSA_FORCE_FINE_GRAIN_PCIE": "1", "CONC": "8", "RUN_EVAL": "true"}),
         target=BenchmarkTarget(model_path=str(model)),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     rendered = load(point)
     assert rendered == load(expected)
@@ -835,6 +870,7 @@ def cold_canonical(tmp_path, model, checkout):
         model_path=str(model),
         gpu_type="mi355x",
         inferencex_path=str(checkout),
+        shape=WorkloadShape(),
     )
 
 
@@ -852,7 +888,11 @@ def xdit_canonical(tmp_path, model, monkeypatch):
     monkeypatch.setenv("FRAMEWORK", "xdit")
     monkeypatch.setenv("XDIT_MODEL_NAME", "black-forest-labs/FLUX.2-dev")
     return default_canonical(
-        tmp_path / "xdit-canonical", primary_concurrency=1, config_path=default_baseline_config(), model_path=str(model)
+        tmp_path / "xdit-canonical",
+        primary_concurrency=1,
+        config_path=default_baseline_config(),
+        model_path=str(model),
+        shape=WorkloadShape(),
     )
 
 

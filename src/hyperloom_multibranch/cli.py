@@ -162,7 +162,7 @@ from hyperloom_common.shared_storage import open_shared_append
 from hyperloom.hosted.campaign import FLOW_CONC_SWEEP, MEASUREMENT_LOCAL, CampaignSpec
 from hyperloom.hosted.host_info import HostGroup, HostInfo, take_host_info
 from hyperloom.hosted.toolbox_inputs import ToolboxInputsError
-from hyperloom.inference_optimizer.session.paths import workspace_root
+from hyperloom.common.workspace import workspace_root
 from hyperloom.measure.pins import PinnedImage
 from hyperloom.measure.runner.cache_build import CacheBuildError
 from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeClient
@@ -230,6 +230,7 @@ from hyperloom_multibranch.scheduling.processes import ProcessRegistry, adopting
 from hyperloom_multibranch.scheduling.resumption import (
     PersistedRun,
     ResumeDeadline,
+    manifest_of_run,
     persisted_run,
     resumable_run,
     resume_deadline,
@@ -777,7 +778,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == CONC_SWEEP_COMMAND:
             swept = SessionLayout(args.session_dir)
             settings = _with_sweep_options(
-                read_manifest(swept.manifest).settings, args.conc_sweep_concs, args.conc_sweep_parallel
+                manifest_of_run(swept).settings, args.conc_sweep_concs, args.conc_sweep_parallel
             )
         elif args.command == FINAL_ONLY_COMMAND:
             persisted = persisted_run(args.session_dir)

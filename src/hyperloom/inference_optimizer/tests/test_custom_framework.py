@@ -25,9 +25,9 @@ class TestConfigResolution:
     @pytest.mark.parametrize("stem", ["baseline", "profile"])
     def test_the_custom_configs_declare_the_scriptable_contract(self, stem):
         """A serving default here would boot a server for a server-less run."""
-        from hyperloom.inference_optimizer.session.paths import asset_root
+        from hyperloom.rounds.shipped_configs import SHIPPED_CONFIGS_DIR
 
-        cfg = yaml.safe_load((asset_root() / "assets" / "configs" / f"{stem}_custom.yaml").read_text())
+        cfg = yaml.safe_load((SHIPPED_CONFIGS_DIR / f"{stem}_custom.yaml").read_text())
         bench = cfg["benchmark"]
         assert bench["framework"] == "custom"
         assert bench["workload_kind"] == "scriptable"
@@ -35,9 +35,9 @@ class TestConfigResolution:
 
     def test_the_custom_configs_pin_no_workload_of_their_own(self):
         """Hyperloom cannot know the operator's knobs, so it must invent none."""
-        from hyperloom.inference_optimizer.session.paths import asset_root
+        from hyperloom.rounds.shipped_configs import SHIPPED_CONFIGS_DIR
 
-        cfg = yaml.safe_load((asset_root() / "assets" / "configs" / "baseline_custom.yaml").read_text())
+        cfg = yaml.safe_load((SHIPPED_CONFIGS_DIR / "baseline_custom.yaml").read_text())
         assert set(cfg["benchmark"]["envs"]) == {"TP", "PATH"}
 
 
@@ -373,7 +373,7 @@ class TestLaunchValidation:
     def test_the_flag_outranks_a_stale_export(self, monkeypatch, tmp_path, stale_env):
         """The tree the session patches is the one the flag names, whatever alias a stale export used."""
         from hyperloom.inference_optimizer.cli.session_setup import _apply_operator_supplied_paths
-        from hyperloom.inference_optimizer.framework_paths import (
+        from hyperloom.frameworks.framework_paths import (
             resolve_framework_tree,
             resolve_session_framework_root,
         )

@@ -21,7 +21,7 @@ from hyperloom.orchestrator.conc_sweep.report import (
     point_from_variant,
     write_report,
 )
-from hyperloom.inference_optimizer.roofline_model_meta import ModelMeta
+from hyperloom.roofline.roofline_model_meta import ModelMeta
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, publish_card
 from hyperloom_common.gpu_card import SESSION_CARD_ENV

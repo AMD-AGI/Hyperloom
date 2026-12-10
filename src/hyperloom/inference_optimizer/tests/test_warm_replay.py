@@ -286,7 +286,7 @@ async def test_current_recipe_replay_uses_sdk_sections_and_global_order(
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("old\n", encoding="utf-8")
     monkeypatch.setattr(
-        "hyperloom.inference_optimizer.framework_paths.resolve_session_framework_root",
+        "hyperloom.frameworks.framework_paths.resolve_session_framework_root",
         lambda: str(framework_root),
     )
     coord = _make_coord(
@@ -461,13 +461,13 @@ async def test_warm_replay_does_not_misclassify_preflight_code_bug(
     tmp_path,
     monkeypatch,
 ):
-    from hyperloom.inference_optimizer import grid_server_args
+    from hyperloom.launch import server_args
 
     def _bug(*_args, **_kwargs):
         raise AttributeError("preflight implementation bug")
 
     monkeypatch.setattr(
-        grid_server_args,
+        server_args,
         "validate_warm_replay_context_length",
         _bug,
     )
@@ -1561,7 +1561,7 @@ def test_multi_file_kernel_targets_share_one_framework_root(
         encoding="utf-8",
     )
     monkeypatch.setattr(
-        "hyperloom.inference_optimizer.framework_paths.resolve_session_framework_root",
+        "hyperloom.frameworks.framework_paths.resolve_session_framework_root",
         lambda: str(framework_root),
     )
 
@@ -1592,7 +1592,7 @@ def _recorded_kernel(tmp_path, recorded_root):
 
 def _session_framework_root(monkeypatch, root) -> None:
     monkeypatch.setattr(
-        "hyperloom.inference_optimizer.framework_paths.resolve_session_framework_root",
+        "hyperloom.frameworks.framework_paths.resolve_session_framework_root",
         lambda: str(root) if root else "",
     )
 

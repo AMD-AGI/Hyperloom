@@ -16,7 +16,7 @@ from hyperloom.rounds.workload import workload_envs as we
 from hyperloom.orchestrator.state.tests._session_base import freeze_session_base
 
 from ._workload_envs_helpers import clear_env, materialize, write_config
-from hyperloom.inference_optimizer.grid_server_args import validate_server_args_shell_safe
+from hyperloom.launch.server_args import validate_server_args_shell_safe
 
 
 def _seed_base_envs(tmp_path, monkeypatch, envs):

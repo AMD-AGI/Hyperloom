@@ -36,7 +36,7 @@ from hyperloom.common.provenance import (
 from hyperloom_common.timeutil import now_iso
 from hyperloom.common.model_paths import resolve_serving_model_path
 
-from .. import framework_registry
+from hyperloom.frameworks import framework_registry
 from .bootstrap import parse_operator_extra_env
 from .framework_probe import (
     SKIP_FRAMEWORK_CHECK_ENV,
@@ -66,7 +66,7 @@ from hyperloom.common.preflight.credentials import (
     write_claude_config,
     validate_credentials,
 )
-from ..session.paths import (
+from hyperloom.common.workspace import (
     ENV_USER_DATA_PATH,
     default_workspace_root as _default_workspace_root,
     session_dir as _session_dir_resolve,

@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from hyperloom.inference_optimizer import framework_registry
+from hyperloom.frameworks import framework_registry
 from ..specialists.domains import KNOWLEDGE_DOMAIN_TAG_SET
 from .denial import PolicyDenied
 from ..specialists.profile import (

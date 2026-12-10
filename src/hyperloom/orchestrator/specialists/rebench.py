@@ -20,6 +20,7 @@ from typing import Any
 from hyperloom.common.perf_metric import constraint_fields
 from hyperloom.common.ports import pick_server_port
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
+from hyperloom.orchestrator.state.workload_shape import session_workload_shape
 from hyperloom.rounds.grid.grid_runner import GridLaunch, GridRecipe, GridStop, GridVariant, VariantResult, run_grid
 from hyperloom.rounds.workload.workload_envs import (
     BenchmarkTarget,
@@ -100,7 +101,7 @@ async def run_specialist_rebench(
         base_config,
         out_root,
         target=target,
-        options=MaterializeOptions(out_name="specialist_rebench.with_envs.yaml"),
+        options=MaterializeOptions(shape=session_workload_shape(), out_name="specialist_rebench.with_envs.yaml"),
     )
 
     variant = GridVariant(

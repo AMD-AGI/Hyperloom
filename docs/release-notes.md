@@ -22,6 +22,32 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A multi-branch breakdown says how the session ended, in the
+  single-lineage shape.** `MB-reports/session_breakdown.json` gains
+  `outcome`: `stop_reason`, `status`, `stage_reached` (the furthest of
+  `prelude`, `explore` and `final`), the root's baseline, and FINAL's
+  reproduced value of the chosen commit on the session's metric with its
+  `gain_pct` and `graded_on`, null when FINAL chose nothing. `status` is
+  `completed` exactly when the session exits 0, `aborted` when it stopped for
+  `signal`, `killed` or `no_measurement_cards`, and `failed` otherwise: an
+  unhandled error (stop reason `aborted`), a failed PRELUDE baseline, a FINAL
+  that chose nothing, or a stop that left a process or a test behind. The
+  baseline and the final value are laid out as single-lineage ones are, the
+  output axis under `output_throughput` and the graded axes under `perf`;
+  FINAL's value is on the session's metric alone, so an AgentX session's final
+  `output_throughput` is null and its value is under `perf.<axis>`, the axis
+  `graded_on` names. `metadata` gains `task_config`, `grading` and
+  `versions`, and `metadata.session` gains `created_at_utc` and
+  `ended_at_utc`, with the single-lineage keys and value formats;
+  `task_config.workload_signature` is the digest a single-lineage session of
+  the same workload carries. The single-lineage sections a tree of branches
+  has nothing for, such as `timeline` and `outcome.validation`, stay absent.
+  `exporter_version` moves to `hyperloom-multibranch-breakdown-3`;
+  `schema_version` stays `multibranch-2`. Before, a reader had to open
+  `MB-report.json` and redo the exit rule to learn whether a session
+  completed, and found no workload or framework block to group sessions by. A
+  second stop signal can still cut CLOSE short after the breakdown is written,
+  so `MB-report.json` stays authoritative for how CLOSE ended.
 - **An enablement writes the repaired launch as a record `--reference-script` takes, and its kept patches by
   component.** A session whose enablement lane ends on a combo that boots writes
   `reports/enablement/handover/base_launch.json`, the launch its baseline was measured with, and
@@ -164,6 +190,15 @@ it.
   `INFERENCE_OPTIMIZER_STRICT_STOP_REASON` is removed: an unknown stop reason is recorded as `unknown` with a warning.
   `manifest.json` drops `graph_mode` and provenance `model_revision`, both always empty. See
   [Upgrade](reference/upgrade.md) for the full list.
+- **Command-line options nothing passed are removed.** **Breaking:** these fail with `No such option`:
+  `kernelforge forge-loop --agent-precheck` / `--no-agent-precheck`, `--agent-timeout-sec` and
+  `--agent-reasoning-effort`; `kernelforge forge-fuse --decode-steps`;
+  `kernelforge forge-rewrite-by-flydsl --supervisor-backend`; `kernelforge roofline-ceiling --agent-sandbox-mode`;
+  and `kernelforge gemm-tune run --kb-current-lib` and `--gpu-ids` (set `HIP_VISIBLE_DEVICES` instead).
+  `hyperloom quantize --model-id` and
+  `hyperloom-kb-serve --seed-jsonl` fail with `unrecognized arguments`. Each run does what it did without the option,
+  except that a `forge-rewrite-by-flydsl` OPTIMIZE campaign's supervisor now follows the active Agent profile instead
+  of being pinned to Codex. See [Upgrade](reference/upgrade.md).
 - **One knowledge-store configuration.** Hyperloom reads the store through KernelForge's `KnowledgeConfig`
   (`hyperloom.orchestrator.knowledge.config` is gone); a remote store without `KB_STORE_URL` / `KB_STORE_TOKEN` gets the
   same refusal, naming `GBRAIN_*`, everywhere. See [Upgrade](reference/upgrade.md).
@@ -217,15 +252,17 @@ it.
 - **`hyperloom run` starts a multi-branch session, one branch by default.**
   `hyperloom run` takes the options of `hyperloom-multibranch run`,
   `--resume SESSION_DIR` included, and `hyperloom final-only SESSION_DIR` is
-  `hyperloom-multibranch final-only`. Until now no `hyperloom` command started
+  `hyperloom-multibranch final-only`. `hyperloom review` is
+  `hyperloom-multibranch review`, the command the session prints for a review
+  of its agent map. Until now no `hyperloom` command started
   such a session on this machine. The one difference is the default of
   `--max-branches`: 1 under `hyperloom run`, still 4 under
   `hyperloom-multibranch run` and for a hosted spec that names none, so the
   same command line gives a different session under each name. With one
   branch a new branch opens only after the only one is stopped, and
   `--specialist-prompt` and `--autonomous-agent` together may be given once
-  unless `--max-branches` makes room. Both commands replace themselves with
-  `hyperloom-multibranch`; `hyperloom run` adds `--max-branches 1` to the
+  unless `--max-branches` makes room. These commands replace themselves with
+  `python -m hyperloom_multibranch` on the running interpreter; `hyperloom run` adds `--max-branches 1` to the
   command line it hands over unless that line gives `--max-branches` or
   `--resume`. `hyperloom optimize` is unchanged. See
   [Starting a session with `hyperloom run`](how-to/run-multibranch.md#starting-a-session-with-hyperloom-run).
@@ -708,6 +745,11 @@ it.
   `HF_TOKEN`, `ANTHROPIC_BASE_URL` or a proxy shows it in the log. It used to
   log a count only when its credentials preflight found a variable still
   empty.
+- **The preflight `.env` load names the variables it set.** `hyperloom optimize`
+  and `hyperloom-multibranch run` now print `Preflight: loaded N missing var(s)
+  from <.env> (env wins): A, B, C`, the names sorted as `install.sh` sorts them
+  and never their values. They printed only the count, so the log did not show
+  which variables a stale `.env` supplied.
 
 - **On gfx1100 (W7900), SGLang uses the gfx1201 default when no recipe serves
   the workload:** Triton attention, `--mem-fraction-static 0.9` and
@@ -770,6 +812,18 @@ it.
   Each card's static block in `power.json` names the file read as
   `power_channel`; an `_average` reading is smoothed by the firmware.
 
+- **The `install` and `model_gate` events in `session_breakdown.json` carry
+  the event envelope.** They carry `id` (`install:0:install` and
+  `model_gate:0:model_gate`), `process_status`, `business_outcome` (`null`),
+  `failure` and `blocked_by` (`null`) like every other timeline event, so a
+  real export validates against the packaged workflow-evaluation schema; it
+  did not before, failing on these two events. A failed install's `failure`
+  names the preflight step as its `stage`, and a refused model gate's names
+  the gate as its `stage` and the stop reason as its `error_class`, beside the
+  gate's own `gate_id`, `stop_reason`, `exit_code`, `message` and `artifacts`;
+  the install event's `ext` carries the same `failure`, and the gate's
+  `ext.failure` gains `stage` and `error_class`. See
+  [`session_breakdown.json` integration in Hyperloom](reference/session-breakdown.md).
 - **The validated vLLM stack is 0.35.0 (ROCm 10.1 docker image and source
   build).** The recommended image is
   `docker.io/vllm/vllm-openai-rocm:v0.35.0-rocm101` (docs, examples,
@@ -821,6 +875,12 @@ it.
   `hyperloom.rounds.<module>` instead of
   `hyperloom.orchestrator.actions.executors._<module>`, and out-of-tree Python
   must import its modules from `hyperloom.rounds`. See
+  [Upgrade](reference/upgrade.md).
+- **`INFERENCE_OPTIMIZER_ASSET_ROOT` no longer selects the baseline and
+  profile configurations.** A round is rendered from the configurations the
+  package ships, now under `hyperloom/rounds/configs/`; pass a point of your
+  own with `--benchmark-config`. The build runtime is `hyperloom.build_runtime`
+  (was `hyperloom.orchestrator.enablement.runtime`). See
   [Upgrade](reference/upgrade.md).
 
 ## Hyperloom 1.2.1 release
