@@ -88,7 +88,8 @@ def read_field(state: object, dotted: str) -> object:
 @dataclass(frozen=True)
 class KeepSignal:
     """How a kept change shows: the JSON file at ``path`` whose ``counter`` field counts the keeps, as a number or as
-    the list items matching every pair of ``where``; with no ``counter``, every change of the file is a keep."""
+    the list items matching every pair of ``where``, or, an object, by its every change; with no ``counter``, every
+    change of the file is a keep."""
 
     path: str
     counter: str = ""
@@ -106,13 +107,17 @@ class KeepSignal:
         return cls(_relative(fields.get("path"), "keep.path"), counter, dict(where))
 
     def mark(self, raw: bytes) -> int | str:
-        """What the keep file's bytes ``raw`` say of the keeps: the count of :meth:`count`, or, with no ``counter``,
-        the digest of the file, whose every change is one keep; raise ``ValueError``, ``KeyError`` or ``IndexError``
-        when it cannot be read, as a file the agent is writing cannot."""
+        """What the keep file's bytes ``raw`` say of the keeps: the count of :meth:`count`, or the digest of the file
+        with no ``counter``, of the object at ``counter`` when it is one, whose every change is one keep; raise
+        ``ValueError``, ``KeyError`` or ``IndexError`` when it cannot be read, as a file the agent is writing cannot."""
 
         if not self.counter:
             return hashlib.sha256(raw).hexdigest()
-        return self.count(json.loads(raw))
+        state = json.loads(raw)
+        found = read_field(state, self.counter)
+        if isinstance(found, Mapping) and not self.where:
+            return hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest()
+        return self.count(state)
 
     def count(self, state: object) -> int:
         """The keeps the parsed keep file ``state`` records."""

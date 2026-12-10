@@ -166,7 +166,7 @@ async def test_a_geak_checkout_runs_through_its_interface_with_the_keep_and_conf
     assert 590 <= _budget(launch) <= 600
     late = with_geak_interface(ready.manifest, replace(spec, deadline=time.time() - 60), ready.source_dir)
     assert _budget(late.launch) == 1, "GEAK reads a budget below 1 as none and runs for its own 12 hours"
-    assert ready.manifest.keep == KeepSignal(result)
+    assert ready.manifest.keep == KeepSignal(result, "accepted_config")
     assert ready.manifest.config_source == RESULT_CONFIG and RESULT_CONFIG.path == result
     assert AgentManifest.read(ready.manifest.to_document()) == ready.manifest, "a resumed branch reads it back"
     handoff = json.loads((ready.source_dir / "hyperloom-mb" / "geak-handoff.json").read_text())

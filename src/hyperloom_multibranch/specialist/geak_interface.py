@@ -92,7 +92,7 @@ def with_geak_interface(manifest: AgentManifest, spec: AgentSpec, checkout: Path
         config={**given, **seeded},
         launch=_launch(spec),
         resume="",
-        keep=KeepSignal(RESULT_FILE),
+        keep=KeepSignal(RESULT_FILE, "accepted_config"),
         config_source=RESULT_CONFIG,
         summary_field="result_source",
     )
