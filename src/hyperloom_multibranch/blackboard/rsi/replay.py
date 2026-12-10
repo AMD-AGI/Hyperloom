@@ -38,6 +38,7 @@ from __future__ import annotations
 import bisect
 import hashlib
 import heapq
+import itertools
 import math
 import random
 import statistics
@@ -47,7 +48,6 @@ from dataclasses import dataclass, field
 
 from hyperloom_common.jsonio import extract_last_json_with_key
 from hyperloom_common.kb_store import MODEL_TYPE_LABEL
-from hyperloom_multibranch.contracts.blackboard.vocab import CommitOrigin
 from hyperloom_multibranch.blackboard.rsi.archive import SearchTree, TreeBranch
 from hyperloom_multibranch.blackboard.rsi.history import (
     MAX_POSITION,
@@ -183,11 +183,7 @@ def _curve(curve: Mapping[int, Odds], beyond: str) -> tuple[float, ...]:
 def _own(branch: TreeBranch) -> list[tuple[float, float]]:
     """The branch's own commits that did not fail to merge, as (when, the gain reached), in order."""
 
-    return sorted(
-        (commit.t_s, commit.gain_pct)
-        for commit in branch.commits
-        if commit.origin is CommitOrigin.COMMIT and not commit.merge_failed
-    )
+    return sorted((commit.t_s, commit.gain_pct) for commit in branch.own_commits)
 
 
 def _increments(branch: TreeBranch) -> list[tuple[float, float]]:
@@ -301,7 +297,6 @@ class _Branch:
     ends, and whether it opened with the session's opening batch."""
 
     key: str
-    opened: float
     tests: Iterator[_Test]
     gpu_per_test: float
     hard_end: float
@@ -393,7 +388,7 @@ class _ArchiveRun(_Run):
         for source in _steered(self.tree):
             recorded = _recorded(source, offset=0.0, base=source.fork_gain_pct, until=_last_test(source))
             tests = (_Test(at, gain) for at, gain in recorded)
-            self.start(_Branch(source.name, source.opened_s, tests, _gpu_per_test(source), math.inf))
+            self.start(_Branch(source.name, tests, _gpu_per_test(source), math.inf))
             if _cause(source) == JUDGE_CAUSE:
                 self.stops += 1
         while self.events:
@@ -494,14 +489,14 @@ class _PlaybookRun(_Run):
         hard_end = math.inf if extendable else _end(source, self.tree) + offset
         gap = _median_gap([when for when, _ in recorded]) or self.session_gap
         rate = _gpu_per_test(source) or self.session_gpu
-        branch = _Branch(source.name, at, iter(()), rate, hard_end, gain=base, opening=at <= self.opening_end)
+        branch = _Branch(source.name, iter(()), rate, hard_end, gain=base, opening=at <= self.opening_end)
         tail = self.extension(branch, recorded[-1][0] if recorded else at, gap) if extendable else iter(())
-        branch.tests = _chain((_Test(when, gain) for when, gain in recorded), tail)
+        branch.tests = itertools.chain((_Test(when, gain) for when, gain in recorded), tail)
         return branch
 
     def sampled(self, key: str, at: float, gap: float | None) -> _Branch:
         opening = at <= self.opening_end
-        branch = _Branch(key, at, iter(()), self.session_gpu, math.inf, gain=self.best, opening=opening)
+        branch = _Branch(key, iter(()), self.session_gpu, math.inf, gain=self.best, opening=opening)
         branch.tests = self.extension(branch, at, gap or self.session_gap)
         return branch
 
@@ -604,11 +599,6 @@ class _JudgedRun(_PlaybookRun):
         self.refill(at)
 
 
-def _chain(first: Iterator[_Test], then: Iterator[_Test]) -> Iterator[_Test]:
-    yield from first
-    yield from then
-
-
 @dataclass
 class _CutRun(_Run):
     """The archive's decisions and test times, its outcomes sampled after ``cut``: what the replay's model of a
@@ -644,7 +634,7 @@ class _CutRun(_Run):
 
         base = source.fork_gain_pct + (self.best - self.archive_gain_at(at) if at > self.cut else 0.0)
         opening = at <= self.opening_end
-        branch = _Branch(source.name, at, iter(()), _gpu_per_test(source), math.inf, gain=base, opening=opening)
+        branch = _Branch(source.name, iter(()), _gpu_per_test(source), math.inf, gain=base, opening=opening)
         branch.tests = self.outcomes(branch, source, base)
         self.start(branch)
 
@@ -749,10 +739,7 @@ def check(trees: Sequence[SearchTree], *, runs: int = REPLAY_RUNS) -> ReplayChec
         start, end = steered[0].opened_s, tree.budget_seconds
         cut = start + (end - start) * (0.2 + 0.6 * _seeded("", tree.session_id, "cut").random())
         cuts.append(cut_check(tree, pace_for(tree, trees), cut, runs=runs))
-    held, dropped = (
-        {row.label: row for row in compare(trees, variants(), drawn=Draws(runs=runs, beyond=beyond)).rows}
-        for beyond in (OPTIMISTIC, PESSIMISTIC)
-    )
+    held, dropped = ({row.label: row for row in found.rows} for found in compare_both_ways(trees, variants(), runs))
     signs = {
         label: (held[label].gain_difference > 0) == (dropped[label].gain_difference > 0)
         for label in held
@@ -927,6 +914,19 @@ def compare(
     return SchedulingComparison(rows, tuple(tree.session_id for tree in trees), drawn.runs, drawn.beyond, against)
 
 
+def compare_both_ways(
+    trees: Sequence[SearchTree], playbooks: Mapping[str, Playbook], runs: int, baseline: str = H0.label
+) -> tuple[SchedulingComparison, SchedulingComparison]:
+    """:func:`compare` at ``runs`` runs a session, twice: with ``h(k)`` :data:`OPTIMISTIC` beyond the data, then
+    :data:`PESSIMISTIC`."""
+
+    held, dropped = (
+        compare(trees, playbooks, baseline=baseline, drawn=Draws(runs=runs, beyond=beyond))
+        for beyond in (OPTIMISTIC, PESSIMISTIC)
+    )
+    return held, dropped
+
+
 __all__ = [
     "ARCHIVE",
     "BOOTSTRAP_DRAWS",
@@ -956,6 +956,7 @@ __all__ = [
     "archive_cap",
     "check",
     "compare",
+    "compare_both_ways",
     "cut_check",
     "pace_for",
     "simulate",
