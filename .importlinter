@@ -505,7 +505,6 @@ ignore_imports =
     hyperloom.orchestrator.phases.macro_cycle -> hyperloom.orchestrator.loop.maintenance
     hyperloom.orchestrator.phases.prelude -> hyperloom.orchestrator.loop.time_budget
     hyperloom.orchestrator.prompts.prompt_builder -> hyperloom.orchestrator.phases.machine_state
-    hyperloom.orchestrator.prompts.specialist_prompt_builder -> hyperloom.orchestrator.enablement.mandate
     hyperloom.orchestrator.prompts.specialist_prompt_builder -> hyperloom.orchestrator.policy.gate
     hyperloom.orchestrator.specialists.dispatch -> hyperloom.orchestrator.knowledge.static_recon_checklist
     hyperloom.orchestrator.specialists.dispatch -> hyperloom.orchestrator.phases.machine_state

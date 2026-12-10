@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from hyperloom.orchestrator.bringup import env_preflight as ep
+from hyperloom.bringup import env_preflight as ep
 
 
 def test_a_checkpoint_path_that_does_not_resolve_is_a_fault(tmp_path):

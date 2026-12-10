@@ -15,7 +15,7 @@ from typing import Any
 from hyperloom.common.model_paths import resolve_local_model_dir
 from hyperloom.orchestrator.lever import LEVER_ENABLEMENT
 
-from ..bringup import recorded_verdict, session_root
+from hyperloom.bringup import recorded_verdict, session_root
 from ..collaborator import CoordinatorCollaborator
 
 import logging as _logging

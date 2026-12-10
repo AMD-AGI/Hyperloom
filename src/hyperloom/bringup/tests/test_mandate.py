@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Tests for hyperloom.orchestrator.enablement.mandate (discovery + authoring)."""
+"""Tests for hyperloom.bringup.mandate (discovery + authoring)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from hyperloom.common.failure_signature import (
     FailureSignature,
     classify_failure,
 )
-from hyperloom.orchestrator.enablement.mandate import (
+from hyperloom.bringup.mandate import (
     ENABLEMENT_PATCH_INVARIANTS,
     ENABLEMENT_SETUP_GUIDANCE,
     _FRAMEWORK_ROOT_HINT,
@@ -40,7 +40,7 @@ def _sig(log: str = "") -> FailureSignature:
 
 def test_mandate_always_lists_framework_and_rocm_hip_roots() -> None:
     """Default-on: both the framework and ROCm/HIP source roots are in scope."""
-    with patch("hyperloom.orchestrator.enablement.mandate.resolve_kernel_search_roots", return_value=()):
+    with patch("hyperloom.bringup.mandate.resolve_kernel_search_roots", return_value=()):
         mandate = _mandate(_sig())
     assert _FRAMEWORK_ROOT_HINT in mandate
     assert _ROCM_HIP_ROOT_HINT in mandate
@@ -49,7 +49,7 @@ def test_mandate_always_lists_framework_and_rocm_hip_roots() -> None:
 def test_mandate_rocm_hip_root_present_for_hip_failure() -> None:
     """A HIP failure still carries the ROCm/HIP source root family (always allowed)."""
     with patch(
-        "hyperloom.orchestrator.enablement.mandate.resolve_kernel_search_roots",
+        "hyperloom.bringup.mandate.resolve_kernel_search_roots",
         return_value=("/sgl-workspace/sglang/",),
     ):
         mandate = _mandate(_sig("RuntimeError: hipErrorNoBinaryForGpu"))
@@ -169,11 +169,11 @@ def _roots_sig() -> FailureSignature:
 def test_returns_real_roots_when_probe_finds_something():
     with (
         patch(
-            "hyperloom.orchestrator.enablement.mandate.resolve_kernel_search_roots",
+            "hyperloom.bringup.mandate.resolve_kernel_search_roots",
             return_value=("/sgl-workspace/vllm/", "/opt/rocm/"),
         ),
         patch(
-            "hyperloom.orchestrator.enablement.mandate.summarise_framework_root_discovery",
+            "hyperloom.bringup.mandate.summarise_framework_root_discovery",
             return_value="vllm=ok",
         ),
     ):
@@ -184,7 +184,7 @@ def test_returns_real_roots_when_probe_finds_something():
 
 def test_falls_back_to_generic_when_probe_empty():
     with patch(
-        "hyperloom.orchestrator.enablement.mandate.resolve_kernel_search_roots",
+        "hyperloom.bringup.mandate.resolve_kernel_search_roots",
         return_value=(),
     ):
         hints = _resolve_actual_root_hints("vllm")
@@ -195,15 +195,15 @@ def test_falls_back_to_generic_when_probe_empty():
 def test_version_appended_when_package_installed():
     with (
         patch(
-            "hyperloom.orchestrator.enablement.mandate.resolve_kernel_search_roots",
+            "hyperloom.bringup.mandate.resolve_kernel_search_roots",
             return_value=("/sgl-workspace/vllm/",),
         ),
         patch(
-            "hyperloom.orchestrator.enablement.mandate.summarise_framework_root_discovery",
+            "hyperloom.bringup.mandate.summarise_framework_root_discovery",
             return_value="vllm=ok",
         ),
         patch(
-            "hyperloom.orchestrator.enablement.mandate._resolve_package_version",
+            "hyperloom.bringup.mandate._resolve_package_version",
             return_value="0.9.1+rocm",
         ),
     ):
@@ -214,11 +214,11 @@ def test_version_appended_when_package_installed():
 def test_version_hint_names_xdit_by_its_xfuser_package():
     with (
         patch(
-            "hyperloom.orchestrator.enablement.mandate.resolve_kernel_search_roots",
+            "hyperloom.bringup.mandate.resolve_kernel_search_roots",
             return_value=("/app/xDiT/",),
         ),
         patch(
-            "hyperloom.orchestrator.enablement.mandate._resolve_package_version",
+            "hyperloom.bringup.mandate._resolve_package_version",
             side_effect=lambda package: "0.4.1" if package == "xfuser" else "",
         ),
     ):
@@ -228,7 +228,7 @@ def test_version_hint_names_xdit_by_its_xfuser_package():
 
 def test_a_framework_without_a_package_gets_no_version_hint():
     with patch(
-        "hyperloom.orchestrator.enablement.mandate.resolve_kernel_search_roots",
+        "hyperloom.bringup.mandate.resolve_kernel_search_roots",
         return_value=("/opt/rocm/",),
     ):
         hints = _resolve_actual_root_hints("custom")
@@ -242,11 +242,11 @@ def test_an_absent_package_has_no_version():
 def test_build_mandate_uses_resolved_roots_in_task_description():
     with (
         patch(
-            "hyperloom.orchestrator.enablement.mandate.resolve_kernel_search_roots",
+            "hyperloom.bringup.mandate.resolve_kernel_search_roots",
             return_value=("/sgl-workspace/vllm/", "/opt/rocm/"),
         ),
         patch(
-            "hyperloom.orchestrator.enablement.mandate.summarise_framework_root_discovery",
+            "hyperloom.bringup.mandate.summarise_framework_root_discovery",
             return_value="vllm=ok",
         ),
     ):
@@ -256,7 +256,7 @@ def test_build_mandate_uses_resolved_roots_in_task_description():
 
 def test_build_mandate_falls_back_gracefully_when_no_roots():
     with patch(
-        "hyperloom.orchestrator.enablement.mandate.resolve_kernel_search_roots",
+        "hyperloom.bringup.mandate.resolve_kernel_search_roots",
         return_value=(),
     ):
         mandate = build_mandate("vllm", "deepseek-v4", _roots_sig())
@@ -273,7 +273,7 @@ def test_enablement_setup_guidance_in_mandate() -> None:
 
 def test_enablement_progress_contract_in_mandate() -> None:
     """Serial-enablement contract: the mandate must tell the specialist that a patch which only ADVANCES the boot one step is a valid KEPT deliverable, so a large gap yields incremental progress instead of a wholesale empty exit."""
-    from hyperloom.orchestrator.enablement.mandate import ENABLEMENT_PROGRESS_GUIDANCE
+    from hyperloom.bringup.mandate import ENABLEMENT_PROGRESS_GUIDANCE
 
     m = build_mandate(
         "vllm",

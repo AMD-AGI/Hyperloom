@@ -15,13 +15,13 @@ from hyperloom_common.fs_utils import read_text_nofollow
 from hyperloom.orchestrator.lever import LEVER_ENABLEMENT
 
 from ..collaborator import CoordinatorCollaborator
-from ..bringup import recorded_verdict, session_root
+from hyperloom.bringup import recorded_verdict, session_root
 from .params import _enablement_carrier_params
 from .generation_scan import GenerationScan
 
 if TYPE_CHECKING:
-    from ..bringup.observe import BringupVerdict
-    from ..bringup.persist import LoadedObservation
+    from hyperloom.bringup.observe import BringupVerdict
+    from hyperloom.bringup.persist import LoadedObservation
     from ..state.task_registry import Task
     from hyperloom.build_runtime.build_actions import TargetedBuildAction
 

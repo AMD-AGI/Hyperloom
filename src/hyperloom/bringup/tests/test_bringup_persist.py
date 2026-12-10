@@ -9,7 +9,7 @@ import stat
 from pathlib import Path
 
 from hyperloom.common.bringup import LadderStage, failure_digest
-from hyperloom.orchestrator.bringup import (
+from hyperloom.bringup import (
     DEGRADED_NO_PATH,
     DEGRADED_UNREADABLE,
     load_boot_observation,

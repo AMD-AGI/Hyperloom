@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from hyperloom.orchestrator.enablement.recipe.setup_allowlist import is_allowlisted_setup_command
+from hyperloom.bringup.setup_allowlist import is_allowlisted_setup_command
 
 
 @pytest.mark.parametrize(

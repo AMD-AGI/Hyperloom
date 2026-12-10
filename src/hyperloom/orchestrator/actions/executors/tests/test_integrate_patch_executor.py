@@ -1003,7 +1003,7 @@ async def test_executor_accepts_explicit_server_args_and_envs(tmp_path: Path, mo
 # bypassed for enablement-tagged integrations.
 def _persist_observation(session_dir: Path, slot: str, log_text: str) -> str:
     """Observe ``log_text`` as a server log and persist it the way a round does."""
-    from hyperloom.orchestrator.bringup import observe_bringup, write_boot_observation
+    from hyperloom.bringup import observe_bringup, write_boot_observation
 
     out = session_dir / slot
     out.mkdir(parents=True, exist_ok=True)
@@ -1653,7 +1653,7 @@ async def _round_exiting_after_setup(tmp_path: Path, monkeypatch, *, arrange, pa
     """
     from types import SimpleNamespace
 
-    from hyperloom.orchestrator.enablement.recipe.setup_ledger import SetupExecution, build_execution_row
+    from hyperloom.bringup.setup_ledger import SetupExecution, build_execution_row
     from hyperloom.orchestrator.state._shared_state.enablement_round import EnablementRound
 
     session_dir = tmp_path / "session"
