@@ -26,8 +26,8 @@ from hyperloom_multibranch.cli_options import build_parser
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILL = REPO_ROOT / "src" / "hyperloom" / "skills" / "hyperloom-run" / "SKILL.md"
 DEMOS = ("hyperloom-qwen3-8b-3h", "hyperloom-qwen3-14b-fp8-12h", "hyperloom-custom-advanced")
-#: The multi-branch commands the skill runs: ``hyperloom run`` and ``final-only`` hand over to the first two.
-MB_COMMANDS = ("run", "final-only", "review")
+#: The multi-branch commands the skill runs: ``hyperloom run``, ``final-only`` and ``review`` hand over to the first three.
+MB_COMMANDS = ("run", "final-only", "review", "conc-sweep")
 #: Options of the other programs the skill runs: ``rocm-smi`` and ``docker ps`` in the GPU probe, and the installer.
 OTHER_PROGRAMS_OPTIONS = frozenset({"--showmeminfo", "--json", "--filter", "--format", "--check-only"})
 _OPTION = re.compile(r"(?<![\w-])--[a-z][a-z0-9-]*")
@@ -142,12 +142,14 @@ LATER_SHELLS = {
     "Agent map review": ["-m", "hyperloom", "review", "show", "--session", "{session}"],
     "Concurrency sweep points left": ["-m", "hyperloom_multibranch", "conc-sweep", "{session}", "--launch-info-file"],
 }
+_LAUNCH_COMMAND = re.compile(r'"\$PYTHON" -m hyperloom run .*?--launch-info-file "\$LAUNCH_INFO_FILE"', re.DOTALL)
+_FINAL_ONLY_COMMAND = re.compile(r'^\s*("\$PYTHON" -m hyperloom final-only .*)$', re.MULTILINE)
 
 
 def test_later_shells_take_the_session_and_interpreter_of_the_launch(tmp_path: Path) -> None:
     """The launch, the health check and each later block run in shells of their own, as an agent runs them hours
     apart: the later ones find the session directory and the interpreter the session was launched with through the
-    ``RUN_ENV`` the launch named, with nothing carried over."""
+    ``RUN_ENV`` the launch named, with nothing carried over, a final-only that was refused once included."""
     workspace, session, calls = tmp_path / "workspace", tmp_path / "data" / "m" / "MB-t", tmp_path / "calls.jsonl"
     assets = workspace / "src" / "hyperloom" / "inference_optimizer" / "assets"
     assets.mkdir(parents=True)
@@ -160,6 +162,8 @@ def test_later_shells_take_the_session_and_interpreter_of_the_launch(tmp_path: P
         f"#!{sys.executable}\nimport json, os, sys\nargs = sys.argv[1:]\n"
         f"with open({str(calls)!r}, 'a') as f:\n"
         "    f.write(json.dumps([args, os.environ.get('PYTHONPATH', '')]) + '\\n')\n"
+        "if os.environ.get('REFUSE'):\n"
+        "    sys.exit(3)\n"
         "if '--launch-info-file' in args:\n"
         "    with open(args[args.index('--launch-info-file') + 1], 'w') as f:\n"
         f"        json.dump({{'pid': os.getpid(), 'session_dir': {str(session)!r}}}, f)\n",
@@ -167,16 +171,31 @@ def test_later_shells_take_the_session_and_interpreter_of_the_launch(tmp_path: P
     )
     python.chmod(0o755)
     shell = _first_block("Execution shell")
-    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "REPO_ROOT": str(workspace)}
+    path = f"{Path(sys.executable).parent}{os.pathsep}/usr/bin{os.pathsep}/bin"
+    env = {"PATH": path, "HOME": str(tmp_path), "REPO_ROOT": str(workspace)}
 
-    def run(script: str, **extra: str) -> None:
-        subprocess.run(["bash", "-c", script], cwd=workspace, env={**env, **extra}, check=True, capture_output=True)
+    def run(script: str, **extra: str) -> int:
+        return subprocess.run(
+            ["bash", "-c", script], cwd=workspace, env={**env, **extra}, capture_output=True
+        ).returncode
+
+    def reached(expected: list[str]) -> None:
+        args, pythonpath = json.loads(calls.read_text(encoding="utf-8").splitlines()[-1])
+        assert args[: len(expected)] == [arg.format(session=session) for arg in expected]
+        assert pythonpath.split(os.pathsep)[0] == str(workspace)
+        build_parser().parse_args(args[2:])
 
     launch = _first_block("Launch").replace("RUN_FLAGS=()", "RUN_FLAGS=(--tp 1)")
-    run(launch, PYTHON=str(python), MODEL_PATH=str(tmp_path / "model"))
-    run(shell + _first_block("Health check").replace("sleep 30\n", ""))
+    assert run(launch, PYTHON=str(python), MODEL_PATH=str(tmp_path / "model")) == 0
+    assert run(shell + _first_block("Health check").replace("sleep 30\n", "")) == 0
+    (restore,) = _section_blocks("Resume or finish a stopped session")
+    final_only = _FINAL_ONLY_COMMAND.search(SKILL.read_text(encoding="utf-8")).group(1)
+    finish = _LAUNCH_COMMAND.sub(
+        lambda _: final_only, launch.replace("export USER_DATA_PATH\n", "export USER_DATA_PATH\n" + restore, 1)
+    )
+    assert run(finish, REFUSE="1") == 3
+    assert run(finish) == 0
+    reached(["-m", "hyperloom", "final-only", "{session}", "--launch-info-file"])
     for heading, expected in LATER_SHELLS.items():
-        run(shell + _first_block(heading))
-        args, pythonpath = json.loads(calls.read_text(encoding="utf-8").splitlines()[-1])
-        assert args[: len(expected)] == [arg.format(session=session) for arg in expected], heading
-        assert pythonpath.split(os.pathsep)[0] == str(workspace), heading
+        assert run(shell + _first_block(heading)) == 0, heading
+        reached(expected)
