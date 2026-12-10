@@ -9,7 +9,7 @@ import json
 import logging
 from types import SimpleNamespace
 
-from hyperloom.inference_optimizer.experience_kb_service import mapping_schema_ref
+from hyperloom.experience_kb_service import declaration_schema_ref
 from hyperloom.inference_optimizer.experience_kb import (
     RENDER_BUDGET_CHARS,
     ExperienceKBEvidence,
@@ -219,7 +219,7 @@ def test_bootstrap_uses_only_service_url_and_token(tmp_path) -> None:
     # A read waits on the service no longer than the planner it waits behind is allowed to take.
     assert integration.client.config.timeout_seconds == 30.0
     # A run reads the schema its packaged mapping writes.
-    assert integration.schema_ref == mapping_schema_ref()
+    assert integration.schema_ref == declaration_schema_ref()
 
 
 def test_a_service_that_keeps_failing_reads_stops_being_read_for_the_session(tmp_path, caplog) -> None:
@@ -446,7 +446,7 @@ def test_a_service_that_drops_mid_response_never_stops_a_turn_or_a_dispatch(tmp_
         raise http.client.IncompleteRead(b"{", 100)
 
     client = RemoteClient(RemoteConfig("http://127.0.0.1:9", "service-token"), opener=cut_off)
-    integration = ExperienceKBIntegration(client, mapping_schema_ref())
+    integration = ExperienceKBIntegration(client, declaration_schema_ref())
     state = SharedState(tick=6, phase="FRAMEWORK_AGENT")
     coordinator = _kb_coordinator(tmp_path, state, integration)
     params = {"domain": "serving_specialist"}

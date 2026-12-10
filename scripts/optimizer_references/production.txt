@@ -11,7 +11,6 @@ docs/conceptual/optimization-loop.md 1
 docs/contributing/style-guide.md 9
 docs/reference/environment-variables/env-vars-security.md 11
 docs/reference/environment-variables/env-vars-session-handoff.md 2
-docs/reference/experience-kb.md 2
 docs/reference/integrate-kb.md 1
 docs/reference/kernel-execution-path.md 6
 docs/reference/operations.md 1
@@ -25,10 +24,8 @@ src/hyperloom/host_setup/assets/install.sh 7
 src/hyperloom/host_setup/assets/install_baremetal.sh 2
 src/hyperloom/host_setup/assets/install_kernel_tools.sh 2
 src/hyperloom/rounds/accuracy_gate.py 1
-src/hyperloom/skills/hyperloom-setup/SKILL.md 3
 src/hyperloom_multibranch/blackboard/knowledge/breakdown.py 2
 src/hyperloom_multibranch/scheduling/budget.py 3
-src/hyperloom_multibranch/scheduling/experience_kb.py 3
 src/hyperloom_multibranch/scheduling/launch_isolation.py 2
 src/hyperloom_multibranch/scheduling/llm.py 1
 src/hyperloom_multibranch/scheduling/local_peers.py 5

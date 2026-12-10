@@ -17,6 +17,7 @@ from pathlib import Path
 
 from hyperloom.common.workspace import workspace_root
 from hyperloom_kb import (
+    PACKAGED_DECLARATION,
     LocalService,
     LocalServiceError,
     RemoteClient,
@@ -24,9 +25,9 @@ from hyperloom_kb import (
     RemoteConfig,
     ensure_local_service,
     is_loopback,
+    load_declaration,
 )
 from hyperloom_kb.cli import add_commands, run_command
-from hyperloom_kb.collect import load_mapping
 
 log = logging.getLogger(__name__)
 
@@ -39,16 +40,13 @@ SERVICE_DIR = "experience-kb"
 # Names the service's data home instead of $USER_DATA_PATH/experience-kb. One home serves one service at a time, so
 # runs on other hosts that share a session root each need their own.
 HOME_ENV = "HYPERLOOM_KB_HOME"
-# The packaged mapping a session's Experiences are collected through; its declaration is the schema this workspace
-# writes and reads.
-MAPPING = "hyperloom-sbd-v6"
 _PLACEHOLDER = "<PLEASE_FILL_IN>"
 
 
-def mapping_schema_ref() -> str:
-    """Return the declaration the packaged mapping produces, proving the mapping loads."""
+def declaration_schema_ref() -> str:
+    """The schema this workspace's Experiences are written and read under: the packaged declaration's."""
 
-    return load_mapping(MAPPING).declaration.schema_ref
+    return load_declaration(PACKAGED_DECLARATION).schema_ref
 
 
 def service_home() -> Path:
@@ -143,7 +141,7 @@ def _workspace_client(command: str) -> RemoteClient:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m hyperloom.inference_optimizer.experience_kb_service")
+    parser = argparse.ArgumentParser(prog="python -m hyperloom.experience_kb_service")
     commands = parser.add_subparsers(dest="command", required=True)
     init = commands.add_parser("init-env", help="Write the local service URL and a generated token into .env.")
     init.add_argument("--env-file", type=Path, default=Path(".env"))
@@ -155,7 +153,7 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Leave a service started with other settings serving instead of restarting it.",
     )
-    add_commands(commands, schema_ref=mapping_schema_ref())
+    add_commands(commands, schema_ref=declaration_schema_ref())
     args = parser.parse_args(argv)
 
     if args.command == "init-env":
@@ -190,13 +188,12 @@ def main(argv: list[str] | None = None) -> int:
 __all__ = [
     "HOME_ENV",
     "LOCAL_PORTS",
-    "MAPPING",
     "SERVICE_DIR",
+    "declaration_schema_ref",
     "ensure_service",
     "init_env",
     "local_url",
     "main",
-    "mapping_schema_ref",
     "service_home",
     "spool_root",
 ]

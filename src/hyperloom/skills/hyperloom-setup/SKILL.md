@@ -264,7 +264,7 @@ Write the Anthropic keys plus the common keys:
   hand. After writing the other keys, run:
 
   ```bash
-  PYTHONPATH="$PWD:${PYTHONPATH:-}" python3 -m hyperloom.inference_optimizer.experience_kb_service init-env
+  PYTHONPATH="$PWD:${PYTHONPATH:-}" python3 -m hyperloom.experience_kb_service init-env
   ```
 
   It points `HYPERLOOM_KB_URL` at the workspace's own local service
@@ -476,7 +476,7 @@ printing any values:
 set -a
 . "$PWD/.env"
 set +a
-PYTHONPATH="$PWD:${PYTHONPATH:-}" python3 -m hyperloom.inference_optimizer.experience_kb_service ensure
+PYTHONPATH="$PWD:${PYTHONPATH:-}" python3 -m hyperloom.experience_kb_service ensure
 ```
 
 It prints whether the service was started, restarted, or already running,
@@ -492,7 +492,7 @@ one as it is.
 
 The same entry point also runs the `hyperloom-kb` skill's commands on the
 workspace's service, such as
-`python3 -m hyperloom.inference_optimizer.experience_kb_service labels` or
+`python3 -m hyperloom.experience_kb_service labels` or
 `restore <label_id>`, defaulting to this workspace's schema. Setup itself
 runs none of them.
 
