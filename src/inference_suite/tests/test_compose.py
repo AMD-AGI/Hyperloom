@@ -502,11 +502,12 @@ def test_the_guard_turns_off_the_core_dumps_sglang_waits_for_before_it_exits_a_c
     assert "SGLANG_CUDA_COREDUMP_BEFORE_CRASH" not in {entry.name for entry in _launch(_VLLM_BASE).env_sources}
 
 
-def _llamacpp_compose(model_path) -> Launch | Refusal:
+def _llamacpp_compose(model_path, args=("-ngl", "99"), user=LaunchDelta()) -> Launch | Refusal:
     query = replace(_base().query, framework="llamacpp", workload=Workload.FIXED, tp=None, isl=1024, osl=512)
-    base = _base(query=query, framework="llamacpp", entrypoint=("llama-server",), args=("-ngl", "99"), golden_al=None)
+    base = _base(query=query, framework="llamacpp", entrypoint=("llama-server",), args=args, golden_al=None)
     config = _config(workload=WorkloadKind.FIXED, agentx=None, fixed=_FIXED, profile=ProfileConfig(False))
-    server = replace(config.server, base=replace(config.server.base, digest=base.digest()), model_path=str(model_path))
+    based = replace(config.server.base, digest=base.digest())
+    server = replace(config.server, base=based, model_path=str(model_path), user=user)
     return compose(replace(config, server=server), base, _FACTS)
 
 
@@ -519,6 +520,15 @@ def test_a_native_server_runs_as_its_entrypoint_on_the_one_model_file_of_its_dir
     assert launch.argv[0] == "llama-server"
     assert ("--model", (str(tmp_path / "Qwen-Q8_0.gguf"),), "guard", ()) in _sources(launch)
     assert ("--alias", ("glm",), "guard", ()) in _sources(launch)
+
+
+def test_short_flags_that_differ_only_in_case_are_two_flags(tmp_path):
+    """llama-server's ``-c`` is the context size and ``-C`` the CPU mask."""
+    (tmp_path / "Qwen-Q8_0.gguf").write_text("")
+    launch = _llamacpp_compose(tmp_path, ("-ngl", "99", "-c", "8192"), LaunchDelta(args_add=("-C", "ff")))
+
+    assert isinstance(launch, Launch), launch
+    assert {("-c", ("8192",), "base", ()), ("-C", ("ff",), "user", ())} <= set(_sources(launch))
 
 
 @pytest.mark.parametrize("files", [(), ("a.gguf", "b.gguf")])
