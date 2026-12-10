@@ -102,13 +102,14 @@ class InferenceXReading:
     all on one server), the eval score from that server (``None`` for an explore that skipped the eval), the requests
     its graded rounds sent but did not complete, whether its long-context check dropped below the root's, and why the
     session's latency budget refuses it (``latency_veto``, a reason of ``LATENCY_VETO_REASONS``; empty when it does
-    not)."""
+    not) and why its power budget does (``power_defect``; empty when it does not, or the session sets none)."""
 
     throughput: float
     accuracy: float | None
     dropped: int = 0
     long_context_dropped: bool = False
     latency_veto: str = ""
+    power_defect: str = ""
 
     def __post_init__(self) -> None:
         _checked(self.throughput)
@@ -123,6 +124,7 @@ class InferenceXReading:
             *((DROPPED_REQUESTS,) if self.dropped else ()),
             *((LONG_CONTEXT_DROPPED,) if self.long_context_dropped else ()),
             *((self.latency_veto,) if self.latency_veto else ()),
+            *((self.power_defect,) if self.power_defect else ()),
         )
 
 
@@ -175,7 +177,7 @@ def confirm(
     eval score the mean of those that ran their eval.
 
     A gain holds when the mean of both measurements clears the bar and the retest is still a gain; one that holds is
-    improved when neither showed a defect (a failed accuracy gate, dropped requests, a long-context drop, a latency veto), blocked when both showed the same one, and inconclusive otherwise. After a first
+    improved when neither showed a defect (a failed accuracy gate, dropped requests, a long-context drop, a latency veto, a broken power budget), blocked when both showed the same one, and inconclusive otherwise. After a first
     measurement that skipped its eval, the retest's eval is the only one, so its failure blocks the gain. A blocked judgement names the performance defects both showed; the accuracy gate is
     in ``accuracy``.
     """

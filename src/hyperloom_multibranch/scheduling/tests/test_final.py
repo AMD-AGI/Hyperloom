@@ -35,6 +35,7 @@ from hyperloom_multibranch.rulegate.gate import RuleGate
 from hyperloom_multibranch.rulegate import inferencex
 from hyperloom_multibranch.rulegate.inferencex import BASELINE_TESTS, DROPPED_REQUESTS, GAIN_BELOW_THRESHOLD
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
+from hyperloom_multibranch.rulegate.power import GPU_POWER_BUDGET_EXCEEDED, POWER_BUDGET_EXCEEDED, POWER_UNMEASURED
 from hyperloom_multibranch.rulegate.rules import AgentXRule, InferenceXRule, ScriptableRule
 from hyperloom_multibranch.rulegate.service import GateService
 from hyperloom_multibranch.scheduling.final import (
@@ -572,6 +573,22 @@ async def test_a_remeasured_root_that_failed_more_requests_is_not_reproduced_and
         "no candidate passed the final validation: integration not reproduced (-2.0% against its record, "
         "refused by extra_failed_requests)"
     )
+
+
+@pytest.mark.parametrize("defect", [GPU_POWER_BUDGET_EXCEEDED, POWER_BUDGET_EXCEEDED, POWER_UNMEASURED])
+async def test_a_remeasured_root_that_breaks_the_power_budget_is_not_reproduced_as_no_speed_gate_waives_it(
+    tmp_path: Path, defect: str
+) -> None:
+    bench = await Bench(tmp_path).build({})
+    refusals = (defect, "p50_gain_below_threshold")
+    bench.gate = AgentXRefusingGate(bench.handle(Role.GATE), bench.toolbox, refusals)
+
+    choice = await bench.selector().select(await _root_candidates(bench))
+
+    [check] = choice.checks
+    assert not check.reproduced and check.refused_by == (defect,)
+    assert check.waived == ("p50_gain_below_threshold",)
+    assert choice.chosen is None
 
 
 async def test_a_remeasured_root_that_fails_the_accuracy_gate_is_not_eligible(tmp_path: Path) -> None:
