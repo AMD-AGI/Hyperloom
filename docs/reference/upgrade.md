@@ -886,6 +886,20 @@ is. There is no way left to keep such a result while enforcing.
 With `HYPERLOOM_CARD_GUARD=observe` the result is kept, says `unobservable`
 and why, and carries a warning, as before.
 
+### Required: a custom rule pack moves to version 31
+
+The runner now reads a card's memory from the amdgpu driver's sysfs counters,
+through the card's node of the KFD topology. The shipped pack moves from
+version 30 to 31 and names the files this reads.
+
+A rule pack named by `HYPERLOOM_RULE_PACK` must set `version: "31"` and add a
+new `amdgpu_vram_counters` entry (`kind: names`) with the names `root`
+(`/sys/class/drm`), `device` (`device`), `vram_used` (`mem_info_vram_used`)
+and `vram_total` (`mem_info_vram_total`). Copy it from the shipped
+`hyperloom/common/outside_facts/packs/default.yaml`, with its `project`,
+`reason` and `examples`. A pack that lacks it fails every import of
+`hyperloom.common.outside_facts` with `RulePackError`.
+
 ### Required: the global Experience KB is removed
 
 Each workspace keeps only its local Experience KB. Drop `HYPERLOOM_GLOBAL_KB_URL`, `HYPERLOOM_GLOBAL_KB_TOKEN` and
