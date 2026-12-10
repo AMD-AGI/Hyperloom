@@ -150,7 +150,8 @@ class ConfigSource:
     ``server_args`` and the environment under ``envs``, as an object or as one string of ``NAME=VALUE`` words. With
     ``adds`` the two hold only what the agent accepted on top of the arguments and environment it was started with.
     The file holds them only while its top-level fields match every pair of ``where``; otherwise only its variables
-    that load a kernel table are read, as additions."""
+    that load a kernel table are read, as additions. A variable named by the ``NAME=VALUE`` words listed under
+    ``unparsed``, which the agent could not split, runs as it was served."""
 
     path: str
     server_args: str
@@ -158,10 +159,11 @@ class ConfigSource:
     root: str = WORKSPACE
     adds: bool = False
     where: Mapping[str, object] = field(default_factory=dict)
+    unparsed: str = ""
 
     @classmethod
     def read(cls, document: object) -> ConfigSource:
-        names = {_PATH_FIELD, "server_args", "envs", "root", "adds", "where"}
+        names = {_PATH_FIELD, "server_args", "envs", "root", "adds", "where", "unparsed"}
         fields = _fields(document, _CONFIG_SOURCE_FIELD, names)
         root = fields.get("root", WORKSPACE)
         if root not in (WORKSPACE, CHECKOUT):
@@ -179,6 +181,7 @@ class ConfigSource:
             root,
             adds,
             dict(where),
+            _optional(fields.get("unparsed"), "config_source.unparsed"),
         )
 
     def to_document(self) -> dict[str, object]:
@@ -189,6 +192,7 @@ class ConfigSource:
             "root": self.root,
             "adds": self.adds,
             "where": dict(self.where),
+            "unparsed": self.unparsed,
         }
 
 

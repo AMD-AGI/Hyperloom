@@ -48,6 +48,7 @@ RESULT_CONFIG = ConfigSource(
     "accepted_config.env_map",
     CHECKOUT,
     where={"result_source": "workflow_return"},
+    unparsed="accepted_config.env_unparsed",
 )
 #: The handoff fields that lay a launch of their own under ``accepted_flags`` and ``accepted_env``.
 _OWN_LAUNCH = ("baseline_env_spec", "launch_recipe")

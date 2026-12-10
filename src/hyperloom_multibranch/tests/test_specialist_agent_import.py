@@ -153,11 +153,13 @@ async def test_a_whole_config_that_writes_a_served_flag_otherwise_changes_nothin
 
 async def test_geak_s_result_imports_only_what_it_accepted_over_the_served_launch_mb_seeds_its_handoff_with() -> None:
     """GEAK grows ``accepted_config`` from the handoff's ``accepted_flags`` and ``accepted_env``, which MB sets to the
-    launch the agent is served, and reports it twice: ``env`` as shell words, ``env_map`` split."""
+    launch the agent is served, and reports it twice: ``env`` as shell words, ``env_map`` split, without a variable
+    whose words it could not split, which ``env_unparsed`` lists."""
 
-    env_map = {**SERVED.server_env, "SGLANG_B": "1"}
+    env_map = {"SGLANG_USE_AITER": "1", "SGLANG_B": "1"}
     env = shlex.join(f"{name}={value}" for name, value in env_map.items())
     accepted = {"flags": f"{SERVED.server_flags} --page-size 16", "env": env, "env_map": env_map}
+    accepted["env_unparsed"] = ["SGLANG_A=1;$(true)"]
     state = {"result_source": "workflow_return", "accepted_config": accepted}
     start = Recipe(ROOT.base_image_digest, launch=START_LAUNCH, components=ROOT.components)
 
