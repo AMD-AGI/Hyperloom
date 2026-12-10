@@ -256,7 +256,7 @@ def session_runner_owned(session: Path) -> RunnerOwned:
 
 
 def session_server_base() -> ServerBase:
-    """The current session's server base; raises :class:`BaseLaunchMismatch` when the file and the state disagree."""
+    """The current session's server base; raises :class:`BaseLaunchMismatch` as :func:`frozen_base` does."""
     frozen = frozen_session_base()
     return ServerBase() if frozen is None else server_base(frozen.launch)
 

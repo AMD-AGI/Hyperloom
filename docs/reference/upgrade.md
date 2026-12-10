@@ -423,6 +423,32 @@ leading underscore: `load_dotenv_fallback`, `load_kernel_agent_env_fallback`,
 `resolve_models_for_run`. What `hyperloom optimize` prints and its exit codes
 are unchanged.
 
+### Required: the session's base launch moved to `hyperloom.launch`, and its digest to `base_launch.digest`
+
+`hyperloom.orchestrator.state.base_launch` and
+`hyperloom.inference_optimizer.session.base_launch` are now one module,
+`hyperloom.launch.session_base`. `SessionLaunch`, `BaseLaunchUnresolved` and
+`resolve_server_base` moved from `hyperloom.inference_optimizer.cli.base_launch`
+to `hyperloom.launch.resolve`, `resolve_run_max_model_len` from
+`hyperloom.inference_optimizer.cli.launch_shape` to
+`hyperloom.launch.context_length`, and `AgentXWorkload` and
+`write_agentx_benchmark` from `hyperloom.inference_optimizer.cli.benchmark_config`
+to `hyperloom.launch.agentx_benchmark`, where `_validate_agentx_benchmark` is
+now `validate_agentx_benchmark`. The old paths fail with `ImportError`.
+`write_base_launch` and `shared_state_fields` are removed: `freeze_base` is the
+one writer of a session's base.
+
+The digest of the base a session froze is now recorded in
+`base_launch.digest`, beside `base_launch.json` in the session directory (a
+multi-branch session's `MB-toolbox`). Before, it was the `base_launch_digest`
+field of that directory's `state.json`, so reading a multi-branch session's base
+loaded the optimize Coordinator's state. A `base_launch.json` that is not the
+base the digest names, or that is gone, is refused with the same message as
+before. Freezing a base no longer creates or rewrites `state.json`; a
+`hyperloom optimize` session still records `base_launch_digest` there, as a
+copy. A session an earlier release wrote has no `base_launch.digest` and is
+refused where its base is read, which the first entry of this section covers.
+
 ### Required: an enablement no longer writes replay scripts, a replay recipe or a byte snapshot
 
 A session that enabled a combo no longer writes
