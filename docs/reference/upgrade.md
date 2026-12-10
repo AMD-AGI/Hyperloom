@@ -886,13 +886,13 @@ is. There is no way left to keep such a result while enforcing.
 With `HYPERLOOM_CARD_GUARD=observe` the result is kept, says `unobservable`
 and why, and carries a warning, as before.
 
-### Required: a custom rule pack moves to version 30
+### Required: a custom rule pack moves to version 31
 
 The runner now reads a card's memory from the amdgpu driver's sysfs counters,
-through the card's node of the KFD topology. The shipped pack is version 30
-and names the files this reads.
+through the card's node of the KFD topology. The shipped pack moves from
+version 30 to 31 and names the files this reads.
 
-A rule pack named by `HYPERLOOM_RULE_PACK` must set `version: "30"` and add a
+A rule pack named by `HYPERLOOM_RULE_PACK` must set `version: "31"` and add a
 new `amdgpu_vram_counters` entry (`kind: names`) with the names `root`
 (`/sys/class/drm`), `device` (`device`), `vram_used` (`mem_info_vram_used`)
 and `vram_total` (`mem_info_vram_total`). Copy it from the shipped
