@@ -8,7 +8,6 @@ from kernelforge.knowledge.kb_store.identity import source_resolution
 from kernelforge.agent_backends import AgentRunResult
 from kernelforge.agent_backends.structured_output import StructuredOutputError
 from kernelforge.knowledge.kb_store import run_summary
-from kernelforge.knowledge.kb_store import writer as sink
 
 
 # --------------------------------------------------------------------------- # resolve_operation
@@ -100,120 +99,6 @@ def test_detect_framework_standalone_sentinel_is_unknown():
         )
         == "unknown"
     )
-
-
-# --------------------------------------------------------------------------- # find_defining_source
-# --------------------------------------------------------------------------- #
-def test_find_defining_source_empty_op_returns_anchor():
-    assert source_resolution.find_defining_source("", "/a.py", "anchor body", None) == "anchor body"
-
-
-def test_find_defining_source_prefers_anchor_when_it_defines():
-    anchor = "def my_op(x):\n    return x\n"
-    assert source_resolution.find_defining_source("my_op", "/a.py", anchor, ["/other.py"]) == anchor
-
-
-def test_find_defining_source_scans_other_files(tmp_path):
-    other = tmp_path / "impl.py"
-    other.write_text("def real_op(a, b):\n    return a\n")
-    got = source_resolution.find_defining_source("real_op", "/a.py", "wrapper only", [str(other)])
-    assert "def real_op" in got
-
-
-def test_find_defining_source_falls_back_to_anchor(tmp_path):
-    missing = tmp_path / "nope.py"
-    got = source_resolution.find_defining_source("absent", "/a.py", "anchor", [str(missing)])
-    assert got == "anchor"
-
-
-def test_find_defining_source_matches_global_kernel():
-    anchor = "__global__ void my_kernel(float* a) {}\n"
-    assert source_resolution.find_defining_source("my_kernel", "/a.cu", anchor, None) == anchor
-
-
-# --------------------------------------------------------------------------- # signature -> dtype parsing
-# --------------------------------------------------------------------------- #
-def test_extract_input_dtypes_python():
-    src = "def f(x: float, y: int = 3, *args, self_unused=1):\n    pass\n"
-    dt = sink.extract_input_dtypes(src, "f", "triton")
-    assert dt["x"] == "float"
-    assert dt["y"] == "int"
-    assert "args" not in dt
-
-
-def test_extract_input_dtypes_python_untyped_is_unknown():
-    dt = sink.extract_input_dtypes("def g(a, b):\n    pass\n", "g", "torch")
-    assert dt == {"a": "unknown", "b": "unknown"}
-
-
-def test_extract_input_dtypes_c_pointer_folding():
-    src = "__global__ void k(const float* a, int n) { }"
-    dt = sink.extract_input_dtypes(src, "k", "hip")
-    assert dt["a"] == "const float*"
-    assert dt["n"] == "int"
-
-
-def test_extract_input_dtypes_c_array_subscript():
-    src = "void k(float a[16], int n) {\n  return;\n}"
-    dt = sink.extract_input_dtypes(src, "k", "cuda")
-    assert dt["a"] == "float[16]"
-
-
-def test_extract_input_dtypes_empty_on_missing_signature():
-    assert sink.extract_input_dtypes("no such func here", "ghost", "hip") == {}
-    assert sink.extract_input_dtypes("", "f", "hip") == {}
-    assert sink.extract_input_dtypes("def f(x):pass", "", "hip") == {}
-
-
-def test_extract_input_dtypes_strips_comments():
-    src = "def f(\n    x: float,  # the input\n    y: int,  # count\n):\n    pass\n"
-    dt = sink.extract_input_dtypes(src, "f", "triton")
-    assert dt == {"x": "float", "y": "int"}
-
-
-def test_extract_input_dtypes_c_comment_strip():
-    src = "void k(float* a /* NxM */, int n /* rows */) { }"
-    dt = sink.extract_input_dtypes(src, "k", "hip")
-    assert set(dt) == {"a", "n"}
-
-
-def test_signature_params_skips_call_site_finds_definition():
-    src = "some_call(1, 2);\nvoid some_call(int a, int b) {\n  return;\n}"
-    assert sink._signature_params(src, "some_call") == "int a, int b"
-
-
-def test_signature_params_none_when_absent():
-    assert sink._signature_params("nothing", "f") is None
-
-
-def test_split_top_level_respects_brackets():
-    assert sink._split_top_level("a, b[1, 2], c") == ["a", "b[1, 2]", "c"]
-
-
-def test_parse_param_c_void_and_empty():
-    assert sink._parse_param_c("void") == ("", "")
-    assert sink._parse_param_c("   ") == ("", "")
-
-
-def test_balanced_parens_unbalanced_returns_sentinel():
-    inner, close = sink._balanced_parens("f(a, b", 1)
-    assert close == -1
-
-
-def test_signature_params_skips_unbalanced_candidate():
-    # First call-like match is unbalanced (no closing paren) -> skipped; the real definition below is returned.
-    src = "k(a, b\nvoid k(int a) {\n  return;\n}"
-    assert sink._signature_params(src, "k") == "int a"
-
-
-def test_parse_param_c_no_identifier_returns_empty():
-    assert sink._parse_param_c("float*") == ("", "")
-
-
-def test_parse_param_c_reference_marker():
-    name, typ = sink._parse_param_c("Tensor& t")
-    assert name == "t"
-    assert "&" in typ
 
 
 # --------------------------------------------------------------------------- # LLM summary helpers

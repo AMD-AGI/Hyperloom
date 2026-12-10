@@ -33,7 +33,6 @@ _DOC_GLOBS = (
     "src/hyperloom/**/actions/*.md",
     "src/hyperloom/orchestrator/prompts/**/*.md",
     "src/hyperloom/orchestrator/prompts/**/*.py",
-    "src/hyperloom/inference_optimizer/references/**/*.md",
 )
 # ``-m`` after an interpreter token (python3, /venv/bin/python, "$PYTHON", ${PYTHON}); ``git commit -m`` is not.
 _MODULE_RE = re.compile(r"(?:python[\d.]*|PYTHON\w*\}?)\"?\s+-m\s+([\w.]+)(?:\s+([a-z][\w-]*))?(?:\s+([a-z][\w-]*))?")

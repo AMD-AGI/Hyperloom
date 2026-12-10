@@ -99,8 +99,6 @@ STOP_AUDIT_REPORT = "stop-audit.md"
 #: The scheduling replay rerun over the archive, written beside the receipts at every CLOSE.
 SCHEDULING_REPLAY_REPORT = "scheduling-replay.md"
 NO_REPORTS = "no_reports_folder"
-#: The scores log's usual name in the session's reports folder.
-FRONTIER_LOG = "frontier.jsonl"
 NO_RETRIEVAL_LOG = "no_retrieval_log"
 NO_LESSON_SHOWN = "no_pooled_lesson_shown"
 ALREADY_RECORDED = "already_recorded"
@@ -574,7 +572,6 @@ __all__ = [
     "DISABLED",
     "EXPERIENCE_RECEIPT",
     "FAILED",
-    "FRONTIER_LOG",
     "LEARNING_RECEIPT",
     "NO_KB",
     "ALREADY_RECORDED",

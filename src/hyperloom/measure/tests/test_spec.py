@@ -586,30 +586,6 @@ def test_the_fingerprint_takes_the_base_by_its_digest() -> None:
     assert canonical["procedure"]["base_launch"] == base_launch().digest()
 
 
-def _short_prompts(**changes: Any) -> dict[str, Any]:
-    plan = {
-        "prompt_set": "short-prompts-0123456789abcdef",
-        "prompts_sha256": "a" * 64,
-        "max_new_tokens": 32,
-        "phase_cap_sec": 1200.0,
-        "trigger": ["purpose final", "arg --attention-backend aiter"],
-        "recipe": "sha256:" + "1" * 64,
-        "parent_recipe": "sha256:" + "2" * 64,
-    }
-    return {**plan, **changes}
-
-
-def test_a_sheet_written_while_the_short_prompt_check_existed_still_reads_and_its_plan_is_left_out() -> None:
-    document = _edit(lambda d: d["procedure"].update(short_prompts=_short_prompts()))
-
-    spec = MeasurementSpec.from_document(document)
-
-    assert spec == MeasurementSpec.from_document(spec_document())
-    assert "short_prompts" not in spec.to_document()["procedure"]
-    assert list(VALIDATOR.iter_errors(document)) == []
-    assert _fp(document) == _fp(spec_document()), "the plan it carried is no part of the measurement"
-
-
 def test_a_sheet_that_gives_the_boot_a_budget_carries_it_and_the_schema_allows_it() -> None:
     document = _edit(lambda d: d["procedure"].update(boot_budget_sec=5400))
 

@@ -18,8 +18,6 @@ subtrees:
   entries:
   - file: install/install.md
     title: Install on Docker or bare metal
-  - file: install/slurm.md
-    title: Install on a Slurm cluster
 
 - caption: Overview
   entries:
@@ -109,8 +107,6 @@ subtrees:
         title: Multi-branch RSI archive
       - file: reference/environment-variables/env-vars-prompt-cache-ttl.md
         title: Multi-branch prompt-cache TTL
-      - file: reference/environment-variables/env-vars-primatune.md
-        title: PrimaTune predictor
       - file: reference/environment-variables/env-vars-kernel-backend.md
         title: Kernel-opt backend selection
       - file: reference/environment-variables/env-vars-fusion-lane.md
@@ -187,8 +183,6 @@ subtrees:
     title: Experience schema
   - file: reference/operator-scripts.md
     title: Operator scripts
-  - file: reference/primatune-predictor.md
-    title: PrimaTune predictor
   - file: reference/troubleshooting.md
     title: Troubleshooting
 

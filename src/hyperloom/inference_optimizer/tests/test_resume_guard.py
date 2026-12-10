@@ -514,7 +514,7 @@ def test_cli_checks_ownership_before_state_changes_or_execution(tmp_path, monkey
     monkeypatch.setattr(cli.llm_config, "is_openai_only", lambda: False)
     monkeypatch.setattr(cli.llm_config, "is_anthropic_only", lambda: False)
     monkeypatch.setattr(cli, "_preflight", Mock(return_value={}))
-    monkeypatch.setattr(cli, "_resolve_models_for_run", Mock())
+    monkeypatch.setattr(cli, "resolve_models_for_run", Mock())
     monkeypatch.setattr(cli, "_preflight_agentx_backend", Mock())
     monkeypatch.setattr(cli, "_check_codex_sandbox", Mock())
     monkeypatch.setattr(resource_lock, "local_owner_scope", lambda: "local")

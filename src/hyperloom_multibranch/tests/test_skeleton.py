@@ -96,13 +96,12 @@ from hyperloom_multibranch.blackboard.rsi.playbook import (
 )
 from hyperloom_multibranch.blackboard.rsi.authoring import NO_ARCHIVE
 from hyperloom_multibranch.blackboard.rsi.frontier import (
-    FRONTIER_V1_LABEL,
     SETTLED_TESTS,
     FrontierPolicy,
+    FrontierScoring,
 )
 from hyperloom_multibranch.blackboard.rsi.lesson_recall import LessonRecall
 from hyperloom_multibranch.blackboard.rsi.lessons import LessonPool, LessonRevision, lesson_id_for, revision_id_for
-from hyperloom_multibranch.blackboard.rsi.session import FRONTIER_LOG
 from hyperloom_multibranch.blackboard.rsi.similarity import TaskConditions
 from hyperloom_multibranch.blackboard.tests.factories import delta, intent, request
 from hyperloom_multibranch.rulegate.critic import (
@@ -145,10 +144,11 @@ from hyperloom_multibranch.scheduling.local_peers import workload_rule
 from hyperloom_multibranch.scheduling.manifest import read_manifest
 from hyperloom_multibranch.scheduling.resumption import (
     PersistedRun,
+    ResumeDeadline,
     ResumeRefused,
-    deadline_after_downtime,
     persisted_run,
     resumable_run,
+    resume_deadline,
 )
 from hyperloom_multibranch.scheduling.session_types import (
     COMPLETED_REASONS,
@@ -601,14 +601,19 @@ class Stage:
         with self._polls_on_virtual_time():
             return await self._session().finish(ended, restart=restart)
 
-    async def resume(self, ended: SessionStopReason, deadline: float | None = None) -> SessionOutcome:
+    async def resume(
+        self, ended: SessionStopReason, deadline: float | None = None, extend_hours: float | None = None
+    ) -> SessionOutcome:
         """EXPLORE, FINAL and CLOSE over the session directory this stage was built on up to ``deadline``, as a resume
-        runs them; by default up to the deadline ``run --resume`` gives, moved by the time the session was down."""
+        runs them; by default up to the deadline ``run --resume`` gives, moved by the time the session was down and by
+        ``extend_hours``."""
 
         if deadline is None:
-            deadline = deadline_after_downtime(self.layout, self.time.now())
+            until = resume_deadline(self.layout, self.time.now(), extend_hours)
+        else:
+            until = ResumeDeadline(deadline)
         with self._polls_on_virtual_time():
-            return await self._session().resume(ended, deadline)
+            return await self._session().resume(ended, until)
 
     @contextlib.contextmanager
     def _polls_on_virtual_time(self) -> Iterator[pytest.MonkeyPatch]:
@@ -877,22 +882,26 @@ async def test_the_specialists_are_briefed_on_the_warm_start_leads_prelude_read_
     assert replay is not None and replay.parent_commit == await stage.repo.head(INTEGRATION_BRANCH)
 
 
-def _frontier_lines(stage: Stage) -> list[dict[str, Any]]:
-    return [json.loads(line) for line in (stage.layout.reports / FRONTIER_LOG).read_text().splitlines()]
+async def test_a_session_scores_its_frontier_with_the_defaults_for_its_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built: list[FrontierScoring] = []
 
+    def recording(*args: Any) -> FrontierScoring:
+        built.append(FrontierScoring(*args))
+        return built[-1]
 
-async def test_a_session_scores_its_frontier_with_the_defaults_for_its_budget(tmp_path: Path) -> None:
+    monkeypatch.setattr(lifecycle, "FrontierScoring", recording)
     stage = _stage(tmp_path)
     _script(stage)
 
     outcome = await stage.run()
 
     defaults = FrontierPolicy.for_budget(GRADED_OUTPUT, SETTINGS.max_hours * MB_SECONDS_PER_HOUR)
-    lines = _frontier_lines(stage)
-    assert outcome.exit_code == 0 and lines
-    assert all(line["scorer"] == FRONTIER_V1_LABEL for line in lines)
-    assert all(line["new_branch_floor_pct"] == defaults.new_branch_floor_pct for line in lines)
-    assert all(line["window_seconds"] >= defaults.window_seconds for line in lines)
+    assert outcome.exit_code == 0 and built
+    assert all(scoring.policy.new_branch_floor_pct == defaults.new_branch_floor_pct for scoring in built)
+    assert all(scoring.policy.window_seconds >= defaults.window_seconds for scoring in built)
+    assert any("expected_gain_pct" in prompt for prompt in _judge_prompts(stage))
 
 
 async def test_the_judge_reads_the_headroom_to_the_ceiling_prelude_modelled_for_the_workload(
@@ -2398,7 +2407,7 @@ def test_a_final_only_of_another_account_of_the_group_finishes_what_one_account_
         directories = [root, *(path for path in found if not path.is_relative_to(layout.repo))]
         assert [path for path in directories if stat.S_IMODE(path.stat().st_mode) != 0o2775] == []
         records = (layout.roster, layout.decisions, layout.judge, layout.merges, layout.root_recipe, layout.pids)
-        records += (layout.report, layout.report_markdown, layout.reports / FRONTIER_LOG)
+        records += (layout.report, layout.report_markdown)
         assert [path for path in records if stat.S_IMODE(path.stat().st_mode) != 0o664] == [], (
             "every record a later leg reads or appends to is the group's"
         )
@@ -2457,6 +2466,7 @@ async def test_a_resume_after_a_stop_signal_continues_explore_on_new_branches_an
     assert phase["detail"] == {
         "ended": "signal",
         "downtime_seconds": DOWNTIME_SECONDS,
+        "extended_seconds": 0.0,
         "deadline": deadline + DOWNTIME_SECONDS,
     }
     assert read_manifest(stage.layout.manifest).deadline == deadline + DOWNTIME_SECONDS
@@ -2488,10 +2498,48 @@ async def test_a_resume_up_to_the_first_starts_deadline_gives_no_downtime_back(t
 
     assert outcome.stop_reason is SessionStopReason.TIME_EXHAUSTED and outcome.final is not None
     [phase] = [row for row in _decisions(stage) if row["kind"] == "phase" and row["reason"] == "resume"]
-    assert phase["detail"] == {"ended": "signal", "downtime_seconds": 60.0, "deadline": manifest.deadline}
+    assert phase["detail"] == {
+        "ended": "signal",
+        "downtime_seconds": 60.0,
+        "extended_seconds": 0.0,
+        "deadline": manifest.deadline,
+    }
     assert read_manifest(stage.layout.manifest) == manifest
     [explore] = [row for row in _decisions(stage) if row["kind"] == "phase" and row["reason"] == "explore"][1:]
     assert explore["detail"]["explore_end"] <= manifest.deadline
+
+
+async def test_extend_hours_gives_a_session_whose_deadline_passed_before_final_an_explore_and_a_final(
+    tmp_path: Path,
+) -> None:
+    stage = _stage(tmp_path)
+    stage.steps = _signalling(stage)
+    await stage.run()
+    deadline = read_manifest(stage.layout.manifest).deadline
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+    out_of_time = await _resumed(stage, persisted.settings).resume(persisted.ended, deadline)
+    assert (out_of_time.stop_reason, out_of_time.final) == (SessionStopReason.TIME_EXHAUSTED, None)
+
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+    resumed = _resumed(stage, persisted.settings)
+    unextended = resume_deadline(stage.layout, resumed.time.now()).until
+    assert unextended < resumed.time.now()
+    outcome = await resumed.resume(persisted.ended, extend_hours=1.0)
+
+    extended = deadline + DOWNTIME_SECONDS + MB_SECONDS_PER_HOUR
+    assert outcome.stop_reason is SessionStopReason.TIME_EXHAUSTED
+    assert outcome.final is not None and outcome.final.chosen is not None
+    assert read_manifest(stage.layout.manifest).deadline == extended
+    phase = [row for row in _decisions(stage) if row["kind"] == "phase" and row["reason"] == "resume"][-1]
+    assert phase["detail"] == {
+        "ended": "time_exhausted",
+        "downtime_seconds": DOWNTIME_SECONDS,
+        "extended_seconds": MB_SECONDS_PER_HOUR,
+        "deadline": extended,
+    }
+    explore = [row for row in _decisions(stage) if row["kind"] == "phase" and row["reason"] == "explore"][-1]
+    assert unextended < explore["detail"]["explore_end"] <= extended
+    assert resumed.sessions.started, "EXPLORE opened branches"
 
 
 async def test_a_resume_is_refused_once_the_session_spent_the_gpu_hours_explore_has(tmp_path: Path) -> None:
@@ -2559,6 +2607,38 @@ async def test_a_resume_after_a_close_whose_exports_failed_once_it_archived_arch
     knowledge = json.loads(stage.layout.report.read_text())["exports"]["knowledge"]
     assert {(step["status"], step["reason"]) for step in knowledge.values()} == {(SKIPPED, ARCHIVED_BEFORE)}
     assert tree.read_bytes() == archived and resumed.author.calls == []
+
+
+async def test_a_session_records_the_rsi_archive_it_uses_and_a_resume_the_one_it_is_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(ARCHIVE_ENV, str(tmp_path / "rsi"))
+    stage = _stage(tmp_path)
+    stage.steps = _signalling(stage)
+    await stage.run()
+    assert read_manifest(stage.layout.manifest).rsi_archive == str(tmp_path / "rsi")
+    monkeypatch.setenv(ARCHIVE_ENV, str(tmp_path / "given-rsi"))
+
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+    await _resumed(stage, persisted.settings).resume(persisted.ended)
+
+    assert read_manifest(stage.layout.manifest).rsi_archive == str(tmp_path / "given-rsi")
+
+
+async def test_a_final_only_records_the_rsi_archive_it_is_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stage = _stage(tmp_path)
+    stage.scripts = SCRIPTS
+    stage.toolbox_type = StuckStopToolbox
+    await stage.run()
+    assert read_manifest(stage.layout.manifest).rsi_archive is None
+    monkeypatch.setenv(ARCHIVE_ENV, str(tmp_path / "rsi"))
+
+    persisted = persisted_run(stage.layout.root)
+    await _recovery(stage, persisted.settings).finish(persisted.ended)
+
+    assert read_manifest(stage.layout.manifest).rsi_archive == str(tmp_path / "rsi")
 
 
 async def test_a_resume_of_a_killed_session_stops_the_branches_it_left_open(tmp_path: Path) -> None:

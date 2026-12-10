@@ -105,17 +105,9 @@ transition itself.
 
 PRELUDE establishes the session baseline:
 
-1. `target_analysis` writes the reference summary and source-backed
-   `competitor_target.json`. With no external GPU configured, it writes a
-   no-target marker and clears the competitor target. Advisory and final-report
-   comparisons read the same target file; missing targets remain unavailable.
-   AgentX uses accepted `current_best` metrics, normalized by `state.tp` and
-   matched at `state.conc`, without rereading benchmark artifacts.
-   `--no-target-advisory` disables prompt hints, not the final comparison.
-   External references never change Objective, scoring, or KEEP/REVERT.
-2. `baseline` measures the starting throughput and records the benchmark
+1. `baseline` measures the starting throughput and records the benchmark
    invocation needed to reproduce it.
-3. `roofline` or `profile` captures the first performance analysis.
+2. `roofline` or `profile` captures the first performance analysis.
    `roofline` is the preferred composite path when enabled; it wraps
    profiling, trace analysis, and snapshot publication.
 
@@ -146,9 +138,13 @@ A KEEP in ENABLEMENT is graded on runnability and the accuracy floor, not
 throughput. The phase exits normally when `baseline_tput > 0`, the
 revalidation window is closed, and all in-flight enablement work is drained.
 It exits terminally on `server_argv_invalid`, `environment_fault`, or
-`enablement_attempts_exhausted` (eight consecutive failed rounds).
+`enablement_attempts_exhausted` (eight consecutive failed rounds). Under
+`--no-source-changes` it also exits on
+`enablement_blocked_by_no_source_changes`, at the first round whose fix is a
+source, file or runtime change: the session refuses that fix, and another round
+would author one that is refused again.
 
-Only the enablement lane authors rounds here; the LLM proposes `target_analysis`.
+Only the enablement lane authors rounds here; the LLM proposes no action.
 A round that reaches its executor after the lane stopped taking rounds is skipped.
 
 A KEEP or an advance ends the held round whoever authored it, since the wall
@@ -545,6 +541,33 @@ re-authored on the kept stack, within the authored-lane retry cap. A tree that
 is not a git checkout has no merge step: a patch that does not apply ends the
 round `apply_failed`.
 
+`--no-source-changes` keeps the second lever to launch configuration: every
+route that can change a source tree or the installed environment lands through
+`integrate_patch`, which skips such a round (`skipped_reason=no_source_changes`)
+before anything is applied. A server argument or environment variable whose
+value names a file under the session directory is such a change, since the file
+is what would be kept: `integrate_patch` skips that round, a specialist's
+proposal with such a setting is dropped when its result is admitted
+(`proposal_names_session_file`), an `explore` whose grid or base layer holds
+one is denied at admission (`explore_names_session_file`), and an explore round
+skips any variant with one, whoever recorded it and when (`names_session_file`).
+Specialists still run and their configuration
+proposals are still benched, but work only that gate would refuse is not
+started: a specialist that would author a patch without a bench loop runs as
+read-only research, no targeted build is started, and an upstream pull request's
+own diff is not queued (a candidate with no authoring route ends `skipped`).
+Framework authoring rounds (an upstream-PR port, the local-exploration arm)
+still run and are told only configuration is kept: a patch they deliver is
+skipped by that gate, a configuration proposal is benched.
+`--no-framework-local-explore` remains the switch that saves the
+local-exploration arm's budget. The kernel phase and the PRELUDE warm replay
+never reach that gate, so the flag turns both off as well, as `--no-kernel` and
+`--no-warm-replay` do: the one flag gives a result that holds only server
+arguments and environment variables. Passed on a resume, the flag holds from
+that leg on and removes nothing the session kept before it: a source patch stays
+on the stack, and a session that kept an install or a runtime in enablement has
+its next enablement round refused.
+
 `specialist` serves both levers — investigation, patch authoring, and
 candidate discovery are all dispatches of the one specialist action. An
 operator can add one domain of their own, `custom_specialist`, whose focus is
@@ -577,19 +600,7 @@ queued, running, or has already benchmarked the deliverable is refused as a
 duplicate, and one naming a specialist that has not ended with a result, or
 that left nothing to integrate, is denied.
 
-With a [PrimaTune](../reference/primatune-predictor.md) endpoint configured,
-the phase also asks that predictor for a launch recipe once per decision point:
-the macro cycle, the stack depth, and the number of profiles taken. At entry it
-asks after the phase's own first dispatch and, in `active` mode, waits up to
-five minutes for the answer before Orchestration's first turn, so the first
-grid can carry it. Every tick then files an answer that has arrived and asks
-again once a KEEP or a new profile has moved the decision point. The answer
-joins the untested-proposal queue ahead of the specialists' rows and counts as
-the phase's work; a source change it proposes is offered as a mandate a patch
-specialist takes by id. `shadow` asks and only logs; without an endpoint, or in
-`off`, nothing is asked and nothing waits.
-
-Executable proposals from specialists and the predictor wait in the macro
+Executable proposals from specialists wait in the macro
 cycle's untested-proposal queue. Whenever no explore task is queued or running,
 the Coordinator benches the head of that queue, four proposals per grid. A
 proposal an automatic grid carried to its end without a verdict leaves the queue

@@ -18,7 +18,6 @@ from ..measurement.runtime_findings import render_runtime_findings
 from ..state.shared_state import KbInjection
 from ..state.task_registry import TaskSpec
 from ..phases import machine_state as _phase_state
-from hyperloom.inference_optimizer.trace.trajectory_trace import EVENT_TASK_RETRY, record_event, trajectory_scope
 from .failure_class import SpecialistFailureType, classify_specialist_failure
 from .runner import specialist_patch_preflight_error
 
@@ -36,6 +35,7 @@ __all__ = ["SpecialistDispatchCollaborator"]
 _ADMISSION_DROPS: tuple[tuple[str, str], ...] = (
     ("patches_ungrounded", "patch_targets_ungrounded"),
     ("proposals_env_ungrounded", "proposal_env_file_missing"),
+    ("proposals_naming_session_file", "proposal_names_session_file"),
 )
 
 #: Domains whose focus reads the target's ``config.json`` summary from ``model_info``.
@@ -219,8 +219,9 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
         plane = self.knowledge_plane
 
         from .domains import dispatch_domain, gap_backfilled_domain
-        from .profile import resolve_specialist_profile
+        from .profile import apply_session_policy, resolve_specialist_profile
 
+        apply_session_policy(params, no_source_changes=state.no_source_changes)
         # Bench-capable specialists run a real serving + benchmark loop, so
         # default needs_gpu to route them through the gpu_specialist_pool.
         if resolve_specialist_profile(params).reserves_benchmark_lane:
@@ -333,13 +334,8 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
             if _dirs:
                 params["source_hint_directories"] = list(_dirs)
 
-        if "target_gap_notes" not in params:
-            _gap_notes = self._coord.conversation.target_gap_advisory_block()
-            if _gap_notes:
-                params["target_gap_notes"] = _gap_notes
-
         if "research_hints" not in params:
-            from hyperloom.inference_optimizer.baseline_comparison import research_hints as _research_hints
+            from hyperloom.inference_optimizer.session import research_hints as _research_hints
 
             _hints_block = _research_hints.summarise_for_prompt(self.session_dir)
             if _hints_block:
@@ -466,17 +462,16 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
 
         retry_key = _auto_retry_key(task, next_attempt)
 
-        with trajectory_scope(parent_span_id=task.task_id):
-            new_task, was_existing = await self.tasks.create_or_return_existing(
-                TaskSpec(
-                    kind="specialist",
-                    params=retry_params,
-                    idempotency_key=retry_key,
-                    requires_lanes=lanes,
-                    lease_ttl_sec=ttl,
-                    dispatch_class="coordinator",
-                )
+        new_task, was_existing = await self.tasks.create_or_return_existing(
+            TaskSpec(
+                kind="specialist",
+                params=retry_params,
+                idempotency_key=retry_key,
+                requires_lanes=lanes,
+                lease_ttl_sec=ttl,
+                dispatch_class="coordinator",
             )
+        )
         if was_existing:
             # Retry slot already taken: let normal bookkeeping record this attempt.
             await self._record_specialist_retry_exhausted(
@@ -501,21 +496,8 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
         attempt: int,
         cap: int,
     ) -> None:
-        """Record the retry on the trajectory and the bus, and log it."""
+        """Record the retry on the bus, and log it."""
         ftype, error = failure.ftype, failure.error
-        record_event(
-            EVENT_TASK_RETRY,
-            task_id=task.task_id,
-            parent_span_id=task.task_id,
-            attributes={
-                "name": "specialist",
-                "retry_task_id": retry_task.task_id,
-                "attempt": attempt,
-                "max_attempts": cap,
-                "failure_type": ftype.value,
-                "reason": error[:200],
-            },
-        )
         await self.bus.record_observation(
             "coordinator",
             "observation",
@@ -821,25 +803,23 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
                     "proposals_total": round_entry["proposals_total"],
                 },
             )
-        if bool((task.params or {}).get("enablement")) and isinstance(done_payload.get("needs_targeted_build"), dict):
+        enablement = bool((task.params or {}).get("enablement"))
+        if enablement and isinstance(done_payload.get("needs_targeted_build"), dict):
             await self._coord.enablement_build.maybe_enqueue_specialist_requested_build(
                 task_id=str(task.task_id or ""),
                 payload=done_payload,
             )
+        if enablement and done_payload.get("proposals_naming_session_file"):
+            self.shared_state.enablement.note_refused_session_file_proposal()
         await self._coord.phase_framework.integrate_specialist_deliverable(task=task, done_payload=done_payload)
 
     async def _harvest_specialist_findings(self, done_payload: dict[str, Any]) -> None:
         """Persist a specialist round's sourced findings as research hints.
 
-        Any ``competitor_target`` numbers emitted are intentionally ignored here:
-        measured competitor baselines are sourced from InferenceX, not authored
-        by specialists, so LLM-written numbers must never be persisted as a
-        consumable target.
-
         Args:
             done_payload: The completed specialist task payload.
         """
-        from hyperloom.inference_optimizer.baseline_comparison import research_hints as _research_hints
+        from hyperloom.inference_optimizer.session import research_hints as _research_hints
 
         hints = done_payload.get("new_findings") or []
         if not isinstance(hints, list):

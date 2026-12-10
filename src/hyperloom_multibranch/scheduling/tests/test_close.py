@@ -28,6 +28,8 @@ from hyperloom.common.owner_scope import local_owner_scope
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.contracts.recipe import LaunchConfig, Recipe
 from hyperloom.measure.compile import LocalBlobStore
+from hyperloom.measure.pins import ActiveImage, PinnedImage
+from hyperloom.measure.stack_identity import StackIdentity
 from hyperloom.orchestrator.knowledge.remote_recipe import KBStoreError
 from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeClient
 from hyperloom.contracts.recipe import PatchRef
@@ -89,6 +91,7 @@ from hyperloom_multibranch.scheduling.launch_isolation import LaunchIsolation
 from hyperloom_multibranch.scheduling.layout import SessionLayout, create_session
 from hyperloom_multibranch.scheduling.manifest import CodeVersion, SessionManifest
 from hyperloom_multibranch.scheduling.roster import RosterCaps
+from hyperloom_multibranch.scheduling.session_image import record_stack
 from hyperloom_multibranch.scheduling.settings import InferenceXShape, KernelOptimizer, RunSettings, Workload
 from hyperloom_multibranch.scheduling.processes import SCHEDULER_BRANCH, ProcessRecord
 from hyperloom_multibranch.scheduling.stops import SessionStopReason, StopReport
@@ -261,14 +264,21 @@ def _clean() -> RecordingStopper:
     return RecordingStopper(StopReport((), QueueState()))
 
 
+@pytest.mark.parametrize(
+    ("stack", "source"), [(None, "declared"), (StackIdentity("vllm", "0.9.0", {"vllm.version": "0.9.0"}), "stack")]
+)
 async def test_close_publishes_the_final_recipe_exports_and_stops_everything(
     layout: SessionLayout,
     blackboard: LocalBlackboard,
     final: FinalRecipe,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    stack: StackIdentity | None,
+    source: str,
 ) -> None:
     monkeypatch.setenv(ARCHIVE_ENV, str(tmp_path / "archive"))
+    if stack is not None:
+        record_stack(layout, PinnedImage(ActiveImage(stack.ref, stack.digest), stack))
     store = FakeRecipeStore(champion={"metric": "optimized_throughput", "session_id": "older", "value": 1000.0})
     stopper = _clean()
     author, curator = ScriptedCompletion(), ScriptedCompletion()
@@ -283,6 +293,7 @@ async def test_close_publishes_the_final_recipe_exports_and_stops_everything(
     assert store.promoted is not None and store.promoted[2] == 1041.0
     assert store.knowledge is not None
     assert store.knowledge["provenance"]["rule_pack"] == dict(rule_pack_identity())
+    assert store.knowledge["provenance"]["base_image_source"] == source
     recipe_files = sorted(path.read_bytes() for path in final.files_root.rglob("*") if path.is_file())
     assert sorted(store.uploads.values()) == recipe_files and not any(layout.final.iterdir())
     assert (stopper.reasons, stopper.events) == ([SessionStopReason.TIME_EXHAUSTED], [f"stop by {HARD_STOP}"])

@@ -26,12 +26,14 @@ from hyperloom.contracts.recipe import (
     apply,
 )
 from hyperloom.measure.compile import BlobError, LocalBlobStore
+from hyperloom.measure.pins import ImageSource
 from hyperloom.orchestrator.knowledge.remote_recipe.client import KBStoreError, RemoteRecipeClient
 from hyperloom.orchestrator.knowledge.remote_recipe.models import RecipeScope
 from hyperloom.orchestrator.knowledge.remote_recipe.values import (
     CURRENT_KNOWLEDGE_SCHEMA_VERSION,
     RECORD_KIND_HYPERLOOM_RECIPE,
 )
+from hyperloom_common.kb_store import IDENTITY_LABELS, labels_of
 from hyperloom_multibranch.contracts.blackboard.peers import IntentLayer
 from hyperloom_multibranch.contracts.blackboard.records import BlackboardSnapshot
 from hyperloom_multibranch.blackboard.knowledge.recipe_kb import overlay_ref
@@ -40,7 +42,6 @@ from hyperloom_multibranch.blackboard.knowledge.tests.fakes import FakeRecipeSto
 from hyperloom_multibranch.contracts.blackboard.records import REPLAY_TOOL
 from hyperloom_multibranch.blackboard.knowledge import warm_start
 from hyperloom_multibranch.blackboard.knowledge.warm_start import (
-    IDENTITY_LABELS,
     LAUNCH_ONLY_REASON,
     PreparedReplay,
     ReplayReference,
@@ -48,7 +49,6 @@ from hyperloom_multibranch.blackboard.knowledge.warm_start import (
     ReplayTarget,
     WarmLead,
     identity_labels,
-    labels_of,
     replay,
     replay_leads,
     warm_leads,
@@ -133,7 +133,13 @@ def store(snapshot: BlackboardSnapshot, tmp_path: Path) -> FakeRecipeStore:
     ours = knowledge_document(
         snapshot,
         PROFILE,
-        FinalRecipe("i1", Recipe("sha256:" + "a" * 64, LaunchConfig("--max-num-seqs 256")), tmp_path, METRIC),
+        FinalRecipe(
+            "i1",
+            Recipe("sha256:" + "a" * 64, LaunchConfig("--max-num-seqs 256")),
+            tmp_path,
+            METRIC,
+            ImageSource.DECLARED,
+        ),
         SCOPE,
         {"version": "1", "digest": "sha256:" + "d" * 64},
     )
@@ -315,7 +321,7 @@ def _downloads(snapshot: BlackboardSnapshot, tmp_path: Path, champion: Recipe = 
     knowledge = knowledge_document(
         snapshot,
         PROFILE,
-        FinalRecipe("i1", champion, tmp_path, METRIC),
+        FinalRecipe("i1", champion, tmp_path, METRIC, ImageSource.DECLARED),
         SCOPE,
         {"version": "1", "digest": "sha256:" + "d" * 64},
     )

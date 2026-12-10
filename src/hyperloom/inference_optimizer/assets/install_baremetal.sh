@@ -298,7 +298,7 @@ export_virtualenv_for_python() {
 # packages (_rocm_sdk_core, _rocm_sdk_libraries, _rocm_sdk_devel; which ones
 # are installed depends on the wheel's build profile), with some libraries
 # nested under subdirs the dynamic loader does not search by default. Mirrors
-# _rocm_sdk_wheel_lib_dirs() in cli/preflight_env.py, which applies this at
+# _rocm_sdk_wheel_lib_dirs() in common/preflight/preflight_env.py, which applies this at
 # actual launch; done here too so this check does not false-negative on a
 # stack that will resolve correctly at runtime. No-ops (prints nothing) on a
 # standard /opt/rocm image, where none of these packages exist.
@@ -2507,7 +2507,7 @@ resolve_credentials() {
   fi
 
   # The codex backend drives the OpenAI side on its own, which ``llm_config.has_openai_side`` and the CLI's
-  # ``_provider_only_mode`` both already accept, so that pair is a complete credential here and not only a rider.
+  # ``provider_only_mode`` both already accept, so that pair is a complete credential here and not only a rider.
   local has_openai_side=0
   if [ -n "$dual_url" ] && [ -n "$dual_secret" ]; then
     has_openai_side=1
@@ -2623,7 +2623,7 @@ enable_vllm_aiter_when_available() {
 
 # Persist bare-metal runtime env to .env (single source of truth). PATH-class
 # values are NOT written here; preflight derives them from ROCM_PATH /
-# VIRTUAL_ENV / VLLM_VENV_ROOT at launch (_derive_runtime_paths).
+# VIRTUAL_ENV / VLLM_VENV_ROOT at launch (derive_runtime_paths).
 write_runtime_dotenv() {
   if [ "$DRY_RUN" -eq 1 ] || [ "$CHECK_ONLY" -eq 1 ]; then log "would update runtime env: ${DOTENV}"; return 0; fi
   # FRAMEWORK for downstream demo skills; empty when none is importable. A stale

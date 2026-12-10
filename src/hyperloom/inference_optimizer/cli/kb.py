@@ -13,7 +13,6 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from hyperloom_common.io import JsonLineFormat, append_jsonl
 from hyperloom.orchestrator.knowledge.recipe_kb import LocalRecipeStoreError
 from hyperloom.orchestrator.knowledge.recipe_kb_t0 import T0AnchorRequest, run_t0_anchor
 from hyperloom.orchestrator.knowledge.remote_recipe import KBStoreError
@@ -36,27 +35,11 @@ def _publish_section_dirs(session_dir: Path, warm_start_dir: Path) -> None:
 
 
 def _attach_recipe_audit_hook(kb: "RecipeKB", session_dir: Path) -> None:
-    """Wire ``RecipeKB.audit_hook`` to append local Recipe trace events."""
-    from datetime import datetime, timezone
-
+    """Wire ``RecipeKB.audit_hook`` to the warm_start event, which claims only the reads served while T0's own lookup
+    is open."""
     from ..breakdown.recorder import warm_start_event
-    from ..session.session_paths import recipe_snapshot_audit_jsonl
-
-    audit_path = recipe_snapshot_audit_jsonl(Path(session_dir))
 
     def _hook(event: dict[str, Any]) -> None:
-        """Append a timestamped recipe-snapshot read event to the audit log."""
-        try:
-            row = {
-                "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                **event,
-            }
-            append_jsonl(audit_path, row, make_parents=True, fmt=JsonLineFormat(sort_keys=True))
-        except (OSError, TypeError, ValueError):
-            log.debug("recipe_snapshot audit append failed", exc_info=True)
-        # The same hook feeds the warm_start event, which claims only the reads
-        # served while T0's own lookup is open. Kept separate from the append
-        # above so a failed audit write does not cost the event its row.
         warm_start_event.record_read(session_dir, event)
 
     kb.audit_hook = _hook

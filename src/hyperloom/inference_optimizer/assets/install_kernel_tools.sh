@@ -563,7 +563,7 @@ write_env_file() {
   # first install runs install.sh -- so a credential re-exported unconditionally
   # outranks a key the operator just rotated, on every later launch, with nothing
   # to show for it (#1169). Assigning only when unset keeps the snapshot useful
-  # for the slurm path that sources the env file alone, and announces a
+  # for a shell whose .env lends no credential, and announces a
   # mismatch (never a value) so a rotation that has not reached this file stays
   # visible at launch. Defined here so the emitted block travels with the
   # function body.
@@ -653,7 +653,7 @@ write_env_file() {
   # (with their retired spellings) are removed first, before any write below copies .env; a link there is replaced, or
   # removed when it points at anything but a regular file. They were never loaded (load_dotenv_no_clobber skips them
   # in such a .env), so none of them, another account's included, reached the file above. Readers that took them from
-  # .env take them from that file instead (install.sh preflight_load_dotenv, preflight's _load_dotenv_fallback).
+  # .env take them from that file instead (install.sh preflight_load_dotenv, preflight's load_dotenv_fallback).
   # Asked before the first write below, which replaces .env with a file of this account's.
   # Every other line such a .env would not lend goes with them (runtime_env_keep_lent_dotenv_lines): the writes below
   # leave a file of this account's, which the next reader may find private, so a line another account planted
@@ -840,7 +840,7 @@ ensure_claude_cli() {
     return 0
   fi
   HOME="$_claude_home" "${PYTHON:-python3}" -c \
-    'from hyperloom.inference_optimizer.cli.credentials import write_claude_config; write_claude_config()' \
+    'from hyperloom.common.preflight.credentials import write_claude_config; write_claude_config()' \
     || warn "~/.claude/config.json not written"
 }
 

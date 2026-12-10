@@ -339,9 +339,11 @@ async def test_sub_agent_runner_premkdirs_workspace(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_sub_agent_runner_skips_unknown_action(tmp_path, monkeypatch):
-    """`target_analysis` is not in _RUNS_ACTIONS — runner shouldn't fabricate a path."""
-    sd, _task, _res, captured = await _run_one_task(tmp_path, monkeypatch, "target_analysis", "target-analysis-test-1")
-    # target_analysis has no runs/ subtree — workspace stays unset.
+    """`session_breakdown` is not in _RUNS_ACTIONS — runner shouldn't fabricate a path."""
+    sd, _task, _res, captured = await _run_one_task(
+        tmp_path, monkeypatch, "session_breakdown", "session-breakdown-test-1"
+    )
+    # session_breakdown has no runs/ subtree — workspace stays unset.
     assert captured["workspace"] is None
     assert captured["session_dir"] == str(sd)
 

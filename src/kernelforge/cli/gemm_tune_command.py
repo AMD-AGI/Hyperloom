@@ -143,7 +143,7 @@ def gemm_tune():
         click.option("--gpu-ids", default="", help="Comma-separated GPU IDs to use"),
         click.option("--skip-gpu-check", is_flag=True, help="Skip rocm-smi preflight check"),
     ),
-    click.option("--kb-current-lib", default="", help="Current backend lib_version recorded as artifact provenance"),
+    click.option("--kb-current-lib", default="", help="Ignored: nothing records the backend lib_version any more"),
     click.option("--verbose", "-v", is_flag=True, help="Verbose logging"),
 )
 def run(request: TuneRequest):

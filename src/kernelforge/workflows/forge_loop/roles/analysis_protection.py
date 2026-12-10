@@ -12,7 +12,7 @@ from pathlib import Path
 
 from kernelforge.agent_backends import AgentHook, AgentHooks
 from kernelforge.utils.session_kill import pattern_kill_denial
-from kernelforge.workflows.forge_loop.gate.insession_scope import host_wide_kill_reason
+from kernelforge.utils.command_scope import host_wide_kill_reason
 
 _WRITE_TOOLS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"})
 _BASH_WRITE_MARKERS = (

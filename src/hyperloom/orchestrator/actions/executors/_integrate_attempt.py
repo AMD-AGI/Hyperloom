@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .candidate_builds import served_by
+
 if TYPE_CHECKING:
     from hyperloom.common.deadline import Deadline
 
@@ -79,10 +81,9 @@ class IntegrateAttempt:
         }
         if self.provision_result is not None and self.provision_result.ok:
             result["runtime_override"] = self.provision_result.runtime.to_runtime_override()
-        built = self.native_build.bin if self.native_build is not None else None
-        if built is not None:
+        if self.native_build is not None and self.native_build.bin is not None:
             # A framework whose server is built from source acquires no runtime, so no ``path_prefix`` is set before.
-            result["runtime_override"] = {**(result.get("runtime_override") or {}), "path_prefix": str(built)}
+            result["runtime_override"] = served_by(result.get("runtime_override"), self.native_build)
         return result
 
     def accepted_runtime_records(self) -> dict[str, Any]:
