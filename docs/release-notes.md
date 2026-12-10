@@ -26,6 +26,23 @@ it.
   `--no-enable-conc-sweep` and `--conc-sweep-concs` are unrecognized by `optimize`, and an optimize session writes no
   `reports/conc_sweep_*` files, no `conc_sweep_summary` in its breakdown and no sweep keys in `final.json`. The
   multi-branch sweep, its flags and its `MB-reports/` files are unchanged. See [Upgrade](reference/upgrade.md).
+- **A multi-branch session can be held to a GPU power budget.** `hyperloom-multibranch run` takes `--max-power-w W`
+  and `--max-per-gpu-power-w W`, and a hosted run the `multibranch` fields of those names: ceilings on the mean power
+  a test's serving GPUs draw over its measured rounds, summed and for each card. A candidate whose test breaks one is
+  never committed, under the names `hyperloom optimize` refuses a round by: `gpu_power_budget_exceeded` for a card,
+  `power_budget_exceeded` for the sum, and `power_unmeasured` for a test that reports no valid power. A gain that
+  breaks the budget is held back for a retest like one a guard holds back; a merge test that breaks it keeps its
+  commit off the integration branch, and a FINAL reproduction that breaks it does not count as reproduced. The
+  root's baseline tests must keep the budget or the session ends in PRELUDE (`prelude_baseline_failed`), naming the
+  test, what it drew and the budget, and a session measured on this machine does not start (exit 1) where GPU power
+  cannot be sampled. `--max-per-gpu-power-w` takes one value that holds for every serving card of every test, where
+  `hyperloom optimize` takes `GPU_ID W` per card, and a `scriptable` workload takes neither option. Nothing sets a
+  card. The budget is kept in `MB-manifest.json`, so a resumed session judges by it. With or without a budget, each
+  round of a test's record whose power recording is valid gains two metrics, `gpu_power_total_w` and
+  `gpu_power_max_w`, the sum of its serving cards' mean power and the highest card's; and `--max-p` no longer
+  abbreviates `--max-parallel-tests` (`--max-pa` does). See
+  [Running a multi-branch session](how-to/run-multibranch.md#power-budget) and [Upgrade](reference/upgrade.md).
+
 - **A multi-branch session declares the GPU settings its cards run at, and
   every test is held to them.** `hyperloom-multibranch run` takes
   `--gpu-power-cap-w`, `--gpu-perf-level`, `--gpu-sclk-max-mhz`,

@@ -326,6 +326,9 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   `--compute-partition-mode`, `--node-power-management`, `--node-power-limit-w` and `--allow-shared-npm-node` say
   what the session's cards run at; every test is held to them and nothing sets them (see
   [Declared GPU settings](#declared-gpu-settings)).
+- **Power budget:** `--max-power-w W` and `--max-per-gpu-power-w W` are ceilings on the mean power a test's serving
+  GPUs draw, together and each; a candidate whose test breaks one is never committed, and nothing sets a card (see
+  [Power budget](#power-budget)).
 - **AgentX objective:** `--agentx-objective p50_interactivity|total_token_throughput` (default
   `p50_interactivity`) names the round metric an AgentX session keeps on: `e2e_norm_intvty_p50`, or
   `total_token_throughput` (per server; a session's TP is fixed, so it ranks changes as the per-GPU figure does). A
@@ -605,6 +608,74 @@ A level, a state or a mode is taken in any case. A value the table does not allo
   on cards in another mode is marked `compute_partition_mode differ`: such an Experience is a lead to re-verify,
   never a prior, and such a learning was not learnt under the session's conditions. Whole cards are one mode,
   whether a record names SPX or no mode at all. With SPX or no mode declared, everything is filed as before.
+
+## Power budget
+
+A session can be held to a power budget: ceilings on the mean power the GPUs a test serves on draw over its measured
+rounds, as each round's power recording gives it (see [Power](../reference/inference-suite.md#power)). A budget is
+held to what was measured and sets no card. To measure at a lower hardware cap instead, set the cap with `amd-smi
+set` and declare it with `--gpu-power-cap-w` (see [Declared GPU settings](#declared-gpu-settings)).
+
+| Option | What it bounds |
+| --- | --- |
+| `--max-power-w W` | The serving cards' mean power, summed: a positive number of watts (for example 2800 for a TP of 4 budgeted at 700 W a card). |
+| `--max-per-gpu-power-w W` | Each serving card's mean power: a positive number of watts. |
+
+Either option may be given without the other, and with both each holds: they are not checked against each other. A
+value that is not a positive number is a usage error (exit 2), and so is either option for a `scriptable` workload,
+whose power is recorded over its whole script, model load and warmup included, and so says nothing of the runs it
+times.
+
+- **A test, not the machine:** a session runs several tests at once, each on its own cards. The budget bounds every
+  test by itself: with eight cards and `--tp 2`, four tests run side by side and `--max-power-w` is a ceiling on the
+  two cards of each. Cards outside a test are sampled but never counted in it.
+- **One ceiling for every card:** `hyperloom optimize` takes `--max-per-gpu-power-w GPU_ID W` once per card (see
+  [Power budget (constraint on KEEP)](../conceptual/optimization-loop.md#power-budget-constraint-on-keep)). A
+  multi-branch test serves on whichever cards it is given, so here the option takes one value that holds for each of
+  them, and `--max-per-gpu-power-w 0 700` is a usage error. `--max-power-w` reads as it does there, for one test.
+- **The reading:** every warmup and measured round whose power recording is valid reports two metrics beside the
+  ones it had: `gpu_power_total_w`, the sum of its serving cards' mean power over the round's measured window, and
+  `gpu_power_max_w`, the highest card's. A test's reading is the mean of each over its measured rounds at the
+  session's `--conc` (over every measured round of an `agentx` test). A round that was not sampled, or whose
+  recording is not valid (`power_valid` 0 in the `power` section of its `report.json`, with the `reasons`), reports
+  neither, and a test with such a round among those has no reading.
+- **What breaks it:** a test with no reading is `power_unmeasured`: a ceiling nobody measured is not one anybody
+  kept. Otherwise a highest card over `--max-per-gpu-power-w` is `gpu_power_budget_exceeded`, and a sum over
+  `--max-power-w` is `power_budget_exceeded`; a test is named by the first of the three that applies, and a reading
+  exactly at a ceiling keeps it. `hyperloom optimize` refuses a round under the same three names.
+- **How a candidate is judged:** breaking the budget is a defect of the candidate, as requests it did not complete
+  are, and a candidate with a defect is never committed. A gain past the bar is measured again, as any `inferencex`
+  gain is and as an `agentx` gain a guard holds back is. When the gain holds and both measurements break the budget
+  (an `inferencex` gain in the same way on both), the candidate is blocked, for its specialist to diagnose and then
+  repair or decline; a gain that holds otherwise is recorded as inconclusive. A candidate short of the bar that
+  breaks the budget is regressed. The specialists' role names the ceilings and the three refusals.
+- **Merges and FINAL:** a merge test that breaks the budget keeps its commit off the integration branch, a
+  foundation fix included, and a retraction that breaks it does not land. A FINAL reproduction that breaks it does
+  not count as reproduced, the root's included: only the refusals that say a commit is not faster are waived for the
+  root.
+- **The baseline:** PRELUDE holds the root to the budget first. Every root test the baseline is read from must
+  report its power and keep the budget, one the bar leaves out as far off the others included; otherwise the session
+  ends in PRELUDE (`stop_reason` `prelude_baseline_failed`, exit 1), since every candidate is compared with a root
+  that breaks the budget. Its report's `error` names the test, what it drew and the budget: `the baseline anchors
+  nothing: the root test <id> is gpu_power_budget_exceeded: its serving cards drew 3400.0 W in total and 860.0 W on
+  the highest card, under a power budget of 859.5 W per GPU (--max-per-gpu-power-w)`. A root test that reports no
+  power is refused as `power_unmeasured`, and the message points at the `reasons` in its rounds' `report.json`.
+- **A session measured on this machine** does not start where GPU power cannot be sampled, with
+  `HYPERLOOM_GPU_POWER_SAMPLING=0` or without `amd-smi` on `PATH`: the command exits 1 when it starts, saying which,
+  before `run` creates the session directory and before `run --resume`, `final-only` or `conc-sweep` change anything
+  in theirs. With `--measurement hosted` nothing is checked at the start: where the tests' sandboxes cannot sample
+  GPU power, the root tests report none and the session ends in PRELUDE.
+- **Not held to the budget:** the concurrency sweeps (FINAL's around `--conc` and the one after CLOSE), profile and
+  repro tests, warmup rounds, and an `agentx` candidate its checkpoint stopped, which is regressed without a full
+  measurement. A `conc-sweep` of a session that sets a budget is still refused where power cannot be sampled.
+- **What is recorded:** the budget is kept in `MB-manifest.json` (`settings.workload.power_budget`: `total_w` and
+  `per_gpu_w`, `null` for a ceiling not set), so a resumed session and a `final-only` judge by it, and `run
+  --resume` takes neither option. The two round metrics are in every test's record, on the blackboard and in
+  `session_breakdown.json`, whether or not a budget is set; each card's own figure stays in the round's
+  `report.json` and `power.json`. A judgement names what refused it (`refused_by`), which `MB-report.md` lists for
+  FINAL's candidates.
+- **Averages, not peaks:** a reading is a mean over the measured window, so a budget bounds what the cards draw on
+  average at the cap they are deployed with, not a card's instantaneous peak.
 
 ## Resuming a stopped session
 

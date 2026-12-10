@@ -150,6 +150,36 @@ into compute partitions (DPX, QPX, CPX) need `compute_partition_mode`. And on a 
 `allow_shared_npm_node: true`: with one sandbox per test of the session's TP, that is every test on such a node
 unless the TP takes all of its cards.
 
+### Power budget
+
+The `multibranch` block carries the session's power budget too, as the options of `run` do (see
+[Power budget](run-multibranch.md#power-budget)): ceilings on the mean power a test's serving cards draw over its
+measured rounds.
+
+```json
+"multibranch": {
+  "workload": "inferencex",
+  "max_power_w": 2800,
+  "max_per_gpu_power_w": 750
+}
+```
+
+- `max_power_w` (`--max-power-w`), a positive number of watts: the ceiling on the serving cards' sum.
+- `max_per_gpu_power_w` (`--max-per-gpu-power-w`), a positive number of watts: the ceiling on each serving card. One
+  number, not one per card.
+
+Either may be given without the other. A field that is not a number, a value that is not positive, or either field
+with `multibranch.workload: scriptable` ends the run for good (exit code 2), naming the field or the option. The app
+container holds none of the runners' cards, so nothing is checked when the run starts. Each round's power is
+sampled where the round runs, in its test's sandbox: the `measurement` template's image needs `amd-smi` on its
+`PATH`, and `HYPERLOOM_GPU_POWER_SAMPLING` must not be turned off there. Where the sandboxes cannot sample GPU power,
+or a root test's recording is not valid, the root tests report no power and the session ends in PRELUDE
+(`stop_reason` `prelude_baseline_failed`), naming the test. On a new cluster, read a test's round report before
+setting a budget: `power_valid` in the `power` section of its `report.json` is 1 when the round's power can be
+trusted, and `reasons` says why when it is not. A run measured on the app container's own cards
+(`placement.measurement: local`) also checks that this container can sample before the session starts, as `run`
+does, and ends for good (exit code 1) where it cannot.
+
 ### Starting the runner from the cache
 
 Start the runner with the step that `hyperloom.measure.runner.bootstrap.runner_template_step(...)` returns. It needs
