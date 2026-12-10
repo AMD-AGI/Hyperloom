@@ -43,12 +43,6 @@ def test_render_conc_sweep_curve_writes_png(tmp_path: Path):
                 {"conc": 4, "output_throughput": 750.0},
             ]
         },
-        "roofline_ceiling": {
-            "rows": [
-                {"conc": 4, "t_peak_tok_s": 800.0},
-                {"conc": 16, "t_peak_tok_s": 2500.0},
-            ]
-        },
     }
     out_path = tmp_path / "plots" / "curve.png"
     result = render_conc_sweep_curve(
@@ -164,23 +158,14 @@ class TestTheChartFollowsTheGradedAxis:
     def test_a_swept_rung_lands_on_the_pair_its_axis_is_read_on(
         self, metric: str, expected: tuple[list[float], list[float]]
     ):
-        """The row a round becomes carries both pairs, so either chart draws it rather than dropping it."""
-        from hyperloom.rounds.grid.grid_runner import VariantResult
+        """The row a measure round becomes carries both pairs, so either chart draws it rather than dropping it."""
+        from hyperloom.contracts.measurement import RoundValue, TestResult, Validity
+        from hyperloom_multibranch.scheduling import final
         from hyperloom_multibranch.scheduling.conc_sweep import plot
-        from hyperloom_multibranch.scheduling.conc_sweep.report import point_from_variant
 
-        point = point_from_variant(
-            VariantResult(
-                name="optimized_conc8",
-                extra_server_args="",
-                extra_envs={"CONC": "8"},
-                status="succeeded",
-                output_throughput=183.44,
-                total_token_throughput=25984.8,
-                intvty_p90=447.2,
-            ),
-            arm="optimized",
-        )
+        metrics = {"output_throughput": 183.44, "total_token_throughput": 25984.8, "e2e_norm_intvty_p90": 447.2}
+        result = TestResult(request_id="t1", validity=Validity.SUCCEEDED, rounds=(RoundValue("measure", 8, metrics),))
+        (point,) = final.points_of("optimized", (8,), result)
         xs, ys, concs = plot._arm_series([point], 4.0, plot._axes_for_metric(metric, tp_eff=4.0))
         assert (xs, ys, concs) == (*expected, [8.0])
 

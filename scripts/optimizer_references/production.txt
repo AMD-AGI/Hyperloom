@@ -36,12 +36,10 @@ src/hyperloom_multibranch/blackboard/knowledge/recipe_writeback.py 6
 src/hyperloom_multibranch/blackboard/knowledge/warm_start.py 4
 src/hyperloom_multibranch/blackboard/rsi/decisions.py 1
 src/hyperloom_multibranch/blackboard/rsi/similarity.py 1
-src/hyperloom_multibranch/cli.py 2
+src/hyperloom_multibranch/cli.py 1
 src/hyperloom_multibranch/scheduling/budget.py 4
 src/hyperloom_multibranch/scheduling/experience_kb.py 3
 src/hyperloom_multibranch/scheduling/exports.py 3
-src/hyperloom_multibranch/scheduling/final.py 3
-src/hyperloom_multibranch/scheduling/hosted_run.py 1
 src/hyperloom_multibranch/scheduling/launch_isolation.py 2
 src/hyperloom_multibranch/scheduling/llm.py 1
 src/hyperloom_multibranch/scheduling/local_peers.py 5

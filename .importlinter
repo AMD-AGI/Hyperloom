@@ -60,7 +60,6 @@ ignore_imports =
     hyperloom.inference_optimizer.cli -> hyperloom.rounds.aiter_jit
     hyperloom.inference_optimizer.cli -> hyperloom.rounds.subprocess_kill
     hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.collaborator
-    hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.conc_sweep.cli
     hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.loop.coordinator
     hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.phases.machine_state
     hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.prompts.prompt_builder
@@ -427,7 +426,6 @@ ignore_imports =
     hyperloom.inference_optimizer.cli -> hyperloom.rounds.aiter_jit
     hyperloom.inference_optimizer.cli -> hyperloom.rounds.subprocess_kill
     hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.collaborator
-    hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.conc_sweep.cli
     hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.loop.coordinator
     hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.phases.machine_state
     hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.prompts.prompt_builder
@@ -573,16 +571,11 @@ ignore_imports =
     hyperloom_multibranch.blackboard.knowledge.warm_start -> hyperloom.orchestrator.knowledge.remote_recipe.values
     hyperloom_multibranch.blackboard.rsi.decisions -> hyperloom.orchestrator.knowledge.remote_recipe.sanitize
     hyperloom_multibranch.blackboard.rsi.similarity -> hyperloom.inference_optimizer.recipe_snapshot_constants
-    hyperloom_multibranch.cli -> hyperloom.orchestrator.conc_sweep.report
     hyperloom_multibranch.cli -> hyperloom.orchestrator.knowledge.remote_recipe.client
     hyperloom_multibranch.scheduling.experience_kb -> hyperloom.inference_optimizer.experience_kb_service
     hyperloom_multibranch.scheduling.exports -> hyperloom.orchestrator.knowledge.remote_recipe
     hyperloom_multibranch.scheduling.exports -> hyperloom.orchestrator.knowledge.remote_recipe.client
     hyperloom_multibranch.scheduling.exports -> hyperloom.orchestrator.knowledge.remote_recipe.models
-    hyperloom_multibranch.scheduling.final -> hyperloom.orchestrator.conc_sweep.plot
-    hyperloom_multibranch.scheduling.final -> hyperloom.orchestrator.conc_sweep.points
-    hyperloom_multibranch.scheduling.final -> hyperloom.orchestrator.conc_sweep.report
-    hyperloom_multibranch.scheduling.hosted_run -> hyperloom.orchestrator.conc_sweep.report
     hyperloom_multibranch.scheduling.launch_isolation -> hyperloom.orchestrator.specialists.launch_env
     hyperloom_multibranch.scheduling.local_peers -> hyperloom.orchestrator.specialists.agent_runner
     hyperloom_multibranch.scheduling.local_peers -> hyperloom.orchestrator.specialists.model_dirs

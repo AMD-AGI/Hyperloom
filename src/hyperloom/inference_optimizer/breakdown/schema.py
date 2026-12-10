@@ -716,9 +716,6 @@ class SessionBreakdown(TypedDict, total=False):
     outcome: V6Outcome
     timeline: list[V6TimelineEvent]
     close: V6Close
-    # The concurrency sweep's ``reports/conc_sweep_summary.json``, verbatim. Absent until a sweep runs, which is after
-    # CLOSE (``--enable-conc-sweep``); the sweep adds it each time it rewrites its report.
-    conc_sweep_summary: dict[str, Any]
 
 
 __all__ = [

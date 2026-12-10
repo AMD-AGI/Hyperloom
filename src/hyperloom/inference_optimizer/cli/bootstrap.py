@@ -794,12 +794,10 @@ def _seed_shared_state(
         gpu_specialist_capacity=max(0, int(args.gpu_specialist_capacity)),
         plateau_overrides=plateau_overrides,
         **_phase_toggle_fields(args),
-        conc_sweep_enabled=args.enable_conc_sweep,
         benchmark_mode=benchmark_mode,
         agentx_backend=agentx_backend,
         agentx_accuracy=not getattr(args, "no_agentx_accuracy", False),
         grading=seed_grading(framework, benchmark_mode),
-        conc_sweep_concs=list(args.conc_sweep_concs),
     )
     state.save(session_dir)
     return state

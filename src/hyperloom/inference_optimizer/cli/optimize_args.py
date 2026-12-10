@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import argparse
 
-from hyperloom.common.concurrencies import parse_concurrencies
 from hyperloom.common.workload_defaults import DEFAULT_PRECISION
 
 from hyperloom.frameworks import framework_registry
@@ -472,26 +471,6 @@ def add_recon_arguments(opt: argparse.ArgumentParser) -> None:
         "REVERTs land in ``what_failed`` so the next warm-start avoids "
         "re-testing them. Default on; pass ``--no-recipe-sediment`` to "
         "keep the recipe purely ephemeral.",
-    )
-
-
-def add_conc_sweep_arguments(opt: argparse.ArgumentParser) -> None:
-    """Add the post-session concurrency-sweep flags of ``optimize`` (``hyperloom.orchestrator.conc_sweep``)."""
-    opt.add_argument(
-        "--enable-conc-sweep",
-        dest="enable_conc_sweep",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="Once the session closes, sweep its baseline and its optimized launch over the concurrencies of the "
-        "base's InferenceX recipe and write reports/conc_sweep_summary.json + conc_sweep_raw.csv. On by default.",
-    )
-    opt.add_argument(
-        "--conc-sweep-concs",
-        dest="conc_sweep_concs",
-        type=parse_concurrencies,
-        default=(),
-        help="Comma-separated concurrencies of the conc sweep, in place of those the base's InferenceX recipe "
-        "publishes; needed for a base no recipe gave (a --reference-script). The session's --conc is always among them.",
     )
 
 
