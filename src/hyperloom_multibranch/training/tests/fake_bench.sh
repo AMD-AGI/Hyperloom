@@ -10,6 +10,8 @@ set -euo pipefail
 echo "args: $*" > "$RGPU_OUT/train.log"
 case "${FAKE_FAIL:-}" in
   oom) echo "torch.OutOfMemoryError: HIP error: out of memory" >> "$RGPU_OUT/train.log"; exit 1 ;;
+  port) printf '%s\n%s\n' "torch.distributed.DistNetworkError: The server socket has failed to listen on any local network address. port: 1234, useIpv6: false, code: -98, name: EADDRINUSE, message: address already in use" \
+          "torch.distributed.elastic.multiprocessing.errors.ChildFailedError:" >> "$RGPU_OUT/train.log"; exit 1 ;;
   hang) sleep 30 ;;
 esac
 case "$HL_MODE" in

@@ -88,6 +88,11 @@ TRAINING_FAILED = "training_failed"
 PATCH_FAILED = "patch_does_not_apply"
 #: What a log line of a run that ran out of device memory says.
 _OOM_MARKERS = ("out of memory", "OutOfMemoryError", "HIP error: out of memory", "RESOURCE_EXHAUSTED: Out of memory")
+#: What a log line of a run that could not start because of what the node holds says: a port an earlier run's process
+#: still binds. The node's failure, not the candidate's.
+_NODE_MARKERS = ("EADDRINUSE", "address already in use")
+#: The failure reason of a run the node could not start.
+NODE_BUSY = "node_busy"
 #: The metrics a throughput run's result carries into the test's measure round, by the key it writes them under.
 _ROUND_METRICS = {
     "output_throughput": GRADED_OUTPUT,
@@ -140,7 +145,8 @@ class RunFailed(Exception):
 
 
 def _log_hint(out_dir: Path | None) -> str:
-    """What the run's logs say went wrong: an out-of-memory, else the last non-empty line."""
+    """What the run's logs say went wrong: what the node held that the run needed, an out-of-memory, else the last
+    error or non-empty line."""
 
     if out_dir is None:
         return "no output"
@@ -149,6 +155,9 @@ def _log_hint(out_dir: Path | None) -> str:
         path = out_dir / name
         if path.is_file():
             lines += path.read_text(errors="replace").splitlines()[-400:]
+    busy = [line.strip() for line in lines if any(marker in line for marker in _NODE_MARKERS)]
+    if busy:
+        return busy[-1][-300:]
     if any(marker in line for line in lines for marker in _OOM_MARKERS):
         return "out of memory"
     errors = [line.strip() for line in lines if "Error" in line or "error:" in line]
@@ -172,6 +181,8 @@ def result_of(outcome: RunOutcome, mode: str) -> Mapping[str, Any]:
             result = {}
     if outcome.exit_code != 0 or not result.get("completed"):
         hint = _log_hint(outcome.out_dir)
+        if any(marker in hint for marker in _NODE_MARKERS):
+            raise RunFailed(Validity.MEASUREMENT_FAILED, FailureClass.INFRA, f"{NODE_BUSY}: {mode} run: {hint}")
         raise RunFailed(Validity.CANDIDATE_FAILED, FailureClass.CANDIDATE, f"{TRAINING_FAILED}: {mode} run: {hint}")
     return result
 

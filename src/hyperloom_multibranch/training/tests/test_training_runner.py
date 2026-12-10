@@ -115,6 +115,10 @@ def test_a_run_that_ran_out_of_memory_is_the_change_s_and_one_that_timed_out_is_
     (home / "runner.json").write_text(json.dumps({**config, "timeouts": {"perf_sec": 1}}))
     monkeypatch.setenv("FAKE_FAIL", "hang")
     assert _summary(capsys, "perf", tree, home, tmp_path / "hang")["blame"] == "run"
+    # A port an earlier run's process still holds is the node's failure, whatever the log says after it.
+    monkeypatch.setenv("FAKE_FAIL", "port")
+    busy = _summary(capsys, "perf", tree, home, tmp_path / "port")
+    assert busy["blame"] == "run" and busy["error"].startswith("node_busy: perf run:") and "EADDRINUSE" in busy["error"]
 
 
 def test_the_check_holds_the_loss_and_the_gradients_to_the_root_s(campaign, capsys, tmp_path, monkeypatch):

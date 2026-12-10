@@ -81,6 +81,10 @@ if [ -n "${HIPBLASLT_TUNING_CACHE_PATH:-}" ] && [ "${HIPBLASLT_TUNING_CACHE_PATH
   export HIPBLASLT_TUNING_CACHE_PATH=$PWD/$HIPBLASLT_TUNING_CACHE_PATH
 fi
 
+# A run on one node takes a free port of its own rather than Primus's fixed 1234, which a process an earlier run left
+# behind may still hold (a multi-node run's port comes from rgpu).
+MASTER_PORT=${MASTER_PORT:-$(python3 -c 'import socket; s = socket.socket(); s.bind(("", 0)); print(s.getsockname()[1])')}
+export MASTER_PORT
 export PRIMUS_EXP_NAME=${PRIMUS_EXP_NAME:-hl_${RGPU_RUN_ID:-local}}
 export PRIMUS_WORKSPACE=${PRIMUS_WORKSPACE:-$OUT/primus}
 export HF_HUB_OFFLINE=1

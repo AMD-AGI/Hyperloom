@@ -47,6 +47,12 @@ RESERVED_ENVS = frozenset(
         "HL_TARGET_NODES",
         "HL_TARGET_ARGS",
         "HL_CACHE_ROOT",
+        "HL_LOCAL_TREE",
+        "HL_STALL_SECONDS",
+        "MASTER_PORT",
+        "MASTER_ADDR",
+        "NNODES",
+        "NODE_RANK",
         "MAXTEXT_PATH",
     }
 )
