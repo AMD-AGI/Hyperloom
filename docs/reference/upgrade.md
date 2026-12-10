@@ -122,8 +122,6 @@ Before, it swept a finished `hyperloom optimize` session.
 
 - The directory of an optimize session is refused, exit 2:
   `hyperloom-multibranch: error: SESSION_DIR is no multi-branch session that ran: ...`.
-  The sweep `hyperloom optimize` runs after CLOSE is unchanged, and no command
-  runs it by hand any more.
 - `--conc-sweep-concs` means what it did. `--conc-sweep-parallel`,
   `--launch-info-file`, `--degraded-kb` and `-v` are accepted as well.
 - A session another run holds exits 3; it exited 2.
@@ -142,6 +140,16 @@ commands, so drop them:
 
 `HYPERLOOM_MN_*` variables are no longer read. Multi-node archives, including
 `variant_*/mn_warmup/` directories, are no longer read by report tools.
+
+### Required: `hyperloom optimize` runs no concurrency sweep
+
+`hyperloom optimize` no longer sweeps concurrency after CLOSE. `--enable-conc-sweep`, `--no-enable-conc-sweep` and
+`--conc-sweep-concs` are unrecognized arguments, so drop them. An optimize session no longer writes
+`reports/conc_sweep_summary.json`, `reports/conc_sweep_raw.csv` or `reports/conc_sweep_curve.png`; its
+`session_breakdown.json` has no `conc_sweep_summary`, and its `reports/final.json` no `conc_sweep_summary` or
+`conc_sweep_curve_png`. To sweep, run the session with `hyperloom run`: it takes the same flags with the same meaning
+and writes the same files in `MB-reports/` (see
+[Concurrency sweep after CLOSE](../how-to/run-multibranch.md#concurrency-sweep-after-close)).
 
 ### Required: multi-branch specialists are dealt no session directions
 
