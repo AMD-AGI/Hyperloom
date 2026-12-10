@@ -243,8 +243,7 @@ def _load_section(attempt: LaunchAttempt, config: SuiteConfig, layout: RunLayout
     if config.workload is not WorkloadKind.SCRIPTABLE:
         return {}
     atomic_write_json(layout.inferencex_result, dict(attempt.metrics))
-    result_file = layout.inferencex_result.relative_to(layout.root).as_posix()
-    return {WorkloadKind.SCRIPTABLE.value: ScriptableResult(result_file, dict(attempt.metrics))}
+    return {WorkloadKind.SCRIPTABLE.value: ScriptableResult(dict(attempt.metrics))}
 
 
 @dataclass
@@ -351,8 +350,6 @@ class ScriptedRounds:
             codes=course.codes,
             failed_step=None if stop is None else stop.step,
             failure_detail=None if stop is None else stop.detail,
-            base_digest=config.server.base.digest,
-            launch_digest=None if launch is None else launch.digest(),
             concurrency=getattr(workload, "concurrency", None),
             server=None if course.prelaunch else _server_facts(config, layout),
             **(_load_section(attempt, config, layout) if load_measured else {}),  # type: ignore[arg-type]

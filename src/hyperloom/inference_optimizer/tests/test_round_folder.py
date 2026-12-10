@@ -58,7 +58,7 @@ def test_a_run_dir_with_a_power_section_is_measured_from_it(tmp_path: Path) -> N
         "joules_per_total_token": 0.4,
         "joules_per_successful_query": 280.0,
     }
-    run_dir = _run_dir(tmp_path, power=PowerSummary.of("power.json", {**_POWER_JSON, "energy": energy}))
+    run_dir = _run_dir(tmp_path, power=PowerSummary.of({**_POWER_JSON, "energy": energy}))
     measurement = extract_benchmark_measurement(run_dir)
     power = {
         "gpu_power_avg_w": 650.0,
@@ -82,7 +82,7 @@ def test_a_sampled_run_dir_whose_energy_is_invalid_stays_unmeasured(tmp_path: Pa
 
     energy = dict(_POWER_JSON["energy"], power_valid=0, reasons=["sampling_gap_exceeded"])
     energy.update(dict.fromkeys(key for key in energy if key.endswith(("_w", "_j", "_token"))))
-    run_dir = _run_dir(tmp_path, power=PowerSummary.of("power.json", {**_POWER_JSON, "energy": energy}))
+    run_dir = _run_dir(tmp_path, power=PowerSummary.of({**_POWER_JSON, "energy": energy}))
     measurement = extract_benchmark_measurement(run_dir)
     assert measurement["power_valid"] == 0
     assert measurement["gpu_power_avg_w"] is None and measurement["gpu_power_by_gpu_w"] is None

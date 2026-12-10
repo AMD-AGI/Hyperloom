@@ -49,7 +49,7 @@ from hyperloom_multibranch.blackboard.learning_search import words
 from hyperloom_common.shared_storage import ownership
 from hyperloom_multibranch.blackboard.local.files import encode_json, publish_once
 from hyperloom_multibranch.blackboard.local.blackboard import LEARNING_MAX_CHARS, LEARNING_MIN_CHARS
-from hyperloom_multibranch.blackboard.rsi.archive import ARCHIVE_ENV, TreeArchive, written_by
+from hyperloom_multibranch.blackboard.rsi.archive import ARCHIVE_ENV, LOCAL_ARCHIVE_DIR, TreeArchive, written_by
 from hyperloom_multibranch.blackboard.rsi.similarity import TaskConditions
 
 log = logging.getLogger(__name__)
@@ -565,7 +565,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     pool = LessonPool.beside(TreeArchive(args.archive)) if args.archive is not None else LessonPool.from_env()
     if pool is None:
-        print(f"error: no lesson pool: give --archive or set {ARCHIVE_ENV}", file=sys.stderr)
+        print(
+            f"error: no lesson pool: give --archive or set {ARCHIVE_ENV}; a session started with {ARCHIVE_ENV} unset"
+            f" used {LOCAL_ARCHIVE_DIR} in its workspace (USER_DATA_PATH)",
+            file=sys.stderr,
+        )
         return 2
     try:
         return int(args.run(pool, args))

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Pre-launch LLM credential, endpoint, and agent-runtime validation for the ``optimize`` CLI."""
+"""Pre-launch LLM credential and endpoint validation."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import os
 import sys
 from pathlib import Path
 
+from hyperloom.common.preflight import PreflightRefused, exit_on_refusal
 from hyperloom_common.llm.llm_config import (
     ANTHROPIC_SYNTHESIZABLE_KEY_ENVS,
     CLAUDE_OAUTH_TOKEN_ENV,
@@ -53,7 +54,7 @@ def _has_claude_oauth_token() -> bool:
     return bool(os.environ.get(CLAUDE_OAUTH_TOKEN_ENV, "").strip())
 
 
-def _resolve_llm_endpoints() -> tuple[str, str]:
+def resolve_llm_endpoints() -> tuple[str, str]:
     """Resolve ``(anthropic_base_url, openai_base_url)`` for split entrypoints."""
     openai_url = os.environ.get("OPENAI_BASE_URL", "").strip()
     anthropic_url = os.environ.get("ANTHROPIC_BASE_URL", "").strip()
@@ -70,7 +71,7 @@ def write_claude_config() -> None:
 
     The one writer of that file: preflight runs it, and so does ``install_kernel_tools.sh``.
     """
-    _reset_claude_config_to_upstream(anthropic_synthesizable_key(), _resolve_llm_endpoints()[0])
+    _reset_claude_config_to_upstream(anthropic_synthesizable_key(), resolve_llm_endpoints()[0])
 
 
 def _reset_claude_config_to_upstream(primary_api_key: str, anthropic_base_url: str) -> None:
@@ -123,11 +124,11 @@ def _reset_claude_config_to_upstream(primary_api_key: str, anthropic_base_url: s
 
 
 def _reject_cross_provider_pairing() -> None:
-    """Fail fast unless the credentials form one of the three legal shapes."""
+    """Raise :class:`PreflightRefused` unless the credentials form one of the three legal shapes."""
     offender = credential_shape_conflict()
     if not offender:
         return
-    print(
+    raise PreflightRefused(
         f"\nERROR: Conflicting LLM credentials: {offender}.\n\n"
         "Hyperloom never borrows one provider's key or endpoint for the other. "
         "Configure exactly ONE of:\n"
@@ -140,10 +141,8 @@ def _reject_cross_provider_pairing() -> None:
         "protocol.\n\n"
         "Values are read from the shell AND from the repo .env, so a variable "
         "you did not export yourself may come from there; remove the stale "
-        "entry or complete that side.",
-        file=sys.stderr,
+        "entry or complete that side."
     )
-    sys.exit(2)
 
 
 def _warn_on_shadowed_oauth_token() -> None:
@@ -198,8 +197,15 @@ def _warn_on_oauth_widened_provider_shape() -> None:
     )
 
 
-def _validate_credentials() -> None:
-    """Fail fast when no usable LLM endpoint/key is configured."""
+def validate_credentials() -> None:
+    """:func:`check_credentials`, exiting 2 with why when it refuses, as ``hyperloom optimize``'s preflight does."""
+    with exit_on_refusal():
+        check_credentials()
+
+
+def check_credentials() -> None:
+    """Raise :class:`PreflightRefused` when the credentials pair one provider's key with the other's endpoint, or no
+    usable endpoint/key pair is configured; warn on stderr about a subscription token another credential overrides."""
     _reject_cross_provider_pairing()
     _warn_on_shadowed_oauth_token()
     _warn_on_oauth_against_a_foreign_endpoint()
@@ -209,7 +215,7 @@ def _validate_credentials() -> None:
 
     env_file = _resolve_dotenv_file()
     env_status = f"present: {env_file}" if env_file else "not found"
-    print(
+    raise PreflightRefused(
         "\nERROR: Missing required credential(s): a usable endpoint/key pair "
         "(OPENAI_API_KEY / ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN / CLAUDE_CODE_OAUTH_TOKEN)\n\n"
         "Tried loading from:\n"
@@ -235,7 +241,5 @@ def _validate_credentials() -> None:
         "  4. Claude Max/Pro subscription (no API credits; run `claude setup-token`):\n"
         "       export CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-xxx\n"
         "       # leave ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN unset: either one\n"
-        "       # switches the Claude CLI off subscription mode.",
-        file=sys.stderr,
+        "       # switches the Claude CLI off subscription mode."
     )
-    sys.exit(2)

@@ -1,16 +1,17 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Server argv as text: JSON-preserving tokenization, flag lookup, JSON normalization and removal."""
+"""Server argv as text: JSON-preserving tokenization, flag lookup and grouping, JSON normalization, removal, and
+whether a change keeps the flags a launch pins."""
 
 from __future__ import annotations
 
 import json
 import re
 import shlex
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar
 
 from hyperloom_common.coerce import to_str_list
 
@@ -340,6 +341,22 @@ def attention_dp_size(occurrences: list[tuple[str, str]]) -> int | None:
     return int(value)
 
 
+_PAIRED_SWITCH_PREFIXES = {"enable-": "disable-", "disable-": "enable-"}
+
+
+def negation_names(name: str) -> frozenset[str]:
+    """The canonical names of the other switches that set the setting the switch ``name`` sets: ``no-x`` for ``x`` and
+    ``x`` for ``no-x``, and, as vLLM pairs ``--enable-x`` with ``--disable-x``, the other half of that pair with and
+    without ``no-``."""
+    base = name.removeprefix("no-")
+    bases = {base} | {
+        paired + base.removeprefix(prefix)
+        for prefix, paired in _PAIRED_SWITCH_PREFIXES.items()
+        if base.startswith(prefix)
+    }
+    return frozenset({spelled for each in bases for spelled in (each, f"no-{each}")} - {name})
+
+
 def flag_occurrences(server_args: str | None) -> list[tuple[str, str]]:
     """Every flag a composed launch spells, in order, as ``(name, value)``; ``""`` for a bare flag.
 
@@ -404,6 +421,23 @@ def option_occurrences(words: Sequence[str], options: Collection[str]) -> list[O
     return found
 
 
+def flag_groups(tokens: Iterable[str]) -> list[tuple[str, tuple[str, ...]]]:
+    """``tokens`` as flag groups, in order: each flag as spelled, with the values that follow it.
+
+    Raises:
+        ValueError: When the tokens start with a value, which no flag owns.
+    """
+    groups: list[tuple[str, list[str]]] = []
+    for token in tokens:
+        if is_flag(token):
+            groups.append((token, []))
+        elif groups:
+            groups[-1][1].append(token)
+        else:
+            raise ValueError(f"a launch's args must start with a flag, got {token!r}")
+    return [(flag, tuple(values)) for flag, values in groups]
+
+
 def last_alias_value(occurrences: list[tuple[str, str]], aliases: frozenset[str]) -> str | None:
     """The value of the last flag spelling one argparse destination -- the one the engine keeps."""
     return next((value for name, value in reversed(occurrences) if name in aliases), None)
@@ -462,9 +496,232 @@ def normalize_argv(argv: Sequence[str]) -> tuple[str, ...]:
     return tuple(normalized)
 
 
+FlagGroup = tuple[str, tuple[str, ...]]
+"""A flag as spelled and the values that follow it, as :func:`flag_groups` gives them."""
+
+_ONE_LETTER_FLAG = re.compile(r"-[A-Za-z]")
+_ATTACHED_NUMBER = re.compile(r"(-[A-Za-z])(\d+)")
+_T = TypeVar("_T")
+
+
+def pin_key(flag: str) -> str:
+    """The name the pin rule reads ``flag`` by: its canonical name, but a one-letter flag as spelled, case included,
+    since the servers read the case (llama-server's ``-c`` sets the context size, ``-C`` a CPU mask)."""
+    return flag if _ONE_LETTER_FLAG.fullmatch(flag) else canonical_flag_name(flag)
+
+
+@dataclass(frozen=True)
+class PinDecision:
+    """How a sequence of flag groups decides one pinned group.
+
+    ``index`` is the position of the group that decides it, ``None`` when no group spells it; ``keeps`` says whether
+    that group serves the pin as given. ``removed_under`` holds the canonical names a removal names, or a later group
+    is filed under, to drop a copy of the pinned flag from a launch the way ``compose`` drops one.
+    """
+
+    index: int | None
+    keeps: bool
+    removed_under: frozenset[str]
+
+
+def decide_pin(pin: FlagGroup, groups: Sequence[FlagGroup], aliases: Collection[Collection[str]]) -> PinDecision:
+    """Which of ``groups`` decides the pinned group ``pin``, and whether it keeps it.
+
+    Each collection in ``aliases`` holds the spellings of one option the server takes, so the pin, and each negation of
+    a switch, is read under every spelling of its set (vLLM's ``-ep`` undoes ``--disable-expert-parallel``). The engine
+    applies the last copy of an option, and a switch and its negations
+    (:func:`negation_names`) spell one setting, so the last group naming the pin (or, for a switch, a negation) decides
+    it, and keeps it only when it is one of the pin's own spellings carrying exactly the pinned values. vLLM merges a
+    ``--<flag>.<key>`` group into ``--<flag>``'s JSON object over whatever the object says, so such a group anywhere
+    decides a pin on ``<flag>`` and breaks it.
+
+    The argparse servers also take an unambiguous strict prefix of a long option as that option, so a long group
+    whose name abbreviates one of the pin's long, undotted spellings (or, for a switch, their negations) may set it.
+    The rule cannot tell such a prefix from another option of the server that shares it, unless ``aliases`` spells
+    that option, so the abbreviation never keeps the pin: carrying other values it breaks it, carrying the pinned ones
+    it leaves the decision to the groups before it.
+
+    A one-letter spelling written with a number attached (``-O3``) is that spelling carrying the number, as argparse
+    and vLLM's ``-O`` read it.
+    """
+    flag, values = pin
+    names = _PinNames.of(flag, values, aliases)
+    groups = [_attached_number(group, names.known) for group in groups]
+    removed_under = frozenset(map(canonical_flag_name, names.own))
+    part = _last_index(groups, lambda group: names.part(group[0]))
+    if part is not None:
+        return PinDecision(part, False, removed_under)
+    last = _last_index(groups, lambda group: names.decides(group, values))
+    keeps = last is not None and pin_key(groups[last][0]) in names.own and groups[last][1] == values
+    return PinDecision(last, keeps, removed_under)
+
+
+def unset_pin_setter(flag: str, groups: Sequence[FlagGroup], aliases: Collection[Collection[str]]) -> int | None:
+    """The position of the last of ``groups`` that may set ``flag``, a long flag pinned unset; ``None`` when none does.
+
+    A pin unset holds no value, so every group :func:`decide_pin` reads as able to set the flag breaks it, whatever it
+    carries: a spelling of the flag under ``aliases``, a negation of it as a switch, a ``--<flag>.<key>`` group, an
+    abbreviation of any of them, and a one-letter spelling with a number attached.
+    """
+    names = _PinNames.of(flag, (), aliases)
+    return _last_index([_attached_number(group, names.known) for group in groups], lambda group: names.names(group[0]))
+
+
+@dataclass(frozen=True)
+class _PinNames:
+    """The names :func:`decide_pin` reads a pinned group under.
+
+    ``own`` holds the keys of the pin's spellings, ``negations`` those of the other switches that set it (none for a
+    pin with values), and ``known`` every spelling of the options the server is known to take, which is never an
+    abbreviation: a long one by its key, a short one as spelled, since ``--ep`` is no ``-ep``. ``options`` and ``negated_options`` hold the canonical names of the long, undotted spellings among
+    ``own`` and ``negations``, which an abbreviation may stand for.
+    """
+
+    own: frozenset[str]
+    negations: frozenset[str]
+    options: frozenset[str]
+    negated_options: frozenset[str]
+    known: frozenset[str]
+
+    @classmethod
+    def of(cls, flag: str, values: tuple[str, ...], aliases: Collection[Collection[str]]) -> _PinNames:
+        spellings = {flag} | _spellings_of(frozenset({pin_key(flag)}), aliases)
+        own = frozenset(map(pin_key, spellings))
+        options = frozenset(canonical_flag_name(s) for s in spellings if s.startswith("--") and "." not in s)
+        known = frozenset(pin_key(s) if s.startswith("--") else s for spelled in aliases for s in spelled)
+        if values:
+            return cls(own, frozenset(), options, frozenset(), known)
+        negated = frozenset(name for option in options for name in negation_names(option))
+        negations = frozenset(name for key in own for name in negation_names(key))
+        return cls(own, negations | set(map(pin_key, _spellings_of(negations, aliases))), options, negated, known)
+
+    def part(self, flag: str) -> bool:
+        """Whether ``flag`` sets one key of the pinned flag's JSON object (``--<flag>.<key>``), abbreviated or not."""
+        key = pin_key(flag)
+        if key.startswith(tuple(f"{name}." for name in self.own)):
+            return True
+        head, dot, _ = key.partition(".")
+        return bool(dot) and self._abbreviates(flag, head, self.options)
+
+    def decides(self, group: FlagGroup, values: tuple[str, ...]) -> bool:
+        """Whether ``group`` decides a pin carrying ``values``: a spelling of it or of a negation, or an abbreviation
+        of a negation, or an abbreviation of the pin carrying other values."""
+        flag, given = group
+        key = pin_key(flag)
+        if key in self.own or key in self.negations or self._abbreviates(flag, key, self.negated_options):
+            return True
+        return given != values and self._abbreviates(flag, key, self.options)
+
+    def names(self, flag: str) -> bool:
+        """Whether ``flag`` may set the pinned flag, whatever it carries: a spelling of it or of a negation, one key of
+        its JSON object, or an abbreviation of any of them."""
+        key = pin_key(flag)
+        if key in self.own or key in self.negations or self.part(flag):
+            return True
+        return self._abbreviates(flag, key, self.options | self.negated_options)
+
+    def _abbreviates(self, flag: str, name: str, options: frozenset[str]) -> bool:
+        """Whether the long ``flag``, named ``name``, is a strict prefix of one of ``options`` and no known option."""
+        unknown = flag.startswith("--") and name not in self.known
+        return unknown and any(option != name and option.startswith(name) for option in options)
+
+
+def _spellings_of(keys: frozenset[str], aliases: Collection[Collection[str]]) -> set[str]:
+    """Every spelling of each option in ``aliases`` that one of ``keys`` spells, read by :func:`pin_key`."""
+    return {spelling for spelled in aliases if keys.intersection(map(pin_key, spelled)) for spelling in spelled}
+
+
+def _attached_number(group: FlagGroup, known: frozenset[str]) -> FlagGroup:
+    """``group``, when it is a ``known`` one-letter spelling with a number attached (``-O3``), as that spelling
+    carrying the number.
+
+    Only a number, since the letter may begin another option of the server: llama-server's ``-ctk`` is no ``-c``.
+    """
+    flag, values = group
+    attached = _ATTACHED_NUMBER.fullmatch(flag)
+    return group if attached is None or attached[1] not in known else (attached[1], (attached[2], *values))
+
+
+def _last_index(items: Sequence[_T], matches: Callable[[_T], bool]) -> int | None:
+    """The position of the last of ``items`` that ``matches``; ``None`` when none does."""
+    return next((index for index in reversed(range(len(items))) if matches(items[index])), None)
+
+
+@dataclass(frozen=True)
+class PinBreak:
+    """A pin a change breaks: ``by`` is the group the change sets it with, ``None`` when it removes it. ``unset`` says
+    the pin holds the flag ``pin`` names unset, which only a group that sets it breaks."""
+
+    pin: tuple[str, ...]
+    by: tuple[str, ...] | None
+    unset: bool = False
+
+    def __str__(self) -> str:
+        change = f"removes {self.pin[0]}" if self.by is None else f"sets {shlex.join(self.by)}"
+        return f"{shlex.join(self.pin)} is pinned{' unset' if self.unset else ''}; the change {change}"
+
+
+def pin_touch(
+    pinned: Sequence[str],
+    unset: Sequence[str],
+    added: Sequence[str],
+    removed: Sequence[str],
+    aliases: Collection[Collection[str]],
+) -> PinBreak | None:
+    """The first pin that a change breaks: a group of ``pinned`` it sets to another value, negates or removes, else a
+    flag of ``unset`` (long flags pinned unset) it sets.
+
+    ``added`` is argv the change adds and ``removed`` its removal specs; each collection in ``aliases`` holds the
+    spellings of one option. :func:`decide_pin` reads the added groups, so a change that restates a pin keeps it even
+    when it also removes the flag. With no added group deciding it, the change breaks the pin when it removes the
+    flag, unscoped or scoped to the pinned values, or adds a group ``compose`` files under the same canonical name
+    (``-C`` beside a launch's ``-c``), which drops the launch's copy. :func:`unset_pin_setter` reads the added groups
+    for an unset pin, which a removal keeps.
+
+    Raises:
+        ValueError: When ``pinned`` or ``added`` starts with a value.
+    """
+    added_groups = flag_groups(normalize_argv(added))
+    removals = [
+        (canonical_flag_name(flag), None if value is None else normalize_argv((value,)))
+        for flag, value in parse_removal_specs(list(removed))
+    ]
+    for pin in flag_groups(normalize_argv(pinned)):
+        broken = _pin_break(pin, decide_pin(pin, added_groups, aliases), added_groups, removals)
+        if broken is not None:
+            return broken
+    for flag in unset:
+        index = unset_pin_setter(flag, added_groups, aliases)
+        if index is not None:
+            return PinBreak((flag,), (added_groups[index][0], *added_groups[index][1]), unset=True)
+    return None
+
+
+def _pin_break(
+    pin: FlagGroup,
+    decision: PinDecision,
+    added: Sequence[FlagGroup],
+    removals: Sequence[tuple[str, tuple[str, ...] | None]],
+) -> PinBreak | None:
+    """How a change breaks ``pin``, given the ``decision`` its ``added`` groups make; ``None`` when it keeps or
+    leaves it. ``removals`` are its removal specs, each a canonical name and the values it is scoped to."""
+    flag, values = pin
+    if decision.keeps:
+        return None
+    index = decision.index
+    if index is None:
+        index = _last_index([canonical_flag_name(group[0]) for group in added], decision.removed_under.__contains__)
+    if index is not None:
+        return PinBreak((flag, *values), (added[index][0], *added[index][1]))
+    removes = any(name in decision.removed_under and scope in (None, values) for name, scope in removals)
+    return PinBreak((flag, *values), None) if removes else None
+
+
 __all__ = [
     "DP_ATTENTION_SWITCH",
     "OptionOccurrence",
+    "PinBreak",
+    "PinDecision",
     "SGLANG_ATTENTION_DP_FLAGS",
     "SPECULATIVE_CONFIG_FLAG",
     "SPECULATIVE_CONFIG_KEY_PREFIX",
@@ -472,19 +729,25 @@ __all__ = [
     "attention_dp_size",
     "canonical_flag_name",
     "compact_json_server_args",
+    "decide_pin",
+    "flag_groups",
     "flag_occurrences",
     "is_flag",
     "is_flag_value",
     "json_object",
     "last_alias_value",
+    "negation_names",
     "normalize_argv",
     "option_occurrences",
     "parse_removal_specs",
+    "pin_key",
+    "pin_touch",
     "removal_option_names",
     "remove_server_args",
     "reserialize_json_blobs",
     "speculative_config",
     "split_args_preserving_json",
     "tokenize_server_args_preserving_json",
+    "unset_pin_setter",
     "without_speculative_config",
 ]

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom_multibranch.scheduling.peers import PeersUnavailable
@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from inference_suite.contracts import BaseLaunch
 
 #: The workload a base launch is resolved for, by the session's.
-_LAUNCH_WORKLOADS = {
+LAUNCH_WORKLOADS = {
     WorkloadKind.INFERENCEX: LaunchWorkload.FIXED,
     WorkloadKind.AGENTX: LaunchWorkload.AGENTX,
     WorkloadKind.SCRIPTABLE: LaunchWorkload.SCRIPTABLE,
@@ -89,26 +89,34 @@ def served_launch(frozen: FrozenBase, agent_launch: str) -> str:
     return agent_launch or str(frozen.path)
 
 
-def _session_launch(workload: Workload, reference_script: str, inferencex_commit: str) -> SessionLaunch:
+def asked_launch(model: str, kind: WorkloadKind, **fields: Any) -> SessionLaunch:
+    """What a session of ``kind`` serving ``model`` resolves its base for, ``fields`` the rest of the
+    :class:`~hyperloom.inference_optimizer.cli.base_launch.SessionLaunch`: the model where the session serves it from,
+    asked for by the name it was given when that is not the same."""
+
     from hyperloom.inference_optimizer.cli.base_launch import SessionLaunch
 
+    served = resolve_serving_model_path(model)
+    display = "" if served == model else model
+    return SessionLaunch(model=served, workload=LAUNCH_WORKLOADS[kind], model_display_name=display, **fields)
+
+
+def _session_launch(workload: Workload, reference_script: str, inferencex_commit: str) -> SessionLaunch:
     shape = workload.inferencex
-    served = resolve_serving_model_path(workload.model)
-    return SessionLaunch(
-        model=served,
+    return asked_launch(
+        workload.model,
+        workload.kind,
         framework=workload.framework,
         board=workload.gpu_type,
-        workload=_LAUNCH_WORKLOADS[workload.kind],
         concurrencies=(workload.conc,),
         gpus=workload.tp,
         tp=workload.tp,
         ep=workload.ep,
         isl=None if shape is None else shape.isl,
         osl=None if shape is None else shape.osl,
-        model_display_name="" if served == workload.model else workload.model,
         reference=reference_script,
         inferencex_commit=inferencex_commit,
     )
 
 
-__all__ = ["freeze_session_base", "served_launch"]
+__all__ = ["LAUNCH_WORKLOADS", "asked_launch", "freeze_session_base", "served_launch"]

@@ -29,7 +29,7 @@ rows:
       - --disable-prefill-cuda-graph
     env: {SGLANG_USE_AITER: "0"}
   - framework: sglang
-    gfx: [gfx1201]
+    gfx: [gfx1100, gfx1201]
     args:
       - --trust-remote-code
       - --mem-fraction-static

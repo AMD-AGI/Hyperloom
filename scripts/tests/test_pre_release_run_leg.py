@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.inference_optimizer.breakdown.stop_reasons import SUCCESS_STOP_REASONS
-from hyperloom.inference_optimizer.cli.preflight_env import _dotenv_not_private
+from hyperloom.common.preflight.preflight_env import _dotenv_not_private
 
 ROOT = Path(__file__).resolve().parents[2]
 PRE_RELEASE = ROOT / ".github/pre-release"

@@ -17,6 +17,7 @@ from hyperloom.inference_optimizer.breakdown.recorder.assembler import event_par
 from hyperloom.inference_optimizer.breakdown.recorder.sections import STACK_EVENT_SECTIONS
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 from hyperloom.inference_optimizer.session.session_binding import session_scope
+from hyperloom.orchestrator.actions.executors.candidate_builds import TreeBuild, TreeBuildStatus
 from hyperloom.orchestrator.actions.executors.patching._patch_snapshot import _git_commit_kept
 from hyperloom.orchestrator.kernel import controller_patch_integration as integration
 from hyperloom.orchestrator.kernel.campaign_baseline import RepoBaseline
@@ -206,6 +207,7 @@ async def _integrate(
     session_dir: Path,
     shared_state: SharedState,
     validator,
+    native=None,
     **options,
 ):
     """Integrate through the production KEEP recorder bound to *shared_state*.
@@ -223,6 +225,7 @@ async def _integrate(
             session_dir=session_dir,
             shared_state=shared_state,
             record_keep=coordinator.writeback.record_integrate_keep,
+            native=native,
         ),
         validator=validator,
         **options,
@@ -580,6 +583,78 @@ async def test_a_revert_unstages_a_patch_whose_commit_never_landed(tmp_path: Pat
     # The second patch was reached, so the first one's revert left no dirty index.
     assert calls == ["first", "second"]
     assert _git(repo, "status", "--porcelain") == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure, status", [("", "kept"), ("commit", "reverted_commit_failed")])
+async def test_controller_activates_a_measured_native_build_only_after_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str, status: str
+) -> None:
+    from hyperloom.orchestrator.kernel import request_handlers
+
+    repo, base = _repo(tmp_path)
+    target = repo / "first.py"
+    patches = tmp_path / "cycle" / "result" / "patches"
+    _publish(
+        patches,
+        repo,
+        base,
+        kernel_name="first",
+        kernel_path=target.name,
+        patch=_patch(repo, target.name, "VALUE = 2\n"),
+    )
+    if failure == "commit":
+        hook = repo / ".git" / "hooks" / "pre-commit"
+        hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+    previous_bin = tmp_path / "previous"
+    candidate_bin = tmp_path / "candidate"
+    for path in (previous_bin, candidate_bin):
+        path.mkdir()
+    current = tmp_path / "current"
+    current.symlink_to(previous_bin)
+    build = TreeBuild(TreeBuildStatus.BUILT, key="measured", bin=candidate_bin)
+    activated: list[TreeBuild] = []
+
+    class NativeBuilds:
+        checkout = repo
+
+        def build_tree(self, paths):
+            assert paths == [target.name]
+            assert target.read_text(encoding="utf-8") == "VALUE = 2\n"
+            assert current.resolve() == previous_bin
+            return build
+
+        def accept(self, candidate):
+            assert _git(repo, "rev-parse", "HEAD") != base
+            activated.append(candidate)
+            current.unlink()
+            current.symlink_to(candidate.bin)
+
+    async def measure(payload, *_args, **_kwargs):
+        assert payload["runtime_override"]["path_prefix"] == str(candidate_bin)
+        assert current.resolve() == previous_bin
+        assert _git(repo, "rev-parse", "HEAD") == base
+        return {"status": "ok", "decision": "KEEP", "base_tput": 100.0, "new_tput": 120.0, "gain_pct": 20.0}
+
+    monkeypatch.setattr(request_handlers, "_measure_applied_integration", measure)
+    session_dir = tmp_path / "session"
+    session_dir.mkdir()
+    state = _state(session_dir, repo)
+    state.framework = "llamacpp"
+    state.save(session_dir)
+    summary = await _integrate(
+        patches_root=patches, session_dir=session_dir, shared_state=state, validator=None, native=NativeBuilds()
+    )
+
+    (result,) = summary.results
+    assert result.status == status
+    assert activated == ([] if failure else [build])
+    assert current.resolve() == (previous_bin if failure else candidate_bin)
+    assert target.read_text(encoding="utf-8") == ("VALUE = 1\n" if failure else "VALUE = 2\n")
+    assert _git(repo, "rev-parse", "HEAD") == (base if failure else result.keep_commit)
+    assert _git(repo, "status", "--porcelain") == ""
+    assert len(state.optimization_stack) == (0 if failure else 1)
 
 
 @pytest.mark.asyncio
@@ -1277,7 +1352,7 @@ async def test_a_snapshot_worktree_patch_is_validated_and_kept_against_the_tree_
     )
     validated: list[dict] = []
 
-    async def _integrate_handler(payload, *, session_dir, preapplied_git_patch):
+    async def _integrate_handler(payload, *, session_dir, preapplied_git_patch, native):
         validated.append(payload)
         (served / "first.py").write_text((worktree / "first.py").read_text(encoding="utf-8"), encoding="utf-8")
         return {"status": "ok", "decision": "KEEP", "base_tput": 100.0, "new_tput": 120.0, "gain_pct": 20.0}

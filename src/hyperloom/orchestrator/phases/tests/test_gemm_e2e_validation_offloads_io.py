@@ -27,7 +27,7 @@ async def test_the_fused_moe_probe_and_the_coverage_replay_run_off_the_event_loo
     def _coverage(self, tuner_name, envs):
         threads.setdefault("coverage_replay", []).append(threading.get_ident())
 
-    async def _integrate(payload, *, session_dir):
+    async def _integrate(payload, *, session_dir, native=None):
         return {"decision": "REVERT", "new_tput": 90.0, "gain_pct": -10.0}
 
     monkeypatch.setattr(KernelPhase, "_runtime_uses_aiter_fused_moe", _probe)

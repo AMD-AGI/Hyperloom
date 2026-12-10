@@ -15,9 +15,21 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Mapping, Protocol
 
-__all__ = ["CandidateBuilds", "TreeBuild", "TreeBuildStatus"]
+__all__ = [
+    "NATIVE_BUILD_INFRA_CLASS",
+    "NATIVE_COMPILE_ERROR_CLASS",
+    "CandidateBuilds",
+    "TreeBuild",
+    "TreeBuildStatus",
+    "served_by",
+]
+
+#: Error class of a candidate whose tree did not build: the candidate's failure, reverted without a bench.
+NATIVE_COMPILE_ERROR_CLASS = "native_compile_error"
+#: Error class of a build the machine failed: no verdict on the candidate.
+NATIVE_BUILD_INFRA_CLASS = "native_build_infra"
 
 
 class TreeBuildStatus(Enum):
@@ -54,3 +66,8 @@ class CandidateBuilds(Protocol):
 
     def accept(self, build: TreeBuild) -> None:
         """Make ``build`` the one every later round of the session runs."""
+
+
+def served_by(runtime_override: Mapping[str, Any] | None, build: TreeBuild) -> dict[str, Any]:
+    """``runtime_override`` with the server taken from ``build``, first on the launch's ``PATH``."""
+    return {**(runtime_override or {}), "path_prefix": str(build.bin)}

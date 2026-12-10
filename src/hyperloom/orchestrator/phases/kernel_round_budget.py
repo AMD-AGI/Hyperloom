@@ -6,10 +6,13 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..actions.stop_attribution import PHASE_TIME_EXHAUSTED_CLASS, STOPPED_BY_THE_RUN, StoppedByTheRun
 from . import machine_state as _phase_state
+
+if TYPE_CHECKING:
+    from ..actions.executors.candidate_builds import CandidateBuilds
 
 
 def measurement_round_sec(state: Any) -> float:
@@ -63,11 +66,13 @@ def controller_round_stop(state: Any, rounds_run: int) -> StoppedByTheRun | None
     return None if rounds_run == 0 else round_stop(state)
 
 
-async def integrate_within_phase(payload: dict[str, Any], *, state: Any, session_dir: Path) -> dict[str, Any]:
+async def integrate_within_phase(
+    payload: dict[str, Any], *, state: Any, session_dir: Path, native: CandidateBuilds | None
+) -> dict[str, Any]:
     """Run one integrate round, or report it never started when the KERNEL budget cannot fit another round."""
     from ..kernel.request_handlers import integrate_handler
 
     stop = round_stop(state)
     if stop is not None:
         return {"status": "skipped", "error_class": stop.error_class, "error": stop.never_started}
-    return await integrate_handler(payload, session_dir=session_dir)
+    return await integrate_handler(payload, session_dir=session_dir, native=native)

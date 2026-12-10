@@ -13,7 +13,7 @@ from kernelforge.config import Config
 from kernelforge.workflows.forge_loop.bootstrap import run as forge_loop_run
 from kernelforge.workflows.forge_loop.iteration.iteration_types import IterationConfig
 from kernelforge.knowledge.pr_knowledge.context import PrReferenceQuery
-from kernelforge.knowledge.pr_knowledge.references import PRRefsResult, refs_dir
+from kernelforge.knowledge.pr_knowledge.references import PRRefsResult
 from kernelforge.knowledge.pr_knowledge.search import PRReference
 from kernelforge.workflows.forge_loop.bootstrap.pr_references import (
     _collect_pr_references,
@@ -223,29 +223,3 @@ def test_an_unexpected_failure_is_not_swallowed(monkeypatch, tmp_path):
             ),
             1.0,
         )
-
-
-def test_the_caller_has_the_result_before_provenance_is_written(tmp_path):
-    provenance = refs_dir(str(tmp_path)) / "provenance.json"
-    provenance_at_publication = []
-    run = SimpleNamespace(
-        deadline=SimpleNamespace(remaining=lambda reserve: 0.0),
-        usage=SimpleNamespace(totals=dict),
-        tracker=None,
-        request=SimpleNamespace(
-            artifacts=SimpleNamespace(result_json=""),
-            campaign=SimpleNamespace(workspace_dir=str(tmp_path)),
-        ),
-        iter_config=SimpleNamespace(pr_reference_labels=("ROCm/aiter#1",)),
-        publish_result=lambda _result: provenance_at_publication.append(provenance.exists()),
-    )
-    loop_runner = SimpleNamespace(_checkpoint_llm_usage=lambda: None, experiment=None)
-    reporter = SimpleNamespace(
-        publish_final_best=lambda llm_summary: {},
-        build_result=lambda kb_experience: {"best_iteration": 1, "experiment_id": "exp-1"},
-    )
-
-    forge_loop_run._publish(run, loop_runner, reporter)
-
-    assert provenance_at_publication == [False]
-    assert provenance.exists()

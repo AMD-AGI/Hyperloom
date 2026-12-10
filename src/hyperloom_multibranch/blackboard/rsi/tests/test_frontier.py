@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import dataclasses
-import json
 from pathlib import Path
 
 import pytest
@@ -37,7 +36,6 @@ from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.blackboard.rsi.archive import longest_root_test_seconds
 from hyperloom_multibranch.blackboard.rsi.frontier import (
     CANDIDATE_COMPONENT,
-    FRONTIER_LOG_FORMAT,
     FRONTIER_V1_LABEL,
     MERGED_COMPONENT,
     MERGED_GAIN_COMPONENT,
@@ -455,15 +453,6 @@ def test_the_window_holds_four_of_the_longest_root_tests_when_that_is_longer(sna
     assert paced(POLICY, 300.0) == POLICY and paced(POLICY, None) == POLICY
 
 
-def test_a_baseline_read_from_the_prelude_childs_run_paces_the_window_by_that_run(snapshot: BlackboardSnapshot) -> None:
-    assert snapshot.baseline is not None
-    child_run = dataclasses.replace(snapshot.baseline, request_ids=(), source="prelude-child:r1", wall_seconds=5288.0)
-
-    longest = longest_root_test_seconds(dataclasses.replace(snapshot, baselines=(child_run,)))
-
-    assert longest == 5288.0 and paced(POLICY, longest).window_seconds == 4 * 5288.0
-
-
 def test_the_headroom_caps_the_score_and_observation_keeps_a_floor(snapshot: BlackboardSnapshot) -> None:
     tight = dataclasses.replace(snapshot, profile=profile(roofline_ceiling={METRIC: 1050.0}))
     capped = _scores(tight)["s1"]
@@ -540,28 +529,6 @@ async def test_the_scoring_is_the_blackboards_progress_query(tmp_path: Path) -> 
     assert played["s1"].frontier is not None and STALLED_COMPONENT in played["s1"].frontier.components
 
 
-async def test_with_a_log_every_round_that_scored_a_branch_is_appended(tmp_path: Path) -> None:
-    blackboard = await scripted_session(tmp_path / "blackboard", FakeClock())
-    path = tmp_path / "session" / "frontier.jsonl"
-    policy = FrontierPolicy.for_budget(METRIC, 2 * 3600.0)
-    scoring = FrontierScoring(blackboard, policy, log=path)
-
-    await scoring.progress()
-    await scoring.progress()
-    lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-
-    assert len(lines) == 2 and lines[0]["at"] < lines[1]["at"]
-    first = lines[0]
-    assert (first["format"], first["metric"], first["window_seconds"]) == (FRONTIER_LOG_FORMAT, METRIC, 900.0)
-    assert first["new_branch_floor_pct"] == policy.new_branch_floor_pct
-    assert first["t_s"] > 0
-    assert [row["branch"] for row in first["branches"]] == ["s1"]
-    s1 = first["branches"][0]
-    assert (s1["tests"], s1["commits"], s1["head_value"]) == (2, 1, {METRIC: 1040.0})
-    assert s1["frontier"]["expected_gain_pct"] == pytest.approx(4.0) and s1["frontier"]["basis"] == "trend"
-    assert first["scorer"] == s1["frontier"]["scorer"] == FRONTIER_V1_LABEL
-
-
 def test_the_envelope_floors_a_young_branchs_own_trend_lifts_it_to_a_pending_gain_and_caps_it() -> None:
     young, settled = branch("s9", []), branch("s9", [], ended_times=(0.0,) * SETTLED_TESTS)
 
@@ -576,13 +543,3 @@ def test_the_envelope_floors_a_young_branchs_own_trend_lifts_it_to_a_pending_gai
     assert capped.components == {"pending_pct": 1.0, "headroom_pct": 2.0}
     assert (lifted.expected_gain_pct, lifted.basis) == (1.0, FrontierBasis.PENDING)
     assert score_at(settled, 60.0, POLICY).scorer == FRONTIER_V1_LABEL
-
-
-async def test_a_round_that_scored_nothing_writes_no_line(tmp_path: Path) -> None:
-    blackboard = await scripted_session(tmp_path / "blackboard", FakeClock())
-    path = tmp_path / "frontier.jsonl"
-    unmeasured = FrontierPolicy("a metric the baseline never recorded")
-
-    await FrontierScoring(blackboard, unmeasured, log=path).progress()
-
-    assert not path.exists()
