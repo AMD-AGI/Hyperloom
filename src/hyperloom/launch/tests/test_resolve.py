@@ -16,7 +16,7 @@ import pytest
 import inference_suite
 from hyperloom.launch import resolve
 from hyperloom.launch.resolve import BaseLaunchUnresolved, SessionLaunch, resolve_server_base
-from hyperloom.launch.tests._sources import record_fetches, snapshot
+from hyperloom.launch.tests.recorded_sources import record_fetches, snapshot
 from hyperloom_common.gpu_card import SESSION_CARD_ENV, GpuCard
 from inference_suite.contracts import Redacted, SourceKind, Workload
 from inference_suite.recipe.resolve import UnreadSource

@@ -444,21 +444,25 @@ multi-branch session's `MB-toolbox`). Before, it was the `base_launch_digest`
 field of that directory's `state.json`, so reading a multi-branch session's base
 loaded the optimize Coordinator's state. A `base_launch.json` that is not the
 base the digest names, or that is gone, is refused with the same message as
-before. Freezing a base no longer creates or rewrites `state.json`; a
-`hyperloom optimize` session still records `base_launch_digest` there, as a
-copy.
+before. Freezing a base no longer creates or rewrites `state.json`: a
+multi-branch session's `MB-toolbox` holds no `state.json` and no
+`retest_view.json` any more, and a `hyperloom optimize` session still records
+`base_launch_digest` in its own, as a copy.
 
 A session an earlier release wrote has no `base_launch.digest`, and this
 release does not read the digest from its `state.json`. `optimize
 --resume-from`, `recover`, `run --resume` and `final-only` already refuse such
 a session when they admit it
 ([finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading)).
+`optimize --resume-from` now also checks the frozen base as it admits a
+session, so one whose `base_launch.json` is not the base it recorded exits 2
+there instead of failing at its first round.
 A concurrency sweep over one that finished under the earlier release, which
 was not refused before, now is, before any point is measured:
 `hyperloom-multibranch conc-sweep` refuses the sweep, naming the reason:
 
 ```text
-<session>/MB-toolbox/base_launch.json has digest sha256:… but the session recorded (none) in base_launch.digest: another Hyperloom release wrote this session, or the file was removed. A session is continued only by the release that wrote it: finish it under that release, or start a new one
+<session>/MB-toolbox/base_launch.json has digest sha256:… but the session recorded (none) in base_launch.digest: another Hyperloom release or tree wrote this session, or the file was removed. A session is continued only by the tree that wrote it: finish it under that tree, or start a new one
 ```
 
 Sweep such a session under the release that wrote it.

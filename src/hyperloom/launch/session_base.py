@@ -206,8 +206,8 @@ def frozen_base(session: Path) -> FrozenBase | None:
     if base is not None and not recorded:
         raise BaseLaunchMismatch(
             f"{base_launch_path(session)} has digest {found} but the session recorded (none) in "
-            f"{BASE_LAUNCH_DIGEST_FILE}: another Hyperloom release wrote this session, or the file was removed. A "
-            "session is continued only by the release that wrote it: finish it under that release, or start a new one"
+            f"{BASE_LAUNCH_DIGEST_FILE}: another Hyperloom release or tree wrote this session, or the file was removed. A "
+            "session is continued only by the tree that wrote it: finish it under that tree, or start a new one"
         )
     if found != recorded:
         raise BaseLaunchMismatch(
@@ -235,9 +235,10 @@ def freeze_base(session: Path, base: BaseLaunch) -> FrozenBase:
     path = base_launch_path(session)
     document = base.to_document()
     digest = base.digest()
-    # shared: a later leg of the session may be another account
-    atomic_write_json(path, document, options=shared_options(document))
+    # shared: a later leg of the session may be another account; the digest first, so a freeze cut short leaves a
+    # recorded base with no file rather than a file the session never recorded
     atomic_write_text(Path(session) / BASE_LAUNCH_DIGEST_FILE, f"{digest}\n", options=shared_options(digest))
+    atomic_write_json(path, document, options=shared_options(document))
     return FrozenBase(path, base)
 
 

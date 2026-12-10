@@ -535,7 +535,7 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   CLOSE writes `session_breakdown.json`. The id follows the leg that runs: a `run --resume` or a `final-only` given
   `CLAW_SESSION_ID` writes that id to the manifest and the breakdown, as the LLM attribution header carries it, and
   logs the old and the new id when it changes; a leg given none keeps the recorded id. The manifest is the one record
-  of the id: the toolbox's `state.json` and `retest_view.json` do not carry it.
+  of the id.
 - **Deadline:** the session's deadline moves by its downtime, the time between the last decision the earlier run
   recorded and the resume, and by `--extend-hours N` when it is given: N more hours, a positive number. The new
   deadline is written to the manifest and recorded as a `resume` phase in `MB-decisions.jsonl` with `ended`,

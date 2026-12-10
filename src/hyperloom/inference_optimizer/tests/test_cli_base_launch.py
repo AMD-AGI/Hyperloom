@@ -26,7 +26,7 @@ from hyperloom.inference_optimizer.cli.parser import _build_parser
 from hyperloom.frameworks.framework_paths import OPERATOR_SCRIPTS_DIR_ENV
 from hyperloom.launch import resolve
 from hyperloom.launch.session_base import BASE_LAUNCH_FILE, FrozenBase, frozen_base, read_base_launch
-from hyperloom.launch.tests._sources import record_fetches, snapshot
+from hyperloom.launch.tests.recorded_sources import record_fetches, snapshot
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 from hyperloom.orchestrator.policy import gate as policy
 from hyperloom.orchestrator.state.shared_state import SharedState

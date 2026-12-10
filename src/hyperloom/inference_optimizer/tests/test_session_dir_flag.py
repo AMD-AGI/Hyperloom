@@ -18,6 +18,10 @@ from hyperloom.inference_optimizer.cli import session_resume
 from hyperloom.inference_optimizer.cli.parser import _build_parser
 from hyperloom.inference_optimizer.session import paths
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR, ENV_USER_DATA_PATH
+from hyperloom.inference_optimizer.session.manifest import manifest_path
+from hyperloom.launch.session_base import BASE_LAUNCH_DIGEST_FILE
+from hyperloom.launch.tests._session_base import freeze_session_base
+from hyperloom.orchestrator.state.shared_state import SharedState
 
 
 _SRC = str(Path(paths.__file__).parents[3])
@@ -98,6 +102,37 @@ def test_resume_refuses_a_session_dir_flag(workspace, capsys):
         session_resume._open_resumed_session(args)
     assert raised.value.code == 2
     assert "cannot be combined with --resume-from" in capsys.readouterr().err
+
+
+def _resumable(workspace, monkeypatch) -> argparse.Namespace:
+    """A session ``--resume-from`` admits: its manifest, its state and a frozen base."""
+    session = workspace / "m" / "s"
+    session.mkdir(parents=True)
+    manifest_path(session).write_text("{}", encoding="utf-8")
+    SharedState(session_id="s").save(session)
+    freeze_session_base(session)
+    monkeypatch.setattr(session_resume, "_persist_install_event", lambda *_: None)
+    return argparse.Namespace(resume_from=str(session), session_dir=None)
+
+
+def test_resume_admits_a_session_whose_frozen_base_is_the_one_it_recorded(workspace, monkeypatch):
+    args = _resumable(workspace, monkeypatch)
+
+    started = session_resume._open_resumed_session(args)
+
+    started.session_lock.release()
+    assert started.session_dir == Path(args.resume_from)
+
+
+def test_resume_refuses_a_session_another_tree_wrote_before_anything_runs(workspace, monkeypatch, capsys):
+    args = _resumable(workspace, monkeypatch)
+    (Path(args.resume_from) / BASE_LAUNCH_DIGEST_FILE).unlink()  # as a tree that kept the digest in state.json
+
+    with pytest.raises(SystemExit) as raised:
+        session_resume._open_resumed_session(args)
+
+    assert raised.value.code == 2
+    assert "another Hyperloom release or tree wrote this session" in capsys.readouterr().err
 
 
 def _mode(path):

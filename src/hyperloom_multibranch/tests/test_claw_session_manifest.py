@@ -4,8 +4,7 @@
 """A session records the Claw session that hosts it in ``MB-manifest.json`` as it starts, so a collector of running
 sessions can tell whose a directory is before CLOSE; a run Claw did not host records none. The id follows the leg that
 runs: a ``run --resume`` or ``final-only`` writes the id it is given to the manifest and the breakdown, and one given
-none keeps the recorded id. The manifest is the one record of the id: the toolbox's ``state.json`` and
-``retest_view.json`` do not carry it."""
+none keeps the recorded id. The manifest is the one record of the id."""
 
 from __future__ import annotations
 
@@ -18,7 +17,6 @@ import pytest
 
 from hyperloom.measure.tests.bundle_factory import base_launch
 from hyperloom.launch.session_base import freeze_base, frozen_base
-from hyperloom.orchestrator.state.retest_view import RETEST_VIEW
 from hyperloom_multibranch.blackboard.knowledge.breakdown import (
     FILENAME,
     SESSION_VARIABLES,
@@ -190,15 +188,6 @@ def test_the_leg_rule_takes_the_given_claw_session_else_the_recorded_one(
     assert leg_claw_session_id(recorded, {CLAW: "  "}) == recorded
 
 
-def _toolbox_claw_sessions(stage: Stage) -> set[object]:
-    """The Claw sessions the toolbox's ``state.json`` and ``retest_view.json`` in ``stage``'s directory name, where a
-    test wrote them."""
-
-    toolbox = stage.layout.toolbox
-    written = [path for path in (toolbox / "state.json", toolbox / RETEST_VIEW) if path.is_file()]
-    return {json.loads(path.read_text())["claw_session_id"] for path in written}
-
-
 def _freeze_base(setup: PeerSetup) -> None:
     """Freeze the session's base as the local peers do on every leg (:func:`freeze_session_base`), its launch record
     written first so that nothing is resolved."""
@@ -235,7 +224,6 @@ async def test_a_leg_refused_after_the_base_freeze_and_a_later_final_only_leave_
 
     assert read_manifest(stage.layout.manifest).claw_session_id == "claw-first"
     assert _breakdown_claw_session(stage) == "claw-first"
-    assert _toolbox_claw_sessions(stage) <= {""}
     (stage.layout.reports / FILENAME).unlink()
     _given(monkeypatch, "claw-other")
     closing = _recovery(stage, persisted.settings)
@@ -252,5 +240,4 @@ async def test_a_leg_refused_after_the_base_freeze_and_a_later_final_only_leave_
 
     assert read_manifest(stage.layout.manifest).claw_session_id == "claw-other"
     assert _breakdown_claw_session(stage) == "claw-other"
-    assert _toolbox_claw_sessions(stage) <= {""}
     assert "changes from claw-first to claw-other" in caplog.text

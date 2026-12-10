@@ -16,8 +16,10 @@ from typing import TYPE_CHECKING, Any
 from hyperloom_common import gpu_card
 from hyperloom.common.launch_info import LaunchInfo, emit_launch_info
 from hyperloom.common.model_paths import resolve_serving_model_path
+from hyperloom.launch.session_base import BaseLaunchMismatch, frozen_base
 
 from hyperloom.model_facts.model_config_utils import summarize_model_config
+from inference_suite.contracts import BaseLaunchError
 from ..session.manifest import load_manifest
 from .bootstrap import (
     _begin_resume_leg,
@@ -248,7 +250,8 @@ def _reexport_session_environment(
 
 
 def _open_resumed_session(args: argparse.Namespace) -> _SessionStart:
-    """Lock the session ``--resume-from`` names, refusing a directory that is not a resumable session.
+    """Lock the session ``--resume-from`` names, refusing a directory that is not a resumable session, one whose
+    frozen base is not the base it recorded included (a session another tree wrote records none this one reads).
 
     ``--resume-from`` names a subdirectory under the workspace root; USER_DATA_PATH itself stays where it is.
     """
@@ -298,6 +301,11 @@ def _open_resumed_session(args: argparse.Namespace) -> _SessionStart:
             "(manifest exists but Coordinator never wrote SharedState)",
             file=sys.stderr,
         )
+        sys.exit(2)
+    try:
+        frozen_base(session_dir)
+    except (BaseLaunchMismatch, BaseLaunchError) as exc:
+        print(f"ERROR: --resume-from failed: {exc}", file=sys.stderr)
         sys.exit(2)
     return _SessionStart(session_dir=session_dir, session_lock=session_lock, manifest=manifest)
 
