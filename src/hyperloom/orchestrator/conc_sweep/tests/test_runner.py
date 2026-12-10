@@ -16,6 +16,7 @@ import pytest
 from hyperloom.orchestrator.conc_sweep import points, runner
 from hyperloom.rounds.cancel_channel import CancelScope, use_cancel_scope
 from hyperloom.rounds.grid.grid_runner import GridVariant, VariantResult
+from hyperloom.rounds.workload.workload_envs import MaterializeOptions, WorkloadShape
 from hyperloom.orchestrator.state import base_launch as state_base_launch
 from hyperloom.orchestrator.state.shared_state import SharedState
 from inference_suite.contracts.base_launch import SourceKind, SourcePointLaunch
@@ -76,6 +77,7 @@ def grid(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """The rounds the sweep runs and the rounds told to fail, with its base and a held-server framework patched in."""
     calls: list[dict[str, Any]] = []
     failing: set[str] = set()
+    shapes: list[WorkloadShape] = []
 
     async def run_grid(*, grid: SimpleNamespace[GridVariant], launch: Any, **_: Any) -> list[VariantResult]:
         (variant,) = grid
@@ -91,7 +93,8 @@ def grid(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         )
         return [_result(variant, status="failed" if variant.name in failing else "succeeded")]
 
-    def materialize(src: Path, out_dir: Path, **_: Any) -> Path:
+    def materialize(src: Path, out_dir: Path, *, options: MaterializeOptions, **_: Any) -> Path:
+        shapes.append(options.shape)
         out_dir.mkdir(parents=True, exist_ok=True)
         out = out_dir / "conc_sweep_base.with_envs.yaml"
         out.write_text(Path(src).read_text())
@@ -104,7 +107,7 @@ def grid(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     frozen = SimpleNamespace(launch=_base(SourceKind.INFERENCEX, (4, 8, 32)))
     monkeypatch.setattr(runner, "frozen_base", lambda _: frozen)
     monkeypatch.setattr(state_base_launch, "frozen_base", lambda _: frozen)
-    return SimpleNamespace(calls=calls, failing=failing)
+    return SimpleNamespace(calls=calls, failing=failing, shapes=shapes)
 
 
 def _summary(session_dir: Path) -> dict[str, Any]:
@@ -173,6 +176,17 @@ def test_each_arm_runs_the_session_conc_first_then_low_to_high_on_one_held_serve
     assert payload["concs_source"] == points.SOURCE_INFERENCEX
     rows = (session_dir / "reports" / "conc_sweep_raw.csv").read_text().splitlines()
     assert len(rows) == 1 + 8
+
+
+def test_the_sweep_renders_its_base_at_the_shape_the_session_recorded(
+    session_dir: Path, grid: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(session_dir))
+    _state(session_dir)
+
+    asyncio.run(runner.run_conc_sweep(session_dir))
+
+    assert set(grid.shapes) == {WorkloadShape(tp=8, conc=16, isl=1024, osl=1024)}
 
 
 @pytest.mark.parametrize("workload", ["agentx", "dataset"])

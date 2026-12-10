@@ -203,14 +203,20 @@ MAIN_FLOW_RUNTIME = (
     "hyperloom.orchestrator.kernel.patch_conflict_merge",
     "hyperloom.inference_optimizer.cli",
 )
-#: The round library is main-flow runtime too, but for the two modules that say how a round is stopped and why.
+#: The round library is main-flow runtime too, but for the modules that say how a round is stopped and why and the
+#: server-log readers a specialist prompt takes its rule names from; none of them holds process state.
 ROUND_LIBRARY = "hyperloom.rounds."
-ROUND_STOP_MODULES = ("hyperloom.rounds.cancel_channel", "hyperloom.rounds.stop_attribution")
+ROUND_STATELESS_MODULES = (
+    "hyperloom.rounds.cancel_channel",
+    "hyperloom.rounds.stop_attribution",
+    "hyperloom.rounds.runtime_findings",
+    "hyperloom.rounds.aiter_shape_lookups",
+)
 IMPORT_PROBE = (
     "import sys, hyperloom_multibranch.cli, hyperloom_multibranch.scheduling.lifecycle, "
     "hyperloom_multibranch.scheduling.exports; "
     f"print([m for m in sys.modules if m.startswith({MAIN_FLOW_RUNTIME!r})"
-    f" or m.startswith({ROUND_LIBRARY!r}) and m not in {ROUND_STOP_MODULES!r}])"
+    f" or m.startswith({ROUND_LIBRARY!r}) and m not in {ROUND_STATELESS_MODULES!r}])"
 )
 
 

@@ -96,7 +96,7 @@ def _materialize_envs(
     extra_server_args: str = "",
     extra_envs: dict | None = None,
     runner_type: str | None = None,
-    shape: WorkloadShape | None = None,
+    shape: WorkloadShape = WorkloadShape(),
 ) -> dict:
     """Render a YAML via the production choke point and return its envs map."""
     base = tmp_path / "base.yaml"

@@ -48,6 +48,7 @@ from hyperloom.rounds.failure_evidence import (
     FAILURE_STAGE_WARMUP,
     tail_excerpt,
 )
+from ...state.workload_shape import session_workload_shape
 from ...state.shared_state import (
     first_positive_tput,
     resolve_anchor_with_drift,
@@ -171,7 +172,9 @@ def _materialized_round_config(
                 gpu_type=target.gpu_type or None,
                 benchmark_script=target.benchmark_script or None,
             ),
-            options=MaterializeOptions(out_name="explore_base.with_envs.yaml", grading=grading),
+            options=MaterializeOptions(
+                shape=session_workload_shape(), out_name="explore_base.with_envs.yaml", grading=grading
+            ),
         )
     except FrameworkScriptMismatchError as exc:
         raise _RoundRefused("framework_script_mismatch", str(exc)) from exc

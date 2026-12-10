@@ -36,7 +36,7 @@ from hyperloom.measure.points import default_canonical
 from hyperloom.measure.profile_traces import PROFILE_DIR
 from hyperloom.measure.spec import DEFAULT_MAX_TOTAL_BYTES
 from hyperloom.measure.tests._recipes import IMAGE, git_patch, put_patch, recipe_with
-from hyperloom.rounds.workload.workload_envs import default_baseline_config
+from hyperloom.rounds.workload.workload_envs import WorkloadShape, default_baseline_config
 from hyperloom_multibranch.contracts.blackboard import Role, Writer
 from hyperloom_multibranch.contracts.blackboard.records import ToolResultPointer
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
@@ -109,6 +109,7 @@ def _toolbox(
         primary_concurrency=primary,
         config_path=config_path or default_baseline_config(),
         model_path=MODEL,
+        shape=WorkloadShape(),
         **materialize,
     )
     blackboard = LocalBlackboard(root / "blackboard", Writer(Role.TOOLBOX, "toolbox"))

@@ -26,8 +26,10 @@ from hyperloom.inference_optimizer import model_config_utils
 from hyperloom.inference_optimizer.grid_server_args import remove_moe_runner_backend_arg
 from hyperloom.orchestrator.actions.executors.baseline import BaselineExecutor
 from hyperloom.rounds.workload.workload_envs import (
-    materialize_config_with_envs,
     LaunchLayer,
+    materialize_config_with_envs,
+    MaterializeOptions,
+    WorkloadShape,
 )
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, publish_card
 
@@ -242,6 +244,7 @@ def _materialize_envs(
         base,
         out,
         launch=LaunchLayer(extra_server_args=extra_server_args),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     return yaml.safe_load(materialized.read_text())["benchmark"]["envs"]
 

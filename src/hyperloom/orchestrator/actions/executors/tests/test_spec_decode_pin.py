@@ -21,6 +21,8 @@ from hyperloom.rounds.workload.workload_envs import (
     BenchmarkTarget,
     LaunchLayer,
     materialize_benchmark_config,
+    MaterializeOptions,
+    WorkloadShape,
 )
 from hyperloom.common.failure_signature import SERVE_FLAG
 from hyperloom.rounds.spec_decode_pin import (
@@ -563,7 +565,9 @@ def _native_recipe(
         ),
         encoding="utf-8",
     )
-    config = materialize_benchmark_config(source, tmp_path / "recipe")
+    config = materialize_benchmark_config(
+        source, tmp_path / "recipe", options=MaterializeOptions(shape=WorkloadShape())
+    )
     argv = NATIVE_PREFIX + list(recipe_args or [])
     persist_launch_evidence(native_receipt(config, argv, dict(recipe_envs or {})), slot=config.parent)
     return config
@@ -603,7 +607,10 @@ def test_resolving_the_session_launch_may_restate_the_recipes_draft(tmp_path):
     """Materializing the accepted launch admits it as it is; only a candidate composed on top is measured."""
     config = _native_recipe(tmp_path, DSPARK_RECIPE_ARGS, SGLANG_SYNTHETIC_ENV)
     resolved = materialize_benchmark_config(
-        config, tmp_path / "accepted", launch=LaunchLayer(extra_server_args="--speculative-num-draft-tokens 6")
+        config,
+        tmp_path / "accepted",
+        launch=LaunchLayer(extra_server_args="--speculative-num-draft-tokens 6"),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     launch = yaml.safe_load(resolved.read_text(encoding="utf-8"))["benchmark"]["agentx"]["launch_overrides"]
     assert launch["append_args"] == ["--speculative-num-draft-tokens", "6"]

@@ -23,6 +23,8 @@ from hyperloom.rounds.workload.workload_envs import (
     BenchmarkTarget,
     LaunchLayer,
     materialize_config_with_envs,
+    MaterializeOptions,
+    WorkloadShape,
 )
 from hyperloom.orchestrator.state.tests._session_base import freeze_base
 from inference_suite import LaunchQuery, SourceSnapshot, resolve_base
@@ -246,7 +248,12 @@ def test_a_prompt_dataset_the_operator_exports_reaches_the_materialized_point(tm
     monkeypatch.setenv("DATASET_PATH", "/data/prompts.jsonl")
     source = tmp_path / "recipe.yaml"
     source.write_text(yaml.safe_dump(_point("sglang")), encoding="utf-8")
-    point = materialize_config_with_envs(source, tmp_path / "point", target=BenchmarkTarget(model_path=_MODEL))
+    point = materialize_config_with_envs(
+        source,
+        tmp_path / "point",
+        target=BenchmarkTarget(model_path=_MODEL),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
 
     config = suite_config(yaml.safe_load(point.read_text(encoding="utf-8")), base, _settings())
     assert config.fixed.dataset == PromptDataset("/data/prompts.jsonl")
@@ -588,7 +595,12 @@ def test_a_point_of_a_session_whose_base_occupies_more_cards_than_its_tp_is_pinn
     source = tmp_path / "recipe.yaml"
     source.write_text(yaml.safe_dump(recipe), encoding="utf-8")
 
-    point = materialize_config_with_envs(source, tmp_path / "point", target=BenchmarkTarget(model_path=_MODEL))
+    point = materialize_config_with_envs(
+        source,
+        tmp_path / "point",
+        target=BenchmarkTarget(model_path=_MODEL),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
     envs = yaml.safe_load(point.read_text(encoding="utf-8"))["benchmark"]["envs"]
 
     assert (envs["TP"], envs["ROCR_VISIBLE_DEVICES"]) == (2, "0,1,2,3")
@@ -606,6 +618,10 @@ def _materialized_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layer:
     source = tmp_path / "recipe.yaml"
     source.write_text(yaml.safe_dump(recipe), encoding="utf-8")
     point = materialize_config_with_envs(
-        source, tmp_path / "point", launch=layer, target=BenchmarkTarget(model_path=_MODEL)
+        source,
+        tmp_path / "point",
+        launch=layer,
+        target=BenchmarkTarget(model_path=_MODEL),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     return _launch(suite_config(yaml.safe_load(point.read_text(encoding="utf-8")), base, _settings()), base)

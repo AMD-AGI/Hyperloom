@@ -15,9 +15,11 @@ import yaml
 from hyperloom_common.gpu_card import SESSION_CARD_ENV, GpuCard
 from hyperloom.inference_optimizer.model_config_utils import _fp8_is_per_channel_per_token
 from hyperloom.rounds.workload.workload_envs import (
-    materialize_config_with_envs,
     BenchmarkTarget,
     LaunchLayer,
+    materialize_config_with_envs,
+    MaterializeOptions,
+    WorkloadShape,
 )
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD, publish_card
 
@@ -200,6 +202,7 @@ def _materialize_envs(
         out,
         launch=LaunchLayer(extra_envs=extra_envs),
         target=BenchmarkTarget(model_path=model),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     return yaml.safe_load(materialized.read_text())["benchmark"]["envs"]
 

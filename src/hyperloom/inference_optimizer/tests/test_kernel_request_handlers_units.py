@@ -39,7 +39,11 @@ from hyperloom.orchestrator.kernel import _forge_shapes as forge_shapes
 from hyperloom.orchestrator.kernel import serving_log_evidence as serving_log_evidence
 from hyperloom.orchestrator.kernel import _shape_capture as shape_capture
 from hyperloom.orchestrator.kernel import _untuned_gemm_csv as untuned_gemm_csv
-from hyperloom.rounds.workload.workload_envs import LaunchLayer
+from hyperloom.rounds.workload.workload_envs import (
+    LaunchLayer,
+    MaterializeOptions,
+    WorkloadShape,
+)
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD, publish_card
 
 
@@ -1991,6 +1995,7 @@ class TestRunGemmTuningHandler:
             base,
             tmp_path / "materialized",
             launch=LaunchLayer(extra_envs=task.params["extra_envs"], unset_envs=task.params["unset_envs"]),
+            options=MaterializeOptions(shape=WorkloadShape()),
         )
         envs = yaml.safe_load(materialized.read_text())["benchmark"]["envs"]
         assert envs["PYTORCH_TUNABLEOP_ENABLED"] == "1"
