@@ -222,7 +222,7 @@ are the spellings of every other option a framework records more than one of:
 the TP, expert- and data-parallel sizes (`-tp`, SGLang's `--tp-size`), llama.cpp's
 `-np` and `--parallel`, and each short spelling vLLM 0.33.0 registers (`-q`,
 `-pp`, `-cc` and more) and its `-O`, read with a number attached (`-O3`) as
-`--optimization-level 3`. A one-letter flag is read with its case, so
+`--optimization-level 3`. A flag is read with its case, so
 llama.cpp's `-C` (a CPU mask) is not the context flag. SGLang, vLLM and ATOM
 parse their flags with argparse, which takes an unambiguous prefix of a long
 option as that option (`--context-len` for `--context-length`), so a long flag whose name is a strict prefix of a

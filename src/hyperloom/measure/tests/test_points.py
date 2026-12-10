@@ -37,6 +37,8 @@ from hyperloom.measure.points import (
     default_canonical,
     generate_points,
     generate_profile_point,
+    launch_carriers,
+    served_launch,
 )
 from hyperloom.measure.points import _limit_agentx_capture, _seeded
 from hyperloom.measure.surface import SurfaceViolation
@@ -518,6 +520,58 @@ def test_an_agentx_point_runs_on_the_sessions_frozen_base_as_the_main_flow_compo
     user = suite_config(rendered, base, _settings()).server.user
     assert user.args_add == tuple(SEEDED_ARGS.split())
     assert user.env_set["HSA_FORCE_FINE_GRAIN_PCIE"] == "1"
+
+
+@pytest.mark.parametrize("agentx", [False, True], ids=["inferencex", "agentx"])
+def test_what_a_test_serves_a_recipe_with_is_the_launch_its_point_carries(tmp_path, model, blobs, agentx):
+    """An agent is served this: the point's arguments, the renderer's own and the seed pin among them, and its
+    environment less what the measurement and the runner set."""
+
+    base = _agentx_base()
+    base = replace(
+        base,
+        topology=replace(base.topology, tp=2),
+        client=replace(base.client, env={"WEKA_LOADER_OVERRIDE": "corpus"}),
+        args=(*base.args, "--mem-fraction-static", "0.71"),
+        env={**base.env, "SGLANG_BASE_SETTING": "1"},
+    )
+    config = agentx_source(tmp_path / "bench" / "benchmark.yaml", 32) if agentx else default_baseline_config()
+    canonical = default_canonical(
+        tmp_path / "canonical", primary_concurrency=32, config_path=config, model_path=str(model), frozen_base=base
+    )
+    delta = RecipeDelta(config=ConfigDelta(server_args=SERVER_ARGS, envs={"HSA_FORCE_FINE_GRAIN_PCIE": "1"}))
+    compiled = environment(blobs, tmp_path, delta=delta)
+
+    (point,) = generate_points(compiled, canonical.seeded_by_session(), tmp_path / "points")
+    served = served_launch(canonical, compiled.recipe.launch)
+
+    envs, args = launch_carriers(load(point))
+    assert served.args == args
+    assert served.env == {name: str(envs[name]) for name in served.env}
+    assert {"SGLANG_BASE_SETTING", "HSA_FORCE_FINE_GRAIN_PCIE"} <= served.env.keys()
+    assert not {"CONC", "TP", "ROCR_VISIBLE_DEVICES", "RUN_EVAL"} & served.env.keys()
+
+
+def test_a_recipe_is_served_on_the_session_s_own_launch_not_the_source_s_at_the_primary_level(tmp_path, model):
+    """Every test but a sweep's runs on the session's own base launch, so the launch a recipe is served is that one
+    even where the source publishes another for the primary concurrency."""
+
+    by_conc = {4: ("--tp", "2", "--cuda-graph-max-bs", "4"), 32: ("--tp", "2", "--cuda-graph-max-bs", "32")}
+    launches = tuple(SourcePointLaunch(conc, args, {}) for conc, args in by_conc.items())
+    base = _agentx_base()
+    base = replace(base, args=by_conc[32], point=replace(base.point, source_concs=(4, 32), source_launches=launches))
+    canonical = default_canonical(
+        tmp_path / "canonical",
+        primary_concurrency=4,
+        config_path=default_baseline_config(),
+        model_path=str(model),
+        frozen_base=base,
+    )
+
+    served = served_launch(canonical, recipe_with().launch)
+
+    args = served.args.split()
+    assert [args[i + 1] for i, token in enumerate(args) if token == "--cuda-graph-max-bs"] == ["32"]
 
 
 #: A base option an AgentX recipe turns off, the way an agent's kept change drops a default feature.

@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``hyperloom hosted run``: the hosted entry, which hands a campaign to the ``hyperloom-multibranch`` command.
+"""``hyperloom hosted run``: the hosted entry, which hands a campaign to the multi-branch package.
 
 The host (the application launcher) injects a campaign spec file and a set of environment variables; this entry checks
-both, runs the packaged installer and then replaces itself with ``hyperloom-multibranch hosted run``, which reads the host
-inputs itself and reports how the run ended in ``$HYPERLOOM_STATE_DIR/exit.json``.  The host decides whether to restart
-the run from that file's ``final`` field and nothing else:
+both, runs the packaged installer and then replaces itself with ``python -m hyperloom_multibranch hosted run``, which
+reads the host inputs itself and reports how the run ended in ``$HYPERLOOM_STATE_DIR/exit.json``.  The host decides
+whether to restart the run from that file's ``final`` field and nothing else:
 
 * ``final: true`` -- the run is over, or the request was refused here (return code 2, with the reason in ``error``).
   Never restarted.
@@ -19,9 +19,9 @@ validation refuses (:func:`hyperloom.hosted.campaign.parse_campaign`).
 Before the hand-over, on every leg, the entry runs the packaged ``install.sh`` -- the installer the legacy launchers run
 at every pod start -- with its output in ``$HYPERLOOM_STATE_DIR/install.log``; an installer that fails ends the run
 finally (return code 2).  The installer never sees a host-only input other than ``HYPERLOOM_STATE_DIR``, which it needs
-to install the hosted extra.  The command's environment is the entry's own, with the running interpreter's directory
-first on ``PATH`` so the command resolves to, and runs with, the interpreter the installer installed into.  The
-isolation of the run's specialists is checked by that command, not here.
+to install the hosted extra.  The command runs on the running interpreter, the one the installer installed into, in
+the entry's own environment with that interpreter's directory first on ``PATH``.
+The isolation of the run's specialists is checked by that command, not here.
 """
 
 from __future__ import annotations
@@ -41,13 +41,13 @@ from hyperloom_common.shared_storage import (
     setgid_warnings,
     writable_problems,
 )
-from hyperloom.common.console_script import ConsoleScriptError, exec_console_script, put_interpreter_first_on_path
+from hyperloom.common.python_module import PythonModuleError, exec_python_module, put_interpreter_first_on_path
 from hyperloom.hosted.campaign import CampaignError, parse_campaign
 from hyperloom.hosted.host_info import HOST_ONLY_VARS, HostInfo, HostInfoError, Var, read_host_info
 from hyperloom.inference_optimizer.session.paths import ENV_USER_DATA_PATH
+from hyperloom.multibranch_entry import MULTIBRANCH_MODULE
 
 EXIT_FILE = "exit.json"
-MULTIBRANCH_COMMAND = "hyperloom-multibranch"
 INSTALL_SCRIPT = Path(__file__).resolve().parent.parent / "inference_optimizer" / "assets" / "install.sh"
 INSTALL_LOG = "install.log"
 RETURNCODE_REFUSED = 2
@@ -193,8 +193,8 @@ def _check_spec(info: HostInfo) -> None:
 
 def _exec_multibranch() -> None:
     try:
-        exec_console_script(MULTIBRANCH_COMMAND, ["hosted", "run"])
-    except ConsoleScriptError as exc:
+        exec_python_module(MULTIBRANCH_MODULE, ["hosted", "run"])
+    except PythonModuleError as exc:
         raise Refused(str(exc)) from None
 
 

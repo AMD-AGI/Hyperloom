@@ -75,7 +75,7 @@ def _point(**changes) -> dict:
 
 
 def test_an_agentx_point_replays_on_its_launch_over_the_base_with_the_golden_layer_applied() -> None:
-    base = _base()
+    base = replace(_base(), args=(*_base().args, "-C", "ff"))
 
     config = suite_config(_point(), base, _settings())
 
@@ -84,7 +84,7 @@ def test_an_agentx_point_replays_on_its_launch_over_the_base_with_the_golden_lay
     assert config.server.model_path == "/models/glm"
     assert config.server.user == LaunchDelta(
         args_add=("--mem-fraction-static", "0.85", "--cuda-graph-max-bs", "64"),
-        args_remove=("--kv-cache-dtype",),
+        args_remove=("--kv-cache-dtype", "-C"),
         env_set={"AITER_LOG_TUNED_CONFIG": "1"},
         env_unset=("SGLANG_USE_AITER",),
     )

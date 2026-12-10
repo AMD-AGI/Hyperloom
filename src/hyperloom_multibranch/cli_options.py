@@ -571,7 +571,7 @@ def _add_agent_review_options(run: argparse.ArgumentParser) -> None:
         action="store_false",
         help=(
             "Open the component agents' branches without a person's review: by default they wait once their map"
-            " is made, holding no cards, until `hyperloom-multibranch review --session DIR approve` (or reject); the"
+            " is made, holding no cards, until `hyperloom review --session DIR approve` (or reject); the"
             " other branches go on, and a --agent-directions map is reviewed before EXPLORE. With this flag nothing"
             " waits, and the component agents are started with their own review gate off. For unattended runs, and for"
             " the second stage of a reviewed run."

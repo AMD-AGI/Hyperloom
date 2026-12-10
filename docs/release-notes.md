@@ -217,15 +217,17 @@ it.
 - **`hyperloom run` starts a multi-branch session, one branch by default.**
   `hyperloom run` takes the options of `hyperloom-multibranch run`,
   `--resume SESSION_DIR` included, and `hyperloom final-only SESSION_DIR` is
-  `hyperloom-multibranch final-only`. Until now no `hyperloom` command started
+  `hyperloom-multibranch final-only`. `hyperloom review` is
+  `hyperloom-multibranch review`, the command the session prints for a review
+  of its agent map. Until now no `hyperloom` command started
   such a session on this machine. The one difference is the default of
   `--max-branches`: 1 under `hyperloom run`, still 4 under
   `hyperloom-multibranch run` and for a hosted spec that names none, so the
   same command line gives a different session under each name. With one
   branch a new branch opens only after the only one is stopped, and
   `--specialist-prompt` and `--autonomous-agent` together may be given once
-  unless `--max-branches` makes room. Both commands replace themselves with
-  `hyperloom-multibranch`; `hyperloom run` adds `--max-branches 1` to the
+  unless `--max-branches` makes room. These commands replace themselves with
+  `python -m hyperloom_multibranch` on the running interpreter; `hyperloom run` adds `--max-branches 1` to the
   command line it hands over unless that line gives `--max-branches` or
   `--resume`. `hyperloom optimize` is unchanged. See
   [Starting a session with `hyperloom run`](how-to/run-multibranch.md#starting-a-session-with-hyperloom-run).
@@ -238,6 +240,40 @@ it.
   pairs compared. A session that closed with no FINAL is still skipped. With
   the sweep on by default, each such session now runs one baseline sweep. See
   [Upgrade](reference/upgrade.md).
+
+- **A GEAK branch of a multi-branch session imports what it keeps, or says
+  why not.** An `--autonomous-agent` that exits 0 with no keep imported and
+  its keep file, or the launch file of its last keep, still unreadable, as
+  GEAK does when its own time budget ends its run before it writes
+  `workflow_return.json`, has what it left in its worktree and in the
+  image's aiter tables imported as its last keep, with the launch it was
+  started with, and the branch log names the file, where it used to finish
+  with nothing imported. A keep's changes to the worktree's aiter are
+  imported as an aiter patch beside the framework's (on a vLLM image GEAK's
+  servers import that aiter, so tables it tunes in place there are
+  measured). On an SGLang image, whose servers import the image's installed
+  aiter, the rows an agent adds to that aiter's tables for an
+  `AITER_CONFIG_*` variable that neither its keep nor the launch it was
+  served sets (the session's base launch and the branch's start commit) are
+  imported as a kernel table of their own, read over the image's default
+  tables, where they used to be left out. A variable a keep runs with whose
+  value names a path in the agent's checkout or the branch's worktree, and
+  that loads no kernel table the import carries, is now left out, keeping
+  the value the branch head has, and named in the branch log, where it used
+  to go into the recipe naming a file no test has. A GEAK checkout whose
+  `interface/run_e2e.py` declares result schema 2 is now launched and read
+  by MB itself: the onboarding model writes only GEAK's handoff and install,
+  MB seeds the handoff with the launch the gate serves and its run directory
+  in the checkout, leaves out the handoff fields that would lay another
+  launch under that seed, runs `run_e2e.py` with its result at
+  `hyperloom-mb/geak-result.json` and the time left to the agent's
+  deadline, and reads each new `accepted_config` of that result as a keep
+  and, for a result of GEAK's own workflow return, as the launch (of a
+  result GEAK salvaged when its budget cut its run, only the kernel tables
+  it loads); the model used to pick the keep file and the config source,
+  differently from run to run, sometimes one GEAK never wrote. Another
+  schema is onboarded as before, with a WARNING. See
+  [GEAK on an autonomous branch](how-to/run-multibranch.md#geak-on-an-autonomous-branch).
 
 - **`HYPERLOOM_SANDBOX_METADATA` adds the host's metadata to every sandbox
   create.** An optional host input, a JSON object of strings, added as it is

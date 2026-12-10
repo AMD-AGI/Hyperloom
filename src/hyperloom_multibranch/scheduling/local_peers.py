@@ -51,7 +51,6 @@ from functools import cache, partial
 from typing import TYPE_CHECKING, ClassVar, Protocol
 
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
-from inference_suite.contracts import AGENTX_DEFAULT_DURATION_SEC
 from hyperloom_common.llm.llm_config import resolve_agent_backend, resolve_forge_llm_model
 from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom.inference_optimizer.framework_registry import model_name_env
@@ -132,8 +131,6 @@ RENDER_NODE_DIR = "/dev/dri"
 #: The switch the main flow and the measurement renderer read an AgentX workload from
 #: (``hyperloom.common.perf_metric.agentx_enabled``).
 AGENTX_ENV = "HYPERLOOM_AGENTX"
-#: How long a canonical AgentX round replays its trace under measurement.
-AGENTX_TRACE_SEC = AGENTX_DEFAULT_DURATION_SEC
 #: What an AgentX test spends outside its trace window: the server's boot, which takes minutes for a large model at
 #: low tensor parallelism, the replay client's cold-cache warmup before the window opens, and the drain after it. An
 #: hour leaves room for both at their slowest; a hung server ends on the toolbox's boot and silence limits.
@@ -151,8 +148,8 @@ class SessionWiring:
     tokens that grant a branch's specialist the MCP service's tools (a grant names the service's URL, so it is issued
     when a specialist starts), each branch's log, the session's briefs, its dev sandboxes, ``None`` when it lends
     none, the canonical configuration the toolbox rendered, which the gate's benchmark client is read from, the
-    native trees the branches edit (:func:`native_trees`), the sandboxes autonomous agents run in and the server half
-    of the session's frozen base launch, which every test starts from."""
+    native trees the branches edit (:func:`native_trees`), the sandboxes autonomous agents run in, and
+    ``measurement``, the canonical measurement every test's point is rendered from, on the session's frozen base."""
 
     setup: PeerSetup
     repo: ExperimentRepo
@@ -164,7 +161,17 @@ class SessionWiring:
     canonical: Path
     native: Mapping[str, NativeTree]
     agent_sandboxes: AgentSandboxes
-    base: ServerBase
+    measurement: CanonicalMeasurement
+
+    @property
+    def base(self) -> ServerBase:
+        """The server half of the session's frozen base launch, which every test starts from; empty for a canonical
+        measurement on no base."""
+
+        from hyperloom.orchestrator.state.base_launch import ServerBase, server_base
+
+        frozen = self.measurement.frozen_base
+        return ServerBase() if frozen is None else server_base(frozen)
 
 
 #: Builds the specialist runtime's session factory, and the worktree of each branch the worktree tools serve, on a
@@ -331,14 +338,14 @@ def workload_shape(workload: Workload) -> WorkloadShape:
 
 def attempt_timeout_sec(workload: Workload) -> int:
     """How long one attempt of a test of ``workload`` may run on either backend: the toolbox's default for an
-    InferenceX workload, and for an AgentX one its trace window (the workload's, else :data:`AGENTX_TRACE_SEC`) plus
+    InferenceX workload, and for an AgentX one its trace window (:attr:`Workload.trace_window_sec`) plus
     what the test spends outside it (:data:`AGENTX_OUTSIDE_TRACE_SEC`). A boot budget (``Workload.boot_budget_sec``)
     only lengthens it: an attempt then runs for its trace window, if any, what it spends besides its boot
     (:data:`OUTSIDE_BOOT_SEC`) and that budget when that is longer, and for the default otherwise."""
 
     from hyperloom_multibranch.toolbox.hosted_executor import DEFAULT_TEST_TIMEOUT_SEC
 
-    trace = (workload.agentx_duration_sec or AGENTX_TRACE_SEC) if workload.agentx else 0
+    trace = workload.trace_window_sec if workload.agentx else 0
     default = trace + AGENTX_OUTSIDE_TRACE_SEC if workload.agentx else DEFAULT_TEST_TIMEOUT_SEC
     if workload.boot_budget_sec is None:
         return default
@@ -435,7 +442,6 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
 
     from hyperloom.hosted.mcp_server import McpServer, McpServerConfig
     from hyperloom.inference_optimizer.framework_registry import native_component
-    from hyperloom.orchestrator.state.base_launch import server_base
     from hyperloom_multibranch.toolbox.mcp_tools import McpSpecialistTokens, SpecialistToolOptions
     from hyperloom_multibranch.specialist.blocked import BlockedCandidates, register_blocked_tools
     from hyperloom_multibranch.specialist.tools import register_worktree_tools
@@ -444,11 +450,12 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     _export_workload(workload, layout.toolbox, host.image)
     card = _publish_session_card(host.backend, workload)
     frozen = freeze_session_base(layout.toolbox, workload, setup.reference_script, setup.inferencex_commit)
-    base, setup = server_base(frozen.launch), replace(setup, agent_launch=served_launch(frozen, setup.agent_launch))
+    setup = replace(setup, agent_launch=served_launch(frozen, setup.agent_launch))
     native = native_trees(os.environ)
     repo = GitExperimentRepo(layout.repo, setup.blobs, native=native)
     canonical_dir = layout.toolbox / CANONICAL_DIR
-    toolbox = _toolbox(host, setup, repo, _canonical(canonical_dir, workload, host, frozen.launch), card)
+    canonical = _canonical(canonical_dir, workload, host, frozen.launch)
+    toolbox = _toolbox(host, setup, repo, canonical, card)
     reviews = _option_reviews(frozen.launch, toolbox, layout.toolbox)
     served = SpecialistToolOptions(
         option_reviews=reviews, native_server=native_component(workload.framework) is not None, workload=workload.kind
@@ -474,7 +481,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     tokens = McpSpecialistTokens(mcp)
     rendered = canonical_dir / RENDERED_CANONICAL
     wiring = SessionWiring(
-        setup, repo, tokens, runtime_blackboard, briefs, toolbox, leases, rendered, native, sandboxes.agents, base
+        setup, repo, tokens, runtime_blackboard, briefs, toolbox, leases, rendered, native, sandboxes.agents, canonical
     )
     built = sessions(wiring)
     register_worktree_tools(mcp, repo=repo, worktrees=built.worktrees)
@@ -863,6 +870,7 @@ def model_backed_sessions(command: AgentCommand) -> SpecialistSessions:
         from hyperloom.orchestrator.specialists.agent_runner import Liveness, LocalAgentRunner
         from hyperloom_multibranch.specialist.agent_session import SPECIALIST_LOST_AFTER_S, AgentSetup
         from hyperloom_multibranch.specialist.agent_sessions import AgentSessions, with_agents
+        from hyperloom_multibranch.specialist.component_agent import served_on
         from hyperloom_multibranch.specialist.model_sessions import model_sessions
         from hyperloom_multibranch.specialist.prompts import RoleServer, RoleWorkload, role_prompt
         from hyperloom_multibranch.specialist.worktree import SourceBase
@@ -910,6 +918,7 @@ def model_backed_sessions(command: AgentCommand) -> SpecialistSessions:
             wiring.toolbox,
             wiring.repo,
             wiring.agent_sandboxes,
+            partial(served_on, wiring.measurement),
             client=_gate_client(wiring) if wiring.setup.agents else None,
             dossier=wiring.setup.agent_dossier or None,
             maps=wiring.setup.agent_maps,
@@ -1047,7 +1056,8 @@ def _agent_spec(
     """What every agent of a session of ``workload`` is asked to optimize, a component agent on ``pack`` when one is
     named, served the launch in the file ``launch`` with the root's added when one is given, its own review gate
     handed over as ``review`` says; the root's launch, the workspace, the cards and a port block from ``port`` on are
-    each branch's own."""
+    each branch's own. Its workload names an InferenceX one's request shape and an AgentX one's trace window
+    (``duration_s``)."""
 
     from hyperloom_multibranch.specialist.agent_onboarding import AgentSpec
 
@@ -1055,6 +1065,8 @@ def _agent_spec(
     requests = {"kind": workload.kind.value, "conc": workload.conc}
     if shape is not None:
         requests.update(isl=shape.isl, osl=shape.osl)
+    if workload.agentx:
+        requests.update(duration_s=workload.trace_window_sec)
     return AgentSpec(
         model=resolve_serving_model_path(workload.model),
         framework=workload.framework,
