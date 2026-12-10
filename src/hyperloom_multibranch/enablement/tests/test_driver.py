@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import tempfile
 import threading
 from pathlib import Path
 
@@ -18,7 +19,6 @@ from hyperloom.bringup.launch import BASE_LAUNCH_FILE, PATCHES_DIR
 from hyperloom.bringup.setup_ledger import command_digest
 from hyperloom.bringup.trees import TreeIdentity, read_trees, trees_path
 from hyperloom.contracts.recipe import ComponentChange, ConfigDelta, PatchRef
-from hyperloom.inference_optimizer.cli.base_launch import SessionLaunch, resolve_server_base
 from hyperloom_multibranch.enablement.deliverable import BUILD, RUNTIME, ArtifactRequest, Deliverable, InstallRequest
 from hyperloom_multibranch.enablement.driver import STALLED_ROUNDS, Ending, RoundOutcome, grade
 from hyperloom_multibranch.enablement.grading import Graded, Records, grade_test
@@ -39,8 +39,8 @@ from hyperloom_multibranch.enablement.tests.rig import (
     workload,
 )
 from hyperloom_multibranch.enablement.verdict import Origin, StopReason
+from hyperloom_multibranch.scheduling.session_base import freeze_session_base
 from inference_suite.contracts import BaseLaunch
-from inference_suite.contracts import Workload as LaunchWorkload
 
 FLAG = Deliverable(config=ConfigDelta(server_args="--disable-cuda-graph", envs={"SGLANG_USE_AITER": "0"}))
 PATCH_TEXT = (
@@ -62,21 +62,9 @@ def _verdict(directory: Path) -> dict[str, object]:
 
 
 def _resolved(directory: Path) -> BaseLaunch:
-    """The base a session given the handed-over record as ``--reference-script`` resolves."""
-    return resolve_server_base(
-        SessionLaunch(
-            model="/models/model",
-            framework="sglang",
-            board="mi355x",
-            workload=LaunchWorkload.FIXED,
-            concurrencies=(4,),
-            gpus=8,
-            isl=1024,
-            osl=1024,
-            model_display_name="org/model",
-            reference=str(directory / BASE_LAUNCH_FILE),
-        )
-    )
+    """The base a session given the handed-over record as ``--reference-script`` freezes."""
+    toolbox = Path(tempfile.mkdtemp(dir=directory.parent))
+    return freeze_session_base(toolbox, workload(), str(directory / BASE_LAUNCH_FILE)).launch
 
 
 def _patch(made: Rig) -> Deliverable:

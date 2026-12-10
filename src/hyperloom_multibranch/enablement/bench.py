@@ -54,11 +54,13 @@ from hyperloom_multibranch.scheduling.local_peers import (
     MeasuredSession,
     MeasurementHost,
     measured_session,
+    served_base,
     specialist_env,
     specialist_readable,
 )
 from hyperloom_multibranch.scheduling.peers import PeersUnavailable
 from hyperloom_multibranch.scheduling.prelude_reader import PreludeReadError, launched_root
+from hyperloom_multibranch.scheduling.session_base import freeze_session_base
 from hyperloom_multibranch.scheduling.requests import SessionTests, integration_test_request
 from hyperloom_multibranch.scheduling.settings import Workload
 from hyperloom_multibranch.specialist.agent_session import (
@@ -66,8 +68,9 @@ from hyperloom_multibranch.specialist.agent_session import (
     HEARTBEAT_FILE,
     PROMPT_FILE,
     ROLE_FILE,
-    SPECIALIST_LOST_AFTER_S,
     AgentCommand,
+    AgentLaunchSpec,
+    local_runner,
 )
 from hyperloom_multibranch.specialist.model_sessions import SESSION_DIR, WORKTREE_DIR
 from hyperloom_multibranch.specialist.tools import sync_to_commit
@@ -157,10 +160,8 @@ class Stage:
 def stage_on(host: MeasurementHost, setup: BenchSetup, base: BaseLaunch | None = None) -> Stage:
     """The stage of a session measured on ``host``. ``base`` is the base launch the stage before it froze, which this
     one runs on too; ``None`` resolves one. Raises what :func:`measured_session` raises."""
-    from hyperloom.orchestrator.state.base_launch import freeze_base
-
     if base is not None:
-        freeze_base(setup.layout.toolbox, base)
+        freeze_session_base(setup.layout.toolbox, setup.workload, setup.reference_script, carried=base)
     return Stage(measured_session(host, setup), setup, host.image.digest)
 
 
@@ -187,9 +188,6 @@ class LocalBench:
         return bench
 
     async def _stand_on(self, stage: Stage) -> None:
-        from hyperloom.orchestrator.specialists.agent_runner import Liveness, LocalAgentRunner
-        from hyperloom.orchestrator.state.base_launch import server_base
-
         setup, measured = stage.setup, stage.measured
         layout, launch = setup.layout, measured.frozen.launch
         try:
@@ -202,11 +200,9 @@ class LocalBench:
         self._tests = SessionTests(measured.toolbox, Clock())
         self._source = SourceBase(layout.source, native=measured.native)
         self._compiler = EnvironmentCompiler(setup.blobs, root.base_image_digest, locate_source)
-        self._runner = LocalAgentRunner(
-            session_dir=layout.logs, liveness=Liveness(lost_after_seconds=SPECIALIST_LOST_AFTER_S)
-        )
+        self._runner = local_runner(layout.logs)
         self._readable = (
-            *specialist_readable({}, setup.workload, server_base(launch), layout.root),
+            *specialist_readable({}, setup.workload, served_base(measured.canonical), layout.root),
             layout.toolbox / OUTPUTS_DIR,
         )
         await measured.toolbox.start()
@@ -287,8 +283,6 @@ class LocalBench:
     async def _session(self, number: int, workspace: Path, worktree: BranchWorktree, task: str) -> None:
         """Run the agent CLI on ``task`` in ``worktree`` until it ends, is lost, or outruns
         :data:`AUTHORING_SECONDS`; a caller that stops waiting ends it."""
-        from hyperloom.orchestrator.specialists.agent_runner import AgentLaunchSpec
-
         command, done = self._command, workspace / DONE_FILE
         done.unlink(missing_ok=True)
         role_file = write_text_nofollow(workspace, (ROLE_FILE,), self._role(workspace, worktree), mode=_SHARED_MODE)

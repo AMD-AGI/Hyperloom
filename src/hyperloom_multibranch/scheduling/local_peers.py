@@ -168,10 +168,7 @@ class SessionWiring:
         """The server half of the session's frozen base launch, which every test starts from; empty for a canonical
         measurement on no base."""
 
-        from hyperloom.orchestrator.state.base_launch import ServerBase, server_base
-
-        frozen = self.measurement.frozen_base
-        return ServerBase() if frozen is None else server_base(frozen)
+        return served_base(self.measurement)
 
 
 #: Builds the specialist runtime's session factory, and the worktree of each branch the worktree tools serve, on a
@@ -436,6 +433,14 @@ class MeasuredSession(NamedTuple):
     repo: GitExperimentRepo
     canonical: CanonicalMeasurement
     toolbox: RealToolbox
+
+
+def served_base(measurement: CanonicalMeasurement) -> ServerBase:
+    """The server half of the frozen base launch ``measurement`` was taken on; empty for one taken on no base."""
+    from hyperloom.orchestrator.state.base_launch import ServerBase, server_base
+
+    frozen = measurement.frozen_base
+    return ServerBase() if frozen is None else server_base(frozen)
 
 
 def measured_session(host: MeasurementHost, setup: MeasuredSetup) -> MeasuredSession:
@@ -877,8 +882,7 @@ def model_backed_sessions(command: AgentCommand) -> SpecialistSessions:
     """
 
     def build(wiring: SessionWiring) -> ModelSessions:
-        from hyperloom.orchestrator.specialists.agent_runner import Liveness, LocalAgentRunner
-        from hyperloom_multibranch.specialist.agent_session import SPECIALIST_LOST_AFTER_S, AgentSetup
+        from hyperloom_multibranch.specialist.agent_session import AgentSetup, local_runner
         from hyperloom_multibranch.specialist.agent_sessions import AgentSessions, with_agents
         from hyperloom_multibranch.specialist.component_agent import served_on
         from hyperloom_multibranch.specialist.model_sessions import model_sessions
@@ -899,9 +903,7 @@ def model_backed_sessions(command: AgentCommand) -> SpecialistSessions:
                 native=wiring.native,
             ),
             env=specialist_env(workload, command.cli),
-            runner=LocalAgentRunner(
-                session_dir=layout.logs, liveness=Liveness(lost_after_seconds=SPECIALIST_LOST_AFTER_S)
-            ),
+            runner=local_runner(layout.logs),
             tokens=wiring.tokens,
             processes=wiring.setup.processes,
             repo=wiring.repo,
@@ -1173,6 +1175,7 @@ __all__ = [
     "machine_cards",
     "machine_parallel_tests",
     "measured_session",
+    "served_base",
     "measurement_host",
     "model_backed_sessions",
     "peers_on",

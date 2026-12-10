@@ -18,8 +18,6 @@ from hyperloom.contracts.measurement import Validity
 from hyperloom.contracts.recipe import ComponentChange, ConfigDelta, RecipeDelta
 from hyperloom.measure.compile import ComponentLayout, LocalBlobStore, PackageBase, UnsupportedComponentError
 from hyperloom.measure.tests._recipes import write_tree
-from hyperloom.orchestrator.specialists import agent_runner
-from hyperloom.orchestrator.state.base_launch import FrozenBase
 from hyperloom_multibranch.enablement import bench as bench_module
 from hyperloom_multibranch.enablement.bench import BenchSetup, LocalBench, Stage
 from hyperloom_multibranch.enablement.grading import Records, grade_test
@@ -29,7 +27,7 @@ from hyperloom_multibranch.scheduling.clock import Clock
 from hyperloom_multibranch.scheduling.layout import create_session
 from hyperloom_multibranch.scheduling.local_peers import MeasuredSession
 from hyperloom_multibranch.specialist import worktree as worktree_module
-from hyperloom_multibranch.specialist.agent_session import DONE_FILE, AgentCommand
+from hyperloom_multibranch.specialist.agent_session import DONE_FILE, AgentCommand, AgentLaunchSpec
 from hyperloom_multibranch.specialist.worktree import Upstream
 from hyperloom_multibranch.toolbox.tests.fake import FakeToolbox, FakeWiring
 from hyperloom_multibranch.toolbox.tests.fake_model import FakeToolboxConfig
@@ -47,9 +45,9 @@ class Sessions:
 
     def __init__(self) -> None:
         self.work: Work = lambda worktree, workspace: None
-        self.specs: list[agent_runner.AgentLaunchSpec] = []
+        self.specs: list[AgentLaunchSpec] = []
 
-    async def launch(self, spec: agent_runner.AgentLaunchSpec) -> SimpleNamespace:
+    async def launch(self, spec: AgentLaunchSpec) -> SimpleNamespace:
         self.specs.append(spec)
         self.work(spec.cwd, spec.workspace)
         return SimpleNamespace(task_id=spec.task_id)
@@ -85,7 +83,7 @@ def package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> PackageBase:
 @pytest.fixture
 def sessions(monkeypatch: pytest.MonkeyPatch) -> Sessions:
     stand_in = Sessions()
-    monkeypatch.setattr(agent_runner, "LocalAgentRunner", lambda **options: stand_in)
+    monkeypatch.setattr(bench_module, "local_runner", lambda logs: stand_in)
     return stand_in
 
 
@@ -95,8 +93,9 @@ def _stage(directory: Path, package: PackageBase, blobs: LocalBlobStore | None =
     blobs = blobs or LocalBlobStore(layout.blobs)
     repo = GitExperimentRepo(layout.repo, blobs)
     toolbox = FakeToolbox(FakeToolboxConfig(image_digest=IMAGE, main_concurrency=(CONC,)), wiring=FakeWiring(repo=repo))
-    frozen = FrozenBase(layout.toolbox / "base_launch.json", base_launch())
-    measured = MeasuredSession(frozen, {}, repo, canonical=None, toolbox=toolbox)  # type: ignore[arg-type]
+    frozen = SimpleNamespace(path=layout.toolbox / "base_launch.json", launch=base_launch())
+    canonical = SimpleNamespace(frozen_base=frozen.launch)
+    measured = MeasuredSession(frozen, {}, repo, canonical, toolbox)  # type: ignore[arg-type]
     return Stage(measured, BenchSetup(layout, workload(str(package.path)), blobs, "", "", EarlyStopMode.SHADOW), IMAGE)
 
 

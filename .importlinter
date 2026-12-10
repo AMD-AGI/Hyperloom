@@ -315,28 +315,6 @@ layers =
     hyperloom_multibranch.contracts
 
 
-[importlinter:contract:enablement-no-coordinator]
-name = the enablement command and the bring-up library under it import nothing of the Coordinator
-type = forbidden
-# Direct imports only: the multi-branch parts the command stands on still reach the Coordinator through the
-# optimizer modules they import, which other contracts and their retirement cover.
-source_modules =
-    hyperloom_multibranch.enablement
-    hyperloom.bringup
-forbidden_modules =
-    hyperloom.orchestrator.loop
-    hyperloom.orchestrator.phases
-    hyperloom.orchestrator.state.shared_state
-    hyperloom.orchestrator.bus
-    hyperloom.orchestrator.collaborator
-    hyperloom.orchestrator.enablement.lane
-    hyperloom.inference_optimizer.cli
-allow_indirect_imports = True
-ignore_imports =
-    hyperloom.**.tests.** -> **
-    hyperloom_multibranch.**.tests.** -> **
-unmatched_ignore_imports_alerting = none
-
 [importlinter:contract:kf-public-interfaces]
 name = hyperloom uses kernelforge only through its package interfaces
 type = forbidden
@@ -561,6 +539,7 @@ type = forbidden
 source_modules =
     hyperloom.__main__
     hyperloom.agents
+    hyperloom.bringup
     hyperloom.build_runtime
     hyperloom.cli
     hyperloom.common

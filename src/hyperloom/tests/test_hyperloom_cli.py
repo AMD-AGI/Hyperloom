@@ -68,7 +68,9 @@ def test_unknown_or_missing_subcommand_prints_usage(
 def test_help_lists_commands(calls: list[tuple[str, list[str]]], capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["--help"]) == 0
     out = capsys.readouterr().out
-    for name in "setup check optimize run final-only review enablement recover conc-sweep quantize session hosted".split():
+    for (
+        name
+    ) in "setup check optimize run final-only review enablement recover conc-sweep quantize session hosted".split():
         assert f"  {name}" in out
 
 
