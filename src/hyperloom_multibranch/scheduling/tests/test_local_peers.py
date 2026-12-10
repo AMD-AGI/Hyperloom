@@ -366,6 +366,13 @@ def test_the_specialists_are_told_an_agentx_workload_and_no_sequence_lengths() -
     assert "graded on total token throughput (total_token_throughput)," in _specialist_role(TOTAL_AGENTX)
 
 
+def test_a_workload_s_latency_budget_is_its_scriptable_shape_s_and_none_elsewhere() -> None:
+    capped = replace(XDIT, scriptable=replace(XDIT.scriptable, latency_budget_ms=1200.0))
+
+    assert capped.latency_budget_ms == 1200.0
+    assert XDIT.latency_budget_ms == WORKLOAD.latency_budget_ms == AGENTX.latency_budget_ms == 0.0
+
+
 def test_the_agents_spec_names_the_pack_the_session_gives_its_component_agents_and_none_by_default() -> None:
     assert _agent_spec(WORKLOAD, "agentx-pack").pack == "agentx-pack"
     assert _agent_spec(WORKLOAD).pack is None

@@ -469,6 +469,14 @@ def _ceiling_veto(observed: Any, ceiling: float | None, *, exceeded: str, unmeas
     return exceeded if value > float(ceiling) else ""
 
 
+#: The mean end-to-end latency a measurement reports, the figure ``--max-latency-ms`` caps.
+E2EL_MEAN_MS = "e2el_mean_ms"
+LATENCY_BUDGET_EXCEEDED = "latency_budget_exceeded"
+LATENCY_UNMEASURED = "latency_unmeasured"
+#: Every reason :func:`latency_veto_reason` refuses a candidate for.
+LATENCY_VETO_REASONS = frozenset({LATENCY_BUDGET_EXCEEDED, LATENCY_UNMEASURED})
+
+
 def latency_veto_reason(observed_ms: Any, budget_ms: float) -> str:
     """Why the latency budget refuses this candidate, or "" when it does not.
 
@@ -478,7 +486,7 @@ def latency_veto_reason(observed_ms: Any, budget_ms: float) -> str:
     selects for. Off entirely when *budget_ms* is not positive. Every lane copies
     ``e2el_mean_ms`` onto the dict it promotes.
     """
-    return _ceiling_veto(observed_ms, budget_ms, exceeded="latency_budget_exceeded", unmeasured="latency_unmeasured")
+    return _ceiling_veto(observed_ms, budget_ms, exceeded=LATENCY_BUDGET_EXCEEDED, unmeasured=LATENCY_UNMEASURED)
 
 
 # The session latency budget, ``--max-latency-ms``, as ``hyperloom optimize`` and ``hyperloom-multibranch run`` both
@@ -590,7 +598,7 @@ def constraint_veto_reason(measurement: Any, state: Any) -> str:
     source = measurement if isinstance(measurement, Mapping) else {}
     return (
         native_agentx_veto(source, state)
-        or latency_veto_reason(source.get("e2el_mean_ms"), float(getattr(state, "latency_budget_ms", 0.0) or 0.0))
+        or latency_veto_reason(source.get(E2EL_MEAN_MS), float(getattr(state, "latency_budget_ms", 0.0) or 0.0))
         or power_veto_reason(
             source.get("gpu_power_by_gpu_w"),
             total_budget_w=float(getattr(state, "power_budget_w", 0.0) or 0.0),
@@ -602,7 +610,7 @@ def constraint_veto_reason(measurement: Any, state: Any) -> str:
 #: Every measurement field a session constraint reads, with the mean power reported beside the per-card figures. A
 #: carrier that hands a measurement to a KEEP decision copies them together, so no lane drops one.
 CONSTRAINT_FIELDS = (
-    "e2el_mean_ms",
+    E2EL_MEAN_MS,
     "gpu_power_avg_w",
     "gpu_power_by_gpu_w",
     "valid_measurement",
@@ -678,6 +686,7 @@ __all__ = [
     "DATASET_PATH_ENV",
     "DECODE_SPEED_P50",
     "DURATION_DRIFT_PCT",
+    "E2EL_MEAN_MS",
     "ERROR_RATE_SLACK_PCT",
     "GradedComparison",
     "GradingAnchor",
@@ -696,6 +705,9 @@ __all__ = [
     "GRADED_UNSERVED_REQUESTS",
     "INTVTY_OBJECTIVES",
     "INTVTY_V1",
+    "LATENCY_BUDGET_EXCEEDED",
+    "LATENCY_UNMEASURED",
+    "LATENCY_VETO_REASONS",
     "VERDICT_KEEP",
     "VERDICT_REVERT",
     "add_latency_budget_argument",

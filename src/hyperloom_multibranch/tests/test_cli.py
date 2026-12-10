@@ -408,6 +408,40 @@ def test_a_resumed_scriptable_session_keeps_its_workload(tmp_path: Path) -> None
     assert read_manifest(tmp_path / "MB-manifest.json").settings.workload == settings.workload
 
 
+def test_a_scriptable_session_records_its_latency_budget_and_judges_every_test_on_it(tmp_path: Path) -> None:
+    settings = _settings("--max-latency-ms", "1200.5", workload=SCRIPTABLE_ARGS)
+    manifest = SessionManifest(
+        code_version=code_version(),
+        rule_pack=dict(rule_pack_identity()),
+        session_id="MB-x",
+        started_at=0.0,
+        deadline=3600.0,
+        settings=settings,
+        metric=settings.workload.metric,
+        policy_versions={},
+    )
+    manifest.write(tmp_path / "MB-manifest.json")
+
+    resumed = read_manifest(tmp_path / "MB-manifest.json").settings.workload
+    assert resumed.scriptable is not None and resumed.scriptable.latency_budget_ms == 1200.5
+    assert local_peers.workload_rule(resumed, None).latency_budget_ms == 1200.5
+    assert _settings(workload=SCRIPTABLE_ARGS).workload.scriptable.latency_budget_ms == 0.0
+
+
+@pytest.mark.parametrize("workload", [WORKLOAD_ARGS, AGENTX_ARGS], ids=["inferencex", "agentx"])
+def test_a_serving_workload_refuses_a_latency_budget(workload: list[str]) -> None:
+    with pytest.raises(ValueError, match="--max-latency-ms is taken by a scriptable workload only"):
+        _settings("--max-latency-ms", "250", workload=workload)
+
+
+@pytest.mark.parametrize("value", ["0", "-5", "nan", "inf", "fast"])
+def test_a_latency_budget_is_a_positive_number_of_milliseconds(value: str, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        cli_options.build_parser().parse_args(["run", *SCRIPTABLE_ARGS, "--max-latency-ms", value])
+
+    assert f"expected a positive number of milliseconds, got {value!r}" in capsys.readouterr().err
+
+
 def test_a_resumed_session_keeps_the_objective_its_manifest_recorded(tmp_path: Path) -> None:
     settings = _settings("--agentx-objective", "total_token_throughput", workload=AGENTX_ARGS)
     manifest = SessionManifest(
@@ -2557,6 +2591,20 @@ def test_a_resume_takes_no_other_run_option(
     with pytest.raises(SystemExit):
         cli.main(["run", "--resume", str(layout.root), *beside])
     assert "; given: tp\n" in capsys.readouterr().err
+    assert agent_cli == []
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_resume_refuses_a_latency_budget_beside_the_one_its_session_recorded(
+    agent_cli: list[RunSettings], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    layout = _ended_before_final(tmp_path / "session")
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run", "--resume", str(layout.root), "--max-latency-ms", "900"])
+
+    assert exc.value.code == cli.EXIT_USAGE
+    assert "; given: max_latency_ms" in capsys.readouterr().err
     assert agent_cli == []
 
 

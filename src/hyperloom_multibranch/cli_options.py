@@ -15,7 +15,7 @@ from pathlib import Path
 
 from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom.frameworks.framework_registry import is_scriptable, is_supported, model_name_env
-from hyperloom.common.perf_metric import DATASET_PATH_ENV
+from hyperloom.common.perf_metric import DATASET_PATH_ENV, add_latency_budget_argument
 from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_EP, DEFAULT_ISL, DEFAULT_OSL
 from hyperloom.common.concurrencies import parse_concurrencies
@@ -174,6 +174,7 @@ def _add_scriptable_options(run: argparse.ArgumentParser) -> None:
             " other."
         ),
     )
+    add_latency_budget_argument(run)
 
 
 def _add_agentx_options(run: argparse.ArgumentParser) -> None:
@@ -610,6 +611,7 @@ def _scriptable_errors(args: argparse.Namespace) -> list[str]:
         checks = (
             (not is_scriptable(args.framework), runs_script),
             (not args.xdit_model_name, "--xdit-model-name is taken by a scriptable workload only"),
+            (args.max_latency_ms is None, "--max-latency-ms is taken by a scriptable workload only"),
         )
     else:
         ships = is_supported(args.framework) and model_name_env(args.framework) is not None
@@ -633,6 +635,12 @@ def _workload_shape(args: argparse.Namespace) -> InferenceXShape | None:
     served = resolve_serving_model_path(args.model)
     max_model_len, _ = resolve_run_max_model_len(served, args.isl, args.osl, lengths_from_data=bool(dataset))
     return InferenceXShape(args.isl, args.osl, dataset, max_model_len)
+
+
+def _scriptable_shape(args: argparse.Namespace) -> ScriptableShape | None:
+    if WorkloadKind(args.workload) is not WorkloadKind.SCRIPTABLE:
+        return None
+    return ScriptableShape(args.xdit_model_name, args.max_latency_ms or 0.0)
 
 
 def _workload_model(args: argparse.Namespace) -> str:
@@ -832,7 +840,7 @@ def settings_from(
         args.agentx_duration_sec,
         AgentXObjective(args.agentx_objective or DEFAULT_AGENTX_OBJECTIVE),
         args.boot_budget_sec,
-        ScriptableShape(args.xdit_model_name) if WorkloadKind(args.workload) is WorkloadKind.SCRIPTABLE else None,
+        _scriptable_shape(args),
     )
     caps = RosterCaps(args.max_branches, parallel if args.max_k_per_branch is None else args.max_k_per_branch, parallel)
     prompts, agents = args.specialist_prompts or [], args.agents or []

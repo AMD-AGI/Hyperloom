@@ -393,7 +393,7 @@ def workload_rule(workload: Workload, blackboard: CommitQuery) -> Rule:
     if workload.agentx:
         return AgentXRule(workload.agentx_objective)
     if workload.scriptable is not None:
-        return ScriptableRule(blackboard, workload.conc)
+        return ScriptableRule(blackboard, workload.conc, workload.latency_budget_ms)
     return InferenceXRule(blackboard, workload.conc)
 
 
@@ -875,12 +875,11 @@ def model_backed_sessions(command: AgentCommand) -> SpecialistSessions:
 
         layout, workload = wiring.setup.layout, wiring.setup.workload
         profiled = torch_profiled(workload.framework)
+        objective = workload.agentx_objective if workload.agentx else None
         agent = AgentSetup(
             command=command,
             role=role_prompt(
-                RoleWorkload(
-                    _specialist_role(workload), workload.kind, workload.agentx_objective if workload.agentx else None
-                ),
+                RoleWorkload(_specialist_role(workload), workload.kind, objective, workload.latency_budget_ms),
                 references=wiring.setup.references,
                 server=RoleServer(wiring.base, _checkout_built((workload.framework,)), layout.toolbox, profiled),
                 dev_leases=wiring.dev_leases.limits.cap if wiring.dev_leases else 0,
