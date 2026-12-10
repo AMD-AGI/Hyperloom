@@ -362,10 +362,9 @@ class AutonomousSession:
     def _run_seconds(self, records: Iterable[TestRecord]) -> float:
         """How long the agent may run: until the import of what it keeps last can still be measured and judged in
         EXPLORE, by the session's ``records`` so far (:func:`collection_margin`), or, when the branch starts later than
-        that, until EXPLORE ends; 0, no end, with no deadline."""
+        that, until EXPLORE ends."""
 
-        deadline = self._start.task.deadline
-        return run_seconds(deadline - self._setup.clock(), records, CUTOFF_SECONDS) if deadline else 0.0
+        return run_seconds(self._start.task.deadline - self._setup.clock(), records, CUTOFF_SECONDS)
 
     async def run(self) -> None:
         manifest, process, sandbox = await self._running()
@@ -449,11 +448,10 @@ class AutonomousSession:
         """Take, once, the workspace of an agent that signals no keep as its keep, :func:`collection_margin` before the
         EXPLORE end, so its work is measured and judged before EXPLORE ends."""
 
-        deadline = self._start.task.deadline
-        if manifest.signals_keeps or watch.collected or not deadline:
+        if manifest.signals_keeps or watch.collected:
             return
         records = (await self._place.blackboard.snapshot()).records
-        if self._setup.clock() < deadline - collection_margin(records, CUTOFF_SECONDS):
+        if self._setup.clock() < self._start.task.deadline - collection_margin(records, CUTOFF_SECONDS):
             return
         watch.collected = True
         await self._note("EXPLORE ends soon: the agent's workspace is taken as its keep now")
@@ -618,22 +616,18 @@ class AutonomousSession:
         write_shared_text(self._place.workspace / LEASE_FILE, json.dumps(document))
 
     async def _lease_now(self, cards: int) -> BranchLease:
-        deadline = self._start.task.deadline
         return await self._setup.toolbox.lease_branch_sandbox(
             self._start.branch,
             cards,
             charge=LeaseCharge(LeaseKind.AUTONOMOUS, self._start.branch),
-            lifetime_sec=max(deadline - self._setup.clock(), 1.0) if deadline else None,
+            lifetime_sec=max(self._start.task.deadline - self._setup.clock(), 1.0),
         )
 
     async def _may_wait(self) -> bool:
         """Whether the agent, started after one more wait for cards, would still run ``least_run_seconds`` before the
-        branch's deadline, reckoned as its preflight reckons it (:meth:`_run_seconds`); always, with no deadline."""
+        branch's deadline, reckoned as its preflight reckons it (:meth:`_run_seconds`)."""
 
-        deadline = self._start.task.deadline
-        if not deadline:
-            return True
-        left = deadline - self._setup.clock() - LEASE_POLL_SECONDS
+        left = self._start.task.deadline - self._setup.clock() - LEASE_POLL_SECONDS
         records = (await self._place.blackboard.snapshot()).records
         return left > 0 and run_seconds(left, records, CUTOFF_SECONDS) >= self._setup.least_run_seconds
 

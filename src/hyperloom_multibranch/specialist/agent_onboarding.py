@@ -264,7 +264,7 @@ def gateway_wait(spec: AgentSpec) -> float:
     """How long the preflight for ``spec`` waits for a gateway that is down: :data:`GATEWAY_WAIT_SECONDS`, and no more
     than half of the agent's time, so that it still runs for the other half."""
 
-    return min(GATEWAY_WAIT_SECONDS, spec.seconds / 2) if spec.seconds else GATEWAY_WAIT_SECONDS
+    return min(GATEWAY_WAIT_SECONDS, spec.seconds / 2)
 
 
 async def _attempt(

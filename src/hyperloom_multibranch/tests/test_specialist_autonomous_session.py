@@ -304,7 +304,7 @@ async def _rig(
     clock=time.time,
     sleep=asyncio.sleep,
     start: Recipe | None = None,
-    deadline: float = 0.0,
+    deadline: float | None = None,
     spend: type[AgentSpend] = AgentSpend,
     start_seconds: float = 5.0,
     aiter: Path | None = None,
@@ -365,6 +365,7 @@ async def _rig(
         setup = replace(setup, aiter_configs=aiter)
     place = BranchPlace(worktree, rig.blackboard, session)
     agent_source = str(source or _agent_repo(tmp_path))
+    deadline = clock() + 24 * 3600.0 if deadline is None else deadline
     start = SessionStart(BRANCH, start_commit, 1, BranchTask(agent=agent_source, deadline=deadline))
 
     def restart() -> AutonomousSession:
