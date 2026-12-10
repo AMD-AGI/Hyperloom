@@ -156,6 +156,12 @@ def test_a_window_the_budget_refuses_leaves_the_choice_to_the_projections(cluste
     record = search_layouts(search, tmp_path / "t0", lambda *_: "over budget")
     assert record["window_skipped"] == "over budget" and record["chosen"] == "tp1-pp2-ep8-cp1-mb1"
     assert Path(tmp_path / "t0" / "target" / "projection" / "projections").is_dir()
+    # Searched again, the layouts already projected are not projected again.
+    (tmp_path / "t0" / "layout.json").unlink()
+    runs = [json.loads(line)["args"][0] for line in (cluster["home"] / "calls.jsonl").read_text().splitlines()]
+    search_layouts(search, tmp_path / "t0", lambda *_: "over budget")
+    again = [json.loads(line)["args"][0] for line in (cluster["home"] / "calls.jsonl").read_text().splitlines()]
+    assert again.count("run") == runs.count("run")
 
 
 def test_a_search_on_the_target_s_own_nodes_tries_each_layout_whole_and_keeps_the_fastest_that_fits(

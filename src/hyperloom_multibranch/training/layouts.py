@@ -109,14 +109,20 @@ def _read(directory: Path, layout: Layout) -> Projected:
 
 def project_layouts(runner: Runner, tree: Path, layouts: Iterable[Layout], out: Path) -> dict[str, Projected]:
     """Each layout's projection at its own nodes and depth (``<nodes>n-<name>-l<layers>``), from one run of the bench
-    script's ``projection`` mode. Raises :class:`RunFailed` when that run fails."""
+    script's ``projection`` mode for the layouts ``out`` holds no projection of yet. Raises :class:`RunFailed` when
+    that run fails."""
 
     named = {_projection_name(layout): layout for layout in layouts}
-    listing = tree / PROJECTIONS_FILE
-    listing.parent.mkdir(parents=True, exist_ok=True)
-    listing.write_text("".join(f"{name}|{layout.nodes}|{layout_args(layout)}\n" for name, layout in named.items()))
-    runner.run(tree, PROJECTION, TrainingJob((), {"HL_PROJECTIONS": PROJECTIONS_FILE}), out)
-    return {name: _read(out / PROJECTION / "projections" / name, layout) for name, layout in named.items()}
+    done = out / PROJECTION / "projections"
+    missing = {name: layout for name, layout in named.items() if not (done / name / "performance.log").is_file()}
+    if missing:
+        listing = tree / PROJECTIONS_FILE
+        listing.parent.mkdir(parents=True, exist_ok=True)
+        listing.write_text(
+            "".join(f"{name}|{layout.nodes}|{layout_args(layout)}\n" for name, layout in missing.items())
+        )
+        runner.run(tree, PROJECTION, TrainingJob((), {"HL_PROJECTIONS": PROJECTIONS_FILE}), out)
+    return {name: _read(done / name, layout) for name, layout in named.items()}
 
 
 def _projection_name(layout: Layout) -> str:
