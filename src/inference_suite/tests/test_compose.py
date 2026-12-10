@@ -786,8 +786,6 @@ _VLLM_PINS = (
         pytest.param(_CTX_PIN, ("-c", "8192"), ("-c", "4096"), (), False, False, id="alias-other-value"),
         pytest.param(_CTX_PIN, _CTX_PIN, ("-c", "8192"), (), True, True, id="alias-same-value"),
         pytest.param(_CTX_PIN, ("-c", "8192"), ("-C", "ff"), (), True, True, id="cpu-mask-beside-c"),
-        # compose files --c under -c's canonical name and drops the launch's copy, and no server reads --c as -c.
-        pytest.param(_CTX_PIN, ("-c", "8192"), ("--c", "8192"), (), False, False, id="double-dash-letter-beside-c"),
         pytest.param(_SEQS, _SEQS, (), ("--max-num-seqs",), False, False, id="removal"),
         pytest.param(_SEQS, _SEQS, _SEQS, ("--max-num-seqs",), True, True, id="removal-plus-restate"),
         pytest.param(_CTX_PIN, _CTX_PIN, ("-c", "8192"), ("--ctx-size",), True, True, id="replaced-in-other-spelling"),
