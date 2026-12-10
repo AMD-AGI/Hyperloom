@@ -13,12 +13,16 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 
+from hyperloom_common.amd_smi import NPM_STATES
+from hyperloom.common.gpu_partition import MODE_PARTITION_COUNTS
+from hyperloom.common.gpu_power_settings import PERF_LEVELS, DeclaredPowerSettings
 from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom.inference_optimizer.framework_registry import is_scriptable, is_supported, model_name_env
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_EP, DEFAULT_ISL, DEFAULT_OSL
 from hyperloom.common.concurrencies import parse_concurrencies
+from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom_multibranch.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
@@ -131,6 +135,8 @@ def _add_run_options(run: argparse.ArgumentParser) -> None:
         help="Beside --resume: move the session's deadline N hours later, on top of the time it was down.",
     )
     _add_workload_options(run)
+    _add_gpu_settings_options(run)
+    _add_node_power_options(run)
     _add_budget_options(run)
     _add_specialist_input_options(run)
     _add_concurrency_options(run)
@@ -317,6 +323,95 @@ def _add_workload_options(run: argparse.ArgumentParser) -> None:
             " digits) instead of the head of its main, and record the full sha in the frozen base; the cookbooks are"
             " still read at main. A commit InferenceX does not have, or one that lacks code the resolver runs, stops"
             " the session before PRELUDE; a resumed session keeps its frozen base."
+        ),
+    )
+
+
+def _add_gpu_settings_options(run: argparse.ArgumentParser) -> None:
+    """What the operator says the session's cards run at, spelled as ``hyperloom optimize`` spells it. Each is an
+    assertion: nothing in a session sets a card's power settings or its compute-partition mode."""
+
+    run.add_argument(
+        "--gpu-power-cap-w",
+        type=float,
+        default=None,
+        metavar="WATTS",
+        help=(
+            "Declare the power cap (W) the session's GPUs run at, as set with `amd-smi set --power-cap` before the"
+            " run. Nothing sets it: a session measured on this machine does not start, and every test's runner"
+            " refuses to measure, on a card at another cap. What each test's cards read as is recorded whether or not"
+            " this is given."
+        ),
+    )
+    run.add_argument(
+        "--gpu-perf-level",
+        type=str.lower,
+        choices=PERF_LEVELS,
+        default=None,
+        metavar="LEVEL",
+        help=(
+            f"Declare the DPM performance level the GPUs run at, one of {', '.join(PERF_LEVELS)}; asserted like"
+            " --gpu-power-cap-w."
+        ),
+    )
+    run.add_argument(
+        "--gpu-sclk-max-mhz",
+        type=int,
+        default=None,
+        metavar="MHZ",
+        help=(
+            "Declare the graphics clock (sclk) maximum the GPUs are limited to, in MHz, as `amd-smi metric --clock`"
+            " reports it and `amd-smi set -L sclk max MHZ` sets it; asserted like --gpu-power-cap-w. A ceiling, not a"
+            " locked clock: under load the cards may run below it."
+        ),
+    )
+    run.add_argument(
+        "--compute-partition-mode",
+        type=str.upper,
+        choices=tuple(MODE_PARTITION_COUNTS),
+        default=None,
+        metavar="MODE",
+        help=(
+            "Declare the compute-partition mode the GPUs are in: SPX (whole card), DPX (2), QPX (4) or CPX (8);"
+            " asserted like --gpu-power-cap-w, and nothing changes the mode. Cards split into partitions are refused"
+            " unless their mode is declared."
+        ),
+    )
+
+
+def _add_node_power_options(run: argparse.ArgumentParser) -> None:
+    """What the operator says of the node's power management, which is set on the BMC, and the permission to measure
+    on part of a node that has it enabled."""
+
+    run.add_argument(
+        "--node-power-management",
+        type=str.lower,
+        choices=NPM_STATES,
+        default=None,
+        metavar="STATE",
+        help=(
+            "Declare whether Node Power Management (MI350 series) is enabled or disabled on the node, as"
+            " `amd-smi node -p` reports it; asserted like --gpu-power-cap-w."
+        ),
+    )
+    run.add_argument(
+        "--node-power-limit-w",
+        type=float,
+        default=None,
+        metavar="WATTS",
+        help=(
+            "Declare the node power limit (W) firmware enforces under Node Power Management, as `amd-smi node -p`"
+            " reports it, which can sit below the limit the BMC was asked for; asserted like --gpu-power-cap-w."
+        ),
+    )
+    run.add_argument(
+        "--allow-shared-npm-node",
+        action=SWITCH,
+        help=(
+            "Measure on a node with Node Power Management enabled even though a test holds only some of its GPUs."
+            " Without it such a test is refused: firmware shares one power budget across every card of the node, so"
+            " work on the others moves the test's measurements. The cards outside each test are recorded with it. Kept"
+            " with the session: a resume needs no option."
         ),
     )
 
@@ -645,6 +740,28 @@ def _workload_model(args: argparse.Namespace) -> str:
     return args.model
 
 
+def _workload(args: argparse.Namespace) -> Workload:
+    """The workload the options describe, once their defaults are filled and they are checked, with the GPU settings
+    the session declares its cards run at."""
+
+    return Workload(
+        _workload_model(args),
+        args.framework,
+        args.tp,
+        args.conc,
+        args.precision,
+        args.gpu_type,
+        KernelOptimizer(args.kernel_optimizer),
+        _workload_shape(args),
+        args.ep,
+        args.agentx_duration_sec,
+        AgentXObjective(args.agentx_objective or DEFAULT_AGENTX_OBJECTIVE),
+        args.boot_budget_sec,
+        ScriptableShape(args.xdit_model_name) if WorkloadKind(args.workload) is WorkloadKind.SCRIPTABLE else None,
+        _declared_hardware(args),
+    )
+
+
 #: Schemes whose URL user is a login name rather than a credential; any other scheme's user, or a password, is one.
 SSH_SCHEMES = frozenset({"ssh", "git+ssh", "svn+ssh"})
 
@@ -812,28 +929,14 @@ def settings_from(
     sources = fill_run_defaults(args, machine)
     sizes = tuple(name for name in ("tp", "ep", "conc") if getattr(args, name) is not None)
     errors = _shape_errors(args) + _agentx_only_errors(args) + _scriptable_errors(args) + _positive(args, sizes)
-    errors += _limit_errors(args)
+    errors += _limit_errors(args) + _declared_errors(args)
     if errors:
         raise ValueError("; ".join(errors))
     reference_script = _reference_script(args.reference_script, args.framework)
     settle_topology(args, sources, machine)
     log.info("%s", workload_line(args, sources))
     parallel = _parallel_tests(args, tests_that_fit)
-    workload = Workload(
-        _workload_model(args),
-        args.framework,
-        args.tp,
-        args.conc,
-        args.precision,
-        args.gpu_type,
-        KernelOptimizer(args.kernel_optimizer),
-        _workload_shape(args),
-        args.ep,
-        args.agentx_duration_sec,
-        AgentXObjective(args.agentx_objective or DEFAULT_AGENTX_OBJECTIVE),
-        args.boot_budget_sec,
-        ScriptableShape(args.xdit_model_name) if WorkloadKind(args.workload) is WorkloadKind.SCRIPTABLE else None,
-    )
+    workload = _workload(args)
     caps = RosterCaps(args.max_branches, parallel if args.max_k_per_branch is None else args.max_k_per_branch, parallel)
     prompts, agents = args.specialist_prompts or [], args.agents or []
     return RunSettings(
@@ -919,6 +1022,36 @@ def _limit_errors(args: argparse.Namespace) -> list[str]:
         *_limit_error("--dev-leases", args.dev_leases, args.dev_leases >= 0, "0 (none) or a positive number"),
         *_boot_budget_errors(args.boot_budget_sec),
     ]
+
+
+def _declared_errors(args: argparse.Namespace) -> list[str]:
+    """What is wrong with the GPU settings the session declares: a power or a clock limit no card runs at."""
+
+    watts = "a positive number of watts"
+    declared = (
+        ("--gpu-power-cap-w", args.gpu_power_cap_w, watts),
+        ("--node-power-limit-w", args.node_power_limit_w, watts),
+        ("--gpu-sclk-max-mhz", args.gpu_sclk_max_mhz, "a positive whole number of MHz"),
+    )
+    return [
+        error
+        for option, value, rule in declared
+        if value is not None
+        for error in _limit_error(option, value, value > 0, rule)
+    ]
+
+
+def _declared_hardware(args: argparse.Namespace) -> DeclaredHardware:
+    """The GPU settings the session declares its cards run at, each left out when its option is not given."""
+
+    power = DeclaredPowerSettings(
+        power_cap_w=args.gpu_power_cap_w,
+        perf_level=args.gpu_perf_level or "",
+        sclk_max_mhz=args.gpu_sclk_max_mhz,
+        npm=args.node_power_management or "",
+        node_power_limit_w=args.node_power_limit_w,
+    )
+    return DeclaredHardware(power, args.compute_partition_mode or "", args.allow_shared_npm_node)
 
 
 def _boot_budget_errors(budget: int | None) -> list[str]:

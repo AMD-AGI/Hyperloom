@@ -70,6 +70,7 @@ from hyperloom_common.llm.llm_config import (
     DEFAULT_CODEX_MODEL,
     DEFAULT_DEEPSEEK_HARNESS_MODEL,
 )
+from hyperloom.common.gpu_power_settings import DeclaredPowerSettings
 from hyperloom.common.owner_scope import local_owner_scope
 from hyperloom.common.perf_metric import GRADED_INTVTY_P50, GRADED_OUTPUT, TOTAL_TOKEN_THROUGHPUT
 from hyperloom.hosted.campaign import CampaignSpec, parse_campaign
@@ -80,10 +81,14 @@ from hyperloom.contracts.recipe import Recipe
 from hyperloom.measure import compile as compile_module
 from hyperloom.measure import points, stack_identity
 from hyperloom.measure.compile import ComponentLayout, PackageBase, UnsupportedComponentError
+from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.pins import ActiveImage, PinnedImage
 from hyperloom.measure.points import PointError
 from hyperloom.measure.long_context.staging import cache_root
+from hyperloom.measure.runner import hardware as runner_hardware
 from hyperloom.measure.runner.cache_build import CacheBuildError
+from hyperloom.measure.runner.hardware import check_settings
+from hyperloom.measure.runner.tests.test_hardware import answering, node_amd_smi
 from hyperloom.measure.stack_identity import StackIdentity
 from hyperloom.orchestrator.state.base_launch import frozen_base
 from hyperloom.orchestrator.state.shared_state import SharedState
@@ -1097,9 +1102,10 @@ def ready_environment(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.
     InferenceX client staged in the application's tool cache, a model the price sheet lists, a writable RSI archive
     and runner cache outside the test's workspace, the framework's package installed in the image, the workloads'
     checkpoints under ``HL_MODEL_BASE``, and eight MI355Xs on this machine, whose card the session publishes and
-    leaves unpublished afterwards."""
+    leaves unpublished afterwards and whose power settings no test reads unless it says what they are."""
 
     monkeypatch.setattr(gpu_card, "read_cards", lambda: [MI355X_CARD] * 8)
+    monkeypatch.setattr(runner_hardware, "check_settings", lambda declared, environ: runner_hardware.SettingsCheck())
     monkeypatch.setenv(SESSION_CARD_ENV, "")
     for name in ("HYPERLOOM_KB_URL", "HYPERLOOM_KB_TOKEN", AGENT_BACKEND_ENV):
         monkeypatch.delenv(name, raising=False)
@@ -3456,6 +3462,9 @@ def test_a_session_run_with_no_grant_has_no_explore_cap(
         ({"multibranch": {"workload": "inferencex", "agentx_duration_sec": 600}}, "multibranch.agentx_duration_sec"),
         ({"multibranch": {"workload": "inferencex", "boot_budget_sec": "5400"}}, "multibranch.boot_budget_sec"),
         ({"multibranch": {"workload": "inferencex", "boot_budget_sec": 21601}}, "--boot-budget-sec must be"),
+        ({"multibranch": {"workload": "inferencex", "gpu_power_cap_w": "1400"}}, "multibranch.gpu_power_cap_w"),
+        ({"multibranch": {"workload": "inferencex", "gpu_power_cap_w": 0}}, "--gpu-power-cap-w must be"),
+        ({"multibranch": {"workload": "inferencex", "gpu_perf_level": "turbo"}}, "--gpu-perf-level: invalid choice"),
     ],
 )
 @pytest.mark.usefixtures("ready_environment")
@@ -4649,3 +4658,150 @@ def test_a_frozen_base_that_no_longer_loads_ends_the_run_for_good(
     document = json.loads((host.state_dir / hosted_run_module.EXIT_FILE).read_text())
     assert (document["final"], document["returncode"]) == (True, cli.EXIT_USAGE)
     assert "no longer matches" in document["error"]
+
+
+# -- the GPU settings a session declares its cards run at ----------------------------------------------------------
+
+DECLARED_ARGS = (
+    "--gpu-power-cap-w", "1400", "--gpu-perf-level", "AUTO", "--gpu-sclk-max-mhz", "2400",
+    "--compute-partition-mode", "spx", "--node-power-management", "Disabled", "--node-power-limit-w", "8000",
+    "--allow-shared-npm-node",
+)  # fmt: skip
+DECLARED = DeclaredHardware(
+    DeclaredPowerSettings(1400.0, "auto", 2400, "disabled", 8000.0), partition_mode="SPX", allow_shared_npm_node=True
+)
+#: The same declaration as a campaign spec's ``multibranch`` section and as the manifest's workload spell it.
+DECLARED_IN_A_SPEC = {
+    "gpu_power_cap_w": 1400,
+    "gpu_perf_level": "auto",
+    "gpu_sclk_max_mhz": 2400,
+    "compute_partition_mode": "SPX",
+    "node_power_management": "disabled",
+    "node_power_limit_w": 8000,
+    "allow_shared_npm_node": True,
+}
+DECLARED_IN_THE_MANIFEST = {
+    "power_cap_w": 1400.0,
+    "partition_mode": "SPX",
+    "perf_level": "auto",
+    "sclk_max_mhz": 2400,
+    "npm": "disabled",
+    "node_power_limit_w": 8000.0,
+    "allow_shared_npm_node": True,
+}
+
+
+@pytest.mark.parametrize(
+    "workload", [WORKLOAD_ARGS, AGENTX_ARGS, SCRIPTABLE_ARGS], ids=["inferencex", "agentx", "scriptable"]
+)
+def test_a_run_declares_the_gpu_settings_its_options_name_and_none_by_default(workload: list[str]) -> None:
+    assert _settings(workload=workload).workload.declared == DeclaredHardware()
+    assert _settings(*DECLARED_ARGS, workload=workload).workload.declared == DECLARED
+
+
+@pytest.mark.parametrize(
+    ("option", "value", "rule"),
+    [
+        ("--gpu-power-cap-w", "0", "a positive number of watts"),
+        ("--gpu-power-cap-w", "nan", "a positive number of watts"),
+        ("--node-power-limit-w", "inf", "a positive number of watts"),
+        ("--gpu-sclk-max-mhz", "0", "a positive whole number of MHz"),
+    ],
+)
+def test_a_declared_power_or_clock_limit_no_card_runs_at_is_refused(option: str, value: str, rule: str) -> None:
+    with pytest.raises(ValueError, match=f"{option} must be {rule}"):
+        _settings(option, value)
+
+
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [
+        ("--gpu-power-cap-w", "many"),
+        ("--gpu-sclk-max-mhz", "2400.5"),
+        ("--gpu-perf-level", "turbo"),
+        ("--node-power-management", "on"),
+        ("--compute-partition-mode", "CPX/NPS4"),
+    ],
+)
+def test_a_declared_setting_no_card_can_be_at_is_a_usage_error_naming_its_option(
+    option: str, value: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exc:
+        _settings(option, value)
+
+    assert exc.value.code == cli.EXIT_USAGE
+    assert f"argument {option}: invalid" in capsys.readouterr().err
+
+
+def test_the_manifest_keeps_what_the_session_declares_and_one_written_before_it_declares_nothing(
+    tmp_path: Path,
+) -> None:
+    settings = _settings(*DECLARED_ARGS)
+    document = encode(
+        SessionManifest(code_version(), dict(rule_pack_identity()), "MB-x", 0.0, 3600.0, settings, "", {})
+    )
+    _write(tmp_path / "MB-manifest.json", document)
+
+    assert document["settings"]["workload"]["declared"] == DECLARED_IN_THE_MANIFEST
+    assert read_manifest(tmp_path / "MB-manifest.json").settings.workload == settings.workload
+    undeclared = encode(replace(settings.workload, declared=DeclaredHardware()))["declared"]
+    assert undeclared == {"power_cap_w": None, "partition_mode": None}
+    del document["settings"]["workload"]["declared"]
+    _write(tmp_path / "MB-manifest.json", document)
+    assert read_manifest(tmp_path / "MB-manifest.json").settings.workload.declared == DeclaredHardware()
+
+
+def test_a_manifest_whose_declaration_holds_what_no_session_declares_is_refused(tmp_path: Path) -> None:
+    settings = _settings(*DECLARED_ARGS)
+    document = encode(
+        SessionManifest(code_version(), dict(rule_pack_identity()), "MB-x", 0.0, 3600.0, settings, "", {})
+    )
+    document["settings"]["workload"]["declared"]["fan_rpm"] = 3000
+    _write(tmp_path / "MB-manifest.json", document)
+
+    with pytest.raises(ValueError, match="declared hardware: unknown key 'fan_rpm'"):
+        read_manifest(tmp_path / "MB-manifest.json")
+
+
+def test_a_resume_takes_no_declared_gpu_setting_since_its_manifest_holds_them(tmp_path: Path) -> None:
+    beside = ["--gpu-power-cap-w", "1400", "--allow-shared-npm-node"]
+    args = cli_options.build_parser().parse_args(["run", "--resume", str(tmp_path), *beside])
+
+    with pytest.raises(ValueError, match="given: gpu_power_cap_w, allow_shared_npm_node"):
+        cli_options.refuse_options_beside_resume(args)
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_hosted_spec_declares_the_gpu_settings_it_names_as_run_would(
+    host: Host, agent_cli: list[RunSettings], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.spec(multibranch={**SPEC["multibranch"], **DECLARED_IN_A_SPEC})
+    on_the_command_line = _settings(*SPEC_RUN_ARGS, *DECLARED_ARGS)
+    monkeypatch.setattr(local_peers, "machine_cards", _no_local_cards)
+
+    assert cli.main(["hosted", "run"]) == 0
+
+    assert agent_cli == [on_the_command_line]
+    assert on_the_command_line.workload.declared == DECLARED
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_run_on_cards_that_are_not_at_the_settings_it_declares_starts_no_session_and_names_each_card(
+    agent_cli: list[RunSettings],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """This machine's eight cards are capped at 1400 W each, as its ``amd-smi`` says (``test_hardware``)."""
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    monkeypatch.setattr(runner_hardware, "check_settings", check_settings)
+    monkeypatch.setattr(subprocess, "run", answering(node_amd_smi(range(8))))
+
+    assert cli.main(["run", *WORKLOAD_ARGS, "--gpu-power-cap-w", "1000"]) == cli.EXIT_FAILED
+
+    refusal = capsys.readouterr().err
+    assert f"{cli_options.PROG}: cannot run a session, this machine's GPUs are not at the settings" in refusal
+    assert [f"GPU {card} power cap is 1400.0 W, declared 1000 W" in refusal for card in range(8)] == [True] * 8
+    assert agent_cli == [] and not any(tmp_path.iterdir())
+    assert cli.main(["run", *WORKLOAD_ARGS, "--gpu-power-cap-w", "1400"]) == 0
+    assert [run.workload.declared.power.power_cap_w for run in agent_cli] == [1400.0]
