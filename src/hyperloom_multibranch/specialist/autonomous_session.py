@@ -92,7 +92,7 @@ from hyperloom_multibranch.specialist.agent_import import (
     read_json,
     read_snapshot,
     with_image_tables,
-    with_tables,
+    with_own_files,
     read_kept_change,
 )
 from hyperloom_multibranch.blackboard.local.agent_manifest import sanitized_manifest
@@ -1058,7 +1058,7 @@ class AutonomousSession:
         kept = with_image_tables(kept, self._setup.aiter_configs, self._place.worktree, served.server_env)
         if source is None:
             return kept
-        return with_tables(from_start_tables(kept, self._start_tables), (workspace, self._agent_dir))
+        return with_own_files(from_start_tables(kept, self._start_tables), (workspace, self._agent_dir))
 
     def _applied(self, root: str, outside: list[str], patches: Sequence[str]) -> str:
         """What ``patches`` make of ``root``'s component, each less its files outside the component; ``outside`` gets

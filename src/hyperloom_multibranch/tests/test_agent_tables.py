@@ -28,7 +28,7 @@ from hyperloom_multibranch.specialist.agent_import import (
     KeptChange,
     import_delta,
     read_kept_change,
-    with_tables,
+    with_own_files,
 )
 from hyperloom_multibranch.specialist.agent_manifest import AgentManifest
 from hyperloom_multibranch.specialist.component_agent import ResolvedLaunch
@@ -123,7 +123,7 @@ async def test_a_table_listed_in_a_launch_value_merges_with_integration_s_into_o
     tables = Tables(tmp_path / "blobs")
     kept = KeptChange(1, "", START.server_args, {ENV: ":".join([*DEFAULTS, str(table)])})
 
-    candidate = await _imported(with_tables(kept, (table.parent,)), tables)
+    candidate = await _imported(with_own_files(kept, (table.parent,)), tables)
     head = _with(tables.artifact(HEAD))
     merged = apply(head, carry("i1", BASE, candidate, head, tables.stored(configs)).delta)
 
@@ -194,7 +194,7 @@ async def test_a_table_an_agent_reports_in_its_result_file_is_imported_as_an_art
     started = KeptChange(1, "", START.server_args, dict(START.envs))
     served = ResolvedLaunch(START.server_args, START.envs)
     kept = read_kept_change(started, result, manifest.config_source, served, "sglang")
-    candidate = await _imported(with_tables(kept, (tmp_path / "b02" / "worktree", checkout.parent)), tables)
+    candidate = await _imported(with_own_files(kept, (tmp_path / "b02" / "worktree", checkout.parent)), tables)
     head = _with(tables.artifact(HEAD))
     merged = apply(head, carry("i1", BASE, candidate, head, tables.stored(configs)).delta)
 

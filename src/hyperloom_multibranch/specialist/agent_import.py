@@ -12,7 +12,8 @@ only its own change to a merge; a keep the gate rejected is not on the head and 
 kernel table the agent loads from files of its own goes in as a kernel artifact, the text the files held at the keep: an
 aiter variable's value may list the image's default tables before them, which the artifact's rows are read over at a
 test as they were in the agent's run, so it carries only the agent's rows. Rows the agent added in place to the image's
-aiter tables of a variable the launch it was served leaves unset go in the same way (:func:`with_image_tables`).
+aiter tables of a variable the launch it was served leaves unset go in the same way (:func:`with_image_tables`). Any
+other variable naming a file of the agent's own is left out, as no recipe carries that file (:func:`with_own_files`).
 
 An agent run as a component writes each keep whole instead, as a snapshot directory (:func:`read_snapshot`, the layout
 of component mode): ``keep.json`` names the keep before it and the commits it was made on and made, its
@@ -145,8 +146,10 @@ class KeptChange:
     (:func:`flag_conflicts`), with that variable's setting; ``removed``, each flag of the launch the framework resolves
     that the agent runs without, or that ``disabled`` names, which ``server_args`` cannot drop; ``still_served``, each
     variable of that launch the agent runs without, which a recipe does not unset, and each short flag, which a recipe
-    does not remove, with the value a test still serves it with; ``outside``, the files of its own change left out as
-    outside the component (its scratch); ``retracts``, the earlier keep of the agent's this one undoes."""
+    does not remove, with the value a test still serves it with; ``own_files``, each variable left out of ``envs``
+    because it names a file of the agent's own directories that is no table of ``tables`` (:func:`with_own_files`),
+    with its value; ``outside``, the files of its own change left out as outside the component (its scratch);
+    ``retracts``, the earlier keep of the agent's this one undoes."""
 
     seq: int
     source_patch: str
@@ -161,11 +164,12 @@ class KeptChange:
     outside: tuple[str, ...] = ()
     retracts: Retraction | None = None
     still_served: Mapping[str, str] = field(default_factory=dict)
+    own_files: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def launch_warnings(self) -> tuple[str, ...]:
         """What of the launch the agent ran it with this keep is imported otherwise, each said as how it is imported:
-        a flag of ``disabled`` without, a variable of ``still_served`` with."""
+        a flag of ``disabled`` without, a variable of ``still_served`` with and one of ``own_files`` without."""
 
         return (
             *(f"without {flag}, which was set: {setting} needs it off" for flag, setting in self.disabled.items()),
@@ -173,6 +177,10 @@ class KeptChange:
                 f"with {name}{' ' if name.startswith('-') else '='}{value}, which the agent ran without: a recipe "
                 "unsets no variable of the base launch, and removes no short flag"
                 for name, value in self.still_served.items()
+            ),
+            *(
+                f"without {name}={value}: it names a file in the agent's own directories, which a recipe does not carry"
+                for name, value in self.own_files.items()
             ),
         )
 
@@ -699,11 +707,13 @@ def _refused(snapshot: _Snapshot) -> str:
     return f"snapshot {_directory(snapshot.number)} is refused:"
 
 
-def with_tables(kept: KeptChange, owned: Sequence[Path]) -> KeptChange:
-    """``kept`` with the text of the kernel tables each of its variables loads from files under ``owned``, read now,
-    beside the tables it holds already: the agent may rewrite a file after the keep, and a path into the branch's
-    directories loads nowhere else. An aiter variable may list the image's default tables too, and several files of its
-    own, which make one table.
+def with_own_files(kept: KeptChange, owned: Sequence[Path]) -> KeptChange:
+    """``kept`` as a recipe carries the agent's own files, those under ``owned``: with the text of the kernel tables
+    each of its variables loads from them, read now, beside the tables it holds already, and without each other
+    variable whose value names a path under them, which ``own_files`` names. The agent may rewrite a file after the
+    keep, and a test runs where none of them is: a table goes in as its text, and any other such variable would name a
+    file that is not there. An aiter variable may list the image's default tables too, and several files of its own,
+    which make one table.
 
     Raises :class:`KeptChangeError` for such a file that cannot be read, or files of one variable under other headers.
     """
@@ -720,7 +730,14 @@ def with_tables(kept: KeptChange, owned: Sequence[Path]) -> KeptChange:
                 raise KeptChangeError(f"the table {path} that {name} loads cannot be read: {exc}") from exc
         return texts
 
-    return replace(kept, tables={**kept.tables, **_kernel_tables(kept.envs, read)})
+    tables = {**kept.tables, **_kernel_tables(kept.envs, read)}
+    own = {
+        name: value
+        for name, value in kept.envs.items()
+        if value not in tables and any(_under(Path(part), owned) for part in value.split(os.pathsep))
+    }
+    envs = {name: value for name, value in kept.envs.items() if name not in own}
+    return replace(kept, envs=envs, tables=tables, own_files={**kept.own_files, **own})
 
 
 def with_image_tables(kept: KeptChange, configs: Path, worktree: BranchWorktree, served: Collection[str]) -> KeptChange:
@@ -812,9 +829,11 @@ def _image_table(part: str, copies: Collection[str] = ()) -> bool:
 
 
 def _owned(path: Path, owned: Sequence[Path]) -> bool:
-    return (
-        path.is_absolute() and path.is_file() and any(path.resolve().is_relative_to(root.resolve()) for root in owned)
-    )
+    return _under(path, owned) and path.is_file()
+
+
+def _under(path: Path, owned: Sequence[Path]) -> bool:
+    return path.is_absolute() and any(path.resolve().is_relative_to(root.resolve()) for root in owned)
 
 
 def _joined(texts: Sequence[str], name: str) -> str:
@@ -940,6 +959,6 @@ __all__ = [
     "read_kept_change",
     "read_snapshot",
     "with_image_tables",
-    "with_tables",
+    "with_own_files",
     "without_conflicts",
 ]

@@ -1304,24 +1304,22 @@ async def test_a_kernel_table_the_agent_keeps_in_its_workspace_is_imported_as_th
     assert env not in request.delta.config.envs
 
 
-async def test_a_table_an_agent_reports_in_its_result_file_is_imported_as_rows_over_the_image_s(
-    tmp_path: Path,
-) -> None:
-    """The agent keeps its tuned table in its own checkout and reports the variable it
-    accepted in a result file; the keep is that table alone."""
+#: The checkout of the branch's agent below a test's ``tmp_path``.
+CHECKOUT_DIR = Path(BRANCH) / "session" / AGENT_DIR / "src"
+TUNED_ENV = "AITER_CONFIG_GEMM_A8W8_BLOCKSCALE_BPRESHUFFLE"
 
-    env = "AITER_CONFIG_GEMM_A8W8_BLOCKSCALE_BPRESHUFFLE"
-    table = tmp_path / BRANCH / "session" / AGENT_DIR / "src" / "run" / "tuned.csv"
-    source = {
-        "path": "run/result.json",
-        "root": "checkout",
-        "server_args": "accepted_config.flags",
-        "envs": "accepted_config.env",
-        "adds": True,
-    }
-    envs = {env: f"/sgl-workspace/aiter/aiter/configs/a8w8_blockscale_bpreshuffle_tuned_gemm.csv:{table}"}
+
+async def _result_file_import(tmp_path: Path, table: str, **envs: str) -> tuple[Rig, TestRequest]:
+    """The import of the one keep of an agent that tunes its checkout's run/tuned.csv and reports ``TUNED_ENV`` set to
+    ``table`` and ``envs`` as the environment it accepted in its result file, as GEAK does."""
+
+    source = {"path": "run/result.json", "root": "checkout", "server_args": "accepted_config.flags",
+              "envs": "accepted_config.env", "adds": True}  # fmt: skip
     table_text = "M,N,K\n{seqs},5120,5120\n"
-    agent = Agent(keeps=(256,), args="", envs=envs, table=table_text, table_at="run/tuned.csv", config_source=source)
+    accepted = {TUNED_ENV: table, **envs}
+    agent = Agent(
+        keeps=(256,), args="", envs=accepted, table=table_text, table_at="run/tuned.csv", config_source=source
+    )
     rig = await _rig(tmp_path, agent)
 
     await rig.session.preflight()
@@ -1330,11 +1328,39 @@ async def test_a_table_an_agent_reports_in_its_result_file_is_imported_as_rows_o
     await rig.toolbox_blackboard.write_result(result("r1"))
     with pytest.raises(SessionFinished):
         await asyncio.wait_for(running, 10)
-
     [request] = rig.toolbox.requests
     [artifact] = request.delta.add_kernels
     assert kernel_rows_only(artifact) and rig.toolbox.tables[artifact.sha256] == b"M,N,K\n256,5120,5120\n"
+    return rig, request
+
+
+async def test_a_table_an_agent_reports_in_its_result_file_is_imported_as_rows_over_the_image_s(
+    tmp_path: Path,
+) -> None:
+    """The agent keeps its tuned table in its own checkout and reports the variable it
+    accepted in a result file; the keep is that table alone."""
+
+    table = tmp_path / CHECKOUT_DIR / "run" / "tuned.csv"
+    _, request = await _result_file_import(
+        tmp_path, f"/sgl-workspace/aiter/aiter/configs/a8w8_blockscale_bpreshuffle_tuned_gemm.csv:{table}"
+    )
+
     assert request.delta.config == ConfigDelta()
+
+
+async def test_a_variable_naming_a_file_in_the_agent_s_checkout_is_not_imported_and_the_branch_log_says_why(
+    tmp_path: Path,
+) -> None:
+    """GEAK accepts a variable only its own code reads, naming a file in its checkout, beside the table it tuned."""
+
+    tuned = str(tmp_path / CHECKOUT_DIR / "run" / "tuned.json")
+    rig, request = await _result_file_import(
+        tmp_path, str(tmp_path / CHECKOUT_DIR / "run" / "tuned.csv"), GEAK_A8W8_BS_TUNED_JSON=tuned, TMPDIR="/tmp"
+    )
+
+    assert request.delta.config.envs == {"TMPDIR": "/tmp"}
+    said = f"keep 1 is imported without GEAK_A8W8_BS_TUNED_JSON={tuned}: it names a file in the agent's own"
+    assert any(notice.endswith(said + " directories, which a recipe does not carry") for notice in await rig.notices())
 
 
 def _entry(entry_id: str, kind: str, claim: str) -> dict[str, str]:

@@ -379,7 +379,9 @@ branch of its own accord, and there is no other GEAK switch for a session.
   the launch it was served sets (the session's base launch and the branch's start commit, its tables included), the
   rows GEAK added to the tables aiter then reads for it go in as a kernel table of their own, read over the image's
   default tables as at the session's start. A variable that launch sets is left out, as GEAK's servers read the table
-  it names, not the image's.
+  it names, not the image's. Any other variable GEAK accepted whose value names a path in its checkout or the
+  branch's worktree (`GEAK_A8W8_BS_TUNED_JSON`, for one) is not imported, since a recipe does not carry that file and
+  a test runs where it is not; the branch log names each one.
 - **A run cut by its time budget:** GEAK then writes `result.json` with status `timeout`, and its
   `workflow_return.json` only when its own recovery salvages an accepted result from its run directory. A GEAK run
   that exits 0 while the file its manifest counts keeps in, or the one its last keep reads the accepted launch from,

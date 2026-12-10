@@ -243,7 +243,11 @@ it.
   `AITER_CONFIG_*` variable that neither its keep nor the launch it was
   served sets (the session's base launch and the branch's start commit) are
   imported as a kernel table of their own, read over the image's default
-  tables, where they used to be left out. See
+  tables, where they used to be left out. A variable a keep runs with whose
+  value names a path in the agent's checkout or the branch's worktree, and
+  that loads no kernel table the import carries, is now left out and named
+  in the branch log, where it used to go into the recipe naming a file no
+  test has. See
   [GEAK on an autonomous
   branch](how-to/run-multibranch.md#geak-on-an-autonomous-branch).
 

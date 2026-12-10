@@ -29,7 +29,7 @@ from hyperloom_multibranch.specialist.agent_import import (
     import_delta,
     read_kept_change,
     read_snapshot,
-    with_tables,
+    with_own_files,
     without_conflicts,
 )
 from hyperloom_multibranch.repo.git_repo import GitExperimentRepo
@@ -310,7 +310,7 @@ def test_a_keep_carries_the_text_of_each_table_file_of_the_agent_s_own_as_it_was
         "SGLANG_TABLE": str(table),
     }
 
-    kept = with_tables(_kept(1, "", envs=envs), (owned,))
+    kept = with_own_files(_kept(1, "", envs=envs), (owned,))
     table.write_text("rewritten after the keep\n", encoding="utf-8")
 
     assert kept.tables == {str(table): "M,N,K\n64,5120,5120\n"}
@@ -400,7 +400,7 @@ def test_a_variable_listing_the_image_s_tables_before_the_agent_s_own_carries_on
         path.write_text(f"M,N,K\n{rows}", encoding="utf-8")
     envs = {TABLE_ENV: _listing(own, other), "AITER_CONFIG_GEMM_BF16": _listing(tmp_path / "elsewhere.csv")}
 
-    kept = with_tables(_kept(1, "", envs=envs), (own.parent, other.parent))
+    kept = with_own_files(_kept(1, "", envs=envs), (own.parent, other.parent))
 
     assert kept.tables == {envs[TABLE_ENV]: "M,N,K\n1,5120,5120\n64,5120,5120\n8192,5120,5120\n"}
 
@@ -411,11 +411,11 @@ def test_tables_of_one_variable_under_other_headers_are_refused(tmp_path: Path) 
     envs = {TABLE_ENV: _listing(tmp_path / "a.csv", tmp_path / "b.csv")}
 
     with pytest.raises(KeptChangeError, match="headers"):
-        with_tables(_kept(1, "", envs=envs), (tmp_path,))
+        with_own_files(_kept(1, "", envs=envs), (tmp_path,))
 
 
 def test_a_variable_listing_only_the_image_s_tables_stays_a_launch_value(tmp_path: Path) -> None:
-    kept = with_tables(_kept(1, "", envs={TABLE_ENV: _listing()}), (tmp_path,))
+    kept = with_own_files(_kept(1, "", envs={TABLE_ENV: _listing()}), (tmp_path,))
 
     assert kept.tables == {}
 
@@ -471,7 +471,7 @@ def test_a_snapshot_reads_every_file_a_multi_part_aiter_value_lists_as_one_table
 
     kept = _read(tmp_path / "outbox", tuple(map(str, defaults)))
 
-    on_disk = with_tables(_kept(1, "", envs={TABLE_ENV: _listing(start, own)}), (tmp_path,))
+    on_disk = with_own_files(_kept(1, "", envs={TABLE_ENV: _listing(start, own)}), (tmp_path,))
     assert kept.envs[TABLE_ENV] == value and kept.uncopied == ()
     assert (
         kept.tables == {value: on_disk.tables[_listing(start, own)]} == {value: "M,N,K\n64,5120,5120\n256,5120,5120\n"}
