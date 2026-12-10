@@ -10,7 +10,7 @@ import json
 import pytest
 
 from hyperloom.frameworks import framework_registry as fr
-from hyperloom.inference_optimizer.roofline_ceiling import RooflineBreakdown
+from hyperloom.roofline.roofline_ceiling import RooflineBreakdown
 from hyperloom.measure.tests.run_dirs import write_scriptable_run_dir
 from hyperloom.rounds import accuracy_gate as ag
 from hyperloom.rounds import benchmark_result as br

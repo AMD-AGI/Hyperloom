@@ -384,7 +384,7 @@ class _GeakDispatchMixin:
         server_args = str(spec_config.get("server_launch_flags") or "")
         if not server_args:
             # Reuse baseline server settings so GEAK measures the same engine config.
-            from hyperloom.inference_optimizer.roofline_ceiling import read_baseline_server_args
+            from hyperloom.roofline.roofline_ceiling import read_baseline_server_args
 
             inherited = read_baseline_server_args(self.shared_state) or ""
             from hyperloom.launch.server_args import compose_server_args

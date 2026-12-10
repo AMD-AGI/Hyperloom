@@ -47,7 +47,7 @@ from hyperloom.common.perf_metric import GRADED_OUTPUT
 from hyperloom.contracts.measurement import Purpose, TestKind, TestResult
 from hyperloom.contracts.recipe import Recipe
 from hyperloom.model_facts.model_config_utils import summarize_model_config
-from hyperloom.inference_optimizer.roofline_ceiling import compute_roofline_breakdown_from_state
+from hyperloom.roofline.roofline_ceiling import compute_roofline_breakdown_from_state
 from hyperloom.measure.compile import BlobStore
 from hyperloom.orchestrator.knowledge.remote_recipe.client import KBStoreError
 from hyperloom_multibranch.contracts.gate import NotMeasured, SessionGate
@@ -376,7 +376,7 @@ def _longest_wall_seconds(results: Iterable[TestResult]) -> float:
 
 def roofline_ceiling(workload: Workload) -> dict[str, float]:
     """The decode ceiling the main flow's roofline snapshot records for ``workload``
-    (:func:`~hyperloom.inference_optimizer.roofline_ceiling.compute_roofline_breakdown_from_state`), keyed by the output
+    (:func:`~hyperloom.roofline.roofline_ceiling.compute_roofline_breakdown_from_state`), keyed by the output
     throughput it bounds. Empty for an AgentX workload, which is graded on interactivity, for a scriptable one, which
     is graded on its script's images per second, and when the model's checkpoint cannot be read on this host or the
     session published no card."""

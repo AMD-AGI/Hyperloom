@@ -625,7 +625,7 @@ ignorelist = ["aiter"]
 "src/hyperloom/orchestrator/state/shared_state.py" = ["E402"]
 "src/hyperloom/inference_optimizer/cli/__init__.py" = ["E402"]
 "src/hyperloom/orchestrator/specialists/runner.py" = ["E402"]
-"src/hyperloom/inference_optimizer/roofline_ceiling.py" = ["E402"]
+"src/hyperloom/roofline/roofline_ceiling.py" = ["E402"]
 "src/hyperloom/orchestrator/prompts/specialist_prompt_builder.py" = ["E402"]
 # The import sits under the comment block explaining why the attribute name is
 # shared with kernelforge.agent_backends rather than redeclared here.

@@ -1503,7 +1503,7 @@ The optimizer should:
   serialised by the lane / GPU lease rather than a policy deny, so
   explore / kernel dispatches keep flowing while analysis refreshes.
   Each analysis also stamps a decode roofline ceiling
-  (`src/hyperloom/inference_optimizer/roofline_ceiling.py`) for the report's
+  (`src/hyperloom/roofline/roofline_ceiling.py`) for the report's
   `## Roofline Comparison` section.
 3. Read the trace analysis from `last_trace_analyze`. It is not requestable:
   the `roofline` of step 2 produces it (with `--no-enable-roofline`, only the

@@ -139,7 +139,7 @@ def _fusion_attn_tp_size(state: object, *, tp: int) -> int:
     stamps the harness group/head dims from exactly this number.
     """
     from hyperloom.launch.server_args import server_arg_value
-    from hyperloom.inference_optimizer.roofline_ceiling import resolve_runtime_workload
+    from hyperloom.roofline.roofline_ceiling import resolve_runtime_workload
     from inference_suite.argv import (
         DP_ATTENTION_SWITCH,
         attention_dp_size,

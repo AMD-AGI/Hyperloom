@@ -12,7 +12,7 @@ from typing import Any
 
 from hyperloom_common.coerce import dict_rows, first_str
 from hyperloom.frameworks import framework_registry
-from hyperloom.inference_optimizer.roofline_ceiling import (
+from hyperloom.roofline.roofline_ceiling import (
     ComputeTarget,
     DecodeShape,
     RooflineBreakdown,
@@ -45,8 +45,8 @@ def _clamp_within(raw: float | None) -> tuple[float | None, float | None]:
 
 def attach_perfmodel_breakdown(snapshot: dict[str, Any], state: Any, *, arm: str) -> None:
     """Add ``roofline_provenance`` (+ ``perfmodel_breakdown`` when the PerfModel succeeds) for *arm*."""
-    from .roofline_ceiling import compute_roofline_from_perfmodel, resolve_runtime_workload
-    from .roofline_model_meta import load_model_meta
+    from hyperloom.roofline.roofline_ceiling import compute_roofline_from_perfmodel, resolve_runtime_workload
+    from hyperloom.roofline.roofline_model_meta import load_model_meta
 
     runtime = resolve_runtime_workload(state, arm=arm)
     if framework_registry.is_scriptable(runtime.framework):

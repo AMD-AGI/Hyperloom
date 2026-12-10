@@ -128,7 +128,7 @@ def _resolve_forge_precision_and_quant(state) -> tuple[str, str]:
     Returns (precision, quant_type) tuple.
     """
     from hyperloom.launch.server_args import server_arg_value
-    from hyperloom.inference_optimizer.roofline_ceiling import resolve_runtime_workload
+    from hyperloom.roofline.roofline_ceiling import resolve_runtime_workload
 
     from ..state.base_launch import session_server_base
 
