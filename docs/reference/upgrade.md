@@ -626,7 +626,19 @@ variable, artifact, persisted key or log message changes.
   | `executors._server_argv`, `_server_lifecycle` | `serving.server_argv`, `serving.server_lifecycle` |
   | `executors._agentx_checkpoint`, `_agentx_prefix_cache`, `_benchmark_runtime`, `_launch_evidence`, `_workload_envs` | `workload.` and the same names without the underscore |
   | `executors._suite.config`, `executors._suite.rounds` | `suite.config`, `suite.rounds` |
+  | `executors.explore_prefilter.spec_decode_golden` | `spec_decode_golden`; its `session_golden_lookup` is in `hyperloom.orchestrator.state.golden_lookup` |
   | `failure_evidence` (was under `hyperloom.orchestrator.state`) | same name |
+  | `runtime_findings` (was under `hyperloom.orchestrator.measurement`) | same name |
+  | `parse_aiter_shape_lookups`, `parse_aiter_shape_lookups_for_tables`, `parse_aiter_consulted_tables` (were in `hyperloom.orchestrator.kernel.gemm_shape_coverage`) | `aiter_shape_lookups` |
+
+* The renderers of a point (`materialize_config_with_envs`,
+  `prepare_grid_benchmark_config`, `materialize_benchmark_config` in
+  `hyperloom.rounds.workload.workload_envs`) no longer read the workload shape
+  from the session's `state.json`: `options` is required and names it
+  (`MaterializeOptions(shape=WorkloadShape(...))`), and
+  `hyperloom.measure.points.default_canonical` is passed `shape` with its other
+  rendering arguments.
+
 ### Recommended: drop `HYPERLOOM_SHORT_PROMPTS`; the short-prompt consistency check is removed
 
 No test runs the short-prompt check any more. What it wrote is gone, and
