@@ -208,7 +208,8 @@ parameter, and measured end to end like any other change. GEMM row tuning is
 removed. KernelForge (`forge-fuse`, `forge-loop`) is offered to the specialists
 only when `--dev-leases N` lends them dev sandboxes to run it in. GEAK runs only
 as a third-party agent, through `--autonomous-agent`, with `--no-review-gate`
-when the session runs unattended. `KERNEL_OPT_BACKEND_ORDER` selects no
+when the session runs unattended (see
+[GEAK on an autonomous branch](../how-to/run-multibranch.md#geak-on-an-autonomous-branch)). `KERNEL_OPT_BACKEND_ORDER` selects no
 backend: the session sets it from `--kernel-optimizer` (default `forge`), which
 names the Recipe KB scope of the session's recipes.
 
