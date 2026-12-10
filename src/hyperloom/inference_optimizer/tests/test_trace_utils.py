@@ -1,17 +1,14 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Edge-path coverage for the trace parsers and Langfuse mapping helpers."""
+"""Edge-path coverage for the trace parsers and row helpers."""
 
 from __future__ import annotations
-
-from datetime import datetime, timezone
 
 import pytest
 
 from hyperloom.inference_optimizer.trace import _row_utils as ru
 from hyperloom.inference_optimizer.trace import conversation_trace as ct
-from hyperloom.inference_optimizer.trace import langfuse_mapping as lm
 from hyperloom.inference_optimizer.trace import parse_usage as pu
 
 
@@ -85,86 +82,6 @@ def test_stream_json_tool_calls_summarize_a_missing_or_scalar_input(tmp_path):
         {"tool": "Read", "query": ""},
         {"tool": "Bash", "query": "123"},
     ]
-
-
-def test_parse_ts_missing_and_unparseable():
-    assert lm.parse_ts(None) is None
-    assert lm.parse_ts("") is None
-    assert lm.parse_ts("not-a-timestamp") is None
-
-
-def test_generation_start_fallbacks():
-    end = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    assert lm.generation_start(None, 100) is None  # no end
-    assert lm.generation_start(end, "bad") == end  # unparseable latency
-    assert lm.generation_start(end, 0) == end  # non-positive latency
-    assert lm.generation_start(end, -5) == end
-    assert lm.generation_start(end, 10**25) == end  # timedelta overflow
-
-
-def test_utc_second_key_unparseable_is_empty():
-    assert lm.utc_second_key(None) == ""
-    assert lm.utc_second_key("garbage") == ""
-
-
-def test_decision_to_scores_non_numeric_gain_and_predicted():
-    scores = lm.decision_to_scores(
-        {
-            "decision": {
-                "outcome": "KEEP",
-                "change": "x",
-                "gain_pct": "not-a-number",
-                "predicted_gain_pct": "also-bad",
-            }
-        }
-    )
-    # Only the categorical outcome score survives; bad numerics are dropped.
-    assert [s["name"] for s in scores] == ["decision_outcome"]
-
-
-def test_recipe_audit_is_write_defaults_to_read():
-    """Absence of ``op`` (pre-write-audit rows) must not read as a write."""
-    assert lm.recipe_audit_is_write({"op": "write"}) is True
-    assert lm.recipe_audit_is_write({"op": "read"}) is False
-    assert lm.recipe_audit_is_write({"method": "get_recipe"}) is False
-    assert lm.recipe_audit_is_write({"op": ""}) is False
-
-
-def test_recipe_write_span_flattens_only_nonzero_deltas():
-    name, meta = lm.recipe_write_span(
-        {
-            "generator": "coordinator",
-            "phase": "close_finalize",
-            "result": {"canonical_id": "cid-x", "version": 3, "created": False},
-            "delta": {"lessons": 2, "pitfalls": 0, "sessions": 1},
-        }
-    )
-    assert name == "kb:recipe_write:coordinator"
-    assert meta["kind"] == "recipe_write"
-    assert meta["canonical_id"] == "cid-x"
-    assert meta["version"] == 3
-    assert meta["lessons_delta"] == 2
-    assert meta["sessions_delta"] == 1
-    # Zero deltas are omitted rather than reported as noise.
-    assert "pitfalls_delta" not in meta
-
-
-def test_recipe_write_span_tolerates_a_malformed_row():
-    """A truncated/garbled row still yields a usable span rather than raising."""
-    name, meta = lm.recipe_write_span({})
-    assert name == "kb:recipe_write:unknown"
-    assert meta["canonical_id"] == ""
-    assert meta["created"] is False
-    name, meta = lm.recipe_write_span({"result": "not-a-dict", "delta": None})
-    assert name == "kb:recipe_write:unknown"
-    assert not any(k.endswith("_delta") for k in meta)
-
-
-def test_recipe_read_span_defaults_method():
-    name, meta = lm.recipe_read_span({})
-    assert name == "kb:recipe_snapshot:read"
-    assert meta["kind"] == "recipe_snapshot"
-    assert meta["hit"] is False
 
 
 # --- _row_utils: closed-schema validation ----------------------------------
@@ -258,24 +175,3 @@ def test_append_conversation_swallows_oserror(tmp_path, monkeypatch):
     monkeypatch.setattr(ct, "append_jsonl", _boom)
     rec = ct.ConversationRecord(session_id="s1", component="orchestration", prompt="p", response="r")
     ct.append_conversation(session_dir=tmp_path, record=rec)
-
-
-def test_append_conversation_langfuse_mirror_defect_raises_after_the_ledger_write(tmp_path, monkeypatch):
-    written = {}
-
-    def _ok(dest, row, **k):
-        written["row"] = row
-
-    monkeypatch.setattr(ct, "append_jsonl", _ok)
-
-    import hyperloom.inference_optimizer.trace.langfuse_emitter as le
-
-    def _boom(_dir):
-        raise RuntimeError("emitter defect")
-
-    monkeypatch.setattr(le, "get_emitter", _boom)
-
-    rec = ct.ConversationRecord(session_id="s1", component="orchestration", prompt="p", response="r")
-    with pytest.raises(RuntimeError, match="emitter defect"):
-        ct.append_conversation(session_dir=tmp_path, record=rec)
-    assert written["row"]["component"] == "orchestration"

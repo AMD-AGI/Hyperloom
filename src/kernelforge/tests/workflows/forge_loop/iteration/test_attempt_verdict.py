@@ -310,7 +310,7 @@ def test_agent_error_is_reduced_and_persisted(tmp_path, monkeypatch):
     history = (workspace / "forge_experiments" / "optimization_history.md").read_text()
     assert "Iteration 1 — AGENT_ERROR" in history
     assert loop.archive.load_index() == []
-    assert loop.tracker.get(loop.experiment.experiment_id).iterations == []
+    assert loop.tracker.get(loop.experiment.experiment_id).iteration_count == 0
 
 
 def test_agent_error_with_diff_is_handed_to_outer_validation(tmp_path, monkeypatch):
@@ -430,7 +430,7 @@ def test_no_change_attempt_is_reduced_and_persisted(tmp_path, monkeypatch):
     assert lesson.strip().startswith("SCOPE: measured on ")
     assert "OUTCOME: NO_CHANGES" in lesson
     assert loop.archive.load_index() == []
-    assert loop.tracker.get(loop.experiment.experiment_id).iterations == []
+    assert loop.tracker.get(loop.experiment.experiment_id).iteration_count == 0
 
 
 def test_decision_label_matches_every_outcome():

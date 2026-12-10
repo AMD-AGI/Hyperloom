@@ -4,15 +4,13 @@
 """The session's decision trace: one row per decision, with its token cost.
 
 Written after the breakdown, from the same session directory, but not part of
-it. The trace's readers are the Langfuse emitter and the backfill tool, which
-score a session by joining each decision against the LLM calls that produced
-it; the breakdown never read the file it wrote. It lives here, beside those
-readers, so a breakdown reader is not left looking for the key it feeds.
+it: each decision is joined against the LLM calls that produced it, and the
+file ships in the session's artifact package beside the other trace ledgers.
+The breakdown never reads it.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -116,11 +114,6 @@ def _decision_key(task_id: str) -> str | None:
     return None
 
 
-def _decision_id(kind: str, *facts: Any) -> str:
-    """Name one decision by the facts its source records once, so the id survives every rewrite of the trace."""
-    return hashlib.sha256(json.dumps([kind, *facts]).encode("utf-8")).hexdigest()[:16]
-
-
 def _keep_revert_decision(entry: JournalEntry, phase_windows: list[tuple[float, str]]) -> dict[str, Any]:
     """The trace row for one KEEP/REVERT journal entry, still carrying its call-join ``key``."""
     ts = iso_z(entry.ts)
@@ -143,7 +136,6 @@ def _keep_revert_decision(entry: JournalEntry, phase_windows: list[tuple[float, 
     if entry.metrics:
         decision["metrics"] = entry.metrics
     return {
-        "decision_id": _decision_id("keep_revert", *entry.dedupe_key()),
         "key": _decision_key(entry.task_id),
         "phase": entry.phase.strip() or _phase_at(ts, phase_windows),
         "tick": entry.tick,
@@ -162,9 +154,6 @@ def write_decision_trace(
     Reads the per-call token rows (``reports/trace/llm_calls.jsonl``) and the
     decision rows (``optimization_journal.json`` KEEP/REVERT entries), then
     attaches each decision's LLM calls by the shared ``task_id`` key.
-
-    Every row carries a ``decision_id`` that stays the same across rewrites:
-    the journal entry's ``dedupe_key``.
 
     Writes an empty file when no trace files exist, so a session that ran before
     the trace subsystem landed degrades cleanly. Best-effort: an OSError lands
@@ -235,8 +224,7 @@ def write_session_decision_trace(session_dir: Path | str) -> list[str]:
     """Write the session's decision trace, loading ``state.json`` itself.
 
     The single entry point for callers that only know the session directory, so
-    none of them has to know the trace needs ``state.json`` or that the file
-    must land before any Langfuse flush reads it. Returns the warnings raised
+    none of them has to know the trace needs ``state.json``. Returns the warnings raised
     while reading the inputs, for the caller to log; empty on a clean write.
     A failure to build the trace propagates to the caller.
     """

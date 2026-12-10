@@ -91,7 +91,7 @@ from hyperloom.measure.runner.rebuild_watchdog import raise_rebuild_watchdog
 from hyperloom.measure.runner.aiperf_gzip import gzip_aiperf_diagnostics
 from hyperloom.measure.runner.trace_fit import fit_failed_output, fit_traces
 from hyperloom.measure.runner.own_tmp import own_tmpdir
-from hyperloom.measure.runner.inventory import OutputRejected, drop_agentx_runtime, inventory, write_farm_inventory
+from hyperloom.measure.runner.inventory import OutputRejected, drop_agentx_runtime, inventory
 from hyperloom.measure.runner.platform_env import align_platform_env, take_topology
 from hyperloom.measure.runner.rewrite import Placement, rewrite_config
 from hyperloom.measure.runner.rounds import write_rounds
@@ -663,7 +663,6 @@ def _run_sheet(ctx: _Context, spec_path: Path, key, progress: Progress) -> None:
     progress.phase("collecting")
     drop_agentx_runtime(ctx.files)
     _check_node(ctx, before, hardware.ecc_counts(visible), visible, facts)
-    write_farm_inventory(ctx.files, farm)
     write_rounds(ctx.files, outcome)
     document = _outcome_document(outcome, timed_out)
     files = _inventory(ctx, spec, document)

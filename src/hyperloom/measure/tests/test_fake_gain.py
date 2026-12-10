@@ -59,7 +59,7 @@ def test_a_valid_suite_round_is_read_from_its_server_log(tmp_path: Path, log: st
     "report",
     [
         _agentx(_agentx_result(stopped_by_threshold=True)),
-        _agentx(profile=ProfileResult(trace_dirs=("profile/torch_trace",), has_step_traces=False)),
+        _agentx(profile=ProfileResult(trace_dirs=("profile/torch_trace",))),
     ],
     ids=["invalid", "diagnostic"],
 )

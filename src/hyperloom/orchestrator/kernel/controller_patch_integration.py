@@ -30,6 +30,7 @@ from hyperloom.orchestrator.actions.executors.patching.patch_conflict_merge impo
     PatchMergeOutcome,
     apply_patch_resolving_conflicts,
 )
+from hyperloom.orchestrator.actions.executors.candidate_builds import CandidateBuilds, TreeBuildStatus
 from hyperloom.orchestrator.actions.stop_attribution import StoppedByTheRun
 from hyperloom.orchestrator.enablement.runtime.adapters import get_adapter
 from hyperloom.orchestrator.source_snapshot import MANIFEST_NAME, SourceLayer, snapshot_source_layer
@@ -100,11 +101,15 @@ class KeepSession:
         shared_state: The live session state, persisted after each recorded KEEP.
         record_keep: The session-owned writeback every KEEP is recorded through,
             so a promotion also lands on the stack ledger.
+        native: The session's builds of its framework's server when it is built
+            from source; a KEEP makes the build of its commit the one every later
+            round runs.
     """
 
     session_dir: Path
     shared_state: Any
     record_keep: KeepRecorder
+    native: CandidateBuilds | None = None
 
 
 def _priority_ordered_patch_dirs(layout: ControllerLayout) -> tuple[Path, ...]:
@@ -209,6 +214,15 @@ def _settle_apply_manifest(validation: dict[str, Any], *, kept: bool) -> str:
     return f" (patch {stage} incomplete: {outcome.get('error') or outcome.get('status')})"
 
 
+def _accept_committed_build(native: CandidateBuilds, deploy_root: Path, touched: list[str]) -> None:
+    """Make the build of the KEEP's commit, the tree its round measured, the one every later round runs."""
+    checkout = Path(native.checkout).resolve()
+    build = native.build_tree([str((deploy_root / path).resolve().relative_to(checkout)) for path in touched])
+    if build.status is not TreeBuildStatus.BUILT:
+        raise OSError(f"the committed tree did not build: {build.detail[-500:]}")
+    native.accept(build)
+
+
 def _keep_result(
     publication: ControllerPatchPublication,
     deploy_root: Path,
@@ -280,6 +294,7 @@ async def _default_validator(
     deploy_root: Path,
     *,
     session_dir: Path,
+    native: CandidateBuilds | None,
 ) -> dict[str, Any]:
     from .request_handlers import integrate_handler
 
@@ -294,6 +309,7 @@ async def _default_validator(
         },
         session_dir=session_dir,
         preapplied_git_patch=True,
+        native=native,
     )
 
 
@@ -323,7 +339,7 @@ class _ControllerIntegration:
     def __init__(
         self,
         validate: PatchValidator,
-        persist_keep: Callable[[ControllerPatchPublication, dict[str, Any], str], Awaitable[str]],
+        persist_keep: Callable[[ControllerPatchPublication, dict[str, Any], str, list[str]], Awaitable[str]],
         admit_round: RoundAdmission,
         repositories: Mapping[str, RepoBaseline],
     ) -> None:
@@ -442,7 +458,7 @@ class _ControllerIntegration:
             reason = (commit_note or "git commit did not advance HEAD") + settled
             return _refusal(publication, "reverted_commit_failed", reason, head_before)
 
-        record_reason = await self._persist_keep(publication, validation, keep_commit)
+        record_reason = await self._persist_keep(publication, validation, keep_commit, touched)
         self._landed.setdefault(repo, []).append((publication.operator_id, publication.patch_path))
         return _refusal(
             publication,
@@ -489,6 +505,7 @@ async def integrate_controller_patches(
         publication: ControllerPatchPublication,
         validation: dict[str, Any],
         keep_commit: str,
+        touched: list[str],
     ) -> str:
         try:
             layer = _committed_source_layer(
@@ -499,6 +516,8 @@ async def integrate_controller_patches(
                 str(session.shared_state.framework or ""),
             )
             keep = _keep_result(publication, deploy_root(publication), validation, keep_commit)
+            if session.native is not None:
+                _accept_committed_build(session.native, deploy_root(publication), touched)
             await session.record_keep({**keep, **layer})
             session.shared_state.save(Path(session.session_dir))
         except OSError as error:
@@ -510,7 +529,7 @@ async def integrate_controller_patches(
         validator
         or (
             lambda publication: _default_validator(
-                publication, deploy_root(publication), session_dir=Path(session.session_dir)
+                publication, deploy_root(publication), session_dir=Path(session.session_dir), native=session.native
             )
         ),
         persist_keep,

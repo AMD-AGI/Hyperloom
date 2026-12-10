@@ -330,6 +330,7 @@ class KernelStackPhase(CoordinatorCollaborator):
                         "base_tput": float((state.current_best or {}).get("tput") or state.baseline_tput or 0.0),
                     },
                     session_dir=self.session_dir,
+                    native=self._coord.native_builds,
                 )
                 if isinstance(result, dict) and result.get("status") != "skipped":
                     state.record_kernel_integrate_result(result)

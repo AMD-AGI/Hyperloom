@@ -662,7 +662,6 @@ class AnalysisAgentService:
             cases=normalized_cases,
             knowledge_index=context.knowledge_index,
             evidence_refs=tuple(evidence_by_path.values()),
-            canonical_commit=(context.canonical_commit or context.analysis_commit),
             evidence_commit=(context.evidence_commit or context.analysis_commit),
             evidence_stale=context.evidence_stale,
             evidence_status=(context.evidence_status or "partial_checkpoint"),

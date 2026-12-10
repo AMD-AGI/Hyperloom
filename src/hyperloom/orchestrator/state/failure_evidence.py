@@ -80,6 +80,7 @@ FAILED_STEP_ERROR_CLASSES: Mapping[FailedStep, str] = {
     FailedStep.SOURCE_FILES_CHANGED: FailedStep.SOURCE_FILES_CHANGED.value,
     FailedStep.FLAG_UNKNOWN: ARGV_INVALID,
     FailedStep.GOLDEN_OWNED_TOUCHED: SERVE_FLAG,
+    FailedStep.PINNED_ARG_CHANGED: FailedStep.PINNED_ARG_CHANGED.value,
     FailedStep.PORT_IN_USE: FailedStep.PORT_IN_USE.value,
     FailedStep.GPUS_UNAVAILABLE: HOST_GPUS_UNAVAILABLE,
     FailedStep.SERVER_EXITED_BEFORE_READY: SERVER_INIT_DEAD,
@@ -104,6 +105,7 @@ _CANDIDATE_ERROR_CLASSES = frozenset(
         "invalid_argument",
         "unsupported_config",
         SERVE_FLAG,
+        FailedStep.PINNED_ARG_CHANGED.value,
     }
 )
 _ENVIRONMENT_ERROR_CLASSES = frozenset(

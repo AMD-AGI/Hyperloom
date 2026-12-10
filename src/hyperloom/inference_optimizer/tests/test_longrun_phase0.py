@@ -177,10 +177,8 @@ async def test_coordinator_maintenance_reports_leases_and_keeps_every_record(tmp
     from hyperloom.inference_optimizer.session.paths import make_session_dir
     from hyperloom.orchestrator.loop.coordinator import MAINTENANCE_INTERVAL_SEC, Coordinator
     from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
-    from .conftest import seed_target_analysis_marker
 
     sd = make_session_dir()
-    seed_target_analysis_marker(sd)
     backends = {
         "orchestration": MockBackend(ScriptedPlan(turns=[]), name="orchestration"),
     }

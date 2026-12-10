@@ -3,7 +3,8 @@
 
 """PRELUDE: root the session and measure its baseline, every test of it through the toolbox.
 
-The root recipe is the framework checkout the session runs on, at its ``HEAD``, on the toolbox's image
+The root recipe is the framework checkout the session runs on, at its ``HEAD``, on the toolbox's image, naming as
+unexpressed what the session's frozen base launch names
 (:func:`~hyperloom_multibranch.scheduling.prelude_reader.launched_root`): the experiment repository stores it as the
 root commit, the integration branch is opened on it with its K at once, and the session profile is written, with the decode ceiling the
 main flow's roofline models for the workload (:func:`roofline_ceiling`). Three
@@ -223,9 +224,16 @@ class Prelude:
 
     async def _launched_root(self, framework: str, base_image_digest: str) -> Recipe:
         try:
-            return await asyncio.to_thread(launched_root, framework, os.environ, base_image_digest)
+            return await asyncio.to_thread(self._read_root, framework, base_image_digest)
         except PreludeReadError as exc:
             raise PreludeFailed(f"cannot root the session on the framework checkout it runs on: {exc}") from exc
+
+    def _read_root(self, framework: str, base_image_digest: str) -> Recipe:
+        from hyperloom.orchestrator.state.base_launch import frozen_base
+
+        frozen = frozen_base(self._layout.toolbox)
+        unexpressed = () if frozen is None else frozen.launch.unexpressed
+        return launched_root(framework, os.environ, base_image_digest, unexpressed)
 
     async def _open_root(self, recipe: Recipe, workload: Workload) -> _OpenedRoot:
         atomic_write_json(self._layout.root_recipe, recipe.to_document(), options=SHARED)

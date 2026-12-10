@@ -8,7 +8,6 @@ from .baseline import baseline_executor
 from .explore import explore_executor
 from .report import report_executor
 from .session_breakdown import session_breakdown_executor
-from .target_analysis import TargetAnalysisExecutor
 from .workload._workload_envs import (
     QUALITY_REF_WRITE_ENV,
     BenchmarkTarget,
@@ -85,7 +84,6 @@ __all__ = [
     "SERVER_CPUS_ENV",
     "SuiteRoundRefused",
     "TOOL_CACHE_ENV",
-    "TargetAnalysisExecutor",
     "VariantResult",
     "WorkloadShape",
     "baseline_executor",

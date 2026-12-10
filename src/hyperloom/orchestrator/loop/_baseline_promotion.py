@@ -261,8 +261,9 @@ class BaselinePromotionMixin:
     ) -> None:
         enablement = self.shared_state.enablement
         tracked_tid = str(getattr(enablement, "revalidation_task_id", "") or "").strip()
+        run_dir = str(result.get("workspace") or "")
         if not bool(getattr(enablement, "validation_pending", False)):
-            await self._coord.enablement_lane.on_baseline_promoted()
+            await self._coord.enablement_lane.on_baseline_promoted(run_dir)
             return
         if not is_revalidation:
             log.info(
@@ -277,7 +278,7 @@ class BaselinePromotionMixin:
         floor = float(getattr(enablement, "accuracy_floor", 0.0) or 0.0)
         generation = int(getattr(enablement, "revalidation_generation", 0) or 0)
         if accuracy_meets_floor(accuracy, floor):
-            await self._close_enablement_lane(generation, accuracy, floor, promoting_tid)
+            await self._close_enablement_lane(generation, accuracy, floor, promoting_tid, run_dir)
             return
         await self._rearm_enablement_after_subfloor(generation, accuracy, floor, promoting_tid)
 
@@ -287,6 +288,7 @@ class BaselinePromotionMixin:
         accuracy: Any,
         floor: float,
         promoting_tid: str,
+        run_dir: str,
     ) -> None:
         enablement_event.record_revalidation_outcome(
             enablement_event.RevalidationOutcome(
@@ -299,7 +301,7 @@ class BaselinePromotionMixin:
         )
         # This promote is the lane's terminal: the KEEP that preceded it was
         # provisional, so the round that landed it did not close the lane.
-        await self._coord.enablement_lane.close_booted(reason="revalidation promoted")
+        await self._coord.enablement_lane.close_booted(reason="revalidation promoted", baseline_run_dir=run_dir)
 
     async def _rearm_enablement_after_subfloor(
         self,

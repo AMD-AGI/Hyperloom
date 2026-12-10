@@ -32,6 +32,9 @@ from .proposal_schemas import (
 from .specialist_focus import _DOMAIN_FOCUS_TEMPLATES
 from .specialist_prompt_text import (
     IDENTITY_MANDATE_LINES,
+    ENABLEMENT_LAUNCH_CONFIG_ONLY_LINES,
+    KEPT_LAUNCH_CONFIG_ONLY_ROW,
+    KEPT_PROPOSALS_ONLY_ROW,
     ORCHESTRATOR_CHANNEL_LINES,
     PATCH_FIELD_LINES,
     PROPOSAL_SET_RULES,
@@ -120,7 +123,7 @@ _THROUGHPUT_AUTHORING_DOMAINS = frozenset(
 
 def _source_patch_altitude_block(inp: SpecialistPromptInputs) -> list[str]:
     """Where the durable wins are, for a throughput dispatch that may author code."""
-    if not (_authors_patches(inp) and inp.domain.key in _THROUGHPUT_AUTHORING_DOMAINS):
+    if not (_authors_patches(inp) and inp.domain.key in _THROUGHPUT_AUTHORING_DOMAINS) or inp.no_source_changes:
         return []
     return [
         "",
@@ -377,6 +380,13 @@ def _cross_domain_block(inp: SpecialistPromptInputs) -> list[str]:
     ]
 
 
+def _mandate_kept_row(inp: SpecialistPromptInputs) -> list[str]:
+    """What a ``--no-source-changes`` session keeps, as the dispatch delivers it: patches or proposals only."""
+    if not inp.no_source_changes:
+        return []
+    return [KEPT_LAUNCH_CONFIG_ONLY_ROW if _authors_patches(inp) else KEPT_PROPOSALS_ONLY_ROW]
+
+
 # Section 0 — Mandate (deliverable contract + run status)
 def _section_mandate(inp: SpecialistPromptInputs) -> list[str]:
     """Render §0: deliverable contract, run status, and task-kind brief."""
@@ -400,6 +410,7 @@ def _section_mandate(inp: SpecialistPromptInputs) -> list[str]:
     ]
     if anchor:
         rows.append(f"- anchor: `{anchor}`")
+    rows.extend(_mandate_kept_row(inp))
     rows.extend(_mandate_run_status(inp))
 
     rows.extend(
@@ -740,9 +751,9 @@ def _section_iron_rules(inp: SpecialistPromptInputs) -> list[str]:
         *integration_rule,
         "3. Only ``specialist_done``, ``send_message``, and ``alert`` are accepted intents; all others are dropped.",
         "4. End with exactly one ``specialist_done`` exit signal.",
-        f"5. Use ``{workspace}/`` for ALL writes. It and ``SESSION_DIR`` are the",
-        "   only directories the dispatcher hands you to write; the source trees",
-        "   are yours to read.",
+        f"5. Use ``{workspace}/`` for ALL writes. It and ``SESSION_DIR`` are the only directories the dispatcher",
+        "   hands you to write; the source trees are yours to read. Keep your own probe scripts, logs and any",
+        "   server you start under ``scratch/`` there: that folder is never part of what you deliver.",
         "6. On tool error or no useful action left, emit",
         "   ``specialist_done{proposal_set=[], summary='<why>'}``.",
         f"7. {BASH_KILL_SAFETY_PREAMBLE}",
@@ -780,6 +791,7 @@ def _section_enablement_playbook(inp: SpecialistPromptInputs) -> list[str]:
     )
     rows = ["## 1b. ENABLEMENT PLAYBOOK", ""]
     rows.extend(mandate.splitlines())
+    rows.extend(ENABLEMENT_LAUNCH_CONFIG_ONLY_LINES if inp.no_source_changes else ())
     acc_cfg = inp.enablement_accepted_config or {}
     acc_envs = {str(k): str(v) for k, v in (acc_cfg.get("extra_envs") or {}).items()}
     acc_args = str(acc_cfg.get("extra_server_args") or "").strip()

@@ -530,6 +530,42 @@ def summarize_model_config(model_path: str) -> dict:
     return out
 
 
+#: A checkpoint's ``torch_dtype`` (``dtype`` in newer configs) as ``--precision`` spells it.
+_DTYPE_PRECISION = {
+    "bfloat16": "bf16",
+    "float16": "fp16",
+    "float32": "fp32",
+    "float8_e4m3fn": "fp8",
+    "float8_e5m2": "fp8",
+}
+
+
+def detect_checkpoint_precision(model_path: str | None) -> str:
+    """The weight precision ``model_path``'s ``config.json`` names, as ``--precision`` spells it: its quantization
+    method, else its ``torch_dtype`` (``dtype`` in newer configs); ``""`` when it names none."""
+    if not model_path:
+        return ""
+    summary = summarize_model_config(str(model_path))
+    quant = (summary.get("quantization") or "").strip().lower()
+    if quant:
+        if quant.startswith("fp8"):
+            return "fp8"
+        if quant in ("fp4", "mxfp4", "nvfp4"):
+            return "fp4"
+        if quant in ("int8", "w8a8_int8"):
+            return "int8"
+        if quant in ("int4", "awq", "gptq"):
+            return "int4"
+        return quant
+    dtype = str(summary.get("torch_dtype") or _config_dtype(str(model_path))).strip().lower()
+    return _DTYPE_PRECISION.get(dtype, dtype)
+
+
+def _config_dtype(model_path: str) -> str:
+    """The ``dtype`` newer configs write in place of ``torch_dtype``, ``""`` when there is none."""
+    return str(_merge_config_scopes(load_model_config_dict(model_path) or {}).get("dtype") or "")
+
+
 def _sparse_kv_block_size(model_path: str) -> int | None:
     """Return the KV-cache block size a sparse-attention model requires, or None."""
     data = load_model_config_dict(model_path)

@@ -296,7 +296,7 @@ def test_a_leg_sends_the_prompts_its_workload_records_whatever_its_shell_exports
     else:
         monkeypatch.setenv("DATASET_PATH", exported)
 
-    _export_workload(workload, tmp_path, IMAGE.ref)
+    _export_workload(workload, tmp_path, IMAGE)
 
     assert os.environ.get("DATASET_PATH") == sent
 
@@ -700,7 +700,9 @@ def test_a_framework_whose_source_cannot_be_laid_out_refuses_the_peers(
 
     monkeypatch.setattr(compile_module, "locate_installed_package", not_installed)
 
-    with pytest.raises(PeersUnavailable, match=f"{framework} .*(no package layout|not installed in this image)"):
+    with pytest.raises(
+        PeersUnavailable, match=f"{framework} .*(no package layout|not installed in this image).*; --framework names"
+    ):
         require_framework_package(framework)
 
 

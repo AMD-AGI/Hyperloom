@@ -52,14 +52,6 @@ _SESSION_SKELETON: tuple[str, ...] = (
 #: Files whose presence means a directory holds a session that was started: a fresh session is never created there.
 SESSION_FILES: tuple[str, ...] = ("manifest.json", "state.json")
 
-#: The application-private result archive beside the skeleton above (not part of it): the session package goes here
-#: unless ``HYPERLOOM_SESSION_PACKAGE_DEST`` names another place.
-ARCHIVE_DIRNAME = "archive"
-
-#: Top-level session subdirectories that belong to the application alone: never copied into a sandbox, packaged or
-#: shown to a specialist.  Whatever copies a session directory elsewhere must leave these out.
-PRIVATE_SESSION_SUBDIRS: tuple[str, ...] = (ARCHIVE_DIRNAME,)
-
 #: Where an account keeps the coordinator database of a session that holds a credential, below ``${TMPDIR:-/tmp}``:
 #: ``hyperloom-ledger-<uid>/<session id>-<hash of the id>/``, keyed by the session's id, not by the path it is mounted at. Not in the session directory, which the
 #: group can write: SQLite reaches a database, and makes its journal files, by path, so any directory on that path that
@@ -143,11 +135,6 @@ def session_dir() -> Path:
     if pinned:
         return Path(pinned)
     return workspace_root()
-
-
-def archive_root(session_dir: Path) -> Path:
-    """Where a session's results are archived: ``<session_dir>/archive``."""
-    return Path(session_dir) / ARCHIVE_DIRNAME
 
 
 def _make_dirs(path: Path, mode: int = SHARED_DIR_MODE) -> None:
@@ -320,7 +307,6 @@ def is_path_within(path: Path, root: Path) -> bool:
 
 
 __all__ = [
-    "ARCHIVE_DIRNAME",
     "AssetRootNotFound",
     "DEFAULT_SESSION_DIR",
     "ENV_CURRENT_SESSION_DIR",
@@ -329,11 +315,9 @@ __all__ = [
     "ENV_USER_DATA_PATH",
     "PACKAGE_ROOT",
     "PRIVATE_DB_DIR_PREFIX",
-    "PRIVATE_SESSION_SUBDIRS",
     "SESSION_FILES",
     "asset_prompt_references_dir",
     "asset_root",
-    "archive_root",
     "asset_system_prompts_dir",
     "db_path_for",
     "ensure_session_skeleton",

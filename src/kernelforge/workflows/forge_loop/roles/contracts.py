@@ -224,8 +224,6 @@ class EvidenceContext:
     search_reason_codes: tuple[str, ...] = ()
     search_objective: str = "CANONICAL_GAIN"
     evidence_refs: tuple[EvidenceRef, ...] = ()
-    # ``analysis_commit`` remains the canonical commit for compatibility.
-    canonical_commit: str = ""
     evidence_commit: str = ""
     evidence_stale: bool = False
     evidence_status: str = ""
@@ -268,11 +266,6 @@ class EvidenceContext:
     def _validate_evidence_standing(self) -> None:
         """Validate the fields that place the Analysis evidence against the canonical commit."""
         _text(
-            self.canonical_commit,
-            "context.canonical_commit",
-            allow_empty=True,
-        )
-        _text(
             self.evidence_commit,
             "context.evidence_commit",
             allow_empty=True,
@@ -314,7 +307,6 @@ class EvidenceContext:
         evidence_refs: tuple[EvidenceRef, ...] | None = None,
     ) -> dict[str, Any]:
         selected = self.case_ids if case_ids is None else frozenset(case_ids)
-        canonical_commit = self.canonical_commit or self.analysis_commit
         evidence_commit = self.evidence_commit or self.analysis_commit
         gain_since_evidence = calculate_evidence_gain(
             self.evidence_mean_case_speedup,
@@ -322,7 +314,6 @@ class EvidenceContext:
         )
         payload: dict[str, Any] = {
             "analysis_commit": self.analysis_commit,
-            "canonical_commit": canonical_commit,
             "analysis_evidence": {
                 "commit": evidence_commit,
                 "status": self.evidence_status or "current",

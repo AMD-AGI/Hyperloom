@@ -99,15 +99,13 @@ def _report(**overrides: object) -> Report:
         started_unix=1000.0,
         ended_unix=1600.0,
         codes=ExitCodes(server=None, client=0, eval=0),
-        base_digest=_DIGEST,
-        launch_digest=_DIGEST,
         workload_digest=_DIGEST,
         concurrency=64,
         server=ServerFacts("127.0.0.1", 30000, "glm", reused=False, log_range=LogRange(0, 4096)),
         gpu_monitor=(_block(0), _block(1)),
         fixed=FixedMetrics.of({"output_throughput": 1234.5, "completed_requests": 640}),
         eval=_eval(),
-        profile=ProfileResult(trace_dirs=("profile/torch_trace",), has_step_traces=False),
+        profile=ProfileResult(trace_dirs=("profile/torch_trace",)),
     )
     fields.update(overrides)
     return Report(**fields)
@@ -123,6 +121,9 @@ def test_round_trip_through_json() -> None:
     assert document["schema"] == REPORT_SCHEMA
     assert tuple(document) == REPORT_KEYS
     assert Report.from_document(document) == report
+    document["schema"] = "inference-suite-report/3"
+    with pytest.raises(ReportError, match="is not inference-suite-report/4"):
+        Report.from_document(document)
 
 
 def test_fixed_metrics_hold_the_fixed_key_table_with_null_for_unmeasured() -> None:
@@ -174,6 +175,7 @@ def test_failed_step_is_a_closed_list() -> None:
         "source_files_changed",
         "flag_unknown",
         "golden_owned_touched",
+        "pinned_arg_changed",
         "port_in_use",
         "gpus_unavailable",
         "server_exited_before_ready",
@@ -210,7 +212,6 @@ def test_status_and_failed_step_agree() -> None:
         fixed=None,
         eval=None,
         server=None,
-        launch_digest=None,
         gpu_monitor=(),
     )
     assert failed.failed_step is FailedStep.CONFIG_INVALID
@@ -219,7 +220,7 @@ def test_status_and_failed_step_agree() -> None:
 
 def test_workload_sections_follow_the_workload_kind() -> None:
     with pytest.raises(ReportError, match="carries the scriptable section"):
-        _report(scriptable=ScriptableResult("client/result.json", {"images": 4}))
+        _report(scriptable=ScriptableResult({"images": 4}))
     with pytest.raises(ReportError, match="completed fixed round carries its fixed section"):
         _report(fixed=None)
     partial = _report(run_status=RunStatus.PARTIAL, failed_step=FailedStep.EVAL_FAILED, eval=None)
@@ -230,7 +231,6 @@ def test_mlperf_section_round_trips_and_belongs_to_an_mlperf_round() -> None:
     mlperf = MlperfResult(
         summary_file="client/mlperf_artifacts/run/result_summary.json",
         scores_file=None,
-        result_file="client/inferencex_result.json",
         result={"output_throughput": 812.5, "submission_valid": True},
     )
     report = _report(workload_kind=WorkloadKind.MLPERF, fixed=None, mlperf=mlperf)
@@ -242,7 +242,7 @@ def test_mlperf_section_round_trips_and_belongs_to_an_mlperf_round() -> None:
         _report(workload_kind=WorkloadKind.MLPERF, fixed=None)
 
 
-def test_agentx_section_round_trips_with_its_error_rate_definition() -> None:
+def test_agentx_section_round_trips() -> None:
     agentx = AgentxResult(
         counts=dict.fromkeys(AGENTX_COUNT_KEYS, 1),
         throughput=dict.fromkeys(AGENTX_THROUGHPUT_KEYS),
@@ -250,17 +250,12 @@ def test_agentx_section_round_trips_with_its_error_rate_definition() -> None:
         e2e_norm_intvty={"p50": 30.0, "p90": None},
         stopped_by_threshold=False,
         fast_mode=False,
-        request_export="client/aiperf_artifacts/profile_export.jsonl",
         dataset_cache_hit=True,
     )
     report = _report(workload_kind=WorkloadKind.AGENTX, fixed=None, agentx=agentx)
     document = _document(report)
-    assert document["agentx"]["error_rate_definition"] == "inferencex-agentx/1"
     assert document["agentx"]["dataset_cache_hit"] is True
     assert Report.from_document(document) == report
-    document["agentx"]["error_rate_definition"] = "elsewhere/1"
-    with pytest.raises(ReportError, match="error rate definition"):
-        Report.from_document(document)
 
 
 def _agentx_document(**counts: int | None) -> dict[str, object]:
@@ -278,7 +273,7 @@ def _agentx_document(**counts: int | None) -> dict[str, object]:
 
 def test_a_report_of_the_current_schema_states_whether_the_replay_read_its_dataset_from_the_cache() -> None:
     document = _agentx_document()
-    assert document["schema"] == REPORT_SCHEMA == "inference-suite-report/3"
+    assert document["schema"] == REPORT_SCHEMA == "inference-suite-report/4"
     assert Report.from_document(document).agentx.dataset_cache_hit is False
     del document["agentx"]["dataset_cache_hit"]
     with pytest.raises(ReportError, match="missing dataset_cache_hit"):
@@ -313,7 +308,7 @@ _POWER_JSON = {
 
 
 def test_the_power_section_summarizes_power_json_and_round_trips() -> None:
-    power = PowerSummary.of("power.json", _POWER_JSON)
+    power = PowerSummary.of(_POWER_JSON)
     assert power.per_gpu_avg_power_w == {"0": 700.0, "1": 600.0}
     assert power.power_throttle_fraction_max == 0.5 and power.accumulator_relative_error == 0.012
     assert power.metrics["total_gpu_energy_j"] == 130_000.0 and power.metrics["joules_per_input_token"] is None
@@ -325,11 +320,11 @@ def test_the_power_section_summarizes_power_json_and_round_trips() -> None:
 
 def test_an_invalid_energy_has_no_per_card_power() -> None:
     invalid = {**_POWER_JSON, "energy": {**_POWER_JSON["energy"], "power_valid": 0}}
-    assert PowerSummary.of("power.json", invalid).per_gpu_avg_power_w is None
+    assert PowerSummary.of(invalid).per_gpu_avg_power_w is None
 
 
 def test_power_valid_is_zero_or_one() -> None:
-    document = _document(_report(power=PowerSummary.of("power.json", _POWER_JSON)))
+    document = _document(_report(power=PowerSummary.of(_POWER_JSON)))
     document["power"]["power_valid"] = True
     with pytest.raises(ReportError, match="power_valid"):
         Report.from_document(document)
@@ -396,8 +391,8 @@ def test_eval_definition_carries_the_callers_probe_thresholds() -> None:
 def test_round_times_and_digests_are_checked() -> None:
     with pytest.raises(ReportError, match="ends at"):
         _report(ended_unix=999.0)
-    with pytest.raises(ReportError, match="launch digest"):
-        _report(launch_digest="a" * 64)
+    with pytest.raises(ReportError, match="workload digest"):
+        _report(workload_digest="a" * 64)
 
 
 @pytest.mark.parametrize(

@@ -23,16 +23,16 @@ from kernelforge.utils.device_queue import DEVICE_VISIBILITY_VARIABLES, DeviceQu
 from kernelforge.utils.git import GitError, git, git_bytes
 from kernelforge.utils.session_kill import pattern_kill_denial
 from kernelforge.workflows.forge_loop.gate.gate_settings import GateMeasurement, GateScope
-from kernelforge.workflows.forge_loop.gate.insession_scope import (
-    _BASH_REDIRECT_TARGET,
-    _BASH_WRITE_VERBS,
-    _INLINE_WRITE_INTENT,
-    _is_disposable_redirect_target,
-    _python_write_targets,
+from kernelforge.utils.command_scope import (
+    BASH_REDIRECT_TARGET,
+    BASH_WRITE_VERBS,
+    INLINE_WRITE_INTENT,
+    is_disposable_redirect_target,
+    python_write_targets,
     host_wide_kill_reason,
     inline_programs,
-    _simple_commands,
-    _unquote,
+    simple_commands,
+    unquote,
 )
 from kernelforge.evaluation.jit_rebuild import JitRebuildUnavailable, force_jit_rebuild_for_changes
 from kernelforge.evaluation.scoring import (
@@ -531,7 +531,7 @@ class InSessionGate:
 
     def _names_protected(self, raw: str) -> bool:
         """Whether a command argument names a protected file, by path or by basename."""
-        path = _unquote(raw)
+        path = unquote(raw)
         if not path:
             return False
         return self._is_protected(path) or os.path.basename(path) in self._protected_basenames()
@@ -546,12 +546,12 @@ class InSessionGate:
 
     def _python_write_deny_reason(self, source: str) -> str:
         """WHY an inline Python payload writes a protected file, or \"\"."""
-        targets, ambiguous, found_write = _python_write_targets(source)
+        targets, ambiguous, found_write = python_write_targets(source)
         if not found_write:
             return ""
         for target in targets:
             if self._names_protected(target):
-                return f"inline write targets protected file '{os.path.basename(_unquote(target))}'"
+                return f"inline write targets protected file '{os.path.basename(unquote(target))}'"
         if not ambiguous:
             return ""
         mentioned = self._protected_mention(source)
@@ -559,25 +559,25 @@ class InSessionGate:
 
     def _redirect_deny_reason(self, text: str) -> str:
         """WHY an output redirection in this command writes a protected file, or \"\"."""
-        for match in _BASH_REDIRECT_TARGET.finditer(text):
+        for match in BASH_REDIRECT_TARGET.finditer(text):
             target = match.group(1)
-            if _is_disposable_redirect_target(target):
+            if is_disposable_redirect_target(target):
                 continue
             if self._names_protected(target):
-                return f"redirect writes protected path '{_unquote(target)}'"
+                return f"redirect writes protected path '{unquote(target)}'"
         return ""
 
     def _write_verb_deny_reason(self, text: str) -> str:
         """WHY a shell write verb in this command takes a protected file as a path argument, or \"\"."""
-        for verb, args in _simple_commands(text):
+        for verb, args in simple_commands(text):
             inplace_edit = verb in ("sed", "perl") and any(arg == "-i" or arg.startswith("-i") for arg in args)
-            if verb not in _BASH_WRITE_VERBS and not inplace_edit:
+            if verb not in BASH_WRITE_VERBS and not inplace_edit:
                 continue
             for arg in args:
                 if arg.startswith("-"):
                     continue
                 if self._names_protected(arg):
-                    return f"`{verb}` writes protected file '{os.path.basename(_unquote(arg))}'"
+                    return f"`{verb}` writes protected file '{os.path.basename(unquote(arg))}'"
         return ""
 
     def _inline_write_deny_reason(self, text: str) -> str:
@@ -586,7 +586,7 @@ class InSessionGate:
         The conservative textual backstop for the write APIs no shell verb and no
         Python parse can reach.
         """
-        if not _INLINE_WRITE_INTENT.search(text):
+        if not INLINE_WRITE_INTENT.search(text):
             return ""
         mentioned = self._protected_mention(text)
         return f"inline write may modify protected file '{mentioned}'" if mentioned else ""
@@ -616,7 +616,7 @@ class InSessionGate:
         return f"`{match.group(0)}` selects a device outside the queue" if match else ""
 
     # ── hooks ────────────────────────────────────────────────────────────────
-    async def _on_pre_edit(self, input_data: dict, tool_use_id: str | None, context: Any) -> dict:
+    async def _on_pre_edit(self, input_data: dict, _tool_use_id: str | None, context: Any) -> dict:
         """Deny any edit to a protected measurement file (harness/driver)."""
         if input_data.get("tool_name", "") not in _EDIT_TOOLS:
             return {}
@@ -651,7 +651,7 @@ class InSessionGate:
             }
         }
 
-    async def _on_pre_bash(self, input_data: dict, tool_use_id: str | None, context: Any) -> dict:
+    async def _on_pre_bash(self, input_data: dict, _tool_use_id: str | None, context: Any) -> dict:
         """Deny shell writes to protected harness files, device selection around the queue, and host-wide kills."""
         if input_data.get("tool_name", "") != "Bash":
             return {}
@@ -924,7 +924,7 @@ class InSessionGate:
             return self._allow()
         return await self._stop_performance_verdict()
 
-    async def _on_stop(self, input_data: dict, tool_use_id: str | None, context: Any) -> dict:
+    async def _on_stop(self, input_data: dict, _tool_use_id: str | None, context: Any) -> dict:
         try:
             # Harness protection (security, first).
             self._discard_session_bytecode()
