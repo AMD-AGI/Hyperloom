@@ -156,31 +156,6 @@ of `hyperloom run`: `--max-latency-ms`, `--max-power-w`, `--max-per-gpu-power-w`
 `--allow-shared-npm-node`, `--compute-partition-mode` and
 `--streams-per-partition`.
 
-#### Options new in `hyperloom run`
-
-Each is described under
-[Options of `run`](../how-to/run-multibranch.md#options-of-run).
-
-| Option | What it sets |
-|---|---|
-| `--workload` | `inferencex`, `agentx` or `scriptable`. |
-| `--agentx-duration-sec`, `--agentx-objective` | An `agentx` workload's trace window and the axis it is graded on. |
-| `--boot-budget-sec` | How long, at least, a test's server may take to be ready. |
-| `--kernel-optimizer` | The kernel optimizer the session's recipes are scoped to in the Recipe KB. |
-| `--max-branches` | The specialist branches open at once (1 under `hyperloom run`, 4 under `hyperloom-multibranch run`). |
-| `--max-gpu-hours`, `--max-llm-usd` | Caps on GPU hours and LLM dollars; EXPLORE ends at either. |
-| `--max-parallel-tests`, `--max-k-per-branch` | Tests running at once, in all and per branch. |
-| `--dev-leases` | Dev sandboxes lent to specialists at once, from the measured cards. |
-| `--measurement` | `local` (this machine's cards) or `hosted` (a grant's sandboxes). |
-| `--judge-interval-sec` | Seconds between judge calls. |
-| `--playbook` | The scheduling playbook the session plays from the RSI archive. |
-| `--specialist-prompt`, `--reference` | A direction for one branch; a directory of reference material the specialists read. |
-| `--autonomous-agent` | A third-party agent that runs one branch end to end. |
-| `--agent-directions`, `--agent-dossier-minutes`, `--agent-share-minutes`, `--agent-pack`, `--agent-launch`, `--agent-port`, `--agent-dossier` | What the component agents among the autonomous agents are given and when their branches open. |
-| `--stop-after-map`, `--no-review-gate` | Stop once the component agents' directions are mapped; open their branches without a person's review. |
-| `--conc-sweep-parallel` | The concurrency sweep's tests at once. |
-| `--resume` | Continue a session that stopped before FINAL. |
-
 #### Quantization
 
 A session no longer quantizes its model. Quantize first, then optimize the
@@ -221,7 +196,7 @@ names the Recipe KB scope of the session's recipes.
 | `manifest.json` | `MB-manifest.json` |
 | `stop_reason` in `state.json` | `stop_reason` in `MB-reports/MB-report.json`, with the commit FINAL chose (`final`) and any `error` |
 | `reports/` | `MB-reports/`: `MB-report.md`, `MB-report.json`, `session_breakdown.json` and the concurrency sweep's files |
-| `session_breakdown.json` | `MB-reports/session_breakdown.json`, a schema of its own: a session is a tree of branches, not one lineage of phases |
+| `session_breakdown.json` | `MB-reports/session_breakdown.json`: its `outcome` (`status`, `stop_reason`, `stage_reached`, the baseline and the final value) and `metadata` are laid out as a single-lineage breakdown's; the sections a tree of branches has nothing for, such as `timeline`, are absent |
 | The run log `run_log` named | `MB-logs/MB-scheduler.log` |
 | Exit codes 0 to 4 | Exit codes 0 to 3: 0 the session ran its course, 1 it failed or was stopped, 2 a usage error, 3 another process holds the session. There is no 4. |
 
