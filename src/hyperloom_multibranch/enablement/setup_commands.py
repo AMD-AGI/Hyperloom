@@ -68,7 +68,9 @@ def run_in_shell(command: str, env: dict[str, str]) -> tuple[int, str]:
 
 @dataclass
 class SetupRunner:
-    """Runs the rounds' setup commands with ``run`` and keeps their ledger in ``directory``."""
+    """Runs the rounds' setup commands with ``run`` and keeps their ledger in ``directory``. ``executed`` counts the
+    commands handed to ``run``, each from the moment it is: one that is still running has already changed the
+    environment."""
 
     directory: Path
     run: RunCommand
@@ -91,8 +93,8 @@ class SetupRunner:
         for index, command in enumerate(commands):
             shown = sanitize_command_text(command, clip=CMD_SANITIZED_CHARS)
             log.info("enablement round %d: setup command: %s", round_number, shown)
-            code, output = self.run(command, env)
             self.executed += 1
+            code, output = self.run(command, env)
             outcome = _APPLIED if code == 0 else _FAILED
             execution = SetupExecution(self.executed, f"round-{round_number}", index, command, _PROPOSED, outcome)
             self._append(LEDGER_FILE, json.dumps(build_execution_row(execution, env), sort_keys=True) + "\n")

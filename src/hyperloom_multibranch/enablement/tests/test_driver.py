@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -224,6 +225,29 @@ def test_a_setup_command_that_fails_voids_the_round_and_stays_named(tmp_path: Pa
 
     assert made.commands[:2] == ["pip install a", "pip install b"] and len(made.bench.tested) == 1
     assert ending.verdict.left_in_place == ("setup_commands",)
+
+
+def test_a_run_cut_short_while_a_setup_command_runs_names_the_install_it_left(tmp_path: Path) -> None:
+    made = rig(tmp_path, [dies()], [Deliverable(setup_commands=("pip install transformers==4.57.1",))])
+    running, release = threading.Event(), threading.Event()
+
+    def install(command: str, env: dict[str, str]) -> tuple[int, str]:
+        running.set()
+        release.wait()
+        return 0, "installed"
+
+    made.driver.setup.run = install
+
+    async def cut_short() -> Ending:
+        repair = asyncio.ensure_future(made.driver.run())
+        await asyncio.to_thread(running.wait)
+        repair.cancel()
+        await asyncio.gather(repair, return_exceptions=True)
+        ending = made.driver.stopped(StopReason.TIME_EXHAUSTED, "the hours passed")
+        release.set()
+        return ending
+
+    assert asyncio.run(cut_short()).verdict.left_in_place == ("setup_commands",)
 
 
 def test_a_setup_command_that_replaces_the_measured_stack_ends_the_repair(tmp_path: Path) -> None:

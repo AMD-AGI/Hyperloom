@@ -145,7 +145,6 @@ class Driver:
     _last: Graded = field(default=Graded(), init=False)
     _served: Graded = field(default=Graded(), init=False)
     _note: str = field(default="", init=False)
-    _setup_applied: bool = field(default=False, init=False)
     _kept: list[Replaced] = field(default_factory=list, init=False)
     _unsupported: list[Mapping[str, object]] = field(default_factory=list, init=False)
 
@@ -172,7 +171,7 @@ class Driver:
         what could not be."""
         restore(self._kept)
         self._kept.clear()
-        return Ending(self._verdict(False, reason, detail, (_SETUP,) if self._setup_applied else ()))
+        return Ending(self._verdict(False, reason, detail, (_SETUP,) if self.setup.executed else ()))
 
     async def _repaired(self) -> Ending:
         stalled = 0
@@ -234,7 +233,6 @@ class Driver:
         a stack that is no longer the measured one ends the repair."""
         if not applied:
             return
-        self._setup_applied = True
         changed = await asyncio.to_thread(self.stack_changed)
         if changed:
             raise _Stopped(
@@ -273,7 +271,7 @@ class Driver:
         """The ending of an enabled combo: its accepted patches laid over the installed packages, and the launch its
         passing test measured with as a base that names what the run left in place."""
         recipe = self.bench.accepted
-        kept = {_PATCH: any(c.patches for c in recipe.components), _ARTIFACTS: self._kept, _SETUP: self._setup_applied}
+        kept = {_PATCH: any(c.patches for c in recipe.components), _ARTIFACTS: self._kept, _SETUP: self.setup.executed}
         left = tuple(kind for kind, there in kept.items() if there)
         try:
             base = measured_base(_measured_launch(self._last.directory), left)
