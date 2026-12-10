@@ -25,7 +25,9 @@ def gated_prompts(tmp_path, monkeypatch):
         max_blocks: int = 7,
         case_aggregate: CaseAggregate = CaseAggregate.ARITHMETIC,
         session_timeout_sec: int | None = None,
-        capabilities: AgentCapabilities = AgentCapabilities(stop_hooks=True, session_process_mark=True),
+        capabilities: AgentCapabilities = AgentCapabilities(
+            stop_hooks=True, session_process_mark=True, kill_by_name_denied=True
+        ),
     ) -> tuple[str, str]:
         kernel = tmp_path / "kernel.py"
         kernel.write_text("# kernel\n")
@@ -185,8 +187,19 @@ def test_a_session_is_told_the_score_its_campaign_is_judged_on(
 _SCOPED_KILL = "kernelforge.utils.session_kill '<pattern>'"
 
 
-def test_a_provider_that_marks_its_sessions_and_runs_the_hooks_is_told_the_process_rule(gated_system_prompt) -> None:
-    prompt = gated_system_prompt(correctness_only=False)
+@pytest.mark.parametrize(
+    "capabilities",
+    [
+        AgentCapabilities(stop_hooks=True, session_process_mark=True, kill_by_name_denied=True),
+        AgentCapabilities(session_process_mark=True, kill_by_name_denied=True),
+    ],
+    ids=["refused in the hooks it runs", "refused by its own check"],
+)
+def test_a_provider_that_marks_its_sessions_and_refuses_a_kill_by_name_is_told_the_process_rule(
+    gated_system_prompt, capabilities
+) -> None:
+    """A provider that runs none of the hooks and refuses the kill itself, as Codex does, is told the same rule."""
+    prompt = gated_system_prompt(correctness_only=False, capabilities=capabilities)
 
     assert "- Stop only what this session started." in prompt
     assert _SCOPED_KILL in prompt
@@ -197,13 +210,14 @@ def test_a_provider_that_marks_its_sessions_and_runs_the_hooks_is_told_the_proce
     "capabilities",
     [
         AgentCapabilities(),
-        AgentCapabilities(stop_hooks=True),
+        AgentCapabilities(kill_by_name_denied=True),
         AgentCapabilities(session_process_mark=True),
+        AgentCapabilities(session_process_mark=True, stop_hooks=True),
     ],
-    ids=["neither", "hooks without a mark", "a mark without hooks"],
+    ids=["neither", "a refusal without a mark", "a mark without a refusal", "hooks that carry no refusal"],
 )
 def test_a_provider_that_cannot_keep_the_process_rule_is_not_told_it(gated_system_prompt, capabilities) -> None:
-    """Without the mark the scoped kill matches nothing, and without the hooks a kill by name is not denied."""
+    """Without the mark the scoped kill matches nothing, and without the refusal a kill by name is not denied."""
     prompt = gated_system_prompt(correctness_only=False, capabilities=capabilities)
 
     assert "Stop only what this session started" not in prompt
@@ -214,13 +228,13 @@ def test_a_provider_that_cannot_keep_the_process_rule_is_not_told_it(gated_syste
     assert "- As your VERY LAST output" in prompt
 
 
-def test_only_the_provider_that_marks_its_sessions_declares_it() -> None:
+def test_only_the_providers_that_mark_their_sessions_declare_it() -> None:
     """The registry is where a provider says its sessions carry the mark the scoped kill selects by."""
     from kernelforge.agent_backends.registry import get_agent_provider, list_agent_providers
 
     marking = {name for name in list_agent_providers() if get_agent_provider(name).capabilities.session_process_mark}
 
-    assert marking == {"claude"}
+    assert marking == {"claude", "codex"}
 
 
 def test_the_method_leaves_the_direction_to_the_session_inside_its_lanes_focus(gated_system_prompt) -> None:

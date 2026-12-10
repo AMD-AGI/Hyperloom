@@ -17,7 +17,7 @@ import pytest
 
 from hyperloom_common.llm.llm_stability_env import apply_llm_stability_env
 from hyperloom.orchestrator.actions.executors._kernel_agent_tool import _run_subprocess, _tool_label
-from hyperloom.inference_optimizer.trace.task_progress import progress_scope
+from hyperloom.rounds.task_progress import progress_scope
 
 from .conftest import chatty_child
 
@@ -70,10 +70,10 @@ async def test_run_subprocess_leaves_an_operator_chosen_buffering_alone(monkeypa
 
 async def test_run_subprocess_reports_activity_for_its_child_output(monkeypatch):
     """The heartbeat above it reports only when this tally moves."""
-    from hyperloom.orchestrator.actions.executors import _subprocess_kill
+    from hyperloom.rounds import subprocess_kill
 
     counted: list[int] = []
-    real = _subprocess_kill.run_with_session_kill
+    real = subprocess_kill.run_with_session_kill
 
     def _spy(cmd, **kwargs):
         calls = 0
@@ -89,7 +89,7 @@ async def test_run_subprocess_reports_activity_for_its_child_output(monkeypatch)
         finally:
             counted.append(calls)
 
-    monkeypatch.setattr(_subprocess_kill, "run_with_session_kill", _spy)
+    monkeypatch.setattr(subprocess_kill, "run_with_session_kill", _spy)
     rc, stdout, _stderr = await _run_subprocess(
         [sys.executable, "-c", "print('a')\nprint('b')"],
         timeout_sec=30,
@@ -104,7 +104,7 @@ async def test_run_subprocess_reports_activity_for_its_child_output(monkeypatch)
 @pytest.mark.parametrize("stream_name", ["stdout", "stderr"])
 def test_stream_capture_tees_partial_output_before_child_exit(monkeypatch, stream_name):
     """A partial UTF-8 codepoint counts as activity without blocking the visible prefix."""
-    from hyperloom.orchestrator.actions.executors._subprocess_kill import _StreamCapture
+    from hyperloom.rounds.subprocess_kill import _StreamCapture
 
     mirrored = threading.Event()
     activity = threading.Event()
@@ -153,13 +153,13 @@ def test_stream_capture_tees_partial_output_before_child_exit(monkeypatch, strea
 
 async def test_a_kernel_tool_keeps_reporting_while_its_child_works(monkeypatch, progress_cadence):
     """A trace analysis blocks for the better part of an hour behind one ``await``."""
-    from hyperloom.orchestrator.actions.executors import _subprocess_kill
+    from hyperloom.rounds import subprocess_kill
 
     def _done(cmd, **_kwargs) -> subprocess.CompletedProcess:
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     monkeypatch.setattr(
-        _subprocess_kill,
+        subprocess_kill,
         "run_with_session_kill",
         chatty_child(progress_cadence, _done, blocks_for_s=600.0, line_every_s=30.0),
     )

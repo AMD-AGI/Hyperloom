@@ -26,7 +26,10 @@ from hyperloom.measure.compile import EnvironmentCompiler, LocalBlobStore, Packa
 from hyperloom.measure.farm import server_environment
 from hyperloom.measure.points import AcceptedMeasurement, default_canonical
 from hyperloom.measure.tests._recipes import IMAGE, clear_workload_env, recipe_with
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import default_baseline_config
+from hyperloom.rounds.workload.workload_envs import (
+    default_baseline_config,
+    WorkloadShape,
+)
 from hyperloom_multibranch.contracts.toolbox import RequestRejected, WorkloadKind
 from hyperloom_multibranch.toolbox.planner import HIT_LOGGING_ON, HostedPlanner
 from hyperloom_multibranch.toolbox.table_hits import read_table_hits
@@ -45,7 +48,11 @@ def _planner(tmp_path: Path) -> HostedPlanner:
     model.mkdir()
     (model / "config.json").write_text("{}")
     canonical = default_canonical(
-        tmp_path / "canonical", primary_concurrency=32, config_path=default_baseline_config(), model_path=str(model)
+        tmp_path / "canonical",
+        primary_concurrency=32,
+        config_path=default_baseline_config(),
+        model_path=str(model),
+        shape=WorkloadShape(),
     )
     base = PackageBase("sglang", tmp_path, None, None)
     compiler = EnvironmentCompiler(LocalBlobStore(tmp_path / "blobs"), IMAGE, lambda _layout: base)
@@ -137,7 +144,7 @@ def _agentx_planner(tmp_path: Path) -> HostedPlanner:
         source, AgentXWorkload(framework="sglang", model="Qwen/Qwen3-8B", precision="fp8", tp=2, ep=1, conc=32)
     )
     canonical = default_canonical(
-        tmp_path / "canonical", primary_concurrency=32, config_path=source, model_path=str(model)
+        tmp_path / "canonical", primary_concurrency=32, config_path=source, model_path=str(model), shape=WorkloadShape()
     )
     base = PackageBase("sglang", tmp_path, None, None)
     compiler = EnvironmentCompiler(LocalBlobStore(tmp_path / "blobs"), IMAGE, lambda _layout: base)

@@ -124,8 +124,6 @@ def test_the_learnings_become_experiences_of_their_own_schema(snapshot: Blackboa
     assert (gemm.identity["model"], gemm.identity["layer"]) == ("deepseek-ai/DeepSeek-R1", "kernel")
     assert gemm.provenance.source_ref == "multibranch:sess-1:s1:2"
     assert collected["s2:2"].outcome["decision"] == "unmeasured"
-    again = collect(MAPPING_PATH, export_document(_with_learnings(snapshot)), dry_run=True)
-    assert again.collected == report.collected
 
 
 def test_without_a_profile_there_is_nothing_to_export(snapshot: BlackboardSnapshot) -> None:

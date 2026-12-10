@@ -22,7 +22,7 @@ from hyperloom.common.codex_session import (
     DEFAULT_CODEX_SANDBOX_MODE,
 )
 from hyperloom.orchestrator.actions.executors import _kernel_agent_tool as tool
-from hyperloom.inference_optimizer.framework_paths import resolve_known_source_prefixes
+from hyperloom.frameworks.framework_paths import resolve_known_source_prefixes
 from hyperloom.orchestrator.kernel import request_handlers as krh
 from hyperloom.orchestrator.kernel import lane_budget
 from hyperloom_common.llm.llm_config import (
@@ -39,7 +39,11 @@ from hyperloom.orchestrator.kernel import _forge_shapes as forge_shapes
 from hyperloom.orchestrator.kernel import serving_log_evidence as serving_log_evidence
 from hyperloom.orchestrator.kernel import _shape_capture as shape_capture
 from hyperloom.orchestrator.kernel import _untuned_gemm_csv as untuned_gemm_csv
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import LaunchLayer
+from hyperloom.rounds.workload.workload_envs import (
+    LaunchLayer,
+    MaterializeOptions,
+    WorkloadShape,
+)
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD, publish_card
 
 
@@ -1983,7 +1987,7 @@ class TestRunGemmTuningHandler:
 
         import yaml
 
-        from hyperloom.orchestrator.actions.executors.workload._workload_envs import materialize_config_with_envs
+        from hyperloom.rounds.workload.workload_envs import materialize_config_with_envs
 
         base = tmp_path / "base.yaml"
         base.write_text(yaml.safe_dump({"benchmark": {"framework": "vllm", "model": "/models/m", "envs": {}}}))
@@ -1991,6 +1995,7 @@ class TestRunGemmTuningHandler:
             base,
             tmp_path / "materialized",
             launch=LaunchLayer(extra_envs=task.params["extra_envs"], unset_envs=task.params["unset_envs"]),
+            options=MaterializeOptions(shape=WorkloadShape()),
         )
         envs = yaml.safe_load(materialized.read_text())["benchmark"]["envs"]
         assert envs["PYTORCH_TUNABLEOP_ENABLED"] == "1"
@@ -3073,7 +3078,7 @@ class TestRunGemmTuningHandler:
         assert result["extra_envs"] == {"AITER_CONFIG_FMOE": "/tmp/fmoe.csv"}
 
     def test_handler_writes_gemm_tuning_audit_row(self, tmp_path, monkeypatch):
-        """run_gemm_tuning_handler appends a source-attribution audit row backfilled as a ``gemm_tuning:<engine>`` span."""
+        """run_gemm_tuning_handler appends a source-attribution audit row."""
         from hyperloom.inference_optimizer.session.session_paths import gemm_tuning_steps_path
 
         model_dir = tmp_path / "qwen"

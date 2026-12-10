@@ -53,7 +53,7 @@ You must run this as an interactive onboarding flow. Do not stop after listing
 required values. Ask the user each question, collect the answer, warn before
 writing `.env`, write `.env`, read it back for validation, and continue to the
 setup command. If setup already completed for this workspace and the user is not
-changing provider, model, `USER_DATA_PATH`, run mode, Docker target host, or
+changing provider, model, `USER_DATA_PATH`, run mode, or
 bare-metal framework setup choice, reuse the existing setup, but still run the
 Experience KB service step before handing off to a demo.
 
@@ -192,36 +192,7 @@ value.
    - `baremetal`: run the setup backend directly in the current development
      Python environment, including when the development platform is a container.
 
-6. Only when the user chose `docker`, resolve the Docker target host
-   (`HYPERLOOM_DOCKER_TARGET_HOST`). This is where the example skill will run
-   `docker run` / `docker exec` later.
-
-   First inspect the current machine and any Slurm allocation:
-
-   ```bash
-   echo "current host: $(hostname)"
-   if command -v squeue >/dev/null 2>&1; then
-     echo "SLURM detected — current allocations:"
-     squeue -u "$USER" 2>/dev/null || squeue 2>/dev/null
-     echo "allocated nodes: $(squeue -u "$USER" -h -t RUNNING -o '%N' 2>/dev/null | paste -sd, -)"
-   else
-     echo "no SLURM (squeue not found) — use the current host"
-   fi
-   ```
-
-   - If `squeue` is not available, set `HYPERLOOM_DOCKER_TARGET_HOST` to the
-     current host (`$(hostname)`) without asking another question.
-   - If Slurm is detected but there are no allocated nodes, set
-     `HYPERLOOM_DOCKER_TARGET_HOST` to the current host and explain that no
-     Slurm allocation was available to choose.
-   - If Slurm is detected and the user has allocated nodes, ask which host should
-     run the Docker container. Offer the current host, each allocated node, and a
-     custom host option.
-   - If the chosen host is not the current host, tell the user that the demo
-     skill will first SSH to that host and run all Docker commands there. Do not
-     start or restart any Slurm job from setup.
-
-7. Only when the user chose `baremetal`, ask whether to install a serving
+6. Only when the user chose `baremetal`, ask whether to install a serving
    framework (used as the `--install-framework` value in Step 4). Present exactly
    these four option labels in this order and do not reorder them by
    recommendation:
@@ -232,7 +203,7 @@ value.
    3. `vllm (isolated)`: install vLLM into a dedicated venv, leaving the host
       torch/SGLang stack untouched. On ROCm 10 vLLM is built from source in a
       venv that reuses the host ROCm torch. On ROCm 7.2.x the ROCm wheel brings
-      its own torch, but vLLM 0.34.0 publishes no ROCm 7.2 wheel, so the default
+      its own torch, but vLLM 0.35.0 publishes no ROCm 7.2 wheel, so the default
       install stops there.
    4. `atom`: install ATOM and its AITER dependency from source (shared with the
       host torch). The ATOM commit defaults to the one `rocm/atom-dev:v0.1.7-rc0`
@@ -252,9 +223,9 @@ value.
      when multiple serving frameworks are installed. Do not change global
      framework defaults or choose whichever other framework happens to import first.
 
-8. Only when the user chose `baremetal` **and** `vllm (isolated)` in Step 7,
+7. Only when the user chose `baremetal` **and** `vllm (isolated)` in question 6,
    briefly note that on ROCm 7.2.x the installer enforces the vLLM 0.28.0+
-   wheel's glibc floor (glibc >= 2.39) and refuses the default vLLM 0.34.0
+   wheel's glibc floor (glibc >= 2.39) and refuses the default vLLM 0.35.0
    because upstream publishes no ROCm 7.2 wheel for it; the ROCm 10 source build
    has neither gate. If setup later fails with either error, explain it in plain
    language and point the user to Docker mode, a ROCm 10 host, or the matching
@@ -273,7 +244,7 @@ Before writing, explicitly tell the user:
   `.env`.
 
 - For every value the user chose in this run (base URL, model, run
-  mode, `USER_DATA_PATH`, Docker target host), write exactly what the user
+  mode, `USER_DATA_PATH`), write exactly what the user
   selected. This wins over any pre-existing value in `.env` or the shell
   environment — e.g. if the user picked the Anthropic official URL, write
   `ANTHROPIC_BASE_URL=https://api.anthropic.com`
@@ -306,8 +277,6 @@ Common keys:
 
 - `USER_DATA_PATH`
 - `HYPERLOOM_RUN_MODE` (`baremetal` or `docker`, the resolved run mode for this session)
-- `HYPERLOOM_DOCKER_TARGET_HOST` (only when `HYPERLOOM_RUN_MODE=docker`; the host
-  where the demo skill should run Docker)
 - `HYPERLOOM_SKILL_PATH` — absolute path to the optimizer skill
   (`<workspace>/hyperloom/inference_optimizer/SKILL.md` for a wheel install,
   `<workspace>/src/hyperloom/inference_optimizer/SKILL.md` for a source checkout).
@@ -542,7 +511,6 @@ Report:
 
 - The `.env` path.
 - The run mode (`baremetal` or `docker`).
-- The Docker target host when `HYPERLOOM_RUN_MODE=docker`.
 - The setup command that was run (or that host setup was skipped in `docker` mode).
 - Whether setup completed or failed (in `docker` mode, report that host setup was skipped).
 - The detected `FRAMEWORK` value (or that it is unset).

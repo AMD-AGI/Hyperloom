@@ -730,6 +730,7 @@ async def test_options_include_the_system_prompt_and_the_backend_turn_cap(claude
     await backend.run("the prompt", system_prompt="sys", tools=["Read"])
     # Claude Code counts the model's own messages as turns, so the cap leaves room for a tool loop.
     assert captured["options_kwargs"]["max_turns"] == backend.max_turns_default == 32
+    assert captured["options_kwargs"]["include_partial_messages"] is True
     assert captured["options_kwargs"]["system_prompt"]["type"] == "file"
     assert captured["system_prompt_text"] == "sys"
     assert "Read" in captured["options_kwargs"]["allowed_tools"]

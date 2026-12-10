@@ -153,6 +153,19 @@ recorded under `stripped`, because the runner sets them every round.
 `$SESSION_DIR/current_setting.sh` re-feeds as a launch file unless it carries
 launch controls (an overlay, unset envs, removed args or replaced args).
 
+A session whose enablement repaired the combo writes the repaired launch as a
+base launch record, `$SESSION_DIR/reports/enablement/handover/base_launch.json`:
+the launch the baseline that showed the combo enabled was measured with. Give it
+to the next session as `--reference-script`
+(`hyperloom-multibranch run --reference-script` takes it the same way). The
+patches the enablement kept are beside it, under `patches/<component>/`, each
+relative to the component's upstream repository and numbered in the order they
+were applied; they stay applied in the environment, so the next session runs in
+that environment. A repair that reaches the server through a variable no launch
+file may set (the `PATH`, `PYTHONPATH` or `LD_LIBRARY_PATH` prefix of a runtime
+the enablement provisioned, or of an overlay) has no record: the session logs a
+WARNING naming the variables and writes the patches only.
+
 ---
 
 ## Output and artifacts
@@ -163,9 +176,9 @@ fields to read first are:
 
 | Field | What it tells you |
 |-------|-------------------|
-| `final.output_throughput` | Validated end-of-session serving throughput — the headline number for SGLang / vLLM |
-| `final.cumulative_gain_pct_validated` | Validated gain over baseline |
-| `final.action_path` | Ordered list of changes that make up the final optimized stack |
+| `outcome.final.output_throughput` | End-of-session serving throughput of the configuration the session closed on — the headline number for SGLang / vLLM |
+| `outcome.final.gain_pct` | Validated gain over baseline |
+| `outcome.final.action_path` | Ordered list of changes that make up the final optimized stack |
 
 For the full schema — useful if you are building a dashboard, reporting
 pipeline, or downstream integration on top of this file — see
@@ -222,7 +235,6 @@ base's, and copy its `point.source_concs` and `point.source_launches` into the
 base. A base so backfilled is read only by a Hyperloom that knows those fields. MLPerf sessions are skipped, and so are a
 session whose server is built from its checkout (`checkout_built_server`) and one
 whose retained overlay cannot load (`optimized_overlay_unavailable`).
-The session package is rebuilt after the sweep so it carries the report.
 
 The latency columns follow InferenceX's own reports: for an AgentX workload its
 client computes `itl` and `tpot` from the same per-request inter-token latency
@@ -273,7 +285,7 @@ use `--ep` for expert parallelism. Prepare any quantized checkpoint before this 
 and start a separate session for another concurrency.
 
 To define the workload in a file, pass a YAML. Start with
-`src/hyperloom/inference_optimizer/assets/configs/agentx_sglang.yaml`:
+`src/hyperloom/rounds/configs/agentx_sglang.yaml`:
 
 ```bash
 hyperloom optimize --benchmark-config /workspace/agentx.yaml --max-hours 12

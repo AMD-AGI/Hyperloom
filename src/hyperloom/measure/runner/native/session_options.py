@@ -16,7 +16,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from hyperloom.inference_optimizer.native_builds import OptionCoverage
+from hyperloom.frameworks.native_builds import OptionCoverage
 from hyperloom.measure.runner.native.server_options import (
     OptionInventory,
     inventory_path,
@@ -33,7 +33,7 @@ __all__ = ["SessionServerOptions", "record_session_options", "session_options"]
 @dataclass(frozen=True)
 class SessionServerOptions:
     """The option list a session keeps, in ``file``; the entry point's
-    :class:`~hyperloom.inference_optimizer.native_builds.ServerOptions`."""
+    :class:`~hyperloom.frameworks.native_builds.ServerOptions`."""
 
     file: Path
     inventory: OptionInventory

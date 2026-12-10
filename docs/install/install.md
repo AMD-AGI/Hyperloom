@@ -80,8 +80,7 @@ Setup writes placeholders for missing secrets and preserves existing
 non-placeholder credentials. Fill in secrets directly in `.env`, never in chat.
 It also asks for `USER_DATA_PATH` (recommended: `<workspace>/session`), reuses a
 valid run mode from the shell or workspace `.env`, or asks you to choose
-`docker` or `baremetal`. It records the Docker target host when applicable.
-Demo skills reuse these settings.
+`docker` or `baremetal`. Demo skills reuse these settings.
 
 See [Authentication and credentials](../reference/authentication.md) for
 credential details.
@@ -108,7 +107,7 @@ Requirements:
   ``VLLM_VERSION=0.27.1 VLLM_ROCM_VARIANT=rocm723``) or use Docker mode instead.
 - ROCm runtime and ROCm torch are already installed. ROCm 7.2.x and ROCm 10.0
   are the validated stacks; on ROCm 10.0, bare-metal vLLM is built from source.
-  vLLM 0.34.0 publishes no ROCm 7.2 wheel, so on ROCm 7.2.x the vLLM install
+  vLLM 0.35.0 publishes no ROCm 7.2 wheel, so on ROCm 7.2.x the vLLM install
   stops before any change: use Docker mode or a ROCm 10.0 host, or install 0.33.0
   with ``VLLM_VERSION=0.33.0 VLLM_ROCM_VARIANT=rocm72``. See {doc}`Compatibility </compatibility>` for the combination the release is
   tested against. Other ROCm versions are not validated.
@@ -191,22 +190,6 @@ Requirements:
 In this scenario, `/hyperloom-setup` writes `.env` only and does *not* start a
 container. The selected demo skill owns the container lifecycle.
 
-If Slurm is available, setup also checks the current user's allocation so Docker
-runs on the intended single GPU host instead of a login host. The user chooses
-whether Docker should run on:
-
-- the current host;
-- one allocated Slurm host;
-- a custom host.
-
-The chosen host is written to `.env`:
-
-```bash
-HYPERLOOM_DOCKER_TARGET_HOST=<hostname>
-```
-
-The demo skill reads this value to target the chosen host.
-
 The demo skill runs the setup backend inside the container, so Phase 3 applies
 the ROCm profiler hotfix there too, but only for SGLang images: vLLM ROCm images
 ship their own profiler workaround. Setup reads the run mode from `.env`, so keep
@@ -229,7 +212,6 @@ Common keys:
 
 - `USER_DATA_PATH`
 - `HYPERLOOM_RUN_MODE`
-- `HYPERLOOM_DOCKER_TARGET_HOST` (only when `HYPERLOOM_RUN_MODE=docker`)
 
 Bare-metal setup might also write runtime vars such as `FRAMEWORK`, `ROCM_PATH`,
 `VIRTUAL_ENV`, and `VLLM_VENV_ROOT`. `AITER_REF` pins ROCm/aiter to a released
@@ -272,7 +254,7 @@ To also keep specialists away from the app's own files and `/proc/<pid>/environ`
 
 `.env` in the current workspace is the single source of truth; no extra script
 needs sourcing. Setup only needs to run again when changing the LLM provider,
-base URL, model, `USER_DATA_PATH`, run mode, Docker target host, or bare-metal
+base URL, model, `USER_DATA_PATH`, run mode, or bare-metal
 framework setup choice.
 
 ## Run a demo
@@ -484,7 +466,7 @@ It is recommended that you use a ROCm image that already ships the serving
 framework, so nothing needs to be installed inside the container beyond
 Hyperloom's runtime deps. The following images are recommended:
 
-- `vllm`: `docker.io/vllm/vllm-openai-rocm:v0.34.0-rocm100`
+- `vllm`: `docker.io/vllm/vllm-openai-rocm:v0.35.0-rocm101`
 - `sglang` MI300X: `docker.io/lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206`
 - `sglang` MI355X: `docker.io/lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261206`
 
@@ -492,7 +474,7 @@ Start a long-running container from the repo root, mounting it at the same path
 so `.env`, logs, and session artifacts stay valid:
 
 ```bash
-export HYPERLOOM_IMAGE=docker.io/vllm/vllm-openai-rocm:v0.34.0-rocm100
+export HYPERLOOM_IMAGE=docker.io/vllm/vllm-openai-rocm:v0.35.0-rocm101
 export REPO_ROOT="$(pwd -P)"
 docker run -d \
   --name "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" \

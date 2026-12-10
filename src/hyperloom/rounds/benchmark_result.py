@@ -1,0 +1,157 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""A finished round's measurement and its validity, shared by the round executors."""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import Any
+
+from hyperloom_common.coerce import to_float, to_int
+from hyperloom.common.perf_metric import GRADED_INTVTY_P50_CHECKPOINT
+from inference_suite.contracts import Report
+
+from .gpu.gpu_metrics import gpu_metrics_from_report
+from .round_folder import RoundFolder
+
+log = logging.getLogger(__name__)
+
+
+def _round_gpu_power(report: Report) -> dict[str, Any]:
+    """The round's measured-window power and energy: :data:`~hyperloom.rounds.gpu.gpu_power.POWER_FIELDS`, ``gpu_power_by_gpu_w`` and
+    ``power_valid``; only the first two without a recording.
+
+    The report's ``power`` section wins whenever the round has one, including one whose energy is invalid: that round
+    was sampled and measured nothing trustworthy, and substituting the ``gpu_monitor`` figure would replace
+    "unmeasured" with a number from a different window. The ``gpu_monitor`` block is the fallback for the mean on
+    rounds no recorder ran on; such a round has no per-card figure and any per-card or total budget treats it as
+    unmeasured.
+    """
+    from .gpu.gpu_power import round_power_fields
+
+    if report.power is not None:
+        return round_power_fields(report.power)
+    monitored = gpu_metrics_from_report(report.to_document())
+    return {"gpu_power_avg_w": monitored.get("avg_power_w"), "gpu_power_by_gpu_w": None}
+
+
+def extract_benchmark_measurement(run_dir: Path) -> dict[str, Any]:
+    """The normalized measurement of the inference_suite round in ``run_dir``, with the measured-window power its
+    report's ``power`` section holds.
+
+    Raises ``OSError``, ``ValueError`` for a report or launch off contract (:meth:`RoundFolder.read`).
+    """
+    folder = RoundFolder.read(run_dir)
+    measurement = folder.measurement()
+    measurement.update(_round_gpu_power(folder.report))
+    if folder.report.agentx is not None:
+        _add_agentx_timeline_fields(measurement, run_dir)
+    return measurement
+
+
+def _add_agentx_timeline_fields(measurement: dict[str, Any], workspace: Path | None) -> None:
+    """The checkpoint median and the replayed corpus shape, both read from the aiperf exports under ``workspace``."""
+    from hyperloom.rounds.workload.agentx_report import measured_corpus_shape
+
+    from .workload.agentx_checkpoint import workspace_checkpoint_p50
+
+    measurement[GRADED_INTVTY_P50_CHECKPOINT] = workspace_checkpoint_p50(workspace)
+    if corpus_shape := measured_corpus_shape(workspace):
+        measurement["agentx_corpus_shape"] = corpus_shape
+
+
+def _is_scriptable_measurement(result: dict[str, Any]) -> bool:
+    """Return whether a measurement came from a scriptable (server-less) run."""
+    from hyperloom.frameworks import framework_registry
+
+    if str(result.get("workload_kind") or "").strip().lower() == framework_registry.SCRIPTABLE:
+        return True
+    if result.get("quality_gate") is not None:
+        return True
+    return framework_registry.is_scriptable(result.get("framework"))
+
+
+def is_valid_measurement(result: dict[str, Any] | None) -> bool:
+    """Return whether a measurement reflects a usable benchmark result."""
+    if not isinstance(result, dict):
+        return False
+    output_tput = to_float(result.get("output_throughput"))
+    if output_tput is None or output_tput <= 0:
+        return False
+    if result.get("submission_valid") is False:
+        return False
+    # ``diagnostic_only`` comes only from a report mapper, whose verdict on the report stands.
+    if result.get("diagnostic_only") is not None and (
+        result.get("diagnostic_only") is not False or result.get("valid_measurement") is not True
+    ):
+        return False
+    if _is_scriptable_measurement(result):
+        # A scriptable run whose image-quality gate failed is not selectable, regardless of throughput.
+        from .accuracy_gate import quality_gate_passed
+
+        qg = result.get("quality_gate")
+        if not quality_gate_passed(qg, require=False):
+            return False
+        return True
+    completed = to_int(result.get("completed_requests"))
+    return completed is not None and completed > 0
+
+
+def round_succeeded(measurement: dict[str, Any]) -> bool:
+    """Whether a round ran to the verdict its kind accepts.
+
+    A native AgentX round marked diagnostic (a profile) is never a valid measurement: the trace it leaves is what it is
+    run for, so the round's own ``round_succeeded`` decides it. Any other round succeeds when it is valid.
+    """
+    return measurement.get("round_succeeded", measurement.get("valid_measurement")) is True
+
+
+def served_complete_protocol(result: dict[str, Any]) -> bool:
+    """Return whether the run served every request its protocol asked for.
+
+    This is what separates a benchmark that finished from one that stopped
+    early, and it is the question a non-zero exit code cannot answer on its
+    own. A server that died mid-run leaves fewer completed requests than were
+    requested; a wrapper that failed on its way out leaves the full count and a
+    measurement taken over the same protocol as a clean round.
+
+    Both counts come from the run's own result artifact, so this answers for
+    every caller of :func:`extract_benchmark_measurement` rather than only the
+    ones that happen to declare the request count in their own env layer.
+
+    A run that recorded no request count did not get far enough to state its
+    protocol, so it cannot be judged complete. Scriptable workloads drive their
+    own iteration count and never record one.
+    """
+    requested = to_int(result.get("requested_requests"))
+    if requested is None:
+        return False
+    completed = to_int(result.get("completed_requests"))
+    return completed is not None and completed >= requested
+
+
+def find_server_logs(slot: Path) -> list[Path]:
+    """Return ``server.log`` files under ``slot``, largest first."""
+    try:
+        logs = list(slot.rglob("server.log"))
+    except OSError:
+        return []
+
+    def _size(path: Path) -> int:
+        """Best-effort byte size used to rank candidate logs (0 on error)."""
+        try:
+            return path.stat().st_size
+        except OSError:
+            return 0
+
+    return sorted(logs, key=_size, reverse=True)
+
+
+__all__ = [
+    "extract_benchmark_measurement",
+    "is_valid_measurement",
+    "round_succeeded",
+    "served_complete_protocol",
+]

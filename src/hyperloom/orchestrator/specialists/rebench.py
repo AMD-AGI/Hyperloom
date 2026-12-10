@@ -4,7 +4,7 @@
 """Optional gate-comparable rebench helper for GPU specialists."""
 
 from __future__ import annotations
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import prepare_grid_benchmark_config
+from hyperloom.rounds.workload.workload_envs import prepare_grid_benchmark_config
 
 
 import argparse
@@ -20,8 +20,9 @@ from typing import Any
 from hyperloom.common.perf_metric import constraint_fields
 from hyperloom.common.ports import pick_server_port
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
-from ..actions.executors.grid._grid_runner import GridLaunch, GridRecipe, GridStop, GridVariant, VariantResult, run_grid
-from ..actions.executors.workload._workload_envs import (
+from hyperloom.orchestrator.state.workload_shape import session_workload_shape
+from hyperloom.rounds.grid.grid_runner import GridLaunch, GridRecipe, GridStop, GridVariant, VariantResult, run_grid
+from hyperloom.rounds.workload.workload_envs import (
     BenchmarkTarget,
     LaunchLayer,
     MaterializeOptions,
@@ -100,7 +101,7 @@ async def run_specialist_rebench(
         base_config,
         out_root,
         target=target,
-        options=MaterializeOptions(out_name="specialist_rebench.with_envs.yaml"),
+        options=MaterializeOptions(shape=session_workload_shape(), out_name="specialist_rebench.with_envs.yaml"),
     )
 
     variant = GridVariant(
@@ -110,13 +111,6 @@ async def run_specialist_rebench(
         extra_envs=dict(server.extra_envs or {}),
         note="specialist_rebench",
     )
-
-    # run_grid's server lifecycle tears down the server it started on exit.
-    server_lifecycle = {
-        "cleanup": True,
-        "pid_dir": str(out_root / "server"),
-        "port": resolved_port,
-    }
 
     gpu_ids = _current_leased_cards()
     try:
@@ -128,7 +122,7 @@ async def run_specialist_rebench(
                 base=LaunchLayer(extra_server_args=(server.base_extra_args or "").strip()),
                 target=target,
             ),
-            launch=GridLaunch(server_lifecycle=server_lifecycle),
+            launch=GridLaunch(port=resolved_port),
             stop=GridStop(keep_going_on_failure=False),
         )
     except Exception as exc:  # outermost CLI command: the failure is printed as an ok=false result

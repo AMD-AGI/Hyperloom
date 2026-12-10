@@ -16,14 +16,13 @@ from hyperloom_common.coerce import to_str_list
 from . import patch_jit_cache
 from ..actions.executors._kernel_agent_tool import HandlerResult
 from ._integrate_outcomes import _FRAMEWORK_APPLYBACK_ARTIFACT_KIND
-from ._integrate_payload import _is_paired_gemm_measurement
 
 log = logging.getLogger(__name__)
 
 
 def _sweep_integrate_aiter_locks(*, reason: str) -> dict[str, Any]:
     """Best-effort orphaned-lock sweep immediately before an integrate boot."""
-    from ..actions.executors._aiter_jit import sweep_stale_aiter_locks_if_dead
+    from hyperloom.rounds.aiter_jit import sweep_stale_aiter_locks_if_dead
 
     try:
         stats = sweep_stale_aiter_locks_if_dead()
@@ -69,7 +68,7 @@ def _compiled_registry_error_text(
     The excerpt names the kernel aiter could not find, which is the only thing that
     identifies the module at fault when the round's env does not.
     """
-    from ..actions.executors._aiter_jit import is_aiter_jit_registry_mismatch
+    from hyperloom.rounds.aiter_jit import is_aiter_jit_registry_mismatch
 
     for name in _INTEGRATE_LOG_NAMES:
         path = workspace / name
@@ -126,7 +125,7 @@ async def _retry_after_registry_mismatch(
     executor: Any, ctx: Any, result: dict[str, Any], *, workspace: Path, reason: str
 ) -> dict[str, Any]:
     """Drop the serving modules a JIT registry miss names, then run the baseline once more."""
-    from ..actions.executors._aiter_jit import drop_serving_so_for_envs, result_is_aiter_jit_registry_mismatch
+    from hyperloom.rounds.aiter_jit import drop_serving_so_for_envs, result_is_aiter_jit_registry_mismatch
 
     envs = _integrate_extra_envs(ctx)
     log_sizes = _workspace_log_sizes(workspace)
@@ -136,7 +135,7 @@ async def _retry_after_registry_mismatch(
     # AITER_CONFIG_FMOE maps to no serving module at all. Read the module out of
     # the kernel the error named, or the drop unlinks nothing and the retry
     # repeats the failure.
-    from ..actions.executors._aiter_jit import registry_mismatch_modules
+    from hyperloom.rounds.aiter_jit import registry_mismatch_modules
 
     named_modules = registry_mismatch_modules(
         str(result.get("error") or ""),
@@ -177,7 +176,7 @@ async def _run_integrate_rebaseline_with_lock_retry(
     reason: str,
 ) -> dict[str, Any]:
     """Run one integrate baseline and retry once after a JIT registry miss or baton stall."""
-    from ..actions.executors._aiter_jit import find_aiter_baton_wait, result_is_aiter_jit_registry_mismatch
+    from hyperloom.rounds.aiter_jit import find_aiter_baton_wait, result_is_aiter_jit_registry_mismatch
 
     prelaunch_sweep = _sweep_integrate_aiter_locks(reason=reason)
     first_started_unix = time.time()
@@ -243,16 +242,12 @@ class _IntegrateRebaseline(NamedTuple):
 
 
 def _integrate_rebaseline(
-    payload: dict,
-    state: Any,
-    *,
-    session_dir: Path,
-    performance_policy: dict[str, float],
-    apply_result: Mapping[str, Any],
+    payload: dict, state: Any, *, session_dir: Path, apply_result: Mapping[str, Any]
 ) -> _IntegrateRebaseline:
     from hyperloom.inference_optimizer.breakdown.recorder.event_ids import INLINE_EVENT_PARAM
     from hyperloom.inference_optimizer.breakdown.recorder.kernel_event import kernel_event_id
-    from hyperloom.inference_optimizer.session.session_paths import fs_safe_id, unique_runs_dir
+    from hyperloom.inference_optimizer.session.session_paths import unique_runs_dir
+    from hyperloom.common.path_segment import fs_safe_id
     from ..actions.executors.baseline import BaselineExecutor
     from ..loop.sub_agent_runner import RunnerContext
     from ..state.task_registry import Task
@@ -263,9 +258,6 @@ def _integrate_rebaseline(
     # It is a legal id but not a legal directory name everywhere -- fold it.
     task_id = f"integrate-{fs_safe_id(payload.get('kernel_id'))}"
     workspace = unique_runs_dir(session_dir, "integrate", task_id)
-    keep_policy = (
-        {} if _is_paired_gemm_measurement(payload) else {"post_measure_accuracy_keep_policy": performance_policy}
-    )
     task = Task(
         task_id=task_id,
         kind="baseline",
@@ -282,13 +274,10 @@ def _integrate_rebaseline(
             # The only artifact that patches FlyDSL sources, so the only run that
             # needs the JIT cache key widened.
             "flydsl_source_dirs": (str(payload.get("artifact_kind") or "") == _FRAMEWORK_APPLYBACK_ARTIFACT_KIND),
-            "defer_accuracy_until_after_measure": True,
-            "post_measure_accuracy_min_tput": performance_policy["base_tput"]
-            * (1.0 + performance_policy["keep_threshold_pct"] / 100.0),
-            **keep_policy,
             # Synthetic kind="baseline": candidate A/B validation against the
-            # already-anchored reference. It runs eval for the kernel accuracy
-            # gate but never establishes a replacement quality reference.
+            # already-anchored reference. Its measured round runs the eval for
+            # the kernel accuracy gate but never establishes a replacement
+            # quality reference.
             "quality_ref_exempt": True,
             # A sub-step of the KERNEL phase's own event, not a dispatched
             # measurement, so it records into that event rather than leaving a

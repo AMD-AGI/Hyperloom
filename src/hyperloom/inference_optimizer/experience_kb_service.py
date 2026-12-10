@@ -15,7 +15,7 @@ import socket
 import sys
 from pathlib import Path
 
-from hyperloom.inference_optimizer.session.paths import workspace_root
+from hyperloom.common.workspace import workspace_root
 from hyperloom_kb import (
     LocalService,
     LocalServiceError,

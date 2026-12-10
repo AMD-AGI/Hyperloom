@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from hyperloom.common.workspace import ENV_USER_DATA_PATH
 from hyperloom.inference_optimizer.session import manifest as mf
 
 
@@ -159,7 +160,7 @@ class TestDependencyEscapeGuard:
     def test_describe_dep_survives_symlink_loop(self, tmp_path, monkeypatch):
         udp = tmp_path / "udp"
         udp.mkdir()
-        monkeypatch.setenv(mf._paths.ENV_USER_DATA_PATH, str(udp))
+        monkeypatch.setenv(ENV_USER_DATA_PATH, str(udp))
         # a -> b -> a loop; resolve(strict=False) raises RuntimeError.
         a = tmp_path / "a"
         b = tmp_path / "b"

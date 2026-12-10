@@ -12,6 +12,7 @@ import pytest
 
 import hyperloom.inference_optimizer
 from hyperloom.inference_optimizer.session import paths
+from hyperloom.common.workspace import ENV_USER_DATA_PATH
 from hyperloom.orchestrator.bus.storage.connection import SqliteConnection, open_connection
 
 
@@ -27,7 +28,7 @@ def test_package_version_matches_metadata():
 
 
 def test_make_session_dir_creates_all_subdirs(tmp_path, monkeypatch):
-    monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path))
+    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path))
     sd = paths.make_session_dir()
     assert sd == tmp_path
     for sub in paths._SESSION_SKELETON:
@@ -35,7 +36,7 @@ def test_make_session_dir_creates_all_subdirs(tmp_path, monkeypatch):
 
 
 def test_db_path_for_default_under_session(tmp_path, monkeypatch):
-    monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path))
+    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path))
     sd = paths.make_session_dir()
     assert paths.db_path_for(sd) == sd / "storage" / "coordinator.db"
 

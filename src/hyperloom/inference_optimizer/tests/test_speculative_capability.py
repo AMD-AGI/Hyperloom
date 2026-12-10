@@ -12,7 +12,7 @@ import pytest
 import yaml
 
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
-from hyperloom.inference_optimizer.speculative_capability import (
+from hyperloom.launch.speculative import (
     CAPABILITY_UNSUPPORTED,
     DRAFT_LIMITS_KEY,
     DraftLimits,
@@ -22,7 +22,7 @@ from hyperloom.inference_optimizer.speculative_capability import (
     speculative_capability_reason,
     speculative_descriptor,
 )
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridVariant
+from hyperloom.rounds.grid.grid_runner import GridVariant
 from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import (
     ServingStack,
     apply_compatibility_filter,

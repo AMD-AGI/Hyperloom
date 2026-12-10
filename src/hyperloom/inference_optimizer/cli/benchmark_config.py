@@ -23,10 +23,10 @@ from hyperloom.common.agentx_workload import is_mlperf_backend
 from hyperloom.common.session_files import shared_options
 from hyperloom_common.io import atomic_write_text
 from hyperloom_common.env import env_bool
-from hyperloom.inference_optimizer import framework_registry
-from hyperloom.inference_optimizer.speculative_capability import DraftLimits
+from hyperloom.frameworks import framework_registry
+from hyperloom.launch.speculative import DraftLimits
 from inference_suite.contracts.base_launch import AGENTX_FRAMEWORKS
-from hyperloom.inference_optimizer.framework_registry import session_framework
+from hyperloom.frameworks.framework_registry import session_framework
 
 
 _SESSION_CONFIG = "benchmark.yaml"

@@ -157,7 +157,7 @@ def test_profile_server_log_tail_reads_newest_log(tmp_path):
 
 
 def test_profile_server_log_tail_swallows_oserror(monkeypatch, tmp_path):
-    # _find_server_logs succeeds but read_bytes raises OSError -> best-effort "" instead of propagating.
+    # find_server_logs succeeds but read_bytes raises OSError -> best-effort "" instead of propagating.
     trace_dir = tmp_path / "torch_trace"
     trace_dir.mkdir()
     log = trace_dir / "server.log"
@@ -505,9 +505,7 @@ async def test_orphan_reap_failure_propagates(monkeypatch, tmp_path):
     def _boom(_session_dir):
         raise OSError("pidfile scan failed")
 
-    monkeypatch.setattr(
-        "hyperloom.orchestrator.actions.executors.serving._server_lifecycle.reap_orphaned_servers", _boom
-    )
+    monkeypatch.setattr("hyperloom.rounds.serving.server_lifecycle.reap_orphaned_servers", _boom)
 
     with pytest.raises(OSError, match="pidfile scan failed"):
         await reap_session_orphans(tmp_path)

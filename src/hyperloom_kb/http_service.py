@@ -476,13 +476,6 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument("--name", default="", help="A display name for this service; its identity stays its kb_id.")
-    parser.add_argument(
-        "--seed-jsonl",
-        type=Path,
-        action="append",
-        default=[],
-        help="Import complete Experiences from JSONL before serving; repeatable.",
-    )
     return parser
 
 
@@ -519,8 +512,6 @@ def main(argv: list[str] | None = None) -> int:
             planner,
             database=database,
         )
-        for seed in args.seed_jsonl:
-            log.info("seeded %s: %s", seed, _canonical(app.seed(seed)))
         server = create_http_server(app, args.host, args.port)
         _record_holder(lock, server.server_address[1])
         event(

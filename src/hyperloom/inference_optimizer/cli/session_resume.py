@@ -17,7 +17,7 @@ from hyperloom_common import gpu_card
 from hyperloom.common.launch_info import LaunchInfo, emit_launch_info
 from hyperloom.common.model_paths import resolve_serving_model_path
 
-from ..model_config_utils import summarize_model_config
+from hyperloom.model_facts.model_config_utils import summarize_model_config
 from ..session.manifest import load_manifest
 from .bootstrap import (
     _begin_resume_leg,
@@ -93,6 +93,13 @@ def _restore_budget_and_objective(args: Any, state: SharedState, manifest: Mappi
     return lines
 
 
+def _keep_launch_config_only(state) -> None:
+    """Record ``--no-source-changes`` on *state*: the flag, and the kernel phase and the warm replay it turns off."""
+    state.no_source_changes = True
+    state.kernel_enabled = False
+    state.warm_replay_enabled = False
+
+
 def _restore_phase_toggles(args: argparse.Namespace, state, session_dir: Path) -> None:
     """Honour the phase and gate decisions the original run persisted.
 
@@ -110,6 +117,13 @@ def _restore_phase_toggles(args: argparse.Namespace, state, session_dir: Path) -
     if not state.kernel_enabled:
         args.no_kernel = True
         print("  Kernel-agent          : DISABLED (persisted from original run)")
+    if state.no_source_changes:
+        args.no_source_changes = True
+        print("  source changes        : SKIPPED (persisted from original run)")
+    elif args.no_source_changes:
+        _keep_launch_config_only(state)
+        state.save(session_dir)
+        print("  source changes        : SKIPPED from this resume on, with the kernel phase and the warm replay off")
     # Same persistence contract for the FRAMEWORK_AGENT phase toggle.
     if not bool(getattr(state, "framework_agent_phase_enabled", True)):
         args.no_framework_agent = True
@@ -238,7 +252,8 @@ def _open_resumed_session(args: argparse.Namespace) -> _SessionStart:
 
     ``--resume-from`` names a subdirectory under the workspace root; USER_DATA_PATH itself stays where it is.
     """
-    from ..session.paths import ENV_CURRENT_SESSION_DIR, ensure_session_skeleton, is_path_within, workspace_root
+    from ..session.paths import ensure_session_skeleton, is_path_within
+    from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR, workspace_root
 
     ws = workspace_root()
     session_dir = Path(args.resume_from).expanduser().resolve()

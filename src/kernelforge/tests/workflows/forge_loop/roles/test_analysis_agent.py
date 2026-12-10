@@ -366,7 +366,6 @@ async def test_analysis_agent_publishes_multi_case_bundle(tmp_path) -> None:
     resumed_context = replace(
         context,
         analysis_commit="def456",
-        canonical_commit="def456",
         evidence_commit="abc123",
         evidence_stale=True,
         evidence_status="profiled",
@@ -405,7 +404,6 @@ async def test_published_evidence_cross_checks_request_and_manifest_digests(
     current = replace(
         context,
         analysis_commit="def456",
-        canonical_commit="def456",
         evidence_commit="abc123",
         evidence_stale=True,
     )

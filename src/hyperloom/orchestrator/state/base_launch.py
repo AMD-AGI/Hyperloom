@@ -17,9 +17,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 
-from hyperloom.inference_optimizer.grid_server_args import server_arg_groups
+from hyperloom.launch.server_args import server_arg_groups
 from hyperloom.inference_optimizer.session.base_launch import base_launch_path, read_base_launch, write_base_launch
-from hyperloom.inference_optimizer.session.paths import session_dir
+from hyperloom.common.workspace import session_dir
 from inference_suite import INFERENCEX_CLIENT_COMMIT, runner_owned
 from inference_suite.argv import canonical_flag_name
 from inference_suite.contracts import BaseLaunch, RunnerOwned

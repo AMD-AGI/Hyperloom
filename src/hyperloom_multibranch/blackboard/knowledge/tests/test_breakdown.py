@@ -76,6 +76,7 @@ def test_the_breakdown_lays_out_the_session_tree_tests_and_measurement(snapshot:
     ]
     assert breakdown["close"]["kb_write_back"]["status"] == "written"
     assert build_breakdown(snapshot)["close"] == {"final": None, "selection": {}, "kb_write_back": None}
+    assert "outcome" not in breakdown, "no ending was given, so there is no outcome to write"
     assert breakdown["builds"] == {"by_branch": [], "total": {"paid": 0, "build_seconds": 0, "reused": 0}}
 
 
@@ -138,6 +139,8 @@ def test_a_hosted_run_adds_the_session_block_and_its_records_under_the_names_the
         "claw_session_id": "claw-7",
         "image": "rocm/sglang:x",
         "node_name": None,
+        "created_at_utc": None,
+        "ended_at_utc": None,
     }
     assert metadata["measurement_sandboxes"] == [sandbox]
     assert not {"specialist_resources", "container_resources", "hosted_measurement"} & set(metadata)

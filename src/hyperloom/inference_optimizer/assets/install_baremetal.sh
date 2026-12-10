@@ -63,10 +63,10 @@ SGLANG_REPO="${SGLANG_REPO:-https://github.com/sgl-project/sglang.git}"
 # below 2.11 and so cannot resolve against a ROCm 10 stack at all; 0.5.19 moved
 # that dependency into runtime_common unpinned, which leaves the installer's
 # ROCm torch constraint as the version pip solves for.
-# vLLM 0.34.0 is built from source on a ROCm 10 host. wheels.vllm.ai publishes
-# 0.34.0 for ROCm 10 only (rocm100), so the ROCm 7.2.x wheel route has nothing to
+# vLLM 0.35.0 is built from source on a ROCm 10 host. wheels.vllm.ai publishes
+# 0.35.0 for ROCm 10.1 only (rocm101), so the ROCm 7.2.x wheel route has nothing to
 # install and stops before any change; 0.33.0 still has a rocm72 wheel. The docker
-# route uses the ROCm 10.0 vllm/vllm-openai-rocm image. AITER_REF
+# route uses the ROCm 10.1 vllm/vllm-openai-rocm image. AITER_REF
 # can pin ROCm/aiter to a released tag; when unset, the installer selects the
 # newest tag compatible with the already-installed ROCm torch/triton stack.
 SGLANG_REF="${SGLANG_REF:-168f85b3a1d85935da845cef2dd7fdd777329db1}"
@@ -81,12 +81,12 @@ SGLANG_ROCM_EXTRA="${SGLANG_ROCM_EXTRA:-}"
 SGLANG_ROCM_PYPI_VERSION="${SGLANG_ROCM_PYPI_VERSION:-}"
 AITER_REPO="${AITER_REPO:-https://github.com/ROCm/aiter.git}"
 AITER_REF="${AITER_REF:-}"
-VLLM_VERSION="${VLLM_VERSION:-0.34.0}"
+VLLM_VERSION="${VLLM_VERSION:-0.35.0}"
 VLLM_ROCM_VARIANT="${VLLM_ROCM_VARIANT:-rocm72}"
 VLLM_ROCM_INDEX="${VLLM_ROCM_INDEX:-https://wheels.vllm.ai/rocm/${VLLM_VERSION}/${VLLM_ROCM_VARIANT}}"
 VLLM_INSTALL_METHOD="${VLLM_INSTALL_METHOD:-auto}"
 VLLM_REPO="${VLLM_REPO:-https://github.com/vllm-project/vllm.git}"
-VLLM_SOURCE_REF="${VLLM_SOURCE_REF:-62d4bc3c7e33b1b6c906e233e6af2d3506c482ca}"
+VLLM_SOURCE_REF="${VLLM_SOURCE_REF:-4cc0dd4cb95e7cbe783e2532778520cfda95b914}"
 # The source checkout is a depth-1 fetch of a commit SHA and carries no tags, so
 # setuptools_scm would otherwise stamp the build 0.1.dev1 instead of the release.
 VLLM_PRETEND_VERSION="${VLLM_PRETEND_VERSION:-${VLLM_VERSION}}"
@@ -205,7 +205,7 @@ die() { echo "[install-baremetal ERROR] $*" >&2; exit 1; }
 
 IMAGE_HINT="Provision the ROCm framework base first (SGLang: lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x|mi35x-*; \
 vLLM bare-metal: Ubuntu 24.04+ host with ROCm torch, or use docker mode with \
-vllm/vllm-openai-rocm:v0.34.0-rocm100), then re-run."
+vllm/vllm-openai-rocm:v0.35.0-rocm101), then re-run."
 
 is_interactive() { [ "$ASSUME_YES" -eq 0 ] && [ -t 0 ] && [ -t 1 ]; }
 
@@ -298,7 +298,7 @@ export_virtualenv_for_python() {
 # packages (_rocm_sdk_core, _rocm_sdk_libraries, _rocm_sdk_devel; which ones
 # are installed depends on the wheel's build profile), with some libraries
 # nested under subdirs the dynamic loader does not search by default. Mirrors
-# _rocm_sdk_wheel_lib_dirs() in cli/preflight_env.py, which applies this at
+# _rocm_sdk_wheel_lib_dirs() in common/preflight/preflight_env.py, which applies this at
 # actual launch; done here too so this check does not false-negative on a
 # stack that will resolve correctly at runtime. No-ops (prints nothing) on a
 # standard /opt/rocm image, where none of these packages exist.
@@ -499,12 +499,12 @@ base_preflight() {
   [ -r /etc/os-release ] && os_name="$(. /etc/os-release 2>/dev/null; echo "${NAME:-} ${VERSION_ID:-}")"
   log "OS: ${os_name:-unknown}"
 
-  if command -v rocm-smi >/dev/null 2>&1; then
+  if command -v rocm-smi >/dev/null 2>&1 || command -v amd-smi >/dev/null 2>&1; then
     local rocm_ver=""
     [ -r /opt/rocm/.info/version ] && rocm_ver="$(cat /opt/rocm/.info/version 2>/dev/null)"
     log "ROCm: present${rocm_ver:+ (version ${rocm_ver})}"
   else
-    warn "ROCm: rocm-smi not found. ${IMAGE_HINT}"; rc=1
+    warn "ROCm: neither rocm-smi nor amd-smi found. ${IMAGE_HINT}"; rc=1
   fi
 
   DETECTED_GPU="$(detect_gpu_label)"
@@ -1159,7 +1159,7 @@ PY
   case "$status" in
     200) ;;
     404)
-      die "no vLLM ROCm wheel at ${url}: vllm==${VLLM_VERSION}+${VLLM_ROCM_VARIANT} is not published (this ROCm 7.2.x host takes the wheel route, and upstream ships vLLM 0.34.0 for ROCm 10 only). Use docker mode, a ROCm 10 host (vLLM is built from source there), or set VLLM_VERSION=0.33.0 and VLLM_ROCM_VARIANT=rocm72 before running setup."
+      die "no vLLM ROCm wheel at ${url}: vllm==${VLLM_VERSION}+${VLLM_ROCM_VARIANT} is not published (this ROCm 7.2.x host takes the wheel route, and upstream ships vLLM 0.35.0 for ROCm 10.1 only). Use docker mode, a ROCm 10 host (vLLM is built from source there), or set VLLM_VERSION=0.33.0 and VLLM_ROCM_VARIANT=rocm72 before running setup."
       ;;
     *) warn "could not check ${url} (status ${status}); the install reports a missing wheel itself" ;;
   esac
@@ -2507,7 +2507,7 @@ resolve_credentials() {
   fi
 
   # The codex backend drives the OpenAI side on its own, which ``llm_config.has_openai_side`` and the CLI's
-  # ``_provider_only_mode`` both already accept, so that pair is a complete credential here and not only a rider.
+  # ``provider_only_mode`` both already accept, so that pair is a complete credential here and not only a rider.
   local has_openai_side=0
   if [ -n "$dual_url" ] && [ -n "$dual_secret" ]; then
     has_openai_side=1
@@ -2623,7 +2623,7 @@ enable_vllm_aiter_when_available() {
 
 # Persist bare-metal runtime env to .env (single source of truth). PATH-class
 # values are NOT written here; preflight derives them from ROCM_PATH /
-# VIRTUAL_ENV / VLLM_VENV_ROOT at launch (_derive_runtime_paths).
+# VIRTUAL_ENV / VLLM_VENV_ROOT at launch (derive_runtime_paths).
 write_runtime_dotenv() {
   if [ "$DRY_RUN" -eq 1 ] || [ "$CHECK_ONLY" -eq 1 ]; then log "would update runtime env: ${DOTENV}"; return 0; fi
   # FRAMEWORK for downstream demo skills; empty when none is importable. A stale

@@ -14,9 +14,8 @@ from typing import Any
 import httpx
 import pytest
 
-from hyperloom_common.llm import llm_config, llm_request_hooks
+from hyperloom_common.llm import llm_config
 from hyperloom_common.llm.llm_config import AnthropicCompletionRequest, aanthropic_messages, anthropic_messages
-from hyperloom_common.llm.llm_request_hooks import LLMRequestRecord, add_llm_request_observer
 
 #: A reply as the Messages API streams it: a thinking block, a ping, a text block in two deltas, then the stop.
 REPLY: tuple[dict[str, Any], ...] = (
@@ -197,25 +196,6 @@ def test_a_transport_error_propagates() -> None:
     with httpx.Client(base_url="https://gateway.test", transport=httpx.MockTransport(refuse)) as client:
         with pytest.raises(httpx.ConnectError, match="gateway down"):
             anthropic_messages(client, model="claude")
-
-
-def test_the_request_is_observed_as_streamed_with_its_first_token_and_usage(monkeypatch: pytest.MonkeyPatch) -> None:
-    records: list[LLMRequestRecord] = []
-    monkeypatch.setattr(llm_request_hooks, "_OBSERVERS", [])
-    add_llm_request_observer(records.append)
-
-    with _client(_stream(*REPLY)) as client:
-        anthropic_messages(client, model="claude", component="critic")
-
-    [record] = records
-    assert (record.streamed, record.component, record.response_id, record.model) == (
-        True,
-        "critic",
-        "msg_1",
-        "claude-x",
-    )
-    assert record.first_token is not None and record.stop_reason == "end_turn"
-    assert record.usage == {**USAGE, "cache_creation_input_tokens": 0}
 
 
 def test_timeout_s_bounds_the_whole_reply_on_the_http_transport(monkeypatch: pytest.MonkeyPatch) -> None:

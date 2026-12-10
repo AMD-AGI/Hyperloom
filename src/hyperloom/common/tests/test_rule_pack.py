@@ -116,11 +116,15 @@ _LITERALS: dict[str, str | list[str] | dict[str, str]] = {
     "ENV_RUN_EVAL": "RUN_EVAL",
     "ENV_TP": "TP",
     "HIP_ERROR_PREFIX": "hipError",
+    "DRM_CLASS_ROOT": "/sys/class/drm",
     "DRM_CLIENT_ID_KEY": "drm-client-id",
+    "DRM_DEVICE_DIR": "device",
     "DRM_FD_DIR": "fd",
     "DRM_FDINFO_DIR": "fdinfo",
     "DRM_RENDER_NODE_PREFIX": "renderD",
     "DRM_VRAM_KEY": "drm-memory-vram",
+    "DRM_VRAM_TOTAL_FILE": "mem_info_vram_total",
+    "DRM_VRAM_USED_FILE": "mem_info_vram_used",
     "HIP_GRAPH_PACKET_CAPTURE_ENV": "DEBUG_CLR_GRAPH_PACKET_CAPTURE",
     "HIP_GRAPH_PACKET_CAPTURE_NODE_BY_NODE": "0",
     "HIP_NO_BINARY_FOR_GPU": "hipErrorNoBinaryForGpu",
@@ -185,6 +189,7 @@ _LITERALS: dict[str, str | list[str] | dict[str, str]] = {
         "ROCm/aiter",
         "pytorch/pytorch",
         "ggml-org/llama.cpp",
+        "ROCm/ATOM",
     ],
     "UPSTREAM_PR_REPO_OF": {
         "sglang": "sgl-project/sglang",
@@ -192,6 +197,7 @@ _LITERALS: dict[str, str | list[str] | dict[str, str]] = {
         "aiter": "ROCm/aiter",
         "pytorch": "pytorch/pytorch",
         "llamacpp": "ggml-org/llama.cpp",
+        "atom": "ROCm/ATOM",
     },
 }
 
@@ -254,11 +260,11 @@ def test_the_reference_pack_loads_and_passes_its_own_examples() -> None:
     pack = load_pack(DEFAULT_PACK_PATH)
     assert pack.version == str(yaml.safe_load(DEFAULT_PACK_PATH.read_text(encoding="utf-8"))["version"])
     assert Counter(entry.kind for entry in pack.entries.values()) == {
-        Kind.NAMES: 18,
+        Kind.NAMES: 19,
         Kind.LOG_REGEX: 18,
         Kind.ENV_DEFAULT: 2,
         Kind.COMPONENT_LAYOUT: 10,
-        Kind.KERNEL_KNOB: 2,
+        Kind.KERNEL_KNOB: 6,
     }
 
 

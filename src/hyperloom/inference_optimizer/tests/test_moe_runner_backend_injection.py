@@ -22,12 +22,14 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from hyperloom.inference_optimizer import model_config_utils
-from hyperloom.inference_optimizer.grid_server_args import remove_moe_runner_backend_arg
+from hyperloom.model_facts import model_config_utils
+from hyperloom.launch.server_args import remove_moe_runner_backend_arg
 from hyperloom.orchestrator.actions.executors.baseline import BaselineExecutor
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
-    materialize_config_with_envs,
+from hyperloom.rounds.workload.workload_envs import (
     LaunchLayer,
+    materialize_config_with_envs,
+    MaterializeOptions,
+    WorkloadShape,
 )
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, publish_card
 
@@ -154,7 +156,7 @@ def test_model_is_moe_missing_config_is_false(tmp_path):
     assert model_config_utils._model_is_moe(str(tmp_path / "does-not-exist")) is False
 
 
-# _model_moe_runner_requires_aiter detection
+# model_moe_runner_requires_aiter detection
 @pytest.mark.parametrize(
     "quant_config",
     [
@@ -173,7 +175,7 @@ def test_moe_runner_requires_aiter_true(tmp_path, quant_config):
         tmp_path / "m",
         {"num_experts": 128, "quantization_config": quant_config},
     )
-    assert model_config_utils._model_moe_runner_requires_aiter(path) is True
+    assert model_config_utils.model_moe_runner_requires_aiter(path) is True
 
 
 @pytest.mark.parametrize(
@@ -206,7 +208,7 @@ def test_moe_runner_requires_aiter_false(tmp_path, quant_config):
     if quant_config is not None:
         config["quantization_config"] = quant_config
     path = _write_model_config(tmp_path / "m", config)
-    assert model_config_utils._model_moe_runner_requires_aiter(path) is False
+    assert model_config_utils.model_moe_runner_requires_aiter(path) is False
 
 
 def test_moe_runner_requires_aiter_reads_nested_text_config(tmp_path):
@@ -219,11 +221,11 @@ def test_moe_runner_requires_aiter_reads_nested_text_config(tmp_path):
             }
         },
     )
-    assert model_config_utils._model_moe_runner_requires_aiter(path) is True
+    assert model_config_utils.model_moe_runner_requires_aiter(path) is True
 
 
 def test_moe_runner_requires_aiter_missing_config_is_false(tmp_path):
-    assert model_config_utils._model_moe_runner_requires_aiter(str(tmp_path / "nope")) is False
+    assert model_config_utils.model_moe_runner_requires_aiter(str(tmp_path / "nope")) is False
 
 
 # materialize_config_with_envs (the production choke point)
@@ -242,6 +244,7 @@ def _materialize_envs(
         base,
         out,
         launch=LaunchLayer(extra_server_args=extra_server_args),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     return yaml.safe_load(materialized.read_text())["benchmark"]["envs"]
 

@@ -167,8 +167,8 @@ The seven rules from the retired `kernel_agent.md` live in executable Python:
 | IR-1 submit all candidates in parallel | None in Hyperloom: #1408 moved kernel selection into KernelForge |
 | IR-2 never modify source before GEAK submission | `_is_runtime_generated_kernel` gate in `request_handlers.py` |
 | IR-3 integration is mandatory after every KEEP | `phases/kernel_stack.py::KernelStackPhase.drain_pending_keep_integrates` (called by `intent_router.py`) |
-| IR-4 kill stale servers before restart | `serving/_server_lifecycle.py::reap_orphaned_servers` |
-| IR-5 safe process management | `orchestrator/actions/executors/_subprocess_kill.py` |
+| IR-4 kill stale servers before restart | `rounds/serving/server_lifecycle.py::reap_orphaned_servers` |
+| IR-5 safe process management | `rounds/subprocess_kill.py` |
 | IR-6 apply patches through `apply_kernel_patch()` | `actions/executors/_kernel_agent_tool.py::_maybe_apply_kernel_patch` → `orchestrator/kernel/apply_kernel_patch.py::apply_kernel_patch` |
 | IR-7 never modify GEAK config | GEAK invocation wrappers in `request_handlers.py` / `geak_runner.py` |
 
@@ -191,8 +191,6 @@ decides kernel strategy internally:
   assignments, including `KERNEL_OPT_BACKEND_ORDER=geak`, are not automatically
   migrated. To use the framework default, remove that assignment and unset the
   shell variable. `.env.template` ships the line commented out.
-- **Slurm launchers**: still export `${KERNEL_OPT_BACKEND_ORDER:-geak}` into
-  the job / container environment; their behavior is unchanged.
 - **Explicit selection**: only an exact, case-insensitive `forge` enables
   per-kernel Forge. Other nonblank values, including `forge,geak`, retain GEAK;
   `--backends` CLI flags and payload `backends` hints do not override this
@@ -303,7 +301,7 @@ Required env vars:
 | `ANTHROPIC_BASE_URL` | operator | Anthropic-side endpoint (point it at your gateway) |
 | `OPENAI_API_KEY`, `OPENAI_BASE_URL` | operator | OpenAI-side key and endpoint; with only this side configured, Forge runs on Codex and GEAK cannot start. The DeepSeek Harness (`INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek`) authenticates on this side too |
 | `INFERENCE_OPTIMIZER_AGENT_BACKEND` | operator | `claude`, `codex` or `deepseek`: the agent CLI orchestration, specialists and Forge run on, instead of the credential-ranked choice. Quantization honours only `deepseek`. With `deepseek`, specialists run on the `dsh` CLI with `DSH_PERMISSION_MODE=danger-full-access` |
-| `KERNEL_OPT_BACKEND_ORDER` | Unset/blank resolves to `geak` for every framework, ATOM included; the CLI fills in nothing. Bare-metal setup only persists nonempty choices; Slurm launchers still export `${KERNEL_OPT_BACKEND_ORDER:-geak}` | Exact, case-insensitive `forge` enables per-kernel Forge; existing `.env` choices are retained |
+| `KERNEL_OPT_BACKEND_ORDER` | Unset/blank resolves to `geak` for every framework, ATOM included; the CLI fills in nothing. Bare-metal setup only persists nonempty choices | Exact, case-insensitive `forge` enables per-kernel Forge; existing `.env` choices are retained |
 
 Forge needs no path variable: it ships inside the Hyperloom wheel. The
 optional dev override is `KERNELFORGE_PROJECT_ROOT` (a writable root whose

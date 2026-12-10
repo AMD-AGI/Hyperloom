@@ -27,7 +27,6 @@ from hyperloom.inference_optimizer.protocol.intent import (
 
 from ..prompts.transport import TRANSPORT_STRUCTURED_OUTPUT
 from hyperloom.inference_optimizer.trace.llm_trace import new_call_id
-from hyperloom.inference_optimizer.trace.trajectory_trace import current_context
 from hyperloom_common.coerce import to_int
 from .base import (
     BackendError,
@@ -265,9 +264,8 @@ class DeepSeekBackend:
         metadata: dict[str, Any] = {
             "model": self.model,
             "session_id": sdk_result.session_id,
-            # Pairs this turn's token row with its conversation row. A caller that opened an ``llm.call``
-            # trajectory span owns the id.
-            "call_id": current_context().call_id or new_call_id(),
+            # Pairs this turn's token row with its conversation row.
+            "call_id": new_call_id(),
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
             "cache_creation_input_tokens": cache_creation_tokens,

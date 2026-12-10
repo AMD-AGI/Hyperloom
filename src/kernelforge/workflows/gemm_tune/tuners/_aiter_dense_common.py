@@ -265,19 +265,13 @@ def _invoke_tuner(
             invocation,
             _tr.IsolationGuard(
                 outer_timeout_s=ctx.timeout_s,
-                gpu_ids=_gpu_ids(ctx),
                 blocklist=blocklist,
             ),
         )
     )
 
 
-def _gpu_ids(ctx: TuneContext) -> str:
-    """The cards a trial may run on; a context built without them leaves the choice to the trial."""
-    return getattr(ctx, "gpu_ids", "") or ""
-
-
-def _splitk_support_fn(script_key: str, ctx: TuneContext):
+def _splitk_support_fn(script_key: str):
     """The per-shape production split-K limit for this op, or None to use the static cap.
 
     The trial dispatch keeps splitK above the static cap where the kernel
@@ -287,24 +281,22 @@ def _splitk_support_fn(script_key: str, ctx: TuneContext):
     """
     from ..aiter_splitk_validate import make_support_fn
 
-    # Pin the in-process trial dispatch to the tuner's assigned card; on a shared node the assigned GPU
-    # may not be device 0.
-    return make_support_fn(op=script_key, gpu_ids=_gpu_ids(ctx))
+    return make_support_fn(op=script_key)
 
 
-def _splitk_rel_norm_fn(script_key: str, ctx: TuneContext) -> RelNormFn | None:
+def _splitk_rel_norm_fn(script_key: str) -> RelNormFn | None:
     """The relative-norm check for this op's asm split-K rows, or None to let errRatio decide them.
 
     It dispatches in process like the split-K trial.
     """
     from ..aiter_splitk_validate import make_rel_norm_fn
 
-    return make_rel_norm_fn(op=script_key, gpu_ids=_gpu_ids(ctx))
+    return make_rel_norm_fn(op=script_key)
 
 
-def _serve_safe_limit(script_key: str, ctx: TuneContext) -> _SplitKLimit:
+def _serve_safe_limit(script_key: str) -> _SplitKLimit:
     """The split-K each shape may ship and the accuracy check a replacement passes, for cap, filter and re-time."""
-    support_fn, rel_norm = _splitk_support_fn(script_key, ctx), _splitk_rel_norm_fn(script_key, ctx)
+    support_fn, rel_norm = _splitk_support_fn(script_key), _splitk_rel_norm_fn(script_key)
     return _SplitKLimit(2, support_fn, rel_norm)
 
 
@@ -483,7 +475,7 @@ def _tuned_result(spec: DenseTunerSpec, ctx: TuneContext, work_dir: Path, run: _
     """Cap, accuracy-filter and summarize the run's artifact into the tuner's result."""
     tuner_name, script_key = spec.tuner_name, spec.script_key
     artifact, profile_csv = run.artifact, run.profile_csv
-    limit = _serve_safe_limit(script_key, ctx)
+    limit = _serve_safe_limit(script_key)
     force_candidate = _apply_splitk_cap(artifact, profile_csv, limit, script_key=script_key)
 
     shape_results = _shape_results_for_run(
@@ -533,7 +525,7 @@ def _tuned_result(spec: DenseTunerSpec, ctx: TuneContext, work_dir: Path, run: _
         candidate=force_candidate,
         shape_results=shape_results,
         dropped_inaccurate=[dropped_row_record(r) for r in accuracy.dropped],
-        graph_retime=retime_table(artifact, profile_csv, limit, RetimeTarget(script_key, _gpu_ids(ctx), run.deadline)),
+        graph_retime=retime_table(artifact, profile_csv, limit, RetimeTarget(script_key, run.deadline)),
     )
     return _with_shortfall(result, run.shortfall)
 

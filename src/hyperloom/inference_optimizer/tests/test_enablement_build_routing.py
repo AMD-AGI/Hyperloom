@@ -13,7 +13,7 @@ import pytest
 
 from hyperloom_common.gpu_card import GpuCard
 from hyperloom.orchestrator.actions.executors.targeted_build_executor import TargetedBuildExecutor
-from hyperloom.orchestrator.enablement.runtime.build_actions import TargetedBuildAction, BuildResult, FrameworkRuntime
+from hyperloom.build_runtime.build_actions import TargetedBuildAction, BuildResult, FrameworkRuntime
 from hyperloom.orchestrator.loop.build_lifecycle import BuildLifecycleCollaborator
 from hyperloom.orchestrator.enablement.recipe.keep_probe import _linked_build_row
 from hyperloom.orchestrator.enablement.build import _repo_matches_targeted_build_component
@@ -110,6 +110,20 @@ async def test_build_pumps_propagate_their_failures(coord, monkeypatch, entry):
             await build.maybe_escalate_to_targeted_build("hipErrorNoBinaryForGpu")
         else:
             await build.maybe_route_build_outcomes()
+
+
+@pytest.mark.asyncio
+async def test_no_build_is_escalated_under_no_source_changes(coord, monkeypatch):
+    """A build can only end in a launch-only round the integrate gate skips, so it is never started."""
+    publish_card(monkeypatch, MI355X_CARD)
+    coord.shared_state.framework = "vllm"
+    coord.shared_state.no_source_changes = True
+
+    await coord.enablement_build.maybe_escalate_to_targeted_build(
+        "hipErrorNoBinaryForGpu: no kernel image is available"
+    )
+
+    assert [t for t in await coord.tasks.queued() if t.kind == "targeted_build"] == []
 
 
 @pytest.mark.asyncio
@@ -215,6 +229,46 @@ async def test_specialist_requested_build_enqueued(coord, monkeypatch):
     assert action.gpu_arch == "gfx950"
     # Consume-once: the marker is cleared so the next tick does not re-enqueue.
     assert coord.shared_state.enablement.last_specialist_task_id == ""
+
+
+@pytest.mark.asyncio
+async def test_no_specialist_requested_build_starts_under_no_source_changes(coord, monkeypatch):
+    """The request is consumed, not built: its runtime could only reach a round integrate_patch skips."""
+    coord.shared_state.framework = "vllm"
+    publish_card(monkeypatch, MI355X_CARD)
+    coord.shared_state.no_source_changes = True
+
+    tid = "spec-no-source"
+    coord.shared_state.enablement.last_specialist_task_id = tid
+
+    await coord.enablement_build.maybe_enqueue_specialist_requested_build(
+        task_id=tid,
+        payload={
+            "needs_targeted_build": {
+                "component": "aiter",
+                "capability": "deepseek_v4_nsa",
+                "repo_url": "https://github.com/ROCm/aiter",
+                "ref": "PR:1234",
+            }
+        },
+    )
+
+    assert [t for t in await coord.tasks.queued() if t.kind == "targeted_build"] == []
+    assert coord.shared_state.enablement.last_specialist_task_id == ""
+    assert coord.shared_state.enablement.last_refused_source_changes == ["a targeted build"]
+
+
+@pytest.mark.asyncio
+async def test_a_build_request_switched_off_by_the_environment_is_not_a_refused_source_change(coord, monkeypatch):
+    """Only ``--no-source-changes`` turns a dropped build request into the lane's terminal."""
+    monkeypatch.setenv("HYPERLOOM_ENABLEMENT_DISABLE_TARGETED_BUILD", "1")
+
+    await coord.enablement_build.maybe_enqueue_specialist_requested_build(
+        task_id="spec-env-off",
+        payload={"needs_targeted_build": {"component": "aiter", "capability": "deepseek_v4_nsa"}},
+    )
+
+    assert coord.shared_state.enablement.last_refused_source_changes == []
 
 
 @pytest.mark.asyncio

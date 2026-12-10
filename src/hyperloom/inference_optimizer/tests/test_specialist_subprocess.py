@@ -60,7 +60,7 @@ from hyperloom.orchestrator.state.task_registry import Task
 
 def test_a_specialist_s_rebench_resolves_the_session_s_baseline_from_its_environment(monkeypatch):
     """The rebench helper a GPU specialist runs renders the session's framework from the env the specialist gets."""
-    from hyperloom.orchestrator.actions.executors.workload._workload_envs import default_baseline_config
+    from hyperloom.rounds.workload.workload_envs import default_baseline_config
 
     monkeypatch.setenv("FRAMEWORK", "vllm")
     monkeypatch.delenv("INFERENCE_OPTIMIZER_BENCHMARK_CONFIG", raising=False)
@@ -413,13 +413,12 @@ async def test_subprocess_path_harvests_done_file(
 
 
 @pytest.mark.asyncio
-async def test_subprocess_run_is_one_specialist_llm_call_on_the_trajectory(
+async def test_subprocess_run_is_one_specialist_llm_calls_row(
     tmp_path: Path,
     fake_framework_repo: Path,
 ):
-    """The subprocess books as a specialist llm.call carrying the result-row totals; its tools hang off that call."""
+    """The subprocess books one specialist row carrying the result-row totals."""
     from hyperloom.inference_optimizer.session.session_paths import llm_calls_path
-    from hyperloom.inference_optimizer.trace import trajectory_trace as tt
 
     fake_claude = make_fake_claude(tmp_path / "bin", behavior="done_with_stream_json")
     session_dir = tmp_path / "session"
@@ -433,36 +432,15 @@ async def test_subprocess_run_is_one_specialist_llm_call_on_the_trajectory(
         ),
         session_dir=session_dir,
     )
-    with tt.trajectory_scope(
-        session_dir=session_dir,
-        component="coordinator",
-        task_id="t-spec-traj",
-        parent_span_id="t-spec-traj",
-    ):
-        result = await runner.run(_make_runner_ctx("t-spec-traj"))
+    result = await runner.run(_make_runner_ctx("t-spec-traj"))
     assert result.status == "succeeded"
-
-    events = tt.load_events(session_dir)
-    calls = [e for e in events if e["event_type"] == tt.EVENT_LLM_CALL]
-    assert [e["status"] for e in calls] == [tt.STATUS_STARTED, tt.STATUS_COMPLETED]
-    call = calls[-1]
-    assert (call["component"], call["agent"], call["task_id"]) == ("specialist", "serving_specialist", "t-spec-traj")
-    assert call["parent_span_id"] == "t-spec-traj"
-    assert call["attributes"]["input_tokens"] == 50632
-    assert call["attributes"]["cache_read_input_tokens"] == 291392
-    assert call["attributes"]["output_tokens"] == 7542
-    assert call["attributes"]["model"] == "glm-5-3"
-
-    tools = [e for e in events if e["event_type"] == tt.EVENT_TOOL]
-    assert [t["attributes"]["name"] for t in tools] == ["Bash"]
-    assert (tools[0]["component"], tools[0]["agent"]) == ("specialist", "serving_specialist")
-    assert tools[0]["parent_span_id"] == call["span_id"]
-    assert tools[0]["call_id"] == call["call_id"]
 
     rows = [json.loads(line) for line in llm_calls_path(session_dir).read_text(encoding="utf-8").splitlines() if line]
     specialist_rows = [r for r in rows if r["component"] == "specialist"]
     assert len(specialist_rows) == 1
-    assert specialist_rows[0]["call_id"] == call["call_id"]
+    assert specialist_rows[0]["call_id"]
+    assert specialist_rows[0]["model"] == "glm-5-3"
+    assert specialist_rows[0]["cache_read_input_tokens"] == 291392
     assert specialist_rows[0]["input_tokens"] == 50632
     assert specialist_rows[0]["output_tokens"] == 7542
 

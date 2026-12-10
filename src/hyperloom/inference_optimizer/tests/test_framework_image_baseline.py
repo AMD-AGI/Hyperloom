@@ -11,8 +11,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from hyperloom.orchestrator.actions.executors._git import _git_head_sha
-from hyperloom.orchestrator.actions.executors.patching._patch_git import _git_reset_clean, _git_stash_if_dirty
+from hyperloom.orchestrator.delivery.change import Undone, Written, open_window
+from hyperloom.orchestrator.delivery.checkout import checkout_of
 from hyperloom.orchestrator.specialists.worktrees import _setup_worktree
 
 _INSTALL = Path(__file__).resolve().parents[1] / "assets" / "install.sh"
@@ -159,14 +159,20 @@ def test_untracked_content_over_the_limit_is_refused(tmp_path: Path) -> None:
     assert _git(repo, "rev-parse", "HEAD") == head
 
 
+_CANDIDATE = "--- a/pkg/edited.py\n+++ b/pkg/edited.py\n@@ -1 +1 @@\n-edited = 2\n+edited = candidate\n"
+
+
 def test_a_candidate_reverts_to_the_served_tree(tmp_path: Path) -> None:
     repo = _pinned(tmp_path)
 
-    assert _git_stash_if_dirty(repo) == ("clean", "")
-    _write(repo / "pkg" / "edited.py", "edited = candidate\n")
-    ok, error = _git_reset_clean(repo, _git_head_sha(repo))
+    window = open_window(tmp_path / "session", "test", "candidate")
 
-    assert ok, error
+    assert window.set_aside_uncommitted(checkout_of(repo)).files == ()
+    landed = window.land(repo, _CANDIDATE, "candidate")
+    assert isinstance(landed, Written), landed
+    assert (repo / "pkg" / "edited.py").read_text() == "edited = candidate\n"
+    assert isinstance(window.undo(), Undone)
+
     assert (repo / "pkg" / "edited.py").read_text() == "edited = 2\n"
     assert (repo / "pkg" / "shipped.py").read_text() == "shipped = 1\n"
 

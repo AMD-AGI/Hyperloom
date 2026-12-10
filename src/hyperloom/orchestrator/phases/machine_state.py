@@ -156,7 +156,7 @@ def cycle_reloop_min_remaining_sec(state: Any) -> float:
     Returns:
         float: The effective floor in seconds.
     """
-    from hyperloom.orchestrator.actions.executors._subprocess_kill import resolve_benchmark_timeouts
+    from hyperloom.rounds.subprocess_kill import resolve_benchmark_timeouts
 
     effective = _default_cycle_reloop_min_remaining_sec()
     max_minutes = _max_minutes(state)
@@ -551,7 +551,7 @@ def measured_seconds(state: Any, field: str) -> float | None:
 
 def boot_cost_sec(state: Any) -> float | None:
     """What bringing this workload's server up costs, or ``None`` when unmeasured."""
-    total_sec = measured_seconds(state, "baseline_runtime_sec")
+    total_sec = measured_seconds(state, _COLD_ROUND_FIELD)
     post_ready_sec = measured_seconds(state, _POST_READY_FIELD)
     if total_sec is None or post_ready_sec is None:
         return None
@@ -560,18 +560,31 @@ def boot_cost_sec(state: Any) -> float | None:
 
 def baseline_round_cost_sec(state: Any, *, double_run: bool) -> float | None:
     """What a baseline round costs, or ``None`` when unmeasured."""
-    first_pass_sec = measured_seconds(state, "baseline_runtime_sec")
+    first_pass_sec = measured_seconds(state, _COLD_ROUND_FIELD)
     if first_pass_sec is None or not double_run:
         return first_pass_sec
-    fields = ("baseline_warm_runtime_sec", _POST_READY_FIELD, "baseline_eval_runtime_sec")
-    second_pass_sec = hot_pass_cost_sec(*(measured_seconds(state, field) for field in fields))
+    second_pass_sec = hot_pass_cost_sec(
+        measured_seconds(state, _HOT_PASS_FIELD), measured_seconds(state, _POST_READY_FIELD)
+    )
     return first_pass_sec if second_pass_sec is None else first_pass_sec + second_pass_sec
+
+
+def session_test_cost_sec(state: Any) -> float | None:
+    """What one test of the session's point cost its baseline, or ``None`` when unmeasured.
+
+    That is the round that booted the server and, for a point whose test discards that round's bench, the measured
+    round after it with its eval.
+    """
+    cold_sec = measured_seconds(state, _COLD_ROUND_FIELD)
+    if cold_sec is None:
+        return None
+    return cold_sec + (measured_seconds(state, _HOT_PASS_FIELD) or 0.0)
 
 
 def one_more_measurement_sec(state: Any) -> float | None:
     """A boot plus one benchmark pass (the warm runtime once measured, else the cold post-ready time), or ``None``."""
     boot_sec = boot_cost_sec(state)
-    warm_sec = measured_seconds(state, "baseline_warm_runtime_sec")
+    warm_sec = measured_seconds(state, _HOT_PASS_FIELD)
     benchmark_sec = warm_sec or measured_seconds(state, _POST_READY_FIELD)
     return None if boot_sec is None or benchmark_sec is None else boot_sec + benchmark_sec
 
@@ -769,6 +782,8 @@ def per_lever_dryness(state: Any) -> tuple[bool, dict[str, Any]]:
     return (plateau.config_dry and plateau.source_dry), plateau.arms
 
 
+_COLD_ROUND_FIELD = "baseline_runtime_sec"
+_HOT_PASS_FIELD = "baseline_warm_runtime_sec"
 _POST_READY_FIELD = "baseline_post_ready_runtime_sec"
 
 
@@ -820,19 +835,6 @@ def _publish_phase_boundary(boundary: _PhaseBoundary) -> None:
     from hyperloom_common.llm.llm_attribution import set_current_phase
 
     set_current_phase(boundary.to_phase)
-    from hyperloom.inference_optimizer.trace.trajectory_trace import EVENT_PHASE, record_event
-
-    record_event(
-        EVENT_PHASE,
-        phase=boundary.to_phase or None,
-        attributes={
-            "name": boundary.to_phase,
-            "from_phase": boundary.from_phase or None,
-            "to_phase": boundary.to_phase,
-            "reason": boundary.reason,
-            "macro_cycle": int(boundary.prev_cycle or 0),
-        },
-    )
     from hyperloom.inference_optimizer.breakdown.recorder import phase_event, record_stage_reached
     from hyperloom.inference_optimizer.breakdown.recorder.outcome_stage import PHASE_STAGES
     from hyperloom.inference_optimizer.breakdown.recorder.phase_records import PhaseCycle, PhaseEntry, PhaseExit
@@ -1014,6 +1016,7 @@ __all__ = [
     "boot_cost_sec",
     "measured_seconds",
     "one_more_measurement_sec",
+    "session_test_cost_sec",
     "prelude_affordable_seconds",
     "prelude_can_afford",
     "render_phase_action_bullets",

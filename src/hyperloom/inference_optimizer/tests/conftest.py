@@ -104,25 +104,6 @@ def launches_by_round_slot(recorded: list[dict]) -> dict[str, dict]:
     return {launch["round_slot"]: launch for launch in recorded}
 
 
-def seed_target_analysis_marker(session_dir: Path) -> Path:
-    """Write a ``no_target_gpu_configured`` marker JSON at the session dir."""
-    from hyperloom.inference_optimizer.session.session_paths import target_baseline_json
-
-    path = target_baseline_json(session_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(
-            {
-                "status": "skipped",
-                "reason": "no_target_gpu_configured",
-                "warning": "compare_against_gpu is empty",
-            }
-        ),
-        encoding="utf-8",
-    )
-    return path
-
-
 def seed_kernel_keep(
     state,
     kernel_id: str,
@@ -283,11 +264,9 @@ def claude_sdk(monkeypatch) -> ModuleType:
 
 @pytest.fixture
 def session_dir(tmp_path, monkeypatch) -> Path:
-    """A fresh session dir under an isolated ``USER_DATA_PATH``, seeded with the ``no_target_gpu_configured`` target-analysis marker."""
+    """A fresh session dir under an isolated ``USER_DATA_PATH``."""
     monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
-    sd = make_session_dir()
-    seed_target_analysis_marker(sd)
-    return sd
+    return make_session_dir()
 
 
 def make_fake_claude(
@@ -502,7 +481,7 @@ def build_coord(tmp_path):
 
 def patch_integrate_patch_roots(monkeypatch, tmp_path: Path) -> None:
     """Register common tmp_path framework repos as integrate_patch search roots."""
-    from hyperloom.inference_optimizer import framework_paths as fp
+    from hyperloom.frameworks import framework_paths as fp
     from hyperloom.orchestrator.actions.executors.patching import _patch_artifacts, _patch_sources
 
     real = fp.resolve_kernel_search_roots
@@ -587,7 +566,7 @@ class ProgressCadence:
 @pytest.fixture
 def progress_cadence(monkeypatch) -> "ProgressCadence":
     """A :class:`ProgressCadence` with the heartbeat tick on the same timescale."""
-    from hyperloom.inference_optimizer.trace import task_progress
+    from hyperloom.rounds import task_progress
 
     monkeypatch.setattr(
         task_progress,
@@ -626,7 +605,8 @@ def cli_call_sequence(entry: str) -> list[str]:
     import pathlib
 
     from hyperloom.inference_optimizer import cli
-    from hyperloom.inference_optimizer.cli import launch_shape, model_catalog, session_resume, session_setup
+    from hyperloom.common.preflight import model_catalog
+    from hyperloom.inference_optimizer.cli import launch_shape, session_resume, session_setup
 
     functions = {}
     for module in (cli, model_catalog, launch_shape, session_resume, session_setup):

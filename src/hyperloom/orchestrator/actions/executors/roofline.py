@@ -15,11 +15,11 @@ from typing import Any, Awaitable, Callable
 
 from hyperloom.common.provenance import detect_kineto_backend
 from hyperloom_common.timeutil import now_iso
-from hyperloom.inference_optimizer.framework_registry import session_framework
+from hyperloom.frameworks.framework_registry import session_framework
 from ...phases.machine_state import LifecycleMark, record_lifecycle_event
 from ...loop.sub_agent_runner import RunnerContext
 from ...state.analysis_failures import remember_roofline_failure
-from hyperloom.inference_optimizer.trace.task_progress import report_progress
+from hyperloom.rounds.task_progress import report_progress
 from hyperloom.orchestrator.trace_analysis.hl_trace.digest import DEGRADING_WARNINGS
 from .profile import profile_trace_path
 from .serving._profile_evidence import (
@@ -30,7 +30,7 @@ from .serving._profile_evidence import (
     trace_dir_inventory,
     write_capture_failure_diagnosis,
 )
-from ..stop_attribution import ORCHESTRATOR_CANCELLED_CLASS
+from hyperloom.rounds.stop_attribution import ORCHESTRATOR_CANCELLED_CLASS
 from hyperloom.inference_optimizer.breakdown.recorder.event_ids import INLINE_EVENT_PARAM
 from hyperloom.inference_optimizer.breakdown.recorder.roofline_event import (
     ANALYSIS_ATTEMPT_INITIAL,
@@ -169,9 +169,9 @@ def _profile_server_log_tail(profile_result: Any, max_bytes: int = 16384) -> str
     if not base:
         return ""
     try:
-        from .benchmark_result import _find_server_logs
+        from hyperloom.rounds.benchmark_result import find_server_logs
 
-        logs = _find_server_logs(Path(str(base)))
+        logs = find_server_logs(Path(str(base)))
         if not logs:
             return ""
         return logs[0].read_bytes()[-max_bytes:].decode("utf-8", "replace")

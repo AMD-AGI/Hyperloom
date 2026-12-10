@@ -449,7 +449,7 @@ def test_report_renders_degraded_mode_section():
             "detail": "DEGRADED MODE: ...",
         }
     ]
-    summary = report._build_summary_dict(state, {}, [], external_baseline=None)
+    summary = report._build_summary_dict(state, {}, [])
     assert summary["degraded_mode"] is True
     assert len(summary["model_warnings"]) == 1
 
@@ -464,7 +464,7 @@ def test_report_no_degraded_section_when_clean():
     from hyperloom.orchestrator.state.shared_state import SharedState
 
     state = SharedState(session_id="s", model_name="llama", model_path="/m/llama")
-    summary = report._build_summary_dict(state, {}, [], external_baseline=None)
+    summary = report._build_summary_dict(state, {}, [])
     assert summary["degraded_mode"] is False
     md = report._format_md(summary)
     assert "## Degraded mode" not in md

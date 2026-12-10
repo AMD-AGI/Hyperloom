@@ -219,7 +219,7 @@ class GeakRevalidation(CoordinatorCollaborator):
         lists count as identity: a removal whose effect the composed flags cannot show still changes the launch.
         """
         from hyperloom.inference_optimizer.canonical_fingerprint import canonical_fingerprint
-        from hyperloom.inference_optimizer.grid_server_args import compose_server_args, without_runner_owned
+        from hyperloom.launch.server_args import compose_server_args, without_runner_owned
 
         launch = self.current_best_launch_config()
         complete_flags = without_runner_owned(

@@ -17,14 +17,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .. import framework_registry
+from hyperloom.frameworks import framework_registry
 from ...common.model_paths import resolve_local_model_dir
 from ..session import sbd_v6
 from hyperloom_common.timeutil import now_iso
-from ..model_config_utils import (
-    _config_architectures,
+from hyperloom.model_facts.model_config_utils import (
+    config_architectures,
     load_model_config_dict,
-    _load_model_max_position_embeddings,
+    load_model_max_position_embeddings,
 )
 from .model_compat import _detect_incompatible_model_config
 
@@ -195,7 +195,7 @@ def _load_model_config_tags(model_path: str) -> dict:
     if data is None:
         return {}
     out: dict = {}
-    arches = _config_architectures(data)
+    arches = config_architectures(data)
     if arches:
         out["architectures"] = arches
     model_type = str(data.get("model_type") or "").strip()
@@ -223,7 +223,7 @@ def _config_declares_text_decoder(config: dict, architectures: list[str], model_
         nested = config.get(key)
         if not isinstance(nested, dict):
             continue
-        nested_architectures = _config_architectures(nested)
+        nested_architectures = config_architectures(nested)
         if any(_arch_is_supported_text_generation(a) for a in nested_architectures):
             return True
 
@@ -262,7 +262,7 @@ def _detect_unsupported_model(model_path: str) -> dict | None:
     nested = config.get("text_config")
     nested = nested if isinstance(nested, dict) else {}
     # Wrapper models may nest the real arch under text_config.
-    architectures = list(dict.fromkeys(_config_architectures(config) + _config_architectures(nested)))
+    architectures = list(dict.fromkeys(config_architectures(config) + config_architectures(nested)))
     first_arch = architectures[0] if architectures else ""
     model_type = str(config.get("model_type") or "").strip()
     model_type_l = model_type.lower()
@@ -346,6 +346,12 @@ def _load_model_gate_event(args: argparse.Namespace, session_dir: Path) -> dict[
     return sbd_v6.read_timeline_event_for_update(session_dir, "model_gate") or _new_model_gate_event(args)
 
 
+def _write_model_gate_event(session_dir: Path, event: dict[str, Any]) -> None:
+    from ..breakdown.recorder.event_timeline import preflight_envelope
+
+    sbd_v6.write_timeline_event_at(session_dir, preflight_envelope(event))
+
+
 def _record_model_gate_warning(session_dir: Path, *, component: str, exc: BaseException) -> None:
     """Best-effort retain a model-gate observability failure for export."""
     if not sbd_v6.record_write_warning(session_dir, component=component, exc=exc):
@@ -373,6 +379,8 @@ def _record_model_gate_check(
     failure: dict[str, Any] | None = None,
     degraded_warning: dict[str, Any] | None = None,
 ) -> None:
+    from ..breakdown.recorder.event_fields import failure_row
+
     try:
         event = _load_model_gate_event(args, session_dir)
         ext = event["ext"]
@@ -397,7 +405,10 @@ def _record_model_gate_check(
                     )
             checks.sort(key=_model_gate_check_order)
             ext["failed_gate_id"] = str(check.get("gate_id") or "")
-            ext["failure"] = failure
+            ext["failure"] = {
+                **failure_row(stage=failure["gate_id"], error_class=failure["stop_reason"], message=failure["message"]),
+                **failure,
+            }
             event["end_time"] = now_iso(timespec="seconds")
         if degraded_warning is not None:
             degraded = ext.setdefault("degraded", {"active": False, "warnings": []})
@@ -405,7 +416,7 @@ def _record_model_gate_check(
             degraded.setdefault("warnings", []).append(degraded_warning)
         ext["checks"] = checks
         event["status"] = _model_gate_status(checks)
-        sbd_v6.write_timeline_event_at(session_dir, event)
+        _write_model_gate_event(session_dir, event)
     except (OSError, ValueError, TypeError) as exc:
         log.warning("failed to record SBD V6 model-gate check", exc_info=True)
         _record_model_gate_warning(session_dir, component="model_gate.check", exc=exc)
@@ -414,7 +425,7 @@ def _record_model_gate_check(
 def _start_model_gate(args: argparse.Namespace, session_dir: Path) -> None:
     """Create the model-gate event before the first check executes."""
     try:
-        sbd_v6.write_timeline_event_at(session_dir, _new_model_gate_event(args))
+        _write_model_gate_event(session_dir, _new_model_gate_event(args))
     except (OSError, ValueError, TypeError) as exc:
         log.warning("failed to initialize SBD V6 model-gate event", exc_info=True)
         _record_model_gate_warning(session_dir, component="model_gate.start", exc=exc)
@@ -426,7 +437,7 @@ def _finish_model_gate(args: argparse.Namespace, session_dir: Path) -> None:
         event = _load_model_gate_event(args, session_dir)
         event["status"] = _model_gate_status(event["ext"]["checks"])
         event["end_time"] = now_iso(timespec="seconds")
-        sbd_v6.write_timeline_event_at(session_dir, event)
+        _write_model_gate_event(session_dir, event)
     except (OSError, ValueError, TypeError) as exc:
         log.warning("failed to finalize SBD V6 model-gate event", exc_info=True)
         _record_model_gate_warning(session_dir, component="model_gate.finish", exc=exc)
@@ -459,7 +470,7 @@ def _record_resumed_model_gate(
             }
             for order, gate_id in enumerate(_MODEL_GATE_ORDER, start=1)
         ]
-        sbd_v6.write_timeline_event_at(session_dir, event)
+        _write_model_gate_event(session_dir, event)
     except (OSError, ValueError, TypeError) as exc:
         log.warning("failed to record resumed SBD V6 model-gate event", exc_info=True)
         _record_model_gate_warning(session_dir, component="model_gate.resume", exc=exc)
@@ -499,30 +510,10 @@ def _context_headroom_tokens() -> int:
 def _resolve_max_model_len(isl: int, osl: int, model_path: str) -> int:
     """Resolve ``MAX_MODEL_LEN`` = ISL+OSL+headroom, clamped to ``max_position_embeddings`` (never stretch context)."""
     desired = int(isl) + int(osl) + _MAX_MODEL_LEN_HEADROOM
-    maxpos = _load_model_max_position_embeddings(model_path)
+    maxpos = load_model_max_position_embeddings(model_path)
     if maxpos:
         return min(desired, maxpos)
     return desired
-
-
-def _emit_breakdown_to_langfuse(session_dir: Path) -> None:
-    """Best-effort: push the just-written ``session_breakdown.json`` to Langfuse."""
-    try:
-        from ..breakdown import patch_breakdown_langfuse
-        from hyperloom.inference_optimizer.trace.langfuse_emitter import (
-            flush_session,
-            record_session_breakdown,
-        )
-
-        flush_session(session_dir)
-        patch_breakdown_langfuse(session_dir)
-        record_session_breakdown(session_dir)
-    except (OSError, ValueError) as exc:
-        log.warning("session_breakdown Langfuse push failed on fail-fast", exc_info=True)
-        print(
-            f"WARNING: failed to emit session_breakdown to Langfuse on fail-fast: {exc!r}",
-            file=sys.stderr,
-        )
 
 
 def _persist_gate_stop_report(session_dir: Path, *, stop_reason: str, reason: str, warning_label: str) -> None:
@@ -634,8 +625,6 @@ def _refuse_context_window(args: argparse.Namespace, session_dir: Path, demand: 
     # Delivery-artifact parity: emit session_breakdown.json here too since fail-fast exits before coordinator.run()'s
     # finally.
     _write_model_gate_breakdown(session_dir, failure_label="context")
-    # Langfuse parity: this gate exits before coordinator.run()'s finally, so push the breakdown to Langfuse here too.
-    _emit_breakdown_to_langfuse(session_dir)
     print(f"ERROR: {reason}", file=sys.stderr)
 
 
@@ -646,7 +635,7 @@ def _preflight_context_window(args: argparse.Namespace, session_dir: Path) -> bo
     if isl <= 0 or osl <= 0:
         _record_context_window_unset(args, session_dir, isl=isl, osl=osl)
         return False
-    maxpos = _load_model_max_position_embeddings(str(getattr(args, "model", "") or ""))
+    maxpos = load_model_max_position_embeddings(str(getattr(args, "model", "") or ""))
     if not maxpos:
         headroom = _context_headroom_tokens()
         _record_model_gate_check(
@@ -739,8 +728,6 @@ def _refuse_model_config(args: argparse.Namespace, session_dir: Path, *, model: 
         },
     )
     _write_model_gate_breakdown(session_dir, failure_label="config")
-    # Langfuse parity: this gate exits before coordinator.run()'s finally, so push the breakdown to Langfuse here too.
-    _emit_breakdown_to_langfuse(session_dir)
     print(f"ERROR: {reason}", file=sys.stderr)
 
 
@@ -840,7 +827,7 @@ def _reject_unsupported_arch(
     name: str,
     allow: bool,
 ) -> None:
-    """Fail-fast: stop report, failed gate check, breakdown, Langfuse."""
+    """Fail-fast: stop report, failed gate check, breakdown."""
     reason = _UNSUPPORTED_ARCH_REJECTED.format(name=name, **hit)
     _persist_gate_stop_report(
         session_dir, stop_reason="unsupported_model_arch", reason=reason, warning_label="unsupported-model"
@@ -859,7 +846,6 @@ def _reject_unsupported_arch(
         },
     )
     _write_model_gate_breakdown(session_dir, failure_label="unsupported-model")
-    _emit_breakdown_to_langfuse(session_dir)
     print(f"ERROR: {reason}", file=sys.stderr)
 
 
@@ -882,7 +868,7 @@ def _preflight_unsupported_model_arch(
     if hit is None:
         config = load_model_config_dict(model)
         passed = config is not None
-        architectures = _config_architectures(config) if passed else []
+        architectures = config_architectures(config) if passed else []
         _record_model_gate_check(
             args,
             session_dir,

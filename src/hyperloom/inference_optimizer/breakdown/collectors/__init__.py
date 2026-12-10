@@ -9,8 +9,7 @@ mutate state, fabricate values, or raise — failures are recorded in ``warnings
 and the section returns a best-effort partial.
 
 What is left here is what the export cannot be told at author time: the session
-and workload configuration it was launched with, the langfuse receipt another
-process wrote, and the projection of the recorder's own fragments and durable
+and workload configuration it was launched with, and the projection of the recorder's own fragments and durable
 events into the shape the breakdown publishes.
 """
 
@@ -21,12 +20,10 @@ from .sessions import (
     collect_workload as collect_workload,
     collect_model_info as collect_model_info,
 )
-from .langfuse import collect_langfuse as collect_langfuse
 from .v6 import (
     MetadataSources as MetadataSources,
     OutcomeSources as OutcomeSources,
     collect_v6_metadata as collect_v6_metadata,
-    langfuse_block as langfuse_block,
     collect_v6_outcome as collect_v6_outcome,
     collect_v6_timeline as collect_v6_timeline,
 )
@@ -35,7 +32,6 @@ from .v6_close import collect_v6_close as collect_v6_close
 __all__ = [
     "MetadataSources",
     "OutcomeSources",
-    "collect_langfuse",
     "collect_model_info",
     "collect_session",
     "collect_v6_close",
@@ -43,5 +39,4 @@ __all__ = [
     "collect_v6_outcome",
     "collect_v6_timeline",
     "collect_workload",
-    "langfuse_block",
 ]

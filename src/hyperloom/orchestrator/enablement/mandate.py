@@ -16,11 +16,11 @@ from __future__ import annotations
 import importlib.metadata
 
 from hyperloom.common.failure_signature import FailureSignature
-from hyperloom.inference_optimizer.framework_paths import (
+from hyperloom.frameworks.framework_paths import (
     resolve_kernel_search_roots,
     summarise_framework_root_discovery,
 )
-from hyperloom.inference_optimizer.framework_registry import python_package
+from hyperloom.frameworks.framework_registry import python_package
 
 
 # Source-root families the authored patch may target (fallback when discovery fails).

@@ -26,9 +26,11 @@ from typing import NoReturn
 
 from hyperloom_common import gpu_card
 from hyperloom.common.agentx_workload import is_mlperf_backend
-from hyperloom.common.env_safety import BLOCKED_EXTERNAL_ENV_NAMES
-from hyperloom_common.credential_names import is_credential_env_name
-from hyperloom.common.launch_credentials import credentials_in_the_clear, redact_credential_env
+from hyperloom.common.launch_credentials import (
+    credentials_in_the_clear,
+    env_no_source_may_set,
+    redact_credential_env,
+)
 from hyperloom.common.model_paths import hf_repo_id
 from hyperloom.common.perf_metric import is_agentx_mode
 from hyperloom_common.visible_devices import detect_gpu_count, effective_devices
@@ -47,13 +49,14 @@ from inference_suite import (
 )
 from inference_suite.contracts import BaseLaunch, BaseLaunchError, LaunchModel, SourceKind, Topology, Workload
 
-from ..framework_paths import operator_benchmark_script
-from ..framework_registry import is_scriptable
-from ..model_config_utils import load_model_config_dict
+from hyperloom.frameworks.framework_paths import operator_benchmark_script
+from hyperloom.frameworks.framework_registry import is_scriptable
+from hyperloom.model_facts.model_config_utils import load_model_config_dict
 from ..session.base_launch import write_base_launch
 
 _HTTP_OK = 200
 _QWEN35_HYBRID_ARCHS = ("Qwen3_5ForConditionalGeneration", "Qwen3_5MoeForConditionalGeneration")
+_QWEN35_HYBRID_OVERRIDE_GFX = ("gfx1100", "gfx1201")
 
 
 def _refuse(message: str) -> NoReturn:
@@ -178,13 +181,6 @@ def _run_at_base_topology(args: argparse.Namespace, base: BaseLaunch) -> None:
     os.environ["TP"] = str(base.topology.tp)
 
 
-def _refused_env(base: BaseLaunch) -> list[str]:
-    """The env names of ``base`` no launch may take from a source: a loader, a path, a traffic route or a workload key.
-    A credential among them is frozen as its sha256 and filled by the runner, so it is not one."""
-    layers = {**base.env, **(base.golden_al.env if base.golden_al is not None else {})}
-    return [f"env {name}" for name in layers if name in BLOCKED_EXTERNAL_ENV_NAMES and not is_credential_env_name(name)]
-
-
 def _frozen_form(base: BaseLaunch) -> BaseLaunch:
     """``base`` with its credential-named env frozen as sha256s; raises :class:`BaseLaunchUnresolved` for a credential
     it holds anywhere else, or an env no launch may take from a source, which every server of the session would run."""
@@ -195,7 +191,7 @@ def _frozen_form(base: BaseLaunch) -> BaseLaunch:
             f"the base launch holds a credential in {', '.join(found)}; pass it through the environment instead, "
             "which is frozen as its sha256 and read from the runner host's variable of the same name"
         )
-    refused = _refused_env(redacted)
+    refused = env_no_source_may_set(redacted)
     if refused:
         raise BaseLaunchUnresolved(
             f"the base launch sets {', '.join(refused)}, which the session or the runner owns or no launch may take "
@@ -218,8 +214,18 @@ def _scriptable_base(launch: SessionLaunch, args: argparse.Namespace) -> BaseLau
 
 
 def _apply_qwen35_rocm_model_default(base: BaseLaunch) -> BaseLaunch:
-    """Keep radix caching usable for Qwen3.5 hybrid models on the gfx1201 default launch."""
-    if base.source.kind is not SourceKind.DEFAULT_TABLE or base.framework != "sglang" or base.query.gfx != "gfx1201":
+    """Keep radix caching usable for Qwen3.5 hybrid models on the gfx1100 and gfx1201 default launch.
+
+    Limited to the architectures of the default table's RDNA SGLang row (``recipe/defaults/table.yaml``, Triton
+    attention), where a Qwen3.5 hybrid with radix cache and the overlap schedule selects SGLang's Mamba
+    ``extra_buffer`` strategy and fails to start. Whether Instinct launches need it has not been checked, so an
+    architecture added to that row has to be added to ``_QWEN35_HYBRID_OVERRIDE_GFX`` too.
+    """
+    if (
+        base.source.kind is not SourceKind.DEFAULT_TABLE
+        or base.framework != "sglang"
+        or base.query.gfx not in _QWEN35_HYBRID_OVERRIDE_GFX
+    ):
         return base
     architectures = (load_model_config_dict(base.model.path or "") or {}).get("architectures")
     if not isinstance(architectures, list) or not architectures or architectures[0] not in _QWEN35_HYBRID_ARCHS:
@@ -229,7 +235,7 @@ def _apply_qwen35_rocm_model_default(base: BaseLaunch) -> BaseLaunch:
         args=(*base.args, "--disable-overlap-schedule"),
         warnings=(
             *base.warnings,
-            "Qwen3.5 hybrid on gfx1201: using --disable-overlap-schedule to keep radix cache enabled "
+            f"Qwen3.5 hybrid on {base.query.gfx}: using --disable-overlap-schedule to keep radix cache enabled "
             "without selecting the unsupported Mamba extra_buffer strategy on ROCm",
         ),
     )

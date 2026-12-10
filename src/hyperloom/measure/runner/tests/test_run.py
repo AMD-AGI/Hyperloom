@@ -49,7 +49,10 @@ from hyperloom.measure.tests.bundle_factory import (
 )
 from hyperloom.measure.tests.test_spec import _long_context
 from hyperloom.contracts.measurement import SandboxFacts
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import default_baseline_config
+from hyperloom.rounds.workload.workload_envs import (
+    default_baseline_config,
+    WorkloadShape,
+)
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD
 from inference_suite import staging_key
 from inference_suite.telemetry.kv_poll import server_metrics_exports
@@ -290,7 +293,7 @@ def test_a_successful_test_leaves_a_signed_manifest_and_status_last(tmp_path, en
     assert signing.verify(raw, (out / "manifest.sig").read_text(), signing.public_key_pem(key))
     manifest = ResultManifest.from_bytes(raw)
     assert manifest.request_id == REQUEST_ID and manifest.outcome.returncode == 0
-    assert sorted(f.path for f in manifest.files) == ["farm_inventory.json", "rounds.json", "server.log"]
+    assert sorted(f.path for f in manifest.files) == ["rounds.json", "server.log"]
     assert json.loads((out / "files" / "rounds.json").read_text()) == [
         {"point": 0, "phase": "measure", "dir": ".", "returncode": 0}
     ]
@@ -992,7 +995,11 @@ def accepted(tmp_path, monkeypatch):
     model.mkdir()
     (model / "config.json").write_text("{}")
     canonical = default_canonical(
-        tmp_path / "canonical", primary_concurrency=32, config_path=default_baseline_config(), model_path=str(model)
+        tmp_path / "canonical",
+        primary_concurrency=32,
+        config_path=default_baseline_config(),
+        model_path=str(model),
+        shape=WorkloadShape(),
     )
     base = PackageBase("sglang", tmp_path, None, None)
     environment = EnvironmentCompiler(
@@ -1015,27 +1022,6 @@ def test_the_hash_the_runner_signs_is_the_one_acceptance_computed_for_the_same_r
 
     (tmp_path / "model" / "config.json").write_text('{"changed": true}')
     assert _surface_run(tmp_path, env, key, "later", yaml.safe_load(text)) != canonical.surface.sha256
-
-
-SHORT_PROMPTS = {
-    "prompt_set": "short-prompts-0123456789abcdef",
-    "prompts_sha256": "a" * 64,
-    "max_new_tokens": 32,
-    "phase_cap_sec": 1200.0,
-    "trigger": ["purpose final"],
-}
-
-
-def test_a_sheet_that_still_names_a_short_prompt_plan_runs_its_test_without_one(tmp_path, env, monkeypatch):
-    backend = _Backend(_ok)
-    monkeypatch.setattr(runner, "LocalMeasurementBackend", backend)
-    sheet = _sheet()
-    sheet["procedure"]["short_prompts"] = SHORT_PROMPTS
-
-    assert _go(tmp_path, env, sheet) == 0
-
-    (call,) = backend.calls
-    assert not hasattr(call, "short_prompts") and call.long_context is None
 
 
 @pytest.mark.parametrize(("given", "carried"), [({"boot_budget_sec": 5400.0}, 5400.0), ({}, None)])

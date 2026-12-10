@@ -4,9 +4,11 @@
 """ExploreExecutor."""
 
 from __future__ import annotations
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import prepare_grid_benchmark_config
+from hyperloom.rounds.workload.workload_envs import prepare_grid_benchmark_config
 from hyperloom.common.benchmark_config import BenchmarkPoint
+from hyperloom.common.env_safety import launch_settings_naming_path_under
 import asyncio
+import contextlib
 import functools
 import logging
 import os
@@ -41,19 +43,20 @@ from hyperloom_common.timeutil import now_iso
 from hyperloom.inference_optimizer.grading import resolved_grading
 from hyperloom.inference_optimizer.session.session_paths import runs_dir
 from ...state.explore_ledger import land_verdict, ledger_view
-from ...state.failure_evidence import (
+from hyperloom.rounds.failure_evidence import (
     FAILURE_STAGE_DECISION,
     FAILURE_STAGE_WARMUP,
     tail_excerpt,
 )
+from ...state.workload_shape import session_workload_shape
 from ...state.shared_state import (
     first_positive_tput,
     resolve_anchor_with_drift,
     resolve_graded_comparison,
     stack_base_params,
 )
-from ..stop_attribution import StoppedByTheRun, stopped_by_the_run_class, variant_budget_stop
-from ._accuracy_gate import AccuracyReference, parse_eval_results
+from hyperloom.rounds.stop_attribution import StoppedByTheRun, stopped_by_the_run_class, variant_budget_stop
+from hyperloom.rounds.accuracy_gate import AccuracyReference, parse_eval_results
 from hyperloom.inference_optimizer.canonical_fingerprint import workload_signature
 from ._proposal_identity import (
     BaseControls,
@@ -63,14 +66,13 @@ from ._proposal_identity import (
 )
 from .explore_prefilter.dead_changes import KNOWN_DEAD_CHANGE, carried_dead_change, dead_changes
 from .explore_prefilter.measured_variants import GAIN_BELOW_THRESHOLD, MeasuredOn, measured_verdict, stack_of_measured
-from .grid._grid_base import DEFAULT_KEEP_THRESHOLD_PCT, TS_FAILED, TS_SKIPPED_DEDUP
-from .grid._grid_base import _safe, variant_config_of
-from .grid._grid_base import apply_base_env
-from .workload._agentx_checkpoint import round_checkpoint
-from ._subprocess_kill import AGENTX_EARLY_STOP_ERROR_CLASS
-from .benchmark_result import double_run_requested
+from hyperloom.rounds.grid.grid_base import DEFAULT_KEEP_THRESHOLD_PCT, TS_FAILED, TS_SKIPPED_DEDUP
+from hyperloom.rounds.grid.grid_base import safe, variant_config_of
+from hyperloom.rounds.grid.grid_base import apply_base_env
+from hyperloom.rounds.workload.agentx_checkpoint import round_checkpoint
+from hyperloom.rounds.subprocess_kill import AGENTX_EARLY_STOP_ERROR_CLASS
+from hyperloom.rounds.suite.held_test import HeldPass, HeldTest, RoundPurpose, can_hold, warms_up
 from .benchmark_run.accuracy import accuracy_round_due, record_accuracy_round, run_candidate_accuracy_round
-from .explore_prefilter._prefilter import prefilter_round, record_decision_round
 from .explore_prefilter._remeasure import STACK_REVALIDATE_SOURCE, is_stack_revalidation
 from .explore_prefilter.grid_payload import (
     framework_lever_attributions,
@@ -97,13 +99,12 @@ from .grid._explore_variants import (
 )
 from .grid._grid_inputs import SessionDirField, session_grid_bounds
 from .grid._grid_inputs import sanitize_script_name
-from .grid._grid_runner import (
+from hyperloom.rounds.grid.grid_runner import (
     GridLaunch,
     GridRecipe,
     GridStop,
     GridVariant,
     run_grid,
-    teardown_variant_server,
 )
 from .grid._grid_variant_filter import (
     ServingStack,
@@ -112,15 +113,14 @@ from .grid._grid_variant_filter import (
     apply_user_skip_list,
     resolve_skip_spec,
 )
-from hyperloom.inference_optimizer.framework_registry import is_scriptable, server_args_env_name
-from hyperloom.inference_optimizer.grid_server_args import compose_server_args, removals_absent_from_args
-from .explore_prefilter.spec_decode_golden import session_golden_lookup
-from .framework_change._spec_decode_context_copy import CONTEXT_COPY_REFUSAL
+from hyperloom.frameworks.framework_registry import is_scriptable, server_args_env_name
+from hyperloom.launch.server_args import compose_server_args, removals_absent_from_args
+from ...state.golden_lookup import session_golden_lookup
+from hyperloom.rounds.spec_decode_context_copy import CONTEXT_COPY_REFUSAL
 
 from .workload._launch_restatement import observed_launch_after
-from .serving._server_argv import ConfigUnreadable, config_point
-from .serving._server_lifecycle import resolve_lifecycle_params
-from .workload._workload_envs import (
+from hyperloom.rounds.serving.server_argv import ConfigUnreadable, config_point
+from hyperloom.rounds.workload.workload_envs import (
     BenchmarkTarget,
     FrameworkScriptMismatchError,
     LaunchLayer,
@@ -139,6 +139,8 @@ ALREADY_MEASURED: str = "already_measured"
 # ... for one that starts the stack's own server, or a server this round already launched.
 BASELINE_NOOP: str = "baseline_noop"
 ROUND_DUP: str = "round_dup"
+# ... for one that points the server at a file under the session directory, under ``--no-source-changes``.
+NAMES_SESSION_FILE: str = "names_session_file"
 
 #: The provenance of a grid row that names none: the model proposed it directly.
 _DIRECT_PROVENANCE = "llm_direct"
@@ -170,7 +172,9 @@ def _materialized_round_config(
                 gpu_type=target.gpu_type or None,
                 benchmark_script=target.benchmark_script or None,
             ),
-            options=MaterializeOptions(out_name="explore_base.with_envs.yaml", grading=grading),
+            options=MaterializeOptions(
+                shape=session_workload_shape(), out_name="explore_base.with_envs.yaml", grading=grading
+            ),
         )
     except FrameworkScriptMismatchError as exc:
         raise _RoundRefused("framework_script_mismatch", str(exc)) from exc
@@ -216,9 +220,6 @@ def _sanitized_script(params: dict[str, Any]) -> str | None:
 
 class _ExploreRound:
     """One explore round: the stack it accumulates, the variants it measures, and the ledgers it writes."""
-
-    projection: dict[str, Any] | None = None
-    prefilter_dropped = 0
 
     def __init__(self, ctx: Any, params: dict[str, Any], output_root: Path) -> None:
         extra = getattr(ctx, "extra", None) or {}
@@ -298,31 +299,24 @@ class _ExploreRound:
         self._resolve_grid()
         self._shape_runnable()
         self._open_schedule()
-        round_ctx = await prefilter_round(self, session_dir)
         for idx, gv in enumerate(self.runnable):
             if await self._refused(gv, idx):
                 if self.run_stop is not None:
                     break
                 continue
-            slot = self.output_root / f"v{idx:02d}_{_safe(gv.name)}"
+            slot = self.output_root / f"v{idx:02d}_{safe(gv.name)}"
             slot.mkdir(parents=True, exist_ok=True)
             run_gv = staged_variant(gv, self.envs, self.unset_envs)
-            try:
-                measurement = await self._measure(gv, run_gv, idx, slot)
+            with contextlib.ExitStack() as server:
+                # The variant's rounds run on the server its test holds in the slot, which leaving this block stops
+                # however they ended.
+                test = server.enter_context(HeldTest(slot)) if self.holds_server else None
+                measurement = await self._measure(gv, run_gv, idx, slot, test)
                 if self.run_stop is not None:
                     break
                 if measurement is not None:
-                    row = await self._settle(gv, run_gv, measurement, slot)
-                    await record_decision_round(round_ctx, gv, measurement, row)
-            finally:
-                # The warmup and decision rounds share this slot's server; reap it on every exit path.
-                if self.lifecycle_eligible:
-                    self._reap_variant_server(slot)
+                    await self._settle(gv, run_gv, measurement, slot, test)
         return self._result()
-
-    def _reap_variant_server(self, slot: Path) -> None:
-        if survivors := teardown_variant_server(slot):
-            log.error("explore: pids %s outlived SIGKILL; %s keeps their record", survivors, slot)
 
     # ----- the stack the round accumulates ---------------------------------
 
@@ -349,7 +343,7 @@ class _ExploreRound:
     def _composed_args(self, args: str, remove_args: list[str]) -> str:
         """``args`` as the run launches them: the recipe's inherited args folded in, ``remove_args`` stripped.
 
-        A replacing stack's own removals are not applied again, as ``_build_variant_yaml`` does not: its args already
+        A replacing stack's own removals are not applied again, as ``build_variant_yaml`` does not: its args already
         carry them, and a flag a KEEP removed and set again stays.
         """
         return compose_server_args(
@@ -491,12 +485,10 @@ class _ExploreRound:
         )
 
     def _open_schedule(self) -> None:
-        # Server_lifecycle eligibility (non-builtin script / profiler-on falls back to a
-        # cold decision round instead of one that re-attaches to the warmup's server).
-        lifecycle = resolve_lifecycle_params(self.config_path)
-        self.lifecycle_eligible = bool(lifecycle.get("eligible"))
-        self.lifecycle_port = to_int(lifecycle.get("port"), 0) or 0
-        self.use_warm_decision = self.lifecycle_eligible and double_run_requested(self.params, self.config_path)
+        # A variant whose server this host cannot hold (profiler on, a scriptable workload) holds no
+        # test: the grid launches its decision round as it launches any variant's.
+        self.holds_server = can_hold(self.config_path)
+        self.use_warm_decision = warms_up(self.config_path)
         # Stop testing further variants once the session wall-clock budget runs out; untested variants stay out of
         # the ledger so a resume can retry them.
         self.session_deadline_sec, session_expected_sec = session_grid_bounds(self.ss)
@@ -519,6 +511,9 @@ class _ExploreRound:
     # ----- one variant -----------------------------------------------------
 
     async def _refused(self, gv: GridVariant, idx: int) -> bool:
+        if self._names_session_file(gv):
+            self.judged_without_measuring += 1
+            return True
         if twin := self.launched.get(launch_identity(self._recipe(), gv)):
             self._decided_without_measuring(gv, ROUND_DUP, duplicate_of=twin)
             return True
@@ -530,6 +525,20 @@ class _ExploreRound:
             self.judged_without_measuring += 1
             return True
         return self._out_of_budget(idx) or await self._refuses_synthetic_draft(gv)
+
+    def _names_session_file(self, gv: GridVariant) -> bool:
+        """Whether ``--no-source-changes`` refuses ``gv`` for naming a file under the session directory, recording it.
+
+        Every grid reaches this whoever wrote it, the automatic bench included, which admits nothing. A stack
+        revalidation re-measures what the session kept, which the flag leaves in place.
+        """
+        if not getattr(self.ss, "no_source_changes", False) or is_stack_revalidation(self.params):
+            return False
+        named = launch_settings_naming_path_under(self.session_dir, gv.extra_server_args, gv.extra_envs)
+        if named:
+            detail = f"{', '.join(named)} name a file under the session directory, which --no-source-changes refuses"
+            self._decided_without_measuring(gv, NAMES_SESSION_FILE, detail=detail)
+        return bool(named)
 
     def _decided_without_measuring(
         self, gv: GridVariant, reason: str, *, detail: str = "", duplicate_of: str = ""
@@ -632,7 +641,7 @@ class _ExploreRound:
                 float(self.warmup_expected_sec or 0.0) if self.use_warm_decision else 0.0
             )
         else:
-            from ._subprocess_kill import resolve_benchmark_timeouts
+            from hyperloom.rounds.subprocess_kill import resolve_benchmark_timeouts
 
             needed = resolve_benchmark_timeouts()[1]
         self.run_stop = variant_budget_stop(self.session_deadline_sec, self.phase_deadline, needed)
@@ -691,30 +700,17 @@ class _ExploreRound:
         )
         return True
 
-    async def _measure(self, gv: GridVariant, run_gv: GridVariant, idx: int, slot: Path) -> Any:
+    async def _measure(self, gv: GridVariant, run_gv: GridVariant, idx: int, slot: Path, test: HeldTest | None) -> Any:
         run_gv = variant_with_eval_off(run_gv) if gv.name in self.forcing else run_gv
         self.launched[launch_identity(self._recipe(), gv)] = variant_fingerprint(gv)
-        # The warmup and decision rounds share this slot as the lifecycle pid_dir so the decision round
-        # re-attaches to the server the warmup left hot.
-        lifecycle = (
-            {"cleanup": False, "pid_dir": str(slot), "port": self.lifecycle_port} if self.lifecycle_eligible else None
-        )
-        warmup = await self._warmup(gv, run_gv, idx, slot, lifecycle) if self.use_warm_decision else None
-        if self.use_warm_decision and warmup is None:
+        launch = GridLaunch() if test is None else await self._held_decision_launch(gv, run_gv, idx, test)
+        if launch is None:
             return None
-        # The decision round is warm (it re-attaches to the warmup's hot server, client-only) when a warmup
-        # preceded it, and skips eval then: it is timed against a throughput-only anchor, and
-        # ``parse_eval_results`` falls back to the score the warmup took. Without a warmup there is nothing to
-        # fall back to, so a cold decision round keeps its own eval.
         results = await run_grid(
-            grid=[variant_with_eval_off(run_gv) if self.use_warm_decision else run_gv],
+            grid=[run_gv],
             output_root=slot,
             recipe=self._recipe(),
-            launch=GridLaunch(
-                server_lifecycle=lifecycle,
-                server_already_ready=self.use_warm_decision,
-                ready_server_log=warmup.server_log_path if warmup is not None else None,
-            ),
+            launch=launch,
             stop=GridStop(
                 session_deadline_sec=self.session_deadline_sec,
                 variant_expected_sec=self.decision_expected_sec,
@@ -723,14 +719,31 @@ class _ExploreRound:
         )
         return None if self._stopped_by_the_run(results[0], gv, idx, "decision") else results[0]
 
-    async def _warmup(self, gv: GridVariant, run_gv: GridVariant, idx: int, slot: Path, lifecycle: Any) -> Any:
-        warmup_slot = slot / "warmup_round"
+    async def _held_decision_launch(
+        self, gv: GridVariant, run_gv: GridVariant, idx: int, test: HeldTest
+    ) -> GridLaunch | None:
+        """The launch of the decision round as ``test``'s measured round, after the warmup of a variant that has one.
+
+        After a warmup the round runs on the server it left up; the eval the variant asks for follows the bench, as
+        it follows the baseline's measured one. ``None`` when the warmup failed or the run stopped it: nothing is
+        measured.
+        """
+        decision = HeldPass(test, RoundPurpose.MEASURE)
+        if not self.use_warm_decision:
+            return GridLaunch(held=decision)
+        warmup = await self._warmup(gv, run_gv, idx, test)
+        if warmup is None:
+            return None
+        return GridLaunch(held=decision, ready_server_log=warmup.server_log_path)
+
+    async def _warmup(self, gv: GridVariant, run_gv: GridVariant, idx: int, test: HeldTest) -> Any:
+        warmup_slot = test.slot / "warmup_round"
         warmup_slot.mkdir(parents=True, exist_ok=True)
         results = await run_grid(
             grid=[run_gv],
             output_root=warmup_slot,
             recipe=self._recipe(),
-            launch=GridLaunch(server_lifecycle=lifecycle, warmup_round=True),
+            launch=GridLaunch(held=HeldPass(test, RoundPurpose.WARMUP)),
             stop=GridStop(
                 session_deadline_sec=self.session_deadline_sec, variant_expected_sec=self.warmup_expected_sec
             ),
@@ -780,7 +793,7 @@ class _ExploreRound:
 
     # ----- the verdict -----------------------------------------------------
 
-    async def _settle(self, gv: GridVariant, run_gv: GridVariant, r: Any, slot: Path) -> dict[str, Any]:
+    async def _settle(self, gv: GridVariant, run_gv: GridVariant, r: Any, slot: Path, test: HeldTest | None) -> None:
         # Rule on this variant's measurement and fold a KEEP onto the round's stack.
         #
         # A variant KEEPs when it clears the graded verdict and the accuracy gate. The axes and the threshold floor
@@ -823,12 +836,11 @@ class _ExploreRound:
         }
         if row["outcome"] == TS_FAILED and not row["reason"]:
             if accuracy_round_due(self.ss) or (gv.name in self.forcing and self.accuracy_reference.score > 0):
-                await self._run_accuracy_round(row, slot, r.workspace)
+                await self._run_accuracy_round(row, slot, r.workspace, test)
             self._apply_accuracy_gate(row, slot)
         self._record(gv, row)
         if row["outcome"] == "KEEP":
             self.winners.append(self._keep(gv, run_gv, r, row, variant_meas))
-        return row
 
     def _graded_verdict(self, gv: GridVariant, r: Any, variant_meas: dict[str, Any]) -> dict[str, Any]:
         # How the graded comparison ruled on this measurement, and which gate ended the arc.
@@ -886,9 +898,9 @@ class _ExploreRound:
             "gates": gates,
         }
 
-    async def _run_accuracy_round(self, row: dict[str, Any], slot: Path, workspace: str) -> None:
-        if self.lifecycle_eligible:  # the round boots a server of its own on the variant's GPUs
-            self._reap_variant_server(slot)
+    async def _run_accuracy_round(self, row: dict[str, Any], slot: Path, workspace: str, test: HeldTest | None) -> None:
+        if test is not None:  # the round boots a server of its own on the variant's GPUs
+            test.stop()
         launch = variant_config_of(workspace)
         outcome = await run_candidate_accuracy_round(slot, launch, self.ss, session=self.session_dir)
         record_accuracy_round(row, outcome)
@@ -958,7 +970,7 @@ class _ExploreRound:
     def _next_effective_args(self, gv: GridVariant, run_remove_args: list[str]) -> str:
         """The full server argv string ``gv`` ran with on top of the inherited and accumulated args.
 
-        Composed as ``_build_variant_yaml`` launches it: a replacing stack drops the inherited args, and the variant
+        Composed as ``build_variant_yaml`` launches it: a replacing stack drops the inherited args, and the variant
         keeps its own mode, so an append variant that removes a flag and sets it again keeps the value it set.
         """
         replacing = self.args_mode == "replace"
@@ -1075,10 +1087,9 @@ class _ExploreRound:
             )
         best = max(self.winners, key=lambda w: to_float(w.get("gain_pct"), 0.0) or 0.0, default=None)
         best_gain_pct = (to_float(best.get("gain_pct"), 0.0) or 0.0) if best else 0.0
-        # A round whose every variant a pre-filter dropped, already had its verdict, or only restated the stack is
-        # answered, as if measured again.
-        offered = len(self.runnable) + self.prefilter_dropped
-        answered = bool(offered) and self.judged_without_measuring + self.prefilter_dropped == offered
+        # A round whose every variant already had its verdict, or only restated the stack, is answered, as if
+        # measured again.
+        answered = bool(self.runnable) and self.judged_without_measuring == len(self.runnable)
         measured = any(t.get("outcome") in ("KEEP", "REVERT") for t in self.tested.values())
         status = "succeeded" if measured or self.winners or answered else "failed"
         return {
@@ -1107,8 +1118,7 @@ class _ExploreRound:
             "framework": self.framework,
             # gain_pct for the audit trail (best gain of the batch).
             "gain_pct": best_gain_pct,
-            "explore_grid_exhausted": not self.runnable and not self.prefilter_dropped,
-            "projection": self.projection,
+            "explore_grid_exhausted": not self.runnable,
         }
 
     def _budget_error(self, status: str) -> dict[str, Any]:

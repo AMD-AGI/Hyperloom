@@ -22,7 +22,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from hyperloom.inference_optimizer.framework_paths import (
+from hyperloom.frameworks.framework_paths import (
     FRAMEWORK_SOURCE_PACKAGES as _FRAMEWORK_SOURCE_PACKAGES,
 )
 
@@ -47,7 +47,7 @@ from .tracelens_skill_runner import (
     run_tracelens_skill,
     write_run_config,
 )
-from hyperloom.inference_optimizer.framework_registry import (
+from hyperloom.frameworks.framework_registry import (
     tracelens_analysis_mode,
 )
 from TraceLens.Agent.Analysis.category_analyses.analysis_utils import perf_report_csv_dir
@@ -101,26 +101,6 @@ _KERNEL_PROBE_BYTE_BUDGET = 512 * 1024 * 1024
 
 # The analysis-orchestrator skill entry point, relative to the TraceLens root.
 _ORCHESTRATOR_SKILL = "TraceLens/Agent/Analysis/skills/analysis-orchestrator/SKILL.md"
-
-
-def _trajectory_scope(args: argparse.Namespace) -> contextlib.AbstractContextManager[Any]:
-    """Scope the SDK run to the launching session's trajectory ledger, when the launcher named one.
-
-    ``asyncio.run`` copies the calling context into its main task, so the scope reaches the run's coroutine.
-    """
-    if not args.trajectory_session_dir:
-        return contextlib.nullcontext()
-    from hyperloom.inference_optimizer.trace.trajectory_trace import trajectory_scope
-
-    return trajectory_scope(
-        session_dir=Path(args.trajectory_session_dir),
-        component="tracelens",
-        agent="tracelens",
-        phase=args.trajectory_phase or None,
-        tick=args.trajectory_tick,
-        task_id=args.trajectory_task_id or None,
-        parent_span_id=args.trajectory_parent_span_id or None,
-    )
 
 
 def _gpu_arch_json(run: AnalysisRun, *, tl_root: Path, tl_internal_root: Path | None) -> ArchSpec | None:
@@ -362,15 +342,14 @@ def _run_agent_skill(
 ) -> TraceLensSkillRunResult:
     """Run the TraceLens skill under a model; only the Claude backend takes the resolved Claude model id."""
     on_claude = llm_config.resolve_agent_backend() == llm_config.AGENT_BACKEND_CLAUDE
-    with _trajectory_scope(args):
-        return asyncio.run(
-            run_tracelens_skill(
-                request,
-                budget_minutes=args.budget_minutes,
-                model=_resolve_tracelens_model() if on_claude else None,
-                log=lambda msg: append_log(log_path, msg),
-            )
+    return asyncio.run(
+        run_tracelens_skill(
+            request,
+            budget_minutes=args.budget_minutes,
+            model=_resolve_tracelens_model() if on_claude else None,
+            log=lambda msg: append_log(log_path, msg),
         )
+    )
 
 
 def _trace_quality_warnings(texts: list[str], source: Path) -> list[dict[str, Any]]:
@@ -619,12 +598,6 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_root_args(parser)
     _add_run_args(parser)
-    # Join keys of the launching Hyperloom session's trajectory ledger; unset outside a session.
-    parser.add_argument("--trajectory-session-dir", default="")
-    parser.add_argument("--trajectory-phase", default="")
-    parser.add_argument("--trajectory-tick", type=int, default=None)
-    parser.add_argument("--trajectory-task-id", default="")
-    parser.add_argument("--trajectory-parent-span-id", default="")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument(
         "--route",

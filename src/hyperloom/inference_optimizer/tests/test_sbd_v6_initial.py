@@ -310,7 +310,7 @@ def test_install_event_stays_pending_until_session_creation(tmp_path):
 def test_expected_preflight_exit_does_not_create_session(tmp_path, monkeypatch, failure):
     import hyperloom.inference_optimizer.cli as optimizer_cli
     from hyperloom.inference_optimizer.cli import install_event
-    from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
+    from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 
     workspace = tmp_path / "sessions"
     model = tmp_path / "Qwen-Test"
@@ -351,7 +351,7 @@ def test_expected_preflight_exit_does_not_create_session(tmp_path, monkeypatch, 
 def test_expected_resume_preflight_exit_does_not_mutate_session(tmp_path, monkeypatch, failure):
     import hyperloom.inference_optimizer.cli as optimizer_cli
     from hyperloom.inference_optimizer.cli import install_event
-    from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
+    from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 
     workspace = tmp_path / "sessions"
     resume_dir = workspace / "Qwen-Test" / "existing-session"
@@ -397,7 +397,7 @@ def test_expected_resume_preflight_exit_does_not_mutate_session(tmp_path, monkey
 def test_unwrapped_preflight_failure_is_persisted_as_failed(tmp_path, monkeypatch):
     import hyperloom.inference_optimizer.cli as optimizer_cli
     from hyperloom.inference_optimizer.cli import preflight
-    from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
+    from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 
     workspace = tmp_path / "sessions"
     model = tmp_path / "Qwen-Test"
@@ -408,14 +408,14 @@ def test_unwrapped_preflight_failure_is_persisted_as_failed(tmp_path, monkeypatc
         "clean_stale_aiter_locks",
         lambda: {"dir": "", "deleted": 0, "skipped_fresh": 0, "errors": 0},
     )
-    monkeypatch.setattr(preflight, "_load_dotenv_fallback", lambda: None)
-    monkeypatch.setattr(preflight, "_provider_only_mode", lambda: "")
-    monkeypatch.setattr(preflight, "_load_kernel_agent_env_fallback", lambda: None)
+    monkeypatch.setattr(preflight, "load_dotenv_fallback", lambda: None)
+    monkeypatch.setattr(preflight, "provider_only_mode", lambda: "")
+    monkeypatch.setattr(preflight, "load_kernel_agent_env_fallback", lambda: None)
 
     def fail_runtime_paths():
         raise RuntimeError("runtime path resolution failed")
 
-    monkeypatch.setattr(preflight, "_derive_runtime_paths", fail_runtime_paths)
+    monkeypatch.setattr(preflight, "derive_runtime_paths", fail_runtime_paths)
     args = optimizer_cli._build_parser().parse_args(["optimize", "--model", str(model)])
 
     with pytest.raises(RuntimeError, match="runtime path resolution failed"):
@@ -431,6 +431,17 @@ def test_unwrapped_preflight_failure_is_persisted_as_failed(tmp_path, monkeypatc
     assert failure["step_id"] == "unhandled_preflight"
     assert failure["error_class"] == "RuntimeError"
     assert failure["message"] == "runtime path resolution failed"
+    assert install["id"] == "install:0:install"
+    assert install["process_status"] == "failed"
+    assert (
+        install["failure"]
+        == install["ext"]["failure"]
+        == {
+            "stage": "unhandled_preflight",
+            "error_class": "RuntimeError",
+            "message": "runtime path resolution failed",
+        }
+    )
     breakdown = json.loads((session_dir / "session_breakdown.json").read_text(encoding="utf-8"))
     assert breakdown["outcome"]["status"] == "failed"
 
@@ -458,7 +469,7 @@ def _resume_into_a_failing_preflight(monkeypatch, resume_dir: Path) -> None:
 
 
 def test_resume_preflight_failure_uses_isolated_session(tmp_path, monkeypatch):
-    from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
+    from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 
     workspace = tmp_path / "sessions"
     resume_dir = workspace / "Qwen-Test" / "active-session"
@@ -492,7 +503,7 @@ def test_resume_preflight_failure_uses_isolated_session(tmp_path, monkeypatch):
 
 
 def test_resume_preflight_failure_does_not_overwrite_completed_outcome(tmp_path, monkeypatch):
-    from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
+    from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
     from hyperloom.orchestrator.state.shared_state import SharedState
 
     workspace = tmp_path / "sessions"
@@ -541,7 +552,7 @@ def test_invalid_resume_preflight_failure_does_not_mutate_requested_directory(
 ):
     import hyperloom.inference_optimizer.cli as optimizer_cli
     from hyperloom.inference_optimizer.cli import install_event
-    from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
+    from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 
     workspace = tmp_path / "sessions"
     resume_dir = workspace / "not-a-session"
@@ -727,19 +738,19 @@ def test_timeline_writer_does_not_migrate_flat_files(tmp_path):
 
 def _stub_preflight_steps(tmp_path, monkeypatch):
     from hyperloom.inference_optimizer.cli import preflight
-    from hyperloom.orchestrator.actions.executors import _benchmark_interpreter
+    from hyperloom.rounds import benchmark_interpreter
 
-    monkeypatch.setattr(_benchmark_interpreter, "_resolve_probe_python", lambda *_args, **_kwargs: "python")
+    monkeypatch.setattr(benchmark_interpreter, "resolve_probe_python", lambda *_args, **_kwargs: "python")
     monkeypatch.setattr(
         preflight.subprocess, "run", lambda argv, **_kwargs: subprocess.CompletedProcess(argv, 0, b"", b"")
     )
-    monkeypatch.setattr(preflight, "_provider_only_mode", lambda: "")
-    monkeypatch.setattr(preflight, "_load_dotenv_fallback", lambda: None)
-    monkeypatch.setattr(preflight, "_load_kernel_agent_env_fallback", lambda: None)
-    monkeypatch.setattr(preflight, "_derive_runtime_paths", lambda: None)
-    monkeypatch.setattr(preflight, "_restore_provider_only_mode", lambda *_args: None)
-    monkeypatch.setattr(preflight, "_apply_gateway_model_defaults", lambda: None)
-    monkeypatch.setattr(preflight, "_validate_credentials", lambda: None)
+    monkeypatch.setattr(preflight, "provider_only_mode", lambda: "")
+    monkeypatch.setattr(preflight, "load_dotenv_fallback", lambda: None)
+    monkeypatch.setattr(preflight, "load_kernel_agent_env_fallback", lambda: None)
+    monkeypatch.setattr(preflight, "derive_runtime_paths", lambda: None)
+    monkeypatch.setattr(preflight, "restore_provider_only_mode", lambda *_args: None)
+    monkeypatch.setattr(preflight, "apply_gateway_model_defaults", lambda: None)
+    monkeypatch.setattr(preflight, "validate_credentials", lambda: None)
     monkeypatch.setattr(preflight, "_ensure_python_sdks", lambda *_args: None)
     monkeypatch.setattr(preflight, "_export_llm_endpoints", lambda: ("", ""))
     monkeypatch.setattr(preflight, "_check_shm_disk", lambda: None)
@@ -872,7 +883,6 @@ def test_each_model_gate_failure_is_written_to_final_sbd(
 ):
     from hyperloom.inference_optimizer.cli import model_gate
 
-    monkeypatch.setattr(model_gate, "_emit_breakdown_to_langfuse", lambda _session_dir: None)
     model = tmp_path / scenario
     if scenario == "unsupported":
         _write_model_config(
@@ -925,6 +935,46 @@ def test_each_model_gate_failure_is_written_to_final_sbd(
     ]
     assert [check["status"] for check in event["ext"]["checks"]] == expected_statuses
     assert "breakdown_written" not in event["ext"]["failure"]["artifacts"]
+
+
+def test_cli_written_preflight_events_carry_the_envelope_the_schema_requires(tmp_path, monkeypatch):
+    from jsonschema import validate
+
+    from hyperloom.inference_optimizer.breakdown.workflow_contract import workflow_schema
+    from hyperloom.inference_optimizer.cli import install_event, model_gate
+    from hyperloom.inference_optimizer.session.manifest import write_manifest
+
+    model = tmp_path / "short-context"
+    _write_model_config(
+        model,
+        {"architectures": ["LlamaForCausalLM"], "model_type": "llama", "max_position_embeddings": 2048},
+    )
+    session_dir = tmp_path / "session"
+    _seed_state(session_dir, monkeypatch, model)
+    args = _gate_args(model, resume_from=None)
+    write_manifest(session_dir, args=args, session_id="sbd-v6-test")
+    install_event._begin_install_event(args)
+    install_event._persist_install_event(args, session_dir)
+    model_gate._start_model_gate(args, session_dir)
+    assert model_gate._preflight_unsupported_model_arch(args, session_dir) is False
+    assert model_gate._preflight_model_config_compat(args, session_dir) is False
+    assert model_gate._preflight_context_window(args, session_dir) is True
+
+    breakdown = json.loads((session_dir / "session_breakdown.json").read_text(encoding="utf-8"))
+    validate(instance=breakdown, schema=workflow_schema())
+    install, gate = breakdown["timeline"]
+    assert (install["type"], install["id"], install["process_status"]) == ("install", "install:0:install", "succeeded")
+    assert install["failure"] is None
+    assert (gate["type"], gate["id"], gate["process_status"]) == ("model_gate", "model_gate:0:model_gate", "failed")
+    assert gate["failure"] == gate["ext"]["failure"]
+    assert (gate["failure"]["stage"], gate["failure"]["error_class"]) == (
+        "context_window",
+        "model_context_window_too_small",
+    )
+    assert gate["failure"]["message"].startswith("model max_position_embeddings=2048")
+    for event in (install, gate):
+        assert event["business_outcome"] is None
+        assert event["blocked_by"] is None
 
 
 def test_resume_model_gate_records_three_explicit_skips(tmp_path):
@@ -1020,7 +1070,6 @@ def test_fail_fast_writers_that_raise_do_not_mask_the_context_gate(tmp_path, mon
     from hyperloom.inference_optimizer.session import sbd_v6
     from hyperloom.orchestrator.actions.executors import report
 
-    monkeypatch.setattr(model_gate, "_emit_breakdown_to_langfuse", lambda _session_dir: None)
     model = tmp_path / "short-context"
     _write_model_config(
         model,

@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import os
 import hashlib
 import re
@@ -15,25 +14,15 @@ from pathlib import Path
 from uuid import uuid4
 
 from hyperloom.common.dep_checkouts import resolve_dep_dir
-from hyperloom_common.paths import user_data_path
+from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR, workspace_root
 from hyperloom_common.shared_storage import SHARED_DIR_MODE, make_shared_dirs, ownership
 from hyperloom_common.timeutil import utc_now_compact
 
-log = logging.getLogger(__name__)
-
-DEFAULT_SESSION_DIR = Path("/workspace/hyperloom")
-ENV_USER_DATA_PATH = "USER_DATA_PATH"
-POD_LOCAL_WORKSPACE = Path("/workspace")
 ENV_OVERRIDE_ASSET_ROOT = "INFERENCE_OPTIMIZER_ASSET_ROOT"
-ENV_CURRENT_SESSION_DIR = "INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR"
 
 # Shipped read-only asset dirs live directly under ``inference_optimizer/``, one level up from this ``session/``
 # module — hence ``.parent.parent``.
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent
-
-# One-shot guard so the "USER_DATA_PATH unset" fallback warning fires at most once per process (workspace_root() is on
-# a hot path).
-_WARNED_NO_USER_DATA = False
 
 # Per-session directory skeleton mkdir-ed by make_session_dir().
 _SESSION_SKELETON: tuple[str, ...] = (
@@ -51,14 +40,6 @@ _SESSION_SKELETON: tuple[str, ...] = (
 
 #: Files whose presence means a directory holds a session that was started: a fresh session is never created there.
 SESSION_FILES: tuple[str, ...] = ("manifest.json", "state.json")
-
-#: The application-private result archive beside the skeleton above (not part of it): the session package goes here
-#: unless ``HYPERLOOM_SESSION_PACKAGE_DEST`` names another place.
-ARCHIVE_DIRNAME = "archive"
-
-#: Top-level session subdirectories that belong to the application alone: never copied into a sandbox, packaged or
-#: shown to a specialist.  Whatever copies a session directory elsewhere must leave these out.
-PRIVATE_SESSION_SUBDIRS: tuple[str, ...] = (ARCHIVE_DIRNAME,)
 
 #: Where an account keeps the coordinator database of a session that holds a credential, below ``${TMPDIR:-/tmp}``:
 #: ``hyperloom-ledger-<uid>/<session id>-<hash of the id>/``, keyed by the session's id, not by the path it is mounted at. Not in the session directory, which the
@@ -93,38 +74,6 @@ class AssetRootNotFound(RuntimeError):
     """Raised when an explicit asset root override points at a missing dir."""
 
 
-def default_workspace_root() -> Path:
-    """The workspace to use when ``$USER_DATA_PATH`` is unset."""
-    # The nearest *existing* ancestor decides: os.access is False for a path that does not exist yet, which would
-    # divert root off a /workspace it can create.
-    probe = POD_LOCAL_WORKSPACE
-    while not probe.exists() and probe != probe.parent:
-        probe = probe.parent
-    if os.access(probe, os.W_OK):
-        return DEFAULT_SESSION_DIR
-    return Path.cwd() / "session"
-
-
-def workspace_root() -> Path:
-    """Operator-facing workspace root: ``$USER_DATA_PATH``, else :func:`default_workspace_root`."""
-    global _WARNED_NO_USER_DATA
-    user_data = user_data_path()
-    if user_data:
-        return user_data
-    if not _WARNED_NO_USER_DATA:
-        _WARNED_NO_USER_DATA = True
-        log.warning(
-            "%s is not set; falling back to %s. All session/run artefacts "
-            "will be written there, NOT to an operator-chosen location. "
-            "Export %s to the intended workspace root before launching to "
-            "avoid silently writing to the default.",
-            ENV_USER_DATA_PATH,
-            default_workspace_root(),
-            ENV_USER_DATA_PATH,
-        )
-    return default_workspace_root()
-
-
 def _sanitize_model_basename(model_name: str | os.PathLike[str]) -> str:
     """Reduce ``model_name`` (path, HF id, or Path) to a filename-safe basename (trailing path component)."""
     stem = ("" if model_name is None else str(model_name)).strip()
@@ -135,19 +84,6 @@ def _sanitize_model_basename(model_name: str | os.PathLike[str]) -> str:
         stem = stem.rsplit("/", 1)[1]
     stem = _MODEL_BASENAME_SANITIZE.sub("_", stem).strip("_.-")
     return stem or "session"
-
-
-def session_dir() -> Path:
-    """Absolute session directory for the current run."""
-    pinned = os.environ.get(ENV_CURRENT_SESSION_DIR)
-    if pinned:
-        return Path(pinned)
-    return workspace_root()
-
-
-def archive_root(session_dir: Path) -> Path:
-    """Where a session's results are archived: ``<session_dir>/archive``."""
-    return Path(session_dir) / ARCHIVE_DIRNAME
 
 
 def _make_dirs(path: Path, mode: int = SHARED_DIR_MODE) -> None:
@@ -320,20 +256,14 @@ def is_path_within(path: Path, root: Path) -> bool:
 
 
 __all__ = [
-    "ARCHIVE_DIRNAME",
     "AssetRootNotFound",
-    "DEFAULT_SESSION_DIR",
-    "ENV_CURRENT_SESSION_DIR",
     "ENV_LEDGER_DIR",
     "ENV_OVERRIDE_ASSET_ROOT",
-    "ENV_USER_DATA_PATH",
     "PACKAGE_ROOT",
     "PRIVATE_DB_DIR_PREFIX",
-    "PRIVATE_SESSION_SUBDIRS",
     "SESSION_FILES",
     "asset_prompt_references_dir",
     "asset_root",
-    "archive_root",
     "asset_system_prompts_dir",
     "db_path_for",
     "ensure_session_skeleton",
@@ -343,9 +273,7 @@ __all__ = [
     "named_ledger_dir",
     "private_db_exists",
     "private_db_path_for",
-    "session_dir",
     "session_ledger_key",
     "shared_db_path_for",
     "tracelens_arch_json",
-    "workspace_root",
 ]

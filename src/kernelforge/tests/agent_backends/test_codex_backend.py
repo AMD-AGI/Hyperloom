@@ -40,6 +40,7 @@ from kernelforge.agent_backends.workspace_guard import (
     WorkspaceGuard,
     WorkspaceSafetyError,
 )
+from kernelforge.agent_backends.codex_command_guard import guard_command
 from kernelforge.agent_backends.codex import (
     CodexBackend,
     CodexExecutionError,
@@ -391,6 +392,42 @@ class _FakeAsyncCodex:
         return _FakeAsyncThread(self.config, thread_id, options, True)
 
 
+_FAKE_GUARD_HASH = "sha256:fake-guard-hash"
+
+
+class _FakeCodexClient:
+    """Answer ``hooks/list`` as an app-server does: the guard it was told to run, trusted once its hash is recorded."""
+
+    def __init__(self, config: _FakeCodexConfig) -> None:
+        """Capture the configuration the app-server was started with."""
+        self.config = config
+
+    def start(self) -> None:
+        """Start the no-op fake app-server."""
+
+    def initialize(self) -> None:
+        """Complete the no-op handshake."""
+
+    def close(self) -> None:
+        """Close the no-op fake app-server."""
+
+    def request(self, method: str, params: dict[str, object] | None, *, response_model: type) -> object:
+        """Report the guard the overrides declare, and whether they record its hash."""
+        assert method == "hooks/list"
+        overrides = " ".join(self.config.config_overrides)
+        hooks = []
+        if json.dumps(guard_command()) in overrides:
+            hooks.append(
+                {
+                    "key": "/<session-flags>/config.toml:pre_tool_use:0:0",
+                    "command": guard_command(),
+                    "currentHash": _FAKE_GUARD_HASH,
+                    "trustStatus": "trusted" if _FAKE_GUARD_HASH in overrides else "untrusted",
+                }
+            )
+        return response_model.model_validate({"data": [{"hooks": hooks}]})
+
+
 class _FakeCodexSdk:
     """Collect the fake classes exposed by the public Python SDK."""
 
@@ -400,6 +437,7 @@ class _FakeCodexSdk:
     CodexConfig = _FakeCodexConfig
     CodexError = type("CodexError", (Exception,), {})
     Sandbox = _FakeSandbox
+    client = SimpleNamespace(CodexClient=_FakeCodexClient)
 
 
 @pytest.fixture(autouse=True)
@@ -734,11 +772,8 @@ def test_shared_model_option_is_provider_neutral() -> None:
             model="provider-model",
             agent_backend="codex",
             agent_cli=None,
-            agent_timeout_sec=None,
-            agent_reasoning_effort=None,
             agent_sandbox_mode=None,
             agent_fallback_provider=None,
-            agent_precheck=None,
             agent_options=None,
         )
     )
@@ -2462,3 +2497,96 @@ def test_an_explicit_pin_to_another_providers_cli_still_fails(tmp_path, monkeypa
 
     with pytest.raises(CodexUnavailableError, match="does not appear to be Codex"):
         backend.preflight()
+
+
+_QUIET_TURN = """
+print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "done"}}))
+print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1, "output_tokens": 1}}))
+"""
+
+
+def _record_started_sessions(monkeypatch: pytest.MonkeyPatch) -> list[_FakeCodexConfig]:
+    """The configuration of every app-server a session is started on, in order."""
+    started: list[_FakeCodexConfig] = []
+
+    class Recording(_FakeAsyncCodex):
+        def __init__(self, config: _FakeCodexConfig) -> None:
+            started.append(config)
+            super().__init__(config)
+
+    monkeypatch.setattr(_FakeCodexSdk, "AsyncCodex", Recording)
+    return started
+
+
+def test_a_codex_session_runs_the_command_guard_before_every_command(tmp_path, monkeypatch):
+    """Codex runs none of AgentRunSpec.hooks, so the backend has it run the kill check itself.
+
+    The guard is declared for every tool call, refuses the call when it fails rather than letting it through, and
+    carries the hash Codex asked to have recorded: Codex skips a hook it does not trust without saying so. Terminal
+    sessions are off because keystrokes typed into an interactive shell are commands no hook is shown.
+    """
+    repo, kernel, driver = _make_repo(tmp_path)
+    fake = _write_fake_codex(tmp_path, _QUIET_TURN)
+    monkeypatch.setenv("FAKE_CODEX_WORKSPACE", str(repo))
+    started = _record_started_sessions(monkeypatch)
+
+    asyncio.run(_backend(fake).run(_spec(repo, kernel, driver)))
+
+    overrides = started[0].config_overrides
+    declarations = [override for override in overrides if override.startswith("hooks.PreToolUse=")]
+    assert len(declarations) == 1
+    assert json.dumps(guard_command()) in declarations[0]
+    assert 'onFailure="block"' in declarations[0]
+    assert "matcher" not in declarations[0]
+    assert any(override.startswith("hooks.state=") and _FAKE_GUARD_HASH in override for override in overrides)
+    assert "features.unified_exec_tty=false" in overrides
+
+
+@pytest.mark.parametrize("answer", ["untrusted", "unlisted"])
+def test_codex_starts_no_session_whose_commands_it_would_not_check(tmp_path, monkeypatch, answer):
+    """A session without the guard is the session that ended a campaign with one `pkill -f driver.py`."""
+    repo, kernel, driver = _make_repo(tmp_path)
+    fake = _write_fake_codex(tmp_path, _QUIET_TURN)
+    monkeypatch.setenv("FAKE_CODEX_WORKSPACE", str(repo))
+    started = _record_started_sessions(monkeypatch)
+    hook = {"key": "k", "command": guard_command(), "currentHash": _FAKE_GUARD_HASH, "trustStatus": "untrusted"}
+
+    def request(self, method, params, *, response_model):
+        return {"data": [{"hooks": [hook] if answer == "untrusted" else []}]}
+
+    monkeypatch.setattr(_FakeCodexClient, "request", request)
+
+    with pytest.raises(CodexUnavailableError, match="command guard"):
+        asyncio.run(_backend(fake).run(_spec(repo, kernel, driver)))
+
+    assert started == []
+
+
+def _is_running(pid: int) -> bool:
+    """Whether ``pid`` is a live process, a zombie not counting as one."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return False
+    return stat.rpartition(") ")[2].split()[0] != "Z"
+
+
+def test_what_a_codex_session_left_running_ends_with_the_session(tmp_path, monkeypatch):
+    """Every process a session starts carries its mark, which is how a detached benchmark is found and ended.
+
+    The mark is also what the scoped kill selects by, so a session told to use it instead of `pkill` has something
+    to use.
+    """
+    repo, kernel, driver = _make_repo(tmp_path)
+    pid_file = tmp_path / "left_running.pid"
+    leave_one_running = (
+        "detached = {'stdout': subprocess.DEVNULL, 'stderr': subprocess.DEVNULL, 'start_new_session': True}\n"
+        'left = subprocess.Popen(["sleep", "300"], **detached)\n'
+        f"Path({str(pid_file)!r}).write_text(str(left.pid))\n"
+    )
+    fake = _write_fake_codex(tmp_path, leave_one_running + _QUIET_TURN)
+    monkeypatch.setenv("FAKE_CODEX_WORKSPACE", str(repo))
+
+    asyncio.run(_backend(fake).run(_spec(repo, kernel, driver)))
+
+    assert not _is_running(int(pid_file.read_text()))

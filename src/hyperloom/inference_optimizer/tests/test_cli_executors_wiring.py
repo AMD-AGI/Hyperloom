@@ -101,7 +101,6 @@ def test_register_executors_wires_full_set():
     reg = coord.sub.executor_registry
     for kind in _REAL_EXECUTORS_FULL:
         assert kind in reg
-    assert "target_analysis" in reg
     # Both arms land their diffs through this one kind; a missing key silently drops every discovered PR candidate and
     # every authored patch.
     assert "integrate_patch" in reg

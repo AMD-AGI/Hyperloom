@@ -960,29 +960,3 @@ def test_sdk_uses_only_url_and_token_with_packaged_declaration(
     assert kb.declaration.schema_ref == app.declaration.schema_ref
     assert receipt.status == "created"
     assert [item.id for item in read.rendered_refs] == [session.record.id]
-
-
-def test_seed_imports_jsonl_idempotently(tmp_path: Path) -> None:
-    schema = _declaration()
-    app = _app(tmp_path / "service", schema)
-    first = _experience(schema, seq=0, knob="first")
-    second = _experience(schema, seq=1, knob="second")
-    seed = tmp_path / "seed.jsonl"
-    seed.write_text(
-        "\n".join(
-            (
-                json.dumps({"experience": first.to_dict()}),
-                "",
-                json.dumps(second.to_dict()),
-            )
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-
-    assert app.seed(seed) == {"created": 2, "unchanged": 0}
-    assert app.seed(seed) == {"created": 0, "unchanged": 2}
-    assert [item["experience_id"] for item in app.list_experiences()["items"]] == [
-        first.id,
-        second.id,
-    ]

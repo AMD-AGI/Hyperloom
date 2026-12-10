@@ -5,13 +5,15 @@
 
 The agent edits a workspace of its own, a checkout of the session's source base at the root, and keeps the server
 arguments and environment it runs with in a file the manifest names. A keep is read as a :class:`KeptChange`: the
-workspace's patch against the root and the agent's whole config, both cumulative. :func:`import_delta` turns it into
-the delta against the branch head, which holds only what MB committed. Its source goes in as one more patch on the
-head's, the increment from the state the head's imports make to the keep's, so a commit carries only its own change to
-a merge; a keep the gate rejected is not on the head and comes back inside the next increment. A kernel table the agent
-loads from files of its own goes in as a kernel artifact, the text the files held at the keep: an aiter variable's
-value may list the image's default tables before them, which the artifact's rows are read over at a test as they were
-in the agent's run, so it carries only the agent's rows.
+workspace's patch against the root and the agent's whole config, both cumulative. :func:`import_delta` turns it into the
+delta against the branch head, which holds only what MB committed. Its source goes in as one more patch on the head's
+for each component it changes, the increment from the state the head's imports make to the keep's, so a commit carries
+only its own change to a merge; a keep the gate rejected is not on the head and comes back inside the next increment. A
+kernel table the agent loads from files of its own goes in as a kernel artifact, the text the files held at the keep: an
+aiter variable's value may list the image's default tables before them, which the artifact's rows are read over at a
+test as they were in the agent's run, so it carries only the agent's rows. Rows the agent added in place to the image's
+aiter tables of a variable the launch it was served leaves unset go in the same way (:func:`with_image_tables`). Any
+other variable naming a file of the agent's own is left out, as no recipe carries that file (:func:`with_own_files`).
 
 An agent run as a component writes each keep whole instead, as a snapshot directory (:func:`read_snapshot`, the layout
 of component mode): ``keep.json`` names the keep before it and the commits it was made on and made, its
@@ -31,7 +33,10 @@ fail.
 
 A flag of the launch the framework resolves (an AgentX recipe's, which the start commit's own arguments add to)
 that a keep runs without, or that a variable of it needs off, is read into :attr:`KeptChange.removed`: the recipe's
-own arguments cannot drop it, so the import removes it from the resolved launch (``LaunchConfig.remove_args``).
+own arguments cannot drop it, so the import removes it from the resolved launch (``LaunchConfig.remove_args``). A
+variable of that launch a keep runs without is still served, since a recipe unsets none of it, as is a short flag,
+which no recipe removes; each is named in :attr:`KeptChange.still_served`. A flag is matched by the option it names,
+the framework's aliases read as one, and compared by its values however written.
 """
 
 from __future__ import annotations
@@ -45,6 +50,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
 from hyperloom.common.outside_facts import TUNABLEOP_TABLE_ENV
+from hyperloom.launch.server_args import server_arg_groups
 from hyperloom.contracts.recipe import (
     ComponentChange,
     ConfigDelta,
@@ -55,12 +61,15 @@ from hyperloom.contracts.recipe import (
     RecipeDelta,
 )
 from hyperloom.measure.framework.rows import DEFAULT_TABLE_PLACEHOLDER
-from hyperloom.measure.framework.tables import AITER_VARIABLE_PREFIX
+from hyperloom.measure.framework.table_modules import default_tables
+from hyperloom.measure.framework.tables import AITER_VARIABLE_PREFIX, read_variables
 from hyperloom.measure.surface import measurement_envs
 from hyperloom_multibranch.frameworks import flag_conflicts, image_aiter_configs
 from hyperloom_multibranch.specialist.agent_manifest import ConfigSource, read_field
-from hyperloom_multibranch.specialist.component_agent import eval_envs
-from hyperloom_multibranch.specialist.worktree import Upstream
+from hyperloom_multibranch.specialist.component_agent import ResolvedLaunch, eval_envs
+from hyperloom_multibranch.specialist.worktree import BranchWorktree, Upstream
+from inference_suite.argv import canonical_flag_name, is_flag
+from inference_suite.frameworks import framework_facts, framework_named
 from hyperloom.measure.framework.base import image_configs
 
 #: Stores a component's patch text and returns its reference, as ``ExperimentRepo.store_patch`` does.
@@ -78,9 +87,11 @@ SERVED_FILE = "served.patch"
 LAUNCH_FILE = "config.json"
 TABLES_DIR = "tables"
 _ENCODING = "utf-8"
-#: The patch from the state the head's imported patches make, in order, to the state a keep's cumulative patch makes,
-#: both over the root; empty when they are the same.
-SourceIncrement = Callable[[tuple[PatchRef, ...], str], Awaitable[str]]
+#: The patch to the given component from the state the head's imported patches of it make, in order, to the state a
+#: keep's cumulative patch makes, both over the root; empty when they are the same.
+SourceIncrement = Callable[[str, tuple[PatchRef, ...], str], Awaitable[str]]
+#: The component beside the framework whose changes an agent's keep carries too.
+AITER = "aiter"
 #: The values that leave a variable off.
 OFF_VALUES = frozenset({"", "0", "false", "False", "FALSE", "off", "no"})
 
@@ -133,9 +144,12 @@ class KeptChange:
     variables the agent runs with that the measurement sets itself (workload, evaluation, request), left out of
     ``envs``; ``disabled``, each server flag removed from ``server_args`` because a variable of ``envs`` needs it off
     (:func:`flag_conflicts`), with that variable's setting; ``removed``, each flag of the launch the framework resolves
-    that the agent runs without, or that ``disabled`` names, which ``server_args`` cannot drop; ``outside``, the files
-    of its own change left out as outside the component (its scratch); ``retracts``, the earlier keep of the agent's
-    this one undoes."""
+    that the agent runs without, or that ``disabled`` names, which ``server_args`` cannot drop; ``still_served``, each
+    variable of that launch the agent runs without, which a recipe does not unset, and each short flag, which a recipe
+    does not remove, with the value a test still serves it with; ``own_files``, each variable left out of ``envs``
+    because it names a file of the agent's own directories that is no table of ``tables`` (:func:`with_own_files`),
+    with its value; ``outside``, the files of its own change left out as outside the component (its scratch);
+    ``retracts``, the earlier keep of the agent's this one undoes."""
 
     seq: int
     source_patch: str
@@ -149,6 +163,26 @@ class KeptChange:
     removed: tuple[str, ...] = ()
     outside: tuple[str, ...] = ()
     retracts: Retraction | None = None
+    still_served: Mapping[str, str] = field(default_factory=dict)
+    own_files: Mapping[str, str] = field(default_factory=dict)
+
+    @property
+    def launch_warnings(self) -> tuple[str, ...]:
+        """What of the launch the agent ran it with this keep is imported otherwise, each said as how it is imported:
+        a flag of ``disabled`` without, a variable of ``still_served`` with and one of ``own_files`` without."""
+
+        return (
+            *(f"without {flag}, which was set: {setting} needs it off" for flag, setting in self.disabled.items()),
+            *(
+                f"with {name}{' ' if name.startswith('-') else '='}{value}, which the agent ran without: a recipe "
+                "unsets no variable of the base launch, and removes no short flag"
+                for name, value in self.still_served.items()
+            ),
+            *(
+                f"without {name}={value}: it names a file in the agent's own directories, which a recipe does not carry"
+                for name, value in self.own_files.items()
+            ),
+        )
 
 
 def without_conflicts(kept: KeptChange, inherited: Collection[str] = ()) -> KeptChange:
@@ -173,10 +207,26 @@ def without_conflicts(kept: KeptChange, inherited: Collection[str] = ()) -> Kept
     return replace(kept, server_args=args, removed=removed, disabled={**kept.disabled, **disabled})
 
 
-def read_kept_change(started: KeptChange, state: object, source: ConfigSource) -> KeptChange:
-    """``started``, a keep that runs the launch its agent was started with, running instead what the agent's config
-    file, which ``source`` describes, parsed to ``state``, gives."""
+def read_kept_change(
+    started: KeptChange, state: object, source: ConfigSource, served: ResolvedLaunch, framework: str
+) -> KeptChange:
+    """``started``, a keep that runs the launch of its agent's start commit's recipe, running instead what the agent's
+    config file, which ``source`` describes, parsed to ``state``, gives, as a recipe's launch, which the session's base
+    is laid under.
 
+    The agent was started with ``served``, that recipe's launch laid over the base (``AgentSpec.served_args`` and
+    ``served_envs``), and what it runs as it was served goes in only as far as the recipe has it already: none of the
+    base's arguments or environment is added to the recipe. A config of only what the agent accepted on top of
+    ``served`` (``source.adds``) is laid over ``started``'s launch. A whole config is what it changes from ``served``
+    laid over ``started``'s launch: a flag of ``served`` beyond the recipe's that the agent runs without, or that a
+    variable of it needs off, is removed (:attr:`KeptChange.removed`), and a variable of the base it runs without stays,
+    since a recipe unsets none of the base's. Of a ``state`` that does not match ``source.where`` only the variables
+    that load a kernel table are read, laid over ``started``'s launch: the rest of it is no launch, but a table only
+    adds rows. A variable ``source.unparsed`` lists the agent could not split runs as it was served."""
+
+    tables_only = any(
+        (state.get(key) if isinstance(state, Mapping) else None) != value for key, value in source.where.items()
+    )
     try:
         args, envs = read_field(state, source.server_args), read_field(state, source.envs)
     except (KeyError, IndexError, ValueError, TypeError) as exc:
@@ -188,10 +238,34 @@ def read_kept_change(started: KeptChange, state: object, source: ConfigSource) -
     named = (
         _assignments(envs, source) if isinstance(envs, str) else {str(name): str(value) for name, value in envs.items()}
     )
-    if source.adds:
-        args, named = _over((started.server_args, started.envs), ("", {}), args, named)
-    named, dropped = _without_measurement(named)
-    return without_conflicts(replace(started, server_args=args, envs=named, dropped=dropped))
+    if tables_only:
+        tables = {name: value for name, value in named.items() if _loads_table(name)}
+        args, named = "", {name: value for name, value in tables.items() if value != served.server_env.get(name)}
+    elif source.unparsed:
+        named = {**_unparsed(state, source.unparsed, served.server_env), **named}
+    since = ("", {}) if source.adds or tables_only else (served.server_flags, served.server_env)
+    over = _over((started.server_args, started.envs), since, args, named, _Options.of(framework))
+    named, dropped = _without_measurement(over.envs)
+    kept = replace(
+        started,
+        server_args=over.args,
+        envs=named,
+        dropped=dropped,
+        removed=over.removed,
+        still_served=over.still_served,
+    )
+    return without_conflicts(kept, over.inherited)
+
+
+def _unparsed(state: object, path: str, served: Mapping[str, str]) -> dict[str, str]:
+    """The ``served`` value of each variable the words at ``path`` of ``state`` name; none when it lists none."""
+
+    try:
+        words = read_field(state, path)
+    except KeyError:
+        return {}
+    names = {piece.partition("=")[0].strip() for word in words for piece in str(word).split(";")}
+    return {name: served[name] for name in names & served.keys()}
 
 
 def _assignments(words: str, source: ConfigSource) -> dict[str, str]:
@@ -208,19 +282,104 @@ def _assignments(words: str, source: ConfigSource) -> dict[str, str]:
 _Launch = tuple[str, Mapping[str, str]]
 
 
-def _over(base: _Launch, since: _Launch, args: str, envs: Mapping[str, str]) -> _Launch:
-    """``base`` with what ``args`` and ``envs`` change from ``since``: each flag set otherwise set as ``args`` sets it,
-    each flag and variable of ``since`` they no longer have dropped, each variable set otherwise set."""
+@dataclass(frozen=True)
+class _Over:
+    """A recipe's launch with what an agent's config changes of the launch it was started with (:func:`_over`):
+    ``args`` and ``envs``, its own; ``removed``, the flags of the started launch beyond the recipe's that the config
+    runs without, and ``inherited``, those it runs with; ``still_served``, its variables beyond the recipe's the config
+    runs without, and its short flags, which no recipe removes, with their values."""
 
-    groups, before = _by_flag(args), _by_flag(since[0])
-    changed = {name for name, words in groups.items() if before.get(name) != words}
-    gone = changed | (before.keys() - groups.keys())
-    kept = [words for name, words in _flag_groups(base[0]) if name not in gone]
-    added = [words for name, words in _flag_groups(args) if name in changed]
+    args: str
+    envs: dict[str, str]
+    removed: tuple[str, ...] = ()
+    inherited: tuple[str, ...] = ()
+    still_served: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class _Options:
+    """How a framework names its server options: ``long``, the canonical name of each spelling of an option its facts
+    spell several ways (the TP, DP and EP sizes, ``-tp`` and ``--tensor-parallel-size``), as that of its long one."""
+
+    long: Mapping[str, str] = field(default_factory=dict)
+
+    @classmethod
+    def of(cls, framework: str) -> _Options:
+        """How ``framework`` names its options (:class:`~inference_suite.frameworks.FrameworkFacts`); a framework
+        this install does not know spells each option one way."""
+
+        named = framework_named(framework)
+        if named is None:
+            return cls()
+        facts = framework_facts(named)
+        options = (facts.data_parallel, facts.expert_parallel)
+        long: dict[str, str] = {}
+        for spellings in (facts.tensor_parallel, *(option.aliases for option in options if option is not None)):
+            first = next((spelling for spelling in spellings if spelling.startswith("--")), None)
+            if first is not None:
+                long.update({canonical_flag_name(spelling): canonical_flag_name(first) for spelling in spellings})
+        return cls(long)
+
+    def name(self, flag: str) -> str:
+        """The option ``flag`` names, by the canonical name of its long spelling."""
+        name = canonical_flag_name(flag.partition("=")[0])
+        return self.long.get(name, name)
+
+    def groups(self, args: str) -> dict[str, list[str]]:
+        """Each option ``args`` set, by :meth:`name`, as its words (:func:`server_arg_groups`: the last occurrence,
+        quotes and JSON spacing normalized)."""
+        return {self.name(tokens[0]): tokens for tokens in server_arg_groups(args).values()}
+
+    def settings(self, args: str) -> dict[str, tuple[str, ...]]:
+        """Each option ``args`` sets, by :meth:`name`, as the values it sets it to, ``--name=value`` read as ``--name
+        value``."""
+
+        settings = {}
+        for name, tokens in self.groups(args).items():
+            _, equals, value = tokens[0].partition("=")
+            settings[name] = (value, *tokens[1:]) if equals else tuple(tokens[1:])
+        return settings
+
+
+def _over(own: _Launch, since: _Launch, args: str, envs: Mapping[str, str], options: _Options) -> _Over:
+    """``own``, a recipe's launch, with what ``args`` and ``envs`` change of ``since``, the launch the agent was started
+    with, which holds ``own``: each flag set otherwise set as ``args`` sets it, each flag of ``since`` they no longer
+    have dropped from ``own``, each variable set otherwise set and each of ``since`` they no longer have unset from
+    ``own``. A flag is matched by the option it names (:class:`_Options`) and compared by its values however they are
+    written (one ``--name=value`` word or two, a JSON value quoted or spaced), and goes in as :func:`server_arg_groups`
+    normalizes it. A flag of ``since`` beyond ``own`` they no longer have is removed, as ``since`` spells it, or, a
+    short spelling no recipe removes (``LaunchConfig.remove_args``), still served."""
+
+    flags = _flags_over(own[0], since[0], args, options)
     unset = since[1].keys() - envs.keys()
-    named = {name: value for name, value in base[1].items() if name not in unset}
+    named = {name: value for name, value in own[1].items() if name not in unset}
     named.update({name: value for name, value in envs.items() if since[1].get(name) != value})
-    return " ".join(word for words in [*kept, *added] for word in words), named
+    still = {name: since[1][name] for name in sorted(unset - own[1].keys())}
+    return replace(flags, envs=named, still_served={**still, **flags.still_served})
+
+
+def _flags_over(own: str, since: str, args: str, options: _Options) -> _Over:
+    """The arguments of :func:`_over`, its removed and inherited flags, and the short flags it still serves."""
+
+    now, before = options.settings(args), options.settings(since)
+    changed = {name for name, values in now.items() if before.get(name) != values}
+    gone = changed | (before.keys() - now.keys())
+    kept = [words for name, words in _flag_groups(own) if options.name(name) not in gone]
+    added = [tokens for name, tokens in options.groups(args).items() if name in changed]
+    mine = {options.name(name) for name, _ in _flag_groups(own)}
+    beyond = {name: tokens for name, tokens in options.groups(since).items() if name not in mine}
+    dropped = [tokens for name, tokens in beyond.items() if name not in now]
+    return _Over(
+        " ".join(word for words in [*kept, *added] for word in words),
+        {},
+        removed=tuple(sorted(_spelling(tokens) for tokens in dropped if tokens[0].startswith("--"))),
+        inherited=tuple(sorted(_spelling(tokens) for name, tokens in beyond.items() if name in now)),
+        still_served={_spelling(tokens): " ".join(tokens[1:]) for tokens in dropped if not tokens[0].startswith("--")},
+    )
+
+
+def _spelling(tokens: Sequence[str]) -> str:
+    return tokens[0].partition("=")[0]
 
 
 def _by_flag(args: str) -> dict[str, list[list[str]]]:
@@ -243,7 +402,7 @@ def _flag_groups(args: str) -> list[tuple[str, list[str]]]:
 
     groups: list[tuple[str, list[str]]] = []
     for word in args.split():
-        if word.startswith("--"):
+        if is_flag(word):
             groups.append((word.split("=", 1)[0], [word]))
         elif groups:
             groups[-1][1].append(word)
@@ -289,11 +448,12 @@ class _Snapshot:
 class ComponentStart:
     """What MB started a component agent with: ``launch``, the start commit's; ``config``, the config MB wrote, which
     also carries what the agent's own harness reads; ``copies``, MB's private copies of the image's default tables the
-    agent's aiter variables list, which read as those tables."""
+    agent's aiter variables list, which read as those tables; ``framework``, the one the agent serves."""
 
     launch: LaunchConfig
     config: Mapping[str, object]
     copies: Collection[str]
+    framework: str
 
 
 def read_snapshot(outbox: Path, number: int, root: str, applied: Applied, start: ComponentStart) -> KeptChange:
@@ -315,16 +475,14 @@ def read_snapshot(outbox: Path, number: int, root: str, applied: Applied, start:
     base = start.launch
     since_args, since_envs = _component_launch(start.config) or (base.server_args, base.envs)
     since = since_args, _without_measurement(since_envs)[0]
-    args, named = _over((base.server_args, base.envs), since, launch[0], named)
-    # The flags the launch the framework resolves gives the agent, which the start commit's own arguments lack.
-    resolved, runs = _flags(since[0]) - _flags(base.server_args), _flags(launch[0])
-    tables, uncopied = _snapshot_tables(directory / TABLES_DIR, chain[-1].tables, named, start.copies)
+    over = _over((base.server_args, base.envs), since, launch[0], named, _Options.of(start.framework))
+    tables, uncopied = _snapshot_tables(directory / TABLES_DIR, chain[-1].tables, over.envs, start.copies)
     newest = chain[-1]
     retraction = _retraction(newest, outbox, root, applied, start)
     kept = KeptChange(
-        number, applied(patches), args, named, newest.summary, tables, uncopied, dropped, retracts=retraction
+        number, applied(patches), over.args, over.envs, newest.summary, tables, uncopied, dropped, retracts=retraction
     )
-    return without_conflicts(replace(kept, removed=tuple(sorted(resolved - runs))), resolved & runs)
+    return without_conflicts(replace(kept, removed=over.removed, still_served=over.still_served), over.inherited)
 
 
 def _component_launch(config: object) -> _Launch | None:
@@ -570,10 +728,13 @@ def _refused(snapshot: _Snapshot) -> str:
     return f"snapshot {_directory(snapshot.number)} is refused:"
 
 
-def with_tables(kept: KeptChange, owned: Sequence[Path]) -> KeptChange:
-    """``kept`` with the text of the kernel tables each of its variables loads from files under ``owned``, read now:
-    the agent may rewrite a file after the keep, and a path into the branch's directories loads nowhere else. An aiter
-    variable may list the image's default tables too, and several files of its own, which make one table.
+def with_own_files(kept: KeptChange, owned: Sequence[Path]) -> KeptChange:
+    """``kept`` as a recipe carries the agent's own files, those under ``owned``: with the text of the kernel tables
+    each of its variables loads from them, read now, beside the tables it holds already, and without each other
+    variable whose value names a path under them, which ``own_files`` names and an import leaves as the head has it.
+    The agent may rewrite a file after the keep, and a test runs where none of them is: a table goes in as its text,
+    and any other such variable would name a file that is not there. An aiter variable may list the image's default
+    tables too, and several files of its own, which make one table.
 
     Raises :class:`KeptChangeError` for such a file that cannot be read, or files of one variable under other headers.
     """
@@ -590,7 +751,59 @@ def with_tables(kept: KeptChange, owned: Sequence[Path]) -> KeptChange:
                 raise KeptChangeError(f"the table {path} that {name} loads cannot be read: {exc}") from exc
         return texts
 
-    return replace(kept, tables=_kernel_tables(kept.envs, read))
+    tables = {**kept.tables, **_kernel_tables(kept.envs, read)}
+    own = {
+        name: value
+        for name, value in kept.envs.items()
+        if value not in tables and any(_under(Path(part), owned) for part in value.split(os.pathsep))
+    }
+    envs = {name: value for name, value in kept.envs.items() if name not in own}
+    return replace(kept, envs=envs, tables=tables, own_files=own)
+
+
+def with_image_tables(kept: KeptChange, configs: Path, worktree: BranchWorktree, served: Collection[str]) -> KeptChange:
+    """``kept`` with each aiter variable that neither it nor the launch the agent was ``served`` sets loading, as a
+    table of its own, the rows the agent added to the image's aiter tables at ``configs``: of the tables aiter reads for
+    the variable then (its default and per-model tables), each that differs from the one ``worktree``'s source base
+    laid out from the image gives the rows the laid-out one lacks. A variable either sets is left out, the base's and
+    the start tables' included: the agent's servers read the table it names, never the image's. ``kept`` itself when
+    the base laid out no aiter, as then nothing says what the image held. An agent whose servers import the image's
+    aiter, as an SGLang image's do, tunes those tables in place (GEAK through ``aiter.__file__``), and its rows are
+    nowhere else.
+
+    Raises :class:`KeptChangeError` for such a table that cannot be read, or tables of one variable under other headers.
+    """
+
+    if not worktree.holds(AITER):
+        return kept
+    package = configs.parent
+    unset = {
+        name: {Path(path).relative_to(package).as_posix(): Path(path) for path in default_tables(package, variable)}
+        for name, variable in read_variables(package / "jit" / "core.py").items()
+        if name not in kept.envs and name not in served
+    }
+    before = worktree.laid_otherwise(AITER, package, [relative for files in unset.values() for relative in files])
+    envs, tables = dict(kept.envs), dict(kept.tables)
+    for name, files in unset.items():
+        texts = [
+            text for relative, path in files.items() if relative in before and (text := _added(path, before[relative]))
+        ]
+        if texts:
+            value = str(next(iter(files.values())))
+            envs[name], tables[value] = value, _joined(texts, name)
+    return replace(kept, envs=envs, tables=tables)
+
+
+def _added(path: Path, before: str) -> str:
+    """The header and the rows of the table at ``path`` that its text ``before`` lacks; ``""`` when it has none."""
+
+    try:
+        lines = path.read_text(encoding=_ENCODING).splitlines()
+    except (OSError, UnicodeDecodeError) as error:
+        raise KeptChangeError(f"the image's aiter table {path} cannot be read: {error}") from error
+    old = set(before.splitlines())
+    rows = [line for line in lines[1:] if line.strip() and line not in old]
+    return "".join(f"{line}\n" for line in (lines[0], *rows)) if rows else ""
 
 
 def _kernel_tables(envs: Mapping[str, str], own_tables: Callable[[str, str], Sequence[str] | None]) -> dict[str, str]:
@@ -637,9 +850,11 @@ def _image_table(part: str, copies: Collection[str] = ()) -> bool:
 
 
 def _owned(path: Path, owned: Sequence[Path]) -> bool:
-    return (
-        path.is_absolute() and path.is_file() and any(path.resolve().is_relative_to(root.resolve()) for root in owned)
-    )
+    return _under(path, owned) and path.is_file()
+
+
+def _under(path: Path, owned: Sequence[Path]) -> bool:
+    return path.is_absolute() and any(path.resolve().is_relative_to(root.resolve()) for root in owned)
 
 
 def _joined(texts: Sequence[str], name: str) -> str:
@@ -654,10 +869,10 @@ def _joined(texts: Sequence[str], name: str) -> str:
 
 
 async def import_delta(
-    kept: KeptChange, *, root: Recipe, head: Recipe, component: str, stores: KeepStores
+    kept: KeptChange, *, root: Recipe, head: Recipe, components: Sequence[str], stores: KeepStores
 ) -> RecipeDelta | None:
-    """The delta that makes ``head`` the agent's state at ``kept`` on the framework ``component``; ``None`` when the
-    head already is that state. Each table of :attr:`KeptChange.tables` goes in as the artifact ``stores`` keeps it
+    """The delta that makes ``head`` the agent's state at ``kept`` on ``components``, each a change of its own;
+    ``None`` when the head already is that state. Each table of :attr:`KeptChange.tables` goes in as the artifact ``stores`` keeps it
     as, which sets its variable, so the variable is not imported as well; an aiter variable's table is rows read over
     the image's default table."""
 
@@ -666,27 +881,29 @@ async def import_delta(
         for name, value in kept.envs.items()
         if value in kept.tables
     }
-    imported = tuple(ref for ref in _patches(head, component) if ref not in _patches(root, component))
-    change = await _source_change(await stores.increment(imported, kept.source_patch), component, stores.patch)
+    changes = []
+    for component in components:
+        imported = tuple(ref for ref in _patches(head, component) if ref not in _patches(root, component))
+        increment = await stores.increment(component, imported, kept.source_patch)
+        change = await _source_change(increment, component, stores.patch)
+        if change is not None:
+            changes.append(change)
     envs = {name: value for name, value in kept.envs.items() if name not in artifacts}
     config = _config_change(head.launch, replace(kept, envs=envs))
     add, remove = _kernel_change(root.kernels, head.kernels, tuple(artifacts.values()))
-    if change is None and config == ConfigDelta() and not add and not remove:
+    if not changes and config == ConfigDelta() and not add and not remove:
         return None
-    return RecipeDelta(
-        config=config, components=() if change is None else (change,), add_kernels=add, remove_kernels=remove
-    )
+    return RecipeDelta(config=config, components=tuple(changes), add_kernels=add, remove_kernels=remove)
 
 
-def added_at(delta: RecipeDelta, head: Recipe, upstream: Upstream) -> RecipeDelta:
-    """``delta`` with each component the ``head`` does not have yet added at ``upstream``, the repository and commit
-    its installed package was built from, which the recipe needs before it takes a patch of it."""
+def added_at(delta: RecipeDelta, component: str, upstream: Upstream) -> RecipeDelta:
+    """``delta`` with its change to ``component``, which the head does not have yet, added at ``upstream``, the
+    repository and commit its installed package was built from, which the recipe needs before it takes a patch of it."""
 
-    present = {item.component for item in head.components}
     changes = tuple(
-        change
-        if change.component in present
-        else replace(change, upstream_repo=upstream.repo, upstream_ref=upstream.commit)
+        replace(change, upstream_repo=upstream.repo, upstream_ref=upstream.commit)
+        if change.component == component
+        else change
         for change in delta.components
     )
     return replace(delta, components=changes)
@@ -720,13 +937,14 @@ def _rows_only(name: str) -> bool:
 
 def _config_change(launch: LaunchConfig, kept: KeptChange) -> ConfigDelta:
     """The change from the head's ``launch`` to ``kept``'s; each flag ``kept`` removes from the resolved launch that
-    ``launch`` does not remove already is removed, which the head's launch then keeps (``LaunchConfig.remove_args``)."""
+    ``launch`` does not remove already is removed, which the head's launch then keeps (``LaunchConfig.remove_args``).
+    A variable of ``kept.own_files`` is no change: the head keeps its value of it, if any."""
 
     replaced = kept.server_args != launch.server_args
     dropped = _flags(launch.server_args) - _flags(kept.server_args) if replaced else set()
     removed = set(kept.removed) - set(launch.remove_args)
     envs = {name: value for name, value in kept.envs.items() if launch.envs.get(name) != value}
-    unset = tuple(sorted(name for name in launch.envs if name not in kept.envs))
+    unset = tuple(sorted(name for name in launch.envs if name not in kept.envs and name not in kept.own_files))
     return ConfigDelta(
         server_args=kept.server_args if replaced else "",
         remove_args=tuple(sorted(dropped | removed)),
@@ -740,6 +958,7 @@ def _flags(args: str) -> set[str]:
 
 
 __all__ = [
+    "AITER",
     "Applied",
     "CHANGE_FILE",
     "ComponentStart",
@@ -761,6 +980,7 @@ __all__ = [
     "read_json",
     "read_kept_change",
     "read_snapshot",
-    "with_tables",
+    "with_image_tables",
+    "with_own_files",
     "without_conflicts",
 ]

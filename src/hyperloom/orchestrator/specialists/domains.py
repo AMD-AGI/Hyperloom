@@ -328,7 +328,7 @@ def authoring_domain_for_framework(framework: str | None) -> str:
     name = str(framework or "").strip().lower()
     if not name:
         return "serving_specialist"
-    from hyperloom.inference_optimizer import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     return "framework_rewrite_specialist" if framework_registry.is_scriptable(name) else "serving_specialist"
 

@@ -35,7 +35,7 @@ from hyperloom.common.perf_metric import (
 from hyperloom_common.timeutil import now_iso
 from hyperloom_common.jsonio import read_json_strict
 from hyperloom.inference_optimizer.grading import resolved_grading
-from hyperloom.inference_optimizer.grid_server_args import strip_benchmark_harness_flags
+from hyperloom.launch.server_args import strip_benchmark_harness_flags
 
 from ._shared_state.budget import _BudgetStateMixin
 from ._shared_state.enablement_round import EnablementRound
@@ -518,6 +518,7 @@ class SharedState(
     # candidate-free authoring specialist that authors a throughput patch from the live source + profile evidence
     # instead of skipping the phase.
     framework_local_explore_enabled: bool = True
+    no_source_changes: bool = False  # --no-source-changes: only launch config is kept; a resume turns it on, never off
     # Maps an authoring specialist task_id -> originating FRAMEWORK candidate id (PR URL), so the authored-outcome
     # bridge can key the progress row on the PR-URL that ``_select_next_framework_agent_candidate`` checks.
     framework_agent_specialist_candidate_map: dict[str, str] = field(
@@ -561,8 +562,6 @@ class SharedState(
     # Research scout bookkeeping; master switch ``--no-research-scout``.
     research_scout_enabled: bool = True
     research_scout_interval: int = 3
-    # Master switch for advisory "External target gap" prompt block (``--no-target-advisory``); never gates Objective.
-    target_advisory_enabled: bool = True
     # Master switch for sedimenting KEEP/REVERT provenance into the persistent recipe; off => recipe stays ephemeral.
     recipe_sediment_enabled: bool = True
     # Round id of last scout dispatch so K-round re-dispatch fires once per qualifying round.

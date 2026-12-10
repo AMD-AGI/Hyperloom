@@ -11,11 +11,15 @@ import pytest
 
 from inference_suite import argv
 from inference_suite.argv import (
+    PinBreak,
     compact_json_server_args,
+    flag_groups,
     flag_occurrences,
     last_alias_value,
+    negation_names,
     normalize_argv,
     option_occurrences,
+    pin_touch,
     remove_server_args,
     sglang_graph_disabled,
     speculative_config,
@@ -279,6 +283,78 @@ def test_normalize_argv_keeps_the_order_aliases_resolve_by():
 
 def test_normalize_argv_leaves_a_negative_value_and_a_non_json_value_alone():
     assert normalize_argv(["--offset", "-1", "--name", "a=b"]) == ("--offset", "-1", "--name", "a=b")
+
+
+def test_negation_names_flip_a_switch_both_ways_and_pair_enable_with_disable():
+    assert negation_names("jinja") == {"no-jinja"}
+    assert negation_names("no-jinja") == {"jinja"}
+    assert negation_names("enable-prefix-caching") == {
+        "no-enable-prefix-caching",
+        "disable-prefix-caching",
+        "no-disable-prefix-caching",
+    }
+    assert negation_names("no-disable-sliding-window") == {
+        "disable-sliding-window",
+        "enable-sliding-window",
+        "no-enable-sliding-window",
+    }
+
+
+def test_flag_groups_give_each_flag_its_values_and_refuse_a_leading_value():
+    assert flag_groups(["-ngl", "99", "--jinja", "-md", "/m.gguf", "--offset", "-1"]) == [
+        ("-ngl", ("99",)),
+        ("--jinja", ()),
+        ("-md", ("/m.gguf",)),
+        ("--offset", ("-1",)),
+    ]
+    with pytest.raises(ValueError, match="got '8'"):
+        flag_groups(["8", "--max-num-seqs", "64"])
+
+
+_CTX = ("--ctx-size", "-c")
+
+
+@pytest.mark.parametrize(
+    ("pinned", "added", "removed", "aliases", "broken"),
+    [
+        (["--max-model-len", "131072"], ["--max-model-len", "4096"], [], (), ("--max-model-len", "4096")),
+        (["--max-model-len", "131072"], ["--max-model-len", "131072"], [], (), None),
+        (["--max-model-len", "131072"], ["--max_model_len=4096"], [], (), ("--max_model_len", "4096")),
+        (["--enable-prefix-caching"], ["--no-enable-prefix-caching"], [], (), ("--no-enable-prefix-caching",)),
+        (["--no-enable-prefix-caching"], ["--enable-prefix-caching"], [], (), ("--enable-prefix-caching",)),
+        (["--enable-prefix-caching"], ["--no-enable-prefix-caching", "--enable-prefix-caching"], [], (), None),
+        (["--max-model-len", "131072"], [], ["--max-model-len"], (), "removed"),
+        (["--max-model-len", "131072"], [], ["--max-model-len 4096"], (), None),
+        (["--max-model-len", "131072"], ["--max-model-len", "131072"], ["--max-model-len"], (), None),
+        (["--ctx-size", "131072"], ["-c", "4096"], [], (_CTX,), ("-c", "4096")),
+        (["--ctx-size", "131072"], ["-c", "4096"], [], (), None),
+        (["--max-model-len", "131072"], ["--max-num-seqs", "64"], ["--enforce-eager"], (), None),
+    ],
+)
+def test_pin_touch_finds_the_first_pin_a_change_sets_otherwise_negates_or_removes(
+    pinned, added, removed, aliases, broken
+):
+    found = pin_touch(pinned, (), added, removed, aliases)
+    if broken is None:
+        assert found is None
+    else:
+        assert found == PinBreak(normalize_argv(pinned), None if broken == "removed" else broken)
+
+
+def test_a_pin_break_reads_as_one_line_naming_the_pin_and_the_change():
+    pin = ("--max-model-len", "131072")
+    assert str(PinBreak(pin, ("--max-model-len", "4096"))) == (
+        "--max-model-len 131072 is pinned; the change sets --max-model-len 4096"
+    )
+    assert str(PinBreak(pin, None)) == "--max-model-len 131072 is pinned; the change removes --max-model-len"
+    assert str(PinBreak(("--max-num-seqs",), ("--max-num-seqs", "64"), unset=True)) == (
+        "--max-num-seqs is pinned unset; the change sets --max-num-seqs 64"
+    )
+
+
+def test_a_flag_is_keyed_with_the_case_it_is_written_in():
+    """No engine reads ``--Port`` as its ``--port``."""
+    assert flag_occurrences("--Port 1 --port 2") == [("Port", "1"), ("port", "2")]
 
 
 def test_aliases_resolve_to_the_last_spelling():

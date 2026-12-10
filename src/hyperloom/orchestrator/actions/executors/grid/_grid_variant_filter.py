@@ -20,18 +20,18 @@ from hyperloom.common.env_safety import operator_extra_env
 
 from hyperloom.common.failure_signature import SERVE_FLAG
 
-from ._grid_base import (
+from hyperloom.rounds.grid.grid_base import (
     GridVariant,
     apply_variant_env,
 )
-from ..framework_change._spec_decode_pin import speculative_pin_reason
-from hyperloom.inference_optimizer.framework_registry import server_args_env_name
-from hyperloom.inference_optimizer.grid_server_args import (
+from hyperloom.rounds.spec_decode_pin import speculative_pin_reason
+from hyperloom.frameworks.framework_registry import server_args_env_name
+from hyperloom.launch.server_args import (
     compose_server_args,
     dedupe_extra_server_args,
     harness_flag_change_reason,
 )
-from hyperloom.inference_optimizer.speculative_capability import (
+from hyperloom.launch.speculative import (
     CAPABILITY_UNSUPPORTED,
     DraftLimits,
     speculative_capability_reason,

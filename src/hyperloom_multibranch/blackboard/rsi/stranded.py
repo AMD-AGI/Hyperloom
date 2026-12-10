@@ -20,8 +20,6 @@ from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom_multibranch.contracts.blackboard.records import SHORT_COMMIT, CommittedCommit, BlackboardSnapshot
 from hyperloom_multibranch.contracts.blackboard.vocab import FAILED_MERGES, MergeOutcome
 
-#: The outcomes of a merge that did not carry its commits onto integration.
-FAILED = FAILED_MERGES
 #: How much of a merge's reason a line keeps: its first line, a patch tool's errors under it left out.
 REASON_CHARS = 120
 
@@ -88,7 +86,7 @@ def stranded_leads(snapshot: BlackboardSnapshot, metric: str) -> tuple[StrandedL
     failed: dict[str, list[CommittedCommit]] = {}
     for commit in snapshot.committed:
         last = commit.last_merge
-        if commit.merged_into is None and last is not None and last.outcome in FAILED:
+        if commit.merged_into is None and last is not None and last.outcome in FAILED_MERGES:
             failed.setdefault(commit.branch, []).append(commit)
     leads = []
     for branch, commits in failed.items():
@@ -108,4 +106,4 @@ def _stranded(commit: CommittedCommit) -> StrandedCommit:
     return StrandedCommit(commit.commit_id, commit.gain_pct, outcome, reason, commit.merge_attempts)
 
 
-__all__ = ["FAILED", "REASON_CHARS", "StrandedCommit", "StrandedLead", "short_reason", "stranded_leads"]
+__all__ = ["REASON_CHARS", "StrandedCommit", "StrandedLead", "short_reason", "stranded_leads"]

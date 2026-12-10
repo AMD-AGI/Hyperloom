@@ -42,10 +42,9 @@ _TICK_SEC = 0.1
 
 @dataclass(frozen=True)
 class OptimizeOptions:
-    """The nested forge-loop's branch, supervisor backend and Analysis timeout."""
+    """The nested forge-loop's branch and Analysis timeout."""
 
     git_branch: str = "forge-rewrite-optimize"
-    supervisor_backend: str = "codex"
     profile_timeout_sec: int = 1800
 
 
@@ -318,8 +317,6 @@ def _forge_loop_cmd(
         "--no-experience-kb",
         # The rewrite driver has already passed its independent dual-path preparation and preflight.
         "--no-prepare-task",
-        "--supervisor-backend",
-        options.supervisor_backend,
         "--profile-timeout-sec",
         str(options.profile_timeout_sec),
         # Spelled out either way, so the nested loop does what this caller asked rather than whatever its default is.

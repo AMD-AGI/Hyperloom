@@ -18,8 +18,6 @@ subtrees:
   entries:
   - file: install/install.md
     title: Install on Docker or bare metal
-  - file: install/slurm.md
-    title: Install on a Slurm cluster
 
 - caption: Overview
   entries:
@@ -131,8 +129,6 @@ subtrees:
         title: CPU placement on a shared host
       - file: reference/environment-variables/env-vars-checkpoint-prefetch.md
         title: Checkpoint prefetch
-      - file: reference/environment-variables/env-vars-explore-prefilters.md
-        title: EXPLORE pre-filters
       - file: reference/environment-variables/env-vars-reactor-budgets.md
         title: Reactor budgets
       - file: reference/environment-variables/env-vars-tracelens-report.md

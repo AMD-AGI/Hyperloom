@@ -2,7 +2,7 @@
 myst:
     html_meta:
         "description": "Reference for the environment variables read by the Hyperloom runtime, grouped by purpose: credentials, paths, workload parameters, backend selection, and observability. Opt-in benchmark modes carry additional variables documented alongside them."
-        "keywords": "Hyperloom, environment variables, configuration, OPENAI_API_KEY, USER_DATA_PATH, ROCm, AMD GPU, LLM inference, kernel optimization, LLM gateway, Langfuse, session"
+        "keywords": "Hyperloom, environment variables, configuration, OPENAI_API_KEY, USER_DATA_PATH, ROCm, AMD GPU, LLM inference, kernel optimization, LLM gateway, session"
 ---
 # Hyperloom environment variables
 
@@ -40,7 +40,6 @@ Each group of variables has its own reference page:
 | [GPU card](environment-variables/env-vars-gpu-card.md) | Card identity, GFX arch override, and runner card recording |
 | [CPU placement on a shared host](environment-variables/env-vars-cpu-placement.md) | Pinning benchmark servers and native builds to specific CPU ranges |
 | [Checkpoint prefetch](environment-variables/env-vars-checkpoint-prefetch.md) | Reading model weights into the page cache while the server boots |
-| [EXPLORE pre-filters](environment-variables/env-vars-explore-prefilters.md) | Measurement store, projection, and InferaSim anchors |
 | [Reactor budgets](environment-variables/env-vars-reactor-budgets.md) | Token and time budgets for reactor phases |
 | [Optional TraceLens report](environment-variables/env-vars-tracelens-report.md) | TraceLens's report of a profile's trace beside the trace digest, as reference material |
 | [TraceLens analysis route](environment-variables/env-vars-tracelens-route.md) | The optional TraceLens report's route: agent or non-llm |
@@ -49,7 +48,7 @@ Each group of variables has its own reference page:
 | [Targeted builds (Rung 5)](environment-variables/env-vars-targeted-builds.md) | Rung 5 targeted-build controls and overrides |
 | [Security compatibility switches](environment-variables/env-vars-security.md) | Agent isolation, bubblewrap, and security policy switches |
 | [Knowledge base](environment-variables/env-vars-knowledge-base.md) | Recipe backend mode, KB Store endpoint, token, and remote-mode handoffs |
-| [Session / observability hand-off](environment-variables/env-vars-session-handoff.md) | Langfuse tracing, gateway attribution, and session IDs |
+| [Session / observability hand-off](environment-variables/env-vars-session-handoff.md) | Gateway attribution and session IDs |
 | [AgentX performance metric](environment-variables/env-vars-agentx-performance.md) | 2-D interactivity grading and MLPerf agentic backend |
 | [Phase tuning](environment-variables/env-vars-phase-tuning.md) | Macro-cycle duration, idle thresholds, and variant timeouts |
 | [Hosted run inputs](environment-variables/env-vars-hosted-inputs.md) | Campaign request file, run ID, state directory, and sandbox variables |

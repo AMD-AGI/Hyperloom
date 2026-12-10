@@ -28,7 +28,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hyperloom.inference_optimizer.session import paths
-from hyperloom.inference_optimizer.trace.trajectory_trace import inherited_scope_fields
 from hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix import Workload
 from hyperloom_common.env import env_bool
 from hyperloom_common.gpu_card import board_label, session_card
@@ -68,9 +67,6 @@ def _command(request: ReportRequest, report: Path, platform: str, route: str) ->
     command = [sys.executable, "-m", _ANALYSIS_MODULE, "--trace-input", str(request.trace), "--session-id", "report"]
     command += ["--workspace-path", str(report), "--route", route, "--tracelens-root", str(paths.tracelens_root())]
     command += ["--target-platform", platform, "--arch-gpus", ""]
-    # The agent route books its model requests onto this session's trajectory ledger.
-    for key, value in inherited_scope_fields().items():
-        command += [f"--trajectory-{key.replace('_', '-')}", str(value)]
     for flag, value in (("--framework", request.framework), ("--model-name", request.model_name)):
         command += [flag, value] if value else []
     command += ["--capture-folder", str(request.capture)] if request.capture else []

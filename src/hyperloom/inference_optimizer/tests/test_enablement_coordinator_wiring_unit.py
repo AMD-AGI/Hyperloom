@@ -20,8 +20,8 @@ from hyperloom.orchestrator.state._shared_state.enablement_round import Enableme
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.state.task_registry import Task, TaskSpec, create_in_cursor
 
-from hyperloom.orchestrator.actions.executors._subprocess_kill import AGENTX_PREFLIGHT_ERROR_CLASS
-from hyperloom.orchestrator.actions.stop_attribution import SESSION_TIME_EXHAUSTED_CLASS
+from hyperloom.rounds.subprocess_kill import AGENTX_PREFLIGHT_ERROR_CLASS
+from hyperloom.rounds.stop_attribution import SESSION_TIME_EXHAUSTED_CLASS
 from hyperloom.orchestrator.loop.coordinator import Coordinator
 from hyperloom.orchestrator.loop._baseline_failures import _authorable_launch_log
 from hyperloom.orchestrator.enablement.params import EnablementParams
@@ -480,7 +480,7 @@ async def test_revalidation_prefers_accepted_config_over_probe(tmp_path):
 @pytest.mark.asyncio
 async def test_revalidation_carries_active_runtime(tmp_path):
     """When an active runtime is recorded, its override is included in params."""
-    from hyperloom.orchestrator.enablement.runtime.stack_actions import FrameworkRuntime
+    from hyperloom.build_runtime.stack_actions import FrameworkRuntime
 
     rt = FrameworkRuntime(bin_path="/attempt/bin", python_path="/attempt/bin/python", venv_root="/attempt/venv")
     fake = _enqueue_self(

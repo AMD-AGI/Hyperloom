@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from hyperloom.common.benchmark_config import configured_benchmark
-from hyperloom.inference_optimizer.speculative_capability import speculative_capability_lines
+from hyperloom.launch.speculative import speculative_capability_lines
 
 _ROLE: tuple[str, ...] = (
     "You are the **speculative decoding specialist**. You decide whether",

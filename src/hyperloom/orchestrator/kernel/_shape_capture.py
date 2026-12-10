@@ -393,7 +393,7 @@ def _vllm_dense_shape_capture_required(
     ):
         return False
 
-    from hyperloom.inference_optimizer.model_config_utils import summarize_model_config
+    from hyperloom.model_facts.model_config_utils import summarize_model_config
 
     summary = summarize_model_config(model_path)
     if not summary or bool(summary.get("is_moe")):

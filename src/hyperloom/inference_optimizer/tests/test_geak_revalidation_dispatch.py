@@ -15,11 +15,13 @@ import pytest
 
 from inference_suite.argv import flag_occurrences
 
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridVariant, GridRecipe
+from hyperloom.rounds.grid.grid_runner import GridVariant, GridRecipe
 from hyperloom.orchestrator.actions.executors._proposal_identity import BaseControls, effective_fingerprint
-from hyperloom.orchestrator.actions.executors.serving._server_lifecycle import GpuHandoff
+from hyperloom.rounds.suite.held_test import RoundPurpose
+from hyperloom.rounds.serving import server_lifecycle
+from hyperloom.rounds.serving.server_lifecycle import GpuHandoff
 from hyperloom_common.proctree import REAP_MARK_ENV
-from hyperloom.orchestrator.actions.executors._subprocess_kill import run_with_session_kill
+from hyperloom.rounds.subprocess_kill import run_with_session_kill
 from hyperloom.orchestrator.phases import machine_state as ps
 from hyperloom.orchestrator.state.shared_state import ESCALATE_HINT_SKIP_TO_SWEEP
 
@@ -29,7 +31,7 @@ from inference_suite import runner_owned
 from .conftest import make_idle_coordinator
 from ._geak_helpers import forbid_geak_launch, measured_in_suite_round, stop_geak_before_launch
 from hyperloom.orchestrator.state.task_registry import TaskSpec
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import BenchmarkTarget, LaunchLayer
+from hyperloom.rounds.workload.workload_envs import BenchmarkTarget, LaunchLayer
 
 
 @pytest.fixture
@@ -231,7 +233,7 @@ async def test_geak_launch_controls_reach_materialized_rebench(
 
     from hyperloom.orchestrator.actions.executors import explore
     from hyperloom.orchestrator.actions.executors.explore import ExploreExecutor
-    from hyperloom.orchestrator.actions.executors.grid._grid_runner import VariantResult, _build_variant_yaml
+    from hyperloom.rounds.grid.grid_runner import VariantResult, build_variant_yaml
     from hyperloom.orchestrator.state.shared_state import SharedState
 
     baseline = tmp_path / "baseline.yaml"
@@ -283,7 +285,7 @@ async def test_geak_launch_controls_reach_materialized_rebench(
     async def capture_grid(**kwargs):
         output = tmp_path / f"materialized_{len(calls)}"
         output.mkdir()
-        path = _build_variant_yaml(
+        path = build_variant_yaml(
             GridRecipe(
                 base_yaml_path=kwargs["recipe"].base_yaml_path,
                 base=LaunchLayer(
@@ -308,9 +310,8 @@ async def test_geak_launch_controls_reach_materialized_rebench(
 
     monkeypatch.setattr(explore, "run_grid", capture_grid)
     monkeypatch.setattr(explore, "effective_fingerprint", observe_fingerprint)
-    monkeypatch.setattr(explore, "teardown_variant_server", lambda *_args: [])
     # One cold decision round, so the single capture is the materialized rebench.
-    monkeypatch.setattr(explore, "resolve_lifecycle_params", lambda _path: {"eligible": False})
+    monkeypatch.setattr(server_lifecycle, "resolve_lifecycle_params", lambda _path: {"eligible": False})
     result = await ExploreExecutor(session_dir=coordinator.session_dir)(
         SimpleNamespace(task=task, extra={"shared_state": state})
     )
@@ -358,7 +359,7 @@ async def test_a_rebench_the_executor_reverts_on_the_keep_threshold_refuses_the_
 
     from hyperloom.orchestrator.actions.executors import explore
     from hyperloom.orchestrator.actions.executors.explore import ExploreExecutor
-    from hyperloom.orchestrator.actions.executors.grid._grid_runner import VariantResult
+    from hyperloom.rounds.grid.grid_runner import VariantResult
 
     baseline = tmp_path / "baseline.yaml"
     baseline.write_text(
@@ -399,8 +400,7 @@ async def test_a_rebench_the_executor_reverts_on_the_keep_threshold_refuses_the_
         ]
 
     monkeypatch.setattr(explore, "run_grid", below_the_keep_threshold)
-    monkeypatch.setattr(explore, "teardown_variant_server", lambda *_args: [])
-    monkeypatch.setattr(explore, "resolve_lifecycle_params", lambda _path: {"eligible": False})
+    monkeypatch.setattr(server_lifecycle, "resolve_lifecycle_params", lambda _path: {"eligible": False})
     result = await ExploreExecutor(session_dir=coordinator.session_dir)(
         SimpleNamespace(task=task, extra={"shared_state": state})
     )
@@ -910,7 +910,7 @@ def _stub_geak_runner_call(monkeypatch, outcome) -> list[str]:
     phase reached the runner rather than returning at an earlier gate.
     """
     monkeypatch.setattr(
-        "hyperloom.orchestrator.actions.executors.serving._server_lifecycle.free_gpus_for_handoff",
+        "hyperloom.rounds.serving.server_lifecycle.free_gpus_for_handoff",
         lambda *_args, **_kwargs: GpuHandoff(reaped=[], busy=[], holders=[], unverified=""),
     )
     original_to_thread = asyncio.to_thread
@@ -1170,7 +1170,7 @@ async def test_internal_stack_rebench_preserves_baseline_script(
     import yaml
 
     from hyperloom.orchestrator.actions.executors.explore import ExploreExecutor
-    from hyperloom.orchestrator.actions.executors.grid._grid_runner import VariantResult, _build_variant_yaml
+    from hyperloom.rounds.grid.grid_runner import VariantResult, build_variant_yaml
 
     baseline = tmp_path / "baseline.yaml"
     baseline.write_text(
@@ -1221,7 +1221,7 @@ async def test_internal_stack_rebench_preserves_baseline_script(
     async def capture_grid(**kwargs):
         output = tmp_path / f"variant_{len(calls)}"
         output.mkdir()
-        variant_path = _build_variant_yaml(
+        variant_path = build_variant_yaml(
             GridRecipe(
                 base_yaml_path=kwargs["recipe"].base_yaml_path,
                 target=BenchmarkTarget(
@@ -1237,7 +1237,6 @@ async def test_internal_stack_rebench_preserves_baseline_script(
         return [VariantResult(variant.name, variant.extra_server_args, dict(variant.extra_envs), status="failed")]
 
     monkeypatch.setattr("hyperloom.orchestrator.actions.executors.explore.run_grid", capture_grid)
-    monkeypatch.setattr("hyperloom.orchestrator.actions.executors.explore.teardown_variant_server", lambda *_args: [])
     await ExploreExecutor(session_dir=coordinator.session_dir)(
         SimpleNamespace(task=task, extra={"shared_state": state})
     )
@@ -1245,7 +1244,7 @@ async def test_internal_stack_rebench_preserves_baseline_script(
     assert len(calls) == 1
     assert calls[0][1]["benchmark_script"] == "sglang_custom.sh"
     assert "runner_type" not in calls[0][1]
-    assert calls[0][0]["launch"].server_lifecycle is not None
+    assert calls[0][0]["launch"].held.purpose is RoundPurpose.WARMUP
 
 
 @pytest.mark.asyncio

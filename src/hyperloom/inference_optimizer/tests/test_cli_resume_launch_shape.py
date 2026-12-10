@@ -296,7 +296,7 @@ def test_resume_restores_pins_before_the_agentx_staleness_guard(tmp_path, monkey
     )
     monkeypatch.setattr(f"{cli_mod}._preflight", lambda args: ("", ""))
     monkeypatch.setattr(f"{cli_mod}._check_codex_sandbox", lambda backend: None)
-    monkeypatch.setattr(f"{cli_mod}._resolve_models_for_run", lambda *a, **kw: None)
+    monkeypatch.setattr(f"{cli_mod}.resolve_models_for_run", lambda *a, **kw: None)
     monkeypatch.setattr(f"{cli_mod}._start_experience_kb", lambda: None)
 
     def past_the_guard(*a, **kw):
@@ -371,7 +371,7 @@ def _resume_through_the_sandbox_gate(tmp_path, monkeypatch, request, *, env, per
     def past_the_gate(*a, **kw):
         raise _PastTheSandboxGate
 
-    monkeypatch.setattr(f"{cli_mod}._resolve_models_for_run", past_the_gate)
+    monkeypatch.setattr(f"{cli_mod}.resolve_models_for_run", past_the_gate)
     args = _build_parser().parse_args(["optimize", "--resume-from", str(resume_dir), *flags])
     asyncio.run(_run_optimize(args))
 
@@ -454,7 +454,7 @@ def _prepare_resume_session(tmp_path, monkeypatch, request, *, name, operator_ex
     )
     monkeypatch.setattr(f"{cli_mod}._preflight", lambda args: ("", ""))
     monkeypatch.setattr(f"{cli_mod}._check_codex_sandbox", lambda backend: None)
-    monkeypatch.setattr(f"{cli_mod}._resolve_models_for_run", lambda *a, **kw: None)
+    monkeypatch.setattr(f"{cli_mod}.resolve_models_for_run", lambda *a, **kw: None)
     monkeypatch.setattr(f"{cli_mod}._start_experience_kb", lambda: None)
     return resume_dir
 
@@ -635,7 +635,7 @@ def test_a_resume_keeps_its_recorded_framework_root_over_a_stale_export(
         _apply_operator_supplied_paths,
         _restore_operator_supplied_paths_from_state,
     )
-    from hyperloom.inference_optimizer.framework_paths import resolve_session_framework_root
+    from hyperloom.frameworks.framework_paths import resolve_session_framework_root
 
     recorded, stale = tmp_path / "recorded", tmp_path / "stale"
     recorded.mkdir()

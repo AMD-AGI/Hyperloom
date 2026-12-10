@@ -35,8 +35,10 @@ from kernelforge.agent_backends.base import (
     AgentRunSpec,
     AgentRuntimeConfig,
 )
+from kernelforge.agent_backends.codex_command_guard import CommandGuardError, guard_overrides
 from kernelforge.agent_backends.structured_output import output_json_schema
 from kernelforge.agent_backends.workspace_guard import WorkspaceGuard
+from kernelforge.utils.process_reaping import SessionMark, reap_session_processes
 
 log = logging.getLogger(__name__)
 
@@ -369,6 +371,8 @@ class CodexBackend:
         self._preflight_done = False
         self._codex_home_owner: Any = None
         self._codex_home = ""
+        # The overrides under which a session runs the command guard; preflight fills them in or refuses the run.
+        self._guard: tuple[str, ...] = ()
 
     def _child_environment(
         self,
@@ -455,7 +459,27 @@ class CodexBackend:
         finally:
             if client is not None:
                 client.close()
+        self._install_command_guard(sdk)
         self._preflight_done = True
+
+    def _guard_client(self, sdk: Any, overrides: tuple[str, ...]) -> Any:
+        """Start an app-server configured as this backend's sessions are, with ``overrides`` for its command guard."""
+        config = self._sdk_config(sdk=sdk, spec=None, child_env=self._child_environment(), guard=overrides)
+        client = sdk.client.CodexClient(config)
+        try:
+            client.start()
+            client.initialize()
+        except BaseException:
+            client.close()
+            raise
+        return client
+
+    def _install_command_guard(self, sdk: Any) -> None:
+        """Have every session of this backend pass its commands through the guard, or start none."""
+        try:
+            self._guard = guard_overrides(lambda overrides: self._guard_client(sdk, overrides))
+        except (CommandGuardError, sdk.CodexError, OSError, ValueError) as exc:
+            raise CodexUnavailableError(f"Codex would not run the command guard: {exc}") from exc
 
     def _agent_role_overrides(self, spec: AgentRunSpec) -> list[str]:
         """Materialize Codex custom-agent roles as SDK config overrides."""
@@ -550,9 +574,10 @@ class CodexBackend:
             return sdk.Sandbox.workspace_write
         return sdk.Sandbox.read_only
 
-    def _config_overrides(self, spec: AgentRunSpec | None) -> tuple[str, ...]:
-        """Collect process-wide SDK app-server configuration overrides."""
-        overrides = ["features.memories=false", *_provider_config().overrides]
+    def _config_overrides(self, spec: AgentRunSpec | None, guard: tuple[str, ...] | None = None) -> tuple[str, ...]:
+        """Collect process-wide SDK app-server configuration overrides; ``guard`` stands in for the installed one."""
+        guard = self._guard if guard is None else guard
+        overrides = ["features.memories=false", *guard, *_provider_config().overrides]
         if spec is not None:
             overrides.extend(self._agent_role_overrides(spec))
             overrides.extend(self._mcp_server_overrides(spec))
@@ -564,20 +589,26 @@ class CodexBackend:
         sdk: Any,
         spec: AgentRunSpec | None,
         child_env: dict[str, str],
+        guard: tuple[str, ...] | None = None,
     ) -> Any:
         """Build one isolated Codex SDK app-server configuration."""
         return sdk.CodexConfig(
             codex_bin=self.codex_bin or None,
-            config_overrides=self._config_overrides(spec),
+            config_overrides=self._config_overrides(spec, guard),
             cwd=spec.cwd if spec is not None else None,
             env={**child_env, **dict(_provider_config().env_additions), **(spec.env if spec is not None else {})},
             client_name="kernel_forge",
             client_title="KernelForge",
         )
 
-    def _guarded_sdk_config(self, sdk: Any, spec: AgentRunSpec, guard_dir: Path) -> Any:
-        """Build the SDK configuration for ``spec`` with the git guard written under ``guard_dir``."""
-        child_env = self._child_environment(_write_git_guard(guard_dir))
+    def _guarded_sdk_config(
+        self, sdk: Any, spec: AgentRunSpec, guard_dir: Path, mark: SessionMark | None = None
+    ) -> Any:
+        """Build the SDK configuration for ``spec`` with the git guard written under ``guard_dir``.
+
+        ``mark`` goes into the environment of the app-server, so every process the session starts carries it.
+        """
+        child_env = self._child_environment({**_write_git_guard(guard_dir), **(mark.environment if mark else {})})
         return self._sdk_config(
             sdk=sdk,
             spec=spec,
@@ -712,9 +743,12 @@ class CodexBackend:
         # Set as soon as the thread exists, so a failure past that point can hand the handle to the caller instead of
         # stranding the turns it already paid for.
         thread_id = session_id
+        # Inherited by every process the app-server starts: what the scoped kill selects by while the session runs,
+        # and how what it left running is found once it ends.
+        mark = SessionMark()
         try:
             with tempfile.TemporaryDirectory(prefix="forge-codex-git-") as tmpdir:
-                config = self._guarded_sdk_config(sdk, spec, Path(tmpdir))
+                config = self._guarded_sdk_config(sdk, spec, Path(tmpdir), mark)
                 async with sdk.AsyncCodex(config) as client:
                     if session_id:
                         thread = await client.thread_resume(session_id)
@@ -743,6 +777,11 @@ class CodexBackend:
                 turn_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError, *teardown_errors):
                     _ = await turn_task
+            # A session that stopped on its own leaves as much behind as one that was cut off: a detached benchmark
+            # holds the device the next measurement needs.
+            await reap_session_processes(
+                mark, directory=spec.cwd, description=f"left running by a Codex session in {spec.cwd}"
+            )
 
         result = _normalize_sdk_result(sdk_result, thread_id)
 

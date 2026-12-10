@@ -18,6 +18,7 @@ _COMMANDS: dict[str, tuple[str, tuple[str, ...], str]] = {
     "optimize": (f"{_IO}.cli", ("optimize",), "Run a multi-agent optimization session"),
     "run": (_MULTIBRANCH, ("run",), "Run a multi-branch session, one branch by default ('run --resume' continues one)"),
     "final-only": (_MULTIBRANCH, ("final-only",), "Finish a multi-branch session that ended before FINAL"),
+    "review": (_MULTIBRANCH, ("review",), "Show a multi-branch session's review, or approve or reject its agent map"),
     "recover": (f"{_IO}.cli", ("recover",), "Rebuild a crashed session's artifacts, or confirm cleanup for a resume"),
     "conc-sweep": (
         "hyperloom.orchestrator.conc_sweep.cli",
@@ -30,7 +31,6 @@ _COMMANDS: dict[str, tuple[str, tuple[str, ...], str]] = {
 
 _SESSION_COMMANDS: dict[str, tuple[str, str]] = {
     "breakdown": (f"{_IO}.tools.dump_session_breakdown", "Write session_breakdown.json for a session"),
-    "backfill": (f"{_IO}.tools.backfill_langfuse", "Replay a session's trace into Langfuse"),
     "events": (f"{_IO}.tools.event_counts", "Count coordinator events of a session"),
     "state": (f"{_IO}.tools.read_optimizer_state", "Summarize a session's state.json"),
 }

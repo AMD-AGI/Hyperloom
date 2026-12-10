@@ -16,7 +16,6 @@ from hyperloom.inference_optimizer.breakdown.collectors.v6 import MetadataSource
 from hyperloom.inference_optimizer.breakdown.recorder import (
     assemble_parts,
     record_metadata_identity,
-    record_metadata_langfuse,
 )
 from hyperloom.inference_optimizer.breakdown.recorder.recorder import SECTION_SHAPES, recorder_for
 from hyperloom.inference_optimizer.breakdown.recorder.session_metadata import SECTION, snapshot_metadata
@@ -243,33 +242,14 @@ def test_a_state_without_a_session_id_records_nothing(tmp_path):
     assert SECTION not in assemble_parts(tmp_path)
 
 
-def test_a_disabled_emitter_still_records_why(tmp_path):
-    record_metadata_langfuse(tmp_path, {"enabled": False, "disabled_reason": "no_credentials"})
-    langfuse = assemble_parts(tmp_path)[SECTION]["langfuse"]
-    assert langfuse["enabled"] is False
-    assert langfuse["disabled_reason"] == "no_credentials"
-
-
-def test_the_trace_url_is_resolved_from_host_and_trace_id(tmp_path):
-    record_metadata_langfuse(
-        tmp_path,
-        {"enabled": True, "trace_id": "tr-1", "config": {"host": "https://lf.example.com/"}, "counts": {"spans": 12}},
-    )
-    langfuse = assemble_parts(tmp_path)[SECTION]["langfuse"]
-    assert langfuse["trace_url"] == "https://lf.example.com/trace/tr-1"
-    assert langfuse["counts"] == {"spans": 12}
-
-
 def test_each_producer_contributes_only_its_own_keys(tmp_path):
     record_metadata_identity(tmp_path, _MANIFEST)
     rec = recorder_for(tmp_path, producer="coordinator")
     snapshot_metadata(rec, _state())
-    record_metadata_langfuse(tmp_path, {"enabled": True, "trace_id": "tr-1"})
     metadata = assemble_parts(tmp_path)[SECTION]
-    # Identity-only, lifecycle-only, and langfuse-only facts all survive.
+    # Identity-only and lifecycle-only facts both survive.
     assert metadata["session"]["image_id"] == "hyperloom:v3"
     assert metadata["session"]["tick_count"] == 37
-    assert metadata["langfuse"]["trace_id"] == "tr-1"
 
 
 def test_the_snapshot_masks_credentials_in_the_launch_env(tmp_path):
@@ -296,7 +276,6 @@ def _collect(recorded=None, **overrides):
         session={"session_id": "sess-1", "code_revision": "abc1234", "pid": 1, "image": "collected:v1"},
         workload={"framework_name": "sglang", "model_class": "moe"},
         model_info={"model_type": "deepseek_v3", "hidden_size": 7168},
-        langfuse={"enabled": False},
         state={},
         recorded=recorded,
     )
@@ -324,7 +303,7 @@ def test_the_projection_masks_credentials_in_the_launch_env():
 
 
 def test_the_projection_supplies_blocks_the_fragment_never_wrote():
-    metadata = _collect(recorded={"langfuse": {"enabled": True}})
+    metadata = _collect(recorded={"session": {"pid": 4242}})
     assert metadata["task_config"]["framework_name"] == "sglang"
     assert metadata["versions"]["framework"] == "sglang"
 

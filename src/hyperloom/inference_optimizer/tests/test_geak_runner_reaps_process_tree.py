@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom_common.proctree import REAP_MARK_ENV, running
-from hyperloom.orchestrator.actions.executors._subprocess_kill import RoundWatch, run_with_session_kill
+from hyperloom.rounds.subprocess_kill import RoundWatch, run_with_session_kill
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="procfs is Linux-only")
 

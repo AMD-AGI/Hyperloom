@@ -6,8 +6,9 @@
 The session writes the document once, as its first act, and reads it back wherever a later run over the same directory,
 or CLOSE's breakdown, needs what that session ran on; the frontier policy it chose is the one field a running session
 rewrites, and a resumed or ``final-only`` leg records the Claw session it runs under
-(:func:`~hyperloom_multibranch.blackboard.knowledge.breakdown.leg_claw_session_id`). Readers go through
-:func:`read_manifest` and writers through :meth:`SessionManifest.write`, so the document has one shape and one owner.
+(:func:`~hyperloom_multibranch.blackboard.knowledge.breakdown.leg_claw_session_id`) and the RSI archive it uses.
+Readers go through :func:`read_manifest` and writers through :meth:`SessionManifest.write`, so the document has one
+shape and one owner.
 """
 
 from __future__ import annotations
@@ -36,7 +37,12 @@ class SessionManifest:
     ``CLAW_SESSION_ID`` at its start, and the one each ``run --resume`` or ``final-only`` leg is given after that
     (:func:`~hyperloom_multibranch.blackboard.knowledge.breakdown.leg_claw_session_id`), so a collector of running
     sessions can tell whose a directory is before CLOSE writes the breakdown; ``None`` for a run Claw did not host and in
-    a manifest an earlier build wrote."""
+    a manifest an earlier build wrote. ``rsi_archive`` is the directory of the RSI archive the session uses, absolute:
+    the one ``HYPERLOOM_RSI_ARCHIVE`` named when it started
+    (:func:`~hyperloom_multibranch.blackboard.rsi.archive.named_archive`), and the one each ``run --resume`` or
+    ``final-only`` leg ran with after that, so that a leg whose environment names none takes this one
+    (:func:`~hyperloom_multibranch.scheduling.session_environment.name_local_storage`); ``None`` in a manifest an
+    earlier build wrote, since no command starts a session or a leg with no archive named."""
 
     code_version: CodeVersion
     rule_pack: dict[str, str]
@@ -48,6 +54,7 @@ class SessionManifest:
     policy_versions: dict[str, str]
     agent_isolation: LaunchIsolation | None = None
     claw_session_id: str | None = None
+    rsi_archive: str | None = None
 
     def write(self, path: Path) -> None:
         """Write the document to ``path``, replacing whatever is there; ``664``, as a later leg of a hosted run, maybe

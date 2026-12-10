@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom.agents.framework.isolation import create_venv
-from hyperloom.orchestrator.enablement.runtime.build_utils import ROCM_CONSTRAINTS_FILE, write_rocm_constraints
+from hyperloom.build_runtime.build_utils import ROCM_CONSTRAINTS_FILE, write_rocm_constraints
 
 _OUTPUT_TAIL_CHARS = 2000
 

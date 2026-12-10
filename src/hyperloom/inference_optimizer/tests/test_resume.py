@@ -11,7 +11,7 @@ import pytest
 
 from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 from hyperloom.orchestrator.loop.coordinator import Coordinator
-from hyperloom.inference_optimizer.cli import preflight_env as cli_preflight_env
+from hyperloom.common.preflight import preflight_env as cli_preflight_env
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 from hyperloom.orchestrator.state.shared_state import SharedState
 
@@ -210,20 +210,21 @@ class TestN23ResumePerSession:
 
     @pytest.fixture(autouse=True)
     def _isolate_env(self, monkeypatch, tmp_path):
-        from hyperloom.inference_optimizer.session import paths as _paths
+        from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR, ENV_USER_DATA_PATH
 
-        monkeypatch.setenv(_paths.ENV_USER_DATA_PATH, str(tmp_path))
-        monkeypatch.delenv(_paths.ENV_CURRENT_SESSION_DIR, raising=False)
+        monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path))
+        monkeypatch.delenv(ENV_CURRENT_SESSION_DIR, raising=False)
 
     def test_resume_does_not_mutate_user_data_path(self, tmp_path):
         from hyperloom.inference_optimizer.session import paths as _paths
+        from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR, ENV_USER_DATA_PATH, workspace_root
 
         sd = _paths.make_session_dir(model_name="Qwen3-32B")
         import os as _os
 
-        assert _os.environ[_paths.ENV_USER_DATA_PATH] == str(tmp_path)
-        assert _os.environ[_paths.ENV_CURRENT_SESSION_DIR] == str(sd)
-        assert _paths.workspace_root() == tmp_path
+        assert _os.environ[ENV_USER_DATA_PATH] == str(tmp_path)
+        assert _os.environ[ENV_CURRENT_SESSION_DIR] == str(sd)
+        assert workspace_root() == tmp_path
         assert tmp_path in sd.parents
 
     def test_resume_from_explicit_path_must_be_under_workspace_root(
@@ -270,7 +271,7 @@ def _installed_env_file(tmp_path, monkeypatch) -> Path:
     return env_file
 
 
-# _load_kernel_agent_env_fallback hard-fails on bad state
+# load_kernel_agent_env_fallback hard-fails on bad state
 
 
 class TestN24KernelAgentEnvHardFail:
@@ -287,7 +288,7 @@ class TestN24KernelAgentEnvHardFail:
 
     def test_aborts_when_no_user_data_path(self, monkeypatch, capsys):
         with pytest.raises(SystemExit) as excinfo:
-            cli_preflight_env._load_kernel_agent_env_fallback()
+            cli_preflight_env.load_kernel_agent_env_fallback()
         assert excinfo.value.code == 2
         err = capsys.readouterr().err
         assert "USER_DATA_PATH" in err
@@ -296,7 +297,7 @@ class TestN24KernelAgentEnvHardFail:
     def test_aborts_when_env_file_missing(self, tmp_path, monkeypatch, capsys):
         env_file = _installed_env_file(tmp_path, monkeypatch)
         with pytest.raises(SystemExit) as excinfo:
-            cli_preflight_env._load_kernel_agent_env_fallback()
+            cli_preflight_env.load_kernel_agent_env_fallback()
         assert excinfo.value.code == 2
         err = capsys.readouterr().err
         assert "install.sh" in err
@@ -316,7 +317,7 @@ class TestN24KernelAgentEnvHardFail:
     ):
         _installed_env_file(tmp_path, monkeypatch).write_text(contents, encoding="utf-8")
         with pytest.raises(SystemExit) as excinfo:
-            cli_preflight_env._load_kernel_agent_env_fallback()
+            cli_preflight_env.load_kernel_agent_env_fallback()
         assert excinfo.value.code == 2
         err = capsys.readouterr().err
         assert "malformed or stale" in err
@@ -327,7 +328,7 @@ class TestN24KernelAgentEnvHardFail:
             "# valid env file\nexport GEAK_CLAUDE_MODEL=file-model\n",
             encoding="utf-8",
         )
-        cli_preflight_env._load_kernel_agent_env_fallback()
+        cli_preflight_env.load_kernel_agent_env_fallback()
         import os as _os
 
         assert _os.environ["GEAK_CLAUDE_MODEL"] == "file-model"
@@ -341,7 +342,7 @@ class TestN24KernelAgentEnvHardFail:
             encoding="utf-8",
         )
         monkeypatch.setenv("GEAK_CLAUDE_MODEL", "shell-model")
-        cli_preflight_env._load_kernel_agent_env_fallback()
+        cli_preflight_env.load_kernel_agent_env_fallback()
         import os as _os
 
         assert _os.environ["GEAK_CLAUDE_MODEL"] == "shell-model"
@@ -366,7 +367,7 @@ class TestN24KernelAgentEnvHardFail:
         import os as _os
 
         try:
-            cli_preflight_env._load_kernel_agent_env_fallback()
+            cli_preflight_env.load_kernel_agent_env_fallback()
             loaded_key = _os.environ.get("ANTHROPIC_API_KEY")
         finally:
             # The loader writes straight into os.environ, which monkeypatch cannot roll back; a leaked credential
@@ -388,7 +389,7 @@ class TestN24KernelAgentEnvHardFail:
         )
         monkeypatch.setenv("KERNEL_AGENT_ENV", str(custom))
         monkeypatch.setenv("USER_DATA_PATH", "/nonexistent/should-not-be-used")
-        outcome = cli_preflight_env._load_kernel_agent_env_fallback()
+        outcome = cli_preflight_env.load_kernel_agent_env_fallback()
 
         assert outcome["detail"]["env_file"] == str(custom)
 

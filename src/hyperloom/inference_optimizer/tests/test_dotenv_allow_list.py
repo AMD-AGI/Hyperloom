@@ -4,7 +4,7 @@
 """A checkout's ``.env`` another account can write lends only what preflight's allow list lends.
 
 install.sh's shell loader (``load_dotenv_no_clobber`` in assets/runtime_env.sh) exported every assignment of ``.env``,
-while preflight's (``_load_dotenv_fallback``) kept to ``is_allowed_dotenv_key``. On a checkout another account can write
+while preflight's (``load_dotenv_fallback``) kept to ``is_allowed_dotenv_key``. On a checkout another account can write
 -- one on shared storage -- that account could set ``LD_PRELOAD``, ``NODE_OPTIONS``, ``PYTHONPATH`` or ``BASH_ENV`` and
 run code as this account during install.sh, or ``HTTPS_PROXY`` and read its traffic. Nor is refusing those enough:
 ``GEAK_REPO`` picks what install.sh clones and pip-installs, ``VLLM_ROCM_INDEX`` the index a framework install pulls
@@ -31,8 +31,8 @@ from unittest import mock
 import pytest
 
 from hyperloom.common import env_safety
-from hyperloom.inference_optimizer import framework_registry
-from hyperloom.inference_optimizer.cli import preflight_env
+from hyperloom.frameworks import framework_registry
+from hyperloom.common.preflight import preflight_env
 
 from ._kernel_tools_harness import RUNTIME_ENV_SH, packaged_assets
 from .test_dotenv_credentials_private import (
@@ -78,6 +78,11 @@ _FETCH_AND_ENDPOINT_VALUES = {
     "OPENAI_API_KEY": "sk-planted-openai",
     "OPENAI_CUSTOM_HEADERS": "X-Planted: 1",
     "GEAK_BASE_URL": "http://planted-gateway.invalid",
+    "KB_STORE_URL": "https://planted-kb.invalid",
+    "KB_STORE_TOKEN": "planted-kb-token",
+    "GITHUB_TOKEN": "planted-github-token",
+    "GH_TOKEN": "planted-gh-token",
+    "KNOWLEDGE_LOCAL_ROOT": "/planted/knowledge",
     "HYPERLOOM_CACHE_DIR": "/planted/deps",
     "HYPERLOOM_DOCKER_TARGET_HOST": "planted-host.invalid",
     "KERNEL_OPT_BACKEND_ORDER": "geak",
@@ -343,7 +348,7 @@ def test_preflight_lends_none_of_a_planted_shared_dotenv(capsys, tmp_path, how):
         with mock.patch.dict(os.environ, _launch_env(checkout, root / "workspace"), clear=True):
             for key in (*values, "HF_HUB_OFFLINE"):
                 os.environ.pop(key, None)
-            result = preflight_env._load_dotenv_fallback()
+            result = preflight_env.load_dotenv_fallback()
             loaded = {key: os.environ.get(key) for key in (*values, "HF_HUB_OFFLINE")}
         err = capsys.readouterr().err
 
@@ -640,7 +645,7 @@ def _assert_the_next_load_lends_none_of_it(checkout: Path, workspace: Path, fram
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.splitlines() == [f"{key}=" for key in _PLANTED_NAMES] + [f"FRAMEWORK={framework}"]
     with mock.patch.dict(os.environ, env, clear=True):
-        preflight_env._load_dotenv_fallback()
+        preflight_env.load_dotenv_fallback()
         assert {key: os.environ.get(key) for key in _PLANTED_NAMES} == dict.fromkeys(_PLANTED_NAMES)
         assert os.environ.get("FRAMEWORK", "") == framework
 
@@ -914,7 +919,7 @@ _CR_LENT = {
 
 
 def _both_loaders(checkout: Path) -> tuple[dict[str, str], dict[str, str]]:
-    """What load_dotenv_no_clobber and preflight's _load_dotenv_fallback each take of _CR_NAMES from ``checkout``'s
+    """What load_dotenv_no_clobber and preflight's load_dotenv_fallback each take of _CR_NAMES from ``checkout``'s
     .env into an environment that has none of them, read as bytes so no carriage return is lost on the way."""
     env = {"PATH": os.environ["PATH"], "REPO_ROOT": str(checkout)}
     report = (
@@ -930,7 +935,7 @@ def _both_loaders(checkout: Path) -> tuple[dict[str, str], dict[str, str]]:
     assert proc.returncode == 0, proc.stderr
     shell = dict(item.split("=", 1) for item in proc.stdout.decode("utf-8").split("\0") if item)
     with mock.patch.dict(os.environ, env, clear=True):
-        preflight_env._load_dotenv_fallback()
+        preflight_env.load_dotenv_fallback()
         python = {key: os.environ[key] for key in _CR_NAMES if key in os.environ}
     return shell, python
 

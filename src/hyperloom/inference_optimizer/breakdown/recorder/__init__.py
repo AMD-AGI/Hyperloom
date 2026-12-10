@@ -45,12 +45,11 @@ from __future__ import annotations
 
 from .assembler import assemble_parts, has_parts
 from .outcome_stage import record_stage_reached
-from .session_metadata import record_metadata_identity, record_metadata_langfuse
+from .session_metadata import record_metadata_identity
 
 __all__ = [
     "assemble_parts",
     "has_parts",
     "record_metadata_identity",
-    "record_metadata_langfuse",
     "record_stage_reached",
 ]

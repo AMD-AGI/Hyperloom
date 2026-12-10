@@ -64,7 +64,8 @@ session path example::
 
 ### Path resolution (do not guess)
 
-`session/paths.py` is the single authority for Hyperloom paths. The launching
+`hyperloom/common/workspace.py` is the single authority for the workspace root and
+the session dir; `session/paths.py` owns the session skeleton and asset paths. The launching
 agent does not need to recreate that logic in shell; it only needs to run
 `install.sh` and read the session dir printed by the CLI. CLI preflight loads
 the generated `kernel-agent.env.sh` (`$KERNEL_AGENT_ENV`) in-process; it carries
@@ -72,8 +73,8 @@ credentials, so it is kept on the container's own disk, never under `$USER_DATA_
 
 | Concept | Env / helper | Meaning |
 |---|---|---|
-| Workspace root | ``$USER_DATA_PATH`` → ``session.paths.workspace_root()`` | Shared ``runtime/`` + ``logs/`` and parent of all sessions |
-| Session dir | ``$INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR`` → ``session.paths.session_dir()`` | Per-run directory containing ``manifest.json`` / ``state.json`` / ``storage/coordinator.db`` |
+| Workspace root | ``$USER_DATA_PATH`` → ``hyperloom.common.workspace.workspace_root()`` | Shared ``runtime/`` + ``logs/`` and parent of all sessions |
+| Session dir | ``$INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR`` → ``hyperloom.common.workspace.session_dir()`` | Per-run directory containing ``manifest.json`` / ``state.json`` / ``storage/coordinator.db`` |
 
 **Launcher rule:** do not hand-build, create, delete, or repair paths
 under ``$USER_DATA_PATH/runtime/``.
@@ -109,7 +110,7 @@ Artefact paths emitted by agents must resolve under the **session dir**;
 PolicyGate enforces that. `source_file` and `framework_source_root` are exempt —
 they name framework source, which lives outside the session dir by construction,
 and where a patch may land is decided when `integrate_patch` applies it.
-`hyperloom.inference_optimizer.framework_paths.resolve_framework_tree` names the tree a
+`hyperloom.frameworks.framework_paths.resolve_framework_tree` names the tree a
 session optimises and `resolve_kernel_search_roots` the trees worth searching;
 `$INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS` (colon-separated) supplements the
 latter and is auto-probed by
@@ -139,7 +140,7 @@ run silently degrades the next `baseline` by 5–30 % (shares VRAM +
 schedules on the same XCD); `current_best` cannot detect this
 pollution after the fact.
 > Inside a running session, the equivalent guard is enforced by
-> `serving/_server_lifecycle.py::reap_orphaned_servers`, which stops the
+> `rounds/serving/server_lifecycle.py::reap_orphaned_servers`, which stops the
 > session's leftover servers on boot, resume and shutdown. IR-1 above is the *outer* gate that
 > fires before the optimizer process exists.
 
@@ -450,8 +451,11 @@ like a reverted patch; once that streak marks the arm dry, the
 local-exploration arm stops dispatching for the cycle.
 
 Every diff lands through `integrate_patch`, with `patch_source` naming where
-it came from. KEEP commits to the live tree so the next candidate stacks on
-top; REVERT does `git reset --hard`. A candidate the tree already holds is not
+it came from. Uncommitted work in the checkout is set aside first, so the
+candidate is measured on `HEAD` plus its own files. KEEP commits exactly those
+files so the next candidate stacks on top, and the uncommitted work goes back
+on top of them; REVERT restores every file the candidate wrote, files it
+created included, and gives the uncommitted work back as it was. A candidate the tree already holds is not
 benchmarked: when every patch in the set reverse-applies cleanly and the round
 changes nothing else, it ends `already_present`, with that evidence on the
 result. Resume skips completed candidates by idempotency key.
@@ -476,7 +480,7 @@ under **Framework Selection** below.
 ## Retired modules and rules (do not re-introduce)
 
 The live runtime uses `protocol/action_surfaces.ACTION_CATALOGUE`,
-`_grid_runner.py`, and the unified specialist-informed `explore` flow. Do not
+`rounds/grid/grid_runner.py`, and the unified specialist-informed `explore` flow. Do not
 recreate the retired `backends` / `params` / `validate_stack` / scoring
 modules, nor the `actions/_meta/*.yaml` catalogue and its ActionRegistry
 loader, nor the `vendor_kernel_config` / `operator_tuning` /
@@ -727,8 +731,7 @@ python3 -m hyperloom optimize \
   --conc 64 \                  # client concurrency — pass the prompt's value; default 64
   --tp 1 --ep 1 \              # parallelism — pass the prompt's TP/EP; defaults 1/1
   --precision bf16 \           # match the checkpoint (bf16 default); use fp8 for an FP8 checkpoint
-  --max-hours 2 \
-  --compare-against-gpu B200   # optional — when set, fetches real InferenceX reference; when unset, target_analysis still runs and writes a 'no_target_gpu_configured' marker JSON
+  --max-hours 2
 ```
 
 **Caller responsibility (post-classify-removal)**: the in-loop `setup` /
@@ -763,11 +766,10 @@ and the operator's stated value is lost:
 | Node power management | `--node-power-management` / `--node-power-limit-w` | Always assertions (MI350 series). Only when the prompt says NPM was enabled or disabled, or a node limit was set, on the BMC; the session refuses to start if `amd-smi node -p` differs. Never set by the session. |
 | Shared NPM node | `--allow-shared-npm-node` | With NPM enabled the session refuses to start unless its visible-device mask covers every GPU on the node. Pass it only when the prompt says to run on part of an NPM node anyway, on every launch and resume; the cards left out are recorded with the session. |
 | Max model len | `--max-model-len` | Optional; auto-derived from ISL+OSL+headroom when omitted. |
-| External reference GPU | `--compare-against-gpu` | `target_analysis` writes `target_analysis/target_baseline.json` for query/status metadata and `competitor_target.json` for both advisory and final-report comparisons. Without a target GPU it writes `reason="no_target_gpu_configured"` and clears the competitor target. AgentX reads accepted `current_best.total_throughput / state.tp` and `current_best.e2e_norm_intvty_p90` at `state.conc`; it does not reread raw results or recipes. Missing targets or axes remain unavailable. This is a cross-system advisory, not proof of identical measurement estimators or deployment, and never changes Objective or KEEP/REVERT. |
-| Target advisory | `--no-target-advisory` | Disable external-target hints in prompts without disabling final-report comparison. `primary_gap` uses the existing latency/throughput categories; the interactivity axis is displayed as interactivity. |
 | Quantization prelude | `--quantize` | Optional. Natural-language quantization request. Runs the quantization-agent once before the loop and rewrites `--model` to the quantized model. See Step 2b. Never runs on a resume. |
 | Env pins | `--extra-env NAME=VALUE` | Repeatable; forward **every** one verbatim as its own flag (do not drop any or fold into the `Environment:` block). The CLI persists them in `state.json` and serializes them into `$INFERENCE_OPTIMIZER_EXTRA_ENV`; a dropped pin is lost silently — e.g. a missing `SGLANG_USE_AITER=0` leaves the explore aiter-MoE filter blind. A `--resume-from` re-exports the persisted set, so re-pass them only to change the set. |
 | Session directory | `--session-dir DIR` | Only when a launcher must know the session path before the run starts. An absolute path below `$USER_DATA_PATH`; the new session is created in exactly that directory instead of `<model>/<UTC_ts>-<rand8>`. The CLI refuses it (exit 2) together with `--resume-from`, which names the directory it resumes. Absent, the directory is generated as before. |
+| Launch-config-only result | `--no-source-changes --no-framework-local-explore --no-static-recon` | Only when the prompt asks for a result that holds nothing but server arguments and environment variables — one that fits a deployment profile, or "no patches". `--no-source-changes` alone gives that result: it skips every integrate round that carries a patch, upstream PR, tuned artifact, rewrite switch, setup command or other runtime, or a setting that names a file under the session directory (`skipped_reason=no_source_changes`; a specialist proposal with such a setting is dropped and an `explore` with such a variant is denied), and it turns off the kernel phase and the PRELUDE replay of the recipe's patches and kernel champions, which never reach that gate (no `--no-kernel` or `--no-warm-replay` needed). The other two only save budget. Specialists, research and enablement still run. Persisted; a `--resume-from` keeps it on. |
 | Operator-defined specialist | `--custom-specialist-prompt-file` + `--custom-specialist-description` | Only when the prompt asks for a specialist with its own focus. Write the operator's focus text verbatim to a file and pass its path (max 16 KiB); the description is one line (max 200 chars) describing it in its own prompt. Pass both or neither. Export `HYPERLOOM_CUSTOM_SPECIALIST_ONLY=1` before launch only when the prompt asks to run that specialist alone. The CLI refuses them (exit 2) together with `--no-framework-agent`, `--research-lane-capacity 0` or `--reset-state`. Persisted in `state.json`; a `--resume-from` keeps the stored definition, so re-pass both only to replace it, or pass `--reset-state` alone to clear it. |
 ### Step 2b — Optional quantization prelude (`--quantize`)
 
@@ -929,10 +931,10 @@ do not continue to `python -m hyperloom optimize`.
 Default configs live here:
 
 ```bash
-src/hyperloom/inference_optimizer/assets/configs/baseline_sglang.yaml
-src/hyperloom/inference_optimizer/assets/configs/baseline_vllm.yaml
-src/hyperloom/inference_optimizer/assets/configs/profile_sglang.yaml
-src/hyperloom/inference_optimizer/assets/configs/profile_vllm.yaml
+src/hyperloom/rounds/configs/baseline_sglang.yaml
+src/hyperloom/rounds/configs/baseline_vllm.yaml
+src/hyperloom/rounds/configs/profile_sglang.yaml
+src/hyperloom/rounds/configs/profile_vllm.yaml
 ```
 
 `benchmark.model` is **fallback only**: the optimizer overrides it at
@@ -1070,8 +1072,8 @@ What this controls:
 - Which framework-specific seed grid the `explore` action falls
   back to when no `params.grid` is supplied. atom and xdit are the
   frameworks with programmatic seeds today
-  (`_default_grid_for_framework` in
-  `src/hyperloom/orchestrator/actions/executors/grid/_grid_base.py` dispatches to
+  (`default_grid_for_framework` in
+  `src/hyperloom/rounds/grid/grid_base.py` dispatches to
   `_atom_default_grid()` / `_xdit_default_grid()`); sglang and vllm continue to rely on
   the orchestration LLM emitting `provenance='default_grid'`
   variants. On those two an `explore` that carries no usable
@@ -1083,7 +1085,7 @@ What this controls:
   rows that are not dicts, or dicts without a `name`, build no
   variant, and a grid that was sent is never replaced by the
   seed grid.
-- Which extra-args env name `_grid_runner` writes
+- Which extra-args env name `rounds/grid/grid_runner.py` writes
   (`EXTRA_VLLM_ARGS` / `EXTRA_SGLANG_ARGS` / `EXTRA_ATOM_ARGS`)
 - Which KB partition orchestration reads for hints
 
@@ -1190,15 +1192,11 @@ and ROCm/TileLang envs (`SGLANG_OPT_USE_MULTI_STREAM_OVERLAP`,
 (`SGLANG_ENABLE_SPEC_V2` / `--speculative-*`) is model-specific — only
 where a draft/MTP path exists, benchmarked with chat-formatted prompts.
 
-### Per-Run Asset Override (advanced)
+### Per-Run Config Override (advanced)
 
-To override shipped configs without editing them, materialize a per-run asset
-root and `export INFERENCE_OPTIMIZER_ASSET_ROOT="$ASSET_ROOT"` (env var, not a
-CLI flag; `asset_root()` raises `AssetRootNotFound` if the dir is missing).
-`mkdir -p "$ASSET_ROOT/assets/configs"`, `ln -sfn` `orchestrator/` from
-`$REPO_ROOT/src/hyperloom/`, then
-copy + edit the relevant `baseline_*.yaml` / `profile_*.yaml`. Reach for this
-only when `_workload_envs.materialize_config_with_envs` defaults don't fit
+To override a shipped baseline config without editing it, copy the relevant
+`baseline_*.yaml`, edit the copy and pass it with `--benchmark-config`. Reach
+for this only when `rounds.workload.workload_envs.materialize_config_with_envs` defaults don't fit
 (e.g. per-yaml `profiler.torch_profiler.enabled`); otherwise `--model` /
 `--gpu-type` overrides are enough.
 
@@ -1501,7 +1499,7 @@ The optimizer should:
   serialised by the lane / GPU lease rather than a policy deny, so
   explore / kernel dispatches keep flowing while analysis refreshes.
   Each analysis also stamps a decode roofline ceiling
-  (`src/hyperloom/inference_optimizer/roofline_ceiling.py`) for the report's
+  (`src/hyperloom/roofline/roofline_ceiling.py`) for the report's
   `## Roofline Comparison` section.
 3. Read the trace analysis from `last_trace_analyze`. It is not requestable:
   the `roofline` of step 2 produces it (with `--no-enable-roofline`, only the

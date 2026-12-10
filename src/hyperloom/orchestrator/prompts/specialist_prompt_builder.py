@@ -20,7 +20,7 @@ from typing import Any
 
 from hyperloom_common.coerce import first_text
 from hyperloom.common.prompt_safety import defang_prompt_structure
-from hyperloom.inference_optimizer.framework_registry import python_package
+from hyperloom.frameworks.framework_registry import python_package
 from .native_server_blocks import carries_timing_lines, native_server_blocks
 from .roofline_evidence_section import roofline_evidence_section
 from .proposal_schemas import (
@@ -32,11 +32,14 @@ from .proposal_schemas import (
 from .specialist_focus import _DOMAIN_FOCUS_TEMPLATES
 from .specialist_prompt_text import (
     IDENTITY_MANDATE_LINES,
+    ENABLEMENT_LAUNCH_CONFIG_ONLY_LINES,
+    KEPT_LAUNCH_CONFIG_ONLY_ROW,
+    KEPT_PROPOSALS_ONLY_ROW,
     ORCHESTRATOR_CHANNEL_LINES,
     PATCH_FIELD_LINES,
     PROPOSAL_SET_RULES,
 )
-from ..measurement.runtime_findings import CORRECTNESS_FIX_MAX_DROP_PCT, CORRECTNESS_FIX_RULES
+from hyperloom.rounds.runtime_findings import CORRECTNESS_FIX_MAX_DROP_PCT, CORRECTNESS_FIX_RULES
 from .bridge_switch_rule import bridge_switch_rule
 
 from ..specialists.domains import domain_for_tag
@@ -120,7 +123,7 @@ _THROUGHPUT_AUTHORING_DOMAINS = frozenset(
 
 def _source_patch_altitude_block(inp: SpecialistPromptInputs) -> list[str]:
     """Where the durable wins are, for a throughput dispatch that may author code."""
-    if not (_authors_patches(inp) and inp.domain.key in _THROUGHPUT_AUTHORING_DOMAINS):
+    if not (_authors_patches(inp) and inp.domain.key in _THROUGHPUT_AUTHORING_DOMAINS) or inp.no_source_changes:
         return []
     return [
         "",
@@ -286,13 +289,15 @@ def _gpu_autonomy_block(inp: SpecialistPromptInputs) -> list[str]:
         + "not a requirement.",
         "",
         "Optional helper: a ``rebench`` convenience runs the gate's own "
-        + "inference_suite round on your leased cards, so you can get numbers "
-        + "directly comparable to the ``integrate_patch`` gate in one call:",
+        + "inference_suite rounds on your leased cards, so you can get numbers "
+        + "directly comparable to the ``integrate_patch`` gate in one call. As "
+        + "the gate does, it discards a first bench and reports the second, "
+        + "measured on the same server:",
         "    python -m hyperloom.orchestrator.specialists.rebench \\",
         "        [--config <point.yaml>] --output ./scratch/rebench " + "[--extra-args '<server args>']",
-        "  It prints a JSON result with ``output_throughput``. It is OPTIONAL "
-        + "— you may instead write your own bench/autotune script. Throughput "
-        + "does NOT have to come from rebench.",
+        "  It prints a JSON result with ``output_throughput`` and takes about "
+        + "two benchmark passes. It is OPTIONAL — you may instead write your own "
+        + "bench/autotune script. Throughput does NOT have to come from rebench.",
     ]
 
 
@@ -377,6 +382,13 @@ def _cross_domain_block(inp: SpecialistPromptInputs) -> list[str]:
     ]
 
 
+def _mandate_kept_row(inp: SpecialistPromptInputs) -> list[str]:
+    """What a ``--no-source-changes`` session keeps, as the dispatch delivers it: patches or proposals only."""
+    if not inp.no_source_changes:
+        return []
+    return [KEPT_LAUNCH_CONFIG_ONLY_ROW if _authors_patches(inp) else KEPT_PROPOSALS_ONLY_ROW]
+
+
 # Section 0 — Mandate (deliverable contract + run status)
 def _section_mandate(inp: SpecialistPromptInputs) -> list[str]:
     """Render §0: deliverable contract, run status, and task-kind brief."""
@@ -400,6 +412,7 @@ def _section_mandate(inp: SpecialistPromptInputs) -> list[str]:
     ]
     if anchor:
         rows.append(f"- anchor: `{anchor}`")
+    rows.extend(_mandate_kept_row(inp))
     rows.extend(_mandate_run_status(inp))
 
     rows.extend(
@@ -450,7 +463,7 @@ def _section_mandate(inp: SpecialistPromptInputs) -> list[str]:
 
 def _mandate_run_status(inp: SpecialistPromptInputs) -> list[str]:
     """Render §0's read-only run status; empty until a baseline or a KEEP threshold exists."""
-    from hyperloom.inference_optimizer.framework_registry import format_primary_metric
+    from hyperloom.frameworks.framework_registry import format_primary_metric
 
     if not (inp.baseline_tput > 0 or inp.keep_threshold_pct > 0):
         return []
@@ -740,9 +753,9 @@ def _section_iron_rules(inp: SpecialistPromptInputs) -> list[str]:
         *integration_rule,
         "3. Only ``specialist_done``, ``send_message``, and ``alert`` are accepted intents; all others are dropped.",
         "4. End with exactly one ``specialist_done`` exit signal.",
-        f"5. Use ``{workspace}/`` for ALL writes. It and ``SESSION_DIR`` are the",
-        "   only directories the dispatcher hands you to write; the source trees",
-        "   are yours to read.",
+        f"5. Use ``{workspace}/`` for ALL writes. It and ``SESSION_DIR`` are the only directories the dispatcher",
+        "   hands you to write; the source trees are yours to read. Keep your own probe scripts, logs and any",
+        "   server you start under ``scratch/`` there: that folder is never part of what you deliver.",
         "6. On tool error or no useful action left, emit",
         "   ``specialist_done{proposal_set=[], summary='<why>'}``.",
         f"7. {BASH_KILL_SAFETY_PREAMBLE}",
@@ -780,6 +793,7 @@ def _section_enablement_playbook(inp: SpecialistPromptInputs) -> list[str]:
     )
     rows = ["## 1b. ENABLEMENT PLAYBOOK", ""]
     rows.extend(mandate.splitlines())
+    rows.extend(ENABLEMENT_LAUNCH_CONFIG_ONLY_LINES if inp.no_source_changes else ())
     acc_cfg = inp.enablement_accepted_config or {}
     acc_envs = {str(k): str(v) for k, v in (acc_cfg.get("extra_envs") or {}).items()}
     acc_args = str(acc_cfg.get("extra_server_args") or "").strip()

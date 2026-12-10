@@ -638,7 +638,9 @@ def _speculative(rig: _Rig, run: str, tmp_path: Path, architecture: str):
     (model / "config.json").write_text(json.dumps({"architectures": [architecture]}), encoding="utf-8")
     config = rig.config(run)
     config = replace(config, server=replace(config.server, model_path=str(model)))
-    launch = replace(rig.launch, argv=(*rig.launch.argv, "--speculative-algo", "EAGLE", "--speculative-num-steps", "3"))
+    launch = replace(
+        rig.launch, argv=(*rig.launch.argv, "--speculative-algorithm", "EAGLE", "--speculative-num-steps", "3")
+    )
     return rig.lifecycle(config, launch=launch)
 
 
