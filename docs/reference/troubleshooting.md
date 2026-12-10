@@ -6,9 +6,9 @@ myst:
 ---
 # Troubleshooting Hyperloom
 
-A consolidated symptom-cause-fix index for the most common Hyperloom failures. If a symptom isn't listed here, check the
-upstream SKILL file for the component you're touching:
-[`inference_optimizer/SKILL.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/inference_optimizer/SKILL.md),
+A consolidated symptom-cause-fix index for the most common Hyperloom failures. If a symptom isn't listed here, check
+the agent instructions for the run, or the reference for the component you're touching:
+[`hyperloom-run/SKILL.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/skills/hyperloom-run/SKILL.md),
 [`kernel-execution-path.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/docs/reference/kernel-execution-path.md).
 
 ```{note}

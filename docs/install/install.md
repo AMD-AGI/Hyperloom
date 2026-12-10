@@ -442,9 +442,7 @@ With that in place, open the repository root in the agent and paste a launch
 prompt, filling in your workload and configuration:
 
 ```text
-@src/hyperloom/inference_optimizer/SKILL.md
-
-Optimize inference for this workload:
+Use the hyperloom-run skill (@src/hyperloom/skills/hyperloom-run/SKILL.md) to run this workload:
 - Model: /path/to/your/model
 - Framework: sglang
 - GPU: MI300X
@@ -452,12 +450,11 @@ Optimize inference for this workload:
 - CONC: 64
 - ISL: 1024
 - OSL: 1024
-- Goal: improve throughput by at least 10%
 - Budget: 24 hours
 
 Requirements:
-1. Report the session ID, log path, PID, and initial health check result.
-2. Read persisted state on requested status checks; report completion or failure. Do not start a watchdog or automatic resume loop.
+1. Report the session directory, log path, PID, and initial health check result.
+2. When the session ends, report its stop reason and final selection.
 ```
 
 ### Docker (source)
