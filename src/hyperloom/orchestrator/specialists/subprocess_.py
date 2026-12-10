@@ -62,9 +62,9 @@ from hyperloom.common.env_safety import RunAsError
 
 from .agent_cli_config import (
     SpecialistAgentUnavailableError,
-    _codex_mcp_config,
-    _codex_provider_resolver_overlay,
-    _write_private_codex_config,
+    codex_mcp_config,
+    codex_provider_resolver_overlay,
+    write_private_codex_config,
 )
 from hyperloom.common.agent_isolation import AgentIsolation
 from .launch_env import (
@@ -591,7 +591,7 @@ class SpecialistSubprocessDispatcher:
                 "install `codex` on $PATH, or install the Codex SDK runtime "
                 "(pip install 'hyperloom-inference_optimizer[llm]')"
             )
-        resolver_env = _codex_provider_resolver_overlay(base_env)
+        resolver_env = codex_provider_resolver_overlay(base_env)
         try:
             provider_config = resolve_codex_provider_config(env=resolver_env)
         except CodexSessionError as exc:
@@ -604,7 +604,7 @@ class SpecialistSubprocessDispatcher:
         effective_source = os.environ.copy()
         effective_source.update(resolver_env)
         effective_source.update(provider_env_additions)
-        mcp_lines, mcp_env_additions = _codex_mcp_config(
+        mcp_lines, mcp_env_additions = codex_mcp_config(
             cfg.mcp_config_path,
             source=effective_source,
             child_env=child_env_before_mcp,
@@ -614,7 +614,7 @@ class SpecialistSubprocessDispatcher:
         env_additions.update(mcp_env_additions)
         codex_home = workspace / ".codex"
         try:
-            _write_private_codex_config(
+            write_private_codex_config(
                 codex_home=codex_home,
                 developer_instructions=system_prompt,
                 mcp_lines=mcp_lines,

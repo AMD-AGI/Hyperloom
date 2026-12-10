@@ -10,28 +10,21 @@ multi-branch specialist alike: the directory behind the served model file where 
 of each file the base launch names with a flag the rule pack lists as naming an auxiliary model
 (``NATIVE_AUX_MODEL_FLAGS``), with the one behind it. A directory that is more than a model's gives the file in it
 alone (:func:`_shown`). A framework the rule pack lists no such flag of gains nothing.
-
-A session that keeps the option list of the server it built keeps it in its directory, which no sandbox shows, so
-:func:`session_reads` names that one file with the models.
 """
 
 from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
 
 from hyperloom.common.confinement import credential_paths
 from hyperloom.common.outside_facts import NATIVE_AUX_MODEL_FLAGS
 from hyperloom.frameworks.framework_registry import native_component
-from hyperloom.frameworks.native_builds import server_options
-from hyperloom.launch.session_base import frozen_base, server_base
 from inference_suite.argv import canonical_flag_name, flag_occurrences
 from inference_suite.frameworks import Framework, ModelFileError, framework_facts
 
-__all__ = ["launch_model_reads", "session_reads"]
+__all__ = ["launch_model_reads"]
 
 log = logging.getLogger(__name__)
 
@@ -49,26 +42,6 @@ def launch_model_reads(framework: str, model_path: str, launch_args: str, sessio
     named = [Path(value) for name, value in flag_occurrences(launch_args) if name in flags and os.path.isabs(value)]
     files = [*_led_to(_served_file(framework, model_path)), *(f for file in named for f in (file, *_led_to(file)))]
     return tuple(dict.fromkeys(_shown(file, session) for file in files))
-
-
-def session_reads(session: Path | None, params: Mapping[str, Any] | None) -> tuple[Path, ...]:
-    """What a specialist whose task has ``params`` reads besides its workspace in the session at ``session``: the
-    model the task names and, for a framework built from its checkout, what the session's frozen base launch names
-    (:func:`launch_model_reads`; nothing without a session or a frozen base) and the option list the session keeps of
-    the server it built. For any other framework the base launch is not read.
-
-    Raises:
-        BaseLaunchMismatch: As :func:`~hyperloom.launch.session_base.frozen_base`.
-    """
-    task = params or {}
-    framework, model_path = str(task.get("framework") or ""), str(task.get("model_path") or "")
-    if native_component(framework) is None:
-        return (Path(model_path),)
-    kept = server_options(session, framework)
-    frozen = None if session is None else frozen_base(session)
-    args = "" if frozen is None else server_base(frozen.launch).args
-    models = launch_model_reads(framework, model_path, args, session)
-    return (Path(model_path), *models, *(() if kept is None else (kept.file,)))
 
 
 def _served_file(framework: str, model_path: str) -> Path | None:

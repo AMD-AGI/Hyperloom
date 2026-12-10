@@ -47,11 +47,6 @@ from hyperloom.common.deadline import Deadline
 from hyperloom.common.agent_isolation import AgentIsolation
 from hyperloom.common.env_safety import RunAsError, redact_secret_values
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
-from hyperloom.inference_optimizer.session.session_paths import (
-    CONTAINER_RECORD_KIND,
-    RESOURCES_RELATIVE_PATH,
-    SPECIALIST_RECORD_KIND,
-)
 from hyperloom_common.fs_utils import (
     append_text_nofollow,
     create_nofollow,
@@ -70,8 +65,7 @@ from .agent_backend import (
     McpEndpoint,
     Wiring,
 )
-from .agent_cli_config import _build_specialist_env as build_specialist_env
-from .agent_cli_config import _codex_mcp_config, _write_private_codex_config
+from .agent_cli_config import codex_mcp_config, write_private_codex_config
 from .launch_env import (
     LaunchPlace,
     PreparedLaunch,
@@ -86,7 +80,13 @@ from .launch_env import (
 from .mcp_config import SPECIALIST_MCP_CONFIG_FILENAME
 from .reap import ExecutionCleanupUnconfirmed, ReapKillUnconfirmed, ReapPolicy, kill_tree_of, reap
 from .reap_watch import PROCESS_LOG_NAME, ReapWatch, cli_alive, newest_activity
-from .resources import ProcessTreeSampler, read_container_cgroup
+from .resources import (
+    CONTAINER_RECORD_KIND,
+    RESOURCES_RELATIVE_PATH,
+    SPECIALIST_RECORD_KIND,
+    ProcessTreeSampler,
+    read_container_cgroup,
+)
 
 log = logging.getLogger(__name__)
 
@@ -106,7 +106,6 @@ __all__ = [
     "LocalAgentRunner",
     "McpEndpoint",
     "RunnerHost",
-    "build_specialist_env",
     "wire_codex_mcp",
 ]
 
@@ -242,7 +241,7 @@ def _strip_mcp_block(text: str) -> str:
 
 def wire_codex_mcp(spec: AgentLaunchSpec, env: dict[str, str], mcp_json: Path) -> None:
     """Append the ``[mcp_servers.*]`` tables to the task's private Codex home and add the private header variables."""
-    lines, additions = _codex_mcp_config(
+    lines, additions = codex_mcp_config(
         str(mcp_json), source=dict(env), child_env=dict(env), protected_env_names=frozenset()
     )
     codex_home = Path(env["CODEX_HOME"])
@@ -252,7 +251,7 @@ def wire_codex_mcp(spec: AgentLaunchSpec, env: dict[str, str], mcp_json: Path) -
         if re.search(rf"^\[mcp_servers\.{re.escape(endpoint.name)}[.\]]", existing, re.MULTILINE):
             raise AgentConfigError(f"Codex config already defines MCP server {endpoint.name!r}")
     block = [_MCP_BLOCK_BEGIN, *lines, _MCP_BLOCK_END]
-    _write_private_codex_config(
+    write_private_codex_config(
         codex_home=codex_home,
         developer_instructions="",
         mcp_lines=[*existing.splitlines(), "", *block],

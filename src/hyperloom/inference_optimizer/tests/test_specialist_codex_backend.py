@@ -29,7 +29,7 @@ AGENT_BACKEND_CODEX = llm_config.AGENT_BACKEND_CODEX
 SpecialistAgentUnavailableError = agent_cli_config.SpecialistAgentUnavailableError
 SpecialistSubprocessConfig = sp.SpecialistSubprocessConfig
 SpecialistSubprocessDispatcher = sp.SpecialistSubprocessDispatcher
-_build_specialist_env = agent_cli_config._build_specialist_env
+build_specialist_env = agent_cli_config.build_specialist_env
 preferred_agent_backend = llm_config.preferred_agent_backend
 
 # Every provider-shape signal ``llm_config`` consults, so a test can pin an exact deployment shape instead of
@@ -770,7 +770,7 @@ def test_specialist_env_drops_the_retired_gateway_key(monkeypatch: pytest.Monkey
     monkeypatch.setenv("LLM_GATEWAY_KEY", "gateway-key-value")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://gateway.invalid/Unified/v1")
 
-    child_env = _build_specialist_env()
+    child_env = build_specialist_env()
 
     assert "LLM_GATEWAY_KEY" not in child_env
 
@@ -1194,7 +1194,7 @@ def test_codex_mcp_env_accepts_identical_benign_existing_value(
         encoding="utf-8",
     )
 
-    lines, additions = agent_cli_config._codex_mcp_config(
+    lines, additions = agent_cli_config.codex_mcp_config(
         str(mcp_path),
         source={"SHARED_BENIGN_SETTING": "same-value"},
         child_env={"SHARED_BENIGN_SETTING": "same-value"},

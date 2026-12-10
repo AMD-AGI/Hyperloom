@@ -472,7 +472,6 @@ ignore_imports =
     hyperloom_multibranch.**.tests.** -> **
     kernelforge.tests.** -> **
     hyperloom_multibranch.blackboard.knowledge.breakdown -> hyperloom.inference_optimizer.breakdown.session_facts
-    hyperloom_multibranch.blackboard.knowledge.breakdown -> hyperloom.inference_optimizer.session.session_paths
     hyperloom_multibranch.scheduling.launch_isolation -> hyperloom.orchestrator.specialists.launch_env
     hyperloom_multibranch.scheduling.local_peers -> hyperloom.orchestrator.specialists.agent_runner
     hyperloom_multibranch.scheduling.local_peers -> hyperloom.orchestrator.specialists.model_dirs

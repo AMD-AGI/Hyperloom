@@ -40,7 +40,7 @@ from hyperloom.common.agent_isolation import AccountIsolation, BwrapIsolation, N
 from hyperloom.common.env_safety import RunAs
 from hyperloom_common.proctree import REAP_MARK_ENV
 from hyperloom.orchestrator.specialists.launch_env import LaunchPlace, prepare_launch
-from hyperloom.orchestrator.specialists.agent_cli_config import _build_specialist_env
+from hyperloom.orchestrator.specialists.agent_cli_config import build_specialist_env
 from hyperloom.orchestrator.specialists.leaf import build_leaf_agents_json
 from hyperloom.orchestrator.specialists.subprocess_ import (
     SpecialistSubprocessConfig,
@@ -63,7 +63,7 @@ def test_a_specialist_s_rebench_resolves_the_session_s_baseline_from_its_environ
 
     monkeypatch.setenv("FRAMEWORK", "vllm")
     monkeypatch.delenv("INFERENCE_OPTIMIZER_BENCHMARK_CONFIG", raising=False)
-    specialist = _build_specialist_env()
+    specialist = build_specialist_env()
 
     with mock.patch.dict(os.environ, specialist, clear=True):
         assert default_baseline_config().name == "baseline_vllm.yaml"
@@ -79,7 +79,7 @@ def test_build_specialist_env_inherits_provider_secrets_by_default(monkeypatch):
     monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", "/tmp/session")
     monkeypatch.setenv("LD_PRELOAD", "/tmp/evil.so")
     monkeypatch.setenv("PATH", "/usr/bin")
-    env = _build_specialist_env()
+    env = build_specialist_env()
     assert env["PATH"] == "/usr/bin"
     assert env["ANTHROPIC_API_KEY"] == "anthropic-api-value"
     assert env["ANTHROPIC_CUSTOM_HEADERS"] == "Ocp-Apim-Subscription-Key: anthropic-api-value"
@@ -100,7 +100,7 @@ def test_build_specialist_env_forwards_hub_settings_but_not_the_hub_token(monkey
     for name, value in hub.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("HF_TOKEN", "hf-token-value")
-    env = _build_specialist_env()
+    env = build_specialist_env()
     assert {name: env.get(name) for name in hub} == hub
     assert "HF_TOKEN" not in env
 
@@ -110,7 +110,7 @@ def test_build_specialist_env_forwards_a_proxy_the_host_sets_only_in_lower_case(
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("https_proxy", "http://proxy.example:3128")
     monkeypatch.setenv("no_proxy", "localhost")
-    env = _build_specialist_env()
+    env = build_specialist_env()
     assert (env.get("https_proxy"), env.get("no_proxy")) == ("http://proxy.example:3128", "localhost")
     assert "HTTPS_PROXY" not in env
 
@@ -120,18 +120,18 @@ def test_build_specialist_env_forwards_the_session_card(monkeypatch):
     from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, publish_card
 
     publish_card(monkeypatch, MI325X_CARD)
-    assert gpu_card.session_card(_build_specialist_env()) == MI325X_CARD
+    assert gpu_card.session_card(build_specialist_env()) == MI325X_CARD
 
 
 def test_build_specialist_env_forwards_the_claude_config_dir(monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/tmp/claude-config")
-    assert _build_specialist_env()["CLAUDE_CONFIG_DIR"] == "/tmp/claude-config"
+    assert build_specialist_env()["CLAUDE_CONFIG_DIR"] == "/tmp/claude-config"
 
 
 def test_build_specialist_env_forwards_the_prompt_cache_ttl(monkeypatch):
     monkeypatch.setenv("CLAUDE_CODE_PROMPT_CACHE_TTL", "1h")
     monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL", "5m")
-    env = _build_specialist_env()
+    env = build_specialist_env()
     assert (env["CLAUDE_CODE_PROMPT_CACHE_TTL"], env["CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL"]) == ("1h", "5m")
 
 
@@ -142,7 +142,7 @@ def test_build_specialist_env_forwards_oauth_token_without_mirroring_it(monkeypa
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
     monkeypatch.setenv(oauth_env, "sk-ant-oat01-fake")
-    env = _build_specialist_env()
+    env = build_specialist_env()
     assert env[oauth_env] == "sk-ant-oat01-fake"
     assert "ANTHROPIC_API_KEY" not in env
     assert "ANTHROPIC_AUTH_TOKEN" not in env
@@ -156,7 +156,7 @@ def test_build_specialist_env_secret_inheritance_can_be_disabled(monkeypatch):
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "aws-secret-value")
     monkeypatch.setenv("AWS_REGION", "us-east-1")
     monkeypatch.setenv("GITHUB_TOKEN", "github-token-value")
-    env = _build_specialist_env()
+    env = build_specialist_env()
     assert "ANTHROPIC_API_KEY" not in env
     assert "ANTHROPIC_CUSTOM_HEADERS" not in env
     assert "AWS_ACCESS_KEY_ID" not in env
@@ -1571,14 +1571,14 @@ def test_a_symlinked_done_file_is_not_read(tmp_path: Path):
 
 
 def test_the_codex_config_is_not_written_through_a_planted_link(tmp_path: Path):
-    from hyperloom.orchestrator.specialists.agent_cli_config import _write_private_codex_config
+    from hyperloom.orchestrator.specialists.agent_cli_config import write_private_codex_config
 
     home = tmp_path / ".codex"
     home.mkdir()
     victim = tmp_path / "victim"
     victim.write_text("keep", encoding="utf-8")
     (home / "config.toml.tmp").symlink_to(victim)
-    _write_private_codex_config(codex_home=home, developer_instructions="d", mcp_lines=[])
+    write_private_codex_config(codex_home=home, developer_instructions="d", mcp_lines=[])
     assert victim.read_text(encoding="utf-8") == "keep"
     assert "developer_instructions" in (home / "config.toml").read_text(encoding="utf-8")
     elsewhere = tmp_path / "elsewhere"
@@ -1586,7 +1586,7 @@ def test_the_codex_config_is_not_written_through_a_planted_link(tmp_path: Path):
     linked = tmp_path / "linked"
     linked.symlink_to(elsewhere)
     with pytest.raises(OSError):
-        _write_private_codex_config(codex_home=linked, developer_instructions="d", mcp_lines=[])
+        write_private_codex_config(codex_home=linked, developer_instructions="d", mcp_lines=[])
 
 
 # ---- review fixes: a demoted child needs the capability to be stopped, its MCP config and its git ----------
@@ -1903,13 +1903,13 @@ def test_the_dsh_home_is_not_written_through_a_link_the_account_left(tmp_path):
     home.parent.mkdir()
     home.symlink_to(victim_dir)
     with pytest.raises(subprocess_.SpecialistAgentUnavailableError):
-        dsh_launch._prepare_home(home, instructions="i", patch="p")
+        dsh_launch.prepare_home(home, instructions="i", patch="p")
     assert (victim_dir / "AGENTS.md").read_text(encoding="utf-8") == "app only"
     assert victim_dir.stat().st_mode & 0o777 == 0o755
     real = tmp_path / "ws2" / ".dsh"
     real.mkdir(parents=True)
     (real / "AGENTS.md").symlink_to(victim_dir / "AGENTS.md")
-    dsh_launch._prepare_home(real, instructions="i", patch="p")
+    dsh_launch.prepare_home(real, instructions="i", patch="p")
     assert (victim_dir / "AGENTS.md").read_text(encoding="utf-8") == "app only"
     assert (real / "AGENTS.md").read_text(encoding="utf-8") == "i"
 

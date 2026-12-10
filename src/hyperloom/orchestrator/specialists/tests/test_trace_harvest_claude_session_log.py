@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from hyperloom.common.env_safety import RunAs
-from hyperloom.orchestrator.specialists.launch_env import SANDBOX_HOME, LaunchPlace, _point_into_sandbox
+from hyperloom.orchestrator.specialists.launch_env import SANDBOX_HOME, LaunchPlace, point_into_sandbox
 from hyperloom.orchestrator.specialists.trace_harvest import harvest_agent_trace
 
 _SESSION_ID = "b5c5d762-e7a2-42d0-846c-6349c6be1fa8"
@@ -139,7 +139,7 @@ def test_a_sandboxed_run_is_booked_from_the_config_dir_its_workspace_holds(
     monkeypatch.setenv("HOME", str(app_home))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(app_home / ".claude"))
     env = {"HOME": str(app_home), "CLAUDE_CONFIG_DIR": str(app_home / ".claude")}
-    _point_into_sandbox(LaunchPlace(workspace), env)
+    point_into_sandbox(LaunchPlace(workspace), env)
     assert env["CLAUDE_CONFIG_DIR"] == str(workspace / ".claude-config")
     _cli_transcript(Path(env["CLAUDE_CONFIG_DIR"]))
 
@@ -157,7 +157,7 @@ def test_a_sandboxed_run_without_a_config_dir_is_booked_from_the_home_its_worksp
     monkeypatch.setenv("HOME", str(app_home))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     env = {"HOME": str(app_home)}
-    _point_into_sandbox(LaunchPlace(workspace), env)
+    point_into_sandbox(LaunchPlace(workspace), env)
     assert env["HOME"] == str(workspace / SANDBOX_HOME)
     _cli_transcript(workspace / SANDBOX_HOME / ".claude")
 

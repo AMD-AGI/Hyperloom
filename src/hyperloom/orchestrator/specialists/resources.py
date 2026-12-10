@@ -9,9 +9,10 @@ Per container: cgroup v2 memory limit, peak, OOM-kill count and CPU limit. Every
 reader returns ``None`` for what it cannot read instead of guessing, and nothing
 here writes anything or signals the processes it observes.
 
-The readings are for a specialist's resource record; their purpose is to size the
-hosted application container and to decide when CPU specialists need a sub-run, so
-a missing reading must stay distinguishable from a zero.
+The readings are for a specialist's resource record, which the agent runner appends
+to :data:`RESOURCES_RELATIVE_PATH`; their purpose is to size the hosted application
+container and to decide when CPU specialists need a sub-run, so a missing reading
+must stay distinguishable from a zero.
 """
 
 from __future__ import annotations
@@ -23,10 +24,20 @@ from pathlib import Path
 from hyperloom_common.proctree import cpu_ticks, descendants, rss_bytes
 
 __all__ = [
+    "CONTAINER_RECORD_KIND",
+    "RESOURCES_RELATIVE_PATH",
+    "SPECIALIST_RECORD_KIND",
     "ContainerSnapshot",
     "ProcessTreeSampler",
     "read_container_cgroup",
 ]
+
+#: ``<sd>/agents/resources.jsonl``, relative to the session directory: the agent runner's resource readings of each
+#: specialist's run and of the container, one JSON object a line.
+RESOURCES_RELATIVE_PATH = Path("agents") / "resources.jsonl"
+#: The ``kind`` of each line in :data:`RESOURCES_RELATIVE_PATH`: one specialist's run, and one reading of the container.
+SPECIALIST_RECORD_KIND = "specialist_resources"
+CONTAINER_RECORD_KIND = "container_resources"
 
 UTF8 = "utf-8"
 

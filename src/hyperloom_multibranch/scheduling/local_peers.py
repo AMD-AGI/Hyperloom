@@ -873,7 +873,7 @@ def specialist_env(workload: Workload, backend: AgentBackend) -> dict[str, str]:
     (``backend.prompt_cache_ttl_env``) and the environment lacks on an InferenceX workload; on an AgentX one, whose
     test outlasts even an hour's cache, the CLI keeps its own default."""
 
-    from hyperloom.orchestrator.specialists.agent_runner import build_specialist_env
+    from hyperloom.orchestrator.specialists.agent_cli_config import build_specialist_env
 
     env = dict(build_specialist_env())
     for name in backend.operator_env:
