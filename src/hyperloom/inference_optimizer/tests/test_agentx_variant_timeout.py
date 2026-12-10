@@ -12,19 +12,19 @@ import yaml
 
 from hyperloom.common.agentx_workload import agentx_warmup_requests
 from hyperloom_common.env import EnvValueError
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import (
+from hyperloom.rounds.grid.grid_runner import (
     GridRecipe,
     GridVariant,
-    _build_variant_yaml,
+    build_variant_yaml,
     variant_conc,
 )
-from hyperloom.orchestrator.actions.executors.grid._grid_base import sync_benchmark_timeout
-from hyperloom.orchestrator.actions.executors.benchmark_config import composed_benchmark_timeout_sec
-from hyperloom.orchestrator.actions.executors._subprocess_kill import (
+from hyperloom.rounds.grid.grid_base import sync_benchmark_timeout
+from hyperloom.rounds.benchmark_config import composed_benchmark_timeout_sec
+from hyperloom.rounds.subprocess_kill import (
     resolve_benchmark_timeouts,
     sync_agentx_phase_wait,
 )
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import LaunchLayer
+from hyperloom.rounds.workload.workload_envs import LaunchLayer
 
 
 @pytest.mark.parametrize("declared", [1800, 2400, 36000])
@@ -137,7 +137,7 @@ def granted_cap(tmp_path, monkeypatch):
             }
         }
         base_yaml.write_text(yaml.safe_dump(config), encoding="utf-8")
-        cfg_path = _build_variant_yaml(
+        cfg_path = build_variant_yaml(
             GridRecipe(base_yaml_path=base_yaml, base=base), variant, output_subdir=tmp_path / f"variant_{nth:02d}"
         )
         return composed_benchmark_timeout_sec(Path(cfg_path))

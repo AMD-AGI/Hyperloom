@@ -10,18 +10,18 @@ from typing import Any
 
 from hyperloom.inference_optimizer.breakdown.stop_reasons import PATCH_RECOVERY_INCOMPLETE_STOP_REASON
 
-from .grid._grid_base import DEFAULT_KEEP_THRESHOLD_PCT
-from .grid._grid_inputs import SessionDirField
+from ...delivery.change import ChangeWindow, Unsettled
+from hyperloom.rounds.grid.grid_base import DEFAULT_KEEP_THRESHOLD_PCT
+from hyperloom.rounds.grid.grid_inputs import SessionDirField
 from .integrate._integrate_apply import ApplyStageMixin
 from ._integrate_attempt import IntegrateAttempt
 from .integrate._integrate_bench import BenchStageMixin
 from .integrate._integrate_build import BuildStageMixin
 from .integrate._integrate_enablement_gate import EnablementGateMixin
 from .integrate._integrate_perf_gate import PerfGateMixin
-from .integrate._integrate_resolve import ResolveStageMixin
+from .integrate._integrate_resolve import ResolveStageMixin, source_change_skip
 from .integrate._integrate_vocabulary import KEEP_STATUSES, RESULT_BENCHED, RESULT_FRAMEWORK_CHANGED, RESULT_GRADED
-from .patching._patch_git import restore_pending_integrate
-from .candidate_builds import CandidateBuilds
+from hyperloom.rounds.candidate_builds import CandidateBuilds
 
 
 log = logging.getLogger(__name__)
@@ -77,24 +77,23 @@ class IntegratePatchExecutor(
         early = await self._stage_resolve(attempt, params, extra)
         if early is not None:
             return early
+        skipped = source_change_skip(attempt, params, self.session_dir)
+        if skipped is not None:
+            return skipped
 
-        # Provision an attempt-scoped runtime AFTER _stage_resolve's guards and BEFORE any patch apply / setup replay.
-        provision_early = await self._stage_provision_attempt_runtime(attempt, params, attempt.specialist_task_id)
-        if provision_early is not None:
-            return provision_early
-
-        # The apply and the gate both mutate the framework tree behind the
-        # operator's auto-stash, and both cross awaits while it is on the stack --
-        # the apply stage writes a KB record on each of its failure verdicts. So
-        # the guard spans both: whichever stage was running, the candidate is
-        # taken back out and the stash handed back, and the stop is re-raised
-        # rather than graded. The attempt records mutation as it happens, even
-        # when a stage cannot return because it was cancelled.
+        # Every stage from here on leaves something behind across an await: a
+        # provisioned runtime, then a framework tree written with the operator's
+        # uncommitted work set aside. A stop in any of them undoes the change
+        # window and is re-raised rather than graded.
         try:
+            # The runtime is provisioned AFTER the Critic gate (in _stage_resolve)
+            # and BEFORE any patch apply / setup replay.
+            provision_early = await self._stage_provision_attempt_runtime(attempt, params, attempt.specialist_task_id)
+            if provision_early is not None:
+                return provision_early
             result = await self._stage_apply(attempt, params, extra)
-            # An apply_only round builds too: it is the candidate's compile check.
-            if result is None or result.get("status") == "applied_no_bench":
-                result = await self._stage_build(attempt) or result
+            if result is None:
+                result = await self._stage_build(attempt)
             if result is None:
                 result = {RESULT_BENCHED: True, **await self._stage_gate(attempt, params)}
         except BaseException:
@@ -106,19 +105,9 @@ class IntegratePatchExecutor(
         return self._finish_attempt(attempt, result)
 
     def _finish_attempt(self, attempt: IntegrateAttempt, result: dict[str, Any]) -> dict[str, Any]:
-        """Discharge the attempt's restore obligations exactly once before returning."""
-        applied_only = result.get("status") == "applied_no_bench"
-        kept = applied_only or result.get("status") in KEEP_STATUSES
-        summary = (
-            restore_pending_integrate(attempt.pending, keep=kept)
-            if attempt.pending
-            else {"failed": [], "artifacts_reverted": []}
-        )
-        if applied_only and attempt.pending and not summary["failed"]:
-            recovery = attempt.pending["recovery"]
-            recovery["phase"] = "applied"
-            if recovery.get("stash_oid"):
-                recovery["phase"] = "applied_with_restored_stash"
+        """Settle the attempt's change window exactly once before returning: accepted for a KEEP, undone otherwise."""
+        kept = result.get("status") in KEEP_STATUSES
+        unsettled = _accept_window(attempt.window) if kept else _undo_window(attempt.window)
         if attempt.merged_patches:
             result["patches_merged"] = attempt.merged_patches
         if attempt.native_build is not None:
@@ -127,7 +116,7 @@ class IntegratePatchExecutor(
         state = attempt.shared_state
         if state is not None:
             state.save(self.session_dir)
-        if summary["failed"]:
+        if unsettled:
             if state is not None and hasattr(state, "set_stop_reason"):
                 # Not environment_fault: the host is fine, the tree this attempt
                 # patched is not, and the report for environment_fault tells the
@@ -138,7 +127,7 @@ class IntegratePatchExecutor(
                 **result,
                 "status": "failed",
                 "error_class": "integrate_restore_incomplete",
-                "recovery_errors": summary["failed"],
+                "recovery_errors": unsettled,
                 RESULT_GRADED: False,
             }
         if kept:
@@ -146,11 +135,28 @@ class IntegratePatchExecutor(
         else:
             result["patches_reverted"] = [str(patch) for patch in attempt.applied]
             if attempt.applied_artifacts:
-                result["artifacts_reverted"] = summary["artifacts_reverted"]
+                result["artifacts_reverted"] = [row["rel_target"] for row in attempt.applied_artifacts]
             root = attempt.attempt_venv_root
             if root:
                 self._gc_attempt_dir(Path(root).parent)
         return result
+
+
+def _accept_window(window: ChangeWindow | None) -> list[str]:
+    """Keep what the attempt wrote; why its window could not be accepted, the window then staying open."""
+    if window is None:
+        return []
+    try:
+        window.accept()
+    except OSError as error:
+        return [str(error)]
+    return []
+
+
+def _undo_window(window: ChangeWindow | None) -> list[str]:
+    """Take back what the attempt wrote; what could not be restored, the window then staying open."""
+    outcome = window.undo() if window is not None else None
+    return list(outcome.errors) if isinstance(outcome, Unsettled) else []
 
 
 __all__ = ["IntegratePatchExecutor"]

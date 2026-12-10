@@ -16,7 +16,6 @@ from inference_suite.telemetry.kv_poll import (
     aggregate_series,
     canonical_label_key,
     parse_prometheus_text,
-    running_requests,
     sample_from_families,
 )
 
@@ -323,11 +322,8 @@ atom:kv_cache_usage_ratio 0.42
 """
 
 
-def test_atom_running_requests_are_read_from_its_own_gauge():
-    families = parse_prometheus_text(ATOM_METRICS)
-
-    assert running_requests(families) == 12.0
-    assert sample_from_families(families).engine == "atom"
+def test_atom_metrics_are_read_as_its_engine():
+    assert sample_from_families(parse_prometheus_text(ATOM_METRICS)).engine == "atom"
 
 
 def test_canonical_label_key_is_order_independent():

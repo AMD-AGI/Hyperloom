@@ -21,9 +21,6 @@ _TEST_DIR_NAMES = frozenset({"tests", "test", "testing"})
 _UNPACKAGED_ASSETS = (
     # Developer-only tooling, meaningless in an installed package.
     "**/.gitignore",
-    # Container image build context: the Dockerfile clones the repo and the scripts hardcode /opt/Hyperloom, so they
-    # are only used from a checkout.
-    "hyperloom/inference_optimizer/assets/quick-start/*",
     # The gemm-tune subpackage's own docs describe the source tree (how to run the tuner from a checkout), not the
     # installed package.
     "kernelforge/workflows/gemm_tune/*.md",

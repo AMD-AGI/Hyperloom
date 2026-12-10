@@ -395,7 +395,6 @@ class ReplayFacts:
     counts: Mapping[str, int | None]
     stopped_by_threshold: bool
     fast_mode: bool
-    request_export: str
     dataset_cache_hit: bool
 
 
@@ -417,7 +416,6 @@ def agentx_result(aggregate: Mapping[str, Any], facts: ReplayFacts) -> AgentxRes
         e2e_norm_intvty={stat: _at(metrics, ("latency", "e2e_norm_intvty", stat)) for stat in _INTVTY_STATS},
         stopped_by_threshold=facts.stopped_by_threshold,
         fast_mode=facts.fast_mode,
-        request_export=facts.request_export,
         dataset_cache_hit=facts.dataset_cache_hit,
     )
 
@@ -529,7 +527,6 @@ def _result(agentx_round: AgentxRound, layout: RunLayout) -> AgentxResult | Stop
         counts=counts,
         stopped_by_threshold=_client_logged(layout, THRESHOLD_STOP_MARKER),
         fast_mode=_workload(agentx_round.config).client_env[AGENTX_FAST_MODE_ENV] != "0",
-        request_export=layout.aiperf_request_export.relative_to(layout.root).as_posix(),
         dataset_cache_hit=_client_logged(layout, _CACHE_HIT_MARKER),
     )
     try:

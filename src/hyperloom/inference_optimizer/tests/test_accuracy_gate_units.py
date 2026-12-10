@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Unit tests for ``actions.executors._accuracy_gate``."""
+"""Unit tests for ``hyperloom.rounds.accuracy_gate``."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from hyperloom.common.gain_math import (
     accuracy_passed,
 )
 from hyperloom.measure.tests.run_dirs import write_scriptable_run_dir
-from hyperloom.orchestrator.actions.executors import _accuracy_gate as ag
+from hyperloom.rounds import accuracy_gate as ag
 from hyperloom.orchestrator.kernel import integrate_accuracy as integrate_accuracy
 
 

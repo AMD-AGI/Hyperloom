@@ -168,7 +168,7 @@ def test_a_lead_names_its_script_what_it_was_written_for_and_that_it_was_not_mea
         "not measured here"
     )
     assert ", gpu mi300x (here mi355x), framework sglang (here vllm)," in other.describe()
-    assert other.render().startswith("- InferenceX dsr1-fp8-mi300x-sglang-mtp")
+    assert other.describe().startswith("InferenceX dsr1-fp8-mi300x-sglang-mtp")
 
 
 def test_no_lead_without_an_entry_for_the_model_and_an_unreadable_matrix_is_left_out(

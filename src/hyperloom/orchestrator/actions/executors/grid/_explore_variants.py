@@ -10,14 +10,14 @@ from typing import Any
 from hyperloom_common.coerce import to_str_list
 
 from ....state.explore_ledger import variant_knobs
-from ....state.failure_evidence import (
+from hyperloom.rounds.failure_evidence import (
     UNMEASURED_OUTCOMES,
     FAILURE_STAGE_DECISION,
     classify_failure_attribution,
     make_failure_id,
 )
 from .._proposal_identity import controls_of
-from ._grid_base import GridVariant, importable_overlay_dir
+from hyperloom.rounds.grid.grid_base import GridVariant, importable_overlay_dir
 
 
 # Audit/provenance metadata stashed on a GridVariant that must survive being rebuilt into a derived variant.

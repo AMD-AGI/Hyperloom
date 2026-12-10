@@ -20,8 +20,8 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from hyperloom.measure.tests.run_dirs import write_run_dir
-from hyperloom.orchestrator.actions.executors import VariantResult, variant_slot
-from hyperloom.orchestrator.actions.executors._suite.rounds import _next_run_dir
+from hyperloom.rounds.grid.grid_base import VariantResult, variant_slot
+from hyperloom.rounds.suite.rounds import _next_run_dir
 from inference_suite.contracts import ReadyStamp, RunLayout
 
 T0 = 5_000.0

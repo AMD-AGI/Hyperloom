@@ -62,8 +62,8 @@ from hyperloom_multibranch.blackboard.rsi.playbook import (
     drawn_challenger,
     session_playbook,
 )
-from hyperloom_multibranch.blackboard.rsi.archive import longest_root_test_seconds
-from hyperloom_multibranch.blackboard.rsi.session import FRONTIER_LOG, archived_history
+from hyperloom_multibranch.blackboard.rsi.archive import longest_root_test_seconds, named_archive
+from hyperloom_multibranch.blackboard.rsi.session import archived_history
 from hyperloom_multibranch.scheduling.agent_map import SharedMap
 from hyperloom_multibranch.scheduling.agent_plans import (
     AGENT_SOURCES_UNREAD,
@@ -494,13 +494,13 @@ class Session:
     def _write_leg_manifest(self, manifest: SessionManifest) -> None:
         """Write ``manifest`` for the leg this process runs over the session, a ``run --resume`` or a ``final-only``,
         naming the Claw session that leg runs under (:func:`leg_claw_session_id`), the recorded one when it is given
-        none. A leg that relabels the session, a ``final-only`` over a closed one included, logs the old and the new
-        id."""
+        none, and the RSI archive the leg uses (:func:`named_archive`). A leg that relabels the session, a
+        ``final-only`` over a closed one included, logs the old and the new id."""
 
         claw = leg_claw_session_id(manifest.claw_session_id, os.environ)
         if claw != manifest.claw_session_id:
             logger.info("the session's Claw session id changes from %s to %s", manifest.claw_session_id, claw)
-        replace(manifest, claw_session_id=claw).write(self._layout.manifest)
+        replace(manifest, claw_session_id=claw, rsi_archive=named_archive(os.environ)).write(self._layout.manifest)
 
     async def _run_and_close(
         self, work: Awaitable[SessionOutcome], ending: SessionOutcome, budget: SessionBudget, hard_stop: HardStop
@@ -970,9 +970,8 @@ class Session:
         }
 
     def _scoring(self) -> FrontierScoring:
-        log = self._layout.reports / FRONTIER_LOG
         rule = self._play.stop_rule if self._play is not None else None
-        return FrontierScoring(self._blackboard, self._policy, self._history, log, rule)
+        return FrontierScoring(self._blackboard, self._policy, self._history, rule)
 
     def _explorer(self) -> Explorer:
         scoring = self._scoring()
@@ -1110,6 +1109,7 @@ class Session:
             policy_versions=self._policy_versions(),
             agent_isolation=self._agent_isolation,
             claw_session_id=claw_session_id(os.environ),
+            rsi_archive=named_archive(os.environ),
         ).write(self._layout.manifest)
 
 

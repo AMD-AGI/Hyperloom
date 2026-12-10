@@ -10,7 +10,7 @@ import pytest
 from inference_suite.contracts import FailedStep
 
 from hyperloom.inference_optimizer.breakdown.stop_reasons import HOST_GPUS_UNAVAILABLE
-from hyperloom.orchestrator.actions.executors._failed_step import failed_step_error_class
+from hyperloom.rounds.failed_step import failed_step_error_class
 from hyperloom.orchestrator.phases import machine_state as phase_state
 from hyperloom.orchestrator.state.task_registry import Task
 

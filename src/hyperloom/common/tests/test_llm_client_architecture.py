@@ -61,7 +61,6 @@ _SCAN_ROOTS: tuple[str, ...] = (
     "scripts",
     "docs",
     "examples",
-    "OOB",  # optional component; not always present in a clone
 )
 
 # Directory names that never hold first-party sources: build output, caches, and third-party checkouts an operator may

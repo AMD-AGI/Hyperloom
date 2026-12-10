@@ -164,10 +164,18 @@ search in one command and a `kill` of the PIDs it printed in the next is not
 seen. The denial names what to run instead: `python -m kernelforge.utils.session_kill
 '<pattern>'` signals the processes carrying the calling session's mark whose
 command line matches, and never the shell or the agent CLI that ran it; a
-`kill` of a named PID is left alone. The Implementer's prompt states the same
-rule only on a provider that both marks its sessions and runs the hooks, which
-today is Claude: a Codex session carries no mark and no hook, is told nothing
-about either, and its kills are not checked. The Claude CLI is also handed its
+`kill` of a named PID is left alone. A Codex session runs none of those hooks,
+so its backend has Codex itself start the same check before every command and
+starts no session until Codex reports that check as trusted; a check that fails
+to run refuses the command it was shown. A Codex session also runs without
+terminal sessions: an interactive shell takes its commands as keystrokes, which
+no check is shown, so a command's input is closed and a program that waits for
+typed input ends at once. Every Codex session carries a mark as a Claude one
+does, and what it left running ends with it. The Implementer's prompt states
+the rule only on a provider that both marks its sessions and refuses such a
+kill, which is Claude and Codex: a DeepSeek Harness session carries no mark, is
+told nothing, and its kills are not checked, which `--lanes` above 1 warns
+about at startup. The Claude CLI is also handed its
 system prompt in a private file rather than as an argument, so the driver and
 tool names in the prompt are not on a command line for another session's
 pattern to match.

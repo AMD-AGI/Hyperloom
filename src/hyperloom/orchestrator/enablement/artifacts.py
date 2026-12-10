@@ -57,6 +57,11 @@ def _archive_copy(archive: RoundArchive, role: str, src: Path, dest: Path, *, ch
     archive.record(role, dest)
 
 
+def archived_patch(session_dir: str | Path, task_id: str, patch: str | Path) -> Path:
+    """Where round ``task_id`` archives the patch it applied from ``patch``."""
+    return enablement_round_dir(Path(session_dir), task_id) / _PATCHES_DIR / Path(patch).name
+
+
 def _artifact_archive_name(idx: int, target: str) -> str:
     """Archive filename for the ``idx``-th artifact a round installed.
 
@@ -111,7 +116,7 @@ def snapshot_round(session_dir: str | Path, res: dict[str, Any]) -> RoundArchive
     copied: set[str] = set()
     for applied in res.get("patches_applied") or []:
         src = Path(str(applied))
-        _archive_copy(archive, ROLE_PATCH, src, round_dir / _PATCHES_DIR / src.name, child_written=True)
+        _archive_copy(archive, ROLE_PATCH, src, archived_patch(root, task_id, src), child_written=True)
         # Marked seen even when refused, so the sweep below does not retry it.
         copied.add(src.name)
 
@@ -155,4 +160,4 @@ def snapshot_round(session_dir: str | Path, res: dict[str, Any]) -> RoundArchive
     return archive
 
 
-__all__ = ["snapshot_round"]
+__all__ = ["archived_patch", "snapshot_round"]

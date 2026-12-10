@@ -56,8 +56,7 @@ jobs:
       - name: Install documentation dependencies
         run: |
           pip install --upgrade pip
-          # Match Read the Docs: the lockfile pins Sphinx 8.x. The short
-          # docs/requirements.txt cap is for local installs only.
+          # Match Read the Docs: the lockfile pins Sphinx 8.x.
           pip install -r docs/sphinx/requirements.txt
 
       # scripts/check_cli_references.py runs in pr-hygiene.yml, which has no

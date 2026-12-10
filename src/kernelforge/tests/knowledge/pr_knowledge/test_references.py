@@ -37,7 +37,6 @@ from kernelforge.knowledge.pr_knowledge.references import (
     sanitize,
     save_snapshot,
     write_index,
-    write_provenance,
 )
 from kernelforge.knowledge.pr_knowledge.search import PRLifecycle, PRReference, PRState
 from kernelforge.knowledge.pr_knowledge.context import (
@@ -1211,11 +1210,3 @@ def test_only_existing_source_files_become_path_queries(tmp_path):
     )
 
     assert client.path_queries == ["kernels/real.py"]
-
-
-def test_provenance_is_a_sidecar_not_a_manifest_field(tmp_path):
-    """Adding a key to the best manifest makes a resumed campaign raise."""
-    path = write_provenance(str(tmp_path), {"winning_iteration": 7, "prs": [959]})
-
-    assert path.name == "provenance.json"
-    assert json.loads(path.read_text())["prs"] == [959]

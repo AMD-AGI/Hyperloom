@@ -19,10 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
-## Third-Party Tools and Agents
-
-Hyperloom uses the Cursor, Visual Studio, and Claude Code agents. These tools
-are governed by their own separate license terms and are not covered by the
-MIT license above. Users are responsible for reviewing and complying with the
-individual licenses for each of those tools.

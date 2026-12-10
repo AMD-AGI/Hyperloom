@@ -59,21 +59,6 @@ def test_prompt_names_the_active_framework():
     assert "custom" in _focus_text("custom")
 
 
-# reference document
-
-
-def _reference_path() -> Path:
-    """Return the bundled rewrite-pattern reference path."""
-    from hyperloom.inference_optimizer.session.paths import asset_root
-
-    return asset_root() / "references" / "framework_rewrite_patterns.md"
-
-
-def test_reference_document_is_bundled():
-    """The long-form taxonomy ships so a specialist can read past the summary."""
-    assert _reference_path().is_file()
-
-
 # phase routing
 
 
@@ -365,7 +350,7 @@ def test_scriptable_dispatch_without_evidence_says_how_to_look(tmp_path):
 
 def test_publishing_never_overrides_an_operator_value(monkeypatch, tmp_path):
     """An explicitly exported checkout wins; Hyperloom only fills a gap."""
-    from hyperloom.orchestrator.actions.executors.workload._framework_runtime import (
+    from hyperloom.rounds.workload.framework_runtime import (
         _publish_scriptable_repo_root,
     )
 
@@ -382,7 +367,7 @@ def test_publishing_never_overrides_an_operator_value(monkeypatch, tmp_path):
 
 def test_publishing_ignores_blank_input(monkeypatch):
     """A blank path would make the allowlist claim a root that does not exist."""
-    from hyperloom.orchestrator.actions.executors.workload._framework_runtime import (
+    from hyperloom.rounds.workload.framework_runtime import (
         _publish_scriptable_repo_root,
     )
 

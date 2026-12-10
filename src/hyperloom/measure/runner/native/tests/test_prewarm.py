@@ -28,7 +28,7 @@ from hyperloom.measure.runner.native.isolated import ISOLATION_UID, JOB_FILE, Is
 from hyperloom.measure.runner.native.prewarm import PrewarmError, isolated_builder
 from hyperloom.measure.runner.native.tests import _aiter_standin as standin
 from hyperloom.measure.runner.native.tests._bwrap_compile import bwrap_compile_isolation
-from hyperloom.orchestrator.actions.executors._aiter_jit import (
+from hyperloom.rounds.aiter_jit import (
     AITER_PREWARM_MANIFEST,
     read_prewarm_manifest,
     tuned_tables_sha256,
