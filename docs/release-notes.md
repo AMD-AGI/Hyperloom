@@ -22,6 +22,15 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **`hyperloom optimize` is removed; sessions are started with `hyperloom run`.** **Breaking:** `hyperloom
+  optimize`, `hyperloom recover` and `hyperloom session breakdown|events|state` are unknown commands, which print
+  the `hyperloom` usage and exit 2, and a session directory `hyperloom optimize` wrote is read by nothing. A session
+  is a multi-branch session: `hyperloom run` opens one branch, `hyperloom-multibranch run` four, and
+  `hyperloom run --resume` and `hyperloom final-only` continue or finish one that stopped before FINAL. Of the 87
+  flags of `hyperloom optimize`, 19 keep their name, 9 are given another way, and the rest are gone; a session
+  no longer quantizes its model (run `hyperloom quantize` first) and has no kernel phase. It ends with
+  `MB-reports/MB-report.json` and exit codes 0 to 3. See
+  [Upgrade](reference/upgrade.md#required-hyperloom-optimize-is-removed-sessions-are-started-with-hyperloom-run).
 - **A multi-branch breakdown says how the session ended, in the
   single-lineage shape.** `MB-reports/session_breakdown.json` gains
   `outcome`: `stop_reason`, `status`, `stage_reached` (the furthest of
