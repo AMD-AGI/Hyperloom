@@ -29,10 +29,11 @@ def _skill(root: Path, body: str) -> None:
 
 
 def test_resolvable_references_pass(root: Path) -> None:
-    (root / "src" / "hyperloom_kb").mkdir(parents=True)
-    (root / "src" / "hyperloom_kb" / "__main__.py").write_text(
-        'if __name__ == "__main__":\n    main()\n', encoding="utf-8"
-    )
+    for package in ("hyperloom_kb", "hyperloom_multibranch"):
+        (root / "src" / package).mkdir(parents=True)
+        (root / "src" / package / "__main__.py").write_text(
+            'if __name__ == "__main__":\n    main()\n', encoding="utf-8"
+        )
     _skill(
         root,
         "python3 -m hyperloom optimize --model m\n"
@@ -41,6 +42,7 @@ def test_resolvable_references_pass(root: Path) -> None:
         "python -m hyperloom.agents.example.runtime.cli prepare --request r\n"
         '"$PYTHON" -m pip install x\n'
         "python3 -m hyperloom_kb --host 0.0.0.0 --port 8787\n"
+        'python3 -m hyperloom_multibranch review show --session "$S"\n'
         "python3 -m atom.entrypoints.openai_server --help\n"
         'python3 "$REPO_ROOT/src/hyperloom/tool.py" x\n'
         "run `python -m hyperloom <command>` for help\n"

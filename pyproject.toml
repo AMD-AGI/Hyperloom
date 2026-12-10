@@ -214,6 +214,10 @@ exclude = [
 ".cursor/skills/hyperloom-setup" = [
     "src/hyperloom/skills/hyperloom-setup/SKILL.md",
 ]
+# How an agent launches and watches a hyperloom run session; the setup and demo skills load it by name.
+".agents/skills/hyperloom-run" = ["src/hyperloom/skills/hyperloom-run/SKILL.md"]
+".claude/skills/hyperloom-run" = ["src/hyperloom/skills/hyperloom-run/SKILL.md"]
+".cursor/skills/hyperloom-run" = ["src/hyperloom/skills/hyperloom-run/SKILL.md"]
 # Operates any Experience KB service with the hyperloom-kb CLI: labels, restores, exclusions.
 ".agents/skills/hyperloom-kb" = ["src/hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
 ".claude/skills/hyperloom-kb" = ["src/hyperloom_kb/skills/hyperloom-kb/SKILL.md"]

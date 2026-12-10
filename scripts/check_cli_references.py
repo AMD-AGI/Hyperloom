@@ -6,8 +6,8 @@
 SKILL.md files, agent action docs under ``src/hyperloom/**/actions/``, orchestrator prompts and the
 optimizer references are read by LLM agents, which run the commands in them verbatim. A renamed module
 there fails only at runtime, inside an agent turn. Every ``<python> -m <module>`` must be a
-hyperloom/kernelforge/hyperloom_kb module in the source tree with a ``__main__`` entry (``hyperloom``
-itself with a known command) or an allowed external/framework module prefix, and every
+hyperloom/kernelforge/hyperloom_kb/hyperloom_multibranch module in the source tree with a ``__main__``
+entry (``hyperloom`` itself with a known command) or an allowed external/framework module prefix, and every
 ``src/<package>/...py`` script path must exist. General ``docs/`` pages and ``*.sh`` comments are out
 of scope; see ``docs/reference/upgrade.md`` for launchers and second-tier entry points.
 
@@ -43,7 +43,7 @@ _EXTERNAL_MODULES = frozenset({"pip"})
 _EXTERNAL_MODULE_PREFIXES = ("atom.entrypoints.",)
 # Removed entry points still cited in upstream skill docs until those files are updated.
 _LEGACY_MODULES = frozenset({"hyperloom.inference_optimizer.cli"})
-_RUNNABLE_TOP_LEVEL = frozenset({"hyperloom", "kernelforge", "hyperloom_kb"})
+_RUNNABLE_TOP_LEVEL = frozenset({"hyperloom", "kernelforge", "hyperloom_kb", "hyperloom_multibranch"})
 _SKIPPED_TOP_DIRS = frozenset({".git", ".venv", "build", "node_modules"})
 
 
