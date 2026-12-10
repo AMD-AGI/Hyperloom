@@ -35,7 +35,7 @@ from hyperloom.orchestrator.actions.executors.profile import (
     _sanitize_profile_server_args,
     _trace_files_for_dir,
 )
-from hyperloom.orchestrator.trace_analysis._trace_rank import trace_rank as _trace_rank
+from hyperloom.trace_analysis._trace_rank import trace_rank as _trace_rank
 from inference_suite.contracts import RunLayout
 from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 from hyperloom.orchestrator.loop.coordinator import Coordinator
@@ -848,8 +848,8 @@ def test_trace_certificate_stays_out_of_the_resolver_namespace(tmp_path):
     size fallback over a small trace.
     """
     from hyperloom.orchestrator.actions.executors.profile import _write_trace_certificate
-    from hyperloom.orchestrator.trace_analysis._trace_inputs import discover_trace_inputs
-    from hyperloom.orchestrator.trace_analysis._trace_reader import _trace_candidates
+    from hyperloom.trace_analysis._trace_inputs import discover_trace_inputs
+    from hyperloom.trace_analysis._trace_reader import _trace_candidates
 
     # A lone unranked trace: the certificate must not become a second candidate beside it.
     single = tmp_path / "single" / "torch_trace"

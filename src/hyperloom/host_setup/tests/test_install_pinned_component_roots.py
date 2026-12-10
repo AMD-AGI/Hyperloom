@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.orchestrator.trace_analysis.tracelens.report import TRACELENS_REPORT_ENV, report_enabled
+from hyperloom.trace_analysis.tracelens.report import TRACELENS_REPORT_ENV, report_enabled
 
 from .kernel_tools_harness import KERNEL_TOOLS_SH, install_sh_function, sourceable_kernel_tools
 

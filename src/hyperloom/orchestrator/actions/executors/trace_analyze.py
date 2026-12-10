@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The trace_analyze handler: the digest of a profile's trace (:mod:`hyperloom.orchestrator.trace_analysis.hl_trace.digest`) and
+"""The trace_analyze handler: the digest of a profile's trace (:mod:`hyperloom.trace_analysis.hl_trace.digest`) and
 the kernel candidates and roofline the kernel lane reads from it.
 
 Beside the digest's files it writes ``kernel_candidates.json``, one row per op row of every phase ranked by its share of
@@ -25,16 +25,16 @@ from typing import Any
 import yaml
 
 from hyperloom.common.benchmark_config import read_benchmark_point
-from hyperloom.orchestrator.trace_analysis.hl_trace.digest import (
+from hyperloom.trace_analysis.hl_trace.digest import (
     DigestFiles,
     TraceDigest,
     TraceInputError,
     analyse,
     write_digest,
 )
-from hyperloom.orchestrator.trace_analysis.hl_trace.ops import OpRow
-from hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix import CONC_KEY, ISL_KEY, OSL_KEY, Workload
-from hyperloom.orchestrator.trace_analysis.tracelens.report import (
+from hyperloom.trace_analysis.hl_trace.ops import OpRow
+from hyperloom.trace_analysis.hl_trace.phase_mix import CONC_KEY, ISL_KEY, OSL_KEY, Workload
+from hyperloom.trace_analysis.tracelens.report import (
     ReportRequest,
     report_enabled,
     session_route,

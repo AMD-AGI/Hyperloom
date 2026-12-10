@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.measure.second_tracer import CHECK_FILE, MODULE_SHARES_FILE, OUTPUT_DIR
-from hyperloom.orchestrator.trace_analysis.hl_trace.tests import final_probe as probe
+from hyperloom.trace_analysis.hl_trace.tests import final_probe as probe
 from hyperloom_multibranch.toolbox.tools import ToolRequest, trace_tool
 from hyperloom_multibranch.toolbox.tools import trace as report
 from hyperloom_multibranch.toolbox.tools.op_shares import MODULE_SHARES_KEY

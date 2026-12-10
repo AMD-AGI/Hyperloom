@@ -13,7 +13,7 @@ from typing import Any
 
 import yaml
 
-from hyperloom.orchestrator.trace_analysis._capture_shapes import is_capture_fragment
+from hyperloom.trace_analysis import is_capture_fragment
 from hyperloom_common.io import atomic_write_json, safe_size
 from hyperloom.common.profile_args import sanitize_profile_server_args as _sanitize_profile_server_args
 from hyperloom_common.timeutil import now_iso
@@ -226,7 +226,7 @@ def _write_trace_certificate(trace_dir: Path, validate: dict[str, Any]) -> str:
 
 def _certify_trace_dir(trace_dir: Path, trace_input: Path, framework: str) -> dict[str, Any]:
     """Run the capture-time self-certification probe over the trace the analysis will read."""
-    from hyperloom.orchestrator.trace_analysis import trace_selfcert
+    from hyperloom.trace_analysis import trace_selfcert
 
     return trace_selfcert.certify_trace_dir(
         trace_dir, trace_input, framework=framework or trace_selfcert.read_framework(trace_dir)

@@ -145,7 +145,7 @@ class _RooflineStateMixin:
             attach_perfmodel_breakdown,
             build_roofline_snapshot,
         )
-        from hyperloom.orchestrator.trace_analysis.hl_trace.digest import workload_summary
+        from hyperloom.trace_analysis.hl_trace.digest import workload_summary
 
         latest = self.last_trace_analyze
         snapshot_id = latest["roofline_snapshot_id"]
