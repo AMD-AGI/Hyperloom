@@ -280,6 +280,90 @@ def test_a_per_slot_context_too_short_for_any_completion_budget_is_refused(stage
 
 
 @pytest.mark.parametrize(
+    ("extra_args", "expected_context"),
+    [
+        (
+            (
+                LaunchArg("-c", ("32768",), LayerSource.BASE),
+                LaunchArg("-np", ("8",), LayerSource.BASE),
+                LaunchArg("-kvu", (), LayerSource.BASE),
+            ),
+            32768,
+        ),
+        (
+            (
+                LaunchArg("-c", ("32768",), LayerSource.BASE),
+                LaunchArg("-np", ("8",), LayerSource.BASE),
+                LaunchArg("--kv-unified", (), LayerSource.BASE),
+            ),
+            32768,
+        ),
+        (
+            (
+                LaunchArg("-c", ("32768",), LayerSource.BASE),
+                LaunchArg("-np", ("8",), LayerSource.BASE),
+                LaunchArg("-kvu", (), LayerSource.BASE),
+                LaunchArg("-no-kvu", (), LayerSource.CANDIDATE),
+            ),
+            4096,
+        ),
+        (
+            (
+                LaunchArg("-c", ("32768",), LayerSource.BASE),
+                LaunchArg("-np", ("8",), LayerSource.BASE),
+                LaunchArg("--no-kv-unified", (), LayerSource.BASE),
+                LaunchArg("--kv-unified", (), LayerSource.CANDIDATE),
+            ),
+            32768,
+        ),
+        (
+            (
+                LaunchArg("-c", ("65536",), LayerSource.BASE),
+                LaunchArg("--kv-unified-per-slot", ("4096",), LayerSource.BASE),
+            ),
+            4096,
+        ),
+        (
+            (
+                LaunchArg("-c", ("32768",), LayerSource.BASE),
+                LaunchArg("-np", ("8",), LayerSource.BASE),
+                LaunchArg("-kvu", (), LayerSource.BASE),
+                LaunchArg("--kv-unified-per-slot", ("8192",), LayerSource.CANDIDATE),
+            ),
+            8192,
+        ),
+        (
+            (
+                LaunchArg("-c", ("32768",), LayerSource.BASE),
+                LaunchArg("-np", ("16",), LayerSource.BASE),
+                LaunchArg("--kv-unified-per-slot", ("8192",), LayerSource.CANDIDATE),
+            ),
+            2048,
+        ),
+    ],
+)
+def test_llamacpp_kv_unified_and_per_slot_cap_control_served_context(tmp_path, extra_args, expected_context):
+    launch = _llamacpp_launch(tmp_path, *extra_args)
+
+    assert served_context(launch, tmp_path / "gguf") == expected_context
+
+
+def test_llamacpp_kvu_preserves_full_context_budget_in_plan_eval(staged, tmp_path):
+    launch = _llamacpp_launch(
+        tmp_path,
+        LaunchArg("-c", ("32768",), LayerSource.BASE),
+        LaunchArg("-np", ("8",), LayerSource.BASE),
+        LaunchArg("-kvu", (), LayerSource.BASE),
+    )
+    config = replace(_accuracy_round(), server=replace(_accuracy_round().server, model_path=str(tmp_path / "gguf")))
+
+    plan = plan_eval(config, launch, staged, RunLayout(tmp_path / "run_kvu"))
+
+    assert isinstance(plan, EvalPlan), plan
+    assert (plan.definition.max_length, plan.definition.max_tokens_cap, plan.request.max_tokens) == (32768, 4096, 4096)
+
+
+@pytest.mark.parametrize(
     "framework, flag",
     [(Framework.SGLANG, "--context-length"), (Framework.VLLM, "--max-model-len"), (Framework.ATOM, "--max-model-len")],
 )

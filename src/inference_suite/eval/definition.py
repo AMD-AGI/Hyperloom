@@ -119,8 +119,9 @@ def served_context(launch: Launch, model_dir: Path | None) -> int | None:
         total = _native_context(model_dir)
     if total is None:
         return None
-    slots = None if facts.request_slots is None else facts.request_slots.slots(launch.argv)
-    return total if slots is None else total // slots
+    if facts.request_slots is None:
+        return total
+    return facts.request_slots.per_request_context(total, launch.argv)
 
 
 def chat_template_sha256(model_dir: Path | None) -> str | None:
