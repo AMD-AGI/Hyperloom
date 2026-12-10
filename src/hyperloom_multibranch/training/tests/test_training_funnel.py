@@ -215,3 +215,19 @@ def test_a_window_whose_nodes_cannot_be_booked_is_reported_and_booked_again_when
     monkeypatch.delenv("FAKE_RGPU_ALLOC_FAILS")
     assert main(_argv(session, tmp_path / "state")) == 0
     assert json.loads((session / "funnel.json").read_text())["t2"]["status"] == "measured"
+
+
+def test_a_host_variant_the_sweep_finds_faster_goes_to_the_target_window_with_the_kept_tree(cluster, tmp_path):
+    session = tmp_path / "funnel"
+    _searched(cluster, session)
+    sweep = tmp_path / "sweep.json"
+    sweep.write_text(
+        json.dumps({"same": {"envs": {"KNOB": "1"}}, "faster": {"args": "--pipeline_model_parallel_size 2"}})
+    )
+    extra = ("--sweep", str(sweep), "--t3-cluster", "cluster-b-large", "--budget-gpu-hours", "10000")
+    assert main(_argv(session, tmp_path / "state", *extra)) == 0
+    report = json.loads((session / "funnel.json").read_text())
+    assert report["sweep"]["verdicts"] == {"same": "same", "faster": "faster"}
+    assert report["host_settings"]["name"] == "faster" and report["t3"]["status"] == "measured"
+    t3_kept = json.loads((session / "t3" / "runs" / "r1-kept" / "perf" / "result.json").read_text())["scale"]
+    assert t3_kept == f"{layout_args(TARGET)} --pipeline_model_parallel_size 2"

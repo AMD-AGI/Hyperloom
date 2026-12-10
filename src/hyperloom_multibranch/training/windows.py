@@ -37,7 +37,7 @@ import logging
 import statistics
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -82,7 +82,8 @@ class Arm:
 class WindowPlan:
     """What a window books and measures: its name, its nodes, their cluster and account, the allocation's hours, what
     an hour of one GPU there is charged as, the GPUs of a node, the measuring rounds, whether it checks the arms'
-    loss, its arms, the root first, and the charged GPU-hours past which it starts no more runs (None: no cap)."""
+    loss and over how many iterations, its arms, the root first, and the charged GPU-hours past which it starts no more
+    runs (None: no cap)."""
 
     def charged(self, seconds: float) -> float:
         """What holding the window's nodes for ``seconds`` is charged, in GPU-hours."""
@@ -100,6 +101,7 @@ class WindowPlan:
     repeats: int = 3
     loss_check: bool = True
     max_gpu_hours: float | None = None
+    loss_iters: int = 10
 
     def __post_init__(self) -> None:
         if len(self.arms) < 2 or len({arm.name for arm in self.arms}) != len(self.arms):
@@ -262,13 +264,14 @@ def measure(
     }
 
 
-def loss_check(runners: Mapping[str, Runner], arms: Sequence[Arm], out: Path) -> dict[str, Any]:
-    """Two loss runs of the root, the reference, and one of each other arm, held to it."""
+def loss_check(runners: Mapping[str, Runner], arms: Sequence[Arm], out: Path, iters: int) -> dict[str, Any]:
+    """Two loss runs of the root, the reference, and one of each other arm, held to it, each ``iters`` iterations."""
 
     root = arms[0]
+    length = {"HL_ITERS": str(iters)}
     try:
         curves = [
-            loss_curve(runners[root.name].run(root.tree, LOSS, TrainingJob(()), out / f"{root.name}-{n}"))
+            loss_curve(runners[root.name].run(root.tree, LOSS, TrainingJob((), length), out / f"{root.name}-{n}"))
             for n in (1, 2)
         ]
     except RunFailed as failed:
@@ -279,6 +282,7 @@ def loss_check(runners: Mapping[str, Runner], arms: Sequence[Arm], out: Path) ->
         runner = runners[arm.name]
         try:
             job, _ = runner.job(arm.tree)
+            job = dataclasses.replace(job, envs={**job.envs, **length})
             diverged = reference.diverged(loss_curve(runner.run(arm.tree, LOSS, job, out / arm.name)))
         except RunFailed as failed:
             checked[arm.name] = {"passed": False, "reason": failed.reason}
@@ -304,8 +308,13 @@ def _warm_up(runner: Runner, root: Arm, out: Path, record: dict[str, Any]) -> bo
     return False
 
 
-def run_window(plan: WindowPlan, config: RunnerConfig, state: WindowState, out: Path) -> dict[str, Any]:
-    """Book, check, measure and release one window (see the module docstring); returns and writes its record."""
+#: What a held window measures once its preflight passed: given its arms' runners, its record to fill and the time
+#: its nodes were ready.
+Measurement = Callable[[Mapping[str, Runner], dict[str, Any], float], None]
+
+
+def _held(plan: WindowPlan, config: RunnerConfig, state: WindowState, out: Path, measurement: Measurement) -> dict:
+    """Book the window's nodes, check them, run ``measurement`` on them, release them, and write the record."""
 
     out.mkdir(parents=True, exist_ok=True)
     config = dataclasses.replace(
@@ -329,13 +338,7 @@ def run_window(plan: WindowPlan, config: RunnerConfig, state: WindowState, out: 
         record["hosts"] = list(transport.hosts)
         record["preflight"] = preflight(base, plan, state, out / "preflight")
         if record["preflight"]["ok"]:
-            runners = {arm.name: _arm_runner(base, arm, transport) for arm in plan.arms}
-            if _warm_up(runners[plan.arms[0].name], plan.arms[0], out / "warmup", record):
-                record.update(measure(runners, plan.arms, plan, out / "runs", ready))
-                if plan.loss_check and not record["stopped"]:
-                    record["loss"] = loss_check(runners, plan.arms, out / "loss")
-                root_runs = [value for value in record["readings"][plan.arms[0].name] if value is not None]
-                record["status"] = MEASURED if len(root_runs) >= 2 else NOT_MEASURED
+            measurement({arm.name: _arm_runner(base, arm, transport) for arm in plan.arms}, record, ready)
     finally:
         transport.close()
         held = (time.time() - ready) / 3600 if ready is not None else 0.0
@@ -345,6 +348,62 @@ def run_window(plan: WindowPlan, config: RunnerConfig, state: WindowState, out: 
         if ready is not None:
             (out / "window.json").write_text(json.dumps(record, indent=1) + "\n")
     return record
+
+
+def run_window(plan: WindowPlan, config: RunnerConfig, state: WindowState, out: Path) -> dict[str, Any]:
+    """Book, check, measure and release one window that compares its arms with its root (see the module docstring);
+    returns and writes its record."""
+
+    def compare(runners: Mapping[str, Runner], record: dict[str, Any], ready: float) -> None:
+        if not _warm_up(runners[plan.arms[0].name], plan.arms[0], out / "warmup", record):
+            return
+        record.update(measure(runners, plan.arms, plan, out / "runs", ready))
+        if plan.loss_check and not record["stopped"]:
+            record["loss"] = loss_check(runners, plan.arms, out / "loss", plan.loss_iters)
+        root_runs = [value for value in record["readings"][plan.arms[0].name] if value is not None]
+        record["status"] = MEASURED if len(root_runs) >= 2 else NOT_MEASURED
+
+    return _held(plan, config, state, out, compare)
+
+
+def trial(runners: Mapping[str, Runner], arms: Sequence[Arm], plan: WindowPlan, out: Path, started: float) -> dict:
+    """Each arm on its own: :attr:`WindowPlan.repeats` rounds of one throughput run each, its speed and peak memory.
+    An arm that fails is tried no more: a layout that runs out of memory or that the framework refuses fails the same
+    way every time. No arm is a reference, so none failing stops the trial; its cap does."""
+
+    readings: dict[str, list[float | None]] = {arm.name: [None] * plan.repeats for arm in arms}
+    peaks: dict[str, float] = {}
+    failures: dict[str, str] = {}
+    stopped = None
+    for r in range(plan.repeats):
+        for arm in arms:
+            if arm.name in failures:
+                continue
+            if plan.max_gpu_hours is not None and plan.charged(time.time() - started) >= plan.max_gpu_hours:
+                stopped = f"the window reached its cap of {plan.max_gpu_hours:g} charged GPU-hours"
+                break
+            summary = perf(runners[arm.name], arm.tree, out / f"r{r + 1}-{arm.name}", None)
+            if summary["status"] != "ok":
+                failures[arm.name] = f"{summary.get('blame')}: {summary.get('error')}"
+                continue
+            readings[arm.name][r] = float(summary["tokens_per_sec_per_gpu"])
+            if "peak_mem_gb" in summary:
+                peaks[arm.name] = max(peaks.get(arm.name, 0.0), float(summary["peak_mem_gb"]))
+        if stopped:
+            break
+    return {"readings": readings, "peaks": peaks, "failures": failures, "stopped": stopped}
+
+
+def run_trials(plan: WindowPlan, config: RunnerConfig, state: WindowState, out: Path) -> dict[str, Any]:
+    """Book, check and release a window that measures each of its arms on its own (:func:`trial`); returns and writes
+    its record, measured when any arm was."""
+
+    def tried(runners: Mapping[str, Runner], record: dict[str, Any], ready: float) -> None:
+        record.update(trial(runners, plan.arms, plan, out / "runs", ready))
+        measured = any(value is not None for values in record["readings"].values() for value in values)
+        record["status"] = MEASURED if measured else NOT_MEASURED
+
+    return _held(plan, config, state, out, tried)
 
 
 def _arm(spec: str, root: Path) -> Arm:

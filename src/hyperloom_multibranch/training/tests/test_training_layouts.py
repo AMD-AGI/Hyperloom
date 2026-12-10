@@ -123,9 +123,10 @@ def test_a_search_projects_on_one_node_measures_on_the_window_s_and_records_its_
     state = WindowState.at(tmp_path / "state")
     booked = []
 
-    def book(plan, config, hours):
+    def book(plan, config, hours, run):
         booked.append((plan, hours))
-        return run_window(plan, config, state, tmp_path / "t0" / plan.name)
+        assert run is run_window
+        return run(plan, config, state, tmp_path / "t0" / plan.name)
 
     record = search_layouts(search, tmp_path / "t0", book)
     plan, hours = booked[0]
@@ -155,3 +156,32 @@ def test_a_window_the_budget_refuses_leaves_the_choice_to_the_projections(cluste
     record = search_layouts(search, tmp_path / "t0", lambda *_: "over budget")
     assert record["window_skipped"] == "over budget" and record["chosen"] == "tp1-pp2-ep8-cp1-mb1"
     assert Path(tmp_path / "t0" / "target" / "projection" / "projections").is_dir()
+
+
+def test_a_search_on_the_target_s_own_nodes_tries_each_layout_whole_and_keeps_the_fastest_that_fits(
+    cluster, tmp_path, monkeypatch
+):
+    # A micro-batch of 2 runs out of memory at the target: that layout is tried once and the rest go on.
+    monkeypatch.setenv("FAKE_OOM_MB2", "1")
+    recipe = Layout(2, 8, 1, 1, 8, 1, 1, 256, 12)
+    space = LayoutSpace(tp=(1,), pp=(1, 2), ep=(8,), micro_batch=(1, 2))
+    search = LayoutSearch(recipe, space, 256.0, cluster["root"], cluster["config"], 2, (12, 24), best=3)
+    assert search.at_target
+    state = WindowState.at(tmp_path / "state")
+    record = search_layouts(
+        search, tmp_path / "t0", lambda plan, config, hours, run: run(plan, config, state, tmp_path / plan.name)
+    )
+    rows = {row["name"]: row for row in record["measured"]}
+    # One stage at a micro-batch of 2 is projected past the target's memory: not tried.
+    assert set(rows) == {"tp1-pp1-ep8-cp1-mb1", "tp1-pp2-ep8-cp1-mb2", "tp1-pp2-ep8-cp1-mb1"}
+    assert (
+        rows["tp1-pp2-ep8-cp1-mb2"]["failure"].startswith("change: training_failed")
+        and not rows["tp1-pp2-ep8-cp1-mb2"]["fits"]
+    )
+    assert record["chosen"] == "tp1-pp2-ep8-cp1-mb1" and record["how"].startswith(
+        "the fastest layout measured at the target"
+    )
+    scale = json.loads(
+        (tmp_path / "t0-layouts" / "runs" / "r1-tp1-pp2-ep8-cp1-mb1" / "perf" / "result.json").read_text()
+    )["scale"]
+    assert "--num_layers 12" in scale and "--global_batch_size 256" in scale

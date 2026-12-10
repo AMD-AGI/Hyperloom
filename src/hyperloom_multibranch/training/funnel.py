@@ -20,8 +20,10 @@ whose record exists is not run again, so a stopped funnel resumes where it was:
   the target; and when the cluster's calibration has not paused promotions (:func:`calibration`).
 - **T2, the window** (``t2/``). The root and the kept tree on ``--window-nodes`` nodes at that proxy's
   scale, its real cross-node traffic included (:func:`~.windows.run_window`), within the GPU-hour budget.
-- **T3, the target** (``t3/``). With ``--t3-cluster``, the same at the target's full scale, for a tree
-  T2 found faster with its loss unchanged.
+- **Sweep** (``sweep/``). With ``--sweep``, the kept tree under host variants (communication settings, bucket sizes,
+  overlap) against itself in one window; the fastest found faster is kept as the run's host settings.
+- **T3, the target** (``t3/``). With ``--t3-cluster``, the root and the kept tree, with those host settings, at the
+  target's full scale, for a tree T2 found faster with its loss unchanged.
 
 Each window's gain beside the gain the tier below predicted is a calibration pair, kept per cluster in
 ``<state>/calibration.jsonl``; once :data:`CALIBRATION_MIN_PAIRS` exist, a rank correlation under
@@ -50,7 +52,7 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom_multibranch.training.arbor import detach
-from hyperloom_multibranch.training.layouts import LayoutSearch, LayoutSpace, layout_of, search_layouts
+from hyperloom_multibranch.training.layouts import LayoutSearch, LayoutSpace, WindowRun, layout_of, search_layouts
 from hyperloom_multibranch.training.projection import read_projection
 from hyperloom_multibranch.training.proxy import Layout, Proxy, build_proxy, gain_at_target, layout_args
 from hyperloom_multibranch.training.runner import RunnerConfig
@@ -260,7 +262,9 @@ class _Windows:
     budget: float
     spent: float = 0.0
 
-    def book(self, plan: WindowPlan, config: RunnerConfig, expected_hours: float) -> dict[str, Any] | str:
+    def book(
+        self, plan: WindowPlan, config: RunnerConfig, expected_hours: float, run: WindowRun = run_window
+    ) -> dict[str, Any] | str:
         """The window's record (a recorded window is not run again), or why the budget cannot pay for it. Its runs
         are ``config``'s, with the environment of a multi-node run."""
 
@@ -277,7 +281,7 @@ class _Windows:
             plan = dataclasses.replace(plan, max_gpu_hours=cap)
             config = dataclasses.replace(config, envs={**config.envs, **self.net_envs}, root_target_gb=None)
             try:
-                record = run_window(plan, config, self.state, out)
+                record = run(plan, config, self.state, out)
             except RuntimeError as refused:
                 # rgpu refused or could not hold the allocation: nothing ran, nothing was spent.
                 return f"its nodes were not booked: {refused}"
@@ -308,6 +312,73 @@ def _calibrate(windows: _Windows, record: dict[str, Any], predicted: float | Non
     marker.touch()
 
 
+def _with_variant(scale: str, variant: dict[str, Any]) -> dict[str, str]:
+    """An arm's environment: its scale with a host variant's overrides after it, and the variant's environment."""
+
+    args = f"{scale} {variant['args']}".strip() if variant.get("args") else scale
+    return {"HL_SCALE_ARGS": args, **variant.get("envs", {})}
+
+
+def _sweep(
+    options: argparse.Namespace,
+    windows: _Windows,
+    target: Layout,
+    proxy: Layout,
+    deep: dict[str, Any],
+    root: dict[str, Any],
+    kept: Path,
+) -> tuple[dict[str, Any] | str, dict[str, Any]]:
+    """The kept tree under each of the sweep file's host variants (``{name: {"args": overrides, "envs": {...}}}``:
+    communication settings, bucket sizes, overlap), measured against it in one window, on the target's nodes when the
+    layouts were tried there and on the window's otherwise. Returns the window's record (or why it was not booked) and
+    the fastest variant its window found faster, with its name (empty when none was)."""
+
+    variants = json.loads(options.sweep.read_text())
+    at_target = options.layouts_at_target
+    scale = layout_args(target if at_target else proxy)
+    arms = (Arm("kept", kept, _with_variant(scale, {})),) + tuple(
+        Arm(name, kept, _with_variant(scale, variant)) for name, variant in variants.items()
+    )
+    hours = window_hours(deep if at_target else root, len(arms), options.repeats, loss_check=False)
+    plan = WindowPlan(
+        "sweep", target.nodes if at_target else options.window_nodes, options.cluster, arms, options.account,
+        max(1.0, math.ceil(2 * hours)), repeats=options.repeats, loss_check=False,
+    )  # fmt: skip
+    booked = windows.book(plan, windows.scaled(scale), hours)
+    if isinstance(booked, str):
+        return booked, {}
+    faster = {
+        name: gain for name, gain in (booked.get("gains_pct") or {}).items() if booked["verdicts"].get(name) == FASTER
+    }
+    if not faster:
+        return booked, {}
+    best = max(faster, key=faster.get)
+    return booked, {"name": best, "gain_pct": faster[best], **variants[best]}
+
+
+def _target_window(
+    options: argparse.Namespace,
+    windows: _Windows,
+    target: Layout,
+    root: dict[str, Any],
+    search: Layout,
+    arms: tuple[Arm, Arm],
+) -> dict[str, Any] | str:
+    """The root and the kept tree on the target's nodes, full depth, its runs timed out at
+    :data:`TARGET_RUN_TIMEOUT` times their expected length."""
+
+    deep = at_depth(root, target.num_layers / search.num_layers)
+    hours = window_hours(deep, len(arms), 2, False)
+    plan = WindowPlan(
+        "t3", target.nodes, options.t3_cluster, arms, options.t3_account, max(1.0, math.ceil(2 * hours)),
+        charge=options.t3_charge, repeats=2, loss_check=False,
+    )  # fmt: skip
+    config = windows.scaled(layout_args(target))
+    timeout = int(TARGET_RUN_TIMEOUT * WINDOW_RUN_FACTOR * deep["perf_seconds"])
+    config = dataclasses.replace(config, timeouts=dataclasses.replace(config.timeouts, perf_sec=timeout))
+    return windows.book(plan, config, hours)
+
+
 def _search(options: argparse.Namespace, t1: Path, search: Proxy, target: Layout) -> None:
     if (t1 / "final.json").is_file():
         return
@@ -336,9 +407,9 @@ def _layout_search(options: argparse.Namespace, recipe: Layout) -> LayoutSearch:
         micro_batch=tuple(options.layout_micro_batch),
     )  # fmt: skip
     depths = (options.proxy_layers, 2 * options.proxy_layers)
+    nodes = recipe.nodes if options.layouts_at_target else options.window_nodes
     return LayoutSearch(
-        recipe, space, options.memory_gb, options.checkout.resolve(), config, options.window_nodes, depths,
-        best=options.layout_arms,
+        recipe, space, options.memory_gb, options.checkout.resolve(), config, nodes, depths, best=options.layout_arms,
     )  # fmt: skip
 
 
@@ -422,7 +493,7 @@ def run_funnel(options: argparse.Namespace) -> dict[str, Any]:
     report = _base_report(options, target, search, window, final, root, share, promoted)
     report["layout"] = chosen
     arms = (Arm("root", t1 / "root-tree"), Arm("kept", t1 / "workspace"))
-    records: dict[str, dict[str, Any] | None] = {"t2": None, "t3": None}
+    records: dict[str, dict[str, Any] | None] = {"t2": None, "sweep": None, "t3": None}
     if promoted["promote"]:
         hours = window_hours(root, len(arms), options.repeats, loss_check=True)
         plan = WindowPlan(
@@ -435,22 +506,31 @@ def run_funnel(options: argparse.Namespace) -> dict[str, Any]:
         else:
             records["t2"] = booked
             _calibrate(windows, booked, promoted["predicted_target_pct"], calibration_file, options.recipe)
+    variant: dict[str, Any] = {}
+    if options.sweep and _confirmed(records["t2"]):
+        booked, variant = _sweep(
+            options,
+            windows,
+            target,
+            window.proxy,
+            at_depth(root, target.num_layers / search.proxy.num_layers),
+            root,
+            t1 / "workspace",
+        )
+        if isinstance(booked, str):
+            report["sweep_skipped"] = booked
+        else:
+            records["sweep"] = booked
+        report["host_settings"] = variant or None
     if options.t3_cluster and _confirmed(records["t2"]):
-        deep = at_depth(root, target.num_layers / search.proxy.num_layers)
-        hours = window_hours(deep, len(arms), 2, False)
-        plan = WindowPlan(
-            "t3", target.nodes, options.t3_cluster, arms, options.t3_account, max(1.0, math.ceil(2 * hours)),
-            charge=options.t3_charge, repeats=2, loss_check=False,
-        )  # fmt: skip
-        config = windows.scaled(layout_args(target))
-        timeout = int(TARGET_RUN_TIMEOUT * WINDOW_RUN_FACTOR * deep["perf_seconds"])
-        config = dataclasses.replace(config, timeouts=dataclasses.replace(config.timeouts, perf_sec=timeout))
-        booked = windows.book(plan, config, hours)
+        kept = Arm("kept", t1 / "workspace", _with_variant(layout_args(target), variant))
+        booked = _target_window(options, windows, target, root, search.proxy, (arms[0], kept))
         if isinstance(booked, str):
             report["t3_skipped"] = booked
         else:
             records["t3"] = booked
     report["t2"], report["t3"] = _summary_of(records["t2"]), _summary_of(records["t3"])
+    report["sweep"] = _summary_of(records["sweep"])
     report["calibration"] = calibration(calibration_file, "T1->T2")
     tiers = {"t0": ((chosen or {}).get("window") or {}).get("gpu_hours") or 0.0, "t1": report["t1"]["gpu_hours"]}
     tiers.update({name: (record or {}).get("gpu_hours", 0.0) for name, record in records.items()})
@@ -553,9 +633,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--layout-micro-batch", type=int, nargs="+", default=[1, 2])
     parser.add_argument("--layout-arms", type=int, default=2, help="the projected layouts the layout window measures")
     parser.add_argument(
+        "--layouts-at-target",
+        action="store_true",
+        help="try the layouts on the target's own nodes, full depth, rather than as proxies on --window-nodes",
+    )
+    parser.add_argument(
         "--projection-args",
         default="",
         help="the performance projection's own options (e.g. --gpu-arch mi325x --enable-deepep --sync-free-stage 2)",
+    )
+    parser.add_argument(
+        "--sweep",
+        type=Path,
+        help="host variants of the kept tree to measure after its window ({name: {args, envs}}): communication "
+        "settings, bucket sizes, overlap; the fastest found faster goes to the target window",
     )
     parser.add_argument("--foreground", action="store_true", help="stay attached to this shell")
     options = parser.parse_args(argv)

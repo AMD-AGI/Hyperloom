@@ -34,8 +34,11 @@ if command == "alloc" and os.environ.get("FAKE_RGPU_ALLOC_FAILS"):
     print(os.environ["FAKE_RGPU_ALLOC_FAILS"], file=sys.stderr)
     sys.exit(1)
 elif command == "alloc":
-    session("do-test", "pending", int(args[args.index("--nodes") + 1]) if "--nodes" in args else 1)
-    print(f"do-test: pending on {args[1]} (job 1)")
+    # Each allocation is a session of its own: a release still running for the last one never ends the next.
+    earlier = len([line for line in (home / "calls.jsonl").read_text().splitlines() if '"alloc"' in line]) - 1
+    sid = "do-test" if earlier == 0 else f"do-test{earlier + 1}"
+    session(sid, "pending", int(args[args.index("--nodes") + 1]) if "--nodes" in args else 1)
+    print(f"{sid}: pending on {args[1]} (job 1)")
 elif command == "wait" and args[1].startswith("do-"):
     session(args[1], "ready")
 elif (

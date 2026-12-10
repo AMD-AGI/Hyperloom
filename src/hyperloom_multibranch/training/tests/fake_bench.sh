@@ -58,6 +58,9 @@ PY
     echo "$*" > "$RGPU_OUT/memory-args.txt"
     echo '{"completed": true}' > "$RGPU_OUT/result.json"; exit 0 ;;
 esac
+if [ "$HL_MODE" = perf ] && [ -n "${FAKE_OOM_MB2:-}" ] && [[ "${HL_SCALE_ARGS:-}" == *"--micro_batch_size 2"* ]]; then
+  echo "torch.OutOfMemoryError: HIP error: out of memory" >> "$RGPU_OUT/train.log"; exit 1
+fi
 if [ "$HL_MODE" = perf ] && [ "${FAKE_PERF_FAIL:-}" = oom ]; then
   echo "torch.OutOfMemoryError: HIP error: out of memory" >> "$RGPU_OUT/train.log"; exit 1
 fi
@@ -112,8 +115,9 @@ python3 - "$HL_MODE" "$*" "$(cat marker.txt 2>/dev/null || echo none)" <<'PY' > 
 import json, os, re, sys
 mode, args, marker = sys.argv[1], sys.argv[2], sys.argv[3]
 tps = float(os.environ.get("FAKE_TPS", "17584"))
-stages = re.search(r"--pipeline_model_parallel_size (\d+)", os.environ.get("HL_SCALE_ARGS", ""))
-tps += 1000 * (int(stages[1]) - 1) if stages else 0
+# The last of repeated overrides wins, as Primus's command line reads them.
+stages = re.findall(r"--pipeline_model_parallel_size (\d+)", os.environ.get("HL_SCALE_ARGS", ""))
+tps += 1000 * (int(stages[-1]) - 1) if stages else 0
 loss = [12.28918, 12.29056, 11.44917, 10.7746, 10.36795, 10.12875, 9.72034, 9.287173, 8.844587, 8.487016]
 grads = {"L1/mlp.experts.linear_fc1.weights": 0.03963 * float(os.environ.get("FAKE_GRAD_SCALE", "1")),
          "embedding.word_embeddings.weight": 2.18028, "output_layer.weight": 2.22523}

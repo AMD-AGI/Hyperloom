@@ -40,7 +40,7 @@ from hyperloom_multibranch.training.projection import read_memory, read_step
 from hyperloom_multibranch.training.proxy import Layout, build_proxy, layout_args, stage_layers
 from hyperloom_multibranch.training.runner import Runner, RunnerConfig, transport_of
 from hyperloom_multibranch.training.transport import LAUNCH_DIR
-from hyperloom_multibranch.training.windows import MEASURED, Arm, WindowPlan
+from hyperloom_multibranch.training.windows import MEASURED, Arm, WindowPlan, run_trials, run_window
 
 #: The share of the target's memory a chosen layout's estimated peak may reach: the rest absorbs the estimate's error.
 MEMORY_HEADROOM = 0.95
@@ -305,6 +305,50 @@ def choose(
     return {"chosen": name, "layout": dataclasses.asdict(targets[name].layout), "how": how, "measured": measured}
 
 
+def trial_arms(ranked: Sequence[Ranked], recipe: Layout, tree: Path, best: int) -> list[LayoutArm]:
+    """A trial at the target's own nodes: the recipe's layout and the ``best`` projected layouts that fit, each as it
+    is, full depth."""
+
+    layouts = [recipe] + [r.layout for r in ranked if r.fits and r.layout != recipe][:best]
+    return [
+        LayoutArm(Arm(name_of(layout), tree, {"HL_SCALE_ARGS": layout_args(layout)}), layout, layout)
+        for layout in layouts
+    ]
+
+
+def choose_from_trials(
+    ranked: Sequence[Ranked], arms: Sequence[LayoutArm], record: Mapping[str, Any] | None, memory_gb: float
+) -> dict[str, Any]:
+    """The layout to train from a trial at the target: the fastest whose measured peak is within
+    :data:`MEMORY_HEADROOM` of ``memory_gb``; without one, the best projected layout that fits."""
+
+    measured = []
+    if record is not None and record.get("status") == MEASURED:
+        for arm in arms:
+            tokens = _mean(record["readings"].get(arm.arm.name, ()))
+            peak = (record.get("peaks") or {}).get(arm.arm.name)
+            measured.append(
+                {
+                    "name": arm.arm.name,
+                    "tokens_per_gpu": tokens,
+                    "peak_gb": peak,
+                    "failure": (record.get("failures") or {}).get(arm.arm.name),
+                    "fits": tokens is not None and peak is not None and peak <= MEMORY_HEADROOM * memory_gb,
+                }
+            )
+    fitting = [row for row in measured if row["fits"]]
+    targets = {r.name: r for r in ranked}
+    if fitting:
+        name = max(fitting, key=lambda row: row["tokens_per_gpu"])["name"]
+        how = "the fastest layout measured at the target whose peak fits"
+    elif any(r.fits for r in ranked):
+        name = next(r.name for r in ranked if r.fits)
+        how = "the best projected layout that fits (no layout measured at the target fits)"
+    else:
+        return {"chosen": None, "how": "no layout's projected memory fits the target", "measured": measured}
+    return {"chosen": name, "layout": dataclasses.asdict(targets[name].layout), "how": how, "measured": measured}
+
+
 def layout_record(ranked: Sequence[Ranked], decision: Mapping[str, Any], window: Mapping[str, Any] | None) -> dict:
     return {
         "projected": [
@@ -341,9 +385,18 @@ class LayoutSearch:
     best: int = 3
     repeats: int = 2
 
+    @property
+    def at_target(self) -> bool:
+        """Whether the window holds the target's own nodes: its layouts are then tried as they are, full depth."""
 
-#: Books a window: the plan, the runner config of its runs and its expected hours; its record, or why it was not run.
-Booker = Callable[[WindowPlan, RunnerConfig, float], "dict[str, Any] | str"]
+        return self.window_nodes >= self.recipe.nodes
+
+
+#: Runs a booked window: :func:`~.windows.run_window` (arms against the root) or :func:`~.windows.run_trials`.
+WindowRun = Callable[..., "dict[str, Any]"]
+#: Books a window: the plan, the runner config of its runs, its expected hours and how it runs; its record, or why it
+#: was not run.
+Booker = Callable[[WindowPlan, RunnerConfig, float, WindowRun], "dict[str, Any] | str"]
 
 
 def search_layouts(search: LayoutSearch, out: Path, book: Booker) -> dict[str, Any]:
@@ -360,8 +413,11 @@ def search_layouts(search: LayoutSearch, out: Path, book: Booker) -> dict[str, A
     try:
         projected = project_layouts(runner, search.tree, candidates(search.recipe, search.space), out / "target")
         ranked = rank(projected.values(), search.memory_gb)
-        arms = window_arms(ranked, search.recipe, search.window_nodes, search.depths, search.tree, search.best)
-        proxies = project_layouts(runner, search.tree, [arm.proxy for arm in arms], out / "proxies")
+        if search.at_target:
+            arms, proxies = trial_arms(ranked, search.recipe, search.tree, search.best), {}
+        else:
+            arms = window_arms(ranked, search.recipe, search.window_nodes, search.depths, search.tree, search.best)
+            proxies = project_layouts(runner, search.tree, [arm.proxy for arm in arms], out / "proxies")
     finally:
         transport.close()
     window: dict[str, Any] | str | None = None
@@ -378,9 +434,12 @@ def search_layouts(search: LayoutSearch, out: Path, book: Booker) -> dict[str, A
             repeats=search.repeats,
             loss_check=False,
         )
-        window = book(plan, search.config, hours)
+        window = book(plan, search.config, hours, run_trials if search.at_target else run_window)
     measured = window if isinstance(window, dict) else None
-    decision = choose(ranked, arms, measured, proxies, search.memory_gb)
+    if search.at_target:
+        decision = choose_from_trials(ranked, arms, measured, search.memory_gb)
+    else:
+        decision = choose(ranked, arms, measured, proxies, search.memory_gb)
     record = layout_record(ranked, decision, measured)
     if isinstance(window, str):
         record["window_skipped"] = window
@@ -407,6 +466,7 @@ __all__ = [
     "at_depth",
     "gap_at",
     "candidates",
+    "choose_from_trials",
     "choose",
     "layout_of",
     "layout_record",
@@ -415,5 +475,6 @@ __all__ = [
     "rank",
     "save",
     "search_layouts",
+    "trial_arms",
     "window_arms",
 ]
