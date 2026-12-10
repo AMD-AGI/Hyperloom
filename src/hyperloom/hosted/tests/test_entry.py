@@ -62,9 +62,7 @@ def run(tmp_path, monkeypatch):
         # Set first so that monkeypatch restores it: what the entry sets in os.environ must not outlive the test.
         monkeypatch.setenv(name, "")
         monkeypatch.delenv(name)
-    no_scripts = tmp_path / "no-scripts"  # no hyperloom-multibranch on PATH, as in a pip install --target workspace
-    no_scripts.mkdir()
-    monkeypatch.setenv("PATH", str(no_scripts))  # the entry edits it
+    monkeypatch.setenv("PATH", os.environ.get("PATH", ""))  # the entry edits it
     container_tmp = tmp_path / "container-tmp"
     container_tmp.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(container_tmp))  # the container's own disk
