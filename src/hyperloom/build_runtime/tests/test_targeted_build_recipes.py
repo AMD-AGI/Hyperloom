@@ -19,7 +19,7 @@ from hyperloom.build_runtime.build_actions import TargetedBuildAction
 from hyperloom.build_runtime.build_utils import ABI_PROBE_MARKER
 from hyperloom.build_runtime.targeted_build import (
     _driver_main,
-    _load_result_json,
+    load_result_json,
     _read_build_system_requires,
     run_aiter_build,
     run_sgl_kernel_build,
@@ -1189,14 +1189,14 @@ def test_a_build_requires_pre_install_that_cannot_spawn_is_skipped(monkeypatch, 
 def test_load_result_json_is_none_when_the_result_cannot_be_read(tmp_path, content):
     if content is not None:
         (tmp_path / "result.json").write_bytes(content)
-    loaded = _load_result_json(str(tmp_path))
+    loaded = load_result_json(str(tmp_path))
     assert loaded is None
 
 
 def test_load_result_json_propagates_a_result_of_the_wrong_shape(tmp_path):
     (tmp_path / "result.json").write_text("[1]", encoding="utf-8")
     with pytest.raises(AttributeError, match="'list' object has no attribute 'get'"):
-        _load_result_json(str(tmp_path))
+        load_result_json(str(tmp_path))
 
 
 _PINNED = b'[build-system]\nrequires = ["setuptools>=61", "torch==2.9", "torchvision"]\n'

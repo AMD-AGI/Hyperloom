@@ -60,7 +60,7 @@ def test_credentialed_command_is_sanitized_without_losing_its_digest(cmd):
 
 @pytest.mark.parametrize(
     ("component", "default_prefix", "default_jobs"),
-    [("aiter", "_AITER", 3), ("framework_ext", "_AITER", 3), ("sgl_kernel", "_SGLANG", 5), ("vllm_source", "_VLLM", 7)],
+    [("aiter", "AITER", 3), ("framework_ext", "AITER", 3), ("sgl_kernel", "SGLANG", 5), ("vllm_source", "VLLM", 7)],
 )
 @pytest.mark.parametrize("repo_url", ["", "   ", "https://example.com/override"])
 def test_build_inputs_follow_driver_defaults(monkeypatch, component, default_prefix, default_jobs, repo_url):

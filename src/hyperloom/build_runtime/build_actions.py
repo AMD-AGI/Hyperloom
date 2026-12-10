@@ -13,7 +13,7 @@ from .stack_actions import FrameworkRuntime
 
 
 # Components a targeted build may acquire.
-_COMPONENTS: frozenset[str] = frozenset({"aiter", "sgl_kernel", "vllm_source", "framework_ext"})
+COMPONENTS: frozenset[str] = frozenset({"aiter", "sgl_kernel", "vllm_source", "framework_ext"})
 
 # The acquisition-attempt outcome (a second axis from FailureSignature.kind): what happened to the *build*,
 # distinguishing "ran out of time" from a defect.
@@ -67,7 +67,7 @@ class TargetedBuildAction:
         """Rehydrate from a plain dict; missing keys default sensibly."""
         d = d or {}
         component = str(d.get("component") or "")
-        if component not in _COMPONENTS:
+        if component not in COMPONENTS:
             component = "aiter"
         return cls(
             framework=str(d.get("framework") or "").strip().lower(),
@@ -176,6 +176,7 @@ def resolve_build_ref(candidate: str, default_repo_url: str) -> tuple[str, str, 
 
 
 __all__ = [
+    "COMPONENTS",
     "FAILURE_CLASSES",
     "BuildResult",
     "FrameworkRuntime",

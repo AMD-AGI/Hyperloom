@@ -121,9 +121,9 @@ def build_input_record(
     """
     component = str(getattr(action, "component", "") or "")
     default_repo, default_jobs = {
-        "aiter": (targeted_build._AITER_DEFAULT_REPO, targeted_build._AITER_DEFAULT_MAX_JOBS),
-        "sgl_kernel": (targeted_build._SGLANG_DEFAULT_REPO, targeted_build._SGLANG_DEFAULT_MAX_JOBS),
-        "vllm_source": (targeted_build._VLLM_DEFAULT_REPO, targeted_build._VLLM_DEFAULT_MAX_JOBS),
+        "aiter": (targeted_build.AITER_DEFAULT_REPO, targeted_build.AITER_DEFAULT_MAX_JOBS),
+        "sgl_kernel": (targeted_build.SGLANG_DEFAULT_REPO, targeted_build.SGLANG_DEFAULT_MAX_JOBS),
+        "vllm_source": (targeted_build.VLLM_DEFAULT_REPO, targeted_build.VLLM_DEFAULT_MAX_JOBS),
     }.get("aiter" if component == "framework_ext" else component, ("", 0))
     raw_repo = str(getattr(action, "repo_url", "") or "").strip() or default_repo
     versions = dict(installed_versions or {})

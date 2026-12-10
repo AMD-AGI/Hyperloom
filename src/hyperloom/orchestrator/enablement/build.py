@@ -250,14 +250,14 @@ class EnablementBuild(CoordinatorCollaborator):
     def _specialist_build_action(self, req: dict[str, Any], capability: str) -> TargetedBuildAction | None:
         """The targeted build a specialist request names, or ``None`` when its repo cannot build the component."""
         from hyperloom.build_runtime.build_actions import (
-            _COMPONENTS,
+            COMPONENTS,
             TargetedBuildAction,
             resolve_build_ref,
         )
 
         state = self.shared_state
         component = first_text(req.get("component")).lower()
-        if component not in _COMPONENTS:
+        if component not in COMPONENTS:
             # A from-source framework build is the safest default for an arch/model request that named no valid
             # compiled component.
             component = "vllm_source"
@@ -315,9 +315,9 @@ class EnablementBuild(CoordinatorCollaborator):
         attempt_root = str((getattr(task, "params", {}) or {}).get("attempt_root") or "")
         br = None
         if attempt_root:
-            from hyperloom.build_runtime.targeted_build import _load_result_json
+            from hyperloom.build_runtime.targeted_build import load_result_json
 
-            br = _load_result_json(attempt_root)
+            br = load_result_json(attempt_root)
 
         if br is None or not br.ok or not br.runtime.to_runtime_override():
             log.info("ENABLEMENT: targeted_build artifact-unreadable task=%s; nothing to launch", task_id)
