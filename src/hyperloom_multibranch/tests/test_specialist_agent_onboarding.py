@@ -35,7 +35,7 @@ from hyperloom_multibranch.specialist.agent_onboarding import (
 )
 from hyperloom_multibranch.specialist.agent_session import AgentCommand
 from hyperloom_multibranch.specialist.component_agent import AgentCheckout
-from hyperloom_multibranch.specialist.geak_interface import RESULT_CONFIG, with_geak_interface
+from hyperloom_multibranch.specialist.geak_interface import MAX_BUDGET_SECONDS, RESULT_CONFIG, with_geak_interface
 from hyperloom_multibranch.specialist.runtime import PreflightFailed
 from hyperloom_multibranch.tests.agent_rig import Onboarder, Process, Sandbox, _setup
 
@@ -168,6 +168,8 @@ async def test_a_geak_checkout_runs_through_its_interface_with_the_keep_and_conf
     assert 590 <= _budget(launch) <= 600
     late = with_geak_interface(ready.manifest, replace(spec, deadline=time.time() - 60), ready.source_dir)
     assert _budget(late.launch) == 1, "GEAK reads a budget below 1 as none and runs for its own 12 hours"
+    far = with_geak_interface(ready.manifest, replace(spec, deadline=time.time() + 30 * 86400), ready.source_dir)
+    assert _budget(far.launch) == MAX_BUDGET_SECONDS, "GEAK's timers fire at once past 24.8 days"
     assert ready.manifest.keep == KeepSignal(result, "accepted_config") and ready.manifest.snapshots is None
     assert ready.manifest.config_source == RESULT_CONFIG and RESULT_CONFIG.path == result
     assert AgentManifest.read(ready.manifest.to_document()) == ready.manifest, "a resumed branch reads it back"

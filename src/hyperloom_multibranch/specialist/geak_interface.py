@@ -55,6 +55,8 @@ RESULT_CONFIG = ConfigSource(
 #: into the flags.
 _OWN_LAUNCH = ("baseline_env_spec", "launch_recipe", "max_model_len", "mem_fraction")
 _DECLARED = re.compile(r"^SCHEMA_VERSION = (\d+)$", re.MULTILINE)
+#: The longest budget GEAK is given: its Node timers fire at once past 2^31-1 ms, about 24.8 days.
+MAX_BUDGET_SECONDS = 20 * 24 * 3600
 
 
 def runs_geak_interface(checkout: Path) -> bool:
@@ -104,9 +106,11 @@ def with_geak_interface(manifest: AgentManifest, spec: AgentSpec, checkout: Path
 
 def _launch(spec: AgentSpec) -> str:
     """GEAK's command, its budget the time left to ``spec``'s deadline each time it starts, a restart after a crash
-    included, and at least a second: GEAK reads a budget below 1 as none and runs its own default."""
+    included, at most :data:`MAX_BUDGET_SECONDS` and at least a second: GEAK reads a budget below 1 as none and runs
+    its own default."""
 
-    budget = f"$(( (left = {int(spec.deadline)} - $(date +%s)) > 1 ? left : 1 ))"
+    left = f"(left = {int(spec.deadline)} - $(date +%s))"
+    budget = f"$(( {left} > {MAX_BUDGET_SECONDS} ? {MAX_BUDGET_SECONDS} : left > 1 ? left : 1 ))"
     return f"{shlex.join(['python3', RUNNER, HANDOFF_FILE, RESULT_FILE])} --timeout-s {budget}"
 
 
@@ -123,6 +127,7 @@ and "snapshots". Make "install" ready everything that command needs.
 __all__ = [
     "GEAK_PROMPT",
     "HANDOFF_FILE",
+    "MAX_BUDGET_SECONDS",
     "RESULT_CONFIG",
     "RESULT_FILE",
     "RESULT_SCHEMA",
