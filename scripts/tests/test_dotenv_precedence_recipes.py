@@ -25,8 +25,8 @@ from hyperloom_common.llm.llm_config import ANTHROPIC_SYNTHESIZABLE_KEY_ENVS, DE
 from hyperloom_common.llm.llm_config import DEFAULT_OPENAI_BASE_URL
 
 
-PKG_ROOT = Path(__file__).resolve().parents[1]
-REPO_ROOT = Path(__file__).resolve().parents[4]
+REPO_ROOT = Path(__file__).resolve().parents[2]
+PKG_ROOT = REPO_ROOT / "src" / "hyperloom" / "inference_optimizer"
 # ATOM is a framework option of the 12h demo; its procedure lives in that skill's "## ATOM" section.
 ATOM_DOC = REPO_ROOT / "examples" / "hyperloom-qwen3-14b-fp8-12h" / "SKILL.md"
 FORGE_DOC = REPO_ROOT / "examples" / "hyperloom-qwen3-14b-fp8-12h-forge" / "SKILL.md"
