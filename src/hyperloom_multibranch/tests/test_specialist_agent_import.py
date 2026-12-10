@@ -433,6 +433,20 @@ def test_tables_of_one_variable_under_other_headers_are_refused(tmp_path: Path) 
         with_own_files(_kept(1, "", envs=envs), (tmp_path,))
 
 
+async def test_a_variable_left_out_for_naming_a_file_of_the_agent_s_own_keeps_the_head_s_value(tmp_path: Path) -> None:
+    default = "/opt/image/default.json"
+    head = Recipe(
+        ROOT.base_image_digest, LaunchConfig(ROOT.launch.server_args, {**ROOT.launch.envs, "TUNED_JSON": default})
+    )
+    kept = with_own_files(
+        _kept(1, "", envs={**head.launch.envs, "TUNED_JSON": str(tmp_path / "tuned.json")}), (tmp_path,)
+    )
+
+    delta = await import_delta(kept, root=head, head=head, components=("sglang",), stores=_stores(Store()))
+
+    assert kept.own_files == {"TUNED_JSON": str(tmp_path / "tuned.json")} and delta is None
+
+
 def test_a_variable_listing_only_the_image_s_tables_stays_a_launch_value(tmp_path: Path) -> None:
     kept = with_own_files(_kept(1, "", envs={TABLE_ENV: _listing()}), (tmp_path,))
 

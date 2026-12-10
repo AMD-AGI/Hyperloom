@@ -710,10 +710,10 @@ def _refused(snapshot: _Snapshot) -> str:
 def with_own_files(kept: KeptChange, owned: Sequence[Path]) -> KeptChange:
     """``kept`` as a recipe carries the agent's own files, those under ``owned``: with the text of the kernel tables
     each of its variables loads from them, read now, beside the tables it holds already, and without each other
-    variable whose value names a path under them, which ``own_files`` names. The agent may rewrite a file after the
-    keep, and a test runs where none of them is: a table goes in as its text, and any other such variable would name a
-    file that is not there. An aiter variable may list the image's default tables too, and several files of its own,
-    which make one table.
+    variable whose value names a path under them, which ``own_files`` names and an import leaves as the head has it.
+    The agent may rewrite a file after the keep, and a test runs where none of them is: a table goes in as its text,
+    and any other such variable would name a file that is not there. An aiter variable may list the image's default
+    tables too, and several files of its own, which make one table.
 
     Raises :class:`KeptChangeError` for such a file that cannot be read, or files of one variable under other headers.
     """
@@ -737,7 +737,7 @@ def with_own_files(kept: KeptChange, owned: Sequence[Path]) -> KeptChange:
         if value not in tables and any(_under(Path(part), owned) for part in value.split(os.pathsep))
     }
     envs = {name: value for name, value in kept.envs.items() if name not in own}
-    return replace(kept, envs=envs, tables=tables, own_files={**kept.own_files, **own})
+    return replace(kept, envs=envs, tables=tables, own_files=own)
 
 
 def with_image_tables(kept: KeptChange, configs: Path, worktree: BranchWorktree, served: Collection[str]) -> KeptChange:
@@ -916,13 +916,14 @@ def _rows_only(name: str) -> bool:
 
 def _config_change(launch: LaunchConfig, kept: KeptChange) -> ConfigDelta:
     """The change from the head's ``launch`` to ``kept``'s; each flag ``kept`` removes from the resolved launch that
-    ``launch`` does not remove already is removed, which the head's launch then keeps (``LaunchConfig.remove_args``)."""
+    ``launch`` does not remove already is removed, which the head's launch then keeps (``LaunchConfig.remove_args``).
+    A variable of ``kept.own_files`` is no change: the head keeps its value of it, if any."""
 
     replaced = kept.server_args != launch.server_args
     dropped = _flags(launch.server_args) - _flags(kept.server_args) if replaced else set()
     removed = set(kept.removed) - set(launch.remove_args)
     envs = {name: value for name, value in kept.envs.items() if launch.envs.get(name) != value}
-    unset = tuple(sorted(name for name in launch.envs if name not in kept.envs))
+    unset = tuple(sorted(name for name in launch.envs if name not in kept.envs and name not in kept.own_files))
     return ConfigDelta(
         server_args=kept.server_args if replaced else "",
         remove_args=tuple(sorted(dropped | removed)),
