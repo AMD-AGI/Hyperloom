@@ -117,6 +117,16 @@ def test_a_flag_and_a_variable_that_repair_the_boot_are_in_the_record(tmp_path: 
     assert "FAILURE CLASS: import_error" in made.bench.tasks[0]
 
 
+def test_a_rounds_task_asks_for_nothing_the_command_does_not_read(tmp_path: Path) -> None:
+    made = rig(tmp_path, [dies(), serves()], [FLAG])
+
+    _ended(made)
+
+    (task,) = made.bench.tasks
+    assert "``proposal_set``" in task and "``setup_commands``" in task
+    assert "patches_written" not in task and "integrate_patch" not in task and "git apply" not in task
+
+
 def test_a_patch_that_repairs_the_boot_is_landed_exported_and_named_unexpressed(tmp_path: Path) -> None:
     made = rig(tmp_path, [dies(), serves()])
     made.bench.deliveries = [_patch(made)]

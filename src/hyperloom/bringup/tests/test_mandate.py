@@ -94,7 +94,15 @@ def test_invariants_present_and_mention_runnable_gate() -> None:
     td = _mandate(_sig())
     assert all(inv in td for inv in ENABLEMENT_PATCH_INVARIANTS)
     assert any("RUNNABILITY" in inv for inv in ENABLEMENT_PATCH_INVARIANTS)
-    assert any("git apply --check" in inv for inv in ENABLEMENT_PATCH_INVARIANTS)
+
+
+def test_mandate_names_no_callers_way_of_handing_a_result_in() -> None:
+    """Where a source change goes and who runs an install is each caller's to say: the optimizer's
+    ``patches_written`` and ``integrate_patch``, and a patch file checked against the installed tree, are not named."""
+    td = _mandate(_sig())
+    for mechanism in ("patches_written", "artifacts_written", "integrate_patch", "git apply"):
+        assert mechanism not in td, mechanism
+    assert "``proposal_set``" in td and "``setup_commands``" in td
 
 
 def test_source_context_rendered_when_provided() -> None:
@@ -289,8 +297,8 @@ def test_enablement_progress_contract_in_mandate() -> None:
         ),
     )
     assert "PROGRESS DELIVERABLE" in m
-    # The contract must explicitly permit an advance-one-step patch and reserve an empty proposal_set for "cannot
-    # advance even one step".
+    # The contract must explicitly permit an advance-one-step change and reserve an empty result for "cannot advance
+    # even one step".
     assert "ADVANCES the boot" in m
-    assert "proposal_set=[]" in m
+    assert "Deliver nothing ONLY when" in m
     assert ENABLEMENT_PROGRESS_GUIDANCE
