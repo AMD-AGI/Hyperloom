@@ -770,7 +770,7 @@ These options are rejected, the `kernelforge` ones with `No such option` and the
   which every Forge session reads.
 * `kernelforge forge-fuse --decode-steps`: drop it. It only divided the `kernels_per_step` the diagnosis reports, and
   no verdict reads that figure; it is the trace's kernel count, as it was whenever the option was left at `0`.
-* `kernelforge forge-rewrite --supervisor-backend`: drop it. The OPTIMIZE campaign a rewrite starts no longer gets
+* `kernelforge forge-rewrite-by-flydsl --supervisor-backend`: drop it. The OPTIMIZE campaign a rewrite starts no longer gets
   `--supervisor-backend codex`: its supervisor follows the active Agent profile, as a forge-loop campaign's does, so
   on a box without Codex it runs on the provider the campaign runs on.
 * `kernelforge roofline-ceiling --agent-sandbox-mode`: drop it, and set `FORGE_AGENT_SANDBOX_MODE`, which the analyst
