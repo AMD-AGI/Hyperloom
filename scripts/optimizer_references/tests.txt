@@ -36,5 +36,4 @@ src/hyperloom_multibranch/scheduling/tests/test_prelude.py 1
 src/hyperloom_multibranch/tests/test_cli.py 9
 src/hyperloom_multibranch/tests/test_skeleton.py 1
 src/hyperloom_multibranch/tests/test_specialist_gate_client.py 1
-src/hyperloom_multibranch/tests/test_specialist_prompts.py 1
 src/hyperloom_multibranch/toolbox/tests/test_close_stops_tool_jobs.py 1

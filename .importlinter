@@ -37,7 +37,7 @@ exclude_type_checking_imports = True
 
 
 [importlinter:contract:hl-top-layers]
-name = hyperloom top-level layers (cli > orchestrator > rounds > agents > contracts > inference_optimizer > roofline, trace_analysis, recipe_kb, experience_kb_service, agent_runtime > launch > frameworks, model_facts > common)
+name = hyperloom top-level layers (cli > orchestrator > rounds > agents > contracts > inference_optimizer > roofline, trace_analysis, recipe_kb, experience_kb_service, agent_runtime, specialist_prompts > launch > frameworks, model_facts > common)
 type = layers
 layers =
     hyperloom.cli
@@ -46,7 +46,7 @@ layers =
     hyperloom.agents
     hyperloom.contracts
     hyperloom.inference_optimizer
-    hyperloom.roofline | hyperloom.trace_analysis | hyperloom.recipe_kb | hyperloom.experience_kb_service | hyperloom.agent_runtime
+    hyperloom.roofline | hyperloom.trace_analysis | hyperloom.recipe_kb | hyperloom.experience_kb_service | hyperloom.agent_runtime | hyperloom.specialist_prompts
     hyperloom.launch
     hyperloom.frameworks | hyperloom.model_facts
     hyperloom.common
@@ -227,6 +227,7 @@ source_modules =
     hyperloom.recipe_kb
     hyperloom.experience_kb_service
     hyperloom.agent_runtime
+    hyperloom.specialist_prompts
     hyperloom.launch
     hyperloom.frameworks
     hyperloom.model_facts
@@ -415,7 +416,6 @@ ignore_imports =
     hyperloom.orchestrator.prompts.specialist_prompt_builder -> hyperloom.orchestrator.policy.gate
     hyperloom.orchestrator.specialists.dispatch -> hyperloom.orchestrator.knowledge.static_recon_checklist
     hyperloom.orchestrator.specialists.dispatch -> hyperloom.orchestrator.phases.machine_state
-    hyperloom.orchestrator.specialists.leaf -> hyperloom.orchestrator.prompts.specialist_prompt_builder
     hyperloom.orchestrator.specialists.runner -> hyperloom.orchestrator.loop.sub_agent_runner
     hyperloom.orchestrator.specialists.runner -> hyperloom.orchestrator.prompts.specialist_prompt_builder
     hyperloom.orchestrator.state._shared_state.render -> hyperloom.orchestrator.actions.executors._proposal_identity
@@ -457,6 +457,7 @@ source_modules =
     hyperloom.roofline
     hyperloom.rounds
     hyperloom.sandbox
+    hyperloom.specialist_prompts
     hyperloom.trace_analysis
     hyperloom_common
     hyperloom_kb
@@ -475,6 +476,4 @@ ignore_imports =
     kernelforge.tests.** -> **
     hyperloom_multibranch.blackboard.knowledge.breakdown -> hyperloom.inference_optimizer.breakdown.session_facts
     hyperloom_multibranch.scheduling.local_peers -> hyperloom.orchestrator.state.golden_lookup
-    hyperloom_multibranch.specialist.prompts -> hyperloom.orchestrator.prompts.native_discovery
-    hyperloom_multibranch.specialist.prompts -> hyperloom.orchestrator.prompts.specialist_prompt_builder
 unmatched_ignore_imports_alerting = error

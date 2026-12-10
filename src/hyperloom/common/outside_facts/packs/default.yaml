@@ -1494,7 +1494,7 @@ facts:
       speculative_stats: "draft acceptance ="
       host_loop: "tools/server/server-context.cpp, common/sampling.cpp, common/speculative.cpp"
     examples:
-      - "hyperloom.orchestrator.prompts.native_discovery: the section that tells a specialist of a checkout-built server where to read its options, its auxiliary model flag and a round's timing lines"
+      - "hyperloom.specialist_prompts.native_discovery: the section that tells a specialist of a checkout-built server where to read its options, its auxiliary model flag and a round's timing lines"
       - "hyperloom.agent_runtime.model_dirs: a launch that spells one of aux_model_flags names an auxiliary model file, whose directory the specialist lists"
       - "slot print_timing: id  0 | task 6888 |        eval time =   15449.58 ms /   512 tokens (   30.23 ms per token,    33.08 tokens per second)"
       - "slot print_timing: id  0 | task 6888 | draft acceptance = 0.30000 (  306 accepted /  1020 generated), mean len =  2.49"
