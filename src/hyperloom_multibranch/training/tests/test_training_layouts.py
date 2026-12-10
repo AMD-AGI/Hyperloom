@@ -191,3 +191,12 @@ def test_a_search_on_the_target_s_own_nodes_tries_each_layout_whole_and_keeps_th
         (tmp_path / "t0-layouts" / "runs" / "r1-tp1-pp2-ep8-cp1-mb1" / "perf" / "result.json").read_text()
     )["scale"]
     assert "--num_layers 12" in scale and "--global_batch_size 256" in scale
+
+
+def test_a_search_whose_every_projection_failed_stops_and_records_nothing(cluster, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_PROJECTION_FAILS", "1")
+    search = LayoutSearch(RECIPE, LayoutSpace(tp=(1,), pp=(1, 2), ep=(8,), micro_batch=(1,)), 256.0, cluster["root"],
+                          cluster["config"], 2, (12, 24))  # fmt: skip
+    with pytest.raises(RuntimeError, match="no layout could be projected"):
+        search_layouts(search, tmp_path / "t0", lambda *_: pytest.fail("booked"))
+    assert not (tmp_path / "t0" / "layout.json").exists()

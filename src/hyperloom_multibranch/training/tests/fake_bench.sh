@@ -30,6 +30,10 @@ print(re.sub(r'(?<=\| )(\d+\.\d+)', lambda m: f'{float(m.group(1)) * scale:.2f}'
     fi
     echo '{"completed": true}' > "$RGPU_OUT/result.json"; exit 0 ;;
   projection)
+    if [ -n "${FAKE_PROJECTION_FAILS:-}" ]; then
+      while IFS='|' read -r name _ _; do mkdir -p "$RGPU_OUT/projections/$name"; echo "ImportError: origami" > "$RGPU_OUT/projections/$name/memory.log"; done < "$HL_PROJECTIONS"
+      echo '{"completed": true}' > "$RGPU_OUT/result.json"; exit 0
+    fi
     # A layout's memory falls with its pipeline stages; its speed falls with an expert group past a node and rises
     # with the stages and a micro-batch of 2.
     python3 - "$HL_PROJECTIONS" "$RGPU_OUT/projections" <<'PY'

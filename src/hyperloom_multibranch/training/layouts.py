@@ -103,10 +103,22 @@ def _read(directory: Path, layout: Layout) -> Projected:
         memory = read_memory((directory / "memory.log").read_text(errors="replace")).total_gb
         tokens = read_step((directory / "performance.log").read_text(errors="replace")).tokens_per_gpu
     except (OSError, ValueError) as unread:
-        log = directory / "memory.log"
-        tail = log.read_text(errors="replace").strip().splitlines()[-1:] if log.is_file() else []
-        return Projected(layout, error=f"{unread}{': ' + tail[0][-200:] if tail else ''}")
+        return Projected(layout, error=f"{unread}: {_cause(directory)}")
     return Projected(layout, memory, tokens)
+
+
+def _cause(directory: Path) -> str:
+    """What a failed projection's logs say: their last error line, else their last line."""
+
+    lines = [
+        line.strip()
+        for name in ("memory.log", "performance.log")
+        if (directory / name).is_file()
+        for line in (directory / name).read_text(errors="replace").splitlines()
+        if line.strip()
+    ]
+    errors = [line for line in lines if "Error" in line]
+    return (errors or lines or ["no log"])[-1][-300:]
 
 
 def project_layouts(runner: Runner, tree: Path, layouts: Iterable[Layout], out: Path) -> dict[str, Projected]:
@@ -420,6 +432,10 @@ def search_layouts(search: LayoutSearch, out: Path, book: Booker) -> dict[str, A
     runner = Runner(config, transport, out)
     try:
         projected = project_layouts(runner, search.tree, candidates(search.recipe, search.space), out / "target")
+        if all(p.error for p in projected.values()):
+            # A broken projection (its dependency missing, the framework's arguments refused) says nothing about
+            # any layout: the search stops rather than go on with the recipe's untested.
+            raise RuntimeError(f"no layout could be projected: {next(iter(projected.values())).error}")
         ranked = rank(projected.values(), search.memory_gb)
         if search.at_target:
             arms, proxies = trial_arms(ranked, search.recipe, search.tree, search.best), {}
