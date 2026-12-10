@@ -22,15 +22,15 @@ import pytest
 
 from hyperloom.common.deadline import CancelScope, use_cancel_scope
 from hyperloom.common.deadline import Deadline
-from hyperloom.orchestrator.specialists import reap as reap_module
-from hyperloom.orchestrator.specialists.reap import (
+from hyperloom.agent_runtime import reap as reap_module
+from hyperloom.agent_runtime.reap import (
     ExecutionCleanupUnconfirmed,
     ReapKillUnconfirmed,
     ReapPolicy,
     kill_tree_of,
     reap,
 )
-from hyperloom.orchestrator.specialists.reap_watch import ReapWatch
+from hyperloom.agent_runtime.reap_watch import ReapWatch
 
 
 class _FakeProc:

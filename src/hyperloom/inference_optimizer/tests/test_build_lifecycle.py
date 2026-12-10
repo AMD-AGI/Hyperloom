@@ -307,7 +307,7 @@ async def test_scope_cancellation_reaps_build_and_preserves_cleanup_evidence(
     from hyperloom.orchestrator.actions.executors import targeted_build_executor as tbe
     from hyperloom.build_runtime.targeted_build import BuildHandle
     from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
-    from hyperloom.orchestrator.specialists.reap import ExecutionCleanupUnconfirmed
+    from hyperloom.agent_runtime.reap import ExecutionCleanupUnconfirmed
 
     entered = asyncio.Event()
     action = _action(attempt_root=str(tmp_path))
@@ -646,7 +646,7 @@ async def test_an_unconfirmed_build_records_the_group_not_the_dead_root(tmp_path
     from hyperloom.orchestrator.actions.executors import targeted_build_executor as tbe
     from hyperloom.build_runtime.targeted_build import BuildHandle
     from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
-    from hyperloom.orchestrator.specialists.reap import ExecutionCleanupUnconfirmed
+    from hyperloom.agent_runtime.reap import ExecutionCleanupUnconfirmed
 
     action = _action(attempt_root=str(tmp_path))
     handle = BuildHandle(

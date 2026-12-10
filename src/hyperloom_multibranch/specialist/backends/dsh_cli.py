@@ -24,8 +24,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, TextIO
 
-from hyperloom.orchestrator.specialists.agent_cli_config import SpecialistAgentUnavailableError
-from hyperloom.orchestrator.specialists.dsh_launch import DshSessionHome, dsh_sdk_version, prepare_session_home
+from hyperloom.agent_runtime.agent_cli_config import SpecialistAgentUnavailableError
+from hyperloom.agent_runtime.dsh_launch import DshSessionHome, dsh_sdk_version, prepare_session_home
 from hyperloom_common.fs_utils import write_text_nofollow
 from hyperloom_common.llm.deepseek_session import (
     COMPACTION_PATCH,

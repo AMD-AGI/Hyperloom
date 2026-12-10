@@ -37,7 +37,7 @@ exclude_type_checking_imports = True
 
 
 [importlinter:contract:hl-top-layers]
-name = hyperloom top-level layers (cli > orchestrator > rounds > agents > contracts > inference_optimizer > roofline, trace_analysis, recipe_kb, experience_kb_service > launch > frameworks, model_facts > common)
+name = hyperloom top-level layers (cli > orchestrator > rounds > agents > contracts > inference_optimizer > roofline, trace_analysis, recipe_kb, experience_kb_service, agent_runtime > launch > frameworks, model_facts > common)
 type = layers
 layers =
     hyperloom.cli
@@ -46,7 +46,7 @@ layers =
     hyperloom.agents
     hyperloom.contracts
     hyperloom.inference_optimizer
-    hyperloom.roofline | hyperloom.trace_analysis | hyperloom.recipe_kb | hyperloom.experience_kb_service
+    hyperloom.roofline | hyperloom.trace_analysis | hyperloom.recipe_kb | hyperloom.experience_kb_service | hyperloom.agent_runtime
     hyperloom.launch
     hyperloom.frameworks | hyperloom.model_facts
     hyperloom.common
@@ -226,6 +226,7 @@ source_modules =
     hyperloom.trace_analysis
     hyperloom.recipe_kb
     hyperloom.experience_kb_service
+    hyperloom.agent_runtime
     hyperloom.launch
     hyperloom.frameworks
     hyperloom.model_facts
@@ -437,6 +438,7 @@ type = forbidden
 # adds one. Both packages can be deleted when only the tests globs are left.
 source_modules =
     hyperloom.__main__
+    hyperloom.agent_runtime
     hyperloom.agents
     hyperloom.bringup
     hyperloom.build_runtime
@@ -472,25 +474,7 @@ ignore_imports =
     hyperloom_multibranch.**.tests.** -> **
     kernelforge.tests.** -> **
     hyperloom_multibranch.blackboard.knowledge.breakdown -> hyperloom.inference_optimizer.breakdown.session_facts
-    hyperloom_multibranch.scheduling.launch_isolation -> hyperloom.orchestrator.specialists.launch_env
-    hyperloom_multibranch.scheduling.local_peers -> hyperloom.orchestrator.specialists.agent_runner
-    hyperloom_multibranch.scheduling.local_peers -> hyperloom.orchestrator.specialists.model_dirs
     hyperloom_multibranch.scheduling.local_peers -> hyperloom.orchestrator.state.golden_lookup
-    hyperloom_multibranch.scheduling.specialist_reach -> hyperloom.orchestrator.specialists.launch_env
-    hyperloom_multibranch.specialist.agent_session -> hyperloom.orchestrator.specialists.agent_runner
-    hyperloom_multibranch.specialist.agent_session -> hyperloom.orchestrator.specialists.reap_watch
-    hyperloom_multibranch.specialist.agent_sessions -> hyperloom.orchestrator.specialists.launch_env
-    hyperloom_multibranch.specialist.backends.base -> hyperloom.orchestrator.specialists.agent_backend
-    hyperloom_multibranch.specialist.backends.claude -> hyperloom.orchestrator.specialists.agent_backend
-    hyperloom_multibranch.specialist.backends.claude -> hyperloom.orchestrator.specialists.agent_cli_config
-    hyperloom_multibranch.specialist.backends.claude -> hyperloom.orchestrator.specialists.launch_env
-    hyperloom_multibranch.specialist.backends.codex -> hyperloom.orchestrator.specialists.agent_runner
-    hyperloom_multibranch.specialist.backends.codex -> hyperloom.orchestrator.specialists.launch_env
-    hyperloom_multibranch.specialist.backends.codex_cli -> hyperloom.orchestrator.specialists.launch_env
-    hyperloom_multibranch.specialist.backends.dsh -> hyperloom.orchestrator.specialists.dsh_launch
-    hyperloom_multibranch.specialist.backends.dsh_cli -> hyperloom.orchestrator.specialists.agent_cli_config
-    hyperloom_multibranch.specialist.backends.dsh_cli -> hyperloom.orchestrator.specialists.dsh_launch
-    hyperloom_multibranch.specialist.dev_sandbox -> hyperloom.orchestrator.specialists.launch_env
     hyperloom_multibranch.specialist.prompts -> hyperloom.orchestrator.prompts.native_discovery
     hyperloom_multibranch.specialist.prompts -> hyperloom.orchestrator.prompts.specialist_prompt_builder
 unmatched_ignore_imports_alerting = error

@@ -70,8 +70,8 @@ class AgentLaunchSpec:
     """Called once at launch with the session's ``beat`` function; an error it raises fails the launch."""
     stdin_open: bool = False
     """Keep the CLI's stdin open after prompt.md, so
-    :meth:`~hyperloom.orchestrator.specialists.agent_runner.LocalAgentRunner.send` reaches the same session later; the
-    CLI ends once :meth:`~hyperloom.orchestrator.specialists.agent_runner.LocalAgentRunner.close_stdin` closes it."""
+    :meth:`~hyperloom.agent_runtime.agent_runner.LocalAgentRunner.send` reaches the same session later; the
+    CLI ends once :meth:`~hyperloom.agent_runtime.agent_runner.LocalAgentRunner.close_stdin` closes it."""
     readable: tuple[Path, ...] = ()
     """Paths the CLI reads besides its toolchain (references, a model, a lease area): bound read-only when it runs in
     a bubblewrap sandbox; nothing changes in another tier."""

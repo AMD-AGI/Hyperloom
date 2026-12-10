@@ -13,8 +13,8 @@ import pytest
 
 from hyperloom.launch.session_base import freeze_base
 from hyperloom.measure.tests.bundle_factory import base_launch
-from hyperloom.orchestrator.specialists.launch_env import LaunchPlace, specialist_confinement
-from hyperloom.orchestrator.specialists.model_dirs import launch_model_reads
+from hyperloom.agent_runtime.launch_env import LaunchPlace, specialist_confinement
+from hyperloom.agent_runtime.model_dirs import launch_model_reads
 from hyperloom_common.bwrap import BwrapPolicy
 from hyperloom_common.proctree import REAP_MARK_ENV
 

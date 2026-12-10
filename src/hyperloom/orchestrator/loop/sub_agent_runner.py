@@ -22,7 +22,7 @@ import logging
 
 from hyperloom.inference_optimizer.session.session_paths import _RUNS_ACTIONS, runs_dir
 from hyperloom.common.deadline import current_cancel_scope
-from ..specialists.reap import ExecutionCleanupUnconfirmed
+from hyperloom.agent_runtime.reap import ExecutionCleanupUnconfirmed
 from ..bus.resource_lock import (
     CLEANUP_CONFIRMED_KEY,
     CLEANUP_TREE_PGID_KEY,

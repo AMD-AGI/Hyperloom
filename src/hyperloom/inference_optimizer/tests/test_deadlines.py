@@ -17,9 +17,9 @@ import pytest
 
 from hyperloom.common.deadline import Deadline, seconds_until
 from hyperloom.orchestrator.rehearsal import VirtualClock, installed_clock
-from hyperloom.orchestrator.specialists import reap as reap_module
-from hyperloom.orchestrator.specialists.reap import UNBOUNDED_REAP_CAP_SEC, ReapPolicy, reap
-from hyperloom.orchestrator.specialists.reap_watch import ReapWatch
+from hyperloom.agent_runtime import reap as reap_module
+from hyperloom.agent_runtime.reap import UNBOUNDED_REAP_CAP_SEC, ReapPolicy, reap
+from hyperloom.agent_runtime.reap_watch import ReapWatch
 from hyperloom.orchestrator.state.shared_state import SharedState
 
 

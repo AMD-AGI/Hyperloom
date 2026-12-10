@@ -92,8 +92,8 @@ class SpecialistSpawn:
         gpu_ids: GPU ids to expose to the subprocess.
         deadline: Absolute instant the reaper kills at. ``None`` means the
             caller set no bound and the reaper falls back to
-            :data:`~.reap.UNBOUNDED_REAP_CAP_SEC`. A deadline already in the past
-            kills on the first poll.
+            :data:`hyperloom.agent_runtime.reap.UNBOUNDED_REAP_CAP_SEC`. A
+            deadline already in the past kills on the first poll.
         progress_cb: Optional async callback invoked with each new partial
             checkpoint the specialist writes while it is still alive.
             Exceptions from it never affect the run.

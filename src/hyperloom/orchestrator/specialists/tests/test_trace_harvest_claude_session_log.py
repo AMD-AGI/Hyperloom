@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from hyperloom.common.env_safety import RunAs
-from hyperloom.orchestrator.specialists.launch_env import SANDBOX_HOME, LaunchPlace, point_into_sandbox
+from hyperloom.agent_runtime.launch_env import SANDBOX_HOME, LaunchPlace, point_into_sandbox
 from hyperloom.orchestrator.specialists.trace_harvest import harvest_agent_trace
 
 _SESSION_ID = "b5c5d762-e7a2-42d0-846c-6349c6be1fa8"

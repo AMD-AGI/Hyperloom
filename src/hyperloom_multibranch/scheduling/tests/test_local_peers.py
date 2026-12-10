@@ -182,8 +182,8 @@ from hyperloom.measure.tests.bundle_factory import base_launch
 from hyperloom.measure.tests._user_trees import snapshot
 from hyperloom.measure.user_tree import USER_TREE_ENV, load_snapshot
 from hyperloom_multibranch.scheduling.tests.framework_checkout import framework_checkout
-from hyperloom.orchestrator.specialists.launch_env import LaunchPlace, specialist_confinement
-from hyperloom.orchestrator.specialists.tests.test_model_dirs import shown
+from hyperloom.agent_runtime.launch_env import LaunchPlace, specialist_confinement
+from hyperloom.agent_runtime.tests.test_model_dirs import shown
 from hyperloom.launch.session_base import ServerBase, freeze_base, frozen_base, server_base
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD
 from hyperloom_common.proctree import REAP_MARK_ENV

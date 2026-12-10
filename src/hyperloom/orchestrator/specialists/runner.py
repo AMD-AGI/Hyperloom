@@ -40,7 +40,7 @@ from .domains import (
     normalize_dispatch_tags,
 )
 from .subprocess_ import SpecialistSubprocessConfig, SpecialistSubprocessDispatcher
-from .reap import UNBOUNDED_REAP_CAP_SEC
+from hyperloom.agent_runtime.reap import UNBOUNDED_REAP_CAP_SEC
 from .subprocess_types import SpecialistSpawn, SpecialistSubprocessResult
 from .worktrees import link_worktree
 from .patch_claims import grounding_explicit_root, patch_path_within_bases, resolve_claimed_patch, sibling_checkouts

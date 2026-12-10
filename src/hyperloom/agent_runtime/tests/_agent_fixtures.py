@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from hyperloom.orchestrator.specialists.agent_runner import (
+from hyperloom.agent_runtime.agent_runner import (
     AgentLaunchSpec,
     AgentStatus,
     LocalAgentRunner,

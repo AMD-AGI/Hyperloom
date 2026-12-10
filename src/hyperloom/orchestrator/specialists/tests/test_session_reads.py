@@ -14,7 +14,7 @@ from hyperloom.launch.session_base import freeze_base
 from hyperloom.measure.tests.bundle_factory import base_launch
 from hyperloom.orchestrator.specialists import session_reads as session_reads_module
 from hyperloom.orchestrator.specialists.session_reads import session_reads
-from hyperloom.orchestrator.specialists.tests.test_model_dirs import Models
+from hyperloom.agent_runtime.tests.test_model_dirs import Models
 
 
 def _session(root: Path, args: tuple[str, ...]) -> Path:

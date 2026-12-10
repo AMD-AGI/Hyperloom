@@ -348,7 +348,7 @@ class RunnerHost:
 class Liveness:
     """When a session counts as alive: CPU work of ``activity_cpu_seconds`` in one sampling period beats its heartbeat,
     and ``lost_after_seconds`` is how long its CLI may be silent. ``poll`` and the reap loop apply
-    :func:`~hyperloom.orchestrator.specialists.reap_watch.cli_alive` over that window, the CLI's output or a tool call it
+    :func:`~hyperloom.agent_runtime.reap_watch.cli_alive` over that window, the CLI's output or a tool call it
     started after that output; ``poll`` also counts a beat, which the reap loop does not read."""
 
     activity_cpu_seconds: float = ACTIVITY_CPU_SECONDS
@@ -726,7 +726,7 @@ class LocalAgentRunner:
 
     def _beat(self, session: _Session) -> None:
         """Refresh the mtime of the heartbeat file, which ``poll`` reads; the reap loop reads only the CLI's own output
-        (:func:`~hyperloom.orchestrator.specialists.reap_watch.specialist_activity_paths`)."""
+        (:func:`~hyperloom.agent_runtime.reap_watch.specialist_activity_paths`)."""
         if session.finished_mono is not None:
             return
         now = self._wall()

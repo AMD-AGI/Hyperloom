@@ -60,14 +60,14 @@ from hyperloom_common.fs_utils import (
 )
 from hyperloom.common.env_safety import RunAsError
 
-from .agent_cli_config import (
+from hyperloom.agent_runtime.agent_cli_config import (
     SpecialistAgentUnavailableError,
     codex_mcp_config,
     codex_provider_resolver_overlay,
     write_private_codex_config,
 )
 from hyperloom.common.agent_isolation import AgentIsolation
-from .launch_env import (
+from hyperloom.agent_runtime.launch_env import (
     LaunchPlace,
     PreparedLaunch,
     SandboxedProcess,
@@ -80,9 +80,14 @@ from .launch_env import (
     resolve_launch_isolation,
     stage_mcp_config,
 )
-from .dsh_launch import DshLaunchRequest, build_dsh_launch, remove_dsh_profiles, resolve_dsh_executable
-from .reap import ExecutionCleanupUnconfirmed, ReapPolicy, kill_tree_of, raise_if_cancelled, reap
-from .reap_watch import PROCESS_LOG_NAME, ReapWatch
+from hyperloom.agent_runtime.dsh_launch import (
+    DshLaunchRequest,
+    build_dsh_launch,
+    remove_dsh_profiles,
+    resolve_dsh_executable,
+)
+from hyperloom.agent_runtime.reap import ExecutionCleanupUnconfirmed, ReapPolicy, kill_tree_of, raise_if_cancelled, reap
+from hyperloom.agent_runtime.reap_watch import PROCESS_LOG_NAME, ReapWatch
 from .trace_harvest import harvest_agent_trace
 from hyperloom.common.deadline import cancel_scope_listener, current_cancel_scope
 from .worktrees import HeldWorktree
@@ -143,7 +148,7 @@ class SpecialistSubprocessConfig:
     """How often the reaper polls done.json / process exit / heartbeat."""
 
     heartbeat_stale_seconds: float = 900.0
-    """Liveness window for the CLI's output, as :func:`~hyperloom.orchestrator.specialists.reap_watch.cli_alive` reads it.
+    """Liveness window for the CLI's output, as :func:`~hyperloom.agent_runtime.reap_watch.cli_alive` reads it.
 
     Longer than the agent CLI's own API request timeout (600 s for Claude Code), after which it logs a retry, so a CLI
     waiting on its model still writes within it; a CLI waiting on a tool it started is alive however long it is quiet.

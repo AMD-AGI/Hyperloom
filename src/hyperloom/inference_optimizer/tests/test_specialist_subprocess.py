@@ -24,8 +24,8 @@ from hyperloom_common.git_safety import recorded_admin_dir, trusted_admin_dir, w
 from hyperloom.common.env_safety import resolve_run_as
 
 from .conftest import init_git_repo, make_fake_claude
-from hyperloom.orchestrator.specialists.tests._agent_fixtures import FORGES_ITS_GIT
-from hyperloom.orchestrator.specialists.tests.test_model_dirs import Models
+from hyperloom.agent_runtime.tests._agent_fixtures import FORGES_ITS_GIT
+from hyperloom.agent_runtime.tests.test_model_dirs import Models
 
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 
@@ -33,22 +33,22 @@ from hyperloom.measure.tests.bundle_factory import base_launch
 from hyperloom.orchestrator.specialists.runner import SpecialistRunner
 from hyperloom.launch.session_base import freeze_base
 from hyperloom.orchestrator.specialists import subprocess_, wall_budget
-from hyperloom.orchestrator.specialists import launch_env
+from hyperloom.agent_runtime import launch_env
 from hyperloom.common import agent_isolation
 from hyperloom_common.bwrap import BwrapProbe
 from hyperloom.common.agent_isolation import AccountIsolation, BwrapIsolation, NoIsolation
 from hyperloom.common.env_safety import RunAs
 from hyperloom_common.proctree import REAP_MARK_ENV
-from hyperloom.orchestrator.specialists.launch_env import LaunchPlace, prepare_launch
-from hyperloom.orchestrator.specialists.agent_cli_config import build_specialist_env
+from hyperloom.agent_runtime.launch_env import LaunchPlace, prepare_launch
+from hyperloom.agent_runtime.agent_cli_config import build_specialist_env
 from hyperloom.orchestrator.specialists.leaf import build_leaf_agents_json
 from hyperloom.orchestrator.specialists.subprocess_ import (
     SpecialistSubprocessConfig,
     SpecialistSubprocessDispatcher,
 )
-from hyperloom.orchestrator.specialists import reap as reap_module
-from hyperloom.orchestrator.specialists.reap import reap
-from hyperloom.orchestrator.specialists.reap_watch import ReapWatch
+from hyperloom.agent_runtime import reap as reap_module
+from hyperloom.agent_runtime.reap import reap
+from hyperloom.agent_runtime.reap_watch import ReapWatch
 from hyperloom.orchestrator.specialists import worktrees
 from hyperloom.orchestrator.specialists.worktrees import HeldWorktree, PinnedGit, _setup_worktree
 from hyperloom.orchestrator.specialists.subprocess_types import SpecialistSpawn, SpecialistSubprocessResult
@@ -1571,7 +1571,7 @@ def test_a_symlinked_done_file_is_not_read(tmp_path: Path):
 
 
 def test_the_codex_config_is_not_written_through_a_planted_link(tmp_path: Path):
-    from hyperloom.orchestrator.specialists.agent_cli_config import write_private_codex_config
+    from hyperloom.agent_runtime.agent_cli_config import write_private_codex_config
 
     home = tmp_path / ".codex"
     home.mkdir()
@@ -1893,7 +1893,7 @@ async def test_the_dispatcher_does_not_write_the_prompt_or_log_through_a_planted
 
 
 def test_the_dsh_home_is_not_written_through_a_link_the_account_left(tmp_path):
-    from hyperloom.orchestrator.specialists import dsh_launch
+    from hyperloom.agent_runtime import dsh_launch
 
     victim_dir = tmp_path / "elsewhere"
     victim_dir.mkdir()
@@ -1915,7 +1915,7 @@ def test_the_dsh_home_is_not_written_through_a_link_the_account_left(tmp_path):
 
 
 def test_dsh_profiles_are_not_removed_through_a_linked_home(tmp_path):
-    from hyperloom.orchestrator.specialists import dsh_launch
+    from hyperloom.agent_runtime import dsh_launch
 
     victim_dir = tmp_path / "elsewhere"
     (victim_dir / "profiles").mkdir(parents=True)

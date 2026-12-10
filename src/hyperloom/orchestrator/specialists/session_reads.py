@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 
 """What a single-branch specialist reads besides its workspace in its session: its task's model and what the
-session's frozen base launch names of the model files (:func:`~.model_dirs.launch_model_reads`).
+session's frozen base launch names of the model files
+(:func:`hyperloom.agent_runtime.model_dirs.launch_model_reads`).
 
 A session that keeps the option list of the server it built keeps it in its directory, which no sandbox shows, so
 :func:`session_reads` names that one file with the models.
@@ -18,7 +19,7 @@ from hyperloom.frameworks.framework_registry import native_component
 from hyperloom.frameworks.native_builds import server_options
 from hyperloom.launch.session_base import frozen_base, server_base
 
-from .model_dirs import launch_model_reads
+from hyperloom.agent_runtime.model_dirs import launch_model_reads
 
 __all__ = ["session_reads"]
 

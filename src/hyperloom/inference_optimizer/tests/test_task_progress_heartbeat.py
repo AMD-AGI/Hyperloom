@@ -21,7 +21,7 @@ from hyperloom.common.workspace import ENV_USER_DATA_PATH
 from hyperloom.orchestrator.bus.resource_lock import SqliteLeaseBackend
 from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
 from hyperloom.orchestrator.loop.sub_agent_runner import SubAgentRunner
-from hyperloom.orchestrator.specialists.reap import ExecutionCleanupUnconfirmed
+from hyperloom.agent_runtime.reap import ExecutionCleanupUnconfirmed
 from hyperloom.orchestrator.state.round_store import RoundStore
 from hyperloom.orchestrator.state.task_registry import TaskRegistry, TaskSpec
 from hyperloom.rounds import task_progress

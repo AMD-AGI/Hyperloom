@@ -24,7 +24,7 @@ from hyperloom.inference_optimizer.trace.parse_usage import (
     recover_claude_session_usage,
 )
 
-from .dsh_launch import dsh_home
+from hyperloom.agent_runtime.dsh_launch import dsh_home
 
 
 def harvest_agent_trace(backend: str, workspace: Path, process_log: Path, env: Mapping[str, str]) -> AgentTrace:

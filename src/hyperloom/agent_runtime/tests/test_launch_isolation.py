@@ -33,11 +33,11 @@ from hyperloom.common.agent_isolation import (
 )
 from hyperloom.common.env_safety import RunAs
 from hyperloom_common.proctree import REAP_MARK_ENV, running
-from hyperloom.orchestrator.specialists import launch_env
-from hyperloom.orchestrator.specialists import reap as reap_module
-from hyperloom.orchestrator.specialists.reap import kill_tree_of
-from hyperloom.orchestrator.specialists.agent_cli_config import SpecialistAgentUnavailableError
-from hyperloom.orchestrator.specialists.launch_env import (
+from hyperloom.agent_runtime import launch_env
+from hyperloom.agent_runtime import reap as reap_module
+from hyperloom.agent_runtime.reap import kill_tree_of
+from hyperloom.agent_runtime.agent_cli_config import SpecialistAgentUnavailableError
+from hyperloom.agent_runtime.launch_env import (
     CLAUDE_LOGIN_REFUSAL,
     CLAUDE_LOGIN_UNCONFINED,
     CODEX_BYPASS_FLAG,
@@ -52,7 +52,7 @@ from hyperloom.orchestrator.specialists.launch_env import (
     stage_mcp_config,
     without_codex_sandbox,
 )
-from hyperloom.orchestrator.specialists.sandbox_network import RELAY
+from hyperloom.agent_runtime.sandbox_network import RELAY
 
 FAKE_BWRAP = "/opt/fake/bwrap"
 
@@ -244,7 +244,7 @@ import json, sys
 from pathlib import Path
 from hyperloom_common.bwrap import BwrapProbe
 from hyperloom.common.agent_isolation import BwrapIsolation
-from hyperloom.orchestrator.specialists.launch_env import LaunchPlace, prepare_launch
+from hyperloom.agent_runtime.launch_env import LaunchPlace, prepare_launch
 home, ws = sys.argv[1], Path(sys.argv[2])
 env = {"PATH": "/usr/bin:/bin", "HOME": home, "CLAUDE_CODE_OAUTH_TOKEN": "token-value"}
 place = LaunchPlace(ws, ws / "worktree", readable=(Path(home, "model"),))
@@ -258,7 +258,7 @@ def test_a_launch_by_a_uid_that_cannot_search_its_home_goes_on_without_what_lies
     """The same, with no stand-in: the app runs as a uid that cannot search the home it and the child are given
     (as root here: user 65534 through ``setpriv``, against a root-owned 0700 home; else the suite's own uid against
     a 0000 one)."""
-    src = Path(launch_env.__file__).resolve().parents[3]
+    src = Path(launch_env.__file__).resolve().parents[2]
     as_root = os.geteuid() == 0
     drop = ["setpriv", "--reuid", "65534", "--regid", "65534", "--clear-groups"] if as_root else []
     if as_root and shutil.which("setpriv") is None:

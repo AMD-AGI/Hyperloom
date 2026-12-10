@@ -19,7 +19,7 @@ from hyperloom.common import agent_cli
 from hyperloom.common.deadline import Deadline
 from hyperloom.common.env_safety import AGENT_CLI_ENV_NAMES, AGENT_CLI_HOST_ENV_NAMES, AGENT_CLI_SECRET_ENV_NAMES
 
-import hyperloom.orchestrator.specialists.agent_cli_config as agent_cli_config
+import hyperloom.agent_runtime.agent_cli_config as agent_cli_config
 import hyperloom.orchestrator.specialists.subprocess_ as sp
 from hyperloom.orchestrator.specialists.subprocess_types import SpecialistSpawn
 from hyperloom.inference_optimizer.trace import parse_usage as pu
