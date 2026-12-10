@@ -400,6 +400,36 @@ round's patches are under `reports/enablement/<task_id>/patches`,
 configuration. The other keys the event drops are listed under Versioning in
 [`session_breakdown.json` integration in Hyperloom](session-breakdown.md).
 
+### Optional: repair a combo with `hyperloom enablement` before a multi-branch session
+
+`hyperloom enablement` is a new command that tries a combo's baseline and, when its server does not serve or its
+answers fail the accuracy floor, repairs it one round at a time, without a `hyperloom optimize` session. It leaves
+`<out>/handover/base_launch.json` for `hyperloom run --reference-script`, with `verdict.json` beside it, and exits 0
+only when the combo is enabled. See
+[Repairing a combo first](../how-to/run-multibranch.md#repairing-a-combo-first-hyperloom-enablement).
+
+What `hyperloom optimize --enablement` does that the command does not:
+
+| `hyperloom optimize --enablement` | `hyperloom enablement` |
+|---|---|
+| Installs another framework or dependency version for a round (`needs_runtime`) | Not carried out; `verdict.json` lists the request under `unsupported` |
+| Builds aiter, sgl-kernel or vLLM from source (`needs_targeted_build`) | Not carried out; listed the same way |
+| `--enablement launch` or `eval` repairs boot failures only, or accuracy failures only | One behaviour: both are repaired |
+| Goes on to optimize in the same session once the combo serves | Ends; start `hyperloom run --reference-script <out>/handover/base_launch.json` |
+| `--resume-from` continues the lane | A stopped run starts over |
+| Records the lane as the `enablement` event of `session_breakdown.json` | Writes no session breakdown; read `handover/verdict.json` |
+| Writes the handover under `<session>/reports/enablement/handover/` when the lane ends on a combo that boots | Writes `<out>/handover/` on every run, a passing baseline and a failed repair included |
+
+### Required: the enablement specialist is no longer told to request a runtime or a build
+
+The enablement mandate no longer carries the two sections that told the specialist to request another framework or
+dependency version (`needs_runtime`) or a compiled build (`needs_targeted_build`); the ladder tells it to name the
+version or the component in its summary and deliver what a lower rung can. This changes `hyperloom optimize
+--enablement` as well, which shares the mandate: a session still carries out a `needs_runtime` or
+`needs_targeted_build` request its specialist writes, and still escalates a compiled-code failure to a build by
+itself, but the specialist is no longer prompted to ask. A combo that only another framework version enables needs
+an image that has it.
+
 ### Required: TraceLens is no longer the trace analysis
 
 Hyperloom's own trace digest now reads the profile's trace in process, with no

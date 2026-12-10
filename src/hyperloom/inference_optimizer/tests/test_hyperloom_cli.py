@@ -75,12 +75,13 @@ def test_help_lists_commands(calls: list[tuple[str, list[str]]], capsys: pytest.
         "run",
         "final-only",
         "review",
+        "enablement",
         "recover",
         "quantize",
-        "session",
         "hosted",
     ):
         assert f"  {name}" in out
+    assert "  session" in out
 
 
 @pytest.fixture
@@ -116,9 +117,10 @@ def test_run_replaces_the_process_with_a_one_branch_run_of_the_multibranch_packa
         ["run", "--res=s"],
         ["final-only", "s"],
         ["review", "--session", "s", "approve"],
+        ["enablement", "--model", "m", "--out", "d"],
     ],
 )
-def test_a_run_that_gives_its_branch_count_or_a_session_final_only_and_review_are_handed_over_as_given(
+def test_a_run_that_gives_its_branch_count_or_a_session_and_the_other_commands_are_handed_over_as_given(
     handed: list[tuple[str, list[str], str]], argv: list[str]
 ) -> None:
     assert cli.main(argv) == 0

@@ -336,9 +336,9 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
 - **Base launch:** `--reference-script FILE`, a shell launch script or a base launch record frozen elsewhere, as for
   `hyperloom optimize`; the session freezes it as its base, a record without reading any recipe source. Without it
   the base comes from the recipe sources. Every component agent is served the frozen base unless `--agent-launch`
-  gives a launch file. To start from a combo an enablement repaired, give the record it wrote,
-  `<session>/reports/enablement/handover/base_launch.json`, in the environment the enablement ran in; an enablement
-  whose repair runs on a provisioned runtime or an overlay writes none. When that
+  gives a launch file. To start from a combo `hyperloom enablement` repaired, give the record it wrote,
+  `<out>/handover/base_launch.json`, in the environment the enablement ran in (see
+  [Repairing a combo first](#repairing-a-combo-first-hyperloom-enablement)). When that
   record names something as `unexpressed` (patches, installed files or setup commands the enablement left in place),
   the session's recipes name it too, and CLOSE writes none back to the Recipe KB (`incomplete_recipe`).
 - **Limits:** `--max-hours` (default 2, 0 for none), `--max-gpu-hours` and `--max-llm-usd` (0 for none),
@@ -423,6 +423,64 @@ other GEAK switch for a session.
   `timeout` result with nothing salvaged holds no `accepted_config`; GEAK exits 0 with it, and those trees are taken
   as its last keep, on the launch it was started with, the branch log naming the file. An `error` result makes GEAK
   exit 1, a crash of the branch's agent, which is restarted as any agent's crash is.
+
+## Repairing a combo first: `hyperloom enablement`
+
+A session whose baseline does not serve ends in PRELUDE (`prelude_baseline_failed`); it repairs nothing.
+`hyperloom enablement` (`hyperloom-multibranch enablement`) is the command that does, on this machine's cards, before
+the session:
+
+```bash
+hyperloom enablement --model /models/NewModel --framework sglang --out /runs/newmodel-enablement
+hyperloom run --model /models/NewModel --framework sglang \
+    --reference-script /runs/newmodel-enablement/handover/base_launch.json
+```
+
+It measures the baseline once. A baseline that serves and meets the accuracy floor a session's PRELUDE holds its own
+to (0.5) is handed over as it is. Otherwise it repairs one round at a time: it classifies where the boot stopped,
+gives one specialist session the mandate for that failure, takes what the session delivers, tests it and keeps the
+change when the combo then serves and meets the floor (the repair ends) or stops at a deeper failure (the next round
+starts there). A round that does neither is dropped, and eight dropped rounds in a row end the repair. The specialist
+has no GPU: the round's test is what tries its change.
+
+- **What a round can deliver:** server flags and environment variables, source patches to the framework and aiter as
+  installed, package or tool installs (`setup_commands`, run for the specialist before the test, each held to an
+  install-only allowlist) and whole files written into a source tree. A request for another framework or dependency
+  version (`needs_runtime`) or for a compiled build (`needs_targeted_build`) is not carried out: the round counts as
+  dropped and `verdict.json` lists the request.
+- **Options:** the workload and base launch options of `run` (`--model`, `--framework`, `--gpu-type`, `--workload`,
+  `--tp`, `--ep`, `--conc`, `--isl`, `--osl`, the `--agentx-*` options, `--precision`, `--boot-budget-sec`,
+  `--kernel-optimizer`, `--reference-script`, `--inferencex-commit`), with the same defaults; `--max-hours` (default
+  2, 0 for none); `--out DIR` (default a new `enablement-<UTC>` directory under the workspace's directory of the
+  model); `-v` and `--launch-info-file`. It takes no other option of `run`, and a scriptable workload, which launches
+  no server, is a usage error. The specialist runs the agent backend and model the environment names, as a session's
+  specialists do.
+- **What it leaves:** `DIR/handover/` is the contract; the rest of `DIR` is the run's working files (the tests'
+  output, the specialists' sessions, the boot observations, `enablement.log`) and may change.
+
+  | File | When | Holds |
+  |---|---|---|
+  | `verdict.json` | always | `enabled`; `origin` (`none`: the baseline passed, `boot`: its server did not serve, `eval`: it served below the floor); `rounds`; the baseline's `metric`, `value` and `accuracy` with the `accuracy_floor`; `stop_reason` and `detail` when not enabled; `unsupported`, the runtime and build requests that were not carried out; `left_in_place`, what the run left in the environment that no launch carries |
+  | `base_launch.json` | enabled | The launch the passing baseline was measured with, a `hyperloom-base-launch/1` record for `--reference-script`; its `unexpressed` names what `left_in_place` names |
+  | `patches/<component>/NNNN-<sha256>.patch` | enabled, with patches | The accepted patches, relative to the component's upstream repository, in the order they apply |
+
+- **What it changes in the environment:** the installs of every round that ran them, kept or not; the whole files of
+  the kept rounds, put back when the run ends not enabled; and, when the run ends enabled, the accepted patches,
+  laid over the installed packages, since a session started from the record measures the installed packages. The
+  record names these as `unexpressed` (`setup_commands`, `kept_artifacts`, `patch`). An install that replaces a
+  component of the stack the tests are measured on (torch, Triton, aiter or the framework) ends the run
+  (`stack_changed`): no round measures on the stack the baseline was measured on any more.
+- **Stop reasons:** `enablement_attempts_exhausted` (eight dropped rounds in a row), `environment_fault` (the model
+  path does not exist; nothing was tested), `measurement_failed` (a test failed for the machine, or the baseline
+  could not be tested), `stack_changed`, `time_exhausted` (`--max-hours`), `signal`, and `not_handed_over` (the combo
+  passes, but its launch sets a variable no record may carry, such as `PYTHONPATH`, or its patches could not be laid
+  over the installed packages).
+- **Exit codes:** 0 the combo is enabled and `base_launch.json` is written; 1 it is not, or this machine cannot run
+  the command; 2 a usage error; 3 another run holds `DIR` (`DIR/enablement.lock`, which holds that run's pid).
+- **Launch line:** as [a session's](#launch-line), with `session_dir` the run's `DIR`, `run_log`
+  `DIR/enablement.log` and `manifest` `DIR/handover/verdict.json`, which appears when the run ends.
+
+A run that is stopped starts over: nothing is resumed, and the installs it ran stay installed.
 
 ## Resuming a stopped session
 

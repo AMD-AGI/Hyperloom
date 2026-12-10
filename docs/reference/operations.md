@@ -228,6 +228,9 @@ take `--launch-info-file`. What differs from `hyperloom optimize`:
 - Exit code 3 also covers a session that is still running, not only a held lock file.
 - There is no exit code 4: a multi-branch session has no quantization prelude.
 
+`hyperloom enablement` prints the line too, with `manifest` naming the `handover/verdict.json` its run ends with and
+exit code 3 for a held `--out` directory.
+
 See [Launcher contract](../how-to/run-multibranch.md#launcher-contract) in the multi-branch guide.
 
 ---
