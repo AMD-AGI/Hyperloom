@@ -14,6 +14,8 @@ import pytest
 
 from hyperloom_multibranch.training.layouts import (
     LayoutSearch,
+    choose_from_trials,
+    trial_arms,
     at_depth,
     gap_at,
     LayoutSpace,
@@ -200,3 +202,22 @@ def test_a_search_whose_every_projection_failed_stops_and_records_nothing(cluste
     with pytest.raises(RuntimeError, match="no layout could be projected"):
         search_layouts(search, tmp_path / "t0", lambda *_: pytest.fail("booked"))
     assert not (tmp_path / "t0" / "layout.json").exists()
+
+
+def test_of_layouts_the_noise_cannot_tell_apart_the_one_that_leaves_the_most_memory_is_chosen():
+    # GPT-OSS-120B FP8 at 8 MI355X nodes: one stage at a micro-batch of 4 was 1.7% faster than the recipe's
+    # interleaved pipeline, inside the recipe's own 3% spread, and left 14 GB of 288 against the recipe's 54.
+    recipe = Layout(8, 8, 1, 2, 8, 1, 8, 1024, 36, vpp=2)
+    one_stage = Layout(8, 8, 1, 1, 8, 1, 4, 1024, 36)
+    ranked = rank([Projected(recipe, 156.0, 16072.0), Projected(one_stage, 147.0, 19010.0)], 288.0)
+    arms = trial_arms(ranked, recipe, Path("/tree"), best=1)
+    record = {
+        "status": "measured",
+        "readings": {name_of(recipe): [11692.1, 12078.45], name_of(one_stage): [12055.9, 12113.95]},
+        "peaks": {name_of(recipe): 234.4, name_of(one_stage): 273.53},
+    }
+    decision = choose_from_trials(ranked, arms, record, 288.0)
+    assert decision["chosen"] == name_of(recipe) and decision["how"].startswith("within the trial's noise")
+    # Faster by more than the noise, the fastest is chosen whatever memory it leaves.
+    record["readings"][name_of(one_stage)] = [13100.0, 13150.0]
+    assert choose_from_trials(ranked, arms, record, 288.0)["chosen"] == name_of(one_stage)

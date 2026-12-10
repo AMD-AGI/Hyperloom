@@ -34,6 +34,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from hyperloom_multibranch.rulegate.inferencex import DispersionThreshold
+from hyperloom_multibranch.rulegate.training import training_bar_pct
 from hyperloom_multibranch.training.executor import PROJECTION
 from hyperloom_multibranch.training.planner import TrainingJob
 from hyperloom_multibranch.training.projection import read_memory, read_step
@@ -336,11 +338,37 @@ def trial_arms(ranked: Sequence[Ranked], recipe: Layout, tree: Path, best: int) 
     ]
 
 
+def _fastest_with_room(fitting: Sequence[Mapping[str, Any]], record: Mapping[str, Any]) -> tuple[str, str]:
+    """Among layouts that fit, the fastest; but of those whose speed is within the trial's noise of it (the training
+    rule's bar from the spread of each layout's runs), the one that leaves the most memory: what a search changes next
+    needs room, and a speed the noise cannot tell apart buys nothing."""
+
+    fastest = max(fitting, key=lambda row: row["tokens_per_gpu"])
+    spreads = [
+        DispersionThreshold(tuple(runs))
+        for runs in (
+            [value for value in record["readings"].get(row["name"], ()) if value is not None] for row in fitting
+        )
+        if len(runs) >= 2
+    ]
+    bar = max((training_bar_pct(spread) for spread in spreads), default=0.0)
+    floor = fastest["tokens_per_gpu"] * (1 - bar / 100)
+    tied = [row for row in fitting if row["tokens_per_gpu"] >= floor]
+    roomiest = min(tied, key=lambda row: row["peak_gb"])
+    if roomiest is fastest:
+        return fastest["name"], "the fastest layout measured at the target whose peak fits"
+    return roomiest["name"], (
+        f"within the trial's noise ({bar:.1f}%) of the fastest layout measured at the target, "
+        f"{fastest['name']}, and the one of them that leaves the most memory"
+    )
+
+
 def choose_from_trials(
     ranked: Sequence[Ranked], arms: Sequence[LayoutArm], record: Mapping[str, Any] | None, memory_gb: float
 ) -> dict[str, Any]:
-    """The layout to train from a trial at the target: the fastest whose measured peak is within
-    :data:`MEMORY_HEADROOM` of ``memory_gb``; without one, the best projected layout that fits."""
+    """The layout to train from a trial at the target: of those whose measured peak is within :data:`MEMORY_HEADROOM`
+    of ``memory_gb``, the fastest, or of those the trial's noise cannot tell from it the one that leaves the most memory
+    (:func:`_fastest_with_room`); without one, the best projected layout that fits."""
 
     measured = []
     if record is not None and record.get("status") == MEASURED:
@@ -359,8 +387,7 @@ def choose_from_trials(
     fitting = [row for row in measured if row["fits"]]
     targets = {r.name: r for r in ranked}
     if fitting:
-        name = max(fitting, key=lambda row: row["tokens_per_gpu"])["name"]
-        how = "the fastest layout measured at the target whose peak fits"
+        name, how = _fastest_with_room(fitting, record)
     elif any(r.fits for r in ranked):
         name = next(r.name for r in ranked if r.fits)
         how = "the best projected layout that fits (no layout measured at the target fits)"
