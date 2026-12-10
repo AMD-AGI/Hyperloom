@@ -14,7 +14,7 @@ import yaml
 
 from hyperloom_common.gpu_card import SESSION_CARD_ENV, GpuCard
 from hyperloom.inference_optimizer.model_config_utils import _fp8_is_per_channel_per_token
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
+from hyperloom.rounds.workload.workload_envs import (
     materialize_config_with_envs,
     BenchmarkTarget,
     LaunchLayer,

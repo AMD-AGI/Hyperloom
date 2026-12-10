@@ -98,7 +98,7 @@ class EnablementLane(CoordinatorCollaborator):
 
     def enablement_admitted(self) -> bool:
         """Whether this run and host admit the enablement lane at all."""
-        from ..actions.executors._accuracy_gate import eval_enablement_allowed, launch_enablement_allowed
+        from hyperloom.rounds.accuracy_gate import eval_enablement_allowed, launch_enablement_allowed
 
         state = self.shared_state
         if state.enablement.origin == "eval":

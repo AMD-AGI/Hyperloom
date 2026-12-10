@@ -39,7 +39,7 @@ from hyperloom.orchestrator.kernel import _forge_shapes as forge_shapes
 from hyperloom.orchestrator.kernel import serving_log_evidence as serving_log_evidence
 from hyperloom.orchestrator.kernel import _shape_capture as shape_capture
 from hyperloom.orchestrator.kernel import _untuned_gemm_csv as untuned_gemm_csv
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import LaunchLayer
+from hyperloom.rounds.workload.workload_envs import LaunchLayer
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD, publish_card
 
 
@@ -1983,7 +1983,7 @@ class TestRunGemmTuningHandler:
 
         import yaml
 
-        from hyperloom.orchestrator.actions.executors.workload._workload_envs import materialize_config_with_envs
+        from hyperloom.rounds.workload.workload_envs import materialize_config_with_envs
 
         base = tmp_path / "base.yaml"
         base.write_text(yaml.safe_dump({"benchmark": {"framework": "vllm", "model": "/models/m", "envs": {}}}))

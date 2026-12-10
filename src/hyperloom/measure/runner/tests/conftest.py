@@ -19,7 +19,7 @@ from hyperloom.inference_optimizer.tests.test_aiter_serving_once import (
 from hyperloom.measure.runner import card_watch, hardware
 from hyperloom.measure.runner import run as run_module
 from hyperloom.measure.runner.tests.bootstrap_rig import CacheRef, Rig, copy_cache, make_rig
-from hyperloom.orchestrator.actions.executors._aiter_serving_once import ServingPreflight
+from hyperloom.rounds.aiter_serving_once import ServingPreflight
 from hyperloom.sandbox import card_occupancy
 from hyperloom.sandbox.card_occupancy import CardReading
 

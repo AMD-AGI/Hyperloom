@@ -246,7 +246,7 @@ def test_each_agent_is_given_the_client_the_gate_measures_with_on_its_own_port(t
 def test_each_agentx_agent_is_given_the_gate_s_replay_on_its_own_port_bounded_as_the_gate_s_round(
     tmp_path, monkeypatch
 ):
-    from hyperloom.orchestrator.actions.executors import TOOL_CACHE_ENV
+    from hyperloom.rounds.suite.rounds import TOOL_CACHE_ENV
     from hyperloom_multibranch.tests.test_specialist_gate_client import _agentx_session
     from inference_suite.cli import read_config
 

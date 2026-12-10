@@ -20,11 +20,11 @@ from hyperloom_common.timeutil import now_iso
 from hyperloom.inference_optimizer.session.paths import asset_root
 from hyperloom.inference_optimizer import framework_registry
 from hyperloom.inference_optimizer.framework_registry import session_framework
-from .benchmark_result import round_succeeded
+from hyperloom.rounds.benchmark_result import round_succeeded
+from hyperloom.rounds.profile_setup import profile_writes_graph_captures
 from inference_suite.contracts import RunLayout
 from inference_suite.contracts.layout import CAPTURE_TRACE_DIRS
 from .baseline import BenchmarkRunExecutor
-from ._profile_setup import profile_writes_graph_captures
 
 
 log = logging.getLogger(__name__)
@@ -707,7 +707,7 @@ class ProfileExecutor(BenchmarkRunExecutor):
 
     def _prepare_point(self, config_path: Path, output_dir: Path) -> None:
         """Turn the AgentX profile on, or arm the host probe, in the point either backend then runs."""
-        from .agentx_point import enable_profile, native_config
+        from hyperloom.rounds.agentx_point import enable_profile, native_config
 
         if native_config(config_path):
             enable_profile(config_path)

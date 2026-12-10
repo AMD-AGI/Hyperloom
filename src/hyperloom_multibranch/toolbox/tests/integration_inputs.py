@@ -13,7 +13,7 @@ import pytest
 from hyperloom.contracts.recipe import ComponentChange, Recipe, RecipeDelta
 from hyperloom.measure.compile import COMPONENT_LAYOUTS, LocalBlobStore
 from hyperloom.measure.tests._recipes import IMAGE, git_patch, put_patch, recipe_with
-from hyperloom.orchestrator.actions.executors import WorkloadShape
+from hyperloom.rounds.workload.workload_envs import WorkloadShape
 from hyperloom_multibranch.toolbox.tests.integration_round import Probe, RoundProbes, config_delta
 
 PATCHED_FILE = "launch_server.py"

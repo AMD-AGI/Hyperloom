@@ -1,10 +1,15 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
+"""A stale patch merged in scratch, on real git: every strategy, every refusal, and a tree left as it was."""
+
 from __future__ import annotations
 
 import os
+import stat
 import subprocess
+from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,14 +19,18 @@ from hyperloom_common.llm import llm_config
 from hyperloom_common.llm.llm_config import ANTHROPIC_CREDENTIAL_ENV_ORDER, _ANTHROPIC_MANAGED_GATEWAY_ENVS
 from hyperloom.orchestrator.actions.executors.patching.patch_conflict_merge import (
     STRATEGY_LLM,
-    STRATEGY_STRICT,
     STRATEGY_THREE_WAY,
     STRATEGY_UNION,
     ConflictQuery,
+    ConflictResolver,
     LandingContext,
+    Merged,
+    MergeRefused,
     _resolver_backend,
-    apply_patch_resolving_conflicts,
+    deployment_resolver,
+    merge_onto,
 )
+from hyperloom.orchestrator.delivery.checkout import checkout_of, read_blob
 from hyperloom_common.llm.llm_config import DEFAULT_CODEX_MODEL
 
 _GIT_IDENTITY = {
@@ -136,12 +145,7 @@ def _insert_helpers(helpers: str) -> str:
 
 @pytest.fixture(autouse=True)
 def _offline(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep the default resolver unavailable, so no test can reach a gateway.
-
-    ``resolver=None`` means "build this deployment's resolver if either backend
-    can be reached", so a developer with a credential exported for Claude or
-    for Codex would otherwise turn the no-resolver tests into live calls.
-    """
+    """Keep the deployment's resolver unavailable, so no test can reach a gateway with a developer's credential."""
     for name in (*ANTHROPIC_CREDENTIAL_ENV_ORDER, *_ANTHROPIC_MANAGED_GATEWAY_ENVS, "OPENAI_API_KEY"):
         monkeypatch.delenv(name, raising=False)
 
@@ -176,14 +180,54 @@ def _dirty(repo: Path) -> str:
     return _git(repo, "status", "--porcelain")
 
 
-async def test_unconflicted_patch_still_applies_verbatim(repo: Path, patches: Path) -> None:
-    patch = _capture_patch(repo, patches, "lane", _insert_helpers(_LANE_ONE_HELPERS))
+def _state(repo: Path) -> tuple[object, ...]:
+    """Everything a merge could disturb: each file's bytes and mode, what git reports of the tree, the index, HEAD."""
+    files = {
+        path.relative_to(repo).as_posix(): (path.read_bytes(), stat.S_IMODE(path.stat().st_mode))
+        for path in sorted(repo.rglob("*"))
+        if path.is_file() and ".git" not in path.relative_to(repo).parts
+    }
+    status = _git(repo, "status", "--porcelain=v1", "-z", "--ignored")
+    return files, status, _git(repo, "ls-files", "--stage"), _git(repo, "rev-parse", "HEAD")
 
-    outcome = await apply_patch_resolving_conflicts(repo, patch)
 
-    assert outcome.applied
-    assert outcome.strategy == STRATEGY_STRICT
-    assert "_PAD_ZERO" in (repo / _MODULE).read_text(encoding="utf-8")
+async def _merge(
+    repo: Path,
+    patch: Path,
+    context: LandingContext = LandingContext(),
+    *,
+    resolver: ConflictResolver | None = None,
+    tree: Path | None = None,
+) -> Merged | MergeRefused:
+    """Merge ``patch`` onto ``tree`` (the repository itself by default), asserting nothing of the repository moved."""
+    checkout = checkout_of(repo)
+    assert checkout is not None
+    before = _state(repo)
+    scratch = repo.parent / f"scratch-{len(list(repo.parent.glob('scratch-*')))}"
+    outcome = await merge_onto(
+        tree or repo,
+        patch.read_bytes().decode("utf-8", "surrogateescape"),
+        scratch,
+        read_base=partial(read_blob, checkout),
+        context=replace(context, resolver=resolver),
+    )
+    assert _state(repo) == before
+    return outcome
+
+
+def _merged_text(outcome: Merged | MergeRefused, relative: str = _MODULE) -> str:
+    """What the merge makes of ``relative``."""
+    assert isinstance(outcome, Merged), outcome
+    post = {file.path: file.post for file in outcome.change.files}[relative]
+    assert post is not None
+    return post.read_text(encoding="utf-8")
+
+
+def _place(repo: Path, outcome: Merged | MergeRefused) -> None:
+    assert isinstance(outcome, Merged), outcome
+    for file in outcome.change.files:
+        assert file.post is not None
+        (repo / file.path).write_bytes(file.post.read_bytes())
 
 
 async def test_neighbouring_edits_are_absorbed_by_three_way(repo: Path, patches: Path) -> None:
@@ -194,11 +238,11 @@ async def test_neighbouring_edits_are_absorbed_by_three_way(repo: Path, patches:
     incoming = _capture_patch(repo, patches, "incoming", _BASE.replace("return x * 2", "return x * 4"))
     _land(repo, landed)
 
-    outcome = await apply_patch_resolving_conflicts(repo, incoming, LandingContext(landed_patches=[landed]))
+    outcome = await _merge(repo, incoming, LandingContext(landed_patches=[landed]))
 
-    assert outcome.applied, outcome.error
+    assert isinstance(outcome, Merged), outcome
     assert outcome.strategy == STRATEGY_THREE_WAY
-    merged = (repo / _MODULE).read_text(encoding="utf-8")
+    merged = _merged_text(outcome)
     assert "return x * 4" in merged
     assert "def reduce(values, start=0):" in merged
 
@@ -208,13 +252,13 @@ async def test_two_lanes_inserting_at_one_anchor_are_unioned(repo: Path, patches
     incoming = _capture_patch(repo, patches, "stage2", _insert_helpers(_LANE_TWO_HELPERS))
     _land(repo, landed)
 
-    outcome = await apply_patch_resolving_conflicts(
+    outcome = await _merge(
         repo, incoming, LandingContext(operator_id="stage2", landed_operator_ids=["stage1"], landed_patches=[landed])
     )
 
-    assert outcome.applied, outcome.error
+    assert isinstance(outcome, Merged), outcome
     assert outcome.strategy == STRATEGY_UNION
-    merged = (repo / _MODULE).read_text(encoding="utf-8")
+    merged = _merged_text(outcome)
     for symbol in ("_sweep_flag", "_PAD_ZERO", "_sweep_int", "_TILE_N"):
         assert symbol in merged, symbol
     compile(merged, _MODULE, "exec")
@@ -230,15 +274,16 @@ async def test_a_third_lane_merges_on_top_of_two_already_merged(repo: Path, patc
 
     landed = [lanes[0]]
     for lane in lanes[1:]:
-        outcome = await apply_patch_resolving_conflicts(
+        outcome = await _merge(
             repo,
             lane,
             LandingContext(
                 operator_id=lane.stem, landed_operator_ids=[patch.stem for patch in landed], landed_patches=landed
             ),
         )
-        assert outcome.applied, (lane.stem, outcome.error)
+        assert isinstance(outcome, Merged), (lane.stem, outcome)
         assert outcome.strategy == STRATEGY_UNION
+        _place(repo, outcome)
         _git(repo, "add", _MODULE)
         _git(repo, "commit", "-m", f"keep {lane.stem}")
         landed.append(lane)
@@ -254,10 +299,9 @@ async def test_overlapping_edits_are_left_to_a_resolver(repo: Path, patches: Pat
     incoming = _capture_patch(repo, patches, "incoming", _BASE.replace("return x * 2", "return x * 8"))
     _land(repo, landed)
 
-    outcome = await apply_patch_resolving_conflicts(repo, incoming, resolver=None)
+    outcome = await _merge(repo, incoming, resolver=None)
 
-    assert not outcome.applied
-    assert outcome.conflicted
+    assert isinstance(outcome, MergeRefused)
     assert "no resolver available" in outcome.note()
     assert not _dirty(repo)
     assert "return x * 4" in (repo / _MODULE).read_text(encoding="utf-8")
@@ -288,11 +332,9 @@ async def test_an_openai_only_box_resolves_through_codex(
     incoming = _capture_patch(repo, patches, "stage2", _insert_helpers(_LANE_TWO_SHARED_HELPER))
     _land(repo, landed)
 
-    outcome = await apply_patch_resolving_conflicts(
-        repo, incoming, LandingContext(landed_patches=[landed]), resolver=None
-    )
+    outcome = await _merge(repo, incoming, LandingContext(landed_patches=[landed]), resolver=deployment_resolver())
 
-    assert outcome.applied, outcome.error
+    assert isinstance(outcome, Merged), outcome
     assert outcome.strategy == STRATEGY_LLM
     assert posted["client"] is client
     assert posted["model"] == DEFAULT_CODEX_MODEL
@@ -300,7 +342,7 @@ async def test_an_openai_only_box_resolves_through_codex(
     system, user = posted["messages"]  # type: ignore[misc]
     assert "never a choice between them" in system["content"]
     assert _MODULE in user["content"]
-    assert (repo / _MODULE).read_text(encoding="utf-8").count("def _sweep_flag") == 1
+    assert _merged_text(outcome).count("def _sweep_flag") == 1
 
 
 def test_a_dual_configured_box_keeps_the_claude_resolver(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -316,16 +358,16 @@ def test_a_box_credentialed_for_neither_side_has_no_resolver() -> None:
 
 
 async def test_a_rejected_patch_leaves_nothing_of_the_file_it_created(repo: Path, patches: Path) -> None:
-    """``git apply -3`` implies ``--index``, and the next lane commits the index."""
+    """The file a refused patch would have created is nowhere: not in the tree, not in the index."""
     landed = _capture_patch(repo, patches, "landed", _BASE.replace("return x * 2", "return x * 4"))
     incoming = _capture_patch_creating(
         repo, patches, "incoming", _BASE.replace("return x * 2", "return x * 8"), "sweep.py"
     )
     _land(repo, landed)
 
-    outcome = await apply_patch_resolving_conflicts(repo, incoming, resolver=None)
+    outcome = await _merge(repo, incoming, resolver=None)
 
-    assert not outcome.applied
+    assert isinstance(outcome, MergeRefused)
     assert not _dirty(repo)
     assert not (repo / "sweep.py").exists()
 
@@ -335,11 +377,9 @@ async def test_a_union_that_duplicates_a_helper_is_rejected_without_a_resolver(r
     incoming = _capture_patch(repo, patches, "stage2", _insert_helpers(_LANE_TWO_SHARED_HELPER))
     _land(repo, landed)
 
-    outcome = await apply_patch_resolving_conflicts(
-        repo, incoming, LandingContext(landed_patches=[landed]), resolver=None
-    )
+    outcome = await _merge(repo, incoming, LandingContext(landed_patches=[landed]), resolver=None)
 
-    assert not outcome.applied
+    assert isinstance(outcome, MergeRefused)
     assert "redefines module-level _sweep_flag" in outcome.note()
     assert not _dirty(repo)
 
@@ -364,7 +404,7 @@ async def test_resolver_is_shown_one_region_and_its_context(repo: Path, patches:
         seen.append(query)
         return "    return x * 4 * 8\n    return x * 8\n"
 
-    await apply_patch_resolving_conflicts(repo, incoming, LandingContext(landed_patches=[landed]), resolver=resolve)
+    await _merge(repo, incoming, LandingContext(landed_patches=[landed]), resolver=resolve)
 
     assert len(seen) == 1
     region = seen[0].region
@@ -381,16 +421,16 @@ async def test_resolver_output_lands_when_it_keeps_both_sides(repo: Path, patche
     incoming = _capture_patch(repo, patches, "incoming", _BASE.replace("return x * 2", "return x * 8"))
     _land(repo, landed)
 
-    outcome = await apply_patch_resolving_conflicts(
+    outcome = await _merge(
         repo,
         incoming,
         LandingContext(landed_patches=[landed]),
         resolver=_resolver_returning('    if os.environ.get("LANE_TWO"):\n        return x * 8\n    return x * 4\n'),
     )
 
-    assert outcome.applied, outcome.error
+    assert isinstance(outcome, Merged), outcome
     assert outcome.strategy == STRATEGY_LLM
-    merged = (repo / _MODULE).read_text(encoding="utf-8")
+    merged = _merged_text(outcome)
     assert "return x * 4" in merged
     assert "return x * 8" in merged
     # Everything outside the region is still the file the lanes started from.
@@ -406,15 +446,15 @@ async def test_a_dedented_first_line_is_put_back_where_the_markers_were(repo: Pa
     incoming = _capture_patch(repo, patches, "incoming", _BASE.replace("return x * 2", "return x * 8"))
     _land(repo, landed)
 
-    outcome = await apply_patch_resolving_conflicts(
+    outcome = await _merge(
         repo,
         incoming,
         LandingContext(landed_patches=[landed]),
         resolver=_resolver_returning('if os.environ.get("LANE_TWO"):\n        return x * 8\n    return x * 4\n'),
     )
 
-    assert outcome.applied, outcome.error
-    merged = (repo / _MODULE).read_text(encoding="utf-8")
+    assert isinstance(outcome, Merged), outcome
+    merged = _merged_text(outcome)
     assert '    if os.environ.get("LANE_TWO"):\n' in merged
     compile(merged, _MODULE, "exec")
 
@@ -436,15 +476,13 @@ async def test_a_union_that_duplicates_a_helper_escalates_to_the_resolver(repo: 
             '_TILE_N = _sweep_flag("TILE_N", "0")\n'
         )
 
-    outcome = await apply_patch_resolving_conflicts(
-        repo, incoming, LandingContext(landed_patches=[landed]), resolver=resolve
-    )
+    outcome = await _merge(repo, incoming, LandingContext(landed_patches=[landed]), resolver=resolve)
 
     assert asked == 1
-    assert outcome.applied, outcome.error
+    assert isinstance(outcome, Merged), outcome
     assert outcome.strategy == STRATEGY_LLM
     assert "redefines module-level _sweep_flag" in outcome.note()
-    merged = (repo / _MODULE).read_text(encoding="utf-8")
+    merged = _merged_text(outcome)
     assert merged.count("def _sweep_flag") == 1
     for symbol in ("_PAD_ZERO", "_TILE_N"):
         assert symbol in merged, symbol
@@ -460,14 +498,94 @@ async def test_a_resolver_that_raises_costs_the_lane_and_nothing_else(repo: Path
     async def explode(*_: object) -> str:
         raise RuntimeError("claude-agent-sdk is not installed")
 
-    outcome = await apply_patch_resolving_conflicts(
-        repo, incoming, LandingContext(landed_patches=[landed]), resolver=explode
-    )
+    outcome = await _merge(repo, incoming, LandingContext(landed_patches=[landed]), resolver=explode)
 
-    assert not outcome.applied
+    assert isinstance(outcome, MergeRefused)
     assert "resolver call failed" in outcome.note()
     assert not _dirty(repo)
     assert "<<<<<<<" not in (repo / _MODULE).read_text(encoding="utf-8")
+
+
+async def test_a_file_the_patch_creates_and_one_it_removes_ride_with_the_merged_one(repo: Path, patches: Path) -> None:
+    (repo / "old.py").write_text("OLD = 1\n", encoding="utf-8")
+    _git(repo, "add", "old.py")
+    _git(repo, "commit", "-m", "old")
+    landed = _capture_patch(
+        repo, patches, "landed", _BASE.replace("def reduce(values):", "def reduce(values, start=0):")
+    )
+    _write(repo, _BASE.replace("return x * 2", "return x * 4"))
+    (repo / "sweep.py").write_text("VALUE = 1\n", encoding="utf-8")
+    _git(repo, "rm", "-q", "old.py")
+    _git(repo, "add", "-A")
+    incoming = patches / "incoming.patch"
+    incoming.write_text(_git(repo, "diff", "--cached"), encoding="utf-8")
+    _git(repo, "reset", "-q", "--hard")
+    _land(repo, landed)
+
+    outcome = await _merge(repo, incoming)
+
+    assert isinstance(outcome, Merged), outcome
+    assert outcome.strategy == STRATEGY_THREE_WAY
+    images = {file.path: (file.pre is not None, file.post is not None) for file in outcome.change.files}
+    assert images == {_MODULE: (True, True), "old.py": (True, False), "sweep.py": (False, True)}
+    assert _merged_text(outcome, "sweep.py") == "VALUE = 1\n"
+    assert "return x * 4" in _merged_text(outcome) and "start=0" in _merged_text(outcome)
+
+
+async def test_a_patch_without_index_lines_is_refused(repo: Path, patches: Path) -> None:
+    landed = _capture_patch(
+        repo, patches, "landed", _BASE.replace("def reduce(values):", "def reduce(values, start=0):")
+    )
+    incoming = _capture_patch(repo, patches, "incoming", _BASE.replace("return x * 2", "return x * 4"))
+    _land(repo, landed)
+    kept = [line for line in incoming.read_text(encoding="utf-8").splitlines(True) if not line.startswith("index ")]
+    incoming.write_text("".join(kept), encoding="utf-8")
+
+    outcome = await _merge(repo, incoming)
+
+    assert isinstance(outcome, MergeRefused)
+    assert "no merge base" in outcome.error
+
+
+async def test_a_merge_keeps_line_endings_and_takes_the_mode_the_patch_gives(repo: Path, patches: Path) -> None:
+    crlf = _BASE.replace("\n", "\r\n").encode()
+    (repo / _MODULE).write_bytes(crlf)
+    _git(repo, "commit", "-am", "crlf")
+    (repo / _MODULE).write_bytes(crlf.replace(b"return x * 2", b"return x * 4"))
+    (repo / _MODULE).chmod(0o755)
+    incoming = patches / "incoming.patch"
+    incoming.write_bytes(subprocess.run(["git", "diff"], cwd=repo, capture_output=True, check=True).stdout)
+    (repo / _MODULE).chmod(0o644)
+    (repo / _MODULE).write_bytes(crlf.replace(b"def reduce(values):", b"def reduce(values, start=0):"))
+    _git(repo, "commit", "-am", "keep landed")
+
+    outcome = await _merge(repo, incoming)
+
+    assert isinstance(outcome, Merged), outcome
+    [file] = outcome.change.files
+    assert file.post is not None
+    expected = crlf.replace(b"return x * 2", b"return x * 4").replace(
+        b"def reduce(values):", b"def reduce(values, start=0):"
+    )
+    assert file.post.read_bytes() == expected
+    assert file.post.stat().st_mode & stat.S_IXUSR
+
+
+async def test_a_symbolic_link_where_the_patch_names_a_file_is_refused(repo: Path, patches: Path) -> None:
+    landed = _capture_patch(
+        repo, patches, "landed", _BASE.replace("def reduce(values):", "def reduce(values, start=0):")
+    )
+    incoming = _capture_patch(repo, patches, "incoming", _BASE.replace("return x * 2", "return x * 4"))
+    _land(repo, landed)
+    outside = repo.parent / "outside.py"
+    outside.write_text(_BASE, encoding="utf-8")
+    (repo / _MODULE).unlink()
+    (repo / _MODULE).symlink_to(outside)
+
+    outcome = await _merge(repo, incoming)
+
+    assert isinstance(outcome, MergeRefused)
+    assert outside.read_text(encoding="utf-8") == _BASE
 
 
 async def test_resolver_dropping_the_incoming_side_is_rejected(repo: Path, patches: Path) -> None:
@@ -475,11 +593,11 @@ async def test_resolver_dropping_the_incoming_side_is_rejected(repo: Path, patch
     incoming = _capture_patch(repo, patches, "incoming", _BASE.replace("return x * 2", "return x * 8"))
     _land(repo, landed)
 
-    outcome = await apply_patch_resolving_conflicts(
+    outcome = await _merge(
         repo, incoming, LandingContext(landed_patches=[landed]), resolver=_resolver_returning("    return x * 4\n")
     )
 
-    assert not outcome.applied
+    assert isinstance(outcome, MergeRefused)
     assert "dropped 1 added line(s)" in outcome.note()
     assert not _dirty(repo)
 
@@ -489,11 +607,11 @@ async def test_resolver_dropping_a_landed_keep_is_rejected(repo: Path, patches: 
     incoming = _capture_patch(repo, patches, "incoming", _BASE.replace("return x * 2", "return x * 8"))
     _land(repo, landed)
 
-    outcome = await apply_patch_resolving_conflicts(
+    outcome = await _merge(
         repo, incoming, LandingContext(landed_patches=[landed]), resolver=_resolver_returning("    return x * 8\n")
     )
 
-    assert not outcome.applied
+    assert isinstance(outcome, MergeRefused)
     assert "dropped 1 added line(s)" in outcome.note()
     assert not _dirty(repo)
 
@@ -503,13 +621,13 @@ async def test_resolver_leaving_markers_is_rejected(repo: Path, patches: Path) -
     incoming = _capture_patch(repo, patches, "incoming", _BASE.replace("return x * 2", "return x * 8"))
     _land(repo, landed)
 
-    outcome = await apply_patch_resolving_conflicts(
+    outcome = await _merge(
         repo,
         incoming,
         resolver=_resolver_returning("<<<<<<< ours\nA = 1\n=======\nA = 2\n>>>>>>> theirs\n"),
     )
 
-    assert not outcome.applied
+    assert isinstance(outcome, MergeRefused)
     assert "conflict markers survived" in outcome.note()
     assert not _dirty(repo)
 
@@ -519,13 +637,13 @@ async def test_resolver_shadowing_a_module_symbol_is_rejected(repo: Path, patche
     incoming = _capture_patch(repo, patches, "incoming", _BASE.replace("return x * 2", "return x * 8"))
     _land(repo, landed)
 
-    outcome = await apply_patch_resolving_conflicts(
+    outcome = await _merge(
         repo,
         incoming,
         resolver=_resolver_returning("    return x * 4\n\n\ndef compute(x):\n    return x * 8\n"),
     )
 
-    assert not outcome.applied
+    assert isinstance(outcome, MergeRefused)
     assert "redefines module-level compute" in outcome.note()
     assert not _dirty(repo)
 
@@ -535,12 +653,12 @@ async def test_unparsable_resolution_is_rejected(repo: Path, patches: Path) -> N
     incoming = _capture_patch(repo, patches, "incoming", _BASE.replace("return x * 2", "return x * 8"))
     _land(repo, landed)
 
-    outcome = await apply_patch_resolving_conflicts(
+    outcome = await _merge(
         repo,
         incoming,
         resolver=_resolver_returning("    return x * 8\n    if (\n"),
     )
 
-    assert not outcome.applied
+    assert isinstance(outcome, MergeRefused)
     assert "does not parse" in outcome.note()
     assert not _dirty(repo)

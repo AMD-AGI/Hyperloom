@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.inference_optimizer.session.session_binding import session_scope
-from hyperloom.orchestrator.actions.executors._accuracy_gate import ENABLEMENT_REVALIDATION_REASON
+from hyperloom.rounds.accuracy_gate import ENABLEMENT_REVALIDATION_REASON
 from hyperloom.orchestrator.enablement.handover.writer import BASE_LAUNCH_FILE, handover_dir
 from hyperloom.orchestrator.enablement.tests._handover_session import baseline_run_dir
 from hyperloom.orchestrator.phases.machine_state import PHASE_ENABLEMENT

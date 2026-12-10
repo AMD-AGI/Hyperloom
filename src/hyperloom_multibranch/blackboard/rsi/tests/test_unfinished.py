@@ -5,8 +5,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -28,6 +27,7 @@ from hyperloom_multibranch.contracts.blackboard.vocab import Conclusion, Lineage
 from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.blackboard.local.unfinished import MAX_UNFINISHED
 from hyperloom_multibranch.blackboard.rsi.briefing import SessionBriefs
+from hyperloom_multibranch.blackboard.rsi.tests.repos import FakeRepo
 from hyperloom_multibranch.blackboard.tests.factories import TTL, FakeClock, delta, intent, judgement, request, result
 from hyperloom_multibranch.blackboard.tests.sessions import METRIC, Writers, scripted_session
 from hyperloom_multibranch.blackboard.tools import LINE_CHARS, UNFINISHED_TITLE, render_brief
@@ -200,26 +200,12 @@ async def test_a_lead_whose_replay_was_released_untested_drops_out_for_that_head
     assert [item.request_id for item in on_i1.unfinished] == ["d1", "x1"]
 
 
-@dataclass(frozen=True)
-class _Heads:
-    """Each branch's head and the recipe of each commit, as a replay reads them."""
-
-    heads: Mapping[str, str]
-    recipes: Mapping[str, Recipe]
-
-    async def head(self, branch: str) -> str:
-        return self.heads[branch]
-
-    async def read_recipe(self, commit: str) -> Recipe:
-        return self.recipes[commit]
-
-
 async def test_a_lead_blackboard_replay_refused_on_a_head_leaves_the_briefs_from_it_and_what_builds_on_it(
     tmp_path: Path,
 ) -> None:
     observer = await _leftovers(tmp_path / "blackboard", FakeClock())
     has_it = Recipe("sha256:" + "a" * 64, LaunchConfig("--fp8-gemm"))
-    briefs = SessionBriefs(observer, repo=_Heads({"s5": "c3"}, {"c3": has_it}))
+    briefs = SessionBriefs(observer, repo=FakeRepo({"s5": "c3"}, {"c3": has_it}))
 
     with pytest.raises(ValueError, match="your head c3 already has the change d1 tested"):
         await briefs.for_branch("s5").peer_replay("d1")

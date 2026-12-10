@@ -28,7 +28,7 @@ from hyperloom.orchestrator.actions.executors.roofline import RooflineExecutor
 from hyperloom.inference_optimizer.framework_paths import resolve_kernel_search_roots
 
 if TYPE_CHECKING:  # pragma: no cover - type-only import to avoid a runtime cycle
-    from hyperloom.orchestrator.actions.executors.candidate_builds import CandidateBuilds
+    from hyperloom.rounds.candidate_builds import CandidateBuilds
     from hyperloom.orchestrator.loop.coordinator import Coordinator
 
 

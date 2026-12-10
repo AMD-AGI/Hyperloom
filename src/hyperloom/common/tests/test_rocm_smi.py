@@ -26,6 +26,7 @@ class _FakeProc:
     def __init__(self, returncode: int = 0, stdout: str = "") -> None:
         self.returncode = returncode
         self.stdout = stdout
+        self.stderr = ""
 
 
 @pytest.fixture(autouse=True)
@@ -206,3 +207,48 @@ def test_on_a_card_the_kernel_lists_its_processes_decide_where_used_vram_would_n
     fallback = [gpu.used_mib > max(gpu.total_mib * 0.01, 1024.0) for gpu in usage]
     assert fallback == [True, False], "the fixture is one where used VRAM alone would decide the other way"
     assert [vram_busy(gpu) for gpu in usage] == [False, True]
+
+
+def _amd_smi_only(monkeypatch: pytest.MonkeyPatch, answers: dict[tuple[str, ...], object], code: int = 0) -> None:
+    """An image with ``amd-smi`` and no ``rocm-smi``; ``answers`` maps the arguments before ``--json`` to the payload."""
+    monkeypatch.setattr(rocm_smi.shutil, "which", lambda name: "/usr/bin/amd-smi" if name == "amd-smi" else None)
+
+    def run(cmd: list[str], **_kwargs: object) -> _FakeProc:
+        assert cmd[0] == "amd-smi" and cmd[-1] == "--json", cmd
+        return _FakeProc(code, json.dumps(answers[tuple(cmd[1:-1])]))
+
+    monkeypatch.setattr(rocm_smi.subprocess, "run", run)
+
+
+def _amd_smi_answers(used_mib: dict[int, int], nodes: dict[int, int], bdfs: dict[int, str]) -> dict:
+    mem = {"unit": "MB"}
+    return {
+        ("list",): {"gpu_data": [{"gpu": gpu, "node_id": node} for gpu, node in nodes.items()]},
+        ("metric", "--mem-usage"): {
+            "gpu_data": [
+                {
+                    "gpu": gpu,
+                    "mem_usage": {"total_vram": {"value": 196592, **mem}, "used_vram": {"value": used, **mem}},
+                }
+                for gpu, used in used_mib.items()
+            ]
+        },
+        ("static", "--bus"): {"gpu_data": [{"gpu": gpu, "bus": {"bdf": bdf}} for gpu, bdf in bdfs.items()]},
+    }
+
+
+def test_an_image_with_amd_smi_and_no_rocm_smi_reports_vram_in_rocm_card_order(monkeypatch, kfd_root):
+    """amd-smi numbers cards in PCI order and ROCm in KFD node order; the list follows ROCm's, which is what a
+    visible-device number indexes. A process the kernel lists on a card holds it, as it does with rocm-smi."""
+    _kfd(kfd_root, {1: (111, 0x0400), 2: (222, 0x0300)}, {5150: {111: 2 * _GIB}})
+    _amd_smi_only(
+        monkeypatch,
+        _amd_smi_answers({0: 100, 1: 5000}, nodes={0: 2, 1: 1}, bdfs={0: "0000:03:00.0", 1: "0000:04:00.0"}),
+    )
+
+    assert gpu_vram_usage() == [GpuVram(5000.0, 196592.0, True), GpuVram(100.0, 196592.0, False)]
+
+
+def test_amd_smi_that_cannot_answer_leaves_the_vram_unread(monkeypatch):
+    _amd_smi_only(monkeypatch, {("list",): []}, code=1)
+    assert gpu_vram_usage() is None

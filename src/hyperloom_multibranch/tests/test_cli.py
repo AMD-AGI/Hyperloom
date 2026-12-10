@@ -127,7 +127,7 @@ from hyperloom_multibranch.rulegate.critic import CRITIC_MAX_TOKENS, CRITIC_TIME
 from hyperloom_multibranch.scheduling.manifest import SessionManifest, code_version, read_manifest
 from hyperloom_multibranch.scheduling import llm as llm_module
 from hyperloom_multibranch.scheduling import local_peers
-from hyperloom.orchestrator.actions.executors import TOOL_CACHE_ENV
+from hyperloom.rounds.suite.rounds import TOOL_CACHE_ENV
 from hyperloom_multibranch.scheduling.launch_isolation import LaunchIsolation, launch_isolation
 from hyperloom_multibranch.scheduling.local_peers import AGENTX_ENV
 from hyperloom_multibranch.scheduling.peers import PeerFactory, PeersUnavailable
@@ -203,10 +203,14 @@ MAIN_FLOW_RUNTIME = (
     "hyperloom.orchestrator.kernel.patch_conflict_merge",
     "hyperloom.inference_optimizer.cli",
 )
+#: The round library is main-flow runtime too, but for the two modules that say how a round is stopped and why.
+ROUND_LIBRARY = "hyperloom.rounds."
+ROUND_STOP_MODULES = ("hyperloom.rounds.cancel_channel", "hyperloom.rounds.stop_attribution")
 IMPORT_PROBE = (
     "import sys, hyperloom_multibranch.cli, hyperloom_multibranch.scheduling.lifecycle, "
     "hyperloom_multibranch.scheduling.exports; "
-    f"print([m for m in sys.modules if m.startswith({MAIN_FLOW_RUNTIME!r})])"
+    f"print([m for m in sys.modules if m.startswith({MAIN_FLOW_RUNTIME!r})"
+    f" or m.startswith({ROUND_LIBRARY!r}) and m not in {ROUND_STOP_MODULES!r}])"
 )
 
 

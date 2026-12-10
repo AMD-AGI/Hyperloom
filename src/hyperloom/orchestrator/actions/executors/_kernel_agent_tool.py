@@ -358,7 +358,7 @@ async def _run_subprocess(
             subprocess.TimeoutExpired: When the command exceeds ``timeout_sec``.
         """
         child_env = dict(base_env) if base_env is not None else os.environ.copy()
-        from ._subprocess_kill import RoundWatch, run_with_session_kill
+        from hyperloom.rounds.subprocess_kill import RoundWatch, run_with_session_kill
 
         child_env["PATH"] = f"/opt/venv/bin:{child_env.get('PATH', '')}"
         # The heartbeat around this call is only as honest as the child's

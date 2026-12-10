@@ -80,7 +80,6 @@ from hyperloom_multibranch.contracts.blackboard.records import (
     LeaseEnd,
     LeaseStart,
     LineageEvent,
-    LineageView,
     LlmUsage,
     LlmUsageRecord,
     ManifestFingerprint,
@@ -930,12 +929,6 @@ class LocalBlackboard(
         start = ids.index(after) + 1 if after else 0
         return tuple(record for record in records[start:] if not kinds or record.entry.kind in kinds)
 
-    async def current_plan(self, branch: str) -> BranchLogRecord | None:
-        records = self._state().branch_logs.get(branch, [])
-        superseded = {record.entry.supersedes for record in records if record.entry.supersedes}
-        plans = [r for r in records if r.entry.kind is BranchLogType.PLAN and r.entry_id not in superseded]
-        return plans[-1] if plans else None
-
     async def append_learning(self, learning: Learning) -> LearningRecord:
         self._require(Role.SPECIALIST_RUNTIME)
         self._own_branch(learning.branch)
@@ -943,9 +936,6 @@ class LocalBlackboard(
         summary = f"learning/{checked.kind.value}: {checked.content}"
         written = self._append(EntryKind.LEARNING, checked, branch=checked.branch, parent="", summary=summary)
         return LearningRecord(written.entry_id, written.at, checked)
-
-    async def learnings(self, *, branch: str = "") -> tuple[LearningRecord, ...]:
-        return tuple(record for record in self._state().learnings if not branch or record.learning.branch == branch)
 
     async def record_agent_manifest(self, branch: str, document: Mapping[str, object]) -> None:
         self._require(Role.SPECIALIST_RUNTIME)
@@ -990,9 +980,6 @@ class LocalBlackboard(
     async def progress(self) -> tuple[BranchProgress, ...]:
         state = self._state()
         return views.progress(state, views.lineage_view(state), self._clock())
-
-    async def lineage(self) -> LineageView:
-        return views.lineage_view(self._state())
 
     async def committed(self) -> tuple[CommittedCommit, ...]:
         state = self._state()
@@ -1052,9 +1039,6 @@ class LocalBlackboard(
         prompts, policies = len(fingerprint.prompt_versions), len(fingerprint.policy_versions)
         summary = f"manifest of {fingerprint.activity}: {prompts} prompts, {policies} policies"
         self._append(EntryKind.MANIFEST, fingerprint, branch="", parent="", summary=summary)
-
-    async def manifest_fingerprints(self) -> tuple[ManifestFingerprint, ...]:
-        return tuple(self._state().fingerprints)
 
     async def write_agent_map(self, directions: Sequence[MapDirection]) -> None:
         self._require(Role.SCHEDULER)
