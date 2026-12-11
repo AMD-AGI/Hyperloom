@@ -11,8 +11,17 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from enum import Enum
 
 from inference_suite.frameworks import Framework, FrameworkFacts, FrameworkKind, framework_facts
+
+
+class ProfilerBackend(str, Enum):
+    """Which profiler backend captures GPU traces for a framework."""
+
+    TORCH = "torch"
+    ROCPROF_V3 = "rocprofv3"
+    NONE = "none"
 
 
 @dataclass(frozen=True)
@@ -224,10 +233,24 @@ def repo_url(framework: str) -> str:
 
 
 def torch_profiled(framework: str | None) -> bool:
-    """Return whether ``framework`` can be profiled: Hyperloom ships a profile configuration only for a framework that
-    runs under the torch profiler, which a native server does not."""
+    """Return whether ``framework`` runs under the torch profiler (a native server does not)."""
     command = _facts(_spec_or_default(framework)).server_command
     return command is None or not command.native
+
+
+def profiler_backend(framework: str | None) -> ProfilerBackend:
+    """Derive the profiler backend for ``framework`` from ``inference_suite.frameworks``."""
+    facts = _facts(_spec_or_default(framework))
+    if facts.profiler is not None and facts.profiler.wrapper == "rocprofv3":
+        return ProfilerBackend.ROCPROF_V3
+    if facts.server_command is None or not facts.server_command.native:
+        return ProfilerBackend.TORCH
+    return ProfilerBackend.NONE
+
+
+def is_profiled(framework: str | None) -> bool:
+    """Return whether Hyperloom ships a profile configuration for ``framework`` (torch or rocprofv3)."""
+    return profiler_backend(framework) is not ProfilerBackend.NONE
 
 
 def shipped_config_name(kind: str, framework: str) -> str:
