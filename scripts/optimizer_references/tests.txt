@@ -36,7 +36,7 @@ src/hyperloom_multibranch/blackboard/knowledge/tests/test_warm_start.py 3
 src/hyperloom_multibranch/scheduling/tests/conftest.py 1
 src/hyperloom_multibranch/scheduling/tests/peer_fakes.py 3
 src/hyperloom_multibranch/scheduling/tests/test_budget.py 3
-src/hyperloom_multibranch/scheduling/tests/test_close.py 4
+src/hyperloom_multibranch/scheduling/tests/test_close.py 3
 src/hyperloom_multibranch/scheduling/tests/test_conc_sweep.py 4
 src/hyperloom_multibranch/scheduling/tests/test_hosted_peers.py 1
 src/hyperloom_multibranch/scheduling/tests/test_hosted_restart_and_ledger.py 3

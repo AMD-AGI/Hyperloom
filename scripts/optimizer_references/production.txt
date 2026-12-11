@@ -38,7 +38,7 @@ src/hyperloom/rounds/suite/rounds.py 1
 src/hyperloom/rounds/workload/benchmark_runtime.py 1
 src/hyperloom/rounds/workload/workload_envs.py 1
 src/hyperloom/skills/hyperloom-setup/SKILL.md 3
-src/hyperloom_multibranch/blackboard/knowledge/breakdown.py 4
+src/hyperloom_multibranch/blackboard/knowledge/breakdown.py 3
 src/hyperloom_multibranch/blackboard/knowledge/recipe_kb.py 1
 src/hyperloom_multibranch/blackboard/knowledge/recipe_writeback.py 6
 src/hyperloom_multibranch/blackboard/knowledge/warm_start.py 4
