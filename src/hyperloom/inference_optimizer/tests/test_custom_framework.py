@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 
 import pytest
@@ -34,6 +35,37 @@ class TestConfigResolution:
 class TestEntrypointAndCheckout:
     def _bench(self) -> dict:
         return {"framework": "custom"}
+
+    @pytest.mark.parametrize(("gpu_flags", "expected"), [([], "mi300a"), (["--gpu-type", "mi300x"], "mi300x")])
+    def test_local_run_selects_the_custom_script_for_its_workload_label(
+        self, tmp_path, monkeypatch, gpu_flags, expected
+    ):
+        from hyperloom_common import gpu_card
+        from hyperloom_multibranch import cli_options, run_defaults
+        from hyperloom_multibranch.scheduling.session_base import freeze_session_base
+
+        row = {"Card Series": "N/A", "Node ID": "0", "GFX Version": "gfx942", "VRAM Total Memory (B)": str(128 << 30)}
+        smi = json.dumps({"card0": row})
+        device = {"name": "AMD Instinct MI300A", "gcnArchName": "gfx942", "total_memory": 128 << 30}
+        cards = gpu_card.probed_cards(smi, torch_output=lambda: json.dumps({"torch": [device]}))
+        monkeypatch.setattr(gpu_card, "read_cards", lambda: cards)
+        monkeypatch.setattr(run_defaults, "machine_cards", lambda: (0,))
+
+        checkout = tmp_path / "checkout"
+        checkout.mkdir()
+        scripts = tmp_path / "scripts"
+        scripts.mkdir()
+        for name in ("custom_mi300a.sh", "custom_mi300x.sh"):
+            (scripts / name).write_text("#!/bin/sh\n", encoding="utf-8")
+
+        args = cli_options.build_parser().parse_args([
+            "run", "--workload", "scriptable", "--framework", "custom", "--model", "/models/custom",
+            "--precision", "bf16", "--framework-path", str(checkout), "--benchmark-scripts-dir", str(scripts), *gpu_flags,
+        ])  # fmt: skip
+        workload = cli_options.settings_from(args, tests_that_fit=lambda _: 1).workload
+        launch = freeze_session_base(tmp_path / "toolbox", workload, "").launch
+        assert workload.gpu_type == expected
+        assert launch.script == str(scripts / f"custom_{expected}.sh")
 
     def test_the_lone_script_in_the_directory_is_the_entrypoint(self, tmp_path, monkeypatch):
         """What an operator with one script for one machine actually has."""

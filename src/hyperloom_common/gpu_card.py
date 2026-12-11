@@ -167,7 +167,7 @@ def cards_of(document: Any) -> dict[int, GpuCard]:
 def probed_cards(output: str, *, torch_output: Callable[[], str] | None = None) -> list[GpuCard]:
     """The cards in the first JSON document of ``output`` that describes any: what one of :data:`PROBES` printed,
     possibly among other lines. rocm-smi's and torch's are in ROCm order, amd-smi's in its own.
-    When an SMI card has no product name, ``torch_output`` can supply the same machine's unmasked torch probe.
+    When a rocm-smi card has no product name, ``torch_output`` can supply the same machine's unmasked torch probe.
 
     Raises:
         AmdSmiError: no document describes a card, or one describes a card without its arch or memory size.
@@ -293,7 +293,7 @@ def _document_cards(document: Any, torch_output: Callable[[], str] | None) -> li
         nodes = {node_id(row) for row in rows}
         cards = [_rocm_smi_card(row) for row in sorted(rows, key=node_id)]
         return _with_torch_names(cards, torch_output, rocm_order=-1 not in nodes and len(nodes) == len(rows))
-    return _with_torch_names(list(cards_of(document).values()), torch_output, rocm_order=False)
+    return list(cards_of(document).values())
 
 
 def _product_name(card: GpuCard) -> str:
@@ -325,7 +325,7 @@ def _with_torch_names(
     smi_keys, torch_keys = keys(cards), keys(torch_cards)
     if Counter(smi_keys) != Counter(torch_keys):
         return cards
-    # Without ROCm ordinals (e.g. remote amd-smi in PCI order), only a name shared by all possible matches is safe.
+    # Without ROCm ordinals, only a name shared by all possible matches is safe.
     names: defaultdict[tuple[str, int | None], set[str]] = defaultdict(set)
     for key, card in zip(torch_keys, torch_cards, strict=True):
         names[key].add(_product_name(card))

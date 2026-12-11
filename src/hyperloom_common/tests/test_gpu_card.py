@@ -337,7 +337,7 @@ def test_unavailable_or_unbranded_torch_preserves_the_smi_card(monkeypatch, fall
 
 @pytest.mark.parametrize("advisory", [{"torch": None}, {"torch": [None]}, {"torch": [{}]}, [_row()]])
 def test_malformed_or_unrelated_optional_output_keeps_the_valid_smi_card(advisory):
-    output = json.dumps([_row(asic={"market_name": "N/A"})])
+    output = json.dumps({"card0": {**_ROCM_SMI["card0"], "Card Series": "N/A"}})
     assert probed_cards(output, torch_output=lambda: json.dumps(advisory)) == probed_cards(output)
 
 
