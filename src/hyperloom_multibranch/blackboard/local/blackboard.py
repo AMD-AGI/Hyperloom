@@ -14,6 +14,7 @@ carries yet.
 
 from __future__ import annotations
 
+import bisect
 import re
 import threading
 import time
@@ -497,6 +498,16 @@ class LocalBlackboard(
         self._leases = LeaseStore(self.root / CLAIMS_DIR)
         self._lock = threading.Lock()
         self._folded: BlackboardState | None = None
+        self._past: tuple[int, BlackboardState] | None = None
+
+    @property
+    def skipped_rows(self) -> int:
+        """How many rows of the blackboard as it stands are skipped: lines that are not a JSON object, a line still
+        being written among them until it is whole, rows that are not an entry, and entries this build cannot
+        decode."""
+
+        state = self._state()
+        return self._reader.skipped_rows + state.undecodable
 
     # --- plumbing -------------------------------------------------------------------------------------------------
 
@@ -1054,6 +1065,23 @@ class LocalBlackboard(
         now = self._clock()
         state = self._state()
         return views.snapshot(state, tuple(self._claims(state, now)), now)
+
+    async def snapshot_at(self, at: float) -> BlackboardSnapshot:
+        """The blackboard as it stood at ``at``: every view over the entries written by then. It holds no claims: the
+        claim files keep only each claim's current generation, so no past view of them exists."""
+
+        state = self._state()
+        cut = bisect.bisect_right(state.entries, at, key=lambda entry: entry.at)
+        return views.snapshot(state if cut == len(state.entries) else self._past_state(state.entries, cut), (), at)
+
+    def _past_state(self, entries: list[Entry], cut: int) -> BlackboardState:
+        """The fold of ``entries[:cut]``, kept for the next call while no entry is added: the entries are ordered by
+        time, so the same count and cut are the same prefix."""
+
+        past = self._past
+        if past is None or past[0] != len(entries) or len(past[1].entries) != cut:
+            past = self._past = (len(entries), BlackboardState(entries[:cut]))
+        return past[1]
 
 
 __all__ = [
