@@ -15,7 +15,7 @@ import subprocess
 import pytest
 
 from frontdoor_run import argv as _argv
-from hyperloom.frontdoor import bench
+from hyperloom.frontdoor import api, bench
 from hyperloom.workflow import job
 
 
@@ -145,6 +145,41 @@ def test_a_reading_that_is_refused_leaves_why_and_no_number(tmp_path, served, ke
     result = _result(out)
     assert result["measured"] is False and result["refused"] and "total" not in result and "intvty" not in result
     assert capsys.readouterr().err.strip()
+
+
+def test_a_reading_before_any_campaign_makes_its_session_and_a_campaign_there_later_carries_on(
+    tmp_path, served, environ, kept
+):
+    """A control and a variant of the start launch at a point that has had no campaign, then its campaign."""
+    session_dir = tmp_path / "workspace" / "sessions" / "c64"
+    argv = _argv(served, "--conc", "64")
+    control = tmp_path / "c64.json"
+    control.write_text(json.dumps({"argv": argv, "session_dir": str(session_dir), "session_root": str(tmp_path / "l64")}))
+    variant = tmp_path / "c64-wide.json"
+    variant.write_text(json.dumps({"argv": argv, "session_dir": str(session_dir), "launch": "start",
+                                   "server_args": "--max-num-seqs 512"}))  # fmt: skip
+    assert not api.has_session(session_dir)
+    assert job.main(["reading", "--config", str(control), "--out", str(tmp_path / "control")]) == 0
+    assert api.has_session(session_dir)
+    assert not list((session_dir / "engine").glob("seen-*.json"))  # no engine was started
+    assert job.main(["reading", "--config", str(variant), "--out", str(tmp_path / "variant")]) == 0
+    first, second = _result(tmp_path / "control"), _result(tmp_path / "variant")
+    assert (first["of"]["conc"], second["of"]["conc"]) == (64, 64) and first["measured"] and second["measured"]
+    assert second["figures"]["output_throughput_total"] - first["figures"]["output_throughput_total"] == 2000.0
+    assert job.main(["campaign", "--config", str(control), "--out", str(tmp_path / "campaign")]) == 0
+    result = _result(tmp_path / "campaign")
+    assert result["finished"] and result["session_dir"] == str(session_dir)
+    assert len(list((session_dir / "engine").glob("seen-*.json"))) == 1  # the campaign, on the session the reading made
+
+
+def test_a_reading_before_any_campaign_that_is_refused_leaves_why(tmp_path, served, environ, capsys):
+    config = tmp_path / "bad.json"
+    config.write_text(json.dumps({"argv": _argv(served, "--quantize", "int8"),
+                                  "session_dir": str(tmp_path / "workspace" / "sessions" / "bad")}))  # fmt: skip
+    assert job.main(["reading", "--config", str(config), "--out", str(tmp_path / "out")]) == 2
+    result = _result(tmp_path / "out")
+    assert result["measured"] is False and [line.split()[0] for line in result["refused"]] == ["--quantize"]
+    assert "--quantize" in capsys.readouterr().err
 
 
 def test_a_reading_s_config_names_its_session(tmp_path):

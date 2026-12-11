@@ -15,7 +15,7 @@ session itself.
 
 | Key | For | What it is |
 | --- | --- | --- |
-| ``argv`` | a campaign | the arguments of ``hyperloom optimize`` |
+| ``argv`` | a campaign, and a reading before any campaign | the arguments of ``hyperloom optimize`` |
 | ``session_dir`` | both | the campaign's session: where the campaign keeps it (a folder below the front door's workspace), and the one a reading reads |
 | ``session_root`` | a campaign | where the job leaves what the campaign learned, for the workflow's planner |
 | ``launch``, ``tree``, ``server_args``, ``extra_env``, ``conc``, ``isl``, ``osl`` | a reading | which launch of the session, on which tree, with what added, at which point; all optional |
@@ -23,6 +23,10 @@ session itself.
 
 A campaign's config is also a reading's: with nothing more said, the reading is of the launch the campaign kept,
 on the tree as it stands, at the campaign's point. That is a campaign's closing reading.
+
+A reading whose config has ``argv`` and whose session is not there yet makes the session first, without a
+campaign: a reading before any campaign, of the launch a campaign there would start with. A campaign job on the
+same session later carries on from it.
 
 **What a campaign leaves:** ``result.json`` (how it ended, its session, its result in short), and under
 ``session_root`` two files a planner can learn from: ``session.json`` with ``lessons`` (each iteration's
@@ -102,8 +106,18 @@ def reading(config: dict[str, Any], out: Path, current: str | None = None, envir
     """Measure one round as the config says; leave what it measured."""
     if not config.get("session_dir"):
         raise SystemExit("a reading's config names the session it reads (session_dir)")
+    session_dir = Path(config["session_dir"])
+    if config.get("argv") and not api.has_session(session_dir):
+        # A reading before any campaign: the session a campaign from this command line would run in is made, and
+        # no campaign is run. A campaign started on it later is carried on from it.
+        made = api.prepare([*(str(x) for x in config["argv"]), "--session-dir", str(session_dir)], environ)
+        if made.session_dir is None:
+            _write(out / "result.json", {"exit_code": made.exit_code, "measured": False, "refused": list(made.refused)})
+            for line in made.refused:
+                print(line, file=sys.stderr)
+            return made.exit_code
     got = api.reading(
-        Path(config["session_dir"]),
+        session_dir,
         launch=config.get("launch") or "kept",
         tree=current or config.get("tree"),
         conc=config.get("conc"),
