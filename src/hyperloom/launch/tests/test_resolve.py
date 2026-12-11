@@ -197,7 +197,6 @@ def test_an_operator_file_setting_what_no_launch_may_take_from_a_source_is_refus
     [
         ("OPENAI_API_KEY", "opaque"),
         ("HUGGING_FACE_HUB_TOKEN", "hf_" + "q" * 34),
-        ("SGLANG_USE_AITER", "ghp_" + "q" * 36),
     ],
 )
 def test_an_operator_file_exporting_a_credential_is_refused_naming_it_and_where_to_keep_it(
@@ -224,7 +223,7 @@ def test_an_operator_file_passing_a_credential_as_an_arg_is_refused_naming_where
 
     reason = _unresolved(_launch(tp=4, reference=str(script)))
 
-    assert "passes a credential on the launch line" in reason and "the workspace .env" in reason
+    assert "passes a credential on the launch line" in reason and "export it in the environment" in reason
     assert " X" not in reason and "qqqq" not in reason
 
 

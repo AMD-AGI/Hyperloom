@@ -197,7 +197,7 @@ def test_a_shell_user_file_records_a_literal_credential_export_as_its_sha256_onl
     ],
 )
 def test_a_shell_user_file_passing_a_credential_flag_is_refused_before_the_base_records_it(framework, launch, flag):
-    with pytest.raises(UserFileError, match=f"{flag}.*the shell or the workspace .env") as refused:
+    with pytest.raises(UserFileError, match=f"{flag}.*export") as refused:
         parse_user_file("launch.sh", f"{launch}\n".encode(), framework=framework)
 
     assert "secret" not in str(refused.value)

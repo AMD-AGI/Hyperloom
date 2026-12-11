@@ -181,7 +181,7 @@ def _lift_entrypoint(tokens: list[str], *, env: dict[str, str], unresolved_env: 
         elif value is not None and is_credential_flag(name):
             raise ShellLaunchError(
                 f"{name} passes a credential on the launch line, which the base would record; "
-                "keep it in the shell or the workspace .env instead"
+                "export it in the environment the server reads instead"
             )
         elif value is not None and "$" in value:
             unresolved.append(name)
