@@ -111,6 +111,25 @@ They are projected from the engine's records, and nothing is measured again.
 - **No secret is written:** a variable whose name says it holds one is kept as a hash in the breakdown and left
   out of `current_setting.sh`, with a line that names it.
 
+## For code that arranges campaigns
+
+A workflow starts each campaign through one call, and reads a session only through what the call returns:
+
+```python
+from hyperloom.frontdoor import api
+
+run = api.campaign(["--model", "/models/my-model", "--framework", "vllm", "--conc", "64", "--max-hours", "2"])
+run.exit_code      # hyperloom optimize's exit code
+run.session_dir    # the session; None when the run was refused before one was made
+run.refused        # why it was refused, one line each
+run.result()       # reports/final.json: the baseline, the kept launch's figure and gain, how it stopped
+run.breakdown()    # session_breakdown.json
+```
+
+The arguments are `hyperloom optimize`'s. A refused run is a result, never an exception or an exit. A resume is the
+same call with `--resume-from <session>`. The files inside a session are the front door's own and may change; the
+call's result is the edge to build on.
+
 ## Exit codes
 
 | Code | Meaning |

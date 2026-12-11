@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""One campaign as a call: what code that arranges campaigns gets back."""
+
+from __future__ import annotations
+
+from hyperloom.frontdoor import api, session
+
+# The stand-in engine, the served tree and the run's environment are the ones the command's own tests use.
+from test_frontdoor_optimize import _argv, environ, served, stand_in  # noqa: F401
+
+
+def test_a_campaign_returns_its_session_and_how_it_ended(tmp_path, served, environ, capfd):  # noqa: F811
+    run = api.campaign(_argv(served, "--conc", "8"))
+    assert (run.exit_code, run.finished, run.refused) == (0, True, ())
+    assert run.session_dir is not None and run.session_dir.parent == tmp_path / "workspace" / "my-model"
+    assert (run.session_dir / session.MANIFEST).is_file()
+    result = run.result()
+    assert result["status"] == "completed" and result["session_id"] == run.session_dir.name
+    assert run.breakdown()["schema_version"] == "hyperloom.session_breakdown.v6.1"
+    assert "HYPERLOOM_LAUNCH" in capfd.readouterr().out
+
+
+def test_a_campaign_that_ended_badly_still_names_its_session_and_can_be_resumed(served, environ, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("STAND_IN_CODE", "1")
+    monkeypatch.setenv("STAND_IN_OUTCOME", "none")
+    run = api.campaign(_argv(served))
+    assert (run.exit_code, run.finished) == (1, False) and run.session_dir is not None
+    assert run.result()["status"] == "aborted"
+    monkeypatch.setenv("STAND_IN_CODE", "0")
+    monkeypatch.setenv("STAND_IN_OUTCOME", "finished")
+    again = api.campaign(["--resume-from", str(run.session_dir)])
+    assert again.finished and again.session_dir == run.session_dir
+
+
+def test_a_refused_run_is_a_result_with_its_lines_and_no_session(tmp_path, served, environ):  # noqa: F811
+    run = api.campaign(_argv(served, "--quantize", "int8", "--max-power-w", "100"))
+    assert (run.exit_code, run.session_dir, run.finished) == (2, None, False)
+    assert [line.split()[0] for line in run.refused] == ["--quantize", "--max-power-w"]
+    assert run.result() is None and run.breakdown() is None
+    assert not (tmp_path / "workspace").exists()
+
+
+def test_a_command_line_the_parser_does_not_take_is_a_result_too(served, environ, capfd):  # noqa: F811
+    run = api.campaign(["--no-such-flag"])
+    assert (run.exit_code, run.session_dir, run.refused) == (2, None, ("the command line was not understood",))
+    assert "hyperloom optimize" in capfd.readouterr().err
+
+
+def test_the_environment_can_be_given(tmp_path, served, environ, stand_in):  # noqa: F811
+    given = {**environ, "PATH": "/usr/bin:/bin", "USER_DATA_PATH": str(tmp_path / "elsewhere")}
+    run = api.campaign(_argv(served), given)
+    assert run.finished and run.session_dir.is_relative_to(tmp_path / "elsewhere")

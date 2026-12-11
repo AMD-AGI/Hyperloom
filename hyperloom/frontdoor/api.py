@@ -1,0 +1,76 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""One campaign, as a call: for code that arranges campaigns, such as a workflow.
+
+``campaign(argv)`` runs what ``hyperloom optimize <argv>`` runs, in this process, and returns where the session is
+and how it ended. It never raises for a run that was refused and never exits the process: the lines a command line
+would have printed are in the result.
+
+A caller reads a session through this module and not through its files, whose layout is the front door's own:
+``Run.result()`` is the campaign's result in short (``reports/final.json``), and ``Run.breakdown()`` the whole
+record (``session_breakdown.json``).
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from hyperloom.frontdoor import Refused, deliver, engine, optimize
+
+
+@dataclass(frozen=True)
+class Run:
+    """How one campaign ended. ``exit_code`` has ``hyperloom optimize``'s meanings: 0 finished, 1 failed or stopped
+    before its end, 2 refused, 3 another process holds the session."""
+
+    exit_code: int
+    #: The session the campaign ran in; ``None`` when the run was refused before a session was made.
+    session_dir: Path | None = None
+    #: Why the run was refused, one line each; empty when it ran.
+    refused: tuple[str, ...] = ()
+
+    @property
+    def finished(self) -> bool:
+        """Whether the campaign ran to its own end."""
+        return self.exit_code == engine.COMPLETED
+
+    def _document(self, name: str) -> dict[str, Any] | None:
+        if self.session_dir is None:
+            return None
+        try:
+            document = json.loads((self.session_dir / name).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return document if isinstance(document, dict) else None
+
+    def result(self) -> dict[str, Any] | None:
+        """The campaign's result in short: the baseline, the kept launch's figure and gain, how it stopped. ``None``
+        when there is no session, or it left no result."""
+        return self._document(deliver.FINAL_JSON)
+
+    def breakdown(self) -> dict[str, Any] | None:
+        """The session's whole record, in Hyperloom 1.x's breakdown schema; ``None`` as for ``result``."""
+        return self._document(deliver.BREAKDOWN)
+
+
+def campaign(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Run:
+    """Run one campaign from ``argv``, the arguments of ``hyperloom optimize``, and return how it ended.
+
+    ``environ`` stands for the process's environment when given. A resume is the same call with ``--resume-from``.
+    """
+    try:
+        exit_code, session_dir = optimize.start(list(argv), environ)
+    except Refused as refused:
+        return Run(exit_code=engine.INVALID, refused=tuple(refused.lines))
+    except SystemExit as stopped:  # the parser's own error: a flag Hyperloom never had, or a value it cannot read
+        code = stopped.code if isinstance(stopped.code, int) else engine.INVALID
+        return Run(exit_code=code, refused=("the command line was not understood",) if code else ())
+    return Run(exit_code=exit_code, session_dir=session_dir)
+
+
+__all__ = ["Run", "campaign"]

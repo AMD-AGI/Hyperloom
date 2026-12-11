@@ -103,7 +103,14 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
 
 
 def run(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> int:
-    """Run ``hyperloom optimize`` with ``argv``. Raises ``Refused`` for a run that cannot start."""
+    """Run ``hyperloom optimize`` with ``argv`` and return its exit code. Raises ``Refused`` for a run that cannot
+    start."""
+    return start(argv, environ)[0]
+
+
+def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tuple[int, Path]:
+    """Run ``hyperloom optimize`` with ``argv``: its exit code, and the session it ran in. Raises ``Refused`` for a
+    run that cannot start."""
     environ = os.environ if environ is None else environ
     settings = flags.parse(argv, environ)
     engine_root = engine.root(environ)
@@ -149,7 +156,7 @@ def run(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> int:
     _say(f"session: {session_dir}")
     if result == engine.FAILED:
         _say(f"to carry it on: hyperloom optimize --resume-from {session_dir}")
-    return result
+    return result, session_dir
 
 
 def main(argv: Sequence[str] | None = None) -> int:
