@@ -12,13 +12,13 @@ import shutil
 import sys
 from pathlib import Path
 
+from hyperloom.common.launch_credentials import CREDENTIAL_PLACE, is_declared_credential
 from hyperloom.common.workspace import ENV_USER_DATA_PATH, workspace_root
 from hyperloom.frameworks.framework_paths import (
     OPERATOR_SCRIPTS_DIR_ENV,
     benchmark_script_in,
     framework_root_env_names,
 )
-from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom_common.fs_utils import lies_within
 from hyperloom_multibranch.scheduling.settings import OperatorScript
 from inference_suite.contracts import ConfigError, ScriptableWorkload
@@ -99,6 +99,6 @@ def _extra_env(items: list[str], framework: str) -> tuple[tuple[str, str], ...]:
     owned = {*framework_root_env_names(framework), OPERATOR_SCRIPTS_DIR_ENV}
     if refused := [*measurement_envs(pins), *sorted(owned & set(pins))]:
         raise ValueError(f"--extra-env sets {', '.join(refused)}, which the measurement or the options own")
-    if credentials := [name for name in pins if is_credential_env_name(name)]:
-        raise ValueError(f"--extra-env sets {', '.join(credentials)}, a credential, which the session would record")
+    if credentials := [name for name, value in pins.items() if is_declared_credential(name, value)]:
+        raise ValueError(f"--extra-env sets {', '.join(credentials)}, a credential; {CREDENTIAL_PLACE}")
     return tuple(pins.items())
