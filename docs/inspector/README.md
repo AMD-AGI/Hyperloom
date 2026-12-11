@@ -72,7 +72,13 @@ Options:
   reach it with `kubectl port-forward`.
 - `--replay [--speed N]`: replay the session on a virtual clock from its first record, with a scrubber. Default
   speed 1.0.
+- `--history-dir DIR`: where memory and GPU samples are kept, so a restarted Inspector backfills its chart; never
+  inside the session. Default `$XDG_STATE_HOME/hyperloom-inspector` or `~/.local/state/hyperloom-inspector`.
+- `--no-history`: keep resource samples in memory only.
 - `--verbose`, `-v`: `-v` logs INFO messages; `-vv` adds DEBUG, with a line per HTTP request.
+
+Memory and GPU samples are taken only while an Inspector runs live, and only on the optimizer's host: when the
+session's lock names another host, the Inspector samples nothing, as its own machine's figures would not be the run's.
 
 ### In a pod
 
@@ -110,15 +116,16 @@ an error badge saying that the tasks cannot be read, rather than an empty task l
 ## Features
 
 - **Run information**: model, GPU, TP/EP, workload, framework and stack fingerprint, budget, phase, baseline and best
-  tok/s, start and resume history, and an error badge when the tasks cannot be read: the coordinator database is in
-  another account's private ledger, or a query on it fails. The failure is logged with its traceback and appears as
-  `run.coordinator_db.error` in the snapshot until the table reads again. A poll of the session that fails (a session
-  file it may not open, say) is logged at WARNING with its traceback once per distinct error, and appears as
-  `run.watcher_error` and an error badge until a poll succeeds; what is shown meanwhile is the last good poll.
+  tok/s, start and resume history, and health badges, such as a task that crashed but was recorded as succeeded, or
+  an error badge when the tasks cannot be read: the coordinator database is in another account's private ledger, or
+  a query on it fails. The failure is logged with its traceback and appears as `run.coordinator_db.error` in the
+  snapshot until the table reads again. A poll of the session that fails (a session file it may not open, say) is
+  logged at WARNING with its traceback once per distinct error, and appears as `run.watcher_error` and an error badge
+  until a poll succeeds; what is shown meanwhile is the last good poll.
 - **Harness graph**: the Coordinator, the LLM agent, executors and specialists as nodes; bus traffic, dispatch and
   LLM calls as edges. A layered or force layout. Clicking a node filters the other views.
-- **Timeline**: a lane per node with task bars by health, phase bands, bus, LLM and lifecycle markers, and resumes.
-  Idle stretches are compressed.
+- **Timeline**: a lane per node with task bars by health, phase bands, bus, LLM and lifecycle markers, resumes, and a
+  memory and GPU strip. Idle stretches are compressed.
 - **Artifacts**: every file grouped by the node and task that produced it, with a viewer for JSON, JSONL, text and
   live-following logs, and a side-by-side diff of two text files. Profiler traces show metadata only. The list
   stops at 20,000 files, and the page says so when a session holds more.

@@ -5,14 +5,17 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 
 import pytest
 
+from hyperloom.inspector import collectors
 from hyperloom.inspector.collectors import (
     ChangedFiles,
     CoordinatorDb,
     JsonlTail,
     first_exception,
+    gpu_metrics,
     newest_mtime,
     parse_ts,
     read_json,
@@ -102,6 +105,21 @@ def test_resolve_inside_refuses_symlinks_out(session_dir, tmp_path):
     (session_dir / "link.txt").symlink_to(tmp_path / "outside.txt")
     assert resolve_inside(session_dir, "link.txt") is None
     assert resolve_inside(session_dir, "state.json") == (session_dir / "state.json").resolve()
+
+
+def test_gpu_metrics_says_why_an_amd_smi_that_is_there_gave_none(monkeypatch):
+    from hyperloom_common import amd_smi
+
+    monkeypatch.setattr(collectors.shutil, "which", lambda _name: "/usr/bin/amd-smi")
+    failed = subprocess.CompletedProcess([], 1, stdout="", stderr="driver not loaded")
+    monkeypatch.setattr(amd_smi.subprocess, "run", lambda *_args, **_kwargs: failed)
+    with pytest.raises(amd_smi.AmdSmiError, match="driver not loaded"):
+        gpu_metrics()
+
+
+def test_gpu_metrics_is_empty_on_a_host_without_amd_smi(monkeypatch):
+    monkeypatch.setattr(collectors.shutil, "which", lambda _name: None)
+    assert gpu_metrics() == []
 
 
 def test_newest_mtime(session_dir, tmp_path):

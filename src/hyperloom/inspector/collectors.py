@@ -16,13 +16,17 @@ import json
 import logging
 import os
 import re
+import shutil
 import sqlite3
+import threading
 import time
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+from hyperloom_common.amd_smi import gpu_rows, metric_value, read_amd_smi_json
 
 from hyperloom.inference_optimizer.session import paths
 from hyperloom.inspector.redact import redact, redact_text
@@ -37,6 +41,22 @@ _MIB = _KIB * _KIB
 _ENCODING = "utf-8"
 _DECODE_ERRORS = "replace"
 _ASSISTANT = "assistant"
+# Short, since a sample is due every few seconds: a hung amd-smi holds the watcher's poll up this long at most.
+_GPU_METRICS_TIMEOUT_SEC = 8.0
+
+_warned: set[str] = set()
+_warned_lock = threading.Lock()
+
+
+def warn_once(message: str, *args: object) -> None:
+    """Log a WARNING the first time this text is seen in the process: a read that fails on every poll is reported once,
+    not once per poll."""
+    text = message % args
+    with _warned_lock:
+        if text in _warned:
+            return
+        _warned.add(text)
+    log.warning("%s", text)
 
 
 def parse_ts(value: Any) -> float | None:
@@ -383,3 +403,46 @@ def newest_mtime(path: Path) -> float | None:
             except FileNotFoundError:
                 continue
     return newest
+
+
+def container_memory() -> dict:
+    """cgroup v2 (or v1) memory usage and limit of this container, in bytes."""
+    candidates = [
+        (Path("/sys/fs/cgroup/memory.current"), Path("/sys/fs/cgroup/memory.max")),
+        (Path("/sys/fs/cgroup/memory/memory.usage_in_bytes"), Path("/sys/fs/cgroup/memory/memory.limit_in_bytes")),
+    ]
+    for cur_p, max_p in candidates:
+        try:
+            current = int(cur_p.read_text().strip())
+            raw_max = max_p.read_text().strip()
+        except (OSError, ValueError):
+            continue
+        limit = None if raw_max == "max" else int(raw_max)
+        if limit is not None and limit > 1 << 60:
+            limit = None
+        return {"used_bytes": current, "limit_bytes": limit, "source": str(cur_p.parent)}
+    return {}
+
+
+def gpu_metrics() -> list[dict]:
+    """Per-GPU utilisation and VRAM from ``amd-smi metric``; empty on a host without ``amd-smi``.
+
+    Raises :class:`~hyperloom_common.amd_smi.AmdSmiError` when ``amd-smi`` is there and does not run, times out or
+    prints no JSON.
+    """
+    if shutil.which("amd-smi") is None:
+        return []
+    rows = gpu_rows(read_amd_smi_json("metric", "-u", "-m", timeout=_GPU_METRICS_TIMEOUT_SEC))
+    out = []
+    for g in rows:
+        usage, mem = g.get("usage") or {}, g.get("mem_usage") or {}
+        out.append(
+            {
+                "gpu": g["gpu"],
+                "gfx_pct": metric_value(usage.get("gfx_activity")),
+                "umc_pct": metric_value(usage.get("umc_activity")),
+                "vram_used_mb": metric_value(mem.get("used_vram")),
+                "vram_total_mb": metric_value(mem.get("total_vram")),
+            }
+        )
+    return out

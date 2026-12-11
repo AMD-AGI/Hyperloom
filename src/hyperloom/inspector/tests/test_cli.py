@@ -53,6 +53,7 @@ def test_parser_defaults_and_missing_session(tmp_path, capsys):
     add_inspect_arguments(parser)
     args = parser.parse_args(["--session-dir", str(tmp_path)])
     assert (args.host, args.port, args.replay, args.speed, args.verbose) == ("127.0.0.1", 8765, False, 1.0, 0)
+    assert (args.history_dir, args.no_history) == (None, False)
     assert run_inspect(args) == 2
     assert "no session" in capsys.readouterr().err
 
