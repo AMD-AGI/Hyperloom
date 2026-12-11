@@ -41,7 +41,7 @@ class SpecialistAgentUnavailableError(RuntimeError):
     """
 
 
-def _build_specialist_env() -> dict[str, str]:
+def build_specialist_env() -> dict[str, str]:
     """Build a minimal env for Bash-enabled specialist subprocesses."""
     allowed = AGENT_CLI_ENV_NAMES | AGENT_CLI_HOST_ENV_NAMES
     if agent_cli_inherits_secrets():
@@ -233,7 +233,7 @@ def _private_mcp_env_name(
     return candidate
 
 
-def _codex_provider_resolver_overlay(base_env: Mapping[str, str]) -> dict[str, str]:
+def codex_provider_resolver_overlay(base_env: Mapping[str, str]) -> dict[str, str]:
     """Mask every omitted specialist secret before resolver environment overlay.
 
     The canonical provider resolver intentionally overlays its input on
@@ -270,7 +270,7 @@ def _codex_stdio_env_value(
     )
 
 
-def _codex_mcp_config(
+def codex_mcp_config(
     config_path: str | None,
     *,
     source: Mapping[str, str],
@@ -378,7 +378,7 @@ def _codex_stdio_server_lines(
     return lines
 
 
-def _write_private_codex_config(
+def write_private_codex_config(
     *,
     codex_home: Path,
     developer_instructions: str,

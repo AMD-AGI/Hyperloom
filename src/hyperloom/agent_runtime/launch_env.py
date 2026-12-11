@@ -70,7 +70,7 @@ from hyperloom.frameworks.framework_paths import resolve_kernel_search_roots
 from hyperloom_common.llm.llm_attribution import inject_env as inject_attribution_env
 from hyperloom_common.llm.llm_config import has_anthropic_credential
 
-from .agent_cli_config import SpecialistAgentUnavailableError, _build_specialist_env, load_mcp_servers
+from .agent_cli_config import SpecialistAgentUnavailableError, build_specialist_env, load_mcp_servers
 from .sandbox_network import SANDBOX_DROPPED, SOCKET_DIR, NetworkBridge, Reach, specialist_reach
 
 log = logging.getLogger(__name__)
@@ -182,7 +182,7 @@ def compose_launch_env(task_id: str) -> tuple[dict[str, str], str]:
     # Compose a minimal env. Provider credentials are inherited by default
     # for compatibility with deployments that authenticate the agent CLI
     # via env; set HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0 to disable.
-    env = _build_specialist_env()
+    env = build_specialist_env()
     # Keep the spawned CLI off its non-essential traffic and auto-updater.
     from hyperloom_common.llm.llm_stability_env import apply_llm_stability_env
 
@@ -559,7 +559,7 @@ def prepare_launch(
     if not isinstance(isolation, BwrapIsolation):
         unconfined_launch(isolation)
         return PreparedLaunch(isolation)
-    _point_into_sandbox(place, env)
+    point_into_sandbox(place, env)
     confinement = specialist_confinement(place, cmd[0], env)
     scratch = Scratch.create()
     prepared = PreparedLaunch(isolation, scratch=scratch)
@@ -614,7 +614,7 @@ def _at_or_under(path: str, root: str) -> bool:
     return path == root or path.startswith(root.rstrip("/") + "/")
 
 
-def _point_into_sandbox(place: LaunchPlace, env: dict[str, str]) -> None:
+def point_into_sandbox(place: LaunchPlace, env: dict[str, str]) -> None:
     """Point ``env``'s home, CLI state and caches named outside the trees the specialist writes (and the unset
     :data:`SANDBOX_JIT_CACHES`) into its workspace, and its temporary directory at the sandbox's ``/tmp``; name Hugging
     Face's default directory under the app's home ``HF_HOME`` (read-only, without its login), kept as the home moves."""

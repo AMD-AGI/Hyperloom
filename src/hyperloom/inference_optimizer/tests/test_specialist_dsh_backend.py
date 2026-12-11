@@ -18,7 +18,7 @@ import yaml
 from hyperloom_common.llm import llm_config
 from hyperloom.common.deadline import Deadline
 
-import hyperloom.orchestrator.specialists.dsh_launch as dsh_launch
+import hyperloom.agent_runtime.dsh_launch as dsh_launch
 import hyperloom.orchestrator.specialists.subprocess_ as sp
 from hyperloom.orchestrator.specialists.subprocess_types import SpecialistSpawn
 from hyperloom.inference_optimizer.trace.parse_dsh_session import parse_dsh_session_trace

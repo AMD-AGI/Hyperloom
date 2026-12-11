@@ -15,7 +15,7 @@ def test_pr_monitor_tool_names_count():
 
 
 def test_mcp_config_writes_pr_monitor_only(tmp_path):
-    from hyperloom.orchestrator.specialists.mcp_config import (
+    from hyperloom.agent_runtime.mcp_config import (
         SPECIALIST_MCP_CONFIG_FILENAME,
         write_specialist_mcp_config,
     )
@@ -32,6 +32,6 @@ def test_mcp_config_writes_pr_monitor_only(tmp_path):
 
 
 def test_mcp_config_returns_none_when_nothing_wireable(tmp_path):
-    from hyperloom.orchestrator.specialists.mcp_config import write_specialist_mcp_config
+    from hyperloom.agent_runtime.mcp_config import write_specialist_mcp_config
 
     assert write_specialist_mcp_config(session_dir=tmp_path, pr_monitor_mcp_url="") is None

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Launch a specialist on the DeepSeek Harness ``dsh`` CLI and read back what it did.
+"""Launch a specialist on the DeepSeek Harness ``dsh`` CLI.
 
 ``dsh --profile headless`` answers one task and exits. Each task gets a
 private ``DSH_HOME`` holding the system prompt as ``AGENTS.md`` (sent as the
@@ -31,13 +31,11 @@ from hyperloom_common.llm.deepseek_session import (
     max_tokens_from_env,
 )
 from hyperloom_common.fs_utils import write_text_nofollow
-from hyperloom.inference_optimizer.trace.agent_trace import AgentTrace
-from hyperloom.inference_optimizer.trace.parse_dsh_session import parse_dsh_session_trace
 
 from .agent_cli_config import (
     McpServer,
     SpecialistAgentUnavailableError,
-    _codex_provider_resolver_overlay,
+    codex_provider_resolver_overlay,
     _private_mcp_env_name,
     _resolve_env_references,
     load_mcp_servers,
@@ -276,7 +274,7 @@ def _write_home(home: Path, *, instructions: str, patch: str) -> Path:
     return patch_path
 
 
-def _prepare_home(home: Path, *, instructions: str, patch: str) -> Path:
+def prepare_home(home: Path, *, instructions: str, patch: str) -> Path:
     """Write the task's private ``DSH_HOME``; return its patch file."""
     with _private_home(home):
         # The harvest reads every session under DSH_HOME; a rerun of this task id must not count the last one.
@@ -370,7 +368,7 @@ def build_dsh_launch(request: DshLaunchRequest, base_env: Mapping[str, str]) -> 
             f"task as one argument, which the kernel caps below {_TASK_ARG_LIMIT_BYTES} bytes"
         )
     try:
-        gateway = gateway_env(_codex_provider_resolver_overlay(base_env))
+        gateway = gateway_env(codex_provider_resolver_overlay(base_env))
         max_tokens = max_tokens_from_env({**os.environ, **base_env})
     except DeepSeekSessionUnavailableError as exc:
         raise SpecialistAgentUnavailableError(str(exc)) from exc
@@ -379,12 +377,12 @@ def build_dsh_launch(request: DshLaunchRequest, base_env: Mapping[str, str]) -> 
         "DSH_PERMISSION_MODE": "danger-full-access",
         "DSH_TELEMETRY_MODE": "DISABLED",
     }
-    source = {**os.environ, **_codex_provider_resolver_overlay(base_env)}
+    source = {**os.environ, **codex_provider_resolver_overlay(base_env)}
     mcp = _mcp_rows(request.mcp_config_path, source=source, protected_env_names=frozenset(env_additions))
     env_additions.update(mcp.env_additions)
     instructions = request.system_prompt or ""
     home = dsh_home(request.workspace)
-    patch_path = _prepare_home(
+    patch_path = prepare_home(
         home,
         instructions=instructions,
         patch=_render_patch(
@@ -399,14 +397,6 @@ def build_dsh_launch(request: DshLaunchRequest, base_env: Mapping[str, str]) -> 
     # so a task that starts with ``-`` is not parsed as an option.
     cmd = [executable, "--profile", "headless", "--patch", str(patch_path), "--", "--", request.user_prompt]
     return DshLaunch(cmd=cmd, env_additions=env_additions)
-
-
-def harvest_dsh_trace(workspace: Path) -> AgentTrace:
-    """What a finished ``dsh`` run left under its ``DSH_HOME``.
-
-    dsh prints only its final message and reasoning, so the session logs are the record.
-    """
-    return parse_dsh_session_trace(dsh_home(workspace))
 
 
 def remove_dsh_profiles(workspace: Path) -> None:

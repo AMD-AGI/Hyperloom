@@ -12,8 +12,8 @@ from pathlib import Path
 import pytest
 
 from hyperloom_common import proctree
-from hyperloom.orchestrator.specialists import resources
-from hyperloom.orchestrator.specialists.resources import ProcessTreeSampler, read_container_cgroup
+from hyperloom.agent_runtime import resources
+from hyperloom.agent_runtime.resources import ProcessTreeSampler, read_container_cgroup
 
 
 def add_proc(

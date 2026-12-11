@@ -52,7 +52,7 @@ from hyperloom.hosted.mcp_server import CallContext, InvalidParamsError, McpServ
 from hyperloom.frameworks.framework_paths import framework_root_env_names
 from hyperloom.measure.compile import COMPONENT_LAYOUTS
 from hyperloom.measure.user_tree import relocate, session_tree
-from hyperloom.orchestrator.specialists.launch_env import worktree_git_dirs
+from hyperloom.agent_runtime.launch_env import worktree_git_dirs
 from hyperloom.common.ports import DEV_SANDBOX_PORTS
 from hyperloom.sandbox.socket import SandboxUnavailable
 from hyperloom_multibranch.contracts.branch_log import BranchLogEntry, BranchLogType
@@ -706,7 +706,7 @@ def local_dev_sandboxes(
     """Sandboxes on this host, importing the source of every component the branch's worktree holds. Where bubblewrap
     can sandbox an agent here (asked once, at the first lease, of ``choose``), each runs in one that writes the
     lease's root only: the worktree, what its links point at and its repository
-    (:func:`~hyperloom.orchestrator.specialists.launch_env.worktree_git_dirs`) are read-only, as the specialist edits
+    (:func:`~hyperloom.agent_runtime.launch_env.worktree_git_dirs`) are read-only, as the specialist edits
     its worktree, never a lease's command. Else each runs as before, with the image's installed frameworks protected.
     A worktree that holds the operator's own checkout runs with the checkout's paths moved onto it (:func:`_onto_tree`).
 

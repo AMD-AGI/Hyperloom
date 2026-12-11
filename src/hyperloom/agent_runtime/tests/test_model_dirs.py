@@ -11,11 +11,10 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.measure.tests.bundle_factory import base_launch
-from hyperloom.orchestrator.specialists.launch_env import LaunchPlace, specialist_confinement
-from hyperloom.orchestrator.specialists import model_dirs
-from hyperloom.orchestrator.specialists.model_dirs import launch_model_reads, session_reads
 from hyperloom.launch.session_base import freeze_base
+from hyperloom.measure.tests.bundle_factory import base_launch
+from hyperloom.agent_runtime.launch_env import LaunchPlace, specialist_confinement
+from hyperloom.agent_runtime.model_dirs import launch_model_reads
 from hyperloom_common.bwrap import BwrapPolicy
 from hyperloom_common.proctree import REAP_MARK_ENV
 
@@ -78,43 +77,6 @@ class Loose:
         self.args = f"-md {self.draft} --model-draft {self.head} --spec-draft-model {self.kept}"
 
 
-def _session(root: Path, args: tuple[str, ...]) -> Path:
-    session = root / "session"
-    session.mkdir()
-    freeze_base(session, replace(base_launch(), args=args))
-    return session
-
-
-def test_a_session_s_specialist_reads_its_model_and_what_its_frozen_base_launch_names(tmp_path: Path) -> None:
-    models = Models(tmp_path)
-    session = _session(tmp_path, ("-ngl", "99", "-md", str(models.draft)))
-    bare = tmp_path / "bare"
-    bare.mkdir()
-
-    task = {"framework": "llamacpp", "model_path": str(models.served)}
-
-    assert session_reads(session, task) == (models.served, models.store, models.drafts)
-    for no_base in (bare, None):
-        assert session_reads(no_base, task) == (models.served, models.store)
-    assert session_reads(session, {**task, "framework": "sglang"}) == (models.served,)
-    assert session_reads(None, None) == (Path(""),), "a task that names no model"
-
-
-def test_only_a_checkout_built_server_s_specialist_has_the_frozen_base_launch_read(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    models = Models(tmp_path)
-    session = _session(tmp_path, ("-ngl", "99", "-md", str(models.draft)))
-    read: list[Path] = []
-    monkeypatch.setattr(model_dirs, "frozen_base", lambda at: read.append(at))
-
-    for framework in ("sglang", "vllm", "custom", ""):
-        assert session_reads(session, {"framework": framework, "model_path": str(models.served)}) == (models.served,)
-    assert read == []
-    session_reads(session, {"framework": "llamacpp", "model_path": str(models.served)})
-    assert read == [session]
-
-
 def shown(policy: BwrapPolicy, path: Path) -> bool:
     """Whether the sandbox of ``policy`` shows ``path``: a bind at it or above it, and no mask over it."""
     bound = [Path(bind) for bind in (*policy.read_only, *policy.writable)]
@@ -134,7 +96,7 @@ def test_a_confined_specialist_is_shown_neither_its_session_nor_a_home_whole_for
     (workspace / "worktree").mkdir(parents=True)
     rounds = _file(loose.session / "runs" / "round_1" / "server.log")
     elsewhere = _file(loose.data / "sessions" / "s2" / "runs" / "round_1" / "server.log")
-    readable = session_reads(loose.session, {"framework": "llamacpp", "model_path": str(loose.served)})
+    readable = (loose.served, *launch_model_reads("llamacpp", str(loose.served), loose.args, loose.session))
     place = LaunchPlace(workspace, workspace / "worktree", readable=readable)
 
     env = {"PATH": "/usr/bin:/bin", "HOME": str(loose.home), REAP_MARK_ENV: "mark-1"}

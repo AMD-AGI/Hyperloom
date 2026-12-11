@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from hyperloom.measure.compile import COMPONENT_LAYOUTS
 from hyperloom.rounds.suite.rounds import staged_tool_cache
-from hyperloom.orchestrator.specialists.launch_env import worktree_git_dirs
+from hyperloom.agent_runtime.launch_env import worktree_git_dirs
 from hyperloom.sandbox import Sandbox, SandboxGone
 from hyperloom_multibranch.contracts.repo import ExperimentRepo
 from hyperloom_multibranch.contracts.blackboard.vocab import LeaseKind
@@ -100,7 +100,7 @@ class AgentSandboxes(Protocol):
 class LocalAgentSandboxes:
     """Sandboxes on this host, every process joining ``processes``. Where bubblewrap can sandbox an agent here (asked
     once, at the first sandbox, of ``choose``), each runs in one with the lease's root, the branch's agent directory,
-    its worktree and that worktree's repository (:func:`~hyperloom.orchestrator.specialists.launch_env.worktree_git_dirs`,
+    its worktree and that worktree's repository (:func:`~hyperloom.agent_runtime.launch_env.worktree_git_dirs`,
     where the agent commits) writable, the staged tools its gate client runs read-only, and a home of its own in the
     branch's directory, where its Claude CLI keeps its transcripts, the same place a hosted sandbox's are. Else each
     runs as before, with the image's installed frameworks protected (``frameworks``, default

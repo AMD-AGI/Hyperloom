@@ -22,7 +22,7 @@ from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 from hyperloom.inference_optimizer.session.session_paths import runs_root
 from hyperloom.orchestrator.prompts import native_server_blocks
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, publish_card
-from hyperloom.orchestrator.prompts.native_discovery import OptionList, gpu_kernel_dirs, native_discovery
+from hyperloom.specialist_prompts.native_discovery import OptionList, gpu_kernel_dirs, native_discovery
 from hyperloom.orchestrator.prompts.specialist_prompt_builder import build_specialist_prompts
 from hyperloom.orchestrator.specialists.domains import SPECIALIST_DOMAINS, get_domain
 from hyperloom.orchestrator.specialists.prompt_inputs import SpecialistPromptInputs

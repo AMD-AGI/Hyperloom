@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.orchestrator.specialists.agent_runner import AgentConfigError, McpEndpoint
-from hyperloom.orchestrator.specialists.tests._agent_fixtures import (
+from hyperloom.agent_runtime.agent_runner import AgentConfigError, McpEndpoint
+from hyperloom.agent_runtime.tests._agent_fixtures import (
     TOKEN,
     TOKEN_ENV,
     make_runner,
@@ -298,7 +298,7 @@ async def test_the_log_loses_its_tokens_and_its_secret_shapes_in_one_staged_rewr
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A token no pattern recognises and a value the pattern redaction does go in the same staged copy of the log."""
-    from hyperloom.orchestrator.specialists import agent_runner
+    from hyperloom.agent_runtime import agent_runner
 
     rewrites: list[Path] = []
     real = agent_runner.rewrite_lines_nofollow

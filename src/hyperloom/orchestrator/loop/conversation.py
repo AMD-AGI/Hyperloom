@@ -18,7 +18,7 @@ from ..phases import phase_transitions
 from ..phases.proposal_bench import carried_fingerprints, explore_grid_fingerprints, waiting_proposal_rows
 from ..policy.projection import resource_pools_summary
 from ..specialists.in_flight import held_domain
-from ..specialists.reap_watch import newest_activity, specialist_activity_paths
+from hyperloom.agent_runtime.reap_watch import newest_activity, specialist_activity_paths
 from ..roles.base import BackendTurnResult
 from ..bus.message_bus import Message
 from hyperloom.inference_optimizer.trace.conversation_trace import ConversationRecord, append_conversation

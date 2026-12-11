@@ -17,8 +17,8 @@ from typing import Callable, Iterator
 
 import pytest
 
-from hyperloom.orchestrator.specialists import dsh_launch
-from hyperloom.orchestrator.specialists.sandbox_network import NetworkBridge, Reach, specialist_reach
+from hyperloom.agent_runtime import dsh_launch
+from hyperloom.agent_runtime.sandbox_network import NetworkBridge, Reach, specialist_reach
 
 _INSIDE = "/tmp/.hl-net"
 
