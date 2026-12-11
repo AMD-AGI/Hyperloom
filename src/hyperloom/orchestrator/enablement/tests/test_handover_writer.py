@@ -196,4 +196,4 @@ def test_a_credential_is_frozen_in_the_env_and_not_written_in_the_args(
         write_handover(tmp_path, state, baseline_run_dir(tmp_path / "second", base, secret_arg, []))
 
     assert not (handover_dir(tmp_path) / BASE_LAUNCH_FILE).exists()
-    assert "the measured launch holds a credential in arg" in caplog.text
+    assert "the measured launch holds a credential in arg" in caplog.text and "the workspace .env" in caplog.text

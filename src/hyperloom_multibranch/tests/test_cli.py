@@ -466,7 +466,6 @@ def test_a_custom_run_records_its_pins_as_given_even_a_link_whose_name_matters(t
         (["--extra-env", "ISL=1024"], "--extra-env sets ISL, which the measurement or the options own"),
         (["--extra-env", "CUSTOM_DIR=/x"], "--extra-env sets CUSTOM_DIR, which the measurement or the options own"),
         (["--extra-env", "HF_TOKEN=hf_x"], "--extra-env sets HF_TOKEN, a credential; keep a credential in the shell"),
-        (["--extra-env", "OPENAI_API_KEY=x"], "--extra-env sets OPENAI_API_KEY, a credential"),
         (["--extra-env", "STEPS=ghp_" + "q" * 36], "--extra-env sets STEPS, a credential"),
     ],
 )

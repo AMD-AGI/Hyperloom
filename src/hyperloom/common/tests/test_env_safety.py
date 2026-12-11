@@ -173,13 +173,14 @@ def test_variant_env_key_allows_workload_pins_and_blocks_hijacks():
 
 
 def test_redact_secret_values_masks_assignments_and_bearer_tokens():
-    text = f"OPENAI_API_KEY=ak-sensitive-value Authorization: Bearer sensitive-token hub hf_{'q' * 34}"
+    text = f"OPENAI_API_KEY=ak-sensitive-value Authorization: Bearer sensitive-token hub hf_{'q' * 34} hf_cache"
 
     redacted = common_env_safety.redact_secret_values(text)
 
     assert "sensitive-value" not in redacted
     assert "sensitive-token" not in redacted
     assert "q" * 34 not in redacted
+    assert "hf_cache" in redacted
     assert redacted.count("[REDACTED]") == 3
 
 
