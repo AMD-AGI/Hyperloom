@@ -1,19 +1,22 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The options of ``run`` that declare the GPU settings a session's cards run at and set its power budget, and what
-they make of the parsed arguments."""
+"""The options of ``run`` that declare the GPU settings a session's cards run at and set its power budget, the one
+that lets a command set the declared power cap and performance level, and what they make of the parsed arguments."""
 
 from __future__ import annotations
 
 import argparse
 import math
+import os
 
-from hyperloom_common.amd_smi import NPM_STATES
+from hyperloom_common.amd_smi import NPM_STATES, AmdSmiError
 from hyperloom.common.gpu_partition import MODE_PARTITION_COUNTS
 from hyperloom.common.gpu_power_settings import PERF_LEVELS, DeclaredPowerSettings
 from hyperloom.measure.declared_hardware import DeclaredHardware
+from hyperloom_multibranch import gpu_power_apply
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
+from hyperloom_multibranch.scheduling.peers import PeersUnavailable
 
 
 def _positive_error(option: str, value: float, rule: str) -> list[str]:
@@ -25,7 +28,8 @@ def _positive_error(option: str, value: float, rule: str) -> list[str]:
 
 def add_gpu_settings_options(run: argparse.ArgumentParser) -> None:
     """What the operator says the session's cards run at, spelled as ``hyperloom optimize`` spells it. Each is an
-    assertion: nothing in a session sets a card's power settings or its compute-partition mode."""
+    assertion: nothing in a session sets a card's power settings or its compute-partition mode, but for the power cap
+    and the performance level under ``--apply-gpu-power-settings`` (:func:`add_apply_option`)."""
 
     run.add_argument(
         "--gpu-power-cap-w",
@@ -34,9 +38,9 @@ def add_gpu_settings_options(run: argparse.ArgumentParser) -> None:
         metavar="WATTS",
         help=(
             "Declare the power cap (W) the session's GPUs run at, as set with `amd-smi set --power-cap` before the"
-            " run. Nothing sets it: a session measured on this machine does not start, and every test's runner"
-            " refuses to measure, on a card at another cap. What each test's cards read as is recorded whether or not"
-            " this is given."
+            " run. Nothing sets it but --apply-gpu-power-settings: a session measured on this machine does not start,"
+            " and every test's runner refuses to measure, on a card at another cap. What each test's cards read as is"
+            " recorded whether or not this is given."
         ),
     )
     run.add_argument(
@@ -57,8 +61,8 @@ def add_gpu_settings_options(run: argparse.ArgumentParser) -> None:
         metavar="MHZ",
         help=(
             "Declare the graphics clock (sclk) maximum the GPUs are limited to, in MHz, as `amd-smi metric --clock`"
-            " reports it and `amd-smi set -L sclk max MHZ` sets it; asserted like --gpu-power-cap-w. A ceiling, not a"
-            " locked clock: under load the cards may run below it."
+            " reports it and `amd-smi set -L sclk max MHZ` sets it; asserted like --gpu-power-cap-w, and never set by"
+            " --apply-gpu-power-settings. A ceiling, not a locked clock: under load the cards may run below it."
         ),
     )
     run.add_argument(
@@ -110,6 +114,64 @@ def add_node_power_options(run: argparse.ArgumentParser) -> None:
             " with the session: a resume needs no option."
         ),
     )
+
+
+def add_apply_option(parser: argparse.ArgumentParser) -> None:
+    """The permission to set the power cap and the performance level a session declares. It is the command's, not the
+    session's: what a command set it puts back as it ends, so each command over a session takes it anew."""
+
+    parser.add_argument(
+        "--apply-gpu-power-settings",
+        action="store_true",
+        help=(
+            "Let this command set the power cap and the performance level the session declares (--gpu-power-cap-w,"
+            " --gpu-perf-level) on the cards of its integer ROCR_VISIBLE_DEVICES / HIP_VISIBLE_DEVICES mask, once"
+            " before it measures, and put back what they were at when it ends, on SIGINT, SIGTERM or SIGHUP too."
+            " Needs root, as `amd-smi set` does. Nothing is set, and the command exits 1, without such a mask or on a"
+            " card that is partitioned, holds a resident model or cannot be read. A command killed outright leaves"
+            " the cards as it set them; the next one with this option and those cards in its mask puts them back"
+            " first. Not kept with the session: run --resume, final-only and conc-sweep each take it again. Not taken"
+            " with --measurement hosted."
+        ),
+    )
+
+
+def apply_errors(args: argparse.Namespace, *, hosted: bool) -> list[str]:
+    """What is wrong with ``--apply-gpu-power-settings`` as ``run`` is given it: the session's tests run in hosted
+    sandboxes (``hosted``), on cards this process does not hold; it declares neither a power cap nor a performance
+    level for the option to set; or its power cap is no whole number of watts, which is all ``amd-smi set`` takes. A
+    command over an existing session is told the last two when it comes to set the cards
+    (:func:`establish_declared_power`)."""
+
+    if not args.apply_gpu_power_settings:
+        return []
+    option, cap, errors = "--apply-gpu-power-settings", args.gpu_power_cap_w, []
+    if hosted:
+        errors.append(f"{option} is not taken with --measurement hosted, whose tests run on cards it does not hold")
+    if cap is None and not args.gpu_perf_level:
+        errors.append(f"{option} needs --gpu-power-cap-w or --gpu-perf-level, the two settings it sets")
+    if cap is not None and not float(cap).is_integer():
+        errors.append(f"{option} sets a whole number of watts, and --gpu-power-cap-w is {cap:g}")
+    return errors
+
+
+def establish_declared_power(args: argparse.Namespace, declared: DeclaredPowerSettings) -> None:
+    """What a command that measures on this machine does about the power cap and the performance level its session
+    declares (``declared``), before it holds its cards to them
+    (:func:`~hyperloom_multibranch.scheduling.peers.require_declared_settings`). Given
+    ``--apply-gpu-power-settings`` it sets them on the cards of its visible-device mask
+    (:func:`~hyperloom_multibranch.gpu_power_apply.apply_for_session`), for the command to put back as it ends
+    (:func:`~hyperloom_multibranch.gpu_power_apply.restore_applied_settings`); raises :class:`PeersUnavailable`
+    saying why nothing was set. Without the option nothing is set, and a card a killed command left as it had set it
+    is warned of."""
+
+    if not args.apply_gpu_power_settings:
+        gpu_power_apply.warn_about_orphaned_cards()
+        return
+    try:
+        gpu_power_apply.apply_for_session(declared, owner=f"pid {os.getpid()}")
+    except AmdSmiError as exc:
+        raise PeersUnavailable(f"the GPU power settings the session declares cannot be applied: {exc}") from exc
 
 
 def add_power_budget_options(run: argparse.ArgumentParser) -> None:
@@ -185,10 +247,13 @@ def power_budget_errors(args: argparse.Namespace) -> list[str]:
 
 
 __all__ = [
+    "add_apply_option",
     "add_gpu_settings_options",
     "add_node_power_options",
     "add_power_budget_options",
+    "apply_errors",
     "declared_errors",
     "declared_hardware",
+    "establish_declared_power",
     "power_budget_errors",
 ]

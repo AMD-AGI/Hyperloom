@@ -964,7 +964,8 @@ def test_cards_that_are_not_at_the_settings_the_session_declares_refuse_the_peer
 
     said = str(refused.value)
     assert said.startswith("this machine's GPUs are not at the settings the session declares (--gpu-power-cap-w, ")
-    assert said.endswith("which a session asserts and never sets: GPU 2 power cap is 1000.0 W, declared 1400 W")
+    permitted = "which a session asserts and sets only as --apply-gpu-power-settings permits"
+    assert said.endswith(f"{permitted}: GPU 2 power cap is 1000.0 W, declared 1400 W")
     require_declared_settings(AS_DECLARED, (0, 1))  # the session's cards are held to it, not the node's others
 
 

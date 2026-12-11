@@ -118,8 +118,18 @@ It tells the host the run is over -- ``final: true`` in ``exit.json`` -- once CL
 environment, agents it cannot isolate, a missing ``hosted`` package, the runner cache or an unreadable file keeps a
 session from running (exit 2 for a refused spec or session, else 1); a crash leaves no ``exit.json`` and is restarted.
 
+``--apply-gpu-power-settings``, which ``run``, ``final-only`` and ``conc-sweep`` take, lets a command that measures
+on this machine's cards set the power cap and the performance level its session declares on the cards of its
+visible-device mask, before it holds them to the declaration
+(:func:`~hyperloom_multibranch.cli_power_options.establish_declared_power`), and puts back what they were at as it
+leaves, on a refusal or a stop signal too. Cards it may not set fail the command, exit 1, with nothing set, as does a
+session that declares neither when a command over it is given the option; ``run`` given it with
+``--measurement hosted``, or declaring neither, is a usage error. No session keeps it: each command over a session
+takes it again.
+
 ``final-only SESSION_DIR`` is the emergency recovery of a session that ended before FINAL ran, and takes nothing but
-that directory, ``-v`` and ``--launch-info-file``: it runs FINAL and CLOSE over what the session persisted -- the
+that directory, ``-v``, ``--launch-info-file``, ``--degraded-kb`` and ``--apply-gpu-power-settings``: it runs FINAL
+and CLOSE over what the session persisted -- the
 settings and the frontier policy its manifest holds, the branches its roster and blackboard hold -- and rewrites its report, breakdown and
 manifest. It
 creates no session directory, so it cannot start one. It carries the stop reason that session ended with, which is
@@ -131,7 +141,8 @@ root or already chose in FINAL, and with exit code 3, having written nothing in 
 running -- any process ``MB-pids.jsonl`` records, the scheduler included, still alive in this environment -- or
 another run over it holds its lock file.
 ``run --resume SESSION_DIR`` continues such a session on its manifest's settings and no option but ``-v``,
-``--launch-info-file``, ``--degraded-kb`` and ``--extend-hours N``: no PRELUDE, new branches on the integration head,
+``--launch-info-file``, ``--degraded-kb``, ``--apply-gpu-power-settings`` and ``--extend-hours N``: no PRELUDE, new
+branches on the integration head,
 the deadline moved by the time it was down and by those N hours. It logs the deadline it resumes up to, with a warning when that leaves
 EXPLORE no time. It is refused, holds the lock and archives as ``final-only`` does, and is refused too as
 :func:`resumable_run` says. Either, and ``conc-sweep SESSION_DIR``, is refused, exit 1, before it tests anything, when
@@ -185,6 +196,8 @@ from hyperloom_multibranch.cli_options import (
     refuse_options_beside_resume,
     settings_from,
 )
+from hyperloom_multibranch.cli_power_options import establish_declared_power
+from hyperloom_multibranch.gpu_power_apply import restore_applied_settings
 from hyperloom_multibranch.scheduling.close import SessionBusy
 from hyperloom_multibranch.rulegate.critic import CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS, LlmCritic
 from hyperloom_multibranch.scheduling.clock import Clock
@@ -877,6 +890,7 @@ def main(argv: list[str] | None = None) -> int:
         if grant is None:
             pinned = _local_image(settings.workload, taken_up)
             name_local_storage(os.environ, workspace_root(), taken_up)
+            establish_declared_power(args, settings.workload.declared.power)
         if swept is not None:
             ready = ready_session(settings.workload, load_peers, recipe_kb=_swept_recipe_kb)
             return conc_sweep(swept, settings, ready, announce=announce)
@@ -891,6 +905,8 @@ def main(argv: list[str] | None = None) -> int:
     except (EnvironmentIncomplete, PeersUnavailable, CacheBuildError, ToolboxInputsError) as exc:
         print(f"{PROG}: cannot run a session, {exc}", file=sys.stderr)
         return EXIT_FAILED
+    finally:
+        restore_applied_settings()  # what --apply-gpu-power-settings set, however the command leaves
 
 
 __all__ = [
