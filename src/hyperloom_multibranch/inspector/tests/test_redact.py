@@ -7,8 +7,8 @@ import time
 
 import pytest
 
-from hyperloom.inspector.redact import MASK, is_secret_key, redact, redact_text
-from hyperloom.inspector.tests.conftest import FAKE_KEY, FAKE_SECRET
+from hyperloom_multibranch.inspector.redact import MASK, is_secret_key, redact, redact_text
+from hyperloom_multibranch.inspector.tests.conftest import FAKE_KEY, FAKE_SECRET
 
 
 @pytest.mark.parametrize("key", ["api_key", "ANTHROPIC_API_KEY", "HF_TOKEN", "db-password", "credentials", "secret"])

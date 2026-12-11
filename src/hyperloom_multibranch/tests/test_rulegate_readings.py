@@ -16,12 +16,14 @@ from hyperloom.common.perf_metric import (
 )
 from hyperloom.contracts.measurement import AccuracyValue, RequestClasses, RoundValue, TestResult, Validity
 from hyperloom_multibranch.rulegate.inferencex import InferenceXReading
+from hyperloom_multibranch.rulegate.power import GPU_POWER_MAX_W, GPU_POWER_TOTAL_W, PowerReading
 from hyperloom_multibranch.rulegate.readings import (
     GRADED_SHORT_REQUESTS,
     UnreadableResult,
     agentx_reading,
     dropped_requests,
     inferencex_reading,
+    power_reading,
 )
 
 STRICT, FLEXIBLE, _, ACC = ACCURACY_METRICS
@@ -114,6 +116,64 @@ def test_a_graded_round_that_does_not_count_its_requests_leaves_the_drops_unread
     with pytest.raises(UnreadableResult, match="does not count the requests it dropped in 1 of its rounds"):
         dropped_requests(result, CONC)
     assert inferencex_reading(result, CONC) == InferenceXReading(1010.0, 0.61)
+
+
+def _powered(throughput: float, total: float, highest: float) -> dict[str, float]:
+    return {GRADED_OUTPUT: throughput, GPU_POWER_TOTAL_W: total, GPU_POWER_MAX_W: highest}
+
+
+def test_the_power_reading_is_the_mean_over_the_measure_rounds_at_the_graded_concurrency():
+    result = _result(
+        RoundValue("warmup", CONC, _powered(500.0, 2000.0, 600.0)),
+        RoundValue(MEASURE, CONC, _powered(1000.0, 3300.0, 840.0)),
+        RoundValue(MEASURE, CONC, _powered(1020.0, 3400.0, 860.0)),
+        RoundValue(MEASURE, 128, _powered(1800.0, 3900.0, 990.0)),
+    )
+    assert power_reading(result, CONC) == PowerReading(3350.0, 850.0)
+
+
+@pytest.mark.parametrize(
+    "metrics",
+    [
+        {GRADED_OUTPUT: 1020.0},
+        {GRADED_OUTPUT: 1020.0, GPU_POWER_TOTAL_W: 3400.0},
+        {GRADED_OUTPUT: 1020.0, GPU_POWER_MAX_W: 860.0},
+    ],
+    ids=["no-power", "no-highest-card", "no-sum"],
+)
+def test_a_graded_round_that_reports_no_power_leaves_the_test_without_a_power_reading(metrics):
+    measured = RoundValue(MEASURE, CONC, _powered(1000.0, 3300.0, 840.0))
+    assert power_reading(_result(measured, RoundValue(MEASURE, CONC, metrics)), CONC) is None
+
+
+def test_a_round_that_is_not_graded_does_not_need_a_power_reading():
+    result = _result(
+        RoundValue("warmup", CONC, {GRADED_OUTPUT: 500.0}),
+        RoundValue(MEASURE, CONC, _powered(1000.0, 3300.0, 840.0)),
+        RoundValue(MEASURE, 128, {GRADED_OUTPUT: 1800.0}),
+    )
+    assert power_reading(result, CONC) == PowerReading(3300.0, 840.0)
+
+
+@pytest.mark.parametrize(
+    "result",
+    [_result(validity=Validity.MEASUREMENT_FAILED), _result(RoundValue(MEASURE, 128, _powered(1800.0, 3900.0, 990.0)))],
+    ids=["measurement-failed", "other-concurrency"],
+)
+def test_the_power_of_a_result_with_no_graded_round_is_not_read(result):
+    with pytest.raises(UnreadableResult):
+        power_reading(result, CONC)
+
+
+def test_agentx_carries_the_power_figures_only_when_every_measure_round_reports_them():
+    first = {GRADED_INTVTY_P50: 40.0, GPU_POWER_TOTAL_W: 3300.0, GPU_POWER_MAX_W: 840.0}
+    second = {GRADED_INTVTY_P50: 42.0, GPU_POWER_TOTAL_W: 3400.0, GPU_POWER_MAX_W: 860.0}
+    warmup = RoundValue("warmup", None, {GRADED_INTVTY_P50: 1.0})
+    both = _result(warmup, RoundValue(MEASURE, None, first), RoundValue(MEASURE, None, second), accuracy=())
+    assert PowerReading.of(agentx_reading(both, GRADED_INTVTY_P50)) == PowerReading(3350.0, 850.0)
+    unsampled = RoundValue(MEASURE, None, {GRADED_INTVTY_P50: 42.0})
+    one = _result(warmup, RoundValue(MEASURE, None, first), unsampled, accuracy=())
+    assert PowerReading.of(agentx_reading(one, GRADED_INTVTY_P50)) is None
 
 
 def test_agentx_averages_the_measure_rounds_and_leaves_out_a_metric_one_round_lacks():

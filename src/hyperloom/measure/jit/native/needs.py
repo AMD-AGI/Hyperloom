@@ -36,6 +36,7 @@ __all__ = [
     "EXECUTABLE_ROOT",
     "PACKAGE_ROOT",
     "RUNTIME_ROOT",
+    "TREE_ROOT",
     "BuildNeed",
     "BuildNotReady",
     "BuildRef",
@@ -52,6 +53,8 @@ __all__ = [
 PACKAGE_ROOT: Final = "package"
 RUNTIME_ROOT: Final = "runtime"
 EXECUTABLE_ROOT: Final = "executable"
+#: A root laid over the session's snapshot of the operator's own checkout (:mod:`hyperloom.measure.user_tree`).
+TREE_ROOT: Final = "tree"
 #: The kinds of root whose files come from a native build, which the sheet names once it is ready.
 BUILT_ROOT_KINDS = frozenset({RUNTIME_ROOT, EXECUTABLE_ROOT})
 
@@ -74,14 +77,15 @@ class EnvEntry:
 
 @dataclass(frozen=True)
 class EnvRoot:
-    """A package in the image and everything that differs from it; an ``executable`` root lays no file over one."""
+    """A package in the image and everything that differs from it; an ``executable`` root lays no file over one, and a
+    ``tree`` root lies over the session's snapshot of the operator's checkout, which its ``dist_version`` names."""
 
     id: str
     import_name: str
     dist_name: str | None
     dist_version: str | None
     entries: tuple[EnvEntry, ...]
-    kind: Literal["package", "runtime", "executable"] = PACKAGE_ROOT
+    kind: Literal["package", "runtime", "executable", "tree"] = PACKAGE_ROOT
 
     def to_document(self) -> dict[str, object]:
         return {

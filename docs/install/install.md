@@ -264,16 +264,16 @@ has been written in `docker` mode, the setup skill offers a model demo run
 and hands off to the matching demo skill. Choose a fixed preset or the advanced
 custom run:
 
-- [`3h`](../../examples/hyperloom-qwen3-8b-3h/SKILL.md): Qwen3-8B, short no-kernel run; best
-  for a first end-to-end check.
+- [`3h`](../../examples/hyperloom-qwen3-8b-3h/SKILL.md): Qwen3-8B, short run; best for a
+  first end-to-end check.
 - [`12h`](../../examples/hyperloom-qwen3-14b-fp8-12h/SKILL.md): Qwen3-14B-FP8, medium-length FP8 run.
 - [`custom advanced`](../../examples/hyperloom-custom-advanced/SKILL.md): user-selected
-  model, framework, TP/EP, concurrency, ISL/OSL, precision, budget, phase
-  toggles, and advanced CLI flags.
+  model, framework, TP/EP, concurrency, ISL/OSL, precision, budget, and advanced
+  `hyperloom run` flags.
 
 The preset demos reuse the values already in `.env`, so nothing needs to be
-re-entered. The custom advanced run also reuses setup values, then asks for
-workload and phase choices before launch.
+re-entered. The custom advanced run also reuses setup values, then asks for the
+workload choices before launch.
 
 ## Use a custom model
 
@@ -296,8 +296,8 @@ automatically retune tensor parallelism, concurrency, input/output lengths,
 precision, or the run budget. If the custom model is much larger, smaller, or
 uses a different architecture than the preset model, use
 [`custom advanced`](../../examples/hyperloom-custom-advanced/SKILL.md) to choose
-the model, framework, TP/EP, CONC, ISL/OSL, precision, budget, skip flags, and
-other optimizer CLI flags explicitly.
+the model, framework, TP/EP, CONC, ISL/OSL, precision, budget, and other
+`hyperloom run` flags explicitly.
 
 ## What to expect during a demo
 
@@ -307,16 +307,15 @@ launch.
 
 Before launch, expect a short plan that includes the resolved model path, run
 mode, framework, TP, concurrency, ISL/OSL, precision, run budget, and
-`USER_DATA_PATH`. After launch, expect the optimizer PID, run log path,
-launch-info JSON path, session directory, `state.json` path, and the initial
-health check result.
+`USER_DATA_PATH`. After launch, expect the session's PID, run log path
+(`MB-logs/MB-scheduler.log`), launch-info file path, session directory, and the
+initial health check result.
 
-During the run, the agent should report a concise status summary about every
-300 seconds. Useful fields include whether the process is still alive, the
-current phase, `stop_reason`, baseline throughput, current best throughput,
-cumulative gain, latest benchmark result or candidate decision, and the most
-relevant recent log lines. Secrets such as API keys, tokens, and custom headers
-must never be printed.
+On each status check during the run, the agent reports whether the process is
+still alive and the most relevant recent log lines. When the session ends, it
+reports the stop reason and the final selection from `MB-reports/MB-report.md`:
+the chosen commit and its gain over the baseline. Secrets such as API keys,
+tokens, and custom headers must never be printed.
 
 ## Troubleshooting
 
@@ -355,7 +354,7 @@ ANTHROPIC_API_KEY=<PLEASE_FILL_IN>
 ANTHROPIC_BASE_URL=https://api.anthropic.com
 CLAUDE_MODEL=claude-opus-5-5
 # Writable artifact root for runtime files, dependency checkouts, logs,
-# optimizer runs, and generated env files. Set an absolute path you own.
+# sessions, and generated env files. Set an absolute path you own.
 USER_DATA_PATH=<PLEASE_FILL_IN>
 HYPERLOOM_RUN_MODE=baremetal
 EOF
@@ -372,7 +371,7 @@ one: point the base URL at the gateway and use the key the gateway issues.
 cat > .env <<'EOF'
 ANTHROPIC_API_KEY=<PLEASE_FILL_IN>
 ANTHROPIC_BASE_URL=https://<your-gateway-host>/api/v1/llm-proxy
-# Pin an orchestration model id your gateway actually serves. Preflight
+# Pin a model id your gateway actually serves. Preflight
 # validates it against the gateway's /models catalog and does not silently
 # substitute a different model.
 CLAUDE_MODEL=<PLEASE_FILL_IN>
@@ -423,10 +422,8 @@ configure it. To run on it:
 3. Set `INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek`, and `DSH_MODEL` to the model
    id the gateway serves.
 
-The backend then runs orchestration, specialists, Forge and
-quantization. Specialists run on the `dsh` CLI without a sandbox of their own.
-A `hyperloom-multibranch` session runs its specialists on the harness the same
-way; see [Run a multi-branch session](../how-to/run-multibranch.md).
+The backend then runs a session's specialists and its judge, Forge and
+quantization; see [Run a Hyperloom session](../how-to/run-multibranch.md).
 See [environment variables](../reference/environment-variables.md) for
 `INFERENCE_OPTIMIZER_AGENT_BACKEND`, `DSH_MODEL` and `HYPERLOOM_DSH_MAX_TOKENS`.
 
@@ -442,9 +439,7 @@ With that in place, open the repository root in the agent and paste a launch
 prompt, filling in your workload and configuration:
 
 ```text
-@src/hyperloom/inference_optimizer/SKILL.md
-
-Optimize inference for this workload:
+Use the hyperloom-run skill (@src/hyperloom/skills/hyperloom-run/SKILL.md) to run this workload:
 - Model: /path/to/your/model
 - Framework: sglang
 - GPU: MI300X
@@ -452,12 +447,11 @@ Optimize inference for this workload:
 - CONC: 64
 - ISL: 1024
 - OSL: 1024
-- Goal: improve throughput by at least 10%
 - Budget: 24 hours
 
 Requirements:
-1. Report the session ID, log path, PID, and initial health check result.
-2. Read persisted state on requested status checks; report completion or failure. Do not start a watchdog or automatic resume loop.
+1. Report the session directory, log path, PID, and initial health check result.
+2. When the session ends, report its stop reason and final selection.
 ```
 
 ### Docker (source)
@@ -476,6 +470,10 @@ so `.env`, logs, and session artifacts stay valid:
 ```bash
 export HYPERLOOM_IMAGE=docker.io/vllm/vllm-openai-rocm:v0.35.0-rocm101
 export REPO_ROOT="$(pwd -P)"
+HOST_CA_BUNDLE=""
+for f in "${SSL_CERT_FILE:-}" /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/ca-bundle.pem /etc/ssl/cert.pem; do
+  if [ -f "$f" ]; then HOST_CA_BUNDLE="$(readlink -f "$f")"; break; fi
+done
 docker run -d \
   --name "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" \
   --shm-size "${HYPERLOOM_SHM_SIZE:-64g}" \
@@ -484,9 +482,17 @@ docker run -d \
   --device /dev/dri \
   --group-add video \
   -v "$REPO_ROOT:$REPO_ROOT" \
+  -v "${HOST_CA_BUNDLE:?no CA bundle found on this host}:/etc/hyperloom/host-ca.pem:ro" \
+  -e SSL_CERT_FILE=/etc/hyperloom/host-ca.pem \
+  -e NODE_EXTRA_CA_CERTS=/etc/hyperloom/host-ca.pem \
   "$HYPERLOOM_IMAGE" \
   -f /dev/null
 ```
+
+The container trusts the CAs the host trusts: the host's `SSL_CERT_FILE` if it names a
+file, else the system CA bundle, is mounted read-only, `SSL_CERT_FILE` points the
+Python clients of the LLM gateway and the KB service at it, and `NODE_EXTRA_CA_CERTS`
+the Claude CLI.
 
 Then run all Hyperloom commands inside that container with
 `docker exec -w "$REPO_ROOT" "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" ...`,

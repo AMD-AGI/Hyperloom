@@ -7,27 +7,23 @@
   import { fmtDur, fmtTime } from "../format";
   import { ms } from "../motion";
   import { phaseColor } from "../phase";
+  import { branchTone, testTone, toneColor } from "../health";
   import type { InspectorStore } from "../store.svelte";
-  import type { StreamItem, TimelineBar } from "../types";
+  import type { TestBar } from "../types";
   import type { Selection, UiState } from "../ui.svelte";
   import ResourceStrip from "./ResourceStrip.svelte";
   import {
     activityPoints,
     AXIS,
     axisTicks,
-    callLane,
-    eventLane,
     fitRange,
     GAP_PX,
     idleGaps,
     LABEL,
     LANE,
     lanes,
-    podMarkers,
-    podStarts,
     RES,
     tlScale,
-    tsOf,
     zoomAbout,
     type Range,
   } from "./scale";
@@ -60,7 +56,7 @@
   // The range springs to its target: the user's zoom and pan, or the whole run.
   const user = $derived(ui.zoom?.range ?? null);
   let gapsOn = $state(true);
-  const fit = $derived(fitRange(view.clock, view.timeline, tick));
+  const fit = $derived(fitRange(view.clock, view.timeline, view.run.ended_at, tick));
   const target = $derived(user ?? fit);
   const range = new Spring<Range>(
     untrack(() => target),
@@ -71,15 +67,20 @@
     untrack(() => void range.set(t, { instant: prefersReducedMotion.current || !!ui.zoom?.instant }));
   });
 
-  const pods = $derived(podStarts(view.run, tick));
-  const points = $derived(activityPoints(view.timeline, pods, [store.streams.event, store.streams.llm_call]));
+  const decisions = $derived(store.streams.decision);
+  const points = $derived(
+    activityPoints(
+      view.timeline,
+      decisions.map((d) => d._t),
+    ),
+  );
   const r = $derived(range.current);
   const sc = $derived(tlScale(r.t0, r.t1, W, gapsOn ? idleGaps(points, r.t0, r.t1, tick) : []));
   const ticks = $derived(axisTicks(r, W, sc));
-  const markers = $derived(podMarkers(pods, r, sc.X));
 
-  const nodes = $derived(view.graph.nodes);
-  const ids = $derived(lanes(nodes));
+  const branches = $derived(new Map(view.graph.branches.map((b) => [b.branch, b])));
+  const ids = $derived(lanes(view.graph.branches));
+  const root = $derived(ids[0]);
   const laneY = $derived(new Map(ids.map((id, i) => [id, AXIS + i * LANE])));
   const bottom = $derived(AXIS + ids.length * LANE);
   const H = $derived(bottom + 8 + RES + 16);
@@ -90,16 +91,16 @@
   const inRange = (t: number) => t >= r.t0 && t <= r.t1;
   const faded = (id: string) => !!ui.filter && ui.filter !== id;
 
-  const bar = (b: TimelineBar) => {
+  // A running test's bar ends at the clock of the last view; it grows with `now` until the next one.
+  const running = (b: TestBar) => b.health === "running";
+  const bar = (b: TestBar) => {
     const x1 = clampX(b.start);
-    return { x1, x2: Math.max(x1 + 2, clampX(b.end ?? now)) };
+    return { x1, x2: Math.max(x1 + 2, clampX(running(b) ? Math.max(b.end, now) : b.end)) };
   };
-  const barTitle = (b: TimelineBar) =>
-    `${b.label} ${b.task_id}\n${b.health} (${b.state})\n${fmtTime(b.start)} → ${b.end ? fmtTime(b.end) : "…"}` +
-    ` (${fmtDur((b.end ?? now) - b.start)})${b.step ? "\nnow: " + b.step : ""}`;
-  const tri = (x: number, y: number) => `M${x - 4},${y + LANE - 2}L${x + 4},${y + LANE - 2}L${x},${y + LANE - 9}z`;
-  const selected = (item: unknown) =>
-    !!ui.selection && "item" in ui.selection && ui.selection.item === (item as StreamItem);
+  const barTitle = (b: TestBar) =>
+    `test ${b.request_id} on ${b.branch}\n${b.health}\n${fmtTime(b.start)} → ${running(b) ? "…" : fmtTime(b.end)}` +
+    ` (${fmtDur((running(b) ? now : b.end) - b.start)})`;
+  const ended = $derived(view.run.ended_at);
 
   // Unset while the panel is folded.
   let svg = $state<SVGSVGElement>();
@@ -172,7 +173,7 @@
       {/if}
     {:else}
       <span class="muted peek" data-testid="tl-peek">
-        {view.summary.phase ?? ""} · {view.timeline.bars.length} tasks
+        {view.summary.phase || "no phase yet"} · {view.timeline.bars.length} tests on {ids.length} branches
       </span>
     {/if}
   </header>
@@ -190,12 +191,12 @@
         data-t0={r.t0}
         data-t1={r.t1}
       >
-        {#each view.timeline.phases as p (p.phase + p.start)}
+        {#each view.timeline.bands as p (p.phase + p.start)}
           {@const x1 = clampX(p.start)}
           {@const x2 = clampX(p.end ?? now)}
           {#if x2 > x1}
             <rect x={x1} y={AXIS} width={x2 - x1} height={bottom - AXIS} fill={phaseColor(p.phase)} opacity="0.1">
-              <title>{p.phase} ({p.reason ?? ""})</title>
+              <title>{p.phase} from {fmtTime(p.start)}</title>
             </rect>
             <text x={x1 + 3} y={H - 4} class="dim">{x2 - x1 > 40 ? p.phase : ""}</text>
           {/if}
@@ -219,7 +220,7 @@
         />
         {#each ids as id, i (id)}
           {@const y = AXIS + i * LANE}
-          {@const n = nodes.find((x) => x.id === id)}
+          {@const b = branches.get(id)}
           <g class="lane" class:faded={faded(id)}>
             <line x1="0" x2={W} y1={y + LANE} y2={y + LANE} stroke="var(--line)" stroke-dasharray="2 3" />
             <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -227,36 +228,33 @@
               x="4"
               y={y + 15}
               class="label"
-              fill="var(--{n?.health ?? 'idle'})"
+              fill={b ? toneColor(branchTone(b)) : "var(--idle)"}
               data-testid="tl-lane"
-              onclick={() => ui.toggleFilter(id)}>{n ? n.label.slice(0, 20) : id}</text
+              onclick={() => ui.toggleFilter(id)}>{id.slice(0, 20)}</text
             >
           </g>
         {/each}
-        {#each view.timeline.bars as b (b.task_id)}
-          {@const y = laneY.get(b.node)}
-          {#if y != null && b.start != null}
+        {#each view.timeline.bars as b (b.request_id)}
+          {@const y = laneY.get(b.branch)}
+          {#if y != null}
             {@const { x1, x2 } = bar(b)}
             <!-- svelte-ignore a11y_click_events_have_key_events -->
             <rect
               class="bar"
-              class:sel={ui.selection?.kind === "task" && ui.selection.id === b.task_id}
+              class:sel={ui.selection?.kind === "test" && ui.selection.id === b.request_id}
               x={x1}
               y={y + 4}
               width={x2 - x1}
               height={LANE - 8}
               rx="3"
-              fill="var(--{b.health})"
-              opacity={faded(b.node) ? 0.3 : 0.85}
+              fill={toneColor(testTone(b.health))}
+              opacity={faded(b.branch) ? 0.3 : 0.85}
               data-testid="tl-bar"
               data-health={b.health}
-              onclick={() => pick({ kind: "task", id: b.task_id })}
+              onclick={() => pick({ kind: "test", id: b.request_id })}
             >
               <title>{barTitle(b)}</title>
             </rect>
-            {#if b.step && !b.end && x2 - x1 > 60}
-              <text x={x1 + 4} y={y + LANE - 8} class="step">{b.step.slice(0, Math.floor((x2 - x1 - 8) / 6))}</text>
-            {/if}
           {/if}
         {/each}
         {#each sc.gaps as g (g.a)}
@@ -279,83 +277,38 @@
             <title>idle {fmtDur(g.b - g.a)} compressed ({fmtTime(g.a)} → {fmtTime(g.b)})</title>
           </g>
         {/each}
-        {#each markers as p (p.i)}
-          <!-- svelte-ignore a11y_click_events_have_key_events -->
-          <g class="pod" data-testid="tl-pod" onclick={() => pick({ kind: "raw", title: `Pod ${p.label}`, data: p })}>
-            <line
-              x1={p.x}
-              x2={p.x}
-              y1={AXIS - 4}
-              y2={bottom}
-              stroke="var(--stalled)"
-              stroke-width="1.5"
-              stroke-dasharray="4 3"
-            />
-            <text x={p.x + 3} y={AXIS + 9} fill="var(--stalled)">{p.crowded ? "" : p.label}</text>
-            <title>{p.label}: {p.acquired_at} on {p.hostname || "?"} (pid {p.pid ?? "?"})</title>
-          </g>
-        {/each}
-        {#each store.streams.event as e, i (i)}
-          {@const t = tsOf(e)}
-          {@const y = laneY.get(eventLane(nodes, e.from_agent))}
-          {#if y != null && inRange(t)}
+        {#each decisions as d, i (i)}
+          {@const y = laneY.get(d.branch || root)}
+          {#if y != null && inRange(d._t)}
             <!-- svelte-ignore a11y_click_events_have_key_events -->
             <circle
               class="mark"
-              class:sel={selected(e)}
-              cx={sc.X(t)}
+              class:sel={ui.selection?.kind === "decision" && ui.selection.item === d}
+              cx={sc.X(d._t)}
               cy={y + 5}
               r="3"
               fill="var(--muted)"
-              data-testid="tl-event"
-              onclick={() => pick({ kind: "event", item: e })}
+              data-testid="tl-decision"
+              onclick={() => pick({ kind: "decision", item: d })}
             >
-              <title>{e.topic}: {e.from_agent} → {e.to_agent}&#10;{fmtTime(t)}</title>
+              <title>{d.kind}: {d.reason}&#10;{fmtTime(d._t)}</title>
             </circle>
           {/if}
         {/each}
-        {#each store.streams.llm_call as c, i (i)}
-          {@const t = tsOf(c)}
-          {@const y = laneY.get(callLane(view.tasks, c))}
-          {#if y != null && inRange(t)}
-            <!-- svelte-ignore a11y_click_events_have_key_events -->
-            <path
-              class="mark"
-              class:sel={selected(c)}
-              d={tri(sc.X(t), y)}
-              fill={c.status === "ok" ? "var(--accent)" : "var(--crashed)"}
-              data-testid="tl-call"
-              onclick={() => pick({ kind: "call", item: c })}
-            >
-              <title
-                >LLM {c.component}
-                {c.model}&#10;{c.input_tokens}/{c.output_tokens} tok, {c.latency_ms} ms, {c.status}</title
-              >
-            </path>
-          {/if}
-        {/each}
-        {#each view.timeline.steps ?? [] as st (st.id)}
-          {@const y = laneY.get("coordinator")}
-          {#if y != null && st.start != null && inRange(st.start)}
-            <!-- svelte-ignore a11y_click_events_have_key_events -->
-            <path
-              class="mark"
-              d={tri(sc.X(st.start), y)}
-              fill="var(--stalled)"
-              data-testid="tl-step"
-              onclick={() => pick({ kind: "raw", title: `Lifecycle step ${st.id}`, data: st })}
-            >
-              <title>step {st.id} {st.kind} ({st.status})</title>
-            </path>
-          {/if}
-        {/each}
+        {#if ended != null && inRange(ended)}
+          <g class="end" data-testid="tl-end">
+            <line x1={sc.X(ended)} x2={sc.X(ended)} y1={AXIS - 4} y2={bottom} />
+            <text x={sc.X(ended) - 3} y={AXIS + 9} text-anchor="end">run ended</text>
+            <title>the run ended at {fmtTime(ended)}</title>
+          </g>
+        {/if}
         <ResourceStrip
           metrics={store.streams.metrics}
           range={r}
           X={sc.X}
           y0={bottom + 8}
           {W}
-          context={{ replay, optimizerHost: view.run.optimizer?.host, ended: view.timeline.end != null }}
+          context={{ replay, scheduler: view.run.scheduler?.state ?? null, ended: ended != null }}
         />
         {#if inRange(now)}
           <line class="now" x1={sc.X(now)} x2={sc.X(now)} y1="0" y2={H} data-testid="tl-now">
@@ -443,9 +396,15 @@
   .axis.seek,
   .label,
   .bar,
-  .mark,
-  .pod {
+  .mark {
     cursor: pointer;
+  }
+  .end line {
+    stroke: var(--fg);
+    stroke-width: 1.5;
+  }
+  .end text {
+    fill: var(--fg);
   }
   .label {
     font-size: 11px;
@@ -466,10 +425,6 @@
   .mark.sel {
     stroke: var(--fg);
     stroke-width: 1.5;
-  }
-  .step {
-    fill: var(--bg);
-    pointer-events: none;
   }
   .mark {
     transform-box: fill-box;

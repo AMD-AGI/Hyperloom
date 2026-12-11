@@ -30,7 +30,7 @@ from hyperloom.measure.tests._recipes import IMAGE, recipe_with, sha
 from hyperloom.measure.tests.framework_fixtures import make_framework
 from hyperloom.rounds.grid.grid_base import VariantResult
 from hyperloom.rounds.grid.grid_runner import build_variant_yaml
-from hyperloom.rounds.workload.workload_envs import default_baseline_config
+from hyperloom.rounds.workload.workload_envs import WorkloadShape, default_baseline_config
 
 LEVELS = (4, 16, 64)
 PORT = 8123
@@ -138,6 +138,7 @@ def _points(
         primary_concurrency=LEVELS[0],
         config_path=default_baseline_config(),
         model_path=str(model),
+        shape=WorkloadShape(),
         **options,
     )
     environment = environment or _environment(tmp_path)

@@ -14,13 +14,13 @@ from typing import Any
 import pytest
 import yaml
 
+from hyperloom.bringup.environment_closure import probe_environment_closure
 from hyperloom.rounds.serving.server_argv import ConfigUnreadable
 from hyperloom.orchestrator.enablement.recipe.keep_probe import (
     KeepEvidence,
     graded_framework,
     graded_launch_env,
     keep_assertion_packages,
-    probe_environment_closure,
     probe_keep_environment,
     resolve_keep_interpreter,
 )
@@ -456,7 +456,7 @@ def test_a_switch_set_to_off_is_not_a_credential_channel(tmp_path):
     ``PIP_KEYRING_PROVIDER=disabled`` is pip's own documented value for the
     same thing.
     """
-    from hyperloom.orchestrator.enablement.recipe.credentials import _names_a_live_channel
+    from hyperloom.bringup.credentials import _names_a_live_channel
 
     assert _names_a_live_channel("GIT_TERMINAL_PROMPT", "0") is False
     assert _names_a_live_channel("PIP_KEYRING_PROVIDER", "disabled") is False
@@ -468,7 +468,7 @@ def test_a_switch_set_to_off_is_not_a_credential_channel(tmp_path):
 
 def test_an_empty_drop_in_directory_is_not_a_credential_store(tmp_path):
     """``etc/apt/auth.conf.d`` ships empty on a stock image, which is most of them."""
-    from hyperloom.orchestrator.enablement.recipe.credentials import detect_credential_channels
+    from hyperloom.bringup.credentials import detect_credential_channels
 
     drop_in = tmp_path / "etc" / "apt" / "auth.conf.d"
     drop_in.mkdir(parents=True)

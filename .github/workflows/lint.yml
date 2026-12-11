@@ -21,7 +21,7 @@ name: Lint
 #
 # import-linter enforces the architecture contracts in ``.importlinter``
 # (layer direction, package boundaries, no new import cycles). It is a hard
-# gate; two contracts carry an exact baseline that can only shrink.
+# gate; three contracts carry an exact baseline that can only shrink.
 #
 # Bandit scans production Python code only (tests excluded) for medium+ security
 # findings. It remains advisory while the security baseline is being ratcheted.
@@ -80,6 +80,14 @@ jobs:
       - name: Check for unjustified contextlib.suppress(Exception)
         id: broad_suppress
         run: python scripts/check_broad_suppress.py src scripts
+
+      # The optimizer-not-imported contract sees runtime imports only. This
+      # holds every other mention of the two packages being removed (tests,
+      # strings, paths, shell, docs) to lists that only shrink, so it runs
+      # here, on documentation-only changes too.
+      - name: Check references to the optimizer packages
+        id: optimizer_references
+        run: python scripts/check_optimizer_references.py
 
   import-linter:
     name: import-linter (architecture contracts)
@@ -247,6 +255,7 @@ jobs:
             hyperloom.inference_optimizer \
             hyperloom.orchestrator \
             hyperloom.rounds \
+            hyperloom.build_runtime \
             hyperloom.agents.framework \
             hyperloom.agents.quantization \
             inference_suite

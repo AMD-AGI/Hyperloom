@@ -13,8 +13,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from hyperloom.orchestrator.state.tests._session_base import freeze_base
-from hyperloom.rounds.cancel_channel import CancelScope, use_cancel_scope
+from hyperloom.launch.tests._session_base import freeze_base
+from hyperloom.common.deadline import CancelScope, use_cancel_scope
 from hyperloom.rounds.workload import agentx_checkpoint
 from hyperloom.rounds.suite import held_test
 from hyperloom.rounds.suite import rounds as suite_rounds

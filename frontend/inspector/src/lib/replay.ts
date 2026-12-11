@@ -35,7 +35,6 @@ export function progress(clock: Clock, now: number): number {
 /** A stretch of the scrubber; `from` and `to` are its edges as fractions of the recording. */
 export interface Chapter {
   phase: string;
-  reason?: string;
   start: number;
   end: number;
   from: number;
@@ -44,7 +43,8 @@ export interface Chapter {
 
 /**
  * The phases as scrubber segments, clamped to the recording. Time before the first phase is a segment with no
- * name, and so is the whole recording when there are no phases.
+ * name, and so is the whole recording when there are no phases. A replay knows only the phases up to its clock, so
+ * the last one runs to the end of the recording.
  */
 export function chapters(clock: Clock, phases: PhaseBand[]): Chapter[] {
   const { start, end } = clock;
@@ -56,7 +56,7 @@ export function chapters(clock: Clock, phases: PhaseBand[]): Chapter[] {
     const a = Math.max(start, p.start);
     const b = Math.min(end, p.end ?? end);
     if (b <= a) continue;
-    out.push({ phase: p.phase, reason: p.reason, start: a, end: b, from: at(a), to: at(b) });
+    out.push({ phase: p.phase, start: a, end: b, from: at(a), to: at(b) });
   }
   return out;
 }

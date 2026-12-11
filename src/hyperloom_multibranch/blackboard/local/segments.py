@@ -140,14 +140,26 @@ class Entry:
         )
 
 
-def _read_entries(path: Path) -> list[Entry]:
+@dataclass(frozen=True)
+class _SegmentRead:
+    """One segment's readable entries, and how many of its rows were skipped: lines that are not a JSON object,
+    including one still being written, and rows that are not an entry."""
+
+    entries: list[Entry]
+    skipped: int
+
+
+def _read_segment(path: Path) -> _SegmentRead:
+    errors: list[BaseException] = []
     entries: list[Entry] = []
-    for row in read_jsonl(path):
+    for row in read_jsonl(path, on_error=errors.append):
         try:
             entries.append(Entry.from_dict(row))
         except (KeyError, TypeError, ValueError) as exc:
             log.warning("blackboard: skipping unreadable entry in %s: %s", path, exc)
-    return entries
+            errors.append(exc)
+    # An unreadable file reports an OSError: it yields no rows, so it skipped none.
+    return _SegmentRead(entries, sum(1 for error in errors if not isinstance(error, OSError)))
 
 
 def _cut_torn_tail(path: Path) -> None:
@@ -203,7 +215,9 @@ class SegmentWriter:
     def __init__(self, segments_dir: Path, writer: str) -> None:
         self.writer = require_token(writer, "writer")
         self.path = Path(segments_dir) / f"{writer}{SEGMENT_SUFFIX}"
-        self._last_seq = max((entry.seq for entry in _read_entries(self.path)), default=0) if self.path.exists() else 0
+        self._last_seq = (
+            max((entry.seq for entry in _read_segment(self.path).entries), default=0) if self.path.exists() else 0
+        )
         self._ends_whole = False
         self._mode = session_file_mode(self.path, SHARED_FILE_MODE)  # judged before the directories are made
 
@@ -229,29 +243,40 @@ class SegmentReader:
 
     def __init__(self, segments_dir: Path) -> None:
         self.segments_dir = Path(segments_dir)
-        self._cache: dict[Path, tuple[tuple[int, int], list[Entry]]] = {}
+        self._cache: dict[Path, tuple[tuple[int, int], _SegmentRead]] = {}
+        self._skipped = 0
+
+    @property
+    def skipped_rows(self) -> int:
+        """How many rows the last :meth:`entries` skipped across the segments it read."""
+
+        return self._skipped
 
     def entries(self) -> list[Entry]:
         """Every readable entry, ordered by time, then writer and sequence."""
 
         merged: list[Entry] = []
+        skipped = 0
         for path in sorted(self.segments_dir.glob(f"*{SEGMENT_SUFFIX}")):
-            merged.extend(self._segment(path))
+            segment = self._segment(path)
+            merged.extend(segment.entries)
+            skipped += segment.skipped
         merged.sort(key=lambda entry: (entry.at, entry.writer, entry.seq))
+        self._skipped = skipped
         return merged
 
-    def _segment(self, path: Path) -> list[Entry]:
+    def _segment(self, path: Path) -> _SegmentRead:
         try:
             stat = path.stat()
         except FileNotFoundError:
-            return []
+            return _SegmentRead([], 0)
         version = (stat.st_size, stat.st_mtime_ns)
         cached = self._cache.get(path)
         if cached is not None and cached[0] == version:
             return cached[1]
-        entries = _read_entries(path)
-        self._cache[path] = (version, entries)
-        return entries
+        segment = _read_segment(path)
+        self._cache[path] = (version, segment)
+        return segment
 
 
 __all__ = [

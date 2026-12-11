@@ -1,6 +1,6 @@
 <!-- SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc. -->
 <!-- SPDX-License-Identifier: MIT -->
-<!-- A producer's or task's files; a click opens one in the Artifacts tab and scrolls it into view. -->
+<!-- A branch's or test's files; a click opens one in the Artifacts tab and scrolls it into view. -->
 <script lang="ts">
   import { prefersReducedMotion } from "svelte/motion";
   import { fmtBytes } from "../format";

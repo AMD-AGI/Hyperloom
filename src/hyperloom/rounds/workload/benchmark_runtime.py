@@ -8,8 +8,8 @@ from __future__ import annotations
 from typing import Any
 
 from hyperloom.common.agentx_workload import is_agentx_client_script, pin_mlperf_round_concurrency
-from hyperloom.inference_optimizer.session.paths import session_dir
-from hyperloom.orchestrator.state.base_launch import session_cards
+from hyperloom.common.workspace import session_dir
+from hyperloom.launch.session_base import session_cards
 
 from .agentx_switch import apply_agentx_switch
 from .framework_runtime import apply_scriptable_runtime_defaults

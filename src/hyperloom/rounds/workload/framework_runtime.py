@@ -10,7 +10,7 @@ import os
 from typing import Any
 
 from hyperloom_common.env import env_bool
-from hyperloom.inference_optimizer.framework_paths import framework_root_env_names, operator_benchmark_script
+from hyperloom.frameworks.framework_paths import framework_root_env_names, operator_benchmark_script
 
 log = logging.getLogger(__name__)
 

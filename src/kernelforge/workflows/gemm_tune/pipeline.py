@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
+from hyperloom_common import kfd
 from hyperloom_common.env import is_truthy
 from hyperloom_common.timeutil import now_iso
 
@@ -368,19 +369,18 @@ def _route(
 
 
 def _write_gpu_check(output_dir: Path) -> None:
-    """Record what the GPUs are doing before tuning starts, and warn when they are busy."""
-    from .utils import check_gpu_status
-
-    gpus = check_gpu_status()
-    if not gpus:
+    """Record which processes the kernel lists holding each GPU before tuning starts, and warn when one is held."""
+    try:
+        gpu_ids = kfd.gpu_ids()
+        resident = kfd.resident_pids(gpu_ids)
+    except kfd.KfdUnreadable as exc:
+        log.warning("GPU check skipped: %s", exc)
         return
-    (output_dir / "gpu_check.json").write_text(
-        json.dumps([{"gpu_id": g.gpu_id, "utilization": g.utilization, "busy": g.busy} for g in gpus], indent=2),
-        encoding="utf-8",
-    )
-    busy = [g for g in gpus if g.busy]
-    if busy:
-        log.warning("GPUs appear busy: %s. Tuning may conflict with running workloads.", [g.gpu_id for g in busy])
+    holders = [resident[gpu_id] for gpu_id in gpu_ids]
+    cards = [{"card": card, "busy": bool(pids), "pids": pids} for card, pids in enumerate(holders)]
+    (output_dir / "gpu_check.json").write_text(json.dumps(cards, indent=2), encoding="utf-8")
+    if busy := [card["card"] for card in cards if card["busy"]]:
+        log.warning("GPUs appear busy: %s. Tuning may conflict with running workloads.", busy)
 
 
 def _aiter_preflight_problems(output_dir: Path) -> list[str]:
@@ -605,14 +605,6 @@ class ShapeSources:
 
 
 @dataclass(frozen=True)
-class GpuSelection:
-    """The GPUs tuning uses, and whether the busy-GPU preflight is skipped."""
-
-    gpu_ids: str
-    skip_gpu_check: bool
-
-
-@dataclass(frozen=True)
 class TuneRequest:
     """Every option of one ``gemm-tune run`` invocation, grouped by concern."""
 
@@ -626,8 +618,7 @@ class TuneRequest:
     thorough: bool
     choice: TunerChoice
     sources: ShapeSources
-    gpus: GpuSelection
-    kb_current_lib: str
+    skip_gpu_check: bool
     verbose: bool
 
     def tune_context(
@@ -644,19 +635,18 @@ class TuneRequest:
             conc=self.workload.conc,
             m_grid=MGrid(self.workload.m_grid),
             tokens=tokens,
-            mp=self.mp if self.mp > 0 else visible_gpu_count(self.gpus.gpu_ids),
+            mp=self.mp if self.mp > 0 else visible_gpu_count(),
             output_dir=Path(self.output_dir),
             **dataclasses.asdict(self.bench),
             timeout_s=self.timeouts.timeout,
             thorough=self.thorough,
             **{name: Path(value) for name, value in dataclasses.asdict(sources).items() if value},
-            gpu_ids=self.gpus.gpu_ids,
         )
 
 
 def _preflight(request: TuneRequest, output_path: Path) -> None:
     """Refuse the run before any tuning when aiter cannot serve it; record the GPU check unless told not to."""
-    if not request.gpus.skip_gpu_check:
+    if not request.skip_gpu_check:
         _write_gpu_check(output_path)
 
     preflight_hard = _aiter_preflight_problems(output_path)

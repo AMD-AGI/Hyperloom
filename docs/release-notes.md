@@ -22,6 +22,138 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **`hyperloom optimize` is removed; sessions are started with `hyperloom run`.** **Breaking:** `hyperloom
+  optimize`, `hyperloom recover` and `hyperloom session breakdown|events|state` are unknown commands, which print
+  the `hyperloom` usage and exit 2, and a session directory `hyperloom optimize` wrote is read by nothing. A session
+  is a multi-branch session: `hyperloom run` opens one branch, `hyperloom-multibranch run` four, and
+  `hyperloom run --resume` and `hyperloom final-only` continue or finish one that stopped before FINAL. Of the 87
+  flags of `hyperloom optimize`, 31 keep their name, 9 are given another way, and the rest are gone; a session
+  no longer quantizes its model (run `hyperloom quantize` first) and has no kernel phase. It ends with
+  `MB-reports/MB-report.json` and exit codes 0 to 3. See
+  [Upgrade](reference/upgrade.md#required-hyperloom-optimize-is-removed-sessions-are-started-with-hyperloom-run).
+- **`hyperloom optimize` runs no concurrency sweep; `hyperloom run` does.** **Breaking:** `--enable-conc-sweep`,
+  `--no-enable-conc-sweep` and `--conc-sweep-concs` are unrecognized by `optimize`, and an optimize session writes no
+  `reports/conc_sweep_*` files, no `conc_sweep_summary` in its breakdown and no sweep keys in `final.json`. The
+  multi-branch sweep, its flags and its `MB-reports/` files are unchanged. See [Upgrade](reference/upgrade.md).
+- **A multi-branch session can be held to a GPU power budget.** `hyperloom-multibranch run` takes `--max-power-w W`
+  and `--max-per-gpu-power-w W`, and a hosted run the `multibranch` fields of those names: ceilings on the mean power
+  a test's serving GPUs draw over its measured rounds, summed and for each card. A candidate whose test breaks one is
+  never committed, under the names `hyperloom optimize` refuses a round by: `gpu_power_budget_exceeded` for a card,
+  `power_budget_exceeded` for the sum, and `power_unmeasured` for a test that reports no valid power. A gain that
+  breaks the budget is held back for a retest like one a guard holds back; a merge test that breaks it keeps its
+  commit off the integration branch, and a FINAL reproduction that breaks it does not count as reproduced. The
+  root's baseline tests must keep the budget or the session ends in PRELUDE (`prelude_baseline_failed`), naming the
+  test, what it drew and the budget, and a session measured on this machine does not start (exit 1) where GPU power
+  cannot be sampled. `--max-per-gpu-power-w` takes one value that holds for every serving card of every test, where
+  `hyperloom optimize` takes `GPU_ID W` per card, and a `scriptable` workload takes neither option. Nothing sets a
+  card. The budget is kept in `MB-manifest.json`, so a resumed session judges by it. With or without a budget, each
+  round of a test's record whose power recording is valid gains two metrics, `gpu_power_total_w` and
+  `gpu_power_max_w`, the sum of its serving cards' mean power and the highest card's; and `--max-p` no longer
+  abbreviates `--max-parallel-tests` (`--max-pa` does). See
+  [Running a multi-branch session](how-to/run-multibranch.md#power-budget) and [Upgrade](reference/upgrade.md).
+
+- **A multi-branch session declares the GPU settings its cards run at, and
+  every test is held to them.** `hyperloom-multibranch run` takes
+  `--gpu-power-cap-w`, `--gpu-perf-level`, `--gpu-sclk-max-mhz`,
+  `--compute-partition-mode`, `--node-power-management`,
+  `--node-power-limit-w` and `--allow-shared-npm-node`, with the names and
+  values `hyperloom optimize` takes; a hosted run takes them as the
+  `multibranch` fields of those names, and `hyperloom enablement` takes the
+  same options for its tests. Each is an assertion, and a session
+  sets no card. Before a test measures, its runner reads the cards the test
+  holds and their node with `amd-smi`, finding the cards of its
+  visible-device mask through `amd-smi list`, and a declared value that
+  differs or cannot be read fails the test with `preflight_mismatch`, naming
+  each card (`GPU 3 power cap is 1400.0 W, declared 1000 W`). A session
+  measured on this machine checks all of its cards the same way when the
+  command starts, on `run`, `run --resume`, `final-only` and `conc-sweep`
+  alike, and exits 1 where they differ, with no session directory created
+  and an existing one unchanged. With Node Power
+  Management enabled, a test that holds only some of the node's cards is
+  refused unless `--allow-shared-npm-node` is given, which the session
+  keeps, so a resume needs no option.
+  Declared or not, a result manifest records what its runner read, per card
+  and for the node, as `runner.power_settings`, and the test's record carries
+  it as `sandbox.power_settings`, in `session_breakdown.json` too; the
+  manifest's `runner.power_cap_w` and `runner.partition_mode` are unchanged.
+  This brings back, now that a session writes them, the comparison 1.2.1
+  removed because nothing wrote the sheet's fields: a measurement sheet's
+  `hardware.power_cap_w` and `hardware.partition_mode` take values again,
+  beside the new optional `perf_level`, `sclk_max_mhz`, `npm`,
+  `node_power_limit_w` and `allow_shared_npm_node`. A sheet that declares
+  nothing is byte for byte what it was, so spec fingerprints and JIT cache
+  keys do not change.
+  Three things change for a session that declares nothing. Cards divided
+  into compute partitions (DPX, QPX, CPX) are refused until
+  `--compute-partition-mode` declares their mode, where before the session
+  ran and filed its results as a whole card's. On a node with Node Power
+  Management enabled, a test that holds only some of the node's cards is
+  refused until `--allow-shared-npm-node` is given, where before it ran. And
+  what a session on whole cards recalls from the Experience KB that was
+  recorded on partitioned cards is marked `compute_partition_mode differ`,
+  an Experience as a lead to re-verify, where before it read as recorded
+  under the session's conditions. With DPX, QPX or CPX declared, the session
+  reads and writes the Recipe KB under the GPU type with the mode
+  (`mi355x_cpx`, as `hyperloom optimize` does), its Experiences and learnings
+  carry `compute_partition_mode` and `partitions`, and what it recalls from
+  whole cards, or from another mode, is marked the same way; whole cards are
+  one mode whether a record names SPX or none. See
+  [Running a multi-branch session](how-to/run-multibranch.md#declared-gpu-settings)
+  and [Upgrade](reference/upgrade.md).
+- **A multi-branch breakdown says how the session ended, in the
+  single-lineage shape.** `MB-reports/session_breakdown.json` gains
+  `outcome`: `stop_reason`, `status`, `stage_reached` (the furthest of
+  `prelude`, `explore` and `final`), the root's baseline, and FINAL's
+  reproduced value of the chosen commit on the session's metric with its
+  `gain_pct` and `graded_on`, null when FINAL chose nothing. `status` is
+  `completed` exactly when the session exits 0, `aborted` when it stopped for
+  `signal`, `killed` or `no_measurement_cards`, and `failed` otherwise: an
+  unhandled error (stop reason `aborted`), a failed PRELUDE baseline, a FINAL
+  that chose nothing, or a stop that left a process or a test behind. The
+  baseline and the final value are laid out as single-lineage ones are, the
+  output axis under `output_throughput` and the graded axes under `perf`;
+  FINAL's value is on the session's metric alone, so an AgentX session's final
+  `output_throughput` is null and its value is under `perf.<axis>`, the axis
+  `graded_on` names. `metadata` gains `task_config`, `grading` and
+  `versions`, and `metadata.session` gains `created_at_utc` and
+  `ended_at_utc`, with the single-lineage keys and value formats;
+  `task_config.workload_signature` is the digest a single-lineage session of
+  the same workload carries. The single-lineage sections a tree of branches
+  has nothing for, such as `timeline` and `outcome.validation`, stay absent.
+  `exporter_version` moves to `hyperloom-multibranch-breakdown-3`;
+  `schema_version` stays `multibranch-2`. Before, a reader had to open
+  `MB-report.json` and redo the exit rule to learn whether a session
+  completed, and found no workload or framework block to group sessions by. A
+  second stop signal can still cut CLOSE short after the breakdown is written,
+  so `MB-report.json` stays authoritative for how CLOSE ended.
+- **`hyperloom enablement` repairs a combo whose baseline does not serve, without an optimize session.** The new
+  command (`hyperloom-multibranch enablement`) measures the baseline once on this machine's cards and, when the
+  server does not serve or its answers fail the accuracy floor, repairs it one round at a time: one specialist
+  session per round, whose flags, environment variables, source patches, installs and whole files are tested and
+  kept when the combo serves or stops at a deeper failure. It leaves `<out>/handover/verdict.json` on every run and,
+  for an enabled combo, `base_launch.json` for `hyperloom run --reference-script` and the accepted patches by
+  component; it exits 0 only when the combo is enabled. Before, a combo could be repaired only inside a `hyperloom
+  optimize` session, and a multi-branch session whose baseline failed ended in PRELUDE with nothing to repair it.
+  The command opens no session breakdown and resumes nothing. See
+  [Repairing a combo first](how-to/run-multibranch.md#repairing-a-combo-first-hyperloom-enablement).
+- **`hyperloom enablement` installs another framework or dependency version, or a compiled build, and hands the
+  combo over with what rebuilds its environment.** A round may ask for a version (`needs_runtime`) or for a build
+  of aiter, sgl-kernel or vLLM (`needs_targeted_build`). The request is tried in a throwaway venv and, when it
+  resolves, builds and imports there, installed into the interpreter the server runs: a ref and a build as wheels,
+  a package at the version the trial resolved. The install is not undone: a round whose test then moves nothing
+  ends the run (`environment_changed`), and the container must be restarted. An enabled combo's handover names the
+  installs as `environment_closure` and holds `environment.json` and `rebuild.sh` with the built wheels, the whole
+  files and the patched files, so the environment can be made again after a restart; the script ends with a check
+  that exits non-zero when the environment is not the recorded one. Before, a combo that only another version or a
+  compiled build enables could be repaired only inside a `hyperloom optimize` session, which kept the runtime in a
+  venv no base launch record can name, so it could not be handed to a multi-branch session. The enablement mandate
+  carries the guidance for both requests again, for `hyperloom optimize --enablement` too; that an install is made
+  in place and is not undone is told to the command's specialist alone.
+- **A base launch measured after an in-place install is refused under a named image.** `hyperloom run` and
+  `hyperloom enablement` refuse to start on a record that names `environment_closure` while
+  `HYPERLOOM_ACTIVE_IMAGE_REF` or `HYPERLOOM_ACTIVE_IMAGE_DIGEST` is set: the image they name is no longer what the
+  environment holds, and the session's caches and RSI cases would be kept under it. Unset both to run under the
+  identity of the software stack.
 - **An enablement writes the repaired launch as a record `--reference-script` takes, and its kept patches by
   component.** A session whose enablement lane ends on a combo that boots writes
   `reports/enablement/handover/base_launch.json`, the launch its baseline was measured with, and
@@ -32,7 +164,7 @@ it.
   `PYTHONPATH` or `LD_LIBRARY_PATH`, which no launch file may set: the session logs a WARNING and writes the patches
   without a record. A record written after patches, installed files or setup commands were left in place lists them
   under `unexpressed`; a multi-branch session that starts from it marks its recipes incomplete and writes none back
-  to the Recipe KB. See [Choose the base launch](how-to/optimize.md#choose-the-base-launch).
+  to the Recipe KB. See [Base launch](reference/inference-suite.md#base-launch).
 - **Files and fields nothing read are no longer written.** **Breaking** for an outside reader of one:
   `kernelforge gemm-tune run` writes no `tuning_artifact_manifest.json`; a forge-loop KB kernel record has no
   `dtypes`; a forge-loop experiment record keeps an `iteration_count` instead of `iterations` and drops its unread
@@ -151,6 +283,12 @@ it.
   (`VLLM_VENV_ROOT` is not read for either). Forge and the targeted vLLM build take the ROCm root as native recipes do:
   first non-blank of `ROCM_HOME`, `CUDA_HOME`, `ROCM_PATH`, `HIP_PATH`, else `/opt/rocm`. `AITER_ROOT_DIR` keeps
   aiter's meaning (its build root) in the Forge GEMM tuner. See [Upgrade](reference/upgrade.md).
+- **`kernelforge forge-loop --bench-repeat` times the rounds it records.** **Breaking:** above 1, a measurement whose
+  driver does not print `bench_repeat: <n>` is refused (`REPEAT NOT CONFIRMED`); before, such a driver timed one round
+  and the record said `<n>`. The reference driver template and `dist_harness.py` now run the rounds and print the line,
+  as the aiter all-reduce and assembly examples do; the other packaged examples need `--bench-repeat 1`, as does a
+  driver prepared earlier unless it is given `--repeat`. A bench now gets 300 s per round instead of 300 s for all of
+  them. See [Upgrade](reference/upgrade.md).
 - **Multi-node readiness, logs and traces have fixed places.** The twelve `HYPERLOOM_MN_*` readiness settings are not
   read (`HYPERLOOM_MN_HEALTH_WAIT_S` still sets the overall wait); a profile round's torch traces go to
   `<workspace>/profile-traces/` (`HYPERLOOM_MN_PROFILE_TRACE_DIR` is not read, and a standalone `restart-server` gives
@@ -164,6 +302,15 @@ it.
   `INFERENCE_OPTIMIZER_STRICT_STOP_REASON` is removed: an unknown stop reason is recorded as `unknown` with a warning.
   `manifest.json` drops `graph_mode` and provenance `model_revision`, both always empty. See
   [Upgrade](reference/upgrade.md) for the full list.
+- **Command-line options nothing passed are removed.** **Breaking:** these fail with `No such option`:
+  `kernelforge forge-loop --agent-precheck` / `--no-agent-precheck`, `--agent-timeout-sec` and
+  `--agent-reasoning-effort`; `kernelforge forge-fuse --decode-steps`;
+  `kernelforge forge-rewrite-by-flydsl --supervisor-backend`; `kernelforge roofline-ceiling --agent-sandbox-mode`;
+  and `kernelforge gemm-tune run --kb-current-lib` and `--gpu-ids` (set `HIP_VISIBLE_DEVICES` instead).
+  `hyperloom quantize --model-id` and
+  `hyperloom-kb-serve --seed-jsonl` fail with `unrecognized arguments`. Each run does what it did without the option,
+  except that a `forge-rewrite-by-flydsl` OPTIMIZE campaign's supervisor now follows the active Agent profile instead
+  of being pinned to Codex. See [Upgrade](reference/upgrade.md).
 - **One knowledge-store configuration.** Hyperloom reads the store through KernelForge's `KnowledgeConfig`
   (`hyperloom.orchestrator.knowledge.config` is gone); a remote store without `KB_STORE_URL` / `KB_STORE_TOKEN` gets the
   same refusal, naming `GBRAIN_*`, everywhere. See [Upgrade](reference/upgrade.md).
@@ -217,15 +364,17 @@ it.
 - **`hyperloom run` starts a multi-branch session, one branch by default.**
   `hyperloom run` takes the options of `hyperloom-multibranch run`,
   `--resume SESSION_DIR` included, and `hyperloom final-only SESSION_DIR` is
-  `hyperloom-multibranch final-only`. Until now no `hyperloom` command started
+  `hyperloom-multibranch final-only`. `hyperloom review` is
+  `hyperloom-multibranch review`, the command the session prints for a review
+  of its agent map. Until now no `hyperloom` command started
   such a session on this machine. The one difference is the default of
   `--max-branches`: 1 under `hyperloom run`, still 4 under
   `hyperloom-multibranch run` and for a hosted spec that names none, so the
   same command line gives a different session under each name. With one
   branch a new branch opens only after the only one is stopped, and
   `--specialist-prompt` and `--autonomous-agent` together may be given once
-  unless `--max-branches` makes room. Both commands replace themselves with
-  `hyperloom-multibranch`; `hyperloom run` adds `--max-branches 1` to the
+  unless `--max-branches` makes room. These commands replace themselves with
+  `python -m hyperloom_multibranch` on the running interpreter; `hyperloom run` adds `--max-branches 1` to the
   command line it hands over unless that line gives `--max-branches` or
   `--resume`. `hyperloom optimize` is unchanged. See
   [Starting a session with `hyperloom run`](how-to/run-multibranch.md#starting-a-session-with-hyperloom-run).
@@ -708,6 +857,11 @@ it.
   `HF_TOKEN`, `ANTHROPIC_BASE_URL` or a proxy shows it in the log. It used to
   log a count only when its credentials preflight found a variable still
   empty.
+- **The preflight `.env` load names the variables it set.** `hyperloom optimize`
+  and `hyperloom-multibranch run` now print `Preflight: loaded N missing var(s)
+  from <.env> (env wins): A, B, C`, the names sorted as `install.sh` sorts them
+  and never their values. They printed only the count, so the log did not show
+  which variables a stale `.env` supplied.
 
 - **On gfx1100 (W7900), SGLang uses the gfx1201 default when no recipe serves
   the workload:** Triton attention, `--mem-fraction-static 0.9` and
@@ -770,6 +924,18 @@ it.
   Each card's static block in `power.json` names the file read as
   `power_channel`; an `_average` reading is smoothed by the firmware.
 
+- **The `install` and `model_gate` events in `session_breakdown.json` carry
+  the event envelope.** They carry `id` (`install:0:install` and
+  `model_gate:0:model_gate`), `process_status`, `business_outcome` (`null`),
+  `failure` and `blocked_by` (`null`) like every other timeline event, so a
+  real export validates against the packaged workflow-evaluation schema; it
+  did not before, failing on these two events. A failed install's `failure`
+  names the preflight step as its `stage`, and a refused model gate's names
+  the gate as its `stage` and the stop reason as its `error_class`, beside the
+  gate's own `gate_id`, `stop_reason`, `exit_code`, `message` and `artifacts`;
+  the install event's `ext` carries the same `failure`, and the gate's
+  `ext.failure` gains `stage` and `error_class`. See
+  [`session_breakdown.json` integration in Hyperloom](reference/session-breakdown.md).
 - **The validated vLLM stack is 0.35.0 (ROCm 10.1 docker image and source
   build).** The recommended image is
   `docker.io/vllm/vllm-openai-rocm:v0.35.0-rocm101` (docs, examples,
@@ -821,6 +987,12 @@ it.
   `hyperloom.rounds.<module>` instead of
   `hyperloom.orchestrator.actions.executors._<module>`, and out-of-tree Python
   must import its modules from `hyperloom.rounds`. See
+  [Upgrade](reference/upgrade.md).
+- **`INFERENCE_OPTIMIZER_ASSET_ROOT` no longer selects the baseline and
+  profile configurations.** A round is rendered from the configurations the
+  package ships, now under `hyperloom/rounds/configs/`; pass a point of your
+  own with `--benchmark-config`. The build runtime is `hyperloom.build_runtime`
+  (was `hyperloom.orchestrator.enablement.runtime`). See
   [Upgrade](reference/upgrade.md).
 
 ## Hyperloom 1.2.1 release
@@ -2820,7 +2992,7 @@ gone.
   Upgrade note: a session whose state predates `base_launch.json`
   cannot be resumed; start a new one. A `current_setting.sh` that records
   launch controls no longer re-feeds as `--reference-script`. See
-  [Choose the base launch](how-to/optimize.md#choose-the-base-launch).
+  [Base launch](reference/inference-suite.md#base-launch).
   A local checkpoint that records no Hugging Face id is looked up by the
   InferenceX model whose `org/repo` ends in its directory name (compared
   without case), and every later recipe source is read by that id.

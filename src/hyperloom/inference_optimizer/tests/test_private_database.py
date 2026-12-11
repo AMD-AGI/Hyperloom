@@ -33,7 +33,6 @@ from hyperloom.inference_optimizer.session.paths import (
     shared_db_path_for,
 )
 from hyperloom.inference_optimizer.session.resume_guard import ensure_resume_safe
-from hyperloom.inference_optimizer.tools import event_counts
 from hyperloom.orchestrator.bus.storage import connection as bus_connection
 from hyperloom.orchestrator.bus.storage.connection import DatabaseNotPrivate, SqliteConnection
 from hyperloom.orchestrator.state.shared_state import SharedState
@@ -168,13 +167,6 @@ def test_no_directory_on_the_path_of_a_private_database_can_have_an_entry_rename
         info = os.stat(directory)
         assert info.st_uid in (0, os.geteuid()), directory
         assert not info.st_mode & (stat.S_IWGRP | stat.S_IWOTH) or info.st_mode & stat.S_ISVTX, directory
-
-
-def test_the_session_events_tool_reads_the_private_database(tmp_path, own_tmp, capsys):
-    session = _session(tmp_path)
-    SqliteConnection(private_db_path_for(session), file_mode=_PRIVATE).raw.close()
-    assert event_counts.main([str(session)]) == 0
-    assert json.loads(capsys.readouterr().out) == {}
 
 
 def _a_planted_link(where: Path) -> None:

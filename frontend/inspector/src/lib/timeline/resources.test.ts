@@ -5,20 +5,20 @@ import { describe, expect, it } from "vitest";
 import { noSamplesNote } from "./resources";
 
 describe("noSamplesNote", () => {
-  it("waits only while a live run on this host is running", () => {
-    expect(noSamplesNote({ replay: false, ended: false })).toBe("waiting for samples");
+  it("waits only while a live run on this machine is running", () => {
+    expect(noSamplesNote({ replay: false, scheduler: "running", ended: false })).toBe("waiting for samples");
   });
   it("says a finished run ended before this Inspector sampled anything", () => {
-    expect(noSamplesNote({ replay: false, ended: true })).toMatch(/^the run ended before this Inspector sampled/);
+    expect(noSamplesNote({ replay: false, scheduler: "ended", ended: true })).toMatch(/^the run ended before/);
   });
-  it("names the optimizer's host when it runs elsewhere, finished or not", () => {
+  it("says the run is elsewhere, finished or not", () => {
     for (const ended of [false, true]) {
-      expect(noSamplesNote({ replay: false, optimizerHost: "pod-a", ended })).toBe(
-        "resources are sampled only on the optimizer's host (pod-a), not here",
+      expect(noSamplesNote({ replay: false, scheduler: "unknown: other environment", ended })).toMatch(
+        /^the run's scheduler is in another environment/,
       );
     }
   });
-  it("keeps the replay message in a replay", () => {
-    expect(noSamplesNote({ replay: true, optimizerHost: null, ended: false })).toMatch(/^no resource history/);
+  it("says a replay has no host metrics", () => {
+    expect(noSamplesNote({ replay: true, scheduler: null, ended: false })).toMatch(/^no host metrics in a replay/);
   });
 });

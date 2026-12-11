@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 import stat
 import sys
@@ -19,7 +18,7 @@ import yaml
 from hyperloom_common.llm import llm_config
 from hyperloom.common.deadline import Deadline
 
-import hyperloom.orchestrator.specialists.dsh_launch as dsh_launch
+import hyperloom.agent_runtime.dsh_launch as dsh_launch
 import hyperloom.orchestrator.specialists.subprocess_ as sp
 from hyperloom.orchestrator.specialists.subprocess_types import SpecialistSpawn
 from hyperloom.inference_optimizer.trace.parse_dsh_session import parse_dsh_session_trace
@@ -153,11 +152,6 @@ def _pin_provider_env(monkeypatch: pytest.MonkeyPatch, shape: dict[str, str]) ->
         monkeypatch.delenv(key, raising=False)
     for key, value in shape.items():
         monkeypatch.setenv(key, value)
-
-
-def _select_deepseek(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(llm_config.AGENT_BACKEND_ENV, llm_config.AGENT_BACKEND_DEEPSEEK)
-    monkeypatch.setattr(llm_config, "deepseek_harness_sdk_installed", lambda: True)
 
 
 _FAKE_DSH = """#!{python}
@@ -397,12 +391,8 @@ async def test_an_unconfigured_gateway_fails_the_dsh_task(
     assert "OPENAI_BASE_URL" in (result.error or "")
 
 
-def test_mcp_servers_become_dsh_client_rows_without_their_secrets(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The Claude-style MCP config the CLI generates is wired into dsh; secret values stay in the child env."""
-    _pin_provider_env(monkeypatch, _OPENAI_ENV)
+def test_mcp_servers_become_dsh_client_rows_without_their_secrets(tmp_path: Path) -> None:
+    """A Claude-style MCP config is wired into dsh; secret values stay in the runtime's env."""
     mcp_config = tmp_path / "mcp.json"
     mcp_config.write_text(
         json.dumps(
@@ -419,21 +409,14 @@ def test_mcp_servers_become_dsh_client_rows_without_their_secrets(
         ),
         encoding="utf-8",
     )
-    monkeypatch.setenv("PR_TOKEN", "pr-secret")
-    monkeypatch.setenv("TOOL_KEY", "tool-secret")
-    request = dsh_launch.DshLaunchRequest(
-        executable="/usr/bin/dsh",
-        model="deepseek-v4-flash",
-        mcp_config_path=str(mcp_config),
-        workspace=tmp_path / "workspace",
-        system_prompt="sys",
-        user_prompt="usr",
+    request = dsh_launch.DshSessionHome(tmp_path / ".dsh", "deepseek-v4-flash", mcp_config_path=str(mcp_config))
+
+    boot = dsh_launch.prepare_session_home(
+        request, {**_SESSION_GATEWAY, "PR_TOKEN": "pr-secret", "TOOL_KEY": "tool-secret"}
     )
+    env_additions = boot.env_additions
 
-    launch = dsh_launch.build_dsh_launch(request, dict(_OPENAI_ENV))
-    cmd, env_additions = launch.cmd, launch.env_additions
-
-    patch = Path(cmd[cmd.index("--patch") + 1]).read_text(encoding="utf-8")
+    patch = boot.patch.read_text(encoding="utf-8")
     assert "pr-secret" not in patch and "tool-secret" not in patch
     rows = _patch_rows(patch)
     http = rows["mcp-pr_monitor"]["config"]
@@ -451,7 +434,6 @@ def _dsh_request(tmp_path: Path) -> dsh_launch.DshLaunchRequest:
     return dsh_launch.DshLaunchRequest(
         executable="/usr/bin/dsh",
         model="claude-opus-5.5",
-        mcp_config_path=None,
         workspace=tmp_path / "workspace",
         system_prompt="sys",
         user_prompt="usr",
@@ -674,56 +656,3 @@ def test_a_dsh_run_without_a_session_log_is_reported_not_read_as_zero_spend(tmp_
     trace = parse_dsh_session_trace(tmp_path / ".dsh")
     assert trace.usage is None
     assert "no session log" in (trace.error or "")
-
-
-def test_the_specialist_executor_pins_the_dsh_cli_for_a_deepseek_selection(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The boot-time config names the harness, its CLI and the harness model together."""
-    import hyperloom.orchestrator.specialists.runner as runner_mod
-    from hyperloom.inference_optimizer.cli.executors import _build_specialist_executor
-
-    _pin_provider_env(monkeypatch, _OPENAI_ENV)
-    _select_deepseek(monkeypatch)
-    monkeypatch.setattr(sp, "resolve_dsh_executable", lambda explicit="": "/opt/venv/bin/dsh")
-    captured: dict[str, Any] = {}
-
-    class _Runner:
-        def __init__(self, *, subprocess_config: Any, **_kwargs: Any) -> None:
-            captured["config"] = subprocess_config
-
-    monkeypatch.setattr(runner_mod, "SpecialistRunner", _Runner)
-    args = argparse.Namespace(
-        claude_model="claude-opus-4-6",
-        codex_model="gpt-5.5",
-        specialist_model=None,
-        specialist_mcp_config=None,
-    )
-
-    _build_specialist_executor(args, session_dir=tmp_path, knowledge_plane=None)
-
-    config = captured["config"]
-    assert config.agent_backend == llm_config.AGENT_BACKEND_DEEPSEEK
-    assert config.dsh_executable == "/opt/venv/bin/dsh"
-    assert config.model == llm_config.resolve_forge_llm_model(llm_config.AGENT_BACKEND_DEEPSEEK)
-
-
-def test_the_specialist_executor_refuses_to_start_without_a_dsh_cli(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from hyperloom.inference_optimizer.cli.executors import _build_specialist_executor
-
-    _pin_provider_env(monkeypatch, _OPENAI_ENV)
-    _select_deepseek(monkeypatch)
-    monkeypatch.setattr(sp, "resolve_dsh_executable", lambda explicit="": "")
-    args = argparse.Namespace(
-        claude_model="claude-opus-4-6",
-        codex_model="gpt-5.5",
-        specialist_model=None,
-        specialist_mcp_config=None,
-    )
-
-    with pytest.raises(RuntimeError, match="dsh"):
-        _build_specialist_executor(args, session_dir=tmp_path, knowledge_plane=None)

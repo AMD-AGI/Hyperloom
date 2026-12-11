@@ -17,8 +17,8 @@ from hyperloom_common.io import JsonFormat, WriteOptions, atomic_write_bytes, at
 from hyperloom_common.kb_store import FILES_MEMBER_ROOT, KBStoreError
 
 from .remote_recipe.sections import KnowledgeSections
-from .remote_recipe.models import CONFIG_SECTION, KERNEL_SECTION, PATCH_SECTION
-from .remote_recipe.sanitize import HOST_ORIGIN_KEY
+from hyperloom.recipe_kb.models import CONFIG_SECTION, KERNEL_SECTION, PATCH_SECTION
+from hyperloom.recipe_kb.sanitize import HOST_ORIGIN_KEY
 
 log = logging.getLogger(__name__)
 
@@ -80,7 +80,7 @@ class DraftArtifactSink:
 
     def add(self, source: Any, *, category: str, kind: str, name: str = "") -> str:
         """Return the ref ``source`` will occupy, or ``\"\"`` when unusable."""
-        from .remote_recipe.models import MAX_FILE_BYTES, RemoteRecipeValidationError
+        from hyperloom.recipe_kb.models import MAX_FILE_BYTES, RemoteRecipeValidationError
 
         raw = str(source or "").strip()
         if not raw:

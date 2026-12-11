@@ -40,15 +40,19 @@ import math
 import os
 import re
 import time
-from collections.abc import Callable, Coroutine, Iterable
+from collections.abc import Callable, Coroutine, Iterable, Mapping
 from dataclasses import asdict, dataclass, field, fields
 from enum import Enum
 from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
 
+from hyperloom.common.env_safety import operator_extra_env
+from hyperloom.common.outside_facts.component_layout import TREE_BASE
 from hyperloom.hosted.mcp_server import CallContext, InvalidParamsError, McpServer, ToolError
+from hyperloom.frameworks.framework_paths import framework_root_env_names
 from hyperloom.measure.compile import COMPONENT_LAYOUTS
-from hyperloom.orchestrator.specialists.launch_env import worktree_git_dirs
+from hyperloom.measure.user_tree import relocate, session_tree
+from hyperloom.agent_runtime.launch_env import worktree_git_dirs
 from hyperloom.common.ports import DEV_SANDBOX_PORTS
 from hyperloom.sandbox.socket import SandboxUnavailable
 from hyperloom_multibranch.contracts.branch_log import BranchLogEntry, BranchLogType
@@ -78,6 +82,7 @@ from hyperloom_multibranch.specialist.framework_guard import FrameworksUnguarded
 from hyperloom_multibranch.specialist.judging import NOTICE
 from hyperloom_multibranch.specialist.remote_sandbox import RemoteAgentSandbox, forwarded_env
 from hyperloom_multibranch.specialist.tools import WorktreeFor
+from hyperloom_multibranch.specialist.worktree import BranchWorktree
 from hyperloom_multibranch.toolbox.hosted_leases import HostedBranchLease
 from hyperloom_multibranch.toolbox.mcp_tools import on_home_loop
 
@@ -701,8 +706,9 @@ def local_dev_sandboxes(
     """Sandboxes on this host, importing the source of every component the branch's worktree holds. Where bubblewrap
     can sandbox an agent here (asked once, at the first lease, of ``choose``), each runs in one that writes the
     lease's root only: the worktree, what its links point at and its repository
-    (:func:`~hyperloom.orchestrator.specialists.launch_env.worktree_git_dirs`) are read-only, as the specialist edits
+    (:func:`~hyperloom.agent_runtime.launch_env.worktree_git_dirs`) are read-only, as the specialist edits
     its worktree, never a lease's command. Else each runs as before, with the image's installed frameworks protected.
+    A worktree that holds the operator's own checkout runs with the checkout's paths moved onto it (:func:`_onto_tree`).
 
     Raises:
         IsolationRefused: In a hosted run, where bubblewrap cannot sandbox an agent.
@@ -714,10 +720,12 @@ def local_dev_sandboxes(
     def sandbox(branch: str, lease: BranchLease) -> LocalAgentSandbox:
         if not chosen:
             chosen.append(choose())
-        isolation, base_env = chosen[0], {**os.environ, **lease.env}
-        sources, niceness = _sources(worktrees, branch), limits.niceness
+        isolation, base_env, lease_env = chosen[0], {**os.environ, **lease.env}, lease.env
+        worktree, niceness = worktrees(branch), limits.niceness
+        sources = _sources(worktree)
+        if (onto := _onto_tree(worktree)) is not None:
+            base_env, lease_env = onto(base_env), onto(lease_env)
         if isinstance(isolation, BwrapIsolation):
-            worktree = worktrees(branch)
             paths = SandboxPaths(readable=(worktree.path, *worktree.linked, *worktree_git_dirs(worktree.admin)))
             forwarded = forwarded_env(os.environ)
             return LocalAgentSandbox(
@@ -731,7 +739,7 @@ def local_dev_sandboxes(
                 isolation=isolation,
                 paths=paths,
                 forwarded=forwarded,
-                lease_env=lease.env,
+                lease_env=lease_env,
             )
         if not protected:
             protected.append(framework_protection())
@@ -740,6 +748,25 @@ def local_dev_sandboxes(
         )
 
     return sandbox
+
+
+def _onto_tree(worktree: BranchWorktree) -> Callable[[Mapping[str, str]], dict[str, str]] | None:
+    """What moves an environment onto ``worktree``'s copy of the operator's checkout, when its base laid one out: the
+    names the operator's script reads the checkout by, as this session set them, and its pins, as the session's blob
+    names them (:func:`~hyperloom.common.env_safety.operator_extra_env`), added, and every path into the checkout or
+    the session's snapshot of it moved into the worktree; ``None`` for any other worktree."""
+
+    held = [
+        name
+        for name, layout in COMPONENT_LAYOUTS.items()
+        if layout.spec.source_base == TREE_BASE and worktree.holds(name)
+    ]
+    if not held:
+        return None
+    roots = (name for component in held for name in framework_root_env_names(component))
+    named = {**{name: os.environ[name] for name in roots if name in os.environ}, **operator_extra_env()}
+    moves = session_tree().moves_to(worktree.path)
+    return lambda env: relocate({**env, **named}, moves)
 
 
 def hosted_dev_sandboxes(worktrees: WorktreeFor, branch_dir: Callable[[str], Path]) -> SandboxFor:
@@ -752,7 +779,7 @@ def hosted_dev_sandboxes(worktrees: WorktreeFor, branch_dir: Callable[[str], Pat
         return RemoteAgentSandbox(
             lease.sandbox,
             branch_dir(branch) / DEV_DIR / lease.lease_id,
-            _sources(worktrees, branch),
+            _sources(worktrees(branch)),
             len(lease.gpu_ids),
             forwarded_env(os.environ),
             lifetime_s=lease.lifetime_sec,
@@ -761,10 +788,9 @@ def hosted_dev_sandboxes(worktrees: WorktreeFor, branch_dir: Callable[[str], Pat
     return sandbox
 
 
-def _sources(worktrees: WorktreeFor, branch: str) -> tuple[Path, ...]:
-    """The source directory of every component ``branch``'s worktree holds, each once."""
+def _sources(worktree: BranchWorktree) -> tuple[Path, ...]:
+    """The source directory of every component ``worktree`` holds, each once."""
 
-    worktree = worktrees(branch)
     sources: Iterable[Path] = (
         worktree.path / PurePosixPath(layout.upstream_prefix).parent
         for component, layout in COMPONENT_LAYOUTS.items()

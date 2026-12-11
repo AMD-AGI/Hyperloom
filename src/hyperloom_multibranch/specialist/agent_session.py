@@ -66,7 +66,7 @@ from typing import Protocol
 from hyperloom_common.fs_utils import read_text_nofollow, write_text_nofollow
 from hyperloom_common.shared_storage import make_shared_dirs
 from hyperloom.contracts.measurement import Purpose, TestKind, Validity
-from hyperloom.orchestrator.specialists.agent_runner import (
+from hyperloom.agent_runtime.agent_runner import (
     STATE_LOST,
     AgentEnded,
     AgentHandle,
@@ -75,9 +75,11 @@ from hyperloom.orchestrator.specialists.agent_runner import (
     Beat,
     HeartbeatSink,
     InteractiveAgentRunner,
+    Liveness,
+    LocalAgentRunner,
     McpEndpoint,
 )
-from hyperloom.orchestrator.specialists.reap_watch import PROCESS_LOG_NAME
+from hyperloom.agent_runtime.reap_watch import PROCESS_LOG_NAME
 from hyperloom_multibranch.contracts.branch_log import BranchLogEntry, BranchLogType
 from hyperloom_common.llm.llm_prices import TokenCounts
 from hyperloom_multibranch.contracts.blackboard.interfaces import (
@@ -170,6 +172,12 @@ PROMPT_FILE, ROLE_FILE, DONE_FILE, HEARTBEAT_FILE, CLI_SESSION_FILE = (
 _RUNNING = "running"
 #: The mode these files had when written with ``write_bytes`` under the default umask.
 _SHARED_MODE = 0o644
+
+
+def local_runner(logs: Path) -> LocalAgentRunner:
+    """The runner a local session's agent CLIs run under: their logs in ``logs``, and one silent for
+    :data:`SPECIALIST_LOST_AFTER_S` read as lost."""
+    return LocalAgentRunner(session_dir=logs, liveness=Liveness(lost_after_seconds=SPECIALIST_LOST_AFTER_S))
 
 
 def _keep_process_log(workspace: Path) -> None:
@@ -1003,11 +1011,14 @@ __all__ = [
     "SPECIALIST_SESSION_S",
     "MCP_SERVER",
     "MIN_SESSION_S",
+    "SPECIALIST_LOST_AFTER_S",
     "AgentCommand",
+    "AgentLaunchSpec",
     "AgentSession",
     "AgentSetup",
     "BranchPlace",
     "DevLeaseHolder",
     "Processes",
     "SessionBlackboard",
+    "local_runner",
 ]

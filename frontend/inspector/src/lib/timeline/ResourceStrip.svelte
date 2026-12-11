@@ -2,14 +2,9 @@
 <!-- SPDX-License-Identifier: MIT -->
 <script lang="ts">
   import { fmtBytes, fmtNum } from "../format";
-  import type { StreamItem } from "../types";
+  import type { MetricSample } from "../types";
   import { noSamplesNote, type SampleContext } from "./resources";
   import { LABEL, RES, type Range } from "./scale";
-
-  type Metric = StreamItem & {
-    memory?: { used_bytes?: number | null; limit_bytes?: number | null };
-    gpus?: { gfx_pct?: number | null; vram_used_mb?: number; vram_total_mb?: number }[];
-  };
 
   let {
     metrics,
@@ -18,22 +13,27 @@
     y0,
     W,
     context,
-  }: { metrics: StreamItem[]; range: Range; X: (t: number) => number; y0: number; W: number; context: SampleContext } =
-    $props();
+  }: {
+    metrics: MetricSample[];
+    range: Range;
+    X: (t: number) => number;
+    y0: number;
+    W: number;
+    context: SampleContext;
+  } = $props();
 
   const Y = (f: number) => y0 + RES - Math.max(0, Math.min(1, f)) * (RES - 4) - 2;
-  const pts = $derived((metrics as Metric[]).filter((m) => m._t >= range.t0 && m._t <= range.t1));
+  const pts = $derived(metrics.filter((m) => m._t >= range.t0 && m._t <= range.t1));
   const mem = $derived(
     pts
-      .filter((m) => m.memory?.used_bytes != null && m.memory.limit_bytes)
-      .map((m) => `${X(m._t)},${Y(m.memory!.used_bytes! / m.memory!.limit_bytes!)}`)
+      .flatMap((m) => (m.memory?.limit_bytes ? [`${X(m._t)},${Y(m.memory.used_bytes / m.memory.limit_bytes)}`] : []))
       .join(" "),
   );
   const gpu = $derived(
     pts
-      .filter((m) => m.gpus?.length)
+      .filter((m) => m.gpus.length)
       .map((m) => {
-        const g = m.gpus!.map((x) => x.gfx_pct || 0);
+        const g = m.gpus.map((x) => x.gfx_pct || 0);
         return `${X(m._t)},${Y(g.reduce((a, b) => a + b, 0) / g.length / 100)}`;
       })
       .join(" "),
@@ -47,8 +47,8 @@
 </script>
 
 <g class="strip" data-testid="resource-strip">
-  <text x="4" y={y0 + 12} class="dim">memory</text>
-  <text x="4" y={y0 + 26} class="dim">GPU util</text>
+  <text x="4" y={y0 + 12} class="dim">host memory</text>
+  <text x="4" y={y0 + 26} class="dim">host GPU</text>
   <rect x={LABEL} y={y0} width={W - LABEL - 8} height={RES} fill="none" stroke="var(--line)" />
   {#if !last}
     <text x={LABEL + 6} y={y0 + RES / 2 + 4} class="dim" data-testid="resource-note">{noSamplesNote(context)}</text>
@@ -61,7 +61,7 @@
         : "no limit"}
     </text>
     <text x={W - 12} y={y0 + 26} text-anchor="end" fill="var(--ok)">
-      {last.gpus?.length
+      {last.gpus.length
         ? `GPU ${last.gpus.map((g) => fmtNum(g.gfx_pct, 0) + "%").join(" ")}  VRAM ${vram}`
         : "no GPU data"}
     </text>

@@ -27,7 +27,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from hyperloom.inference_optimizer.framework_paths import framework_apply_tree
+from hyperloom.frameworks.framework_paths import framework_apply_tree
 from hyperloom_common.git_safety import checkout_git
 from hyperloom_common.patch_apply import ChangedFile
 

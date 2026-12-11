@@ -13,7 +13,7 @@ from typing import Any
 
 from hyperloom_common.coerce import to_float
 from hyperloom_common.gpu_card import GpuCard
-from hyperloom.inference_optimizer.framework_paths import resolve_kernel_search_roots
+from hyperloom.frameworks.framework_paths import resolve_kernel_search_roots
 
 
 @dataclass

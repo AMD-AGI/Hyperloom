@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 
-from ..prompts.specialist_prompt_builder import BASH_KILL_SAFETY_PREAMBLE
+from hyperloom.specialist_prompts.prompt_rules import BASH_KILL_SAFETY_PREAMBLE
 
 LEAF_AGENT_NAME = "hyperloom-leaf"
 

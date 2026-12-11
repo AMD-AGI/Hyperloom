@@ -7,35 +7,35 @@
   import type { InspectorStore } from "../store.svelte";
   import { TABS, type Tab, type UiState } from "../ui.svelte";
   import ArtifactsTab from "./ArtifactsTab.svelte";
-  import BusTab from "./BusTab.svelte";
-  import JournalTab from "./JournalTab.svelte";
-  import LlmTab from "./LlmTab.svelte";
-  import TasksTab from "./TasksTab.svelte";
-  import TokensTab from "./TokensTab.svelte";
+  import ClaimsTab from "./ClaimsTab.svelte";
+  import DecisionsTab from "./DecisionsTab.svelte";
+  import JudgeTab from "./JudgeTab.svelte";
+  import TestsTab from "./TestsTab.svelte";
 
   let { store, ui }: { store: InspectorStore; ui: UiState } = $props();
 
   const NAMES: Record<Tab, string> = {
-    tasks: "Tasks",
+    tests: "Tests",
+    decisions: "Decisions",
+    judge: "Judge",
+    claims: "Claims",
     artifacts: "Artifacts",
-    bus: "Bus",
-    llm: "LLM",
-    tokens: "Tokens",
-    journal: "Throughput",
   };
-  const counts = $derived<Record<Tab, number>>({
-    tasks: store.view?.tasks.length ?? 0,
+  const counts = $derived<Record<Tab, number | null>>({
+    tests: store.view?.tests.length ?? 0,
+    decisions: store.streams.decision.length,
+    judge: store.view?.judge_calls.length ?? 0,
+    claims: store.view?.claims?.length ?? null,
     artifacts: store.artifacts.length,
-    bus: store.streams.event.length,
-    llm: store.streams.llm_call.length,
-    tokens: store.view?.tokens.totals.calls ?? 0,
-    journal: store.streams.journal.length,
   });
 
   // A "+" once the artifact list stops at the index's cap.
   const cut = $derived(store.view?.artifacts_cut_at ?? null);
-  const shown = (t: Tab) =>
-    counts[t].toLocaleString() + (t === "artifacts" && cut != null && counts[t] >= cut ? "+" : "");
+  const shown = (t: Tab) => {
+    const n = counts[t];
+    if (n == null) return "–";
+    return n.toLocaleString() + (t === "artifacts" && cut != null && n >= cut ? "+" : "");
+  };
 
   const buttons: Partial<Record<Tab, HTMLButtonElement>> = $state({});
   const ind = $derived.by(() => {
@@ -59,22 +59,20 @@
       </button>
     {/each}
     <span class="ind" style="transform: translateX({ind.x}px); width: {ind.w}px"></span>
-    {#if ui.filter}<span class="muted filter">filtered to {ui.filter}</span>{/if}
+    {#if ui.filter}<span class="muted filter">filtered to branch {ui.filter}</span>{/if}
   </nav>
   {#key ui.tab}
     <div class="pane" data-testid="pane-{ui.tab}" in:fade={{ duration: ms(180) }}>
-      {#if ui.tab === "tasks"}
-        <TasksTab {store} {ui} />
-      {:else if ui.tab === "artifacts"}
-        <ArtifactsTab {store} {ui} />
-      {:else if ui.tab === "bus"}
-        <BusTab {store} {ui} />
-      {:else if ui.tab === "llm"}
-        <LlmTab {store} {ui} />
-      {:else if ui.tab === "tokens"}
-        <TokensTab {store} {ui} />
+      {#if ui.tab === "tests"}
+        <TestsTab {store} {ui} />
+      {:else if ui.tab === "decisions"}
+        <DecisionsTab {store} {ui} />
+      {:else if ui.tab === "judge"}
+        <JudgeTab {store} {ui} />
+      {:else if ui.tab === "claims"}
+        <ClaimsTab {store} {ui} />
       {:else}
-        <JournalTab {store} {ui} />
+        <ArtifactsTab {store} {ui} />
       {/if}
     </div>
   {/key}

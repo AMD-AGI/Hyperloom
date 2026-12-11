@@ -29,7 +29,7 @@ import subprocess
 import sys
 from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, NoReturn, cast
 
@@ -38,7 +38,7 @@ import pytest
 import hyperloom_multibranch
 from hyperloom_common.jsonio import read_jsonl
 from hyperloom_common.tests.shared_accounts import Accounts, other_accounts
-from hyperloom.common.perf_metric import GRADED_INTVTY_P50, GRADED_OUTPUT
+from hyperloom.common.perf_metric import GRADED_AXIS_KEYS, GRADED_INTVTY_P50, GRADED_OUTPUT
 from hyperloom_common.proctree import running
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.contracts.measurement import (
@@ -151,7 +151,6 @@ from hyperloom_multibranch.scheduling.resumption import (
     resume_deadline,
 )
 from hyperloom_multibranch.scheduling.session_types import (
-    COMPLETED_REASONS,
     SessionHost,
     SessionOutcome,
     SessionServices,
@@ -170,6 +169,7 @@ from hyperloom_multibranch.scheduling.settings import (
     Workload,
 )
 from hyperloom_multibranch.scheduling.stops import (
+    COMPLETED_REASONS,
     STOP_OVERRAN,
     TOOLBOX_CLOSE_OVERRAN,
     TOOLBOX_CLOSE_SECONDS,
@@ -792,6 +792,26 @@ async def test_a_session_runs_every_phase_and_leaves_nothing_behind(tmp_path: Pa
     breakdown = json.loads((stage.layout.reports / "session_breakdown.json").read_text())
     assert breakdown["close"]["final"]["commit_id"] == head
     assert breakdown["close"]["selection"]["chosen"]["commit"] == head
+    check = outcome.final.chosen_check
+    assert check is not None
+    assert breakdown["outcome"] == {
+        "stop_reason": SessionStopReason.TIME_EXHAUSTED.value,
+        "status": "completed",
+        "stage_reached": "final",
+        "baseline": {
+            "output_throughput": (await observer.baseline()).values[GRADED_OUTPUT],
+            "perf": dict.fromkeys(GRADED_AXIS_KEYS),
+        },
+        "final": {
+            "output_throughput": check.curve[outcome.final.primary_conc],
+            "perf": dict.fromkeys(GRADED_AXIS_KEYS),
+            "gain_pct": check.gain_pct,
+            "graded_on": GRADED_OUTPUT,
+        },
+    }
+    [stopped_at] = [row["at"] for row in _decisions(stage) if row["kind"] == "session_stop"]
+    ended = datetime.fromtimestamp(float(stopped_at), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert breakdown["metadata"]["session"]["ended_at_utc"] == ended
     attempts = breakdown["close"]["merges"]["attempts"]
     assert (attempts["merged"], attempts["not_stackable"], attempts["conflict_skipped"]) == (1, 4, 0)
     merge_log = [json.loads(line) for line in stage.layout.merges.read_text().splitlines()]
@@ -861,6 +881,20 @@ async def test_an_agentx_session_is_judged_on_p50_interactivity_and_validated_at
     head = await stage.repo.head(INTEGRATION_BRANCH)
     assert outcome.final is not None and outcome.final.chosen is not None and outcome.final.chosen.commit == head
     assert outcome.final.metric == GRADED_INTVTY_P50 and outcome.final.reason.endswith(PRIMARY_POINT_ONLY)
+    breakdown = json.loads((stage.layout.reports / "session_breakdown.json").read_text())
+    check = outcome.final.chosen_check
+    assert check is not None and breakdown["metadata"]["grading"]["benchmark_mode"] == "agentx"
+    laid_out = breakdown["outcome"]["baseline"]
+    assert (laid_out["output_throughput"], laid_out["perf"][GRADED_INTVTY_P50]) == (
+        baseline.values[GRADED_OUTPUT],
+        baseline.values[GRADED_INTVTY_P50],
+    )
+    assert breakdown["outcome"]["final"] == {
+        "output_throughput": None,
+        "perf": {**dict.fromkeys(GRADED_AXIS_KEYS), GRADED_INTVTY_P50: check.curve[outcome.final.primary_conc]},
+        "gain_pct": check.gain_pct,
+        "graded_on": GRADED_INTVTY_P50,
+    }
     final = [request for request in stage.toolbox.requests.values() if request.purpose is Purpose.FINAL]
     assert sorted(request.parent_commit for request in final) == sorted((head, c2))
     assert {(request.kind, request.concurrency) for request in final} == {(TestKind.TEST, ())}
@@ -1115,6 +1149,10 @@ async def test_a_prelude_whose_root_tests_do_not_measure_fails_and_skips_to_clos
     assert stage.judge.calls == []
     assert {request.purpose for request in stage.toolbox.requests.values()} <= {Purpose.BASELINE, Purpose.PROFILE}
     assert json.loads(stage.layout.report.read_text())["stop_reason"] == SessionStopReason.PRELUDE_FAILED.value
+    ending = json.loads((stage.layout.reports / "session_breakdown.json").read_text())["outcome"]
+    unmeasured = {"output_throughput": None, "perf": dict.fromkeys(GRADED_AXIS_KEYS)}
+    assert (ending["status"], ending["stage_reached"], ending["baseline"]) == ("failed", "prelude", unmeasured)
+    assert ending["final"] == {**unmeasured, "gain_pct": None, "graded_on": None}
 
 
 async def test_a_session_on_this_machines_cards_starts_no_prelude_process_and_measures_the_root_through_the_toolbox(

@@ -3,8 +3,7 @@
 
 """``hyperloom-multibranch``: command-line entry for a multi-branch session.
 
-``run`` takes the fixed workload, spelled as ``hyperloom optimize`` spells it, the wall-clock budget and the kernel
-optimizer its recipes are scoped to, and the hard limits the judge works within. Of the workload only ``--model`` is
+``run`` takes the fixed workload, the wall-clock budget and the kernel optimizer its recipes are scoped to, and the hard limits the judge works within. Of the workload only ``--model`` is
 required: the other options take the values :mod:`~hyperloom_multibranch.run_defaults` gives, logged with where each
 came from. ``--workload`` names the workload
 kind: ``inferencex`` takes ``--isl`` and ``--osl``, and ``agentx`` refuses them, as the trace it replays fixes its
@@ -51,8 +50,8 @@ one directory, or one given with no agent, is a usage error, and a pack the agen
 branch starts. The component agents are served the session's frozen base launch, resolved from the recipe sources or
 ``--reference-script``, and check their launch against it. ``--agent-launch FILE`` serves them that launch file
 instead; a file the adapter cannot use, an unfilled template among them, a base launch record, or one given with no
-agent or with ``--reference-script``, is a usage error. ``--reference-script FILE`` is the session's base launch, as for
-``hyperloom optimize``: a shell launch script, or a base launch record (``hyperloom-base-launch/1``) frozen elsewhere,
+agent or with ``--reference-script``, is a usage error. ``--reference-script FILE`` is the session's base launch, a
+local file: a shell launch script, or a base launch record (``hyperloom-base-launch/1``) frozen elsewhere,
 which the session freezes without reading any recipe source. A file that cannot serve as a base of the session's
 framework is a usage error, and one on another topology than the workload's is refused when the session freezes it. ``--inferencex-commit SHA`` resolves a fresh
 session's base launch from InferenceX at that commit instead of the head of its ``main``; one that is not 7 to 40 hex
@@ -73,14 +72,13 @@ the session ran its course, its wall-clock, GPU-hour or LLM budget spent include
 over. Once the session directory is in place, and for a command over an existing session once it holds the session's
 lock, stdout carries the directory on one line and the ``HYPERLOOM_LAUNCH`` line a launcher harvests
 (:func:`announce_session`); ``--launch-info-file PATH``, which ``run``, ``final-only`` and ``conc-sweep`` take, writes
-the line's keys to PATH as JSON. Every command but ``hosted run`` and ``review`` first fills what
+the line's keys to PATH as JSON. Every command but ``hosted run``, ``review`` and ``inspect`` first fills what
 its environment leaves unset from the checkout's ``.env`` and the kernel-agent env file install.sh wrote, if there is
-one, as ``hyperloom optimize`` does
-(:func:`~hyperloom_multibranch.scheduling.session_environment.load_operator_env`). The environment and the peers a
+one (:func:`~hyperloom_multibranch.scheduling.session_environment.load_operator_env`). The environment and the peers a
 session needs are checked before the session directory is created (a session on this machine's cards may by then have
 made the two workspace directories it takes by default, named below, and they stay), so a missing one fails the command
-without leaving a session directory behind: LLM credentials ``hyperloom optimize`` refuses, and for roles that run on
-Claude a gateway whose model
+without leaving a session directory behind: LLM credentials that pair one provider's key with the other's endpoint or
+leave no usable endpoint and key, and for roles that run on Claude a gateway whose model
 catalog cannot be read or does not list their model, are refused, except by ``conc-sweep``, which calls no LLM; the
 Recipe KB that PRELUDE reads warm-start leads from and CLOSE writes the final recipe back to is the KB Store's when
 ``KB_STORE_URL`` and ``KB_STORE_TOKEN`` are both set, one alone being refused, and without them the local one in
@@ -137,7 +135,14 @@ another run over it holds its lock file.
 the deadline moved by the time it was down and by those N hours. It logs the deadline it resumes up to, with a warning when that leaves
 EXPLORE no time. It is refused, holds the lock and archives as ``final-only`` does, and is refused too as
 :func:`resumable_run` says. Either, and ``conc-sweep SESSION_DIR``, is refused, exit 1, before it tests anything, when
-the image pinned now is not the one the session's root was committed on.
+the image pinned now is not the one the session's root was committed on, or when a session of the operator's own
+checkout lacks the snapshot of it it took as it started.
+
+``enablement`` runs no session: it takes ``run``'s workload and base launch options, ``--max-hours`` and ``--out DIR``,
+tries the combo's baseline on this machine's cards, repairs it one round at a time when it does not pass
+(:mod:`~hyperloom_multibranch.enablement`), and leaves ``DIR/handover``. It exits 0 when the combo is enabled and
+:data:`EXIT_FAILED` when it is not; any other option of ``run`` is a usage error, and a ``DIR`` another run holds is
+:data:`EXIT_BUSY`.
 """
 
 from __future__ import annotations
@@ -148,6 +153,7 @@ import contextlib
 import io
 import logging
 import os
+import shutil
 import sys
 from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, replace
@@ -162,25 +168,27 @@ from hyperloom_common.shared_storage import open_shared_append
 from hyperloom.hosted.campaign import FLOW_CONC_SWEEP, MEASUREMENT_LOCAL, CampaignSpec
 from hyperloom.hosted.host_info import HostGroup, HostInfo, take_host_info
 from hyperloom.hosted.toolbox_inputs import ToolboxInputsError
-from hyperloom.inference_optimizer.session.paths import workspace_root
+from hyperloom.common.workspace import workspace_root
 from hyperloom.measure.pins import PinnedImage
 from hyperloom.measure.runner.cache_build import CacheBuildError
-from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeClient
+from hyperloom.recipe_kb.client import RemoteRecipeClient
 from hyperloom_multibranch.cli_options import (
     CONC_SWEEP_COMMAND,
+    ENABLEMENT_COMMAND,
     ENCODING,
     FINAL_ONLY_COMMAND,
     HOSTED_COMMAND,
     HOSTED_MEASUREMENT,
     PROG,
     build_parser,
+    enablement_settings,
     refuse_options_beside_resume,
     settings_from,
 )
 from hyperloom_multibranch.scheduling.close import SessionBusy
 from hyperloom_multibranch.rulegate.critic import CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS, LlmCritic
 from hyperloom_multibranch.scheduling.clock import Clock
-from hyperloom.orchestrator.conc_sweep.report import SETTLED
+from hyperloom_multibranch.scheduling.conc_sweep.report import SETTLED
 from hyperloom_multibranch.scheduling.final import FrozenBaseUnusable, sweep_plan, write_skipped
 from hyperloom_multibranch.scheduling.hosted_peers import PinnedToolboxInputs, load_hosted_peers, local_grant_peers
 from hyperloom_multibranch.scheduling.hosted_run import (
@@ -211,6 +219,7 @@ from hyperloom_multibranch.scheduling.hosted_run import (
     take_over_swept_session,
     write_final_exit,
 )
+from hyperloom_multibranch.inspector import cli as inspector_cli
 from hyperloom_multibranch.scheduling import review
 from hyperloom_multibranch.scheduling.layout import SessionLayout, create_session
 from hyperloom_multibranch.scheduling.lifecycle import Session
@@ -230,11 +239,17 @@ from hyperloom_multibranch.scheduling.processes import ProcessRegistry, adopting
 from hyperloom_multibranch.scheduling.resumption import (
     PersistedRun,
     ResumeDeadline,
+    manifest_of_run,
     persisted_run,
     resumable_run,
     resume_deadline,
 )
-from hyperloom_multibranch.scheduling.session_image import pin_local_image, record_stack
+from hyperloom_multibranch.scheduling.session_image import (
+    hold_user_tree,
+    pin_local_image,
+    record_stack,
+    take_user_tree,
+)
 from hyperloom_multibranch.scheduling.session_environment import (
     EnvironmentIncomplete,
     hosted_runner_cache,
@@ -296,7 +311,7 @@ SessionAnnouncer = Callable[[SessionLayout, Workload], None]
 
 def announce_session(layout: SessionLayout, workload: Workload, launch_info_file: Path | None = None) -> None:
     """Tell the launcher that started this process detached which session it serves: the session directory on one
-    stdout line, then the launch line ``hyperloom optimize`` prints too, its keys written to ``launch_info_file`` when
+    stdout line, then the ``HYPERLOOM_LAUNCH`` line, its keys written to ``launch_info_file`` when
     one is given. ``run_log`` names the scheduler's own log, and ``manifest`` a file a new session has yet to write."""
 
     print(layout.root, flush=True)
@@ -354,7 +369,7 @@ async def _run_session(
     session = Session(settings, peer_factory, host, services)
     outcome = await session.run(None if grant is None else grant.explore_cap)
     if _sweeps_after(settings, outcome):
-        with _session_lock(layout) as held:
+        with _lock_file(layout.final_only_lock) as held:
             if held:
                 end = None if grant is None else grant.tests_end_by
                 await sweep_closed(layout, settings, peer_factory, services, end)
@@ -403,7 +418,7 @@ def conc_sweep(
     """``conc-sweep SESSION_DIR``: :func:`sweep_closed` under the session's lock file, with ``announce`` called once
     it is held; 0 once the sweep settled, :data:`EXIT_BUSY` when another run holds the lock."""
 
-    with _session_lock(layout) as held:
+    with _lock_file(layout.final_only_lock) as held:
         if not held:
             return EXIT_BUSY
         announce(layout, settings.workload)
@@ -458,7 +473,7 @@ def _over_session(
     """Run ``leg`` over the session directory ``persisted`` was read from, holding the session's lock file while it
     works; a second run over the same directory is refused rather than left to write over the first one's report."""
 
-    with _session_lock(persisted.layout) as held:
+    with _lock_file(persisted.layout.final_only_lock) as held:
         if not held:
             return EXIT_BUSY
         announce(persisted.layout, persisted.settings.workload)
@@ -467,10 +482,9 @@ def _over_session(
 
 
 @contextlib.contextmanager
-def _session_lock(layout: SessionLayout) -> Iterator[bool]:
-    """Hold the session's lock file for the block, yielding whether it was free; a held one is named on stderr."""
+def _lock_file(lock: Path) -> Iterator[bool]:
+    """Hold the lock file ``lock`` for the block, yielding whether it was free; a held one is named on stderr."""
 
-    lock = layout.final_only_lock
     try:
         holder = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError:
@@ -756,20 +770,76 @@ def _announce_new(
     announce: SessionAnnouncer, pinned: PinnedImage | None, layout: SessionLayout, workload: Workload
 ) -> None:
     """``announce`` a new session, once the stack a session measured on this machine's cards runs on is recorded in
-    it."""
+    it: for the operator's own checkout, a stack pinned only now, on the snapshot of the checkout taken first. A new
+    session whose snapshot or pin fails leaves no directory behind."""
 
+    if workload.operator is not None:
+        try:
+            take_user_tree(layout, workload.operator, workload.framework)
+            pinned = pin_local_image(workload.framework, None)
+        except BaseException:
+            shutil.rmtree(layout.root, ignore_errors=True)
+            raise
     if pinned is not None:
         record_stack(layout, pinned)
     announce(layout, workload)
 
 
+def _local_image(workload: Workload, taken_up: SessionLayout | None) -> PinnedImage | None:
+    """The image a session measured on this machine's cards runs on, pinned now (``taken_up`` is the session taken up
+    again, ``None`` for a new one); ``None`` for a new session of the operator's own checkout, whose stack is pinned
+    once its snapshot is taken (:func:`_announce_new`). One taken up again first names the snapshot it took."""
+
+    if workload.operator is not None:
+        if taken_up is None:
+            return None
+        hold_user_tree(taken_up.toolbox)
+    return pin_local_image(workload.framework, taken_up)
+
+
+def _enablement(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    """Run ``enablement`` on ``args``: exit code 2 for a usage error, :data:`EXIT_FAILED` when this machine cannot run
+    it or the combo is left not enabled, :data:`EXIT_BUSY` when another run holds its directory."""
+
+    from hyperloom_multibranch.enablement import command
+
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format=LOG_FORMAT)
+    try:
+        load_operator_env()
+        ready = command.prepared(enablement_settings(args))
+    except ValueError as exc:
+        parser.error(str(exc))
+    except (EnvironmentIncomplete, PeersUnavailable) as exc:
+        return _no_enablement(exc)
+    ready.out.mkdir(parents=True, exist_ok=True)
+    with _lock_file(ready.out / command.LOCK_FILE) as held:
+        if not held:
+            return EXIT_BUSY
+        try:
+            return command.run(ready, args.launch_info_file)
+        except (EnvironmentIncomplete, PeersUnavailable) as exc:
+            return _no_enablement(exc)
+
+
+def _no_enablement(exc: Exception) -> int:
+    print(f"{PROG}: cannot run an enablement, {exc}", file=sys.stderr)
+    return EXIT_FAILED
+
+
+#: The commands that run no session on the options of ``run``, each on the parsed command line and its parser.
+_OTHER_COMMANDS: dict[str, Callable[[argparse.Namespace, argparse.ArgumentParser], int]] = {
+    HOSTED_COMMAND: lambda args, parser: hosted_run(),
+    "review": lambda args, parser: review.main(args),
+    inspector_cli.COMMAND: lambda args, parser: inspector_cli.main(args),
+    ENABLEMENT_COMMAND: _enablement,
+}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.command == HOSTED_COMMAND:
-        return hosted_run()
-    if args.command == "review":
-        return review.main(args)
+    if args.command in _OTHER_COMMANDS:
+        return _OTHER_COMMANDS[args.command](args, parser)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format=LOG_FORMAT)
     persisted = grant = swept = pinned = None
     try:
@@ -777,7 +847,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == CONC_SWEEP_COMMAND:
             swept = SessionLayout(args.session_dir)
             settings = _with_sweep_options(
-                read_manifest(swept.manifest).settings, args.conc_sweep_concs, args.conc_sweep_parallel
+                manifest_of_run(swept).settings, args.conc_sweep_concs, args.conc_sweep_parallel
             )
         elif args.command == FINAL_ONLY_COMMAND:
             persisted = persisted_run(args.session_dir)
@@ -807,7 +877,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         taken_up = swept if persisted is None else persisted.layout
         if grant is None:
-            pinned = pin_local_image(settings.workload.framework, taken_up)
+            pinned = _local_image(settings.workload, taken_up)
             name_local_storage(os.environ, workspace_root(), taken_up)
         if swept is not None:
             ready = ready_session(settings.workload, load_peers, recipe_kb=_swept_recipe_kb)

@@ -22,7 +22,7 @@ from hyperloom.common.codex_session import (
     DEFAULT_CODEX_SANDBOX_MODE,
 )
 from hyperloom.orchestrator.actions.executors import _kernel_agent_tool as tool
-from hyperloom.inference_optimizer.framework_paths import resolve_known_source_prefixes
+from hyperloom.frameworks.framework_paths import resolve_known_source_prefixes
 from hyperloom.orchestrator.kernel import request_handlers as krh
 from hyperloom.orchestrator.kernel import lane_budget
 from hyperloom_common.llm.llm_config import (
@@ -39,7 +39,11 @@ from hyperloom.orchestrator.kernel import _forge_shapes as forge_shapes
 from hyperloom.orchestrator.kernel import serving_log_evidence as serving_log_evidence
 from hyperloom.orchestrator.kernel import _shape_capture as shape_capture
 from hyperloom.orchestrator.kernel import _untuned_gemm_csv as untuned_gemm_csv
-from hyperloom.rounds.workload.workload_envs import LaunchLayer
+from hyperloom.rounds.workload.workload_envs import (
+    LaunchLayer,
+    MaterializeOptions,
+    WorkloadShape,
+)
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD, publish_card
 
 
@@ -144,10 +148,10 @@ class TestForgeGemmHelperCoverage:
         assert forge_gemm_probe._resolve_forge_precision_and_quant(state) == ("fp4", "fp4")
 
     def test_resolve_forge_precision_per_token_from_the_base_env(self, tmp_path, monkeypatch):
-        from hyperloom.orchestrator.state import base_launch
+        from hyperloom.launch import session_base
 
-        base = base_launch.ServerBase(env={"SGLANG_USE_AITER_FP8_PER_TOKEN": "true"})
-        monkeypatch.setattr(base_launch, "session_server_base", lambda: base)
+        base = session_base.ServerBase(env={"SGLANG_USE_AITER_FP8_PER_TOKEN": "true"})
+        monkeypatch.setattr(session_base, "session_server_base", lambda: base)
         state = SharedState(precision="bf16")
         state.current_best = {"extra_server_args": "--quantization fp8", "extra_envs": {}}
 
@@ -1991,6 +1995,7 @@ class TestRunGemmTuningHandler:
             base,
             tmp_path / "materialized",
             launch=LaunchLayer(extra_envs=task.params["extra_envs"], unset_envs=task.params["unset_envs"]),
+            options=MaterializeOptions(shape=WorkloadShape()),
         )
         envs = yaml.safe_load(materialized.read_text())["benchmark"]["envs"]
         assert envs["PYTORCH_TUNABLEOP_ENABLED"] == "1"

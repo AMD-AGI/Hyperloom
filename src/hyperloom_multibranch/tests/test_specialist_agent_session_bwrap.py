@@ -15,8 +15,8 @@ import pytest
 
 from hyperloom.common.agent_isolation import BwrapIsolation
 from hyperloom.contracts.recipe import ComponentPatches, LaunchConfig, Recipe
-from hyperloom.orchestrator.specialists import launch_env
-from hyperloom.orchestrator.specialists.agent_runner import LocalAgentRunner
+from hyperloom.agent_runtime import launch_env
+from hyperloom.agent_runtime.agent_runner import LocalAgentRunner
 from hyperloom_common.tests._bwrap_host import usable_bwrap
 from hyperloom_multibranch.contracts.lifecycle import BranchTask
 from hyperloom_multibranch.contracts.toolbox import SpecialistGrant

@@ -4,11 +4,12 @@
 #
 # Runs ONE pre-release validation leg inside an environment that already IS the
 # leg's isolated, single-GPU container (whoever scheduled it chose the image and
-# the GPU). From the leg id alone it derives the scenario, backend, duration and
-# kernel backend, installs this checkout's wheel into a per-leg workspace, writes
-# that workspace's .env, then drives the setup prompt and the demo prompt through
-# `claude --print` (resuming one session, nudging a turn that ended early) and
-# waits for the optimizer's state.json to reach a terminal stop_reason.
+# the GPU). From the leg id alone it derives the scenario, backend and duration,
+# installs this checkout's wheel into a per-leg workspace, writes that workspace's
+# .env, then drives the setup prompt and the demo prompt through `claude --print`
+# (resuming one session, nudging a turn that ended early). The demo launches a
+# `hyperloom run` session that writes the workspace's launch-info.json; the runner
+# judges the session that file names by its MB-reports/MB-report.json.
 #
 # HYPERLOOM_RUN_MODE is always baremetal here: a `docker-*` leg means "the
 # framework image is the container", not docker-in-docker.
@@ -17,27 +18,24 @@
 #   run-leg.sh <leg-id>              run the leg; exit 0 = pass, 1 = fail, 2 = bad input
 #   run-leg.sh --resolve <leg-id>    print what the leg resolves to and exit; needs no env
 #
-# Leg id: (baremetal|docker)-(sglang|vllm|atom)[-forge]-(3h|12h). The 3h legs run
-# Qwen3-8B (bf16, --no-kernel), the 12h legs Qwen3-14B-FP8; -forge selects the
-# KernelForge kernel backend. Combinations without a prompt (e.g. a -forge 3h leg)
-# are rejected by --resolve.
+# Leg id: (baremetal|docker)-(sglang|vllm|atom)-12h. Every leg runs Qwen3-14B-FP8 (fp8)
+# for 12 hours.
 #
 # Required env (no defaults: every location, model, endpoint and credential comes
 # from the caller):
 #   CI_VERSION          unique id of this attempt; keys the workspace and the claude
 #                       session, so a new attempt never resumes an old conversation
 #   LEG_WORK_DIR        writable root; the leg workspace is LEG_WORK_DIR/CI_VERSION/<leg>
-#   USER_DATA_PATH      Hyperloom session root (written to .env unchanged). With
-#                       CLAW_SESSION_ID set it may be shared with other runs: the runner
-#                       judges only a <model>/<ts> session whose manifest.json names that
-#                       id. Without it the root must be exclusive to this leg, since the
-#                       runner then judges the newest state.json written under it
+#   USER_DATA_PATH      Hyperloom session root (written to .env unchanged). It may be
+#                       shared with other runs: the runner judges only the session its
+#                       launch-info.json names. Until that file exists, a write under
+#                       the root counts as this leg's progress only with CLAW_SESSION_ID unset
 #   LEG_MODEL_PATH      model directory for this leg, or
-#   LEG_MODELS_DIR      a directory holding Qwen3-8B/ and Qwen3-14B-FP8/
+#   LEG_MODELS_DIR      a directory holding Qwen3-14B-FP8/
 #   ANTHROPIC_API_KEY  ANTHROPIC_BASE_URL  CLAUDE_MODEL
 #   CLAUDE_CLI_VERSION  only when no `claude` is on PATH
 # Optional env: LEG_WHEEL (prebuilt wheel instead of building this checkout),
-#   CLAW_SESSION_ID (the optimizer records it in manifest.json; see USER_DATA_PATH),
+#   CLAW_SESSION_ID (the session records it in MB-manifest.json; see USER_DATA_PATH),
 #   HYPERLOOM_CODE_REVISION (default: this checkout's short HEAD; the installed wheel
 #   is not a checkout, and a session without a code revision is refused by consumers
 #   that key on it),
@@ -55,7 +53,7 @@
 #   LEG_DEMO_REDRIVES, LEG_DEADLINE_S.
 #
 # Every claude turn runs with CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1: a turn's
-# background shells end with the turn, so an optimize started that way dies the
+# background shells end with the turn, so a session started that way dies the
 # moment the runner moves on; with the option gone the prompts fall back to
 # `setsid nohup`. The runner logs to stdout and to its workspace's run-leg.log.
 #
@@ -71,12 +69,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 PROMPTS_DIR="$SCRIPT_DIR/prompts/pre-release"
 
-LEG_ID_RE='^(baremetal|docker)-(sglang|vllm|atom)(-forge)?-(3h|12h)$'
-# Mirrors SUCCESS_STOP_REASONS in hyperloom/inference_optimizer/breakdown/stop_reasons.py.
-CLEAN_STOP_REASONS="target_reached global_converged time_exhausted max_ticks cycle_end_done"
-# Keys copied from the caller's env into .env when set; secret ones are scrubbed on exit.
+LEG_ID_RE='^(baremetal|docker)-(sglang|vllm|atom)-12h$'
+# Mirrors COMPLETED_REASONS in hyperloom_multibranch/scheduling/stops.py.
+COMPLETED_REASONS="time_exhausted gpu_hours_exhausted llm_budget_exhausted judge_stopped finished_after_restart"
+# Keys copied from the caller's env into .env when set. The EXIT trap scrubs the
+# secret ones, and those setup writes there: the subscription token the installers
+# keep and the Experience KB token /hyperloom-setup generates.
 PASSTHROUGH_KEYS="ANTHROPIC_CUSTOM_HEADERS GEAK_CLAUDE_MODEL OPENAI_BASE_URL OPENAI_API_KEY CODEX_MODEL"
-SECRET_KEYS="ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS OPENAI_API_KEY"
+SECRET_KEYS="ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS OPENAI_API_KEY CLAUDE_CODE_OAUTH_TOKEN HYPERLOOM_KB_TOKEN"
 
 log() {
   local line; line="[run-leg $(date -u +%H:%M:%S)] $*"
@@ -86,36 +86,27 @@ log() {
 }
 die_usage() { echo "run-leg: $*" >&2; exit 2; }
 
-# Sets LEG SCENARIO BACKEND FORGE HOURS MODEL_NAME SETUP_PROMPT DEMO_PROMPT, or fails.
+# Sets LEG SCENARIO BACKEND HOURS MODEL_NAME SETUP_PROMPT DEMO_PROMPT, or fails.
 resolve_leg() {
   LEG="$1"
-  [[ "$LEG" =~ $LEG_ID_RE ]] || die_usage "invalid leg id '$LEG' (expected (baremetal|docker)-(sglang|vllm|atom)[-forge]-(3h|12h))"
+  [[ "$LEG" =~ $LEG_ID_RE ]] || die_usage "invalid leg id '$LEG' (expected (baremetal|docker)-(sglang|vllm|atom)-12h)"
   SCENARIO="${BASH_REMATCH[1]}"
   BACKEND="${BASH_REMATCH[2]}"
-  FORGE=0; [ -n "${BASH_REMATCH[3]}" ] && FORGE=1
-  HOURS="${BASH_REMATCH[4]%h}"
-  case "$HOURS" in
-    3) MODEL_NAME=Qwen3-8B ;;
-    12) MODEL_NAME=Qwen3-14B-FP8 ;;
-  esac
+  HOURS=12
+  MODEL_NAME=Qwen3-14B-FP8
   if [ "$SCENARIO" = baremetal ]; then
     SETUP_PROMPT="$PROMPTS_DIR/setup-baremetal-${BACKEND}.md"
   else
     SETUP_PROMPT="$PROMPTS_DIR/setup-image-${BACKEND}.md"
   fi
-  local suffix=""
-  if [ "$BACKEND" = atom ] && [ "$HOURS" != 3 ]; then
-    suffix="-atom"
-  fi
-  [ "$FORGE" = 1 ] && suffix="${suffix}-forge"
-  DEMO_PROMPT="$PROMPTS_DIR/demo-${HOURS}h${suffix}.md"
+  DEMO_PROMPT="$PROMPTS_DIR/demo-12h.md"
   [ -f "$SETUP_PROMPT" ] || die_usage "leg '$LEG' has no setup prompt ($SETUP_PROMPT)"
   [ -f "$DEMO_PROMPT" ] || die_usage "leg '$LEG' has no demo prompt ($DEMO_PROMPT)"
 }
 
 print_resolution() {
-  printf 'leg=%s\nscenario=%s\nbackend=%s\nforge=%s\nhours=%s\nmodel=%s\nsetup_prompt=%s\ndemo_prompt=%s\n' \
-    "$LEG" "$SCENARIO" "$BACKEND" "$FORGE" "$HOURS" "$MODEL_NAME" \
+  printf 'leg=%s\nscenario=%s\nbackend=%s\nhours=%s\nmodel=%s\nsetup_prompt=%s\ndemo_prompt=%s\n' \
+    "$LEG" "$SCENARIO" "$BACKEND" "$HOURS" "$MODEL_NAME" \
     "${SETUP_PROMPT#"$SRC_DIR"/}" "${DEMO_PROMPT#"$SRC_DIR"/}"
 }
 
@@ -134,29 +125,62 @@ require_env() {
   [ -f "$MODEL_PATH/config.json" ] || die_usage "no config.json under the model path $MODEL_PATH"
 }
 
-# Prints the key's value, or the default when it is missing, null, false or the file
-# is unreadable. python3, not jq: some framework images cannot install jq.
-state_field() {
-  python3 - "$1" "$2" "$3" 2>/dev/null <<'PY'
+# The launched session's pid and directory, one per line, from the launch-info file
+# the demo prompt has `hyperloom run` write; nothing until it is there and whole.
+# python3, not jq: some framework images cannot install jq.
+launched_session() {
+  python3 - "$LAUNCH_INFO" 2>/dev/null <<'PY' || true
 import json, sys
 
-path, key, default = sys.argv[1:4]
 try:
-    with open(path) as fh:
-        value = json.load(fh).get(key)
-except Exception:
-    value = None
-if value is None or value is False or value == "":
-    print(default)
-elif value is True:
-    print("true")
-else:
-    print(value)
+    with open(sys.argv[1]) as fh:
+        info = json.load(fh)
+except (OSError, ValueError):
+    sys.exit(0)
+print(info["pid"])
+print(info["session_dir"])
 PY
 }
 
-is_clean_stop_reason() {
-  case " $CLEAN_STOP_REASONS " in *" $1 "*) return 0 ;; *) return 1 ;; esac
+# "PASS stop_reason=..." or "FAIL <why>" for the session in $1 run by pid $2; nothing
+# while it still runs. The report decides before the process does: a session writes
+# its report at CLOSE, before its process exits. PASS restates the ran-its-course case
+# of session_status in hyperloom_multibranch/scheduling/stops.py, as
+# a runner judging another process's files has no exit code to read. A mapped or
+# review_rejected session fails here: no leg passes --stop-after-map or
+# --autonomous-agent, so a leg that ends that way is broken.
+session_verdict() {
+  python3 - "$1" "$2" "$COMPLETED_REASONS" 2>/dev/null <<'PY' || true
+import json, os, sys
+
+session_dir, pid, completed = sys.argv[1], sys.argv[2], sys.argv[3].split()
+try:
+    with open(os.path.join(session_dir, "MB-reports", "MB-report.json")) as fh:
+        report = json.load(fh)
+except FileNotFoundError:
+    try:
+        with open(f"/proc/{pid}/stat") as fh:
+            # A zombie keeps its /proc entry, and a container's PID 1 may never reap it.
+            alive = fh.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        alive = False
+    if not alive:
+        print(f"FAIL session process {pid} is gone and left no MB-report.json: killed before CLOSE")
+    sys.exit(0)
+stop_reason, final, error = report["stop_reason"], report["final"], " ".join(report["error"].split())
+failed = []
+if stop_reason not in completed:
+    failed.append("the session did not run its course")
+if final is None:
+    failed.append("FINAL did not run")
+elif final["chosen"] is None:
+    failed.append("FINAL chose no commit")
+if error:
+    failed.append(f"error={error}")
+if not report["stop"]["clean"]:
+    failed.append("stop.clean is false")
+print(f"FAIL stop_reason={stop_reason}: {'; '.join(failed)}" if failed else f"PASS stop_reason={stop_reason}")
+PY
 }
 
 # Deterministic UUID from (leg, attempt): version nibble 4, variant nibble 8.
@@ -165,38 +189,16 @@ leg_session_uuid() {
   printf '%s-%s-4%s-8%s-%s' "${h:0:8}" "${h:8:4}" "${h:12:3}" "${h:15:3}" "${h:18:12}"
 }
 
-# This attempt's sessions. With CLAW_SESSION_ID set: the <model>/<ts> dirs under
-# USER_DATA_PATH whose manifest.json names it and was written since $1 (stat
-# first, so a shared root costs one stat per session). Without it: the whole
-# root, which the caller then keeps exclusive to this leg.
-own_session_dirs() {
-  if [ -z "${CLAW_SESSION_ID:-}" ]; then echo "$USER_DATA_PATH"; return 0; fi
-  python3 - "$USER_DATA_PATH" "$CLAW_SESSION_ID" "$1" 2>/dev/null <<'PY' || true
-import glob, json, os, sys
-
-root, claw, since = sys.argv[1], sys.argv[2].strip(), float(sys.argv[3])
-for manifest in sorted(glob.glob(os.path.join(glob.escape(root), "*", "*", "manifest.json"))):
-    try:
-        if os.stat(manifest).st_mtime < since:
-            continue
-        with open(manifest) as fh:
-            owner = json.load(fh).get("claw_session_id")
-    except Exception:
-        continue
-    if str(owner or "").strip() == claw:
-        print(os.path.dirname(manifest))
-PY
-}
-
-# Seconds since the newest file under the workspace or this attempt's sessions
-# was written, floored at $2 so a previous attempt's files never count as
-# progress. Another run's writes under a shared root are not this leg's progress.
+# Seconds since the newest file under the workspace, and under USER_DATA_PATH with
+# CLAW_SESSION_ID unset, was written, floored at $1 so a previous attempt's files
+# never count as progress. Another run's writes under a shared root are not this
+# leg's progress.
 leg_idle_s() {
-  local since="$1" now="$2" last dirs=()
-  mapfile -t dirs < <(own_session_dirs "$LEG_T0")
+  local since="$1" now="$2" last dirs=("$ROOT")
+  if [ -z "${CLAW_SESSION_ID:-}" ]; then dirs+=("$USER_DATA_PATH"); fi
   # awk reads all input: `sort | head` would SIGPIPE on a large tree and, under
   # pipefail, end the runner.
-  last="$(find "$ROOT" ${dirs[@]+"${dirs[@]}"} -type f -printf '%T@\n' 2>/dev/null \
+  last="$(find "${dirs[@]}" -type f -printf '%T@\n' 2>/dev/null \
           | awk '$1 > m { m = $1 } END { if (m) printf "%d\n", m }' || true)"
   if [ -n "$last" ] && [ "$last" -ge "$since" ] 2>/dev/null; then since="$last"; fi
   echo $(( now - since ))
@@ -254,8 +256,6 @@ write_dotenv() {
       echo "HYPERLOOM_RUN_MODE=baremetal"
       echo "FRAMEWORK=${BACKEND}"
       echo "MODEL_PATH=${MODEL_PATH}"
-      [ "$FORGE" = 1 ] && echo "KERNEL_OPT_BACKEND_ORDER=forge"
-      true
     } > "$ENV_FILE"
   )
 }
@@ -272,14 +272,14 @@ AGENT_ENV=()
 
 agent_turn() {
   # No background tasks: a turn's background shell is torn down with the turn, and
-  # the demo prompt then launches optimize with `setsid nohup` instead. CLAW_SESSION_ID
-  # stays in the env: the optimizer writes it into the session's manifest.json.
+  # the demo prompt then launches the session with `setsid nohup` instead.
+  # CLAW_SESSION_ID stays in the env: the session writes it into its MB-manifest.json.
   env ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 \
     claude --print --dangerously-skip-permissions "$@" >>"$AGENT_LOG" 2>&1
 }
 
 SETUP_RESUME_NUDGE='Your previous turn ended before setup finished. Do NOT restart anything that is already running. Check on the install you launched: if it is still in progress, keep monitoring it and only answer once it has finished. Once it has finished successfully, complete any remaining setup steps and then reply with exactly the completion line the setup instructions asked for. If it has failed, report the failure.'
-DEMO_RESUME_NUDGE='Your previous turn ended without leaving a running optimize behind, and nothing has been written under the workspace since, so the work is not progressing. Do NOT fabricate a result. Finish the launch in THIS turn: complete the install if it is still needed, start optimize detached with setsid nohup so it survives the end of this turn, then confirm the nested session run dir and its state.json exist and report their paths.'
+DEMO_RESUME_NUDGE='Your previous turn ended without leaving a running hyperloom run session behind, and nothing has been written under the workspace since, so the work is not progressing. Do NOT fabricate a result. First, if "$REPO_ROOT/run_env.sh" exists, run the hyperloom-run Health check with RUN_ENV set to that file: if it prints starting=true, the session is still starting, so do NOT launch again; wait and run the Health check again until it names the pid. Otherwise finish the launch in THIS turn: complete the install if it is still needed, start hyperloom run detached with setsid nohup, RUN_ENV="$REPO_ROOT/run_env.sh" and --launch-info-file "$REPO_ROOT/launch-info.json" so it survives the end of this turn, then confirm that file exists, the session_dir it names exists and its pid is alive, and report them.'
 
 # Setup: resume one session until it prints the completion line, bounded by an
 # overall deadline, a no-progress window and a turn count.
@@ -324,24 +324,13 @@ use_setup_venv() {
   log "demo uses setup's interpreter $venv/bin/python3"
 }
 
-# Newest state.json written by this attempt in one of its sessions, as its dir.
-find_session_dir() {
-  local dirs=() depth=(-mindepth 2)
-  mapfile -t dirs < <(own_session_dirs "$LEG_T0")
-  [ "${#dirs[@]}" -gt 0 ] || return 0
-  # An owned session dir holds its state.json directly.
-  [ -n "${CLAW_SESSION_ID:-}" ] && depth=(-maxdepth 1)
-  find "${dirs[@]}" "${depth[@]}" -type f -name state.json -newermt "@$LEG_T0" -printf '%T@ %h\n' 2>/dev/null \
-    | sort -rn | awk 'NR == 1 { sub(/^[^ ]+ /, ""); print }' || true
-}
-
-# Demo: one resumed turn launches optimize detached; then poll state.json until a
-# terminal stop_reason with the close sequence done. A launch that left nothing
-# running is re-driven a bounded number of times.
+# Demo: one resumed turn launches `hyperloom run` detached; then poll the session the
+# launch-info file names until session_verdict has a verdict. A launch that left
+# nothing running is re-driven a bounded number of times.
 run_demo() {
   local interval="${LEG_WAIT_INTERVAL_S:-45}" grace="${LEG_STALL_GRACE_S:-600}"
   local deadline="${LEG_DEADLINE_S:-$(( HOURS * 3600 + 3600 ))}" max_redrives="${LEG_DEMO_REDRIVES:-5}"
-  local start now elapsed grace_ts sdir="" state stop close redrives=0
+  local start now elapsed grace_ts pid="" sdir="" verdict redrives=0 launched=()
   log "demo ${HOURS}h turn (resuming $SESSION_UUID)"
   if ! agent_turn --resume "$SESSION_UUID" < "$DEMO_PROMPT"; then
     log "WARN: could not resume $SESSION_UUID for the demo; running it standalone"
@@ -351,15 +340,16 @@ run_demo() {
   while :; do
     now="$(date +%s)"; elapsed=$(( now - start ))
     if [ -z "$sdir" ]; then
-      sdir="$(find_session_dir)"
-      if [ -n "$sdir" ]; then
-        log "session dir: $sdir"
+      mapfile -t launched < <(launched_session)
+      if [ "${#launched[@]}" -eq 2 ]; then
+        pid="${launched[0]}"; sdir="${launched[1]}"
+        log "session dir: $sdir (pid $pid)"
       elif [ "$(leg_idle_s "$grace_ts" "$now")" -ge "$grace" ]; then
         if [ "$redrives" -ge "$max_redrives" ]; then
-          log "ERROR: no state.json after $redrives demo re-drive(s)"; return 1
+          log "ERROR: no launch-info.json after $redrives demo re-drive(s)"; return 1
         fi
         redrives=$(( redrives + 1 ))
-        log "WARN: no state.json and no progress; re-driving the launch ($redrives/$max_redrives)"
+        log "WARN: no launch-info.json and no progress; re-driving the launch ($redrives/$max_redrives)"
         if ! printf '%s\n' "$DEMO_RESUME_NUDGE" | agent_turn --resume "$SESSION_UUID"; then
           agent_turn < "$DEMO_PROMPT" || true
         fi
@@ -368,17 +358,14 @@ run_demo() {
       fi
     fi
     if [ -n "$sdir" ]; then
-      state="$sdir/state.json"
-      stop="$(state_field "$state" stop_reason "")"
-      close="$(state_field "$state" close_sequence_done false)"
-      # Only a recorded stop_reason decides: a baseline_failed run also writes final.json.
-      if [ -n "$stop" ] && [ "$close" = true ]; then
-        if is_clean_stop_reason "$stop"; then log "PASS: stop_reason=$stop after ${elapsed}s"; return 0; fi
-        log "FAIL: stop_reason=$stop is not a clean terminal exit"; return 1
-      fi
+      verdict="$(session_verdict "$sdir" "$pid")"
+      case "$verdict" in
+        PASS*) log "PASS: ${verdict#PASS } after ${elapsed}s"; return 0 ;;
+        FAIL*) log "FAIL: ${verdict#FAIL }"; return 1 ;;
+      esac
     fi
     if [ "$elapsed" -ge "$deadline" ]; then
-      log "ERROR: no terminal stop_reason within ${deadline}s (session dir: ${sdir:-none})"; return 1
+      log "ERROR: no MB-report.json within ${deadline}s (session dir: ${sdir:-none})"; return 1
     fi
     sleep "$interval"
   done
@@ -405,6 +392,8 @@ main() {
     flock -n 9 || { log "ERROR: another run-leg.sh holds $ROOT"; exit 2; }
   fi
   ENV_FILE="$ROOT/.env"
+  # The demo prompt has `hyperloom run` write it, as $REPO_ROOT/launch-info.json.
+  LAUNCH_INFO="$ROOT/launch-info.json"
   AGENT_LOG="$ROOT/agent.log"
   RUN_LOG="$ROOT/run-leg.log"
   # The leg's own Experience KB: a shared session root would otherwise put every
@@ -415,7 +404,7 @@ main() {
   trap scrub_dotenv EXIT
 
   if [ -n "${LEG_PATH_PREFIX:-}" ]; then export PATH="${LEG_PATH_PREFIX}:${PATH}"; fi
-  log "leg=$LEG scenario=$SCENARIO backend=$BACKEND forge=$FORGE hours=$HOURS model=$MODEL_PATH"
+  log "leg=$LEG scenario=$SCENARIO backend=$BACKEND hours=$HOURS model=$MODEL_PATH"
   log "workspace=$ROOT user_data_path=$USER_DATA_PATH claw_session=$([ -n "${CLAW_SESSION_ID:-}" ] && echo set || echo unset) hf_token=$([ -n "${HF_TOKEN:-}" ] && echo set || echo unset)"
   log "python3=$(command -v python3 || echo none)$([ -n "${LEG_PATH_PREFIX:-}" ] && echo " path_prefix=$LEG_PATH_PREFIX")"
   log "setup_prompt=${SETUP_PROMPT#"$SRC_DIR"/} demo_prompt=${DEMO_PROMPT#"$SRC_DIR"/}"
@@ -424,7 +413,7 @@ main() {
   install_hyperloom
   write_dotenv
 
-  # The optimizer records its code revision from the checkout it runs from, and the
+  # The session records its code revision from the checkout it runs from, and the
   # wheel installed into the workspace is not one.
   if [ -z "${HYPERLOOM_CODE_REVISION:-}" ]; then
     HYPERLOOM_CODE_REVISION="$(git -C "$SRC_DIR" rev-parse --short HEAD 2>/dev/null || true)"
@@ -441,6 +430,9 @@ main() {
   export IS_SANDBOX=1 REPO_ROOT="$ROOT" PYTHONPATH="$ROOT:${PYTHONPATH:-}"
   cd "$ROOT"
 
+  # A rerun of the same attempt reuses the workspace: an earlier launch's file must
+  # not name the session this one is judged by.
+  rm -f "$LAUNCH_INFO"
   run_setup || exit 1
   use_setup_venv
   run_demo || exit 1

@@ -23,8 +23,10 @@ from hyperloom.rounds.workload.workload_envs import (
     BenchmarkTarget,
     LaunchLayer,
     materialize_config_with_envs,
+    MaterializeOptions,
+    WorkloadShape,
 )
-from hyperloom.orchestrator.state.tests._session_base import freeze_base
+from hyperloom.launch.tests._session_base import freeze_base
 from inference_suite import LaunchQuery, SourceSnapshot, resolve_base
 from inference_suite.argv import argv_flag_occurrences, canonical_flag_name, normalize_argv
 from inference_suite.compose import READY_TIMEOUT_SEC, RoundFacts, compose
@@ -246,7 +248,12 @@ def test_a_prompt_dataset_the_operator_exports_reaches_the_materialized_point(tm
     monkeypatch.setenv("DATASET_PATH", "/data/prompts.jsonl")
     source = tmp_path / "recipe.yaml"
     source.write_text(yaml.safe_dump(_point("sglang")), encoding="utf-8")
-    point = materialize_config_with_envs(source, tmp_path / "point", target=BenchmarkTarget(model_path=_MODEL))
+    point = materialize_config_with_envs(
+        source,
+        tmp_path / "point",
+        target=BenchmarkTarget(model_path=_MODEL),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
 
     config = suite_config(yaml.safe_load(point.read_text(encoding="utf-8")), base, _settings())
     assert config.fixed.dataset == PromptDataset("/data/prompts.jsonl")
@@ -557,6 +564,17 @@ def test_a_point_that_drops_a_base_flag_launches_without_it(tmp_path, monkeypatc
     assert (gone in flags, kept in flags) == (False, True)
 
 
+def test_a_point_that_drops_a_short_base_flag_keeps_the_one_spelled_in_the_other_case() -> None:
+    base = _base("sglang")
+    base = replace(base, args=(*base.args, "-c", "8192", "-C", "ff"))
+    point = _seeded(_point("sglang"), replace(base, args=base.args[:-2]))
+
+    config = suite_config(point, base, _settings())
+
+    assert config.server.user.args_remove == ("-C",)
+    assert "-c" in _launch(config, base).argv and "-C" not in _launch(config, base).argv
+
+
 def test_a_point_that_unsets_a_base_variable_launches_without_it(tmp_path, monkeypatch) -> None:
     launch = _materialized_launch(tmp_path, monkeypatch, LaunchLayer(unset_envs=["SGLANG_USE_AITER"]))
 
@@ -577,7 +595,12 @@ def test_a_point_of_a_session_whose_base_occupies_more_cards_than_its_tp_is_pinn
     source = tmp_path / "recipe.yaml"
     source.write_text(yaml.safe_dump(recipe), encoding="utf-8")
 
-    point = materialize_config_with_envs(source, tmp_path / "point", target=BenchmarkTarget(model_path=_MODEL))
+    point = materialize_config_with_envs(
+        source,
+        tmp_path / "point",
+        target=BenchmarkTarget(model_path=_MODEL),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
     envs = yaml.safe_load(point.read_text(encoding="utf-8"))["benchmark"]["envs"]
 
     assert (envs["TP"], envs["ROCR_VISIBLE_DEVICES"]) == (2, "0,1,2,3")
@@ -595,6 +618,10 @@ def _materialized_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layer:
     source = tmp_path / "recipe.yaml"
     source.write_text(yaml.safe_dump(recipe), encoding="utf-8")
     point = materialize_config_with_envs(
-        source, tmp_path / "point", launch=layer, target=BenchmarkTarget(model_path=_MODEL)
+        source,
+        tmp_path / "point",
+        launch=layer,
+        target=BenchmarkTarget(model_path=_MODEL),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     return _launch(suite_config(yaml.safe_load(point.read_text(encoding="utf-8")), base, _settings()), base)

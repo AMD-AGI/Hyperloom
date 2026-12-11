@@ -371,7 +371,7 @@ def parse_eval_results(
     """Extract the accuracy score from a workspace's eval output; AgentX reads its slot's accuracy round instead."""
     workspace = Path(workspace)
 
-    from hyperloom.inference_optimizer import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     scriptable = framework_registry.is_scriptable(framework)
 

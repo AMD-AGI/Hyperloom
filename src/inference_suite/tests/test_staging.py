@@ -58,7 +58,7 @@ from hyperloom.measure.runner.cache_layout import LockPin, lock_file, parse_lock
 
 _CLIENT = "infx/bench_serving/benchmark_serving.py"
 _CLIENT_TEXT = "print('client')\n"
-_INSTALL_SH = Path(__file__).resolve().parents[2] / "hyperloom" / "inference_optimizer" / "assets" / "install.sh"
+_INSTALL_SH = Path(__file__).resolve().parents[2] / "hyperloom" / "host_setup" / "assets" / "install.sh"
 _SRC = Path(__file__).resolve().parents[2]
 _SUITE_INSTALL_SH = _SRC / "inference_suite" / "install.sh"
 _SHA = "a" * 64

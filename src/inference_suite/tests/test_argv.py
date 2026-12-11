@@ -352,6 +352,11 @@ def test_a_pin_break_reads_as_one_line_naming_the_pin_and_the_change():
     )
 
 
+def test_a_flag_is_keyed_with_the_case_it_is_written_in():
+    """No engine reads ``--Port`` as its ``--port``."""
+    assert flag_occurrences("--Port 1 --port 2") == [("Port", "1"), ("port", "2")]
+
+
 def test_aliases_resolve_to_the_last_spelling():
     occurrences = flag_occurrences("--tp 4 --tensor-parallel-size 8")
     assert last_alias_value(occurrences, frozenset({"tp", "tensor-parallel-size"})) == "8"

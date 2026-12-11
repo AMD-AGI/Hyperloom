@@ -1109,6 +1109,7 @@ def _facts_of(runner: RunnerSandbox, result: ResultManifest | None) -> SandboxFa
         card_occupancy=occupancy.state if occupancy else "",
         card_occupancy_reason=(occupancy.reason or "") if occupancy else "",
         card_occupancy_method=(occupancy.method or "") if occupancy else "",
+        power_settings=facts.power_settings if facts else None,
     )
 
 

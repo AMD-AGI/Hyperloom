@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.contracts.recipe import ConfigDelta, LaunchConfig, Recipe, RecipeDelta
-from hyperloom.orchestrator.actions.executors.explore_prefilter.spec_decode_golden import GoldenLookup
+from hyperloom.rounds.spec_decode_golden import GoldenLookup
 from inference_suite import SourceGolden
 from inference_suite.contracts.base_launch import GoldenCurve
 from hyperloom_multibranch.contracts.toolbox import REJECTION_CODES, RequestRejected, WorkloadKind

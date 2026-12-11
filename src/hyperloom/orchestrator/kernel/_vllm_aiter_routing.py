@@ -60,7 +60,7 @@ def _resolve_vllm_aiter_routing(
     if not evidence:
         return VllmAiterRouting()
 
-    from hyperloom.inference_optimizer.model_config_utils import summarize_model_config
+    from hyperloom.model_facts.model_config_utils import summarize_model_config
 
     summary = summarize_model_config(model_path) or {}
     if not summary:
@@ -75,7 +75,7 @@ def _resolve_vllm_aiter_routing(
     if "fused_moe" in evidence and is_moe and _aiter_ck_moe_tuner_supports(server_log, gfx):
         # Only route MoE when aiter's CK fused-MoE can actually serve this
         # checkpoint at this TP -- otherwise the tuner has no reachable target.
-        from hyperloom.inference_optimizer.model_config_utils import (
+        from hyperloom.model_facts.model_config_utils import (
             model_supports_aiter_ck_fused_moe,
         )
 

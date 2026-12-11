@@ -16,7 +16,7 @@ from typing import Any
 from hyperloom_common import gpu_card
 from hyperloom_common.checkpoint_quant import checkpoint_format
 from hyperloom_common.env import is_truthy
-from hyperloom.inference_optimizer.model_config_utils import load_model_config_dict
+from hyperloom.model_facts.model_config_utils import load_model_config_dict
 
 from . import forge_gemm_tuning
 from ._integrate_payload import _normalize_precision, _state_framework, _state_setting
@@ -127,10 +127,10 @@ def _resolve_forge_precision_and_quant(state) -> tuple[str, str]:
 
     Returns (precision, quant_type) tuple.
     """
-    from hyperloom.inference_optimizer.grid_server_args import server_arg_value
-    from hyperloom.inference_optimizer.roofline_ceiling import resolve_runtime_workload
+    from hyperloom.launch.server_args import server_arg_value
+    from hyperloom.roofline.roofline_ceiling import resolve_runtime_workload
 
-    from ..state.base_launch import session_server_base
+    from hyperloom.launch.session_base import session_server_base
 
     quant_type = "auto"
 

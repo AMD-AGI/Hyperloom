@@ -7,8 +7,8 @@
 
 import { fetchArtifacts, fetchSnapshot, postReplay, type Fetcher, type ReplayControl } from "./api";
 import { sessionNow } from "./clock";
-import { claim, emptyItems, fromSnapshot, merge, outOfSync, type StreamItems, type StreamState } from "./streams";
-import type { Artifact, Cursors, Snapshot, View } from "./types";
+import { claim, emptyItems, fromSnapshot, merge, outOfSync, type StreamState } from "./streams";
+import type { Artifact, Cursors, Snapshot, StreamItems, View } from "./types";
 
 export type Connection = "connecting" | "connected" | "reconnecting" | "closed";
 

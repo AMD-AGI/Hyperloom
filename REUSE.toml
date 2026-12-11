@@ -82,7 +82,7 @@ SPDX-License-Identifier = "MIT"
 # texts ship in THIRD_PARTY_LICENSES.txt, not LICENSES/: `reuse lint` skips gitignored files, so it would report
 # them unused.
 [[annotations]]
-path = "src/hyperloom/inspector/static/modern/**"
+path = "src/hyperloom_multibranch/inspector/static/modern/**"
 precedence = "override"
 SPDX-FileCopyrightText = [
     "2026 Advanced Micro Devices, Inc.",

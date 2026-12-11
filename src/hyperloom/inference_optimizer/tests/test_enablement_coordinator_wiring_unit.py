@@ -15,7 +15,7 @@ import pytest
 from hyperloom.common.bringup import BootObservation, Excerpt, LadderStage, TerminalFrame
 from hyperloom.common.failure_signature import FailureSignature
 from hyperloom.inference_optimizer.breakdown.stop_reasons import HOST_GPUS_UNAVAILABLE
-from hyperloom.orchestrator.bringup import observation_summary
+from hyperloom.bringup import observation_summary
 from hyperloom.orchestrator.state._shared_state.enablement_round import EnablementRound
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.state.task_registry import Task, TaskSpec, create_in_cursor
@@ -228,6 +228,15 @@ def _enqueue_self(tmp_path, **state_kw):
     coord.gpu_lanes.framework_authoring_lanes_ttl = lambda params, *, base_ttl_sec: (["research_lane"], base_ttl_sec)
     coord.dispatcher.time_budget_denial_for_action = lambda _action: None
     return coord
+
+
+def test_a_session_pins_its_source_trees_in_its_bringup_records_at_boot(tmp_path):
+    from hyperloom.bringup.trees import trees_path
+    from hyperloom.inference_optimizer.session.session_paths import bringup_dir
+
+    make_coordinator(tmp_path)
+
+    assert trees_path(bringup_dir(tmp_path)).is_file()
 
 
 def _observation_at(root: Path, name: str, stage: LadderStage, *, detail: str) -> str:
@@ -480,7 +489,7 @@ async def test_revalidation_prefers_accepted_config_over_probe(tmp_path):
 @pytest.mark.asyncio
 async def test_revalidation_carries_active_runtime(tmp_path):
     """When an active runtime is recorded, its override is included in params."""
-    from hyperloom.orchestrator.enablement.runtime.stack_actions import FrameworkRuntime
+    from hyperloom.build_runtime.stack_actions import FrameworkRuntime
 
     rt = FrameworkRuntime(bin_path="/attempt/bin", python_path="/attempt/bin/python", venv_root="/attempt/venv")
     fake = _enqueue_self(
@@ -1389,7 +1398,7 @@ async def test_rearm_records_the_rounds_disposition_on_the_executions_it_perform
     A discarded round still mutated the shared venv, so its rows stay in the
     ledger carrying the outcome the lane reported for them.
     """
-    from hyperloom.orchestrator.enablement.recipe.setup_ledger import SetupExecution, build_execution_row
+    from hyperloom.bringup.setup_ledger import SetupExecution, build_execution_row
 
     fake = _enqueue_self(tmp_path)
     await _hold_round(fake, "spec-1")

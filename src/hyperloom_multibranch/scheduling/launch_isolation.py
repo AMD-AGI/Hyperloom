@@ -8,7 +8,7 @@ credentials (:func:`~hyperloom_multibranch.scheduling.hosted_run.require_hosted_
 the path that launches it, never from a chooser that path does not call:
 
 - a specialist is started by the agent runner as
-  :func:`~hyperloom.orchestrator.specialists.launch_env.resolve_launch_isolation` chooses, the function the runner
+  :func:`~hyperloom.agent_runtime.launch_env.resolve_launch_isolation` chooses, the function the runner
   calls: as an account, under bubblewrap, unconfined, or not at all where it must be isolated and cannot be;
 - an agent or dev sandbox on this host (:class:`~hyperloom_multibranch.specialist.agent_sandbox.LocalAgentSandbox`)
   runs its commands under bubblewrap where :func:`~hyperloom.common.agent_isolation.choose_sandbox_isolation`, the
@@ -39,7 +39,7 @@ from hyperloom.common.agent_isolation import (
     isolation_required,
 )
 from hyperloom.common.env_safety import RunAsError
-from hyperloom.orchestrator.specialists.launch_env import resolve_launch_isolation
+from hyperloom.agent_runtime.launch_env import resolve_launch_isolation
 from hyperloom.sandbox.confined import local_test_isolation
 
 log = logging.getLogger(__name__)

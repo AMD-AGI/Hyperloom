@@ -4,7 +4,7 @@
 """The per-op shares of a trace digest, for the ``trace`` tool.
 
 The shares come from the table the digest names (``kernel_shares_path``: the kernels of a graded wave, the decode and
-prefill steps weighted by the time each takes, :mod:`hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix`), read from the
+prefill steps weighted by the time each takes, :mod:`hyperloom.trace_analysis.hl_trace.phase_mix`), read from the
 trace's own GPU events. A digest that wrote no table, or whose request does not name the commit the profile ran on,
 reports no shares: they are never guessed, and none come from a table the digest itself found hollow
 (``window_degraded_reason``).
@@ -20,7 +20,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix import (
+from hyperloom.trace_analysis.hl_trace.phase_mix import (
     EXCLUDED_CLAIMED_KEY,
     EXCLUDED_EVENTS_KEY,
     KERNEL_SHARES_KEY,

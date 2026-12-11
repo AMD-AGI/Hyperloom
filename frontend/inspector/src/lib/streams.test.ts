@@ -3,12 +3,14 @@
 
 import { describe, expect, it } from "vitest";
 import { claim, fromSnapshot, merge, outOfSync, type StreamState } from "./streams";
-import type { Cursors, StreamItem } from "./types";
+import type { Cursors, Decision, MetricSample, StreamItems } from "./types";
 
-const items = (...ts: number[]): StreamItem[] => ts.map((t) => ({ _t: t }));
-const times = (s: StreamState, name: "event" | "metrics" = "event") => s.items[name].map((i) => i._t);
+const decisions = (...ts: number[]): Decision[] =>
+  ts.map((t) => ({ _t: t, at: t, kind: "phase", reason: "", branch: "", detail: {} }));
+const samples = (...ts: number[]): MetricSample[] => ts.map((t) => ({ _t: t, memory: null, gpus: [] }));
+const times = (s: StreamState, name: keyof StreamItems = "decision") => s.items[name].map((i) => i._t);
 
-function merged(state: StreamState, starts: Cursors, batch: Record<string, StreamItem[]>): StreamState {
+function merged(state: StreamState, starts: Cursors, batch: Partial<StreamItems>): StreamState {
   const r = merge(state, starts, batch);
   if ("gap" in r) throw new Error("unexpected gap in " + r.gap);
   return r.state;
@@ -16,56 +18,68 @@ function merged(state: StreamState, starts: Cursors, batch: Record<string, Strea
 
 describe("stream cursors", () => {
   it("starts from the snapshot's released counts", () => {
-    const s = fromSnapshot({ event: items(1, 2) }, { event: 5 });
-    expect(s.cursors.event).toBe(5); // absolute: three older items were trimmed server-side
-    expect(s.cursors.llm_call).toBe(0);
+    const s = fromSnapshot({ decision: decisions(1, 2) }, { decision: 5 });
+    expect(s.cursors.decision).toBe(5); // absolute: three older items were trimmed server-side
+    expect(s.cursors.metrics).toBe(0);
   });
   it("claims consecutive ranges on the connection", () => {
-    const conn: Cursors = { event: 5 };
-    expect(claim(conn, { event: items(6, 7) })).toEqual({ event: 5 });
-    expect(claim(conn, { event: items(8), journal: items(9) })).toEqual({ event: 7, journal: 0 });
-    expect(conn).toEqual({ event: 8, journal: 1 });
+    const conn: Cursors = { decision: 5 };
+    expect(claim(conn, { decision: decisions(6, 7) })).toEqual({ decision: 5 });
+    expect(claim(conn, { decision: decisions(8), metrics: samples(9) })).toEqual({ decision: 7, metrics: 0 });
+    expect(conn).toEqual({ decision: 8, metrics: 1 });
   });
   it("appends a batch that continues the cursor", () => {
-    const s = merged(fromSnapshot({ event: items(1, 2) }, { event: 2 }), { event: 2 }, { event: items(3) });
+    const s = merged(
+      fromSnapshot({ decision: decisions(1, 2) }, { decision: 2 }),
+      { decision: 2 },
+      { decision: decisions(3) },
+    );
     expect(times(s)).toEqual([1, 2, 3]);
-    expect(s.cursors.event).toBe(3);
+    expect(s.cursors.decision).toBe(3);
   });
   it("skips the overlap with what the snapshot already held", () => {
-    const s = merged(fromSnapshot({ event: items(1, 2, 3) }, { event: 3 }), { event: 1 }, { event: items(2, 3, 4) });
+    const s = merged(
+      fromSnapshot({ decision: decisions(1, 2, 3) }, { decision: 3 }),
+      { decision: 1 },
+      { decision: decisions(2, 3, 4) },
+    );
     expect(times(s)).toEqual([1, 2, 3, 4]);
-    expect(s.cursors.event).toBe(4);
+    expect(s.cursors.decision).toBe(4);
   });
   it("ignores a batch that is entirely old", () => {
-    const s = fromSnapshot({ event: items(1, 2) }, { event: 2 });
-    expect(merge(s, { event: 0 }, { event: items(1) })).toEqual({ state: s });
+    const s = fromSnapshot({ decision: decisions(1, 2) }, { decision: 2 });
+    expect(merge(s, { decision: 0 }, { decision: decisions(1) })).toEqual({ state: s });
   });
   it("reports a gap when items were missed", () => {
-    const r = merge(fromSnapshot({ event: items(1) }, { event: 1 }), { event: 3 }, { event: items(4) });
-    expect(r).toEqual({ gap: "event" });
+    const r = merge(
+      fromSnapshot({ decision: decisions(1) }, { decision: 1 }),
+      { decision: 3 },
+      { decision: decisions(4) },
+    );
+    expect(r).toEqual({ gap: "decision" });
   });
   it("does not modify the input state", () => {
-    const s = fromSnapshot({ event: items(1) }, { event: 1 });
-    merged(s, { event: 1 }, { event: items(2) });
+    const s = fromSnapshot({ decision: decisions(1) }, { decision: 1 });
+    merged(s, { decision: 1 }, { decision: decisions(2) });
     expect(times(s)).toEqual([1]);
-    expect(s.cursors.event).toBe(1);
+    expect(s.cursors.decision).toBe(1);
   });
   it("trims capped streams from the head but keeps the cursor absolute", () => {
-    const many = items(...Array.from({ length: 4000 }, (_, i) => i));
-    const s = merged(fromSnapshot({ metrics: many }, { metrics: 4000 }), { metrics: 4000 }, { metrics: items(4000) });
+    const many = samples(...Array.from({ length: 4000 }, (_, i) => i));
+    const s = merged(fromSnapshot({ metrics: many }, { metrics: 4000 }), { metrics: 4000 }, { metrics: samples(4000) });
     expect(s.items.metrics.length).toBe(4000);
     expect(s.items.metrics[0]._t).toBe(1);
     expect(s.cursors.metrics).toBe(4001);
   });
-  it("ignores unknown streams", () => {
-    const batch = { future: items(1) } as Record<string, StreamItem[]>;
+  it("ignores streams this client doesn't know", () => {
+    const batch = JSON.parse('{"future": [{"_t": 1}]}') as Partial<StreamItems>;
     const s = fromSnapshot({}, {});
     expect(merge(s, {}, batch)).toEqual({ state: s });
   });
   it("detects a hello that disagrees with the client's cursors", () => {
-    const s = fromSnapshot({}, { event: 3 });
-    expect(outOfSync({ event: 3 }, s.cursors)).toBe(false);
-    expect(outOfSync({ event: 4 }, s.cursors)).toBe(true);
-    expect(outOfSync({ event: 2 }, s.cursors)).toBe(true);
+    const s = fromSnapshot({}, { decision: 3 });
+    expect(outOfSync({ decision: 3 }, s.cursors)).toBe(false);
+    expect(outOfSync({ decision: 4 }, s.cursors)).toBe(true);
+    expect(outOfSync({ decision: 2 }, s.cursors)).toBe(true);
   });
 });

@@ -131,7 +131,8 @@ _NON_EMPTY_TREES = {
     "kernelforge/roofline_ceiling/resources/": 1,
 }
 
-_INSPECTOR_PAGE = "hyperloom/inspector/static/modern/index.html"
+_INSPECTOR_DIR = "hyperloom_multibranch/inspector/static/modern/"
+_INSPECTOR_PAGE = _INSPECTOR_DIR + "index.html"
 
 #: Individual resources whose absence is a packaging bug rather than a smaller
 #: tree. A count floor cannot express "this specific file".
@@ -150,8 +151,8 @@ def _check_resource_trees_are_populated(names: list[str]) -> list[str]:
         count = sum(1 for n in names if n.startswith(prefix) and not n.endswith("/"))
         if count < floor:
             errors.append(f"{prefix} ships {count} files, below the floor of {floor}")
-    if not any(n.startswith("hyperloom/inspector/static/modern/assets/") and n.endswith(".js") for n in names):
-        errors.append("hyperloom/inspector/static/modern/assets/ ships no script: the Inspector UI build is incomplete")
+    if not any(n.startswith(_INSPECTOR_DIR + "assets/") and n.endswith(".js") for n in names):
+        errors.append(f"{_INSPECTOR_DIR}assets/ ships no script: the Inspector UI build is incomplete")
     present = set(names)
     errors.extend(
         f"{required} is declared but missing from the wheel" for required in _REQUIRED_FILES if required not in present
