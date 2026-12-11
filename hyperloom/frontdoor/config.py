@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from hyperloom.frontdoor import agentx
+from hyperloom.frontdoor import agentx, forge
 from hyperloom.frontdoor.bench import prompts
 from hyperloom.frontdoor.flags import Campaign
 from hyperloom.frontdoor.launch import Launch
@@ -114,6 +114,14 @@ def build(
         config["agent_model"] = campaign.claude_model
     if campaign.no_kernel:
         config["policy"] = {"kernel_lane": "off"}
+    if campaign.kernel_forge:
+        keys = forge.engine_keys(campaign.forge_minutes)
+        config["policy"] = {**config.get("policy", {}), **keys["policy"]}
+        config["forge"] = keys["forge"]
+        # A forge runs inside the agent's phase, so that phase is given the time one takes.
+        held = dict(config.get("component", {}))
+        held["phase_minutes"] = {**held.get("phase_minutes", {}), **keys["phase_minutes"]}
+        config["component"] = held
     return config
 
 

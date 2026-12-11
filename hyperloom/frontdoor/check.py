@@ -22,7 +22,7 @@ import shutil
 import sys
 from collections.abc import Mapping
 
-from hyperloom.frontdoor import Refused, bench, engine, session
+from hyperloom.frontdoor import Refused, bench, engine, forge, session
 
 READY, NOT_READY = 0, 2
 
@@ -193,6 +193,18 @@ def _engine(environ: Mapping[str, str]) -> bool:
     return True
 
 
+def _kernel_forge(environ: Mapping[str, str]) -> bool:
+    """When the run asks for KernelForge in its kernel work, it must be importable here. No line when it does not."""
+    if not forge.asked(environ):
+        return True
+    missing = [name for module, name in forge.PACKAGES if not _has(module)]
+    if missing or not _has("kernelforge"):
+        _say("kernel_forge_missing", ",".join(missing) or "kernelforge")
+        return False
+    _say("kernel_forge_ok", f"{forge.ENV_ORDER}={environ.get(forge.ENV_ORDER, '').strip()}")
+    return True
+
+
 def _git() -> bool:
     found = shutil.which("git")
     _say("git_ok" if found else "git_missing", found or "the served tree is kept as a git repository")
@@ -247,6 +259,7 @@ def run_checks(argv: list[str] | None = None, environ: Mapping[str, str] | None 
         _stale(),
         _framework(environ),
         _engine(environ),
+        _kernel_forge(environ),
         _git(),
         _credentials(environ),
         _bench(environ),

@@ -68,6 +68,7 @@ credential.
    | imports none of vllm, sglang | run setup with the serving Python (step 2) |
    | lacks a package, or pip could not install it | show the user pip's output; a host with no network needs the packages installed another way |
    | the engine is not found | the wheel was built without the engine: ask the user where the engine's checkout is, and `export HYPERLOOM_ENGINE_ROOT=<it>` |
+   | KernelForge does not start | run the command the line names and show the user its error; a campaign still runs without it unless it asks for KernelForge |
    | git is not on PATH | install git; a campaign keeps the served tree as a git repository |
    | the workspace is not writable | choose another `USER_DATA_PATH` |
    | a venv for staging could not be made | name a Python that has PyYAML and packaging: `export HYPERLOOM_STAGE_PYTHON=<it>` |

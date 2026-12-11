@@ -25,6 +25,7 @@ config = json.loads(Path(argv[2]).read_text())
 session = Path(config["session_root"])
 session.mkdir(parents=True, exist_ok=True)
 seen = {"argv": argv, "config": config, "ARBOR_ROOT": os.environ.get("ARBOR_ROOT"),
+        "PYTHONPATH": os.environ.get("PYTHONPATH", ""),
         "git": {k: v for k, v in os.environ.items() if k.startswith("GIT_")},
         "starts": len(list(session.glob("seen-*.json"))) + 1}
 (session / f"seen-{seen['starts']}.json").write_text(json.dumps(seen))

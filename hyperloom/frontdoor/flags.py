@@ -15,6 +15,7 @@ A flag 1.x never had is the parser's error, exit code 2, as in 1.x. Refusing by 
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import hashlib
 import os
 import re
@@ -22,7 +23,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from hyperloom.frontdoor import Refused, agentx
+from hyperloom.frontdoor import Refused, agentx, forge
 
 DEFAULT_FRAMEWORK = "sglang"
 FRAMEWORKS = ("sglang", "vllm")
@@ -379,6 +380,9 @@ class Campaign:
     duration_sec: int = 0
     dataset: str = ""
     benchmark_config: str | None = None
+    #: Whether the campaign's kernel work may hand stages to KernelForge, and the minutes one forge gets.
+    kernel_forge: bool = False
+    forge_minutes: int = 0
 
     @property
     def model_name(self) -> str:
@@ -397,6 +401,18 @@ class Campaign:
 def campaign(settings: Settings, environ: Mapping[str, str] | None = None) -> Campaign:
     """``settings`` as a new campaign: the environment and the defaults fill what the command line left out."""
     environ = os.environ if environ is None else environ
+    made = _campaign(settings, environ)
+    if not forge.asked(environ):
+        return made
+    if made.no_kernel:
+        raise Refused(
+            f"--no-kernel is given and ${forge.ENV_ORDER} asks for KernelForge: "
+            "a campaign that leaves kernels alone has no kernel work to hand over"
+        )
+    return dataclasses.replace(made, kernel_forge=True, forge_minutes=forge.minutes(environ))
+
+
+def _campaign(settings: Settings, environ: Mapping[str, str]) -> Campaign:
     if settings.benchmark_config:
         return _agentx_campaign(settings, environ)
     model = settings.model or environ.get(ENV_MODEL, "").strip()

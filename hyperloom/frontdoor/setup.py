@@ -41,7 +41,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from hyperloom import host_setup
-from hyperloom.frontdoor import Refused, bench, check, engine, session
+from hyperloom.frontdoor import Refused, bench, check, engine, forge, session
 from hyperloom.host_setup import hostfile
 
 READY, FAILED = 0, 1
@@ -52,6 +52,8 @@ PACKAGES = (
     ("packaging", "packaging"),
     ("claude_agent_sdk", "claude-agent-sdk>=0.2.110"),
     ("lm_eval", "lm_eval[api]==0.4.13"),
+    # What the carried KernelForge imports, for a campaign whose kernel work hands it stages.
+    *forge.PACKAGES,
 )
 #: What the Python that stages the bench's tools must import, beside ``inference_suite`` itself.
 STAGE_PACKAGES = ("PyYAML>=6.0", "packaging")
@@ -139,6 +141,29 @@ def _packages(setup: Setup) -> None:
         command.append("--break-system-packages")
     if setup.run([*command, *lacking]) != 0:
         setup.missing(f"pip could not install {', '.join(lacking)} into {sys.executable}")
+
+
+def run_quiet(argv: Sequence[str], env: Mapping[str, str]) -> int:
+    """Run ``argv`` with its output kept off the terminal, and return its exit code."""
+    try:
+        return subprocess.run(list(argv), env=dict(env), capture_output=True, check=False, timeout=300).returncode
+    except (OSError, subprocess.TimeoutExpired):
+        return 127
+
+
+def _kernel_forge(setup: Setup) -> None:
+    """KernelForge, which a campaign's kernel work may hand stages to: its command must start under this Python.
+    A campaign uses it only when asked (``KERNEL_OPT_BACKEND_ORDER=forge``); setup prepares the host either way."""
+    if any(not check._has(module) for module, _ in forge.PACKAGES):
+        return  # said by the packages' step, and installed there when setup acts
+    command = forge.probe()
+    if setup.dry_run:
+        setup.say("would check that KernelForge starts: " + shlex.join(command))
+        return
+    if run_quiet(command, {**setup.environ, "PYTHONPATH": forge.module_path(setup.environ)}) == 0:
+        setup.say("KernelForge starts under this Python (a campaign uses it with KERNEL_OPT_BACKEND_ORDER=forge)")
+    else:
+        setup.missing("KernelForge does not start under this Python; to see why: " + shlex.join(command))
 
 
 def _engine_and_git(setup: Setup) -> None:
@@ -377,6 +402,7 @@ def run(argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = N
         ) == 0 else FAILED
     _framework(setup)
     _packages(setup)
+    _kernel_forge(setup)
     _engine_and_git(setup)
     workspace = _workspace(setup, args.user_data_path)
     _tools(setup, workspace)

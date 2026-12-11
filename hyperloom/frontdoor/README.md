@@ -39,7 +39,8 @@ Both run with the Python that serves the model: the one that imports vLLM or SGL
 | Step | What it does |
 | --- | --- |
 | The framework | verifies that one 2.0 serves imports. It is never installed here |
-| The packages | installs what this Python lacks of PyYAML, `packaging`, `claude-agent-sdk` and `lm_eval`, with pip |
+| The packages | installs what this Python lacks of PyYAML, `packaging`, `claude-agent-sdk`, `lm_eval`, and what KernelForge imports (`click`, `pydantic`), with pip |
+| KernelForge | verifies that its command starts under this Python (below) |
 | The engine and git | verifies both are found |
 | The workspace | makes `$USER_DATA_PATH` (or `--user-data-path`) |
 | The bench's tools | stages them once into `<workspace>/runtime/tool-cache`, with a Python of their own: a venv at `<workspace>/runtime/stage-venv`, or the one `$HYPERLOOM_STAGE_PYTHON` names. It needs the network and takes some minutes |
@@ -85,6 +86,7 @@ thing it looked at, exit code 0 when all is ready and 2 when something is not. I
 | `existing_process <pid>: ...` | an optimizer, the engine or a server is left from a run before |
 | `framework_ok` | no framework 2.0 serves imports, or `$FRAMEWORK` names another |
 | `engine_ok`, `python_ok` | the engine is not found, or this Python lacks what it imports |
+| `kernel_forge_ok` | the run asks for KernelForge (`KERNEL_OPT_BACKEND_ORDER=forge`) and it does not import here. No line when the run does not ask |
 | `git_ok` | git is not on `PATH` |
 | `credentials_ok` | no LLM credential is in the environment. Only names are printed |
 | `tool_cache_ok` | the bench's tools are not staged (with `HYPERLOOM_BENCH=engine` none are needed) |
@@ -107,6 +109,27 @@ PYTHONPATH="$PWD" python3 -m hyperloom setup
   manifest names the engine by it.
 - **Checked by** `tests/test_wheel.py`: with `HYPERLOOM_TEST_WHEEL=1` it installs the tree into an empty directory
   both ways and runs the commands from there.
+
+## KernelForge in the kernel work
+
+A campaign's kernel work is the engine's own: its agent rewrites a kernel in stages, each with a gate. The engine
+can hand two of those stages, making the new kernel correct and making it fast, to KernelForge, which this tree
+carries as the `kernelforge` package. `--no-kernel` turns the kernel work off altogether.
+
+- **Off unless the run asks,** with 1.x's own switch: `KERNEL_OPT_BACKEND_ORDER=forge` in the environment of
+  `hyperloom optimize`. Another backend the variable names (1.x's own kernel agents) is said in one line and left
+  out: 2.0 has none of them.
+- **What the engine is told:** the forge is on, the time one forge gets (`HYPERLOOM_FORGE_MINUTES`, 120 without
+  it; under 70 is refused, since the engine starts no forge it must tell less than an hour), and an agent phase
+  long enough to hold one. The engine's work runs `kernelforge` as a module, so this tree's root goes on its
+  module path.
+- **`hyperloom setup` prepares a host for it either way:** it installs what `kernelforge` imports and checks that
+  the command the engine runs for a forge starts. `hyperloom check` has a line for it when the run asks
+  (`kernel_forge_ok`).
+- **With `--no-kernel` and the switch together the run is refused:** there is no kernel work to hand over.
+- **Checked on stand-ins:** the engine's own start check accepts the config. No forge has run through this path.
+
+`forge.py` has the rules.
 
 ## The flags
 

@@ -33,6 +33,7 @@ from hyperloom.frontdoor import (
     deliver,
     engine,
     flags,
+    forge,
     launch,
     launch_info,
     session,
@@ -100,6 +101,13 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
         _say("AgentX: Hyperloom 2.0 runs no GSM8K round of its own yet; the engine checks each change with a smoke")
     if made_repository:
         _say(f"{workspace} was not a git repository: made it one, with one commit of the tree as it stands")
+    if campaign.kernel_forge:
+        _say(f"${forge.ENV_ORDER} asks for KernelForge: the kernel work may hand it stages, {campaign.forge_minutes} minutes each")
+    if forge.others(environ):
+        _say(
+            f"${forge.ENV_ORDER} also names {', '.join(forge.others(environ))}: Hyperloom 2.0 has no such kernel agent; "
+            "the engine's own kernel work runs"
+        )
     given = None
     if staged:
         round_config = bench.round_config(
@@ -191,6 +199,9 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
     )
     command = engine.command(config_path)
     workspace = Path(str(document["workspace_root"]))
+    if (document.get("campaign") or {}).get("kernel_forge"):
+        # The engine's work runs `kernelforge` as a module: this tree's root, where the package is, goes on its path.
+        environ = {**environ, "PYTHONPATH": forge.module_path(environ)}
     env = engine.environment(engine_root, environ, tree.identity(workspace, environ))
     if settings.verbose:
         _say(f"engine: {' '.join(command)}")

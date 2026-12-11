@@ -1,0 +1,111 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""KernelForge in a campaign's kernel work: when a run asks for it, and what the engine is told.
+
+A campaign's kernel work is the engine's own: its agent rewrites a kernel in stages. The engine can hand two of
+those stages, making the kernel correct and making it fast, to KernelForge, which this tree carries as the
+``kernelforge`` package. That is off unless a run asks, with Hyperloom 1.x's own switch:
+``KERNEL_OPT_BACKEND_ORDER=forge``.
+
+``hyperloom setup`` prepares a host for it either way: it installs what ``kernelforge`` imports and checks that
+its command starts. What a run that asks adds is here: the engine's config keys, the time a forge gets, and the
+module path the engine finds ``kernelforge`` on.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from hyperloom.frontdoor import Refused
+
+ENV_ORDER = "KERNEL_OPT_BACKEND_ORDER"
+ENV_MINUTES = "HYPERLOOM_FORGE_MINUTES"
+FORGE = "forge"
+#: The time one forge gets, in minutes, unless ``$HYPERLOOM_FORGE_MINUTES`` says another.
+DEFAULT_MINUTES = 120
+#: The least a forge is worth starting with: the engine starts none it must tell less than an hour, and keeps ten
+#: minutes of the bound for ending and reporting.
+LEAST_MINUTES = 70
+#: The minutes the engine keeps of a bound for a forge's end and its report.
+MARGIN_MINUTES = 10
+#: What ``kernelforge`` imports beside what a campaign needs anyway: the module, and the requirement that installs
+#: it (the ``forge`` extra's pins).
+PACKAGES = (("click", "click>=8.0"), ("pydantic", "pydantic>=2.0"))
+#: The command that shows KernelForge starts: the one the engine runs for a forge, asked for its help.
+PROBE = ("-m", "kernelforge.cli", "forge-loop", "--help")
+
+
+def backends(environ: Mapping[str, str]) -> list[str]:
+    """The kernel backends ``$KERNEL_OPT_BACKEND_ORDER`` names, in order, in lower case."""
+    return [part.strip().lower() for part in environ.get(ENV_ORDER, "").replace(";", ",").split(",") if part.strip()]
+
+
+def asked(environ: Mapping[str, str]) -> bool:
+    """Whether this run asks for KernelForge in its kernel work."""
+    return FORGE in backends(environ)
+
+
+def others(environ: Mapping[str, str]) -> list[str]:
+    """The backends the variable names that 2.0 does not have: 1.x's own kernel agents."""
+    return [name for name in backends(environ) if name != FORGE]
+
+
+def minutes(environ: Mapping[str, str]) -> int:
+    """The time one forge gets. Refuses a value that is no whole number, or too short for a forge to start."""
+    given = environ.get(ENV_MINUTES, "").strip()
+    if not given:
+        return DEFAULT_MINUTES
+    if not given.isdigit() or int(given) < LEAST_MINUTES:
+        raise Refused(
+            f"${ENV_MINUTES}={given} is refused: a forge needs a whole number of minutes, {LEAST_MINUTES} or more "
+            f"(it is told ten less, and none is started with under an hour)"
+        )
+    return int(given)
+
+
+def own_root() -> Path:
+    """The directory this tree's packages are in, ``kernelforge`` among them: a clone's root, or where the package
+    was installed."""
+    return Path(__file__).resolve().parents[2]
+
+
+def module_path(environ: Mapping[str, str]) -> str:
+    """``PYTHONPATH`` with this tree's root first, so that the engine's work finds ``kernelforge`` there."""
+    return os.pathsep.join(part for part in (str(own_root()), environ.get("PYTHONPATH", "")) if part)
+
+
+def probe() -> list[str]:
+    """The command that shows KernelForge starts under this Python."""
+    return [sys.executable, *PROBE]
+
+
+def engine_keys(forge_minutes: int) -> dict[str, Any]:
+    """What the engine's config says for a campaign that asks: the forge is on, the time one gets, and an agent
+    phase long enough to hold one (a forge runs inside that phase, and is told ten minutes less than its bound)."""
+    return {
+        "policy": {"kernel_forge": "auto"},
+        "forge": {"minutes": forge_minutes},
+        "phase_minutes": {"agent": forge_minutes + MARGIN_MINUTES},
+    }
+
+
+__all__ = [
+    "DEFAULT_MINUTES",
+    "ENV_MINUTES",
+    "ENV_ORDER",
+    "LEAST_MINUTES",
+    "PACKAGES",
+    "asked",
+    "backends",
+    "engine_keys",
+    "minutes",
+    "module_path",
+    "others",
+    "own_root",
+    "probe",
+]

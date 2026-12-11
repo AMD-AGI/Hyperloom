@@ -15,6 +15,7 @@ The modules, in the order a run goes through them:
 - ``setup``: ``hyperloom setup``, which makes a host ready: packages, the bench's staged tools, what a run needs;
 - ``check``: ``hyperloom check``, the gate before a launch;
 - ``agentx``: the AgentX workload, which a benchmark config asks for: its round, its grading, its rules;
+- ``forge``: KernelForge in a campaign's kernel work, when a run asks for it;
 - ``bench``: the bench of record, a round of ``inference_suite`` for every measurement;
 - ``tree``: the served framework's tree, which the engine changes and commits in;
 - ``session``: the session directory and its manifest;

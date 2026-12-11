@@ -39,6 +39,9 @@ def host(tmp_path, stand_in, monkeypatch):
         return code
 
     monkeypatch.setattr(setup, "run_command", run_command)
+    # The check that KernelForge starts is a command of its own, with its output kept: its exit code is `probe`.
+    held.probes = []
+    monkeypatch.setattr(setup, "run_quiet", lambda argv, env: held.probes.append((list(argv), dict(env))) or held.codes.get("probe", 0))
     monkeypatch.setattr(check, "_has", lambda module: module not in held.lacking)
     monkeypatch.setattr(setup.shutil, "which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(setup, "externally_managed", lambda: False)
@@ -87,7 +90,7 @@ def test_what_this_python_lacks_is_installed_into_it(host, monkeypatch, capsys):
 
 def test_the_pins_are_the_extras(host):
     extras = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["optional-dependencies"]
-    listed = set(extras["llm"]) | set(extras["runner"])
+    listed = set(extras["llm"]) | set(extras["runner"]) | set(extras["forge"])
     assert {requirement for _, requirement in setup.PACKAGES} <= listed
     assert set(setup.STAGE_PACKAGES) <= listed
     # Everything `hyperloom check` asks of this Python is something setup installs.

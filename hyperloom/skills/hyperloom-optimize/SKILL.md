@@ -47,6 +47,9 @@ echo "pid $!  log $LOG"
 - **The server's launch.** With nothing given, the base launch is resolved for the model, the framework and the
   card. `--reference-script <file>` gives the user's own launch (a shell script with one server command, or a
   frozen `base_launch.json`); `--server-args "..."` and `--extra-env NAME=VALUE` add to it.
+- **Kernel work** is part of a campaign unless `--no-kernel` is given. To let it hand kernel stages to
+  KernelForge, export `KERNEL_OPT_BACKEND_ORDER=forge` before the launch; one forge then gets two hours
+  (`HYPERLOOM_FORGE_MINUTES`), so give the campaign the hours for it. Do this only when the user asks for it.
 - **An AgentX workload** is asked for with `--benchmark-config <file>` in place of the workload flags. One
   measurement may take two hours or more: set `--max-hours` for the number of measurements wanted.
 - **A flag of 1.x that 2.0 does not have** is refused by name, with exit code 2, before anything is made. Tell the

@@ -161,6 +161,9 @@ def host(tmp_path, stand_in, monkeypatch):
         return next((code for word, code in held.codes.items() if word in argv), 0)
 
     monkeypatch.setattr(setup, "run_command", run_command)
+    # The check that KernelForge starts is a command of its own, with its output kept: its exit code is `probe`.
+    held.probes = []
+    monkeypatch.setattr(setup, "run_quiet", lambda argv, env: held.probes.append((list(argv), dict(env))) or held.codes.get("probe", 0))
     monkeypatch.setattr(check, "_has", lambda module: True)
     monkeypatch.setattr(setup.shutil, "which", lambda name: f"/usr/bin/{name}")
     return held
