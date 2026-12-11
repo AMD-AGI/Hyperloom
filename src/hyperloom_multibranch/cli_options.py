@@ -143,7 +143,7 @@ def build_parser() -> argparse.ArgumentParser:
 def _add_run_options(run: argparse.ArgumentParser) -> None:
     resume = (
         "Continue the session in SESSION_DIR, which ended before FINAL, on its own settings; no other option but"
-        " --extend-hours, -v, --launch-info-file and --degraded-kb."
+        " --extend-hours, -v, --launch-info-file, --degraded-kb and --apply-gpu-power-settings."
     )
     run.add_argument("--resume", type=Path, metavar="SESSION_DIR", help=resume)
     run.add_argument(
@@ -185,11 +185,12 @@ def _add_enablement_options(enablement: argparse.ArgumentParser) -> None:
 
 
 #: The options of this process, not of its session: each run over a session takes its own, beside ``--resume`` too.
-LEG_OPTIONS = ("verbose", "launch_info_file", "degraded_kb")
+LEG_OPTIONS = ("verbose", "launch_info_file", "degraded_kb", "apply_gpu_power_settings")
 
 
 def _add_leg_options(parser: argparse.ArgumentParser) -> None:
     _add_launcher_options(parser)
+    cli_power_options.add_apply_option(parser)
     parser.add_argument(
         "--degraded-kb",
         action=SWITCH,
@@ -983,7 +984,7 @@ def _enablement_errors(args: argparse.Namespace) -> list[str]:
 
 def _run_errors(args: argparse.Namespace) -> list[str]:
     """What is wrong with the options only ``run`` takes: those a scriptable workload, which launches no server,
-    refuses, the session's limits, the GPU settings it declares and its power budget."""
+    refuses, the session's limits, the GPU settings it declares, the permission to set them and its power budget."""
 
     checks = (
         (not args.conc_sweep_concs, "--conc-sweep-concs are a server's; a scriptable workload serves none"),
@@ -995,6 +996,7 @@ def _run_errors(args: argparse.Namespace) -> list[str]:
         *refused,
         *_limit_errors(args),
         *cli_power_options.declared_errors(args),
+        *cli_power_options.apply_errors(args, hosted=args.measurement == HOSTED_MEASUREMENT),
         *cli_power_options.power_budget_errors(args),
     ]
 
@@ -1159,7 +1161,7 @@ def refuse_options_beside_resume(args: argparse.Namespace) -> None:
     if given := [name for name, value in unset.items() if name not in beside and getattr(args, name) != value]:
         raise ValueError(
             "--resume takes the session's own settings and no other option but --extend-hours, -v,"
-            f" --launch-info-file and --degraded-kb; given: {', '.join(given)}"
+            f" --launch-info-file, --degraded-kb and --apply-gpu-power-settings; given: {', '.join(given)}"
         )
 
 

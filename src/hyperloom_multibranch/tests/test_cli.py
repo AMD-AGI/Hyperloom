@@ -32,6 +32,7 @@ import logging
 import os
 import re
 import shlex
+import signal
 import stat
 import subprocess
 import sys
@@ -69,7 +70,7 @@ from hyperloom_common.llm.llm_config import (
     DEFAULT_CODEX_MODEL,
     DEFAULT_DEEPSEEK_HARNESS_MODEL,
 )
-from hyperloom.common.gpu_power_settings import GPU_POWER_SAMPLING_ENV, DeclaredPowerSettings
+from hyperloom.common.gpu_power_settings import GPU_POWER_SAMPLING_ENV, DeclaredPowerSettings, GpuPowerSettingsError
 from hyperloom.common.owner_scope import local_owner_scope
 from hyperloom.common.perf_metric import GRADED_INTVTY_P50, GRADED_OUTPUT, TOTAL_TOKEN_THROUGHPUT
 from hyperloom.hosted.campaign import CampaignSpec, parse_campaign
@@ -94,6 +95,7 @@ from hyperloom.measure.tests._user_trees import operator_checkout
 from hyperloom.measure.user_tree import USER_TREE_DIR, USER_TREE_ENV, load_snapshot
 from hyperloom_multibranch import cli
 from hyperloom_multibranch import cli_options
+from hyperloom_multibranch import gpu_power_apply
 from hyperloom_multibranch import run_defaults
 from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
@@ -1328,9 +1330,11 @@ def operator_env(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempP
 
 
 @pytest.fixture(autouse=True)
-def eight_cards(monkeypatch: pytest.MonkeyPatch) -> None:
-    """This machine shows eight cards, and the operator names no AgentX switch or benchmark YAML."""
+def eight_cards(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """This machine shows eight cards, none of them left at power settings a killed command applied (the records are
+    looked for in an empty directory, not this host's), and the operator names no AgentX switch or benchmark YAML."""
 
+    monkeypatch.setattr(gpu_power_apply, "GPU_POWER_LEDGER_DIR", tmp_path_factory.mktemp("gpu-power-records"))
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "0,1,2,3,4,5,6,7")
     monkeypatch.delenv(AGENTX_ENV, raising=False)
     monkeypatch.delenv(BENCHMARK_CONFIG_ENV, raising=False)
@@ -2834,9 +2838,8 @@ def test_a_resume_takes_no_other_run_option(
         cli.main(["run", "--resume", str(layout.root), "--tp", "2", "--max-hours", "3"])
 
     assert exc.value.code == cli.EXIT_USAGE
-    assert "no other option but --extend-hours, -v, --launch-info-file and --degraded-kb; given: tp, max_hours" in (
-        capsys.readouterr().err
-    )
+    beside_resume = "--extend-hours, -v, --launch-info-file, --degraded-kb and --apply-gpu-power-settings"
+    assert f"no other option but {beside_resume}; given: tp, max_hours" in capsys.readouterr().err
     beside = ["--tp", "2", "--launch-info-file", str(tmp_path / "launch.json"), "-v", "--extend-hours", "1"]
     with pytest.raises(SystemExit):
         cli.main(["run", "--resume", str(layout.root), *beside])
@@ -5099,6 +5102,178 @@ def test_a_run_on_cards_that_are_not_at_the_settings_it_declares_starts_no_sessi
     assert agent_cli == [] and not any(tmp_path.iterdir())
     assert cli.main(["run", *WORKLOAD_ARGS, "--gpu-power-cap-w", "1400"]) == 0
     assert [run.workload.declared.power.power_cap_w for run in agent_cli] == [1400.0]
+
+
+# -- the declared power cap and performance level a command may set itself -----------------------------------------
+
+#: What a command did about its cards, in order: ``("applied", settings, sessions)`` with the power settings it was to
+#: set and how many sessions it had run by then, and ``("restored", sessions)`` once what it set was put back.
+CardsSet = list[tuple[object, ...]]
+
+
+@pytest.fixture
+def setting_cards(monkeypatch: pytest.MonkeyPatch, agent_cli: list[RunSettings]) -> Iterator[CardsSet]:
+    """A stand-in for what sets this machine's cards, its restore held by a guard of the test's own; yields what the
+    command did of it (:data:`CardsSet`)."""
+
+    done: CardsSet = []
+    guard = gpu_power_apply._RestoreGuard()
+    handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGHUP)}
+
+    def apply_for_session(declared: DeclaredPowerSettings, *, owner: str) -> dict[str, object]:
+        done.append(("applied", declared, len(agent_cli)))
+        guard.arm(lambda: done.append(("restored", len(agent_cli))) or [])
+        return {}
+
+    monkeypatch.setattr(gpu_power_apply, "_GUARD", guard)
+    monkeypatch.setattr(gpu_power_apply, "apply_for_session", apply_for_session)
+    yield done
+    for sig, handler in handlers.items():
+        signal.signal(sig, handler)
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_run_given_the_permission_sets_what_it_declares_before_its_session_and_puts_it_back_after(
+    setting_cards: CardsSet, agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+
+    assert cli.main(["run", *WORKLOAD_ARGS, *DECLARED_ARGS, "--apply-gpu-power-settings"]) == 0
+
+    assert setting_cards == [("applied", DECLARED.power, 0), ("restored", 1)]
+    assert agent_cli == [_settings(*DECLARED_ARGS)], "the permission is the command's: no setting of the session"
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_run_whose_cards_do_not_read_as_it_set_them_starts_no_session_and_puts_them_back(
+    setting_cards: CardsSet,
+    agent_cli: list[RunSettings],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """This machine's eight cards read 1400 W each whatever was set, as a set that exits 0 and does not take leaves
+    them."""
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    monkeypatch.setattr(runner_hardware, "check_settings", check_settings)
+    monkeypatch.setattr(subprocess, "run", answering(node_amd_smi(range(8))))
+    asked = ["--gpu-power-cap-w", "1000", "--apply-gpu-power-settings"]
+
+    assert cli.main(["run", *WORKLOAD_ARGS, *asked]) == cli.EXIT_FAILED
+
+    assert setting_cards == [("applied", DeclaredPowerSettings(power_cap_w=1000.0), 0), ("restored", 0)]
+    refusal = capsys.readouterr().err
+    assert "sets only as --apply-gpu-power-settings permits: GPU 0 power cap is 1400.0 W, declared 1000 W" in refusal
+    assert agent_cli == [] and not any(tmp_path.iterdir())
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_run_that_may_not_set_its_cards_starts_no_session_and_says_why(
+    agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def refused(declared: DeclaredPowerSettings, *, owner: str) -> NoReturn:
+        raise GpuPowerSettingsError("--apply-gpu-power-settings needs root, as amd-smi set does")
+
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    monkeypatch.setattr(gpu_power_apply, "apply_for_session", refused)
+
+    assert cli.main(["run", *WORKLOAD_ARGS, "--gpu-perf-level", "high", "--apply-gpu-power-settings"]) == 1
+
+    said = "cannot run a session, the GPU power settings the session declares cannot be applied: "
+    assert f"{cli_options.PROG}: {said}--apply-gpu-power-settings needs root" in capsys.readouterr().err
+    assert agent_cli == [] and not any(tmp_path.iterdir())
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_run_without_the_permission_sets_nothing_and_warns_of_cards_a_killed_command_left_set(
+    setting_cards: CardsSet,
+    agent_cli: list[RunSettings],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    monkeypatch.setattr(gpu_power_apply, "orphaned_power_settings_warning", lambda: "GPU 4 at cap 900 W from pid 7")
+
+    with caplog.at_level(logging.WARNING, logger=gpu_power_apply.__name__):
+        assert cli.main(["run", *WORKLOAD_ARGS, *DECLARED_ARGS]) == 0
+
+    assert setting_cards == [] and agent_cli == [_settings(*DECLARED_ARGS)]
+    assert caplog.messages == ["GPU 4 at cap 900 W from pid 7"]
+
+
+@pytest.mark.parametrize(
+    ("declared", "said"),
+    [
+        ([], "needs --gpu-power-cap-w or --gpu-perf-level, the two settings it sets"),
+        (["--gpu-sclk-max-mhz", "2400", "--compute-partition-mode", "SPX"], "needs --gpu-power-cap-w or"),
+        (["--gpu-power-cap-w", "1000.5"], "sets a whole number of watts, and --gpu-power-cap-w is 1000.5"),
+    ],
+    ids=["nothing declared", "only what is never set", "a fractional cap"],
+)
+@pytest.mark.usefixtures("ready_environment")
+def test_the_permission_to_set_what_a_run_does_not_declare_is_a_usage_error(
+    declared: list[str],
+    said: str,
+    setting_cards: CardsSet,
+    agent_cli: list[RunSettings],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run", *WORKLOAD_ARGS, *declared, "--apply-gpu-power-settings"])
+
+    assert exc.value.code == cli.EXIT_USAGE
+    assert f"--apply-gpu-power-settings {said}" in capsys.readouterr().err
+    assert setting_cards == [] and agent_cli == []
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_the_permission_is_a_usage_error_for_a_run_measured_in_hosted_sandboxes(
+    handed: Started, capsys: pytest.CaptureFixture[str]
+) -> None:
+    asked = ["--measurement", "hosted", "--gpu-power-cap-w", "1400", "--apply-gpu-power-settings"]
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run", *WORKLOAD_ARGS, *asked])
+
+    assert exc.value.code == cli.EXIT_USAGE
+    assert "--apply-gpu-power-settings is not taken with --measurement hosted" in capsys.readouterr().err
+    assert handed.sessions == []
+
+
+@pytest.mark.parametrize("leg", [["final-only"], ["run", "--resume"]], ids=["final-only", "resume"])
+@pytest.mark.usefixtures("ready_environment")
+def test_a_command_over_a_session_sets_what_its_manifest_declares_only_when_it_is_given_the_permission_again(
+    leg: list[str], setting_cards: CardsSet, agent_cli: list[RunSettings], tmp_path: Path
+) -> None:
+    layout = _ended_before_final(tmp_path / "session")
+    document = json.loads(layout.manifest.read_text(encoding="utf-8"))
+    document["settings"]["workload"]["declared"] = DECLARED_IN_THE_MANIFEST
+    _write(layout.manifest, document)
+
+    assert cli.main([*leg, str(layout.root)]) == 0
+    assert setting_cards == [], "what the first command set it put back, and no session keeps the permission"
+    assert cli.main([*leg, str(layout.root), "--apply-gpu-power-settings"]) == 0
+
+    assert setting_cards == [("applied", DECLARED.power, 1), ("restored", 2)]
+    assert [run.workload.declared for run in agent_cli] == [DECLARED, DECLARED]
+
+
+def test_every_command_over_a_session_takes_the_permission_and_an_enablement_does_not(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    parser = cli_options.build_parser()
+    commands = (["run", *WORKLOAD_ARGS], ["run", "--resume", str(tmp_path)], ["final-only", str(tmp_path)])
+
+    for command in (*commands, ["conc-sweep", str(tmp_path)]):
+        assert parser.parse_args(command).apply_gpu_power_settings is False
+        assert parser.parse_args([*command, "--apply-gpu-power-settings"]).apply_gpu_power_settings is True
+    cli_options.refuse_options_beside_resume(
+        parser.parse_args(["run", "--resume", str(tmp_path), "--apply-gpu-power-settings"])
+    )
+    with pytest.raises(SystemExit):
+        parser.parse_args(["enablement", *WORKLOAD_ARGS, "--gpu-power-cap-w", "1400", "--apply-gpu-power-settings"])
+    assert "unrecognized arguments: --apply-gpu-power-settings" in capsys.readouterr().err
 
 
 # -- the power budget a session holds its tests to -----------------------------------------------------------------
