@@ -11,7 +11,7 @@
   import type { UiState } from "../ui.svelte";
   import DataTable from "./DataTable.svelte";
   import { jsonlKeys, type Col } from "./rows";
-  import { continueText } from "./textWindow";
+  import { TextTail } from "./textWindow";
 
   let { path, offset, ui }: { path: string; offset?: number; ui: UiState } = $props();
 
@@ -19,7 +19,7 @@
   const FOLLOW_MS = 2000;
   let r = $state.raw<ArtifactPayload | null>(null);
   let error = $state("");
-  let text = $state("");
+  let tail = $state.raw(TextTail.of({}));
   let follow = $state(false);
   let pre = $state<HTMLPreElement>();
   let seq = 0;
@@ -35,7 +35,7 @@
       .then(async (res) => {
         if (mine !== seq) return;
         r = res;
-        text = res.text ?? "";
+        tail = TextTail.of(res);
         follow = res.mode === "text" && res.type === "log";
         await tick();
         if (follow && pre) pre.scrollTop = pre.scrollHeight;
@@ -43,21 +43,17 @@
       .catch((e: unknown) => mine === seq && (error = e instanceof Error ? e.message : String(e)));
   });
 
-  // Following polls from the last byte read and continues the text from where the window starts (a partial last line
-  // comes back whole); the view sticks to the bottom only if it was there.
+  // Following polls from the end of the text shown (a partial last line comes back whole); the view sticks to the
+  // bottom only if it was there.
   $effect(() => {
     if (!follow || !r || r.mode !== "text") return stop();
-    let end = r.end ?? 0;
     const mine = seq;
     timer = setInterval(async () => {
       try {
-        const more = await fetchArtifact(path, { mode: "text", offset: end });
-        if (mine !== seq) return;
-        const heldEnd = end;
-        end = more.end ?? end;
-        if (!more.text) return;
+        const more = await fetchArtifact(path, { mode: "text", offset: tail.end });
+        if (mine !== seq || !more.text) return;
         const atEnd = !!pre && pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
-        text = continueText(text, heldEnd, more.start ?? heldEnd, more.text);
+        tail = tail.extend(more);
         await tick();
         if (atEnd && pre) pre.scrollTop = pre.scrollHeight;
       } catch {
@@ -120,7 +116,7 @@
         />
       </div>
     {:else if r.mode === "text"}
-      <pre bind:this={pre} class="body" data-testid="art-text">{text}</pre>
+      <pre bind:this={pre} class="body" data-testid="art-text">{tail.text}</pre>
     {:else}
       <p class="muted">
         {r.type === "trace"

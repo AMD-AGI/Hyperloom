@@ -216,6 +216,10 @@ exclude = [
 ".cursor/skills/hyperloom-setup" = [
     "src/hyperloom/skills/hyperloom-setup/SKILL.md",
 ]
+# How an agent launches and watches a hyperloom run session; the setup and demo skills load it by name.
+".agents/skills/hyperloom-run" = ["src/hyperloom/skills/hyperloom-run/SKILL.md"]
+".claude/skills/hyperloom-run" = ["src/hyperloom/skills/hyperloom-run/SKILL.md"]
+".cursor/skills/hyperloom-run" = ["src/hyperloom/skills/hyperloom-run/SKILL.md"]
 # Operates any Experience KB service with the hyperloom-kb CLI: labels, restores, exclusions.
 ".agents/skills/hyperloom-kb" = ["src/hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
 ".claude/skills/hyperloom-kb" = ["src/hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
@@ -227,9 +231,6 @@ exclude = [
 ".agents/skills/hyperloom-qwen3-14b-fp8-12h" = ["examples/hyperloom-qwen3-14b-fp8-12h/SKILL.md"]
 ".claude/skills/hyperloom-qwen3-14b-fp8-12h" = ["examples/hyperloom-qwen3-14b-fp8-12h/SKILL.md"]
 ".cursor/skills/hyperloom-qwen3-14b-fp8-12h" = ["examples/hyperloom-qwen3-14b-fp8-12h/SKILL.md"]
-".agents/skills/hyperloom-qwen3-14b-fp8-12h-forge" = ["examples/hyperloom-qwen3-14b-fp8-12h-forge/SKILL.md"]
-".claude/skills/hyperloom-qwen3-14b-fp8-12h-forge" = ["examples/hyperloom-qwen3-14b-fp8-12h-forge/SKILL.md"]
-".cursor/skills/hyperloom-qwen3-14b-fp8-12h-forge" = ["examples/hyperloom-qwen3-14b-fp8-12h-forge/SKILL.md"]
 ".agents/skills/hyperloom-custom-advanced" = ["examples/hyperloom-custom-advanced/SKILL.md"]
 ".claude/skills/hyperloom-custom-advanced" = ["examples/hyperloom-custom-advanced/SKILL.md"]
 ".cursor/skills/hyperloom-custom-advanced" = ["examples/hyperloom-custom-advanced/SKILL.md"]
@@ -238,18 +239,19 @@ exclude = [
 hyperloom = [
     "contracts/*.json",
     "hosted/*.sh",
+    # The baseline and profile point configurations, resolved by hyperloom.rounds.shipped_configs.
+    "rounds/configs/*.yaml",
     "orchestrator/prompts/*.md",
     "orchestrator/prompts/references/*.md",
     # The reference rule pack a session reads when HYPERLOOM_RULE_PACK names no other; importing outside_facts fails without it.
     "common/outside_facts/packs/*.yaml",
 ]
-"hyperloom.inference_optimizer" = [
-    "SKILL.md",
-    "README.md",
-    # Release-contract shell installers + configs.
+# Release-contract shell installers.
+"hyperloom.host_setup" = [
     "assets/*.sh",
     "assets/*.example",
-    "assets/configs/*.yaml",
+]
+"hyperloom.inference_optimizer" = [
     # Host-side evidence probe, injected into the benchmark process via a
     # PYTHONPATH prefix (see _framework_rewrite_evidence). Shipped so wheel
     # installs can arm it.
@@ -266,7 +268,7 @@ hyperloom = [
 ]
 # The Inspector UI, which the build backend builds into static/modern/ with npm. The tree is gitignored, so the glob
 # matches nothing until it is built; scripts/check_wheel_contents.py checks that the wheel has it.
-"hyperloom.inspector" = [
+"hyperloom_multibranch.inspector" = [
     "static/modern/**/*",
 ]
 # KernelForge's read-only resources live with their owning features and are
@@ -286,10 +288,8 @@ hyperloom_kb = [
     "declarations/*.yaml",
     "mappings/*.yaml",
 ]
-"hyperloom_common.llm" = [
-    "llm_prices.json",
-]
 hyperloom_multibranch = [
+    "contracts/llm_prices.json",
     "blackboard/knowledge/declarations/*.yaml",
     "blackboard/knowledge/mappings/*.yaml",
     "specialist/backends/*.yml",
@@ -326,7 +326,6 @@ markers = [
     "claw_policy: a sandbox contract test of the Claw sandbox service's own policy (sealed paths, signing identity, platform metadata, avoid-nodes); it runs against the local provider and a real Claw service, not against the E2B stand-in.",
     "agent_isolation: launches a real bubblewrap sandbox; skipped where the host has no bubblewrap or no user namespace for it, failed instead where HYPERLOOM_REQUIRE_ISOLATION_TESTS=1.",
     "inspector_e2e: the Inspector page in a headless browser; skipped unless playwright and a Chromium are available.",
-    "inspector_contract: the Inspector's reading of a session artifact or a Hyperloom API, tied to the Hyperloom code that produces it; a failure names the producer that changed and the Inspector file to update.",
 ]
 
 [tool.coverage.run]
@@ -355,15 +354,11 @@ omit = [
     # tests do run (``scripts/tests`` is in ``testpaths``); it is the measured
     # denominator they stay out of, not the suite.
     "scripts/*",
-    # CLI drivers.
-    "src/hyperloom/inference_optimizer/cli/__init__.py",
-    "src/hyperloom/inference_optimizer/cli/session_resume.py",
-    "src/hyperloom/inference_optimizer/cli/session_setup.py",
     # Subprocess wrappers.
     "src/hyperloom/rounds/subprocess_kill.py",
     # Kernel tools that need real traces or a live framework install.
-    "src/hyperloom/orchestrator/trace_analysis/tracelens/tracelens_analysis.py",
-    "src/hyperloom/orchestrator/trace_analysis/tracelens/tracelens_skill_runner.py",
+    "src/hyperloom/trace_analysis/tracelens/tracelens_analysis.py",
+    "src/hyperloom/trace_analysis/tracelens/tracelens_skill_runner.py",
     "src/hyperloom/orchestrator/kernel/apply_kernel_patch.py",
     "src/hyperloom/orchestrator/kernel/patch_restore.py",
     "src/hyperloom/orchestrator/kernel/patch_snapshot.py",
@@ -379,7 +374,7 @@ omit = [
     # Breakdown collectors — exercised end-to-end by the breakdown export tests.
     "src/hyperloom/inference_optimizer/breakdown/collectors/*",
     # Operator CLIs, not library code.
-    "src/hyperloom/inference_optimizer/tools/*",
+    "src/hyperloom/host_setup/check.py",
     # Subprocess-heavy benchmark drivers.
     "src/hyperloom/orchestrator/actions/executors/profile.py",
     "src/hyperloom/orchestrator/actions/executors/baseline.py",
@@ -634,9 +629,8 @@ ignorelist = ["aiter"]
 # close over (cycle-safe or lazy ordering).
 "src/hyperloom/orchestrator/loop/coordinator.py" = ["E402"]
 "src/hyperloom/orchestrator/state/shared_state.py" = ["E402"]
-"src/hyperloom/inference_optimizer/cli/__init__.py" = ["E402"]
 "src/hyperloom/orchestrator/specialists/runner.py" = ["E402"]
-"src/hyperloom/inference_optimizer/roofline_ceiling.py" = ["E402"]
+"src/hyperloom/roofline/roofline_ceiling.py" = ["E402"]
 "src/hyperloom/orchestrator/prompts/specialist_prompt_builder.py" = ["E402"]
 # The import sits under the comment block explaining why the attribute name is
 # shared with kernelforge.agent_backends rather than redeclared here.
@@ -660,8 +654,7 @@ ignorelist = ["aiter"]
 # These call the root logger directly; a root-level call configures logging on
 # first use when nothing else has, so moving them to a module logger changes
 # what an unconfigured process prints.
-"src/hyperloom/inference_optimizer/cli/model_gate.py" = ["LOG015"]
-"src/hyperloom/inference_optimizer/model_config_utils.py" = ["LOG015"]
+"src/hyperloom/model_facts/model_config_utils.py" = ["LOG015"]
 
 # Markdown formatting in Ruff is still preview/experimental; keep ``ruff format``
 # scoped to Python so CI ``ruff format --check`` does not rewrite docs/skills.

@@ -175,6 +175,28 @@ async def test_a_snapshot_holds_every_view_with_the_times_the_facts_arrived(open
     assert set(snap.intents) == {target.fingerprint, intent("s1", "c1", "attention", "split kv").fingerprint}
 
 
+async def test_a_snapshot_at_a_past_time_holds_the_entries_written_by_then_and_no_claims(open_as: Open) -> None:
+    s1, toolbox = open_as(Role.SPECIALIST_RUNTIME, "s1"), open_as(Role.TOOLBOX)
+    target = intent("s1", "c0")
+    await s1.acquire(target, delta().fingerprint(), ttl_seconds=TTL)
+    await toolbox.write_request(request("r1", target))
+    await toolbox.write_result(result("r1"))
+    observer = open_as(Role.OBSERVER)
+    now = await observer.snapshot()
+    folded = observer._state()
+    requested_at = now.records[0].requested_at
+
+    before = await observer.snapshot_at(requested_at - 0.0005)
+    at_request = await observer.snapshot_at(requested_at)
+    latest = await observer.snapshot_at(now.taken_at)
+
+    assert before.records == () and before.claims == ()
+    (record,) = at_request.records
+    assert (record.request_id, record.result, at_request.claims) == ("r1", None, ())
+    assert len(now.claims) == 1 and latest == replace(now, claims=())
+    assert observer._state() is folded
+
+
 async def test_an_empty_blackboard_has_an_empty_snapshot(open_as: Open) -> None:
     snap = await open_as(Role.OBSERVER).snapshot()
 

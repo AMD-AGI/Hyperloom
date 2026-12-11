@@ -17,8 +17,8 @@ function fake(status: number, body: unknown, calls: Call[] = []) {
 
 describe("api", () => {
   it("returns the parsed snapshot", async () => {
-    const s = await fetchSnapshot(fake(200, { summary: { phase: "PRELUDE" } }));
-    expect(s.summary.phase).toBe("PRELUDE");
+    const s = await fetchSnapshot(fake(200, { summary: { phase: "explore" } }));
+    expect(s.summary.phase).toBe("explore");
   });
   it("throws the server's error message with the status", async () => {
     const err = await fetchArtifact("x", {}, fake(404, { error: "no such artifact" })).catch((e) => e);
@@ -32,18 +32,17 @@ describe("api", () => {
   });
   it("uses relative paths and encodes parameters", async () => {
     const calls: Call[] = [];
-    await fetchArtifact("runs/a b.log", { mode: "text", offset: 10 }, fake(200, {}, calls));
-    expect(calls[0].url).toBe("api/artifact?path=runs%2Fa+b.log&mode=text&offset=10");
+    await fetchArtifact("MB-logs/a b.log", { mode: "text", offset: 10 }, fake(200, {}, calls));
+    expect(calls[0].url).toBe("api/artifact?path=MB-logs%2Fa+b.log&mode=text&offset=10");
   });
   it("unwraps the artifact list", async () => {
     expect(await fetchArtifacts(fake(200, {}))).toEqual([]);
     expect(await fetchArtifacts(fake(200, { artifacts: [{ path: "a" }] }))).toEqual([{ path: "a" }]);
   });
-  it("keys conversations by call id or by task and turn", async () => {
+  it("asks for a judge call by its number", async () => {
     const calls: Call[] = [];
-    await fetchConversation({ call_id: "c1" }, fake(200, {}, calls));
-    await fetchConversation({ task_id: "t1", turn: 2 }, fake(200, {}, calls));
-    expect(calls.map((c) => c.url)).toEqual(["api/conversation?call_id=c1", "api/conversation?task_id=t1&turn=2"]);
+    await fetchConversation(3, fake(200, {}, calls));
+    expect(calls.map((c) => c.url)).toEqual(["api/conversation?call_id=3"]);
   });
   it("posts replay controls", async () => {
     const calls: Call[] = [];

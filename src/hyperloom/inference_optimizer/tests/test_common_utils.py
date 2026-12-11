@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -198,90 +197,6 @@ def test_reset_claude_config_preserves_existing_file_for_oauth_only(
     assert payload == {"theme": "light", "oauthAccount": {"emailAddress": "a@b.c"}}
 
 
-# inference_optimizer.cli.recover
-
-
-def test_recover_session_status_and_run_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from hyperloom.inference_optimizer.cli import recover
-    import hyperloom.inference_optimizer.breakdown as breakdown_mod
-    from hyperloom.inference_optimizer.session.session_paths import BREAKDOWN_FILENAME
-
-    session = tmp_path / "session"
-    session.mkdir()
-    (session / "state.json").write_text('{"close_sequence_done": true}', encoding="utf-8")
-    (session / BREAKDOWN_FILENAME).write_text("{}", encoding="utf-8")
-    status = recover._session_recovery_status(session)
-    assert status == {"close_done": True, "breakdown_exists": True, "looks_complete": True}
-
-    assert recover._run_recover_session(argparse.Namespace(session_dir=tmp_path / "missing", force=False)) == 2
-    assert recover._run_recover_session(argparse.Namespace(session_dir=session, force=False)) == 0
-
-    calls: list[str] = []
-    monkeypatch.setattr(
-        recover,
-        "_session_recovery_status",
-        lambda _s: {"looks_complete": False, "close_done": False, "breakdown_exists": False},
-    )
-    monkeypatch.setattr(
-        breakdown_mod,
-        "write_breakdown_json",
-        lambda s: calls.append("write") or s / BREAKDOWN_FILENAME,
-    )
-    rc = recover._run_recover_session(argparse.Namespace(session_dir=session, force=True))
-    assert rc == 0
-    assert calls == ["write"]
-
-    monkeypatch.setattr(breakdown_mod, "write_breakdown_json", lambda _s: (_ for _ in ()).throw(RuntimeError("boom")))
-    assert recover._run_recover_session(argparse.Namespace(session_dir=session, force=True)) == 1
-
-
-def test_recover_session_runs_from_local_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from hyperloom.inference_optimizer.cli import recover
-    import hyperloom.inference_optimizer.breakdown as breakdown_mod
-
-    session = tmp_path / "session"
-    session.mkdir()
-    calls: list[str] = []
-    monkeypatch.setattr(
-        recover,
-        "_session_recovery_status",
-        lambda _s: {"looks_complete": False, "close_done": False, "breakdown_exists": False},
-    )
-    monkeypatch.setattr(
-        breakdown_mod, "write_breakdown_json", lambda s: calls.append("write") or s / "session_breakdown.json"
-    )
-
-    rc = recover._run_recover_session(argparse.Namespace(session_dir=session, force=True))
-    assert rc == 0
-    assert calls == ["write"]
-
-
-def test_recover_looks_complete_requires_breakdown_on_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from hyperloom.inference_optimizer.cli import recover
-    import hyperloom.inference_optimizer.breakdown as breakdown_mod
-    from hyperloom.inference_optimizer.session.session_paths import BREAKDOWN_FILENAME
-
-    session = tmp_path / "session"
-    session.mkdir()
-    (session / "state.json").write_text('{"close_sequence_done": true}', encoding="utf-8")
-
-    # A closed session whose breakdown is no longer on disk must not read as complete.
-    status = recover._session_recovery_status(session)
-    assert status["close_done"] is True
-    assert status["breakdown_exists"] is False
-    assert status["looks_complete"] is False
-
-    rebuilt: list[Path] = []
-    monkeypatch.setattr(
-        breakdown_mod,
-        "write_breakdown_json",
-        lambda s: rebuilt.append(s) or s / BREAKDOWN_FILENAME,
-    )
-
-    assert recover._run_recover_session(argparse.Namespace(session_dir=session, force=False)) == 0
-    assert rebuilt == [session]
-
-
 # agents.framework helpers
 
 
@@ -384,14 +299,15 @@ def test_validate_envelope_structural_errors() -> None:
 
 def test_paths_helpers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     from hyperloom.inference_optimizer.session import paths
+    from hyperloom.common.workspace import ENV_USER_DATA_PATH, workspace_root
 
     assert paths._sanitize_model_basename("   ") == "session"
     assert paths._sanitize_model_basename("/a/b/Model:X") == "Model_X"
 
     monkeypatch.setenv(paths.ENV_OVERRIDE_ASSET_ROOT, str(tmp_path))
     assert paths.asset_root() == tmp_path
-    monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path / "does_not_exist"))
-    assert paths.workspace_root() == tmp_path / "does_not_exist"
+    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path / "does_not_exist"))
+    assert workspace_root() == tmp_path / "does_not_exist"
 
 
 # orchestrator.specialists.profile

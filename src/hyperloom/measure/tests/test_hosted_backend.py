@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.contracts.measurement import AccuracyValue, AttachmentRef
+from hyperloom.contracts.power_settings import CardSettings, ObservedSettings
 from hyperloom.measure import hosted_copy, signing
 from hyperloom.measure.bundle import RejectReason, ResultRejected
 from hyperloom.measure.failures import RESULT_DOWNLOAD_INCOMPLETE, SANDBOX_ACQUIRE_TIMEOUT
@@ -223,6 +224,18 @@ def test_a_rejected_sheet_is_not_a_candidate_failure(tmp_path, r) -> None:
     assert outcome.stderr.startswith("spec_rejected")
     assert outcome.stderr.endswith("(the sheet is hyperloom.measurement-spec/v2)"), "an older runner names only its own"
     assert (call.output_dir / "hosted-server.log").read_bytes() == b"partial log\n", "the runner's log is kept"
+
+
+def test_the_outcome_states_the_power_settings_the_runner_read_and_none_when_its_result_states_none(
+    tmp_path, r
+) -> None:
+    read = ObservedSettings((CardSettings(0, 1400.0, "auto", 2400.0, "SPX"),), npm="disabled", node_power_limit_w=0.0)
+
+    _, stated = _run(r, tmp_path, fake_power_settings=json.dumps(read.to_document()))
+    _, silent = _run(r, tmp_path, "req-2")
+
+    assert stated.sandbox.power_settings == read
+    assert silent.returncode == 0 and silent.sandbox.power_settings is None
 
 
 def test_a_node_fault_is_an_infrastructure_failure(tmp_path, r) -> None:

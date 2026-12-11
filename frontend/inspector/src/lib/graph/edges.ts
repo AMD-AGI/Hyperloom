@@ -1,70 +1,48 @@
 // SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 // SPDX-License-Identifier: MIT
 
-// Graph edges: one drawn edge per node pair, and the recent bus traffic that drives its pulses.
+// Graph edges: the forks and merges between branches, one drawn edge per ordered pair of branches and kind.
 
-import type { GraphEdge, StreamItem } from "../types";
+import type { BranchEdge } from "../types";
+import { branchId } from "./nodes";
 
-/** Bus traffic counts as recent for this many seconds of session time. */
-export const RECENT_SEC = 60;
-
-/** Bus agent name -> graph node id; the port of `agent_node` in inspector/graph.py. */
-export function agentNode(name: string): string {
-  if (name === "*" || name === "") return "bus";
-  if (name.startsWith("framework")) return "agent:framework";
-  if (name.startsWith("kernel")) return "agent:kernel";
-  return name;
-}
-
-export const pairKey = (source: string, target: string): string => `${source}>${target}`;
+const pairKey = (source: string, target: string): string => `${source}>${target}`;
 
 export interface PairEdge {
   id: string;
+  /** Graph node ids. */
   source: string;
   target: string;
-  /** "topic ×n" per topic, joined. */
+  kind: BranchEdge["kind"];
+  /** "fork", or "merge ×n" for several. */
   label: string;
-  total: number;
+  /** The commits forked from or merged, oldest first. */
+  commits: string[];
   /** Whether the reverse pair has an edge too; the pair is bent further apart then. */
   back: boolean;
 }
 
-/** Groups the server's per-topic edges into one per ordered pair. */
-export function pairEdges(edges: GraphEdge[]): PairEdge[] {
-  const pairs = new Map<string, GraphEdge[]>();
+/** One edge per ordered pair of branches and kind, in the order the first of each happened. */
+export function pairEdges(edges: BranchEdge[]): PairEdge[] {
+  const groups = new Map<string, BranchEdge[]>();
   for (const e of edges) {
-    const k = pairKey(e.source, e.target);
-    pairs.set(k, [...(pairs.get(k) ?? []), e]);
+    const k = `${pairKey(e.source, e.target)}:${e.kind}`;
+    groups.set(k, [...(groups.get(k) ?? []), e]);
   }
-  return [...pairs.entries()].map(([id, list]) => ({
-    id,
-    source: list[0].source,
-    target: list[0].target,
-    label: list.map((e) => `${e.label} ×${e.count}`).join(", "),
-    total: list.reduce((x, e) => x + e.count, 0),
-    back: pairs.has(pairKey(list[0].target, list[0].source)),
-  }));
+  const pairs = new Set(edges.map((e) => pairKey(e.source, e.target)));
+  return [...groups.entries()].map(([id, list]) => {
+    const { source, target, kind } = list[0];
+    return {
+      id,
+      source: branchId(source),
+      target: branchId(target),
+      kind,
+      label: list.length > 1 ? `${kind} ×${list.length}` : kind,
+      commits: list.map((e) => e.commit),
+      back: pairs.has(pairKey(target, source)),
+    };
+  });
 }
 
-/** Bus events per ordered pair in the `RECENT_SEC` before `now`; events are in release order. */
-export function recentRates(events: StreamItem[], now: number): Map<string, number> {
-  const rates = new Map<string, number>();
-  for (let i = events.length - 1; i >= 0; i--) {
-    const ev = events[i];
-    if (ev._t > now) continue;
-    if (ev._t < now - RECENT_SEC) break;
-    const k = pairKey(agentNode(String(ev.from_agent ?? "")), agentNode(String(ev.to_agent ?? "")));
-    rates.set(k, (rates.get(k) ?? 0) + 1);
-  }
-  return rates;
-}
-
-/** Pulses for `n` recent events: how many dots travel the edge, and how long one pass takes (seconds). */
-export function pulses(n: number): { count: number; dur: number } {
-  if (n <= 0) return { count: 0, dur: 0 };
-  const level = Math.log2(1 + n);
-  return { count: Math.min(3, 1 + Math.floor(level / 2)), dur: Math.max(0.8, 3 - level * 0.5) };
-}
-
-/** Stroke width by total count, on a log scale. */
-export const strokeWidth = (total: number): number => Math.min(5, 1 + Math.log2(Math.max(1, total)));
+/** Stroke width by how many forks or merges an edge stands for, on a log scale. */
+export const strokeWidth = (count: number): number => Math.min(5, 1 + Math.log2(Math.max(1, count)));

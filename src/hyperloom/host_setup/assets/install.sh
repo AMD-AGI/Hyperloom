@@ -1,0 +1,1739 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+# Inference Optimizer installer.
+#
+# Owns the inference_optimizer-side bare-image setup so SKILL.md does
+# not have to hand-roll it. Idempotent — every step skips if the
+# artifact is already present.
+#
+# Stack (in order):
+#   1. inference_optimizer + extras (pulls in claude_agent_sdk via
+#      pyproject `[test]` extra)
+#   2. InferenceSuite offline staging: the InferenceX client, GSM8K task and
+#      AgentX harness at the commit inference_suite.pins pins, in
+#      INFERENCE_SUITE_TOOL_CACHE
+#   3. Benchmark client and scriptable quality-gate deps in $PYTHON
+#   4. Kernel-agent tools: TraceLens (HYPERLOOM_TRACELENS_REPORT=1), GEAK, the
+#      Claude CLI and the LLM gateway env, from the steps in the sibling
+#      install_kernel_tools.sh (sourced, not run on its own).
+
+set -euo pipefail
+
+# A non-interactive installer: neither it nor any child (apt-get, pip, git, python) reads the caller's stdin, so a
+# caller that feeds install.sh and the commands after it through one stdin (`bash -s <<EOF`) still runs those commands.
+exec </dev/null
+
+# Container subprocesses may inherit a minimal PATH; git/apt live under /usr/bin.
+# Prepend the standard system bins so child shells still resolve git/apt/python3
+# when callers only prepend /opt/venv/bin.
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH}"
+# Re-assert the active virtualenv ahead of the system bins prepended above.
+# Callers may only put the venv on PATH (e.g. /venv/bin) or activate it via
+# $VIRTUAL_ENV; otherwise the system-bins prepend shadows the venv python3
+# with /usr/bin/python3, whose apt-managed packages (e.g. packaging) have no
+# RECORD file and break `pip install`/uninstall. Probe the activated venv
+# first, then the common ROCm image locations (/opt/venv, /venv, and
+# /opt/python on the ROCm 10 vLLM images).
+for _venv_bin in "${VIRTUAL_ENV:+${VIRTUAL_ENV}/bin}" /opt/venv/bin /venv/bin /opt/python/bin; do
+  if [ -n "${_venv_bin}" ] && [ -x "${_venv_bin}/python" ]; then
+    export PATH="${_venv_bin}:$PATH"
+    break
+  fi
+done
+
+# Single artefact root: everything writable defaults to $USER_DATA_PATH so
+# operators can monitor a run end-to-end by tailing one directory. Source
+# mirrors and GEAK config derive from $HYPERLOOM_RUNTIME_DIR; the
+# kernel-agent env file, which carries credentials, does not (see
+# runtime_env_derive_runtime_paths).
+# Removed envs: WORKSPACE_ROOT / WORKSPACE_PATH (collapsed into USER_DATA_PATH).
+_script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# shellcheck source=runtime_env.sh
+. "${_script_dir}/runtime_env.sh"
+REPO_ROOT="$(runtime_env_repo_root)"
+
+scrub_stale_workspace_env_for_setup_dotenv() {
+  setup_dotenv_is_authoritative || return 0
+  runtime_env_forget_stale_workspace
+  unset PYTHONPATH
+}
+
+# Load .env before deriving USER_DATA_PATH / HYPERLOOM_RUNTIME_DIR so a
+# freshly-copied .env.template can be the single configuration entrypoint.
+# The loader is no-clobber: explicit shell exports always win.
+scrub_stale_workspace_env_for_setup_dotenv
+load_dotenv_no_clobber
+# Every variable .env lends is set here, so preflight_load_dotenv's later load finds them set; their names are logged
+# below the options, once log() is defined.
+_dotenv_loaded_keys="${DOTENV_LOADED_KEYS:-}"
+runtime_env_default_user_data_path || exit 1
+# HYPERLOOM_RUNTIME_DIR and KERNEL_AGENT_ENV.
+runtime_env_derive_runtime_paths
+VLLM_IMAGE_SOURCE_ROOT="/app/vllm"
+VLLM_IMAGE_SOURCE_COMMIT="f46a9dfe2c5f57bebbd29556cbbb25eabd874226"
+VLLM_IMAGE_REPO="${VLLM_IMAGE_REPO:-https://github.com/vllm-project/vllm.git}"
+VLLM_IMAGE_SOURCE_ACTIVE=0
+# Writable, repo-local base for auto-cloned deps, cloned per revision (<name>@<sha>). Not /tmp (a reaper can
+# wipe it mid-run, leaving TRACELENS_ROOT dangling — #722).
+_open_source_root="$(runtime_env_deps_root)"
+# The kernel tools ship inside the hyperloom package tree.
+# A missing pyproject at REPO_ROOT means setup is running from a pip --target
+# workspace rather than a source checkout, so the editable self-install step below is skipped.
+_hyperloom_pkg_root="$(cd "${_script_dir}/../.." && pwd)"
+HYPERLOOM_PACKAGED_INSTALL=0
+if [ ! -f "${REPO_ROOT}/pyproject.toml" ] && [ -f "${_hyperloom_pkg_root}/__init__.py" ]; then
+  HYPERLOOM_PACKAGED_INSTALL=1
+fi
+# Resolve a git ref to a commit SHA: 7-40 hex passes through; branch/tag via
+# ls-remote (falls back to the raw ref). The SHA keys the per-revision cache.
+_resolve_ref_sha() {
+  local repo="$1" ref="$2" sha=""
+  if [[ "$ref" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+    printf '%s' "$ref"
+    return 0
+  fi
+  sha="$(git ls-remote "$repo" "$ref" 2>/dev/null | awk 'NR==1{print $1}')"
+  if [ -z "$sha" ]; then
+    # Loud, not silent: a raw-ref cache key drops the per-revision guarantee.
+    echo "[inference-optimizer WARN] could not resolve '$ref' at $repo to a commit SHA (network or bad ref); using '$ref' as the per-revision cache key -- stale-checkout guard weakened. Pin *_REF to a 40-hex SHA or restore network access." >&2
+    sha="$ref"
+  fi
+  printf '%s' "$sha"
+}
+
+# Bound cache growth: keep the newest 3 <name>@<sha> checkouts per dep, prune
+# older ones. A moving branch ref (GEAK `main`) resolves to a new SHA each HEAD
+# bump, so the cache would grow unbounded.
+# Lock-held; the just-installed revision is newest, so always retained.
+_prune_dep_cache() {
+  local keep=3
+  local name stale listing
+  for name in "$@"; do
+    # `|| true`: no-match glob fails `ls` under `set -euo pipefail`. Collect, then act.
+    listing="$(ls -dt "${_open_source_root}/${name}@"* 2>/dev/null | tail -n +"$((keep + 1))" || true)"
+    [ -n "$listing" ] || continue
+    while IFS= read -r stale; do
+      [ -n "$stale" ] && [ -d "$stale" ] || continue
+      log "pruning stale dep cache (keeping newest ${keep} ${name}@*): ${stale}"
+      rm -rf -- "$stale" 2>/dev/null || true
+    done <<EOF
+$listing
+EOF
+  done
+}
+
+INFERENCEX_REPO="${INFERENCEX_REPO:-https://github.com/SemiAnalysisAI/InferenceX.git}"
+
+DRY_RUN=0
+CHECK_ONLY=0
+# Keys --check-only finds behind the pins this checkout installs; a non-empty list fails the check.
+_STALE_KEYS=()
+
+usage() {
+  cat <<'EOF'
+Usage: src/hyperloom/host_setup/assets/install.sh [options]
+
+Installs:
+  - inference_optimizer Python package (with claude_agent_sdk via [test])
+  - Stages the InferenceSuite tools (InferenceX client, GSM8K task, AgentX
+    harness) at the pinned commit into INFERENCE_SUITE_TOOL_CACHE
+  - Benchmark client deps and scriptable quality-gate deps (SSIM/LPIPS)
+  - TraceLens (only with HYPERLOOM_TRACELENS_REPORT=1), GEAK, and LLM gateway env for the kernel agent.
+  - src/hyperloom/agents/framework/ is part of this editable install (candidate records, pull-request search, isolation helpers).
+
+Options:
+  --check-only           Verify only, do not install
+  --dry-run              Print actions without running them
+  -h, --help             Show this help
+
+Env overrides:
+  REPO_ROOT, INFERENCEX_REPO (where the pinned InferenceX commit is fetched
+    from), INFERENCE_SUITE_TOOL_CACHE,
+  PYTHON, HYPERLOOM_TRACELENS_REPORT, TRACELENS_ROOT,
+  TRACELENS_INTERNAL_ROOT (set to enable the optional internal extension;
+    unset => open-source-only),
+  USER_DATA_PATH,
+  HYPERLOOM_RUNTIME_DIR, KERNEL_AGENT_ENV
+EOF
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --check-only) CHECK_ONLY=1 ;;
+    --dry-run) DRY_RUN=1 ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "[inference-optimizer] ERROR: unknown option '$1'" >&2; usage >&2; exit 2 ;;
+  esac
+  shift
+done
+
+log() { echo "[inference-optimizer] $*"; }
+warn() { echo "[inference-optimizer WARN] $*" >&2; }
+die() { echo "[inference-optimizer ERROR] $*" >&2; exit 1; }
+
+# Name the variables the .env load above set, never their values, sorted under LC_ALL=C. Each is a valid variable
+# name (load_dotenv_no_clobber refuses any other), so splitting on spaces is safe.
+if [ -n "$_dotenv_loaded_keys" ]; then
+  # shellcheck disable=SC2086 # one name per word, split intended
+  mapfile -t _dotenv_loaded_names < <(printf '%s\n' $_dotenv_loaded_keys | LC_ALL=C sort)
+  printf -v _dotenv_loaded_list '%s, ' "${_dotenv_loaded_names[@]}"
+  log "loaded ${#_dotenv_loaded_names[@]} missing var(s) from $REPO_ROOT/.env (env wins): ${_dotenv_loaded_list%, }"
+  unset _dotenv_loaded_names _dotenv_loaded_list
+fi
+unset _dotenv_loaded_keys
+
+run() {
+  log "$*"
+  if [ "$DRY_RUN" -eq 0 ] && [ "$CHECK_ONLY" -eq 0 ]; then
+    "$@"
+  fi
+}
+
+# Clone a dependency pinned to $ref into $dir, mirroring the GEAK pin in
+# install_kernel_tools.sh. `git clone --branch` only accepts
+# tags/branches, not raw SHAs, so a 7-40 hex char ref triggers a shallow
+# fetch-checkout dance instead (GitHub serves shallow SHA fetches via
+# uploadpack.allowReachableSHA1InWant=true). DRY_RUN / CHECK_ONLY are honoured
+# through the shared `run` helper. On success the checkout has a valid HEAD at
+# $ref, so manifest.py's _git_revision_at() still resolves the pinned commit.
+# Returns non-zero (stopping at the first failed step) so callers can choose
+# fail-loud or fail-soft.
+git_fetch_pinned() {
+  local repo="$1" dir="$2" ref="$3" label="$4"
+  if [[ "$ref" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+    log "fetching ${label} pinned to commit ${ref} (shallow fetch-checkout)"
+    run git init -q "$dir" || return 1
+    run git -C "$dir" remote add origin "$repo" || return 1
+    run git -C "$dir" fetch --depth 1 origin "$ref" || return 1
+    run git -C "$dir" checkout -q FETCH_HEAD || return 1
+  else
+    log "cloning ${label} pinned to ref ${ref} (--branch)"
+    run git clone --depth 1 --branch "$ref" "$repo" "$dir" || return 1
+  fi
+  return 0
+}
+
+probe_vllm_image_wheel() {
+  "$PYTHON" - <<'PY'
+import re
+from importlib import metadata
+from pathlib import Path
+
+try:
+    dist = metadata.distribution("vllm")
+except metadata.PackageNotFoundError:
+    raise SystemExit(1)
+version = dist.version.lower()
+match = re.search(r"(?:^|[.+])g([0-9a-f]{7,40})(?=$|[.+])", version)
+if match is None:
+    raise SystemExit(2)
+print(f"{version}\t{match.group(1)}\t{Path(dist.locate_file('vllm')).resolve()}")
+PY
+}
+
+# Commit the tree staged in ``index_tmp`` on ``parent`` with a fixed identity and date, then pin HEAD to it.
+commit_image_baseline() {
+  local root="$1" parent="$2" index_tmp="$3" subject="$4"
+  local git_dir tree commit_date
+  tree="$(GIT_INDEX_FILE="$index_tmp" git -C "$root" write-tree)" ||
+    { rm -f "$index_tmp"; die "failed to write the image baseline tree in ${root}"; return 1; }
+  commit_date="$(git -C "$root" show -s --format=%cI "$parent")"
+  IMAGE_BASELINE_SHA="$(
+    printf '%s\n' "$subject" |
+      GIT_AUTHOR_NAME=Hyperloom GIT_AUTHOR_EMAIL=hyperloom@amd.com GIT_AUTHOR_DATE="$commit_date" \
+      GIT_COMMITTER_NAME=Hyperloom GIT_COMMITTER_EMAIL=hyperloom@amd.com GIT_COMMITTER_DATE="$commit_date" \
+      git -C "$root" commit-tree "$tree" -p "$parent"
+  )" || { rm -f "$index_tmp"; die "failed to commit the image baseline tree in ${root}"; return 1; }
+  git_dir="$(git -C "$root" rev-parse --absolute-git-dir)"
+  mv "$index_tmp" "$git_dir/index"
+  git -C "$root" update-ref refs/hyperloom/upstream "$parent" &&
+    git -C "$root" update-ref refs/hyperloom/image-baseline "$IMAGE_BASELINE_SHA" &&
+    git -C "$root" update-ref --no-deref HEAD "$IMAGE_BASELINE_SHA" ||
+    { die "failed to pin the image baseline in ${root}"; return 1; }
+  git -C "$root" diff-index --quiet --ignore-submodules=dirty "$IMAGE_BASELINE_SHA" -- ||
+    { die "the image baseline in ${root} changed after pinning"; return 1; }
+}
+
+prepare_vllm_image_git_tree() {
+  local root="$1" origin="" head="" parent="" subject="" baseline_ref="" upstream_ref=""
+  local index_tmp
+  [[ "$VLLM_IMAGE_SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]] ||
+    { die "VLLM image source commit must be a full SHA"; return 1; }
+  if git -C "$root" rev-parse --git-dir >/dev/null 2>&1; then
+    head="$(git -C "$root" rev-parse --verify HEAD 2>/dev/null || true)"
+    if [ -n "$head" ] &&
+       { ! git -C "$root" diff --quiet --ignore-submodules=all ||
+         ! git -C "$root" diff --cached --quiet --ignore-submodules=all; }; then
+      die "vLLM image source has tracked or staged user changes: ${root}"; return 1
+    fi
+  else
+    [ ! -e "$root/.git" ] ||
+      { die "vLLM image source has invalid Git metadata: ${root}"; return 1; }
+    git init -q "$root" || { die "failed to initialize Git metadata in ${root}"; return 1; }
+  fi
+  origin="$(git -C "$root" remote get-url origin 2>/dev/null || true)"
+  if [ -z "$origin" ]; then
+    git -C "$root" remote add origin "$VLLM_IMAGE_REPO" ||
+      { die "failed to add vLLM image source remote"; return 1; }
+  elif [ "$origin" != "$VLLM_IMAGE_REPO" ]; then
+    die "vLLM image source origin mismatch: ${origin}"; return 1
+  fi
+  if [ -n "$head" ]; then
+    parent="$(git -C "$root" rev-parse "${head}^" 2>/dev/null || true)"
+    subject="$(git -C "$root" show -s --format=%s "$head" 2>/dev/null || true)"
+    baseline_ref="$(git -C "$root" rev-parse refs/hyperloom/image-baseline 2>/dev/null || true)"
+    upstream_ref="$(git -C "$root" rev-parse refs/hyperloom/upstream 2>/dev/null || true)"
+    if [ "$parent" != "$VLLM_IMAGE_SOURCE_COMMIT" ] ||
+       [ "$subject" != "Hyperloom prebuilt vLLM image baseline" ] ||
+       [ "$baseline_ref" != "$head" ] ||
+       [ "$upstream_ref" != "$VLLM_IMAGE_SOURCE_COMMIT" ]; then
+      die "vLLM image source HEAD is not the managed synthetic baseline: ${root}"; return 1
+    fi
+    return 0
+  fi
+  git -C "$root" fetch --quiet origin "$VLLM_IMAGE_SOURCE_COMMIT" ||
+    { die "failed to fetch vLLM image source commit ${VLLM_IMAGE_SOURCE_COMMIT}"; return 1; }
+  index_tmp="$(mktemp)"
+  if ! GIT_INDEX_FILE="$index_tmp" git -C "$root" read-tree "$VLLM_IMAGE_SOURCE_COMMIT" ||
+     ! GIT_INDEX_FILE="$index_tmp" git -C "$root" add -u -- .; then
+    rm -f "$index_tmp"; die "failed to capture vLLM image tracked deltas"; return 1
+  fi
+  commit_image_baseline "$root" "$VLLM_IMAGE_SOURCE_COMMIT" "$index_tmp" "Hyperloom prebuilt vLLM image baseline"
+}
+
+copy_missing_vllm_wheel_artifacts() {
+  local root="$1" wheel_package="$2"
+  "$PYTHON" - "$root" "$wheel_package" <<'PY'
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+root, wheel = map(Path, sys.argv[1:])
+source = root / "vllm"
+tracked = set(subprocess.check_output(["git", "-C", str(root), "ls-files"], text=True).splitlines())
+overlay = []
+for path in wheel.rglob("*"):
+    rel = path.relative_to(wheel)
+    native = path.name.endswith((".so", ".pyd", ".dll", ".dylib")) or ".so." in path.name
+    if path.name != "_version.py" and not native:
+        continue
+    destination = source / rel
+    relative = Path("vllm") / rel
+    if os.path.lexists(destination):
+        if relative.as_posix() not in tracked:
+            overlay.append(relative)
+        continue
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink():
+        destination.symlink_to(os.readlink(path))
+    elif path.is_file():
+        shutil.copy2(path, destination)
+    else:
+        continue
+    overlay.append(relative)
+
+info = root / ".git" / "info"
+info.mkdir(parents=True, exist_ok=True)
+exclude = info / "exclude"
+existing = set(exclude.read_text(encoding="utf-8").splitlines()) if exclude.exists() else set()
+entries = [f"/{path.as_posix()}" for path in overlay]
+if entries:
+    with exclude.open("a", encoding="utf-8") as stream:
+        for entry in entries:
+            if entry not in existing:
+                stream.write(entry + "\n")
+    (info / "hyperloom-wheel-overlay").write_text("".join(f"{path.as_posix()}\n" for path in overlay), encoding="utf-8")
+print(len(overlay))
+PY
+}
+
+verify_vllm_image_source_import() {
+  local root="$1" wheel_package="$2"
+  PYTHONPATH="${root}${PYTHONPATH:+:${PYTHONPATH}}" "$PYTHON" - "$root" "$wheel_package" <<'PY'
+import importlib
+import sys
+from pathlib import Path
+
+root, wheel = map(Path, sys.argv[1:])
+import vllm
+
+loaded = Path(vllm.__file__).resolve()
+expected = (root / "vllm").resolve()
+if expected not in loaded.parents:
+    raise SystemExit(f"vLLM loaded from {loaded}, expected {expected}")
+modules = [name for name in ("_C", "_rocm_C") if (wheel / f"{name}.so").exists() or list(wheel.glob(f"{name}*.so"))]
+if not modules:
+    raise SystemExit("wheel exposes neither vllm._C nor vllm._rocm_C")
+for name in modules:
+    importlib.import_module(f"vllm.{name}")
+PY
+}
+
+activate_vllm_image_source() {
+  local info runtime_version runtime_commit wheel_package
+  [ -d "$VLLM_IMAGE_SOURCE_ROOT/vllm" ] || return 0
+  if ! info="$(probe_vllm_image_wheel 2>/dev/null)"; then
+    log "vLLM image source skipped: installed wheel has no commit-qualified version"
+    return 0
+  fi
+  IFS=$'\t' read -r runtime_version runtime_commit wheel_package <<<"$info"
+  case "$VLLM_IMAGE_SOURCE_COMMIT" in
+    "$runtime_commit"*) ;;
+    *) log "vLLM image source skipped: runtime ${runtime_version} is not ${VLLM_IMAGE_SOURCE_COMMIT}"; return 0 ;;
+  esac
+  if [ "${DRY_RUN:-0}" -eq 1 ] || [ "${CHECK_ONLY:-0}" -eq 1 ]; then
+    log "would activate ${VLLM_IMAGE_SOURCE_ROOT} for runtime ${runtime_version}"
+    return 0
+  fi
+  prepare_vllm_image_git_tree "$VLLM_IMAGE_SOURCE_ROOT" || return 1
+  copy_missing_vllm_wheel_artifacts "$VLLM_IMAGE_SOURCE_ROOT" "$wheel_package" >/dev/null ||
+    { die "failed to overlay vLLM wheel artifacts"; return 1; }
+  verify_vllm_image_source_import "$VLLM_IMAGE_SOURCE_ROOT" "$wheel_package" ||
+    { die "vLLM image source import verification failed"; return 1; }
+  export FRAMEWORK_REPO_PATH="$VLLM_IMAGE_SOURCE_ROOT"
+  export VLLM_REPO_PATH="$VLLM_IMAGE_SOURCE_ROOT"
+  export VLLM_DIR="$VLLM_IMAGE_SOURCE_ROOT"
+  export HYPERLOOM_VLLM_IMAGE_SOURCE=1
+  VLLM_IMAGE_SOURCE_ACTIVE=1
+  log "activated exact vLLM image source at ${VLLM_IMAGE_SOURCE_ROOT}"
+}
+
+persist_vllm_image_source_env() {
+  [ "$VLLM_IMAGE_SOURCE_ACTIVE" -eq 1 ] || return 0
+  local pair name value
+  for pair in \
+    "FRAMEWORK_REPO_PATH=${VLLM_IMAGE_SOURCE_ROOT}" \
+    "VLLM_REPO_PATH=${VLLM_IMAGE_SOURCE_ROOT}" \
+    "VLLM_DIR=${VLLM_IMAGE_SOURCE_ROOT}" \
+    "HYPERLOOM_VLLM_IMAGE_SOURCE=1"; do
+    name="${pair%%=*}"
+    value="${pair#*=}"
+    if grep -q "^export ${name}=" "$KERNEL_AGENT_ENV" 2>/dev/null; then
+      sed -i "s|^export ${name}=.*|export ${name}='${value}'|" "$KERNEL_AGENT_ENV"
+    else
+      printf "export %s='%s'\n" "$name" "$value" >> "$KERNEL_AGENT_ENV"
+    fi
+  done
+}
+
+# Serialize concurrent installs that share one open-source checkout root
+# (the InferenceSuite staging fetch, plus GEAK / TraceLens for the kernel agent). With no lock, two installs race and corrupt each
+# other's half-cloned checkouts (observed: GEAK src/minisweagent/... missing,
+# repeated install failures). The lock lives in $_open_source_root (pod-local)
+# so it tracks exactly what it guards.
+# We hold an flock on $_open_source_root/.install.lock via fd 9 from the first
+# mirror-mutating step until this process exits (fd closes on exit), so it
+# guards every clone/build below and releases automatically at the end.
+# Skipped under --check-only / --dry-run (introspection only, no mutation).
+acquire_install_lock() {
+  if [ "$CHECK_ONLY" -eq 1 ] || [ "$DRY_RUN" -eq 1 ]; then
+    return 0
+  fi
+  mkdir -p "${_open_source_root}"
+  exec 9>"${_open_source_root}/.install.lock"
+  if command -v flock >/dev/null 2>&1; then
+    log "waiting for install lock: ${_open_source_root}/.install.lock"
+    flock 9
+    log "acquired install lock"
+  else
+    warn "flock not available; concurrent installs may race on dependency checkouts"
+  fi
+}
+
+# Preflight credential validation: a usable setup needs at least one
+# self-consistent provider side. A dual-protocol gateway such as DeepSeek
+# configures both sides on one host.
+#
+# Loader (env wins; never overwrites a key that is already set):
+#   env > $REPO_ROOT/.env > $KERNEL_AGENT_ENV (credentials only, for a checkout another account can write,
+#   whose .env lends none)
+#
+# Strict mode by design: --check-only / --dry-run is the only path that
+# downgrades the die to a warn (introspection mode, no install runs).
+preflight_load_dotenv() {
+  local elsewhere
+  # The top-level load already set every variable .env lends and logged their names. The loader keeps a variable
+  # that is set, even to an empty value, so this one finds nothing left to set and logs nothing.
+  load_dotenv_no_clobber
+  # A checkout another account can write keeps no credentials in .env: write_env_file put them in this container's
+  # kernel-agent env file alone, so a re-install here takes them from there, as preflight does.
+  elsewhere="$(runtime_env_dotenv_credentials_elsewhere "$REPO_ROOT/.env")"
+  [ -n "$elsewhere" ] || return 0
+  # load_dotenv_no_clobber took none of its credential lines: another account may have written them, and its gateway
+  # URL or headers would carry this account's key to it. Nor are they copied into the kernel-agent env file.
+  if [ "${DOTENV_SKIPPED_CREDENTIAL_COUNT:-0}" -gt 0 ]; then
+    warn "ignored ${DOTENV_SKIPPED_CREDENTIAL_COUNT} credential line(s) in $REPO_ROOT/.env, which keeps none, as ${elsewhere}"
+  fi
+  if ! runtime_env_load_kernel_agent_credentials "$KERNEL_AGENT_ENV"; then
+    warn "credentials not taken from ${KERNEL_AGENT_ENV}; export them in this shell"
+  elif [ "$RUNTIME_ENV_CREDENTIALS_LOADED" -gt 0 ]; then
+    log "loaded ${RUNTIME_ENV_CREDENTIALS_LOADED} missing credential(s) from ${KERNEL_AGENT_ENV} (env wins): $REPO_ROOT/.env keeps none, as ${elsewhere}"
+  fi
+}
+
+# Reject one provider's base URL paired with only the other provider's key.
+preflight_reject_cross_provider() {
+  local conflict
+  conflict="$(runtime_env_llm_config credential_shape_conflict)" || die "credential check failed under PYTHON=${PYTHON:-python3}"
+  [ -z "$conflict" ] && return 0
+  if [ "$CHECK_ONLY" -eq 1 ] || [ "$DRY_RUN" -eq 1 ]; then
+    warn "conflicting LLM credentials: ${conflict}; continuing because --check-only / --dry-run is active."
+    return 0
+  fi
+  cat >&2 <<EOF
+[inference-optimizer ERROR] Conflicting LLM credentials: ${conflict}.
+
+Hyperloom never borrows one provider's key or endpoint for the other. Give each
+side its own base URL and key, or drop the other provider's key.
+EOF
+  return 1
+}
+
+preflight_validate_credentials() {
+  preflight_load_dotenv
+  local missing=() usable
+  preflight_reject_cross_provider || return 1
+  usable="$(runtime_env_llm_config has_usable_provider_side)" || die "credential check failed under PYTHON=${PYTHON:-python3}"
+  if [ "$usable" = True ]; then
+    log "credentials preflight: at least one self-consistent provider side present"
+    return 0
+  fi
+  missing+=("a provider side with its own key: ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN / CLAUDE_CODE_OAUTH_TOKEN, or OPENAI_API_KEY, each with its *_BASE_URL unless it is the provider's own endpoint")
+  local env_file_status elsewhere kernel_agent_source=""
+  if [ -f "$REPO_ROOT/.env" ]; then
+    env_file_status="present"
+  else
+    env_file_status="not found"
+  fi
+  elsewhere="$(runtime_env_dotenv_credentials_elsewhere "$REPO_ROOT/.env")"
+  if [ -n "$elsewhere" ]; then
+    kernel_agent_source="
+  - \$KERNEL_AGENT_ENV  (${KERNEL_AGENT_ENV}): .env keeps no credentials, as
+    ${elsewhere}; export them in the shell that
+    runs install.sh, once per container: a re-install in the same container finds them here."
+  fi
+  if [ "$CHECK_ONLY" -eq 1 ] || [ "$DRY_RUN" -eq 1 ]; then
+    warn "missing credential(s): ${missing[*]} (.env=${env_file_status}); " \
+         "continuing because --check-only / --dry-run is active. The " \
+         "kernel-agent steps will still fail later unless " \
+         "these are set before a real install."
+    return 0
+  fi
+  cat >&2 <<EOF
+[inference-optimizer ERROR] Missing required credential group(s): ${missing[*]}
+
+Tried loading from:
+  - shell environment
+  - \$REPO_ROOT/.env  (${env_file_status}: ${REPO_ROOT}/.env)${kernel_agent_source}
+
+Fix one of:
+  1. Anthropic:
+       export ANTHROPIC_BASE_URL=https://api.anthropic.com
+       export ANTHROPIC_API_KEY=sk-ant-...
+  2. A dual-protocol gateway such as DeepSeek (same key, both sides):
+       export ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic
+       export OPENAI_BASE_URL=https://api.deepseek.com/v1
+       export ANTHROPIC_API_KEY=sk-...  OPENAI_API_KEY=sk-...
+     A gateway serving only its own models also needs the model ids. Known
+     hosts default themselves; otherwise set CLAUDE_MODEL (Anthropic side)
+     and CODEX_MODEL (OpenAI side).
+  3. Claude Max/Pro subscription (run \`claude setup-token\`):
+       export CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-...
+       # leave ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN unset
+  4. Copy .env from a working worktree into this one:
+       cp /path/to/main-worktree/.env "${REPO_ROOT}/.env"
+EOF
+  exit 2
+}
+
+# --- 0. Resolve PYTHON ---
+# On hyperloom / sgl-workspace containers the canonical ROCm stack lives in
+# /opt/venv (preinstalled torch+rocm, sglang, vllm, aiter, sgl_kernel,
+# triton, inference_optimizer, claude_agent_sdk, ray). Always
+# prefer that interpreter — bare-image PYTHONs (e.g. /usr/bin/python3) on a
+# ROCm pod silently pull plain `torch` from PyPI on `pip install -e .[test]`,
+# which is the NVIDIA CUDA wheel and crashes downstream RAG / baseline
+# steps with "Found no NVIDIA driver". Operators who really need a custom
+# interpreter can opt out with INFERENCE_OPTIMIZER_FORCE_PYTHON=1.
+#
+# bare-image bootstrap fallback: when nothing in the search order exists AND
+# apt-get is available (Debian/Ubuntu sandbox), try a best-effort
+# `apt-get install -y python3 python3-venv python3-pip` before giving up.
+# Gated by apt-get present, not --check-only / --dry-run, and
+# INFERENCE_OPTIMIZER_SKIP_APT_BOOTSTRAP unset.
+resolve_python() {
+  if [ "${INFERENCE_OPTIMIZER_FORCE_PYTHON:-0}" = "1" ]; then
+    if [ -n "${PYTHON:-}" ] && [ -f "$PYTHON" ] && [ -x "$PYTHON" ]; then
+      return 0
+    fi
+    die "INFERENCE_OPTIMIZER_FORCE_PYTHON=1 requires an executable PYTHON; refusing interpreter fallback"
+    return 1
+  fi
+  if [ -x "/opt/venv/bin/python" ]; then
+    if [ -n "${PYTHON:-}" ] && [ "${PYTHON}" != "/opt/venv/bin/python" ]; then
+      log "preferring /opt/venv/bin/python over PYTHON=${PYTHON} (canonical ROCm stack)"
+      log "  set INFERENCE_OPTIMIZER_FORCE_PYTHON=1 to honor PYTHON verbatim"
+    fi
+    PYTHON="/opt/venv/bin/python"
+    return 0
+  fi
+  if [ -n "${PYTHON:-}" ] && [ -x "$PYTHON" ]; then
+    return 0
+  fi
+  if command -v python3 >/dev/null 2>&1; then
+    PYTHON="$(command -v python3)"
+    return 0
+  fi
+
+  # Bare-image bootstrap (Debian/Ubuntu only). Skipped silently when
+  # apt-get is missing (RHEL/Alpine/etc.) or the operator opted out.
+  if command -v apt-get >/dev/null 2>&1 \
+      && [ "$DRY_RUN" -eq 0 ] && [ "$CHECK_ONLY" -eq 0 ] \
+      && [ -z "${INFERENCE_OPTIMIZER_SKIP_APT_BOOTSTRAP:-}" ]; then
+    log "no python3 found; attempting bare-image apt bootstrap " \
+        "(set INFERENCE_OPTIMIZER_SKIP_APT_BOOTSTRAP=1 to disable)"
+    export DEBIAN_FRONTEND=noninteractive
+    if apt-get update -qq >/dev/null 2>&1 \
+        && apt-get install -y --no-install-recommends \
+              python3 python3-venv python3-pip >/dev/null 2>&1; then
+      if command -v python3 >/dev/null 2>&1; then
+        PYTHON="$(command -v python3)"
+        log "apt bootstrap succeeded: PYTHON=$PYTHON"
+        return 0
+      fi
+    fi
+    warn "apt bootstrap failed; falling through to die()"
+  fi
+
+  die "no usable python found (set PYTHON, install python3, mount /opt/venv, " \
+      "or run on an apt-based image so install.sh can bootstrap python3 itself)"
+}
+
+resolve_python
+log "PYTHON=${PYTHON}"
+preflight_validate_credentials
+# Export PYTHON + prepend its bin dir so the kernel-agent steps'
+# bare `python3 -m pip ...` calls (install_kernel_tools.sh) land in
+# the same interpreter. Otherwise PATH-only resolution can split the
+# installation across two different pythons.
+export PYTHON
+PATH="$(dirname "$PYTHON"):${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}"
+export PATH
+
+# --- 0a. Torch compatibility gate (ROCm-aware) ---
+# If the kernel lists an AMD GPU, the resolved PYTHON must already have a
+# ROCm-built torch importable. Two failure modes we explicitly catch:
+#   1. torch missing entirely on a ROCm pod -- letting pip install proceed
+#      will pull the NVIDIA CUDA wheel from PyPI (default `torch`).
+#   2. torch present but built against CUDA (torch.version.hip is None)
+#      -- the kernel-agent RAG-index step auto-detects device=cuda and crashes
+#      at torch._C._cuda_init() with "Found no NVIDIA driver".
+ensure_torch_compatible_with_gpu() {
+  # A GPU node of the kernel's topology has a gpu_id other than 0; a container is
+  # refused the nodes of the GPUs it is not given, and grep -q passes over those.
+  grep -qsvx 0 /sys/class/kfd/kfd/topology/nodes/*/gpu_id || return 0
+  # The probe asks the driver how many devices it has (through amdsmi or HIP); a wedged
+  # driver hangs inside the 180 s timeout. A timeout is fatal: this gate runs before the
+  # session directory exists, and the steps after it touch the driver with no time-box of
+  # their own, so falling through would only move the hang later and leave nothing that
+  # names it.
+  # `local` stays on its own line: folding it into the assignment would mask the
+  # command's exit status behind `local`'s own.
+  local probe
+  local probe_rc=0
+  probe="$(timeout 180 "$PYTHON" - <<'PY' 2>/dev/null
+import json, sys
+out = {"rc": 0}
+try:
+    import torch
+    out["torch_version"] = torch.__version__
+    out["hip"] = getattr(torch.version, "hip", None)
+    out["cuda_str"] = getattr(torch.version, "cuda", None)
+    torch.cuda.device_count()
+except BaseException as exc:
+    # A module ``import torch`` loads may call ``sys.exit`` instead of raising.
+    out["rc"] = 2
+    out["error"] = type(exc).__name__ + ": " + str(exc)[:200]
+print(json.dumps(out))
+PY
+)" || probe_rc=$?
+  if [ "$probe_rc" -eq 124 ]; then
+    warn "the torch probe did not finish within 180s (PYTHON=${PYTHON}) -- a wedged GPU driver or a stalled shared mount"
+    if [ "${INFERENCE_OPTIMIZER_SKIP_TORCH_GATE:-0}" != "1" ]; then
+      die "refusing to install: the torch probe hangs on this node (INFERENCE_OPTIMIZER_SKIP_TORCH_GATE=1 to continue anyway)"
+    fi
+    warn "INFERENCE_OPTIMIZER_SKIP_TORCH_GATE=1 set; continuing despite the hanging torch probe"
+    return 0
+  fi
+  if [ -z "$probe" ]; then
+    warn "torch probe produced no output (PYTHON=${PYTHON})"
+    return 0
+  fi
+  # The verdict is the last line; modules imported by torch may print before it.
+  local probe_json; probe_json="$(printf '%s\n' "$probe" | tail -1)"
+  local rc; rc="$("$PYTHON" -c "import json,sys; d=json.loads(sys.argv[1]); print(d.get('rc',0))" "$probe_json" 2>/dev/null || echo unreadable)"
+  if [ "$rc" = "unreadable" ]; then
+    warn "torch probe did not return readable JSON (PYTHON=${PYTHON}); leaving the torch/GPU match undetermined"
+    warn "last probe line: ${probe_json}"
+    return 0
+  fi
+  if [ "$rc" = "2" ]; then
+    local probe_error; probe_error="$("$PYTHON" -c "import json,sys; print(json.loads(sys.argv[1]).get('error') or '')" "$probe_json" 2>/dev/null || echo "")"
+    warn "torch in PYTHON=${PYTHON} does not import, or cannot count the GPUs: ${probe_error}"
+    warn "the kernel lists AMD GPUs on this pod -- letting pip install proceed"
+    warn "would pull plain 'torch' from PyPI (= NVIDIA CUDA wheel) and break"
+    warn "downstream RAG / baseline / kernel steps with 'Found no NVIDIA driver'."
+    warn "Fixes (pick one):"
+    warn "  * use the canonical ROCm stack:   unset PYTHON; install.sh will pick /opt/venv"
+    warn "  * install the ROCm torch wheel:    \"\$PYTHON\" -m pip install --pre torch --index-url https://download.pytorch.org/whl/rocm6.x"
+    warn "  * opt out of this gate:            INFERENCE_OPTIMIZER_FORCE_PYTHON=1 INFERENCE_OPTIMIZER_SKIP_TORCH_GATE=1 install.sh"
+    if [ "${INFERENCE_OPTIMIZER_SKIP_TORCH_GATE:-0}" != "1" ]; then
+      die "refusing to install on ROCm pod with no working torch in PYTHON=${PYTHON}"
+    fi
+    warn "INFERENCE_OPTIMIZER_SKIP_TORCH_GATE=1 set; continuing despite no working torch"
+    return 0
+  fi
+  local hip; hip="$("$PYTHON" -c "import json,sys; d=json.loads(sys.argv[1]); print(d.get('hip') or '')" "$probe_json" 2>/dev/null || echo "")"
+  local tv;  tv="$("$PYTHON"  -c "import json,sys; d=json.loads(sys.argv[1]); print(d.get('torch_version') or '')" "$probe_json" 2>/dev/null || echo "")"
+  if [ -z "$hip" ]; then
+    warn "torch=${tv} in PYTHON=${PYTHON} is NOT a ROCm build (torch.version.hip is None)"
+    warn "but the kernel lists AMD GPUs on this pod. RAG-index / baseline / kernel"
+    warn "steps will crash at torch._C._cuda_init() with 'Found no NVIDIA driver'."
+    warn "Fixes (pick one):"
+    warn "  * use the canonical ROCm stack:   unset PYTHON; install.sh will pick /opt/venv"
+    warn "  * install the ROCm torch wheel:    \"\$PYTHON\" -m pip install --force-reinstall --pre torch --index-url https://download.pytorch.org/whl/rocm6.x"
+    warn "  * opt out of this gate:            INFERENCE_OPTIMIZER_SKIP_TORCH_GATE=1 install.sh"
+    if [ "${INFERENCE_OPTIMIZER_SKIP_TORCH_GATE:-0}" != "1" ]; then
+      die "refusing to install: torch=${tv} is CUDA-built on a ROCm pod"
+    fi
+    warn "INFERENCE_OPTIMIZER_SKIP_TORCH_GATE=1 set; continuing despite torch/GPU mismatch"
+    return 0
+  fi
+  log "torch=${tv} (hip=${hip}) -- ROCm-compatible OK"
+}
+
+ensure_torch_compatible_with_gpu
+log "REPO_ROOT=${REPO_ROOT}"
+log "USER_DATA_PATH=${USER_DATA_PATH}"
+log "HYPERLOOM_RUNTIME_DIR=${HYPERLOOM_RUNTIME_DIR}"
+log "open_source_root=${_open_source_root}"
+log "KERNEL_AGENT_ENV=${KERNEL_AGENT_ENV}"
+log "INFERENCEX_REPO=${INFERENCEX_REPO}"
+export USER_DATA_PATH HYPERLOOM_RUNTIME_DIR KERNEL_AGENT_ENV
+# Pre-create the writable roots so install_kernel_agent_tools never races on
+# missing parents.
+if [ "$DRY_RUN" -eq 0 ] && [ "$CHECK_ONLY" -eq 0 ]; then
+  mkdir -p "${HYPERLOOM_RUNTIME_DIR}" "${_open_source_root}"
+fi
+
+# pip --break-system-packages when PYTHON is the system interpreter
+# (e.g. bare ubuntu/debian image without a venv). Detect by comparing
+# sys.prefix vs sys.base_prefix; equal == not in venv. The flag was added
+# in pip 23.0.1; older pips reject it as an unknown option, so we probe
+# `pip install --break-system-packages --help` before adopting it.
+PIP_EXTRA=()
+if "$PYTHON" - <<'PY' 2>/dev/null
+import sys
+raise SystemExit(0 if sys.prefix == sys.base_prefix else 1)
+PY
+then
+  if "$PYTHON" -m pip install --break-system-packages --help >/dev/null 2>&1; then
+    PIP_EXTRA=(--break-system-packages)
+    log "non-venv PYTHON; pip will use --break-system-packages"
+  else
+    pip_ver="$("$PYTHON" -m pip --version 2>&1 | awk '{print $2}')"
+    warn "non-venv PYTHON detected (PYTHON=${PYTHON}) but pip ${pip_ver}"
+    warn "is too old for --break-system-packages (requires >= 23.0.1)."
+    warn "Fixes (pick one):"
+    warn "  * use the canonical ROCm stack: unset PYTHON; install.sh will pick /opt/venv"
+    warn "  * create a venv:                python3 -m venv \"\$USER_DATA_PATH/venv\" \\"
+    warn "                                  && \"\$USER_DATA_PATH/venv/bin/python\" -m pip install -U pip wheel \\"
+    warn "                                  && export PYTHON=\"\$USER_DATA_PATH/venv/bin/python\""
+    warn "  * upgrade system pip:           \"\$PYTHON\" -m pip install --user -U 'pip>=23.0.1'"
+    die "refusing to run pip without a working --break-system-packages on a non-venv interpreter"
+  fi
+fi
+
+# --- 1. inference_optimizer + claude_agent_sdk via [test] ---
+ensure_inference_optimizer() {
+  if [ "$HYPERLOOM_PACKAGED_INSTALL" -eq 1 ]; then
+    log "ensuring inference_optimizer runtime deps (packaged install)"
+    # The bare wheel ships with empty base deps (pip --target stays clean), so
+    # the runtime deps are installed here. The parent package imports with no
+    # third-party dep, so this import check runs before the pip install below.
+    "$PYTHON" - <<'PY' || die "hyperloom.host_setup not importable from installed wheel"
+import hyperloom.host_setup  # noqa: F401
+PY
+    if [ "$CHECK_ONLY" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
+      # The bare wheel ships with empty base deps, so the runtime set is
+      # installed here: `llm` (Coordinator backends; openai-codex is the agent
+      # runtime an OpenAI-only deployment needs to run at all) and `forge` (the
+      # built-in kernel-opt agent, which ships in this wheel and used to be
+      # installed separately from a KernelForge checkout, and which pulls
+      # `llm` itself). PyYAML rides in on `forge`.
+      #
+      # Named by EXTRA, not by a hand-copied pin list. The list this replaces
+      # restated seven specifiers from pyproject.toml with no sync mechanism:
+      # raising a lower bound there left the packaged install path silently
+      # holding the old one. pip resolves `[llm,forge]` against the already
+      # installed distribution -- verified to need no index for the top-level
+      # package -- so this is a metadata read, not a reinstall.
+      # REPO_ROOT is the `pip install --target` dir, which is not on the default
+      # sys.path; without it pip misses the wheel and resolves it off the index.
+      env PYTHONPATH="${REPO_ROOT}${PYTHONPATH:+:${PYTHONPATH}}" \
+        "$PYTHON" -m pip install --quiet "${PIP_EXTRA[@]}" \
+        "hyperloom-inference_optimizer[llm,forge]"
+    fi
+    if "$PYTHON" -c "import claude_agent_sdk" >/dev/null 2>&1; then
+      log "claude_agent_sdk OK"
+    else
+      warn "claude_agent_sdk not importable after runtime dep install (Coordinator will fail)"
+      [ "$CHECK_ONLY" -eq 1 ] || die "claude_agent_sdk missing"
+    fi
+    _check_kernelforge_ready
+    return 0
+  fi
+  log "ensuring inference_optimizer package + claude_agent_sdk extras"
+  if [ "$CHECK_ONLY" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
+    "$PYTHON" -m pip install --quiet "${PIP_EXTRA[@]}" -e "${REPO_ROOT}[test]"
+  fi
+  "$PYTHON" - <<'PY' || die "hyperloom.host_setup not importable after install"
+import hyperloom.host_setup  # noqa: F401
+PY
+  if "$PYTHON" -c "import claude_agent_sdk" >/dev/null 2>&1; then
+    log "claude_agent_sdk OK"
+  else
+    warn "claude_agent_sdk not importable after install (Coordinator will fail)"
+    [ "$CHECK_ONLY" -eq 1 ] || die "claude_agent_sdk missing"
+  fi
+  _check_kernelforge_ready
+}
+
+# Readiness probe for the built-in kernel-opt agent. It replaces the step that
+# pip-installed forge as a separate distribution from a KernelForge checkout
+# found via an env pointer: there is no checkout and no separate distribution
+# any more, so there is nothing to install -- only something to verify. The
+# three imports are the ones whose absence used to be found late:
+#   kernelforge.cli      forge-loop's entry point (the 2026-07-28 ModuleNotFoundError)
+#   kernelforge.workflows.forge_fusion   forge-fuse, which imports fine only if the tree is complete
+#   openai_codex         the agent runtime for an OpenAI-only deployment; without
+#                        it the provider fallback silently becomes a claude run
+#                        that dies at its first turn on "Not logged in"
+_check_kernelforge_ready() {
+  if "$PYTHON" -c "import kernelforge.cli, kernelforge.workflows.forge_fusion" >/dev/null 2>&1; then
+    log "kernelforge (built-in kernel-opt agent) OK"
+  else
+    warn "kernelforge not importable after install; forge kernel attempts will fail"
+    [ "$CHECK_ONLY" -eq 1 ] || die "kernelforge missing"
+  fi
+  if "$PYTHON" -c "import openai_codex" >/dev/null 2>&1; then
+    log "openai_codex OK"
+  else
+    warn "openai_codex not importable; an OpenAI-only deployment cannot construct the forge codex provider"
+  fi
+}
+
+# Print, one per line, the requirements the installed hyperloom-inference_optimizer
+# declares for the extra $1 (its Requires-Dist entries under `extra == "$1"`), read
+# off the distribution's own metadata so pyproject.toml stays the one place they are
+# pinned. With --unsatisfied, only those no installed distribution satisfies yet.
+# Fails when the metadata cannot be read or declares nothing for the extra.
+# REPO_ROOT is prepended to PYTHONPATH for the reason ensure_inference_optimizer
+# gives: a `pip install --target` root is not on the default sys.path.
+_installed_extra_requirements() {
+  env PYTHONPATH="${REPO_ROOT}${PYTHONPATH:+:${PYTHONPATH}}" "$PYTHON" - "$@" <<'PY'
+import sys
+from importlib.metadata import PackageNotFoundError, requires, version
+
+try:
+    from packaging.requirements import Requirement
+except ImportError:
+    from pip._vendor.packaging.requirements import Requirement
+
+extra, unsatisfied_only = sys.argv[1], "--unsatisfied" in sys.argv[2:]
+try:
+    specs = requires("hyperloom-inference_optimizer") or []
+except PackageNotFoundError:
+    raise SystemExit(1)
+
+
+def satisfied(req):
+    try:
+        installed = version(req.name)
+    except PackageNotFoundError:
+        return False
+    return not req.extras and req.specifier.contains(installed, prereleases=True)
+
+
+declared = []
+for spec in specs:
+    req = Requirement(spec)
+    if req.marker and req.marker.evaluate({"extra": extra}):
+        req.marker = None
+        declared.append(req)
+if not declared:
+    raise SystemExit(1)
+for req in declared:
+    if not (unsatisfied_only and satisfied(req)):
+        print(req)
+PY
+}
+
+# --- 1a. the `hosted` extra, on a hosted run of a packaged install ---
+# A hosted image installs the wheel with --no-deps and then runs this script, and
+# the packaged branch above installs only [llm,forge]: without this step a hosted
+# run lacks what the `hosted` extra declares (the sandbox SDK among it). The
+# trigger is HYPERLOOM_STATE_DIR, which the hosted entry
+# requires on every run and nothing else sets. A source checkout already has the
+# extra through [test], and a local packaged install never uses it, so neither
+# changes. Requirements an installed distribution already satisfies are not asked
+# for: an image that ships them (or an offline one) runs no pip at all.
+ensure_hosted_extra() {
+  if [ "$HYPERLOOM_PACKAGED_INSTALL" -ne 1 ] || [ -z "${HYPERLOOM_STATE_DIR:-}" ]; then
+    return 0
+  fi
+  local reqs
+  reqs="$(_installed_extra_requirements hosted --unsatisfied)" \
+    || die "hosted extra: could not read its requirements from the installed hyperloom-inference_optimizer metadata"
+  if [ -z "$reqs" ]; then
+    log "hosted extra: every requirement is already installed"
+    return 0
+  fi
+  if [ "$CHECK_ONLY" -eq 1 ]; then
+    warn "hosted extra: not installed: ${reqs//$'\n'/ }"
+    return 0
+  fi
+  if [ "$DRY_RUN" -eq 1 ]; then
+    log "would run: ${PYTHON} -m pip install ${reqs//$'\n'/ }"
+    return 0
+  fi
+  log "hosted extra: installing ${reqs//$'\n'/ }"
+  # shellcheck disable=SC2086 -- one requirement per line, split intended
+  "$PYTHON" -m pip install --quiet "${PIP_EXTRA[@]}" $reqs \
+    || die "hosted extra: pip install failed; hosted measurement cannot sign, create sandboxes or archive results"
+}
+
+# --- 1b. forge GEMM tuning (`kernelforge gemm-tune`) ---
+# Nothing to install: the tuner is a subpackage of the kernelforge that ships in
+# this distribution, so `pip install -e "${REPO_ROOT}[test]"` above already put
+# it in place. It stays as a probe, because a partial install shows up here
+# rather than in the middle of a tuning run.
+ensure_forge_gemm_tune() {
+  # Ask whether the subcommand is REGISTERED, not merely whether the module
+  # imports. Tuning runs as `python -m kernelforge.cli gemm-tune run`, and a
+  # tree whose module imports fine while the command never registered passes an
+  # import probe and then dies mid-run on "No such command 'gemm-tune'".
+  # Registration happens at import, so main.commands is populated by then.
+  local probe='
+import sys
+import kernelforge.workflows.gemm_tune.pipeline  # noqa: F401
+from kernelforge.cli import main
+sys.exit(0 if "gemm-tune" in getattr(main, "commands", {}) else 1)
+'
+  if "$PYTHON" -c "$probe" >/dev/null 2>&1; then
+    log "kernelforge gemm-tune OK (subcommand registered)"
+  else
+    # die, not warn. When the tuner was a separate distribution resolved from a
+    # checkout, a miss meant "that optional side-install did not happen" and
+    # degrading was right. It now ships in the same wheel as everything else
+    # this script just verified, so a miss means that wheel is incomplete --
+    # the one condition an install script exists to refuse.
+    die "kernelforge gemm-tune is not runnable, but it ships in this wheel; the install is incomplete"
+  fi
+}
+
+# --- 1c. rocprof-compute (rocprofiler-compute) for the forge profiling stage ---
+# forge-loop's profiling stage prefers rocprof-compute (roofline / speed-of-light)
+# and only falls back to the thin rocprofv3 "PMC" path when the tool is absent.
+# KernelForge's resolve_rocpc() looks for the tool at
+# `<ROCM_PATH>/libexec/rocprofiler-compute/rocprof_compute_base.py`; the stock
+# vllm/sglang ROCm serving images ship rocprofv3 but NOT rocprofiler-compute, so
+# every forge run silently degrades to PMC (no roofline -> optimization-potential
+# is always estimable=NO). Two pieces are needed: the profiler's Python deps
+# (the `forge-profiling` extra, Step 0) and the system tool itself, which pip
+# cannot provide — it comes from the ROCm apt package (Step 1).
+#
+# This step is FAIL-SOFT by design: forge still works on the PMC path, so a
+# missing/failed rocprof-compute must NOT abort the install. Every branch logs
+# (with the concrete "profiling will degrade to PMC" consequence) so the
+# post-mortem observability question — "why did this run profile on PMC?" — is
+# answerable from the install log alone.
+# rocprof-compute's CSV converter (utils/utils.py, v3->v2) assumes pandas'
+# legacy 'object' string dtype. pandas>=3.0 defaults future.infer_string=True,
+# so the rocprofv3 counter CSV's Agent_Id ("Agent 9") is read as the new
+# StringDtype; the converter's `dtype == "object"` guard then skips its int
+# coercion and the subsequent Agent_Id<->Node_Id merge dies ("merge on str and
+# int64"). Every counter file is dropped -> rocprof-compute reports "No
+# profiling data found" -> forge silently degrades to the PMC path (no roofline;
+# optimization-potential estimable=NO). Nothing else in the stack needs
+# pandas>=3 (verified: no installed dist requires it), so <3 is conflict-free.
+#
+# rocprof-compute runs under the interpreter KernelForge's resolve_rocpc() picks:
+# it probes sys.executable, then /usr/bin/python3, then `python3` on PATH, and
+# uses the FIRST that can run `rocprof-compute --help`. We mirror that probe and
+# pin pandas in exactly THAT interpreter (not blindly $PYTHON), so the pin cannot
+# be a silent no-op and the log names the env that will actually run the tool.
+#
+# Two known, accepted deltas vs. resolve_rocpc() (neither is a correctness bug —
+# both fall back safely and only affect which interpreter gets pinned):
+#   * First candidate: we probe $PYTHON where resolve_rocpc probes the RUNTIME
+#     sys.executable. $PYTHON is install-time sys.executable and is the SAME
+#     interpreter forge runs under, so they agree.
+#     If a deployment splits install-time and runtime Python, the pin may land on
+#     a non-preferred interpreter — the fallback + warn below make that visible.
+#   * `--help` passing proves rocprof-compute's deps import, NOT that its CSV
+#     conversion works on this pandas; the pandas<3 pin (below) is what closes
+#     that gap. A deeper check (pandas major inside the probe) would belong in
+#     KernelForge's resolve_rocpc(), not here.
+#
+# Fail-soft: a pin failure must NOT abort the install — forge still runs on PMC.
+
+# Echo rocprof-compute's libexec dir, or non-zero if the tool is not installed.
+# Two layouts exist: the classic ROCm tree under $ROCM_PATH, and TheRock's pip
+# ROCm, which ships the profiler as its own `_rocm_profiler` wheel while
+# $ROCM_PATH points at the separate `_rocm_sdk_devel` package.
+_rocpc_libexec_dir() {
+  local root dir
+  for root in "${ROCM_PATH:-}" /opt/rocm; do
+    [ -n "$root" ] || continue
+    dir="${root%/}/libexec/rocprofiler-compute"
+    if [ -f "${dir}/rocprof_compute_base.py" ]; then
+      printf '%s\n' "$dir"
+      return 0
+    fi
+  done
+  dir="$("$PYTHON" - <<'PY' 2>/dev/null
+import importlib.util, os
+try:
+    spec = importlib.util.find_spec("_rocm_profiler")
+except Exception:
+    spec = None
+for root in list(getattr(spec, "submodule_search_locations", None) or []):
+    path = os.path.join(root, "libexec", "rocprofiler-compute")
+    if os.path.isfile(os.path.join(path, "rocprof_compute_base.py")):
+        print(path)
+        break
+PY
+  )" || dir=""
+  [ -n "$dir" ] || return 1
+  printf '%s\n' "$dir"
+}
+
+# Echo the installed `rocm` distribution version, or non-zero when ROCm is not
+# pip-packaged. Non-empty means TheRock's wheels, where the profiler is itself a
+# wheel and apt carries no such package at all, so apt can only ever fail there.
+_rocm_wheel_version() {
+  "$PYTHON" - <<'PY' 2>/dev/null
+import importlib.metadata
+print(importlib.metadata.version("rocm"))
+PY
+}
+
+# Echo the ROCm tree carrying rocprofiler-sdk, or non-zero when there is none.
+# Pip-packaged ROCm splits this across wheels and $ROCM_PATH does not always
+# point at the one that has it.
+_rocm_sdk_runtime_root() {
+  local root
+  root="$("$PYTHON" - <<'PY' 2>/dev/null
+import importlib.util, os
+for pkg in ("_rocm_sdk_devel", "_rocm_sdk_core"):
+    try:
+        spec = importlib.util.find_spec(pkg)
+    except Exception:
+        continue
+    for root in list(getattr(spec, "submodule_search_locations", None) or []):
+        if os.path.isdir(os.path.join(root, "lib", "rocprofiler-sdk")):
+            print(root)
+            raise SystemExit(0)
+PY
+  )" || root=""
+  [ -n "$root" ] || return 1
+  printf '%s\n' "$root"
+}
+
+# rocprofiler-sdk dlopens aqlprofile by its unversioned soname, which the
+# rocm-sdk-core wheel omits while shipping the versioned file. Without the link
+# the sdk aborts on SIGABRT mid-profile and hangs instead of reporting. Images
+# that do ship the soname are left alone.
+_ensure_aqlprofile_soname() {
+  local root lib
+  root="$(_rocm_sdk_runtime_root)" || return 0
+  lib="${root%/}/lib"
+  [ -e "${lib}/libhsa-amd-aqlprofile64.so" ] && return 0
+  [ -f "${lib}/libhsa-amd-aqlprofile64.so.1" ] || return 0
+  if [ "$CHECK_ONLY" -eq 1 ] || [ "$DRY_RUN" -eq 1 ]; then
+    log "would link libhsa-amd-aqlprofile64.so -> libhsa-amd-aqlprofile64.so.1 in ${lib}"
+    return 0
+  fi
+  if ln -s libhsa-amd-aqlprofile64.so.1 "${lib}/libhsa-amd-aqlprofile64.so" 2>/dev/null; then
+    log "rocprof-compute: linked the missing libhsa-amd-aqlprofile64.so soname in ${lib}"
+  else
+    warn "rocprof-compute: could not link libhsa-amd-aqlprofile64.so in ${lib}; profiling will abort in rocprofiler-sdk"
+  fi
+}
+
+# Home of the private venv analyze mode runs in. rocpc_profile.py derives the
+# same path, so the two sides need no handshake.
+_rocpc_venv_dir() {
+  printf '%s\n' "${ROCPC_VENV:-/opt/rocprof-compute-venv}"
+}
+
+# rocprof-compute's analyze mode refuses to run unless the exact pins in its own
+# requirements.txt are installed. Meeting them in the serving image would pull
+# numpy and pandas out from under torch, so they get a venv of their own. The
+# tool's file is the only source of truth: a copy kept here goes stale the next
+# ROCm release, which is how analyze broke in the first place.
+# Fail-soft: without the venv, analyze degrades, profiling still collects.
+_ensure_rocpc_analyze_venv() {
+  local libexec="$1" reqs venv venv_py
+  reqs="${libexec}/requirements.txt"
+  if [ ! -f "$reqs" ]; then
+    log "rocprof-compute: no ${reqs}; analyze needs no private venv here"
+    return 0
+  fi
+  venv="$(_rocpc_venv_dir)"
+  venv_py="${venv}/bin/python"
+  if [ "$CHECK_ONLY" -eq 1 ] || [ "$DRY_RUN" -eq 1 ]; then
+    log "would provision the rocprof-compute analyze venv at ${venv} from ${reqs}"
+    return 0
+  fi
+  if [ -x "$venv_py" ]; then
+    log "rocprof-compute: analyze venv already present at ${venv}"
+    return 0
+  fi
+  if ! "$PYTHON" -m venv "$venv" >/dev/null 2>&1; then
+    warn "rocprof-compute: could not create the analyze venv at ${venv}; analyze will degrade to the PMC path (profiling still collects counters)"
+    return 0
+  fi
+  if ! "$venv_py" -m pip install --quiet "${PIP_EXTRA[@]}" -r "$reqs"; then
+    warn "rocprof-compute: analyze venv deps from ${reqs} failed to install; analyze will degrade to the PMC path (profiling still collects counters)"
+    return 0
+  fi
+  log "rocprof-compute: analyze venv ready at ${venv}"
+}
+
+# Echo the interpreter resolve_rocpc() will run rocprof-compute under: the first
+# of $PYTHON (install-time sys.executable), /usr/bin/python3, PATH python3 that
+# can run `<libexec>/rocprof-compute --help`. Non-zero + no output if none do.
+_rocpc_effective_python() {
+  local libexec="$1" py seen=" "
+  for py in "$PYTHON" /usr/bin/python3 "$(command -v python3 2>/dev/null || true)"; do
+    [ -n "$py" ] || continue
+    case "$seen" in *" $py "*) continue ;; esac
+    seen="${seen}${py} "
+    if "$py" "${libexec}/rocprof-compute" --help >/dev/null 2>&1; then
+      printf '%s\n' "$py"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Print pandas version under $1 and exit: 0 => <3 (ok); 1 => >=3; 3 => absent.
+# Decided in Python (robust vs. bash numeric parsing under set -euo pipefail).
+_pandas_major_ge3() {
+  "$1" - <<'PY'
+import sys
+try:
+    import pandas
+except Exception:
+    sys.exit(3)
+print(pandas.__version__)
+sys.exit(1 if int(pandas.__version__.split(".")[0]) >= 3 else 0)
+PY
+}
+
+_ensure_pandas_lt3_for_rocpc() {
+  local py="${1:-$PYTHON}" ver rc why
+  if ver="$(_pandas_major_ge3 "$py")"; then rc=0; else rc=$?; fi
+
+  if [ "$rc" -eq 0 ]; then
+    log "rocprof-compute: pandas ${ver} is <3 under ${py} (compatible with rocprof-compute's CSV converter); no pin needed"
+    return 0
+  fi
+
+  # rc==1 (pandas>=3) OR rc==3 (pandas absent): pin pandas<3 in the interpreter
+  # that runs rocprof-compute. This runs LAST in install.sh (after
+  # install_kernel_agent_tools — the final pip-installing step), so no later step can
+  # re-pull pandas>=3, and the re-check below is the final, truthful state.
+  if [ "$rc" -eq 3 ]; then
+    why="pandas not yet installed"
+  else
+    why="pandas ${ver} (>=3) breaks rocprof-compute's CSV converter (Agent_Id StringDtype)"
+  fi
+
+  if [ "$CHECK_ONLY" -eq 1 ]; then
+    warn "rocprof-compute: ${why} (interpreter ${py}); check-only — would pin 'pandas>=2.2.3,<3'. Until fixed, forge profiling degrades to the PMC path."
+    return 0
+  fi
+  if [ "$DRY_RUN" -eq 1 ]; then
+    log "would run: ${py} -m pip install 'pandas>=2.2.3,<3'  (${why})"
+    return 0
+  fi
+
+  log "rocprof-compute: ${why}; installing 'pandas>=2.2.3,<3' into ${py}"
+  "$py" -m pip install --quiet "${PIP_EXTRA[@]}" 'pandas>=2.2.3,<3' \
+    || warn "rocprof-compute: 'pip install pandas>=2.2.3,<3' failed under ${py}; forge profiling will stay on the PMC path. Check pip/network."
+
+  # Re-check the SAME interpreter, at the END of install.sh, so the logged
+  # outcome reflects what forge will actually import at runtime.
+  if ver="$(_pandas_major_ge3 "$py")"; then rc=0; else rc=$?; fi
+  if [ "$rc" -eq 0 ]; then
+    log "rocprof-compute: pandas ${ver} in ${py}; forge profiling can use rocprof-compute (roofline)"
+  else
+    warn "rocprof-compute: pandas still incompatible in ${py} (version='${ver}', rc=${rc}); forge profiling will degrade to the PMC path."
+  fi
+  return 0
+}
+
+ensure_rocprof_compute() {
+  # UNCONDITIONAL, not gated on KERNEL_OPT_BACKEND_ORDER: install.sh runs at
+  # setup time under the default geak backend — a launch sets
+  # KERNEL_OPT_BACKEND_ORDER=forge only later on the optimize command, AFTER
+  # install.sh has finished — so a backend gate here would skip
+  # the install and a later forge session would still profile on the PMC path.
+  # rocprof-compute (~11 MB) + pandas<3 are only useful for forge but harmless
+  # otherwise (pandas<3 is conflict-free), so running always is the safe,
+  # ordering-independent choice. The backend value is logged for context only.
+  #
+  # This used to be gated on the presence of a KernelForge checkout. Vendoring
+  # forge in removed the checkout, which would have turned the gate into a
+  # permanent skip: roofline profiling silently uninstalled on every pod.
+  log "rocprof-compute: ensuring roofline profiling deps (KERNEL_OPT_BACKEND_ORDER='${KERNEL_OPT_BACKEND_ORDER:-}')"
+
+  local rocm_root libexec rocm_ver
+  rocm_root="${ROCM_PATH:-/opt/rocm}"
+  libexec="$(_rocpc_libexec_dir)" || libexec=""
+
+  # --- Step 0: the profiler's Python dependencies ---
+  # The tool is a Python program: without dash/kaleido/matplotlib/plotille/tqdm
+  # and friends it does not run at all. These live in the `forge-profiling`
+  # extra. The comment above used to claim the KernelForge root install pulled
+  # them in as base deps; it did not — they were in KernelForge's own
+  # `profiling` extra, which that install never requested, so this has been
+  # missing on every pod. Fail-soft like the rest of this function.
+  # `-e`, matching the `pip install -e "${REPO_ROOT}[test]"` further up. pip
+  # compares the editable marker in direct_url.json, so a non-editable install
+  # of the same local path is a *mismatch* and pip reinstalls: the editable
+  # install is replaced by a copy, source edits stop taking effect, and every
+  # setup pays a full wheel build of a tree that vendoring doubled in size.
+  # Asking for the same shape leaves the install in place and resolves only
+  # the extra.
+  #
+  # Installed by default, with an opt-out rather than an opt-in: an opt-in
+  # reproduces the bug this block exists to fix -- profiling silently degrading
+  # to the PMC path on every pod that did not know to ask. `SKIP_FORGE_PROFILING=1`
+  # is for environments that cannot afford ~20 extra wheels (kaleido and
+  # astunparse are exact pins carried over from rocprofiler-compute's own
+  # requirements.txt), or that already have them.
+  if [ "${SKIP_FORGE_PROFILING:-0}" = "1" ]; then
+    log "rocprof-compute: SKIP_FORGE_PROFILING=1 — skipping the forge-profiling extra; profiling degrades to the PMC path"
+  elif [ "$CHECK_ONLY" -eq 1 ]; then
+    warn "rocprof-compute: check-only — would install -e '${REPO_ROOT}[forge-profiling]'"
+  elif [ "$DRY_RUN" -eq 1 ]; then
+    log "would run: ${PYTHON} -m pip install -e '${REPO_ROOT}[forge-profiling]'"
+  elif [ -n "${REPO_ROOT:-}" ] && [ -f "${REPO_ROOT%/}/pyproject.toml" ]; then
+    "$PYTHON" -m pip install --quiet "${PIP_EXTRA[@]}" -e "${REPO_ROOT}[forge-profiling]" \
+      || warn "rocprof-compute: installing the forge-profiling extra failed; profiling will degrade to the PMC path. Check pip/network."
+  else
+    # No source tree to extend, so name the extra's requirements rather than
+    # the distribution: `pip install hyperloom-inference_optimizer[...]` would
+    # resolve the *distribution* against an index and could overwrite the
+    # installation now running with a published build of a different version.
+    # Reading Requires-Dist off the installed metadata asks for exactly the
+    # profiling dependencies and can touch nothing else.
+    local reqs
+    reqs="$(_installed_extra_requirements forge-profiling 2>/dev/null)" || reqs=""
+    if [ -n "$reqs" ]; then
+      # shellcheck disable=SC2086 -- one requirement per line, split intended
+      "$PYTHON" -m pip install --quiet "${PIP_EXTRA[@]}" $reqs \
+        || warn "rocprof-compute: installing the forge-profiling extra failed; profiling will degrade to the PMC path. Check pip/network."
+    else
+      warn "rocprof-compute: could not read the forge-profiling requirements from installed metadata; profiling will degrade to the PMC path"
+    fi
+  fi
+
+  # --- Step 1: ensure the rocprof-compute tool exists ---
+  # Idempotent: skip the install when the tool is already present in either layout.
+  if [ -n "$libexec" ]; then
+    log "rocprof-compute already present at ${libexec}"
+  elif [ "$CHECK_ONLY" -eq 1 ]; then
+    warn "rocprof-compute not found under ${rocm_root} or the _rocm_profiler wheel (check-only; would install rocprofiler-compute). Forge profiling would degrade to the PMC path."
+  elif [ "$DRY_RUN" -eq 1 ]; then
+    if rocm_ver="$(_rocm_wheel_version)" && [ -n "$rocm_ver" ]; then
+      log "would run: ${PYTHON} -m pip install --extra-index-url https://stable.repo.amd.com/rocm/whl-next 'rocm-profiler==${rocm_ver}'"
+    else
+      log "would run: apt-get install -y --no-install-recommends rocprofiler-compute"
+    fi
+  elif rocm_ver="$(_rocm_wheel_version)" && [ -n "$rocm_ver" ]; then
+    # Wheel-ROCm stack. Pin the profiler to the SDK version already installed:
+    # asking for the `rocm` metapackage instead lets pip re-resolve the whole
+    # SDK and, on the py3.12 images, silently reinstall rocm-sdk-core at an
+    # older version than the one torch is built against. --extra-index-url,
+    # never --index-url: that would replace the image's own configuration,
+    # which on some images is the only route to this package.
+    log "installing rocprofiler-compute (forge profiling backend) via pip: rocm-profiler==${rocm_ver}"
+    "$PYTHON" -m pip install --quiet "${PIP_EXTRA[@]}" \
+      --extra-index-url https://stable.repo.amd.com/rocm/whl-next "rocm-profiler==${rocm_ver}" \
+      || warn "rocprof-compute: pip install 'rocm-profiler==${rocm_ver}' failed; forge profiling will degrade to the PMC path. Check pip/network access to the ROCm index."
+    libexec="$(_rocpc_libexec_dir)" || libexec=""
+    if [ -n "$libexec" ]; then
+      log "rocprof-compute installed OK: ${libexec} present"
+    else
+      warn "rocprof-compute: pip install produced no ${rocm_root} or _rocm_profiler layout; forge profiling will degrade to the PMC path (no roofline; optimization-potential estimable=NO)."
+    fi
+  elif ! command -v apt-get >/dev/null 2>&1; then
+    # No apt (RHEL/Alpine/etc.): cannot install the system package here.
+    warn "rocprof-compute: apt-get unavailable; cannot install rocprofiler-compute. Forge profiling will degrade to the PMC path (no roofline; optimization-potential estimable=NO). Bake rocprofiler-compute into the image to enable roofline profiling."
+  else
+    log "installing rocprofiler-compute (forge profiling backend) via apt into ${rocm_root}"
+    # Fail-soft throughout: never let apt failures (locked dpkg, offline mirror,
+    # missing package) abort the install. Capture output to a log so a failure is
+    # diagnosable (do not swallow apt errors). Try once, refresh index, retry.
+    local apt_log="${TMPDIR:-/tmp}/rocpc_apt_$$.log"
+    export DEBIAN_FRONTEND=noninteractive
+    if ! apt-get install -y --no-install-recommends rocprofiler-compute >"$apt_log" 2>&1; then
+      apt-get update -qq >>"$apt_log" 2>&1 || true
+      apt-get install -y --no-install-recommends rocprofiler-compute >>"$apt_log" 2>&1 || true
+    fi
+    # Verify against the SAME path KernelForge's resolve_rocpc() checks.
+    libexec="$(_rocpc_libexec_dir)" || libexec=""
+    if [ -n "$libexec" ]; then
+      log "rocprof-compute installed OK: ${libexec} present"
+    else
+      warn "rocprof-compute install did not produce a rocprofiler-compute layout under ${rocm_root}; forge profiling will degrade to the PMC path (no roofline; optimization-potential estimable=NO). apt output tail (check ROCm repo access / package name for this ROCm version):"
+      # Guard BOTH the missing-file case and pipefail: if the redirect above never
+      # created $apt_log (e.g. an unwritable TMPDIR), a bare `tail | while` exits
+      # non-zero and set -euo pipefail would abort install.sh — the very
+      # fail-soft invariant this diagnostic exists to serve. Only tail when the
+      # file exists, and swallow any residual pipe failure.
+      if [ -f "$apt_log" ]; then
+        tail -n 6 "$apt_log" 2>/dev/null | while IFS= read -r _ln; do warn "  apt| ${_ln}"; done || true
+      fi
+    fi
+    rm -f "$apt_log" 2>/dev/null || true
+  fi
+
+  # --- Step 2: pin pandas<3 for rocprof-compute's CSV converter ---
+  # Pin in the interpreter resolve_rocpc() will actually run the tool under (probe
+  # mirrors KernelForge). Runs when the tool is present; in check/dry-run we
+  # surface the plan against $PYTHON even before the tool exists.
+  if [ -n "$libexec" ]; then
+    _ensure_aqlprofile_soname
+    _ensure_rocpc_analyze_venv "$libexec"
+    local rocpc_py
+    if rocpc_py="$(_rocpc_effective_python "$libexec")"; then
+      [ "$rocpc_py" = "$PYTHON" ] \
+        || log "rocprof-compute: resolve_rocpc will run under ${rocpc_py} (not \$PYTHON=${PYTHON}); pinning pandas there"
+    else
+      rocpc_py="$PYTHON"
+      warn "rocprof-compute: could not confirm which interpreter runs 'rocprof-compute --help'; pinning pandas in \$PYTHON=${PYTHON} (best effort — verify forge's runtime interpreter has pandas<3)"
+    fi
+    _ensure_pandas_lt3_for_rocpc "$rocpc_py"
+  elif [ "$CHECK_ONLY" -eq 1 ] || [ "$DRY_RUN" -eq 1 ]; then
+    _ensure_pandas_lt3_for_rocpc "$PYTHON"
+  fi
+  return 0
+}
+
+# --- 1d. bubblewrap for Codex's workspace-write sandbox ---
+# Codex orchestration refuses to run without a working bwrap and never falls
+# back to bypass; the stock vllm/sglang ROCm images ship none. Fail-soft: Claude
+# and bypass deployments do not need it, and preflight gates the Codex case.
+ensure_bubblewrap() {
+  if command -v bwrap >/dev/null 2>&1; then
+    log "bubblewrap already present at $(command -v bwrap)"
+  elif [ "$CHECK_ONLY" -eq 1 ]; then
+    warn "bubblewrap not found (check-only; would install it). Codex workspace-write orchestration cannot start without it."
+  elif [ "$DRY_RUN" -eq 1 ]; then
+    log "would run: apt-get install -y --no-install-recommends bubblewrap"
+  elif ! command -v apt-get >/dev/null 2>&1; then
+    warn "bubblewrap: apt-get unavailable and bwrap not found; Codex workspace-write orchestration cannot start. Install bubblewrap in the image."
+  else
+    log "installing bubblewrap via apt"
+    export DEBIAN_FRONTEND=noninteractive
+    local apt_log="${TMPDIR:-/tmp}/bwrap_apt_$$.log"
+    if ! apt-get install -y --no-install-recommends bubblewrap >"$apt_log" 2>&1; then
+      apt-get update -qq >>"$apt_log" 2>&1 || true
+      if ! apt-get install -y --no-install-recommends bubblewrap >>"$apt_log" 2>&1; then
+        warn "bubblewrap: apt install failed (needs root and a reachable mirror); Codex workspace-write orchestration cannot start."
+        # An unwritable TMPDIR leaves no log; under set -euo pipefail the tail must not abort this fail-soft step.
+        if [ -f "$apt_log" ]; then
+          tail -n 6 "$apt_log" 2>/dev/null | while IFS= read -r _ln; do warn "  apt| ${_ln}"; done || true
+        fi
+      fi
+    fi
+    rm -f "$apt_log" 2>/dev/null || true
+  fi
+  return 0
+}
+
+# --- 2. InferenceSuite offline staging (D11) ---
+#
+# A round fetches nothing: it runs the InferenceX client, GSM8K task, AgentX
+# aggregator and AgentX harness venv staged here at the commit
+# inference_suite.pins pins, and its eval under $PYTHON with the pinned lm-eval.
+# It refuses with staging_missing when the tool cache's manifest lists anything
+# absent, changed or off-pin, or $PYTHON lacks that lm-eval. A stage without
+# --source completes a cache that verifies by installing lm-eval, fetching nothing.
+INFERENCE_SUITE_TOOL_CACHE="${INFERENCE_SUITE_TOOL_CACHE:-${_open_source_root}/inference-suite-tools}"
+
+ensure_inference_suite_staging() {
+  local commit checkout sha
+  if sha="$("$PYTHON" -m inference_suite.staging check --tool-cache "$INFERENCE_SUITE_TOOL_CACHE")"; then
+    log "InferenceSuite tools staged at ${INFERENCE_SUITE_TOOL_CACHE} (manifest sha256 ${sha})"
+    return 0
+  fi
+  if [ "$CHECK_ONLY" -eq 1 ]; then
+    _STALE_KEYS+=("INFERENCE_SUITE_TOOL_CACHE")
+    return 0
+  fi
+  commit="$("$PYTHON" -c 'from inference_suite.pins import INFERENCEX_CLIENT_COMMIT; print(INFERENCEX_CLIENT_COMMIT)')"
+  if [ "$DRY_RUN" -eq 1 ]; then
+    log "would stage InferenceX ${commit} from ${INFERENCEX_REPO} into ${INFERENCE_SUITE_TOOL_CACHE}"
+    return 0
+  fi
+  if sha="$("$PYTHON" -m inference_suite.staging stage --tool-cache "$INFERENCE_SUITE_TOOL_CACHE")"; then
+    log "InferenceSuite tools staged at ${INFERENCE_SUITE_TOOL_CACHE} (manifest sha256 ${sha}); installed the pinned lm-eval into ${PYTHON}"
+    return 0
+  fi
+  checkout="${INFERENCE_SUITE_TOOL_CACHE}/.source-${commit}"
+  rm -rf -- "$checkout"
+  mkdir -p "$INFERENCE_SUITE_TOOL_CACHE"
+  # Fail-soft: nothing runs a round at install time, and a round on an unstaged cache
+  # refuses with staging_missing naming what is absent.
+  if ! git_fetch_pinned "$INFERENCEX_REPO" "$checkout" "$commit" "InferenceX (InferenceSuite client)"; then
+    warn "could not fetch InferenceX ${commit} from ${INFERENCEX_REPO}; InferenceSuite rounds will refuse with staging_missing"
+    return 0
+  fi
+  if ! sha="$("$PYTHON" -m inference_suite.staging stage --source "$checkout" --tool-cache "$INFERENCE_SUITE_TOOL_CACHE")"; then
+    warn "InferenceSuite staging from ${checkout} failed; InferenceSuite rounds will refuse with staging_missing"
+    return 0
+  fi
+  rm -rf -- "$checkout"
+  log "InferenceSuite tools staged at ${INFERENCE_SUITE_TOOL_CACHE} (manifest sha256 ${sha})"
+}
+
+# --- 3. Benchmark client runtime deps ---
+#
+# The staged InferenceX client runs under the framework interpreter ($PYTHON),
+# which the framework image does not guarantee to carry its client-side
+# imports. Pins stay loose: these are stable client-only packages, and the
+# image's own versions are kept when present.
+_BENCH_SERVING_DEPS=(
+  aiohttp
+  tqdm
+  numpy
+  requests
+  transformers
+  huggingface_hub
+  datasets
+  pandas
+)
+
+ensure_bench_serving_deps() {
+  log "ensuring InferenceX benchmark_serving client deps in $PYTHON"
+  local missing=()
+  for m in "${_BENCH_SERVING_DEPS[@]}"; do
+    # Map pip name -> import name (only aiohttp/etc. happen to match).
+    local import_name="$m"
+    case "$m" in
+      huggingface_hub) import_name="huggingface_hub" ;;
+    esac
+    if ! "$PYTHON" -c "import ${import_name}" >/dev/null 2>&1; then
+      missing+=("$m")
+    fi
+  done
+  if [ ${#missing[@]} -eq 0 ]; then
+    log "bench_serving deps already satisfied"
+    return 0
+  fi
+  log "installing missing bench_serving deps: ${missing[*]}"
+  if [ "$CHECK_ONLY" -eq 1 ]; then
+    warn "check-only mode; would install: ${missing[*]}"
+    return 0
+  fi
+  if [ "$DRY_RUN" -eq 1 ]; then
+    log "dry-run; skipping pip install"
+    return 0
+  fi
+  "$PYTHON" -m pip install --quiet --no-cache-dir \
+    "${PIP_EXTRA[@]}" "${missing[@]}" \
+    || die "failed to install bench_serving deps: ${missing[*]}"
+  for m in "${missing[@]}"; do
+    "$PYTHON" -c "import ${m}" >/dev/null 2>&1 \
+      || die "bench_serving dep ${m} still not importable after install"
+  done
+  log "bench_serving deps installed OK"
+}
+
+# --- 3b. Scriptable quality-gate deps (SSIM + LPIPS) ---
+#
+# Every scriptable workload with a visual output computes its gate the same way
+# (LPIPS / SSIM / MSE vs a reference): xDiT does, and so does an
+# operator-supplied `--framework custom` bench script. torch/torchvision/numpy
+# ship with the ROCm images, but scikit-image (SSIM) and lpips (LPIPS) do NOT —
+# so without this step the gate silently degrades to MSE-only (the wrapper
+# reports ssim_available/lpips_available=false). These are pip-name !=
+# import-name, so we map them explicitly.
+#
+# Installed unconditionally rather than per framework: the framework is not
+# known at install time, and an operator's own script is free to import either
+# one. Gating these on `xdit` would disarm the gate for every other scriptable
+# workload, and a workload whose gate cannot run scores every candidate zero.
+#
+# Fail-soft: lpips also pulls AlexNet weights on first use (network), so a
+# failed install must NOT abort the whole install — the wrapper degrades
+# gracefully (honest *_available=false) rather than crashing the run.
+_SCRIPTABLE_QUALITY_DEPS=(
+  "scikit-image:skimage"
+  "lpips:lpips"
+)
+
+# Load-bearing packages an OPTIONAL dep install must never move. On a ROCm pod
+# these are vendor ROCm builds from a private index; letting pip's resolver pull
+# a PyPI (CUDA) torch to satisfy e.g. lpips' `torch>=0.4.0` silently bricks GPU
+# access for EVERY framework sharing this venv (that is exactly how this brick
+# shipped: a CUDA torch replaced the ROCm one, exit 0, no visible error).
+_SHARED_VENV_CORE_PINS=(torch torchvision torchaudio triton)
+
+# Write a pip constraints file pinning each installed core package to its exact
+# current version. `pip install -c <file>` then forbids the resolver from moving
+# them, while still letting the requested deps pull their OTHER (safe) deps.
+_write_core_constraints() {
+  local dest="$1" pkg ver
+  : > "$dest"
+  for pkg in "${_SHARED_VENV_CORE_PINS[@]}"; do
+    ver="$("$PYTHON" -c "import importlib.metadata as m; print(m.version('$pkg'))" 2>/dev/null || true)"
+    [ -n "$ver" ] && printf '%s==%s\n' "$pkg" "$ver" >> "$dest"
+  done
+  return 0
+}
+
+# torch's ROCm/HIP version string (empty if torch is absent OR is a non-ROCm
+# build). The tripwire below reads it before and after the optional install.
+_torch_hip_version() {
+  "$PYTHON" -c "import torch; print(torch.version.hip or '')" 2>/dev/null || true
+}
+
+# Tripwire: if torch was a ROCm build before the optional install but is now a
+# non-ROCm (CUDA-only) build, the resolver swapped the load-bearing wheel. Try a
+# best-effort rollback to the pinned versions, then abort HARD — a silent warn
+# here is exactly how this poison reached every co-tenant framework before.
+_guard_torch_not_clobbered() {
+  local constraints="$1" hip_before="$2" hip_after
+  [ -n "$hip_before" ] || return 0
+  hip_after="$(_torch_hip_version)"
+  [ -n "$hip_after" ] && return 0
+  warn "scriptable quality deps swapped the ROCm torch for a non-ROCm build; attempting rollback to: $(tr '\n' ' ' < "$constraints")"
+  "$PYTHON" -m pip install --quiet --no-cache-dir --force-reinstall --no-deps \
+    "${PIP_EXTRA[@]}" -r "$constraints" \
+    || warn "rollback reinstall failed (pinned ROCm wheels may need the vendor index); restore torch manually"
+  die "optional scriptable quality deps clobbered the load-bearing ROCm torch (was hip=${hip_before}, now a non-ROCm build). Aborting instead of poisoning every framework in this shared venv. Preinstall scikit-image/lpips in the image, or extend _SHARED_VENV_CORE_PINS."
+}
+
+ensure_scriptable_quality_deps() {
+  log "ensuring scriptable quality-gate deps (SSIM/LPIPS) in $PYTHON"
+  local missing=()
+  local pair pip_name import_name
+  for pair in "${_SCRIPTABLE_QUALITY_DEPS[@]}"; do
+    pip_name="${pair%%:*}"
+    import_name="${pair##*:}"
+    if ! "$PYTHON" -c "import ${import_name}" >/dev/null 2>&1; then
+      missing+=("$pip_name")
+    fi
+  done
+  if [ ${#missing[@]} -eq 0 ]; then
+    log "scriptable quality deps already satisfied"
+    return 0
+  fi
+  if [ "$CHECK_ONLY" -eq 1 ]; then
+    warn "check-only mode; would install scriptable quality deps: ${missing[*]}"
+    return 0
+  fi
+  if [ "$DRY_RUN" -eq 1 ]; then
+    log "dry-run; skipping scriptable quality dep install"
+    return 0
+  fi
+  log "installing missing scriptable quality deps: ${missing[*]}"
+  # Pin the load-bearing core so this optional install can never move
+  # torch/torchvision/triton, and snapshot torch's ROCm build so the tripwire
+  # can abort loudly if it got swapped anyway.
+  local constraints hip_before
+  constraints="$(mktemp)"
+  _write_core_constraints "$constraints"
+  hip_before="$(_torch_hip_version)"
+  "$PYTHON" -m pip install --quiet --no-cache-dir -c "$constraints" \
+    "${PIP_EXTRA[@]}" "${missing[@]}" \
+    || warn "failed to install scriptable quality deps: ${missing[*]} (gate degrades to MSE-only)"
+  _guard_torch_not_clobbered "$constraints" "$hip_before"
+  rm -f "$constraints"
+  for pair in "${_SCRIPTABLE_QUALITY_DEPS[@]}"; do
+    import_name="${pair##*:}"
+    "$PYTHON" -c "import ${import_name}" >/dev/null 2>&1 \
+      || warn "scriptable quality dep '${import_name}' not importable after install (gate excludes it)"
+  done
+}
+
+# --- 4. Kernel-agent tools ---
+install_kernel_agent_tools() {
+  if [ "$DRY_RUN" -eq 1 ]; then
+    log "would install GEAK + LLM gateway env (and TraceLens with HYPERLOOM_TRACELENS_REPORT=1)"
+    return 0
+  fi
+  log "installing GEAK + LLM gateway env (and TraceLens with HYPERLOOM_TRACELENS_REPORT=1)"
+  local stale_keys_file key
+  stale_keys_file="$(mktemp)"
+  # A subshell keeps the steps' variables and PATH out of the steps that follow;
+  # the pins it finds stale come back through a file, as its _STALE_KEYS ends with it.
+  (
+    export REPO_ROOT
+    [ -n "${INFERENCEX_PATH:-}" ] && export INFERENCEX_PATH
+    [ -n "${TRACELENS_INTERNAL_ROOT:-}" ] && export TRACELENS_INTERNAL_ROOT
+    _STALE_KEYS=()
+    # shellcheck source=install_kernel_tools.sh
+    . "${_script_dir}/install_kernel_tools.sh"
+    install_kernel_tools
+    if [ "${#_STALE_KEYS[@]}" -gt 0 ]; then
+      printf '%s\n' "${_STALE_KEYS[@]}" > "$stale_keys_file"
+    fi
+  )
+  while IFS= read -r key; do
+    _STALE_KEYS+=("$key")
+  done < "$stale_keys_file"
+  rm -f "$stale_keys_file"
+}
+
+
+ensure_inference_optimizer
+ensure_hosted_extra
+ensure_forge_gemm_tune
+# Hold the install lock for the whole mirror-mutating region (the
+# InferenceSuite staging fetch + the kernel-agent GEAK/TraceLens clones).
+acquire_install_lock
+ensure_inference_suite_staging
+ensure_bench_serving_deps
+ensure_scriptable_quality_deps
+activate_vllm_image_source
+install_kernel_agent_tools
+persist_vllm_image_source_env
+ensure_bubblewrap
+# rocprof-compute + pandas<3 pin runs LAST — strictly AFTER every pip-installing
+# step (install_kernel_agent_tools included; nothing below installs packages). This makes
+# the pandas<3 pin the final word (no later `pip install` can re-pull pandas>=3)
+# and its own re-check the truthful end state, not a premature false-positive.
+# Unconditional (not gated on the backend): the default-geak install a later
+# forge session inherits still gets rocprof-compute + pandas<3.
+ensure_rocprof_compute
+
+# Runtime caches a framework checkout writes into itself without ignoring them.
+IMAGE_BASELINE_RUNTIME_CACHES=("aiter/jit/flydsl_cache/")
+IMAGE_BASELINE_UNTRACKED_LIMIT_BYTES=$((256 * 1024 * 1024))
+
+_image_baseline_exclude_runtime_caches() {
+  local top="$1" relative entry exclude
+  exclude="$(git -C "$top" rev-parse --path-format=absolute --git-path info/exclude)"
+  mkdir -p "$(dirname "$exclude")"
+  for relative in "${IMAGE_BASELINE_RUNTIME_CACHES[@]}"; do
+    entry="/${relative}"
+    [ ! -d "$top/$relative" ] || grep -qxF "$entry" "$exclude" 2>/dev/null || printf '%s\n' "$entry" >> "$exclude"
+  done
+}
+
+# Commit a checkout's served state, uncommitted changes included, so HEAD is the code the baseline runs.
+pin_image_baseline() {
+  local top="$1" head index_tmp bytes
+  if git -C "$top" rev-parse --verify --quiet refs/hyperloom/image-baseline >/dev/null; then
+    log "image baseline already pinned: ${top}"; return 0
+  fi
+  if [ "$DRY_RUN" -eq 1 ] || [ "$CHECK_ONLY" -eq 1 ]; then
+    log "would pin the image baseline of ${top}"; return 0
+  fi
+  _image_baseline_exclude_runtime_caches "$top"
+  [ -n "$(git -C "$top" status --porcelain --ignore-submodules=dirty)" ] || return 0
+  [ -z "$(git -C "$top" ls-files --unmerged)" ] ||
+    { die "cannot pin the image baseline of ${top}: it has unmerged paths"; return 1; }
+  bytes="$(git -C "$top" ls-files --others --exclude-standard -z |
+    (cd "$top" && xargs -0 -r stat -c '%s') | awk '{ total += $1 } END { print total + 0 }')"
+  [ "$bytes" -le "$IMAGE_BASELINE_UNTRACKED_LIMIT_BYTES" ] ||
+    { die "cannot pin the image baseline of ${top}: ${bytes} bytes untracked; exclude the build products"; return 1; }
+  head="$(git -C "$top" rev-parse HEAD)"
+  index_tmp="$(mktemp)"
+  if ! GIT_INDEX_FILE="$index_tmp" git -C "$top" read-tree "$head" ||
+     ! GIT_INDEX_FILE="$index_tmp" git -C "$top" add -A -- .; then
+    rm -f "$index_tmp"; die "failed to capture the served state of ${top}"; return 1
+  fi
+  commit_image_baseline "$top" "$head" "$index_tmp" "Hyperloom image baseline" || return 1
+  log "pinned the image baseline of ${top} at ${IMAGE_BASELINE_SHA}"
+}
+
+pin_framework_image_baselines() {
+  local root top
+  while IFS= read -r root; do
+    [ -d "$root" ] || continue
+    top="$(git -C "$root" rev-parse --show-toplevel 2>/dev/null)" || continue
+    pin_image_baseline "$top" || return 1
+  done < <(printf '%s\n' "$FRAMEWORK_SOURCE_ROOTS" | tr ':' '\n')
+}
+
+FRAMEWORK_SOURCE_ROOTS=""
+
+_probe_framework_source_roots() {
+  log "probing framework source roots for INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS"
+  local roots
+  roots="$("$PYTHON" - <<'PY'
+from hyperloom.frameworks.framework_paths import probe_framework_source_roots_for_env
+print(probe_framework_source_roots_for_env())
+PY
+)"
+  if [ -z "$roots" ]; then
+    warn "no framework source roots discovered"
+    return 0
+  fi
+  log "discovered framework roots: $roots"
+  FRAMEWORK_SOURCE_ROOTS="$roots"
+  # Emit a framework-bucketed one-liner so operators (and the
+  # preflight grep) can tell at a glance whether atom was picked up.
+  local roots_summary
+  roots_summary="$(ROOTS_INPUT="$roots" "$PYTHON" - <<'PY'
+import os
+from hyperloom.frameworks.framework_paths import summarise_framework_root_discovery
+print(summarise_framework_root_discovery(os.environ.get("ROOTS_INPUT", "")))
+PY
+)"
+  if [ -n "$roots_summary" ]; then
+    log "discovered framework roots: $roots_summary"
+  fi
+  if [ "$DRY_RUN" -eq 1 ] || [ "$CHECK_ONLY" -eq 1 ]; then
+    log "would append INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS=$roots to ${KERNEL_AGENT_ENV}"
+    return 0
+  fi
+  runtime_env_private_kernel_agent_env "$KERNEL_AGENT_ENV" write || die "kernel-agent env file not updated"
+  if [ -f "$KERNEL_AGENT_ENV" ] && grep -q '^export INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS=' "$KERNEL_AGENT_ENV" 2>/dev/null; then
+    sed -i "s|^export INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS=.*|export INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS=${roots}|" "$KERNEL_AGENT_ENV"
+  else
+    {
+      echo ""
+      echo "# Framework source roots for PolicyGate + flag discovery (auto-probed)"
+      echo "export INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS=${roots}"
+    } >> "$KERNEL_AGENT_ENV"
+  fi
+}
+
+_probe_framework_source_roots
+pin_framework_image_baselines
+
+_prune_dep_cache "InferenceX"
+if [ "${#_STALE_KEYS[@]}" -gt 0 ]; then
+  die "behind the pinned revisions: ${_STALE_KEYS[*]}. Rerun install.sh without --check-only to update them."
+fi
+log "install complete"
+log "kernel-agent env file written: ${KERNEL_AGENT_ENV}"
+log ""
+log "next step: launch python3 -m hyperloom run in this container; it reads"
+log "  \$KERNEL_AGENT_ENV (the file above) for what its environment leaves unset."

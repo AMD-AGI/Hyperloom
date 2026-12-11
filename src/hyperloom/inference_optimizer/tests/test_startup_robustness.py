@@ -6,18 +6,12 @@
 from __future__ import annotations
 
 import argparse
-import os
-import time
-from dataclasses import replace
 
 import pytest
 
 from hyperloom_common.llm import llm_config
-from hyperloom.inference_optimizer import cli
 from hyperloom.common.preflight import credentials as cli_credentials
 from hyperloom.common.preflight import model_catalog
-from hyperloom.inference_optimizer.cli import session_setup
-from hyperloom.orchestrator.tests._fixtures import MI355X_CARD
 
 _OAUTH_ENV = "_".join(("CLAUDE", "CODE", "OAUTH", "TOKEN"))
 _OPENAI_KEY = "_".join(("OPENAI", "API", "KEY"))
@@ -289,42 +283,6 @@ def test_anthropic_only_makes_codex_follow_claude(clean_creds_env):
     assert llm_config.is_anthropic_only() is True
 
 
-def test_build_backends_keeps_orchestration_on_claude_when_codex_follows_claude(
-    clean_creds_env,
-    monkeypatch,
-    tmp_path,
-):
-    """Stale OpenAI env after preflight must not move orchestration onto Codex."""
-    from hyperloom.inference_optimizer.cli import backends as cli_backends
-
-    clean_creds_env.setenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
-    clean_creds_env.setenv("_".join(("ANTHROPIC", "API", "KEY")), "anthropic-fake-token")
-    clean_creds_env.setenv("OPENAI_BASE_URL", "https://api.anthropic.com")
-    clean_creds_env.setenv("_".join(("OPENAI", "API", "KEY")), "stale-openai-token")
-
-    class _FakeClaude:
-        def __init__(self, **kwargs):
-            self.kwargs = kwargs
-
-    class _FakeCodex:
-        def __init__(self, **kwargs):
-            self.kwargs = kwargs
-
-    monkeypatch.setattr(cli_backends, "ClaudeBackend", _FakeClaude)
-    monkeypatch.setattr(cli_backends, "CodexBackend", _FakeCodex)
-
-    built = cli_backends._build_backends(
-        cli_backends.ModelRouting(
-            claude_model="claude-opus-4-8", codex_model="stale-codex-model", codex_follows_claude=True
-        ),
-        session_dir=tmp_path,
-    )
-
-    orchestration = built["orchestration"]
-    assert isinstance(orchestration, _FakeClaude)
-    assert orchestration.kwargs["model"] == "claude-opus-4-8"
-
-
 # _validate_and_resolve_claude_model catalog candidates
 def _record_probed_urls(monkeypatch, catalog: set[str]) -> list[str]:
     probed: list[str] = []
@@ -368,141 +326,4 @@ def test_catalog_probe_keeps_anthropic_side_when_it_has_its_own_key(clean_creds_
     assert probed == ["https://api.anthropic.com"]
 
 
-# _session_label
-@pytest.mark.parametrize(
-    ("given", "card", "label"),
-    [
-        pytest.param("", MI355X_CARD, "mi355x", id="card-only"),
-        pytest.param("mi300x", None, "mi300x", id="given-only"),
-        pytest.param("", replace(MI355X_CARD, name="AMD Radeon Graphics"), "gfx950", id="no-designation-so-its-arch"),
-        pytest.param("mi355x", MI355X_CARD, "mi355x", id="given-the-cards-own"),
-    ],
-)
-def test_session_label_without_a_disagreement_is_silent(given, card, label, capsys):
-    """A given name is the label; without one the card's own name is."""
-    assert session_setup._session_label(given, card) == label
-    assert capsys.readouterr().err == ""
-
-
-def test_session_label_is_the_cards_own_name_over_a_given_one_with_a_warn_naming_both(capsys):
-    assert session_setup._session_label("mi300x", MI355X_CARD) == "mi355x"
-    warning = capsys.readouterr().err
-    assert warning.startswith("WARN:") and "'mi300x'" in warning and "using 'mi355x'" in warning
-
-
-def test_session_label_is_the_given_name_on_a_card_without_one_with_a_warn(capsys):
-    unnamed = replace(MI355X_CARD, name="AMD Radeon Graphics", gfx="gfx1201")
-
-    assert session_setup._session_label("r9700", unnamed) == "r9700"
-    assert "reports no model name" in capsys.readouterr().err
-
-
-def test_launch_info_is_emitted_on_resume_too():
-    """``--resume-from`` reuses the launch template, so its ``--launch-info-file`` must be honoured.
-
-    The health check reads pid and session_dir from that file; a resume that skips it leaves the launcher unable
-    to identify the optimizer it just started.
-    """
-    from .conftest import cli_call_sequence
-
-    for path in ("_resume_session", "_seed_fresh_session"):
-        assert "emit_launch_info" in cli_call_sequence(path), f"{path} does not emit launch info"
-
-
 # clean_stale_aiter_locks
-def _make_aiter_tree(root):
-    """Build a minimal aiter jit/build/ layout with mixed lock ages."""
-    stale_mtime = time.time() - 30 * 60
-
-    (root / "module_moe" / "build").mkdir(parents=True)
-    (root / "module_other" / "build").mkdir(parents=True)
-
-    top_stale = root / "lock_module_moe_stale"
-    top_fresh = root / "lock_module_moe_fresh"
-    inner_stale_lock = root / "module_moe" / "build" / "lock"
-    inner_stale_ninja = root / "module_moe" / "build" / ".ninja_lock"
-    inner_non_lock = root / "module_moe" / "build" / "compile_commands.json"
-    inner_fresh = root / "module_other" / "build" / "lock"
-    bare_so = root / "some_random.so"
-
-    for p, content in (
-        (top_stale, "stale"),
-        (top_fresh, "fresh"),
-        (inner_stale_lock, "stale"),
-        (inner_stale_ninja, "stale"),
-        (inner_non_lock, "{}"),
-        (inner_fresh, "fresh"),
-        (bare_so, "fake binary"),
-    ):
-        p.write_text(content)
-
-    for p in (top_stale, inner_stale_lock, inner_stale_ninja):
-        os.utime(p, (stale_mtime, stale_mtime))
-
-    return {
-        "stale_top": top_stale,
-        "fresh_top": top_fresh,
-        "stale_inner_lock": inner_stale_lock,
-        "stale_inner_ninja": inner_stale_ninja,
-        "non_lock": inner_non_lock,
-        "fresh_inner": inner_fresh,
-        "bare_so": bare_so,
-    }
-
-
-def test_clean_stale_aiter_locks_deletes_stale_keeps_fresh(tmp_path):
-    layout = _make_aiter_tree(tmp_path)
-    stats = cli.clean_stale_aiter_locks(
-        aiter_jit_dir=tmp_path,
-        stale_minutes=5,
-    )
-    assert stats["deleted"] == 3
-    assert stats["skipped_fresh"] == 2
-    assert stats["errors"] == 0
-    assert not layout["stale_top"].exists()
-    assert not layout["stale_inner_lock"].exists()
-    assert not layout["stale_inner_ninja"].exists()
-    assert layout["fresh_top"].exists()
-    assert layout["fresh_inner"].exists()
-    assert layout["non_lock"].exists()
-    assert layout["bare_so"].exists()
-
-
-def test_clean_stale_aiter_locks_handles_missing_dir():
-    """When aiter cannot be located, return empty stats — never raise."""
-    stats = cli.clean_stale_aiter_locks(
-        aiter_jit_dir=type("X", (), {"is_dir": lambda self: False})(),
-    )
-    assert stats["scanned"] == 0
-    assert stats["deleted"] == 0
-
-
-def test_clean_stale_aiter_locks_respects_stale_minutes(tmp_path):
-    """Bumping the threshold up keeps moderately-old locks alive."""
-    (tmp_path / "lock_module_x").write_text("x")
-    moderately_old = time.time() - 4 * 60
-    os.utime(tmp_path / "lock_module_x", (moderately_old, moderately_old))
-    stats = cli.clean_stale_aiter_locks(
-        aiter_jit_dir=tmp_path,
-        stale_minutes=10,
-    )
-    assert stats["deleted"] == 0
-    assert stats["skipped_fresh"] == 1
-    assert (tmp_path / "lock_module_x").exists()
-
-
-def test_clean_stale_aiter_locks_auto_discovers_via_env_override(
-    tmp_path,
-    monkeypatch,
-):
-    """``$INFERENCE_OPTIMIZER_AITER_JIT_DIR`` resolves when no explicit dir is passed."""
-    (tmp_path / "build").mkdir()
-    stale_lock = tmp_path / "build" / "lock_module_z"
-    stale_lock.write_text("x")
-    stale_mtime = time.time() - 30 * 60
-    os.utime(stale_lock, (stale_mtime, stale_mtime))
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", str(tmp_path))
-    stats = cli.clean_stale_aiter_locks(stale_minutes=5)
-    assert stats["dir"] in {str(tmp_path), str(tmp_path / "build")}
-    assert stats["deleted"] == 1
-    assert not stale_lock.exists()

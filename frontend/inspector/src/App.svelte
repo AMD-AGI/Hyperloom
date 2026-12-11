@@ -12,7 +12,6 @@
   import Graph from "./lib/graph/Graph.svelte";
   import Tabs from "./lib/tabs/Tabs.svelte";
   import Timeline from "./lib/timeline/Timeline.svelte";
-  import UpliftPanel from "./lib/timeline/UpliftPanel.svelte";
   import { InspectorStore } from "./lib/store.svelte";
   import { UiState } from "./lib/ui.svelte";
 
@@ -35,13 +34,12 @@
     <p class="muted">Could not load the snapshot: {store.error}</p>
   {:else if view}
     <p class="muted" data-testid="counts">
-      {view.tasks.length} tasks · {store.streams.event.length} bus events · {store.streams.llm_call.length} LLM calls ·
-      {fmtArtifactCount(store.artifacts.length, view.artifacts_cut_at)}
+      {view.graph.branches.length} branches · {view.tests.length} tests · {store.streams.decision.length} decisions ·
+      {view.judge_calls.length} judge calls · {fmtArtifactCount(store.artifacts.length, view.artifacts_cut_at)}
     </p>
     <Narrator {store} {ui} {narrator} />
     <Graph {store} {ui} />
     <Timeline {store} {ui} />
-    <UpliftPanel {store} {ui} />
     <Tabs {store} {ui} />
   {/if}
 </main>

@@ -31,10 +31,10 @@ from unittest import mock
 import pytest
 
 from hyperloom.common import env_safety
-from hyperloom.inference_optimizer import framework_registry
+from hyperloom.frameworks import framework_registry
 from hyperloom.common.preflight import preflight_env
 
-from ._kernel_tools_harness import RUNTIME_ENV_SH, packaged_assets
+from hyperloom.host_setup.tests.kernel_tools_harness import RUNTIME_ENV_SH, packaged_assets
 from .test_dotenv_credentials_private import (
     _CREDENTIALS,
     _MARKER,
@@ -430,7 +430,6 @@ install_requested_framework() { :; }
 apply_rocm_profiler_hotfix() { :; }
 resolve_python() { return 1; }
 resolve_installed_framework() { :; }
-print_next_steps() { :; }
 main --skip-base-check --yes
 """
 

@@ -8,7 +8,6 @@ from __future__ import annotations
 from .exporter import (
     build,
     patch_breakdown_close,
-    patch_breakdown_conc_sweep,
     write_breakdown_json,
     write_minimal_final_json,
     write_minimal_final_report,
@@ -17,7 +16,6 @@ from .exporter import (
 __all__ = [
     "build",
     "patch_breakdown_close",
-    "patch_breakdown_conc_sweep",
     "write_breakdown_json",
     "write_minimal_final_json",
     "write_minimal_final_report",

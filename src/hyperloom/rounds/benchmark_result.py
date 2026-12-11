@@ -53,7 +53,7 @@ def extract_benchmark_measurement(run_dir: Path) -> dict[str, Any]:
 
 def _add_agentx_timeline_fields(measurement: dict[str, Any], workspace: Path | None) -> None:
     """The checkpoint median and the replayed corpus shape, both read from the aiperf exports under ``workspace``."""
-    from hyperloom.inference_optimizer.agentx.report import measured_corpus_shape
+    from hyperloom.rounds.workload.agentx_report import measured_corpus_shape
 
     from .workload.agentx_checkpoint import workspace_checkpoint_p50
 
@@ -64,7 +64,7 @@ def _add_agentx_timeline_fields(measurement: dict[str, Any], workspace: Path | N
 
 def _is_scriptable_measurement(result: dict[str, Any]) -> bool:
     """Return whether a measurement came from a scriptable (server-less) run."""
-    from hyperloom.inference_optimizer import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     if str(result.get("workload_kind") or "").strip().lower() == framework_registry.SCRIPTABLE:
         return True

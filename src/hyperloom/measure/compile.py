@@ -47,6 +47,7 @@ from hyperloom.common.outside_facts.component_layout import (
     CHECKOUT_BASE,
     META_BASE,
     PACKAGE_BASE,
+    TREE_BASE,
     ComponentLayoutSpec,
     LayoutSection,
 )
@@ -63,6 +64,8 @@ from hyperloom.contracts.recipe import (
 )
 from hyperloom.measure.jit.native.needs import (
     EXECUTABLE_ROOT,
+    PACKAGE_ROOT,
+    TREE_ROOT,
     BuildNeed,
     BuildNotReady,
     BuildRef,
@@ -89,7 +92,8 @@ from hyperloom.measure.jit.modules import (
 )
 from hyperloom.measure.framework.table_modules import named_table_modules
 from hyperloom.measure.framework.tables import AITER_VARIABLE_PREFIX
-from hyperloom.inference_optimizer.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV
+from hyperloom.measure.user_tree import UserTreeError, session_tree
+from hyperloom.frameworks.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV
 from hyperloom_common.tunableop import DEVICE_ORDINALS
 
 
@@ -308,12 +312,26 @@ def locate_checkout(layout: ComponentLayout, environ: Mapping[str, str] = os.env
     return PackageBase(layout.import_name, root, None, None)
 
 
+def locate_tree(layout: ComponentLayout, environ: Mapping[str, str] = os.environ) -> PackageBase:
+    """The session's snapshot of the operator's checkout (:func:`~hyperloom.measure.user_tree.session_tree`), never the
+    checkout itself, which the operator may change while the session runs; the snapshot's hash is its version."""
+
+    try:
+        tree = session_tree(environ)
+    except UserTreeError as exc:
+        raise UnsupportedComponentError(f"{layout.import_name} lies over the session's snapshot: {exc}") from exc
+    return PackageBase(layout.import_name, tree.path, layout.import_name, tree.sha256)
+
+
 def locate_source(layout: ComponentLayout) -> PackageBase:
-    """What the component's patches are laid over, as its layout says: its installed package, or the pinned checkout of
-    its upstream (:attr:`~hyperloom.common.outside_facts.component_layout.ComponentLayoutSpec.source_base`)."""
+    """What the component's patches are laid over, as its layout says: its installed package, the pinned checkout of
+    its upstream, or the session's snapshot of the operator's checkout
+    (:attr:`~hyperloom.common.outside_facts.component_layout.ComponentLayoutSpec.source_base`)."""
 
     if layout.spec.source_base == CHECKOUT_BASE:
         return locate_checkout(layout)
+    if layout.spec.source_base == TREE_BASE:
+        return locate_tree(layout)
     return locate_installed_package(layout)
 
 
@@ -562,6 +580,8 @@ def _apply_stack(
 
 #: The id suffix of a root over a base other than the package: ``aiter.meta`` is the root of aiter's meta directory.
 _ROOT_SUFFIX = {META_BASE: ".meta"}
+#: The kind of the root over the base a component is found by.
+_SOURCE_ROOT_KIND = {TREE_BASE: TREE_ROOT}
 
 
 def apply_component_stack(
@@ -569,21 +589,37 @@ def apply_component_stack(
 ) -> tuple[EnvRoot, ...]:
     """Lay the component's patches over copies of the files they touch; each root is what ended up different in one base.
 
-    The package root comes first and is always there; a root over another base is there when a patch changed it.
+    The root over the base the component is found by (its package, or the snapshot of a tree) comes first and is always
+    there; a root over another base is there when a patch changed it.
     """
 
     entries = _apply_stack(component, layout, bases, blobs)
-    package = bases[PACKAGE_BASE]
-    package_entries = entries.get(PACKAGE_BASE, ())
+    source = layout.spec.source_base
+    package = bases[source]
     roots = [
-        EnvRoot(component.component, package.import_name, package.dist_name, package.dist_version, package_entries)
+        EnvRoot(
+            component.component,
+            package.import_name,
+            package.dist_name,
+            package.dist_version,
+            entries.get(source, ()),
+            kind=_SOURCE_ROOT_KIND.get(source, PACKAGE_ROOT),
+        )
     ]
     for base, changed in entries.items():
-        if base != PACKAGE_BASE and changed:
+        if base != source and changed:
             other = bases[base]
             root_id = f"{component.component}{_ROOT_SUFFIX[base]}"
             roots.append(EnvRoot(root_id, other.import_name, other.dist_name, other.dist_version, changed))
     return tuple(roots)
+
+
+def root_directory(root: EnvRoot, locator: PackageLocator = locate_source) -> Path:
+    """The directory of the image the entries of the package root ``root`` lie over: its component's package, or,
+    for the root of another base, that base beside the package."""
+    component = root.id.removesuffix(_ROOT_SUFFIX[META_BASE])
+    package = locator(COMPONENT_LAYOUTS[component])
+    return package.path if component == root.id else image_aiter_meta(package.path)
 
 
 def _patched_config(entries: tuple[EnvEntry, ...], blobs: BlobStore) -> dict | None:
@@ -800,7 +836,7 @@ class EnvironmentCompiler:
         )
         roots: list[EnvRoot] = []
         builds: list[BuildNeed] = []
-        for component in (component for component in target.components if component.patches):
+        for component in (component for component in target.components if component.patches or self._tree(component)):
             native = self.native(component) if self.native is not None else None
             if native is None:
                 component_roots, needs = self._roots(component, tables)
@@ -840,6 +876,11 @@ class EnvironmentCompiler:
             kind="runtime",
         )
 
+    def _tree(self, component: ComponentPatches) -> bool:
+        """Whether ``component`` lies over the session's snapshot: every test lays the snapshot, patched or not."""
+        layout = self.layouts.get(component.component)
+        return layout is not None and layout.spec.source_base == TREE_BASE
+
     def _roots(
         self, component: ComponentPatches, table_variables: Collection[str] = ()
     ) -> tuple[tuple[EnvRoot, ...], tuple[BuildNeed, ...]]:
@@ -850,7 +891,7 @@ class EnvironmentCompiler:
                 f"{component.component} has no package layout; its patches cannot be applied"
             )
         package = self.locator(layout)
-        bases = {PACKAGE_BASE: package}
+        bases = {layout.spec.source_base: package}
         if any(section.base == META_BASE for section in layout.spec.sections):
             bases[META_BASE] = PackageBase(
                 AITER_META_WHEEL_DIR, image_aiter_meta(package.path), package.dist_name, package.dist_version
@@ -891,5 +932,7 @@ __all__ = [
     "locate_checkout",
     "locate_installed_package",
     "locate_source",
+    "locate_tree",
     "patch_targets",
+    "root_directory",
 ]

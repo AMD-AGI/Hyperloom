@@ -1,198 +1,300 @@
 // SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 // SPDX-License-Identifier: MIT
 
-// Shapes of the Inspector API (src/hyperloom/inspector/watcher.py). Only the fields the page reads are typed; the
-// server sends more, and every record is redacted server-side.
+// Shapes of the Inspector API, as the server's watcher and session readers send them. Every record is redacted
+// server-side. Documents the page renders as given (the manifest, the report, a decision's detail) stay open records.
 
-export const STREAM_NAMES = ["event", "llm_call", "journal", "metrics", "benchmark"] as const;
+export const STREAM_NAMES = ["decision", "metrics"] as const;
 export type StreamName = (typeof STREAM_NAMES)[number];
 
 /** A stream record; `_t` is its release time in epoch seconds. */
-export type StreamItem = { _t: number } & Record<string, unknown>;
+export interface Streamed {
+  _t: number;
+}
 export type Cursors = Partial<Record<StreamName, number>>;
+
+/** One line of the scheduler's decision log; `branch` is empty for a session-wide decision. */
+export interface Decision extends Streamed {
+  at: number;
+  kind: string;
+  reason: string;
+  branch: string;
+  detail: Record<string, unknown>;
+}
+
+export interface MemoryReading {
+  used_bytes: number;
+  limit_bytes: number | null;
+}
+
+export interface GpuReading {
+  gpu: number;
+  gfx_pct: number | null;
+  umc_pct: number | null;
+  vram_used_mb: number | null;
+  vram_total_mb: number | null;
+}
+
+/** One reading of the machine the Inspector runs on; live only. */
+export interface MetricSample extends Streamed {
+  memory: MemoryReading | null;
+  gpus: GpuReading[];
+}
+
+export interface StreamItems {
+  decision: Decision[];
+  metrics: MetricSample[];
+}
 
 export interface Clock {
   mode: "live" | "replay";
   now: number;
-  start?: number | null;
-  end?: number | null;
-  speed?: number;
-  paused?: boolean;
+  start: number | null;
+  end: number | null;
+  speed: number;
+  paused: boolean;
 }
 
-export type Health = "crashed" | "failed" | "stalled" | "running" | "queued" | "ok" | "cancelled" | "idle";
+export type SchedulerState =
+  "running" | "ended" | "unknown: other environment" | "unknown: unobservable scope" | "unknown: damaged pid file";
 
-export interface Task {
-  task_id: string;
+/** The newest scheduler the session recorded; `started_at` is null only for a damaged pid file. */
+export interface SchedulerStatus {
+  started_at: number | null;
+  state: SchedulerState;
+}
+
+export interface RunInfo {
+  session_dir: string;
+  session_id: string;
+  manifest: Record<string, unknown> | null;
+  /** In replay, only once the clock has passed its `closed_at`. */
+  report: (Record<string, unknown> & { closed_at: number }) | null;
+  /** Live only; null in replay and when the session records no scheduler. */
+  scheduler: SchedulerStatus | null;
+  /** Live, when the run ended; null while it runs, when that cannot be told, and in replay. */
+  ended_at: number | null;
+  watcher_error: string | null;
+}
+
+export interface Baseline {
+  root_commit: string;
+  values: Record<string, number>;
+  dispersion_pct: Record<string, number>;
+  threshold_pct: Record<string, number>;
+  request_ids: string[];
+}
+
+export interface MergeState {
+  outcome: string;
+  integration_head: string;
+  request_id: string | null;
+  merged_commit: string | null;
+  reason: string;
+  at: number;
+}
+
+export interface Commit {
+  commit_id: string;
+  branch: string;
+  parent_commit: string;
+  request_id: string;
+  gain_pct: number;
+  fixes_correctness: boolean;
+  foundation_fix: boolean;
+  merged_into: string | null;
+  last_merge: MergeState | null;
+  merge_attempts: number;
+  not_stackable: number;
+  first_failed_at: number | null;
+}
+
+/** The blackboard's figures are null while the board is not shown (in replay, until it has been read at the clock). */
+export interface Summary {
+  /** The furthest phase the decisions released record: "", "prelude", "explore" or "final". */
+  phase: string;
+  board_at: number | null;
+  baseline: Baseline | null;
+  commits: Commit[] | null;
+  llm_usd: number | null;
+  gpu_hours: number | null;
+  held_card_hours: number | null;
+}
+
+export type TestState = "in_flight" | "measured" | "judged" | "withdrawn";
+export type TestHealth = "running" | "ok" | "withdrawn" | "candidate_failed" | "infra_failed" | "unclear";
+
+export interface Test {
+  request_id: string;
+  branch: string;
   kind: string;
-  state: string;
-  health: Health;
-  reason?: string;
-  node: string;
-  label: string;
-  created_at?: string;
-  updated_at?: string;
-  history?: { from: string; to: string; ts: string; evidence?: unknown }[];
-  progress?: Record<string, unknown>;
-  params?: Record<string, unknown>;
+  purpose: string;
+  parent_commit: string;
+  state: TestState;
+  requested_at: number;
+  measured_at: number | null;
+  judged_at: number | null;
+  withdrawn_at: number | null;
+  withdrawal_reason: string;
+  validity: string | null;
+  failure_class: string | null;
+  failure_reason: string | null;
+  health: TestHealth;
+  conclusion: string | null;
+  commit_id: string | null;
 }
 
-export interface GraphNode {
-  id: string;
-  label: string;
-  group: string;
-  layer: number;
-  tasks: Record<string, number>;
-  llm_calls: number;
-  llm_tokens: number;
-  artifacts: number;
-  trees: Record<string, unknown>;
-  health: Health;
+export interface Claim {
+  holder: string;
+  parent_commit: string;
+  status: string;
+  request_id: string | null;
+  acquired_at: number;
+  expires_at: number;
 }
 
-export interface GraphEdge {
+export interface JudgeCall {
+  call_id: number;
+  at: number;
+  failed: boolean;
+}
+
+/** The roles that write the blackboard besides the branches' specialists. */
+export type Writer = "scheduler" | "gate" | "integrator" | "toolbox";
+
+export interface Branch {
+  branch: string;
+  origin: "root" | "open" | "split";
+  opened_at: number;
+  stopped_at: number | null;
+  stop_reason: string | null;
+  /** Its specialist gave up after crashing again and again. */
+  crashed_out: boolean;
+  /** How many stalls it was held through. */
+  probations: number;
+  head_commit: string;
+  /** Live, its specialist's log has been quiet longer than the runtime gives a session. */
+  silent: boolean;
+}
+
+/** `target` forked from `source` at `commit`, or `source`'s `commit` merged into `target`. */
+export interface BranchEdge {
   source: string;
   target: string;
-  label: string;
-  count: number;
+  kind: "fork" | "merge";
+  commit: string;
+  at: number;
 }
 
-export interface TimelineBar {
-  task_id: string;
-  node: string;
-  label: string;
+export interface Graph {
+  writers: Writer[];
+  branches: Branch[];
+  edges: BranchEdge[];
+}
+
+/** A test on its branch's lane, from its request to its measurement or withdrawal, or to the clock while it runs. */
+export interface TestBar {
+  request_id: string;
+  branch: string;
   start: number;
-  end: number | null;
-  state: string;
-  health: Health;
-  step?: string | null;
+  end: number;
+  health: TestHealth;
 }
 
-/** A phase from one transition to the next; `end` is null for the phase still running. */
+/** A phase the scheduler entered, until the next began; `end` is null for the current one. */
 export interface PhaseBand {
   phase: string;
   start: number;
   end: number | null;
-  reason?: string;
 }
 
 export interface Timeline {
-  bars: TimelineBar[];
-  /** Phases up to the clock. */
-  phases: PhaseBand[];
-  /** Replay only: the phases of the whole recording, for the scrubber. */
-  chapters?: PhaseBand[];
-  steps: { id: string; kind: string; status: string; start: number; end: number | null }[];
-  /** Live, the run's last activity once it has gone quiet; null while it is active, and in replay. */
-  end?: number | null;
+  bars: TestBar[];
+  bands: PhaseBand[];
 }
 
-export interface RunInfo {
-  session_dir?: string;
-  session_id?: string;
-  model?: string;
-  manifest?: Record<string, unknown>;
-  pod_history?: { acquired_at: string; hostname: string; pid: number }[];
-  /** `host` is set when the session's lock names a host other than the Inspector's. */
-  optimizer?: { alive: boolean | null; reason?: string; host?: string };
+/** One specialist run as the agent runner sampled it. */
+export interface SpecialistResources {
+  kind: "specialist_resources";
+  task_id: string;
+  backend: string;
+  location: string;
+  gpus: number;
+  wall_seconds: number;
+  peak_rss_bytes: number;
+  cpu_seconds: number;
+  concurrent_specialists_at_start: number;
+  ended_by: string;
+  ts_unix: number;
 }
 
-/** The accuracy state.json records, as fractions: the baseline's, and each kept variant's with when it was measured. */
-export interface AccuracyView {
+/** The container's last reading; its peaks and kill count cover the run up to it. */
+export interface ContainerResources {
+  kind: "container_resources";
+  memory_max_bytes: number | null;
+  memory_peak_bytes: number | null;
+  oom_kill: number | null;
+  cpu_quota_us: number | null;
+  cpu_period_us: number | null;
+  max_concurrent_specialists: number;
+  ts_unix: number;
+}
+
+export interface AgentResources {
+  specialists: SpecialistResources[];
+  container: ContainerResources | null;
+}
+
+/** One measured round of a test that succeeded; `metrics` keeps the names of the round's report.json. */
+export interface RoundPoint {
+  request_id: string;
+  branch: string;
+  concurrency: number | null;
+  metrics: Record<string, number>;
+}
+
+/** A commit and the gain over its parent commit, in percent, the gate graded its test with at `at`. */
+export interface CommitGain {
+  commit_id: string;
+  branch: string;
+  parent_commit: string;
+  request_id: string;
+  gain_pct: number;
+  merged_into: string | null;
+  at: number;
+}
+
+/** What the gate grades on: the session's metric, the root's baseline in it (null until PRELUDE measured it). */
+export interface GradedGain {
+  metric: string;
   baseline: number | null;
-  variants: { variant: string; value: number; t: number | null }[];
+  commits: CommitGain[];
 }
 
-/** Token sums of a rollup (tokens.py); `input` is uncached, so the five kinds add up to `total`. */
-export interface TokenTotals {
+/** Tokens by how they are billed; `input` is the uncached prompt only. */
+export interface TokenCounts {
   input: number;
-  cache_write: number;
-  cache_read: number;
   output: number;
-  reasoning: number;
-  total: number;
-  calls: number;
-  errors: number;
-  web_searches?: number;
-  /** USD at `pricing`'s prices; null where none of the calls is priced. */
-  cost_usd?: number | null;
-  /** Calls left out of `cost_usd`, as a price they need is missing; by why: `no_model`, with no model recorded;
-   * `no_price`, of a model the price sheet has no price for; `no_search_price`, with web searches and no price per
-   * search. */
-  unpriced?: number;
-  no_model?: number;
-  no_price?: number;
-  no_search_price?: number;
-  /** Turns read from a specialist's log that the ledger has not got. */
-  live?: number;
-  /** Of those, a running specialist's, whose output is only known when it ends. */
-  output_pending?: number;
-  /** Of those, a specialist's that ended before reporting its output, which is unknown. */
-  output_unreported?: number;
-}
-
-/**
- * Sparse buckets, `step` s from `start`: one `[bucket, node index, ...kinds, calls, ...kinds]` row per non-empty pair,
- * tokens then USD.
- */
-export interface TokenSeries {
-  start: number;
-  end: number;
-  step: number;
-  kinds: string[];
-  nodes: string[];
-  rows: number[][];
-}
-
-/** One model's entry on the price sheet, USD per 1M tokens. */
-export interface TokenPrice {
-  id: string;
-  input: number;
-  cache_write: number;
   cache_read: number;
-  output: number;
-  /** "listed" on the sheet, or the input rate the sheet bills a cache write it lists none for at. */
-  cache_basis: string;
-  /** What this run's calls priced in full cost, by kind: the parts of the model's cost_usd. */
-  spent_usd: Record<"input" | "cache_write" | "cache_read" | "output" | "reasoning", number>;
+  cache_write: number;
+  cache_write_1h: number;
 }
 
-export interface TokenPricing {
-  /** The built-in price sheet's file. */
-  source: string;
-  /** What the sheet says its rates come from. The sheet gives no price per search: a call that searches is unpriced. */
-  built_from?: string | null;
-  models: Record<string, TokenPrice>;
-  unpriced: Record<string, { calls: number; total: number }>;
+export type UsageSource = "specialist" | "judge" | "resolver" | "critic" | "scorer" | "curator";
+
+/** What one source's LLM spent for one branch ("" for the scheduler's own); unpriced rows add tokens, no dollars. */
+export interface UsageTotal {
+  branch: string;
+  source: UsageSource;
+  rows: number;
+  unpriced_rows: number;
+  cost_usd: number;
+  tokens: TokenCounts;
 }
 
-/** A figure's name on the Tokens tab and what it means (tokens.py `TERMS`). */
-export interface TokenTerm {
-  group: string;
-  label: string;
-  definition: string;
-}
-
-/** `view.tokens`: token consumption up to the clock. */
-export interface TokenView {
-  totals: TokenTotals;
-  by_component: Record<string, TokenTotals>;
-  by_node: Record<string, TokenTotals>;
-  by_model: Record<string, TokenTotals>;
-  pending_tasks: string[];
-  /** Specialists that ended before reporting their output. */
-  unreported_tasks?: string[];
-  recent: { window_sec: number; total: number; calls: number; cost_usd?: number | null };
-  series: TokenSeries;
-  /** What the cost is priced by: the built-in price sheet. */
-  pricing: TokenPricing;
-  /** The Claude CLI's own cost of its finished specialists next to ours for them. */
-  check?: { tasks: number; claude_cli_usd: number; priced_usd: number | null } | null;
-  /** Names and definitions, keyed by field (`input`, `cache_read`, `total`, ...) or figure (`cache_hit`, ...). */
-  terms?: Record<string, TokenTerm>;
-  /** The token timeline file the Inspector keeps, or null when it keeps none. */
-  file: string | null;
-  saved_at: number | null;
+export interface Badge {
+  level: "error" | "warning" | "info";
+  text: string;
 }
 
 /** `/api/snapshot` without streams, as the SSE `view` event sends it. */
@@ -200,14 +302,19 @@ export interface View {
   version: number;
   clock: Clock;
   run: RunInfo;
-  summary: Record<string, unknown> & { phase?: string; session_id?: string; accuracy?: AccuracyView };
-  budget: { used_sec: number; total_sec: number; pct: number } | null;
-  tasks: Task[];
-  graph: { nodes: GraphNode[]; edges: GraphEdge[] };
+  summary: Summary;
+  tests: Test[];
+  /** Null in replay: the session keeps only each claim's current state. */
+  claims: Claim[] | null;
+  judge_calls: JudgeCall[];
+  graph: Graph;
   timeline: Timeline;
-  llm: Record<string, Record<string, unknown>>;
-  tokens: TokenView;
-  badges: { level: string; text: string }[];
+  points: RoundPoint[];
+  /** Null while the blackboard or the manifest is not shown. */
+  gain: GradedGain | null;
+  usage: UsageTotal[];
+  agent_resources: AgentResources;
+  badges: Badge[];
   artifact_count: number;
   /** Where the artifact list stops when the session holds more files than the index lists; null when it is whole. */
   artifacts_cut_at: number | null;
@@ -215,16 +322,15 @@ export interface View {
 }
 
 export interface Snapshot extends View {
-  streams: Record<StreamName, StreamItem[]>;
+  streams: StreamItems;
 }
 
 export interface Artifact {
   path: string;
-  size: number;
+  /** Null for a repository, listed as one entry. */
+  size: number | null;
   mtime: number;
   type: string;
-  producer: string;
-  task_id: string | null;
   /** The large subtree (more than 200 files) the file sits in; such files collapse into one tree entry. */
   bulk?: string;
 }
@@ -238,17 +344,13 @@ export interface DiffPayload {
   identical: boolean;
 }
 
-/** A progress unit of a task (derive.py `task_progress`): a finished variant or baseline round. */
-export interface ProgressUnit {
-  unit: string;
-  label: string;
-  status: string;
-  output_throughput?: number | null;
-  ts?: number | null;
-  earlier?: number[];
-  stage?: string;
-  reason?: string;
-  error?: string;
+/** `/api/conversation`: one exchange of the judge's log. */
+export interface JudgeConversation {
+  call_id: number;
+  at: number;
+  prompt: string;
+  reply: string;
+  error: string;
 }
 
 export interface ArtifactPayload {

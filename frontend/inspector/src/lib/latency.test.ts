@@ -2,35 +2,37 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, it } from "vitest";
-import { latencyLabel, latencyOf, tickDigits } from "./latency";
-import type { StreamItem } from "./types";
+import { defaultLatency, latencyKeys, scatterPoints, tickDigits } from "./latency";
+import type { RoundPoint } from "./types";
 
-const run = (latency: unknown): StreamItem => ({ _t: 0, latency });
+const point = (branch: string, metrics: Record<string, number>): RoundPoint => ({
+  request_id: `r-${branch}`,
+  branch,
+  concurrency: 8,
+  metrics,
+});
 
 describe("latency", () => {
-  const full = run({
-    ttft: { mean: 76.2, median: 64.4, p99: 217.4 },
-    e2el: { mean: 3500, median: null, p99: 3614 },
+  const points = [
+    point("s1", { output_throughput: 900, tpot_p50_ms: 9, ttft_p50_ms: 40 }),
+    point("s2", { output_throughput: 1200, e2el_mean_ms: 800 }),
+    point("s2", { ttft_p50_ms: 30 }),
+  ];
+
+  it("offers the latencies the rounds report and starts on the median time to first token", () => {
+    expect(latencyKeys(points)).toEqual(["e2el_mean_ms", "tpot_p50_ms", "ttft_p50_ms"]);
+    expect(defaultLatency(latencyKeys(points))).toBe("ttft_p50_ms");
+    expect(defaultLatency(["e2el_mean_ms"])).toBe("e2el_mean_ms");
+    expect(defaultLatency([])).toBeNull();
   });
 
-  it("reads the picked kind and statistic of a run", () => {
-    expect(latencyOf(full, { kind: "ttft", stat: "p99" })).toBe(217.4);
-    expect(latencyOf(full, { kind: "e2el", stat: "mean" })).toBe(3500);
+  it("plots only rounds with both metrics, on the picked branch", () => {
+    expect(scatterPoints(points, "ttft_p50_ms", null).map((p) => [p.latency, p.throughput])).toEqual([[40, 900]]);
+    expect(scatterPoints(points, "e2el_mean_ms", "s1")).toEqual([]);
+    expect(scatterPoints(points, "e2el_mean_ms", "s2").map((p) => p.point.branch)).toEqual(["s2"]);
   });
 
-  it("gives null for a statistic, a kind or a whole table the run lacks", () => {
-    expect(latencyOf(full, { kind: "e2el", stat: "median" })).toBeNull();
-    expect(latencyOf(full, { kind: "tpot", stat: "mean" })).toBeNull();
-    expect(latencyOf(run(undefined), { kind: "ttft", stat: "mean" })).toBeNull();
-    expect(latencyOf({ _t: 0 }, { kind: "ttft", stat: "mean" })).toBeNull();
-  });
-
-  it("names the pick for axis titles and tooltips", () => {
-    expect(latencyLabel({ kind: "ttft", stat: "p99" })).toBe("p99 TTFT");
-    expect(latencyLabel({ kind: "e2el", stat: "mean" })).toBe("mean E2E latency");
-  });
-
-  it("keeps decimals on ticks only when the range is narrow", () => {
-    expect([tickDigits(500), tickDigits(20), tickDigits(8), tickDigits(0.6)]).toEqual([0, 0, 1, 2]);
+  it("picks tick digits by span", () => {
+    expect([tickDigits(100), tickDigits(5), tickDigits(0.5)]).toEqual([0, 1, 2]);
   });
 });

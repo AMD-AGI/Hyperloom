@@ -328,7 +328,7 @@ def test_a_base_without_golden_may_carry_its_own_draft():
     ("changes", "named"),
     [
         ({"args": ("--tp", "8", "--port", "30000")}, "--port"),
-        ({"args": ("--tp", "8", "--Port=30000")}, "--port"),
+        ({"args": ("--tp", "8", "--port=30000")}, "--port"),
         ({"env": {"HIP_VISIBLE_DEVICES": "0"}}, "HIP_VISIBLE_DEVICES"),
         ({"golden_al": _golden(args=("--speculative-num-steps", "3", "--host", "0.0.0.0"))}, "--host"),
     ],

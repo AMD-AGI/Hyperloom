@@ -18,7 +18,15 @@ import {
 } from "./replay";
 import type { Clock } from "./types";
 
-const clock = (c: Partial<Clock>): Clock => ({ mode: "replay", now: 150, start: 100, end: 200, speed: 60, ...c });
+const clock = (c: Partial<Clock>): Clock => ({
+  mode: "replay",
+  now: 150,
+  start: 100,
+  end: 200,
+  speed: 60,
+  paused: false,
+  ...c,
+});
 
 describe("replay helpers", () => {
   it("adds a speed the CLI set that the list lacks", () => {
@@ -39,25 +47,24 @@ describe("replay helpers", () => {
   });
   it("splits the recording into chapters, with an unnamed lead-in", () => {
     const chs = chapters(clock({}), [
-      { phase: "PRELUDE", start: 125, end: 175, reason: "start" },
-      { phase: "SYSTEM", start: 175, end: null },
+      { phase: "prelude", start: 125, end: 175 },
+      { phase: "explore", start: 175, end: null },
     ]);
     expect(chs.map((c) => [c.phase, c.start, c.end, c.from, c.to])).toEqual([
       ["", 100, 125, 0, 0.25],
-      ["PRELUDE", 125, 175, 0.25, 0.75],
-      ["SYSTEM", 175, 200, 0.75, 1],
+      ["prelude", 125, 175, 0.25, 0.75],
+      ["explore", 175, 200, 0.75, 1],
     ]);
-    expect(chs[1].reason).toBe("start");
   });
   it("clamps chapters to the recording and drops empty ones", () => {
     const chs = chapters(clock({}), [
-      { phase: "PRELUDE", start: 50, end: 150 },
-      { phase: "SYSTEM", start: 150, end: 250 },
-      { phase: "CLOSE", start: 250, end: null },
+      { phase: "prelude", start: 50, end: 150 },
+      { phase: "explore", start: 150, end: 250 },
+      { phase: "close", start: 250, end: null },
     ]);
     expect(chs.map((c) => [c.phase, c.start, c.end])).toEqual([
-      ["PRELUDE", 100, 150],
-      ["SYSTEM", 150, 200],
+      ["prelude", 100, 150],
+      ["explore", 150, 200],
     ]);
   });
   it("is one unnamed chapter without phases, and none without a range", () => {
@@ -65,20 +72,20 @@ describe("replay helpers", () => {
     expect(chapters(clock({ end: null }), [])).toEqual([]);
   });
   it("finds the chapter under a position", () => {
-    const chs = chapters(clock({}), [{ phase: "PRELUDE", start: 150, end: null }]);
+    const chs = chapters(clock({}), [{ phase: "prelude", start: 150, end: null }]);
     expect(chapterAt(chs, 0.2)?.phase).toBe("");
-    expect(chapterAt(chs, 0.5)?.phase).toBe("PRELUDE");
-    expect(chapterAt(chs, 1)?.phase).toBe("PRELUDE");
+    expect(chapterAt(chs, 0.5)?.phase).toBe("prelude");
+    expect(chapterAt(chs, 1)?.phase).toBe("prelude");
     expect(chapterAt([], 0.5)).toBeUndefined();
   });
 });
 
 describe("chapter segments", () => {
-  // 1000 px over 100 s: PRELUDE 0-50 s, a 0.2 s SWEEP, then CLOSE; no lead-in.
+  // 1000 px over 100 s: prelude 0-50 s, a 0.2 s final, then close; no lead-in.
   const chs = chapters(clock({ start: 0, end: 100 }), [
-    { phase: "PRELUDE", start: 0, end: 50 },
-    { phase: "SWEEP", start: 50, end: 50.2 },
-    { phase: "CLOSE", start: 50.2, end: null },
+    { phase: "prelude", start: 0, end: 50 },
+    { phase: "final", start: 50, end: 50.2 },
+    { phase: "close", start: 50.2, end: null },
   ]);
   const px = 1000;
 
@@ -95,22 +102,22 @@ describe("chapter segments", () => {
     expect(s.left + s.width / 2).toBeCloseTo(501);
   });
   it("keeps widened chapters on the scrubber and off each other", () => {
-    // A 15 s SWEEP then a 1 s CLOSE at the very end, as when a run stops right after CLOSE starts.
+    // A 1.5 s final then a 0.1 s close at the very end, as when a run stops right after close starts.
     const edge = chapters(clock({ start: 0, end: 1000 }), [
-      { phase: "SWEEP", start: 998.4, end: 999.9 },
-      { phase: "CLOSE", start: 999.9, end: null },
+      { phase: "final", start: 998.4, end: 999.9 },
+      { phase: "close", start: 999.9, end: null },
     ]);
-    const [, sweep, close] = segments(edge, px);
+    const [, final, close] = segments(edge, px);
     expect(close.left).toBe(px - MIN_WIDTH);
-    expect(sweep.left).toBe(close.left - GAP - MIN_WIDTH);
-    expect(chapterAtPx(edge, close.left + 1, px)?.phase).toBe("CLOSE");
-    expect(chapterAtPx(edge, sweep.left + 1, px)?.phase).toBe("SWEEP");
+    expect(final.left).toBe(close.left - GAP - MIN_WIDTH);
+    expect(chapterAtPx(edge, close.left + 1, px)?.phase).toBe("close");
+    expect(chapterAtPx(edge, final.left + 1, px)?.phase).toBe("final");
   });
   it("finds the chapter under a pixel, the widened one over its neighbours", () => {
-    expect(chapterAtPx(chs, 200, px)?.phase).toBe("PRELUDE");
-    expect(chapterAtPx(chs, 499, px)?.phase).toBe("SWEEP");
-    expect(chapterAtPx(chs, 503, px)?.phase).toBe("SWEEP");
-    expect(chapterAtPx(chs, 700, px)?.phase).toBe("CLOSE");
+    expect(chapterAtPx(chs, 200, px)?.phase).toBe("prelude");
+    expect(chapterAtPx(chs, 499, px)?.phase).toBe("final");
+    expect(chapterAtPx(chs, 503, px)?.phase).toBe("final");
+    expect(chapterAtPx(chs, 700, px)?.phase).toBe("close");
   });
   it("seeks a click to the chapter start, a drag or a key to the exact time", () => {
     expect(seekTarget(chs, 73.4, { x: 700, px })).toBe(50.2);

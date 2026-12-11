@@ -10,10 +10,10 @@ a final candidate, so every test is held to the same bar, the same accuracy gate
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Protocol
 
-from hyperloom.common.perf_metric import GRADED_ERROR_RATE
+from hyperloom.common.perf_metric import GRADED_ERROR_RATE, latency_veto_reason
 from hyperloom.contracts.long_context import LONG_CONTEXT_COMPLETE, refuses
 from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest, TestResult
 from hyperloom.contracts.recipe import RecipeDelta
@@ -24,15 +24,19 @@ from hyperloom_multibranch.rulegate import agentx, inferencex
 from hyperloom_multibranch.rulegate.accuracy import agentx_accuracy_ok, inferencex_accuracy_ok
 from hyperloom_multibranch.rulegate.baseline import (
     read_inferencex_baseline,
+    require_baseline_latency,
     write_agentx_baseline,
     write_inferencex_baseline,
 )
+from hyperloom_multibranch.rulegate.power import PowerBudget
 from hyperloom_multibranch.rulegate.readings import (
     UnreadableResult,
     agentx_reading,
     dropped_requests,
     eval_score,
+    graded_latency_ms,
     inferencex_reading,
+    power_reading,
     unscored_reading,
 )
 
@@ -73,7 +77,8 @@ class Rule(Protocol):
 @dataclass(frozen=True)
 class InferenceXRule(Rule):
     """Throughput at the graded concurrency against the PRELUDE bar, the eval score against the baseline's, no request
-    the graded rounds sent left uncompleted, and long-context answers no worse than the root's beyond the check's own noise.
+    the graded rounds sent left uncompleted, long-context answers no worse than the root's beyond the check's own noise,
+    and the graded rounds' power within ``power_budget``, which the root's baseline tests must keep too.
 
     Only an explore whose accepted request records that the eval was skipped is judged without a score; any other test
     without one is unreadable.
@@ -81,6 +86,7 @@ class InferenceXRule(Rule):
 
     blackboard: CommitQuery
     concurrency: int
+    power_budget: PowerBudget = PowerBudget()
     accuracy_round = True
     speed_gates = inferencex.SPEED_GATES
     runs_consistency_checks = True
@@ -89,7 +95,7 @@ class InferenceXRule(Rule):
     confirms_ahead = True
 
     async def baseline(self, store: GateRecords, root_commit: str, records: Sequence[TestRecord]) -> BaselineRecord:
-        return await write_inferencex_baseline(store, root_commit, records, self.concurrency)
+        return await write_inferencex_baseline(store, root_commit, records, self.concurrency, self.power_budget)
 
     async def first(self, record: TestRecord, parent: Mapping[str, float], root: Mapping[str, float]) -> Judgement:
         baseline = await read_inferencex_baseline(self.blackboard)
@@ -116,29 +122,48 @@ class InferenceXRule(Rule):
             read(result, self.concurrency),
             dropped=dropped,
             long_context_dropped=long_context_dropped,
+            power_defect=self.power_budget.defect(power_reading(result, self.concurrency)),
         )
 
 
 @dataclass(frozen=True)
 class ScriptableRule(InferenceXRule):
     """The InferenceX rule over a server-less script's images per second, its image-quality gate the accuracy score (a
-    failed gate scores 0). The script sends no requests and holds no server, so no consistency check applies."""
+    failed gate scores 0). The script sends no requests and holds no server, so no consistency check applies, and it
+    takes no power budget: a script's power window covers its model load and warmup, not the runs it times.
 
+    ``latency_budget_ms`` is the session's ``--max-latency-ms``, 0 for none: a test whose mean end-to-end latency is
+    over it, or missing from a round, carries the veto as a defect whatever it gains, and root tests over it fail the
+    baseline.
+    """
+
+    power_budget: PowerBudget = field(default=PowerBudget(), init=False)
+    latency_budget_ms: float = 0.0
     runs_consistency_checks = False
 
+    async def baseline(self, store: GateRecords, root_commit: str, records: Sequence[TestRecord]) -> BaselineRecord:
+        if self.latency_budget_ms:
+            require_baseline_latency(records, root_commit, self.concurrency, self.latency_budget_ms)
+        return await super().baseline(store, root_commit, records)
+
     def _candidate(self, record: TestRecord) -> inferencex.InferenceXReading:
-        return inferencex_reading(_result(record), self.concurrency)
+        result = _result(record)
+        reading = inferencex_reading(result, self.concurrency)
+        veto = latency_veto_reason(graded_latency_ms(result, self.concurrency), self.latency_budget_ms)
+        return replace(reading, latency_veto=veto)
 
 
 @dataclass(frozen=True)
 class AgentXRule(Rule):
-    """The session's ``objective`` with its guards; the error rate the run reports is its accuracy.
+    """The session's ``objective`` with its guards and its ``power_budget``, which the root's baseline test must keep
+    too; the error rate the run reports is its accuracy.
 
     The bar is fixed rather than drawn from the root's spread, so one root test anchors the parent values. A test
     takes 75 to 90 minutes, too long to spend on a confirm the judgement may not need.
     """
 
     objective: agentx.AgentXObjective
+    power_budget: PowerBudget = PowerBudget()
     accuracy_round = False
     speed_gates = agentx.SPEED_GATES
     # An AgentX test holds no server for it (BenchmarkPoint.holds_accuracy_checks), so the check is not read.
@@ -150,21 +175,21 @@ class AgentXRule(Rule):
     async def baseline(self, store: GateRecords, root_commit: str, records: Sequence[TestRecord]) -> BaselineRecord:
         if len(records) != self.min_baselines:
             raise ValueError(f"an AgentX baseline is one run of the root, not {len(records)} root tests")
-        return await write_agentx_baseline(store, root_commit, records[0], self.objective)
+        return await write_agentx_baseline(store, root_commit, records[0], self.objective, self.power_budget)
 
     async def first(self, record: TestRecord, parent: Mapping[str, float], root: Mapping[str, float]) -> Judgement:
         """A candidate the checkpoint stopped is judged on its ruling (:func:`stopped_at_checkpoint`)."""
         ruling = _result(record).agentx_checkpoint
         if ruling is not None and ruling.stopped:
             return agentx.trailed(ruling, record.request_id, self.objective)
-        return agentx.compare(self._reading(record), parent, record.request_id, self.objective, root)
+        against = agentx.Against(parent, root, self.power_budget)
+        return agentx.compare(self._reading(record), against, record.request_id, self.objective)
 
     async def retest(
         self, first: Judgement, record: TestRecord, parent: Mapping[str, float], root: Mapping[str, float]
     ) -> Judgement:
-        return agentx.confirm(
-            first, self._reading(record), agentx.Against(parent, root), record.request_id, self.objective
-        )
+        against = agentx.Against(parent, root, self.power_budget)
+        return agentx.confirm(first, self._reading(record), against, record.request_id, self.objective)
 
     async def accuracy_passes(self, record: TestRecord) -> bool:
         return agentx_accuracy_ok(self._reading(record).get(GRADED_ERROR_RATE))

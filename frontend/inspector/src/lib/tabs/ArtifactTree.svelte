@@ -1,6 +1,6 @@
 <!-- SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc. -->
 <!-- SPDX-License-Identifier: MIT -->
-<!-- Every session file by producer and task. A large subtree is one entry whose rows are built only when opened. -->
+<!-- Every session file by top-level directory. A large subtree is one entry whose rows are built only when opened. -->
 <script lang="ts">
   import { slide } from "svelte/transition";
   import { fmtBytes, fmtTime } from "../format";
@@ -8,14 +8,14 @@
   import type { InspectorStore } from "../store.svelte";
   import type { Artifact } from "../types";
   import type { UiState } from "../ui.svelte";
-  import { artifactTypes, BULK_ROWS, fileName, filterArtifacts, groupArtifacts } from "./rows";
+  import { artifactTypes, BULK_ROWS, fileName, filterArtifacts, groupArtifacts, type BulkTree } from "./rows";
 
   let { store, ui }: { store: InspectorStore; ui: UiState } = $props();
 
   const all = $derived(store.artifacts);
   const types = $derived(artifactTypes(all));
   const q = $derived(ui.artQuery);
-  const list = $derived(filterArtifacts(all, { ...q, filter: ui.filter }));
+  const list = $derived(filterArtifacts(all, { ...q, naming: ui.filter }));
   const groups = $derived(groupArtifacts(list));
   const narrowed = $derived(!!(ui.filter || q.q || q.type));
   const current = $derived(ui.artifact?.kind === "file" ? ui.artifact.path : null);
@@ -50,7 +50,7 @@
   </div>
 {/snippet}
 
-{#snippet files(list: Artifact[], trees: ReturnType<typeof groupArtifacts>[number]["loose"]["trees"])}
+{#snippet files(list: Artifact[], trees: BulkTree[])}
   {#each list as a (a.path)}{@render fileRow(a)}{/each}
   {#each trees as t (t.root)}
     {@const byDefault = !!q.q && t.files.length <= BULK_ROWS}
@@ -86,34 +86,22 @@
 </div>
 <p class="muted" data-testid="art-count">{list.length} of {all.length} file(s)</p>
 <div class="tree" data-testid="art-tree">
-  {#each groups as g (g.producer)}
-    {@const byDefault = list.length < 60}
-    {@const open = isOpen(g.producer, byDefault)}
-    <details {open} ontoggle={(e) => toggled(e, g.producer, byDefault)}>
-      <summary>{g.producer} <span class="muted">({g.count})</span></summary>
-      {#if open}
-        <div class="kids" transition:slide={d()}>
-          {@render files(g.loose.files, g.loose.trees)}
-          {#each g.tasks as t (t.task)}
-            {@const key = g.producer + "/" + t.task}
-            {@const tOpen = isOpen(key, false)}
-            <details open={tOpen} ontoggle={(e) => toggled(e, key, false)}>
-              <summary class="mono">
-                {t.task}
-                <span class="muted"
-                  >({t.files.length}{t.trees.length
-                    ? ` + ${t.trees.length} tree${t.trees.length > 1 ? "s" : ""}`
-                    : ""})</span
-                >
-              </summary>
-              {#if tOpen}
-                <div class="kids" transition:slide={d()}>{@render files(t.files, t.trees)}</div>
-              {/if}
-            </details>
-          {/each}
-        </div>
-      {/if}
-    </details>
+  {#each groups as g (g.dir)}
+    {#if !g.dir}
+      {@render files(g.files, g.trees)}
+    {:else}
+      {@const byDefault = list.length < 60}
+      {@const open = isOpen(g.dir, byDefault)}
+      <details {open} ontoggle={(e) => toggled(e, g.dir, byDefault)}>
+        <summary class="mono"
+          >{g.dir}/
+          <span class="muted">({g.files.length + g.trees.reduce((n, t) => n + t.files.length, 0)})</span></summary
+        >
+        {#if open}
+          <div class="kids" transition:slide={d()}>{@render files(g.files, g.trees)}</div>
+        {/if}
+      </details>
+    {/if}
   {/each}
 </div>
 

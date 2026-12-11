@@ -6,14 +6,11 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
 import logging
 import os
-import signal
 import sqlite3
 import subprocess
-import sys
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -27,29 +24,31 @@ from hyperloom_common.git_safety import recorded_admin_dir, trusted_admin_dir, w
 from hyperloom.common.env_safety import resolve_run_as
 
 from .conftest import init_git_repo, make_fake_claude
-from hyperloom.orchestrator.specialists.tests._agent_fixtures import FORGES_ITS_GIT
-from hyperloom.orchestrator.specialists.tests.test_model_dirs import Models
+from hyperloom.agent_runtime.tests._agent_fixtures import FORGES_ITS_GIT
+from hyperloom.agent_runtime.tests.test_model_dirs import Models
 
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 
 from hyperloom.measure.tests.bundle_factory import base_launch
 from hyperloom.orchestrator.specialists.runner import SpecialistRunner
-from hyperloom.orchestrator.state.base_launch import freeze_base
+from hyperloom.launch.session_base import freeze_base
 from hyperloom.orchestrator.specialists import subprocess_, wall_budget
-from hyperloom.orchestrator.specialists import launch_env
+from hyperloom.agent_runtime import launch_env
 from hyperloom.common import agent_isolation
 from hyperloom_common.bwrap import BwrapProbe
 from hyperloom.common.agent_isolation import AccountIsolation, BwrapIsolation, NoIsolation
 from hyperloom.common.env_safety import RunAs
 from hyperloom_common.proctree import REAP_MARK_ENV
-from hyperloom.orchestrator.specialists.launch_env import LaunchPlace, prepare_launch
-from hyperloom.orchestrator.specialists.agent_cli_config import _build_specialist_env
+from hyperloom.agent_runtime.launch_env import LaunchPlace, prepare_launch
+from hyperloom.agent_runtime.agent_cli_config import build_specialist_env
 from hyperloom.orchestrator.specialists.leaf import build_leaf_agents_json
 from hyperloom.orchestrator.specialists.subprocess_ import (
     SpecialistSubprocessConfig,
     SpecialistSubprocessDispatcher,
-    ReapWatch,
 )
+from hyperloom.agent_runtime import reap as reap_module
+from hyperloom.agent_runtime.reap import reap
+from hyperloom.agent_runtime.reap_watch import ReapWatch
 from hyperloom.orchestrator.specialists import worktrees
 from hyperloom.orchestrator.specialists.worktrees import HeldWorktree, PinnedGit, _setup_worktree
 from hyperloom.orchestrator.specialists.subprocess_types import SpecialistSpawn, SpecialistSubprocessResult
@@ -64,7 +63,7 @@ def test_a_specialist_s_rebench_resolves_the_session_s_baseline_from_its_environ
 
     monkeypatch.setenv("FRAMEWORK", "vllm")
     monkeypatch.delenv("INFERENCE_OPTIMIZER_BENCHMARK_CONFIG", raising=False)
-    specialist = _build_specialist_env()
+    specialist = build_specialist_env()
 
     with mock.patch.dict(os.environ, specialist, clear=True):
         assert default_baseline_config().name == "baseline_vllm.yaml"
@@ -80,7 +79,7 @@ def test_build_specialist_env_inherits_provider_secrets_by_default(monkeypatch):
     monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", "/tmp/session")
     monkeypatch.setenv("LD_PRELOAD", "/tmp/evil.so")
     monkeypatch.setenv("PATH", "/usr/bin")
-    env = _build_specialist_env()
+    env = build_specialist_env()
     assert env["PATH"] == "/usr/bin"
     assert env["ANTHROPIC_API_KEY"] == "anthropic-api-value"
     assert env["ANTHROPIC_CUSTOM_HEADERS"] == "Ocp-Apim-Subscription-Key: anthropic-api-value"
@@ -101,7 +100,7 @@ def test_build_specialist_env_forwards_hub_settings_but_not_the_hub_token(monkey
     for name, value in hub.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("HF_TOKEN", "hf-token-value")
-    env = _build_specialist_env()
+    env = build_specialist_env()
     assert {name: env.get(name) for name in hub} == hub
     assert "HF_TOKEN" not in env
 
@@ -111,7 +110,7 @@ def test_build_specialist_env_forwards_a_proxy_the_host_sets_only_in_lower_case(
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("https_proxy", "http://proxy.example:3128")
     monkeypatch.setenv("no_proxy", "localhost")
-    env = _build_specialist_env()
+    env = build_specialist_env()
     assert (env.get("https_proxy"), env.get("no_proxy")) == ("http://proxy.example:3128", "localhost")
     assert "HTTPS_PROXY" not in env
 
@@ -121,18 +120,18 @@ def test_build_specialist_env_forwards_the_session_card(monkeypatch):
     from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, publish_card
 
     publish_card(monkeypatch, MI325X_CARD)
-    assert gpu_card.session_card(_build_specialist_env()) == MI325X_CARD
+    assert gpu_card.session_card(build_specialist_env()) == MI325X_CARD
 
 
 def test_build_specialist_env_forwards_the_claude_config_dir(monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/tmp/claude-config")
-    assert _build_specialist_env()["CLAUDE_CONFIG_DIR"] == "/tmp/claude-config"
+    assert build_specialist_env()["CLAUDE_CONFIG_DIR"] == "/tmp/claude-config"
 
 
 def test_build_specialist_env_forwards_the_prompt_cache_ttl(monkeypatch):
     monkeypatch.setenv("CLAUDE_CODE_PROMPT_CACHE_TTL", "1h")
     monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL", "5m")
-    env = _build_specialist_env()
+    env = build_specialist_env()
     assert (env["CLAUDE_CODE_PROMPT_CACHE_TTL"], env["CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL"]) == ("1h", "5m")
 
 
@@ -143,7 +142,7 @@ def test_build_specialist_env_forwards_oauth_token_without_mirroring_it(monkeypa
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
     monkeypatch.setenv(oauth_env, "sk-ant-oat01-fake")
-    env = _build_specialist_env()
+    env = build_specialist_env()
     assert env[oauth_env] == "sk-ant-oat01-fake"
     assert "ANTHROPIC_API_KEY" not in env
     assert "ANTHROPIC_AUTH_TOKEN" not in env
@@ -157,7 +156,7 @@ def test_build_specialist_env_secret_inheritance_can_be_disabled(monkeypatch):
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "aws-secret-value")
     monkeypatch.setenv("AWS_REGION", "us-east-1")
     monkeypatch.setenv("GITHUB_TOKEN", "github-token-value")
-    env = _build_specialist_env()
+    env = build_specialist_env()
     assert "ANTHROPIC_API_KEY" not in env
     assert "ANTHROPIC_CUSTOM_HEADERS" not in env
     assert "AWS_ACCESS_KEY_ID" not in env
@@ -764,172 +763,6 @@ class _FakeProc:
         return 0
 
 
-@pytest.mark.asyncio
-async def test_reap_loop_process_log_activity_prevents_stale_kill(
-    tmp_path: Path,
-):
-    """A specialist that streams to process.log but never self-writes heartbeat.json must NOT be reaped as stale."""
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    process_log = workspace / "process.log"
-    process_log.write_text("start\n", encoding="utf-8")
-
-    cfg = SpecialistSubprocessConfig(
-        heartbeat_stale_seconds=1.0,
-        poll_interval_seconds=0.2,
-    )
-    disp = SpecialistSubprocessDispatcher(config=cfg)
-    proc = _FakeProc()
-
-    async def _keep_streaming() -> None:
-        # Touch process.log past the stale threshold, then exit cleanly.
-        for i in range(15):  # ~3s, 3x the stale threshold
-            process_log.write_text(f"line {i}\n", encoding="utf-8")
-            await asyncio.sleep(0.2)
-        proc.alive = False
-
-    writer = asyncio.create_task(_keep_streaming())
-    outcome = await disp._reap_loop(
-        proc,
-        ReapWatch(workspace=workspace, done_files=()),
-        deadline=Deadline.after(60.0),
-        started=time.monotonic(),
-    )
-    _ = await writer
-
-    assert outcome["stale_heartbeat"] is False, outcome
-    assert outcome["timed_out"] is False, outcome
-    assert outcome["exit_code"] == 0
-
-
-@pytest.mark.asyncio
-async def test_reap_loop_kills_when_no_activity_at_all(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    """With neither heartbeat.json nor process.log activity, the reaper still reaps a silent/hung subprocess as stale."""
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    # No process.log, no heartbeat.json — total silence.
-
-    cfg = SpecialistSubprocessConfig(
-        heartbeat_stale_seconds=0.5,
-        poll_interval_seconds=0.2,
-    )
-    disp = SpecialistSubprocessDispatcher(config=cfg)
-    proc = _FakeProc()  # stays alive; only staleness can stop it
-
-    # Stub _kill so the reaper never signals a real process group.
-    killed = {"v": False}
-
-    def _fake_kill(p: Any) -> None:
-        killed["v"] = True
-        p.alive = False
-
-    monkeypatch.setattr(
-        SpecialistSubprocessDispatcher,
-        "_kill",
-        staticmethod(_fake_kill),
-    )
-
-    outcome = await disp._reap_loop(
-        proc,
-        ReapWatch(workspace=workspace, done_files=()),
-        deadline=Deadline.after(60.0),
-        started=time.monotonic(),
-    )
-    assert outcome["stale_heartbeat"] is True, outcome
-    assert killed["v"] is True
-
-
-def _silent_log(workspace: Path, *, age_sec: float) -> Path:
-    """A ``process.log`` whose last write was ``age_sec`` ago."""
-    workspace.mkdir()
-    log = workspace / "process.log"
-    log.write_text("event\n", encoding="utf-8")
-    then = time.time() - age_sec
-    os.utime(log, (then, then))
-    return log
-
-
-def _cli(code: str) -> subprocess.Popen:
-    """An agent CLI stand-in in its own session, as the dispatcher launches one."""
-    return subprocess.Popen([sys.executable, "-c", code], start_new_session=True)
-
-
-def _end(proc: subprocess.Popen) -> None:
-    with contextlib.suppress(ProcessLookupError):
-        os.killpg(proc.pid, signal.SIGKILL)
-    proc.wait(timeout=5)
-
-
-async def _reap(proc: subprocess.Popen, workspace: Path, *, deadline_sec: float) -> dict[str, Any]:
-    disp = SpecialistSubprocessDispatcher(
-        config=SpecialistSubprocessConfig(heartbeat_stale_seconds=1.0, poll_interval_seconds=0.1)
-    )
-    return await disp._reap_loop(
-        proc,
-        ReapWatch(workspace=workspace, done_files=()),
-        deadline=Deadline.after(deadline_sec),
-        started=time.monotonic(),
-    )
-
-
-@pytest.mark.asyncio
-async def test_reap_loop_keeps_a_cli_waiting_on_a_tool_it_started_after_its_last_output(tmp_path: Path):
-    """A long tool call leaves process.log silent; the tool the CLI started after that output keeps it alive."""
-    workspace = tmp_path / "ws"
-    _silent_log(workspace, age_sec=60.0)
-    proc = _cli("import subprocess; subprocess.run(['sleep', '30'])")
-    try:
-        outcome = await _reap(proc, workspace, deadline_sec=3.0)
-    finally:
-        _end(proc)
-    assert (outcome["stale_heartbeat"], outcome["timed_out"]) == (False, True)
-
-
-@pytest.mark.asyncio
-async def test_reap_loop_reaps_a_silent_cli_whose_children_predate_its_last_output(tmp_path: Path):
-    """A child older than the CLI's last output is not a tool call in flight, so silence still reaps the CLI."""
-    from hyperloom_common.proctree import descendants
-
-    workspace = tmp_path / "ws"
-    proc = _cli("import subprocess; subprocess.run(['sleep', '30'])")
-    try:
-        deadline = time.monotonic() + 5.0
-        while not descendants(proc.pid) and time.monotonic() < deadline:
-            time.sleep(0.05)
-        time.sleep(1.0)
-        _silent_log(workspace, age_sec=0.0)
-        outcome = await _reap(proc, workspace, deadline_sec=10.0)
-    finally:
-        _end(proc)
-    assert (outcome["stale_heartbeat"], outcome["timed_out"]) == (True, False)
-
-
-@pytest.mark.asyncio
-async def test_reap_loop_reaps_a_hung_cli_while_something_refreshes_heartbeat_json(tmp_path: Path):
-    """heartbeat.json is writable by the agent, so a loop refreshing it does not keep a hung CLI alive."""
-    workspace = tmp_path / "ws"
-    _silent_log(workspace, age_sec=60.0)
-    heartbeat = workspace / "heartbeat.json"
-    proc = _cli("import time; time.sleep(30)")
-
-    async def _refresh() -> None:
-        while True:
-            heartbeat.write_text('{"status": "running"}\n', encoding="utf-8")
-            await asyncio.sleep(0.1)
-
-    writer = asyncio.create_task(_refresh())
-    try:
-        outcome = await _reap(proc, workspace, deadline_sec=3.0)
-    finally:
-        writer.cancel()
-        await asyncio.gather(writer, return_exceptions=True)
-        _end(proc)
-    assert (outcome["stale_heartbeat"], outcome["timed_out"]) == (True, False)
-
-
 # ── extend_lease moves the live wall-clock deadline ──────────────────────────
 @pytest.fixture
 def _live_reaper(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -945,12 +778,22 @@ def _live_reaper(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     )
     disp = SpecialistSubprocessDispatcher(config=cfg)
     proc = _FakeProc()
-    monkeypatch.setattr(
-        SpecialistSubprocessDispatcher,
-        "_kill",
-        staticmethod(lambda p: setattr(p, "alive", False)),
-    )
+    monkeypatch.setattr(reap_module, "kill_tree_of", lambda p: setattr(p, "alive", False))
     return disp, proc, workspace
+
+
+async def _reap_task(disp: SpecialistSubprocessDispatcher, proc: _FakeProc, workspace: Path, task_id: str) -> dict:
+    """Reap ``proc`` as the dispatcher reaps the specialist of ``task_id``, with a 0.3s deadline."""
+    request = SpecialistSpawn(
+        task_id=task_id, workspace=workspace, worktree=None, worktree_base=None, system_prompt="", user_prompt=""
+    )
+    return await reap(
+        proc,
+        ReapWatch(workspace=workspace, done_files=()),
+        disp._reap_policy(request, None),
+        deadline=Deadline.after(0.3),
+        started=time.monotonic(),
+    )
 
 
 @pytest.mark.asyncio
@@ -960,12 +803,7 @@ async def test_reap_loop_times_out_at_base_budget_without_extension(_live_reaper
     wall_budget.clear_wall_budget_extension("task-base")
 
     started = time.monotonic()
-    outcome = await disp._reap_loop(
-        proc,
-        ReapWatch(workspace=workspace, done_files=(), task_id="task-base"),
-        deadline=Deadline.after(0.3),
-        started=time.monotonic(),
-    )
+    outcome = await _reap_task(disp, proc, workspace, "task-base")
     elapsed = time.monotonic() - started
 
     assert outcome["timed_out"] is True, outcome
@@ -980,14 +818,7 @@ async def test_reap_loop_deadline_moves_when_extension_granted_mid_run(_live_rea
     wall_budget.clear_wall_budget_extension("task-live")
 
     started = time.monotonic()
-    loop = asyncio.create_task(
-        disp._reap_loop(
-            proc,
-            ReapWatch(workspace=workspace, done_files=(), task_id="task-live"),
-            deadline=Deadline.after(0.3),
-            started=time.monotonic(),
-        )
-    )
+    loop = asyncio.create_task(_reap_task(disp, proc, workspace, "task-live"))
     # Grant the extension while the run is still in flight, before the original 0.3s cap would have fired.
     await asyncio.sleep(0.15)
     wall_budget.grant_wall_budget_extension("task-live", 0.6)
@@ -1012,12 +843,7 @@ async def test_reap_loop_ignores_extension_for_a_different_task(_live_reaper):
     wall_budget.grant_wall_budget_extension("task-other", 600)
 
     started = time.monotonic()
-    outcome = await disp._reap_loop(
-        proc,
-        ReapWatch(workspace=workspace, done_files=(), task_id="task-mine"),
-        deadline=Deadline.after(0.3),
-        started=time.monotonic(),
-    )
+    outcome = await _reap_task(disp, proc, workspace, "task-mine")
     elapsed = time.monotonic() - started
 
     assert outcome["timed_out"] is True, outcome
@@ -1104,7 +930,6 @@ def test_build_claude_cmd_includes_optional_flags_and_filters_emit_intent(tmp_pa
 
     cfg = SpecialistSubprocessConfig(
         model="claude-test",
-        mcp_config_path="/tmp/mcp.json",
         framework_source_roots=(str(framework), str(framework)),
     )
     cmd = SpecialistSubprocessDispatcher(cfg)._build_claude_cmd(
@@ -1125,7 +950,6 @@ def test_build_claude_cmd_includes_optional_flags_and_filters_emit_intent(tmp_pa
     assert "KillShell" in denied
     assert "SlashCommand" in denied
     assert cmd[cmd.index("--agents") + 1] == build_leaf_agents_json()
-    assert cmd[cmd.index("--mcp-config") + 1] == "/tmp/mcp.json"
     add_dirs = [cmd[i + 1] for i, value in enumerate(cmd[:-1]) if value == "--add-dir"]
     # Worktree first, workspace second, then each distinct framework root.
     # integrate_patch is the only writer of source; the specialist gets neither.
@@ -1745,14 +1569,14 @@ def test_a_symlinked_done_file_is_not_read(tmp_path: Path):
 
 
 def test_the_codex_config_is_not_written_through_a_planted_link(tmp_path: Path):
-    from hyperloom.orchestrator.specialists.agent_cli_config import _write_private_codex_config
+    from hyperloom.agent_runtime.agent_cli_config import write_private_codex_config
 
     home = tmp_path / ".codex"
     home.mkdir()
     victim = tmp_path / "victim"
     victim.write_text("keep", encoding="utf-8")
     (home / "config.toml.tmp").symlink_to(victim)
-    _write_private_codex_config(codex_home=home, developer_instructions="d", mcp_lines=[])
+    write_private_codex_config(codex_home=home, developer_instructions="d", mcp_lines=[])
     assert victim.read_text(encoding="utf-8") == "keep"
     assert "developer_instructions" in (home / "config.toml").read_text(encoding="utf-8")
     elsewhere = tmp_path / "elsewhere"
@@ -1760,7 +1584,7 @@ def test_the_codex_config_is_not_written_through_a_planted_link(tmp_path: Path):
     linked = tmp_path / "linked"
     linked.symlink_to(elsewhere)
     with pytest.raises(OSError):
-        _write_private_codex_config(codex_home=linked, developer_instructions="d", mcp_lines=[])
+        write_private_codex_config(codex_home=linked, developer_instructions="d", mcp_lines=[])
 
 
 # ---- review fixes: a demoted child needs the capability to be stopped, its MCP config and its git ----------
@@ -1835,10 +1659,6 @@ def test_a_forged_gitfile_is_refused_not_shared(tmp_path: Path):
 
 _TWO_TASK_ROLE = """#!/bin/sh
 id -u > proof_uid.txt
-while [ $# -gt 0 ]; do
-  if [ "$1" = --mcp-config ]; then cat "$2" > proof_mcp.txt 2> proof_mcp.err; echo $? > proof_mcp.rc; fi
-  shift
-done
 echo edited >> src.py
 git status --porcelain > proof_git_status.txt 2> proof_git_status.err; echo $? > proof_git_status.rc
 git diff > proof_git_diff.txt 2> proof_git_diff.err; echo $? > proof_git_diff.rc
@@ -1849,7 +1669,7 @@ echo '{"gap_canonical_id": "gap.test.example", "domain": "serving_specialist", "
 
 
 @_demote_skip
-async def test_every_demoted_specialist_gets_git_and_its_mcp_config_with_the_app_umask_007(monkeypatch, restore_umask):
+async def test_every_demoted_specialist_gets_git_with_the_app_umask_007(monkeypatch, restore_umask):
     import shutil
     import tempfile
 
@@ -1872,16 +1692,12 @@ async def test_every_demoted_specialist_gets_git_and_its_mcp_config_with_the_app
         for parent in (session_dir, session_dir / "runs", session_dir / "runs" / "specialist"):
             parent.mkdir(exist_ok=True)
             parent.chmod(0o755)  # the account traverses these; the app never changes their modes
-        mcp = session_dir / "runtime" / "specialist_mcp.json"
-        mcp.write_text('{"mcpServers": {"pr_monitor": {"type": "http", "url": "http://x"}}}', encoding="utf-8")
-        mcp.chmod(0o600)
         runner = SpecialistRunner(
             subprocess_config=SpecialistSubprocessConfig(
                 claude_executable=str(role),
                 model="",
                 framework_source_roots=(str(repo),),
                 poll_interval_seconds=0.2,
-                mcp_config_path=str(mcp),
             ),
             session_dir=session_dir,
         )
@@ -1892,9 +1708,6 @@ async def test_every_demoted_specialist_gets_git_and_its_mcp_config_with_the_app
             assert result.status == "succeeded", result.error
             for tool in ("status", "diff", "log"):
                 assert proof[f"proof_git_{tool}.rc"] == "0", (task_id, tool, proof[f"proof_git_{tool}.err"])
-            assert proof["proof_mcp.rc"] == "0", (task_id, proof["proof_mcp.err"])
-            assert "pr_monitor" in proof["proof_mcp.txt"]
-        assert mcp.stat().st_mode & 0o077 == 0  # the original stays the app's
     finally:
         shutil.rmtree(base, ignore_errors=True)
 
@@ -2067,7 +1880,7 @@ async def test_the_dispatcher_does_not_write_the_prompt_or_log_through_a_planted
 
 
 def test_the_dsh_home_is_not_written_through_a_link_the_account_left(tmp_path):
-    from hyperloom.orchestrator.specialists import dsh_launch
+    from hyperloom.agent_runtime import dsh_launch
 
     victim_dir = tmp_path / "elsewhere"
     victim_dir.mkdir()
@@ -2077,19 +1890,19 @@ def test_the_dsh_home_is_not_written_through_a_link_the_account_left(tmp_path):
     home.parent.mkdir()
     home.symlink_to(victim_dir)
     with pytest.raises(subprocess_.SpecialistAgentUnavailableError):
-        dsh_launch._prepare_home(home, instructions="i", patch="p")
+        dsh_launch.prepare_home(home, instructions="i", patch="p")
     assert (victim_dir / "AGENTS.md").read_text(encoding="utf-8") == "app only"
     assert victim_dir.stat().st_mode & 0o777 == 0o755
     real = tmp_path / "ws2" / ".dsh"
     real.mkdir(parents=True)
     (real / "AGENTS.md").symlink_to(victim_dir / "AGENTS.md")
-    dsh_launch._prepare_home(real, instructions="i", patch="p")
+    dsh_launch.prepare_home(real, instructions="i", patch="p")
     assert (victim_dir / "AGENTS.md").read_text(encoding="utf-8") == "app only"
     assert (real / "AGENTS.md").read_text(encoding="utf-8") == "i"
 
 
 def test_dsh_profiles_are_not_removed_through_a_linked_home(tmp_path):
-    from hyperloom.orchestrator.specialists import dsh_launch
+    from hyperloom.agent_runtime import dsh_launch
 
     victim_dir = tmp_path / "elsewhere"
     (victim_dir / "profiles").mkdir(parents=True)

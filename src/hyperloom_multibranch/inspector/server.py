@@ -5,29 +5,21 @@
 
 Endpoints (all GET unless noted):
 
-* ``/``: the UI (``static/modern/``, built from ``frontend/inspector``), or a 503 that says how to get it when
-  this install has none; ``/assets/<name>``: the build's hashed scripts, styles, icons and fonts.
+* ``/``: the page (``static/modern/``, built from ``frontend/inspector``), or a 503 that says how to get it when this
+  install has none; ``/assets/<name>``: the build's hashed scripts, styles, icons and fonts.
 * ``/api/snapshot``: the full view at the current clock, streams included.
 * ``/api/stream``: SSE. ``hello`` first, then ``items`` (stream deltas), ``view`` (views without
   streams, when something changed) and ``reset`` (a replay scrub moved back; refetch the snapshot).
 * ``/api/artifacts``: the artifact index (replay: released by mtime).
 * ``/api/artifact?path=&mode=&offset=&limit=``: one artifact's typed payload.
 * ``/api/diff?a=&b=``: side-by-side diff of two text artifacts.
-* ``/api/conversation?call_id=``: prompt/response of one LLM call.
-* ``/api/tokens?download=``: the token timeline document (replay: up to the clock), with USD costs priced by the
-  built-in price sheet; ``download=1`` as a file, ``<session>.tokens.json``.
+* ``/api/conversation?call_id=``: prompt/reply of one judge call, by its number in the judge's log.
 * ``POST /api/replay?t=&speed=&paused=``: move the replay clock.
-* ``/api/narrator``: the narrator's status and its narrations and answers at the clock.
-* ``POST /api/narrate?force=`` (JSON ``{focus}``) and ``POST /api/ask`` (JSON ``{question, focus, item}``): have
-  the configured LLM narrate the session at the clock, or answer a question about it. Both need a JSON content
-  type, so a page on another origin can't trigger a call without a CORS preflight, which is never answered.
-  ``item`` (optional) names one thing to explain (``{"kind": "task", "id": ...}``, see ``explain.parse_ref``): its
-  own records go into the prompt; a bad reference is a 400, one unknown or not yet released at the clock a 404.
 
 The Host header must name a loopback address or the bound address (not a wildcard one, which no client names), so a
 page on another origin can't reach the server through DNS rebinding, and a POST that carries an Origin header must
-carry one of those hosts too, so a page on another origin can't move the replay clock or start a narrator call.
-Neither check is authentication, and there is none: a bind beyond loopback is announced and warned about at start-up.
+carry one of those hosts too, so a page on another origin can't move the replay clock. Neither check is
+authentication, and there is none: a bind beyond loopback is announced and warned about at start-up.
 """
 
 from __future__ import annotations
@@ -47,11 +39,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 
-from hyperloom.inspector import artifacts, explain
-from hyperloom.inspector.history import MetricsHistory, history_path
-from hyperloom.inspector.narrator import Narrator, build_client
-from hyperloom.inspector.tokens import TokenTracker, dump
-from hyperloom.inspector.watcher import Watcher, WatchOptions
+from hyperloom_multibranch.inspector import artifacts
+from hyperloom_multibranch.inspector.watcher import Watcher, WatchOptions
 
 if TYPE_CHECKING:
     from importlib.resources.abc import Traversable
@@ -68,10 +57,6 @@ _SECURITY_HEADERS = {
 }
 _HEARTBEAT_SEC = 15.0
 _ENCODING = "utf-8"
-NARRATOR_OFF_REASON = "the Inspector was started without --narrate"
-_MAX_BODY = 4096
-
-
 _ASSET_TYPES = {
     ".js": "text/javascript; charset=utf-8",
     ".css": "text/css; charset=utf-8",
@@ -87,14 +72,12 @@ _NO_BUILD = (
     b"A package built from source without Node has no UI: install it again from a source checkout (a git clone)\n"
     b"with Node 18.19 or later on PATH, or install the release from PyPI, which carries the UI. An sdist built\n"
     b"without Node cannot be fixed this way: it has no frontend/inspector to build the UI from.\n"
-    b"To run the Inspector in a pod, build it on your machine and copy the tree in, as docs/inspector/README.md\n"
-    b'("In a pod") describes.\n'
 )
 
 
 def _modern_root() -> Traversable:
     """Where ``npm run build`` in frontend/inspector writes the UI; absent in a tree where it never ran."""
-    return resources.files("hyperloom.inspector").joinpath("static", "modern")
+    return resources.files("hyperloom_multibranch.inspector").joinpath("static", "modern")
 
 
 def _modern_page() -> bytes | None:
@@ -116,9 +99,8 @@ def _modern_asset(route: str) -> tuple[bytes, str] | None:
 class InspectorServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address: tuple[str, int], watcher: Watcher, narrator: Narrator | None = None) -> None:
+    def __init__(self, address: tuple[str, int], watcher: Watcher) -> None:
         self.watcher = watcher
-        self.narrator = narrator
         # No client names a wildcard address, so a wildcard bind serves loopback names: the port-forward case.
         self.allowed_hosts = _LOOPBACK if _is_wildcard(address[0]) else _LOOPBACK | {address[0]}
         self.closing = False
@@ -168,15 +150,6 @@ class Handler(BaseHTTPRequestHandler):
     def _error(self, status: int, message: str) -> None:
         self._json({"error": message}, status)
 
-    def _tokens(self, download: bool) -> None:
-        doc = self.server.watcher.token_document()
-        if not download:
-            self._json(doc)
-            return
-        name = re.sub(r"[^A-Za-z0-9._-]", "_", str(doc.get("session_id") or "session"))
-        disposition = {"Content-Disposition": f'attachment; filename="{name}.tokens.json"'}
-        self._send(HTTPStatus.OK, dump(doc).encode(_ENCODING), "application/json; charset=utf-8", disposition)
-
     def _query(self) -> dict[str, str]:
         return {k: v[-1] for k, v in parse_qs(urlsplit(self.path).query).items()}
 
@@ -207,17 +180,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(self._artifact(q))
             if route == "/api/diff":
                 return self._json(artifacts.diff(w.session_dir, q.get("a", ""), q.get("b", "")))
-            if route == "/api/narrator":
-                return self._json(self._narrator_status())
             if route == "/api/conversation":
-                rec = w.conversation(q.get("call_id", ""), q.get("task_id", ""), q.get("turn", ""))
+                rec = w.conversation(q.get("call_id", ""))
                 return (
                     self._json(rec)
                     if rec is not None
                     else self._error(HTTPStatus.NOT_FOUND, "no conversation recorded")
                 )
-            if route == "/api/tokens":
-                return self._tokens(q.get("download") == "1")
             return self._error(HTTPStatus.NOT_FOUND, "not found")
         except PermissionError:
             return self._error(HTTPStatus.FORBIDDEN, "path not allowed")
@@ -232,8 +201,6 @@ class Handler(BaseHTTPRequestHandler):
         if not self._origin_ok():
             return self._error(HTTPStatus.FORBIDDEN, "origin not allowed")
         route = urlsplit(self.path).path
-        if route in ("/api/narrate", "/api/ask"):
-            return self._narrate(route)
         if route != "/api/replay":
             return self._error(HTTPStatus.NOT_FOUND, "not found")
         clock = self.server.watcher.clock
@@ -249,56 +216,6 @@ class Handler(BaseHTTPRequestHandler):
         with self.server.watcher.lock:
             clock.seek(t, speed=speed, paused=paused)
         return self._json(clock.info())
-
-    def _narrator_status(self) -> dict:
-        n = self.server.narrator
-        if n is None:
-            return {"available": False, "reason": NARRATOR_OFF_REASON, "busy": False, "entries": []}
-        return n.status()
-
-    def _body_json(self) -> dict:
-        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-        if ctype != "application/json":
-            raise ValueError("Content-Type must be application/json")
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-        except ValueError as exc:
-            raise ValueError("bad Content-Length") from exc
-        if length > _MAX_BODY:
-            raise ValueError(f"body over {_MAX_BODY} bytes")
-        raw = self.rfile.read(length) if length > 0 else b""
-        try:
-            body = json.loads(raw or b"{}")
-        except json.JSONDecodeError as exc:
-            raise ValueError("body is not JSON") from exc
-        if not isinstance(body, dict):
-            raise ValueError("body must be a JSON object")
-        return body
-
-    def _narrate(self, route: str) -> None:
-        try:
-            body = self._body_json()
-        except ValueError as exc:
-            self.close_connection = True
-            wrong_type = "Content-Type" in str(exc)
-            status = HTTPStatus.UNSUPPORTED_MEDIA_TYPE if wrong_type else HTTPStatus.BAD_REQUEST
-            return self._error(status, str(exc))
-        n = self.server.narrator
-        if n is None:
-            return self._error(HTTPStatus.SERVICE_UNAVAILABLE, f"narrator unavailable: {NARRATOR_OFF_REASON}")
-        focus = str(body.get("focus") or "")
-        if route == "/api/ask":
-            item = body.get("item")
-            if item is not None:
-                try:
-                    item = explain.parse_ref(item)
-                except ValueError as exc:
-                    return self._error(HTTPStatus.BAD_REQUEST, str(exc))
-            status, data = n.ask(str(body.get("question") or ""), focus, item)
-        else:
-            force = self._query().get("force", "").lower() in ("1", "true")
-            status, data = n.narrate(force=force, focus=focus)
-        return self._json(data, status)
 
     def _artifact(self, q: dict[str, str]) -> dict:
         try:
@@ -368,25 +285,6 @@ def _is_loopback(host: str) -> bool:
         return False
 
 
-def _token_file(session_dir: Path, token_dir: Path | None) -> Path | None:
-    """Where the token timeline is kept, if anywhere."""
-    if token_dir is None:
-        return None
-    try:
-        return history_path(session_dir, token_dir, suffix=".tokens.json")
-    except ValueError as exc:
-        print(f"inspect: no token timeline file: {exc}", file=sys.stderr, flush=True)
-        return None
-
-
-def _build_narrator(watcher: Watcher) -> Narrator:
-    """The narrator over *watcher*, its LLM taken from the environment; prints the backend it got, or why it has none."""
-    client, info = build_client()
-    what = f"{info.backend}, {info.model}" if client is not None else f"off: {info.reason}"
-    print(f"Narrator: {what}", flush=True)
-    return Narrator(watcher, client, info)
-
-
 def _announce(host: str, port: int, session_dir: Path, mode: str) -> None:
     """Print where the Inspector listens; beyond loopback, warn that it has no authentication."""
     if _is_wildcard(host):
@@ -412,45 +310,22 @@ def _announce(host: str, port: int, session_dir: Path, mode: str) -> None:
 
 @dataclass(frozen=True)
 class ServeOptions:
-    """What :func:`serve` listens on (*host*, *port*), where it keeps resource samples (*history_dir*) and the token
-    timeline (*token_dir*), whether the narrator may call an LLM (*narrate*), and how the watcher reads the session
-    (*watch*). A directory left ``None`` is not written."""
+    """What :func:`serve` listens on (*host*, *port*), and how the watcher reads the session (*watch*)."""
 
     host: str = "127.0.0.1"
     port: int = 8765
-    history_dir: Path | None = None
-    token_dir: Path | None = None
-    narrate: bool = False
     watch: WatchOptions = field(default_factory=WatchOptions)
 
 
 def serve(session_dir: Path, options: ServeOptions | None = None) -> None:
-    """Run the Inspector until interrupted; with *options.history_dir*, resource samples survive a restart; with
-    *options.token_dir*, the token timeline is kept there as JSON. Tokens are priced in USD by the built-in price
-    sheet. The narrator calls an LLM only with *options.narrate*; LLM credentials alone do not enable it."""
+    """Run the Inspector until interrupted."""
     options = options or ServeOptions()
-    history = None
-    if options.history_dir is not None:
-        try:
-            history = MetricsHistory(history_path(Path(session_dir), options.history_dir))
-        except ValueError as exc:
-            print(f"inspect: no resource history: {exc}", file=sys.stderr, flush=True)
-    token_file = _token_file(Path(session_dir), options.token_dir)
-    tokens = TokenTracker(Path(session_dir), token_file)
-    watcher = Watcher(Path(session_dir), options.watch, history=history, tokens=tokens)
+    watcher = Watcher(Path(session_dir), options.watch)
     watcher.start()
-    narrator = _build_narrator(watcher) if options.narrate else None
-    if narrator is None:
-        print(f"Narrator: off: {NARRATOR_OFF_REASON}", flush=True)
-    httpd = InspectorServer((options.host, options.port), watcher, narrator)
+    httpd = InspectorServer((options.host, options.port), watcher)
     _announce(options.host, httpd.server_address[1], session_dir, "replay" if options.watch.replay else "live")
     if _modern_page() is None:
         print("Inspector UI: not in this install; / says how to get it", file=sys.stderr, flush=True)
-    if history is not None:
-        print(f"Resource history: {history.path}", flush=True)
-    if token_file is not None:
-        print(f"Token timeline: {token_file}", flush=True)
-    print("Prices: built-in price sheet", flush=True)
     try:
         with contextlib.suppress(KeyboardInterrupt):  # Ctrl-C is how the Inspector is stopped
             httpd.serve_forever(poll_interval=0.5)

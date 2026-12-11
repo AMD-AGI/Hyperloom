@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from hyperloom.inference_optimizer.grid_server_args import removals_absent_from_args
+from hyperloom.launch.server_args import removals_absent_from_args
 from hyperloom_common.coerce import to_str_list
 
 LAUNCH_CONTROL_KEYS = ("remove_args", "unset_envs", "args_mode")

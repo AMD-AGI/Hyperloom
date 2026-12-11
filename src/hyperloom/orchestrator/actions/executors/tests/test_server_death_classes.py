@@ -15,7 +15,7 @@ from hyperloom.common.bringup import LadderStage
 from hyperloom.rounds.failed_step import failed_step_error_class
 from hyperloom.rounds.grid.grid_base import failed_step_class
 from hyperloom.orchestrator.actions.executors.benchmark_run.launch import _suite_round_failure
-from hyperloom.orchestrator.bringup import observe_bringup
+from hyperloom.bringup import observe_bringup
 from hyperloom.orchestrator.state.analysis_failures import (
     RECIPE_PARAM,
     remember_roofline_failure,

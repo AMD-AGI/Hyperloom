@@ -8,13 +8,13 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom_common.llm.llm_prices import TokenCounts, price_of
+from hyperloom_multibranch.contracts.llm_prices import TokenCounts, price_of
 from hyperloom_multibranch.contracts.blackboard.records import LlmUsage
 from hyperloom_multibranch.contracts.blackboard.vocab import UsageSource
 from hyperloom_multibranch.specialist.agent_onboard import cli_onboard
 from hyperloom_multibranch.specialist.agent_onboarding import AttemptFailed, GatewayDown, ModelRefused
 from hyperloom_multibranch.specialist.agent_session import AgentCommand
-from hyperloom.orchestrator.specialists.launch_env import CODEX_BYPASS_FLAG
+from hyperloom.agent_runtime.launch_env import CODEX_BYPASS_FLAG
 from hyperloom_multibranch.specialist.backends.claude import ALLOWED_TOOLS, TOOLS
 from hyperloom_multibranch.specialist.backends.codex import MODULE as CODEX_CLI
 from hyperloom_multibranch.specialist.backends.dsh import MODULE as DSH_CLI

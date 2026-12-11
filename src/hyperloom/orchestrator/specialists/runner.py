@@ -40,10 +40,12 @@ from .domains import (
     normalize_dispatch_tags,
 )
 from .subprocess_ import SpecialistSubprocessConfig, SpecialistSubprocessDispatcher
-from .subprocess_types import UNBOUNDED_REAP_CAP_SEC, SpecialistSpawn, SpecialistSubprocessResult
+from hyperloom.agent_runtime.reap import UNBOUNDED_REAP_CAP_SEC
+from .subprocess_types import SpecialistSpawn, SpecialistSubprocessResult
 from .worktrees import link_worktree
 from .patch_claims import grounding_explicit_root, patch_path_within_bases, resolve_claimed_patch, sibling_checkouts
-from . import model_dirs, option_reviews, patch_safety as _patch_safety
+from . import option_reviews, patch_safety as _patch_safety
+from .session_reads import session_reads
 from .profile import MODE_PATCH, SpecialistProfile, resolve_specialist_profile
 from .prompt_inputs import SpecialistPromptInputs
 from hyperloom.inference_optimizer.tree_snapshot import snapshot_repository, snapshot_tree
@@ -55,7 +57,7 @@ from .workspace_files import (
     write_heartbeat,
     write_specialist_done,
 )
-from hyperloom.inference_optimizer.framework_paths import (
+from hyperloom.frameworks.framework_paths import (
     FrameworkTree,
     framework_apply_tree,
     resolve_framework_tree,
@@ -179,7 +181,6 @@ def _workload_prompt_fields(params: dict[str, Any]) -> dict[str, Any]:
         },
         "gpu_type": _param(params, "gpu_type", str),
         "tp": _param(params, "tp", int),
-        "arch_notes": _param(params, "arch_notes", str),
         "already_proven": _param_dicts(params, "already_proven"),
         "research_hints": _param(params, "research_hints", str),
         # Workload context warmed from SharedState.
@@ -669,7 +670,7 @@ class SpecialistRunner:
                 gpu_ids=tuple(ctx.extra.get("gpu_ids") or ()),
                 deadline=deadline,
                 progress_cb=ctx.extra.get("specialist_progress_cb"),
-                readable=await asyncio.to_thread(model_dirs.session_reads, self.session_dir, ctx.task.params),
+                readable=await asyncio.to_thread(session_reads, self.session_dir, ctx.task.params),
             )
         )
         self._record_subprocess_run(ctx, prep, sub_result, call_id, _subprocess_latency_ms(sub_result))

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from hyperloom_common.llm.llm_config import AGENT_BACKEND_CODEX, AGENT_BACKEND_DEEPSEEK
 from hyperloom.inference_optimizer.trace.agent_trace import AgentTrace
+from hyperloom.inference_optimizer.trace.parse_dsh_session import parse_dsh_session_trace
 from hyperloom.inference_optimizer.trace.parse_usage import (
     parse_claude_stream_json_response,
     parse_claude_stream_json_tool_calls,
@@ -23,7 +24,7 @@ from hyperloom.inference_optimizer.trace.parse_usage import (
     recover_claude_session_usage,
 )
 
-from .dsh_launch import harvest_dsh_trace
+from hyperloom.agent_runtime.dsh_launch import dsh_home
 
 
 def harvest_agent_trace(backend: str, workspace: Path, process_log: Path, env: Mapping[str, str]) -> AgentTrace:
@@ -57,6 +58,14 @@ def harvest_agent_trace(backend: str, workspace: Path, process_log: Path, env: M
         tool_calls=parse_claude_stream_json_tool_calls(process_log),
         turn_usages=turn_usages,
     )
+
+
+def harvest_dsh_trace(workspace: Path) -> AgentTrace:
+    """What a finished ``dsh`` run left under its ``DSH_HOME``.
+
+    dsh prints only its final message and reasoning, so the session logs are the record.
+    """
+    return parse_dsh_session_trace(dsh_home(workspace))
 
 
 def _claude_config_dirs(env: Mapping[str, str]) -> list[Path]:

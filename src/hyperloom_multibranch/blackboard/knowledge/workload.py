@@ -6,7 +6,7 @@ no input length, or else an InferenceX one."""
 
 from __future__ import annotations
 
-from hyperloom.inference_optimizer.framework_registry import is_scriptable
+from hyperloom.frameworks.framework_registry import is_scriptable
 from hyperloom_multibranch.contracts.blackboard.records import SessionProfile
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 

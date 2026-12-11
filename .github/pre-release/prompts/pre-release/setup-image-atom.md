@@ -32,7 +32,7 @@ interactive questions:
 
 - **Framework:** ATOM, already provided by this image. Run the read-only check
   first, then the setup, exactly as (through
-  `-m hyperloom setup`: `-m hyperloom.inference_optimizer.setup` only imports
+  `-m hyperloom setup`: `-m hyperloom.host_setup.setup` only imports
   the module and exits 0 without running the installer):
 
   ```bash
@@ -49,8 +49,7 @@ interactive questions:
   and report it; do not try to install ATOM, SGLang or vLLM to compensate.
 - **LLM provider / model / `USER_DATA_PATH`:** use the values already in
   `.env`; do not change them.
-- Do **not** change `FRAMEWORK`. Do **not** unset or rewrite
-  `KERNEL_OPT_BACKEND_ORDER` if `.env` already carries `forge`.
+- Do **not** change `FRAMEWORK`.
 
 ## Hard constraints
 

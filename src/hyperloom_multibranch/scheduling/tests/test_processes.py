@@ -30,8 +30,11 @@ from hyperloom_multibranch.scheduling.processes import (
     UNREGISTERED_BRANCH,
     ProcessRecord,
     ProcessRegistry,
+    SchedulerState,
+    SchedulerStatus,
     adopting_orphans,
     live_processes,
+    newest_scheduler,
 )
 
 SPAWNED_AT = 1_700_000_000.0
@@ -312,3 +315,38 @@ def test_a_recorded_pid_another_process_reuses_runs_nothing_of_the_session(tmp_p
     pids = _written(tmp_path / "MB-pids.jsonl", json.dumps(asdict(long_gone)))
 
     assert live_processes(pids) == ()
+
+
+def test_the_newest_scheduler_by_its_start_says_whether_the_session_still_runs(tmp_path: Path) -> None:
+    """Each leg of a run records its own scheduler; the file's order is not the legs' order."""
+
+    pids = tmp_path / "MB-pids.jsonl"
+    assert newest_scheduler(pids) is None
+    first_leg = ProcessRecord(os.getpid(), os.getpgid(0), SPAWNED_AT, SCHEDULER_BRANCH, ("mb",), local_owner_scope())
+    branch = ProcessRecord(os.getpid(), os.getpgid(0), time.time() + 60, "b01", ("mb",), local_owner_scope())
+    _written(pids, json.dumps(asdict(branch)))
+    assert newest_scheduler(pids) is None
+
+    _written(pids, json.dumps(asdict(first_leg)), json.dumps(asdict(branch)))
+    assert newest_scheduler(pids) == SchedulerStatus(SPAWNED_AT, SchedulerState.ENDED)
+
+    second_leg = _live_record()
+    _written(pids, json.dumps(asdict(second_leg)), json.dumps(asdict(first_leg)), json.dumps(asdict(branch)))
+    assert newest_scheduler(pids) == SchedulerStatus(second_leg.started_at, SchedulerState.RUNNING)
+
+
+def test_a_scheduler_that_cannot_be_answered_from_here_says_why(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pids = tmp_path / "MB-pids.jsonl"
+    foreign = {**asdict(_live_record()), "owner_scope": ANOTHER_POD}
+    _written(pids, json.dumps(foreign))
+    assert newest_scheduler(pids) == SchedulerStatus(foreign["started_at"], SchedulerState.OTHER_ENVIRONMENT)
+
+    _written(pids, json.dumps({"pid": 1, "pgid": 1}))
+    assert newest_scheduler(pids) == SchedulerStatus(None, SchedulerState.DAMAGED_PID_FILE)
+
+    record = _live_record()
+    _written(pids, json.dumps(asdict(record)))
+    monkeypatch.setattr(processes, "local_owner_scope", lambda: "")
+    assert newest_scheduler(pids) == SchedulerStatus(record.started_at, SchedulerState.UNOBSERVABLE_SCOPE)

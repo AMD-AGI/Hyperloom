@@ -1,13 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 // SPDX-License-Identifier: MIT
 
-// Timeline geometry: the default range, idle-gap compression, the piecewise time <-> x scale, axis ticks, pod start
-// and resume markers, and the swimlane order. Pure functions, so the view can recompute them every animation frame
-// while a zoom springs.
+// Timeline geometry: the default range, idle-gap compression, the piecewise time <-> x scale, axis ticks and the lane
+// order. Pure functions, so the view can recompute them every animation frame while a zoom springs.
 
-import { agentNode } from "../graph/edges";
-import { GROUP_ROW } from "../graph/layout";
-import type { Clock, GraphNode, RunInfo, StreamItem, Task, Timeline } from "../types";
+import type { Branch, Clock, Timeline } from "../types";
 
 export const LANE = 22;
 export const AXIS = 22;
@@ -34,53 +31,30 @@ export interface Scale {
   active: number;
 }
 
-/** A stream record's time: its release time, else its `ts`. */
-export const tsOf = (r: StreamItem): number => (r._t != null ? r._t : Date.parse(String(r.ts)) / 1000);
-
 /**
- * The whole run, at least a minute: the recording in replay; live, first bar or phase to now, or to the run's last
- * activity once it has gone quiet (`tl.end`). While it runs, the end leaves 1% headroom (at least 2 s), so the now
- * line and running bars stay inside while *now* is a second behind; at most 5 minutes, for a long run.
+ * The whole run, at least a minute: the recording in replay; live, the first bar or phase to now, or to the run's end
+ * once it has ended (*endedAt*). While it runs, the end leaves 1% headroom (at least 2 s), so the now line and running
+ * bars stay inside while *now* is a second behind; at most 5 minutes, for a long run.
  */
-export function fitRange(clock: Clock, tl: Timeline, now: number): Range {
-  const ts = [...tl.bars.map((b) => b.start), ...tl.phases.map((p) => p.start)].filter((t) => t != null);
+export function fitRange(clock: Clock, tl: Timeline, endedAt: number | null, now: number): Range {
+  const ts = [...tl.bars.map((b) => b.start), ...tl.bands.map((p) => p.start)];
   const replay = clock.mode === "replay";
   const start = replay && clock.start != null ? clock.start : ts.length ? Math.min(...ts) : now - 3600;
-  const live = tl.end ?? now + Math.min(300, Math.max(2, (now - start) * 0.01));
+  const live = endedAt ?? now + Math.min(300, Math.max(2, (now - start) * 0.01));
   const end = replay && clock.end != null ? clock.end : live;
   return { t0: start, t1: Math.max(end, start + 60) };
 }
 
-export interface PodStart {
-  i: number;
-  t: number;
-  acquired_at: string;
-  hostname?: string;
-  pid?: number;
-}
-
-/** Pod starts (`i` 0) and resumes from `pod_history`, up to *now*. */
-export function podStarts(run: RunInfo | undefined, now: number): PodStart[] {
-  return (run?.pod_history ?? [])
-    .map((p, i) => ({ ...p, i, t: Date.parse(p.acquired_at) / 1000 }))
-    .filter((p) => !isNaN(p.t) && p.t <= now);
-}
-
 /** Every time something happened, sorted; the idle gaps lie between them. */
-export function activityPoints(tl: Timeline, pods: PodStart[], streams: StreamItem[][]): number[] {
-  const pts: (number | null | undefined)[] = [
-    ...tl.bars.flatMap((b) => [b.start, b.end]),
-    ...tl.phases.map((p) => p.start),
-    ...(tl.steps ?? []).map((s) => s.start),
-    ...pods.map((p) => p.t),
-    ...streams.flatMap((s) => s.map(tsOf)),
-  ];
-  return (pts.filter((t) => t != null && !isNaN(t)) as number[]).sort((a, b) => a - b);
+export function activityPoints(tl: Timeline, decisions: number[]): number[] {
+  return [...tl.bars.flatMap((b) => [b.start, b.end]), ...tl.bands.map((p) => p.start), ...decisions].sort(
+    (a, b) => a - b,
+  );
 }
 
 /**
- * Idle spans in [t0, t1]: stretches longer than max(GAP_MIN, 3% of the range) with no activity, such as a paused pod.
- * *points* must be sorted; the range ends and *now* count as activity.
+ * Idle spans in [t0, t1]: stretches longer than max(GAP_MIN, 3% of the range) with no activity, such as the downtime
+ * between two legs of a run. *points* must be sorted; the range ends and *now* count as activity.
  */
 export function idleGaps(points: number[], t0: number, t1: number, now: number): Gap[] {
   const inside = points.filter((t) => t >= t0 && t <= t1);
@@ -152,48 +126,12 @@ export function axisTicks(r: Range, W: number, sc: Scale): number[] {
     });
 }
 
-export interface PodMarker extends PodStart {
-  x: number;
-  label: string;
-  /** Too close to the previous labelled marker to carry a label. */
-  crowded: boolean;
-}
-
-/** Pod start and resume markers inside the range, with labels thinned where they crowd. */
-export function podMarkers(pods: PodStart[], r: Range, X: (t: number) => number): PodMarker[] {
-  let last = -1e9;
-  const out: PodMarker[] = [];
-  for (const p of pods) {
-    // acquired_at has whole seconds, so the first start can precede the replay start slightly.
-    if (p.t < r.t0 - 5 || p.t > r.t1) continue;
-    const x = X(Math.max(p.t, r.t0));
-    const crowded = x - last < 50;
-    if (!crowded) last = x;
-    out.push({ ...p, x, label: p.i ? `resume ${p.i}` : "start", crowded });
-  }
-  return out;
-}
-
-/** Swimlanes: the graph nodes except the bus, by graph row, then id. */
-export function lanes(nodes: GraphNode[]): string[] {
-  const row = (n: GraphNode) => GROUP_ROW[n.group] ?? 2;
-  return nodes
-    .filter((n) => n.id !== "bus")
-    .sort((a, b) => row(a) - row(b) || a.id.localeCompare(b.id))
-    .map((n) => n.id);
-}
-
-/** The lane of a bus event's sender: a node matching by id, label or `spec:` id, else the coordinator. */
-export function eventLane(nodes: GraphNode[], agent: unknown): string {
-  if (!agent) return "coordinator";
-  const hit = nodes.find((n) => n.id === agent || n.label === agent || n.id === `spec:${String(agent)}`);
-  return hit ? hit.id : "coordinator";
-}
-
-/** The lane of an LLM call, as graph.py counts it: its task's node (specialist calls), else its component's. */
-export function callLane(tasks: Task[], call: StreamItem): string {
-  const task = call.task_id ? tasks.find((t) => t.task_id === call.task_id) : undefined;
-  return task?.node ?? agentNode(String(call.component || call.role || "llm"));
+/** Lanes, one per branch: the root branch first, then by when they opened, then by name. */
+export function lanes(branches: Branch[]): string[] {
+  const rootFirst = (b: Branch) => (b.origin === "root" ? 0 : 1);
+  return [...branches]
+    .sort((a, b) => rootFirst(a) - rootFirst(b) || a.opened_at - b.opened_at || a.branch.localeCompare(b.branch))
+    .map((b) => b.branch);
 }
 
 /** The range zoomed by *k* (above 1 zooms out) about time *at*, which keeps its place. */

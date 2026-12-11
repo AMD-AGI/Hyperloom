@@ -41,6 +41,7 @@ class _FakeServer:
 
 def _patch_smoke(monkeypatch, tmp_path, *, tail, poll_seq, run=None):
     monkeypatch.setattr(serving_smoke, "_runtime_dir", lambda kind: tmp_path)
+    monkeypatch.setattr(serving_smoke, "gpu_is_free_enough", lambda env: (True, ""))
     monkeypatch.setattr(serving_smoke.os, "killpg", lambda *a, **k: None)
     monkeypatch.setattr(serving_smoke.os, "getpgid", lambda pid: pid)
     monkeypatch.setattr(serving_smoke.subprocess, "run", run or (lambda *a, **k: _Proc()))
@@ -220,6 +221,7 @@ def test_a_bench_that_could_not_run_is_not_the_kernel(monkeypatch, tmp_path):
 
 def test_a_harness_error_is_not_the_kernel(monkeypatch, tmp_path):
     monkeypatch.setattr(serving_smoke, "_runtime_dir", lambda kind: tmp_path)
+    monkeypatch.setattr(serving_smoke, "gpu_is_free_enough", lambda env: (True, ""))
     monkeypatch.setattr(serving_smoke.subprocess, "run", lambda *a, **k: _Proc())
 
     def boom(*a, **k):

@@ -41,13 +41,14 @@ from hyperloom.common.perf_metric import (
 )
 from hyperloom_common.timeutil import now_iso
 from hyperloom.inference_optimizer.grading import resolved_grading
-from hyperloom.inference_optimizer.session.session_paths import runs_dir, variant_slug
+from hyperloom.inference_optimizer.session.session_paths import runs_dir
 from ...state.explore_ledger import land_verdict, ledger_view
 from hyperloom.rounds.failure_evidence import (
     FAILURE_STAGE_DECISION,
     FAILURE_STAGE_WARMUP,
     tail_excerpt,
 )
+from ...state.workload_shape import session_workload_shape
 from ...state.shared_state import (
     first_positive_tput,
     resolve_anchor_with_drift,
@@ -66,7 +67,7 @@ from ._proposal_identity import (
 from .explore_prefilter.dead_changes import KNOWN_DEAD_CHANGE, carried_dead_change, dead_changes
 from .explore_prefilter.measured_variants import GAIN_BELOW_THRESHOLD, MeasuredOn, measured_verdict, stack_of_measured
 from hyperloom.rounds.grid.grid_base import DEFAULT_KEEP_THRESHOLD_PCT, TS_FAILED, TS_SKIPPED_DEDUP
-from hyperloom.rounds.grid.grid_base import variant_config_of
+from hyperloom.rounds.grid.grid_base import safe, variant_config_of
 from hyperloom.rounds.grid.grid_base import apply_base_env
 from hyperloom.rounds.workload.agentx_checkpoint import round_checkpoint
 from hyperloom.rounds.subprocess_kill import AGENTX_EARLY_STOP_ERROR_CLASS
@@ -96,8 +97,8 @@ from .grid._explore_variants import (
     variant_fingerprint,
     variant_with_eval_off,
 )
-from hyperloom.rounds.grid.grid_inputs import SessionDirField, session_grid_bounds
-from hyperloom.rounds.grid.grid_inputs import sanitize_script_name
+from .grid._grid_inputs import SessionDirField, session_grid_bounds
+from .grid._grid_inputs import sanitize_script_name
 from hyperloom.rounds.grid.grid_runner import (
     GridLaunch,
     GridRecipe,
@@ -112,9 +113,9 @@ from .grid._grid_variant_filter import (
     apply_user_skip_list,
     resolve_skip_spec,
 )
-from hyperloom.inference_optimizer.framework_registry import is_scriptable, server_args_env_name
-from hyperloom.inference_optimizer.grid_server_args import compose_server_args, removals_absent_from_args
-from .explore_prefilter.spec_decode_golden import session_golden_lookup
+from hyperloom.frameworks.framework_registry import is_scriptable, server_args_env_name
+from hyperloom.launch.server_args import compose_server_args, removals_absent_from_args
+from ...state.golden_lookup import session_golden_lookup
 from hyperloom.rounds.spec_decode_context_copy import CONTEXT_COPY_REFUSAL
 
 from .workload._launch_restatement import observed_launch_after
@@ -171,7 +172,9 @@ def _materialized_round_config(
                 gpu_type=target.gpu_type or None,
                 benchmark_script=target.benchmark_script or None,
             ),
-            options=MaterializeOptions(out_name="explore_base.with_envs.yaml", grading=grading),
+            options=MaterializeOptions(
+                shape=session_workload_shape(), out_name="explore_base.with_envs.yaml", grading=grading
+            ),
         )
     except FrameworkScriptMismatchError as exc:
         raise _RoundRefused("framework_script_mismatch", str(exc)) from exc
@@ -301,7 +304,7 @@ class _ExploreRound:
                 if self.run_stop is not None:
                     break
                 continue
-            slot = self.output_root / f"v{idx:02d}_{variant_slug(gv.name)}"
+            slot = self.output_root / f"v{idx:02d}_{safe(gv.name)}"
             slot.mkdir(parents=True, exist_ok=True)
             run_gv = staged_variant(gv, self.envs, self.unset_envs)
             with contextlib.ExitStack() as server:

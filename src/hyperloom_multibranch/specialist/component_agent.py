@@ -150,14 +150,14 @@ def served_config(config: Mapping[str, Any], spec: AgentSpec) -> dict[str, Any]:
 
 def _read_record(path: Path, document: Mapping[str, Any]) -> ResolvedLaunch:
     """The launch the base launch record ``document`` read from ``path`` serves: its server argv and environment as the
-    gate seeds a launch with them (:func:`~hyperloom.orchestrator.state.base_launch.server_base`) and each redacted
+    gate seeds a launch with them (:func:`~hyperloom.launch.session_base.server_base`) and each redacted
     value from this host (:func:`~inference_suite.contracts.held_env`, as the suite's own round fills it), the record
     itself, its digest and its entrypoint, which an agent may check its own launch against at its start. The record
     names no served model and no client command: those are the gate's client's. Raise :class:`AgentRefused` when it is
     no valid record, a scriptable base, which launches no server, or one whose redacted value this host does not
     hold."""
 
-    from hyperloom.orchestrator.state.base_launch import server_argv, server_base
+    from hyperloom.launch.session_base import server_argv, server_base
 
     try:
         base = BaseLaunch.from_document(document)

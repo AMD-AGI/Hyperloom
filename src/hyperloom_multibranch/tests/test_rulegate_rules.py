@@ -6,7 +6,16 @@ from dataclasses import replace
 import pytest
 
 from hyperloom.common.gain_math import ACCURACY_METRICS, AGENTX_ERROR_RATE_THRESHOLD_PCT
-from hyperloom.common.perf_metric import DECODE_SPEED_P50, GRADED_ERROR_RATE, GRADED_INTVTY_P50, GRADED_OUTPUT
+from hyperloom.common.perf_metric import (
+    DECODE_SPEED_P50,
+    GRADED_DURATION,
+    GRADED_ERROR_RATE,
+    GRADED_INTVTY,
+    GRADED_INTVTY_P50,
+    GRADED_OUTPUT,
+    TOTAL_TOKEN_THROUGHPUT,
+    TPOT_P50_MS,
+)
 from hyperloom.contracts.long_context import (
     LongContextResult,
     LongContextRoot,
@@ -18,7 +27,16 @@ from hyperloom_multibranch.contracts.blackboard.records import BaselineRecord, T
 from hyperloom_multibranch.blackboard.tests.factories import intent, request, result
 from hyperloom_multibranch.rulegate.decision import Action, decide
 from hyperloom_multibranch.rulegate.agentx import P50_BELOW_THRESHOLD, AgentXObjective
+from hyperloom_multibranch.rulegate.fix_case import FIX_CASE_ID
 from hyperloom_multibranch.rulegate.inferencex import DROPPED_REQUESTS, GAIN_BELOW_THRESHOLD, LONG_CONTEXT_DROPPED
+from hyperloom_multibranch.rulegate.power import (
+    GPU_POWER_BUDGET_EXCEEDED,
+    GPU_POWER_MAX_W,
+    GPU_POWER_TOTAL_W,
+    POWER_BUDGET_EXCEEDED,
+    POWER_UNMEASURED,
+    PowerBudget,
+)
 from hyperloom_multibranch.rulegate.readings import UnreadableResult
 from hyperloom_multibranch.rulegate.rules import (
     RETRACTION_ID,
@@ -29,6 +47,7 @@ from hyperloom_multibranch.rulegate.rules import (
     retest_request,
     retracts,
 )
+from hyperloom_multibranch.specialist.fix_check import declares_fix
 
 
 def _measured(metrics: dict[str, float]) -> TestRecord:
@@ -165,6 +184,16 @@ def _refused(verdict: Verdict, accuracy: AccuracyVerdict, *refused_by: str) -> J
             _refused(Verdict.REGRESSED, AccuracyVerdict.PASSED, "extra_failed_requests"),
             False,
         ),
+        (
+            InferenceXRule(None, 64, PowerBudget(per_gpu_w=900.0)),
+            _refused(Verdict.REGRESSED, AccuracyVerdict.PASSED, GPU_POWER_BUDGET_EXCEEDED, GAIN_BELOW_THRESHOLD),
+            False,
+        ),
+        (
+            AgentXRule(AgentXObjective.P50_INTERACTIVITY, PowerBudget(total_w=3000.0)),
+            _refused(Verdict.REGRESSED, AccuracyVerdict.PASSED, POWER_BUDGET_EXCEEDED, P50_BELOW_THRESHOLD),
+            False,
+        ),
         (InferenceXRule(None, 64), _refused(Verdict.NEEDS_CONFIRM, AccuracyVerdict.PASSED), False),
     ],
     ids=[
@@ -176,6 +205,8 @@ def _refused(verdict: Verdict, accuracy: AccuracyVerdict, *refused_by: str) -> J
         "long-context-dropped",
         "dropped-requests",
         "agentx-failed-requests",
+        "over-the-power-budget",
+        "agentx-over-the-power-budget",
         "provisional",
     ],
 )
@@ -230,6 +261,107 @@ async def test_an_inferencex_rule_holds_nothing_to_the_root_s_decode_speed():
     assert await rule.first(_checked(1000.0), PARENT, root) == await rule.first(_checked(1000.0), PARENT, {})
 
 
+def _drawing(throughput, total, highest, *, request_id="r1", retest_of=None) -> TestRecord:
+    """An InferenceX test whose graded round drew ``total`` W on its serving cards and ``highest`` W on one of them;
+    ``None`` for a round whose power was not measured."""
+    record = _checked(throughput, request_id=request_id, retest_of=retest_of)
+    (measured,) = record.result.rounds
+    power = {} if total is None else {GPU_POWER_TOTAL_W: total, GPU_POWER_MAX_W: highest}
+    rounds = (replace(measured, metrics={**measured.metrics, **power}),)
+    return replace(record, result=replace(record.result, rounds=rounds))
+
+
+async def test_an_inferencex_rule_holds_the_first_measurement_and_the_retest_to_its_power_budget():
+    rule = InferenceXRule(_Baseline(), 64, PowerBudget(per_gpu_w=900.0))
+    first = await rule.first(_drawing(1100.0, 3600.0, 950.0), PARENT, {})
+    assert (first.verdict, first.refused_by) == (Verdict.NEEDS_CONFIRM, (GPU_POWER_BUDGET_EXCEEDED,))
+
+    over_again = _drawing(1100.0, 3600.0, 950.0, request_id="r2", retest_of="r1")
+    settled = await rule.retest(first, over_again, PARENT, {})
+    assert (settled.verdict, decide(settled)) == (Verdict.BLOCKED, Action.DIAGNOSE)
+    within = _drawing(1100.0, 3500.0, 900.0, request_id="r2", retest_of="r1")
+    assert (await rule.retest(first, within, PARENT, {})).verdict is Verdict.INCONCLUSIVE
+
+
+async def test_an_inferencex_test_whose_power_was_not_measured_is_refused_only_under_a_budget():
+    unmeasured = _drawing(1000.0, None, None)
+    held = await InferenceXRule(_Baseline(), 64, PowerBudget(total_w=4000.0)).first(unmeasured, PARENT, {})
+    free = await InferenceXRule(_Baseline(), 64).first(unmeasured, PARENT, {})
+
+    assert (held.verdict, held.refused_by) == (Verdict.REGRESSED, (POWER_UNMEASURED, GAIN_BELOW_THRESHOLD))
+    assert (free.verdict, free.refused_by) == (Verdict.FLAT, (GAIN_BELOW_THRESHOLD,))
+
+
+async def test_an_inferencex_test_within_its_power_budget_is_judged_as_without_one():
+    drawn = _drawing(1000.0, 3350.0, 850.0)
+    held = await InferenceXRule(_Baseline(), 64, PowerBudget(3350.0, 850.0)).first(drawn, PARENT, {})
+
+    assert held == await InferenceXRule(_Baseline(), 64).first(drawn, PARENT, {})
+
+
+@pytest.mark.parametrize(
+    ("total", "highest", "refusal"),
+    [
+        (3600.0, 950.0, GPU_POWER_BUDGET_EXCEEDED),
+        (3600.0, 900.0, POWER_BUDGET_EXCEEDED),
+        (None, None, POWER_UNMEASURED),
+    ],
+    ids=["card-over", "sum-over", "unmeasured"],
+)
+async def test_a_correctness_fix_the_power_budget_refuses_is_neither_committed_nor_forked(total, highest, refusal):
+    rule = InferenceXRule(_Baseline(), 64, PowerBudget(3500.0, 900.0))
+    case = (AttachmentRef(FIX_CASE_ID, "dir", "a" * 64),)
+    over, within = _drawing(1000.0, total, highest), _drawing(1000.0, 3500.0, 900.0)
+    over, within = (replace(record, request=replace(record.request, attachments=case)) for record in (over, within))
+    refused = await rule.first(over, PARENT, {})
+
+    assert refusal in refused.refused_by and not declares_fix(over.request, refused)
+    assert declares_fix(within.request, await rule.first(within, PARENT, {}))
+
+
+AGENTX_PARENT = {
+    GRADED_INTVTY_P50: 100.0,
+    GRADED_INTVTY: 80.0,
+    GRADED_OUTPUT: 1000.0,
+    GRADED_DURATION: 600.0,
+    GRADED_ERROR_RATE: 0.2,
+    TOTAL_TOKEN_THROUGHPUT: 5000.0,
+    TPOT_P50_MS: 20.0,
+    DECODE_SPEED_P50: 50.0,
+}
+
+
+def _agentx_run(p50, total, highest, request_id="r1") -> TestRecord:
+    """An AgentX test that measured ``AGENTX_PARENT`` but for a P50 interactivity of ``p50``, its serving cards drawing
+    ``total`` W and ``highest`` W on one of them; ``None`` for a run whose power was not measured."""
+    metrics = {key: value for key, value in AGENTX_PARENT.items() if key != DECODE_SPEED_P50}
+    power = {} if total is None else {GPU_POWER_TOTAL_W: total, GPU_POWER_MAX_W: highest}
+    rounds = (RoundValue("measure", 8, {**metrics, GRADED_INTVTY_P50: p50, **power}),)
+    return TestRecord(request(request_id, intent("s1", "c0")), replace(result(request_id), rounds=rounds))
+
+
+async def test_an_agentx_rule_holds_the_first_measurement_and_the_retest_to_its_power_budget():
+    rule = AgentXRule(AgentXObjective.P50_INTERACTIVITY, PowerBudget(total_w=3000.0))
+    first = await rule.first(_agentx_run(104.0, 3350.0, 850.0), AGENTX_PARENT, {})
+    assert (first.verdict, first.refused_by) == (Verdict.NEEDS_CONFIRM, (POWER_BUDGET_EXCEEDED,))
+
+    settled = await rule.retest(first, _agentx_run(105.0, 3350.0, 850.0, "r2"), AGENTX_PARENT, {})
+    assert (settled.verdict, decide(settled)) == (Verdict.BLOCKED, Action.DIAGNOSE)
+    within = await rule.retest(first, _agentx_run(105.0, 3000.0, 760.0, "r2"), AGENTX_PARENT, {})
+    assert within.verdict is Verdict.INCONCLUSIVE
+
+
+async def test_an_agentx_run_whose_power_was_not_measured_is_refused_only_under_a_budget():
+    unmeasured = _agentx_run(104.0, None, None)
+    held = await AgentXRule(AgentXObjective.P50_INTERACTIVITY, PowerBudget(per_gpu_w=900.0)).first(
+        unmeasured, AGENTX_PARENT, {}
+    )
+    free = await AgentXRule(AgentXObjective.P50_INTERACTIVITY).first(unmeasured, AGENTX_PARENT, {})
+
+    assert (held.verdict, held.refused_by) == (Verdict.NEEDS_CONFIRM, (POWER_UNMEASURED,))
+    assert (free.verdict, free.refused_by) == (Verdict.IMPROVED, ())
+
+
 def _scriptable(images_per_second: float, quality: float, *, completed: int = 1, requested: int = 25) -> TestRecord:
     """A scriptable test: its round made ``completed`` images over the ``requested`` runs it timed."""
     asked = replace(request("r1", intent("s1", "c0")), accuracy=True)
@@ -258,3 +390,14 @@ async def test_a_scriptable_test_whose_image_failed_the_quality_gate_fails_its_a
 
 def test_a_scriptable_test_holds_no_server_for_a_long_context_check():
     assert ScriptableRule(None, 1).runs_consistency_checks is False
+
+
+async def test_a_scriptable_rule_takes_no_power_budget_and_reads_no_power():
+    with pytest.raises(TypeError):
+        ScriptableRule(_scriptable_baseline(), 1, power_budget=PowerBudget(total_w=100.0))
+    rule = ScriptableRule(_scriptable_baseline(), 1)
+
+    judgement = await rule.first(_scriptable(0.6, 1.0), {GRADED_OUTPUT: 0.5}, {})
+
+    assert not rule.power_budget
+    assert (judgement.verdict, judgement.refused_by) == (Verdict.NEEDS_CONFIRM, ())

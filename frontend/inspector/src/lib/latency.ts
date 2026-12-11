@@ -1,33 +1,35 @@
 // SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 // SPDX-License-Identifier: MIT
 
-// The latency measures a benchmark run carries (`latency[kind][stat]`, in ms) and the one the TTFT scatter plots.
+// What the throughput scatter plots of the measured rounds: output throughput up, the latency picked across.
 
-import type { StreamItem } from "./types";
+import type { RoundPoint } from "./types";
 
-export const LATENCY_KINDS = [
-  ["ttft", "TTFT"],
-  ["tpot", "TPOT"],
-  ["e2el", "E2E latency"],
-] as const;
-export const LATENCY_STATS = ["mean", "median", "p99"] as const;
+/** The round metric plotted up, as report.json names it. */
+export const THROUGHPUT = "output_throughput";
+const PREFERRED_LATENCY = "ttft_p50_ms";
 
-export type LatencyKind = (typeof LATENCY_KINDS)[number][0];
-export type LatencyStat = (typeof LATENCY_STATS)[number];
-export interface LatencyPick {
-  kind: LatencyKind;
-  stat: LatencyStat;
+/** The latencies the points carry (report.json's keys in milliseconds), in name order. */
+export function latencyKeys(points: RoundPoint[]): string[] {
+  return [...new Set(points.flatMap((p) => Object.keys(p.metrics)).filter((k) => k.endsWith("_ms")))].sort();
 }
 
-/** The picked latency of a benchmark run, or null when the run lacks it (a baseline from a timeline has only means). */
-export function latencyOf(run: StreamItem, { kind, stat }: LatencyPick): number | null {
-  const table = run.latency as Partial<Record<string, Partial<Record<string, number | null>>>> | undefined;
-  return table?.[kind]?.[stat] ?? null;
+/** The latency shown first: the median time to first token, or the first there is. */
+export const defaultLatency = (keys: string[]): string | null =>
+  keys.includes(PREFERRED_LATENCY) ? PREFERRED_LATENCY : (keys[0] ?? null);
+
+export interface ScatterPoint {
+  latency: number;
+  throughput: number;
+  point: RoundPoint;
 }
 
-export function latencyLabel({ kind, stat }: LatencyPick): string {
-  return `${stat} ${LATENCY_KINDS.find(([k]) => k === kind)?.[1]}`;
+/** The points on *branch* (all when none is picked) that carry both the throughput and *latency*. */
+export function scatterPoints(points: RoundPoint[], latency: string, branch: string | null): ScatterPoint[] {
+  return points
+    .filter((p) => (!branch || p.branch === branch) && p.metrics[latency] != null && p.metrics[THROUGHPUT] != null)
+    .map((p) => ({ latency: p.metrics[latency], throughput: p.metrics[THROUGHPUT], point: p }));
 }
 
-/** Digits for axis ticks over *span* ms: whole numbers for a wide range, decimals when a few ms is all there is. */
+/** Digits for axis ticks over *span*: whole numbers for a wide range, decimals when a few units is all there is. */
 export const tickDigits = (span: number): number => (span >= 20 ? 0 : span >= 2 ? 1 : 2);

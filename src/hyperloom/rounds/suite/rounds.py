@@ -31,7 +31,7 @@ from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.common.outside_facts import ENV_RUN_EVAL
 from hyperloom.common.ports import pick_server_port
 from hyperloom.common.dep_checkouts import resolve_dep_dir
-from hyperloom.orchestrator.state.base_launch import frozen_base
+from hyperloom.launch.session_base import frozen_base
 from inference_suite import RoundResult, manifest_sha256, run_round
 from inference_suite.contracts import (
     BaseLaunch,
@@ -44,7 +44,7 @@ from inference_suite.contracts import (
     Telemetry,
 )
 
-from ..cancel_channel import cancel_scope_listener
+from hyperloom.common.deadline import cancel_scope_listener
 from ..accuracy_gate import ACCURACY_DIR
 from ..workload.agentx_checkpoint import AgentxCheckpoint, SuiteRoundCheckpoint
 from ..benchmark_interpreter import resolve_probe_python

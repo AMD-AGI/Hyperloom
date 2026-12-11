@@ -19,6 +19,7 @@ from hyperloom.rounds.grid.grid_runner import (
     VariantResult,
     build_variant_yaml,
 )
+from hyperloom.rounds.shipped_configs import shipped_config
 from hyperloom.rounds.workload.launch_evidence import RequestedLaunch, build_launch_evidence
 from hyperloom.rounds.workload.workload_envs import LaunchLayer
 from hyperloom.orchestrator.actions.executors.integrate._integrate_results import _PatchBench
@@ -32,7 +33,7 @@ from hyperloom.orchestrator.tests._helpers import integrate_extra
 
 
 _INHERITED_ARGS = "--tensor-parallel-size 8"
-_BASELINE_VLLM = Path(__file__).parents[4] / "inference_optimizer" / "assets" / "configs" / "baseline_vllm.yaml"
+_BASELINE_VLLM = shipped_config("baseline", "vllm")
 
 
 def _baseline_config(tmp_path: Path) -> Path:

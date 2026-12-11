@@ -26,7 +26,7 @@ from .event_fields import (
     now_iso_seconds as _now_iso,
     worst_status as _worst_status,
 )
-from ... import framework_registry
+from hyperloom.frameworks import framework_registry
 from .event_ids import event_id
 from .event_rows import group_rows, rows_for_event, sort_rows, wire_rows
 from .event_sink import EventSink

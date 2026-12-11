@@ -29,7 +29,7 @@ from typing import Any
 import yaml
 
 from hyperloom.common.benchmark_config import BenchmarkPoint
-from hyperloom.inference_optimizer.framework_registry import FRAMEWORKS
+from hyperloom.frameworks.framework_registry import FRAMEWORKS
 from hyperloom.measure.farm import Farm, FarmError, locate_package, server_python
 from hyperloom.measure.jit.key import AITER_PACKAGE
 from hyperloom.measure.jit.modules import module_build_limit_sec

@@ -1,46 +1,38 @@
 <!-- SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc. -->
 <!-- SPDX-License-Identifier: MIT -->
 <!-- The click-through drawer: the selected record (redacted by the server), the records related to it and its
-     producer's artifacts. Links inside it keep a trail for the back button; Escape closes it. -->
+     files. Links inside it keep a trail for the back button; Escape closes it. -->
 <script lang="ts">
   import { cubicOut } from "svelte/easing";
   import { fade, fly } from "svelte/transition";
   import Conversation from "../Conversation.svelte";
-  import { refFor } from "../explain";
-  import ExplainButton from "../ExplainButton.svelte";
-  import { fmtTime } from "../format";
   import JsonTree from "../JsonTree.svelte";
   import { ms } from "../motion";
-  import type { NarratorStore } from "../narrator-store.svelte";
   import type { InspectorStore } from "../store.svelte";
-  import { tsOf } from "../timeline/scale";
+  import { shortId } from "../tabs/rows";
   import type { UiState } from "../ui.svelte";
-  import EventBody from "./EventBody.svelte";
-  import NodeBody from "./NodeBody.svelte";
+  import BranchBody from "./BranchBody.svelte";
+  import DecisionBody from "./DecisionBody.svelte";
   import Section from "./Section.svelte";
-  import TaskBody from "./TaskBody.svelte";
+  import TestBody from "./TestBody.svelte";
+  import WriterBody from "./WriterBody.svelte";
 
-  let { store, ui, narrator }: { store: InspectorStore; ui: UiState; narrator: NarratorStore } = $props();
+  let { store, ui }: { store: InspectorStore; ui: UiState } = $props();
 
   const sel = $derived(ui.selection);
   const view = $derived(store.view);
-  const task = $derived(sel?.kind === "task" ? (view?.tasks.find((t) => t.task_id === sel.id) ?? null) : null);
-  const node = $derived(sel?.kind === "node" ? (view?.graph.nodes.find((n) => n.id === sel.id) ?? null) : null);
-  // What the Explain button asks about: null for raw records that aren't journal entries.
-  const explainRef = $derived(sel ? refFor(sel) : null);
-  const callTask = $derived(
-    sel?.kind === "call" && sel.item.task_id ? view?.tasks.find((t) => t.task_id === sel.item.task_id) : undefined,
+  const test = $derived(sel?.kind === "test" ? (view?.tests.find((t) => t.request_id === sel.id) ?? null) : null);
+  const branch = $derived(
+    sel?.kind === "branch" ? (view?.graph.branches.find((b) => b.branch === sel.id) ?? null) : null,
   );
 
   const title = $derived.by(() => {
     if (!sel) return "";
-    if (sel.kind === "node") return `Node ${node?.label ?? sel.id}`;
-    if (sel.kind === "task") return `Task ${sel.id}`;
-    if (sel.kind === "event") return `Bus event #${sel.item.seq} ${sel.item.topic}`;
-    if (sel.kind === "call") {
-      const turn = sel.item.turn != null ? ` turn ${sel.item.turn}` : "";
-      return `LLM call: ${sel.item.component ?? sel.item.role ?? ""}${turn}`;
-    }
+    if (sel.kind === "branch") return `Branch ${sel.id}`;
+    if (sel.kind === "writer") return `Writer ${sel.id}`;
+    if (sel.kind === "test") return `Test ${shortId(sel.id)}`;
+    if (sel.kind === "decision") return `Decision: ${sel.item.kind}`;
+    if (sel.kind === "judge") return `Judge call ${sel.id}`;
     return sel.title;
   });
 
@@ -63,32 +55,24 @@
         <button onclick={() => ui.back()} aria-label="back" data-testid="dr-back">←</button>
       {/if}
       <b class="title" data-testid="dr-title" {title}>{title}</b>
-      <ExplainButton {narrator} {store} ref={explainRef} />
       <button onclick={() => ui.select(null)} aria-label="close" data-testid="dr-close">✕</button>
     </header>
     {#key sel}
       <div class="body" in:fade={{ duration: ms(160) }}>
-        {#if sel.kind === "task"}
-          {#if task}<TaskBody {task} {store} {ui} />{:else}<p class="muted">
-              This task is not in the view at the current clock.
+        {#if sel.kind === "test"}
+          {#if test}<TestBody {test} {store} {ui} />{:else}<p class="muted">
+              This test is not in the view at the current clock.
             </p>{/if}
-        {:else if sel.kind === "node"}
-          {#if node}<NodeBody {node} {store} {ui} />{:else}<p class="muted">
-              This node is not in the view at the current clock.
+        {:else if sel.kind === "branch"}
+          {#if branch}<BranchBody {branch} {store} {ui} />{:else}<p class="muted">
+              This branch is not in the view at the current clock.
             </p>{/if}
-        {:else if sel.kind === "event"}
-          <EventBody event={sel.item} {store} {ui} />
-        {:else if sel.kind === "call"}
-          {@const call = sel.item}
-          <p>
-            {fmtTime(tsOf(call))}
-            {#if callTask}
-              {@const id = callTask.task_id}
-              · task <button class="link mono" onclick={() => ui.follow({ kind: "task", id })}>{id}</button>
-            {/if}
-          </p>
-          <Section title="Record" open={false} testid="dr-record"><JsonTree value={call} /></Section>
-          <Section title="Conversation"><Conversation {call} {ui} /></Section>
+        {:else if sel.kind === "writer"}
+          <WriterBody writer={sel.id} {store} {ui} />
+        {:else if sel.kind === "decision"}
+          <DecisionBody decision={sel.item} {ui} />
+        {:else if sel.kind === "judge"}
+          <Conversation callId={sel.id} />
         {:else}
           <Section title="Record" testid="dr-record"><JsonTree value={sel.data} /></Section>
         {/if}

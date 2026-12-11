@@ -34,7 +34,7 @@ from ..patching._patch_sources import (
 from .._setup_replay import resolve_setup_commands
 
 if TYPE_CHECKING:
-    from ....enablement.runtime.stack_actions import EnablementStackAction
+    from hyperloom.build_runtime.stack_actions import EnablementStackAction
 
 log = logging.getLogger(__name__)
 
@@ -240,7 +240,7 @@ class ResolveStageMixin:
         if not _acquiring_round(params):
             return None
 
-        from ....enablement.runtime.adapters import get_adapter
+        from hyperloom.build_runtime.adapters import get_adapter
 
         action = _attempt_stack_action(attempt)
         if action is None:
@@ -361,8 +361,8 @@ async def _run_to_its_return(call: Callable[..., T], *args: Any) -> T:
 
 def _attempt_stack_action(attempt: IntegrateAttempt) -> EnablementStackAction | None:
     """The stack action this round provisions: the kept runtime, else the one the specialist requested."""
-    from ....enablement.runtime.adapters import get_adapter
-    from ....enablement.runtime.stack_actions import EnablementStackAction, RuntimeRequest
+    from hyperloom.build_runtime.adapters import get_adapter
+    from hyperloom.build_runtime.stack_actions import EnablementStackAction, RuntimeRequest
 
     request = RuntimeRequest.from_payload(_done_field(attempt.done_payload, "needs_runtime"))
     kept = attempt.shared_state.enablement.kept_stack_action

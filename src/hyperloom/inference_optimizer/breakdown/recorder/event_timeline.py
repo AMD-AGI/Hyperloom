@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The two timeline writes every event makes, and what a killed session leaves."""
+"""The two timeline writes every recorded event makes, the envelope the CLI's preflight events share, and what a killed
+session leaves."""
 
 from __future__ import annotations
 
@@ -11,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from .event_ids import parse_event_id
+from .event_ids import event_id, parse_event_id
 from .event_rows import EVENT_ID_FIELD
 from .event_sink import EventSink
 from .recorder_warnings import RECORDING_ERRORS
@@ -28,6 +29,7 @@ __all__ = [
     "build_envelope",
     "finish_event",
     "open_event",
+    "preflight_envelope",
     "residual_events",
 ]
 
@@ -102,6 +104,29 @@ def build_envelope(
         envelope["end_time"] = str(end_time)
     envelope["ext"] = dict(ext or {})
     envelope.update(event_semantics(header.event_type, status, envelope["ext"]))
+    return envelope
+
+
+def preflight_envelope(event: Mapping[str, Any]) -> dict[str, Any]:
+    """Build the envelope of an event the CLI authors whole during preflight.
+
+    ``install`` and ``model_gate`` run before the Coordinator exists, so outside
+    any phase and macro cycle: the id names the stage itself, the way
+    ``stage_reached`` does. A stored event keeps its timeline sequence, so
+    writing the envelope updates that entry rather than adding one.
+    """
+    from ...session.sbd_v6 import set_timeline_sequence, timeline_sequence
+
+    event_type = str(event["type"])
+    envelope = build_envelope(
+        EventHeader(event_type, event_id(event_type, 0, event_type), str(event["kind"]), str(event["start_time"])),
+        status=str(event["status"]),
+        end_time=str(event.get("end_time") or ""),
+        ext=event["ext"],
+    )
+    sequence = timeline_sequence(event)
+    if sequence is not None:
+        set_timeline_sequence(envelope, sequence)
     return envelope
 
 

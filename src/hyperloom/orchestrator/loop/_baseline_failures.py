@@ -27,7 +27,7 @@ from hyperloom.rounds.workload.agentx_prefix_cache import PREFIX_CACHE_OFF_ERROR
 from hyperloom.rounds.failed_step import failed_step_error_class
 from hyperloom.rounds.subprocess_kill import AGENTX_PREFLIGHT_ERROR_CLASS
 from hyperloom.rounds.stop_attribution import stopped_by_the_run_class
-from ..bringup import ARGV_INVALID
+from hyperloom.bringup import ARGV_INVALID
 from ..phases.machine_state import PHASE_ENABLEMENT, PHASE_PRELUDE
 from hyperloom.rounds.failure_evidence import ROUND_NONZERO_INVALID_MEASUREMENT
 from ..state.shared_state import BaselineAttempt

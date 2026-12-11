@@ -1,56 +1,44 @@
 // SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 // SPDX-License-Identifier: MIT
 
-// The records related to a drawer selection: a task's bus events, specialist round and journal entries; an event's
-// task; a node's traffic and tasks.
+// The records related to a drawer selection: a test's decisions and files; a branch's tests, decisions, forks and
+// merges, commits and files.
 
-import type { StreamItems } from "../streams";
-import type { Round } from "../tabs/rows";
-import type { Artifact, GraphEdge, StreamItem, Task, View } from "../types";
+import { names } from "../tabs/rows";
+import type { Artifact, BranchEdge, Commit, Decision, Test, View } from "../types";
 
 /** A drawer lists at most this many artifacts; the Artifacts tab has the rest. */
 export const DRAWER_ARTIFACTS = 200;
 
-const payloadTask = (e: StreamItem): unknown => (e.payload as Record<string, unknown> | undefined)?.task_id;
-
-export interface TaskRelated {
-  events: StreamItem[];
-  rounds: Round[];
-  journal: StreamItem[];
-  calls: StreamItem[];
+/** Whether *value*, or any value inside it, is the string *id*. */
+function holds(value: unknown, id: string): boolean {
+  if (value === id) return true;
+  if (Array.isArray(value)) return value.some((v) => holds(v, id));
+  if (value && typeof value === "object") return Object.values(value).some((v) => holds(v, id));
+  return false;
 }
 
-export function taskRelated(id: string, view: View, streams: StreamItems): TaskRelated {
-  const rounds = (view.summary.specialist_rounds ?? []) as Round[];
+/** The decisions whose detail names *id* (a test's request id, a commit) as one of its values. */
+export const decisionsNaming = (decisions: Decision[], id: string): Decision[] =>
+  decisions.filter((d) => holds(d.detail, id));
+
+/** The files with a directory or file named *name*: a test's outputs, a branch's tree. */
+export const artifactsNaming = (list: Artifact[], name: string): Artifact[] => list.filter((a) => names(a, name));
+
+export interface BranchRelated {
+  tests: Test[];
+  decisions: Decision[];
+  edges: BranchEdge[];
+  commits: Commit[];
+}
+
+export function branchRelated(branch: string, view: View, decisions: Decision[]): BranchRelated {
   return {
-    events: streams.event.filter((e) => payloadTask(e) === id),
-    rounds: rounds.filter((r) => r.task_id === id),
-    journal: streams.journal.filter((j) => j.task_id === id),
-    calls: streams.llm_call.filter((c) => c.task_id === id),
+    tests: view.tests.filter((t) => t.branch === branch),
+    decisions: decisions.filter((d) => d.branch === branch),
+    edges: view.graph.edges.filter((e) => e.source === branch || e.target === branch),
+    commits: (view.summary.commits ?? []).filter((c) => c.branch === branch),
   };
-}
-
-/** The task a bus event's payload names, if the view has it. */
-export function eventTask(e: StreamItem, view: View): Task | null {
-  const tid = payloadTask(e);
-  return tid ? (view.tasks.find((t) => t.task_id === tid) ?? null) : null;
-}
-
-export interface NodeRelated {
-  edges: GraphEdge[];
-  tasks: Task[];
-}
-
-export function nodeRelated(id: string, view: View): NodeRelated {
-  return {
-    edges: view.graph.edges.filter((e) => e.source === id || e.target === id),
-    tasks: view.tasks.filter((t) => t.node === id),
-  };
-}
-
-/** The artifacts a producer node or a task wrote, bulk subtrees included; the drawer shows the first few. */
-export function producerArtifacts(list: Artifact[], by: { node?: string; task?: string }): Artifact[] {
-  return list.filter((a) => (by.task ? a.task_id === by.task : a.producer === by.node));
 }
 
 /** The directory every path shares ("" when none), so a list can show each file relative to it. */

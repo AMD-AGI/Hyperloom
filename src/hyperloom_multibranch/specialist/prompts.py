@@ -26,21 +26,22 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, astuple, dataclass
+from dataclasses import asdict, astuple, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from hyperloom.common.outside_facts import UPSTREAM_PR_REPO_OF, kernel_knobs
+from hyperloom.common.outside_facts.component_layout import CHECKOUT_BASE, TREE_BASE
 from hyperloom.measure.compile import COMPONENT_LAYOUTS
 from hyperloom.measure.runner.native.recipes import NATIVE_BUILD_REFUSE
 from hyperloom.measure.runner.native.server_options import inventory_path, read_inventory
-from hyperloom.orchestrator.prompts.native_discovery import (
+from hyperloom.specialist_prompts.native_discovery import (
     DISCOVERY_TEXTS,
     OptionList,
     gpu_kernel_dirs,
     native_discovery,
 )
-from hyperloom.orchestrator.prompts.specialist_prompt_builder import BASH_KILL_SAFETY_PREAMBLE
+from hyperloom.specialist_prompts.prompt_rules import BASH_KILL_SAFETY_PREAMBLE
 from hyperloom_multibranch.contracts.branch_log import BranchLogType
 from hyperloom_multibranch.contracts.fork import RepairRequest
 from hyperloom_multibranch.contracts.blackboard.records import BranchLogRecord, InboxItem
@@ -48,12 +49,20 @@ from hyperloom_multibranch.contracts.sources import NativeTree
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.rulegate.agentx import DECODE_SPEED_BELOW_ROOT, DECODE_SPEED_FLOOR_PCT, AgentXObjective
 from hyperloom_multibranch.rulegate.fix_case import CASE_SCRIPT
+from hyperloom_multibranch.rulegate.power import (
+    GPU_POWER_BUDGET_EXCEEDED,
+    GPU_POWER_MAX_W,
+    GPU_POWER_TOTAL_W,
+    POWER_BUDGET_EXCEEDED,
+    POWER_UNMEASURED,
+    PowerBudget,
+)
 from hyperloom_multibranch.specialist.following import REROOT
 from hyperloom_multibranch.specialist.judging import NOTICE
 from hyperloom_multibranch.specialist.runtime import SessionStart, restart_notice
 
 if TYPE_CHECKING:
-    from hyperloom.orchestrator.state.base_launch import ServerBase
+    from hyperloom.launch.session_base import ServerBase
 
 #: Branch-log entries a launch prompt shows; the specialist reads further back with blackboard_branch_log.
 RECENT_ENTRIES = 20
@@ -538,8 +547,16 @@ _INFERENCEX_GRADING = _Grading(
 )
 
 
-def _scriptable_grading() -> _Grading:
-    """How a scriptable session is graded; the main flow's executors are imported here, not by the session's command."""
+#: What blocks a scriptable gain beside its image-quality gate when the session caps the latency (``--max-latency-ms``).
+_LATENCY_CAP = (
+    "; or a mean end-to-end latency over the session's cap of {cap:g} ms (latency_budget_exceeded), or none reported "
+    "(latency_unmeasured): either refuses a change, whatever it gains"
+)
+
+
+def _scriptable_grading(latency_budget_ms: float) -> _Grading:
+    """How a scriptable session is graded, ``latency_budget_ms`` its latency cap (0 for none); the main flow's
+    executors are imported here, not by the session's command."""
 
     from hyperloom.rounds.accuracy_gate import SCRIPTABLE_QUALITY_LIMITS
 
@@ -555,9 +572,29 @@ def _scriptable_grading() -> _Grading:
         "are options of the xDiT CLI, given after the script's own. A gain must clear the session's bar, set from the "
         "spread of the baseline measurements, and hold when it is measured again on another node;",
         blocked_by="the image-quality gate: the last image the run makes must stay within xDiT's tolerance of the "
-        f"session's reference image, the one the baseline made ({limits})",
+        f"session's reference image, the one the baseline made ({limits})"
+        + (_LATENCY_CAP.format(cap=latency_budget_ms) if latency_budget_ms else ""),
         trade_off="",
     )
+
+
+#: How a session of the operator's own script (``--framework custom``) is graded: the script and what it reports are
+#: the operator's, so nothing here names a framework, a model or a quality metric of its own.
+_OPERATOR_SCRIPT_BAR = (
+    "The session runs the operator's own script once per test, with no arguments, on the test's own copy of the "
+    "operator's checkout, which your worktree holds as the component custom; it is graded on the output_throughput "
+    "its report gives, in the unit the report declares. Only Python changes to the checkout apply: a change to a "
+    "native source or a build file is refused, and so is a change of the variables the session pins for the script. "
+    "A gain must clear the session's bar, set from the spread of the baseline measurements, and hold when it is "
+    "measured again on another node;"
+)
+_OPERATOR_SCRIPT_GATE = "the script's own quality gate: the quality_gate its report gives must pass"
+
+
+def _operator_script_grading(latency_budget_ms: float) -> _Grading:
+    """How a session of the operator's own script is graded, ``latency_budget_ms`` its latency cap (0 for none)."""
+    cap = _LATENCY_CAP.format(cap=latency_budget_ms) if latency_budget_ms else ""
+    return _Grading(bar=_OPERATOR_SCRIPT_BAR, blocked_by=_OPERATOR_SCRIPT_GATE + cap, trade_off="")
 
 
 #: How the levers of a diffusion script are worked: a method and the evidence it asks for, never an option, a file or
@@ -610,6 +647,32 @@ def _agentx_grading(objective: AgentXObjective) -> _Grading:
     )
 
 
+#: What a session's power budget adds to the role: to the bar, the ceilings its tests are held to and where a test's
+#: power is read, and, to what blocks a gain, the three ways a test breaks the budget.
+_POWER_BAR = (
+    " its test must also keep the session's power budget, {ceilings}, as their mean power over its measured rounds"
+    f" ({GPU_POWER_TOTAL_W} and {GPU_POWER_MAX_W} among each round's metrics in test_result), and a test that reports"
+    " no such power does not keep it;"
+)
+_POWER_BLOCKED = (
+    f", or the session's power budget: its serving GPUs together over it ({POWER_BUDGET_EXCEEDED}), one of them over"
+    f" its own ceiling ({GPU_POWER_BUDGET_EXCEEDED}), or their power not measured ({POWER_UNMEASURED})"
+)
+
+
+def _held_to(grading: _Grading, budget: PowerBudget) -> _Grading:
+    """``grading`` with what the session's power ``budget`` adds to it; as it is when the budget sets no ceiling."""
+    ceilings = []
+    if budget.total_w is not None:
+        ceilings.append(f"at most {budget.total_w:g} W for its serving GPUs together")
+    if budget.per_gpu_w is not None:
+        ceilings.append(f"at most {budget.per_gpu_w:g} W for each of them")
+    if not ceilings:
+        return grading
+    bar = grading.bar + _POWER_BAR.format(ceilings=" and ".join(ceilings))
+    return replace(grading, bar=bar, blocked_by=grading.blocked_by + _POWER_BLOCKED)
+
+
 #: What an AgentX session's wait_test adds to the role: its replies tell the branch's free slots.
 _AGENTX_WAIT_SLOTS = (
     " Every wait_test reply gives your K (branch_k), the slots of it your running tests leave free "
@@ -621,17 +684,24 @@ _AGENTX_WAIT_SLOTS = (
 
 @dataclass(frozen=True)
 class RoleWorkload:
-    """What a session optimizes, as its specialists' role tells it: the workload in words, its kind, and the objective
-    an AgentX session is graded on (given for an AgentX session alone)."""
+    """What a session optimizes, as its specialists' role tells it: the workload in words, its kind, the objective
+    an AgentX session is graded on (given for an AgentX session alone), a scriptable session's latency cap in ms
+    (0 for none), whether its script is the operator's own (``--framework custom``) rather than one a framework
+    ships, whose grading and levers name that framework's, and the power budget its tests are held to."""
 
     named: str
     kind: WorkloadKind = WorkloadKind.INFERENCEX
     objective: AgentXObjective | None = None
+    latency_budget_ms: float = 0.0
+    operator_script: bool = False
+    power_budget: PowerBudget = PowerBudget()
 
     @property
     def grading(self) -> _Grading:
+        if self.operator_script:
+            return _operator_script_grading(self.latency_budget_ms)
         if self.kind is WorkloadKind.SCRIPTABLE:
-            return _scriptable_grading()
+            return _scriptable_grading(self.latency_budget_ms)
         if self.kind is WorkloadKind.AGENTX:
             assert self.objective is not None, "an AgentX session is graded on its objective"
             return _agentx_grading(self.objective)
@@ -643,19 +713,20 @@ class RoleWorkload:
 
     @property
     def levers(self) -> str:
-        return _SCRIPTABLE_LEVERS if self.kind is WorkloadKind.SCRIPTABLE else ""
+        return _SCRIPTABLE_LEVERS if self.kind is WorkloadKind.SCRIPTABLE and not self.operator_script else ""
 
 
 @dataclass(frozen=True)
 class RoleServer:
     """What a role is told of the server a session's tests run: ``base`` the server half of the session's frozen base
-    launch, which every recipe changes (none: not shown), ``checkouts`` the components its worktrees hold as the
-    checkout each is built from, ``test_outputs`` the directory a
-    test result's ``output_dir`` is relative to, which a role with ``checkouts`` names, ``profiled`` whether the
-    server runs under a profiler: one that does not is told that its profile steps read the step budget instead."""
+    launch, which every recipe changes (none: not shown), ``components`` the framework components its worktrees hold
+    (each one built from its checkout, or laid out from the operator's own checkout, has a section of its own),
+    ``test_outputs`` the directory a test result's ``output_dir`` is relative to, which a role with a component built
+    from its checkout names, ``profiled`` whether the server runs under a profiler: one that does not is told that its
+    profile steps read the step budget instead."""
 
     base: ServerBase | None = None
-    checkouts: Sequence[str] = ()
+    components: Sequence[str] = ()
     test_outputs: Path | None = None
     profiled: bool = True
 
@@ -672,33 +743,44 @@ def role_prompt(
     ``references`` the reference material the session was given, each source's name and the directory it was copied
     to, ``server`` what it is told of the server its tests run, ``dev_leases`` how many dev sandboxes the session
     lends at once (none: the specialist has no GPU), and ``native`` the native trees its worktrees hold, by component
-    (none: native code is not built); a role with ``checkouts`` hands over the file the session wrote the options of
-    its server to in ``test_outputs``, when it wrote one, with the review it asks for.
+    (none: native code is not built); a role with a component built from its checkout hands over the file the session
+    wrote the options of its server to in ``test_outputs``, when it wrote one, with the review it asks for.
 
     Raises:
-        ValueError: ``workload`` names nothing, or ``checkouts`` come without ``test_outputs``.
+        ValueError: ``workload`` names nothing, or a component built from its checkout comes without ``test_outputs``.
     """
     named = " ".join(workload.named.split())
     if not named:
         raise ValueError("a specialist's role names the workload its session optimizes")
     gpu_rule = _DEV_SANDBOX if dev_leases > 0 else _NO_GPU
+    checkouts = _laid_over(server.components, CHECKOUT_BASE)
     role = _ROLE.format(
         workload=named,
         fake_gains=_fake_gains(),
-        first_idea=_FIRST_IDEA_CHECKOUT if server.checkouts else _FIRST_IDEA_INSTALLED,
+        first_idea=_FIRST_IDEA_CHECKOUT if checkouts else _FIRST_IDEA_INSTALLED,
         gpu_rule=gpu_rule,
-        **asdict(workload.grading),
+        **asdict(_held_to(workload.grading, workload.power_budget)),
         wait_slots=workload.wait_slots,
     )
     sections = (
         _native(native or {}),
-        _checkouts(server.checkouts, server.test_outputs),
+        _checkouts(checkouts, server.test_outputs),
+        "".join(_TREE.format(component=component) for component in _laid_over(server.components, TREE_BASE)),
         workload.levers,
         "" if server.profiled else _UNPROFILED,
         _references(references or {}),
         _base(server.base),
     )
     return role + "".join(sections)
+
+
+def _laid_over(components: Sequence[str], base: str) -> tuple[str, ...]:
+    """Those of ``components`` whose source lies over ``base``."""
+    return tuple(name for name in components if COMPONENT_LAYOUTS[name].spec.source_base == base)
+
+
+_TREE = """
+{component}'s source: your worktree's root holds the operator's own checkout of the framework, at the commit the session took its snapshot of, as the component named {component}: every file there outside another component's tree is {component}'s, so pass component "{component}" to worktree_check and worktree_patch. Each test runs a copy of that snapshot with your change laid over it, and no build of the checkout exists, so only Python takes effect: a change to a compiled file, a C, C++, CUDA, HIP or Cython source or a build definition is refused."""
 
 
 _NATIVE = """
@@ -986,7 +1068,8 @@ def prompt_versions() -> dict[str, str]:
     checkout = (*checkout, _FIRST_IDEA_CHECKOUT, _UNPROFILED)
     discovery = (_CHECKOUT_CARRIED, _CHECKOUT_LOGS, *DISCOVERY_TEXTS)
     settings = (_DEV_SANDBOX, _NATIVE, *checkout, *discovery, _REFERENCES, _BASE, *_HOLDS.values(), *agentx)
-    settings += (*astuple(_scriptable_grading()), _SCRIPTABLE_LEVERS)
+    settings += (*astuple(_scriptable_grading(0.0)), _LATENCY_CAP, _SCRIPTABLE_LEVERS, _POWER_BAR, _POWER_BLOCKED)
+    settings += astuple(_operator_script_grading(0.0))
     texts = {
         "specialist_role": "\n".join((role, *settings)),
         "specialist_launch": "\n".join((*_LAUNCH, _LEASE_WAKE, _WAIT_WAKE)),

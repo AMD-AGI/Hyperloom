@@ -17,13 +17,13 @@ import pytest
 from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest
 from hyperloom.hosted.mcp_server import McpPrincipal, ReplyCall
 from hyperloom.contracts.recipe import ComponentPatches, ConfigDelta, LaunchConfig, Recipe, RecipeDelta, apply
-from hyperloom.orchestrator.specialists.agent_runner import AgentEnded, AgentHandle, AgentStatus, LocalAgentRunner
-from hyperloom.orchestrator.specialists.launch_env import CODEX_BYPASS_FLAG, without_codex_sandbox
+from hyperloom.agent_runtime.agent_runner import AgentEnded, AgentHandle, AgentStatus, LocalAgentRunner
+from hyperloom.agent_runtime.launch_env import CODEX_BYPASS_FLAG, without_codex_sandbox
 from hyperloom_multibranch.contracts.branch_log import BranchLogEntry, BranchLogType
 from hyperloom_multibranch.contracts.judgement import Verdict
 from hyperloom_multibranch.contracts.lifecycle import BranchTask
 from hyperloom_multibranch.contracts.blackboard import Role, Writer
-from hyperloom_common.llm.llm_prices import TokenCounts
+from hyperloom_multibranch.contracts.llm_prices import TokenCounts
 from hyperloom_multibranch.contracts.blackboard.records import JudgementWrite, LlmUsage, MergeAttempt
 from hyperloom_multibranch.contracts.blackboard.vocab import INTEGRATION_BRANCH, Conclusion, UsageSource
 from hyperloom_multibranch.contracts.toolbox import BranchLease, QueueState, SpecialistGrant

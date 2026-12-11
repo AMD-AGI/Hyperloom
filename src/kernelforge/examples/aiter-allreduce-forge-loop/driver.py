@@ -744,6 +744,7 @@ def worker_main(args: argparse.Namespace) -> int:
                     tag = "" if case.sensitive else " unscored"
                     print(f"case_ms: {case.case_id} {per_case[case.case_id]:.6f}{tag}")
                 print(f"mean_ms: {_geomean(list(per_case.values())):.6f}")
+                print(f"bench_repeat: {len(rounds)}")
                 payload = {
                     "kind": "integrated_bench",
                     "world_size": ctx.world_size,

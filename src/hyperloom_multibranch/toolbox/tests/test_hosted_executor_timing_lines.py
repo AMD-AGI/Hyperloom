@@ -18,7 +18,7 @@ from hyperloom.contracts.recipe import Recipe
 from hyperloom.measure.compile import CompiledEnvironment
 from hyperloom.measure.tests.bundle_factory import base_launch
 from hyperloom.measure.tests.hosted_fixtures import point_yaml
-from hyperloom.orchestrator.state.base_launch import freeze_base
+from hyperloom.launch.session_base import freeze_base
 from hyperloom_multibranch.toolbox.mcp_tools import jsonable
 from hyperloom_multibranch.toolbox.tests.helpers import IMAGE
 from hyperloom_multibranch.toolbox.tests.test_hosted_executor import (  # noqa: F401  (rig is a fixture)

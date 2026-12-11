@@ -11,7 +11,7 @@ from typing import Any
 
 from inference_suite.contracts import DEFAULT_MAX_TOKENS_CAP
 
-from hyperloom.inference_optimizer.framework_registry import session_framework
+from hyperloom.frameworks.framework_registry import session_framework
 from hyperloom.rounds.accuracy_gate import (
     ACCURACY_DEFINITION_DIGEST_KEY,
     EVAL_DEFINITION_DIGEST_KEY,

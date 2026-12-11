@@ -26,7 +26,7 @@ from hyperloom_common.llm.llm_config import (
     ChatCompletionResult,
 )
 from hyperloom_multibranch.contracts.llm import STOPPED_AT_MAX_TOKENS, CompletionFailed, CompletionReply
-from hyperloom_common.llm.llm_prices import TokenCounts, price_of
+from hyperloom_multibranch.contracts.llm_prices import TokenCounts, price_of
 from hyperloom_multibranch.contracts.blackboard.records import LlmUsage, LlmUsageRecord
 from hyperloom_multibranch.contracts.blackboard.vocab import UsageSource
 from hyperloom_multibranch.scheduling import llm

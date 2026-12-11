@@ -203,7 +203,7 @@ from pathlib import Path
 _config = json.loads(Path("{config_path}").read_text())
 
 if "HIP_VISIBLE_DEVICES" not in os.environ and "CUDA_VISIBLE_DEVICES" not in os.environ:
-    os.environ["HIP_VISIBLE_DEVICES"] = _config["gpu_id"]
+    os.environ["HIP_VISIBLE_DEVICES"] = "0"
 
 import torch
 from triton.errors import TritonError
@@ -415,7 +415,7 @@ if __name__ == "__main__":
 '''
 
 
-def _generate_sweep_script(work_dir: Path, profile: Any, grid: SweepGrid, gpu_id: str, tp: int) -> Path:
+def _generate_sweep_script(work_dir: Path, profile: Any, grid: SweepGrid, tp: int) -> Path:
     """Generate a standalone Python script that performs the Triton MoE sweep."""
     script_path = work_dir / "vllm_moe_sweep.py"
     config_path = work_dir / "sweep_config.json"
@@ -429,7 +429,6 @@ def _generate_sweep_script(work_dir: Path, profile: Any, grid: SweepGrid, gpu_id
 
     # Write config to file (avoids f-string injection of paths/values)
     sweep_config = {
-        "gpu_id": gpu_id,
         "num_experts": num_experts,
         "intermediate_size": inter_size,
         "hidden_size": hidden_size,
@@ -471,8 +470,6 @@ class VllmMoeTritonTuner(BaseTuner):
             explicit_tokens=self.ctx.tokens if self.ctx.tokens else None,
         )
 
-        gpu_id = self.ctx.gpu_ids.split(",")[0] if self.ctx.gpu_ids else "0"
-
         configs = build_search_space(self.ctx.thorough)
         log.info(
             "MoE Triton sweep: %d configs x %d batch sizes (thorough=%s)",
@@ -486,7 +483,6 @@ class VllmMoeTritonTuner(BaseTuner):
             self.work_dir,
             profile,
             SweepGrid(batch_sizes=batch_sizes, configs=configs, iters=self.ctx.iters, warmup=self.ctx.warmup),
-            gpu_id,
             max(self.ctx.tp, 1),
         )
 

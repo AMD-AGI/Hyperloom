@@ -5,51 +5,49 @@
   import { Background, Controls, MarkerType, SvelteFlow } from "@xyflow/svelte";
   import type { EdgeTypes, NodeTypes } from "@xyflow/svelte";
   import { untrack } from "svelte";
-  import { refFor } from "../explain";
   import { ms } from "../motion";
   import type { InspectorStore } from "../store.svelte";
   import type { Layout, UiState } from "../ui.svelte";
-  import AgentNode from "./AgentNode.svelte";
-  import BusEdge from "./BusEdge.svelte";
   import FitView from "./FitView.svelte";
-  import { pairEdges, recentRates } from "./edges";
+  import GraphEdge from "./GraphEdge.svelte";
+  import GraphNode from "./GraphNode.svelte";
+  import { pairEdges } from "./edges";
+  import { branchId, graphNodes, type NodePick } from "./nodes";
   import { reuse } from "./reuse";
   import {
     curve,
     curvePath,
     FORCE_H,
     forceLayout,
-    GROUP_ROW,
     layered,
     lerpPositions,
     NH,
     NW,
     placeLabels,
+    rowCount,
     type Positions,
   } from "./layout";
   import { theme } from "../theme.svelte";
-  import type { AgentNodeType, BusEdgeType } from "./types";
+  import type { GraphEdgeType, GraphNodeType } from "./types";
 
   let { store, ui }: { store: InspectorStore; ui: UiState } = $props();
 
-  const nodeTypes: NodeTypes = { agent: AgentNode };
-  const edgeTypes: EdgeTypes = { bus: BusEdge };
+  const nodeTypes: NodeTypes = { run: GraphNode };
+  const edgeTypes: EdgeTypes = { run: GraphEdge };
   const MORPH_MS = 550;
 
   let width = $state(0);
   const W = $derived(Math.max(600, width || 1100));
-  const graph = $derived(store.view?.graph ?? { nodes: [], edges: [] });
-  const pairs = $derived(pairEdges(graph.edges));
-  const height = $derived(
-    ui.layout === "force"
-      ? FORCE_H + 20
-      : Math.max(220, 40 + new Set(graph.nodes.map((n) => GROUP_ROW[n.group] ?? 2)).size * 100 + 20),
-  );
+  const view = $derived(store.view!);
+  const runNodes = $derived(graphNodes(view, store.streams.decision.length));
+  const pairs = $derived(pairEdges(view.graph.edges));
+  const height = $derived(ui.layout === "force" ? FORCE_H + 20 : Math.max(220, 40 + rowCount(runNodes) * 100 + 20));
+  const filterId = $derived(ui.filter == null ? null : branchId(ui.filter));
 
   // Positions change only when the node set, the layout or the width does; data updates keep them.
   const shape = $derived(
-    graph.nodes
-      .map((n) => `${n.id}|${n.group}`)
+    runNodes
+      .map((n) => `${n.id}|${n.row}`)
       .sort()
       .join(","),
   );
@@ -82,8 +80,7 @@
     const layout = ui.layout;
     const w = W;
     untrack(() => {
-      const target =
-        layout === "force" ? (forcePos = forceLayout(graph.nodes, pairs, forcePos, w)) : layered(graph.nodes, w);
+      const target = layout === "force" ? (forcePos = forceLayout(runNodes, pairs, forcePos, w)) : layered(runNodes, w);
       const first = !Object.keys(shown).length;
       morph(shown, target, first || layout !== lastLayout);
       lastLayout = layout;
@@ -91,67 +88,51 @@
   });
   $effect(() => () => cancelAnimationFrame(frame));
 
-  // Recent traffic is re-read every second, so pulses stop a minute after the last event.
-  let tick = $state(0);
+  let nodes = $state.raw<GraphNodeType[]>([]);
+  let edges = $state.raw<GraphEdgeType[]>([]);
   $effect(() => {
-    const id = setInterval(() => tick++, 1000);
-    return () => clearInterval(id);
-  });
-  const recent = $derived.by(() => {
-    void tick;
-    return recentRates(store.streams.event, store.now());
-  });
-
-  let nodes = $state.raw<AgentNodeType[]>([]);
-  let edges = $state.raw<BusEdgeType[]>([]);
-  $effect(() => {
-    const filter = ui.filter;
-    const next = graph.nodes
+    const filter = filterId;
+    const next = runNodes
       .filter((n) => shown[n.id])
       .map((n) => ({
         id: n.id,
-        type: "agent" as const,
+        type: "run" as const,
         position: { x: shown[n.id].x - NW / 2, y: shown[n.id].y - NH / 2 },
         width: NW,
         height: NH,
         draggable: false,
         connectable: false,
-        data: { node: n, selected: filter === n.id, faded: !!filter && filter !== n.id },
+        data: { node: n, selected: filter === n.id, faded: !!filter && filter !== n.id && n.pick.kind === "branch" },
       }));
     nodes = untrack(() => reuse(nodes, next));
   });
-  // Geometry and label placement follow positions and pairs only, not the once-a-second traffic rates.
   const geometry = $derived.by(() => {
     const pos = shown;
     const drawn = pairs.filter((p) => pos[p.source] && pos[p.target]);
     const curves = drawn.map((p) => curve(pos[p.source], pos[p.target], p.back));
     const labels = placeLabels(
       Object.values(pos),
-      drawn.map((p, i) => ({
-        curve: curves[i],
-        texts: [p.label.length > 40 ? `${p.label.slice(0, 39)}…` : p.label, `×${p.total}`],
-      })),
+      drawn.map((p, i) => ({ curve: curves[i], texts: [p.label] })),
     );
     return { drawn, curves, labels };
   });
   $effect(() => {
-    const filter = ui.filter;
+    const filter = filterId;
     const { drawn, curves, labels } = geometry;
     const next = drawn.map((p, i) => ({
       id: p.id,
       source: p.source,
       target: p.target,
-      type: "bus" as const,
+      type: "run" as const,
       markerEnd: {
         type: MarkerType.ArrowClosed,
         width: 14,
         height: 14,
         markerUnits: "userSpaceOnUse",
-        color: "var(--muted)",
+        color: p.kind === "merge" ? "var(--ok)" : "var(--muted)",
       },
       data: {
         pair: p,
-        recent: recent.get(p.id) ?? 0,
         faded: !!filter && filter !== p.source && filter !== p.target,
         path: curvePath(curves[i]),
         label: labels[i],
@@ -159,11 +140,19 @@
     }));
     edges = untrack(() => reuse(edges, next));
   });
+
+  function pick(id: string): void {
+    const node = runNodes.find((n) => n.id === id);
+    if (!node) return;
+    const p: NodePick = node.pick;
+    if (p.kind === "branch") ui.pickBranch(p.branch);
+    else ui.select({ kind: "writer", id: p.writer });
+  }
 </script>
 
 <section class="graph" data-testid="graph">
   <header>
-    <h2>Harness graph</h2>
+    <h2>Branches</h2>
     <div class="layouts" role="radiogroup" aria-label="Graph layout">
       {#each ["layered", "force"] as const as l (l)}
         <button
@@ -196,9 +185,7 @@
       zoomOnDoubleClick={false}
       minZoom={0.3}
       maxZoom={2.5}
-      onnodeclick={({ node }) => ui.pickNode(node.id)}
-      onnodecontextmenu={({ node, event }) =>
-        ui.openMenu(event, refFor({ kind: "node", id: node.id }), () => ui.pickNode(node.id))}
+      onnodeclick={({ node }) => pick(node.id)}
       onpaneclick={() => (ui.filter = null)}
     >
       <FitView key={fitKey} />

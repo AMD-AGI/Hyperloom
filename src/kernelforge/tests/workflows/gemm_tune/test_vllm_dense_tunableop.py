@@ -39,7 +39,7 @@ def test_tunableop_script_failure_reports_status_and_traceback(tmp_path):
     )
     untuned = tmp_path / "untuned.csv"
     untuned.write_text("", encoding="utf-8")
-    script = _generate_tunableop_script(tmp_path, untuned, tmp_path / "tuned.csv", 10, "0")
+    script = _generate_tunableop_script(tmp_path, untuned, tmp_path / "tuned.csv", 10)
 
     proc = subprocess.run(
         [sys.executable, str(script)],

@@ -119,6 +119,49 @@ def test_a_prompt_dataset_is_a_condition_and_so_is_sending_none() -> None:
     assert differing(profile()) == {"exp-random": (), "exp-dataset": ("dataset",)}
 
 
+def test_the_partitions_of_divided_cards_are_a_condition_and_so_are_whole_cards_whether_named_spx_or_not() -> None:
+    reader = FakeExperienceReader(
+        completed_read(
+            experience_summary("exp-no-mode", SAME),
+            experience_summary("exp-spx", {**SAME, "compute_partition_mode": "SPX"}),
+            experience_summary("exp-cpx", {**SAME, "compute_partition_mode": "cpx", "partitions": 8}),
+            experience_summary("exp-dpx", {**SAME, "compute_partition_mode": "DPX", "partitions": 2}),
+        )
+    )
+
+    def differing(session: SessionProfile) -> dict[str, tuple[str, ...]]:
+        recall = recall_experiences(reader, session, 1000.0, ATTENTION)
+        return {item.experience_id: item.differing for item in recall.experiences}
+
+    mode = ("compute_partition_mode",)
+    on_whole_cards = {"exp-no-mode": (), "exp-spx": (), "exp-cpx": mode, "exp-dpx": mode}
+    assert differing(profile()) == on_whole_cards
+    assert differing(profile(partition_mode="SPX")) == on_whole_cards
+    assert differing(profile(partition_mode="CPX")) == {
+        "exp-no-mode": mode,
+        "exp-spx": mode,
+        "exp-cpx": (),
+        "exp-dpx": mode,
+    }
+
+
+def test_the_read_of_a_session_on_divided_cards_carries_their_partitions_in_its_workload() -> None:
+    reader = FakeExperienceReader(completed_read())
+
+    recall_experiences(reader, profile(partition_mode="QPX"), 1000.0, ATTENTION)
+
+    ((_, context, _),) = reader.calls
+    assert context["workload"] == {
+        "tp": 8,
+        "conc": 64,
+        "isl": 1024,
+        "osl": 1024,
+        "compute_partition_mode": "QPX",
+        "partitions": 4,
+    }
+    assert not {"compute_partition_mode", "partitions"} & set(context["identity"])
+
+
 def _bare(experience_id: str) -> dict[str, object]:
     return {key: value for key, value in experience_summary(experience_id, SAME).items() if key != "identity"}
 

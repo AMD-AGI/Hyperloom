@@ -96,12 +96,6 @@ from kernelforge.workflows.forge_fusion.request import (
         "decode",
         DecodeSampling,
         click.option("--decode-batch", default=16, type=int, help="Representative decode batch size (T) for shapes."),
-        click.option(
-            "--decode-steps",
-            default=0,
-            type=int,
-            help="Decode steps captured in the trace (to normalize kernels/step).",
-        ),
     ),
     option_group(
         "discovery",

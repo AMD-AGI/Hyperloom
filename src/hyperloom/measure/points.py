@@ -39,8 +39,8 @@ from hyperloom.common.outside_facts import (
 )
 from hyperloom.contracts.measurement import AttachmentRef, TestKind, TestRequest
 from hyperloom.contracts.recipe import LaunchConfig, Recipe, RecipeError
-from hyperloom.inference_optimizer import framework_registry
-from hyperloom.inference_optimizer.grid_server_args import merge_server_args
+from hyperloom.frameworks import framework_registry
+from hyperloom.launch.server_args import merge_server_args
 from hyperloom.measure.accuracy import QUALITY_REFERENCE_FILE
 from hyperloom.measure.compile import CompiledEnvironment, EnvironmentCompiler, attachment_placeholder
 from hyperloom.measure.eval_context import check_eval_context
@@ -48,6 +48,7 @@ from hyperloom.measure.checkpoint import CheckpointPlan
 from hyperloom.measure.long_context.plan import LongContextPlan
 from hyperloom.measure.surface import (
     MeasurementSurface,
+    SurfaceViolation,
     check_launch_envs,
     check_point,
     check_surface,
@@ -65,7 +66,7 @@ from hyperloom.rounds.workload.workload_envs import (
     materialize_benchmark_config,
 )
 from hyperloom.rounds.agentx_point import enable_profile, native_config
-from hyperloom.orchestrator.state.base_launch import launch_change, server_base, server_base_at
+from hyperloom.launch.session_base import launch_change, server_base, server_base_at
 from inference_suite.argv import argv_flag_occurrences, canonical_flag_name, flag_occurrences
 from inference_suite import runner_owned
 from inference_suite.contracts import BaseLaunch
@@ -84,7 +85,9 @@ class ProfileUnsupported(PointError):
 @dataclass(frozen=True)
 class QualityGate:
     """How a scriptable test's image-quality gate runs: against ``reference``, which the test ships as an attachment,
-    or, with none, establishing it at :data:`~hyperloom.measure.accuracy.QUALITY_REFERENCE_FILE` below its output."""
+    or, with none, establishing it at :data:`~hyperloom.measure.accuracy.QUALITY_REFERENCE_FILE` below its output. A
+    directory reference is the directory the image was written in; the script is named the image's place in it, as
+    the test that established it was, so what it kept beside that path is beside it again."""
 
     reference: AttachmentRef | None = None
 
@@ -92,7 +95,10 @@ class QualityGate:
         """The rendering options that make a point's script compare with the reference, or write it."""
         if self.reference is None:
             return {"establish_quality_ref": True, "quality_ref": str(QUALITY_REFERENCE_FILE)}
-        return {"quality_ref": attachment_placeholder(self.reference)}
+        placed = attachment_placeholder(self.reference)
+        if self.reference.kind == "dir":
+            placed = f"{placed}/{QUALITY_REFERENCE_FILE.name}"
+        return {"quality_ref": placed}
 
     def environment(self, environment: CompiledEnvironment) -> CompiledEnvironment:
         """``environment`` with the reference among its attachments, when the gate compares with one."""
@@ -105,10 +111,12 @@ class QualityGate:
 class CanonicalMeasurement:
     """The active canonical measurement configuration: a base YAML, how it is rendered, and its surface.
 
-    ``materialize`` holds the keyword arguments the base is rendered with (model path, GPU type, InferenceX path,
-    benchmark script), the same for every test of the session. ``frozen_base`` is the session's frozen base launch,
-    whose source launch at a level a point at that level is seeded with; ``None`` seeds every level alike. ``quality``
-    is how a scriptable test's quality gate runs; ``None`` for none.
+    ``materialize`` holds the keyword arguments the base is rendered with (workload shape, model path, GPU type,
+    InferenceX path, benchmark script), the same for every test of the session. ``frozen_base`` is the session's
+    frozen base launch, whose source launch at a level a point at that level is seeded with; ``None`` seeds every
+    level alike. ``quality`` is how a scriptable test's quality gate runs; ``None`` for none. ``pinned_envs`` are the
+    variables the session renders into every point itself (an operator's ``--extra-env`` pins and the checkout they
+    run), which no recipe and no compiled environment may set.
     """
 
     config_path: Path
@@ -117,6 +125,7 @@ class CanonicalMeasurement:
     materialize: Mapping[str, Any] = field(default_factory=dict)
     frozen_base: BaseLaunch | None = None
     quality: QualityGate | None = None
+    pinned_envs: frozenset[str] = frozenset()
 
     def seed_at(self, level: int) -> dict[str, Any]:
         """The rendering options that seed a point at ``level`` with the source's own launch there."""
@@ -207,6 +216,7 @@ def default_canonical(
 ) -> CanonicalMeasurement:
     """Render the shipped baseline configuration at the primary operating point and take its surface.
 
+    ``materialize`` names the workload ``shape`` the session runs at, with the rest of what the base is rendered with.
     The evaluation settings are part of the surface, so an InferenceX canonical is rendered with ``RUN_EVAL`` on; an
     AgentX one has no evaluation round, and the main flow refuses it.
     """
@@ -219,6 +229,16 @@ def default_canonical(
     config = _render(canonical, out_dir, CANONICAL_FILE, extra_envs={ENV_CONC: str(primary_concurrency), **evaluation})
     surface = extract_surface(config)
     return CanonicalMeasurement(base, surface, primary_concurrency, materialize, frozen_base)
+
+
+def _check_launch_envs(canonical: CanonicalMeasurement, names: Sequence[str]) -> None:
+    """Refuse a launch environment that sets a measurement variable or one the session pins for every point."""
+
+    check_launch_envs(names)
+    if pinned := sorted(canonical.pinned_envs.intersection(names)):
+        raise SurfaceViolation(
+            f"the launch environment sets {', '.join(pinned)}, which the session pins for every point"
+        )
 
 
 def _concurrencies(requested: Sequence[int], canonical: CanonicalMeasurement) -> tuple[int, ...]:
@@ -388,7 +408,7 @@ def generate_points(
     if canonical.frozen_base is not None:  # levels seeded with the source's launch take what the recipe restates there
         change = launch_change(canonical.frozen_base, launch.server_args, launch.envs, launch.remove_args)
         launch = replace(launch, server_args=change.args, envs=dict(change.env))
-    check_launch_envs([*launch.envs, *environment.envs])
+    _check_launch_envs(canonical, [*launch.envs, *environment.envs])
     out_dir.mkdir(parents=True, exist_ok=True)
     points = []
     for index, level in enumerate(_concurrencies(concurrency, canonical)):
@@ -464,7 +484,7 @@ def generate_profile_point(
     if canonical.frozen_base is not None:  # levels seeded with the source's launch take what the recipe restates there
         change = launch_change(canonical.frozen_base, launch.server_args, launch.envs, launch.remove_args)
         launch = replace(launch, server_args=change.args, envs=dict(change.env))
-    check_launch_envs([*launch.envs, *environment.envs])
+    _check_launch_envs(canonical, [*launch.envs, *environment.envs])
     out_dir.mkdir(parents=True, exist_ok=True)
     level = canonical.primary_concurrency
     pins = {ENV_CONC: str(level), ENV_RUN_EVAL: _NO_EVALUATION}

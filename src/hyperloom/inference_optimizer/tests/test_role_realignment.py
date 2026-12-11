@@ -121,7 +121,7 @@ def _t0_warm_started(tmp_path, **put_kwargs) -> SharedState:
     Driving ``run_t0_anchor`` means the context under assertion is the one a
     session actually builds, for whichever shape the KB and T0 agree on.
     """
-    from hyperloom.inference_optimizer.recipe_snapshot_constants import RecipeIdentity
+    from hyperloom.recipe_kb.identity import RecipeIdentity
     from hyperloom.orchestrator.knowledge.recipe_kb import (
         RecipeUpsert,
         LocalRecipeStore,

@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 
 from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.contracts.recipe import KernelArtifact, RecipeDelta
-from hyperloom_common.llm.llm_prices import TokenCounts
+from hyperloom_multibranch.contracts.llm_prices import TokenCounts
 from hyperloom_multibranch.contracts.repo import ResolvedPatch
 from hyperloom_multibranch.contracts.blackboard.exhausted import Exhausted
 from hyperloom_multibranch.contracts.blackboard.peers import (
@@ -892,7 +892,8 @@ class SessionProfile:
     workload, empty when it models none. ``agentx_objective`` is what an AgentX session is graded on; a profile written
     before sessions chose one was graded on P50 interactivity. ``dataset`` is the ``DATASET_PATH`` file the fixed
     rounds send in place of random prompts, as given, empty when none: ``isl`` and ``osl`` then do not describe the
-    requests.
+    requests. ``partition_mode`` is the compute-partition mode the session declares its cards are in, empty when it
+    declares none: a card divided into partitions is another machine than a whole one.
     """
 
     session_id: str
@@ -911,6 +912,7 @@ class SessionProfile:
     roofline_ceiling: Mapping[str, float] = field(default_factory=dict)
     agentx_objective: AgentXObjective = AgentXObjective.P50_INTERACTIVITY
     dataset: str = ""
+    partition_mode: str = ""
 
 
 @dataclass(frozen=True)

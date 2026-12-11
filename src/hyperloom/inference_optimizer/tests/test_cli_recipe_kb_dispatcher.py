@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Tests for the recipe-snapshot KB dispatcher bootstrap helpers in cli."""
+"""The root a local recipe-snapshot KB defaults to."""
 
 from __future__ import annotations
 
@@ -9,12 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.inference_optimizer.cli.kb import _build_recipe_kb_dispatcher
 from kernelforge.config import KnowledgeConfig
-from hyperloom.orchestrator.knowledge.recipe_kb import (
-    LocalRecipeStore,
-    RecipeKB,
-)
 
 
 @pytest.fixture
@@ -59,54 +54,3 @@ def test_knowledge_local_root_selects_the_store_root(
     monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", str(tmp_path / "explicit"))
     assert KnowledgeConfig.from_env().local_root == tmp_path / "explicit"
     assert not (tmp_path / "explicit").exists()
-
-
-def test_build_dispatcher_returns_recipe_kb(
-    env_clean: None,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", str(tmp_path))
-    kb = _build_recipe_kb_dispatcher()
-    assert isinstance(kb, RecipeKB)
-    assert isinstance(kb.local, LocalRecipeStore)
-    assert kb.local.root == tmp_path
-
-
-def test_build_dispatcher_is_local_without_remote_credentials(
-    env_clean: None,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """Local mode wires only the local store."""
-    monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", str(tmp_path))
-    kb = _build_recipe_kb_dispatcher()
-    assert kb.mode == "local"
-
-
-def test_build_dispatcher_remote_returns_none(
-    env_clean: None,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """Remote mode uses the KB Store CLOSE writer, not a dispatcher."""
-    monkeypatch.setenv("KNOWLEDGE_STORE_MODE", "remote")
-    monkeypatch.setenv("KB_STORE_URL", "https://kb.test")
-    monkeypatch.setenv("KB_STORE_TOKEN", "token")
-    monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", str(tmp_path))
-    kb = _build_recipe_kb_dispatcher()
-    assert kb is None
-
-
-def test_build_dispatcher_idempotent(
-    env_clean: None,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """Two builds produce equivalent but distinct dispatchers (no shared mutable state)."""
-    monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", str(tmp_path))
-    a = _build_recipe_kb_dispatcher()
-    b = _build_recipe_kb_dispatcher()
-    assert a is not b
-    assert a.local.root == b.local.root
-    assert a.mode == b.mode == "local"

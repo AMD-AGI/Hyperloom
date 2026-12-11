@@ -16,9 +16,9 @@ import hashlib
 from typing import Any, Mapping
 
 from hyperloom_common.credential_names import is_credential_env_name
-from hyperloom.orchestrator.enablement.runtime import targeted_build
+from hyperloom.build_runtime import targeted_build
 
-from .credentials import classify_credential_value, detect_credential_channels
+from hyperloom.bringup.credentials import classify_credential_value, detect_credential_channels
 from hyperloom.common.url_userinfo import strip_url_userinfo
 
 BUILTIN_PLAN_DRIVER = "builtin_plan"
@@ -121,9 +121,9 @@ def build_input_record(
     """
     component = str(getattr(action, "component", "") or "")
     default_repo, default_jobs = {
-        "aiter": (targeted_build._AITER_DEFAULT_REPO, targeted_build._AITER_DEFAULT_MAX_JOBS),
-        "sgl_kernel": (targeted_build._SGLANG_DEFAULT_REPO, targeted_build._SGLANG_DEFAULT_MAX_JOBS),
-        "vllm_source": (targeted_build._VLLM_DEFAULT_REPO, targeted_build._VLLM_DEFAULT_MAX_JOBS),
+        "aiter": (targeted_build.AITER_DEFAULT_REPO, targeted_build.AITER_DEFAULT_MAX_JOBS),
+        "sgl_kernel": (targeted_build.SGLANG_DEFAULT_REPO, targeted_build.SGLANG_DEFAULT_MAX_JOBS),
+        "vllm_source": (targeted_build.VLLM_DEFAULT_REPO, targeted_build.VLLM_DEFAULT_MAX_JOBS),
     }.get("aiter" if component == "framework_ext" else component, ("", 0))
     raw_repo = str(getattr(action, "repo_url", "") or "").strip() or default_repo
     versions = dict(installed_versions or {})

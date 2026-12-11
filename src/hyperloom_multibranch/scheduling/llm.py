@@ -25,7 +25,7 @@ from hyperloom_common.llm.llm_config import (
 )
 from hyperloom_common.llm.token_usage import openai_usage_counts
 from hyperloom_multibranch.contracts.llm import STOPPED_AT_MAX_TOKENS, Completion, CompletionFailed, CompletionReply
-from hyperloom_common.llm.llm_prices import TokenCounts, price_of
+from hyperloom_multibranch.contracts.llm_prices import TokenCounts, price_of
 from hyperloom_multibranch.contracts.blackboard.interfaces import UsageSink
 from hyperloom_multibranch.contracts.blackboard.records import LlmUsage
 from hyperloom_multibranch.contracts.blackboard.vocab import UsageSource

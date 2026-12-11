@@ -63,7 +63,7 @@ from hyperloom.measure.runner.native.planning import NativePlanner
 from hyperloom.measure.runner.jit import FRAMEWORK_PYTHON_ENV, interpreter_identity
 from hyperloom.measure.runner.native.recipes import PYTHON_PLACEHOLDER, NativeRecipe, runner_preflight
 from hyperloom.measure.spec import EnvRoot as SheetRoot
-from hyperloom.orchestrator.enablement.runtime.targeted_build import AiterBuild, default_budget_sec
+from hyperloom.build_runtime.targeted_build import AiterBuild, default_budget_sec
 
 __all__ = [
     "AITER_COMPONENT",

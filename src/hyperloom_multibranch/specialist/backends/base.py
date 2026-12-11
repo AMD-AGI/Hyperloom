@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
-from hyperloom.orchestrator.specialists.agent_backend import LaunchBackend
+from hyperloom.agent_runtime.agent_backend import LaunchBackend
 
 if TYPE_CHECKING:
     from hyperloom_multibranch.specialist.agent_session import AgentCommand

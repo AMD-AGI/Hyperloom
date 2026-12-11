@@ -11,7 +11,7 @@ myst:
 Read by the build backend (`build_backend/hyperloom_build.py`) when an sdist or a wheel is built from a checkout
 (`python -m build`, `pip wheel`, a non-editable `pip install`), from the environment of that build; never at run time.
 Before setuptools runs, the backend runs `npm ci && npm run build` in `frontend/inspector`, which writes the
-Inspector's web UI to `src/hyperloom/inspector/static/modern/`. When npm is missing or its build fails, an existing
+Inspector's web UI to `src/hyperloom_multibranch/inspector/static/modern/`. When npm is missing or its build fails, an existing
 build ships as is, with a warning; with none, the package ships without the UI, with a warning, and the installed
 Inspector says how to get it. Editable installs never build the UI. See the [Inspector](../../inspector/README.md)
 reference.

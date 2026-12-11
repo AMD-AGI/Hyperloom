@@ -14,7 +14,7 @@ import pytest
 from hyperloom_common.timeutil import iso_z
 from hyperloom.inference_optimizer.breakdown import exporter as ex
 from hyperloom.inference_optimizer.breakdown.collectors import sessions
-from hyperloom.inference_optimizer.session.base_launch import write_base_launch
+from hyperloom.launch.session_base import freeze_base
 from hyperloom.inference_optimizer.trace import decision_trace
 from inference_suite import LaunchQuery, SourceSnapshot, resolve_base
 from inference_suite.contracts import BaseLaunch, Workload
@@ -169,6 +169,15 @@ def test_patch_breakdown_raises_on_an_unreadable_breakdown(tmp_path):
     assert target.read_text(encoding="utf-8") == "{bad"
 
 
+def test_a_breakdown_that_is_not_an_object_is_left_alone_and_said_so(tmp_path, caplog):
+    target = tmp_path / ex.BREAKDOWN_FILENAME
+    target.write_text("[]", encoding="utf-8")
+
+    assert ex.patch_breakdown_close(tmp_path) is False
+    assert target.read_text(encoding="utf-8") == "[]"
+    assert "is not a JSON object" in caplog.text
+
+
 # ---- write_minimal_final_report ----
 
 
@@ -302,20 +311,7 @@ def test_write_minimal_final_json_fields(tmp_path):
     assert data["current_best"] == {"action": "baseline", "tput": 35.83}
 
 
-# ---- the concurrency sweep's report ----
-
-_SWEEP = {
-    "status": "in_progress",
-    "concs": [4, 16],
-    "baseline": {"points": [{"conc": 16}]},
-    "optimized": {"points": []},
-}
-
-
-def _write_sweep_report(session_dir: Path) -> None:
-    reports = session_dir / "reports"
-    reports.mkdir(parents=True, exist_ok=True)
-    (reports / "conc_sweep_summary.json").write_text(json.dumps(_SWEEP), encoding="utf-8")
+# ---- the frozen base ----
 
 
 def _frozen_base() -> BaseLaunch:
@@ -331,7 +327,7 @@ def _frozen_base() -> BaseLaunch:
 
 def test_a_breakdown_reports_where_the_frozen_base_came_from_its_image_and_topology(tmp_path):
     base = _frozen_base()
-    write_base_launch(tmp_path, base)
+    freeze_base(tmp_path, base)
     document = base.to_document()
 
     reported = ex.build(tmp_path)["metadata"]["base_launch"]
@@ -347,7 +343,7 @@ def test_a_session_that_froze_no_base_has_no_base_launch(tmp_path):
 
 
 def test_a_base_launch_that_no_longer_matches_its_digest_is_a_warning_not_a_block(tmp_path):
-    path = write_base_launch(tmp_path, _frozen_base())
+    path = freeze_base(tmp_path, _frozen_base()).path
     tampered = json.loads(path.read_text(encoding="utf-8"))
     tampered["digest"] = tampered["digest"][:-8] + "00000000"
     path.write_text(json.dumps(tampered), encoding="utf-8")
@@ -382,7 +378,7 @@ _IX_IMAGE = {
 
 def _frozen_with(session_dir, **parts) -> None:
     """Freeze a base whose ``source`` and ``image`` read as ``parts`` say; neither is under the base's digest."""
-    path = write_base_launch(session_dir, _frozen_base())
+    path = freeze_base(session_dir, _frozen_base()).path
     document = json.loads(path.read_text(encoding="utf-8"))
     path.write_text(json.dumps({**document, **parts}), encoding="utf-8")
 
@@ -425,76 +421,6 @@ def test_a_base_launch_that_cannot_be_read_is_a_warning_not_a_block(tmp_path):
 
     assert "base_launch" not in out["metadata"]
     assert any(w.startswith("base_launch: ") for w in out["metadata"]["warnings"])
-
-
-def test_a_breakdown_of_a_session_no_sweep_ran_for_has_no_sweep_section(tmp_path):
-    assert ex.CONC_SWEEP_SECTION not in ex.build(tmp_path)
-
-
-def test_a_rebuilt_breakdown_keeps_the_sweep_report_on_disk(tmp_path):
-    _write_sweep_report(tmp_path)
-
-    assert ex.build(tmp_path)[ex.CONC_SWEEP_SECTION] == _SWEEP
-
-
-def test_an_unreadable_sweep_report_is_a_warning_not_a_section(tmp_path):
-    (tmp_path / "reports").mkdir()
-    (tmp_path / "reports" / "conc_sweep_summary.json").write_text("{bad", encoding="utf-8")
-
-    out = ex.build(tmp_path)
-
-    assert ex.CONC_SWEEP_SECTION not in out
-    assert any("conc_sweep_summary.json" in w for w in out["metadata"]["warnings"])
-
-
-def test_patch_breakdown_conc_sweep_needs_a_breakdown(tmp_path):
-    target = tmp_path / ex.BREAKDOWN_FILENAME
-
-    assert ex.patch_breakdown_conc_sweep(target, _SWEEP) is False
-    assert not target.exists()
-
-
-def test_patch_breakdown_conc_sweep_carries_the_report_and_keeps_the_rest(tmp_path):
-    target = ex.write_breakdown_json(tmp_path)
-    before = json.loads(target.read_text())
-
-    assert ex.patch_breakdown_conc_sweep(target, _SWEEP) is True
-    after = json.loads(target.read_text())
-    carried = after.pop(ex.CONC_SWEEP_SECTION)
-    assert carried == _SWEEP
-    assert after == before
-    assert ex.patch_breakdown_conc_sweep(target, _SWEEP) is False
-
-
-def test_the_carried_section_holds_what_the_report_file_holds(tmp_path):
-    """The report is written with ``default=str``; the section is serialised the same way, so a Path or a set in the
-    report lands in both as the same string."""
-    target = tmp_path / ex.BREAKDOWN_FILENAME
-    target.write_text("{}", encoding="utf-8")
-    report = {**_SWEEP, "workspace": tmp_path / "runs", "tags": {"a"}}
-
-    assert ex.patch_breakdown_conc_sweep(target, report) is True
-
-    on_file = json.loads(json.dumps(report, default=str))
-    assert json.loads(target.read_text())[ex.CONC_SWEEP_SECTION] == on_file
-
-
-def test_a_breakdown_that_is_not_an_object_is_left_alone_and_said_so(tmp_path, caplog):
-    target = tmp_path / ex.BREAKDOWN_FILENAME
-    target.write_text("[]", encoding="utf-8")
-
-    assert ex.patch_breakdown_conc_sweep(target, _SWEEP) is False
-    assert target.read_text(encoding="utf-8") == "[]"
-    assert "is not a JSON object" in caplog.text
-
-
-def test_patch_breakdown_conc_sweep_writes_a_breakdown_kept_elsewhere(tmp_path):
-    target = tmp_path / "MB-reports" / ex.BREAKDOWN_FILENAME
-    target.parent.mkdir()
-    target.write_text(json.dumps({"schema_version": "multibranch-2"}), encoding="utf-8")
-
-    assert ex.patch_breakdown_conc_sweep(target, {**_SWEEP, "concs": (4, 16)}) is True
-    assert json.loads(target.read_text())[ex.CONC_SWEEP_SECTION]["concs"] == [4, 16]
 
 
 # ---- outcome.final over the close-out's recipe ----

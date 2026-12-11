@@ -50,7 +50,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
 from hyperloom.common.outside_facts import TUNABLEOP_TABLE_ENV
-from hyperloom.inference_optimizer.grid_server_args import server_arg_groups
+from hyperloom.launch.server_args import server_arg_groups
 from hyperloom.contracts.recipe import (
     ComponentChange,
     ConfigDelta,

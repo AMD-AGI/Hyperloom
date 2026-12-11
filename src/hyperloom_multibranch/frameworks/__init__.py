@@ -7,7 +7,7 @@ framework through :func:`framework_traits` (or :data:`FRAMEWORK_TRAITS` for the 
 defaults.
 
 A new framework's facts go where their owner keeps them: how a server of it is launched in
-:mod:`inference_suite.frameworks`, the main flow's facts in :mod:`hyperloom.inference_optimizer.framework_registry`,
+:mod:`inference_suite.frameworks`, the main flow's facts in :mod:`hyperloom.frameworks.framework_registry`,
 how its source is laid out and built (an image's package, or the checkout a session pins) in
 ``hyperloom.measure.compile.COMPONENT_LAYOUTS``, which a multi-branch session reads directly, and here only what a
 multi-branch session does differently for it.

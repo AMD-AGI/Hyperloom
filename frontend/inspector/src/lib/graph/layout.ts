@@ -6,22 +6,22 @@
 import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY } from "d3-force";
 import type { SimulationNodeDatum } from "d3-force";
 
-export const GROUP_ROW: Record<string, number> = { llm: 0, core: 1, exec: 2, spec: 3, agent: 3 };
-export const NW = 132;
+export const NW = 150;
 export const NH = 42;
 export const FORCE_H = 440;
 
 export type Point = { x: number; y: number };
 export type Positions = Record<string, Point>;
-type LayoutNode = { id: string; group: string; layer?: number };
+export type LayoutNode = { id: string; row: number };
 type LayoutEdge = { source: string; target: string };
 
-const rowOf = (n: LayoutNode): number => GROUP_ROW[n.group] ?? n.layer ?? 2;
+/** The rows `nodes` take, 100 px apart, before any wraps. */
+export const rowCount = (nodes: LayoutNode[]): number => new Set(nodes.map((n) => n.row)).size;
 
-/** Rows by group, each sorted by id, centred and wrapped to the width `W`. */
+/** Nodes on their rows, each row sorted by id, centred and wrapped to the width `W`. */
 export function layered(nodes: LayoutNode[], W: number): Positions {
   const rows = new Map<number, LayoutNode[]>();
-  for (const n of nodes) rows.set(rowOf(n), [...(rows.get(rowOf(n)) ?? []), n]);
+  for (const n of nodes) rows.set(n.row, [...(rows.get(n.row) ?? []), n]);
   const keys = [...rows.keys()].sort((a, b) => a - b);
   const pos: Positions = {};
   const perLine = Math.max(1, Math.floor((W - 20) / (NW + 12)));

@@ -13,9 +13,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ...enablement.recipe.build_inputs import BUILTIN_PLAN_DRIVER, build_input_record
-from ...enablement.runtime.build_actions import BuildResult, TargetedBuildAction
-from ...enablement.runtime.stack_actions import FrameworkRuntime
-from ...enablement.runtime.targeted_build import (
+from hyperloom.build_runtime.build_actions import BuildResult, TargetedBuildAction
+from hyperloom.build_runtime.stack_actions import FrameworkRuntime
+from hyperloom.build_runtime.targeted_build import (
     BuildHandle,
     classify_build_exit,
     default_budget_sec,
@@ -23,8 +23,9 @@ from ...enablement.runtime.targeted_build import (
     spawn_build,
 )
 from ...loop.build_lifecycle import _driver_command
-from ...loop.sub_agent_runner import ExecutionCleanupUnconfirmed, SubAgentResult
-from hyperloom.rounds.cancel_channel import cancel_scope_listener
+from ...loop.sub_agent_runner import SubAgentResult
+from hyperloom.agent_runtime.reap import ExecutionCleanupUnconfirmed
+from hyperloom.common.deadline import cancel_scope_listener
 from hyperloom.rounds.subprocess_kill import STOP_GATE_POLL_SECONDS
 
 if TYPE_CHECKING:
@@ -70,7 +71,7 @@ class TargetedBuildExecutor:
                         f"task={task.task_id}: targeted build cleanup failed: {exc}",
                         result=cleanup_result,
                         # ``BuildHandle`` already resolved the group the build
-                        # was detached into (``enablement/runtime/targeted_build``
+                        # was detached into (``hyperloom.build_runtime.targeted_build``
                         # spawns with ``start_new_session``); ``proc.pid`` stops
                         # naming anything once the root exits.
                         tree_pgid=handle.pgid,

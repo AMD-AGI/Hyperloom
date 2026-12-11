@@ -12,6 +12,7 @@ import inspect
 import json
 import logging
 import os
+import shutil
 import sys
 import subprocess
 import sys
@@ -31,7 +32,8 @@ from inference_suite.staging import INFERENCEX_REQUIRED
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV, benchmark_config_path, is_agentx
 from hyperloom.common import agent_isolation, codex_session
 from hyperloom.common.agent_isolation import BWRAP, NONE
-from hyperloom.common.env_safety import SPECIALIST_USER_ENV
+from hyperloom.common.env_safety import SPECIALIST_USER_ENV, operator_extra_env
+from hyperloom_common.child_env import OPERATOR_EXTRA_ENV_VAR
 from hyperloom.contracts.measurement import AttachmentRef, Purpose, TestKind, TestRequest
 from hyperloom.contracts.recipe import LaunchConfig, Recipe, RecipeDelta
 from hyperloom_common import bwrap as bwrap_module
@@ -42,8 +44,9 @@ from hyperloom_common.gpu_card import GpuCard, session_card
 from hyperloom_common.env import forge_explicitly_enabled
 from hyperloom_common.llm import llm_config
 from hyperloom_common.llm.llm_config import DEFAULT_DEEPSEEK_HARNESS_MODEL
+from hyperloom.common.gpu_power_settings import GPU_POWER_SAMPLING_ENV, DeclaredPowerSettings
 from hyperloom.common.perf_metric import agentx_enabled
-from hyperloom_common import visible_devices
+from hyperloom_common import kfd
 from hyperloom_common.visible_devices import VISIBLE_DEVICE_VARS
 from hyperloom.measure import compile as compile_module
 from hyperloom.measure.compile import (
@@ -53,12 +56,14 @@ from hyperloom.measure.compile import (
     PackageBase,
     UnsupportedComponentError,
 )
+from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.hosted_spec import SpecContext
 from hyperloom.measure.pins import ActiveImage
+from hyperloom.measure.runner.tests.test_hardware import NPM_ON, answering, node_amd_smi
 from hyperloom.rounds.suite.rounds import TOOL_CACHE_ENV
 from hyperloom.rounds.workload.workload_envs import WorkloadShape
 from hyperloom_multibranch.contracts.gate import RegressionOutcome
-from hyperloom_common.llm.llm_prices import price_of
+from hyperloom_multibranch.contracts.llm_prices import price_of
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom_multibranch.contracts.blackboard.records import BlackboardSnapshot, JudgementWrite, LineageEvent
 from hyperloom_multibranch.contracts.blackboard.vocab import Conclusion, InboxKind, LearningKind, LeaseKind, LineageKind
@@ -91,6 +96,7 @@ from hyperloom_multibranch.rulegate.fix_case import FIX_CASE_ID, FixCase, read_c
 from hyperloom_multibranch.rulegate.gate import RuleGate
 from hyperloom_multibranch.rulegate.regression import RegressionSet
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
+from hyperloom_multibranch.rulegate.power import PowerBudget
 from hyperloom_multibranch.rulegate.rules import AgentXRule, InferenceXRule, ScriptableRule
 from hyperloom_multibranch.rulegate.inferencex import BASELINE_TESTS
 from hyperloom_multibranch.rulegate.service import GateService
@@ -120,7 +126,6 @@ from hyperloom_multibranch.scheduling.local_peers import (
     measurement_host,
     model_backed_sessions,
     native_trees,
-    render_nodes,
     require_framework_package,
     specialist_command,
     specialist_model,
@@ -134,7 +139,13 @@ from hyperloom_multibranch.scheduling.local_peers import (
     _specialist_role,
     specialist_readable,
 )
-from hyperloom_multibranch.scheduling.peers import Peers, PeerSetup, PeersUnavailable
+from hyperloom_multibranch.scheduling.peers import (
+    Peers,
+    PeerSetup,
+    PeersUnavailable,
+    require_declared_settings,
+    require_power_sampling,
+)
 from hyperloom_multibranch.scheduling.processes import ProcessRegistry
 from hyperloom_multibranch.scheduling.roster import Roster, RosterCaps
 from hyperloom_multibranch.scheduling.settings import (
@@ -142,6 +153,7 @@ from hyperloom_multibranch.scheduling.settings import (
     SHARE_MINUTES,
     InferenceXShape,
     KernelOptimizer,
+    OperatorScript,
     ScriptableShape,
     Workload,
 )
@@ -157,17 +169,21 @@ from hyperloom_multibranch.specialist.dev_sandbox import DEV_DIR, DevLeases
 from hyperloom_multibranch.specialist.remote_sandbox import RemoteAgentSandbox
 from hyperloom_multibranch.tests.fakes import RefusingCritic
 from hyperloom_multibranch.tests.staging_rig import verified_tool_cache
-from hyperloom.inference_optimizer.cli import base_launch as cli_base_launch
-from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR, ENV_USER_DATA_PATH
+from hyperloom.launch import resolve as launch_resolve
+from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR, ENV_USER_DATA_PATH
+from hyperloom.frameworks.framework_paths import OPERATOR_SCRIPTS_DIR_ENV
 from hyperloom.measure.farm import BASE_BINS_ENV
 from hyperloom.measure.runner import suite_publish
 from hyperloom.measure.runner.native.server_options import SERVER_OPTIONS_FILE, read_inventory
 from hyperloom.measure.runner.native.server_options import OptionInventory, ServerOption, write_inventory
 from hyperloom.measure.runner.suite_publish import SuitePublishError
 from hyperloom.measure.tests.bundle_factory import base_launch
-from hyperloom.orchestrator.specialists.launch_env import LaunchPlace, specialist_confinement
-from hyperloom.orchestrator.specialists.tests.test_model_dirs import shown
-from hyperloom.orchestrator.state.base_launch import ServerBase, freeze_base, frozen_base, server_base
+from hyperloom.measure.tests._user_trees import snapshot
+from hyperloom.measure.user_tree import USER_TREE_ENV, load_snapshot
+from hyperloom_multibranch.scheduling.tests.framework_checkout import framework_checkout
+from hyperloom.agent_runtime.launch_env import LaunchPlace, specialist_confinement
+from hyperloom.agent_runtime.tests.test_model_dirs import shown
+from hyperloom.launch.session_base import ServerBase, freeze_base, frozen_base, server_base
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD
 from hyperloom_common.proctree import REAP_MARK_ENV
 from inference_suite import SourceSnapshot
@@ -182,6 +198,7 @@ from hyperloom_multibranch.specialist.worktree import BranchWorktree
 from hyperloom_multibranch.toolbox import local_hosted
 from hyperloom.sandbox.e2b import E2BSandboxProvider
 from hyperloom.sandbox.socket import Role as SandboxRole, SandboxInfo
+from hyperloom.sandbox.tests.kernel_tree import KernelTree
 from hyperloom_multibranch.toolbox import hosted_toolbox
 from hyperloom_multibranch.toolbox.hosted_executor import DEFAULT_TEST_TIMEOUT_SEC
 from hyperloom.common.benchmark_config import BenchmarkPoint
@@ -202,6 +219,11 @@ ON_A_DATASET = replace(WORKLOAD, inferencex=InferenceXShape(1024, 512, DATASET))
 TOTAL_AGENTX = replace(AGENTX, agentx_objective=AgentXObjective.TOTAL_TOKEN_THROUGHPUT)
 XDIT = replace(
     WORKLOAD, framework="xdit", conc=1, inferencex=None, scriptable=ScriptableShape("black-forest-labs/FLUX.2-dev")
+)
+CUSTOM = replace(
+    XDIT,
+    framework="custom",
+    scriptable=ScriptableShape(operator=OperatorScript("/work/tree", "/work/scripts", (("STEPS", "4"), ("SEED", "1")))),
 )
 BASE = ServerBase(args="--tp-size 2 --enable-hierarchical-cache --hicache-size 180", env={"SGLANG_X": "true"})
 IMAGE = ActiveImage("registry.example/sglang:v1", "sha256:" + "2" * 64)
@@ -334,6 +356,18 @@ def test_the_rule_follows_the_workload(tmp_path: Path) -> None:
     assert workload_rule(XDIT, blackboard) == ScriptableRule(blackboard, 1)
 
 
+def test_the_rule_holds_a_session_s_tests_to_its_workload_s_power_budget(tmp_path: Path) -> None:
+    blackboard = LocalBlackboard(tmp_path, Writer(Role.GATE, "rule-gate"))
+    budget = PowerBudget(2800.0, 750.0)
+
+    held = workload_rule(replace(WORKLOAD, power_budget=budget), blackboard)
+    replayed = workload_rule(replace(AGENTX, power_budget=budget), blackboard)
+
+    assert held == InferenceXRule(blackboard, WORKLOAD.conc, budget)
+    assert replayed == AgentXRule(AgentXObjective.P50_INTERACTIVITY, budget)
+    assert not workload_rule(WORKLOAD, blackboard).power_budget and not workload_rule(AGENTX, blackboard).power_budget
+
+
 def test_a_scriptable_workload_reaches_its_script_with_the_model_name_and_without_sequence_lengths(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -342,6 +376,104 @@ def test_a_scriptable_workload_reaches_its_script_with_the_model_name_and_withou
 
     assert environment["XDIT_MODEL_NAME"] == "black-forest-labs/FLUX.2-dev"
     assert not {"ISL", "OSL", AGENTX_ENV} & set(environment)
+
+
+#: What a custom workload exports besides its pins.
+CUSTOM_EXPORTS = ("CUSTOM_REPO_PATH", "CUSTOM_DIR", "FRAMEWORK_REPO_PATH", OPERATOR_SCRIPTS_DIR_ENV, USER_TREE_ENV)
+
+
+def _custom_at(tree: Path, monkeypatch: pytest.MonkeyPatch) -> Workload:
+    """:data:`CUSTOM` of the checkout ``tree``, with what exporting it sets restored after the test."""
+    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
+    for name in (*CUSTOM_EXPORTS, OPERATOR_EXTRA_ENV_VAR, "STEPS", "SEED"):
+        # A variable that is not set registers no undo with delenv alone.
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
+    assert CUSTOM.operator is not None
+    return replace(CUSTOM, scriptable=ScriptableShape(operator=replace(CUSTOM.operator, framework_path=str(tree))))
+
+
+def test_a_custom_workload_names_its_snapshot_checkout_and_scripts_directory_and_its_pins_only_in_their_blob(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    tree = framework_checkout(tmp_path)
+    custom = _custom_at(tree, monkeypatch)
+    taken = snapshot(tree, tmp_path / "user-tree")
+    monkeypatch.setenv(OPERATOR_EXTRA_ENV_VAR, json.dumps({"STALE": "x"}))
+    for name in workload_environment(custom):
+        monkeypatch.setenv(name, "")
+
+    _export_workload(custom, tmp_path, IMAGE)
+
+    assert "XDIT_MODEL_NAME" not in workload_environment(custom) and os.environ["FRAMEWORK"] == "custom"
+    assert {name: os.environ[name] for name in CUSTOM_EXPORTS} == {
+        "CUSTOM_REPO_PATH": str(tree),
+        "CUSTOM_DIR": str(tree),
+        "FRAMEWORK_REPO_PATH": str(tree),
+        OPERATOR_SCRIPTS_DIR_ENV: "/work/scripts",
+        USER_TREE_ENV: str(taken.directory),
+    }
+    assert operator_extra_env() == {"STEPS": "4", "SEED": "1"}
+    assert not {"STEPS", "SEED"} & set(os.environ), "a pin under its own name would reach every process started here"
+    (tree / "f.py").write_text("changed since")
+    _export_workload(custom, tmp_path, IMAGE)
+    assert load_snapshot(taken.directory) == taken, "a session taken up again loads the snapshot it took"
+
+
+def test_a_custom_workload_runs_only_on_the_snapshot_its_session_took_and_pins_that_hold_their_paths(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    tree = framework_checkout(tmp_path)
+    custom = _custom_at(tree, monkeypatch)
+
+    with pytest.raises(
+        PeersUnavailable, match="has no snapshot of its --framework-path checkout .*start a new session"
+    ):
+        _export_workload(custom, tmp_path, IMAGE)
+    assert not (tmp_path / "user-tree").exists(), "only a new session takes its snapshot"
+    snapshot(tree, tmp_path / "user-tree")
+    assert custom.operator is not None
+    venv = replace(custom.operator, extra_env=(("PYTHONPATH", f"{tree}/.venv/lib"),))
+    with pytest.raises(
+        PeersUnavailable, match=r"names PYTHONPATH=.*\.venv/lib in the --framework-path checkout, which"
+    ):
+        _export_workload(replace(custom, scriptable=ScriptableShape(operator=venv)), tmp_path, IMAGE)
+
+
+def test_the_operators_script_reads_its_directory_and_the_absolute_paths_its_pins_name_outside_its_checkout() -> None:
+    operator = OperatorScript(
+        "/work/tree",
+        "/work/scripts",
+        (("PYTHONPATH", "/work/tree/src:/opt/lib:rel"), ("VENV", "/opt/venv/"), ("STEPS", "4"), ("LIB", "/opt/lib")),
+    )
+
+    assert operator.host_reads() == {
+        "/work/scripts": "--benchmark-scripts-dir",
+        "/opt/lib": "--extra-env PYTHONPATH",
+        "/opt/venv": "--extra-env VENV",
+    }
+
+
+def test_the_operators_script_reads_no_path_that_reaches_its_checkout_through_a_link_and_reads_a_link_by_its_name(
+    tmp_path: Path,
+) -> None:
+    """A test reads a pin into the checkout on its copy, whatever link names it; a link outside it is read as named."""
+    tree = (tmp_path / "tree").resolve()
+    (tree / "src").mkdir(parents=True)
+    (tmp_path / "home").symlink_to(tmp_path, target_is_directory=True)
+    (tmp_path / "blob").write_text("w")
+    (tmp_path / "model.safetensors").symlink_to(tmp_path / "blob")
+    linked = str(tmp_path / "model.safetensors")
+    pins = (("PYTHONPATH", f"{tmp_path / 'home' / 'tree' / 'src'}"), ("WEIGHTS", linked))
+
+    reads = OperatorScript(str(tree), str(tmp_path / "scripts"), pins).host_reads()
+
+    assert reads == {str(tmp_path / "scripts"): "--benchmark-scripts-dir", linked: "--extra-env WEIGHTS"}
+
+
+def test_a_custom_workload_pins_its_pins_and_checkout_for_every_point_and_any_other_nothing() -> None:
+    assert CUSTOM.pinned_envs == {"STEPS", "SEED", "CUSTOM_REPO_PATH", "CUSTOM_DIR", "FRAMEWORK_REPO_PATH"}
+    assert XDIT.pinned_envs == WORKLOAD.pinned_envs == frozenset()
 
 
 def test_the_agents_are_asked_for_the_metric_the_session_is_graded_on() -> None:
@@ -364,6 +496,15 @@ def test_the_specialists_are_told_an_agentx_workload_and_no_sequence_lengths() -
         "concurrency 16, mi355x"
     )
     assert "graded on total token throughput (total_token_throughput)," in _specialist_role(TOTAL_AGENTX)
+    assert "the operator's own server-less script graded on its reported throughput" in _specialist_role(CUSTOM)
+    assert "images per second" in _specialist_role(XDIT) and "image" not in _specialist_role(CUSTOM)
+
+
+def test_a_workload_s_latency_budget_is_its_scriptable_shape_s_and_none_elsewhere() -> None:
+    capped = replace(XDIT, scriptable=replace(XDIT.scriptable, latency_budget_ms=1200.0))
+
+    assert capped.latency_budget_ms == 1200.0
+    assert XDIT.latency_budget_ms == WORKLOAD.latency_budget_ms == AGENTX.latency_budget_ms == 0.0
 
 
 def test_the_agents_spec_names_the_pack_the_session_gives_its_component_agents_and_none_by_default() -> None:
@@ -644,59 +785,46 @@ def test_a_hip_mask_picks_the_cards_inside_the_rocr_mask(
     assert machine_cards() == cards
 
 
-def _shown_and_held(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, shown: int, held: int) -> None:
-    """No visible-device mask; ``rocm-smi`` shows ``shown`` cards and the machine holds ``held`` render nodes, beside a
-    node that is not one."""
+def _kernel_lists(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *given: int) -> None:
+    """No visible-device mask and no GPU tool on PATH; the kernel's topology has 8 GPUs, of which a container is given
+    ``given`` (all of them when none is named) and refused the others' nodes."""
 
     for name in VISIBLE_DEVICE_VARS:
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(visible_devices, "rocm_smi_gpu_count", lambda: shown)
-    nodes = tmp_path / "dri"
-    nodes.mkdir()
-    (nodes / "card1").touch()
-    for number in range(held):
-        (nodes / f"renderD{128 + number}").touch()
-    monkeypatch.setattr(local_peers_module, "RENDER_NODE_DIR", str(nodes))
+    machine = KernelTree(tmp_path)
+    if given:
+        machine.show_only(*given)
+        machine.refuse_denied(monkeypatch)
+    gpu_ids = kfd.gpu_ids
+    monkeypatch.setattr(kfd, "gpu_ids", lambda: gpu_ids(machine.kfd))
+    monkeypatch.setenv("PATH", str(tmp_path))
 
 
-@pytest.mark.parametrize(("shown", "held"), [(8, 8), (2, 3), (0, 0)])
-def test_without_a_mask_the_cards_are_as_many_as_rocm_smi_shows_when_the_machine_can_open_them(
-    shown: int, held: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(("given", "cards"), [((), tuple(range(8))), ((4, 5), (0, 1)), ((7,), (0,))])
+def test_without_a_mask_the_cards_are_the_gpus_the_kernel_lists_numbered_as_the_runtime_numbers_them(
+    given: tuple[int, ...], cards: tuple[int, ...], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _shown_and_held(monkeypatch, tmp_path, shown, held)
+    """A container given some of a node's cards is refused the other cards' nodes, so it counts its own alone."""
+    _kernel_lists(monkeypatch, tmp_path, *given)
 
-    assert machine_cards() == tuple(range(shown))
-
-
-def test_a_container_given_fewer_cards_than_rocm_smi_shows_names_both_counts_and_the_mask_to_set(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _shown_and_held(monkeypatch, tmp_path, 8, 2)
-
-    with pytest.raises(PeersUnavailable) as refused:
-        machine_cards()
-
-    assert str(refused.value) == (
-        f"rocm-smi shows 8 cards, more than the 2 this machine can open (its render nodes, {tmp_path / 'dri'}/renderD*):"
-        " name the cards it was given in ROCR_VISIBLE_DEVICES"
-    )
-    with pytest.raises(ValueError, match="rocm-smi shows 8 cards, more than the 2 this machine can open"):
-        machine_parallel_tests(1)
+    assert machine_cards() == cards
+    assert machine_parallel_tests(1) == len(cards)
 
 
-def test_a_mask_names_the_cards_whatever_render_nodes_the_machine_holds(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _shown_and_held(monkeypatch, tmp_path, 8, 0)
+def test_a_mask_names_the_cards_whatever_the_kernel_lists(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _kernel_lists(monkeypatch, tmp_path, 0)
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "4,5")
 
     assert machine_cards() == (4, 5)
 
 
-def test_a_machine_without_render_nodes_holds_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(local_peers_module, "RENDER_NODE_DIR", str(tmp_path / "missing"))
+def test_a_machine_without_the_kernel_interface_has_no_cards(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in VISIBLE_DEVICE_VARS:
+        monkeypatch.delenv(name, raising=False)
+    gpu_ids = kfd.gpu_ids
+    monkeypatch.setattr(kfd, "gpu_ids", lambda: gpu_ids(tmp_path / "missing"))
 
-    assert render_nodes() == 0
+    assert machine_cards() == ()
 
 
 @pytest.mark.parametrize("framework", ["tensorrt-llm", "sglang"])
@@ -801,6 +929,112 @@ def test_cards_amd_smi_cannot_read_refuse_the_peers_saying_why(monkeypatch: pyte
 
     with pytest.raises(PeersUnavailable, match="cannot be described: amd-smi static --json exited 1"):
         LOCAL.card()
+
+
+DECLARED = DeclaredHardware(
+    DeclaredPowerSettings(power_cap_w=1400.0, perf_level="auto", sclk_max_mhz=2400, npm="disabled"),
+    partition_mode="SPX",
+)
+AS_DECLARED = replace(WORKLOAD, declared=DECLARED)
+
+
+def _node(monkeypatch: pytest.MonkeyPatch, **node: Any) -> None:
+    """This machine's ``amd-smi`` answers for a node of four cards as ``test_hardware`` describes it, ``node`` its
+    cards' power caps and partition modes and its power management where they are not that node's."""
+    monkeypatch.setattr(subprocess, "run", answering(node_amd_smi(**node)))
+
+
+def test_cards_at_the_settings_the_session_declares_start_it_and_so_do_any_cards_of_one_that_declares_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _node(monkeypatch)
+
+    require_declared_settings(AS_DECLARED, (0, 1, 2, 3))
+    _node(monkeypatch, caps=[1000, 750, 600, 500])
+    require_declared_settings(WORKLOAD, (0, 1, 2, 3))
+
+
+def test_cards_that_are_not_at_the_settings_the_session_declares_refuse_the_peers_naming_each_and_the_options(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _node(monkeypatch, caps=[1400, 1400, 1000, 1400])
+
+    with pytest.raises(PeersUnavailable) as refused:
+        require_declared_settings(AS_DECLARED, (0, 1, 2, 3))
+
+    said = str(refused.value)
+    assert said.startswith("this machine's GPUs are not at the settings the session declares (--gpu-power-cap-w, ")
+    assert said.endswith("which a session asserts and never sets: GPU 2 power cap is 1000.0 W, declared 1400 W")
+    require_declared_settings(AS_DECLARED, (0, 1))  # the session's cards are held to it, not the node's others
+
+
+def test_cards_split_into_compute_partitions_refuse_the_peers_of_a_session_that_does_not_declare_their_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _node(monkeypatch, modes=["CPX"] * 4)
+
+    with pytest.raises(PeersUnavailable, match=r"--compute-partition-mode.*GPU\(s\) 0, 1 are split into .* \(CPX\)"):
+        require_declared_settings(WORKLOAD, (0, 1))
+    require_declared_settings(replace(WORKLOAD, declared=DeclaredHardware(partition_mode="CPX")), (0, 1))
+
+
+def test_settings_amd_smi_cannot_read_refuse_the_peers_only_of_a_session_that_declares_them() -> None:
+    require_declared_settings(WORKLOAD, (0, 1))
+
+    with pytest.raises(PeersUnavailable, match="the declared settings of the test's cards cannot be checked: amd-smi"):
+        require_declared_settings(AS_DECLARED, (0, 1))
+
+
+def test_a_node_with_power_management_enabled_refuses_the_peers_of_tests_on_part_of_it_unless_the_session_allows_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The node has four cards and the workload's tests hold two."""
+    _node(monkeypatch, npm=NPM_ON)
+    allowed = replace(WORKLOAD, declared=DeclaredHardware(allow_shared_npm_node=True))
+
+    with pytest.raises(PeersUnavailable, match="a test holds 2 of the session's 4 cards.*--allow-shared-npm-node"):
+        require_declared_settings(WORKLOAD, (0, 1, 2, 3))
+    with pytest.raises(PeersUnavailable) as part:
+        require_declared_settings(WORKLOAD, (0, 1, 2))
+    assert "GPU(s) 3 are outside the test" in str(part.value) and "a test holds" not in str(part.value)
+    require_declared_settings(replace(WORKLOAD, tp=4), (0, 1, 2, 3))
+    require_declared_settings(allowed, (0, 1, 2, 3))
+    require_declared_settings(allowed, (0, 1))
+
+
+UNDER_BUDGET = replace(WORKLOAD, power_budget=PowerBudget(total_w=2800.0))
+
+
+def test_a_power_budget_refuses_the_peers_where_gpu_power_cannot_be_sampled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(GPU_POWER_SAMPLING_ENV, "0")
+
+    with pytest.raises(PeersUnavailable) as refused:
+        require_power_sampling(UNDER_BUDGET)
+
+    assert str(refused.value) == (
+        "the session sets a power budget (--max-power-w, --max-per-gpu-power-w) and this machine cannot sample GPU "
+        f"power, so no test could be shown to keep it: {GPU_POWER_SAMPLING_ENV}=0 turns the GPU power sampler off"
+    )
+    monkeypatch.delenv(GPU_POWER_SAMPLING_ENV)
+    monkeypatch.setattr(shutil, "which", lambda command: None)
+    with pytest.raises(PeersUnavailable, match="amd-smi is not on PATH"):
+        require_power_sampling(replace(WORKLOAD, power_budget=PowerBudget(per_gpu_w=750.0)))
+
+
+def test_a_session_with_no_power_budget_is_not_asked_whether_gpu_power_can_be_sampled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(GPU_POWER_SAMPLING_ENV, "0")
+    monkeypatch.setattr(shutil, "which", lambda command: None)
+
+    require_power_sampling(WORKLOAD)
+
+
+def test_a_power_budget_starts_the_peers_where_gpu_power_can_be_sampled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(GPU_POWER_SAMPLING_ENV, raising=False)
+    monkeypatch.setattr(shutil, "which", lambda command: f"/usr/bin/{command}")
+
+    require_power_sampling(UNDER_BUDGET)
 
 
 @dataclass(frozen=True)
@@ -1241,7 +1475,7 @@ async def test_a_fresh_session_freezes_its_base_launch_in_the_toolbox_directory_
         queries.append(query)
         return SourceSnapshot(None, 1_793_000_000, user_file=user_file, unread=UnreadSource("InferenceX", "offline"))
 
-    monkeypatch.setattr(cli_base_launch, "fetch_sources", offline)
+    monkeypatch.setattr(launch_resolve, "fetch_sources", offline)
 
     async with _peers(tmp_path, monkeypatch, WORKLOAD, freeze=False) as built:
         frozen = frozen_base(built.layout.toolbox)
@@ -1259,7 +1493,7 @@ async def test_a_fresh_session_reads_inferencex_at_the_commit_its_setup_names(
         commits.append(inferencex_commit)
         return SourceSnapshot(None, 1_793_000_000, user_file=user_file, unread=UnreadSource("InferenceX", "offline"))
 
-    monkeypatch.setattr(cli_base_launch, "fetch_sources", offline)
+    monkeypatch.setattr(launch_resolve, "fetch_sources", offline)
 
     async with _peers(tmp_path, monkeypatch, WORKLOAD, freeze=False, inferencex_commit="8a76a78e41"):
         assert commits == ["8a76a78e41"]
@@ -1530,6 +1764,24 @@ async def test_the_session_publishes_the_card_its_tests_run_on_and_every_instruc
             assert [spec.card for spec in specs] == [MI355X_CARD]
 
     assert "call themselves" not in caplog.text, "the GPU type is the card's own label"
+
+
+@pytest.mark.parametrize("declared", [DECLARED, DeclaredHardware()], ids=["declared", "nothing declared"])
+async def test_every_instruction_sheet_carries_the_gpu_settings_the_session_declares(
+    declared: DeclaredHardware, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    specs: list[SpecContext] = []
+    build = local_hosted.build_local_toolbox
+
+    def signed(*args: object, **options: object) -> LocalHostedToolbox:
+        specs.append(args[-1])
+        return build(*args, **options)
+
+    monkeypatch.setattr(local_hosted, "build_local_toolbox", signed)
+    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
+
+    async with _peers(tmp_path, monkeypatch, replace(WORKLOAD, declared=declared)):
+        assert [spec.declared for spec in specs] == [declared]
 
 
 async def test_a_gpu_type_other_than_the_cards_own_label_stays_the_sessions_and_both_are_said(
@@ -1831,6 +2083,18 @@ async def test_an_agentx_session_s_specialists_are_told_its_objective(
         server=RoleServer(BASE),
     )
     assert objective.description in " ".join(setup.role.split())
+
+
+async def test_the_specialists_of_a_session_under_a_power_budget_are_told_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    budget = PowerBudget(2800.0, 750.0)
+    setup = _specialist_setup(tmp_path, monkeypatch, replace(WORKLOAD, power_budget=budget))
+
+    assert setup.role == role_prompt(
+        RoleWorkload(_specialist_role(WORKLOAD), power_budget=budget), references={}, server=RoleServer(BASE)
+    )
+    assert "at most 2800 W for its serving GPUs together and at most 750 W for each of them" in setup.role
 
 
 @pytest.mark.parametrize(("workload", "ttl"), [(WORKLOAD, "1h"), (AGENTX, None)])

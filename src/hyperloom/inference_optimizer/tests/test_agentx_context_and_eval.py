@@ -5,14 +5,10 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 from pathlib import Path
 
-import pytest
-
-from hyperloom.inference_optimizer.cli.launch_shape import _resolve_run_max_model_len
-from hyperloom.inference_optimizer.grid_server_args import (
+from hyperloom.launch.server_args import (
     WorkloadTokenWindow,
     inject_sglang_context_length,
 )
@@ -30,46 +26,12 @@ def _model_dir(tmp_path: Path, max_pos: int | None = _NATIVE) -> str:
     return str(d)
 
 
-def _args(model: str) -> argparse.Namespace:
-    return argparse.Namespace(max_model_len=None, isl=1024, osl=1024, model=model)
-
-
 def _clear(monkeypatch):
     monkeypatch.delenv("HYPERLOOM_BENCHMARK_CONFIG", raising=False)
     monkeypatch.delenv("MAX_MODEL_LEN", raising=False)
 
 
 # --- MAX_MODEL_LEN resolution -------------------------------------------------
-
-
-def test_max_model_len_synthetic_path_unchanged(tmp_path, monkeypatch):
-    """AgentX OFF keeps the ISL+OSL+headroom derivation exactly as before."""
-    _clear(monkeypatch)
-    val, src = _resolve_run_max_model_len(_args(_model_dir(tmp_path)))
-    assert (val, src) == (1024 + 1024 + 4096, "auto")
-
-
-def test_long_context_model_does_not_warn(native_benchmark, tmp_path, monkeypatch, capsys):
-    """A model that fits the corpus must stay quiet."""
-    _clear(monkeypatch)
-    monkeypatch.setenv("HYPERLOOM_BENCHMARK_CONFIG", str(native_benchmark))
-    _resolve_run_max_model_len(_args(_model_dir(tmp_path)))  # 262144 > peak
-    assert "below the replay corpus peak" not in capsys.readouterr().err
-
-
-def test_short_context_model_is_silent_on_the_synthetic_path(tmp_path, monkeypatch, capsys):
-    """The corpus does not exist off the AgentX path; warning there is noise."""
-    _clear(monkeypatch)
-    _resolve_run_max_model_len(_args(_model_dir(tmp_path, max_pos=4096)))
-    assert "below the replay corpus peak" not in capsys.readouterr().err
-
-
-def test_max_model_len_agentx_uses_native_context(native_benchmark, tmp_path, monkeypatch):
-    """AgentX ON resolves the model's own window instead of the synthetic shape."""
-    _clear(monkeypatch)
-    monkeypatch.setenv("HYPERLOOM_BENCHMARK_CONFIG", str(native_benchmark))
-    val, src = _resolve_run_max_model_len(_args(_model_dir(tmp_path)))
-    assert (val, src) == (_NATIVE, "native-context")
 
 
 def _dataset_session(tmp_path, monkeypatch, bound: bool) -> None:
@@ -82,40 +44,6 @@ def _dataset_session(tmp_path, monkeypatch, bound: bool) -> None:
     config = tmp_path / "benchmark.yaml"
     config.write_text(json.dumps({"benchmark": {"envs": {"DATASET_PATH": "/data/prompts.jsonl"}}}), encoding="utf-8")
     monkeypatch.setenv("HYPERLOOM_BENCHMARK_CONFIG", str(config))
-
-
-@pytest.mark.parametrize("bound", [False, True], ids=["exported", "bound-yaml"])
-def test_max_model_len_dataset_uses_native_context(tmp_path, monkeypatch, bound):
-    """A dataset's prompts carry their own lengths: one longer than ISL+OSL+headroom still fits the server."""
-    _dataset_session(tmp_path, monkeypatch, bound)
-    assert _resolve_run_max_model_len(_args(_model_dir(tmp_path))) == (_NATIVE, "native-context")
-
-
-def test_max_model_len_dataset_without_a_local_model_says_long_prompts_fail(tmp_path, monkeypatch, capsys):
-    _dataset_session(tmp_path, monkeypatch, bound=False)
-    val, src = _resolve_run_max_model_len(_args(_model_dir(tmp_path, max_pos=None)))
-    assert (val, src) == (1024 + 1024 + 4096, "auto")
-    assert "DATASET_PATH" in capsys.readouterr().err
-
-
-def test_max_model_len_operator_override_still_wins(native_benchmark, tmp_path, monkeypatch):
-    """An explicit ``$MAX_MODEL_LEN`` outranks the AgentX default."""
-    _clear(monkeypatch)
-    monkeypatch.setenv("HYPERLOOM_BENCHMARK_CONFIG", str(native_benchmark))
-    monkeypatch.setenv("MAX_MODEL_LEN", "131072")
-    val, src = _resolve_run_max_model_len(_args(_model_dir(tmp_path)))
-    assert (val, src) == (131072, "$MAX_MODEL_LEN")
-
-
-def test_max_model_len_agentx_falls_back_when_config_unreadable(native_benchmark, tmp_path, monkeypatch, capsys):
-    """An uncached model must not hard-fail -- but nothing re-resolves it later."""
-    _clear(monkeypatch)
-    monkeypatch.setenv("HYPERLOOM_BENCHMARK_CONFIG", str(native_benchmark))
-    val, src = _resolve_run_max_model_len(_args(_model_dir(tmp_path, max_pos=None)))
-    assert (val, src) == (1024 + 1024 + 4096, "auto")
-    err = capsys.readouterr().err
-    assert "planning estimate" in err
-    assert "below the replay corpus peak" not in err
 
 
 # --- sglang --context-length --------------------------------------------------
@@ -164,14 +92,3 @@ def test_sglang_context_non_sglang_untouched(native_benchmark, tmp_path, monkeyp
 
 
 # --- eval opt-out -------------------------------------------------------------
-
-
-def test_agentx_runs_its_own_eval_not_lmeval(native_benchmark, monkeypatch):
-    """AgentX eval is a post-hoc error-rate gate, not lm-eval."""
-    from hyperloom.inference_optimizer.cli import bootstrap
-
-    monkeypatch.delenv("HYPERLOOM_BENCHMARK_CONFIG", raising=False)
-    assert bootstrap._agentx_enabled() is False
-
-    monkeypatch.setenv("HYPERLOOM_BENCHMARK_CONFIG", str(native_benchmark))
-    assert bootstrap._agentx_enabled() is True

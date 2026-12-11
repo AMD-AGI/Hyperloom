@@ -1,4 +1,4 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Session paths, manifest, and single-optimizer lock."""
+"""Session paths, ledgers and resume admission."""
