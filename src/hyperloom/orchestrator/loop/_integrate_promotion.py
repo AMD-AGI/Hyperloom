@@ -17,7 +17,7 @@ from ..actions.executors.integrate._integrate_vocabulary import KEEP_STATUSES
 from ..delivery.change import window_record
 from ..launch_controls import LAUNCH_CONTROL_KEYS
 from ..measurement.integrate_performance import integrate_measurement_fields
-from ..measurement.runtime_findings import KEEP_REASON_CORRECTNESS_FIX
+from hyperloom.rounds.runtime_findings import KEEP_REASON_CORRECTNESS_FIX
 from ..state.task_registry import Task, confirmed_result
 from ._keep_patch_column import _is_patch_column_keep, _lever_for_keep, _source_layer_handles
 from ._promote_outcome import IntegrateRecoveryIncomplete, _PromoteOutcome

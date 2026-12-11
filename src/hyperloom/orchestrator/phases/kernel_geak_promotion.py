@@ -30,7 +30,7 @@ from hyperloom.inference_optimizer.breakdown.recorder.kernel_records import (
     GeakProduct,
     IntegrateVerdict,
 )
-from ..state.base_launch import session_runner_owned
+from hyperloom.launch.session_base import session_runner_owned
 from ..state.task_registry import Task
 from ..kernel.geak_config import (
     _geak_accepted_kernel_specs,

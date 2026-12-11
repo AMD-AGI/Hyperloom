@@ -61,9 +61,9 @@ from hyperloom.common.outside_facts import (
     ENV_RUN_EVAL,
     ENV_TP,
 )
-from hyperloom.inference_optimizer.framework_paths import KERNEL_LIBRARY_PACKAGES
-from hyperloom.inference_optimizer.framework_registry import extra_args_env, shipped_config_name
-from hyperloom.inference_optimizer.session.paths import asset_root
+from hyperloom.frameworks.framework_paths import KERNEL_LIBRARY_PACKAGES
+from hyperloom.frameworks.framework_registry import extra_args_env
+from hyperloom.rounds.shipped_configs import shipped_config
 from inference_suite.argv import (
     argv_flag_occurrences,
     canonical_flag_name,
@@ -368,7 +368,7 @@ def _server_env(point: _Point) -> dict[str, str]:
 def _shipped_profile_env(framework: Framework) -> dict[str, str]:
     """The server environment of ``framework``'s shipped profile configuration, which a fixed-sequence profile point is
     rendered from."""
-    path = asset_root() / "assets" / "configs" / shipped_config_name("profile", framework.value)
+    path = shipped_config("profile", framework.value)
     return _server_env(_point_of(_bench(yaml.safe_load(path.read_text(encoding=_UTF8))), 0.0, 0.0))
 
 

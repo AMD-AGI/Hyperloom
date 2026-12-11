@@ -14,7 +14,7 @@ from typing import Any
 from hyperloom_common.coerce import first_text
 from hyperloom.common.gain_math import gain_pct, gain_pct_or_zero, graded_gate_row
 from hyperloom.common.perf_metric import VERDICT_KEEP, GradedComparison, GradingAnchor
-from hyperloom.orchestrator.measurement.runtime_findings import KEEP_REASON_CORRECTNESS_FIX
+from hyperloom.rounds.runtime_findings import KEEP_REASON_CORRECTNESS_FIX
 
 from hyperloom.rounds.failure_evidence import FAILURE_ATTRIBUTION_ENVIRONMENT, classify_failure_attribution
 from ....state.shared_state import SharedState, resolve_anchor_with_drift, resolve_graded_comparison
@@ -261,7 +261,7 @@ class PerfGateMixin:
         if framework_root is None:
             return evidence
         try:
-            from ....enablement.runtime.adapters import get_adapter
+            from hyperloom.build_runtime.adapters import get_adapter
             from ....source_snapshot import MANIFEST_NAME, SourceLayer, snapshot_source_layer
             from ....delivery.checkout import checkout_of, realized_diff
 

@@ -146,7 +146,7 @@ class TestRunIsolatedProfileMerge:
 
         monkeypatch.setattr(tr, "run_subprocess", _fake_run)
         monkeypatch.setattr(tr, "with_task_timeout", lambda cmd, t=None: cmd)
-        monkeypatch.setattr(tr, "gpu_healthy", lambda gpu_ids: True)
+        monkeypatch.setattr(tr, "gpu_healthy", lambda: True)
         monkeypatch.setattr(tr, "_latest_candidate", lambda *a, **k: None)
 
         rc, out, err, cand = tr.run_isolated(
@@ -158,7 +158,7 @@ class TestRunIsolatedProfileMerge:
                 work_dir=tmp_path,
                 aiter_root=str(tmp_path),
             ),
-            tr.IsolationGuard(outer_timeout_s=60, gpu_ids="", blocklist=tr.FaultBlocklist(tmp_path / "bl.json", {})),
+            tr.IsolationGuard(outer_timeout_s=60, blocklist=tr.FaultBlocklist(tmp_path / "bl.json", {})),
         )
         assert rc == 0
         body = shared_profile.read_text(encoding="utf-8")

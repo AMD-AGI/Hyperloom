@@ -60,7 +60,7 @@ _ROOTS = (
     Path(hyperloom.__file__).parent / "sandbox",
     Path(hyperloom_multibranch.__file__).parent / "toolbox",
 )
-_PROFILES = Path(hyperloom.__file__).parent / "inference_optimizer" / "assets" / "configs"
+_PROFILES = Path(hyperloom.__file__).parent / "rounds" / "configs"
 #: The facts that are sentences or regular-expression source: found inside longer strings, not only as a whole string.
 #: (``ImportError`` and the ``hipError`` prefix are left out: Python code and other HIP tokens contain them.)
 _FRAGMENTS = frozenset(

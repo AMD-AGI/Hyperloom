@@ -13,7 +13,7 @@ import pytest
 
 from hyperloom.contracts.measurement import BuildCharge, BuildPayment
 from hyperloom.contracts.recipe import LaunchConfig, Recipe
-from hyperloom.inference_optimizer.session.base_launch import write_base_launch
+from hyperloom.launch.session_base import freeze_base
 from hyperloom.measure.pins import ImageSource
 from hyperloom.orchestrator.knowledge.remote_recipe.models import RemoteWriteResult
 from inference_suite import LaunchQuery, SourceSnapshot, resolve_base
@@ -38,6 +38,7 @@ from hyperloom_multibranch.blackboard.knowledge.breakdown import (
     CloseOutcome,
     SessionPlace,
     build_breakdown,
+    carry_conc_sweep,
     write_breakdown,
 )
 from hyperloom_multibranch.blackboard.knowledge.recipe_writeback import FinalRecipe
@@ -179,7 +180,7 @@ def test_the_metadata_reports_where_the_frozen_base_came_from_its_image_and_topo
     snapshot: BlackboardSnapshot, tmp_path: Path
 ) -> None:
     base = frozen_base_launch()
-    write_base_launch(tmp_path, base)
+    freeze_base(tmp_path, base)
     document = base.to_document()
 
     metadata = build_breakdown(snapshot, place=SessionPlace(toolbox_dir=tmp_path))["metadata"]
@@ -195,7 +196,7 @@ def test_no_frozen_base_gives_no_base_launch(snapshot: BlackboardSnapshot, tmp_p
 def test_a_base_that_fails_its_digest_check_is_logged_and_left_out(
     snapshot: BlackboardSnapshot, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    path = write_base_launch(tmp_path, frozen_base_launch())
+    path = freeze_base(tmp_path, frozen_base_launch()).path
     tampered = json.loads(path.read_text(encoding="utf-8"))
     tampered["digest"] = tampered["digest"][:-8] + "00000000"
     path.write_text(json.dumps(tampered), encoding="utf-8")
@@ -291,3 +292,49 @@ def test_the_breakdown_names_the_claw_session_of_the_exporting_leg_else_the_reco
     metadata = build_breakdown(snapshot, place=SessionPlace(claw_session_id="claw-first"))["metadata"]
 
     assert metadata["session"]["claw_session_id"] == named
+
+
+SWEEP = {"status": "in_progress", "concs": [4, 16], "baseline": {"points": [{"conc": 16}]}, "optimized": {"points": []}}
+
+
+def test_the_sweep_needs_a_breakdown_to_carry_its_report_in(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        carry_conc_sweep(tmp_path, SWEEP)
+
+    assert not (tmp_path / FILENAME).exists()
+
+
+def test_the_carried_sweep_keeps_the_rest_of_the_breakdown_and_its_layout(
+    snapshot: BlackboardSnapshot, tmp_path: Path
+) -> None:
+    breakdown = build_breakdown(snapshot)
+    path = write_breakdown(tmp_path, breakdown)
+
+    carry_conc_sweep(tmp_path, SWEEP)
+
+    rewritten = path.read_text(encoding="utf-8")
+    assert rewritten == write_breakdown(tmp_path / "expected", {**breakdown, "conc_sweep_summary": SWEEP}).read_text(
+        encoding="utf-8"
+    )
+
+
+def test_the_carried_section_holds_what_the_report_file_holds(tmp_path: Path) -> None:
+    """The report file is written with ``default=str``; so is the section, so a Path, a set or a tuple in the report
+    lands in both as the same value."""
+    (tmp_path / FILENAME).write_text("{}", encoding="utf-8")
+    report = {**SWEEP, "workspace": tmp_path / "runs", "tags": {"a"}, "concs": (4, 16)}
+
+    carry_conc_sweep(tmp_path, report)
+
+    on_file = json.loads(json.dumps(report, default=str))
+    assert json.loads((tmp_path / FILENAME).read_text(encoding="utf-8"))["conc_sweep_summary"] == on_file
+    assert on_file["concs"] == [4, 16]
+
+
+def test_a_breakdown_that_is_not_an_object_is_refused_and_left_alone(tmp_path: Path) -> None:
+    (tmp_path / FILENAME).write_text("[]", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="expected a JSON object"):
+        carry_conc_sweep(tmp_path, SWEEP)
+
+    assert (tmp_path / FILENAME).read_text(encoding="utf-8") == "[]"

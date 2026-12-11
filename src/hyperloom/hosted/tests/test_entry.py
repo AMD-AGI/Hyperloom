@@ -349,9 +349,9 @@ def test_a_missing_installer_ends_the_run_finally(run, monkeypatch):
     assert "install.sh" in _exit(run)["error"]
 
 
-def test_the_installer_the_entry_names_is_the_packaged_asset_beside_the_optimizer():
+def test_the_installer_the_entry_names_is_the_packaged_asset_of_the_host_setup_package():
     assert INSTALL_REAL.is_file()
-    assert INSTALL_REAL.parent.parts[-3:] == ("hyperloom", "inference_optimizer", "assets")
+    assert INSTALL_REAL.parent.parts[-3:] == ("hyperloom", "host_setup", "assets")
 
 
 def test_the_installer_installs_into_the_running_venv_and_the_command_finds_its_scripts(run, monkeypatch, tmp_path):

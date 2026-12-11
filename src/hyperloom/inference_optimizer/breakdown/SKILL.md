@@ -83,31 +83,6 @@ breakdown = build("/workspace/hyperloom")
 out_path = write_breakdown_json("/workspace/hyperloom")
 ```
 
-### CLI / offline (`hyperloom session breakdown`)
-
-```bash
-# Live session in this sandbox
-python -m hyperloom session breakdown
-
-# Historical session on a shared filesystem
-python -m hyperloom session breakdown \
-    --session-dir /shared/hyperloom-sessions/<user>/<sid>
-
-# Override output path (e.g. write to a staging area)
-python -m hyperloom session breakdown \
-    --session-dir <SD> --output /tmp/breakdown.json
-```
-
-### Bulk historical (operator)
-
-```bash
-for d in /shared/hyperloom-sessions/*/*; do
-    [ -d "$d" ] || continue
-    python -m hyperloom session breakdown \
-        --session-dir "$d" > /dev/null
-done
-```
-
 ## Field reference (what comes from where)
 
 The collector for each section reads only from the listed sources. All

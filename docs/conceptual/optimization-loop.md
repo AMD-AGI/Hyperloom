@@ -57,8 +57,10 @@ PRELUDE roots the session and measures its baseline:
    FINAL's reserve.
 
 A baseline that does not serve ends the session in PRELUDE
-(`prelude_baseline_failed`); PRELUDE repairs nothing. A resumed session runs no
-PRELUDE: it reads back what the first one recorded.
+(`prelude_baseline_failed`); PRELUDE repairs nothing. `hyperloom enablement`
+repairs such a combo before the session and hands its launch over (see
+[Repairing a combo first](../how-to/run-multibranch.md#repairing-a-combo-first-hyperloom-enablement)).
+A resumed session runs no PRELUDE: it reads back what the first one recorded.
 
 ## EXPLORE
 

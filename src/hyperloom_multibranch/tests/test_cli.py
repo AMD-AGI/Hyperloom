@@ -23,6 +23,7 @@ stops before the grant ends as ``hosted run`` does.
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import contextlib
 import errno
@@ -46,8 +47,7 @@ import pytest
 
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_ISL, DEFAULT_OSL
-from hyperloom.inference_optimizer.cli import base_launch as cli_base_launch
-from hyperloom.inference_optimizer.cli.base_launch import SessionLaunch
+from hyperloom.launch.resolve import SessionLaunch
 from hyperloom.common.preflight import model_catalog
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD
 from hyperloom_common import bwrap as bwrap_module
@@ -85,10 +85,10 @@ from hyperloom.measure.points import PointError
 from hyperloom.measure.long_context.staging import cache_root
 from hyperloom.measure.runner.cache_build import CacheBuildError
 from hyperloom.measure.stack_identity import StackIdentity
-from hyperloom.orchestrator.state.base_launch import frozen_base
-from hyperloom.orchestrator.state.shared_state import SharedState
+from hyperloom.launch.session_base import base_launch_path, frozen_base
 from hyperloom_multibranch import cli
 from hyperloom_multibranch import cli_options
+from hyperloom_multibranch import run_defaults
 from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom_multibranch.contracts.blackboard.records import BaselineRecord
@@ -201,16 +201,21 @@ MAIN_FLOW_RUNTIME = (
     "hyperloom.orchestrator.specialists.subprocess_",
     "hyperloom.orchestrator.specialists.runner",
     "hyperloom.orchestrator.kernel.patch_conflict_merge",
-    "hyperloom.inference_optimizer.cli",
 )
-#: The round library is main-flow runtime too, but for the two modules that say how a round is stopped and why.
+#: The round library is main-flow runtime too, but for the modules that say how a round is stopped and why and the
+#: server-log readers a specialist prompt takes its rule names from; none of them holds process state.
 ROUND_LIBRARY = "hyperloom.rounds."
-ROUND_STOP_MODULES = ("hyperloom.rounds.cancel_channel", "hyperloom.rounds.stop_attribution")
+ROUND_STATELESS_MODULES = (
+    "hyperloom.rounds.cancel_channel",
+    "hyperloom.rounds.stop_attribution",
+    "hyperloom.rounds.runtime_findings",
+    "hyperloom.rounds.aiter_shape_lookups",
+)
 IMPORT_PROBE = (
     "import sys, hyperloom_multibranch.cli, hyperloom_multibranch.scheduling.lifecycle, "
     "hyperloom_multibranch.scheduling.exports; "
     f"print([m for m in sys.modules if m.startswith({MAIN_FLOW_RUNTIME!r})"
-    f" or m.startswith({ROUND_LIBRARY!r}) and m not in {ROUND_STOP_MODULES!r}])"
+    f" or m.startswith({ROUND_LIBRARY!r}) and m not in {ROUND_STATELESS_MODULES!r}])"
 )
 
 
@@ -400,6 +405,47 @@ def test_a_resumed_scriptable_session_keeps_its_workload(tmp_path: Path) -> None
     manifest.write(tmp_path / "MB-manifest.json")
 
     assert read_manifest(tmp_path / "MB-manifest.json").settings.workload == settings.workload
+
+
+def test_a_scriptable_session_records_its_latency_budget_and_judges_every_test_on_it(tmp_path: Path) -> None:
+    settings = _settings("--max-latency-ms", "1200.5", workload=SCRIPTABLE_ARGS)
+    manifest = SessionManifest(
+        code_version=code_version(),
+        rule_pack=dict(rule_pack_identity()),
+        session_id="MB-x",
+        started_at=0.0,
+        deadline=3600.0,
+        settings=settings,
+        metric=settings.workload.metric,
+        policy_versions={},
+    )
+    manifest.write(tmp_path / "MB-manifest.json")
+
+    resumed = read_manifest(tmp_path / "MB-manifest.json").settings.workload
+    assert resumed.scriptable is not None and resumed.scriptable.latency_budget_ms == 1200.5
+    assert local_peers.workload_rule(resumed, None).latency_budget_ms == 1200.5
+    assert _settings(workload=SCRIPTABLE_ARGS).workload.scriptable.latency_budget_ms == 0.0
+
+
+@pytest.mark.parametrize("workload", [WORKLOAD_ARGS, AGENTX_ARGS], ids=["inferencex", "agentx"])
+def test_a_serving_workload_refuses_a_latency_budget(workload: list[str]) -> None:
+    with pytest.raises(ValueError, match="--max-latency-ms is taken by a scriptable workload only"):
+        _settings("--max-latency-ms", "250", workload=workload)
+
+
+@pytest.mark.parametrize("value", ["0", "-5", "nan", "inf", "fast"])
+def test_a_latency_budget_is_a_positive_number_of_milliseconds(value: str, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        cli_options.build_parser().parse_args(["run", *SCRIPTABLE_ARGS, "--max-latency-ms", value])
+
+    assert f"expected a positive number of milliseconds, got {value!r}" in capsys.readouterr().err
+
+
+def test_the_latency_budget_help_names_only_the_frameworks_a_scriptable_workload_runs() -> None:
+    (subcommands,) = (a for a in cli_options.build_parser()._actions if isinstance(a, argparse._SubParsersAction))
+    (budget,) = (a for a in subcommands.choices["run"]._actions if "--max-latency-ms" in a.option_strings)
+
+    assert budget.help.startswith("Scriptable frameworks (xdit) only.")
 
 
 def test_a_resumed_session_keeps_the_objective_its_manifest_recorded(tmp_path: Path) -> None:
@@ -1253,7 +1299,9 @@ def test_a_run_takes_what_the_shell_leaves_unset_from_the_checkouts_dotenv_and_t
     }
     captured = capsys.readouterr()
     assert captured.out == "", "stdout carries the session directory alone"
-    assert f"loaded 4 missing var(s) from {operator_env / '.env'}" in captured.err
+    names = "ANTHROPIC_API_KEY, GITHUB_TOKEN, KB_STORE_TOKEN, KB_STORE_URL"
+    assert f"loaded 4 missing var(s) from {operator_env / '.env'} (env wins): {names}\n" in captured.err
+    assert not any(value in captured.err for value in ("dotenv-key", "kb-token", "gh-token")), "names, never values"
 
 
 @pytest.mark.parametrize(
@@ -2426,6 +2474,20 @@ def test_a_run_over_a_session_tells_its_launcher_once_it_holds_the_session(
     assert json.loads(info_file.read_text(encoding="utf-8"))["pid"] == os.getpid()
 
 
+@pytest.mark.usefixtures("ready_environment")
+def test_a_conc_sweep_of_a_directory_no_multibranch_session_ran_in_is_refused_as_usage(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An optimize session's directory, for one: it has no session manifest, and the sweep says so in one line."""
+    (tmp_path / "state.json").write_text("{}", encoding="utf-8")
+
+    with pytest.raises(SystemExit) as refused:
+        cli.main(["conc-sweep", str(tmp_path)])
+
+    assert refused.value.code == cli.EXIT_USAGE
+    assert f"error: {tmp_path} is no multi-branch session that ran" in capsys.readouterr().err
+
+
 @pytest.mark.usefixtures("ready_environment", "agent_binaries")
 def test_a_conc_sweep_calls_no_llm_so_it_runs_without_llm_credentials(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2535,6 +2597,20 @@ def test_a_resume_takes_no_other_run_option(
     with pytest.raises(SystemExit):
         cli.main(["run", "--resume", str(layout.root), *beside])
     assert "; given: tp\n" in capsys.readouterr().err
+    assert agent_cli == []
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_resume_refuses_a_latency_budget_beside_the_one_its_session_recorded(
+    agent_cli: list[RunSettings], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    layout = _ended_before_final(tmp_path / "session")
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run", "--resume", str(layout.root), "--max-latency-ms", "900"])
+
+    assert exc.value.code == cli.EXIT_USAGE
+    assert "; given: max_latency_ms" in capsys.readouterr().err
     assert agent_cli == []
 
 
@@ -2656,7 +2732,7 @@ def test_a_run_given_only_the_model_takes_the_defaults_and_what_the_machine_chec
         asked.append(launch)
         return base_record(query=replace(base_record().query, tp=None), topology=Topology(tp=8, ep=8))
 
-    monkeypatch.setattr(cli_base_launch, "resolve_server_base", recipe)
+    monkeypatch.setattr(run_defaults, "resolve_server_base", recipe)
 
     with caplog.at_level(logging.INFO):
         assert cli.main(["run", "--model", "/models/Llama-3-8B"]) == 0
@@ -3864,12 +3940,12 @@ def test_a_restart_that_cannot_read_the_session_before_its_baseline_leaves_it_an
     damage: str,
 ) -> None:
     layout = _killed_in_prelude(tmp_path / "session")
-    state = SharedState.state_path(layout.toolbox)
+    state = base_launch_path(layout.toolbox)
     state.parent.mkdir(parents=True, exist_ok=True)
     state.write_text("{" if damage == "not-json" else "{}", encoding="utf-8")
     if (
         damage == "another-accounts"
-    ):  # the owner-only state.json another account of the group left, as the OS refuses it
+    ):  # the owner-only base_launch.json another account of the group left, as the OS refuses it
         reads = Path.read_text
 
         def refused(path: Path, *args: object, **kwargs: object) -> str:

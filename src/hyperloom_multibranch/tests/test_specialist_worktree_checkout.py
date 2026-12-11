@@ -10,7 +10,7 @@ import pytest
 
 from hyperloom.contracts.recipe import ComponentPatches, LaunchConfig, Recipe, RecipeDelta
 from hyperloom.hosted.mcp_server import ToolError
-from hyperloom.inference_optimizer.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV
+from hyperloom.frameworks.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom_multibranch.repo.git_repo import GitExperimentRepo
 from hyperloom_multibranch.specialist.tools import register_worktree_tools

@@ -13,6 +13,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -20,6 +21,28 @@ from hyperloom_common.gpu_card import SESSION_CARD_ENV, GpuCard
 
 MI355X_CARD = GpuCard("AMD Instinct MI355X", "75a3", "gfx950", 256, 294912, 8000.0, 2400)
 MI325X_CARD = GpuCard("AMD Instinct MI325X", "74a5", "gfx942", 304, 262128, 6144.0, 2100)
+
+
+#: The file of the frame :func:`pin_a_crashing_tree`'s log ends in, relative to the tree it pins.
+PINNED_CRASH_FILE = "engine/model_runner.py"
+
+
+def pin_a_crashing_tree(session_dir: Path, failure: str = "could not allocate 4096 bytes") -> str:
+    """Pin one source tree in the session's bring-up records and return a crash log whose frame is inside it.
+
+    Only a reader given those records names the frame by :data:`PINNED_CRASH_FILE`.
+    """
+    from hyperloom.bringup.trees import TreeIdentity, path_slug, write_trees
+    from hyperloom.inference_optimizer.session.session_paths import bringup_dir
+
+    root = "/opt/venv/lib/python3.10/site-packages/vllm"
+    write_trees([TreeIdentity(tree_id=path_slug(root), root=root)], bringup_dir(session_dir))
+    return (
+        "Traceback (most recent call last):\n"
+        f'  File "{root}/{PINNED_CRASH_FILE}", line 884, in load_model\n'
+        "    self._load()\n"
+        f"RuntimeError: {failure}\n"
+    )
 
 
 def publish_card(monkeypatch, card: GpuCard) -> GpuCard:

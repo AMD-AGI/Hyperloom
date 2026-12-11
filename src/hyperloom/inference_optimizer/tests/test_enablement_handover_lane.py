@@ -12,12 +12,13 @@ import pytest
 
 from hyperloom.inference_optimizer.session.session_binding import session_scope
 from hyperloom.rounds.accuracy_gate import ENABLEMENT_REVALIDATION_REASON
-from hyperloom.orchestrator.enablement.handover.writer import BASE_LAUNCH_FILE, handover_dir
+from hyperloom.bringup.launch import BASE_LAUNCH_FILE
+from hyperloom.orchestrator.enablement.handover.writer import handover_dir
 from hyperloom.orchestrator.enablement.tests._handover_session import baseline_run_dir
 from hyperloom.orchestrator.phases.machine_state import PHASE_ENABLEMENT
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.state.task_registry import Task
-from hyperloom.orchestrator.state.tests._session_base import freeze_session_base
+from hyperloom.launch.tests._session_base import freeze_session_base
 from inference_suite.contracts import BaseLaunch
 from inference_suite.contracts.launch import LaunchArg, LayerSource
 from hyperloom_common.jsonio import read_json_strict

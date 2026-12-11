@@ -72,7 +72,7 @@ class InferenceXShape:
     ``dataset`` names one, the prompts of that ``DATASET_PATH`` file, as given when the session started, answered to at
     most ``osl``. ``max_model_len`` is the context its servers are given and its accuracy evaluation runs in, settled
     when the session started as ``hyperloom optimize`` settles it
-    (:func:`~hyperloom.inference_optimizer.cli.launch_shape.resolve_run_max_model_len`); ``None`` in a manifest an
+    (:func:`~hyperloom.launch.context_length.resolve_run_max_model_len`); ``None`` in a manifest an
     earlier build wrote, whose servers took the benchmark configuration's."""
 
     isl: int
@@ -84,9 +84,11 @@ class InferenceXShape:
 @dataclass(frozen=True)
 class ScriptableShape:
     """What a scriptable workload's script (xDiT's) is asked for beside the model directory: ``model_name``, the name
-    the framework's own registry knows the model by (``XDIT_MODEL_NAME``)."""
+    the framework's own registry knows the model by (``XDIT_MODEL_NAME``); and ``latency_budget_ms``, the ceiling
+    ``--max-latency-ms`` puts on the mean end-to-end latency of every test it is judged on, 0 for none."""
 
     model_name: str
+    latency_budget_ms: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -148,6 +150,12 @@ class Workload:
         InferenceX or a scriptable workload."""
 
         return "agentx" if self.agentx else "synthetic"
+
+    @property
+    def latency_budget_ms(self) -> float:
+        """The ceiling ``--max-latency-ms`` puts on a scriptable workload's mean end-to-end latency, 0 for none."""
+
+        return self.scriptable.latency_budget_ms if self.scriptable is not None else 0.0
 
     @property
     def metric(self) -> str:

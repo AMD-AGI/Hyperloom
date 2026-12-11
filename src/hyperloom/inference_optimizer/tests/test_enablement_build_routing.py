@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import types as _types
 from pathlib import Path
 
@@ -13,13 +14,19 @@ import pytest
 
 from hyperloom_common.gpu_card import GpuCard
 from hyperloom.orchestrator.actions.executors.targeted_build_executor import TargetedBuildExecutor
-from hyperloom.orchestrator.enablement.runtime.build_actions import TargetedBuildAction, BuildResult, FrameworkRuntime
+from hyperloom.build_runtime.build_actions import TargetedBuildAction, BuildResult, FrameworkRuntime
 from hyperloom.orchestrator.loop.build_lifecycle import BuildLifecycleCollaborator
 from hyperloom.orchestrator.enablement.recipe.keep_probe import _linked_build_row
 from hyperloom.orchestrator.enablement.build import _repo_matches_targeted_build_component
 from hyperloom.orchestrator.state._shared_state.enablement_round import EnablementRound
 from hyperloom.orchestrator.enablement.params import EnablementParams
-from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD, publish_card
+from hyperloom.orchestrator.tests._fixtures import (
+    MI325X_CARD,
+    MI355X_CARD,
+    PINNED_CRASH_FILE,
+    pin_a_crashing_tree,
+    publish_card,
+)
 
 _R9700_CARD = GpuCard("AMD Radeon AI PRO R9700", "7551", "gfx1201", 64, 32624, 640.0, 2920)
 
@@ -90,6 +97,28 @@ async def test_escalate_enqueues_for_compiled_gap(coord, monkeypatch, card):
     action = TargetedBuildAction.from_state(queued[0].params)
     assert action.component == "aiter"
     assert action.gpu_arch == card.gfx
+
+
+@pytest.mark.asyncio
+async def test_an_escalation_with_no_recorded_observation_is_logged_under_the_digest_the_pinned_trees_give(
+    coord, monkeypatch, caplog
+):
+    from hyperloom.bringup import observe_bringup
+    from hyperloom.common.bringup import failure_digest
+    from hyperloom.inference_optimizer.session.session_paths import bringup_dir
+
+    publish_card(monkeypatch, MI355X_CARD)
+    coord.shared_state.framework = "vllm"
+    launch_log = pin_a_crashing_tree(coord.session_dir, "hipErrorNoBinaryForGpu: no kernel image is available")
+    against_the_pin = observe_bringup(
+        wrapper_stderr=launch_log, session_dir=coord.session_dir, records=bringup_dir(coord.session_dir)
+    )
+    assert against_the_pin.observation.terminal_frame.file_rel == PINNED_CRASH_FILE
+
+    with caplog.at_level(logging.INFO):
+        await coord.enablement_build.maybe_escalate_to_targeted_build(launch_log)
+
+    assert f"digest={failure_digest(against_the_pin.observation)[:12]} " in caplog.text
 
 
 @pytest.mark.asyncio

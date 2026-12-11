@@ -13,11 +13,13 @@ from typing import Any
 from hyperloom_common.coerce import to_float, to_str_list
 from hyperloom.common.model_paths import resolve_session_model_path
 from hyperloom.common.perf_metric import agentx_active, constraint_fields
-from hyperloom.inference_optimizer.grid_server_args import compose_server_args
+from hyperloom.launch.server_args import compose_server_args
 from hyperloom.rounds.workload.workload_envs import prepare_grid_benchmark_config
 
-from hyperloom.inference_optimizer.framework_registry import session_framework
-from ....bringup import write_boot_observation
+from hyperloom.frameworks.framework_registry import session_framework
+from hyperloom.bringup import write_boot_observation
+from hyperloom.inference_optimizer.session.session_paths import bringup_dir
+from ....state.workload_shape import session_workload_shape
 from hyperloom.rounds.accuracy_gate import (
     AccuracyReference,
     framework_run_eval_envs,
@@ -26,7 +28,7 @@ from hyperloom.rounds.accuracy_gate import (
     parse_eval_results,
     read_eval_probe,
 )
-from hyperloom.rounds.grid.grid_inputs import sanitize_script_name
+from ..grid._grid_inputs import sanitize_script_name
 from hyperloom.rounds.grid.grid_runner import (
     GridRecipe,
     GridStop,
@@ -170,8 +172,9 @@ class BenchStageMixin:
         Returns:
             str: The observation artifact's path, empty when there was no server log to classify.
         """
-        from ....bringup import observe_bringup
-        from ..benchmark_run.bringup import open_bringup_attempt, read_bringup_log
+        from hyperloom.bringup import observe_bringup
+        from hyperloom.bringup.log_reader import read_bringup_log
+        from ..benchmark_run.bringup import open_bringup_attempt
 
         server_log = str(bench.get("server_log_path") or "").strip()
         if not server_log:
@@ -182,10 +185,11 @@ class BenchStageMixin:
             server_log=read.text,
             wrapper_stderr=str(bench.get("error") or ""),
             session_dir=self.session_dir,
+            records=bringup_dir(self.session_dir),
         )
         return write_boot_observation(
             verdict.observation,
-            session_dir=self.session_dir,
+            records=bringup_dir(self.session_dir),
             output_dir=slot,
             attempt=open_bringup_attempt(slot),
         )
@@ -230,7 +234,7 @@ def _materialize_bench_config(
             args_mode=args_mode,
         ),
         target=target,
-        options=MaterializeOptions(out_name="integrate_patch.with_envs.yaml"),
+        options=MaterializeOptions(shape=session_workload_shape(), out_name="integrate_patch.with_envs.yaml"),
     )
 
 

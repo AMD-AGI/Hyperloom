@@ -229,7 +229,7 @@ facts:
     env: DEBUG_CLR_GRAPH_PACKET_CAPTURE
     value: "0"
     examples:
-      - "hyperloom/inference_optimizer/assets/configs/profile_sglang.yaml, profile_vllm.yaml and profile_atom.yaml: the profile launch's env block"
+      - "hyperloom/rounds/configs/profile_sglang.yaml, profile_vllm.yaml and profile_atom.yaml: the profile launch's env block"
 
   torch_symbolize_mode:
     kind: env_default
@@ -244,7 +244,7 @@ facts:
     env: TORCH_SYMBOLIZE_MODE
     value: dladdr
     examples:
-      - "hyperloom/inference_optimizer/assets/configs/profile_sglang.yaml: the profile launch's env block"
+      - "hyperloom/rounds/configs/profile_sglang.yaml: the profile launch's env block"
 
   torch_memory_snapshot_frame:
     kind: log_regex

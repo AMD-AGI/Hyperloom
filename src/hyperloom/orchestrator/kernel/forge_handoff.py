@@ -14,8 +14,9 @@ from hyperloom.common.env_safety import redact_secret_values
 from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom_common.io import WriteOptions, atomic_write_text
 from hyperloom.orchestrator.kernel.campaign_baseline import RepoBaseline
-from hyperloom.orchestrator.kernel.gemm_shape_coverage import parse_aiter_shape_lookups, traced_gemm_shapes
-from hyperloom.orchestrator.measurement.runtime_findings import (
+from hyperloom.orchestrator.kernel.gemm_shape_coverage import traced_gemm_shapes
+from hyperloom.rounds.aiter_shape_lookups import parse_aiter_shape_lookups
+from hyperloom.rounds.runtime_findings import (
     AITER_TUNED_MISS,
     load_runtime_findings,
     render_runtime_findings,

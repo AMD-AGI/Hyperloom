@@ -53,7 +53,7 @@ from hyperloom_multibranch.specialist.judging import NOTICE
 from hyperloom_multibranch.specialist.runtime import SessionStart, restart_notice
 
 if TYPE_CHECKING:
-    from hyperloom.orchestrator.state.base_launch import ServerBase
+    from hyperloom.launch.session_base import ServerBase
 
 #: Branch-log entries a launch prompt shows; the specialist reads further back with blackboard_branch_log.
 RECENT_ENTRIES = 20
@@ -538,8 +538,16 @@ _INFERENCEX_GRADING = _Grading(
 )
 
 
-def _scriptable_grading() -> _Grading:
-    """How a scriptable session is graded; the main flow's executors are imported here, not by the session's command."""
+#: What blocks a scriptable gain beside its image-quality gate when the session caps the latency (``--max-latency-ms``).
+_LATENCY_CAP = (
+    "; or a mean end-to-end latency over the session's cap of {cap:g} ms (latency_budget_exceeded), or none reported "
+    "(latency_unmeasured): either refuses a change, whatever it gains"
+)
+
+
+def _scriptable_grading(latency_budget_ms: float) -> _Grading:
+    """How a scriptable session is graded, ``latency_budget_ms`` its latency cap (0 for none); the main flow's
+    executors are imported here, not by the session's command."""
 
     from hyperloom.rounds.accuracy_gate import SCRIPTABLE_QUALITY_LIMITS
 
@@ -555,7 +563,8 @@ def _scriptable_grading() -> _Grading:
         "are options of the xDiT CLI, given after the script's own. A gain must clear the session's bar, set from the "
         "spread of the baseline measurements, and hold when it is measured again on another node;",
         blocked_by="the image-quality gate: the last image the run makes must stay within xDiT's tolerance of the "
-        f"session's reference image, the one the baseline made ({limits})",
+        f"session's reference image, the one the baseline made ({limits})"
+        + (_LATENCY_CAP.format(cap=latency_budget_ms) if latency_budget_ms else ""),
         trade_off="",
     )
 
@@ -621,17 +630,19 @@ _AGENTX_WAIT_SLOTS = (
 
 @dataclass(frozen=True)
 class RoleWorkload:
-    """What a session optimizes, as its specialists' role tells it: the workload in words, its kind, and the objective
-    an AgentX session is graded on (given for an AgentX session alone)."""
+    """What a session optimizes, as its specialists' role tells it: the workload in words, its kind, the objective
+    an AgentX session is graded on (given for an AgentX session alone), and a scriptable session's latency cap in ms
+    (0 for none)."""
 
     named: str
     kind: WorkloadKind = WorkloadKind.INFERENCEX
     objective: AgentXObjective | None = None
+    latency_budget_ms: float = 0.0
 
     @property
     def grading(self) -> _Grading:
         if self.kind is WorkloadKind.SCRIPTABLE:
-            return _scriptable_grading()
+            return _scriptable_grading(self.latency_budget_ms)
         if self.kind is WorkloadKind.AGENTX:
             assert self.objective is not None, "an AgentX session is graded on its objective"
             return _agentx_grading(self.objective)
@@ -986,7 +997,7 @@ def prompt_versions() -> dict[str, str]:
     checkout = (*checkout, _FIRST_IDEA_CHECKOUT, _UNPROFILED)
     discovery = (_CHECKOUT_CARRIED, _CHECKOUT_LOGS, *DISCOVERY_TEXTS)
     settings = (_DEV_SANDBOX, _NATIVE, *checkout, *discovery, _REFERENCES, _BASE, *_HOLDS.values(), *agentx)
-    settings += (*astuple(_scriptable_grading()), _SCRIPTABLE_LEVERS)
+    settings += (*astuple(_scriptable_grading(0.0)), _LATENCY_CAP, _SCRIPTABLE_LEVERS)
     texts = {
         "specialist_role": "\n".join((role, *settings)),
         "specialist_launch": "\n".join((*_LAUNCH, _LEASE_WAKE, _WAIT_WAKE)),

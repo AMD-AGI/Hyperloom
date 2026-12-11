@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.agents.framework.models import Candidate
-from hyperloom.inference_optimizer import framework_registry
+from hyperloom.frameworks import framework_registry
 from hyperloom_multibranch.toolbox.tools import InvalidRequest, JobStatus, ToolJobs, ToolRequest, UpstreamPrSearch
 from hyperloom_multibranch.toolbox.tools.tests.sinks import RecordingSink
 from hyperloom_multibranch.toolbox.tools.upstream_pr import Found, UpstreamSearch, build_search, search_github

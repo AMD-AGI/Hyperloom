@@ -14,10 +14,10 @@ import yaml
 
 from hyperloom_common.child_env import OPERATOR_EXTRA_ENV_VAR
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
-from hyperloom.inference_optimizer.framework_registry import server_args_env_name
+from hyperloom.frameworks.framework_registry import server_args_env_name
 from hyperloom.rounds.suite.config import scriptable_workload
 from hyperloom.rounds.workload import workload_envs as we
-from hyperloom.orchestrator.state.base_launch import ServerBase
+from hyperloom.launch.session_base import ServerBase
 from inference_suite.load.scriptable import script_path
 from inference_suite.recipe.defaults import default_table
 
@@ -321,7 +321,7 @@ def test_mimo_v2_attention_pin_is_not_suppressed_by_a_compound_backend_flag(monk
 
 
 def test_sparse_block_size_is_not_suppressed_by_a_json_key(monkeypatch):
-    monkeypatch.setattr(we, "_sparse_kv_block_size", lambda _model: 128)
+    monkeypatch.setattr(we, "sparse_kv_block_size", lambda _model: 128)
     bench = {
         "framework": "vllm",
         "envs": {"EXTRA_VLLM_ARGS": '--speculative-config {"method":"mtp","block_size":4}'},
@@ -331,7 +331,7 @@ def test_sparse_block_size_is_not_suppressed_by_a_json_key(monkeypatch):
 
 
 def test_sparse_block_size_keeps_an_operator_pin(monkeypatch):
-    monkeypatch.setattr(we, "_sparse_kv_block_size", lambda _model: 128)
+    monkeypatch.setattr(we, "sparse_kv_block_size", lambda _model: 128)
     bench = {"framework": "vllm", "envs": {"EXTRA_VLLM_ARGS": "--block_size=64"}}
     we._pin_model_launch_workarounds(bench, "/models/sparse")
     assert bench["envs"]["EXTRA_VLLM_ARGS"] == "--block_size=64"
@@ -474,7 +474,9 @@ def test_quality_ref_baseline_establishes(monkeypatch, tmp_path):
     clear_env(monkeypatch)
     monkeypatch.setenv("HYPERLOOM_QUALITY_REF", "/ref/q.png")
     src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={"HYPERLOOM_QUALITY_REF": ""})
-    bench = materialize(src, tmp_path / "out", options=we.MaterializeOptions(establish_quality_ref=True))
+    bench = materialize(
+        src, tmp_path / "out", options=we.MaterializeOptions(shape=we.WorkloadShape(), establish_quality_ref=True)
+    )
     assert bench["envs"]["HYPERLOOM_QUALITY_REF"] == ""
     assert bench["envs"]["HYPERLOOM_QUALITY_REF_WRITE"] == "/ref/q.png"
 
@@ -489,7 +491,9 @@ def test_custom_baseline_gets_no_xdit_only_envs(monkeypatch, tmp_path):
     clear_env(monkeypatch)
     monkeypatch.setenv("XDIT_MODEL_ROOT", "/models")
     src = write_config(tmp_path / "cfg.yaml", framework="custom", envs={})
-    bench = materialize(src, tmp_path / "out", options=we.MaterializeOptions(establish_quality_ref=True))
+    bench = materialize(
+        src, tmp_path / "out", options=we.MaterializeOptions(shape=we.WorkloadShape(), establish_quality_ref=True)
+    )
     for key in _XDIT_ONLY_ENVS:
         assert key not in bench["envs"], f"{key} leaked into a custom baseline"
 
@@ -499,7 +503,9 @@ def test_xdit_baseline_still_gets_xdit_only_envs(monkeypatch, tmp_path):
     clear_env(monkeypatch)
     monkeypatch.setenv("XDIT_MODEL_ROOT", "/models")
     src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={})
-    bench = materialize(src, tmp_path / "out", options=we.MaterializeOptions(establish_quality_ref=True))
+    bench = materialize(
+        src, tmp_path / "out", options=we.MaterializeOptions(shape=we.WorkloadShape(), establish_quality_ref=True)
+    )
     assert bench["envs"]["XDIT_MODEL_ROOT"] == "/models"
     assert bench["envs"]["XDIT_ATTENTION_BACKEND"] == "aiter"
 
@@ -520,7 +526,9 @@ def test_quality_ref_baseline_write_env_override(monkeypatch, tmp_path):
     monkeypatch.setenv("HYPERLOOM_QUALITY_REF", "/ref/q.png")
     monkeypatch.setenv("HYPERLOOM_QUALITY_REF_WRITE", "/ref/write.png")
     src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={"HYPERLOOM_QUALITY_REF": ""})
-    bench = materialize(src, tmp_path / "out", options=we.MaterializeOptions(establish_quality_ref=True))
+    bench = materialize(
+        src, tmp_path / "out", options=we.MaterializeOptions(shape=we.WorkloadShape(), establish_quality_ref=True)
+    )
     assert bench["envs"]["HYPERLOOM_QUALITY_REF_WRITE"] == "/ref/write.png"
 
 
@@ -564,7 +572,9 @@ def test_quality_ref_zero_config_baseline_writes_session_ref(monkeypatch, tmp_pa
     sess = tmp_path / "sess"
     monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(sess))
     src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={})
-    bench = materialize(src, tmp_path / "out", options=we.MaterializeOptions(establish_quality_ref=True))
+    bench = materialize(
+        src, tmp_path / "out", options=we.MaterializeOptions(shape=we.WorkloadShape(), establish_quality_ref=True)
+    )
     expected = str(sess / "storage" / "quality_ref" / "baseline.png")
     assert bench["envs"]["HYPERLOOM_QUALITY_REF"] == ""
     assert bench["envs"]["HYPERLOOM_QUALITY_REF_WRITE"] == expected
@@ -586,7 +596,9 @@ def test_quality_ref_baseline_write_path_reaches_the_xdit_script(monkeypatch, tm
     clear_env(monkeypatch)
     monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(tmp_path / "sess"))
     src = write_config(tmp_path / "cfg.yaml", framework="xdit", envs={})
-    bench = materialize(src, tmp_path / "out", options=we.MaterializeOptions(establish_quality_ref=True))
+    bench = materialize(
+        src, tmp_path / "out", options=we.MaterializeOptions(shape=we.WorkloadShape(), establish_quality_ref=True)
+    )
     workload = scriptable_workload(bench, bench["envs"])
     assert workload.quality_reference is None
     bin_dir = tmp_path / "bin"
@@ -681,6 +693,7 @@ def test_an_unknown_model_type_is_not_assumed_to_be_a_tokenizer_mode(tmp_path):
 def test_a_session_point_runs_at_the_shape_the_session_recorded(monkeypatch, tmp_path):
     """The session's state is the shape's owner: an export of the same names left in the shell does not reach it."""
     from hyperloom.orchestrator.state.shared_state import SharedState
+    from hyperloom.orchestrator.state.workload_shape import session_workload_shape
 
     clear_env(monkeypatch)
     session = tmp_path / "session"
@@ -692,7 +705,11 @@ def test_a_session_point_runs_at_the_shape_the_session_recorded(monkeypatch, tmp
     for name, value in (("TP", "8"), ("CONC", "999"), ("ISL", "1"), ("MAX_MODEL_LEN", "2"), ("PRECISION", "fp4")):
         monkeypatch.setenv(name, value)
 
-    bench = materialize(write_config(tmp_path / "cfg.yaml", envs={"CONC": 64}), tmp_path / "out")
+    bench = materialize(
+        write_config(tmp_path / "cfg.yaml", envs={"CONC": 64}),
+        tmp_path / "out",
+        options=we.MaterializeOptions(shape=session_workload_shape()),
+    )
 
     assert {key: bench["envs"][key] for key in ("TP", "CONC", "ISL", "OSL", "MAX_MODEL_LEN")} == {
         "TP": 2,

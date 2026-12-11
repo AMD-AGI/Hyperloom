@@ -100,7 +100,7 @@ class EnablementRevalidation(CoordinatorCollaborator):
             )
         )
         if enablement.active_runtime:
-            from .runtime.stack_actions import FrameworkRuntime
+            from hyperloom.build_runtime.stack_actions import FrameworkRuntime
 
             rt_override = FrameworkRuntime.from_state(enablement.active_runtime).to_runtime_override()
             if rt_override:

@@ -772,11 +772,8 @@ def test_shared_model_option_is_provider_neutral() -> None:
             model="provider-model",
             agent_backend="codex",
             agent_cli=None,
-            agent_timeout_sec=None,
-            agent_reasoning_effort=None,
             agent_sandbox_mode=None,
             agent_fallback_provider=None,
-            agent_precheck=None,
             agent_options=None,
         )
     )

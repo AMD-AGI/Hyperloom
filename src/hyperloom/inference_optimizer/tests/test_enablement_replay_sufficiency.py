@@ -10,7 +10,7 @@ import json
 import pytest
 
 from hyperloom.orchestrator.enablement.recipe.build_inputs import ambient_closure, build_input_record
-from hyperloom.orchestrator.enablement.recipe.credentials import (
+from hyperloom.bringup.credentials import (
     classify_credential_class,
     classify_credential_value,
     detect_credential_channels,
@@ -18,9 +18,9 @@ from hyperloom.orchestrator.enablement.recipe.credentials import (
     url_userinfo,
 )
 from hyperloom.common.url_userinfo import strip_url_userinfo
-from hyperloom.orchestrator.enablement.recipe.setup_ledger import SetupExecution, build_execution_row, command_digest
-from hyperloom.orchestrator.enablement.runtime import targeted_build
-from hyperloom.orchestrator.enablement.runtime.build_actions import TargetedBuildAction
+from hyperloom.bringup.setup_ledger import SetupExecution, build_execution_row, command_digest
+from hyperloom.build_runtime import targeted_build
+from hyperloom.build_runtime.build_actions import TargetedBuildAction
 
 NO_FS = "/nonexistent-probe-root"
 
@@ -60,7 +60,7 @@ def test_credentialed_command_is_sanitized_without_losing_its_digest(cmd):
 
 @pytest.mark.parametrize(
     ("component", "default_prefix", "default_jobs"),
-    [("aiter", "_AITER", 3), ("framework_ext", "_AITER", 3), ("sgl_kernel", "_SGLANG", 5), ("vllm_source", "_VLLM", 7)],
+    [("aiter", "AITER", 3), ("framework_ext", "AITER", 3), ("sgl_kernel", "SGLANG", 5), ("vllm_source", "VLLM", 7)],
 )
 @pytest.mark.parametrize("repo_url", ["", "   ", "https://example.com/override"])
 def test_build_inputs_follow_driver_defaults(monkeypatch, component, default_prefix, default_jobs, repo_url):
@@ -289,7 +289,7 @@ def test_framework_outside_the_marker_table_has_no_observable_binding(tmp_path):
 
 
 def test_provision_result_carries_the_resolved_identity_fields():
-    from hyperloom.orchestrator.enablement.runtime.stack_actions import ProvisionResult
+    from hyperloom.build_runtime.stack_actions import ProvisionResult
 
     state = ProvisionResult(
         ok=True,
@@ -301,7 +301,7 @@ def test_provision_result_carries_the_resolved_identity_fields():
 
 
 def test_resolved_clone_ref_reads_the_commit_the_clone_landed_on():
-    from hyperloom.orchestrator.enablement.runtime.adapters import _resolved_clone_ref
+    from hyperloom.build_runtime.adapters import _resolved_clone_ref
 
     class _Completed:
         returncode = 0
@@ -311,7 +311,7 @@ def test_resolved_clone_ref_reads_the_commit_the_clone_landed_on():
 
 
 def test_resolved_packages_reports_version_and_record_digest():
-    from hyperloom.orchestrator.enablement.runtime.adapters import _resolved_packages
+    from hyperloom.build_runtime.adapters import _resolved_packages
 
     class _Completed:
         returncode = 0

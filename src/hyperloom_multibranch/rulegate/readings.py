@@ -10,6 +10,7 @@ import statistics
 from hyperloom.common.gain_math import ACCURACY_METRICS
 from hyperloom.common.perf_metric import (
     DECODE_SPEED_P50,
+    E2EL_MEAN_MS,
     GRADED_OUTPUT,
     GRADED_REQUESTS_TOTAL,
     GRADED_UNSERVED_REQUESTS,
@@ -35,6 +36,14 @@ def inferencex_reading(result: TestResult, concurrency: int) -> InferenceXReadin
 def unscored_reading(result: TestResult, concurrency: int) -> InferenceXReading:
     """The mean graded throughput of a test that ran no eval, with no score."""
     return _inferencex(result, _graded_throughput(result, concurrency), None)
+
+
+def graded_latency_ms(result: TestResult, concurrency: int) -> float | None:
+    """The mean end-to-end latency of the measure-phase rounds at ``concurrency``; ``None`` when one reports none."""
+    rounds = _graded(result, concurrency)
+    if any(E2EL_MEAN_MS not in r.metrics for r in rounds):
+        return None
+    return statistics.fmean(r.metrics[E2EL_MEAN_MS] for r in rounds)
 
 
 def dropped_requests(result: TestResult, concurrency: int) -> int:
@@ -136,6 +145,7 @@ __all__ = [
     "agentx_reading",
     "dropped_requests",
     "eval_score",
+    "graded_latency_ms",
     "inferencex_reading",
     "unscored_reading",
 ]

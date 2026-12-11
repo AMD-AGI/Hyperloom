@@ -13,7 +13,7 @@ import pytest
 from hyperloom.measure.runner.native.server_options import SERVER_OPTIONS_FILE
 from hyperloom.measure.runner.native.session_options import record_session_options, session_options
 from hyperloom.measure.tests.bundle_factory import base_launch
-from hyperloom.orchestrator.state.base_launch import freeze_base
+from hyperloom.launch.session_base import freeze_base
 from inference_suite import FrameworkProbeError
 
 _HELP = """\

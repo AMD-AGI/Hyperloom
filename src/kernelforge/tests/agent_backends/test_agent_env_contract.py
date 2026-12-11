@@ -133,12 +133,11 @@ def test_a_backend_switch_reads_the_new_provider_s_model(clean_env, monkeypatch)
     """Switching provider re-reads the pair; it never carries the old id over.
 
     ``make_supervisor_fn`` and ``make_agent_fn`` rebuild the runtime when the
-    caller names a backend other than the resolved one -- the supervisor's
-    ``--supervisor-backend`` defaults to ``codex`` on ``forge-rewrite``, so a
-    Claude implementer takes this branch on an ordinary run. The model variable
-    is per-provider, so the switch has to read it again: passing nothing ran
-    the new provider on the registry default, and passing the old provider's id
-    sent a Claude model to the OpenAI-protocol gateway.
+    caller names a backend other than the resolved one, as forge-loop's
+    ``--supervisor-backend`` does. The model variable is per-provider, so the
+    switch has to read it again: passing nothing ran the new provider on the
+    registry default, and passing the old provider's id sent a Claude model to
+    the OpenAI-protocol gateway.
     """
     from kernelforge.agent_backends.registry import resolve_agent_runtime
 

@@ -4,7 +4,7 @@
 """Shared workload-env materialization (single source of truth).
 
 This module is the single source of truth for rendering a point YAML at the
-session's workload shape, so the baseline and grid-runner paths render
+workload shape its caller names, so the baseline and grid-runner paths render
 identical YAML:
 
 * :func:`materialize_config_with_envs` — write a per-run YAML at that shape
@@ -59,26 +59,25 @@ from hyperloom.common.workload_defaults import (
     DEFAULT_ISL,
     DEFAULT_OSL,
 )
-from hyperloom.inference_optimizer.session.paths import asset_root
 from hyperloom.common.workspace import session_dir
-from hyperloom.inference_optimizer.framework_paths import ENV_FLYDSL_EXTRA_SOURCE_DIRS, flydsl_extra_source_dirs
-from hyperloom.inference_optimizer.grid_server_args import (
+from hyperloom.rounds.shipped_configs import shipped_config
+from hyperloom.frameworks.framework_paths import ENV_FLYDSL_EXTRA_SOURCE_DIRS, flydsl_extra_source_dirs
+from hyperloom.launch.server_args import (
     WorkloadTokenWindow,
     dedup_vllm_server_args,
     inject_sglang_attention_backend,
     inject_sglang_context_length,
     inject_sglang_watchdog_timeout,
 )
-from hyperloom.inference_optimizer.grid_server_args import merge_server_args
-from hyperloom.inference_optimizer.grid_server_args import remove_moe_runner_backend_arg
-from hyperloom.inference_optimizer.grid_server_args import validate_server_args_shell_safe
+from hyperloom.launch.server_args import merge_server_args
+from hyperloom.launch.server_args import remove_moe_runner_backend_arg
+from hyperloom.launch.server_args import validate_server_args_shell_safe
 from inference_suite.argv import compact_json_server_args, remove_server_args
 from inference_suite import read_prompts
-from hyperloom.inference_optimizer import framework_registry
-from hyperloom.inference_optimizer.framework_registry import server_args_env_name
-from hyperloom.orchestrator.state.base_launch import ServerBase, session_cards, session_server_base
+from hyperloom.frameworks import framework_registry
+from hyperloom.frameworks.framework_registry import server_args_env_name
+from hyperloom.launch.session_base import ServerBase, session_cards, session_server_base
 from hyperloom.rounds.failure_evidence import YAML_BUILD_ERROR
-from hyperloom.orchestrator.state.shared_state import SharedState
 from ..gpu.gpu_pin import pin_rocr_visible_devices
 from ..serving.server_argv import (
     NO_TRUST_REMOTE_CODE_FLAGS,
@@ -96,10 +95,10 @@ from .framework_runtime import (
     _sync_repo_aliases,
     apply_scriptable_runtime_defaults,
 )
-from hyperloom.inference_optimizer.model_config_utils import (
-    _fp8_is_per_channel_per_token,
+from hyperloom.model_facts.model_config_utils import (
+    fp8_is_per_channel_per_token,
     load_model_config_dict,
-    _sparse_kv_block_size,
+    sparse_kv_block_size,
 )
 
 log = logging.getLogger(__name__)
@@ -211,24 +210,14 @@ class PromptDatasetError(ValueError):
 
 
 def default_baseline_config() -> Path:
-    """Resolve the shipped point YAML for the session's framework (``$FRAMEWORK``).
-
-    Resolved at call time so ``$INFERENCE_OPTIMIZER_ASSET_ROOT`` is honoured.
-
-    Returns:
-        Path: The shipped point YAML config path for the resolved framework.
-    """
+    """The point YAML the operator named (``benchmark_config_path``), else the shipped baseline of the session's
+    framework (``$FRAMEWORK``)."""
     from hyperloom.common.benchmark_config import benchmark_config_path
 
     source = benchmark_config_path()
     if source is not None:
         return source
-    return (
-        asset_root()
-        / "assets"
-        / "configs"
-        / framework_registry.shipped_config_name("baseline", framework_registry.session_framework())
-    )
+    return shipped_config("baseline", framework_registry.session_framework())
 
 
 def _finalize_framework_server_args(bench: dict[str, Any], window: _RequestWindow) -> None:
@@ -316,7 +305,7 @@ def _refuse_framework_script_mismatch(bench: dict[str, Any]) -> None:
     # custom/non-prefixed scripts are not falsely rejected.
     _script = str(bench.get("benchmark_script") or "").lower()
     _fw = str(bench.get("framework") or "").lower()
-    from hyperloom.inference_optimizer import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     _known_fw = framework_registry.names()
     if _script and _fw in _known_fw:
@@ -398,7 +387,7 @@ def _sent_dataset(bench: Mapping[str, Any]) -> str:
 
 
 def _shape_request_window(bench: dict[str, Any], profile_osl: int) -> _RequestWindow:
-    from hyperloom.inference_optimizer import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     envs = bench["envs"]
     # Last-resort fallbacks, resolved from the CLI workload defaults so the
@@ -457,7 +446,7 @@ def _seed_base_launch(bench: dict[str, Any], framework_env: str, base: ServerBas
     names is not seeded again, so a materialized config re-materialized carries the base once."""
     envs = bench["envs"]
     if base.args:
-        from hyperloom.inference_optimizer.grid_server_args import base_args_not_restated, compose_server_args
+        from hyperloom.launch.server_args import base_args_not_restated, compose_server_args
 
         yaml_args = str(envs.get(framework_env, ""))
         envs[framework_env] = compose_server_args(
@@ -644,7 +633,7 @@ def _pin_model_launch_workarounds(bench: dict[str, Any], model_path: str | None)
     # any duplicate last-wins anyway. Config unreadable (e.g. an uncached
     # hub-id) -> None -> no injection, prior behaviour preserved.
     if "vllm" in str(bench.get("framework") or "").lower():
-        if _sparse_bs := _sparse_kv_block_size(str(model_path or bench.get("model") or "")):
+        if _sparse_bs := sparse_kv_block_size(str(model_path or bench.get("model") or "")):
             add_server_arg_unless_pinned(
                 envs,
                 bench.get("framework"),
@@ -723,7 +712,7 @@ def _pin_runtime_build_envs(bench: dict[str, Any], model_path: str | None, flyds
         and str(bench.get("precision") or "").strip().lower() == "fp8"
         and card is not None
         and card.gfx == "gfx942"
-        and _fp8_is_per_channel_per_token(str(model_path or os.environ.get("MODEL_PATH", "")))
+        and fp8_is_per_channel_per_token(str(model_path or os.environ.get("MODEL_PATH", "")))
     ):
         envs.setdefault("SGLANG_USE_AITER_FP8_PER_TOKEN", "1")
 
@@ -849,42 +838,26 @@ class WorkloadShape:
         values = (self.conc, self.isl, self.osl, self.max_model_len, self.tp, self.ep)
         return {name: value for name, value in zip(self.ENVS, values, strict=True) if value > 0}
 
-    @classmethod
-    def of_session(cls, session: Path) -> WorkloadShape:
-        """The shape the session at ``session`` recorded."""
-        state = SharedState.load_or_init(session)
-        return cls(
-            state.tp,
-            state.ep,
-            state.conc,
-            state.isl,
-            state.osl,
-            state.max_model_len,
-            state.precision,
-            state.profile_osl,
-            state.benchmark_mode,
-        )
-
 
 @dataclass(frozen=True)
 class MaterializeOptions:
     """Per-run choices for a materialized config beyond its launch layer and target.
 
-    ``server_base`` is the frozen base a launch is seeded with and ``shape`` the shape it runs at; ``None`` reads the
-    current session's, and a renderer outside a session (the multibranch toolbox) names its own and reads no session
-    state, whose directory is then the workspace root and its ``state.json`` another run's: its point runs on that
-    base, on its TP's cards. ``quality_ref`` is the image a scriptable point's quality gate compares with, or writes
-    when it establishes it; ``None`` reads it from the process environment, else derives it below the current
-    session's directory.
+    ``shape`` is the shape the point runs at. ``server_base`` is the frozen base a launch is seeded with; ``None``
+    reads the current session's, and a renderer outside a session (the multibranch toolbox) names its own, since the
+    session directory is then the workspace root and its base another run's: its point runs on that base, on its
+    TP's cards. ``quality_ref`` is the image a scriptable point's quality gate compares with, or writes when it
+    establishes it; ``None`` reads it from the process environment, else derives it below the current session's
+    directory.
     """
 
+    shape: WorkloadShape
     out_name: str = "baseline_config.with_envs.yaml"
     establish_quality_ref: bool = False
     quality_ref: str | None = None
     flydsl_source_dirs: bool = False
     grading: Mapping[str, Any] | None = None
     server_base: ServerBase | None = None
-    shape: WorkloadShape | None = None
 
 
 def prepare_grid_benchmark_config(
@@ -893,7 +866,7 @@ def prepare_grid_benchmark_config(
     *,
     launch: LaunchLayer = LaunchLayer(),
     target: BenchmarkTarget = BenchmarkTarget(),
-    options: MaterializeOptions = MaterializeOptions(),
+    options: MaterializeOptions,
 ) -> Path:
     """Keep the verified native baseline intact until the grid composes its candidate.
 
@@ -916,7 +889,7 @@ def materialize_benchmark_config(
     *,
     launch: LaunchLayer = LaunchLayer(),
     target: BenchmarkTarget = BenchmarkTarget(),
-    options: MaterializeOptions = MaterializeOptions(),
+    options: MaterializeOptions,
 ) -> Path:
     """Resolve the workload owner before applying server candidate changes."""
     import yaml
@@ -977,11 +950,11 @@ def materialize_config_with_envs(
     *,
     launch: LaunchLayer = LaunchLayer(),
     target: BenchmarkTarget = BenchmarkTarget(),
-    options: MaterializeOptions = MaterializeOptions(),
+    options: MaterializeOptions,
 ) -> Path:
     """Render a per-run point YAML with caller-provided overrides.
 
-    The shape (``options.shape``, else the session's) wins over the YAML defaults, a point's own
+    The shape (``options.shape``) wins over the YAML defaults, a point's own
     ``ROCR_VISIBLE_DEVICES`` over the process's (see :func:`pin_rocr_visible_devices`), and the body is the order the
     phases run
     in: what the run launches, the request shape it serves, the server arguments composed
@@ -1000,7 +973,7 @@ def materialize_config_with_envs(
     with config_path.open(encoding="utf-8") as f:
         cfg = yaml.safe_load(f) or {}
     bench = cfg.setdefault("benchmark", {})
-    shape = WorkloadShape.of_session(session_dir()) if options.shape is None else options.shape
+    shape = options.shape
     _pin_benchmark_target(bench, target, shape)
     agentx_run = is_agentx_mode(shape.benchmark_mode)
     envs = bench["envs"] = {k: v for k, v in (bench.get("envs") or {}).items() if agentx_run or k != "RUN_EVAL"}

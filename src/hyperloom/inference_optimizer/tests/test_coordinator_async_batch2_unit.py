@@ -1946,7 +1946,7 @@ async def test_warm_specialist_params_rich_context(coord: Coordinator, monkeypat
     from hyperloom.orchestrator.state._shared_state import render as render_mod
 
     monkeypatch.setattr(render_mod, "render_model_arch_compact", lambda a: "ARCH-NOTES")
-    from hyperloom.inference_optimizer import framework_paths as fp
+    from hyperloom.frameworks import framework_paths as fp
 
     monkeypatch.setattr(fp, "resolve_kernel_search_roots", lambda: ["/src/root"])
     monkeypatch.setattr(fp, "resolve_framework_tree", lambda framework: "/src/root/vllm/")

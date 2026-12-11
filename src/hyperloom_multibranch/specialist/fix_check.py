@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from hyperloom.common.perf_metric import LATENCY_VETO_REASONS
 from hyperloom.contracts.measurement import AttachmentRef, TestRequest
 from hyperloom.measure.compile import BlobError, BlobStore
 from hyperloom_multibranch.contracts.judgement import AccuracyVerdict, Judgement, Verdict
@@ -51,9 +52,10 @@ class FixCheck:
 
 def declares_fix(request: TestRequest, judgement: Judgement) -> bool:
     """Whether the candidate carries a case, or an attachment under the case's id, and its judgement is one a fix is
-    checked on."""
+    checked on: none the session's latency budget refused, which binds a fix's commit or fork as it binds any other."""
     declared = any(attachment.id == FIX_CASE_ID for attachment in request.attachments)
-    return declared and judgement.verdict in CHECKED and judgement.accuracy is AccuracyVerdict.PASSED
+    vetoed = not LATENCY_VETO_REASONS.isdisjoint(judgement.refused_by)
+    return declared and not vetoed and judgement.verdict in CHECKED and judgement.accuracy is AccuracyVerdict.PASSED
 
 
 async def check_fix(

@@ -14,7 +14,7 @@ from typing import Any, cast
 import pytest
 
 import hyperloom
-from hyperloom.inference_optimizer import cli, experience_collect, experience_kb_service
+from hyperloom.inference_optimizer import experience_kb_service
 from hyperloom_kb import (
     ExperienceDeclaration,
     LocalService,
@@ -180,45 +180,6 @@ def test_ensure_without_restart_leaves_a_stale_service_serving_and_says_so(monke
     assert "left serving with other settings: it was started with other settings" in captured.err
 
 
-def test_a_launch_continues_when_the_service_cannot_serve(monkeypatch, caplog) -> None:
-    validated: list[bool] = []
-
-    def refuse() -> Any:
-        raise LocalServiceError("Experience service exited with status 1")
-
-    monkeypatch.setattr(experience_kb_service, "ensure_service", refuse)
-    monkeypatch.setattr(experience_collect, "validate_config", lambda: validated.append(True))
-
-    with caplog.at_level(logging.WARNING):
-        cli._start_experience_kb()
-
-    assert validated == [True]
-    assert "Experience writes are spooled" in caplog.text
-
-
-def test_a_launch_continues_when_the_workspace_names_a_service_without_its_token(monkeypatch, caplog) -> None:
-    monkeypatch.setenv("HYPERLOOM_KB_URL", f"http://127.0.0.1:{_free_port()}")
-    monkeypatch.delenv("HYPERLOOM_KB_TOKEN", raising=False)
-
-    with caplog.at_level(logging.WARNING):
-        cli._start_experience_kb()
-
-    assert "HYPERLOOM_KB_TOKEN must be configured" in caplog.text
-    assert "the run continues without them" in caplog.text
-
-
-def test_a_launch_continues_when_the_packaged_mapping_cannot_load(monkeypatch, caplog) -> None:
-    monkeypatch.setenv("HYPERLOOM_KB_URL", f"http://127.0.0.1:{_free_port()}")
-    monkeypatch.setenv("HYPERLOOM_KB_TOKEN", "local-token")
-    monkeypatch.setattr(experience_kb_service, "ensure_service", lambda: None)
-    monkeypatch.setattr(experience_collect, "MAPPING", "no-such-mapping")
-
-    with caplog.at_level(logging.WARNING):
-        cli._start_experience_kb()
-
-    assert "the run continues without them" in caplog.text
-
-
 def _set_up_workspace(monkeypatch: pytest.MonkeyPatch, workspace: Path) -> None:
     """Load what setup writes into ``workspace``'s .env, with its data under ``workspace`` and no planner gateway."""
 
@@ -306,13 +267,11 @@ def test_workspace_labels_restores_and_exclusions_act_on_the_schema_its_runs_wri
     assert "Experience KB exclude failed" in refused and "404" in refused
 
 
-def test_skills_describe_the_service_by_the_commands_and_variables_it_reads() -> None:
+def test_setup_skill_describes_the_service_by_the_commands_and_variables_it_reads() -> None:
     setup = (_PACKAGE / "skills/hyperloom-setup/SKILL.md").read_text(encoding="utf-8")
-    optimizer = (_PACKAGE / "inference_optimizer/SKILL.md").read_text(encoding="utf-8")
 
     for name in ("HYPERLOOM_KB_URL", "HYPERLOOM_KB_TOKEN", experience_kb_service.HOME_ENV):
         assert name in setup
-        assert name in optimizer
     # Every workspace gets its local service: setup generates its .env entries and starts it; nobody opts out.
     assert "hyperloom.inference_optimizer.experience_kb_service init-env" in setup
     assert "hyperloom.inference_optimizer.experience_kb_service ensure" in setup
@@ -320,18 +279,12 @@ def test_skills_describe_the_service_by_the_commands_and_variables_it_reads() ->
     assert "pip install your_package.whl --target ." in setup
     assert "hyperloom_kb-" not in setup
     assert "[kb]" not in setup
-    assert "experience_kb_injections" in optimizer
     # Labels, restores, and exclusions are the hyperloom-kb skill's commands, run through the workspace entry point.
     assert "hyperloom.inference_optimizer.experience_kb_service labels" in setup
-    assert "experience_kb_service restore <label_id>" in optimizer
-    for text in (setup, optimizer):
-        assert "`hyperloom-kb` skill" in " ".join(text.split())
-    for text in (setup, optimizer):
-        assert "HYPERLOOM_GLOBAL_KB" not in text
-        assert "HYPERLOOM_FLEET_KB" not in text
-        assert "HYPERLOOM_KB_ENABLE" not in text
-        assert "HYPERLOOM_KB_DECL" not in text
-        assert "Hyperloom-KB.git" not in text
-        assert "trust_state" not in text
-        assert "unverified" not in text
-        assert "slack" not in text.lower()
+    assert "`hyperloom-kb` skill" in " ".join(setup.split())
+    for retired in ("HYPERLOOM_GLOBAL_KB", "HYPERLOOM_FLEET_KB", "HYPERLOOM_KB_ENABLE", "HYPERLOOM_KB_DECL"):
+        assert retired not in setup
+    assert "Hyperloom-KB.git" not in setup
+    assert "trust_state" not in setup
+    assert "unverified" not in setup
+    assert "slack" not in setup.lower()

@@ -55,7 +55,7 @@ from .workspace_files import (
     write_heartbeat,
     write_specialist_done,
 )
-from hyperloom.inference_optimizer.framework_paths import (
+from hyperloom.frameworks.framework_paths import (
     FrameworkTree,
     framework_apply_tree,
     resolve_framework_tree,

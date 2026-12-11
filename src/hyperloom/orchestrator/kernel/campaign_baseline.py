@@ -20,7 +20,7 @@ caches, an operator's own notes -- are not part of any patch and have no busines
 in a commit this session created.
 
 The trees sealed are the ones the server imports, as its interpreter answered
-(:func:`~hyperloom.inference_optimizer.framework_paths.served_source_trees`). An
+(:func:`~hyperloom.frameworks.framework_paths.served_source_trees`). An
 installed package has no history of its own, so it is sealed into the session's
 snapshot of it -- the history its specialists branch off -- and the campaign
 rewrites a worktree of that commit; a validated patch deploys onto the package
@@ -46,7 +46,7 @@ from kernelforge.workflows.rewrite_controller import (
     untracked_paths,
 )
 from kernelforge.utils import acquire_repo_lock, release_repo_lock
-from hyperloom.inference_optimizer.framework_paths import head_import_roots, served_source_trees
+from hyperloom.frameworks.framework_paths import head_import_roots, served_source_trees
 from hyperloom.inference_optimizer.tree_snapshot import snapshot_repository, snapshot_tree
 
 from .served_imports import round_import_roots

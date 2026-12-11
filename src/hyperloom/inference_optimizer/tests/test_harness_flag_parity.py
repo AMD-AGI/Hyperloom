@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 
 from hyperloom.common.failure_signature import SERVE_FLAG
-from hyperloom.inference_optimizer.grid_server_args import (
+from hyperloom.launch.server_args import (
     HarnessFlagChangeError,
     harness_flag_change_reason,
     refuse_harness_flag_change,

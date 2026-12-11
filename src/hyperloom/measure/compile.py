@@ -89,7 +89,7 @@ from hyperloom.measure.jit.modules import (
 )
 from hyperloom.measure.framework.table_modules import named_table_modules
 from hyperloom.measure.framework.tables import AITER_VARIABLE_PREFIX
-from hyperloom.inference_optimizer.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV
+from hyperloom.frameworks.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV
 from hyperloom_common.tunableop import DEVICE_ORDINALS
 
 
@@ -586,6 +586,14 @@ def apply_component_stack(
     return tuple(roots)
 
 
+def root_directory(root: EnvRoot, locator: PackageLocator = locate_source) -> Path:
+    """The directory of the image the entries of the package root ``root`` lie over: its component's package, or,
+    for the root of another base, that base beside the package."""
+    component = root.id.removesuffix(_ROOT_SUFFIX[META_BASE])
+    package = locator(COMPONENT_LAYOUTS[component])
+    return package.path if component == root.id else image_aiter_meta(package.path)
+
+
 def _patched_config(entries: tuple[EnvEntry, ...], blobs: BlobStore) -> dict | None:
     """The module config the stack leaves, when it changes it; ``ValueError`` when it deletes or breaks it."""
     for entry in entries:
@@ -892,4 +900,5 @@ __all__ = [
     "locate_installed_package",
     "locate_source",
     "patch_targets",
+    "root_directory",
 ]

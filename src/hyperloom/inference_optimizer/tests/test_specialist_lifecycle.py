@@ -16,9 +16,6 @@ import pytest
 from hyperloom.orchestrator.knowledge.knowledge_plane import KnowledgePlane
 from hyperloom.orchestrator.policy.gate import SPECIALIST_FROM_AGENT_PREFIX
 from hyperloom.orchestrator.state.shared_state import SharedState
-from ._dispatch_helpers import pump_until_settled
-from .conftest import use_fake_specialist_cli
-from hyperloom.orchestrator.state.task_registry import TaskSpec
 
 
 @dataclass
@@ -283,91 +280,6 @@ async def test_build_specialist_round_entry_records_run_error_and_notes(coord):
     assert entry["status"] == "failed"
     assert entry["error"] == entry["run_error"] == "dispatch failed"
     assert entry["notes"] == ["n1", "2"]
-
-
-# 5. End-to-end: dispatcher exit hook bookkeeping
-@pytest.mark.asyncio
-async def test_dispatcher_hook_calls_bookkeeping_on_specialist_task(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    """End-to-end via the dispatcher exit hook: one specialist task lands the four bookkeeping mutations."""
-    import argparse
-
-    from hyperloom.inference_optimizer.cli.executors import _build_specialist_executor
-    from hyperloom.orchestrator.loop.coordinator import AdvisoryServices, Coordinator
-    from hyperloom.orchestrator.state.task_registry import Task
-    from hyperloom.orchestrator.tests.mock_backend import MockBackend as MockOrchBackend, MockTurn, ScriptedPlan
-
-    done_payload = _done_payload(
-        domain="serving_specialist",
-        proposals=[
-            {
-                "variant_name": "moe_exp_par",
-                "extra_server_args": "--expert-parallel-size 8",
-                "extra_envs": {},
-            },
-        ],
-    )
-    use_fake_specialist_cli(tmp_path, monkeypatch, behavior="done_only", payload=done_payload)
-    spec_args = argparse.Namespace(
-        claude_model="claude-3-5-sonnet-latest",
-        specialist_model=None,
-        research_lane_capacity=1,
-        specialist_mcp_config=None,
-    )
-    idle_plan = ScriptedPlan(turns=[MockTurn(intents=[])])
-    backends = {
-        "orchestration": MockOrchBackend(idle_plan),
-    }
-
-    session_dir = tmp_path / "session"
-    session_dir.mkdir()
-    coord = Coordinator(
-        session_dir=session_dir,
-        backends=backends,
-        advisory=AdvisoryServices(knowledge_plane=None),
-    )
-    coord.orch_prompt.set("orchestration", "SYSTEM PROMPT")
-    executor = _build_specialist_executor(
-        spec_args,
-        session_dir=session_dir,
-        knowledge_plane=None,
-    )
-    coord.sub.register_executor("specialist", executor)
-
-    # Enqueue directly through TaskRegistry to test the dispatcher hook, not the upstream intent flow.
-    task = Task(
-        task_id="t-e2e-1",
-        kind="specialist",
-        state="queued",
-        params={
-            "domain": "serving_specialist",
-            "framework": "sglang",
-            "gap_canonical_id": "gap.attention.fp8_kv",
-        },
-        idempotency_key="t-e2e-1",
-        requires_lanes=tuple(),
-    )
-    await coord.tasks.create_or_return_existing(
-        TaskSpec(
-            kind=task.kind,
-            params=task.params,
-            idempotency_key=task.idempotency_key,
-        ),
-    )
-    await coord.tick(n=1)
-    await pump_until_settled(coord.dispatcher)
-
-    assert len(coord.shared_state.specialist_rounds) == 1, (
-        "dispatcher hook should have triggered record_specialist_round"
-    )
-    row = coord.shared_state.specialist_rounds[0]
-    assert row["domain"] == "serving_specialist"
-    assert row["proposals_total"] == 1
-    workspace = session_dir / "runs" / "specialist"
-    assert workspace.exists()
-    assert any(workspace.iterdir()), "specialist workspace should be non-empty"
 
 
 # 8. SharedState.save failures around the specialist bookkeeping

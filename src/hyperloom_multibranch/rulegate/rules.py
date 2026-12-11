@@ -13,7 +13,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Protocol
 
-from hyperloom.common.perf_metric import GRADED_ERROR_RATE
+from hyperloom.common.perf_metric import GRADED_ERROR_RATE, latency_veto_reason
 from hyperloom.contracts.long_context import LONG_CONTEXT_COMPLETE, refuses
 from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest, TestResult
 from hyperloom.contracts.recipe import RecipeDelta
@@ -24,6 +24,7 @@ from hyperloom_multibranch.rulegate import agentx, inferencex
 from hyperloom_multibranch.rulegate.accuracy import agentx_accuracy_ok, inferencex_accuracy_ok
 from hyperloom_multibranch.rulegate.baseline import (
     read_inferencex_baseline,
+    require_baseline_latency,
     write_agentx_baseline,
     write_inferencex_baseline,
 )
@@ -32,6 +33,7 @@ from hyperloom_multibranch.rulegate.readings import (
     agentx_reading,
     dropped_requests,
     eval_score,
+    graded_latency_ms,
     inferencex_reading,
     unscored_reading,
 )
@@ -122,12 +124,26 @@ class InferenceXRule(Rule):
 @dataclass(frozen=True)
 class ScriptableRule(InferenceXRule):
     """The InferenceX rule over a server-less script's images per second, its image-quality gate the accuracy score (a
-    failed gate scores 0). The script sends no requests and holds no server, so no consistency check applies."""
+    failed gate scores 0). The script sends no requests and holds no server, so no consistency check applies.
 
+    ``latency_budget_ms`` is the session's ``--max-latency-ms``, 0 for none: a test whose mean end-to-end latency is
+    over it, or missing from a round, carries the veto as a defect whatever it gains, and root tests over it fail the
+    baseline.
+    """
+
+    latency_budget_ms: float = 0.0
     runs_consistency_checks = False
 
+    async def baseline(self, store: GateRecords, root_commit: str, records: Sequence[TestRecord]) -> BaselineRecord:
+        if self.latency_budget_ms:
+            require_baseline_latency(records, root_commit, self.concurrency, self.latency_budget_ms)
+        return await super().baseline(store, root_commit, records)
+
     def _candidate(self, record: TestRecord) -> inferencex.InferenceXReading:
-        return inferencex_reading(_result(record), self.concurrency)
+        result = _result(record)
+        reading = inferencex_reading(result, self.concurrency)
+        veto = latency_veto_reason(graded_latency_ms(result, self.concurrency), self.latency_budget_ms)
+        return replace(reading, latency_veto=veto)
 
 
 @dataclass(frozen=True)

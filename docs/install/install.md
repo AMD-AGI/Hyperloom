@@ -264,16 +264,16 @@ has been written in `docker` mode, the setup skill offers a model demo run
 and hands off to the matching demo skill. Choose a fixed preset or the advanced
 custom run:
 
-- [`3h`](../../examples/hyperloom-qwen3-8b-3h/SKILL.md): Qwen3-8B, short no-kernel run; best
-  for a first end-to-end check.
+- [`3h`](../../examples/hyperloom-qwen3-8b-3h/SKILL.md): Qwen3-8B, short run; best for a
+  first end-to-end check.
 - [`12h`](../../examples/hyperloom-qwen3-14b-fp8-12h/SKILL.md): Qwen3-14B-FP8, medium-length FP8 run.
 - [`custom advanced`](../../examples/hyperloom-custom-advanced/SKILL.md): user-selected
-  model, framework, TP/EP, concurrency, ISL/OSL, precision, budget, phase
-  toggles, and advanced CLI flags.
+  model, framework, TP/EP, concurrency, ISL/OSL, precision, budget, and advanced
+  `hyperloom run` flags.
 
 The preset demos reuse the values already in `.env`, so nothing needs to be
-re-entered. The custom advanced run also reuses setup values, then asks for
-workload and phase choices before launch.
+re-entered. The custom advanced run also reuses setup values, then asks for the
+workload choices before launch.
 
 ## Use a custom model
 
@@ -296,8 +296,8 @@ automatically retune tensor parallelism, concurrency, input/output lengths,
 precision, or the run budget. If the custom model is much larger, smaller, or
 uses a different architecture than the preset model, use
 [`custom advanced`](../../examples/hyperloom-custom-advanced/SKILL.md) to choose
-the model, framework, TP/EP, CONC, ISL/OSL, precision, budget and the other
-options of `hyperloom run` explicitly.
+the model, framework, TP/EP, CONC, ISL/OSL, precision, budget, and other
+`hyperloom run` flags explicitly.
 
 ## What to expect during a demo
 
@@ -307,16 +307,15 @@ launch.
 
 Before launch, expect a short plan that includes the resolved model path, run
 mode, framework, TP, concurrency, ISL/OSL, precision, run budget, and
-`USER_DATA_PATH`. After launch, expect the session's PID, session directory,
-launch-info JSON path and scheduler log path (`MB-logs/MB-scheduler.log`).
+`USER_DATA_PATH`. After launch, expect the session's PID, run log path
+(`MB-logs/MB-scheduler.log`), launch-info file path, session directory, and the
+initial health check result.
 
-During the run, the agent should report a concise status summary about every
-300 seconds. Useful fields include whether the process is still alive, the
-current phase, the branches open, the latest scheduling decisions from
-`MB-scheduling/MB-decisions.jsonl`, and the most relevant recent log lines. Once
-the session has closed, `MB-reports/MB-report.md` and `MB-report.json` say how it
-ended and which commit it chose. Secrets such as API keys, tokens, and custom
-headers must never be printed.
+On each status check during the run, the agent reports whether the process is
+still alive and the most relevant recent log lines. When the session ends, it
+reports the stop reason and the final selection from `MB-reports/MB-report.md`:
+the chosen commit and its gain over the baseline. Secrets such as API keys,
+tokens, and custom headers must never be printed.
 
 ## Troubleshooting
 
@@ -440,9 +439,7 @@ With that in place, open the repository root in the agent and paste a launch
 prompt, filling in your workload and configuration:
 
 ```text
-@src/hyperloom/skills/hyperloom-run/SKILL.md
-
-Optimize inference for this workload:
+Use the hyperloom-run skill (@src/hyperloom/skills/hyperloom-run/SKILL.md) to run this workload:
 - Model: /path/to/your/model
 - Framework: sglang
 - GPU: MI300X
@@ -453,8 +450,8 @@ Optimize inference for this workload:
 - Budget: 24 hours
 
 Requirements:
-1. Report the session ID, log path, PID, and initial health check result.
-2. Read persisted state on requested status checks; report completion or failure. Do not start a watchdog or automatic resume loop.
+1. Report the session directory, log path, PID, and initial health check result.
+2. When the session ends, report its stop reason and final selection.
 ```
 
 ### Docker (source)

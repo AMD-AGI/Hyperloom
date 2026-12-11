@@ -11,7 +11,7 @@ import os
 from hyperloom.common.agent_isolation import NONE, agent_isolation_report
 from hyperloom.common.outside_facts import kernel_knobs
 from hyperloom_common.gpu_card import session_gfx
-from hyperloom.inference_optimizer.framework_registry import native_component
+from hyperloom.frameworks.framework_registry import native_component
 from hyperloom.common.workspace import session_dir
 from hyperloom.inference_optimizer.session.session_paths import runs_root
 

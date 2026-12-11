@@ -26,7 +26,8 @@ from pathlib import Path
 from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom.common.perf_metric import agentx_enabled
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_EP, DEFAULT_ISL, DEFAULT_OSL, DEFAULT_TP
-from hyperloom.inference_optimizer.model_config_utils import detect_checkpoint_precision
+from hyperloom.launch.resolve import BaseLaunchUnresolved, resolve_server_base
+from hyperloom.model_facts.model_config_utils import detect_checkpoint_precision
 from hyperloom_common import gpu_card
 from hyperloom_common.env import EnvValueError
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
@@ -201,8 +202,6 @@ def _base_topology(args: argparse.Namespace, gpus: int) -> Topology:
     """The topology the session's base launch resolves to on ``gpus`` cards, as the session will freeze it
     (:func:`~hyperloom_multibranch.scheduling.session_base.freeze_session_base`), its source choosing what ``args``
     leaves open."""
-
-    from hyperloom.inference_optimizer.cli.base_launch import BaseLaunchUnresolved, resolve_server_base
 
     reference = args.reference_script
     launch = asked_launch(

@@ -12,7 +12,7 @@ import pytest
 import yaml
 
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
-from hyperloom.inference_optimizer.speculative_capability import (
+from hyperloom.launch.speculative import (
     CAPABILITY_UNSUPPORTED,
     DRAFT_LIMITS_KEY,
     DraftLimits,

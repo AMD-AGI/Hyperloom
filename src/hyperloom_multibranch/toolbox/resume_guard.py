@@ -149,7 +149,7 @@ def _environment_now(toolbox_dir: Path, node: str, cards: int) -> MeasurementEnv
     named."""
 
     from hyperloom.measure.pins import ImagePinError, active_image
-    from hyperloom.orchestrator.state.base_launch import BaseLaunchMismatch
+    from hyperloom.launch.session_base import BaseLaunchMismatch
     from inference_suite.contracts import BaseLaunchError
 
     try:
@@ -163,7 +163,7 @@ def _environment_now(toolbox_dir: Path, node: str, cards: int) -> MeasurementEnv
 
 
 def _base_launch_digest(toolbox_dir: Path) -> str:
-    from hyperloom.orchestrator.state.base_launch import frozen_base
+    from hyperloom.launch.session_base import frozen_base
 
     frozen = frozen_base(toolbox_dir)
     return "" if frozen is None else frozen.launch.digest()

@@ -31,6 +31,10 @@ it.
   no longer quantizes its model (run `hyperloom quantize` first) and has no kernel phase. It ends with
   `MB-reports/MB-report.json` and exit codes 0 to 3. See
   [Upgrade](reference/upgrade.md#required-hyperloom-optimize-is-removed-sessions-are-started-with-hyperloom-run).
+- **`hyperloom optimize` runs no concurrency sweep; `hyperloom run` does.** **Breaking:** `--enable-conc-sweep`,
+  `--no-enable-conc-sweep` and `--conc-sweep-concs` are unrecognized by `optimize`, and an optimize session writes no
+  `reports/conc_sweep_*` files, no `conc_sweep_summary` in its breakdown and no sweep keys in `final.json`. The
+  multi-branch sweep, its flags and its `MB-reports/` files are unchanged. See [Upgrade](reference/upgrade.md).
 - **A multi-branch breakdown says how the session ended, in the
   single-lineage shape.** `MB-reports/session_breakdown.json` gains
   `outcome`: `stop_reason`, `status`, `stage_reached` (the furthest of
@@ -57,6 +61,34 @@ it.
   completed, and found no workload or framework block to group sessions by. A
   second stop signal can still cut CLOSE short after the breakdown is written,
   so `MB-report.json` stays authoritative for how CLOSE ended.
+- **`hyperloom enablement` repairs a combo whose baseline does not serve, without an optimize session.** The new
+  command (`hyperloom-multibranch enablement`) measures the baseline once on this machine's cards and, when the
+  server does not serve or its answers fail the accuracy floor, repairs it one round at a time: one specialist
+  session per round, whose flags, environment variables, source patches, installs and whole files are tested and
+  kept when the combo serves or stops at a deeper failure. It leaves `<out>/handover/verdict.json` on every run and,
+  for an enabled combo, `base_launch.json` for `hyperloom run --reference-script` and the accepted patches by
+  component; it exits 0 only when the combo is enabled. Before, a combo could be repaired only inside a `hyperloom
+  optimize` session, and a multi-branch session whose baseline failed ended in PRELUDE with nothing to repair it.
+  The command opens no session breakdown and resumes nothing. See
+  [Repairing a combo first](how-to/run-multibranch.md#repairing-a-combo-first-hyperloom-enablement).
+- **`hyperloom enablement` installs another framework or dependency version, or a compiled build, and hands the
+  combo over with what rebuilds its environment.** A round may ask for a version (`needs_runtime`) or for a build
+  of aiter, sgl-kernel or vLLM (`needs_targeted_build`). The request is tried in a throwaway venv and, when it
+  resolves, builds and imports there, installed into the interpreter the server runs: a ref and a build as wheels,
+  a package at the version the trial resolved. The install is not undone: a round whose test then moves nothing
+  ends the run (`environment_changed`), and the container must be restarted. An enabled combo's handover names the
+  installs as `environment_closure` and holds `environment.json` and `rebuild.sh` with the built wheels, the whole
+  files and the patched files, so the environment can be made again after a restart; the script ends with a check
+  that exits non-zero when the environment is not the recorded one. Before, a combo that only another version or a
+  compiled build enables could be repaired only inside a `hyperloom optimize` session, which kept the runtime in a
+  venv no base launch record can name, so it could not be handed to a multi-branch session. The enablement mandate
+  carries the guidance for both requests again, for `hyperloom optimize --enablement` too; that an install is made
+  in place and is not undone is told to the command's specialist alone.
+- **A base launch measured after an in-place install is refused under a named image.** `hyperloom run` and
+  `hyperloom enablement` refuse to start on a record that names `environment_closure` while
+  `HYPERLOOM_ACTIVE_IMAGE_REF` or `HYPERLOOM_ACTIVE_IMAGE_DIGEST` is set: the image they name is no longer what the
+  environment holds, and the session's caches and RSI cases would be kept under it. Unset both to run under the
+  identity of the software stack.
 - **An enablement writes the repaired launch as a record `--reference-script` takes, and its kept patches by
   component.** A session whose enablement lane ends on a combo that boots writes
   `reports/enablement/handover/base_launch.json`, the launch its baseline was measured with, and
@@ -186,6 +218,12 @@ it.
   (`VLLM_VENV_ROOT` is not read for either). Forge and the targeted vLLM build take the ROCm root as native recipes do:
   first non-blank of `ROCM_HOME`, `CUDA_HOME`, `ROCM_PATH`, `HIP_PATH`, else `/opt/rocm`. `AITER_ROOT_DIR` keeps
   aiter's meaning (its build root) in the Forge GEMM tuner. See [Upgrade](reference/upgrade.md).
+- **`kernelforge forge-loop --bench-repeat` times the rounds it records.** **Breaking:** above 1, a measurement whose
+  driver does not print `bench_repeat: <n>` is refused (`REPEAT NOT CONFIRMED`); before, such a driver timed one round
+  and the record said `<n>`. The reference driver template and `dist_harness.py` now run the rounds and print the line,
+  as the aiter all-reduce and assembly examples do; the other packaged examples need `--bench-repeat 1`, as does a
+  driver prepared earlier unless it is given `--repeat`. A bench now gets 300 s per round instead of 300 s for all of
+  them. See [Upgrade](reference/upgrade.md).
 - **Multi-node readiness, logs and traces have fixed places.** The twelve `HYPERLOOM_MN_*` readiness settings are not
   read (`HYPERLOOM_MN_HEALTH_WAIT_S` still sets the overall wait); a profile round's torch traces go to
   `<workspace>/profile-traces/` (`HYPERLOOM_MN_PROFILE_TRACE_DIR` is not read, and a standalone `restart-server` gives
@@ -199,6 +237,15 @@ it.
   `INFERENCE_OPTIMIZER_STRICT_STOP_REASON` is removed: an unknown stop reason is recorded as `unknown` with a warning.
   `manifest.json` drops `graph_mode` and provenance `model_revision`, both always empty. See
   [Upgrade](reference/upgrade.md) for the full list.
+- **Command-line options nothing passed are removed.** **Breaking:** these fail with `No such option`:
+  `kernelforge forge-loop --agent-precheck` / `--no-agent-precheck`, `--agent-timeout-sec` and
+  `--agent-reasoning-effort`; `kernelforge forge-fuse --decode-steps`;
+  `kernelforge forge-rewrite-by-flydsl --supervisor-backend`; `kernelforge roofline-ceiling --agent-sandbox-mode`;
+  and `kernelforge gemm-tune run --kb-current-lib` and `--gpu-ids` (set `HIP_VISIBLE_DEVICES` instead).
+  `hyperloom quantize --model-id` and
+  `hyperloom-kb-serve --seed-jsonl` fail with `unrecognized arguments`. Each run does what it did without the option,
+  except that a `forge-rewrite-by-flydsl` OPTIMIZE campaign's supervisor now follows the active Agent profile instead
+  of being pinned to Codex. See [Upgrade](reference/upgrade.md).
 - **One knowledge-store configuration.** Hyperloom reads the store through KernelForge's `KnowledgeConfig`
   (`hyperloom.orchestrator.knowledge.config` is gone); a remote store without `KB_STORE_URL` / `KB_STORE_TOKEN` gets the
   same refusal, naming `GBRAIN_*`, everywhere. See [Upgrade](reference/upgrade.md).
@@ -745,6 +792,11 @@ it.
   `HF_TOKEN`, `ANTHROPIC_BASE_URL` or a proxy shows it in the log. It used to
   log a count only when its credentials preflight found a variable still
   empty.
+- **The preflight `.env` load names the variables it set.** `hyperloom optimize`
+  and `hyperloom-multibranch run` now print `Preflight: loaded N missing var(s)
+  from <.env> (env wins): A, B, C`, the names sorted as `install.sh` sorts them
+  and never their values. They printed only the count, so the log did not show
+  which variables a stale `.env` supplied.
 
 - **On gfx1100 (W7900), SGLang uses the gfx1201 default when no recipe serves
   the workload:** Triton attention, `--mem-fraction-static 0.9` and
@@ -870,6 +922,12 @@ it.
   `hyperloom.rounds.<module>` instead of
   `hyperloom.orchestrator.actions.executors._<module>`, and out-of-tree Python
   must import its modules from `hyperloom.rounds`. See
+  [Upgrade](reference/upgrade.md).
+- **`INFERENCE_OPTIMIZER_ASSET_ROOT` no longer selects the baseline and
+  profile configurations.** A round is rendered from the configurations the
+  package ships, now under `hyperloom/rounds/configs/`; pass a point of your
+  own with `--benchmark-config`. The build runtime is `hyperloom.build_runtime`
+  (was `hyperloom.orchestrator.enablement.runtime`). See
   [Upgrade](reference/upgrade.md).
 
 ## Hyperloom 1.2.1 release

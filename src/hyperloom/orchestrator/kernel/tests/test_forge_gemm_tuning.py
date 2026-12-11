@@ -91,7 +91,6 @@ def test_build_cmd_asserts_every_option_it_can_emit():
         "--skip-gpu-check",
         "--thorough",
         "--tokens",
-        "--kb-current-lib",
     }
     assert emitted <= declared, f"option(s) not declared here: {sorted(emitted - declared)}"
 

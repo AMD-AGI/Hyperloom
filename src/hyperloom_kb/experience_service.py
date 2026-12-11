@@ -446,19 +446,6 @@ class ExperienceHTTPService:
             raise MissingFiles(missing)
         return {"status": status, "experience_id": experience.id, "content_hash": content_hash}
 
-    def seed(self, path: Path) -> dict[str, int]:
-        counts = {InsertStatus.CREATED.value: 0, InsertStatus.UNCHANGED.value: 0}
-        with path.open(encoding="utf-8") as stream:
-            for line in stream:
-                if not line.strip():
-                    continue
-                value = json.loads(line)
-                if not isinstance(value, dict):
-                    raise HTTPServiceError("seed rows must be objects")
-                response = self.write(Experience.from_dict(value.get("experience", value)))
-                counts[str(response["status"])] += 1
-        return counts
-
     def _read_view(self, declaration: ExperienceDeclaration) -> _ReadView:
         """What reads of ``declaration``'s schema search, rebuilt whenever its records or state moved on."""
 

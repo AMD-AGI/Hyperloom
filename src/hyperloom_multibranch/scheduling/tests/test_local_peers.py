@@ -157,7 +157,7 @@ from hyperloom_multibranch.specialist.dev_sandbox import DEV_DIR, DevLeases
 from hyperloom_multibranch.specialist.remote_sandbox import RemoteAgentSandbox
 from hyperloom_multibranch.tests.fakes import RefusingCritic
 from hyperloom_multibranch.tests.staging_rig import verified_tool_cache
-from hyperloom.inference_optimizer.cli import base_launch as cli_base_launch
+from hyperloom.launch import resolve as launch_resolve
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR, ENV_USER_DATA_PATH
 from hyperloom.measure.farm import BASE_BINS_ENV
 from hyperloom.measure.runner import suite_publish
@@ -167,7 +167,7 @@ from hyperloom.measure.runner.suite_publish import SuitePublishError
 from hyperloom.measure.tests.bundle_factory import base_launch
 from hyperloom.orchestrator.specialists.launch_env import LaunchPlace, specialist_confinement
 from hyperloom.orchestrator.specialists.tests.test_model_dirs import shown
-from hyperloom.orchestrator.state.base_launch import ServerBase, freeze_base, frozen_base, server_base
+from hyperloom.launch.session_base import ServerBase, freeze_base, frozen_base, server_base
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD
 from hyperloom_common.proctree import REAP_MARK_ENV
 from inference_suite import SourceSnapshot
@@ -364,6 +364,13 @@ def test_the_specialists_are_told_an_agentx_workload_and_no_sequence_lengths() -
         "concurrency 16, mi355x"
     )
     assert "graded on total token throughput (total_token_throughput)," in _specialist_role(TOTAL_AGENTX)
+
+
+def test_a_workload_s_latency_budget_is_its_scriptable_shape_s_and_none_elsewhere() -> None:
+    capped = replace(XDIT, scriptable=replace(XDIT.scriptable, latency_budget_ms=1200.0))
+
+    assert capped.latency_budget_ms == 1200.0
+    assert XDIT.latency_budget_ms == WORKLOAD.latency_budget_ms == AGENTX.latency_budget_ms == 0.0
 
 
 def test_the_agents_spec_names_the_pack_the_session_gives_its_component_agents_and_none_by_default() -> None:
@@ -1241,7 +1248,7 @@ async def test_a_fresh_session_freezes_its_base_launch_in_the_toolbox_directory_
         queries.append(query)
         return SourceSnapshot(None, 1_793_000_000, user_file=user_file, unread=UnreadSource("InferenceX", "offline"))
 
-    monkeypatch.setattr(cli_base_launch, "fetch_sources", offline)
+    monkeypatch.setattr(launch_resolve, "fetch_sources", offline)
 
     async with _peers(tmp_path, monkeypatch, WORKLOAD, freeze=False) as built:
         frozen = frozen_base(built.layout.toolbox)
@@ -1259,7 +1266,7 @@ async def test_a_fresh_session_reads_inferencex_at_the_commit_its_setup_names(
         commits.append(inferencex_commit)
         return SourceSnapshot(None, 1_793_000_000, user_file=user_file, unread=UnreadSource("InferenceX", "offline"))
 
-    monkeypatch.setattr(cli_base_launch, "fetch_sources", offline)
+    monkeypatch.setattr(launch_resolve, "fetch_sources", offline)
 
     async with _peers(tmp_path, monkeypatch, WORKLOAD, freeze=False, inferencex_commit="8a76a78e41"):
         assert commits == ["8a76a78e41"]

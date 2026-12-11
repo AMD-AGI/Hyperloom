@@ -57,7 +57,7 @@ checkout another account can write:
 Shell environment variables always win over `.env`.
 `hyperloom run`, `hyperloom final-only`, every `hyperloom-multibranch` command
 but `hosted run` and `review`, and
-`src/hyperloom/inference_optimizer/assets/install.sh` honor this rule. A
+`src/hyperloom/host_setup/assets/install.sh` honor this rule. A
 session reads the `$KERNEL_AGENT_ENV` file `install.sh` writes when it is there
 and runs without it when it is not. It reads `$REPO_ROOT/.env`, else the `.env`
 of the checkout or `pip install --target` workspace it runs from. Do *not*
@@ -378,7 +378,7 @@ At preflight, the inference optimizer CLI:
 1. Confirm `OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL` and the matching
    API key are set and current.
 2. Re-run preflight:
-   `bash "$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh" --check-only`.
+   `bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh" --check-only`.
 3. Inspect `~/.claude/config.json` — `customApiUrl` must point at the
    resolved Anthropic-side upstream gateway.
 

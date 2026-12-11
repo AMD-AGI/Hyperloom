@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.orchestrator.bringup import trees
+from hyperloom.bringup import trees
 
 
 def _git(cwd: Path, *args: str) -> None:
