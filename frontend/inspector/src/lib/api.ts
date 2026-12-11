@@ -3,7 +3,7 @@
 
 // Typed client for the Inspector's HTTP API. Paths are relative, so the page also works behind a path prefix.
 
-import type { Artifact, ArtifactPayload, Clock, DiffPayload, Snapshot } from "./types";
+import type { Artifact, ArtifactPayload, Clock, DiffPayload, JudgeConversation, Snapshot } from "./types";
 
 export type Fetcher = typeof fetch;
 
@@ -43,14 +43,9 @@ export function fetchArtifact(path: string, opts: ArtifactQuery = {}, fetcher: F
 export const fetchDiff = (a: string, b: string, fetcher: Fetcher = fetch) =>
   call<DiffPayload>(fetcher, "api/diff", { a, b });
 
-/** A recorded LLM conversation, by call id or by specialist task and turn. */
-export type ConversationKey = { call_id: string } | { task_id: string; turn?: number | string };
-
-export function fetchConversation(key: ConversationKey, fetcher: Fetcher = fetch) {
-  const params: Record<string, string> = {};
-  for (const [k, v] of Object.entries(key)) params[k] = v == null ? "" : String(v);
-  return call<Record<string, unknown>>(fetcher, "api/conversation", params);
-}
+/** The prompt, reply and error of judge call *callId*, its number in the judge's log. */
+export const fetchConversation = (callId: number, fetcher: Fetcher = fetch) =>
+  call<JudgeConversation>(fetcher, "api/conversation", { call_id: String(callId) });
 
 export interface ReplayControl {
   t?: number;

@@ -2,12 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 import type { Edge, Node } from "@xyflow/svelte";
-import type { GraphNode } from "../types";
 import type { PairEdge } from "./edges";
 import type { LabelSpot } from "./layout";
+import type { RunNode } from "./nodes";
 
-export type AgentNodeType = Node<{ node: GraphNode; selected: boolean; faded: boolean }, "agent">;
-export type BusEdgeType = Edge<
-  { pair: PairEdge; recent: number; faded: boolean; path: string; label: LabelSpot | null },
-  "bus"
->;
+export type GraphNodeType = Node<{ node: RunNode; selected: boolean; faded: boolean }, "run">;
+export type GraphEdgeType = Edge<{ pair: PairEdge; faded: boolean; path: string; label: LabelSpot | null }, "run">;

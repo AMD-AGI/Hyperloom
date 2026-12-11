@@ -2,72 +2,56 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, it } from "vitest";
-import { emptyItems } from "../streams";
-import type { Artifact, StreamItem, Task, View } from "../types";
-import { commonDir, eventTask, nodeRelated, producerArtifacts, taskRelated } from "./related";
+import type { Artifact, Decision, View } from "../types";
+import { artifactsNaming, branchRelated, commonDir, decisionsNaming } from "./related";
 
-const task = (task_id: string, node: string) => ({ task_id, node, kind: "k", state: "s", health: "ok", label: node });
-const view = {
-  summary: { specialist_rounds: [{ task_id: "t1", domain: "static_recon_specialist" }, { task_id: "t2" }] },
-  tasks: [task("t1", "spec:static_recon"), task("t2", "exec:baseline")] as Task[],
-  graph: {
-    nodes: [],
-    edges: [
-      { source: "coordinator", target: "exec:baseline", label: "dispatch", count: 1 },
-      { source: "critic", target: "orchestration", label: "verdict", count: 2 },
-    ],
-  },
-} as unknown as View;
-const ev = (seq: number, extra: Record<string, unknown>): StreamItem => ({ _t: seq, seq, ...extra });
+const decision = (branch: string, detail: Record<string, unknown>): Decision => ({
+  _t: 0,
+  at: 0,
+  kind: "k",
+  reason: "",
+  branch,
+  detail,
+});
 
 describe("drawer relations", () => {
-  const streams = emptyItems();
-  const request = ev(1, { msg_id: "m1", topic: "request" });
-  const result = ev(3, { msg_id: "m3", topic: "delegated_result", payload: { task_id: "t1" } });
-  streams.event = [request, result];
-  streams.journal = [
-    { _t: 4, task_id: "t1" },
-    { _t: 5, task_id: "t2" },
-  ];
-  streams.llm_call = [
-    { _t: 6, task_id: "t1", turn: 1 },
-    { _t: 7, call_id: "c1" },
-  ];
+  const baseline = decision("integration", { request_ids: ["r1", "r2"] });
+  const fork = decision("b03", { from_branch: "b01", parent_commit: "c1" });
+  const other = decision("", { note: "r1 was slow" });
 
-  it("collects a task's events, round, journal entries and calls", () => {
-    const r = taskRelated("t1", view, streams);
-    expect(r.events).toEqual([result]);
-    expect(r.rounds).toHaveLength(1);
-    expect(r.journal).toEqual([streams.journal[0]]);
-    expect(r.calls).toEqual([streams.llm_call[0]]);
+  it("finds the decisions that name a test or a commit, not those that only mention it in text", () => {
+    expect(decisionsNaming([baseline, fork, other], "r1")).toEqual([baseline]);
+    expect(decisionsNaming([baseline, fork, other], "c1")).toEqual([fork]);
   });
 
-  it("links an event to the task its payload names", () => {
-    expect(eventTask(result, view)?.task_id).toBe("t1");
-    expect(eventTask(request, view)).toBeNull();
+  it("finds the files a branch or test names by a whole path segment", () => {
+    const art = (path: string) => ({ path, size: 1, mtime: 0, type: "log" }) as Artifact;
+    const list = [art("MB-toolbox/outputs/r1/attempt-1/x.log"), art("MB-toolbox/outputs/r10/x.log")];
+    expect(artifactsNaming(list, "r1")).toEqual([list[0]]);
   });
 
-  it("gives a node its traffic and tasks", () => {
-    const r = nodeRelated("exec:baseline", view);
-    expect(r.edges.map((e) => e.label)).toEqual(["dispatch"]);
-    expect(r.tasks.map((t) => t.task_id)).toEqual(["t2"]);
-  });
-
-  it("matches a producer's artifacts by node, or a task's by id", () => {
-    const art = (i: number, task_id: string | null): Artifact =>
-      ({ path: `f${i}`, size: 1, mtime: 0, type: "log", producer: "spec:static_recon", task_id }) as Artifact;
-    const list = Array.from({ length: 6 }, (_, i) => art(i, i % 2 ? "t1" : null));
-    expect(producerArtifacts(list, { node: "spec:static_recon" })).toHaveLength(6);
-    expect(producerArtifacts(list, { node: "critic" })).toEqual([]);
-    expect(producerArtifacts(list, { task: "t1" }).every((a) => a.task_id === "t1")).toBe(true);
+  it("gives a branch its tests, decisions, forks and merges, and commits", () => {
+    const view = {
+      tests: [{ branch: "b01" }, { branch: "b02" }],
+      graph: {
+        edges: [
+          { source: "integration", target: "b01" },
+          { source: "b02", target: "integration" },
+        ],
+      },
+      summary: { commits: [{ branch: "b01" }, { branch: "b02" }] },
+    } as unknown as View;
+    const r = branchRelated("b01", view, [decision("b01", {}), fork]);
+    expect([r.tests.length, r.decisions.length, r.edges.length, r.commits.length]).toEqual([1, 1, 1, 1]);
+    expect(branchRelated("b01", { ...view, summary: { commits: null } } as unknown as View, []).commits).toEqual([]);
   });
 });
 
 describe("commonDir", () => {
   it("returns the shared directory, never a file name", () => {
-    expect(commonDir(["runs/a/t1/x.log", "runs/a/t1/v0/y.json"])).toBe("runs/a/t1/");
-    expect(commonDir(["runs/a/t1/x.log"])).toBe("runs/a/t1/");
-    expect(commonDir(["state.json", "runs/a/x"])).toBe("");
+    expect(commonDir(["MB-branches/b01/x.log", "MB-branches/b01/v0/y.json"])).toBe("MB-branches/b01/");
+    expect(commonDir(["MB-branches/b01/x.log"])).toBe("MB-branches/b01/");
+    expect(commonDir(["MB-manifest.json", "MB-logs/x"])).toBe("");
     expect(commonDir([])).toBe("");
   });
 });

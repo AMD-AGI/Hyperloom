@@ -43,7 +43,7 @@
   const ended = $derived(!!clock && atEnd(clock, now));
   const playing = $derived(!!clock && !clock.paused && !ended);
   const p = $derived(clock ? progress(clock, shown) : 0);
-  const chs = $derived(clock ? chapters(clock, store.view?.timeline.chapters ?? []) : []);
+  const chs = $derived(clock ? chapters(clock, store.view?.timeline.bands ?? []) : []);
   const segs = $derived(segments(chs, px));
   const hovered = $derived(hover == null ? undefined : chapterAtPx(chs, hover, px));
 
@@ -140,7 +140,6 @@
         <div class="tip" data-testid="rp-chapter" style:left="{hover + INSET}px">
           <b>{hovered.phase}</b>
           <span class="mono muted">{fmtTime(hovered.start)} · {fmtDur(hovered.end - hovered.start)}</span>
-          {#if hovered.reason}<div class="muted">{hovered.reason}</div>{/if}
         </div>
       {/if}
     </div>

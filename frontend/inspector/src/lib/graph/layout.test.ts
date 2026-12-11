@@ -2,39 +2,40 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, it } from "vitest";
-import { clip, curve, FORCE_H, forceLayout, layered, lerpPositions, NH, NW, placeLabels } from "./layout";
+import { clip, curve, FORCE_H, forceLayout, layered, lerpPositions, NH, NW, placeLabels, rowCount } from "./layout";
 
 const nodes = [
-  { id: "orchestration", group: "llm" },
-  { id: "critic", group: "llm" },
-  { id: "coordinator", group: "core" },
-  { id: "bus", group: "core" },
-  { id: "exec:baseline", group: "exec" },
-  { id: "spec:static_recon", group: "spec" },
+  { id: "writer:scheduler", row: 0 },
+  { id: "writer:gate", row: 0 },
+  { id: "branch:integration", row: 1 },
+  { id: "branch:b01", row: 2 },
+  { id: "branch:b02", row: 2 },
+  { id: "branch:b03", row: 3 },
 ];
 const edges = [
-  { source: "orchestration", target: "critic" },
-  { source: "coordinator", target: "exec:baseline" },
-  { source: "coordinator", target: "spec:static_recon" },
+  { source: "branch:integration", target: "branch:b01" },
+  { source: "branch:integration", target: "branch:b02" },
+  { source: "branch:b01", target: "branch:b03" },
 ];
 
 describe("layered", () => {
-  it("puts each group on its own row, sorted by id", () => {
+  it("puts each row of nodes on its own line, sorted by id", () => {
     const p = layered(nodes, 1000);
-    expect(p.critic.y).toBe(40);
-    expect(p.critic.y).toBe(p.orchestration.y);
-    expect(p.critic.x).toBeLessThan(p.orchestration.x);
-    expect(p.bus.y).toBe(140);
-    expect(p["exec:baseline"].y).toBe(240);
-    expect(p["spec:static_recon"].y).toBe(340);
+    expect(p["writer:gate"].y).toBe(40);
+    expect(p["writer:gate"].y).toBe(p["writer:scheduler"].y);
+    expect(p["writer:gate"].x).toBeLessThan(p["writer:scheduler"].x);
+    expect(p["branch:integration"].y).toBe(140);
+    expect(p["branch:b01"].y).toBe(240);
+    expect(p["branch:b03"].y).toBe(340);
+    expect(rowCount(nodes)).toBe(4);
   });
 
   it("wraps a row that doesn't fit the width", () => {
-    const many = Array.from({ length: 5 }, (_, i) => ({ id: `exec:${i}`, group: "exec" }));
+    const many = Array.from({ length: 5 }, (_, i) => ({ id: `branch:${i}`, row: 2 }));
     const p = layered(many, 450);
     expect(new Set(Object.values(p).map((q) => q.y)).size).toBe(3);
-    expect(p["exec:2"].y).toBe(40 + NH + 10);
-    expect(p["exec:4"].y).toBe(40 + 2 * (NH + 10));
+    expect(p["branch:2"].y).toBe(40 + NH + 10);
+    expect(p["branch:4"].y).toBe(40 + 2 * (NH + 10));
   });
 });
 
@@ -51,7 +52,7 @@ describe("forceLayout", () => {
   });
 
   it("keeps nodes from overlapping", () => {
-    const crowd = Array.from({ length: 14 }, (_, i) => ({ id: `n${i}`, group: i < 3 ? "llm" : "exec" }));
+    const crowd = Array.from({ length: 14 }, (_, i) => ({ id: `n${i}`, row: i < 3 ? 0 : 2 }));
     const p = Object.values(forceLayout(crowd, [], {}, 1100));
     for (let i = 0; i < p.length; i++)
       for (let j = i + 1; j < p.length; j++) {
@@ -64,7 +65,7 @@ describe("forceLayout", () => {
     const first = forceLayout(nodes.slice(0, 5), edges, {}, 900);
     const next = forceLayout(nodes, edges, first, 900);
     for (const [id, q] of Object.entries(first)) expect(next[id]).toEqual(q);
-    expect(next["spec:static_recon"]).toBeDefined();
+    expect(next["branch:b03"]).toBeDefined();
   });
 });
 

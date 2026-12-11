@@ -2,12 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, it } from "vitest";
-import type { GraphNode, Timeline } from "../types";
+import type { Branch, Timeline } from "../types";
 import {
   activityPoints,
-  callLane,
   axisTicks,
-  eventLane,
   fitRange,
   GAP_PX,
   idleGaps,
@@ -15,31 +13,29 @@ import {
   lanes,
   MIN_SPAN,
   niceTicks,
-  podMarkers,
-  podStarts,
   tlScale,
-  tsOf,
   zoomAbout,
 } from "./scale";
 
-const tl = (over: Partial<Timeline> = {}): Timeline => ({ bars: [], phases: [], steps: [], ...over });
-const node = (id: string, group: string, label = id) => ({ id, group, label }) as GraphNode;
+const tl = (over: Partial<Timeline> = {}): Timeline => ({ bars: [], bands: [], ...over });
+const live = { mode: "live", now: 0, start: null, end: null, speed: 1, paused: false } as const;
+const bar = (start: number, end = start) => ({ request_id: "r", branch: "b", start, end, health: "ok" }) as const;
 
 describe("fitRange", () => {
   it("uses the recording in replay and first activity to now live, with headroom", () => {
-    const t = tl({ bars: [{ start: 500 } as never], phases: [{ phase: "P", start: 400, end: null }] });
-    expect(fitRange({ mode: "replay", now: 0, start: 100, end: 900 }, t, 5000)).toEqual({ t0: 100, t1: 900 });
-    expect(fitRange({ mode: "live", now: 0 }, t, 5000)).toEqual({ t0: 400, t1: 5046 });
-    expect(fitRange({ mode: "live", now: 0 }, tl(), 5000)).toEqual({ t0: 1400, t1: 5036 });
-    expect(fitRange({ mode: "live", now: 0 }, t, 410)).toEqual({ t0: 400, t1: 460 });
+    const t = tl({ bars: [bar(500)], bands: [{ phase: "prelude", start: 400, end: null }] });
+    expect(fitRange({ ...live, mode: "replay", start: 100, end: 900 }, t, null, 5000)).toEqual({ t0: 100, t1: 900 });
+    expect(fitRange(live, t, null, 5000)).toEqual({ t0: 400, t1: 5046 });
+    expect(fitRange(live, tl(), null, 5000)).toEqual({ t0: 1400, t1: 5036 });
+    expect(fitRange(live, t, null, 410)).toEqual({ t0: 400, t1: 460 });
     // A long run: 5 minutes of headroom, not 1% of the weeks.
-    expect(fitRange({ mode: "live", now: 0 }, t, 400 + 22 * 86400)).toEqual({ t0: 400, t1: 400 + 22 * 86400 + 300 });
+    expect(fitRange(live, t, null, 400 + 22 * 86400)).toEqual({ t0: 400, t1: 400 + 22 * 86400 + 300 });
   });
 
-  it("ends a run that has gone quiet at its last activity, not now", () => {
-    const quiet = tl({ bars: [{ start: 500 } as never], phases: [{ phase: "P", start: 400, end: null }], end: 2000 });
-    expect(fitRange({ mode: "live", now: 0 }, quiet, 400 + 22 * 86400)).toEqual({ t0: 400, t1: 2000 });
-    expect(fitRange({ mode: "live", now: 0 }, { ...quiet, end: 420 }, 5000)).toEqual({ t0: 400, t1: 460 });
+  it("ends a run that has ended at its end, not now", () => {
+    const t = tl({ bars: [bar(500)], bands: [{ phase: "prelude", start: 400, end: null }] });
+    expect(fitRange(live, t, 2000, 400 + 22 * 86400)).toEqual({ t0: 400, t1: 2000 });
+    expect(fitRange(live, t, 420, 5000)).toEqual({ t0: 400, t1: 460 });
   });
 });
 
@@ -104,62 +100,18 @@ describe("ticks", () => {
   });
 });
 
-describe("pod markers", () => {
-  const run = {
-    pod_history: [
-      { acquired_at: "2026-09-25T10:57:18Z", hostname: "a", pid: 1 },
-      { acquired_at: "2026-09-25T10:57:40Z", hostname: "a", pid: 2 },
-      { acquired_at: "2026-09-25T14:43:00Z", hostname: "b", pid: 3 },
-      { acquired_at: "bogus", hostname: "c", pid: 4 },
-    ],
-  };
-  const t0 = Date.parse("2026-09-25T10:57:19Z") / 1000;
-  it("keeps parsed starts up to now", () => {
-    expect(podStarts(run, t0 + 3600).map((p) => p.i)).toEqual([0, 1]);
-    expect(podStarts(run, t0 + 86400).map((p) => p.pid)).toEqual([1, 2, 3]);
-  });
-  it("labels start and resumes, clamps to the range and thins crowded labels", () => {
-    const r = { t0, t1: t0 + 20000 };
-    const m = podMarkers(podStarts(run, r.t1), r, (t) => t - t0);
-    expect(m.map((p) => [p.label, p.x, p.crowded])).toEqual([
-      ["start", 0, false],
-      ["resume 1", 21, true],
-      ["resume 2", 13541, false],
-    ]);
-  });
-});
-
 describe("lanes", () => {
-  const nodes = [node("spec:b", "spec"), node("bus", "core"), node("critic", "llm"), node("coordinator", "core")];
-  it("orders by graph row then id, without the bus", () => {
-    expect(lanes([...nodes, node("x", "other")])).toEqual(["critic", "coordinator", "x", "spec:b"]);
-  });
-  it("maps a sender to its lane", () => {
-    expect(eventLane(nodes, "b")).toBe("spec:b");
-    expect(eventLane(nodes, "critic")).toBe("critic");
-    expect(eventLane(nodes, "unknown")).toBe("coordinator");
-    expect(eventLane(nodes, undefined)).toBe("coordinator");
-  });
-});
-
-describe("callLane", () => {
-  const tasks = [{ task_id: "t1", node: "spec:research_scout" }] as never;
-  it("puts a call on its task's node, else on its component's", () => {
-    expect(callLane(tasks, { _t: 0, component: "specialist", task_id: "t1" })).toBe("spec:research_scout");
-    expect(callLane(tasks, { _t: 0, component: "critic", task_id: "gone" })).toBe("critic");
-    expect(callLane(tasks, { _t: 0, component: "framework_agent" })).toBe("agent:framework");
-    expect(callLane(tasks, { _t: 0, role: "orchestration" })).toBe("orchestration");
+  const branch = (name: string, origin: Branch["origin"], opened_at: number) => ({ branch: name, origin, opened_at });
+  it("puts the root branch first, then the others as they opened", () => {
+    const branches = [branch("b02", "open", 5), branch("b03", "split", 2), branch("integration", "root", 9)];
+    expect(lanes([...branches, branch("b01", "open", 5)] as Branch[])).toEqual(["integration", "b03", "b01", "b02"]);
   });
 });
 
 describe("helpers", () => {
-  it("reads a record's time", () => {
-    expect(tsOf({ _t: 5 })).toBe(5);
-    expect(tsOf({ _t: undefined as never, ts: "1970-01-01T00:00:10Z" })).toBe(10);
-  });
   it("collects activity, sorted", () => {
-    const t = tl({ bars: [{ start: 5, end: null } as never], steps: [{ start: 3 } as never] });
-    expect(activityPoints(t, [], [[{ _t: 4 }], [{ _t: 1 }]])).toEqual([1, 3, 4, 5]);
+    const t = tl({ bars: [bar(5, 9)], bands: [{ phase: "explore", start: 3, end: null }] });
+    expect(activityPoints(t, [4, 1])).toEqual([1, 3, 4, 5, 9]);
   });
   it("zooms about a point and keeps a minimum span", () => {
     expect(zoomAbout({ t0: 0, t1: 100 }, 25, 0.5)).toEqual({ t0: 12.5, t1: 62.5 });

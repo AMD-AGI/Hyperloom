@@ -17,15 +17,12 @@
   --failed: #ff8c42;
   --stalled: #f2c94c;
   --cancelled: #8994a3;
-  --queued: #a58bff;
   --idle: light-dark(#b8c1cc, #4a5462);
   /* Session phases (phase.ts); none is the accent, so the replay thumb stands out on every one. */
   --phase-prelude: light-dark(#7b6cf0, #9d92ff);
-  --phase-enablement: light-dark(#1f9fb0, #36c5d6);
-  --phase-framework-agent: light-dark(#2f9e57, #3fb96b);
-  --phase-kernel-agent: light-dark(#b25be6, #c77dff);
-  --phase-cycle-end: light-dark(#e2741f, #ff8c42);
-  --phase-sweep: var(--phase-cycle-end);
+  --phase-explore: light-dark(#2f9e57, #3fb96b);
+  --phase-final: light-dark(#e2741f, #ff8c42);
+  --phase-resume: light-dark(#1f9fb0, #36c5d6);
   --phase-close: light-dark(#b8961a, #e7c54a);
   --phase-other: var(--idle);
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -83,8 +80,8 @@ a {
 .h-cancelled {
   color: var(--cancelled);
 }
-.h-queued {
-  color: var(--queued);
+.h-idle {
+  color: var(--idle);
 }
 button.link {
   font: inherit;

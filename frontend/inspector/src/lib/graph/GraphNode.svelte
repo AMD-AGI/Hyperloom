@@ -2,53 +2,37 @@
 <!-- SPDX-License-Identifier: MIT -->
 <script lang="ts">
   import { Handle, Position, type NodeProps } from "@xyflow/svelte";
-  import type { GraphNode } from "../types";
-  import type { AgentNodeType } from "./types";
+  import { toneColor } from "../health";
+  import type { GraphNodeType } from "./types";
 
-  let { data }: NodeProps<AgentNodeType> = $props();
-
-  function subline(n: GraphNode): string {
-    const counts = Object.entries(n.tasks ?? {}).map(([k, c]) => `${c} ${k}`);
-    const trees = Object.keys(n.trees ?? {}).length;
-    return [
-      ...counts,
-      n.llm_calls ? `${n.llm_calls} calls` : "",
-      n.artifacts ? `${n.artifacts} files` : "",
-      trees ? `${trees} tree${trees > 1 ? "s" : ""}` : "",
-    ]
-      .filter(Boolean)
-      .join(" · ");
-  }
+  let { data }: NodeProps<GraphNodeType> = $props();
 
   const n = $derived(data.node);
-  const sub = $derived(subline(n));
-  const tip = $derived(
-    [n.id, `health: ${n.health}`, sub, n.llm_tokens ? `${n.llm_tokens} tokens` : ""].filter(Boolean).join("\n"),
-  );
 </script>
 
 <div
-  class="agent"
+  class="node"
+  class:writer={n.pick.kind === "writer"}
   class:selected={data.selected}
   class:faded={data.faded}
-  style:--health="var(--{n.health})"
-  title={tip}
+  style:--tone={toneColor(n.tone)}
+  title={n.tip}
   data-testid="graph-node"
   data-node={n.id}
 >
   <Handle type="target" position={Position.Top} isConnectable={false} />
   <div class="label">{n.label}</div>
-  <div class="sub">{sub}</div>
+  <div class="sub">{n.sub}</div>
   <Handle type="source" position={Position.Bottom} isConnectable={false} />
 </div>
 
 <style>
-  .agent {
+  .node {
     box-sizing: border-box;
-    width: 132px;
+    width: 150px;
     height: 42px;
     padding: 3px 8px;
-    border: 2px solid var(--health);
+    border: 2px solid var(--tone);
     border-radius: 6px;
     background: var(--panel2);
     color: var(--fg);
@@ -58,8 +42,11 @@
       border-width 0.2s ease;
     animation: pop 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.2);
   }
-  .agent:hover {
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--health) 25%, transparent);
+  .writer {
+    border-style: dashed;
+  }
+  .node:hover {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone) 25%, transparent);
   }
   .selected {
     border-width: 4px;
@@ -67,7 +54,7 @@
   }
   /* Faded nodes keep an opaque background, so edges behind them stay hidden. */
   .faded {
-    border-color: color-mix(in srgb, var(--health) 35%, var(--panel2));
+    border-color: color-mix(in srgb, var(--tone) 35%, var(--panel2));
   }
   .faded .label,
   .faded .sub {
@@ -88,7 +75,7 @@
     color: var(--muted);
     font-size: 10px;
   }
-  .agent :global(.svelte-flow__handle) {
+  .node :global(.svelte-flow__handle) {
     opacity: 0;
     pointer-events: none;
   }

@@ -1,23 +1,24 @@
 // SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 // SPDX-License-Identifier: MIT
 
-// Page state shared between views: the node filter, the graph layout, the open tab and artifact, and the selected
+// Page state shared between views: the branch filter, the graph layout, the open tab and artifact, and the selected
 // record.
 
 import { SvelteSet } from "svelte/reactivity";
 import type { Range } from "./timeline/scale";
-import type { StreamItem } from "./types";
+import type { Decision, Writer } from "./types";
 
 export type Layout = "layered" | "force";
 /** A record picked in a view, for the drawer to show. */
 export type Selection =
-  | { kind: "node"; id: string }
-  | { kind: "task"; id: string }
-  | { kind: "event"; item: StreamItem }
-  | { kind: "call"; item: StreamItem }
+  | { kind: "branch"; id: string }
+  | { kind: "writer"; id: Writer }
+  | { kind: "test"; id: string }
+  | { kind: "decision"; item: Decision }
+  | { kind: "judge"; id: number }
   | { kind: "raw"; title: string; data: unknown };
 
-export const TABS = ["tasks", "artifacts", "bus", "llm", "journal"] as const;
+export const TABS = ["tests", "decisions", "judge", "claims", "artifacts"] as const;
 export type Tab = (typeof TABS)[number];
 /** The artifact in the viewer: a file (with a JSONL page offset) or a diff of two. */
 export type ArtifactView = { kind: "file"; path: string; offset?: number } | { kind: "diff"; a: string; b: string };
@@ -50,7 +51,7 @@ function saveOpen(key: string, open: boolean): void {
 }
 
 export class UiState {
-  /** The graph node the views are filtered to, or null. */
+  /** The branch the views are filtered to, or null. */
   filter = $state<string | null>(null);
   layout = $state<Layout>(savedLayout());
   timelineOpen = $state(savedOpen(TIMELINE_KEY));
@@ -59,7 +60,7 @@ export class UiState {
   selection = $state.raw<Selection | null>(null);
   /** Selections the drawer followed links from, for its back button; a pick in a view starts a new trail. */
   trail = $state.raw<Selection[]>([]);
-  tab = $state<Tab>("tasks");
+  tab = $state<Tab>("tests");
   artifact = $state.raw<ArtifactView | null>(null);
   /** Artifacts ticked for a diff. */
   picked = new SvelteSet<string>();
@@ -67,15 +68,15 @@ export class UiState {
   artQuery = $state({ q: "", type: "" });
   artToggled = new SvelteSet<string>();
 
-  toggleFilter(node: string): void {
-    this.filter = this.filter === node ? null : node;
+  toggleFilter(branch: string): void {
+    this.filter = this.filter === branch ? null : branch;
   }
 
-  /** A graph node click: filter to the node and show it in the drawer, or clear both on a second click. */
-  pickNode(node: string): void {
-    this.toggleFilter(node);
-    if (this.filter) this.select({ kind: "node", id: node });
-    else if (this.selection?.kind === "node" && this.selection.id === node) this.select(null);
+  /** A branch picked in the graph: filter to it and show it in the drawer, or clear both on a second pick. */
+  pickBranch(branch: string): void {
+    this.toggleFilter(branch);
+    if (this.filter) this.select({ kind: "branch", id: branch });
+    else if (this.selection?.kind === "branch" && this.selection.id === branch) this.select(null);
   }
 
   select(sel: Selection | null): void {

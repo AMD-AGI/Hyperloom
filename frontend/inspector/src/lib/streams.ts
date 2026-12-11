@@ -7,9 +7,7 @@
 // that starts past the client's cursor means items were missed (the page must refetch the snapshot); one that starts
 // before it overlaps what the snapshot already held, and the overlap is skipped.
 
-import { STREAM_NAMES, type Cursors, type StreamItem, type StreamName } from "./types";
-
-export type StreamItems = Record<StreamName, StreamItem[]>;
+import { STREAM_NAMES, type Cursors, type StreamItems, type StreamName } from "./types";
 
 export interface StreamState {
   items: StreamItems;
@@ -20,14 +18,14 @@ export interface StreamState {
 export const CAPS: Partial<Record<StreamName, number>> = { metrics: 4000 };
 
 export function emptyItems(): StreamItems {
-  return Object.fromEntries(STREAM_NAMES.map((n) => [n, []])) as unknown as StreamItems;
+  return { decision: [], metrics: [] };
 }
 
 export function fromSnapshot(streams: Partial<StreamItems>, released: Cursors): StreamState {
   const items = emptyItems();
-  const cursors = {} as Record<StreamName, number>;
+  const cursors = { decision: 0, metrics: 0 };
   for (const n of STREAM_NAMES) {
-    items[n] = cap(n, streams[n] ?? []);
+    set(items, n, cap(n, streams[n] ?? []));
     cursors[n] = released[n] ?? items[n].length;
   }
   return { items, cursors };
@@ -36,27 +34,31 @@ export function fromSnapshot(streams: Partial<StreamItems>, released: Cursors): 
 /** Where each stream in *batch* starts, given the connection cursors; advances *conn* past the batch. */
 export function claim(conn: Cursors, batch: Partial<StreamItems>): Cursors {
   const starts: Cursors = {};
-  for (const [name, items] of Object.entries(batch) as [StreamName, StreamItem[]][]) {
+  for (const name of STREAM_NAMES) {
+    const got = batch[name];
+    if (!got) continue;
     const at = conn[name] ?? 0;
     starts[name] = at;
-    conn[name] = at + items.length;
+    conn[name] = at + got.length;
   }
   return starts;
 }
 
 export type MergeResult = { state: StreamState } | { gap: StreamName };
 
-/** Append *batch* (starting at *starts*) to *state*, returning a new state; the input is not modified. */
+/** Append *batch* (starting at *starts*) to *state*, returning a new state; the input is not modified. Streams this
+ *  client doesn't know are ignored. */
 export function merge(state: StreamState, starts: Cursors, batch: Partial<StreamItems>): MergeResult {
   const items = { ...state.items };
   const cursors = { ...state.cursors };
-  for (const [name, got] of Object.entries(batch) as [StreamName, StreamItem[]][]) {
-    if (!(name in cursors)) continue; // a stream this client doesn't know
+  for (const name of STREAM_NAMES) {
+    const got = batch[name];
+    if (!got) continue;
     const start = starts[name] ?? cursors[name];
     if (start > cursors[name]) return { gap: name };
     const fresh = got.slice(cursors[name] - start);
     if (!fresh.length) continue;
-    items[name] = cap(name, items[name].concat(fresh));
+    append(items, name, fresh);
     cursors[name] += fresh.length;
   }
   return { state: { items, cursors } };
@@ -67,7 +69,17 @@ export function outOfSync(server: Cursors, client: Record<StreamName, number>): 
   return STREAM_NAMES.some((n) => (server[n] ?? 0) !== (client[n] ?? 0));
 }
 
-function cap(name: StreamName, items: StreamItem[]): StreamItem[] {
+function cap<K extends StreamName>(name: K, items: StreamItems[K]): StreamItems[K] {
   const keep = CAPS[name];
-  return keep != null && items.length > keep ? items.slice(items.length - keep) : items;
+  // slice keeps the element type; TypeScript cannot carry K through the union's slice signatures.
+  return (keep != null && items.length > keep ? items.slice(items.length - keep) : items) as StreamItems[K];
+}
+
+function append<K extends StreamName>(items: StreamItems, name: K, fresh: StreamItems[K]): void {
+  // Both arrays are of stream K's rows; TypeScript cannot carry K through the union's concat signatures.
+  set(items, name, cap(name, [...items[name], ...fresh] as StreamItems[K]));
+}
+
+function set<K extends StreamName>(items: StreamItems, name: K, rows: StreamItems[K]): void {
+  items[name] = rows;
 }

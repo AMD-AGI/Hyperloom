@@ -3,18 +3,21 @@
 
 // What the memory and GPU strip says when it has no samples in its range.
 
+import type { SchedulerState } from "../types";
+
 export interface SampleContext {
   replay: boolean;
-  /** The optimizer's host when the session's lock names a host other than the Inspector's. */
-  optimizerHost?: string | null;
-  /** Live, whether the run has ended (the timeline stops at its last activity). */
+  /** The state of the run's newest scheduler, live; null when there is none to tell. */
+  scheduler: SchedulerState | null;
+  /** Live, whether the run has ended. */
   ended: boolean;
 }
 
-/** Why the strip is empty: samples are taken only by a live Inspector on the optimizer's host, while the run runs. */
-export function noSamplesNote({ replay, optimizerHost, ended }: SampleContext): string {
-  if (replay) return "no resource history for this session (kept only while an Inspector runs live)";
-  if (optimizerHost) return `resources are sampled only on the optimizer's host (${optimizerHost}), not here`;
+/** Why the strip is empty: the Inspector samples its own machine, live only, and not when the run is elsewhere. */
+export function noSamplesNote({ replay, scheduler, ended }: SampleContext): string {
+  if (replay) return "no host metrics in a replay (this machine is sampled only while an Inspector runs live)";
+  if (scheduler === "unknown: other environment")
+    return "the run's scheduler is in another environment, so this machine's figures would not be the run's";
   if (ended) return "the run ended before this Inspector sampled anything (samples are kept only while one runs live)";
   return "waiting for samples";
 }

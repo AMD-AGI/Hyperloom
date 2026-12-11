@@ -2,7 +2,7 @@
   "name": "hyperloom-inspector-ui",
   "private": true,
   "version": "0.0.0",
-  "description": "Modern UI for the Hyperloom Inspector, built into src/hyperloom/inspector/static/modern/",
+  "description": "The Hyperloom Inspector page for hyperloom run sessions, built into the Inspector package's static/modern/",
   "license": "MIT",
   "type": "module",
   "engines": {

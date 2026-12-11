@@ -2,58 +2,36 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, it } from "vitest";
-import { agentNode, pairEdges, pulses, recentRates, strokeWidth } from "./edges";
+import type { BranchEdge } from "../types";
+import { pairEdges, strokeWidth } from "./edges";
 
-describe("agentNode", () => {
-  it("maps bus agent names like graph.py", () => {
-    expect(agentNode("*")).toBe("bus");
-    expect(agentNode("")).toBe("bus");
-    expect(agentNode("critic")).toBe("critic");
-    expect(agentNode("framework_agent")).toBe("agent:framework");
-    expect(agentNode("kernel-agent")).toBe("agent:kernel");
-    expect(agentNode("spec:static_recon")).toBe("spec:static_recon");
-  });
+const edge = (source: string, target: string, kind: BranchEdge["kind"], commit: string): BranchEdge => ({
+  source,
+  target,
+  kind,
+  commit,
+  at: 0,
 });
 
 describe("pairEdges", () => {
-  it("joins topics per pair and marks two-way pairs", () => {
+  it("draws one edge per pair and kind, and bends a pair that runs both ways", () => {
     const out = pairEdges([
-      { source: "orchestration", target: "critic", label: "proposal", count: 3 },
-      { source: "orchestration", target: "critic", label: "note", count: 1 },
-      { source: "critic", target: "orchestration", label: "review_verdict", count: 3 },
-      { source: "coordinator", target: "bus", label: "decision", count: 2 },
+      edge("integration", "b01", "fork", "c0"),
+      edge("b01", "integration", "merge", "c1"),
+      edge("b01", "integration", "merge", "c2"),
+      edge("b01", "b03", "fork", "c1"),
     ]);
-    expect(out).toHaveLength(3);
-    expect(out[0]).toEqual({
-      id: "orchestration>critic",
-      source: "orchestration",
-      target: "critic",
-      label: "proposal ×3, note ×1",
-      total: 4,
-      back: true,
-    });
-    expect(out[2].back).toBe(false);
+    expect(out.map((e) => [e.source, e.target, e.label, e.back])).toEqual([
+      ["branch:integration", "branch:b01", "fork", true],
+      ["branch:b01", "branch:integration", "merge ×2", true],
+      ["branch:b01", "branch:b03", "fork", false],
+    ]);
+    expect(out[1].commits).toEqual(["c1", "c2"]);
   });
 });
 
-describe("recentRates", () => {
-  const ev = (t: number, from: string, to: string) => ({ _t: t, from_agent: from, to_agent: to });
-  it("counts the last minute per pair, ignoring the future", () => {
-    const events = [ev(10, "a", "b"), ev(100, "a", "b"), ev(130, "a", "*"), ev(150, "a", "b"), ev(200, "a", "b")];
-    const r = recentRates(events, 160);
-    expect(r.get("a>b")).toBe(2);
-    expect(r.get("a>bus")).toBe(1);
-    expect(recentRates(events, 1000).size).toBe(0);
-  });
-});
-
-describe("pulses and stroke", () => {
-  it("scale with traffic, within bounds", () => {
-    expect(pulses(0)).toEqual({ count: 0, dur: 0 });
-    expect(pulses(1).count).toBe(1);
-    expect(pulses(1000).count).toBe(3);
-    expect(pulses(1000).dur).toBe(0.8);
-    expect(pulses(1).dur).toBeGreaterThan(pulses(20).dur);
+describe("strokeWidth", () => {
+  it("grows with the count, within bounds", () => {
     expect(strokeWidth(1)).toBe(1);
     expect(strokeWidth(1e6)).toBe(5);
   });
