@@ -257,12 +257,16 @@ def _summary_of(record: dict[str, Any] | None) -> dict[str, Any] | None:
     return out
 
 
-def _confirmed(record: dict[str, Any] | None) -> bool:
+def _confirmed(record: dict[str, Any] | None, converges_later: bool) -> bool:
+    """Whether a window confirmed the kept tree: found it faster, and passed its loss check. A check the root's own
+    loss runs failed (the root out of memory under real routing) says nothing of the kept tree: when a convergence run
+    follows, that run is the tree's numerics check; otherwise the tree is not confirmed."""
+
     if record is None or record.get("status") != MEASURED:
         return False
-    # A window that checked loss confirms only a passed check; one whose root's loss runs failed confirms nothing.
     checks = record.get("loss")
-    loss_ok = checks is None or bool((checks.get("kept") or {}).get("passed"))
+    root_failed = checks is not None and "error" in checks
+    loss_ok = checks is None or bool((checks.get("kept") or {}).get("passed")) or (root_failed and converges_later)
     return (record.get("verdicts") or {}).get("kept") == FASTER and loss_ok
 
 
@@ -602,7 +606,9 @@ def run_funnel(options: argparse.Namespace) -> dict[str, Any]:
     windows = _Windows(
         session,
         session / "t1",
-        dict(env.split("=", 1) for env in options.net_env),
+        # The funnel's environment as it is now, not as the search's runs were given it: a window started after a
+        # change of --env (a loss run's recompute) runs with it.
+        dict(env.split("=", 1) for env in [*options.env, *options.net_env]),
         WindowState.at(options.state.resolve()),
         options.budget_gpu_hours,
     )
@@ -631,7 +637,7 @@ def run_funnel(options: argparse.Namespace) -> dict[str, Any]:
         booked = _window_tier(options, windows, window.proxy, search.proxy, root, arms)
         if _keep(report, records, "t2", booked):
             _calibrate(windows, booked, promoted["predicted_target_pct"], calibration_file, options.recipe)
-    if _confirmed(records["t2"]):
+    if _confirmed(records["t2"], converges_later=bool(options.convergence_iters)):
         _confirmed_tiers(options, windows, target, window.proxy, search.proxy, root, t1, arms[0], records, report)
     report["t2"], report["t3"] = _summary_of(records["t2"]), _summary_of(records["t3"])
     report["sweep"] = _summary_of(records["sweep"])
@@ -644,6 +650,33 @@ def run_funnel(options: argparse.Namespace) -> dict[str, Any]:
     (session / "funnel.json").write_text(json.dumps(report, indent=1) + "\n")
     (session / "funnel.md").write_text(render(report))
     return report
+
+
+def _window_rows(report: dict[str, Any]) -> list[str]:
+    """The report table's rows of the windows: the target's and the convergence run."""
+
+    lines: list[str] = []
+    for tier in ("t2", "t3"):
+        record = report.get(tier)
+        if record is None:
+            continue
+        gain = (record.get("gains_pct") or {}).get("kept")
+        bar = record.get("bar_pct")
+        verdict = (record.get("verdicts") or {}).get("kept") or record["status"]
+        lines.append(
+            f"| {tier.upper()} window ({record['nodes']} nodes) | {_pct(gain)} | {_pct(bar)} | {verdict} | "
+            f"{record.get('gpu_hours') or 0.0:.1f} |"
+        )
+    convergence = report.get("convergence")
+    if convergence and convergence.get("convergence"):
+        kept = convergence["convergence"].get("kept") or {}
+        delta = kept.get("delta")
+        lines.append(
+            f"| Convergence ({convergence['nodes']} nodes, {convergence['iters']} iterations) | "
+            f"loss {'none' if delta is None else f'{delta:+.4f}'} | 0.05 | "
+            f"{'passed' if kept.get('passed') else 'failed'} | {convergence.get('gpu_hours') or 0.0:.1f} |"
+        )
+    return lines
 
 
 def render(report: dict[str, Any]) -> str:
@@ -664,17 +697,7 @@ def render(report: dict[str, Any]) -> str:
         f"| T1 search (1 node) | {_pct(t1['gain_pct'])} | {t1['bar_pct']:.2f}% | "
         f"{'check passed' if (t1['check'] or {}).get('passed') else 'check failed'} | {t1['gpu_hours']:.1f} |",
     ]
-    for tier in ("t2", "t3"):
-        record = report.get(tier)
-        if record is None:
-            continue
-        gain = (record.get("gains_pct") or {}).get("kept")
-        bar = record.get("bar_pct")
-        verdict = (record.get("verdicts") or {}).get("kept") or record["status"]
-        lines.append(
-            f"| {tier.upper()} window ({record['nodes']} nodes) | {_pct(gain)} | {_pct(bar)} | {verdict} | "
-            f"{record.get('gpu_hours') or 0.0:.1f} |"
-        )
+    lines += _window_rows(report)
     memory = report["memory"]
     lines += [
         "",

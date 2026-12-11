@@ -258,3 +258,13 @@ def test_a_window_its_preflight_refused_is_booked_again_without_the_failing_node
     allocs = [json.loads(line)["args"] for line in (cluster["home"] / "calls.jsonl").read_text().splitlines()]
     second = [args for args in allocs if args[0] == "alloc"][1]
     assert second[second.index("--exclude") + 1] == "fabric-8"
+
+
+def test_a_window_whose_root_could_not_run_its_loss_check_hands_the_numerics_to_the_convergence_run():
+    from hyperloom_multibranch.training.funnel import _confirmed
+
+    faster = {"status": "measured", "verdicts": {"kept": "faster"}}
+    root_failed = {**faster, "loss": {"error": "the root's loss runs failed: out of memory"}}
+    assert _confirmed(root_failed, converges_later=True) and not _confirmed(root_failed, converges_later=False)
+    kept_failed = {**faster, "loss": {"kept": {"passed": False, "reason": "loss_diverged"}}}
+    assert not _confirmed(kept_failed, converges_later=True)

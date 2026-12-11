@@ -29,7 +29,10 @@ def session(sid, state, nodes=None, exclude=()):
     if state == "ready":
         record["ready_at"] = 160.0
     record["state"] = state
-    path.write_text(json.dumps(record))
+    # Written whole, as rgpu's own records are: a reader never sees a half-written file.
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(record))
+    tmp.replace(path)
 
 
 command = args[0]
