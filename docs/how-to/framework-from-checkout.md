@@ -103,13 +103,23 @@ with the runner's arguments only. A shell that sourced the earlier `build.env` s
 sourcing the new one; `unset HYPERLOOM_BUILD_CMAKE_ARGS` there, or start a new shell.
 
 The compile and the measured server each run in a sandbox that shows the system roots (`/usr`, `/opt`, ...) and
-little else. Install the dependency's prefix, and any directory the server reads at run time, under one of them,
-readable by every user, at the same path on every host that builds or measures. hip-ep's own build installs into
-`<workspace>/install`: install or copy that tree under `/opt`.
+little else. A dependency installed under one of them, readable by every user, needs nothing more. One installed
+elsewhere, such as hip-ep's own build, which installs into `<workspace>/install`, is named with `--dep-prefix=DIR`:
+
+```bash
+  --cmake-arg=-Dhipep_backend_DIR=/data/hip-ep-1/install/lib/cmake/hipep_backend --dep-prefix=/data/hip-ep-1/install
+```
+
+`build_setup` writes it to `build.env` as `HYPERLOOM_BUILD_DEP_PREFIX`. The compile's sandbox and the sandbox of
+every test of a session measured on this host then show that one directory read-only, at the same path, so it holds
+everything the build and the measured server read: the headers, the libraries and a kernels directory. Like
+`--cmake-arg`, it is repeated on every `build_setup` run. A session measured through the sandbox service needs the
+directory at the same path in its runner image instead. A directory the compile's user cannot read fails the base
+build with CMake's error.
 
 The build key holds the argument text, not the files under the prefix: a dependency rebuilt in place is not
-rebuilt against. Give each build of it its own prefix, such as `/opt/hip-ep-1`, and run `build_setup` again with
-the new path.
+rebuilt against. Give each build of it its own versioned prefix, such as `/opt/hip-ep-1`, and run `build_setup`
+again with the new path.
 
 A variable the server reads, such as `HIP_CUSTOM_KERNELS_DIR`, is exported in the reference script and becomes part
 of the base launch. `export LD_LIBRARY_PATH=...` there refuses the session: a shared library the server loads is
