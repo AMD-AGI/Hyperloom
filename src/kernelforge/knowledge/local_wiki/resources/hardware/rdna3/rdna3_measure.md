@@ -57,7 +57,9 @@ rocprofv3 --pmc SQ_WAVES GRBM_GUI_ACTIVE -d out -- <command ...>
   0.95× in three independent benchmarks of one candidate. That spread (σ ≈ 0.08) raised the keep bar to 1.14×, and
   a correct candidate with a 4% mean gain was reverted. On this board, for kernels this short, a gain under ~10%
   is not measurable without help: hold the performance level high, raise `--bench-repeat`, and prefer benchmark
-  cases large enough that one launch runs for hundreds of microseconds.
+  cases large enough that one launch runs for hundreds of microseconds. `--bench-repeat` above 1 needs a driver
+  that runs the rounds and prints `bench_repeat: <n>`: the reference template and `dist_harness.py` do, the
+  packaged softmax examples do not.
 
 ## Library support on gfx1100
 

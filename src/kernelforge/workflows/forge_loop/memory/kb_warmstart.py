@@ -54,10 +54,11 @@ _WARMSTART_CLAIM_CONFIRMED_RATIO = 0.9
 
 def _bench_once(driver: str, bench_repeat: int = 1) -> dict | None:
     """Run the driver's full benchmark suite once."""
-    from kernelforge.evaluation.benchmark.runner import BenchRun, bench_wallclock
+    from kernelforge.evaluation.benchmark.runner import BenchRun, bench_timeout_for, bench_wallclock
 
     try:
-        res = asyncio.run(bench_wallclock(BenchRun(driver, driver_args=[], repeat=bench_repeat)))
+        run = BenchRun(driver, driver_args=[], repeat=bench_repeat)
+        res = asyncio.run(bench_wallclock(run, timeout_sec=bench_timeout_for(bench_repeat)))
         if not isinstance(res, dict) or not res.get("success") or not res.get("case_times"):
             return None
         return res

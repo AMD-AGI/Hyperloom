@@ -1015,6 +1015,24 @@ is. There is no way left to keep such a result while enforcing.
 With `HYPERLOOM_CARD_GUARD=observe` the result is kept, says `unobservable`
 and why, and carries a warning, as before.
 
+### Required: `kernelforge forge-loop --bench-repeat` above 1 needs a driver that confirms its rounds
+
+With `--bench-repeat <n>` above 1, a measurement whose driver does not print `bench_repeat: <n>` fails with
+`REPEAT NOT CONFIRMED`, so a new campaign stops at its baseline. In 1.2.1 such a driver timed one round and the record
+still said `bench_repeat: <n>`; drivers from the reference template and those built on `dist_harness.py` were among
+them.
+
+* A driver prepared from now on follows the updated template and contract, and `dist_harness.py` runs the rounds
+  itself.
+* A driver prepared earlier keeps its own template code and its own copy of `dist_harness.py`. Give it `--repeat <n>`
+  (time the whole suite `<n>` times in-process, print each case's `case_ms` once as the median of its rounds, and print
+  `bench_repeat: <n>`), or run with `--bench-repeat 1`. A resumed campaign keeps the `bench_repeat` it started with.
+* Of the packaged examples, only the aiter all-reduce and the two assembly vector-add drivers take `--repeat`; run
+  the others with `--bench-repeat 1`.
+* A bench now has 300 s per round, so `--bench-repeat <n>` gives it `<n>` × 300 s; in 1.2.1 it had 300 s whatever
+  `<n>` was. The in-session gate's budget and how long a lane may hold its GPU grow with it.
+* `--bench-repeat 1`, the default, is unchanged: the driver gets no `--repeat` and no line is required.
+
 ### Required: a custom rule pack moves to version 31
 
 The runner now reads a card's memory from the amdgpu driver's sysfs counters,
