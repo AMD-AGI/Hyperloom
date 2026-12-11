@@ -41,7 +41,6 @@ async def ticking(session_dir, monkeypatch):
     monkeypatch.setattr(c.phase_machine, "pump_current_phase", _noop)
     monkeypatch.setattr(c.dispatcher, "pump_dispatcher_once", _noop)
     monkeypatch.setattr(c.enablement_lane, "pump_enablement_safely", _noop)
-    c._last_maintenance_ts = time.monotonic()
     c.shared_state.phase = ps.PHASE_PRELUDE
     try:
         yield c, turns

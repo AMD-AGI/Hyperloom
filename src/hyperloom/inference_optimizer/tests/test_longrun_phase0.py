@@ -175,7 +175,7 @@ async def test_coordinator_maintenance_reports_leases_and_keeps_every_record(tmp
     """Crash recovery and the final report read a session's first result, and its first finished task keeps its key."""
     monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
     from hyperloom.inference_optimizer.session.paths import make_session_dir
-    from hyperloom.orchestrator.loop.coordinator import MAINTENANCE_INTERVAL_SEC, Coordinator
+    from hyperloom.orchestrator.loop.coordinator import Coordinator
     from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 
     sd = make_session_dir()
@@ -213,9 +213,116 @@ async def test_coordinator_maintenance_reports_leases_and_keeps_every_record(tmp
         assert len(await c.tasks.by_state("succeeded")) == 2001
         rows = await c.db.fetchall("SELECT COUNT(*) AS c FROM gpu_leases")
         assert int(rows[0]["c"]) == 1
-        # The wall-clock gate is seeded at construction, so tick 1 of a fresh
-        # session must not already be past the interval.
-        assert time.monotonic() - c._last_maintenance_ts < MAINTENANCE_INTERVAL_SEC
+    finally:
+        await c.stop()
+
+
+def _quiet_coordinator(tmp_path, monkeypatch):
+    """A Coordinator whose ticks run nothing but the end-of-tick maintenance cadences."""
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    from hyperloom.inference_optimizer.session.paths import make_session_dir
+    from hyperloom.orchestrator.loop.coordinator import Coordinator
+    from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
+    from .conftest import seed_target_analysis_marker
+
+    sd = make_session_dir()
+    seed_target_analysis_marker(sd)
+    c = Coordinator(sd, backends={"orchestration": MockBackend(ScriptedPlan(turns=[]), name="orchestration")})
+
+    async def _noop(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(c, "reactor_pass", _noop)
+    monkeypatch.setattr(c.reconciler, "run", _noop)
+    monkeypatch.setattr(c.phase_machine, "advance_phase_if_needed", _noop)
+    monkeypatch.setattr(c.dispatcher, "pump_dispatcher_once", _noop)
+    monkeypatch.setattr(c.enablement_lane, "pump_enablement_safely", _noop)
+    c.phase_machine.pump_table = {"UNUSED": _noop}
+    return c
+
+
+@pytest.mark.asyncio
+async def test_tick_runs_maintenance_once_per_interval(tmp_path, monkeypatch):
+    """No pass on a fresh session's first tick, none inside the interval, then one per elapsed interval."""
+    from hyperloom.orchestrator.loop.maintenance import MAINTENANCE_INTERVAL_SEC
+
+    c = _quiet_coordinator(tmp_path, monkeypatch)
+    passes: list[int] = []
+
+    async def _pass(*, tick):
+        passes.append(tick)
+
+    monkeypatch.setattr(c.maintenance, "run", _pass)
+    try:
+        await c.tick(1)
+        assert passes == []
+
+        c.maintenance._last_pass_ts -= MAINTENANCE_INTERVAL_SEC - 60
+        await c.tick(1)
+        assert passes == []
+
+        c.maintenance._last_pass_ts -= 60
+        due_tick = c.shared_state.tick + 1
+        await c.tick(2)
+        assert passes == [due_tick]
+    finally:
+        await c.stop()
+
+
+@pytest.mark.asyncio
+async def test_tick_persists_elapsed_budget_once_the_save_interval_passes(tmp_path, monkeypatch):
+    """A phase step that holds the loop for hours still charges its time to ``state.json`` every interval."""
+    from hyperloom.orchestrator.loop.maintenance import STATE_SAVE_INTERVAL_SEC
+
+    c = _quiet_coordinator(tmp_path, monkeypatch)
+    sd = c.session_dir
+    try:
+        c.shared_state.save(sd)
+        charged_on_disk = SharedState.load_or_init(sd).elapsed_charged_sec
+        other = SharedState.load_or_init(sd)
+        other.last_profile_status = "succeeded"
+        other.save(sd)
+        c.shared_state.begin_leg(now_unix=time.time() - 600.0)
+
+        await c.tick(1)
+        assert SharedState.load_or_init(sd).elapsed_charged_sec == charged_on_disk
+
+        c.maintenance._last_state_save_ts -= STATE_SAVE_INTERVAL_SEC
+        await c.tick(1)
+        on_disk = SharedState.load_or_init(sd)
+        assert on_disk.elapsed_charged_sec >= charged_on_disk + 600.0
+        assert on_disk.last_profile_status == "succeeded"
+    finally:
+        await c.stop()
+
+
+@pytest.mark.asyncio
+async def test_budget_save_keeps_a_roofline_the_gemm_handler_saved_mid_task(tmp_path, monkeypatch):
+    """The GEMM handler saves its Roofline before its result arrives; a budget save in between must not erase it."""
+    from hyperloom.orchestrator.loop.maintenance import STATE_SAVE_INTERVAL_SEC
+
+    c = _quiet_coordinator(tmp_path, monkeypatch)
+    sd = c.session_dir
+    steady = str(sd / "steady.trace.json.gz")
+    try:
+        c.shared_state.save(sd)
+        handler = SharedState.load_or_init(sd)
+        handler.last_profile_trace = str(sd / "profile.trace.json.gz")
+        handler.last_profile_status = "succeeded"
+        handler.last_trace_analyze = {"steady_state_trace": steady, "roofline_snapshot_id": 3}
+        handler.roofline_snapshots = [{"snapshot_id": 3}]
+        handler.save(sd)
+
+        c.maintenance._last_state_save_ts -= STATE_SAVE_INTERVAL_SEC
+        await c.tick(1)
+        c.phase_kernel._sync_profile_state_after_gemm_roofline(
+            {"shape_capture": {"capture_mode": "block_fp8_profile", "source_profile_trace": steady}}
+        )
+
+        assert c.shared_state.last_trace_analyze.get("steady_state_trace") == steady
+        assert c.shared_state.last_profile_trace == handler.last_profile_trace
+        assert c.shared_state.last_profile_status == "succeeded"
+        assert c.shared_state.roofline_snapshot_id == 3
     finally:
         await c.stop()
 

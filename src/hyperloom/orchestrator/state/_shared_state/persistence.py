@@ -12,6 +12,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 from hyperloom_common.coerce import to_str_list
+from hyperloom_common.jsonio import read_json_strict
 from ..retest_view import write_retest_view
 from ..state_file import write_state
 from .._shared_state.phase_state import _control_fields
@@ -148,6 +149,21 @@ class _PersistenceMixin:
             except OSError:
                 log.warning("Could not remove stale current_setting.sh", exc_info=True)
             log.warning("current_setting.sh render failed", exc_info=True)
+
+    def save_budget(self, session_dir: Path) -> None:
+        """Charge the elapsed budget and write only its fields into the existing ``state.json``.
+
+        Task handlers load their own state and save the fields they own while their task is in flight (the GEMM
+        handler's Roofline trace and snapshots), and the Coordinator merges them back only when the result arrives. A
+        whole-object save in that window would replace them with this instance's stale copies. Nothing is awaited
+        between the read and the write, so no handler on the event loop can save in between.
+        """
+        path = self.state_path(session_dir)
+        self.charge_elapsed()
+        document = read_json_strict(path, require_dict=True)
+        document["elapsed_charged_sec"] = self.elapsed_charged_sec
+        document["leg_anchor_unix"] = self.leg_anchor_unix
+        write_state(path, document)
 
     def _backfill_scriptable_latency(self) -> None:
         """Derive ``current_best.e2el_mean_ms`` from ``tput`` for scriptable runs."""
