@@ -1,0 +1,154 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""One job of a workflow, on its node: a campaign, or a reading, through the front door.
+
+A workflow's runner starts a job with a command and reads what the job left in its folder (``steps.py``). This
+module is that command for the two jobs most workflows are made of. It runs where the served tree is, calls the
+front door (``hyperloom.frontdoor.api``), and leaves ``result.json`` in the job's folder. It reads no file of a
+session itself.
+
+    python -m hyperloom.workflow.job campaign --config C --out DIR [--objective TEXT]
+    python -m hyperloom.workflow.job reading  --config C --out DIR [--current COMMIT]
+
+**A job's config** is a JSON file:
+
+| Key | For | What it is |
+| --- | --- | --- |
+| ``argv`` | a campaign | the arguments of ``hyperloom optimize`` |
+| ``session_dir`` | both | the campaign's session: where the campaign keeps it (a folder below the front door's workspace), and the one a reading reads |
+| ``session_root`` | a campaign | where the job leaves what the campaign learned, for the workflow's planner |
+| ``launch``, ``tree``, ``server_args``, ``extra_env``, ``conc``, ``isl``, ``osl`` | a reading | which launch of the session, on which tree, with what added, at which point; all optional |
+| ``metrics`` | a reading | which of the reading's figures are its ``total`` and its ``intvty`` |
+
+A campaign's config is also a reading's: with nothing more said, the reading is of the launch the campaign kept,
+on the tree as it stands, at the campaign's point. That is a campaign's closing reading.
+
+**What a campaign leaves:** ``result.json`` (how it ended, its session, its result in short), and under
+``session_root`` two files a planner can learn from: ``session.json`` with ``lessons`` (each iteration's
+``decision``, ``change``, ``reason`` and ``metric``) and ``directions.json`` with ``directions`` (the campaign's
+map at its end). A campaign whose session is already there is carried on, not begun again.
+
+**What a reading leaves:** ``result.json`` with what it measured: ``total`` and ``intvty`` when both were
+measured, the figures as the front door gave them, and what the reading was of.
+
+**The exit code** is the front door's: 0 finished or measured, 1 failed or not measured, 2 refused.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+from hyperloom.frontdoor import api, session
+
+#: Which figures of a reading are a point's two numbers, when the config names none.
+METRICS = {"total": "output_throughput", "intvty": "p90_interactivity"}
+
+
+def _read(path) -> dict[str, Any]:
+    document = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(document, dict):
+        raise SystemExit(f"{path}: a job's config is a JSON object")
+    return document
+
+
+def _write(path: Path, document: dict[str, Any]) -> None:
+    """Whole or not at all: a job's files are read once the job has ended, and never half-written."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(document, indent=1) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def learned(run, where: Path) -> None:
+    """What a campaign learned, as two files a planner reads: its lessons and its map of directions."""
+    lessons = [{**row, "metric": row.get("output_throughput_per_gpu")} for row in run.lessons()]
+    _write(where / "session.json", {"lessons": lessons})
+    _write(where / "directions.json", {"directions": run.directions()})
+
+
+def campaign(config: dict[str, Any], out: Path, objective: str | None = None, environ=None) -> int:
+    """Run the config's campaign, or carry it on when its session is there; leave its result and what it learned."""
+    argv = [str(x) for x in config.get("argv") or []]
+    session_dir = Path(config["session_dir"]) if config.get("session_dir") else None
+    if session_dir is not None and (session_dir / session.MANIFEST).is_file():
+        argv = ["--resume-from", str(session_dir)]
+    elif session_dir is not None:
+        argv = [*argv, "--session-dir", str(session_dir)]
+    run = api.campaign(argv, environ)
+    if config.get("session_root"):
+        learned(run, Path(config["session_root"]))
+    _write(out / "result.json", {
+        "exit_code": run.exit_code,
+        "finished": run.finished,
+        "session_dir": str(run.session_dir) if run.session_dir is not None else None,
+        "refused": list(run.refused),
+        "result": run.result(),
+        # Said, and not yet handed to the campaign: the front door takes neither so far.
+        "objective": objective,
+        "note": (out / "note.json").is_file(),
+    })  # fmt: skip
+    for line in run.refused:
+        print(line, file=sys.stderr)
+    return run.exit_code
+
+
+def reading(config: dict[str, Any], out: Path, current: str | None = None, environ=None) -> int:
+    """Measure one round as the config says; leave what it measured."""
+    if not config.get("session_dir"):
+        raise SystemExit("a reading's config names the session it reads (session_dir)")
+    got = api.reading(
+        Path(config["session_dir"]),
+        launch=config.get("launch") or "kept",
+        tree=current or config.get("tree"),
+        conc=config.get("conc"),
+        isl=config.get("isl"),
+        osl=config.get("osl"),
+        server_args=config.get("server_args") or "",
+        extra_env=config.get("extra_env"),
+        environ=environ,
+    )
+    names = {**METRICS, **(config.get("metrics") or {})}
+    result: dict[str, Any] = {
+        "exit_code": got.exit_code,
+        "measured": got.measured,
+        "of": got.of,
+        "figures": got.figures,
+        "run_dir": str(got.run_dir) if got.run_dir is not None else None,
+        "refused": list(got.refused),
+    }
+    total, intvty = got.figures.get(names["total"]), got.figures.get(names["intvty"])
+    if got.measured and isinstance(total, (int, float)) and isinstance(intvty, (int, float)):
+        result.update(total=total, intvty=intvty)
+    _write(out / "result.json", result)
+    for line in got.refused:
+        print(line, file=sys.stderr)
+    return got.exit_code
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m hyperloom.workflow.job", description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="kind", required=True)
+    for kind in ("campaign", "reading"):
+        p = sub.add_parser(kind)
+        p.add_argument("--config", required=True, help="the job's config, a JSON file")
+        p.add_argument("--out", required=True, help="the job's folder")
+        if kind == "campaign":
+            p.add_argument("--objective", "--opt-objective", default=None, help="what the campaign is to raise")
+        else:
+            p.add_argument("--current", default=None, help="the commit of the served tree to read")
+    a = ap.parse_args(argv)
+    config, out = _read(a.config), Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    if a.kind == "campaign":
+        return campaign(config, out, a.objective)
+    return reading(config, out, a.current)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

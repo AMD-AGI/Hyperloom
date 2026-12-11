@@ -1,0 +1,154 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""A workflow's job on its node (``hyperloom/workflow/job.py``): a campaign and a reading through the front door.
+
+The engine is the front door's stand-in, and a round of the suite is stood in for too, so nothing here needs a
+GPU or anything staged.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+
+import pytest
+
+from frontdoor_run import argv as _argv
+from hyperloom.frontdoor import bench
+from hyperloom.workflow import job
+
+
+def _config(tmp_path, served, name="campaign.json", **more):
+    """A campaign's config: its command line, its session, and where the job leaves what it learned."""
+    config = {
+        "argv": _argv(served, "--conc", "8", "--extra-env", "A=1"),
+        "session_dir": str(tmp_path / "workspace" / "sessions" / "c8"),
+        "session_root": str(tmp_path / "learned"),
+        **more,
+    }
+    path = tmp_path / name
+    path.write_text(json.dumps(config))
+    return path
+
+
+def _result(out):
+    return json.loads((out / "result.json").read_text())
+
+
+@pytest.fixture
+def kept(tmp_path, served, environ, monkeypatch):
+    """A campaign job that has ended, whose campaign kept a server flag, an environment variable and a commit;
+    the suite's tools as staged; and a stand-in for a round, which answers 1000 tokens a second for each word the
+    candidate's launch adds, plus 1000. The campaign's config."""
+    config = _config(tmp_path, served)
+    assert job.main(["campaign", "--config", str(config), "--out", str(tmp_path / "job")]) == 0
+    session = tmp_path / "workspace" / "sessions" / "c8"
+    (session / "engine" / "workspace_config.json").write_text(json.dumps({"workspace_config": {
+        "server_flags": "--base-flag 1 --max-num-seqs 128 --kv-cache-dtype fp8",
+        "server_env": {"BASE": "1", "A": "2", "NEW": "x", "ISL": "1024", "OSL": "1024", "NUM_GPUS": "1"},
+    }}))  # fmt: skip
+    (served / "__init__.py").write_text("# the framework, changed\n")
+    subprocess.run(["git", "-C", str(served), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-am",
+                    "iter-1: a change"], check=True)  # fmt: skip
+    cache = tmp_path / "workspace" / "runtime" / "tool-cache"
+    cache.mkdir(parents=True)
+    (cache / "staging_manifest.json").write_text("{}")
+
+    def run_round(round_config, run_dir, log, environ):
+        document = json.loads(round_config.read_text())
+        run_dir.mkdir()
+        added = len(document["server"]["candidate"]["args"]["add"])
+        report = {"run_status": "completed", "fixed": {
+            "output_throughput": 1000.0 + 1000.0 * added, "tpot_p90_ms": 10.0, "completed_requests": 40,
+            "requested_requests": 40, "ttft_mean_ms": 400.0}}  # fmt: skip
+        (run_dir / "report.json").write_text(json.dumps(report))
+        return 0
+
+    monkeypatch.setattr(bench, "run_round", run_round)
+    return config
+
+
+def test_a_campaign_job_leaves_its_result_and_what_it_learned(tmp_path, served, environ):
+    config, out = _config(tmp_path, served), tmp_path / "job"
+    assert job.main(["campaign", "--config", str(config), "--out", str(out), "--objective", "output throughput"]) == 0
+    result = _result(out)
+    assert result["exit_code"] == 0 and result["finished"] and result["refused"] == []
+    assert result["session_dir"] == str(tmp_path / "workspace" / "sessions" / "c8") and result["result"]["status"] == "completed"
+    assert result["objective"] == "output throughput" and result["note"] is False
+    # The stand-in engine learns nothing: the two files a planner reads are there, and empty.
+    assert json.loads((tmp_path / "learned" / "session.json").read_text()) == {"lessons": []}
+    assert json.loads((tmp_path / "learned" / "directions.json").read_text()) == {"directions": []}
+    assert not list(out.glob("*.tmp"))
+
+
+def test_a_campaign_whose_session_is_there_is_carried_on_and_what_it_learned_is_read_through_the_front_door(
+    tmp_path, served, environ
+):
+    config, out = _config(tmp_path, served), tmp_path / "job"
+    assert job.main(["campaign", "--config", str(config), "--out", str(out)]) == 0
+    engine = tmp_path / "workspace" / "sessions" / "c8" / "engine"
+    (engine / "session.json").write_text(json.dumps({"lessons": [
+        {"iteration": "1", "decision": "KEEP", "metric": "10.5", "change": "m-x: a change", "tier": "config"},
+        {"iteration": "2", "decision": "REVERT", "change": "m-y: another", "reason": "slower"}]}))  # fmt: skip
+    (engine / "directions.json").write_text(json.dumps({"directions": [
+        {"id": "m-z", "title": "a third", "status": "killed", "why": "no gain in two tries"}]}))  # fmt: skip
+    (out / "note.json").write_text("{}")
+    assert job.main(["campaign", "--config", str(config), "--out", str(out)]) == 0
+    assert len(list(engine.glob("seen-*.json"))) == 2  # the same session, started a second time
+    assert _result(out)["note"] is True
+    lessons = json.loads((tmp_path / "learned" / "session.json").read_text())["lessons"]
+    assert [(x["iteration"], x["decision"], x["metric"]) for x in lessons] == [(1, "KEEP", 10.5), (2, "REVERT", None)]
+    assert lessons[1]["reason"] == "slower" and lessons[0]["change"] == "m-x: a change"
+    (direction,) = json.loads((tmp_path / "learned" / "directions.json").read_text())["directions"]
+    assert (direction["id"], direction["status"], direction["why"]) == ("m-z", "killed", "no gain in two tries")
+
+
+def test_a_campaign_the_front_door_refuses_is_a_job_that_failed_with_why(tmp_path, served, environ, capsys):
+    config = _config(tmp_path, served, argv=_argv(served, "--quantize", "int8"))
+    out = tmp_path / "job"
+    assert job.main(["campaign", "--config", str(config), "--out", str(out)]) == 2
+    result = _result(out)
+    assert result["session_dir"] is None and result["finished"] is False and result["result"] is None
+    assert [line.split()[0] for line in result["refused"]] == ["--quantize"]
+    assert "--quantize" in capsys.readouterr().err and not (tmp_path / "workspace" / "sessions" / "c8").exists()
+
+
+def test_a_campaign_s_config_is_its_closing_reading_s_too(tmp_path, served, kept):
+    out = tmp_path / "close"
+    assert job.main(["reading", "--config", str(kept), "--out", str(out)]) == 0
+    result = _result(out)
+    assert result["measured"] and result["of"]["launch"] == "kept" and result["of"]["conc"] == 8
+    assert result["total"] == result["figures"]["output_throughput"] and result["intvty"] == 100.0
+    assert result["figures"]["output_throughput_total"] == 5000.0  # the kept launch adds four words
+    assert result["run_dir"].startswith(str(tmp_path / "workspace" / "sessions" / "c8" / "readings"))
+
+
+def test_a_reading_job_reads_the_launch_the_tree_and_the_point_its_config_names(tmp_path, served, kept):
+    config = tmp_path / "variant.json"
+    config.write_text(json.dumps({
+        "session_dir": str(tmp_path / "workspace" / "sessions" / "c8"), "launch": "start", "server_args": "--max-num-seqs 16", "conc": 64,
+        "isl": 512, "osl": 512, "metrics": {"total": "output_throughput_total"}}))  # fmt: skip
+    out = tmp_path / "variant"
+    first = subprocess.run(["git", "-C", str(served), "rev-list", "--max-parents=0", "HEAD"], capture_output=True,
+                           text=True, check=True).stdout.strip()  # fmt: skip
+    assert job.main(["reading", "--config", str(config), "--out", str(out), "--current", first]) == 0
+    result = _result(out)
+    assert (result["of"]["launch"], result["of"]["tree"], result["of"]["conc"]) == ("start", first, 64)
+    assert result["total"] == 3000.0 and result["intvty"] == 100.0  # the variant adds two words to the start launch
+
+
+def test_a_reading_that_is_refused_leaves_why_and_no_number(tmp_path, served, kept, capsys):
+    (tmp_path / "workspace" / "runtime" / "tool-cache" / "staging_manifest.json").unlink()
+    out = tmp_path / "close"
+    assert job.main(["reading", "--config", str(kept), "--out", str(out)]) == 2
+    result = _result(out)
+    assert result["measured"] is False and result["refused"] and "total" not in result and "intvty" not in result
+    assert capsys.readouterr().err.strip()
+
+
+def test_a_reading_s_config_names_its_session(tmp_path):
+    config = tmp_path / "bare.json"
+    config.write_text(json.dumps({"launch": "kept"}))
+    with pytest.raises(SystemExit, match="names the session it reads"):
+        job.main(["reading", "--config", str(config), "--out", str(tmp_path / "out")])
