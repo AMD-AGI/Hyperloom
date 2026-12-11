@@ -226,3 +226,21 @@ def test_a_script_that_sets_its_own_pythonpath_leaves_no_proof_it_ran_its_copy_a
     assert outcome["failure_reason"].startswith("inert_patch: no process of the server loaded the watch"), outcome
     result = json.loads((tmp_path / "out" / "files" / f"{RESULT}.json").read_text())
     assert result["value"] == ("patched" if patched else "original"), "the copy ran, but nothing a hook saw says so"
+
+
+@pytest.mark.parametrize("patched", [True, False], ids=["candidate", "baseline"])
+def test_a_script_that_enters_its_copy_through_a_linked_scratch_shows_it_ran_the_copy(
+    tmp_path, env, monkeypatch, tree, patched
+):
+    """A process in the copy opens its files by the path the copy resolves to, not the one the runner named it by."""
+    (tmp_path / "linked-scratch").mkdir()
+    (tmp_path / "scratch").symlink_to(tmp_path / "linked-scratch", target_is_directory=True)
+    script = SCRIPT.replace('"$PY" -', 'cd "$FRAMEWORK_REPO_PATH"\n"$PY" -')
+
+    _measured(tmp_path, env, tree, monkeypatch, script=script, patched=patched)
+
+    outcome = _outcome(tmp_path)
+    assert outcome["failure_class"] is None and outcome["returncode"] == 0, outcome
+    result = json.loads((tmp_path / "out" / "files" / f"{RESULT}.json").read_text())
+    assert result["value"] == ("patched" if patched else "original")
+    assert Path(result["file"]).is_relative_to(tmp_path / "linked-scratch"), result

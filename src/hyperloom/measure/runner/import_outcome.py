@@ -100,8 +100,8 @@ def install_import_watch(farm: Farm) -> None:
 
 
 def _watched(tree: TreeCopy) -> dict[str, Any]:
-    """The checkout and the snapshot, by both of their names, the snapshot's files the copy links to, the copy, and the
-    files the patch writes in it, by both of their names."""
+    """The checkout and the snapshot, the snapshot's files the copy links to, the copy, and the files the patch writes
+    in it, each by both of its names."""
     snapshot = tree.snapshot
     roots = {str(alias) for root in (snapshot.origin, snapshot.path) for alias in path_aliases(root)}
     return {
@@ -112,7 +112,7 @@ def _watched(tree: TreeCopy) -> dict[str, Any]:
         import_origin_hook.EXEMPT_KEY: sorted(
             str(base / path) for base in path_aliases(snapshot.path) for path in snapshot.linked
         ),
-        import_origin_hook.COPY_KEY: str(tree.path),
+        import_origin_hook.COPY_KEY: [str(alias) for alias in path_aliases(tree.path)],
     }
 
 

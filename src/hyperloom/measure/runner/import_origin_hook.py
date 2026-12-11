@@ -15,7 +15,8 @@ import does; what it cannot do it leaves undone, and it never stops a process fr
 
 A test of the operator's own checkout runs a copy of it, which no import name tells apart from the checkout. The watch
 file then also names the directories no file the test runs may come from (the checkout and the session's snapshot of
-it), the snapshot's files the copy links to, the copy, and the files of the copy the test's patch writes. The hook notes
+it), the snapshot's files the copy links to, the copy, and the files of the copy the test's patch writes, each by both
+of its names: a process that changed into the copy opens its files by the path the copy resolves to. The hook notes
 ``<pid>-watched.json`` as it starts, ``<pid>-forbidden-read.json`` with the first other file below one of those
 directories the process opens, ``<pid>-copy-read.json`` with the first file below the copy it opens, and
 ``<pid>-patch-read.json`` with the first file the patch writes it opens. Every source file Python executes is opened
@@ -99,13 +100,13 @@ class OriginFinder:
 
 
 def watch_reads(
-    notes: str, forbidden: list[str], exempt: frozenset[str], copy: str, patched: frozenset[str] = frozenset()
+    notes: str, forbidden: list[str], exempt: frozenset[str], copy: list[str], patched: frozenset[str] = frozenset()
 ) -> None:
     """Note the first file this process opens below one of the ``forbidden`` directories, an ``exempt`` one aside, the
-    first it opens below ``copy``, and the first of ``patched`` it opens, each by the path it names or the one that
-    resolves to; cached byte code counts as its source file."""
+    first it opens below one of the names of the ``copy``, and the first of ``patched`` it opens, each by the path it
+    names or the one that resolves to; cached byte code counts as its source file."""
     below_forbidden = tuple(os.path.join(root, "") for root in forbidden)
-    below_copy = os.path.join(copy, "")
+    below_copy = tuple(os.path.join(root, "") for root in copy)
     pending = {
         FORBIDDEN_READ: lambda path: path.startswith(below_forbidden) and path not in exempt,
         COPY_READ: lambda path: path.startswith(below_copy),
@@ -158,7 +159,7 @@ def _install() -> None:
             watch = json.load(handle)
         packages, notes = frozenset(watch[PACKAGES_KEY]), str(watch[NOTES_KEY])
         forbidden, exempt = list(watch.get(FORBIDDEN_KEY, ())), frozenset(watch.get(EXEMPT_KEY, ()))
-        copy, patched = str(watch.get(COPY_KEY, "")), frozenset(watch.get(PATCHED_KEY, ()))
+        copy, patched = [str(root) for root in watch.get(COPY_KEY, ())], frozenset(watch.get(PATCHED_KEY, ()))
     except (OSError, ValueError, KeyError, TypeError):
         return
     if copy:
