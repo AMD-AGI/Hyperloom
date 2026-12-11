@@ -605,7 +605,7 @@ def _open_failures(blackboard: Path) -> Iterator[OSError]:
     try:
         os.listdir(blackboard / CLAIMS_DIR)
     except FileNotFoundError:
-        pass
+        return  # no claim has been taken yet
     except OSError as exc:
         yield exc
 

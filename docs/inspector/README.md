@@ -128,8 +128,8 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
   or `withdrawn`; the times it was requested, measured, judged or withdrawn; and its validity and failure reason once
   measured.
 - **Summary**: the phase the decision log last records the session entering (`prelude`, `explore`, `final`, `resume`,
-  `close`), the
-  baseline, the committed commits, and the spend: LLM dollars, GPU hours of the tests and card hours held outside them.
+  `close`), the baseline, the committed commits, and the spend: LLM dollars, GPU hours of the tests and card hours held
+  outside them.
 - **Points**: one per measured round (not warm-up) of each test that succeeded: its request id, branch, concurrency and
   the round's metrics under the names of its `report.json` (`output_throughput`, `ttft_p50_ms`, ...).
 - **Gain**: the session's metric (`metric`, from the manifest), the root's baseline in it (`baseline`, `null` until
