@@ -181,16 +181,16 @@ def test_a_closing_job_fails_with_the_job_it_closes_and_is_not_launched(tmp_path
 
 
 def test_a_job_past_its_bound_is_stopped_and_booked_failed(tmp_path):
-    spec = _spec(tmp_path, WORK, sleep=5.0, measure={"job_hours": {"work": 0.00005}})
-    began = time.time()
+    # A job sleeps far longer than the test may take on a loaded machine, so none ends by itself: every one is
+    # stopped, and none leaves a reading. How long the run took is not asked.
+    spec = _spec(tmp_path, WORK, sleep=120.0, measure={"job_hours": {"work": 0.00005}})
     assert _run(spec) == 0
-    assert time.time() - began < 5.0  # no job ran to its own end
     state = _state(spec)
     assert len(state["jobs"]) == 4 and all(j["state"] == "failed" and j["result"]["rc"] == 124 for j in state["jobs"])
     assert all("over its bound" in j["result"]["why"] for j in state["jobs"])
     assert all("SIGTERM to process group" in j["result"]["why"] for j in state["jobs"])
     assert state["readings"] == [] and not _claims(tmp_path)
-    deadline = time.time() + 5.0  # the stopped jobs are gone: each fake node is free again
+    deadline = time.time() + 30.0  # the stopped jobs are gone: each fake node is free again
     while list((tmp_path / "runs" / "fake").glob("*.busy")) and time.time() < deadline:
         time.sleep(0.05)
     assert not list((tmp_path / "runs" / "fake").glob("*.busy"))

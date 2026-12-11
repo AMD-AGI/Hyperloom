@@ -39,6 +39,9 @@ def main() -> int:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
     else:
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # a stopped job still frees its fake node
+    # A stop that came between taking the node and the `try` below would leave the node taken for good: the signal
+    # is held back for those few lines, and is delivered inside the `try`, whose `finally` frees the node.
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
     busy = shared / f"{node}.busy"
     try:
         fd = os.open(busy, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -49,6 +52,7 @@ def main() -> int:
             f.write(f"{out.name} started on {node} while {busy.read_text()} ran there\n")
         busy = None
     try:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
         time.sleep(a.sleep)
         if a.kind != "prepare" and a.point in a.fail:
             return 1
