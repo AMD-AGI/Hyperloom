@@ -38,14 +38,3 @@ def test_loads_alias_and_nested_text_config(tmp_path):
 
 def test_missing_config_returns_none(tmp_path):
     assert model_config_utils.load_model_max_position_embeddings(str(tmp_path / "nope")) is None
-
-
-# The preflight stop_reason must be a canonical STOP_REASON_VOCAB term.
-def test_context_window_stop_reason_is_canonical_vocab():
-    from hyperloom.inference_optimizer.breakdown.stop_reasons import (
-        STOP_REASON_VOCAB,
-        is_valid_stop_reason,
-    )
-
-    assert "model_context_window_too_small" in STOP_REASON_VOCAB
-    assert is_valid_stop_reason("model_context_window_too_small")

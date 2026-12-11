@@ -17,7 +17,6 @@ import json
 import logging
 import os
 import shutil
-import subprocess
 import threading
 import time
 from collections.abc import Mapping, Sequence
@@ -31,7 +30,6 @@ from hyperloom.measure.runner.native import prewarm
 from hyperloom.measure.runner.native.tests import _aiter_standin as standin
 from hyperloom.rounds import aiter_jit
 from hyperloom.rounds import aiter_serving_once as once
-from hyperloom.orchestrator.actions.executors.benchmark_run import launch as launch_mod
 
 GFX, CU = "gfx950", 256
 MODULE, VARIABLE = "module_gemm_a8w8", "AITER_CONFIG_GEMM_A8W8"
@@ -229,46 +227,6 @@ def test_an_unknown_card_moves_nothing_for_a_build_once(image, monkeypatch) -> N
 
     assert result.outcome == {"action": "noop", "reason": "this card's target is unknown"} and runner.calls == []
     assert (image / "jit" / f"{MODULE}.so").read_bytes() == module_of(CARD_KERNEL)
-
-
-@pytest.mark.asyncio
-async def test_the_launch_logs_the_decision_at_the_level_optimize_logs_at(image, monkeypatch, caplog) -> None:
-    """``hyperloom optimize`` logs at WARNING without ``-v``: an INFO line would not reach its log."""
-    monkeypatch.setattr(launch_mod, "_COVERED_SAID", set())
-    caplog.set_level(logging.WARNING)
-
-    await launch_mod._prepare_aiter_serving_so({})
-    await launch_mod._prepare_aiter_serving_so({})
-    await launch_mod._prepare_aiter_serving_so({})
-
-    lines = [
-        record.getMessage()
-        for record in caplog.records
-        if record.levelno == logging.WARNING and record.name == launch_mod.log.name
-    ]
-    assert len(lines) == 2, "a move every time, nothing moved once"
-    moved, covered = lines
-    assert "outran the serving .so for gfx950/256; moved 1 module(s) aside" in moved
-    assert f"not built once (the launch leaves them to its servers); left for the servers to build: {MODULE}" in moved
-    assert covered.endswith("the serving .so covers the CSVs this boot loads for gfx950/256; nothing moved")
-
-
-@pytest.mark.asyncio
-async def test_the_launch_moves_a_module_aside_and_starts_no_build(image, monkeypatch) -> None:
-    """The launch of a boot leaves what it moved aside to its servers: it runs no prewarm, in no process of its own."""
-    started: list[Any] = []
-
-    def no_process(*args: Any, **kwargs: Any) -> None:
-        started.append(args[0] if args else kwargs.get("args"))
-        raise OSError("this test starts no process")
-
-    monkeypatch.setattr(subprocess, "Popen", no_process)
-
-    await launch_mod._prepare_aiter_serving_so({})
-
-    assert started == [], "the launch started a process"
-    assert not (image / "jit" / f"{MODULE}.so").exists(), "moved aside: the boot's servers build it"
-    assert aiter_jit.read_prewarm_manifest(image / "jit") == {}
 
 
 def test_serving_modules_outside_the_images_aiter_jit_are_not_built_into_it(image, monkeypatch, tmp_path) -> None:

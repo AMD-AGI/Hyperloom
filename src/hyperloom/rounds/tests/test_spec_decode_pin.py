@@ -1,0 +1,491 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""A candidate may not change the draft or the simulated acceptance of a base launch that simulates acceptance."""
+
+from __future__ import annotations
+
+import json
+import shlex
+from pathlib import Path
+
+import pytest
+import yaml
+
+from hyperloom.rounds.grid import grid_runner as gr
+from hyperloom.rounds.grid.grid_base import GridVariant
+from hyperloom.rounds.grid.grid_runner import GridRecipe, build_variant_yaml, run_grid
+from hyperloom.rounds.workload.launch_evidence import persist_launch_evidence
+from hyperloom.rounds.workload.workload_envs import (
+    LaunchLayer,
+    materialize_benchmark_config,
+    MaterializeOptions,
+    WorkloadShape,
+)
+from hyperloom.common.failure_signature import SERVE_FLAG
+from hyperloom.rounds.spec_decode_pin import (
+    SpeculativeDecodingPinnedError,
+    refuse_unpinned_speculative_change,
+)
+
+
+def _spec_config(**overrides) -> str:
+    config = {
+        "method": "eagle3",
+        "model": "/models/MiniMax-M3-eagle3",
+        "num_speculative_tokens": 3,
+        "rejection_sample_method": "synthetic",
+        "synthetic_acceptance_length": 2.78,
+        **overrides,
+    }
+    return "--speculative-config " + json.dumps({k: v for k, v in config.items() if v is not None})
+
+
+VLLM_SYNTHETIC = _spec_config() + " --max-num-seqs 128"
+DSPARK_SYNTHETIC = "--speculative-config " + json.dumps(
+    {
+        "method": "dspark",
+        "num_speculative_tokens": 5,
+        "rejection_sample_method": "synthetic",
+        "synthetic_acceptance_length": 3.51,
+    }
+)
+SGLANG_EAGLE = "--speculative-algorithm EAGLE --speculative-num-steps 5 --speculative-eagle-topk 1 --speculative-num-draft-tokens 6"
+SGLANG_SYNTHETIC_ENV = {"SGLANG_SIMULATE_ACC_LEN": "3.61"}
+ATOM_SYNTHETIC = "--method mtp --num-speculative-tokens 3 --spec-decode-acceptance-length 2.5"
+NATIVE_PREFIX = ["python3", "-m", "sglang.launch_server", "--model-path", "Qwen/Qwen3-0.6B"]
+DSPARK_RECIPE_ARGS = [
+    "--speculative-algorithm",
+    "DSPARK",
+    "--speculative-dspark-block-size",
+    "4",
+    "--speculative-num-draft-tokens",
+    "4",
+]
+
+
+@pytest.mark.parametrize(
+    ("base_args", "base_envs", "candidate_args", "candidate_envs"),
+    [
+        pytest.param(
+            VLLM_SYNTHETIC,
+            {},
+            VLLM_SYNTHETIC + " " + _spec_config(num_speculative_tokens=5, synthetic_acceptance_length=3.21),
+            {},
+            id="vllm-draft-length-and-acceptance",
+        ),
+        pytest.param(VLLM_SYNTHETIC, {}, _spec_config(synthetic_acceptance_length=4.0), {}, id="vllm-acceptance-only"),
+        pytest.param(VLLM_SYNTHETIC, {}, _spec_config(num_speculative_tokens=4), {}, id="vllm-stale-acceptance"),
+        pytest.param(VLLM_SYNTHETIC, {}, _spec_config(method="mtp"), {}, id="vllm-method"),
+        pytest.param(
+            VLLM_SYNTHETIC,
+            {},
+            '--speculative-config {"attention_backend":"TRITON_ATTN"}',
+            {},
+            id="vllm-config-that-drops-the-draft",
+        ),
+        pytest.param(VLLM_SYNTHETIC, {}, "--max-num-seqs 128", {}, id="vllm-config-removed"),
+        pytest.param(
+            DSPARK_SYNTHETIC,
+            {},
+            DSPARK_SYNTHETIC.replace('"num_speculative_tokens": 5', '"num_speculative_tokens": 6'),
+            {},
+            id="dspark-draft-length",
+        ),
+        pytest.param(
+            SGLANG_EAGLE,
+            SGLANG_SYNTHETIC_ENV,
+            SGLANG_EAGLE + " --speculative-num-steps 3",
+            SGLANG_SYNTHETIC_ENV,
+            id="sglang-steps",
+        ),
+        pytest.param(
+            SGLANG_EAGLE, SGLANG_SYNTHETIC_ENV, SGLANG_EAGLE, {"SGLANG_SIMULATE_ACC_LEN": "2.99"}, id="sglang-acc-len"
+        ),
+        pytest.param(SGLANG_EAGLE, SGLANG_SYNTHETIC_ENV, SGLANG_EAGLE, {}, id="sglang-acc-len-unset"),
+        pytest.param(
+            SGLANG_EAGLE,
+            SGLANG_SYNTHETIC_ENV,
+            SGLANG_EAGLE,
+            {**SGLANG_SYNTHETIC_ENV, "SGLANG_SIMULATE_ACC_TOKEN_MODE": "real-draft-token"},
+            id="sglang-acceptance-env-added",
+        ),
+        pytest.param(
+            ATOM_SYNTHETIC, {}, ATOM_SYNTHETIC + " --spec-decode-acceptance-length 3.0", {}, id="atom-acceptance-flag"
+        ),
+        pytest.param(
+            VLLM_SYNTHETIC,
+            {},
+            VLLM_SYNTHETIC + " --speculative-config.num_speculative_tokens 5",
+            {},
+            id="vllm-dotted-key-over-the-json",
+        ),
+        pytest.param(
+            VLLM_SYNTHETIC,
+            {},
+            _spec_config(enable_adaptive_verification=True),
+            {},
+            id="vllm-adaptive-verification-on",
+        ),
+        pytest.param(
+            _spec_config(enable_adaptive_verification=False),
+            {},
+            VLLM_SYNTHETIC + " --speculative-config.enable_adaptive_verification true",
+            {},
+            id="vllm-adaptive-verification-flipped",
+        ),
+    ],
+)
+def test_a_candidate_changing_the_pinned_draft_is_refused(base_args, base_envs, candidate_args, candidate_envs):
+    with pytest.raises(SpeculativeDecodingPinnedError, match=SERVE_FLAG) as refused:
+        refuse_unpinned_speculative_change(base_args, base_envs, candidate_args, candidate_envs)
+    assert refused.value.error_class == SERVE_FLAG
+
+
+@pytest.mark.parametrize(
+    ("base_args", "base_envs", "candidate_args", "candidate_envs"),
+    [
+        pytest.param(
+            VLLM_SYNTHETIC,
+            {},
+            VLLM_SYNTHETIC + " --max-num-seqs 256 --gpu-memory-utilization 0.92",
+            {"VLLM_ROCM_USE_AITER": "1"},
+            id="vllm-other-knobs",
+        ),
+        pytest.param(
+            VLLM_SYNTHETIC,
+            {},
+            _spec_config(attention_backend="TRITON_ATTN"),
+            {},
+            id="vllm-non-pinned-config-key",
+        ),
+        pytest.param(
+            SGLANG_EAGLE,
+            SGLANG_SYNTHETIC_ENV,
+            SGLANG_EAGLE + " --cuda-graph-max-bs 128",
+            {**SGLANG_SYNTHETIC_ENV, "SGLANG_USE_AITER": "1"},
+            id="sglang-other-knobs",
+        ),
+        pytest.param(
+            SGLANG_EAGLE,
+            {"SGLANG_SIMULATE_ACC_TOKEN_MODE": "real-draft-token"},
+            SGLANG_EAGLE + " --speculative-num-steps 3",
+            {"SGLANG_SIMULATE_ACC_TOKEN_MODE": "real-draft-token"},
+            id="glm-real-draft-token",
+        ),
+        pytest.param(
+            _spec_config(rejection_sample_method="block", synthetic_acceptance_length=None),
+            {},
+            _spec_config(rejection_sample_method="block", synthetic_acceptance_length=None, num_speculative_tokens=5),
+            {},
+            id="kimi-block-verify",
+        ),
+        pytest.param(
+            "--max-num-seqs 128",
+            {},
+            _spec_config(rejection_sample_method="block", synthetic_acceptance_length=None),
+            {},
+            id="no-speculative-decoding-adds-a-real-draft",
+        ),
+        pytest.param(
+            VLLM_SYNTHETIC,
+            {},
+            VLLM_SYNTHETIC + " --speculative-config.num_speculative_tokens 3"
+            " --speculative-config.synthetic_acceptance_length 2.780",
+            {},
+            id="vllm-dotted-keys-restating-the-json",
+        ),
+        pytest.param(
+            SGLANG_EAGLE,
+            SGLANG_SYNTHETIC_ENV,
+            SGLANG_EAGLE,
+            {"SGLANG_SIMULATE_ACC_LEN": "3.610"},
+            id="sglang-acc-len-spelled-differently",
+        ),
+    ],
+)
+def test_a_candidate_that_keeps_the_pinned_draft_or_has_nothing_pinned_is_allowed(
+    base_args, base_envs, candidate_args, candidate_envs
+):
+    refuse_unpinned_speculative_change(base_args, base_envs, candidate_args, candidate_envs)
+
+
+@pytest.mark.parametrize(
+    ("base_args", "base_envs", "candidate_args", "candidate_envs"),
+    [
+        pytest.param(
+            _spec_config(rejection_sample_method="block", synthetic_acceptance_length=None),
+            {},
+            _spec_config(),
+            {},
+            id="vllm-block-verify-to-synthetic",
+        ),
+        pytest.param(
+            SGLANG_EAGLE,
+            {"SGLANG_SIMULATE_ACC_TOKEN_MODE": "real-draft-token"},
+            SGLANG_EAGLE,
+            {"SGLANG_SIMULATE_ACC_TOKEN_MODE": "real-draft-token", "SGLANG_SIMULATE_ACC_LEN": "4.0"},
+            id="sglang-real-draft-to-simulated-length",
+        ),
+    ],
+)
+def test_a_candidate_may_not_declare_the_acceptance_a_real_draft_base_measures(
+    base_args, base_envs, candidate_args, candidate_envs
+):
+    with pytest.raises(SpeculativeDecodingPinnedError, match="verifies a real draft"):
+        refuse_unpinned_speculative_change(base_args, base_envs, candidate_args, candidate_envs)
+
+
+@pytest.mark.parametrize(
+    ("base_args", "base_envs", "candidate_args", "candidate_envs"),
+    [
+        pytest.param("--max-num-seqs 128", {}, _spec_config(), {}, id="vllm-enables-a-synthetic-draft"),
+        pytest.param(
+            "--max-num-seqs 128",
+            {},
+            "--max-num-seqs 128 --speculative-algorithm EAGLE --speculative-num-steps 3",
+            {"SGLANG_SIMULATE_ACC_LEN": "2.78"},
+            id="sglang-enables-a-simulated-draft",
+        ),
+    ],
+)
+def test_a_base_with_no_speculative_decoding_may_enable_it_with_a_simulated_acceptance(
+    base_args, base_envs, candidate_args, candidate_envs
+):
+    """There is no acceptance on the base to compare against; the golden value is the agent's to look up."""
+    refuse_unpinned_speculative_change(base_args, base_envs, candidate_args, candidate_envs)
+
+
+LLAMACPP_MTP = "-md /models/mtp-head.gguf --spec-type draft-mtp --spec-draft-n-max 5"
+
+
+_LLAMACPP_SYNTHETIC = LLAMACPP_MTP + " --spec-synth-len 4"
+
+
+@pytest.mark.parametrize(
+    ("base_args", "candidate_args", "candidate_envs"),
+    [
+        pytest.param(LLAMACPP_MTP, _LLAMACPP_SYNTHETIC, {}, id="a-draft-head"),
+        pytest.param("--spec-type draft-mtp", _LLAMACPP_SYNTHETIC, {}, id="a-draft-type"),
+        pytest.param("--spec-draft-model /models/d.gguf", _LLAMACPP_SYNTHETIC, {}, id="a-draft-model"),
+        pytest.param(LLAMACPP_MTP, LLAMACPP_MTP, {"LLAMA_ARG_SPEC_SYNTH_LEN": "4"}, id="declared-by-its-env"),
+    ],
+)
+def test_a_llama_server_candidate_may_not_declare_the_acceptance_of_a_draft_its_base_verifies(
+    base_args, candidate_args, candidate_envs
+):
+    with pytest.raises(SpeculativeDecodingPinnedError, match="verifies a real draft"):
+        refuse_unpinned_speculative_change(base_args, {}, candidate_args, candidate_envs)
+
+
+def test_the_refusal_names_what_changed():
+    with pytest.raises(SpeculativeDecodingPinnedError) as refused:
+        refuse_unpinned_speculative_change(
+            SGLANG_EAGLE, SGLANG_SYNTHETIC_ENV, SGLANG_EAGLE + " --speculative-num-steps 3", SGLANG_SYNTHETIC_ENV
+        )
+    assert "--speculative-num-steps ('5' -> '3')" in str(refused.value)
+
+
+def _base_yaml(tmp_path: Path, framework: str, args: str, envs: dict[str, str]) -> Path:
+    args_env = {"vllm": "EXTRA_VLLM_ARGS", "sglang": "EXTRA_SGLANG_ARGS"}[framework]
+    path = tmp_path / "base.yaml"
+    body = {
+        "framework": framework,
+        "model": str(tmp_path / "model"),
+        "run_mode": "local",
+        "envs": {"TP": 1, "CONC": 8, "ISL": 256, "OSL": 256, args_env: args, **envs},
+    }
+    path.write_text(yaml.safe_dump({"benchmark": body}), encoding="utf-8")
+    return path
+
+
+@pytest.fixture(autouse=True)
+def _no_launcher_checkout(monkeypatch):
+    monkeypatch.delenv("INFERENCEX_PATH", raising=False)
+    monkeypatch.delenv("INFERENCE_OPTIMIZER_SERVER_ARGS", raising=False)
+
+
+def _build(tmp_path: Path, base: Path, variant: GridVariant, stack: LaunchLayer = LaunchLayer()) -> dict:
+    out = build_variant_yaml(GridRecipe(base_yaml_path=base, base=stack), variant, output_subdir=tmp_path / "v")
+    return yaml.safe_load(out.read_text(encoding="utf-8"))["benchmark"]["envs"]
+
+
+@pytest.mark.parametrize(
+    "variant",
+    [
+        pytest.param(
+            GridVariant("v", extra_server_args=_spec_config(num_speculative_tokens=5)), id="changes-the-draft"
+        ),
+        pytest.param(
+            GridVariant("v", extra_server_args="--max-num-seqs 64", args_mode="replace"), id="replace-drops-it"
+        ),
+        pytest.param(GridVariant("v", remove_args=["--speculative-config"]), id="removes-it"),
+    ],
+)
+def test_building_a_variant_refuses_a_change_to_the_inherited_synthetic_draft(tmp_path, variant):
+    base = _base_yaml(tmp_path, "vllm", VLLM_SYNTHETIC, {})
+    with pytest.raises(SpeculativeDecodingPinnedError):
+        _build(tmp_path, base, variant)
+
+
+def test_building_a_variant_keeps_other_knobs_open_on_a_synthetic_base(tmp_path):
+    base = _base_yaml(tmp_path, "vllm", VLLM_SYNTHETIC, {})
+    envs = _build(tmp_path, base, GridVariant("v", extra_server_args="--max-num-seqs 256"))
+    assert "--max-num-seqs 256" in envs["EXTRA_VLLM_ARGS"]
+    assert '"synthetic_acceptance_length":2.78' in envs["EXTRA_VLLM_ARGS"]
+
+
+def test_building_a_variant_pins_the_draft_a_replacing_stack_carries(tmp_path):
+    base = _base_yaml(tmp_path, "vllm", "", {})
+    stack = LaunchLayer(extra_server_args=VLLM_SYNTHETIC, args_mode="replace")
+    _build(tmp_path, base, GridVariant("ok", extra_server_args="--max-num-seqs 256", args_mode="replace"), stack)
+    with pytest.raises(SpeculativeDecodingPinnedError):
+        _build(
+            tmp_path,
+            base,
+            GridVariant("v", extra_server_args=_spec_config(synthetic_acceptance_length=3.0), args_mode="replace"),
+            stack,
+        )
+
+
+@pytest.mark.parametrize(
+    "variant",
+    [
+        pytest.param(GridVariant("v", unset_envs=["SGLANG_SIMULATE_ACC_LEN"]), id="unsets-acc-len"),
+        pytest.param(GridVariant("v", extra_server_args="--speculative-num-steps 3"), id="changes-steps"),
+    ],
+)
+def test_building_a_variant_refuses_a_change_to_the_simulated_acceptance_env(tmp_path, variant):
+    base = _base_yaml(tmp_path, "sglang", SGLANG_EAGLE, SGLANG_SYNTHETIC_ENV)
+    with pytest.raises(SpeculativeDecodingPinnedError):
+        _build(tmp_path, base, variant)
+
+
+def test_building_a_variant_leaves_a_real_draft_base_open(tmp_path):
+    base = _base_yaml(tmp_path, "sglang", SGLANG_EAGLE, {"SGLANG_SIMULATE_ACC_TOKEN_MODE": "real-draft-token"})
+    envs = _build(tmp_path, base, GridVariant("v", extra_server_args="--speculative-num-steps 3"))
+    assert "--speculative-num-steps 3" in envs["EXTRA_SGLANG_ARGS"]
+    assert "--speculative-num-steps 5" not in envs["EXTRA_SGLANG_ARGS"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("candidate", "key"),
+    [
+        pytest.param(_spec_config(num_speculative_tokens=5), "num_speculative_tokens", id="draft-length"),
+        pytest.param(
+            "--speculative-config.enable_adaptive_verification true",
+            "enable_adaptive_verification",
+            id="adaptive-verification",
+        ),
+    ],
+)
+async def test_a_variant_touching_golden_fails_as_serve_flag_naming_the_key(tmp_path, monkeypatch, candidate, key):
+    monkeypatch.setattr(gr, "run_grid_suite_round", lambda *_a, **_k: pytest.fail("a refused variant was launched"))
+    results = await run_grid(
+        grid=[GridVariant("touches-golden", extra_server_args=candidate)],
+        output_root=tmp_path / "out",
+        recipe=GridRecipe(base_yaml_path=_base_yaml(tmp_path, "vllm", VLLM_SYNTHETIC, {})),
+    )
+    assert [(r.status, r.error_class) for r in results] == [("failed", SERVE_FLAG)]
+    assert f"{SERVE_FLAG}: golden-owned --speculative-config.{key}" in results[0].error
+    assert not results[0].launch_evidence
+
+
+def _native_receipt(config: Path, argv: list[str], env: dict[str, str | None]) -> dict:
+    """The launch evidence a native AgentX round left beside its recipe: the server options of the argv it ran and the
+    environment it exported, ``None`` for a name it cleared."""
+    first_option = next((index for index, token in enumerate(argv) if token.startswith("--")), len(argv))
+    flags = shlex.join(argv[first_option:])
+    return {
+        "schema_version": 1,
+        "materialized_config_path": str(config),
+        "framework": "sglang",
+        "model_path": "Qwen/Qwen3-0.6B",
+        "requested_server_args": flags,
+        "requested_server_env": {name: value for name, value in env.items() if value is not None},
+        "observed_server_launch_flags": flags,
+        "observed_server_config": {},
+        "observed_server_identity": {},
+        "engine_adjusted_settings": {},
+        "actual_server_log_path": "",
+        "warm_reuse": {"reused": False},
+    }
+
+
+def _native_recipe(
+    tmp_path: Path,
+    recipe_args: list[str] | None = None,
+    recipe_envs: dict[str, str | None] | None = None,
+) -> Path:
+    """A native recipe as a verified session leaves it: the resolved workload and the launch receipt beside it.
+
+    A native launch spells its server args in its own resolved argv and its settings in the environment it exports
+    itself, not in ``launch_overrides`` or the workload's ``envs``, so the receipt is the only place a layer
+    composing on top can read the draft and the simulated acceptance the recipe already pinned.
+    """
+    source = tmp_path / "workload.yaml"
+    source.write_text(
+        yaml.safe_dump(
+            {
+                "benchmark": {
+                    "model": "Qwen/Qwen3-0.6B",
+                    "framework": "sglang",
+                    "precision": "bf16",
+                    "runner_type": "mi355x",
+                    "agentx": {"enabled": True, "mode": "canonical"},
+                    "envs": {"TP": "1", "EP_SIZE": "1", "CONC": "8"},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    config = materialize_benchmark_config(
+        source, tmp_path / "recipe", options=MaterializeOptions(shape=WorkloadShape())
+    )
+    argv = NATIVE_PREFIX + list(recipe_args or [])
+    persist_launch_evidence(_native_receipt(config, argv, dict(recipe_envs or {})), slot=config.parent)
+    return config
+
+
+def _build_native(tmp_path: Path, config: Path, variant: GridVariant, stack: LaunchLayer = LaunchLayer()) -> dict:
+    out = build_variant_yaml(
+        GridRecipe(base_yaml_path=config, base=stack), variant, output_subdir=tmp_path / variant.name
+    )
+    return yaml.safe_load(out.read_text(encoding="utf-8"))["benchmark"]["agentx"]["launch_overrides"]
+
+
+def test_building_a_native_variant_keeps_other_knobs_open(tmp_path):
+    config = _native_recipe(tmp_path, DSPARK_RECIPE_ARGS, SGLANG_SYNTHETIC_ENV)
+    launch = _build_native(tmp_path, config, GridVariant("v", extra_server_args="--mem-fraction-static 0.85"))
+    assert launch["append_args"] == ["--mem-fraction-static", "0.85"]
+
+
+def test_a_variable_the_recipe_cleared_is_not_a_setting_it_pinned(tmp_path):
+    """A ``None`` in the receipt records a name the launch cleared, so this recipe verifies a real draft."""
+    config = _native_recipe(tmp_path, DSPARK_RECIPE_ARGS, {"SGLANG_SIMULATE_ACC_LEN": None})
+    launch = _build_native(tmp_path, config, GridVariant("v", extra_server_args="--speculative-num-draft-tokens 6"))
+    assert launch["append_args"] == ["--speculative-num-draft-tokens", "6"]
+
+
+def test_building_a_native_variant_pins_the_draft_the_accepted_stack_carries(tmp_path):
+    """The session's own accepted layer is what the pin is measured against, not a candidate to refuse."""
+    config = _native_recipe(tmp_path)
+    stack = LaunchLayer(extra_server_args=SGLANG_EAGLE, extra_envs=SGLANG_SYNTHETIC_ENV)
+    launch = _build_native(tmp_path, config, GridVariant("ok", extra_server_args="--mem-fraction-static 0.85"), stack)
+    assert "--speculative-num-steps" in launch["append_args"]
+    with pytest.raises(SpeculativeDecodingPinnedError):
+        _build_native(tmp_path, config, GridVariant("v", extra_server_args="--speculative-num-steps 3"), stack)
+
+
+def test_resolving_the_session_launch_may_restate_the_recipes_draft(tmp_path):
+    """Materializing the accepted launch admits it as it is; only a candidate composed on top is measured."""
+    config = _native_recipe(tmp_path, DSPARK_RECIPE_ARGS, SGLANG_SYNTHETIC_ENV)
+    resolved = materialize_benchmark_config(
+        config,
+        tmp_path / "accepted",
+        launch=LaunchLayer(extra_server_args="--speculative-num-draft-tokens 6"),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
+    launch = yaml.safe_load(resolved.read_text(encoding="utf-8"))["benchmark"]["agentx"]["launch_overrides"]
+    assert launch["append_args"] == ["--speculative-num-draft-tokens", "6"]

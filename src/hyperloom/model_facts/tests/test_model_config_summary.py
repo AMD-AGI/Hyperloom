@@ -313,34 +313,6 @@ def test_qwen3_vl_resolves_to_qwen3_family(tmp_path: Path) -> None:
     assert out["model_family"] == "qwen3"
 
 
-def test_summary_round_trips_through_state_json(tmp_path: Path) -> None:
-    # model_info must survive save -> load on state.json.
-    from hyperloom.orchestrator.state.shared_state import SharedState
-
-    m = _write_config(
-        tmp_path / "Qwen3-8B",
-        {
-            "model_type": "qwen3",
-            "architectures": ["Qwen3ForCausalLM"],
-            "hidden_size": 4096,
-            "num_attention_heads": 32,
-            "num_key_value_heads": 8,
-            "num_hidden_layers": 36,
-        },
-    )
-    info = summarize_model_config(str(m))
-    assert info  # non-empty for a real config
-
-    session_dir = tmp_path / "session"
-    session_dir.mkdir()
-    SharedState(session_id="s1", model_path=str(m), model_info=info).save(session_dir)
-
-    reloaded = SharedState.load_or_init(session_dir)
-    assert reloaded.model_info == info
-    assert reloaded.model_info["model_family"] == "qwen3"
-    assert reloaded.model_info["attention_type"] == "GQA"
-
-
 @pytest.mark.parametrize(
     "model_type,name,expected_family",
     [

@@ -44,7 +44,7 @@ from hyperloom.rounds.suite.rounds import (
     suite_route,
 )
 from hyperloom.rounds.tests.test_suite_config import _base, _launch, _point
-from hyperloom.orchestrator.rehearsal import READY, LaunchAttempt, LaunchScenario, ScriptedRounds, VirtualClock
+from hyperloom.rounds.rehearsal import READY, LaunchAttempt, LaunchScenario, ScriptedRounds, VirtualClock
 from inference_suite.contracts import FailedStep, Lifecycle, LifecycleMode, RunStatus
 
 _STAGED = b'{"schema": "inference-suite-staging/1", "tools": {}}\n'

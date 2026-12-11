@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 from hyperloom_kb import Experience, RemoteExperienceKB
+from hyperloom_kb import tests as kb_tests
 from hyperloom_kb.collect import CollectReport, collect, load_mapping
 
 from hyperloom.common.perf_metric import TOTAL_TOKEN_THROUGHPUT
@@ -208,7 +209,8 @@ def test_a_config_change_gets_the_same_fingerprint_from_either_flow(snapshot: Bl
         "timeline": [{"type": "framework_agent", "id": "ev-1", "ext": {"proposals": [], "attempts": [attempt]}}],
     }
 
-    (from_sbd,) = collect("hyperloom-sbd-v6", sbd, dry_run=True).collected
+    sbd_mapping = Path(kb_tests.__file__).with_name("fixtures") / "hyperloom-sbd-v6.yaml"
+    (from_sbd,) = collect(sbd_mapping, sbd, dry_run=True).collected
     ours = _collected(snapshot)["r1"]
 
     assert _change_group(ours) == _change_group(from_sbd.experience)
