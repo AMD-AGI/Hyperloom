@@ -15,9 +15,9 @@ Code that plugs in to a campaign.
 
 | In | What is there |
 | --- | --- |
-| `arbor/` | the engine: the events of a campaign, and how an extension is registered |
-| `hyperloom-1.0/src/hyperloom_kb/` | 1.x's knowledge base client, which collects a finished run: a plugin that listens |
-| `hyperloom-1.0/src/kernelforge/` | 1.x's kernel work: a plugin that does part of a campaign's work |
+| `arbor/` | the engine: the points of a campaign, and how a plugin is registered (its `docs/plugins.md`) |
+| `hyperloom_kb/` | 1.x's knowledge base client, carried in this tree, which collects a finished run: a plugin that listens |
+| `kernelforge/` | 1.x's kernel work, carried in this tree: a plugin that does part of a campaign's work |
 
 ## Status
 
