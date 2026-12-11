@@ -144,3 +144,12 @@ def test_a_window_past_its_cap_starts_no_more_runs(cluster, tmp_path):
     record = run_window(plan, cluster["config"], cluster["state"], tmp_path / "w8")
     assert record["stopped"] == "the window reached its cap of 0 charged GPU-hours"
     assert record["status"] == NOT_MEASURED and _perf_runs(cluster["home"]) == 1
+
+
+def test_a_tail_loss_is_the_mean_of_a_curve_s_last_tenth():
+    from hyperloom.contracts.measurement import LossCurve
+
+    from hyperloom_multibranch.training.windows import tail_loss
+
+    curve = LossCurve(tuple(range(1, 21)), tuple(float(n) for n in range(20, 0, -1)), (1.0,) * 20)
+    assert tail_loss(curve) == pytest.approx(1.5)

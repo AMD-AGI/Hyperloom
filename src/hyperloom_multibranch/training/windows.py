@@ -48,6 +48,7 @@ from hyperloom_multibranch.rulegate.inferencex import DispersionThreshold
 from hyperloom_multibranch.rulegate.training import TrainingBaseline, training_bar_pct
 from hyperloom.contracts.measurement import FailureClass
 from hyperloom.measure.failures import TEST_TIMEOUT_REASON
+from hyperloom.contracts.measurement import LossCurve
 from hyperloom_multibranch.training.executor import LOSS, NETCHECK, PERF, SMOKE, RunFailed, loss_curve
 from hyperloom_multibranch.training.planner import TrainingJob
 from hyperloom_multibranch.training.preflight import (
@@ -395,6 +396,56 @@ def trial(runners: Mapping[str, Runner], arms: Sequence[Arm], plan: WindowPlan, 
         if stopped:
             break
     return {"readings": readings, "peaks": peaks, "failures": failures, "stopped": stopped}
+
+
+#: A convergence run's verdict: the kept tree's mean loss over its last tenth of iterations may exceed the root's by at
+#: most this much (Primus's convergence gate).
+CONVERGENCE_TOLERANCE = 0.05
+
+
+def tail_loss(curve: LossCurve) -> float | None:
+    """The mean loss over the last tenth of a curve's iterations (at least one), None without a finite one."""
+
+    values = [value for value in curve.loss if value is not None]
+    tail = values[-max(1, len(values) // 10) :]
+    return statistics.fmean(tail) if tail else None
+
+
+def converge(runners: Mapping[str, Runner], arms: Sequence[Arm], iters: int, out: Path) -> dict[str, Any]:
+    """One long loss run of each arm, real data and real routing, ``iters`` iterations; each other arm's tail loss is
+    held to the root's (:data:`CONVERGENCE_TOLERANCE`; lower passes)."""
+
+    tails: dict[str, float | None] = {}
+    failures: dict[str, str] = {}
+    for arm in arms:
+        runner = runners[arm.name]
+        try:
+            job, _ = runner.job(arm.tree)
+            job = dataclasses.replace(job, envs={**job.envs, "HL_ITERS": str(iters)})
+            tails[arm.name] = tail_loss(loss_curve(runner.run(arm.tree, LOSS, job, out / arm.name)))
+        except RunFailed as failed:
+            failures[arm.name] = failed.reason
+            tails[arm.name] = None
+    root = tails[arms[0].name]
+    checked = {}
+    for arm in arms[1:]:
+        tail = tails[arm.name]
+        delta = None if tail is None or root is None else tail - root
+        checked[arm.name] = {"delta": delta, "passed": delta is not None and delta <= CONVERGENCE_TOLERANCE}
+    return {"iters": iters, "tail_loss": tails, "failures": failures, "convergence": checked}
+
+
+def run_convergence(
+    plan: WindowPlan, config: RunnerConfig, state: WindowState, out: Path, iters: int
+) -> dict[str, Any]:
+    """Book, check and release a window that trains each arm ``iters`` iterations on real data (:func:`converge`);
+    measured when the root's run gave a tail loss."""
+
+    def converged(runners: Mapping[str, Runner], record: dict[str, Any], ready: float) -> None:
+        record.update(converge(runners, plan.arms, iters, out / "runs"))
+        record["status"] = MEASURED if record["tail_loss"][plan.arms[0].name] is not None else NOT_MEASURED
+
+    return _held(plan, config, state, out, converged)
 
 
 def run_trials(plan: WindowPlan, config: RunnerConfig, state: WindowState, out: Path) -> dict[str, Any]:

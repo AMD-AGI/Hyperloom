@@ -231,3 +231,14 @@ def test_a_host_variant_the_sweep_finds_faster_goes_to_the_target_window_with_th
     assert report["host_settings"]["name"] == "faster" and report["t3"]["status"] == "measured"
     t3_kept = json.loads((session / "t3" / "runs" / "r1-kept" / "perf" / "result.json").read_text())["scale"]
     assert t3_kept == f"{layout_args(TARGET)} --pipeline_model_parallel_size 2"
+
+
+def test_a_confirmed_tree_trains_beside_the_root_at_the_target_and_converges_with_it(cluster, tmp_path):
+    session = tmp_path / "funnel"
+    _searched(cluster, session)
+    assert main(_argv(session, tmp_path / "state", "--convergence-iters", "500", "--budget-gpu-hours", "10000")) == 0
+    report = json.loads((session / "funnel.json").read_text())
+    assert report["convergence"]["status"] == "measured" and report["convergence"]["iters"] == 500
+    assert report["convergence"]["convergence"] == {"kept": {"delta": 0.0, "passed": True}}
+    launchers = [path.read_text() for path in (cluster["kept"] / ".hyperloom-launch").glob("*loss*.sh")]
+    assert any("export HL_ITERS=500" in text for text in launchers)

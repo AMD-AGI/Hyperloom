@@ -22,6 +22,9 @@ whose record exists is not run again, so a stopped funnel resumes where it was:
   scale, its real cross-node traffic included (:func:`~.windows.run_window`), within the GPU-hour budget.
 - **Sweep** (``sweep/``). With ``--sweep``, the kept tree under host variants (communication settings, bucket sizes,
   overlap) against itself in one window; the fastest found faster is kept as the run's host settings.
+- **Convergence** (``convergence/``). With ``--convergence-iters``, the root and the kept tree (with those host
+  settings) trained that many iterations each on real data at the target's scale, the kept tree's mean loss over its
+  last tenth held to the root's within 0.05.
 - **T3, the target** (``t3/``). With ``--t3-cluster``, the root and the kept tree, with those host settings, at the
   target's full scale, for a tree T2 found faster with its loss unchanged.
 
@@ -56,7 +59,15 @@ from hyperloom_multibranch.training.layouts import LayoutSearch, LayoutSpace, Wi
 from hyperloom_multibranch.training.projection import read_projection
 from hyperloom_multibranch.training.proxy import Layout, Proxy, build_proxy, gain_at_target, layout_args
 from hyperloom_multibranch.training.runner import RunnerConfig
-from hyperloom_multibranch.training.windows import FASTER, MEASURED, Arm, WindowPlan, WindowState, run_window
+from hyperloom_multibranch.training.windows import (
+    FASTER,
+    MEASURED,
+    Arm,
+    WindowPlan,
+    WindowState,
+    run_convergence,
+    run_window,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +80,9 @@ WINDOW_OVERHEAD_HOURS = 0.25
 WINDOW_RUN_FACTOR = 1.3
 #: How far past its expected cost a window may run before it starts no more runs.
 WINDOW_OVERRUN = 1.5
+#: A convergence run's startup, and how much slower its steps are than the throughput run's (real routing, real data).
+CONVERGENCE_STARTUP_SECONDS = 600
+CONVERGENCE_LOSS_FACTOR = 1.5
 #: A target window's run may take this many times its expected length before it is ended as hung.
 TARGET_RUN_TIMEOUT = 3
 
@@ -386,6 +400,44 @@ def _window_tier(
     return windows.book(plan, windows.scaled(layout_args(proxy)), hours)
 
 
+def _convergence_of(record: dict[str, Any] | None) -> dict[str, Any] | None:
+    if record is None:
+        return None
+    keys = ("status", "nodes", "iters", "tail_loss", "convergence", "failures", "gpu_hours")
+    return {key: record.get(key) for key in keys}
+
+
+def _convergence_window(
+    options: argparse.Namespace,
+    windows: _Windows,
+    target: Layout,
+    measured: dict[str, Any],
+    arms: tuple[Arm, Arm],
+) -> dict[str, Any] | str:
+    """The root and the kept tree trained ``--convergence-iters`` iterations each on real data, at the target's full
+    scale on its nodes, the run lengths reckoned from the root's speed the window measured."""
+
+    readings = [value for value in measured["readings"]["root"] if value is not None]
+    tokens = target.global_batch * int(dict(env.split("=", 1) for env in options.env).get("PRIMUS_SEQ_LENGTH", 4096))
+    step = tokens / (statistics.fmean(readings) * target.gpus)
+    run_seconds = CONVERGENCE_STARTUP_SECONDS + options.convergence_iters * step * CONVERGENCE_LOSS_FACTOR
+    hours = WINDOW_OVERHEAD_HOURS + len(arms) * run_seconds / 3600
+    plan = WindowPlan(
+        "convergence", target.nodes, options.cluster, arms, options.account, max(1.0, math.ceil(2 * hours)),
+        loss_check=False,
+    )  # fmt: skip
+    config = windows.scaled(layout_args(target))
+    config = dataclasses.replace(
+        config, timeouts=dataclasses.replace(config.timeouts, loss_sec=int(TARGET_RUN_TIMEOUT * run_seconds))
+    )
+    return windows.book(
+        plan,
+        config,
+        hours,
+        lambda plan, config, state, out: run_convergence(plan, config, state, out, options.convergence_iters),
+    )
+
+
 def _target_window(
     options: argparse.Namespace,
     windows: _Windows,
@@ -493,6 +545,40 @@ def _base_report(
     }
 
 
+def _confirmed_tiers(
+    options: argparse.Namespace,
+    windows: _Windows,
+    target: Layout,
+    proxy: Layout,
+    search: Layout,
+    root: dict[str, Any],
+    t1: Path,
+    root_arm: Arm,
+    records: dict[str, dict[str, Any] | None],
+    report: dict[str, Any],
+) -> None:
+    """The tiers after a window confirmed the kept tree: the host-settings sweep, the convergence run and the target
+    window, each kept in ``records`` (or the reason it was not booked in ``report``)."""
+
+    variant: dict[str, Any] = {}
+    if options.sweep:
+        deep = at_depth(root, target.num_layers / search.num_layers)
+        booked, variant = _sweep(options, windows, target, proxy, deep, root, t1 / "workspace")
+        _keep(report, records, "sweep", booked)
+        report["host_settings"] = variant or None
+    if options.convergence_iters:
+        kept = Arm("kept", t1 / "workspace", _with_variant(layout_args(target), variant))
+        _keep(
+            report,
+            records,
+            "convergence",
+            _convergence_window(options, windows, target, records["t2"], (root_arm, kept)),
+        )
+    if options.t3_cluster:
+        kept = Arm("kept", t1 / "workspace", _with_variant(layout_args(target), variant))
+        _keep(report, records, "t3", _target_window(options, windows, target, root, search, (root_arm, kept)))
+
+
 def run_funnel(options: argparse.Namespace) -> dict[str, Any]:
     session = options.session.resolve()
     session.mkdir(parents=True, exist_ok=True)
@@ -524,22 +610,16 @@ def run_funnel(options: argparse.Namespace) -> dict[str, Any]:
     report = _base_report(options, target, search, window, final, root, share, promoted)
     report["layout"] = chosen
     arms = (Arm("root", t1 / "root-tree"), Arm("kept", t1 / "workspace"))
-    records: dict[str, dict[str, Any] | None] = {"t2": None, "sweep": None, "t3": None}
+    records: dict[str, dict[str, Any] | None] = {"t2": None, "sweep": None, "convergence": None, "t3": None}
     if promoted["promote"]:
         booked = _window_tier(options, windows, window.proxy, search.proxy, root, arms)
         if _keep(report, records, "t2", booked):
             _calibrate(windows, booked, promoted["predicted_target_pct"], calibration_file, options.recipe)
-    variant: dict[str, Any] = {}
-    if options.sweep and _confirmed(records["t2"]):
-        deep = at_depth(root, target.num_layers / search.proxy.num_layers)
-        booked, variant = _sweep(options, windows, target, window.proxy, deep, root, t1 / "workspace")
-        _keep(report, records, "sweep", booked)
-        report["host_settings"] = variant or None
-    if options.t3_cluster and _confirmed(records["t2"]):
-        kept = Arm("kept", t1 / "workspace", _with_variant(layout_args(target), variant))
-        _keep(report, records, "t3", _target_window(options, windows, target, root, search.proxy, (arms[0], kept)))
+    if _confirmed(records["t2"]):
+        _confirmed_tiers(options, windows, target, window.proxy, search.proxy, root, t1, arms[0], records, report)
     report["t2"], report["t3"] = _summary_of(records["t2"]), _summary_of(records["t3"])
     report["sweep"] = _summary_of(records["sweep"])
+    report["convergence"] = _convergence_of(records["convergence"])
     report["calibration"] = calibration(calibration_file, "T1->T2")
     tiers = {"t0": ((chosen or {}).get("window") or {}).get("gpu_hours") or 0.0, "t1": report["t1"]["gpu_hours"]}
     tiers.update({name: (record or {}).get("gpu_hours", 0.0) for name, record in records.items()})
@@ -664,6 +744,13 @@ def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
         type=Path,
         help="host variants of the kept tree to measure after its window ({name: {args, envs}}): communication "
         "settings, bucket sizes, overlap; the fastest found faster goes to the target window",
+    )
+    parser.add_argument(
+        "--convergence-iters",
+        type=int,
+        default=0,
+        help="train the root and the kept tree this many iterations each on real data at the target, after its "
+        "window confirmed the tree (0: no convergence run)",
     )
     parser.add_argument("--foreground", action="store_true", help="stay attached to this shell")
     return parser.parse_args(argv)
