@@ -634,6 +634,8 @@ def _toolbox(
         explore_accuracy=False,
         checkpoint=checkpoint,
         golden=_golden_lookup(layout.toolbox, workload),
+        source_changes=setup.source_changes,
+        session_dir=setup.layout.root,
     )
     return host.backend.toolbox(setup, blackboard, acceptance, spec)
 

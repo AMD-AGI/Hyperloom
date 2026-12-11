@@ -314,6 +314,7 @@ class Session:
             settings.inferencex_commit,
             settings.agentx_early_stop,
             test_points=self._test_points,
+            source_changes=settings.source_changes,
         )
 
     def _map_calls(self) -> MapCalls:
