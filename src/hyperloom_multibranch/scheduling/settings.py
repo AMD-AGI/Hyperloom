@@ -283,7 +283,9 @@ class RunSettings:
     so a resumed session judges as it began. ``conc_sweep`` runs the concurrency sweep of the closed session after CLOSE
     (:class:`~hyperloom_multibranch.scheduling.final.ConcSweep`); ``conc_sweep_concs`` are the operator's points, in
     place of the base's InferenceX arm's; ``conc_sweep_parallel`` is how many of the sweep's tests run at once, within
-    ``caps.max_parallel_tests``."""
+    ``caps.max_parallel_tests``. ``pin_server_args`` names the server flags every test holds at the value the base
+    launch gives them, or unset when it sets none (:mod:`~hyperloom_multibranch.scheduling.server_pins`); the manifest
+    keeps them, so a resumed session holds the same."""
 
     workload: Workload
     max_hours: float
@@ -311,6 +313,7 @@ class RunSettings:
     conc_sweep: bool = False
     conc_sweep_concs: tuple[int, ...] = ()
     conc_sweep_parallel: int = DEFAULT_CONC_SWEEP_PARALLEL
+    pin_server_args: tuple[str, ...] = ()
 
 
 def session_early_stop(environ: Mapping[str, str]) -> EarlyStopMode:

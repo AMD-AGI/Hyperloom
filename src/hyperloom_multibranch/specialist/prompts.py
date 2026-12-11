@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING
 
 from hyperloom.common.outside_facts import UPSTREAM_PR_REPO_OF, kernel_knobs
 from hyperloom.common.outside_facts.component_layout import CHECKOUT_BASE, TREE_BASE
+from hyperloom.launch.server_pins import ServerPins
 from hyperloom.measure.compile import COMPONENT_LAYOUTS
 from hyperloom.measure.runner.native.recipes import NATIVE_BUILD_REFUSE
 from hyperloom.measure.runner.native.server_options import inventory_path, read_inventory
@@ -723,12 +724,14 @@ class RoleServer:
     (each one built from its checkout, or laid out from the operator's own checkout, has a section of its own),
     ``test_outputs`` the directory a test result's ``output_dir`` is relative to, which a role with a component built
     from its checkout names, ``profiled`` whether the server runs under a profiler: one that does not is told that its
-    profile steps read the step budget instead."""
+    profile steps read the step budget instead, ``pins`` the server flags the session holds fixed, which a role is told
+    so that it spends no test on a recipe that changes one."""
 
     base: ServerBase | None = None
     components: Sequence[str] = ()
     test_outputs: Path | None = None
     profiled: bool = True
+    pins: ServerPins = ServerPins()
 
 
 def role_prompt(
@@ -770,6 +773,7 @@ def role_prompt(
         "" if server.profiled else _UNPROFILED,
         _references(references or {}),
         _base(server.base),
+        _pins(server.pins),
     )
     return role + "".join(sections)
 
@@ -907,6 +911,19 @@ def _base(base: ServerBase | None) -> str:
         return ""
     env = " ".join(f"{name}={value}" for name, value in sorted(base.env.items()))
     return _BASE.format(args=base.args or "none", env=env or "none")
+
+
+_PINS = """
+Pinned server flags: the operator holds these on every test of the session. Held at their value: {args}. Held unset, \
+which no recipe may set: {unset}. A recipe that changes, removes or negates a pinned flag, or sets one held unset, in \
+whatever spelling the server accepts, is refused before its server starts, so a test on it is wasted.
+"""
+
+
+def _pins(pins: ServerPins) -> str:
+    if not pins:
+        return ""
+    return _PINS.format(args=" ".join(pins.args) or "none", unset=" ".join(pins.unset) or "none")
 
 
 def _references(references: Mapping[str, Path]) -> str:
@@ -1067,7 +1084,7 @@ def prompt_versions() -> dict[str, str]:
     checkout = (_CHECKOUT, _CHECKOUT_KERNELS, _CHECKOUT_KNOBS, _CHECKOUT_UPSTREAM, _CHECKOUT_REVIEW)
     checkout = (*checkout, _FIRST_IDEA_CHECKOUT, _UNPROFILED)
     discovery = (_CHECKOUT_CARRIED, _CHECKOUT_LOGS, *DISCOVERY_TEXTS)
-    settings = (_DEV_SANDBOX, _NATIVE, *checkout, *discovery, _REFERENCES, _BASE, *_HOLDS.values(), *agentx)
+    settings = (_DEV_SANDBOX, _NATIVE, *checkout, *discovery, _REFERENCES, _BASE, _PINS, *_HOLDS.values(), *agentx)
     settings += (*astuple(_scriptable_grading(0.0)), _LATENCY_CAP, _SCRIPTABLE_LEVERS, _POWER_BAR, _POWER_BLOCKED)
     settings += astuple(_operator_script_grading(0.0))
     texts = {

@@ -1,0 +1,148 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""The pins ``--pin-server-args`` asks for, taken from the base launch: the value the base gives a flag, unset for a flag
+it does not set, and what no pin can hold."""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from hyperloom.launch.server_pins import SERVER_PINS_FILE, ServerPins, read_server_pins
+from hyperloom.rounds.tests.test_suite_config import _base
+from hyperloom_multibranch.scheduling.peers import PeersUnavailable
+from hyperloom_multibranch.scheduling.server_pins import PinRefused, freeze_server_pins, pin_names, pins_from_base
+from inference_suite.contracts import BaseLaunch
+
+
+def _with(base: BaseLaunch, *args: str) -> BaseLaunch:
+    return replace(base, args=(*base.args, *args))
+
+
+def test_a_flag_the_base_sets_is_pinned_at_its_value_and_one_it_does_not_is_pinned_unset() -> None:
+    pins = pins_from_base(("gpu-memory-utilization", "max-num-seqs"), _base("vllm"))
+
+    assert pins == ServerPins(("--gpu-memory-utilization", "0.95"), ("--max-num-seqs",))
+
+
+def test_a_switch_the_base_sets_is_pinned_without_a_value() -> None:
+    assert pins_from_base(("trust-remote-code",), _base("vllm")) == ServerPins(("--trust-remote-code",))
+
+
+def test_the_names_are_pinned_in_the_order_they_are_given() -> None:
+    pins = pins_from_base(("max-num-seqs", "trust-remote-code", "enable-prefix-caching"), _base("vllm"))
+
+    assert pins == ServerPins(("--trust-remote-code",), ("--max-num-seqs", "--enable-prefix-caching"))
+
+
+def test_a_short_spelling_in_the_base_is_pinned_under_its_long_one() -> None:
+    assert pins_from_base(("tp",), _base("atom")) == ServerPins(("--tensor-parallel-size", "2"))
+
+
+def test_a_flag_is_pinned_at_the_value_its_other_spelling_gives_in_the_base() -> None:
+    pins = pins_from_base(("tensor-parallel-size",), _base("atom"))
+
+    assert pins == ServerPins(("--tensor-parallel-size", "2"))
+
+
+def test_the_last_value_the_base_gives_a_flag_is_pinned() -> None:
+    base = _with(_base("vllm"), "--gpu-memory-utilization", "0.5")
+
+    assert pins_from_base(("gpu-memory-utilization",), base) == ServerPins(("--gpu-memory-utilization", "0.5"))
+
+
+def test_a_base_negating_a_switch_pins_the_negation() -> None:
+    base = _with(_base("vllm"), "--no-enable-prefix-caching")
+
+    assert pins_from_base(("enable-prefix-caching",), base) == ServerPins(("--no-enable-prefix-caching",))
+
+
+def test_the_context_length_is_pinned_at_the_value_the_base_gives_it() -> None:
+    base = _with(_base("vllm"), "--max-model-len", "4096")
+
+    assert pins_from_base(("max-model-len",), base) == ServerPins(("--max-model-len", "4096"))
+
+
+def test_the_context_length_the_launcher_passes_on_every_round_cannot_be_pinned_unset() -> None:
+    with pytest.raises(PinRefused, match="passed on every round"):
+        pins_from_base(("max-model-len",), _base("vllm"))
+
+
+def test_the_context_length_of_a_framework_whose_launcher_leaves_it_can_be_pinned_unset() -> None:
+    assert pins_from_base(("context-length",), _base("sglang")) == ServerPins(unset=("--context-length",))
+
+
+def test_two_names_of_one_option_are_refused() -> None:
+    with pytest.raises(PinRefused, match="tp and tensor-parallel-size, which are one option"):
+        pins_from_base(("tp", "tensor-parallel-size"), _base("vllm"))
+
+
+def test_an_abbreviation_of_a_flag_the_base_sets_is_refused() -> None:
+    with pytest.raises(PinRefused, match="gpu-memory-util abbreviates --gpu-memory-utilization"):
+        pins_from_base(("gpu-memory-util",), _base("vllm"))
+
+
+@pytest.mark.parametrize(
+    ("text", "names"),
+    [
+        ("max-model-len", ("max-model-len",)),
+        ("--max-model-len, enable_prefix_caching", ("max-model-len", "enable-prefix-caching")),
+        ("a1,b-2", ("a1", "b-2")),
+    ],
+)
+def test_the_option_value_is_a_list_of_flag_names_spelled_as_the_server_does(text: str, names: tuple[str, ...]) -> None:
+    assert pin_names(text) == names
+
+
+@pytest.mark.parametrize(
+    ("text", "match"),
+    [
+        ("", "at least one"),
+        (" , ", "at least one"),
+        ("m", "one-letter"),
+        ("max-model-len,max_model_len", "more than once"),
+        ("max-model-len=4096", "not a flag name"),
+        ("--max-model-len 4096", "not a flag name"),
+        ("max.model", "not a flag name"),
+    ],
+)
+def test_a_value_that_names_no_whole_long_flag_is_refused(text: str, match: str) -> None:
+    with pytest.raises(argparse.ArgumentTypeError, match=match):
+        pin_names(text)
+
+
+def test_freezing_pins_writes_them_beside_the_base_and_a_resume_with_the_same_names_keeps_them(tmp_path: Path) -> None:
+    base = _base("vllm")
+
+    first = freeze_server_pins(tmp_path, base, ("gpu-memory-utilization",))
+    again = freeze_server_pins(tmp_path, base, ("gpu-memory-utilization",))
+
+    assert first == again == read_server_pins(tmp_path)
+    assert first == ServerPins(("--gpu-memory-utilization", "0.95"))
+
+
+def test_a_session_without_pins_freezes_no_file(tmp_path: Path) -> None:
+    assert freeze_server_pins(tmp_path, _base("vllm"), ()) == ServerPins()
+    assert not (tmp_path / SERVER_PINS_FILE).exists()
+
+
+@pytest.mark.parametrize("names", [(), ("max-num-seqs",)], ids=["none", "another flag"])
+def test_a_resume_asking_for_other_pins_than_the_session_froze_is_refused(
+    tmp_path: Path, names: tuple[str, ...]
+) -> None:
+    base = _base("vllm")
+    freeze_server_pins(tmp_path, base, ("gpu-memory-utilization",))
+
+    with pytest.raises(PeersUnavailable, match="froze the server pins"):
+        freeze_server_pins(tmp_path, base, names)
+
+
+def test_pins_the_base_cannot_hold_stop_the_session_before_it_measures(tmp_path: Path) -> None:
+    with pytest.raises(PeersUnavailable, match="server pins cannot be set"):
+        freeze_server_pins(tmp_path, _base("vllm"), ("max-model-len",))
+
+    assert not (tmp_path / SERVER_PINS_FILE).exists()

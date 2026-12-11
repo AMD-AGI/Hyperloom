@@ -43,6 +43,7 @@ from hyperloom_multibranch.scheduling.budget import MB_DEFAULT_MAX_HOURS
 from hyperloom_multibranch.scheduling.local_peers import machine_parallel_tests
 from hyperloom_multibranch.scheduling.reference import ReferenceSource, reference_source
 from hyperloom_multibranch.scheduling.roster import RosterCaps
+from hyperloom_multibranch.scheduling.server_pins import pin_names
 from hyperloom_multibranch.scheduling.settings import (
     AGENT_PORT,
     DEFAULT_AGENTX_OBJECTIVE,
@@ -153,6 +154,7 @@ def _add_run_options(run: argparse.ArgumentParser) -> None:
         help="Beside --resume: move the session's deadline N hours later, on top of the time it was down.",
     )
     _add_workload_options(run)
+    _add_pin_option(run)
     cli_power_options.add_gpu_settings_options(run)
     cli_power_options.add_node_power_options(run)
     cli_power_options.add_power_budget_options(run)
@@ -161,6 +163,22 @@ def _add_run_options(run: argparse.ArgumentParser) -> None:
     _add_concurrency_options(run)
     _add_playbook_option(run)
     _add_leg_options(run)
+
+
+def _add_pin_option(run: argparse.ArgumentParser) -> None:
+    run.add_argument(
+        "--pin-server-args",
+        type=pin_names,
+        default=None,
+        metavar="FLAG[,FLAG...]",
+        help=(
+            "Server flags every test of the session holds as the base launch has them, by long name without the"
+            " dashes (max-model-len,enable-prefix-caching,max-num-seqs). A flag the base sets stays at its value; one"
+            " it does not set stays unset, so the engine keeps choosing it. A test whose launch changes, removes or"
+            " negates a pinned flag, or sets one pinned unset, is refused before its server starts. Refused for a"
+            " scriptable workload and for --measurement hosted."
+        ),
+    )
 
 
 def _add_enablement_options(enablement: argparse.ArgumentParser) -> None:
@@ -995,10 +1013,24 @@ def _run_errors(args: argparse.Namespace) -> list[str]:
     refused = [message for holds, message in checks if scriptable and not holds]
     return [
         *refused,
+        *_pin_errors(args, scriptable),
         *_limit_errors(args),
         *cli_power_options.declared_errors(args),
         *cli_power_options.power_budget_errors(args),
     ]
+
+
+def _pin_errors(args: argparse.Namespace, scriptable: bool) -> list[str]:
+    """Why ``--pin-server-args`` cannot be held: a scriptable workload launches no server, and a hosted session's tests
+    run in sandboxes that do not read the session directory the pins are frozen in."""
+
+    if not args.pin_server_args:
+        return []
+    if scriptable:
+        return ["--pin-server-args holds a server's flags; a scriptable workload launches none"]
+    if args.measurement == HOSTED_MEASUREMENT:
+        return ["--pin-server-args is held by a session measured on this machine's cards, not by --measurement hosted"]
+    return []
 
 
 def settings_from(
@@ -1052,6 +1084,7 @@ def settings_from(
         conc_sweep=args.enable_conc_sweep,
         conc_sweep_concs=args.conc_sweep_concs,
         conc_sweep_parallel=args.conc_sweep_parallel,
+        pin_server_args=args.pin_server_args or (),
     )
 
 

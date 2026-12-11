@@ -146,6 +146,7 @@ class BenchSetup:
     dev_leases: int = 0
     agents: tuple[str, ...] = ()
     test_points: int = 1
+    pin_server_args: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

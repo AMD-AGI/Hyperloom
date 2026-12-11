@@ -81,6 +81,8 @@ from hyperloom_multibranch.scheduling.experience_kb import experience_readers
 from hyperloom_multibranch.scheduling.launch_isolation import announce_launch_isolation, launch_isolation
 from hyperloom_multibranch.scheduling.peers import MeasuredSetup, PeerFactory, Peers, PeerSetup, PeersUnavailable
 from hyperloom_multibranch.scheduling.peers import require_ready_cards
+from hyperloom.launch.server_pins import read_server_pins
+from hyperloom_multibranch.scheduling.server_pins import freeze_server_pins
 from hyperloom_multibranch.scheduling.session_base import freeze_session_base, served_launch
 from hyperloom_multibranch.scheduling.session_image import export_operator, require_image_names_environment
 from hyperloom_multibranch.scheduling.settings import AGENT_PORT, Workload
@@ -462,6 +464,7 @@ def measured_session(host: MeasurementHost, setup: MeasuredSetup) -> MeasuredSes
     _export_workload(workload, layout.toolbox, host.image)
     card = _publish_session_card(host.backend, workload)
     frozen = freeze_session_base(layout.toolbox, workload, setup.reference_script, setup.inferencex_commit)
+    freeze_server_pins(layout.toolbox, frozen.launch, setup.pin_server_args)
     require_image_names_environment(host.image, frozen.launch)
     native = native_trees(os.environ)
     repo = GitExperimentRepo(layout.repo, setup.blobs, native=native)
@@ -913,7 +916,9 @@ def model_backed_sessions(command: AgentCommand) -> SpecialistSessions:
             role=role_prompt(
                 RoleWorkload(named, workload.kind, objective, workload.latency_budget_ms, own, workload.power_budget),
                 references=wiring.setup.references,
-                server=RoleServer(wiring.base, (workload.framework,), layout.toolbox, profiled),
+                server=RoleServer(
+                    wiring.base, (workload.framework,), layout.toolbox, profiled, read_server_pins(layout.toolbox)
+                ),
                 dev_leases=wiring.dev_leases.limits.cap if wiring.dev_leases else 0,
                 native=wiring.native,
             ),
