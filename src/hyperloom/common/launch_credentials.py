@@ -5,10 +5,10 @@
 carried in every sheet.
 
 A credential belongs in the host environment, never in a launch source, and an env a launch source declares is
-recorded as written. What is known exactly is kept out: the credential a measured child is lent
-(:data:`~hyperloom_common.child_env.LENT_CREDENTIAL_ENV_NAMES`) is frozen in the base's own env as its sha256, which
-the runner fills from its host's variable of the same name, and is refused in the client's or the golden layer's env,
-which nothing fills; Hyperloom's own credentials, a value :func:`~hyperloom.common.env_safety.redact_secret_values`
+recorded as written. What is known exactly (:func:`~hyperloom.common.env_safety.is_declared_credential`) is kept out:
+the credential a measured child is lent (:data:`~hyperloom_common.credential_names.LENT_CREDENTIAL_ENV_NAMES`) is
+frozen in the base's own env as its sha256, which the runner fills from its host's variable of the same name, and is
+refused in the client's or the golden layer's env, which nothing fills; Hyperloom's own credentials, a value :func:`~hyperloom.common.env_safety.redact_secret_values`
 recognises and a credential flag are refused. So is a base that sets a loader, a path, a traffic route or a workload
 key, which the session or the runner owns.
 """
@@ -18,9 +18,8 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Mapping, Sequence
 
-from hyperloom.common.env_safety import BLOCKED_EXTERNAL_ENV_NAMES, credential_arg_indices, redact_secret_values
-from hyperloom_common.child_env import LENT_CREDENTIAL_ENV_NAMES
-from hyperloom_common.credential_names import CONTROL_PLANE_CREDENTIAL_ENV_NAMES
+from hyperloom.common.env_safety import BLOCKED_EXTERNAL_ENV_NAMES, credential_arg_indices, is_declared_credential
+from hyperloom_common.credential_names import LENT_CREDENTIAL_ENV_NAMES
 from inference_suite.contracts import BaseLaunch, frozen_env
 
 #: Where the operator is told to keep a credential a launch source was refused for.
@@ -28,16 +27,6 @@ CREDENTIAL_PLACE = (
     "keep a credential in the shell or the workspace .env, never in a launch source; a measured server is lent "
     f"{', '.join(sorted(LENT_CREDENTIAL_ENV_NAMES))} alone, from its runner host's environment"
 )
-
-
-def is_declared_credential(name: str, value: str) -> bool:
-    """Whether a ``NAME=VALUE`` a launch source declares is a credential by exact knowledge: a name a measured child is
-    lent, one of Hyperloom's own, or a value that is recognisably a secret. No other name is guessed at."""
-    return (
-        name in LENT_CREDENTIAL_ENV_NAMES
-        or name in CONTROL_PLANE_CREDENTIAL_ENV_NAMES
-        or redact_secret_values(value) != value
-    )
 
 
 def redact_credential_env(base: BaseLaunch) -> BaseLaunch:
@@ -80,6 +69,5 @@ __all__ = [
     "CREDENTIAL_PLACE",
     "credentials_in_the_clear",
     "env_no_source_may_set",
-    "is_declared_credential",
     "redact_credential_env",
 ]

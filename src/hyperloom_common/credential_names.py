@@ -9,9 +9,12 @@ import re
 
 __all__ = [
     "CONTROL_PLANE_CREDENTIAL_ENV_NAMES",
+    "KNOWN_CREDENTIAL_ENV_NAMES",
+    "LENT_CREDENTIAL_ENV_NAMES",
     "env_name_spelled_by",
     "is_credential_env_name",
     "is_credential_flag",
+    "is_env_field",
 ]
 
 #: Hyperloom's own credentials, named whole because some carry no marker (``HYPERLOOM_SANDBOX_KEY_DEV``).
@@ -46,6 +49,14 @@ CONTROL_PLANE_CREDENTIAL_ENV_NAMES: frozenset[str] = frozenset(
         "SAFE_API_KEY",
     }
 )
+
+#: The one credential a measured child is lent: a gated model's download needs it. A launch env of one of these names
+#: is recorded as its sha256 and filled from the runner host, so the names frozen are exactly the names a runner holds.
+LENT_CREDENTIAL_ENV_NAMES: frozenset[str] = frozenset({"HF_TOKEN"})
+
+#: The names known to hold a credential. An env a session declares is a credential under one of these or by its value;
+#: :func:`is_credential_env_name` guesses, and is for names nothing declared.
+KNOWN_CREDENTIAL_ENV_NAMES: frozenset[str] = CONTROL_PLANE_CREDENTIAL_ENV_NAMES | LENT_CREDENTIAL_ENV_NAMES
 
 _MARKERS: tuple[str, ...] = (
     "SECRET",
@@ -112,6 +123,12 @@ def is_credential_env_name(name: object) -> bool:
     if any(marker in upper for marker in _SUBSTRING_MARKERS_EXCEPT_TOKEN) or _KEY_LAST_SEGMENT_RE.search(upper):
         return True
     return bool(_TOKEN_WORD_END_RE.search(_TOKEN_KNOB_PHRASE_RE.sub("", upper)))
+
+
+def is_env_field(key: object) -> bool:
+    """Whether a document field named ``key`` holds environment variables (``env``, ``extra_envs``, ``launch_env``)."""
+    name = str(key).lower()
+    return name in ("environment", "environ") or name.rstrip("s").endswith("env")
 
 
 def is_credential_flag(flag: str) -> bool:

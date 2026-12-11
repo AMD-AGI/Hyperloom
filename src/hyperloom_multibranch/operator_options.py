@@ -12,7 +12,8 @@ import shutil
 import sys
 from pathlib import Path
 
-from hyperloom.common.launch_credentials import CREDENTIAL_PLACE, is_declared_credential
+from hyperloom.common.env_safety import is_declared_credential
+from hyperloom.common.launch_credentials import CREDENTIAL_PLACE
 from hyperloom.common.workspace import ENV_USER_DATA_PATH, workspace_root
 from hyperloom.frameworks.framework_paths import (
     OPERATOR_SCRIPTS_DIR_ENV,

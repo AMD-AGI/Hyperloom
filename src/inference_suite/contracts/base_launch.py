@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from types import MappingProxyType
 
-from hyperloom_common.child_env import LENT_CREDENTIAL_ENV_NAMES
+from hyperloom_common.credential_names import LENT_CREDENTIAL_ENV_NAMES
 from hyperloom_common.contract_fields import ContractFields, field_names
 from inference_suite.argv import argv_flag_occurrences, canonical_flag_name, normalize_argv
 from inference_suite.frameworks import Framework, framework_facts
@@ -500,7 +500,7 @@ class CredentialNotHeld(ValueError):
 
 def frozen_env(env: Mapping[str, EnvValue]) -> dict[str, EnvValue]:
     """``env`` as a base records it: every value as written, but the credential a measured child is lent
-    (:data:`~hyperloom_common.child_env.LENT_CREDENTIAL_ENV_NAMES`) as its sha256 alone, which :func:`held_env` fills."""
+    (:data:`~hyperloom_common.credential_names.LENT_CREDENTIAL_ENV_NAMES`) as its sha256 alone, which :func:`held_env` fills."""
     return {
         name: Redacted(hashlib.sha256(value.encode()).hexdigest())
         if isinstance(value, str) and name in LENT_CREDENTIAL_ENV_NAMES
