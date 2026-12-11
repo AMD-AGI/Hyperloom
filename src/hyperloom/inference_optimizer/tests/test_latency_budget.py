@@ -422,3 +422,13 @@ class TestPromptBlock:
         assert "250 ms" in block
         assert "latency_budget_exceeded" in block
         assert "explore_search" in block
+
+
+def test_the_latency_budget_flag_names_every_scriptable_framework():
+    from hyperloom.inference_optimizer.cli.constraint_args import add_constraint_arguments
+
+    parser = argparse.ArgumentParser()
+    add_constraint_arguments(parser)
+    (budget,) = (a for a in parser._actions if "--max-latency-ms" in a.option_strings)
+
+    assert budget.help.startswith("Scriptable frameworks (xdit, custom) only. Refuse any KEEP")

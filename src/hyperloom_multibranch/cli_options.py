@@ -15,6 +15,7 @@ from pathlib import Path
 
 from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom.frameworks.framework_registry import is_scriptable, is_supported, model_name_env
+from hyperloom.frameworks.framework_registry import names as framework_names
 from hyperloom.common.perf_metric import DATASET_PATH_ENV, add_latency_budget_argument
 from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_EP, DEFAULT_ISL, DEFAULT_OSL
@@ -174,7 +175,7 @@ def _add_scriptable_options(run: argparse.ArgumentParser) -> None:
             " other."
         ),
     )
-    add_latency_budget_argument(run)
+    add_latency_budget_argument(run, filter(_ships_script, framework_names()))
 
 
 def _add_agentx_options(run: argparse.ArgumentParser) -> None:
@@ -602,6 +603,11 @@ def _agentx_only_errors(args: argparse.Namespace) -> list[str]:
     return _positive(args, tuple(name for name in given if name != "agentx_objective"))
 
 
+def _ships_script(framework: str) -> bool:
+    """Whether a scriptable workload runs *framework*: it ships the script one runs."""
+    return is_supported(framework) and model_name_env(framework) is not None
+
+
 def _scriptable_errors(args: argparse.Namespace) -> list[str]:
     """What a scriptable workload's options say wrong, or any other's that only a scriptable one takes: its script
     makes one image at a time and launches no server, so it takes no launch file, agent or concurrency sweep."""
@@ -614,7 +620,7 @@ def _scriptable_errors(args: argparse.Namespace) -> list[str]:
             (args.max_latency_ms is None, "--max-latency-ms is taken by a scriptable workload only"),
         )
     else:
-        ships = is_supported(args.framework) and model_name_env(args.framework) is not None
+        ships = _ships_script(args.framework)
         checks = (
             (ships, f"--framework {args.framework} ships no script a scriptable workload runs; xdit does"),
             (bool(args.xdit_model_name), "--xdit-model-name is required for a scriptable workload"),

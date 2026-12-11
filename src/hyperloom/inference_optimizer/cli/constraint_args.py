@@ -9,6 +9,7 @@ import argparse
 from math import isfinite
 
 from hyperloom.common.perf_metric import add_latency_budget_argument
+from hyperloom.frameworks.framework_registry import is_scriptable, names
 
 
 def positive_watts_arg(value: str) -> float:
@@ -60,7 +61,7 @@ def add_constraint_arguments(opt: argparse._ActionsContainer) -> None:
     objectives: they say which winners are admissible rather than when to
     stop, so they compose with whichever target is in use.
     """
-    add_latency_budget_argument(opt)
+    add_latency_budget_argument(opt, (name for name in names() if is_scriptable(name)))
     opt.add_argument(
         "--max-power-w",
         type=positive_watts_arg,

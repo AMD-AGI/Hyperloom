@@ -23,6 +23,7 @@ stops before the grant ends as ``hosted run`` does.
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import contextlib
 import errno
@@ -440,6 +441,13 @@ def test_a_latency_budget_is_a_positive_number_of_milliseconds(value: str, capsy
         cli_options.build_parser().parse_args(["run", *SCRIPTABLE_ARGS, "--max-latency-ms", value])
 
     assert f"expected a positive number of milliseconds, got {value!r}" in capsys.readouterr().err
+
+
+def test_the_latency_budget_help_names_only_the_frameworks_a_scriptable_workload_runs() -> None:
+    (subcommands,) = (a for a in cli_options.build_parser()._actions if isinstance(a, argparse._SubParsersAction))
+    (budget,) = (a for a in subcommands.choices["run"]._actions if "--max-latency-ms" in a.option_strings)
+
+    assert budget.help.startswith("Scriptable frameworks (xdit) only.")
 
 
 def test_a_resumed_session_keeps_the_objective_its_manifest_recorded(tmp_path: Path) -> None:

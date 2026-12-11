@@ -12,7 +12,7 @@ import argparse
 import os
 from dataclasses import dataclass
 from math import isfinite
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 from hyperloom_common.env import env_bool, env_float, env_str
 
@@ -524,14 +524,15 @@ def _positive_ms_arg(value: str) -> float:
     return parsed
 
 
-def add_latency_budget_argument(parser: argparse._ActionsContainer) -> None:
-    """Add ``--max-latency-ms`` (``max_latency_ms``, ``None`` when not given) to *parser*."""
+def add_latency_budget_argument(parser: argparse._ActionsContainer, frameworks: Iterable[str]) -> None:
+    """Add ``--max-latency-ms`` (``max_latency_ms``, ``None`` when not given) to *parser*, whose command takes it for
+    *frameworks* only."""
     parser.add_argument(
         "--max-latency-ms",
         type=_positive_ms_arg,
         default=None,
         help=(
-            "Scriptable frameworks (xdit, custom) only. Refuse any KEEP whose mean "
+            f"Scriptable frameworks ({', '.join(frameworks)}) only. Refuse any KEEP whose mean "
             "end-to-end latency exceeds N ms. Off by default. A candidate that "
             "reported no end-to-end latency is refused too, since an unmeasured "
             "constraint is not a satisfied one."
