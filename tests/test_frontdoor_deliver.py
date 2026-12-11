@@ -255,6 +255,15 @@ def test_final_json_and_the_report_for_a_person(finished):
     assert (finished / "patches" / "landed.patch").read_text() == "diff --git a/x b/x\n"
 
 
+def test_an_empty_patch_is_no_deliverable(finished):
+    """A campaign whose kept changes are all in the launch leaves an empty patch."""
+    (finished / "engine" / "landed.patch").write_text("")
+    written = deliver.write(finished)
+    assert len(written) == 4 and not (finished / "patches" / "landed.patch").exists()
+    assert "landed_patch" not in json.loads((finished / "session_breakdown.json").read_text())["close"]["artifacts"]
+    assert "landed.patch" not in (finished / "reports" / "final.md").read_text()
+
+
 def test_a_campaign_that_kept_nothing_ends_on_its_baseline(finished):
     record = json.loads((finished / "engine" / "session.json").read_text())
     record["lessons"] = [row for row in record["lessons"] if row["decision"] != "KEEP"]

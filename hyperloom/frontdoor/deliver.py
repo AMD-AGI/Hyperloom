@@ -176,6 +176,15 @@ class Records:
             return None
         return round((final / base - 1.0) * 100.0, 3)
 
+    def landed_patch(self) -> Path | None:
+        """The source changes the campaign kept, when it kept any: a campaign whose kept changes are all in the
+        launch leaves an empty patch, which is no deliverable."""
+        patch = self.engine / "landed.patch"
+        try:
+            return patch if patch.stat().st_size > 0 else None
+        except OSError:
+            return None
+
     # -- the launch ---------------------------------------------------------------------------------------------
 
     def kept_launch(self) -> tuple[str, dict[str, str]]:
@@ -420,7 +429,7 @@ def breakdown(records: Records) -> dict[str, Any]:
                 "final_json": FINAL_JSON,
                 "final_report": FINAL_MD,
                 "current_setting": CURRENT_SETTING,
-                **({"landed_patch": LANDED_PATCH} if (records.engine / "landed.patch").is_file() else {}),
+                **({"landed_patch": LANDED_PATCH} if records.landed_patch() else {}),
             },
             "final_recipe": {
                 "throughput": final["output_throughput"],
@@ -535,7 +544,7 @@ def final_md(records: Records, document: Mapping[str, Any]) -> str:
         f"- `{CURRENT_SETTING}`: the kept launch, as a script.",
         f"- `{BREAKDOWN}`: the session in full, for a program.",
     ]
-    if (records.engine / "landed.patch").is_file():
+    if records.landed_patch():
         lines.append(f"- `{LANDED_PATCH}`: the source changes that were kept.")
     lines.append(f"- `{ENGINE_DIR}/`: the engine's own records of every iteration.")
     if records.warnings:
@@ -556,8 +565,8 @@ def write(session_dir: Path) -> list[Path]:
         _atomic(records.session_dir / FINAL_MD, final_md(records, document)),
         _atomic(records.session_dir / CURRENT_SETTING, current_setting(records)),
     ]
-    landed = records.engine / "landed.patch"
-    if landed.is_file():
+    landed = records.landed_patch()
+    if landed is not None:
         target = records.session_dir / LANDED_PATCH
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(landed, target)
