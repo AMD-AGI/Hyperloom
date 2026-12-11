@@ -171,10 +171,8 @@ def test_the_operators_cmake_arguments_end_the_llamacpp_configure_step_and_are_p
     assert plain == llamacpp_recipe() and plain.build_version(ref) == f"llamacpp/3+{ref}"
     configure, compile_step = plain.commands("python3", "gfx1201", ref)
     assert argued.commands("python3", "gfx1201", ref) == [[*configure, *given], compile_step]
-    assert argued.build_version(ref) not in {
-        plain.build_version(ref),
-        native_recipes(given[:1])["llamacpp"].build_version(ref),
-    }
+    others = ((), given[:1], given[::-1], (given[0], *given[1].split()))
+    assert argued.build_version(ref) not in {native_recipes(other)["llamacpp"].build_version(ref) for other in others}
     assert native_recipes(given)["vllm"] == vllm_recipe()
 
 
