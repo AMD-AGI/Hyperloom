@@ -169,6 +169,8 @@ def records(session_dir: Path) -> dict[str, Any]:
         "engine_config": _read(session_dir / session.ENGINE_CONFIG),
         "kept": _read(session_dir / session.ENGINE_DIR / "workspace_config.json").get("workspace_config") or {},
     }
+    if held["campaign"].get("workload") == "agentx":
+        raise Refused("a reading of an AgentX session is not in 2.0 yet: a reading is a round of a fixed workload")
     if not held["base_launch"] or not held["engine_config"]:
         raise Refused(f"{session_dir} has no base launch or no engine config: its campaign never reached its start")
     return held

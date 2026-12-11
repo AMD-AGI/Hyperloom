@@ -40,8 +40,10 @@ In development.
   the model, the framework and the card, else from the suite's default table.
 - **Every measurement is a round of `inference_suite`,** as in 1.x, once its tools are staged.
 - **`kernelforge` and the three `hyperloom-kb` commands** are 1.x's own, carried with their packages.
-- **Not there yet:** an AgentX workload, `hyperloom check` and `setup`, and `hyperloom-multibranch`, which
-  answers with one line that says so.
+- **An AgentX workload** is asked for with 1.x's `--benchmark-config`: each measurement is one trace replay, and
+  the campaign is graded on interactivity. It is tested on stand-ins only so far.
+- **Not there yet:** `hyperloom check` and `setup`, and `hyperloom-multibranch`, which answers with one line that
+  says so.
   [`hyperloom/frontdoor/`](hyperloom/frontdoor/) has the list.
 - **The three parts** are empty packages, each with a page that says what belongs in it.
 

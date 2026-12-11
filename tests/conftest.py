@@ -26,7 +26,8 @@ def suite(monkeypatch):
     and the tensor-parallel size the query gave, or 1. ``state["fail"]`` makes it refuse with those words. ``calls``
     holds the argv of each run, and ``queries`` what each was asked. The machine's card is ``testcard``, 8 of them.
     """
-    held = SimpleNamespace(calls=[], queries=[], state={"fail": None, "args": ["--base-flag", "1"], "env": {"BASE": "1"}})
+    held = SimpleNamespace(calls=[], queries=[], state={"fail": None, "args": ["--base-flag", "1"], "env": {"BASE": "1"},
+                                                     "client_env": {"WEKA_LOADER_OVERRIDE": "the-recipe-s-corpus"}})  # fmt: skip
 
     def run(argv, environ):
         held.calls.append(list(argv))
@@ -38,6 +39,7 @@ def suite(monkeypatch):
         record = {
             "schema": launch.SCHEMA,
             "source": {"kind": "user_file" if "--user-file" in argv else "default_table"},
+            "query": asked,
             "framework": asked["framework"],
             "entrypoint": list(launch.ENTRYPOINTS[asked["framework"]]),
             "model": {"id": asked["model_id"], "path": None},
@@ -45,6 +47,8 @@ def suite(monkeypatch):
             "args": [*held.state["args"], launch.TP_FLAG[asked["framework"]], str(tp)],
             "env": dict(held.state["env"]),
             "golden_al": None,
+            # A recipe names the corpus an AgentX replay reads, in the client's environment.
+            "client": {"tool": "aiperf", "env": dict(held.state["client_env"]) if asked["workload"] == "agentx" else {}},
             "runner_owned": {"args": ["--host", "--port", "--model", "--served-model-name"], "env": ["CUDA_VISIBLE_DEVICES"]},
         }
         Path(argv[argv.index("--out") + 1]).write_text(json.dumps(record))

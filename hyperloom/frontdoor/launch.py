@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from hyperloom.frontdoor import Refused
+from hyperloom.frontdoor import Refused, agentx
 from hyperloom.frontdoor.card import Card
 from hyperloom.frontdoor.flags import Campaign
 
@@ -155,18 +155,20 @@ def model_id(model: str) -> str:
 
 
 def query(campaign: Campaign, recorded: Mapping[str, Any], card: Card) -> dict[str, Any]:
-    """The question ``inference_suite`` resolves a base launch for (its ``LaunchQuery``): a fixed workload at the
-    campaign's point, on the campaign's card. The sizes are the operator's only when the command line gave them."""
+    """The question ``inference_suite`` resolves a base launch for (its ``LaunchQuery``): the campaign's workload at
+    its point, on its card. A fixed workload names its sequence shape; an AgentX replay names none. The sizes are the
+    operator's only when the command line gave them."""
+    fixed = campaign.workload != agentx.AGENTX
     return {
-        "model_id": model_id(campaign.model),
+        "model_id": campaign.model_id or model_id(campaign.model),
         "framework": campaign.framework,
         "board": campaign.gpu_type,
-        "workload": "fixed",
+        "workload": campaign.workload,
         "concurrencies": [campaign.conc],
         "tp": campaign.tp,
         "ep": recorded.get("ep"),
-        "isl": campaign.isl,
-        "osl": campaign.osl,
+        "isl": campaign.isl if fixed else None,
+        "osl": campaign.osl if fixed else None,
         "gfx": card.gfx,
         "memory_mib": card.memory_mib,
     }
@@ -318,6 +320,12 @@ def resolve(
         source = record.get("source")
         kind = str(source.get("kind") or "resolved") if isinstance(source, dict) else "resolved"
 
+    asked = record.get("query") if isinstance(record.get("query"), dict) else {}
+    if asked.get("workload") and asked["workload"] != campaign.workload:
+        raise Refused(
+            f"the base launch is for a {asked['workload']} workload, and this run's is {campaign.workload}: "
+            "a round is measured on a base launch of its own workload"
+        )
     theirs = record.get("framework")
     if isinstance(theirs, str) and theirs.lower() != framework:
         raise Refused(f"the base launch is for {theirs}, and this run's framework is {framework}")

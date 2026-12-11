@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from hyperloom.frontdoor import agentx
 from hyperloom.frontdoor.bench import prompts
 from hyperloom.frontdoor.flags import Campaign
 from hyperloom.frontdoor.launch import Launch
@@ -55,11 +56,16 @@ def build(
     environ = os.environ if environ is None else environ
     name, framework, tp = campaign.model_name, campaign.framework, launch.tp
     validator = engine_root / "packs" / PACK / "validator"
+    of_agentx = campaign.workload == agentx.AGENTX
     config: dict[str, Any] = {
         "pack": PACK,
-        "identity": f"hyperloom:{name}:{framework}:tp{tp}:c{campaign.conc}",
+        "identity": f"hyperloom:{name}:{framework}:tp{tp}:c{campaign.conc}" + (":agentx" if of_agentx else ""),
         "goal": (
-            f"Raise {name}'s output throughput at C{campaign.conc} ({campaign.isl} in, {campaign.osl} out) "
+            f"Raise how interactive {name} stays for each user (the p50 of normalized interactivity) on the AgentX "
+            f"trace replay at C{campaign.conc}, on {framework} at TP{tp}, without losing its p90, the total token "
+            f"throughput or the decode speed."
+            if of_agentx
+            else f"Raise {name}'s output throughput at C{campaign.conc} ({campaign.isl} in, {campaign.osl} out) "
             f"on {framework} at TP{tp}."
         ),
         "docker_container": "@host",
@@ -86,6 +92,17 @@ def build(
         "time_budget_minutes": _minutes(campaign.max_hours),
         "review_gate": False,
     }
+    if of_agentx:
+        # A replay has no sequence shape, and is graded as 1.x grades it. The serving pack's own correctness check is
+        # GSM8K, which says nothing on a launch whose acceptance is simulated: the engine's AgentX check is a smoke
+        # written for that.
+        for key in ("isl", "osl", "num_prompts"):
+            del config[key]
+        config["server_env"] = {**launch.env, "NUM_GPUS": str(tp)}
+        config["opt_objective"] = dict(agentx.OBJECTIVE)
+        config["correctness_script"] = str(engine_root / "packs" / "agentx" / "validator" / "correctness.sh")
+        config["directives"] = list(agentx.DIRECTIVES)
+        config["bench_timeout"] = agentx.round_seconds(campaign.conc, campaign.duration_sec)
     if environ.get(ENV_PORT, "").strip().isdigit():
         config["port"] = port(environ)
     if bench:

@@ -173,6 +173,8 @@ def test_the_client_sees_this_process_s_environment_without_masks_and_secrets():
     names = bench.inherited({"PATH": "x", "HF_HOME": "x", "HF_TOKEN": "x", "ANTHROPIC_API_KEY": "x", "CUDA_VISIBLE_DEVICES": "0",
                              "VLLM_MAX_NUM_BATCHED_TOKENS": "1"})  # fmt: skip
     assert names == ["HF_HOME", "PATH", "VLLM_MAX_NUM_BATCHED_TOKENS"]
+    # A round that reads its corpus from the hub is given the hub's token, by name.
+    assert bench.inherited({"HF_TOKEN": "x", "ANTHROPIC_API_KEY": "x"}, hub_token=True) == ["HF_TOKEN"]
 
 
 @pytest.fixture

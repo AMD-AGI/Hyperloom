@@ -28,10 +28,10 @@ Everything that can refuse a run comes before anything is made.
 
 | Class | What happens | Examples |
 | --- | --- | --- |
-| Mapped | goes into the engine's config or the session | `--model`, `--framework`, `--tp`, `--conc`, `--isl`, `--osl`, `--max-hours`, `--target-tput`, `--server-args`, `--extra-env`, `--reference-script`, `--no-kernel`, `--session-dir`, `--resume-from` |
-| Recorded | kept in the manifest, with no effect yet | `--gpu-type`, `--precision`, `--ep`, `--framework-version` |
-| Accepted | a switch that turns off a part of 1.x that 2.0 does not run; noted in one line | `--no-research-scout`, `--no-warm-replay` |
-| Refused | 2.0 cannot do what it asks: one line that says why, and exit code 2 | `--quantize`, `--target-gain`, `--benchmark-config`, the power flags, 1.x's loop tuning |
+| Mapped | goes into the engine's config or the session | `--model`, `--framework`, `--tp`, `--conc`, `--isl`, `--osl`, `--max-hours`, `--target-tput`, `--server-args`, `--extra-env`, `--reference-script`, `--no-kernel`, `--session-dir`, `--resume-from`, `--benchmark-config` |
+| Recorded | kept in the manifest, with no effect yet | `--gpu-type`, `--precision`, `--ep`, `--framework-version`, `--docker-image` |
+| Accepted | a switch that turns off a part of 1.x that 2.0 does not run; noted in one line | `--no-research-scout`, `--no-warm-replay`, `--no-agentx-accuracy` |
+| Refused | 2.0 cannot do what it asks: one line that says why, and exit code 2 | `--quantize`, `--target-gain`, the power flags, 1.x's loop tuning |
 
 `flags.py` has the whole table. A flag 1.x never had is the parser's error.
 
@@ -75,6 +75,51 @@ with the suite's pinned client, and writes a report.
   which bench made a session's numbers, and the two are not compared.
 - **Accuracy** is still the engine pack's check (GSM8K through `lm_eval`).
 
+## An AgentX workload
+
+`--benchmark-config <file>` asks for a campaign on the AgentX trace replay, with 1.x's file: one `benchmark:`
+mapping that names the framework, the model, the precision and, under `envs`, `TP` and `CONC`.
+
+```yaml
+benchmark:
+  framework: vllm
+  model: org/model            # the name recipes know the model by
+  precision: fp8
+  agentx: {enabled: true}
+  envs: {TP: 4, CONC: 8, MODEL_PATH: /models/model}
+```
+
+- **The file binds the campaign.** `--framework`, `--tp`, `--conc`, `--model`, `--precision`, `--ep` and
+  `--docker-image` may say the same as the file or nothing. `--isl`, `--osl`, `--max-model-len` and
+  `--target-tput` are refused with it: a replay has no sequence shape, and a throughput is no target for it.
+- **Optional under `envs`:** `MODEL_PATH` (where the weights are, when `model` is a name), `DURATION` (the trace
+  window in seconds, 3,600 without it), `EP_SIZE`, and `WEKA_LOADER_OVERRIDE` (the corpus, when the base
+  launch's recipe names none).
+- **Refused in the file,** each by name: a framework other than vLLM and SGLang, `agentx.mode` other than
+  `canonical`, `agentx.launch_overrides` (give the launch with `--reference-script`, `--server-args` and
+  `--extra-env`), any `AIPERF_*`, `AGENTX_*` or `AGENTIC_*` under `envs`, `speculative_draft_limits`, and a
+  profiler that is turned on.
+- **The base launch is resolved for an AgentX workload,** and one resolved for another workload is refused.
+- **Every measurement is one replay,** a round of `inference_suite` with `workload: agentx`: the recipe's corpus,
+  11 warmup requests for each lane, the client's fast mode off. The client reads the corpus from the hub, so it
+  is given `HF_TOKEN` by name. `HYPERLOOM_BENCH=engine` is refused.
+- **A replay counts as a measurement** only when it completed, was not cut by its failed-request threshold, sent
+  nothing longer than the server's context, and at most 10 % of its requests failed. Otherwise `bench.json`
+  says why and holds no figure.
+- **The campaign is graded as in 1.x:** on the p50 of normalized interactivity, which must rise 2 %, with its
+  p90, the total token throughput and the decode speed each within 5 %. `reports/final.json` says `graded_on`
+  and the figure at both ends; the gain is that figure's.
+- **A replay is long.** One may take 130 minutes at concurrency 8 with the full window, and more at a higher
+  concurrency; the run says the bound at its start. Give `--max-hours` for the number of measurements wanted:
+  the baseline is one, and each candidate at least one more.
+- **Not in an AgentX campaign yet:** 1.x's GSM8K round on a server of its own (the engine checks each change
+  with a smoke instead; `--no-agentx-accuracy` is taken and changes nothing), and a reading of the session
+  (`api.reading`), which is refused.
+- **Tested with a stand-in engine and invented figures.** The round's config passes the suite's own contract and
+  the campaign's config the engine's own start check. No replay has been run through this path on a GPU.
+
+`agentx.py` has the rules.
+
 ## The session directory
 
 `$USER_DATA_PATH/<model>/<UTC>-<8 characters>/`, or `--session-dir`.
@@ -84,6 +129,7 @@ with the suite's pinned client, and writes a report.
 | `manifest.json` | the session's id, the campaign's settings, the recorded flags, each start |
 | `base_launch.json` | the frozen base launch, when one was given |
 | `suite_round.yaml` | the config of one measured round, which every bench of the campaign runs |
+| `benchmark.yaml` | the AgentX benchmark config the session was started with, when one was given |
 | `engine_config.json` | the config the engine runs on |
 | `engine/` | the engine's own session |
 | `readings/` | each reading made of the session, in a folder of its own |
@@ -177,5 +223,5 @@ call's result is the edge to build on.
 
 ## Not here yet
 
-An AgentX workload, a target given as a gain, and `hyperloom check` and `setup` (which will stage the bench's
-tools).
+A target given as a gain, a GSM8K round and a reading for an AgentX session, and `hyperloom check` and `setup`
+(which will stage the bench's tools).

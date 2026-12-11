@@ -30,6 +30,7 @@ from hyperloom.frontdoor.launch import Launch
 MANIFEST = "manifest.json"
 MANIFEST_SCHEMA = "hyperloom.manifest/2"
 BASE_LAUNCH = "base_launch.json"
+BENCHMARK = "benchmark.yaml"
 ENGINE_CONFIG = "engine_config.json"
 ENGINE_DIR = "engine"
 DOSSIER_DIR = "dossier"
@@ -89,6 +90,11 @@ def create(session_dir: Path, launch: Launch) -> None:
     (session_dir / BASE_LAUNCH).write_text(json.dumps(launch.document, indent=2) + "\n", encoding="utf-8")
 
 
+def keep_benchmark(session_dir: Path, benchmark_config: str) -> None:
+    """Keep the AgentX benchmark config the session was started with, as Hyperloom 1.x does."""
+    (session_dir / BENCHMARK).write_bytes(Path(benchmark_config).expanduser().read_bytes())
+
+
 def manifest(
     session_dir: Path,
     settings: Settings,
@@ -111,6 +117,7 @@ def manifest(
         "model": campaign.model,
         "framework": campaign.framework,
         "gpu_type": campaign.gpu_type,
+        "workload": campaign.workload,
         "campaign": campaign.document(launch.tp),
         "recorded": dict(settings.recorded),
         "noted": list(settings.noted),

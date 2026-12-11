@@ -31,6 +31,7 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from hyperloom import __version__
+from hyperloom.frontdoor import agentx
 from hyperloom.frontdoor import launch as launch_module
 from hyperloom.frontdoor.flags import masked
 from hyperloom.frontdoor.session import BASE_LAUNCH as BASE_LAUNCH_FILE
@@ -50,6 +51,8 @@ _MEASURED = (
     "e2el_p99_ms", "completed_requests", "requested_requests", "duration_seconds",
     "median_ttft_s", "p90_ttft_s", "median_tpot_ms", "p90_tpot_ms", "p90_interactivity", "num_requests_successful",
     "duration_s",
+    "e2e_norm_intvty_p50", "e2e_norm_intvty_p90", "total_token_throughput", "decode_speed_p50", "request_error_rate",
+    "failed_requests",
 )  # fmt: skip
 #: The engine's row decisions that are one benched change each.
 KEEP, REVERT, INVALID, PROBE, BASELINE = "KEEP", "REVERT", "INVALID", "PROBE", "BASELINE"
@@ -109,6 +112,8 @@ class Records:
         self.session = _read(self.engine / "session.json")
         self.rows = [row for row in self.session.get("lessons") or [] if isinstance(row, dict)]
         self.campaign: dict[str, Any] = dict(self.manifest.get("campaign") or {})
+        #: What the session is graded on: the output throughput, or for AgentX the p50 of normalized interactivity.
+        self.graded_on = agentx.GRADED_ON if self.campaign.get("workload") == agentx.AGENTX else "output_throughput"
         self.warnings: list[str] = []
         if not self.exit:
             self.warnings.append("the engine left no record of its end (exit.json)")
@@ -133,12 +138,17 @@ class Records:
         """One measurement, under 1.x's names: the whole server's throughput, with the engine's own figures beside
         it. ``per_gpu`` is the engine's metric for the same measurement, used when the bench's file is gone."""
         bench = self.bench(folder)
-        each = _number(bench.get("output_throughput")) or _number(per_gpu) or None
+        # The engine's metric is the graded figure: the throughput for each GPU, unless the session is graded on
+        # another.
+        on_throughput = self.graded_on == "output_throughput"
+        each = _number(bench.get("output_throughput")) or (_number(per_gpu) if on_throughput else None) or None
         total = _number(bench.get("output_throughput_total"))
         if total is None and each is not None:
             total = each * int(self.campaign.get("tp") or 1)
         return {
             "output_throughput": total,
+            # The figure the session is graded on, when that is not the output throughput.
+            **({} if on_throughput else {self.graded_on: _number(bench.get(self.graded_on)) or _number(per_gpu) or None}),
             # A round of inference_suite reports the means. The engine pack's own bench reports the median and the
             # 90th percentile only, and then these two are not measured.
             "ttft_mean_ms": _number(bench.get("ttft_mean_ms")),
@@ -171,7 +181,7 @@ class Records:
         return out
 
     def gain_pct(self) -> float | None:
-        base, final = self.baseline()["output_throughput"], self.final()["output_throughput"]
+        base, final = self.baseline()[self.graded_on], self.final()[self.graded_on]
         if not base or final is None:
             return None
         return round((final / base - 1.0) * 100.0, 3)
@@ -393,7 +403,7 @@ def _outcome(records: Records) -> dict[str, Any]:
         "final": {
             **final,
             "gain_pct": gain,
-            "graded_on": "output_throughput",
+            "graded_on": records.graded_on,
             "action_path": [str(row.get("change") or "").split(" ", 1)[0] for row in kept],
             "extra_envs": {name: masked(name, value) for name, value in added_env.items()},
             "extra_server_args": added_flags,
@@ -405,7 +415,7 @@ def _outcome(records: Records) -> dict[str, Any]:
             },
         },
         "validation": {
-            "graded_on": "output_throughput",
+            "graded_on": records.graded_on,
             "chain_total_gain_pct": gain,
             # No separate run measures the whole stack again: the figure is the last kept change's own reading.
             "validated_total_gain_pct": None,
@@ -544,6 +554,15 @@ def final_json(records: Records, document: Mapping[str, Any]) -> dict[str, Any]:
             "extra_server_args": final["extra_server_args"],
             "extra_envs": final["extra_envs"],
         },
+        # A session graded on another figure than the throughput says which, and that figure at both ends.
+        **(
+            {
+                "graded_on": records.graded_on,
+                "graded": {"baseline": outcome["baseline"].get(records.graded_on), "final": final.get(records.graded_on)},
+            }
+            if records.graded_on != "output_throughput"
+            else {}
+        ),
         # No separate validation run measured the whole stack again.
         "cumulative_gain_validated": None,
         "optimization_stack_len": len(records.keeps()),
@@ -575,8 +594,15 @@ def final_md(records: Records, document: Mapping[str, Any]) -> str:
         f"| Baseline | {_figure(base['output_throughput'])} | {_figure(base['accuracy'], 4)} |",
         f"| The kept launch | {_figure(final['output_throughput'])} | {_figure(final['accuracy'], 4)} |",
         "",
-        f"The workload: concurrency {task['conc']}, {task['isl']} tokens in, {task['osl']} out, "
-        f"tensor-parallel size {task['tp']}. Each figure is one replay, for the whole server.",
+        (
+            f"The workload: the AgentX trace replay at concurrency {task['conc']}, tensor-parallel size {task['tp']}. "
+            f"The campaign is graded on the p50 of normalized interactivity: "
+            f"{_figure(base.get(records.graded_on), 2)} at the baseline, {_figure(final.get(records.graded_on), 2)} "
+            f"for the kept launch. Each figure is one replay."
+            if records.graded_on != "output_throughput"
+            else f"The workload: concurrency {task['conc']}, {task['isl']} tokens in, {task['osl']} out, "
+            f"tensor-parallel size {task['tp']}. Each figure is one replay, for the whole server."
+        ),
         "",
         "## What was kept",
         "",

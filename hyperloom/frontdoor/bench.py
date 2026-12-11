@@ -34,7 +34,7 @@ from typing import Any
 if __name__ == "__main__":  # run by its path, from any working directory and any environment
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from hyperloom.frontdoor import Refused  # noqa: E402
+from hyperloom.frontdoor import Refused, agentx  # noqa: E402
 from hyperloom.frontdoor.flags import Campaign  # noqa: E402
 from hyperloom.frontdoor.launch import GPU_MASKS, Launch, split_words  # noqa: E402
 
@@ -55,6 +55,8 @@ _COPIED = (
 )  # fmt: skip
 #: What the engine takes from ``bench.json``: its pack's metric and second metric, and the whole server's figure.
 READ_KEYS = ("output_throughput", "p90_interactivity", "output_throughput_total")
+#: The hub's token goes to an AgentX round's client, by name: the replay loads its corpus from the hub.
+_HUB_TOKENS = frozenset({"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"})
 _SECRET = re.compile(r"(?:^|_)(?:TOKEN|KEY|SECRET|PASSWORD|PASSWD|CREDENTIALS?)(?:$|_)", re.IGNORECASE)
 
 
@@ -107,8 +109,45 @@ def base_digest(document: Mapping[str, Any]) -> str:
 def round_config(
     campaign: Campaign, launch: Launch, *, session_dir: Path, cache: Path, manifest_sha256: str, digest: str, port: int
 ) -> dict[str, Any]:
-    """The config of one fixed round against the campaign's server, as an external one (``inference-suite-config/1``).
-    The port and the inherited environment are the command's to fill at each measurement."""
+    """The config of one round against the campaign's server, as an external one (``inference-suite-config/1``): a
+    fixed round, or for an AgentX campaign a replay of its corpus. The port and the inherited environment are the
+    command's to fill at each measurement."""
+    if campaign.workload == agentx.AGENTX:
+        return {
+            "schema": "inference-suite-config/1",
+            "server": {
+                "base": {"path": str(session_dir / "base_launch.json"), "digest": digest},
+                "model_path": campaign.model,
+                "served_model_name": campaign.model_name,
+                "host": "127.0.0.1",
+                "port": port,
+                "gpus": list(range(launch.tp)),
+                "framework_python": sys.executable,
+                "env": {"inherit": []},
+            },
+            "workload": {"kind": "agentx"},
+            "agentx": agentx.section(campaign.conc, campaign.duration_sec, campaign.dataset, launch.document),
+            "profile": {"enabled": False},
+            "eval": {
+                "enabled": False,
+                "num_fewshot": 5,
+                "concurrency": campaign.conc,
+                "probe": {"enabled": False, "min_samples": 128, "length_ratio": 0.75},
+            },
+            "telemetry": {"gpu": {"enabled": False, "interval_sec": 1.0}, "kv": {"enabled": False}},
+            "lifecycle": {"mode": "external", "pid_dir": None},
+            "deadlines": {
+                "boot_sec": 600,
+                "round_sec": agentx.round_seconds(campaign.conc, campaign.duration_sec),
+                "eval_sec": 600,
+                "silence_sec": 600,
+            },
+            "paths": {
+                "run_dir": str(session_dir / "suite_runs"),
+                "tool_cache": str(cache),
+                "tool_manifest_sha256": manifest_sha256,
+            },
+        }
     return {
         "schema": "inference-suite-config/1",
         "server": {
@@ -159,25 +198,34 @@ def write_round_config(config: Mapping[str, Any], session_dir: Path) -> Path:
     return path
 
 
-def component(round_config_path: Path) -> dict[str, Any]:
+def component(round_config_path: Path, campaign: Campaign | None = None) -> dict[str, Any]:
     """What the engine's config says of the bench: the command it runs for every measurement, with the engine's
-    ``{port}`` and ``{out}`` to fill, and the file and keys it reads the result from."""
+    ``{port}`` and ``{out}`` to fill, and the file and keys it reads the result from. For an AgentX campaign the keys
+    are the graded ones, and the engine is told how long a bench may take: a replay is far longer than its default."""
+    of_agentx = campaign is not None and campaign.workload == agentx.AGENTX
     command = " ".join(
         [shlex.quote(sys.executable), shlex.quote(str(Path(__file__).resolve())), "--config",
          shlex.quote(str(round_config_path)), "--port", "{port}", "--out", "{out}"]
     )  # fmt: skip
-    return {
+    keys = agentx.READ_KEYS if of_agentx else READ_KEYS
+    given: dict[str, Any] = {
         "bench_command": command,
-        "bench_read": {"file": BENCH_FILE, "keys": {key: key for key in READ_KEYS}, "require": {"status": "ok"}},
+        "bench_read": {"file": BENCH_FILE, "keys": {key: key for key in keys}, "require": {"status": "ok"}},
     }
+    if of_agentx:
+        assert campaign is not None
+        given["phase_minutes"] = {"bench": agentx.bench_minutes(campaign.conc, campaign.duration_sec)}
+    return given
 
 
 # -- at each measurement -----------------------------------------------------------------------------------------------
 
 
-def inherited(environ: Mapping[str, str]) -> list[str]:
-    """The variables the round's client may see: this process's, without the GPU masks and what names a secret."""
-    return sorted(name for name in environ if name not in GPU_MASKS and not _SECRET.search(name))
+def inherited(environ: Mapping[str, str], *, hub_token: bool = False) -> list[str]:
+    """The variables the round's client may see: this process's, without the GPU masks and what names a secret.
+    With ``hub_token`` the hub's token is one of them, for a round that reads its corpus from the hub."""
+    passed = _HUB_TOKENS if hub_token else frozenset()
+    return sorted(name for name in environ if name not in GPU_MASKS and (name in passed or not _SECRET.search(name)))
 
 
 def run_round(config: Path, run_dir: Path, log: Path, environ: Mapping[str, str]) -> int:
@@ -230,7 +278,8 @@ def measure(config_path: Path, port: int, out: Path, environ: Mapping[str, str])
     result written to ``out/bench.json``."""
     config = json.loads(config_path.read_text(encoding="utf-8"))
     config["server"]["port"] = port
-    config["server"]["env"] = {"inherit": inherited(environ)}
+    of_agentx = config.get("workload", {}).get("kind") == agentx.AGENTX
+    config["server"]["env"] = {"inherit": inherited(environ, hub_token=of_agentx)}
     out.mkdir(parents=True, exist_ok=True)
     this_round = out / "round_config.yaml"
     this_round.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
@@ -239,7 +288,8 @@ def measure(config_path: Path, port: int, out: Path, environ: Mapping[str, str])
         report = json.loads((out / ROUND_DIR / "report.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         report = None
-    measured = result(report if isinstance(report, dict) else None, exit_code, len(config["server"]["gpus"]))
+    measure_ = agentx.result if of_agentx else result
+    measured = measure_(report if isinstance(report, dict) else None, exit_code, len(config["server"]["gpus"]))
     (out / BENCH_FILE).write_text(json.dumps(measured, indent=2) + "\n", encoding="utf-8")
     return measured
 

@@ -22,7 +22,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from hyperloom.frontdoor import Refused
+from hyperloom.frontdoor import Refused, agentx
 
 DEFAULT_FRAMEWORK = "sglang"
 FRAMEWORKS = ("sglang", "vllm")
@@ -48,6 +48,7 @@ RECORDED: dict[str, str] = {
     "--gpus-per-node": "gpus_per_node",
     "--framework-version": "framework_version",
     "--inferencex-commit": "inferencex_commit",
+    "--docker-image": "docker_image",
 }
 
 #: Switches that turn off a part of 1.x's own loop. 2.0 runs none of those parts, so there is nothing to turn off.
@@ -62,6 +63,8 @@ ACCEPTED: tuple[str, ...] = (
     "--no-warm-replay",
     "--degraded-kb",
     "--degraded-pr",
+    # 1.x's GSM8K round for an AgentX session, on a server of its own: 2.0 does not run it yet.
+    "--no-agentx-accuracy",
 )
 
 _LOOP = "it tunes Hyperloom 1.x's own loop, which 2.0 does not run"
@@ -69,7 +72,6 @@ _POWER = "2.0 has no power or partition settings"
 
 # (why, ((flag, number of values), ...)). A flag is refused only when the command line gives it.
 REFUSED: tuple[tuple[str, tuple[tuple[str, int], ...]], ...] = (
-    ("an AgentX workload is not in 2.0 yet", (("--benchmark-config", 1),)),
     ("a target given as a gain is not in 2.0 yet; give the throughput itself with --target-tput", (("--target-gain", 1),)),
     ("a campaign that keeps to settings alone is not in 2.0 yet", (("--no-source-changes", 0),)),
     ("2.0 does not quantize; quantize the model first, then pass it as --model", (("--quantize", 1), ("--quantize-scheme", 1))),
@@ -97,8 +99,6 @@ REFUSED: tuple[tuple[str, tuple[tuple[str, int], ...]], ...] = (
         (
             ("--benchmark-scripts-dir", 1),
             ("--xdit-model-name", 1),
-            ("--docker-image", 1),
-            ("--no-agentx-accuracy", 0),
             ("--allow-mm-text-fallback", 0),
             ("--no-allow-mm-text-fallback", 0),
             ("--codex-model", 1),
@@ -158,6 +158,7 @@ CAMPAIGN_FIELDS: tuple[str, ...] = (
     "max_model_len",
     "no_kernel",
     "claude_model",
+    "benchmark_config",
 )
 
 
@@ -183,6 +184,7 @@ class Settings:
     session_dir: str | None = None
     resume_from: str | None = None
     launch_info_file: str | None = None
+    benchmark_config: str | None = None
     verbose: int = 0
     #: The recorded flags the command line gave, under the manifest's keys.
     recorded: dict[str, Any] = field(default_factory=dict)
@@ -259,6 +261,7 @@ def build_parser() -> argparse.ArgumentParser:
     add("--session-dir", default=None, metavar="DIR", help="Use DIR as the session directory")
     add("--resume-from", default=None, metavar="DIR", help="Carry on the session in DIR")
     add("--launch-info-file", default=None, help="Also write the launch line's keys as JSON to this file")
+    add("--benchmark-config", default=None, metavar="YAML", help="An AgentX workload, in place of the workload flags")
     add("--verbose", "-v", action="count", default=0, help="Say more")
     recorded = parser.add_argument_group("recorded in the session, with no effect yet")
     recorded.add_argument("--gpu-type", type=str.lower, default=None, help=f"The GPU's label (or ${ENV_GPU_TYPE})")
@@ -267,6 +270,7 @@ def build_parser() -> argparse.ArgumentParser:
     recorded.add_argument("--gpus-per-node", type=int, default=None)
     recorded.add_argument("--framework-version", default=None)
     recorded.add_argument("--inferencex-commit", default=None)
+    recorded.add_argument("--docker-image", default=None, help="The serving image's identity, for an AgentX session")
     accepted = parser.add_argument_group("accepted: each turns off a part of Hyperloom 1.x that 2.0 does not run")
     for flag in ACCEPTED:
         accepted.add_argument(flag, dest=_dest(flag), action="store_true", default=argparse.SUPPRESS)
@@ -339,6 +343,7 @@ def parse(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Sett
         session_dir=namespace.session_dir,
         resume_from=namespace.resume_from,
         launch_info_file=namespace.launch_info_file,
+        benchmark_config=namespace.benchmark_config,
         verbose=namespace.verbose,
         recorded={key: value for key, value in recorded.items() if value is not None},
         noted=tuple(flag for flag in ACCEPTED if hasattr(namespace, _dest(flag))),
@@ -366,6 +371,14 @@ class Campaign:
     no_kernel: bool
     claude_model: str | None
     gpu_type: str
+    #: ``fixed``, a synthetic load at ``conc``, ``isl`` and ``osl``; or ``agentx``, a replay of agent traces.
+    workload: str = agentx.FIXED
+    #: The name recipes are asked for the model by, when a benchmark config gives one apart from its path.
+    model_id: str = ""
+    #: AgentX: the trace window in seconds, and the corpus when the benchmark config names one.
+    duration_sec: int = 0
+    dataset: str = ""
+    benchmark_config: str | None = None
 
     @property
     def model_name(self) -> str:
@@ -384,6 +397,8 @@ class Campaign:
 def campaign(settings: Settings, environ: Mapping[str, str] | None = None) -> Campaign:
     """``settings`` as a new campaign: the environment and the defaults fill what the command line left out."""
     environ = os.environ if environ is None else environ
+    if settings.benchmark_config:
+        return _agentx_campaign(settings, environ)
     model = settings.model or environ.get(ENV_MODEL, "").strip()
     if not model:
         raise Refused(f"a new run needs the model: give --model, or set ${ENV_MODEL}")
@@ -407,6 +422,48 @@ def campaign(settings: Settings, environ: Mapping[str, str] | None = None) -> Ca
         no_kernel=bool(settings.no_kernel),
         claude_model=settings.claude_model,
         gpu_type=str(settings.recorded.get("gpu_type") or environ.get(ENV_GPU_TYPE, "")).strip().lower(),
+    )
+
+
+def _agentx_campaign(settings: Settings, environ: Mapping[str, str]) -> Campaign:
+    """The campaign of an AgentX workload: the benchmark config gives the framework, the model, the sizes and the
+    concurrency, and the command line may say the same or nothing."""
+    held = agentx.bound(agentx.read(str(settings.benchmark_config)))
+    given = {name: getattr(settings, name) for name in ("framework", "tp", "conc", "model", "isl", "osl", "max_model_len")}
+    lines = agentx.conflicts(held, given, settings.extra_env or {})
+    for flag, key in (("--precision", "precision"), ("--ep", "ep"), ("--docker-image", "docker_image")):
+        value = settings.recorded.get(key)
+        if value is not None and key in held and str(value).lower() != str(held[key]).lower():
+            lines.append(f"{flag} {value} differs from the benchmark config's ({held[key]})")
+    if settings.target_tput is not None:
+        lines.append(
+            "--target-tput is refused with --benchmark-config: an AgentX campaign is graded on interactivity, "
+            "and a throughput is no target for it"
+        )
+    if lines:
+        raise Refused(*lines)
+    return Campaign(
+        model=held["model"],
+        framework=held["framework"],
+        framework_path=settings.framework_path,
+        tp=held["tp"],
+        conc=held["conc"],
+        isl=0,
+        osl=0,
+        max_hours=settings.max_hours or DEFAULT_MAX_HOURS,
+        target_tput=settings.target_tput,
+        reference_script=settings.reference_script,
+        server_args=(settings.server_args or "").strip(),
+        extra_env=dict(settings.extra_env or {}),
+        max_model_len=None,
+        no_kernel=bool(settings.no_kernel),
+        claude_model=settings.claude_model,
+        gpu_type=str(settings.recorded.get("gpu_type") or environ.get(ENV_GPU_TYPE, "")).strip().lower(),
+        workload=agentx.AGENTX,
+        model_id=held["model_id"],
+        duration_sec=int(held.get("duration_sec") or agentx.DEFAULT_DURATION_SEC),
+        dataset=str(held.get("dataset") or ""),
+        benchmark_config=str(settings.benchmark_config),
     )
 
 

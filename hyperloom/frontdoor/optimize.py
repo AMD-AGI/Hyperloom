@@ -26,6 +26,7 @@ from pathlib import Path
 
 from hyperloom.frontdoor import (
     Refused,
+    agentx,
     bench,
     card,
     config,
@@ -49,8 +50,17 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
     seen = card.read()
     if not campaign.gpu_type and seen.label:
         campaign = dataclasses.replace(campaign, gpu_type=seen.label)
-    base = launch.resolve(campaign, environ, recorded=settings.recorded, card=seen)
     measured_by = bench.which(environ)
+    if campaign.benchmark_config:
+        if measured_by != bench.SUITE:
+            raise Refused(
+                f"${bench.ENV_BENCH}={measured_by} is refused with --benchmark-config: "
+                "only a round of inference_suite replays AgentX"
+            )
+        # What the file says and the command line left out is recorded as if a flag had said it.
+        of_file = agentx.recorded(agentx.bound(agentx.read(campaign.benchmark_config)))
+        settings = dataclasses.replace(settings, recorded={**of_file, **settings.recorded})
+    base = launch.resolve(campaign, environ, recorded=settings.recorded, card=seen)
     staged = digest = None
     if measured_by == bench.SUITE:
         staged = bench.tool_cache(session.workspace_root(environ), environ)
@@ -62,6 +72,8 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
     # The first thing made is the tree's repository: if that fails, no session is left behind.
     made_repository = tree.make_repository(workspace, environ)
     session.create(session_dir, base)
+    if campaign.benchmark_config:
+        session.keep_benchmark(session_dir, campaign.benchmark_config)
     session_dir = session_dir.resolve()
     document = session.manifest(
         session_dir,
@@ -82,6 +94,10 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
     session.write_manifest(session_dir, document)
     for flag in settings.noted:
         _say(f"{flag}: taken; Hyperloom 2.0 does not run what it turns off")
+    if campaign.workload == agentx.AGENTX:
+        minutes = agentx.bench_minutes(campaign.conc, campaign.duration_sec)
+        _say(f"AgentX: one measurement may take up to {minutes} minutes; this campaign has {campaign.max_hours:g} hours")
+        _say("AgentX: Hyperloom 2.0 runs no GSM8K round of its own yet; the engine checks each change with a smoke")
     if made_repository:
         _say(f"{workspace} was not a git repository: made it one, with one commit of the tree as it stands")
     given = None
@@ -90,7 +106,7 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
             campaign, base, session_dir=session_dir, cache=staged[0], manifest_sha256=staged[1], digest=str(digest),
             port=config.port(environ),
         )  # fmt: skip
-        given = bench.component(bench.write_round_config(round_config, session_dir))
+        given = bench.component(bench.write_round_config(round_config, session_dir), campaign)
     else:
         _say(f"${bench.ENV_BENCH}={bench.ENGINE}: the engine's own bench measures this campaign, not inference_suite")
     config.write(

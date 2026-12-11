@@ -10,7 +10,10 @@ asks of its end (``STAND_IN_OUTCOME``), and exits with the code the test asks (`
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
 
 STAND_IN = '''
 import json, os, sys
@@ -38,6 +41,15 @@ def argv(served, *more):
     """A command line of ``hyperloom optimize`` that serves the tree ``served``."""
     return ["--model", "/models/my-model", "--framework", "vllm", "--framework-path", str(served),
             "--server-args", "--max-num-seqs 256", *more]  # fmt: skip
+
+
+def the_engine() -> Path | None:
+    """The real engine's checkout, when this machine has one: the one named, else the tree's own."""
+    given = os.environ.get("HYPERLOOM_TEST_ENGINE_ROOT", "").strip()
+    for root in (Path(given) if given else None, ROOT / "arbor"):
+        if root is not None and (root / "arbor" / "__main__.py").is_file():
+            return root
+    return None
 
 
 def session_of(tmp_path) -> Path:

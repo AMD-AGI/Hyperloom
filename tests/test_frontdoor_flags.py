@@ -28,7 +28,7 @@ NOT_OPTIMIZE = {"--force", "--help"}
 MAPPED = {
     "--model", "--framework", "--framework-path", "--tp", "--conc", "--isl", "--osl", "--max-hours", "--target-tput",
     "--reference-script", "--server-args", "--extra-env", "--max-model-len", "--no-kernel", "--claude-model",
-    "--session-dir", "--resume-from", "--launch-info-file", "--verbose",
+    "--session-dir", "--resume-from", "--launch-info-file", "--verbose", "--benchmark-config",
 }  # fmt: skip
 
 
