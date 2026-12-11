@@ -115,7 +115,8 @@ every test of a session measured on this host then show that one directory read-
 everything the build and the measured server read: the headers, the libraries and a kernels directory. Like
 `--cmake-arg`, it is repeated on every `build_setup` run. A session measured through the sandbox service needs the
 directory at the same path in its runner image instead. A directory the compile's user cannot read fails the base
-build with CMake's error.
+build with CMake's error. A directory that is itself a credential location (the home, `~/.ssh`, `~/.config`) is
+refused: name the dependency's own directory, outside the home's hidden entries.
 
 The build key holds the argument text, not the files under the prefix: a dependency rebuilt in place is not
 rebuilt against. Give each build of it its own versioned prefix, such as `/opt/hip-ep-1`, and run `build_setup`
