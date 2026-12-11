@@ -137,8 +137,8 @@ A reading measures and changes nothing: one round of a session's tree, with one 
 round boots and stops itself. It is the bench that measures a campaign, so its figures compare with a campaign's.
 
 ```python
-kept = api.reading(run.session_dir)                              # the kept launch, the tree as it stands
-start = api.reading(run.session_dir, launch="start", tree="first")   # what the campaign began with, on the first tree
+kept = api.reading(run.session_dir)                              # the kept launch, on the tree as it stands
+start = api.reading(run.session_dir, launch="start")             # what the campaign began with, on the tree it began on
 at_c8 = api.reading(run.session_dir, conc=8)                     # the kept launch at another point
 variant = api.reading(run.session_dir, launch="start", server_args="--max-num-seqs 16", extra_env={"X": "1"})
 kept.measured, kept.output_throughput, kept.figures, kept.run_dir, kept.refused
@@ -148,7 +148,11 @@ both.base, both.candidate, both.gain_pct
 
 `server_args` and `extra_env` put a variant of the caller's own on top of the launch, as `--server-args` and
 `--extra-env` do for a campaign; read a control and its variants one after the other on one machine to compare
-them. `tree` may be any commit of the served tree: it is checked out for the reading and put back after.
+them. The tree goes with the launch unless it is named: the tree the session began on for `start`, the served tree as it
+stands for `kept`. So a reading of `start` made where a campaign has run is of the tree before the campaign, not of
+what it left there. `tree="first"` and `tree="standing"` name the two, and `tree` may be any commit of the served
+tree; a commit is checked out for the reading and put back after. Where the tree is as installed and in no
+repository (another container of the same image), both words mean the tree as it is.
 
 A reading reads a session. Before any campaign, `api.prepare(argv)` makes the session a campaign would run in and
 runs none: the base launch resolved, the served tree taken. Readings of its start launch and of variants of it

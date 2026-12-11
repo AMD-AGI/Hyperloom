@@ -100,6 +100,7 @@ def manifest(
     argv: Sequence[str],
     environ: Mapping[str, str] | None = None,
     bench: Mapping[str, Any] | None = None,
+    tree_commit: str = "",
 ) -> dict[str, Any]:
     """The manifest of a new session."""
     return {
@@ -115,6 +116,8 @@ def manifest(
         "noted": list(settings.noted),
         "launch": {"from": BASE_LAUNCH, "kind": launch.kind, "tp": launch.tp},
         "workspace_root": str(workspace),
+        # The commit the served tree was at when the session was made: the tree the campaign began on.
+        "tree_commit": tree_commit,
         # Which bench makes the session's numbers: inference_suite's rounds, or the engine pack's own.
         "bench": dict(bench or {"by": "engine"}),
         "user_data_path": str(workspace_root(environ)),

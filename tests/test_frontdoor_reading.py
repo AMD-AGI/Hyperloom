@@ -108,6 +108,48 @@ def test_a_variant_of_the_caller_s_own_goes_on_top_of_the_launch(session_dir, ro
     assert "server_args" not in api.reading(session_dir).of
 
 
+def test_the_tree_goes_with_the_launch_unless_it_is_named(session_dir, served, monkeypatch):
+    """Where a campaign has run, the served tree is what it left: a reading of the start launch is of the tree before."""
+    head, first = _git(served, "rev-parse", "HEAD"), _git(served, "rev-list", "--max-parents=0", "HEAD")
+    during = []
+    monkeypatch.setattr(bench, "run_round", lambda config, run_dir, log, environ: during.append(_git(served, "rev-parse", "HEAD")) or 1)
+    assert api.reading(session_dir, launch="start").of["tree"] == first
+    assert api.reading(session_dir, launch="kept").of["tree"] == head
+    assert api.reading(session_dir, launch="start", tree="standing").of["tree"] == head
+    assert api.reading(session_dir, launch="kept", tree="first").of["tree"] == first
+    assert during == [first, head, head, first] and _git(served, "rev-parse", "HEAD") == head
+
+
+def test_first_is_the_tree_the_session_began_on_not_the_root_of_a_repository_that_was_there(tmp_path, served, environ, rounds):
+    """A framework served from a source checkout has a history of its own before any campaign."""
+    _git(served, "init", "-q")
+    for number in (1, 2):
+        (served / "__init__.py").write_text(f"# the framework, its own commit {number}\n")
+        _git(served, "add", "__init__.py")
+        _git(served, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", f"its own {number}")
+    began_on = _git(served, "rev-parse", "HEAD")
+    cache = tmp_path / "workspace" / "runtime" / "tool-cache"
+    cache.mkdir(parents=True)
+    (cache / "staging_manifest.json").write_text("{}")
+    made = api.prepare(_argv(served))
+    assert json.loads((made.session_dir / "manifest.json").read_text())["tree_commit"] == began_on
+    (served / "__init__.py").write_text("# the framework, changed by a campaign\n")
+    _git(served, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-am", "iter-1: a change")
+    got = api.reading(made.session_dir, launch="start")
+    assert got.of["tree"] == began_on != _git(served, "rev-list", "--max-parents=0", "HEAD")
+
+
+def test_a_tree_as_installed_is_the_tree_a_session_began_on(session_dir, served, rounds):
+    """As in another container of the same image: no repository, and nothing to check out."""
+    import shutil
+
+    shutil.rmtree(served / ".git")
+    assert api.reading(session_dir, launch="start").of["tree"] == ""
+    assert api.reading(session_dir, launch="kept", tree="standing").of["tree"] == ""
+    assert "is no git repository here" in api.reading(session_dir, tree="abc1234").refused[0]
+    assert len(rounds) == 2
+
+
 def test_a_reading_of_another_commit_checks_it_out_and_puts_the_tree_back(session_dir, served, monkeypatch):
     head, first = _git(served, "rev-parse", "HEAD"), _git(served, "rev-list", "--max-parents=0", "HEAD")
     during = []

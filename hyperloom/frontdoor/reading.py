@@ -12,8 +12,9 @@ What a reading is of:
 
 - **the launch**: ``kept``, the launch the campaign ended on, or ``start``, the one it began with, and on top of
   either, flags and environment of the caller's own (a variant to read against a control);
-- **the tree**: as it stands, or a commit of the served tree (``first``, the tree before the campaign, or any commit
-  the campaign made), checked out for the reading and put back after;
+- **the tree**: the one that goes with the launch (``first``, the tree the session began on, for ``start``;
+  ``standing``, the served tree as it stands, for ``kept``), or one named: either word, or any commit of the served
+  tree. A commit is checked out for the reading and put back after;
 - **the point**: the campaign's concurrency and sequence lengths, or others given.
 
 A pair is two readings in one go: the start launch on the first tree, then the kept launch on the kept tree.
@@ -38,7 +39,7 @@ from hyperloom.frontdoor import Refused, bench, config, session
 from hyperloom.frontdoor import launch as launches
 
 KEPT, START = "kept", "start"
-FIRST = "first"
+FIRST, STANDING = "first", "standing"
 READINGS_DIR = "readings"
 #: How long a reading's server may take to come up, in seconds.
 BOOT_SECONDS = 1800
@@ -183,18 +184,28 @@ def _git(tree: Path, *args: str) -> subprocess.CompletedProcess[str]:
 class _Tree:
     """The served tree at a commit for the length of a reading, then as it was."""
 
-    def __init__(self, tree: Path, commit: str | None) -> None:
-        self.tree, self.commit, self.back = tree, commit, ""
+    def __init__(self, tree: Path, commit: str, began_on: str = "") -> None:
+        self.tree, self.commit, self.began_on, self.back = tree, commit, began_on, ""
 
     def __enter__(self) -> str:
-        """Check the commit out when one is asked for; returns the commit the reading is of."""
-        head = _git(self.tree, "rev-parse", "HEAD").stdout.strip()
-        if self.commit is None:
+        """Check the commit out when it is not the one the tree is at; returns the commit the reading is of, or ""
+        for a tree that is in no repository."""
+        head = _git(self.tree, "rev-parse", "--verify", "--quiet", "HEAD").stdout.strip()
+        if not head:
+            # A tree as installed, as in another container of the same image: it is the tree a session begins on,
+            # and it holds no commit to check out.
+            if self.commit in (FIRST, STANDING):
+                return ""
+            raise Refused(f"{self.tree} is no git repository here, so it has no commit {self.commit!r}")
+        if self.commit == STANDING:
             return head
         wanted = self.commit
         if wanted == FIRST:
-            wanted = _git(self.tree, "rev-list", "--max-parents=0", "HEAD").stdout.split()[-1:] or [""]
-            wanted = wanted[0]
+            # The commit the session's manifest recorded; for a session made before it recorded one, the root.
+            known = _git(self.tree, "rev-parse", "--verify", "--quiet", f"{self.began_on}^{{commit}}").stdout.strip()
+            wanted = (known if self.began_on else "") or (
+                _git(self.tree, "rev-list", "--max-parents=0", "HEAD").stdout.split()[-1:] or [""]
+            )[0]
         resolved = _git(self.tree, "rev-parse", "--verify", "--quiet", f"{wanted}^{{commit}}").stdout.strip()
         if not resolved:
             raise Refused(f"{self.tree} has no commit {self.commit!r}")
@@ -291,9 +302,12 @@ def reading(
 
     ``launch`` is ``kept`` (what the campaign ended on) or ``start`` (what it began with). ``server_args`` and
     ``extra_env`` are added on top of it, as ``hyperloom optimize``'s ``--server-args`` and ``--extra-env`` are
-    added to a base launch: a flag given again wins. ``tree`` is ``None`` for the served tree as it stands, ``first``
-    for the tree before the campaign, or a commit of it. The point is the campaign's unless ``conc``, ``isl`` or
-    ``osl`` is given.
+    added to a base launch: a flag given again wins.
+
+    ``tree`` is ``None`` for the tree that goes with the launch: the tree the session began on for ``start``, the
+    served tree as it stands for ``kept``. So a reading of ``start`` after a campaign, in the place the campaign ran,
+    is of the tree before it and not of what the campaign left. ``first`` and ``standing`` name those two, and any
+    commit of the served tree may be named. The point is the campaign's unless ``conc``, ``isl`` or ``osl`` is given.
     """
     environ = os.environ if environ is None else environ
     session_dir = Path(session_dir)
@@ -306,9 +320,10 @@ def reading(
         cache, manifest_sha256 = bench.tool_cache(session.workspace_root(environ), environ)
         digest = bench.base_digest(held["base_launch"])
         served = Path(str(held["manifest"].get("workspace_root") or ""))
-        if tree is not None and not served.is_dir():
-            raise Refused(f"the session's served tree, {served}, is not here: a reading of a commit needs it")
-        with _Tree(served, tree) as commit:
+        if not served.is_dir():
+            raise Refused(f"the session's served tree, {served}, is not here")
+        of_tree = tree if tree is not None else (FIRST if launch == START else STANDING)
+        with _Tree(served, of_tree, str(held["manifest"].get("tree_commit") or "")) as commit:
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
             name = f"{stamp}-{launch}-c{point['conc']}-{commit[:8] or 'tree'}"
             out, number = session_dir / READINGS_DIR / name, 1
@@ -352,8 +367,21 @@ def pair(
     """Two readings in one go, on this machine, one after the other: the launch the campaign began with on the tree
     before the campaign, then the launch it kept on the tree as it stands."""
     base = reading(session_dir, launch=START, tree=FIRST, conc=conc, isl=isl, osl=osl, environ=environ)
-    candidate = reading(session_dir, launch=KEPT, tree=None, conc=conc, isl=isl, osl=osl, environ=environ)
+    candidate = reading(session_dir, launch=KEPT, tree=STANDING, conc=conc, isl=isl, osl=osl, environ=environ)
     return Pair(base=base, candidate=candidate)
 
 
-__all__ = ["FIRST", "KEPT", "START", "Pair", "Reading", "delta", "env_delta", "layers", "pair", "reading", "round_config"]
+__all__ = [
+    "FIRST",
+    "KEPT",
+    "STANDING",
+    "START",
+    "Pair",
+    "Reading",
+    "delta",
+    "env_delta",
+    "layers",
+    "pair",
+    "reading",
+    "round_config",
+]

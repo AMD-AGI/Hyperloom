@@ -80,6 +80,12 @@ def identity(tree: Path, environ: Mapping[str, str] | None = None) -> dict[str, 
     return out
 
 
+def head(tree: Path) -> str:
+    """The commit ``tree`` is at, or "" when it is in no repository or has no commit."""
+    done = _git(tree, "rev-parse", "--verify", "--quiet", "HEAD")
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
 def is_repository(tree: Path) -> bool:
     """Whether ``tree`` is inside a git work tree."""
     done = _git(tree, "rev-parse", "--is-inside-work-tree")
@@ -106,4 +112,14 @@ def make_repository(tree: Path, environ: Mapping[str, str] | None = None) -> boo
     return True
 
 
-__all__ = ["EXCLUDES", "FIRST_COMMIT", "IDENTITY", "find", "identity", "is_repository", "make_repository", "writable"]
+__all__ = [
+    "EXCLUDES",
+    "FIRST_COMMIT",
+    "IDENTITY",
+    "find",
+    "head",
+    "identity",
+    "is_repository",
+    "make_repository",
+    "writable",
+]

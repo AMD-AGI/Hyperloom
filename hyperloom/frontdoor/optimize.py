@@ -77,6 +77,7 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
             if staged
             else {"by": "engine"}
         ),
+        tree_commit=tree.head(workspace),
     )
     session.write_manifest(session_dir, document)
     for flag in settings.noted:
@@ -108,7 +109,7 @@ def run(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> int:
     return start(argv, environ)[0]
 
 
-def _tree_of_a_resume(session_dir: Path, document: Mapping[str, object], environ: Mapping[str, str]) -> None:
+def _tree_of_a_resume(session_dir: Path, document: dict, environ: Mapping[str, str]) -> None:
     """Hold a resumed session to the tree it is resumed on. A session may be resumed on another machine, or in another
     container of the same image, where the served tree is as installed: no repository, and none of the commits a
     campaign made. A session whose campaign never started gets its repository made there, as a new one would. One
@@ -119,6 +120,7 @@ def _tree_of_a_resume(session_dir: Path, document: Mapping[str, object], environ
     tree.writable(workspace)
     if tree.is_repository(workspace):
         return
+    assert isinstance(document, dict)
     if (session_dir / session.ENGINE_DIR / "session.json").is_file():
         raise Refused(
             f"{workspace} is not the tree this session's campaign changed: it is no git repository, so what the "
@@ -127,6 +129,7 @@ def _tree_of_a_resume(session_dir: Path, document: Mapping[str, object], environ
         )
     if tree.make_repository(workspace, environ):
         _say(f"{workspace} was not a git repository: made it one, with one commit of the tree as it stands")
+    document["tree_commit"] = tree.head(workspace)  # the tree the campaign begins on, here
 
 
 def prepare(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Path:
