@@ -18,7 +18,7 @@ export type Selection =
   | { kind: "judge"; id: number }
   | { kind: "raw"; title: string; data: unknown };
 
-export const TABS = ["tests", "decisions", "judge", "claims", "artifacts"] as const;
+export const TABS = ["tests", "throughput", "gain", "tokens", "decisions", "judge", "claims", "artifacts"] as const;
 export type Tab = (typeof TABS)[number];
 /** The artifact in the viewer: a file (with a JSONL page offset) or a diff of two. */
 export type ArtifactView = { kind: "file"; path: string; offset?: number } | { kind: "diff"; a: string; b: string };

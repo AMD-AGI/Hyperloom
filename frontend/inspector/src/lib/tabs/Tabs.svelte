@@ -7,15 +7,21 @@
   import type { InspectorStore } from "../store.svelte";
   import { TABS, type Tab, type UiState } from "../ui.svelte";
   import ArtifactsTab from "./ArtifactsTab.svelte";
+  import BenchmarkScatter from "./BenchmarkScatter.svelte";
   import ClaimsTab from "./ClaimsTab.svelte";
   import DecisionsTab from "./DecisionsTab.svelte";
+  import GainTab from "./GainTab.svelte";
   import JudgeTab from "./JudgeTab.svelte";
   import TestsTab from "./TestsTab.svelte";
+  import TokensTab from "./TokensTab.svelte";
 
   let { store, ui }: { store: InspectorStore; ui: UiState } = $props();
 
   const NAMES: Record<Tab, string> = {
     tests: "Tests",
+    throughput: "Throughput",
+    gain: "Gain",
+    tokens: "Tokens",
     decisions: "Decisions",
     judge: "Judge",
     claims: "Claims",
@@ -23,6 +29,9 @@
   };
   const counts = $derived<Record<Tab, number | null>>({
     tests: store.view?.tests.length ?? 0,
+    throughput: store.view?.points.length ?? 0,
+    gain: store.view?.gain?.commits.length ?? null,
+    tokens: store.view?.usage.reduce((n, u) => n + u.rows, 0) ?? 0,
     decisions: store.streams.decision.length,
     judge: store.view?.judge_calls.length ?? 0,
     claims: store.view?.claims?.length ?? null,
@@ -65,6 +74,12 @@
     <div class="pane" data-testid="pane-{ui.tab}" in:fade={{ duration: ms(180) }}>
       {#if ui.tab === "tests"}
         <TestsTab {store} {ui} />
+      {:else if ui.tab === "throughput"}
+        <BenchmarkScatter {store} {ui} />
+      {:else if ui.tab === "gain"}
+        <GainTab {store} {ui} />
+      {:else if ui.tab === "tokens"}
+        <TokensTab {store} {ui} />
       {:else if ui.tab === "decisions"}
         <DecisionsTab {store} {ui} />
       {:else if ui.tab === "judge"}
