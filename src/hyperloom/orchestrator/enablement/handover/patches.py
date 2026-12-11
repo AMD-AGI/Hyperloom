@@ -7,7 +7,8 @@ A kept patch names its files from wherever its round applied it: the top of the 
 (``python/sglang/srt/a.py``), the directory the package is installed in (``sglang/srt/a.py``) or the package itself
 (``srt/a.py``). A component's layout says where its upstream paths lie, so each file section of a patch is placed by
 it and renamed to its upstream path. A section no layout places (a file of the specialist's workspace that rode along)
-is left out. A patch is not sorted at all when no section of it is placed, when its sections are of two components, or
+is left out; so is every path to a layout over the operator's own checkout (``tree``), which places any path and
+lies over a session's snapshot no enablement has. A patch is not sorted at all when no section of it is placed, when its sections are of two components, or
 when a placed section cannot be handed over as text: a binary change, a file the layout refuses, or a rename that
 leaves the component.
 """
@@ -20,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 
 from hyperloom.common.outside_facts import component_layouts
-from hyperloom.common.outside_facts.component_layout import PACKAGE_BASE, ComponentLayoutSpec
+from hyperloom.common.outside_facts.component_layout import PACKAGE_BASE, TREE_BASE, ComponentLayoutSpec
 
 _DIFF_HEADER = re.compile(r"^diff --git a/(?P<old>\S+) b/(?P<new>\S+)$")
 _BINARY_MARKERS = ("GIT binary patch", "Binary files ")
@@ -74,6 +75,8 @@ def _placed(path: str, package_dir: str) -> tuple[str, str] | None:
     if path.startswith("/") or ".." in PurePosixPath(path).parts:
         return None
     for component, spec in component_layouts().items():
+        if spec.source_base == TREE_BASE:
+            continue
         upstream = _upstream_path(path, spec, package_dir)
         if upstream is not None:
             return component, upstream

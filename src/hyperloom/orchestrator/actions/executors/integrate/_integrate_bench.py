@@ -17,7 +17,8 @@ from hyperloom.launch.server_args import compose_server_args
 from hyperloom.rounds.workload.workload_envs import prepare_grid_benchmark_config
 
 from hyperloom.frameworks.framework_registry import session_framework
-from ....bringup import write_boot_observation
+from hyperloom.bringup import write_boot_observation
+from hyperloom.inference_optimizer.session.session_paths import bringup_dir
 from ....state.workload_shape import session_workload_shape
 from hyperloom.rounds.accuracy_gate import (
     AccuracyReference,
@@ -171,8 +172,9 @@ class BenchStageMixin:
         Returns:
             str: The observation artifact's path, empty when there was no server log to classify.
         """
-        from ....bringup import observe_bringup
-        from ..benchmark_run.bringup import open_bringup_attempt, read_bringup_log
+        from hyperloom.bringup import observe_bringup
+        from hyperloom.bringup.log_reader import read_bringup_log
+        from ..benchmark_run.bringup import open_bringup_attempt
 
         server_log = str(bench.get("server_log_path") or "").strip()
         if not server_log:
@@ -183,10 +185,11 @@ class BenchStageMixin:
             server_log=read.text,
             wrapper_stderr=str(bench.get("error") or ""),
             session_dir=self.session_dir,
+            records=bringup_dir(self.session_dir),
         )
         return write_boot_observation(
             verdict.observation,
-            session_dir=self.session_dir,
+            records=bringup_dir(self.session_dir),
             output_dir=slot,
             attempt=open_bringup_attempt(slot),
         )

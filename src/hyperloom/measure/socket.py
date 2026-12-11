@@ -21,7 +21,7 @@ from hyperloom.measure.checkpoint import CheckpointPlan
 from hyperloom.measure.jit.session import JitCacheSession
 from hyperloom.measure.phases import PhaseRecorder
 from hyperloom.measure.long_context.plan import LongContextPlan
-from hyperloom.rounds.cancel_channel import CancelScope
+from hyperloom.common.deadline import CancelScope
 from inference_suite.contracts import BaseLaunch, NormalisedManifest
 
 __all__ = [

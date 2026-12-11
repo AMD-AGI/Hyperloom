@@ -41,7 +41,6 @@ from hyperloom.inference_optimizer.breakdown.recorder.session_metadata import (
     snapshot_metadata,
 )
 from hyperloom.inference_optimizer.breakdown.session_facts import grading_block
-from hyperloom.inference_optimizer.cli.bootstrap import seed_grading
 from hyperloom.inference_optimizer.grading import resolved_grading
 from hyperloom.inference_optimizer.session.sbd_v6 import read_timeline_events
 from hyperloom.inference_optimizer.session.session_binding import session_scope
@@ -83,37 +82,6 @@ def _no_ambient_grading(monkeypatch):
 
 def _state(**fields: Any) -> SharedState:
     return SharedState(session_id="s-1", **fields)
-
-
-# ---------------------------------------------------------------------------
-# Resolving the axis at seed, where the run can still see its own configuration
-# ---------------------------------------------------------------------------
-
-
-def test_a_synthetic_session_is_seeded_on_the_output_axis():
-    assert seed_grading("sglang", "synthetic")["objective"] == GRADED_OUTPUT
-
-
-def test_an_agentx_session_is_seeded_on_the_interactivity_axis():
-    assert seed_grading("sglang", "agentx")["objective"] == GRADED_INTVTY
-
-
-def test_a_scriptable_framework_stays_on_output_even_under_agentx():
-    # An image framework reports a quality gate, not an interactivity percentile, so the axis does not exist
-    # for it to be ranked on.
-    assert seed_grading("xdit", "agentx")["objective"] == GRADED_OUTPUT
-
-
-def test_the_noise_band_is_captured_at_seed_rather_than_left_to_the_environment(monkeypatch):
-    monkeypatch.setenv("HYPERLOOM_PERF_NOISE_PCT", "3.5")
-
-    assert seed_grading("sglang", "agentx")["noise_pct"] == 3.5
-
-
-def test_an_explicit_metric_override_is_resolved_at_seed(monkeypatch):
-    monkeypatch.setenv("HYPERLOOM_PERF_METRIC", "output_throughput")
-
-    assert seed_grading("sglang", "agentx")["objective"] == GRADED_OUTPUT
 
 
 # ---------------------------------------------------------------------------
@@ -160,23 +128,6 @@ def test_metadata_grading_declares_the_axis_and_the_guard_band():
         "objective": GRADED_INTVTY,
         "tput_guard": {"enabled": True, "noise_pct": 3.5},
     }
-
-
-def test_metadata_grading_reports_no_guard_on_a_synthetic_session():
-    state = _state(benchmark_mode="synthetic", grading=seed_grading("sglang", "synthetic"))
-
-    block = grading_block(state)
-    assert block["objective"] == GRADED_OUTPUT
-    assert block["tput_guard"]["enabled"] is False
-
-
-def test_metadata_grading_says_a_session_sent_a_prompt_dataset_from_what_its_seed_recorded():
-    grading = seed_grading("sglang", "synthetic")
-    dataset = _state(benchmark_mode="synthetic", grading=grading, prompt_dataset="/data/prompts.jsonl")
-    random = _state(benchmark_mode="synthetic", grading=grading)
-
-    assert grading_block(dataset)["prompt_dataset"] is True
-    assert "prompt_dataset" not in grading_block(random)
 
 
 def test_metadata_grading_names_the_mode_a_session_with_no_recorded_axis_ran():

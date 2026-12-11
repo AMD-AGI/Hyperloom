@@ -10,7 +10,7 @@ import json
 import pytest
 
 from hyperloom.orchestrator.enablement.recipe.build_inputs import ambient_closure, build_input_record
-from hyperloom.orchestrator.enablement.recipe.credentials import (
+from hyperloom.bringup.credentials import (
     classify_credential_class,
     classify_credential_value,
     detect_credential_channels,
@@ -18,7 +18,7 @@ from hyperloom.orchestrator.enablement.recipe.credentials import (
     url_userinfo,
 )
 from hyperloom.common.url_userinfo import strip_url_userinfo
-from hyperloom.orchestrator.enablement.recipe.setup_ledger import SetupExecution, build_execution_row, command_digest
+from hyperloom.bringup.setup_ledger import SetupExecution, build_execution_row, command_digest
 from hyperloom.build_runtime import targeted_build
 from hyperloom.build_runtime.build_actions import TargetedBuildAction
 

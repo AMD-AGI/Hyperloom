@@ -5,7 +5,6 @@ a failure surfaces, not by file size or churn.
 
 | Tier | File | Blast radius / failure mode |
 |---|---|---|
-| 1 | `inference_optimizer/cli/__init__.py` | Eagerly imports Coordinator, executors, `workload_envs`, `ACTION_CATALOGUE`. Any ImportError in that chain kills the run before a session dir exists |
 | 1 | `orchestrator/loop/coordinator.py` | Coordinator wires 23 collaborator properties. A missing property or wrong factory is an `AttributeError` hours in, not at import |
 | 1 | `orchestrator/state/shared_state.py`, `state/_shared_state/persistence.py`, `state/_shared_state/profile_workload.py`, `state/_shared_state/action_records.py`, `state/_shared_state/run_signals.py`, `state/_shared_state/roofline.py` | Sole writer of `state.json` and the only owner of its field set. A dropped field silently changes what every phase reads, and what `--resume-from` can interpret |
 | 1 | `orchestrator/loop/writeback.py` | The one path turning a measurement into KEEP/REVERT + KB record. A win recorded as a regression, or nothing persisted and no error |
@@ -86,7 +85,7 @@ whose glob matches it (`*` crosses `/`); a path no row matches is `medium`.
 | high | `*install*.sh`, `*local_setup.sh` | install and launch scripts: they run only on GPU hosts, and pr-hygiene sizes them at zero |
 | high | `*rounds/configs/baseline_*` | the baseline benchmark configs every gain is measured against |
 | medium | `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `docs/contributing/*` | the authoring contract agents load |
-| medium | `docs/reference/*` | pages the runtime agent is told to read (`inference_optimizer/SKILL.md`) |
+| medium | `docs/reference/*` | the flag, variable and artifact references operators and agents look up while running a session |
 | medium | `.env.template`, `examples/skills/*`, `examples/*/SKILL.md` | copied to `.env` at install; agent skills amd/skills federates or the wheel installs (`pyproject.toml`) |
 | medium | `src/*` | runtime code, and the prompts and skills agents load at runtime |
 | low | `docs/*`, `examples/*`, `*.md`, `LICENSE*`, `LICENSES/*`, `REUSE.toml`, `.gitignore`, `.editorconfig` | prose and metadata nothing executes |

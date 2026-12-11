@@ -49,8 +49,7 @@ interactive questions:
   and report it; do not try to install ATOM, SGLang or vLLM to compensate.
 - **LLM provider / model / `USER_DATA_PATH`:** use the values already in
   `.env`; do not change them.
-- Do **not** change `FRAMEWORK`. Do **not** unset or rewrite
-  `KERNEL_OPT_BACKEND_ORDER` if `.env` already carries `forge`.
+- Do **not** change `FRAMEWORK`.
 
 ## Hard constraints
 

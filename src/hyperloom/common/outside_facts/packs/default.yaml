@@ -17,7 +17,8 @@
 #                 examples.place line "<upstream path> -> <base>:<path in base>" must be placed so, every
 #                 examples.native line placed so and named native, every examples.refuse path refused. A component
 #                 no image installs lies over the pinned checkout of its upstream (base: checkout) in every section,
-#                 each section native throughout ("<prefix>/*")
+#                 each section native throughout ("<prefix>/*"); a framework the operator runs from a checkout of
+#                 their own lies over the session's snapshot of it (base: tree), its native files refused like refuse
 #   kernel_knob   a compile-time launch parameter of a native kernel a sweep may force per kernel instance: the
 #                 upstream file, the anchor line (exactly once in it) a rendered insert line follows, the axes whose
 #                 values make one instance (a key), the values a key may be given, the GPU architectures the anchored
@@ -1139,6 +1140,62 @@ facts:
         - "docs/build.md"
         - "ggml/src/libggml-hip.a"
 
+  component_layout_custom:
+    kind: component_layout
+    project: custom
+    reason: >-
+      A framework the operator runs with --framework custom is no package of an image: it is the operator's own git
+      checkout, which the session snapshots as it starts, so the layout lies over that snapshot whole, from its top. A
+      patch may change its Python. No build of the checkout exists, so its compiled files, its C, C++, CUDA, HIP and
+      Cython sources and its build definitions (CMake, Make, Meson, setuptools, pyproject) are refused: laying a changed
+      source beside the extension built from the old one would measure the old bits.
+    import_name: custom_tree
+    sections:
+      - {prefix: ., base: tree}
+    refuse:
+      - "*.so"
+      - "*.so.*"
+      - "*.pyd"
+      - "*.a"
+      - "*.o"
+      - "*.bc"
+      - "*.co"
+      - "*.hsaco"
+      - "*.cubin"
+    native:
+      - "*.c"
+      - "*.cc"
+      - "*.cpp"
+      - "*.cxx"
+      - "*.h"
+      - "*.hpp"
+      - "*.cu"
+      - "*.cuh"
+      - "*.hip"
+      - "*.pyx"
+      - "*.pxd"
+      - "CMakeLists.txt"
+      - "*.cmake"
+      - "Makefile"
+      - "meson.build"
+      - "setup.py"
+      - "setup.cfg"
+      - "pyproject.toml"
+    generated: []
+    examples:
+      place:
+        - "model/attention.py -> tree:model/attention.py"
+        - "run.py -> tree:run.py"
+        - "third_party/lib/ops.py -> tree:third_party/lib/ops.py"
+      refuse:
+        - "csrc/attention.cu"
+        - "csrc/ops.cpp"
+        - "include/ops.h"
+        - "model/_C.cpython-312-x86_64-linux-gnu.so"
+        - "CMakeLists.txt"
+        - "setup.py"
+        - "pyproject.toml"
+
   llamacpp_backend_ops_bench:
     kind: names
     project: llama.cpp
@@ -1437,8 +1494,8 @@ facts:
       speculative_stats: "draft acceptance ="
       host_loop: "tools/server/server-context.cpp, common/sampling.cpp, common/speculative.cpp"
     examples:
-      - "hyperloom.orchestrator.prompts.native_discovery: the section that tells a specialist of a checkout-built server where to read its options, its auxiliary model flag and a round's timing lines"
-      - "hyperloom.orchestrator.specialists.model_dirs: a launch that spells one of aux_model_flags names an auxiliary model file, whose directory the specialist lists"
+      - "hyperloom.specialist_prompts.native_discovery: the section that tells a specialist of a checkout-built server where to read its options, its auxiliary model flag and a round's timing lines"
+      - "hyperloom.agent_runtime.model_dirs: a launch that spells one of aux_model_flags names an auxiliary model file, whose directory the specialist lists"
       - "slot print_timing: id  0 | task 6888 |        eval time =   15449.58 ms /   512 tokens (   30.23 ms per token,    33.08 tokens per second)"
       - "slot print_timing: id  0 | task 6888 | draft acceptance = 0.30000 (  306 accepted /  1020 generated), mean len =  2.49"
 

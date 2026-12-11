@@ -69,14 +69,16 @@ sudo rocm-smi --setperflevel high
 ```
 
 Restore automatic clock management afterwards with `sudo rocm-smi --setperflevel auto`. That keeps clocks high
-but not fixed, so expect more run-to-run spread than on Instinct; `--bench-repeat` above 1 takes the per-case
-median of several in-process repeats and narrows it.
+but not fixed, so expect more run-to-run spread than on Instinct. `--bench-repeat` above 1 narrows it: the driver
+times its suite that many rounds in-process and each case scores the median of its rounds. That needs a driver
+that runs the rounds and prints `bench_repeat: <n>`. Task drivers prepared from the reference template or built on
+`dist_harness.py` do; the packaged softmax examples do not, and stop at their baseline with `REPEAT NOT CONFIRMED`.
 
 How much this matters, measured: on a W7900D at the default performance level, the packaged Triton softmax (about
 32 µs per launch) scored one candidate at 1.12×, 1.06× and 0.95× in its three independent benchmarks. The keep bar
-rose to 1.14× and a correct 4% gain was reverted. For short kernels, raise `--bench-repeat`, use benchmark cases
-that run for hundreds of microseconds, and budget at least two hours: the 30-minute finalize reserve and the
-per-round admission leave a 1.5-hour campaign room for about one round.
+rose to 1.14× and a correct 4% gain was reverted. For short kernels, raise `--bench-repeat` on a driver that runs
+the rounds, use benchmark cases that run for hundreds of microseconds, and budget at least two hours: the
+30-minute finalize reserve and the per-round admission leave a 1.5-hour campaign room for about one round.
 
 ## Not covered on gfx1100
 

@@ -214,6 +214,10 @@ exclude = [
 ".cursor/skills/hyperloom-setup" = [
     "src/hyperloom/skills/hyperloom-setup/SKILL.md",
 ]
+# How an agent launches and watches a hyperloom run session; the setup and demo skills load it by name.
+".agents/skills/hyperloom-run" = ["src/hyperloom/skills/hyperloom-run/SKILL.md"]
+".claude/skills/hyperloom-run" = ["src/hyperloom/skills/hyperloom-run/SKILL.md"]
+".cursor/skills/hyperloom-run" = ["src/hyperloom/skills/hyperloom-run/SKILL.md"]
 # Operates any Experience KB service with the hyperloom-kb CLI: labels, restores, exclusions.
 ".agents/skills/hyperloom-kb" = ["src/hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
 ".claude/skills/hyperloom-kb" = ["src/hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
@@ -225,9 +229,6 @@ exclude = [
 ".agents/skills/hyperloom-qwen3-14b-fp8-12h" = ["examples/hyperloom-qwen3-14b-fp8-12h/SKILL.md"]
 ".claude/skills/hyperloom-qwen3-14b-fp8-12h" = ["examples/hyperloom-qwen3-14b-fp8-12h/SKILL.md"]
 ".cursor/skills/hyperloom-qwen3-14b-fp8-12h" = ["examples/hyperloom-qwen3-14b-fp8-12h/SKILL.md"]
-".agents/skills/hyperloom-qwen3-14b-fp8-12h-forge" = ["examples/hyperloom-qwen3-14b-fp8-12h-forge/SKILL.md"]
-".claude/skills/hyperloom-qwen3-14b-fp8-12h-forge" = ["examples/hyperloom-qwen3-14b-fp8-12h-forge/SKILL.md"]
-".cursor/skills/hyperloom-qwen3-14b-fp8-12h-forge" = ["examples/hyperloom-qwen3-14b-fp8-12h-forge/SKILL.md"]
 ".agents/skills/hyperloom-custom-advanced" = ["examples/hyperloom-custom-advanced/SKILL.md"]
 ".claude/skills/hyperloom-custom-advanced" = ["examples/hyperloom-custom-advanced/SKILL.md"]
 ".cursor/skills/hyperloom-custom-advanced" = ["examples/hyperloom-custom-advanced/SKILL.md"]
@@ -249,10 +250,6 @@ hyperloom = [
     "assets/*.example",
 ]
 "hyperloom.inference_optimizer" = [
-    "SKILL.md",
-    "README.md",
-    # preflight_kb.sh, which the optimize preflight runs.
-    "assets/*.sh",
     # Host-side evidence probe, injected into the benchmark process via a
     # PYTHONPATH prefix (see _framework_rewrite_evidence). Shipped so wheel
     # installs can arm it.
@@ -349,15 +346,11 @@ omit = [
     # tests do run (``scripts/tests`` is in ``testpaths``); it is the measured
     # denominator they stay out of, not the suite.
     "scripts/*",
-    # CLI drivers.
-    "src/hyperloom/inference_optimizer/cli/__init__.py",
-    "src/hyperloom/inference_optimizer/cli/session_resume.py",
-    "src/hyperloom/inference_optimizer/cli/session_setup.py",
     # Subprocess wrappers.
     "src/hyperloom/rounds/subprocess_kill.py",
     # Kernel tools that need real traces or a live framework install.
-    "src/hyperloom/orchestrator/trace_analysis/tracelens/tracelens_analysis.py",
-    "src/hyperloom/orchestrator/trace_analysis/tracelens/tracelens_skill_runner.py",
+    "src/hyperloom/trace_analysis/tracelens/tracelens_analysis.py",
+    "src/hyperloom/trace_analysis/tracelens/tracelens_skill_runner.py",
     "src/hyperloom/orchestrator/kernel/apply_kernel_patch.py",
     "src/hyperloom/orchestrator/kernel/patch_restore.py",
     "src/hyperloom/orchestrator/kernel/patch_snapshot.py",
@@ -373,7 +366,6 @@ omit = [
     # Breakdown collectors — exercised end-to-end by the breakdown export tests.
     "src/hyperloom/inference_optimizer/breakdown/collectors/*",
     # Operator CLIs, not library code.
-    "src/hyperloom/inference_optimizer/tools/*",
     "src/hyperloom/host_setup/check.py",
     # Subprocess-heavy benchmark drivers.
     "src/hyperloom/orchestrator/actions/executors/profile.py",
@@ -629,7 +621,6 @@ ignorelist = ["aiter"]
 # close over (cycle-safe or lazy ordering).
 "src/hyperloom/orchestrator/loop/coordinator.py" = ["E402"]
 "src/hyperloom/orchestrator/state/shared_state.py" = ["E402"]
-"src/hyperloom/inference_optimizer/cli/__init__.py" = ["E402"]
 "src/hyperloom/orchestrator/specialists/runner.py" = ["E402"]
 "src/hyperloom/roofline/roofline_ceiling.py" = ["E402"]
 "src/hyperloom/orchestrator/prompts/specialist_prompt_builder.py" = ["E402"]
@@ -655,7 +646,6 @@ ignorelist = ["aiter"]
 # These call the root logger directly; a root-level call configures logging on
 # first use when nothing else has, so moving them to a module logger changes
 # what an unconfigured process prints.
-"src/hyperloom/inference_optimizer/cli/model_gate.py" = ["LOG015"]
 "src/hyperloom/model_facts/model_config_utils.py" = ["LOG015"]
 
 # Markdown formatting in Ruff is still preview/experimental; keep ``ruff format``

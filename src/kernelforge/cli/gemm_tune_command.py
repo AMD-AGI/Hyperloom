@@ -136,7 +136,7 @@ def gemm_tune():
         click.option("--tunableop-input", default="", help="PyTorch TunableOp shape file"),
         click.option("--kernel-signature-log", default="", help="Server log for 1-stage ASM detection"),
     ),
-    click.option("--skip-gpu-check", is_flag=True, help="Skip rocm-smi preflight check"),
+    click.option("--skip-gpu-check", is_flag=True, help="Skip the GPU-busy preflight check"),
     click.option("--verbose", "-v", is_flag=True, help="Verbose logging"),
 )
 def run(request: TuneRequest):

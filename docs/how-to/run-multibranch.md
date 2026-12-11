@@ -1,21 +1,18 @@
 ---
 myst:
     html_meta:
-        "description": "Run a multi-branch Hyperloom session with hyperloom-multibranch run: the environment it needs, its options grouped by what they control, and its exit codes."
-        "keywords": "Hyperloom, multi-branch, MB, hyperloom-multibranch, run, RSI archive, runner cache, Recipe KB"
+        "description": "Run a Hyperloom session with hyperloom run: the environment it needs, its options grouped by what they control, resuming and finishing a session, the concurrency sweep, and the launcher contract."
+        "keywords": "Hyperloom, hyperloom run, session, multi-branch, MB, hyperloom-multibranch, RSI archive, runner cache, Recipe KB, AgentX"
 ---
-# Running a Hyperloom multi-branch session
+# Run a Hyperloom session
 
-`hyperloom-multibranch` (also `python -m hyperloom_multibranch`) is installed with Hyperloom. `run` starts one
-session: PRELUDE, EXPLORE, FINAL and CLOSE; `run --resume SESSION_DIR` continues one that stopped before FINAL (see
-[Resuming a stopped session](#resuming-a-stopped-session)). The other subcommands are `review` (see
-[Review the agent map](multibranch-review-gate.md)), `final-only SESSION_DIR` (emergency FINAL and CLOSE over a
-session that ended before FINAL) and `hosted run` (a session a host injects, measured in the grant's sandboxes or, when
-its spec says `placement.measurement: local`, on the app container's own cards; see
-[Run hosted multi-branch on a new cluster](hosted-multibranch-new-cluster.md)).
+`hyperloom run` starts one session: PRELUDE, EXPLORE, FINAL and CLOSE (see
+[Hyperloom optimization loop](../conceptual/optimization-loop.md)). `hyperloom run --resume SESSION_DIR` continues
+one that stopped before FINAL (see [Resuming a stopped session](#resuming-a-stopped-session)), and
+`hyperloom final-only SESSION_DIR` runs FINAL and CLOSE alone over a session that ended before FINAL.
 
 ```bash
-hyperloom-multibranch run --model /models/Llama-3-8B --framework vllm --tp 2 --conc 16 --isl 1024 --osl 512
+hyperloom run --model /models/Llama-3-8B --framework vllm --tp 2 --conc 16 --isl 1024 --osl 512
 ```
 
 Only `--model` is required: each workload option not given takes its default or is read from the checkpoint or the
@@ -24,11 +21,22 @@ whether it was passed, a default or detected. Environment variables such as `TP`
 The session directory is created under `USER_DATA_PATH` and its path is printed when it starts, followed by the
 launch line a launcher reads (see [Launcher contract](#launcher-contract)).
 
+To have an agent launch and watch the session, give it the `hyperloom-run` skill with the workload:
+`.cursor/skills/hyperloom-run/SKILL.md` in a `pip install --target .` workspace,
+[`src/hyperloom/skills/hyperloom-run/SKILL.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/skills/hyperloom-run/SKILL.md)
+in a source checkout. The skill runs `install.sh` in the agent's own shell before every launch, as that shell does
+not inherit the environment sourced during installation.
+
 ## Starting a session with `hyperloom run`
 
-`hyperloom run` starts the same session with the same options, with one default changed: **it opens one branch, where
-`hyperloom-multibranch run` opens four.** The same command line therefore gives a different session under each
-name; pass `--max-branches N` to either for the same one.
+`hyperloom run` is `hyperloom-multibranch run` (also `python -m hyperloom_multibranch run`, installed with Hyperloom)
+with one default changed: **it opens one branch, where `hyperloom-multibranch run` opens four.** The same command
+line therefore gives a different session under each name; pass `--max-branches N` to either for the same one. The
+other subcommands of `hyperloom-multibranch` are `review` (see [Review the agent map](multibranch-review-gate.md)),
+`final-only`, `conc-sweep SESSION_DIR` (see [Concurrency sweep after CLOSE](#concurrency-sweep-after-close)) and
+`hosted run` (a session a host injects, measured in the grant's sandboxes or, when its spec says
+`placement.measurement: local`, on the app container's own cards; see
+[Run hosted multi-branch on a new cluster](hosted-multibranch-new-cluster.md)).
 
 ```bash
 hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
@@ -42,31 +50,30 @@ hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
 - **Resume, finish and sweep:** `hyperloom run --resume SESSION_DIR`, `hyperloom final-only SESSION_DIR` and
   `hyperloom conc-sweep SESSION_DIR` are `hyperloom-multibranch run --resume`, `final-only` and `conc-sweep`. Either
   name continues, finishes or sweeps a session the other started, on the branch count its manifest holds.
-- **The command behind it:** `hyperloom run`, `hyperloom final-only`, `hyperloom conc-sweep` and `hyperloom review`
-  replace themselves with `python -m hyperloom_multibranch` on the running interpreter, so the process an operator
+- **The command behind it:** `hyperloom run`, `hyperloom final-only`, `hyperloom conc-sweep`, `hyperloom review`
+  and `hyperloom enablement` replace themselves with `python -m hyperloom_multibranch` on the running interpreter, so the process an operator
   started is the command's, help and error messages are `hyperloom-multibranch`'s, and no console script needs to be
   on `PATH` (a `pip install --target` workspace has its scripts in a `bin` no `PATH` names). `hyperloom run` adds
   `--max-branches 1` to the command line it hands over unless that line gives `--max-branches` or `--resume`, in any
-  spelling `hyperloom-multibranch` reads as one of them (`--max-b 2`, `--res=DIR`); `final-only`, `conc-sweep` and
-  `review` are handed over as given.
-
-`hyperloom optimize` is unchanged and is not a multi-branch session.
+  spelling `hyperloom-multibranch` reads as one of them (`--max-b 2`, `--res=DIR`); `final-only`, `conc-sweep`,
+  `review` and `enablement` are handed over as given.
 
 ## Environment
 
 Every command but `hosted run` and `review` first takes each variable its shell leaves unset from the checkout's
 `.env` (`$REPO_ROOT/.env`, else the `.env` of the checkout or `pip install --target` workspace it runs from) and
-from the kernel-agent env file `install.sh` wrote in this container, when there is one, by the rules
-`hyperloom optimize` uses: the shell wins, a `.env` another account can write lends no credential, and a variable
-outside the `.env` allow list is named on stderr and skipped (see
+from the kernel-agent env file `install.sh` wrote in this container, when there is one: the shell wins, a `.env`
+another account can write lends no credential, and a variable outside the `.env` allow list is named on stderr and
+skipped (see
 [Credential precedence](../reference/authentication.md#credential-precedence)). What these loaders report goes to
 stderr; stdout carries the session directory alone. A test's runner on this machine starts from the environment the
 command was launched with, plus the image's own variables (`SGLANG_*`, `AITER_*`, `HIP_*`, `HSA_*`, `ROCM*`,
 `PYTORCH_*`, `TORCH*`, `TRITON_*`, `LD_LIBRARY_PATH`) and the Hugging Face cache variables: another server setting
 that only `.env` names does not reach it, so export it in the shell.
 
-The LLM credentials are then held to the rule `hyperloom optimize` holds them to (one provider's key never paired with
-the other's endpoint, and at least one usable endpoint and key), and when the session's roles run on Claude, the
+The LLM credentials are then checked: one provider's key is never paired with the other's endpoint, and at least one
+usable endpoint and key must be set (see [Authentication and credentials](../reference/authentication.md)). When the
+session's roles run on Claude, the
 Anthropic gateway's model catalog must list the model they run on; a catalog that cannot be read refuses the session
 too. Either failure exits 1 with the reason on stderr, before anything is created. `conc-sweep`, which calls no LLM,
 checks neither.
@@ -106,8 +113,7 @@ hosted` runs the check only when it is already staged. A named set that is not s
 any test starts.
 
 The AgentX checkpoint judges only explore tests of a session graded on `p50_interactivity`: each one's median
-interactivity over the first 1800 s of profiling against the median its parent commit recorded, as single-lineage
-does. In `shadow` the test runs to its end and its result carries the ruling (`agentx_checkpoint`: both medians, the
+interactivity over the first 1800 s of profiling against the median its parent commit recorded. In `shadow` the test runs to its end and its result carries the ruling (`agentx_checkpoint`: both medians, the
 drop, and `trails`, whether `enforce` would have stopped it); `MB-report.md` says how many explores it judged, how many
 it would have stopped and how those ended (KEEP, REGRESSED, FLAT, ...), and how many ran unjudged for want of a parent
 median. In `enforce` a test that trails by more than 2% is stopped, never retried, and judged REGRESSED with the
@@ -142,7 +148,7 @@ puts it (only a shell that sourced the kernel-agent env file has that on `PATH`)
 (see [Hosted run inputs](../reference/environment-variables/env-vars-hosted-inputs.md)).
 
 The specialists run on `claude` or `codex`, whichever the credentials pick, unless `INFERENCE_OPTIMIZER_AGENT_BACKEND`
-names one, as it does for `hyperloom optimize`. `INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek` runs them, and the
+names one. `INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek` runs them, and the
 onboarding of an autonomous branch's agent, on the DeepSeek Harness: it needs the `deepseek` extra and the
 `OPENAI_BASE_URL` / `OPENAI_API_KEY` gateway, runs the model `DSH_MODEL` names, and needs no `dsh` on `PATH`, since a
 specialist's harness runtime is the one the extra installs. A harness specialist works as a `claude` one does: one
@@ -188,8 +194,7 @@ config, patches and kernel files; CLOSE writes the final recipe and its files ba
 (`close.kb_write_back` in `session_breakdown.json` is `written`, `skipped` with `not_better_than_champion`, or
 `failed`, as for the KB Store). The command makes the directory when it starts, if it is missing.
 
-- It is not `hyperloom optimize`'s local Recipe KB: the two hold different records and neither reads the other's.
-  Both live under one `KNOWLEDGE_LOCAL_ROOT`; the multi-branch records sit in its `multibranch` sub-directory.
+- Only the `multibranch` sub-directory is read and written; nothing else under `KNOWLEDGE_LOCAL_ROOT` is read.
 - The layout is one directory per part of the canonical id
   (`multibranch/<scheme>/<model>/<hardware>/<framework>/<model type>/<architectures>/<framework version>/<precision>/`),
   holding the identity's sessions (knowledge, file manifest and files) and one champion file per scope
@@ -200,7 +205,7 @@ config, patches and kernel files; CLOSE writes the final recipe and its files ba
 - Nothing expires. To retire an identity's records, for example after an image update whose champion no longer
   applies, remove its directory; to retire one scope's champion, remove its file under `champions/`.
 - A comparison that must start cold, or must not be steered by another session's champion, runs each leg with
-  `--degraded-kb`: no Recipe KB at all, as `hyperloom optimize --degraded-kb`. PRELUDE reads no warm-start leads,
+  `--degraded-kb`: no Recipe KB at all. PRELUDE reads no warm-start leads,
   CLOSE writes nothing back (`close.kb_write_back` is `disabled`), and neither `KB_STORE_*` nor
   `KNOWLEDGE_LOCAL_ROOT` is read; the command logs `Recipe KB: disabled (--degraded-kb)` when it starts. Each leg
   takes its own: a `run --resume` or `final-only` without it has the Recipe KB its environment names (`final-only`
@@ -276,7 +281,7 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   several is a usage error asking for it), `--gpu-type`, `--workload` (`inferencex`, `agentx` or `scriptable`; default
   the record's, else `inferencex`, or `agentx` when `HYPERLOOM_AGENTX` is on; a `--framework` or `--workload` that
   contradicts the record is a usage error), `--tp` (default the TP the session's base launch resolves to on this
-  machine's cards, as for `hyperloom optimize`: `--reference-script`'s, else the recipe's, else the default table's 1;
+  machine's cards: `--reference-script`'s, else the recipe's, else the default table's 1;
   a model no source serves, as an `agentx` one with no recipe, is refused before anything is created; 1 for
   `scriptable`) and `--ep` (default the base launch's when `--tp` is not given or `--reference-script` is, else 1),
   `--conc` (default 64 for `inferencex` and 1 for `scriptable`; an `agentx` workload must give it), `--precision`
@@ -286,14 +291,34 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   each),
   `--agentx-duration-sec` (the trace window each test replays, the harness's default when not given) and
   `--agentx-objective` for `agentx` only; `--kernel-optimizer`;
-  `--xdit-model-name` (the model's Hugging Face id, e.g. `black-forest-labs/FLUX.2-dev`) for `scriptable` only, which
-  it requires. A `scriptable` workload runs `--framework xdit`'s shipped `xdit.sh`, graded on images per second with
-  its image-quality gate against the BF16 reference image the baseline makes as the accuracy check; it needs
-  `--framework xdit` given, takes `--conc 1` and refuses `--isl`/`--osl`, `--reference-script`, `--conc-sweep-concs`
-  and `--autonomous-agent`;
+  `--xdit-model-name` (the model's Hugging Face id, e.g. `black-forest-labs/FLUX.2-dev`) for a `scriptable` workload
+  of `--framework xdit` only, which it requires; `--framework custom` refuses it.
+  A `scriptable` workload runs a script: `--framework xdit`'s shipped `xdit.sh`, graded on images per second with
+  its image-quality gate against the BF16 reference image the baseline makes as the accuracy check, or, with
+  `--framework custom`, the operator's own script on the operator's own checkout (see
+  [Optimize your own workload](optimize-custom-workload.md)); it needs one of the two given as `--framework`, takes
+  `--conc 1` and refuses `--isl`/`--osl`, `--reference-script`, `--conc-sweep-concs` and `--autonomous-agent`;
+  `--max-latency-ms N` for `scriptable` only (`xdit` or `custom`), a ceiling on the mean end-to-end latency of every
+  test: a test
+  whose mean end-to-end latency (the `mean_e2el_ms` its script writes) is over N ms, or that reports none, is refused
+  (`latency_budget_exceeded`, `latency_unmeasured`) whatever it gains, and root tests over it fail PRELUDE with
+  `baseline_over_latency_budget`. Each measurement is held to the cap, so set it with headroom above the baseline's
+  run-to-run spread: a cap hugging the baseline can refuse the root's own re-measurement;
   `--boot-budget-sec` (see **Boot budget** below);
   `--inferencex-commit SHA` to resolve the session's base launch from InferenceX at that commit instead of `main`
   (see [Base launch](../reference/inference-suite.md#base-launch)).
+- **`--framework custom`:** three more options, each refused for any other framework; the session runs only on this
+  machine's cards (`--measurement hosted` refuses it).
+  - `--framework-path DIR` (required): the checkout to optimize, snapshotted once at start; every test, the baseline
+    included, runs its own copy of the snapshot. Refused at start: a directory that is not the top of a git checkout
+    with a remote, changes to its tracked files, the session directory, `--benchmark-scripts-dir` or a Python
+    environment (the session's own, or the first `python` on `PATH`) inside it, and untracked build artifacts over
+    8 GiB.
+  - `--benchmark-scripts-dir DIR` (required): the directory holding the script, `custom_<gpu-type>.sh`, else its only
+    `.sh`. Refused at start: a directory holding neither.
+  - `--extra-env NAME=VALUE` (repeatable): a variable every test gives the script, kept as given. Refused at start: a
+    name the round, the measurement or these options set, one that reads as an acceptance threshold or a credential,
+    and a path inside the checkout the snapshot does not hold, or one no confined test can read.
 - **GPU type and card:** `--gpu-type` is the label the session files its results under (recipes and the Recipe KB),
   in any case; any name is accepted. Not given, it is the label of this machine's cards (`mi355x` for an AMD Instinct
   MI355X), and a machine whose cards cannot be described is a usage error asking for it; `--measurement hosted` must
@@ -303,6 +328,13 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   that card's arch, compute units, memory and clocks. Cards of more than one kind, or cards no probe describes, refuse the
   session before PRELUDE (exit 1), naming each kind. A `--gpu-type` other than the card's own label (`mi355x` for an
   AMD Instinct MI355X) is kept and logged as a warning that names both.
+- **Declared GPU settings:** `--gpu-power-cap-w`, `--gpu-perf-level`, `--gpu-sclk-max-mhz`,
+  `--compute-partition-mode`, `--node-power-management`, `--node-power-limit-w` and `--allow-shared-npm-node` say
+  what the session's cards run at; every test is held to them and nothing sets them (see
+  [Declared GPU settings](#declared-gpu-settings)).
+- **Power budget:** `--max-power-w W` and `--max-per-gpu-power-w W` are ceilings on the mean power a test's serving
+  GPUs draw, together and each; a candidate whose test breaks one is never committed, and nothing sets a card (see
+  [Power budget](#power-budget)).
 - **AgentX objective:** `--agentx-objective p50_interactivity|total_token_throughput` (default
   `p50_interactivity`) names the round metric an AgentX session keeps on: `e2e_norm_intvty_p50`, or
   `total_token_throughput` (per server; a session's TP is fixed, so it ranks changes as the per-GPU figure does). A
@@ -333,12 +365,13 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   changes nothing. The server's own start timeout follows the budget: every round sets the framework's ready timeout
   (`VLLM_ENGINE_READY_TIMEOUT_S`, `SGLANG_WARMUP_TIMEOUT`) to 10800 s, or to the budget plus 3600 s when that is
   longer, so the server never gives up on a start the budget still allows.
-- **Base launch:** `--reference-script FILE`, a shell launch script or a base launch record frozen elsewhere, as for
-  `hyperloom optimize`; the session freezes it as its base, a record without reading any recipe source. Without it
-  the base comes from the recipe sources. Every component agent is served the frozen base unless `--agent-launch`
-  gives a launch file. To start from a combo an enablement repaired, give the record it wrote,
-  `<session>/reports/enablement/handover/base_launch.json`, in the environment the enablement ran in; an enablement
-  whose repair runs on a provisioned runtime or an overlay writes none. When that
+- **Base launch:** `--reference-script FILE`, a local file: a shell launch script or a base launch record frozen
+  elsewhere (a URL is not taken); the session freezes it as its base, a record without reading any recipe source.
+  Without it the base comes from the recipe sources, InferenceX, then the framework's cookbook, then, for an
+  `inferencex` workload, the default table (see [Base launch](../reference/inference-suite.md#base-launch) for the order and what each source serves).
+  Every component agent is served the frozen base unless `--agent-launch` gives a launch file. To start from a combo
+  `hyperloom enablement` repaired, give the record it wrote, `<out>/handover/base_launch.json`, in the environment
+  the enablement ran in (see [Repairing a combo first](#repairing-a-combo-first-hyperloom-enablement)). When that
   record names something as `unexpressed` (patches, installed files or setup commands the enablement left in place),
   the session's recipes name it too, and CLOSE writes none back to the Recipe KB (`incomplete_recipe`).
 - **Limits:** `--max-hours` (default 2, 0 for none), `--max-gpu-hours` and `--max-llm-usd` (0 for none),
@@ -424,6 +457,249 @@ other GEAK switch for a session.
   as its last keep, on the launch it was started with, the branch log naming the file. An `error` result makes GEAK
   exit 1, a crash of the branch's agent, which is restarted as any agent's crash is.
 
+## An AgentX session
+
+`--workload agentx` replays InferenceX's AgentX trace corpus against the session's server in place of fixed-length
+requests:
+
+```bash
+hyperloom run --model /models/DeepSeek-V4-Pro --framework sglang --precision fp4 \
+  --workload agentx --tp 8 --ep 8 --conc 32 --max-hours 12
+```
+
+Run it inside the serving image. Request lengths come from the trace, so `--isl` and `--osl` are refused and the
+server serves the model's own context window. `--conc` is required and fixed for the session: start another session
+for another concurrency. Each test replays the trace window `--agentx-duration-sec` names and is graded on
+`--agentx-objective` (see [Options of `run`](#options-of-run)). The base launch is `--reference-script`'s, else an
+AgentX recipe's (see [Base launch](../reference/inference-suite.md#base-launch)); a model no source serves is refused
+before anything is created. Quantize a checkpoint before the session (see
+[Quantize a model with AMD Quark](quantization-quark.md)).
+
+## Repairing a combo first: `hyperloom enablement`
+
+A session whose baseline does not serve ends in PRELUDE (`prelude_baseline_failed`); it repairs nothing.
+`hyperloom enablement` (`hyperloom-multibranch enablement`) is the command that does, on this machine's cards, before
+the session:
+
+```bash
+hyperloom enablement --model /models/NewModel --framework sglang --out /runs/newmodel-enablement
+hyperloom run --model /models/NewModel --framework sglang \
+    --reference-script /runs/newmodel-enablement/handover/base_launch.json
+```
+
+It measures the baseline once. A baseline that serves and meets the accuracy floor a session's PRELUDE holds its own
+to (0.5) is handed over as it is. Otherwise it repairs one round at a time: it classifies where the boot stopped,
+gives one specialist session the mandate for that failure, takes what the session delivers, tests it and keeps the
+change when the combo then serves and meets the floor (the repair ends) or stops at a deeper failure (the next round
+starts there). A round that does neither is dropped, and eight dropped rounds in a row end the repair. The specialist
+has no GPU: the round's test is what tries its change.
+
+- **What a round can deliver:** server flags and environment variables, source patches to the framework and aiter as
+  installed, package or tool installs (`setup_commands`, run for the specialist before the test, each held to an
+  install-only allowlist), whole files written into a source tree, and one install: another version of the framework
+  or of a dependency (`needs_runtime`) or a compiled build of aiter, sgl-kernel or vLLM (`needs_targeted_build`).
+- **An install changes the environment, and is not undone.** A request is first tried in a throwaway venv laid over
+  the installed packages and held to the image's ROCm builds: a version is installed there, a component is built
+  there in its own tree. A request that does not resolve, build or import there, or that would replace amd-aiter or
+  sglang-kernel with an index's build, is dropped with the environment as it was. One that does is installed into
+  the interpreter the server runs: a framework ref and a build as the wheels built from their trees, each requested
+  package at the version the trial resolved. No test is measured on the venv, since a test's server runs in the
+  interpreter its files were compiled over; the round's test runs after the install. When that test passes or stops
+  deeper, the repair goes on from the new environment. When it does neither, or the install breaks off part-way, the
+  run ends (`environment_changed`): restart the container to get the image's packages back. From the first install
+  on, the tests are measured under the identity of the software stack this machine then runs, whatever image the
+  launcher named. A round that asks for an install delivers no patch, and an install that replaces a component an
+  earlier kept patch is cut against is dropped. SGLang takes a ref and packages, vLLM packages only (a vLLM ref is
+  a build), and the other frameworks neither; a request a framework cannot carry out is dropped and listed in
+  `verdict.json`. Nothing but this command should be using the environment while it runs: a session measuring in
+  the same container would have its packages replaced under it.
+- **Options:** the workload and base launch options of `run` (`--model`, `--framework`, `--gpu-type`, `--workload`,
+  `--tp`, `--ep`, `--conc`, `--isl`, `--osl`, the `--agentx-*` options, `--precision`, `--boot-budget-sec`,
+  `--kernel-optimizer`, `--reference-script`, `--inferencex-commit`), with the same defaults; the options that
+  declare what the cards and their node run at (see [Declared GPU settings](#declared-gpu-settings)); `--max-hours`
+  (default 2, 0 for none); `--out DIR` (default a new `enablement-<UTC>` directory under the workspace's directory of
+  the model); `-v` and `--launch-info-file`. It takes no other option of `run`, and a scriptable workload, which
+  launches no server, is a usage error. The specialist runs the agent backend and model the environment names, as a
+  session's specialists do.
+- **What it leaves:** `DIR/handover/` is the contract; the rest of `DIR` is the run's working files (the tests'
+  output, the specialists' sessions, the boot observations, `enablement.log`) and may change.
+
+  | File | When | Holds |
+  |---|---|---|
+  | `verdict.json` | always | `enabled`; `origin` (`none`: the baseline passed, `boot`: its server did not serve, `eval`: it served below the floor); `rounds`; the baseline's `metric`, `value` and `accuracy` with the `accuracy_floor`; `stop_reason` and `detail` when not enabled; `unsupported`, the install requests the framework could not carry out; `left_in_place`, what the run left in the environment that no launch carries |
+  | `base_launch.json` | enabled | The launch the passing baseline was measured with, a `hyperloom-base-launch/1` record for `--reference-script`; its `unexpressed` names what `left_in_place` names |
+  | `patches/<component>/NNNN-<sha256>.patch` | enabled, with patches | The accepted patches, relative to the component's upstream repository, in the order they apply |
+  | `environment.json` | enabled, with anything left in place | A `hyperloom-enablement-environment/1` record: the `installs` made, each with its request and what it resolved to; `distributions`, the version of every distribution they changed; `stack`, the facts of the software stack afterwards (empty when the launcher named the image and no install was made) |
+  | `rebuild.sh`, `installs/NN/*.whl`, `files/` | enabled, with anything left in place | The script that makes the changes again on the image the run started on, and the wheels and files it installs |
+
+- **What it changes in the environment:** the installs of every round that ran them, kept or not; the whole files of
+  the kept rounds, put back when the run ends not enabled; and, when the run ends enabled, the accepted patches,
+  laid over the installed packages, since a session started from the record measures the installed packages. The
+  record names these as `unexpressed` (`setup_commands`, `kept_artifacts`, `patch`), and the installs of a
+  `needs_runtime` or `needs_targeted_build` request as `environment_closure`. A setup command that replaces a
+  component of the stack the tests are measured on (torch, Triton, aiter or the framework) ends the run
+  (`stack_changed`): another framework version is asked for as an install, not run as a setup command.
+- **After a container restart, run `DIR/handover/rebuild.sh` before the session.** What the run left in the
+  environment is gone with the container. The script makes the changes again in the order the run made them: the
+  setup commands, the installs (the built wheels from `installs/`, by name and from no index, then every other
+  distribution an install changed, at the version it left), the whole files and the patched files. A setup command
+  that held a credential is not in the script; it names the command without the credential and says so when it
+  runs. It ends with `python -m hyperloom_multibranch.enablement.environment environment.json`, which compares the
+  versions and the stack facts with the record and exits 1 when they differ, 2 when they cannot be read; `PYTHON`
+  names another interpreter than the one the run used. A session whose launcher names no image is identified by
+  those stack facts, so one that was not rebuilt is refused on resume as running on another image.
+- **A base launch that names `environment_closure` is refused under a named image.** The installs replaced
+  packages of the image, so `HYPERLOOM_ACTIVE_IMAGE_REF` and `HYPERLOOM_ACTIVE_IMAGE_DIGEST` no longer name the
+  environment, and the compiled-code cache, the native builds and the RSI cases of a session would be kept under
+  the wrong image. `hyperloom run` and `hyperloom enablement` refuse to start on such a record while either
+  variable is set; unset both, and the session runs under the identity of the software stack this machine runs.
+- **Stop reasons:** `enablement_attempts_exhausted` (eight dropped rounds in a row), `environment_fault` (the model
+  path does not exist; nothing was tested), `measurement_failed` (a test failed for the machine, or the baseline
+  could not be tested), `stack_changed`, `environment_changed` (an install was made, and its test moved nothing, it
+  broke off, or no test could be measured on what it left), `time_exhausted` (`--max-hours`), `signal`, and `not_handed_over` (the combo
+  passes, but its launch sets a variable no record may carry, such as `PYTHONPATH`, or its patches could not be laid
+  over the installed packages).
+- **Exit codes:** 0 the combo is enabled and `base_launch.json` is written; 1 it is not, or this machine cannot run
+  the command; 2 a usage error; 3 another run holds `DIR` (`DIR/enablement.lock`, which holds that run's pid).
+- **Launch line:** as [a session's](#launch-line), with `session_dir` the run's `DIR`, `run_log`
+  `DIR/enablement.log` and `manifest` `DIR/handover/verdict.json`, which appears when the run ends.
+
+A run that is stopped starts over: nothing is resumed, and the installs it ran stay installed. A run that ends not
+enabled after a `needs_runtime` or `needs_targeted_build` install says so in `detail` and writes no `rebuild.sh`:
+restart the container before the next run.
+
+## Declared GPU settings
+
+A session can be told what its cards and their node run at (see
+[Compute partitioning](../reference/environment-variables/env-vars-compute-partitioning.md)); what each round records
+of its cards' power is in [Power](../reference/inference-suite.md#power). Each option is an assertion: a session
+sets none of them and takes no `--apply-gpu-power-settings`. Set the cards with `amd-smi set`, and Node Power
+Management on the BMC, before the run.
+
+| Option | What it declares |
+| --- | --- |
+| `--gpu-power-cap-w WATTS` | Each card's power cap, a positive number of watts. |
+| `--gpu-perf-level LEVEL` | Each card's DPM performance level: `auto`, `low`, `high`, `manual`, `stable_std`, `stable_peak`, `stable_min_mclk`, `stable_min_sclk` or `determinism`. |
+| `--gpu-sclk-max-mhz MHZ` | The graphics clock (sclk) maximum each card is limited to, a positive whole number of MHz. |
+| `--compute-partition-mode MODE` | Each card's compute-partition mode: `SPX` (the whole card), `DPX` (2 partitions), `QPX` (4) or `CPX` (8). |
+| `--node-power-management STATE` | Node Power Management (MI350 series) on the node: `enabled` or `disabled`. |
+| `--node-power-limit-w WATTS` | The node power limit firmware enforces under Node Power Management, a positive number of watts. |
+| `--allow-shared-npm-node` | That a test may hold only some of the cards of a node whose Node Power Management is enabled. |
+
+A level, a state or a mode is taken in any case. A value the table does not allow is a usage error (exit 2).
+
+- **Every test:** before a test measures, its runner reads the cards the test holds and their node with `amd-smi`
+  and holds them to the declaration: a power cap or a node limit within 0.5 W, a clock limit within 0.5 MHz, a
+  level, a state or a mode exactly. A declared value that differs, or one that cannot be read, fails the test with
+  `preflight_mismatch`, naming each card with what it read and what was declared (`GPU 3 power cap is 1400.0 W,
+  declared 1000 W`); the test measures nothing and writes no result manifest. That is an infrastructure failure, not
+  the candidate's: the test is tried again, up to three times, and where the tests run in a grant's sandboxes the
+  node is reported and the next attempt avoids it.
+- **Which cards:** the ones the test's visible-device mask (`ROCR_VISIBLE_DEVICES`) names. A mask numbers the cards
+  as ROCm does, which is not always the order `amd-smi` lists them in, so the runner finds them through
+  `amd-smi list` and names each card, in its messages and in what it records, by its `amd-smi` index. A test with no
+  mask is held to every card `amd-smi` lists.
+- **A session measured on this machine** holds all of its cards to the declaration the same way when the command
+  starts, before `run` creates the session directory and before `run --resume`, `final-only` or `conc-sweep` change
+  anything in theirs: where a card differs the command exits 1, naming what differs, since every test would fail on
+  the same cards. With `--measurement hosted` the session starts where it has no cards to read, so only its tests
+  are held to the declaration.
+- **`hyperloom enablement`** takes the same options, and its tests' runners hold their cards to the declaration as
+  a session's do: on partitioned cards it needs `--compute-partition-mode`, and on part of a node with Node Power
+  Management enabled `--allow-shared-npm-node`. It checks nothing when the command starts, so cards that differ
+  fail its first test with `preflight_mismatch` and the run ends `measurement_failed`.
+- **Compute partitions:** cards divided into partitions (DPX, QPX or CPX) are refused, by the same two checks,
+  unless `--compute-partition-mode` declares their mode: a partition does not measure what a whole card does, and a
+  session files its results under the mode it declares. A session that declares no mode runs as before on whole
+  cards, and also where the cards' mode cannot be read.
+- **Node Power Management:** with it enabled, firmware shares one power budget across every card of the node, so a
+  test that holds only some of them is refused, whatever the session declares, unless `--allow-shared-npm-node` is
+  given: a session on such a node needs it whenever `--tp` is less than the node's cards. With it, each result
+  manifest lists the cards outside the test (`shared_npm_node`). The permission is kept with the session, so a
+  resume needs no option. Where `amd-smi` reports no Node Power Management state, declare neither node option: a
+  declared state that cannot be read is refused.
+- **What is recorded:** the declaration is kept in `MB-manifest.json` (`settings.workload.declared`), so a resumed
+  session, a `final-only` and a `conc-sweep` hold their tests to it, and every measurement sheet's `hardware`
+  carries it. Declared or not, each result manifest carries what its runner read (`runner.power_settings`: per card
+  the power cap, performance level, clock limit and partition mode, and the node's state and limit where `amd-smi`
+  reports them), and so does the test's record, on the blackboard and in `session_breakdown.json`, as
+  `sandbox.power_settings` of its result. A reading `amd-smi` does not give is recorded as `null`; a runner that
+  could read nothing writes no `runner.power_settings`, and the record's is `null`. Where a setting that is not
+  declared cannot be read, the test runs and its result says so among its warnings, so a machine without `amd-smi`
+  runs a session that declares nothing as before.
+- **What the results are filed under:** with DPX, QPX or CPX declared, the session reads and writes the Recipe KB
+  under the GPU type with the mode (`mi355x_cpx`), and its Experiences and learnings
+  carry `compute_partition_mode` and `partitions`. What a session recalls from the Experience KB that was recorded
+  on cards in another mode is marked `compute_partition_mode differ`: such an Experience is a lead to re-verify,
+  never a prior, and such a learning was not learnt under the session's conditions. Whole cards are one mode,
+  whether a record names SPX or no mode at all. With SPX or no mode declared, everything is filed as before.
+
+## Power budget
+
+A session can be held to a power budget: ceilings on the mean power the GPUs a test serves on draw over its measured
+rounds, as each round's power recording gives it (see [Power](../reference/inference-suite.md#power)). A budget is
+held to what was measured and sets no card. To measure at a lower hardware cap instead, set the cap with `amd-smi
+set` and declare it with `--gpu-power-cap-w` (see [Declared GPU settings](#declared-gpu-settings)).
+
+| Option | What it bounds |
+| --- | --- |
+| `--max-power-w W` | The serving cards' mean power, summed: a positive number of watts (for example 2800 for a TP of 4 budgeted at 700 W a card). |
+| `--max-per-gpu-power-w W` | Each serving card's mean power: a positive number of watts. |
+
+Either option may be given without the other, and with both each holds: they are not checked against each other. A
+value that is not a positive number is a usage error (exit 2), and so is either option for a `scriptable` workload,
+whose power is recorded over its whole script, model load and warmup included, and so says nothing of the runs it
+times.
+
+- **A test, not the machine:** a session runs several tests at once, each on its own cards. The budget bounds every
+  test by itself: with eight cards and `--tp 2`, four tests run side by side and `--max-power-w` is a ceiling on the
+  two cards of each. Cards outside a test are sampled but never counted in it.
+- **One ceiling for every card:** a test serves on whichever cards it is given, so `--max-per-gpu-power-w` takes one
+  value that holds for each of them; the per-card form `--max-per-gpu-power-w 0 700` is a usage error.
+- **The reading:** every warmup and measured round whose power recording is valid reports two metrics beside the
+  ones it had: `gpu_power_total_w`, the sum of its serving cards' mean power over the round's measured window, and
+  `gpu_power_max_w`, the highest card's. A test's reading is the mean of each over its measured rounds at the
+  session's `--conc` (over every measured round of an `agentx` test). A round that was not sampled, or whose
+  recording is not valid (`power_valid` 0 in the `power` section of its `report.json`, with the `reasons`), reports
+  neither, and a test with such a round among those has no reading.
+- **What breaks it:** a test with no reading is `power_unmeasured`: a ceiling nobody measured is not one anybody
+  kept. Otherwise a highest card over `--max-per-gpu-power-w` is `gpu_power_budget_exceeded`, and a sum over
+  `--max-power-w` is `power_budget_exceeded`; a test is named by the first of the three that applies, and a reading
+  exactly at a ceiling keeps it.
+- **How a candidate is judged:** breaking the budget is a defect of the candidate, as requests it did not complete
+  are, and a candidate with a defect is never committed. A gain past the bar is measured again, as any `inferencex`
+  gain is and as an `agentx` gain a guard holds back is. When the gain holds and both measurements break the budget
+  (an `inferencex` gain in the same way on both), the candidate is blocked, for its specialist to diagnose and then
+  repair or decline; a gain that holds otherwise is recorded as inconclusive. A candidate short of the bar that
+  breaks the budget is regressed. The specialists' role names the ceilings and the three refusals.
+- **Merges and FINAL:** a merge test that breaks the budget keeps its commit off the integration branch, a
+  foundation fix included, and a retraction that breaks it does not land. A FINAL reproduction that breaks it does
+  not count as reproduced, the root's included: only the refusals that say a commit is not faster are waived for the
+  root.
+- **The baseline:** PRELUDE holds the root to the budget first. Every root test the baseline is read from must
+  report its power and keep the budget, one the bar leaves out as far off the others included; otherwise the session
+  ends in PRELUDE (`stop_reason` `prelude_baseline_failed`, exit 1), since every candidate is compared with a root
+  that breaks the budget. Its report's `error` names the test, what it drew and the budget: `the baseline anchors
+  nothing: the root test <id> is gpu_power_budget_exceeded: its serving cards drew 3400.0 W in total and 860.0 W on
+  the highest card, under a power budget of 859.5 W per GPU (--max-per-gpu-power-w)`. A root test that reports no
+  power is refused as `power_unmeasured`, and the message points at the `reasons` in its rounds' `report.json`.
+- **A session measured on this machine** does not start where GPU power cannot be sampled, with
+  `HYPERLOOM_GPU_POWER_SAMPLING=0` or without `amd-smi` on `PATH`: the command exits 1 when it starts, saying which,
+  before `run` creates the session directory and before `run --resume`, `final-only` or `conc-sweep` change anything
+  in theirs. With `--measurement hosted` nothing is checked at the start: where the tests' sandboxes cannot sample
+  GPU power, the root tests report none and the session ends in PRELUDE.
+- **Not held to the budget:** the concurrency sweeps (FINAL's around `--conc` and the one after CLOSE), profile and
+  repro tests, warmup rounds, and an `agentx` candidate its checkpoint stopped, which is regressed without a full
+  measurement. A `conc-sweep` of a session that sets a budget is still refused where power cannot be sampled.
+- **What is recorded:** the budget is kept in `MB-manifest.json` (`settings.workload.power_budget`: `total_w` and
+  `per_gpu_w`, `null` for a ceiling not set), so a resumed session and a `final-only` judge by it, and `run
+  --resume` takes neither option. The two round metrics are in every test's record, on the blackboard and in
+  `session_breakdown.json`, whether or not a budget is set; each card's own figure stays in the round's
+  `report.json` and `power.json`. A judgement names what refused it (`refused_by`), which `MB-report.md` lists for
+  FINAL's candidates.
+- **Averages, not peaks:** a reading is a mean over the measured window, so a budget bounds what the cards draw on
+  average at the cap they are deployed with, not a card's instantaneous peak.
+
 ## Resuming a stopped session
 
 `hyperloom-multibranch run --resume SESSION_DIR` continues a session that stopped before FINAL (signal, kill, crash,
@@ -438,7 +714,7 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   CLOSE writes `session_breakdown.json`. The id follows the leg that runs: a `run --resume` or a `final-only` given
   `CLAW_SESSION_ID` writes that id to the manifest and the breakdown, as the LLM attribution header carries it, and
   logs the old and the new id when it changes; a leg given none keeps the recorded id. The manifest is the one record
-  of the id: the toolbox's `state.json` and `retest_view.json` do not carry it.
+  of the id.
 - **Deadline:** the session's deadline moves by its downtime, the time between the last decision the earlier run
   recorded and the resume, and by `--extend-hours N` when it is given: N more hours, a positive number. The new
   deadline is written to the manifest and recorded as a `resume` phase in `MB-decisions.jsonl` with `ended`,
@@ -522,11 +798,20 @@ has: a point that would end past the grant's tests' end is not started and reads
 `MB-reports/conc_sweep_summary.json`, `conc_sweep_raw.csv` and `conc_sweep_curve.png`, the summary after every test,
 with `status` `succeeded`, `partial`, `failed`, `skipped` or `cancelled` (a stop signal; the measured points stay;
 a root-only sweep is judged on its baseline points), and
-carries the summary each time as `conc_sweep_summary` in `MB-reports/session_breakdown.json`; its header adds the image the tests ran (`run_image`) beside the base's. A base frozen before it recorded its per-concurrency
-launches is skipped (`no_source_launches`) until they are backfilled (see the single-lineage
-[optimize guide](optimize.md#sweep-concurrency-after-the-session)). A
-later run measures only the points not yet measured, and a hosted restart of a session that closed before its sweep
-finished sweeps it again before it writes `exit.json`.
+carries the summary each time as `conc_sweep_summary` in `MB-reports/session_breakdown.json`; its header adds the image the tests ran (`run_image`) beside the base's. The header also names the framework,
+precision, GPU type and count, TP and EP, the recipe the base came from, where the points' launches come from
+(`point_launches`: `source` or `session`), and the host and process writing it with `updated_at`, so a summary still
+`in_progress` whose process is gone reads as cut short. A base frozen before it recorded its per-concurrency
+launches (`point.source_launches` in `base_launch.json`) is skipped (`no_source_launches`) until they are backfilled:
+rerun `python -m inference_suite resolve` with
+the base's own `query`, `--inferencex-commit <source.commit>` and its cards as `--gpus`, check the new file's `digest`
+is the base's, and copy its `point.source_concs` and `point.source_launches` into the base. A base so backfilled is
+read only by a Hyperloom that knows those fields. A
+later run measures only the points not yet measured (a summary an earlier schema wrote is set aside as
+`conc_sweep_summary.<version>.json` and its points measured again), and a hosted restart of a session that closed
+before its sweep finished sweeps it again before it writes `exit.json`. The latency columns follow InferenceX's own
+reports: for an AgentX workload its client computes `itl` and `tpot` from the same per-request inter-token latency
+(`infx/results/agentic/request_metrics.py`), so `tpot_p90_ms` is the ITL p90.
 
 A hosted run sweeps a closed session with a campaign spec of `flow: "conc_sweep"`: `conc_sweep.session_dir` names the
 session (an absolute path that resolves below the run's `USER_DATA_PATH`, read and written as the directory it resolves
@@ -542,8 +827,8 @@ same run takes over the lock its earlier start left in the session. The runner s
 ## Launcher contract
 
 A launcher that starts a session detached (`setsid nohup ... &`) is not its parent. `run`, `run --resume`,
-`final-only` and `conc-sweep` tell it which process serves which session, with the keys `hyperloom optimize` uses
-(see [Launcher contract](../reference/operations.md#launcher-contract) in the operations reference).
+`final-only` and `conc-sweep` tell it which process serves which session with the launch line below (see also
+[Launcher contract](../reference/operations.md#launcher-contract) in the operations reference).
 
 ### Launch line
 

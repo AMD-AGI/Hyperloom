@@ -1,11 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Cover GPU status parsing, run_subprocess success/timeout, aiter resolution."""
+"""Cover run_subprocess success/timeout, aiter resolution."""
 
 from __future__ import annotations
 
-import json
 import subprocess
 import sys
 import types
@@ -16,7 +15,6 @@ import pytest
 from kernelforge.workflows.gemm_tune import aiter_script_map, utils
 from kernelforge.workflows.gemm_tune.aiter_script_map import resolve_aiter_csrc, resolve_aiter_root
 from kernelforge.workflows.gemm_tune.utils import (
-    check_gpu_status,
     find_tuner_script,
     run_subprocess,
 )
@@ -79,48 +77,6 @@ def test_find_tuner_script_found(tmp_path, monkeypatch):
 def test_find_tuner_script_no_csrc(monkeypatch):
     monkeypatch.setattr(aiter_script_map, "resolve_aiter_csrc", lambda: None)
     assert find_tuner_script("fmoe_ck") is None
-
-
-# ── check_gpu_status ─────────────────────────────────────────────────────────
-class _Proc:
-    def __init__(self, stdout="", rc=0):
-        self.stdout = stdout
-        self.returncode = rc
-
-
-def test_check_gpu_status_parses(monkeypatch):
-    data = {
-        "card0": {
-            "GPU use (%)": "80",
-        },
-        "card1": {"GPU Utilization (%)": "10"},
-        "system": {"ignored": "x"},
-    }
-    monkeypatch.setattr(utils.subprocess, "run", lambda *a, **k: _Proc(stdout=json.dumps(data)))
-    gpus = check_gpu_status()
-    assert len(gpus) == 2
-    g0 = next(g for g in gpus if g.gpu_id == 0)
-    assert g0.busy is True
-    g1 = next(g for g in gpus if g.gpu_id == 1)
-    assert g1.busy is False
-
-
-def test_check_gpu_status_nonzero_rc(monkeypatch):
-    monkeypatch.setattr(utils.subprocess, "run", lambda *a, **k: _Proc(rc=1))
-    assert check_gpu_status() == []
-
-
-def test_check_gpu_status_not_found(monkeypatch):
-    def boom(*a, **k):
-        raise FileNotFoundError("rocm-smi")
-
-    monkeypatch.setattr(utils.subprocess, "run", boom)
-    assert check_gpu_status() == []
-
-
-def test_check_gpu_status_bad_json(monkeypatch):
-    monkeypatch.setattr(utils.subprocess, "run", lambda *a, **k: _Proc(stdout="not json"))
-    assert check_gpu_status() == []
 
 
 # ── run_subprocess ───────────────────────────────────────────────────────────

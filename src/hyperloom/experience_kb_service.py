@@ -1,0 +1,203 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""The workspace's local Experience KB service: its ``.env`` entries, data home, and on-demand start."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import logging
+import os
+import re
+import secrets
+import socket
+import sys
+from pathlib import Path
+
+from hyperloom.common.workspace import workspace_root
+from hyperloom_kb import (
+    PACKAGED_DECLARATION,
+    LocalService,
+    LocalServiceError,
+    RemoteClient,
+    RemoteClientError,
+    RemoteConfig,
+    ensure_local_service,
+    is_loopback,
+    load_declaration,
+)
+from hyperloom_kb.cli import add_commands, run_command
+
+log = logging.getLogger(__name__)
+
+# A workspace's service port is drawn from here, below the ephemeral range a later client socket could take.
+LOCAL_PORTS = range(20_000, 30_000)
+# What a run waits on the local service for one read, write, or health check: above the planner's 20 s default, so a
+# read fails only when the planner does.
+REQUEST_TIMEOUT_SECONDS = 30.0
+SERVICE_DIR = "experience-kb"
+# Names the service's data home instead of $USER_DATA_PATH/experience-kb. One home serves one service at a time, so
+# runs on other hosts that share a session root each need their own.
+HOME_ENV = "HYPERLOOM_KB_HOME"
+_PLACEHOLDER = "<PLEASE_FILL_IN>"
+
+
+def declaration_schema_ref() -> str:
+    """The schema this workspace's Experiences are written and read under: the packaged declaration's."""
+
+    return load_declaration(PACKAGED_DECLARATION).schema_ref
+
+
+def service_home() -> Path:
+    named = (os.environ.get(HOME_ENV) or "").strip()
+    return Path(named).expanduser() if named else workspace_root() / SERVICE_DIR
+
+
+def spool_root() -> Path:
+    """Writes the service has not accepted yet; beside its data, so a removed container keeps them."""
+
+    return service_home() / "spool"
+
+
+def _port_is_free(port: int) -> bool:
+    with socket.socket() as probe:
+        try:
+            probe.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
+
+
+def local_url(workspace: Path) -> str:
+    """The loopback URL of ``workspace``'s own service: a port derived from its path, past any port in use.
+
+    Two workspaces on one host land on different ports even while neither service runs.
+    """
+
+    start = int(hashlib.sha256(str(workspace.resolve()).encode()).hexdigest(), 16) % len(LOCAL_PORTS)
+    for offset in range(len(LOCAL_PORTS)):
+        port = LOCAL_PORTS[(start + offset) % len(LOCAL_PORTS)]
+        if _port_is_free(port):
+            return f"http://127.0.0.1:{port}"
+    raise LocalServiceError(f"no free port in {LOCAL_PORTS.start}-{LOCAL_PORTS.stop - 1} for the Experience service")
+
+
+def init_env(env_file: Path) -> dict[str, str]:
+    """Point ``env_file`` at its workspace's local service with a generated token, keeping any value it already sets."""
+
+    lines = env_file.read_text(encoding="utf-8").splitlines() if env_file.is_file() else []
+    defaults = {
+        "HYPERLOOM_KB_URL": local_url(env_file.resolve().parent),
+        "HYPERLOOM_KB_TOKEN": secrets.token_urlsafe(32),
+    }
+    status: dict[str, str] = {}
+    for key, default in defaults.items():
+        assignment = re.compile(rf"^\s*(?:export\s+)?{key}\s*=(.*)$")
+        index = next((i for i in reversed(range(len(lines))) if assignment.match(lines[i])), None)
+        match = None if index is None else assignment.match(lines[index])
+        value = "" if match is None else match.group(1).strip().strip("\"'")
+        if value and value != _PLACEHOLDER:
+            status[key] = "kept"
+            continue
+        if index is None:
+            lines.append(f"{key}={default}")
+        else:
+            lines[index] = f"{key}={default}"
+        status[key] = "written"
+    if "written" in status.values():
+        env_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return status
+
+
+def ensure_service(*, restart: bool = True) -> LocalService | None:
+    """Bring the configured loopback service to serving; any other URL names a service this workspace does not run.
+
+    ``restart`` applies this environment's settings to a service started with others, which a launch does. Without it
+    such a service keeps serving, and the result says why it is stale.
+    """
+
+    config = RemoteConfig.from_env(timeout_seconds=REQUEST_TIMEOUT_SECONDS)
+    if config is None or not is_loopback(config.base_url):
+        return None
+    return ensure_local_service(config, service_home(), env=dict(os.environ), restart=restart)
+
+
+def _workspace_client(command: str) -> RemoteClient:
+    """The workspace's local service as it runs, started when nothing serves it; a run it may serve is never stopped."""
+
+    config = RemoteConfig.from_env(spool_root=spool_root())
+    if config is None or not is_loopback(config.base_url):
+        raise LocalServiceError("HYPERLOOM_KB_URL does not name a local Experience KB service")
+    service = ensure_service(restart=False)
+    if service is not None and service.stale:
+        log.warning(
+            "The Experience KB service runs with other settings than this environment's (%s); %s uses it as it "
+            "runs, and the next optimize launch or `ensure` applies them",
+            service.stale,
+            command,
+        )
+    return RemoteClient(config)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m hyperloom.experience_kb_service")
+    commands = parser.add_subparsers(dest="command", required=True)
+    init = commands.add_parser("init-env", help="Write the local service URL and a generated token into .env.")
+    init.add_argument("--env-file", type=Path, default=Path(".env"))
+    ensure = commands.add_parser(
+        "ensure", help="Start the local service unless it already serves, then check its health."
+    )
+    ensure.add_argument(
+        "--no-restart",
+        action="store_true",
+        help="Leave a service started with other settings serving instead of restarting it.",
+    )
+    add_commands(commands, schema_ref=declaration_schema_ref())
+    args = parser.parse_args(argv)
+
+    if args.command == "init-env":
+        for key, status in init_env(args.env_file).items():
+            print(f"{key}: {status}")
+        return 0
+    if hasattr(args, "run"):
+        try:
+            client = _workspace_client(args.command)
+        except (LocalServiceError, RemoteClientError) as exc:
+            print(f"Experience KB {args.command} failed: {exc}", file=sys.stderr)
+            return 1
+        return run_command(client, args)
+    try:
+        service = ensure_service(restart=not args.no_restart)
+    except (LocalServiceError, RemoteClientError) as exc:
+        print(f"Experience KB service failed: {exc}", file=sys.stderr)
+        return 1
+    if service is None:
+        print("HYPERLOOM_KB_URL does not name a local Experience KB service", file=sys.stderr)
+        return 1
+    state = "restarted" if service.restarted else "started" if service.process is not None else "already running"
+    print(
+        f"Experience KB service {state} at {os.environ['HYPERLOOM_KB_URL']}: "
+        f"{service.health.get('experience_count', 0)} Experiences under {service_home()}"
+    )
+    if service.stale:
+        print(f"Experience KB service left serving with other settings: {service.stale}", file=sys.stderr)
+    return 0
+
+
+__all__ = [
+    "HOME_ENV",
+    "LOCAL_PORTS",
+    "SERVICE_DIR",
+    "declaration_schema_ref",
+    "ensure_service",
+    "init_env",
+    "local_url",
+    "main",
+    "service_home",
+    "spool_root",
+]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

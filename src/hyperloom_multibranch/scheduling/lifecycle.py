@@ -346,7 +346,7 @@ class Session:
             self._open_integration,
             self._integrator.replay_champion,
             profiler.profile_root,
-            session_quality_reference(self._layout.toolbox, self._settings.workload.kind),
+            session_quality_reference(self._layout.toolbox, self._settings.workload),
         )
         return Prelude(self._context, prelude_services, warm_start=warm_start)
 

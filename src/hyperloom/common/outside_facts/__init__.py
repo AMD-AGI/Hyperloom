@@ -133,6 +133,7 @@ def component_layouts() -> Mapping[str, ComponentLayoutSpec]:
             "sgl_kernel": _PACK.component_layout("component_layout_sgl_kernel"),
             "flydsl": _PACK.component_layout("component_layout_flydsl"),
             "llamacpp": _PACK.component_layout("component_layout_llamacpp"),
+            "custom": _PACK.component_layout("component_layout_custom"),
         }
     )
 

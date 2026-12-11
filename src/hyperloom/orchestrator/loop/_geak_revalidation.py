@@ -31,7 +31,7 @@ from ..kernel.geak_config import (
     geak_candidate_launch,
     geak_spec_name,
 )
-from ..state.base_launch import session_runner_owned
+from hyperloom.launch.session_base import session_runner_owned
 from ..state.shared_state import resolve_graded_comparison, stack_base_params
 from ..state.task_registry import Task
 

@@ -23,6 +23,9 @@ PATH_PLACEHOLDER = "<path>"
 #: Prefix for a frame whose file lies outside every pinned tree.
 EXTERNAL_PREFIX = "<external>"
 
+#: Why a bring-up ends on a host that cannot hold the combo: a fault no round could repair.
+ENV_FAULT = "environment_fault"
+
 
 class LadderStage(IntEnum):
     """Ordered milestones a server bring-up passes through."""
@@ -340,6 +343,7 @@ def failure_digest(observation: BootObservation) -> str:
 
 
 __all__ = [
+    "ENV_FAULT",
     "BootObservation",
     "Excerpt",
     "LadderStage",

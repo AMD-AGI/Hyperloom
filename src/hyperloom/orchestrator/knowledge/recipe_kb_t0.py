@@ -27,7 +27,7 @@ from hyperloom.orchestrator.knowledge.recipe_kb import (
 )
 from hyperloom.orchestrator.knowledge.workload_tags import workload_shape_tags
 from hyperloom.inference_optimizer.breakdown.recorder import warm_start_event as _warm_start_event
-from hyperloom.inference_optimizer.recipe_snapshot_constants import (
+from hyperloom.recipe_kb.identity import (
     RecipeIdentity,
     detect_framework_version,
     kb_hardware_slug,
@@ -212,7 +212,7 @@ def _donor_is_trustworthy(donor: Mapping[str, Any], identity: Mapping[str, Any],
     if _max_session_gain(donor) <= 0:
         return False
     # Require a concrete architecture matching the target.
-    from hyperloom.inference_optimizer.recipe_snapshot_constants import architectures_slug
+    from hyperloom.recipe_kb.identity import architectures_slug
 
     donor_arch_value = donor.get("architectures")
     if donor_arch_value in (None, "", []):
@@ -250,7 +250,7 @@ def _select_remote_candidate(kb: Any, row: Mapping[str, Any]) -> bool:
     select = getattr(kb, "select_candidate", None)
     if not callable(select):
         return True
-    from .remote_recipe import KBStoreError
+    from hyperloom_common.kb_store import KBStoreError
 
     try:
         return bool(select(row))
@@ -312,7 +312,7 @@ def _build_warm_start_context(
     config_donor: WarmMatch | None = None,
 ) -> dict[str, Any]:
     """Build the model-facing WarmStartContext from a KB recipe row."""
-    from .remote_recipe import RECORD_KIND_HYPERLOOM_RECIPE
+    from hyperloom.recipe_kb.document import RECORD_KIND_HYPERLOOM_RECIPE
 
     recipe, tier, confidence = match
     # Priors ride the identity match independent of replay config, and come from the exact identity when the
@@ -664,7 +664,7 @@ def _warm_replay_donor(
     shape: Mapping[str, Any],
 ) -> WarmMatch:
     """Pick the row whose champion config T0 recommends replaying."""
-    from .remote_recipe import RECORD_KIND_HYPERLOOM_RECIPE
+    from hyperloom.recipe_kb.document import RECORD_KIND_HYPERLOOM_RECIPE
 
     recipe, tier, confidence = match
     if not recipe or recipe.get("record_kind") == RECORD_KIND_HYPERLOOM_RECIPE:
@@ -685,7 +685,7 @@ def _resolve_t0_identity(
     fingerprint: Mapping[str, Any],
 ) -> dict[str, Any]:
     """Resolve the seven-tuple a T0 anchor is written and searched under."""
-    from hyperloom.inference_optimizer.recipe_snapshot_constants import architectures_slug, resolve_kb_topology
+    from hyperloom.recipe_kb.identity import architectures_slug, resolve_kb_topology
 
     model = _text(workload) or "unknown_model"
     # Topology-aware hardware slug, resolved once so the cid, the stored ``hardware`` field, and every warm-start tier

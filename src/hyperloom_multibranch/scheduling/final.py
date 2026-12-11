@@ -55,18 +55,7 @@ from typing import TYPE_CHECKING, Any
 
 from hyperloom.common.gain_math import conc_pair_comparison, gain_pct
 from hyperloom.contracts.measurement import Purpose, TestKind, TestResult, Validity
-from hyperloom.orchestrator.conc_sweep.plot import ConcCurveOptions
 from hyperloom.measure.pins import ImagePinError, active_image
-from hyperloom.orchestrator.conc_sweep.points import SCHEMA_VERSION, SweepPoints, ladder, launches_missing, sweep_points
-from hyperloom.orchestrator.conc_sweep.report import (
-    SETTLED,
-    keep_measured_summary,
-    read_summary,
-    run_facts,
-    take_earlier_summary,
-    write_curve,
-    write_report,
-)
 from hyperloom_common.jsonio import read_json_strict
 from hyperloom_multibranch.contracts.gate import NotMeasured
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Blackboard
@@ -75,8 +64,24 @@ from hyperloom_multibranch.contracts.repo import ExperimentRepo
 from hyperloom_multibranch.contracts.toolbox import RequestRejected, TestWithdrawn
 from hyperloom_multibranch.blackboard.changes import same_recipe
 from hyperloom_multibranch.blackboard.codec import decode
-from hyperloom_multibranch.blackboard.knowledge.breakdown import FILENAME as BREAKDOWN_FILENAME
 from hyperloom_multibranch.scheduling.budget import FinalWork
+from hyperloom_multibranch.scheduling.conc_sweep.plot import ConcCurveOptions
+from hyperloom_multibranch.scheduling.conc_sweep.points import (
+    SCHEMA_VERSION,
+    SweepPoints,
+    ladder,
+    launches_missing,
+    sweep_points,
+)
+from hyperloom_multibranch.scheduling.conc_sweep.report import (
+    SETTLED,
+    keep_measured_summary,
+    read_summary,
+    run_facts,
+    take_earlier_summary,
+    write_curve,
+    write_report,
+)
 from hyperloom_multibranch.scheduling.explore import integration_row
 from hyperloom_multibranch.scheduling.integrator import defects_beyond_gain
 from hyperloom_multibranch.scheduling.layout import SessionLayout
@@ -523,7 +528,7 @@ def sweep_plan(layout: SessionLayout, settings: RunSettings) -> SweepPlan | str:
     if document["final"] is None:
         return NO_OPTIMIZATION
     chosen = _gaining_commit(decode(FinalChoice, document["final"]))
-    from hyperloom.orchestrator.state.base_launch import BaseLaunchMismatch, frozen_base
+    from hyperloom.launch.session_base import BaseLaunchMismatch, frozen_base
     from inference_suite.contracts import BaseLaunchError
 
     try:
@@ -544,7 +549,7 @@ def sweep_plan(layout: SessionLayout, settings: RunSettings) -> SweepPlan | str:
 
 def _seeded_plan(chosen: str | None, points: SweepPoints, base: BaseLaunch) -> SweepPlan:
     """``points`` grouped by the source launch each is seeded with."""
-    from hyperloom.orchestrator.state.base_launch import server_base_at
+    from hyperloom.launch.session_base import server_base_at
 
     by_launch: dict[tuple[str, tuple[tuple[str, str], ...]], list[int]] = {}
     for conc in points.concs:
@@ -584,9 +589,20 @@ def _header(layout: SessionLayout, workload: Workload) -> dict[str, Any]:
         "osl": None if shape is None else shape.osl,
         "tp": workload.tp,
         "ep": workload.ep,
-        **run_facts(layout.toolbox),
+        **run_facts(_checked_base(layout)),
         "run_image": _run_image(),
     }
+
+
+def _checked_base(layout: SessionLayout) -> BaseLaunch | None:
+    """The base the session in ``layout`` froze; ``None`` where it froze none or the base fails its checks."""
+    from hyperloom.launch.session_base import BaseLaunchMismatch, frozen_base
+
+    try:
+        frozen = frozen_base(layout.toolbox)
+    except BaseLaunchMismatch:
+        return None
+    return None if frozen is None else frozen.launch
 
 
 def _run_image() -> str | None:
@@ -596,11 +612,6 @@ def _run_image() -> str | None:
     except ImagePinError:
         return None
     return f"{image.ref}@{image.digest}"
-
-
-def _write(layout: SessionLayout, payload: dict[str, Any]) -> None:
-    """Write the report into ``MB-reports/`` and carry it in the session breakdown beside it."""
-    write_report(payload, layout.reports, breakdown=layout.reports / BREAKDOWN_FILENAME)
 
 
 def write_skipped(layout: SessionLayout, workload: Workload, reason: str) -> dict[str, Any]:
@@ -614,7 +625,7 @@ def write_skipped(layout: SessionLayout, workload: Workload, reason: str) -> dic
         "summary": {},
     }
     keep_measured_summary(layout.reports)
-    _write(layout, payload)
+    write_report(payload, layout.reports)
     logger.info("conc_sweep: skipped (%s)", reason)
     return payload
 
@@ -689,7 +700,7 @@ class ConcSweep:
         else:
             stopped.cancel()
         payload = self.payload(final=True)
-        _write(self.layout, payload)
+        write_report(payload, self.layout.reports)
         shape = self.workload.inferencex
         options = ConcCurveOptions(
             self.workload.model_basename,
@@ -756,7 +767,7 @@ class ConcSweep:
     def _record(self, rows: list[dict[str, Any]]) -> None:
         for row in rows:
             self.measured[row["arm"]][row["conc"]] = row
-        _write(self.layout, self.payload())
+        write_report(self.payload(), self.layout.reports)
 
     def _resume(self) -> None:
         """Keep the points an earlier run of the same sweep measured on the same commit of each arm it runs, so only

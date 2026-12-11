@@ -134,10 +134,6 @@ def reports_dir(session_dir: Path) -> Path:
     return Path(session_dir) / "reports"
 
 
-#: The report the concurrency sweep writes into a session's reports directory once the session has closed.
-CONC_SWEEP_SUMMARY_FILENAME: str = "conc_sweep_summary.json"
-
-
 def sbd_v6_dir(session_dir: Path) -> Path:
     """Compute ``<sd>/reports/sbd_v6/`` for V6 timeline source events."""
     return reports_dir(session_dir) / "sbd_v6"
@@ -156,6 +152,11 @@ def sbd_v6_timeline_event_path(session_dir: Path, sequence: int, event_type: str
 def sbd_v6_write_warnings_path(session_dir: Path) -> Path:
     """Compute the durable V6 write-warning ledger path."""
     return sbd_v6_dir(session_dir) / "write_warnings.jsonl"
+
+
+def bringup_dir(session_dir: Path) -> Path:
+    """``<sd>/reports/bringup/`` -- the pinned trees and each attempt's boot observation."""
+    return reports_dir(session_dir) / BRINGUP_SEGMENT
 
 
 def enablement_dir(session_dir: Path) -> Path:
@@ -253,14 +254,6 @@ def agent_dir(session_dir: Path, role: str) -> Path:
     return Path(session_dir) / "agents" / role
 
 
-#: ``<sd>/agents/resources.jsonl``, relative to the session directory: the agent runner's resource readings of each
-#: specialist's run and of the container, one JSON object a line.
-RESOURCES_RELATIVE_PATH = Path("agents") / "resources.jsonl"
-#: The ``kind`` of each line in :data:`RESOURCES_RELATIVE_PATH`: one specialist's run, and one reading of the container.
-SPECIALIST_RECORD_KIND = "specialist_resources"
-CONTAINER_RECORD_KIND = "container_resources"
-
-
 def agent_prompt_snapshot(session_dir: Path, role: str, *, macro_cycle: int, phase: str = "") -> Path:
     """Compute the path to the per-agent system-prompt snapshot.
 
@@ -299,10 +292,6 @@ def failure_evidence_path(session_dir: Path, failure_id: str) -> Path:
 
 __all__ = [
     "BREAKDOWN_FILENAME",
-    "CONC_SWEEP_SUMMARY_FILENAME",
-    "CONTAINER_RECORD_KIND",
-    "RESOURCES_RELATIVE_PATH",
-    "SPECIALIST_RECORD_KIND",
     "agent_dir",
     "agent_mcp_setup_path",
     "agent_prompt_snapshot",
@@ -316,6 +305,7 @@ __all__ = [
     "failure_evidence_path",
     "forge_cycle_dir",
     "BRINGUP_SEGMENT",
+    "bringup_dir",
     "ENABLEMENT_SEGMENT",
     "enablement_builds_dir",
     "enablement_dir",

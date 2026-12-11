@@ -17,7 +17,7 @@ from hyperloom.common.outside_facts import (
 )
 from hyperloom.contracts.measurement import AttachmentRef, Purpose, TestKind, TestRequest
 from hyperloom.contracts.recipe import ConfigDelta, KernelArtifact, KernelKind, RecipeDelta
-from hyperloom.inference_optimizer.cli.benchmark_config import AgentXWorkload, write_agentx_benchmark
+from hyperloom.launch.agentx_benchmark import AgentXWorkload, write_agentx_benchmark
 from hyperloom.measure.compile import (
     BaseImageMismatchError,
     EnvironmentCompiler,
@@ -56,8 +56,8 @@ from hyperloom.rounds.suite.config import suite_config
 from hyperloom.rounds.agentx_point import enable_profile
 from hyperloom.orchestrator.actions.executors.tests.test_suite_accuracy_round import _agentx_base
 from hyperloom.rounds.tests.test_suite_config import _settings
-from hyperloom.orchestrator.state.base_launch import server_base
-from hyperloom.orchestrator.state.tests._session_base import freeze_base
+from hyperloom.launch.session_base import server_base
+from hyperloom.launch.tests._session_base import freeze_base
 from inference_suite.contracts import SourcePointLaunch
 
 SERVER_ARGS = "--max-running-requests 77 --enable-dp-attention"
@@ -164,6 +164,20 @@ def test_recipe_that_sets_a_workload_or_eval_variable_is_refused_before_renderin
     with pytest.raises(SurfaceViolation, match=name):
         generate_points(env, canonical, tmp_path / "points")
     assert not list((tmp_path / "points").glob("*.yaml"))
+
+
+@pytest.mark.parametrize("profile", [False, True])
+def test_a_recipe_that_sets_a_variable_the_session_pins_for_every_point_is_refused_before_rendering(
+    canonical, blobs, tmp_path, profile
+):
+    pinned = replace(canonical, pinned_envs=frozenset({"CUSTOM_DIR", "STEPS"}))
+    env = environment(blobs, tmp_path, delta=RecipeDelta(config=ConfigDelta(envs={"STEPS": "8", "OTHER": "1"})))
+    generate = generate_profile_point if profile else generate_points
+
+    with pytest.raises(SurfaceViolation, match="the launch environment sets STEPS, which the session pins"):
+        generate(env, pinned, tmp_path / "points")
+    assert not list((tmp_path / "points").glob("*.yaml"))
+    generate_points(env, canonical, tmp_path / "unpinned")
 
 
 @pytest.mark.parametrize(
@@ -928,6 +942,16 @@ def test_a_scriptable_test_compares_with_the_reference_it_ships(xdit_canonical, 
     assert envs["HYPERLOOM_QUALITY_REF"] == "${HL_ATTACH:quality_ref}"
     assert envs["HYPERLOOM_QUALITY_REF_WRITE"] == ""
     assert accepted.environment.attachments[-1] == QUALITY_REF
+
+
+def test_a_scriptable_test_is_named_the_image_in_a_directory_reference(xdit_canonical, blobs, tmp_path):
+    reference = AttachmentRef("quality_ref", "dir", "b" * 64)
+    env = environment(blobs, tmp_path)
+    (point,) = generate_points(env, replace(xdit_canonical, quality=QualityGate(reference)), tmp_path / "points")
+
+    envs = load(point)["benchmark"]["envs"]
+    assert envs["HYPERLOOM_QUALITY_REF"] == "${HL_ATTACH:quality_ref}/reference.png"
+    assert envs["HYPERLOOM_QUALITY_REF_WRITE"] == ""
 
 
 def test_a_scriptable_test_may_not_change_what_its_script_makes(xdit_canonical, blobs, tmp_path):

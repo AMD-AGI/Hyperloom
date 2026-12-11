@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,9 +13,6 @@ from unittest.mock import patch
 
 import pytest
 
-from hyperloom.inference_optimizer.cli import bootstrap as cli_bootstrap
-from hyperloom.inference_optimizer.cli import parser as cli_parser
-from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, publish_card
 from hyperloom.orchestrator.kernel import request_handlers as krh
 
 from .conftest import seed_kernel_keep
@@ -39,7 +35,7 @@ from hyperloom.orchestrator.actions.executors.profile import (
     _sanitize_profile_server_args,
     _trace_files_for_dir,
 )
-from hyperloom.orchestrator.trace_analysis._trace_rank import trace_rank as _trace_rank
+from hyperloom.trace_analysis._trace_rank import trace_rank as _trace_rank
 from inference_suite.contracts import RunLayout
 from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 from hyperloom.orchestrator.loop.coordinator import Coordinator
@@ -52,7 +48,6 @@ from hyperloom.orchestrator.bus.resource_lock import (
 from hyperloom.orchestrator.loop.sub_agent_runner import (
     SubAgentRunner,
 )
-from hyperloom.inference_optimizer.session.manifest import build_manifest
 from hyperloom.inference_optimizer.session.paths import make_session_dir
 from hyperloom.rounds.shipped_configs import SHIPPED_CONFIGS_DIR
 from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
@@ -83,50 +78,6 @@ def _heartbeat() -> Intent:
 def _backends_silent() -> dict[str, object]:
     silent = ScriptedPlan(turns=[], default_intent=_heartbeat())
     return {"orchestration": MockBackend(silent, name="orchestration")}
-
-
-def test_mi325x_session_records_the_real_gpu_type(tmp_path, monkeypatch):
-    monkeypatch.setenv("FRAMEWORK", "sglang")
-    args = cli_parser._build_parser().parse_args(
-        ["optimize", "--model", "/models/Qwen3", "--max-hours", "1", "--gpu-type", "mi325x"]
-    )
-
-    publish_card(monkeypatch, MI325X_CARD)
-    manifest = build_manifest(tmp_path, args=args, session_id="mi325x-session")
-    state = cli_bootstrap._seed_shared_state(
-        tmp_path,
-        args,
-        session_id="mi325x-session",
-        framework="sglang",
-        settled=cli_bootstrap.SettledLaunch(compute_partition={}, gpu_power_settings={}, base=None),
-    )
-
-    assert manifest["gpu_type"] == "mi325x"
-    # The card the session started on is archived beside its label, and names the arch.
-    assert manifest["gpu_card"] == dataclasses.asdict(MI325X_CARD)
-    assert manifest["gfx_arch"] == "gfx942"
-    assert state.gpu_type == "mi325x"
-
-
-def test_mi308x_session_records_the_real_gpu_type(tmp_path, monkeypatch):
-    monkeypatch.setenv("FRAMEWORK", "sglang")
-    args = cli_parser._build_parser().parse_args(
-        ["optimize", "--model", "/models/Qwen3", "--max-hours", "1", "--gpu-type", "mi308x"]
-    )
-
-    manifest = build_manifest(tmp_path, args=args, session_id="mi308x-session")
-    state = cli_bootstrap._seed_shared_state(
-        tmp_path,
-        args,
-        session_id="mi308x-session",
-        framework="sglang",
-        settled=cli_bootstrap.SettledLaunch(compute_partition={}, gpu_power_settings={}, base=None),
-    )
-
-    assert manifest["gpu_type"] == "mi308x"
-    # A label given without a readable card: the name is kept, and no facts are invented for it.
-    assert (manifest["gpu_card"], manifest["gfx_arch"]) == (None, None)
-    assert state.gpu_type == "mi308x"
 
 
 # ProfileExecutor
@@ -897,8 +848,8 @@ def test_trace_certificate_stays_out_of_the_resolver_namespace(tmp_path):
     size fallback over a small trace.
     """
     from hyperloom.orchestrator.actions.executors.profile import _write_trace_certificate
-    from hyperloom.orchestrator.trace_analysis._trace_inputs import discover_trace_inputs
-    from hyperloom.orchestrator.trace_analysis._trace_reader import _trace_candidates
+    from hyperloom.trace_analysis._trace_inputs import discover_trace_inputs
+    from hyperloom.trace_analysis._trace_reader import _trace_candidates
 
     # A lone unranked trace: the certificate must not become a second candidate beside it.
     single = tmp_path / "single" / "torch_trace"
@@ -1875,26 +1826,6 @@ async def test_an_integrate_request_reaches_its_handler_with_the_base_tput_it_na
             await c.stop()
 
     assert captured["payload"]["base_tput"] == 4200.0
-
-
-@pytest.fixture
-def _candidates_factory(tmp_path):
-    """Write a kernel_candidates.json fixture and return its path."""
-
-    def _make(hot_kernels, task_groups=None):
-        path = tmp_path / "kernel_candidates.json"
-        path.write_text(
-            json.dumps(
-                {
-                    "hot_kernels": hot_kernels,
-                    "task_groups": task_groups or [],
-                    "reusable_native_kernel_ids": [],
-                }
-            )
-        )
-        return str(path)
-
-    return _make
 
 
 def test_an_integrate_naming_only_a_kernel_id_resolves_any_queued_keep(session_dir):

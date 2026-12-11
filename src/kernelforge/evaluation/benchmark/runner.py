@@ -86,11 +86,18 @@ _RESERVED_ENV_PREFIXES = ("FORGE_", "LD_", "PYTHON", "XDG_", "HIPCC")
 # What a source that read a swept constant prints, once per knob it consumed: `sweep_const: NAME VALUE`.
 SWEEP_ECHO = "sweep_const"
 
+# What a driver given `--repeat N` prints once it has timed its suite N times in-process: `bench_repeat: N`.
+REPEAT_ECHO = "bench_repeat"
+
+# How long one round of a driver's timed suite may run.
+BENCH_ROUND_TIMEOUT_SEC = 300
+
 # Marks a measurement as exploratory.
 EXPLORATORY_KIND = "exploratory"
 
 _CASE_MS_RE = re.compile(r"case_ms:\s*(\S+)\s+([\d.eE+-]+)[ \t]*(\S*)")
 _SWEEP_ECHO_RE = re.compile(rf"{SWEEP_ECHO}:\s*([A-Z][A-Z0-9_]*)\s+(\S+)")
+_REPEAT_ECHO_RE = re.compile(rf"{REPEAT_ECHO}:\s*(\d+)")
 _CONSTANT_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 _CONSTANT_VALUE_RE = re.compile(r"^[A-Za-z0-9_.,:=+-]+$")
 
@@ -116,6 +123,11 @@ class BenchRun:
     # Laid over this process's environment (less Hyperloom's own credentials) for the driver, for a workspace that
     # keeps its own build caches.
     env: Mapping[str, str] | None = None
+
+
+def bench_timeout_for(repeat: int) -> int:
+    """How long a bench may run: one round's limit for each of its ``repeat`` rounds."""
+    return BENCH_ROUND_TIMEOUT_SEC * repeat
 
 
 def bench_command(run: BenchRun) -> list[str]:
@@ -166,6 +178,20 @@ def parse_case_timings(text: str) -> tuple[dict[str, float], list[str], set[str]
 def _wall_ms_samples(output: str) -> list[float]:
     """The per-iteration ``wall_ms:`` times a driver printed."""
     return [float(m) for m in re.findall(r"wall_ms:\s*([\d.]+)", output)]
+
+
+def _unconfirmed_repeat(run: BenchRun, output: str) -> str | None:
+    """Why a run that asked for ``--repeat`` cannot be scored as that many rounds; None when it can."""
+    if run.repeat <= 1:
+        return None
+    echoed = sorted({int(value) for value in _REPEAT_ECHO_RE.findall(output)})
+    if echoed == [run.repeat]:
+        return None
+    printed = ", ".join(f"'{REPEAT_ECHO}: {value}'" for value in echoed) or "nothing"
+    return (
+        f"REPEAT NOT CONFIRMED: asked --repeat {run.repeat}, but the driver printed {printed} instead of "
+        f"'{REPEAT_ECHO}: {run.repeat}', so nothing says it timed that many rounds"
+    )
 
 
 def _case_milliseconds(case_times: dict) -> dict[str, float]:
@@ -245,7 +271,7 @@ def aggregate_benchmark_measurements(measurements: list[dict]) -> dict:
     }
 
 
-async def measure_wallclock(run: BenchRun, *, measurements: int, timeout_sec: int = 300) -> dict:
+async def measure_wallclock(run: BenchRun, *, measurements: int, timeout_sec: int = BENCH_ROUND_TIMEOUT_SEC) -> dict:
     """Run independent benchmarks and aggregate their per-case medians."""
     results = []
     for _ in range(measurements):
@@ -400,7 +426,7 @@ def _aggregate_result(
 async def bench_wallclock(
     run: BenchRun,
     *,
-    timeout_sec: int = 300,
+    timeout_sec: int = BENCH_ROUND_TIMEOUT_SEC,
     on_result: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict:
     """Run a wall-clock benchmark with GPU synchronization."""
@@ -432,6 +458,10 @@ async def bench_wallclock(
             "message": f"BENCH CRASHED (exit {proc.returncode})",
             "output": full_output[-2000:],
         }
+
+    unconfirmed = _unconfirmed_repeat(run, full_output)
+    if unconfirmed:
+        return {"success": False, "message": unconfirmed, "output": full_output[-1500:]}
 
     times = _wall_ms_samples(full_output)
 

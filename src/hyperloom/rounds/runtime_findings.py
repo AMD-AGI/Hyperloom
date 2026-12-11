@@ -73,6 +73,32 @@ def _named(subject: str) -> Callable[[re.Match[str]], str]:
     return lambda _match: subject
 
 
+_GATED = r"(?:validated|supported|enabled|tested)"
+#: Most specific first: a line names its gate before the generic "is disabled" that follows it, and the gate is the
+#: subject a fix clears even when another path still logs the same feature as disabled. A bare "is disabled" is
+#: ordinary status ("Request logging is disabled"), so it counts only for what the framework calls a fusion or an
+#: optimization; SGLang prints no log level to tell the two apart.
+_FEATURE_DISABLED_PATTERNS: tuple[Pattern[str], ...] = (
+    re.compile(r"\bDisabling ([^.:;,(\n]{1,80})"),
+    re.compile(rf" is (?:only {_GATED}|{_GATED} only) (?:for|on|with|when)\b"),
+    re.compile(
+        r" (?:(?<=\b[Ff]usion )|[Oo]ptimi[sz]ation )"
+        r"(?:(?:is )?(?:unsupported|not supported) (?:for|on) (?:this|the current)|(?:is|has been) disabled)\b"
+    ),
+)
+_FEATURE_NAME_MAX_CHARS = 80
+#: The capitalised name, inside one sentence, that runs up to a matched phrase.
+_FEATURE_NAME_RE = re.compile(rf"(?<!\w)[A-Z][\w()/+ -]{{0,{_FEATURE_NAME_MAX_CHARS - 1}}}$")
+
+
+def _disabled_feature(match: re.Match[str]) -> str:
+    """The feature a matched phrase is about; empty when no capitalised name runs up to the phrase."""
+    if match.re.groups:
+        return match.group(1).strip()
+    name = _FEATURE_NAME_RE.search(match.string, max(0, match.start() - _FEATURE_NAME_MAX_CHARS), match.start())
+    return name.group(0) if name is not None else ""
+
+
 _LINE_RULES: tuple[_LineRule, ...] = (
     _LineRule(
         rule_id="vllm.unknown_env",
@@ -85,8 +111,8 @@ _LINE_RULES: tuple[_LineRule, ...] = (
     _LineRule(
         rule_id="feature_disabled",
         category=PERF_PATH,
-        patterns=(re.compile(r"\bDisabling ([^.:;,(\n]{1,80})"),),
-        subject=_first_group_or_match,
+        patterns=_FEATURE_DISABLED_PATTERNS,
+        subject=_disabled_feature,
     ),
     _LineRule(
         rule_id="capability_disabled",
@@ -196,15 +222,20 @@ def _status_finding(rule_id: str, status: str, reason: str) -> dict[str, Any]:
 
 
 def _apply_line_rules(line: str, line_rules: list[_LineRule], declared_env: Collection[str], hits: _Hits) -> None:
-    """Record the first matching pattern of every line rule that fires on ``line``."""
+    """Record the first subject every line rule names on ``line``."""
     for rule in line_rules:
-        for pattern in rule.patterns:
-            match = pattern.search(line)
-            if match is not None:
-                subject = rule.subject(match)
-                if not rule.declared_only or subject in declared_env:
-                    hits.add(rule.rule_id, subject, line)
-                break
+        subject = _first_subject(rule, line)
+        if subject and (not rule.declared_only or subject in declared_env):
+            hits.add(rule.rule_id, subject, line)
+
+
+def _first_subject(rule: _LineRule, line: str) -> str:
+    for pattern in rule.patterns:
+        for match in pattern.finditer(line):
+            subject = rule.subject(match)
+            if subject:
+                return subject
+    return ""
 
 
 def _track_traceback(line: str, traceback_line: str, hits: _Hits) -> str:
@@ -295,13 +326,27 @@ def load_runtime_findings(measurement: Mapping[str, Any]) -> dict[str, Any] | No
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def correctness_fix_refusal(before: dict[str, Any] | None, after: dict[str, Any] | None, finding_id: str) -> str:
-    """Why ``finding_id`` is not a listed finding the candidate resolved; empty when it is."""
-    rule_id, separator, subject = finding_id.partition(":")
+def finding_id(finding: Mapping[str, Any]) -> str:
+    """The ``rule_id:subject`` a patch names in ``resolves_finding``."""
+    return f"{finding['rule_id']}:{finding['subject']}" if finding["subject"] else str(finding["rule_id"])
+
+
+def fix_finding_id_refusal(finding_id: str) -> str:
+    """Why ``finding_id`` cannot name a correctness fix at all; empty when its form and rule can."""
+    rule_id, separator, _ = finding_id.partition(":")
     if not separator:
         return f"resolves_finding {finding_id!r} is not rule_id:subject"
     if rule_id not in CORRECTNESS_FIX_RULES:
         return f"{rule_id} cannot justify a correctness fix"
+    return ""
+
+
+def correctness_fix_refusal(before: dict[str, Any] | None, after: dict[str, Any] | None, finding_id: str) -> str:
+    """Why ``finding_id`` is not a listed finding the candidate resolved; empty when it is."""
+    malformed = fix_finding_id_refusal(finding_id)
+    if malformed:
+        return malformed
+    rule_id, _, subject = finding_id.partition(":")
     if before is None:
         return "no runtime findings for the current best"
     if not any((f["rule_id"], f["subject"], f["status"]) == (rule_id, subject, DETECTED) for f in before["findings"]):
@@ -327,7 +372,7 @@ def render_runtime_findings(measurement: Mapping[str, Any]) -> str:
     findings = report["findings"]
     lines = [f"runtime findings for {report['log_path'] or '(no server log)'} [{report['framework']}]"]
     lines.extend(
-        f"- detected [{f['category']}] {f['rule_id']} {f['subject']} x{f['count']}: {f['evidence']}"
+        f"- detected [{f['category']}] {finding_id(f)} x{f['count']}: {f['evidence']}"
         for f in findings
         if f["status"] == DETECTED
     )

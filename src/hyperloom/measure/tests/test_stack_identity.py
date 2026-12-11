@@ -14,6 +14,8 @@ import pytest
 
 from hyperloom.measure.docs import PREFIXED_SHA256_RE
 from hyperloom.measure.stack_identity import StackProbeError, stack_identity
+from hyperloom.measure.tests._user_trees import operator_checkout, snapshot
+from hyperloom.measure.user_tree import USER_TREE_ENV
 
 #: The import names of the components a vLLM stack covers, by the distribution that provides each.
 PROVIDED = {"torch": "torch", "pytorch-triton-rocm": "triton", "amd-aiter": "aiter", "vllm": "vllm"}
@@ -84,6 +86,25 @@ def test_a_stack_is_identified_the_same_until_an_installed_distribution_changes(
 
     _install(site, "amd-aiter", "1.1")
     assert stack_identity("vllm").digest != rewritten.digest
+
+
+def test_a_framework_run_from_the_operator_s_checkout_is_identified_by_its_snapshot_not_a_distribution(
+    site: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = snapshot(operator_checkout(tmp_path / "a", {"f.py": "x = 1\n"}), tmp_path / "a-tree")
+    other = snapshot(operator_checkout(tmp_path / "b", {"f.py": "x = 2\n"}), tmp_path / "b-tree")
+    monkeypatch.setenv(USER_TREE_ENV, str(first.directory))
+    custom = stack_identity("custom")
+
+    assert custom.ref == "hyperloom-stack/custom-tree" and not any(fact.startswith("vllm.") for fact in custom.facts)
+    assert custom.facts["custom.tree"] == first.sha256
+    (site / "vllm.dist-info" / "RECORD").write_text("vllm/__init__.py,sha256=BBBB,0\n")
+    assert stack_identity("custom") == custom
+    monkeypatch.setenv(USER_TREE_ENV, str(other.directory))
+    assert stack_identity("custom").digest != custom.digest
+    monkeypatch.delenv(USER_TREE_ENV)
+    with pytest.raises(StackProbeError, match=USER_TREE_ENV):
+        stack_identity("custom")
 
 
 def test_an_editable_install_is_identified_by_its_tree_head_diff_and_untracked_files(

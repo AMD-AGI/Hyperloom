@@ -23,6 +23,7 @@ stops before the grant ends as ``hosted run`` does.
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import contextlib
 import errno
@@ -46,8 +47,7 @@ import pytest
 
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_ISL, DEFAULT_OSL
-from hyperloom.inference_optimizer.cli import base_launch as cli_base_launch
-from hyperloom.inference_optimizer.cli.base_launch import SessionLaunch
+from hyperloom.launch.resolve import SessionLaunch
 from hyperloom.common.preflight import model_catalog
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD
 from hyperloom_common import bwrap as bwrap_module
@@ -58,7 +58,6 @@ from hyperloom_common.kb_store import KBStoreClient
 from hyperloom_common.kb_store_local import LocalKBStore
 from hyperloom_common.shared_storage import current_umask
 from hyperloom.common import agent_isolation, codex_session
-from hyperloom_common import visible_devices
 from hyperloom.common.env_safety import RunAs
 from hyperloom_common.llm import llm_config
 from hyperloom_common.llm.llm_config import (
@@ -70,6 +69,7 @@ from hyperloom_common.llm.llm_config import (
     DEFAULT_CODEX_MODEL,
     DEFAULT_DEEPSEEK_HARNESS_MODEL,
 )
+from hyperloom.common.gpu_power_settings import GPU_POWER_SAMPLING_ENV, DeclaredPowerSettings
 from hyperloom.common.owner_scope import local_owner_scope
 from hyperloom.common.perf_metric import GRADED_INTVTY_P50, GRADED_OUTPUT, TOTAL_TOKEN_THROUGHPUT
 from hyperloom.hosted.campaign import CampaignSpec, parse_campaign
@@ -80,15 +80,21 @@ from hyperloom.contracts.recipe import Recipe
 from hyperloom.measure import compile as compile_module
 from hyperloom.measure import points, stack_identity
 from hyperloom.measure.compile import ComponentLayout, PackageBase, UnsupportedComponentError
+from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.pins import ActiveImage, PinnedImage
 from hyperloom.measure.points import PointError
 from hyperloom.measure.long_context.staging import cache_root
+from hyperloom.measure.runner import hardware as runner_hardware
 from hyperloom.measure.runner.cache_build import CacheBuildError
+from hyperloom.measure.runner.hardware import check_settings
+from hyperloom.measure.runner.tests.test_hardware import answering, node_amd_smi
 from hyperloom.measure.stack_identity import StackIdentity
-from hyperloom.orchestrator.state.base_launch import frozen_base
-from hyperloom.orchestrator.state.shared_state import SharedState
+from hyperloom.launch.session_base import base_launch_path, frozen_base
+from hyperloom.measure.tests._user_trees import operator_checkout
+from hyperloom.measure.user_tree import USER_TREE_DIR, USER_TREE_ENV, load_snapshot
 from hyperloom_multibranch import cli
 from hyperloom_multibranch import cli_options
+from hyperloom_multibranch import run_defaults
 from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom_multibranch.contracts.blackboard.records import BaselineRecord
@@ -119,14 +125,21 @@ from hyperloom_multibranch.scheduling import review
 from hyperloom_multibranch.scheduling.layout import REVIEW_DIR, SessionLayout, create_session
 from hyperloom_multibranch.scheduling import lifecycle
 from hyperloom_multibranch.scheduling import resumption
-from hyperloom_multibranch.scheduling.resumption import PersistedRun, ResumeDeadline, ResumeRefused, persisted_run
+from hyperloom_multibranch.scheduling.resumption import (
+    PersistedRun,
+    ResumeDeadline,
+    ResumeRefused,
+    persisted_run,
+)
 from hyperloom_multibranch.scheduling.session_image import record_stack
 from hyperloom_multibranch.scheduling.session_types import SessionOutcome
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
+from hyperloom_multibranch.rulegate.power import PowerBudget
 from hyperloom_multibranch.rulegate.critic import CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS
 from hyperloom_multibranch.scheduling.manifest import SessionManifest, code_version, read_manifest
 from hyperloom_multibranch.scheduling import llm as llm_module
 from hyperloom_multibranch.scheduling import local_peers
+from hyperloom_multibranch.scheduling import peers as peers_module
 from hyperloom.rounds.suite.rounds import TOOL_CACHE_ENV
 from hyperloom_multibranch.scheduling.launch_isolation import LaunchIsolation, launch_isolation
 from hyperloom_multibranch.scheduling.local_peers import AGENTX_ENV
@@ -141,8 +154,10 @@ from hyperloom_multibranch.scheduling.settings import (
     SHARE_MINUTES,
     InferenceXShape,
     KernelOptimizer,
+    OperatorScript,
     PlaybookMode,
     RunSettings,
+    ScriptableShape,
     Workload,
 )
 from hyperloom_multibranch.scheduling.session_base import freeze_session_base
@@ -201,13 +216,11 @@ MAIN_FLOW_RUNTIME = (
     "hyperloom.orchestrator.specialists.subprocess_",
     "hyperloom.orchestrator.specialists.runner",
     "hyperloom.orchestrator.kernel.patch_conflict_merge",
-    "hyperloom.inference_optimizer.cli",
 )
-#: The round library is main-flow runtime too, but for the modules that say how a round is stopped and why and the
-#: server-log readers a specialist prompt takes its rule names from; none of them holds process state.
+#: The round library is main-flow runtime too, but for the module that says why a round is stopped and the server-log
+#: readers a specialist prompt takes its rule names from; none of them holds process state.
 ROUND_LIBRARY = "hyperloom.rounds."
 ROUND_STATELESS_MODULES = (
-    "hyperloom.rounds.cancel_channel",
     "hyperloom.rounds.stop_attribution",
     "hyperloom.rounds.runtime_findings",
     "hyperloom.rounds.aiter_shape_lookups",
@@ -371,7 +384,11 @@ def test_a_scriptable_run_asks_its_script_for_the_model_by_its_registry_name() -
         ([*SCRIPTABLE_ARGS, "--isl", "1024"], "--isl is not taken by a scriptable workload"),
         ([*_without(SCRIPTABLE_ARGS, "--conc"), "--conc", "4"], "--conc must be 1 for a scriptable workload"),
         ([*_without(SCRIPTABLE_ARGS, "--framework"), "--framework", "vllm"], "--framework vllm ships no script"),
-        ([*_without(SCRIPTABLE_ARGS, "--framework"), "--framework", "custom"], "--framework custom ships no script"),
+        (
+            [*_without(SCRIPTABLE_ARGS, "--framework"), "--framework", "custom"],
+            "--framework-path is required for --framework custom",
+        ),
+        ([*SCRIPTABLE_ARGS, "--extra-env", "STEPS=4"], "--extra-env is taken by --framework custom only"),
         (
             [*SCRIPTABLE_ARGS, "--agentx-objective", "p50_interactivity"],
             "--agentx-objective is not taken by a scriptable workload",
@@ -391,6 +408,226 @@ def test_a_framework_that_runs_a_script_runs_only_a_scriptable_workload() -> Non
         _settings("--xdit-model-name", "black-forest-labs/FLUX.2-dev")
 
 
+def _custom_args(tmp_path: Path, *extra: str) -> list[str]:
+    """A scriptable run of the operator's own script: a checkout and a scripts directory with the mi300x script."""
+
+    (tmp_path / "tree").mkdir(exist_ok=True)
+    (tmp_path / "scripts").mkdir(exist_ok=True)
+    (tmp_path / "scripts" / "custom_mi300x.sh").write_text("#!/bin/bash\n", encoding="utf-8")
+    (tmp_path / "scripts" / "custom_mi355x.sh").write_text("#!/bin/bash\n", encoding="utf-8")
+    base = _without(_without(SCRIPTABLE_ARGS, "--framework"), "--xdit-model-name")
+    paths = ["--framework-path", str(tmp_path / "tree"), "--benchmark-scripts-dir", str(tmp_path / "scripts")]
+    return [*base, "--framework", "custom", *paths, *extra]
+
+
+def test_a_custom_run_records_the_operators_checkout_scripts_directory_and_pins_in_order(tmp_path: Path) -> None:
+    workload = _settings(workload=_custom_args(tmp_path, "--extra-env", "STEPS=4", "--extra-env", "OUT=a=b")).workload
+
+    assert workload.kind is WorkloadKind.SCRIPTABLE and workload.scriptable is not None
+    assert workload.scriptable == ScriptableShape(
+        operator=OperatorScript(
+            str((tmp_path / "tree").resolve()), str((tmp_path / "scripts").resolve()), (("STEPS", "4"), ("OUT", "a=b"))
+        )
+    )
+
+
+def test_a_custom_run_records_its_pins_as_given_even_a_link_whose_name_matters(tmp_path: Path) -> None:
+    """A hub snapshot's file is a link to a blob named by its hash: a pin naming it, or naming the checkout through a
+    link, keeps the name it was given; only a test's relocation and binds resolve it."""
+    (tmp_path / "home").symlink_to(tmp_path, target_is_directory=True)
+    (tmp_path / "blobs").mkdir()
+    (tmp_path / "blobs" / "0123abcd").write_text("weights")
+    (tmp_path / "snapshots").mkdir()
+    (tmp_path / "snapshots" / "model.safetensors").symlink_to(tmp_path / "blobs" / "0123abcd")
+    weights = str(tmp_path / "snapshots" / "model.safetensors")
+    path_list = f"{tmp_path / 'home' / 'tree' / 'src'}{os.pathsep}rel{os.pathsep}/opt/../opt/lib"
+    pins = ["--extra-env", f"PYTHONPATH={path_list}", "--extra-env", f"WEIGHTS={weights}"]
+
+    workload = _settings(workload=_custom_args(tmp_path, *pins)).workload
+
+    assert workload.operator is not None
+    assert workload.operator.extra_env == (("PYTHONPATH", path_list), ("WEIGHTS", weights))
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        (["--xdit-model-name", "x"], "--xdit-model-name is not taken by --framework custom, which ships no script"),
+        (["--extra-env", "STEPS"], "--extra-env 'STEPS' is not NAME=VALUE"),
+        (["--extra-env", "A=1", "--extra-env", "A=2"], "--extra-env 'A=2' is not NAME=VALUE with a NAME of its own"),
+        (["--extra-env", "LPIPS_MAX=0.1"], "--extra-env: the scriptable param LPIPS_MAX is a threshold"),
+        (["--extra-env", "TP=8"], "--extra-env: the scriptable param TP is set by the round"),
+        (["--extra-env", "1X=1"], "--extra-env: "),
+        (["--extra-env", "ISL=1024"], "--extra-env sets ISL, which the measurement or the options own"),
+        (["--extra-env", "CUSTOM_DIR=/x"], "--extra-env sets CUSTOM_DIR, which the measurement or the options own"),
+        (["--extra-env", "HF_TOKEN=hf_x"], "--extra-env sets HF_TOKEN, a credential"),
+    ],
+)
+def test_a_custom_run_refuses_what_its_script_may_not_be_given(tmp_path: Path, extra: list[str], message: str) -> None:
+    with pytest.raises(ValueError, match=re.escape(message)):
+        _settings(workload=_custom_args(tmp_path, *extra))
+
+
+def test_a_custom_run_needs_both_of_its_directories_and_a_script_for_its_gpu_type(tmp_path: Path) -> None:
+    args = _custom_args(tmp_path)
+    with pytest.raises(ValueError, match="--benchmark-scripts-dir is required for --framework custom"):
+        _settings(workload=_without(args, "--benchmark-scripts-dir"))
+    with pytest.raises(ValueError, match="--framework-path .*missing is no directory"):
+        _settings(workload=[*_without(args, "--framework-path"), "--framework-path", str(tmp_path / "missing")])
+    with pytest.raises(ValueError, match=r"holds no custom_mi325x.sh and not exactly one \.sh"):
+        _settings(workload=[*_without(args, "--gpu-type"), "--gpu-type", "mi325x"])
+
+
+def test_the_operators_options_are_refused_beside_another_workload(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="--framework-path is taken by a scriptable workload only"):
+        _settings("--framework-path", str(tmp_path))
+
+
+def test_a_custom_run_is_refused_where_the_session_does_not_measure_on_this_machine_s_cards(tmp_path: Path) -> None:
+    args = cli_options.build_parser().parse_args(["run", *_custom_args(tmp_path)])
+
+    with pytest.raises(ValueError, match="only a session measured on this machine's cards reads"):
+        cli_options.settings_from(args, lambda tp: 1, machine=None)
+
+
+def test_a_custom_run_takes_none_of_its_options_beside_resume(tmp_path: Path) -> None:
+    args = cli_options.build_parser().parse_args(["run", "--resume", str(tmp_path), "--extra-env", "STEPS=4"])
+
+    with pytest.raises(ValueError, match="given: extra_env"):
+        cli_options.refuse_options_beside_resume(args)
+
+
+def test_a_resumed_custom_session_keeps_its_operators_script(tmp_path: Path) -> None:
+    settings = _settings(workload=_custom_args(tmp_path, "--extra-env", "STEPS=4"))
+    manifest = SessionManifest(
+        code_version=code_version(),
+        rule_pack=dict(rule_pack_identity()),
+        session_id="MB-x",
+        started_at=0.0,
+        deadline=3600.0,
+        settings=settings,
+        metric=settings.workload.metric,
+        policy_versions={},
+    )
+    manifest.write(tmp_path / "MB-manifest.json")
+
+    assert read_manifest(tmp_path / "MB-manifest.json").settings.workload == settings.workload
+
+
+@pytest.mark.parametrize("command", [["run", "--resume"], ["final-only"], ["conc-sweep"]], ids=lambda c: c[-1])
+@pytest.mark.usefixtures("ready_environment")
+def test_a_custom_session_taken_up_without_the_snapshot_it_took_is_refused_and_never_takes_one(
+    command: list[str],
+    agent_cli: list[RunSettings],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    swept: list[SessionLayout] = []
+    monkeypatch.setattr(cli, "conc_sweep", lambda layout, *_: swept.append(layout) or 0)
+    operator_checkout(tmp_path / "args", {"f.py": ""})
+    settings = _settings(workload=_custom_args(tmp_path / "args"))
+    layout = _ended_before_final(tmp_path / "MB-20300102T030405Z-0123abcd")
+    _killed(layout, ANOTHER_POD)
+    _manifest(layout, settings=encode(settings))
+
+    assert cli.main([*command, str(layout.root)]) == cli.EXIT_FAILED
+
+    err = " ".join(capsys.readouterr().err.split())
+    assert "has no snapshot of its --framework-path checkout" in err and "start a new session" in err, err
+    assert agent_cli == [] and swept == [] and not (layout.toolbox / USER_TREE_DIR).exists()
+
+
+@pytest.mark.usefixtures("ready_environment", "agent_binaries")
+def test_a_new_custom_session_snapshots_its_checkout_before_it_is_announced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "workspace"))
+    monkeypatch.setenv(USER_TREE_ENV, "")
+    (Path(os.environ["HL_MODEL_BASE"]) / "FLUX.2-dev").mkdir()
+    operator_checkout(tmp_path, {"f.py": ""})
+    announced: list[bool] = []
+
+    def run_session(settings: RunSettings, peer_factory: PeerFactory, services: object, announce: Callable, *_: object):
+        layout = SessionLayout(tmp_path / "workspace" / "MB-session")
+        announce(layout, settings.workload)
+        announced.append(load_snapshot(layout.toolbox / USER_TREE_DIR).origin == (tmp_path / "tree").resolve())
+        return 0
+
+    monkeypatch.setattr(cli, "run_session", run_session)
+
+    assert cli.main(["run", *_custom_args(tmp_path)]) == 0
+    assert announced == [True] and os.environ[USER_TREE_ENV].endswith(USER_TREE_DIR)
+
+
+@pytest.mark.usefixtures("ready_environment", "agent_binaries")
+def test_a_new_custom_session_whose_stack_cannot_be_pinned_leaves_no_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "workspace"))
+    monkeypatch.setenv(USER_TREE_ENV, "")
+    (Path(os.environ["HL_MODEL_BASE"]) / "FLUX.2-dev").mkdir()
+    operator_checkout(tmp_path, {"f.py": ""})
+    layout = SessionLayout(tmp_path / "workspace" / "MB-session")
+
+    def run_session(settings: RunSettings, peer_factory: PeerFactory, services: object, announce: Callable, *_: object):
+        layout.toolbox.mkdir(parents=True)
+        announce(layout, settings.workload)
+        return 0
+
+    def unpinned(*_: object) -> None:
+        assert (layout.toolbox / USER_TREE_DIR).is_dir(), "the stack is pinned on the snapshot"
+        raise PeersUnavailable("no image")
+
+    monkeypatch.setattr(cli, "run_session", run_session)
+    monkeypatch.setattr(cli, "pin_local_image", unpinned)
+
+    assert cli.main(["run", *_custom_args(tmp_path)]) == cli.EXIT_FAILED
+    assert not layout.root.exists()
+
+
+@pytest.mark.parametrize(
+    ("inside", "message"),
+    [
+        ("--benchmark-scripts-dir", "keep the benchmark scripts outside the framework checkout"),
+        ("USER_DATA_PATH", "keep the session directory outside the framework checkout"),
+    ],
+)
+def test_a_custom_run_keeps_its_scripts_and_sessions_outside_its_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inside: str, message: str
+) -> None:
+    args = _custom_args(tmp_path)
+    nested = tmp_path / "tree" / "sub"
+    (nested / "custom_mi300x.sh").parent.mkdir()
+    (nested / "custom_mi300x.sh").write_text("#!/bin/bash\n", encoding="utf-8")
+    (tmp_path / "link").symlink_to(tmp_path / "tree")
+    if inside == "USER_DATA_PATH":
+        monkeypatch.setenv(inside, str(tmp_path / "link" / "sub"))
+    else:
+        args = [*_without(args, inside), inside, str(tmp_path / "link" / "sub")]
+
+    with pytest.raises(ValueError, match=re.escape(message)):
+        _settings(workload=args)
+
+
+@pytest.mark.parametrize("activated", ["PATH", "sys.prefix"])
+def test_a_custom_run_refuses_a_python_environment_inside_its_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, activated: str
+) -> None:
+    args = _custom_args(tmp_path)
+    venv = tmp_path / "tree" / ".venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "bin" / "python3").write_text("#!/bin/sh\n", encoding="utf-8")
+    (venv / "bin" / "python3").chmod(0o755)
+    if activated == "PATH":
+        monkeypatch.setenv("PATH", f"{venv / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    else:
+        monkeypatch.setattr(sys, "prefix", str(venv))
+
+    with pytest.raises(ValueError, match="keep the environment outside the framework checkout"):
+        _settings(workload=args)
+
+
 def test_a_resumed_scriptable_session_keeps_its_workload(tmp_path: Path) -> None:
     settings = _settings(workload=SCRIPTABLE_ARGS)
     manifest = SessionManifest(
@@ -406,6 +643,52 @@ def test_a_resumed_scriptable_session_keeps_its_workload(tmp_path: Path) -> None
     manifest.write(tmp_path / "MB-manifest.json")
 
     assert read_manifest(tmp_path / "MB-manifest.json").settings.workload == settings.workload
+
+
+@pytest.mark.parametrize("custom", [False, True], ids=["xdit", "custom"])
+def test_a_scriptable_session_records_its_latency_budget_and_judges_every_test_on_it(
+    tmp_path: Path, custom: bool
+) -> None:
+    asked = _custom_args(tmp_path) if custom else SCRIPTABLE_ARGS
+    settings = _settings("--max-latency-ms", "1200.5", workload=asked)
+    manifest = SessionManifest(
+        code_version=code_version(),
+        rule_pack=dict(rule_pack_identity()),
+        session_id="MB-x",
+        started_at=0.0,
+        deadline=3600.0,
+        settings=settings,
+        metric=settings.workload.metric,
+        policy_versions={},
+    )
+    manifest.write(tmp_path / "MB-manifest.json")
+
+    resumed = read_manifest(tmp_path / "MB-manifest.json").settings.workload
+    assert resumed.scriptable is not None and resumed.scriptable.latency_budget_ms == 1200.5
+    assert resumed.operator == settings.workload.operator and (resumed.operator is not None) == custom
+    assert local_peers.workload_rule(resumed, None).latency_budget_ms == 1200.5
+    assert _settings(workload=SCRIPTABLE_ARGS).workload.scriptable.latency_budget_ms == 0.0
+
+
+@pytest.mark.parametrize("workload", [WORKLOAD_ARGS, AGENTX_ARGS], ids=["inferencex", "agentx"])
+def test_a_serving_workload_refuses_a_latency_budget(workload: list[str]) -> None:
+    with pytest.raises(ValueError, match="--max-latency-ms is taken by a scriptable workload only"):
+        _settings("--max-latency-ms", "250", workload=workload)
+
+
+@pytest.mark.parametrize("value", ["0", "-5", "nan", "inf", "fast"])
+def test_a_latency_budget_is_a_positive_number_of_milliseconds(value: str, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        cli_options.build_parser().parse_args(["run", *SCRIPTABLE_ARGS, "--max-latency-ms", value])
+
+    assert f"expected a positive number of milliseconds, got {value!r}" in capsys.readouterr().err
+
+
+def test_the_latency_budget_help_names_only_the_frameworks_a_scriptable_workload_runs() -> None:
+    (subcommands,) = (a for a in cli_options.build_parser()._actions if isinstance(a, argparse._SubParsersAction))
+    (budget,) = (a for a in subcommands.choices["run"]._actions if "--max-latency-ms" in a.option_strings)
+
+    assert budget.help.startswith("Scriptable frameworks (xdit, custom) only.")
 
 
 def test_a_resumed_session_keeps_the_objective_its_manifest_recorded(tmp_path: Path) -> None:
@@ -1097,9 +1380,10 @@ def ready_environment(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.
     InferenceX client staged in the application's tool cache, a model the price sheet lists, a writable RSI archive
     and runner cache outside the test's workspace, the framework's package installed in the image, the workloads'
     checkpoints under ``HL_MODEL_BASE``, and eight MI355Xs on this machine, whose card the session publishes and
-    leaves unpublished afterwards."""
+    leaves unpublished afterwards and whose power settings no test reads unless it says what they are."""
 
     monkeypatch.setattr(gpu_card, "read_cards", lambda: [MI355X_CARD] * 8)
+    monkeypatch.setattr(runner_hardware, "check_settings", lambda declared, environ: runner_hardware.SettingsCheck())
     monkeypatch.setenv(SESSION_CARD_ENV, "")
     for name in ("HYPERLOOM_KB_URL", "HYPERLOOM_KB_TOKEN", AGENT_BACKEND_ENV):
         monkeypatch.delenv(name, raising=False)
@@ -2560,6 +2844,20 @@ def test_a_resume_takes_no_other_run_option(
     assert agent_cli == []
 
 
+@pytest.mark.usefixtures("ready_environment")
+def test_a_resume_refuses_a_latency_budget_beside_the_one_its_session_recorded(
+    agent_cli: list[RunSettings], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    layout = _ended_before_final(tmp_path / "session")
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run", "--resume", str(layout.root), "--max-latency-ms", "900"])
+
+    assert exc.value.code == cli.EXIT_USAGE
+    assert "; given: max_latency_ms" in capsys.readouterr().err
+    assert agent_cli == []
+
+
 @pytest.mark.parametrize(
     ("argv", "error"),
     [
@@ -2678,7 +2976,7 @@ def test_a_run_given_only_the_model_takes_the_defaults_and_what_the_machine_chec
         asked.append(launch)
         return base_record(query=replace(base_record().query, tp=None), topology=Topology(tp=8, ep=8))
 
-    monkeypatch.setattr(cli_base_launch, "resolve_server_base", recipe)
+    monkeypatch.setattr(run_defaults, "resolve_server_base", recipe)
 
     with caplog.at_level(logging.INFO):
         assert cli.main(["run", "--model", "/models/Llama-3-8B"]) == 0
@@ -3472,6 +3770,15 @@ def test_a_session_run_with_no_grant_has_no_explore_cap(
         ({"multibranch": {"workload": "inferencex", "agentx_duration_sec": 600}}, "multibranch.agentx_duration_sec"),
         ({"multibranch": {"workload": "inferencex", "boot_budget_sec": "5400"}}, "multibranch.boot_budget_sec"),
         ({"multibranch": {"workload": "inferencex", "boot_budget_sec": 21601}}, "--boot-budget-sec must be"),
+        ({"multibranch": {"workload": "inferencex", "gpu_power_cap_w": "1400"}}, "multibranch.gpu_power_cap_w"),
+        ({"multibranch": {"workload": "inferencex", "gpu_power_cap_w": 0}}, "--gpu-power-cap-w must be"),
+        ({"multibranch": {"workload": "inferencex", "gpu_perf_level": "turbo"}}, "--gpu-perf-level: invalid choice"),
+        ({"multibranch": {"workload": "inferencex", "max_power_w": "2800"}}, "multibranch.max_power_w"),
+        ({"multibranch": {"workload": "inferencex", "max_per_gpu_power_w": 0}}, "--max-per-gpu-power-w must be"),
+        (
+            {"multibranch": {"workload": "scriptable", "max_power_w": 2800}},
+            "--max-power-w is not taken by a scriptable workload",
+        ),
     ],
 )
 @pytest.mark.usefixtures("ready_environment")
@@ -3886,12 +4193,12 @@ def test_a_restart_that_cannot_read_the_session_before_its_baseline_leaves_it_an
     damage: str,
 ) -> None:
     layout = _killed_in_prelude(tmp_path / "session")
-    state = SharedState.state_path(layout.toolbox)
+    state = base_launch_path(layout.toolbox)
     state.parent.mkdir(parents=True, exist_ok=True)
     state.write_text("{" if damage == "not-json" else "{}", encoding="utf-8")
     if (
         damage == "another-accounts"
-    ):  # the owner-only state.json another account of the group left, as the OS refuses it
+    ):  # the owner-only base_launch.json another account of the group left, as the OS refuses it
         reads = Path.read_text
 
         def refused(path: Path, *args: object, **kwargs: object) -> str:
@@ -4133,26 +4440,6 @@ def test_a_spec_measured_locally_whose_tp_this_container_cannot_hold_ends_the_ru
 
     document = host.exit_document()
     assert (document["final"], document["returncode"]) == (True, cli.EXIT_USAGE)
-    assert agent_cli == [] and not any(host.workspace.iterdir())
-
-
-@pytest.mark.usefixtures("ready_environment")
-def test_a_spec_measured_locally_on_a_container_given_fewer_cards_than_rocm_smi_shows_ends_the_run_for_good(
-    host: Host, agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    for name in visible_devices.VISIBLE_DEVICE_VARS:
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(visible_devices, "rocm_smi_gpu_count", lambda: 8)
-    (tmp_path / "dri").mkdir()
-    (tmp_path / "dri" / "renderD128").touch()
-    monkeypatch.setattr(local_peers, "RENDER_NODE_DIR", str(tmp_path / "dri"))
-    host.spec(**LOCAL)
-
-    assert cli.main(["hosted", "run"]) == cli.EXIT_USAGE
-
-    document = host.exit_document()
-    assert (document["final"], document["returncode"]) == (True, cli.EXIT_USAGE)
-    assert "rocm-smi shows 8 cards, more than the 1 this machine can open" in str(document["error"])
     assert agent_cli == [] and not any(host.workspace.iterdir())
 
 
@@ -4665,3 +4952,278 @@ def test_a_frozen_base_that_no_longer_loads_ends_the_run_for_good(
     document = json.loads((host.state_dir / hosted_run_module.EXIT_FILE).read_text())
     assert (document["final"], document["returncode"]) == (True, cli.EXIT_USAGE)
     assert "no longer matches" in document["error"]
+
+
+# -- the GPU settings a session declares its cards run at ----------------------------------------------------------
+
+DECLARED_ARGS = (
+    "--gpu-power-cap-w", "1400", "--gpu-perf-level", "AUTO", "--gpu-sclk-max-mhz", "2400",
+    "--compute-partition-mode", "spx", "--node-power-management", "Disabled", "--node-power-limit-w", "8000",
+    "--allow-shared-npm-node",
+)  # fmt: skip
+DECLARED = DeclaredHardware(
+    DeclaredPowerSettings(1400.0, "auto", 2400, "disabled", 8000.0), partition_mode="SPX", allow_shared_npm_node=True
+)
+#: The same declaration as a campaign spec's ``multibranch`` section and as the manifest's workload spell it.
+DECLARED_IN_A_SPEC = {
+    "gpu_power_cap_w": 1400,
+    "gpu_perf_level": "auto",
+    "gpu_sclk_max_mhz": 2400,
+    "compute_partition_mode": "SPX",
+    "node_power_management": "disabled",
+    "node_power_limit_w": 8000,
+    "allow_shared_npm_node": True,
+}
+DECLARED_IN_THE_MANIFEST = {
+    "power_cap_w": 1400.0,
+    "partition_mode": "SPX",
+    "perf_level": "auto",
+    "sclk_max_mhz": 2400,
+    "npm": "disabled",
+    "node_power_limit_w": 8000.0,
+    "allow_shared_npm_node": True,
+}
+
+
+@pytest.mark.parametrize(
+    "workload", [WORKLOAD_ARGS, AGENTX_ARGS, SCRIPTABLE_ARGS], ids=["inferencex", "agentx", "scriptable"]
+)
+def test_a_run_declares_the_gpu_settings_its_options_name_and_none_by_default(workload: list[str]) -> None:
+    assert _settings(workload=workload).workload.declared == DeclaredHardware()
+    assert _settings(*DECLARED_ARGS, workload=workload).workload.declared == DECLARED
+
+
+@pytest.mark.parametrize(
+    ("option", "value", "rule"),
+    [
+        ("--gpu-power-cap-w", "0", "a positive number of watts"),
+        ("--gpu-power-cap-w", "nan", "a positive number of watts"),
+        ("--node-power-limit-w", "inf", "a positive number of watts"),
+        ("--gpu-sclk-max-mhz", "0", "a positive whole number of MHz"),
+    ],
+)
+def test_a_declared_power_or_clock_limit_no_card_runs_at_is_refused(option: str, value: str, rule: str) -> None:
+    with pytest.raises(ValueError, match=f"{option} must be {rule}"):
+        _settings(option, value)
+
+
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [
+        ("--gpu-power-cap-w", "many"),
+        ("--gpu-sclk-max-mhz", "2400.5"),
+        ("--gpu-perf-level", "turbo"),
+        ("--node-power-management", "on"),
+        ("--compute-partition-mode", "CPX/NPS4"),
+    ],
+)
+def test_a_declared_setting_no_card_can_be_at_is_a_usage_error_naming_its_option(
+    option: str, value: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exc:
+        _settings(option, value)
+
+    assert exc.value.code == cli.EXIT_USAGE
+    assert f"argument {option}: invalid" in capsys.readouterr().err
+
+
+def test_the_manifest_keeps_what_the_session_declares_and_one_written_before_it_declares_nothing(
+    tmp_path: Path,
+) -> None:
+    settings = _settings(*DECLARED_ARGS)
+    document = encode(
+        SessionManifest(code_version(), dict(rule_pack_identity()), "MB-x", 0.0, 3600.0, settings, "", {})
+    )
+    _write(tmp_path / "MB-manifest.json", document)
+
+    assert document["settings"]["workload"]["declared"] == DECLARED_IN_THE_MANIFEST
+    assert read_manifest(tmp_path / "MB-manifest.json").settings.workload == settings.workload
+    undeclared = encode(replace(settings.workload, declared=DeclaredHardware()))["declared"]
+    assert undeclared == {"power_cap_w": None, "partition_mode": None}
+    del document["settings"]["workload"]["declared"]
+    _write(tmp_path / "MB-manifest.json", document)
+    assert read_manifest(tmp_path / "MB-manifest.json").settings.workload.declared == DeclaredHardware()
+
+
+def test_a_manifest_whose_declaration_holds_what_no_session_declares_is_refused(tmp_path: Path) -> None:
+    settings = _settings(*DECLARED_ARGS)
+    document = encode(
+        SessionManifest(code_version(), dict(rule_pack_identity()), "MB-x", 0.0, 3600.0, settings, "", {})
+    )
+    document["settings"]["workload"]["declared"]["fan_rpm"] = 3000
+    _write(tmp_path / "MB-manifest.json", document)
+
+    with pytest.raises(ValueError, match="declared hardware: unknown key 'fan_rpm'"):
+        read_manifest(tmp_path / "MB-manifest.json")
+
+
+def test_a_resume_takes_no_declared_gpu_setting_since_its_manifest_holds_them(tmp_path: Path) -> None:
+    beside = ["--gpu-power-cap-w", "1400", "--allow-shared-npm-node"]
+    args = cli_options.build_parser().parse_args(["run", "--resume", str(tmp_path), *beside])
+
+    with pytest.raises(ValueError, match="given: gpu_power_cap_w, allow_shared_npm_node"):
+        cli_options.refuse_options_beside_resume(args)
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_hosted_spec_declares_the_gpu_settings_it_names_as_run_would(
+    host: Host, agent_cli: list[RunSettings], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.spec(multibranch={**SPEC["multibranch"], **DECLARED_IN_A_SPEC})
+    on_the_command_line = _settings(*SPEC_RUN_ARGS, *DECLARED_ARGS)
+    monkeypatch.setattr(local_peers, "machine_cards", _no_local_cards)
+
+    assert cli.main(["hosted", "run"]) == 0
+
+    assert agent_cli == [on_the_command_line]
+    assert on_the_command_line.workload.declared == DECLARED
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_run_on_cards_that_are_not_at_the_settings_it_declares_starts_no_session_and_names_each_card(
+    agent_cli: list[RunSettings],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """This machine's eight cards are capped at 1400 W each, as its ``amd-smi`` says (``test_hardware``)."""
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    monkeypatch.setattr(runner_hardware, "check_settings", check_settings)
+    monkeypatch.setattr(subprocess, "run", answering(node_amd_smi(range(8))))
+
+    assert cli.main(["run", *WORKLOAD_ARGS, "--gpu-power-cap-w", "1000"]) == cli.EXIT_FAILED
+
+    refusal = capsys.readouterr().err
+    assert f"{cli_options.PROG}: cannot run a session, this machine's GPUs are not at the settings" in refusal
+    assert [f"GPU {card} power cap is 1400.0 W, declared 1000 W" in refusal for card in range(8)] == [True] * 8
+    assert agent_cli == [] and not any(tmp_path.iterdir())
+    assert cli.main(["run", *WORKLOAD_ARGS, "--gpu-power-cap-w", "1400"]) == 0
+    assert [run.workload.declared.power.power_cap_w for run in agent_cli] == [1400.0]
+
+
+# -- the power budget a session holds its tests to -----------------------------------------------------------------
+
+BUDGET_ARGS = ("--max-power-w", "2800", "--max-per-gpu-power-w", "750.5")
+BUDGET = PowerBudget(2800.0, 750.5)
+
+
+@pytest.mark.parametrize("workload", [WORKLOAD_ARGS, AGENTX_ARGS], ids=["inferencex", "agentx"])
+def test_a_run_holds_its_tests_to_the_power_budget_its_options_name_and_to_none_by_default(workload: list[str]) -> None:
+    assert _settings(workload=workload).workload.power_budget == PowerBudget()
+    assert _settings(*BUDGET_ARGS, workload=workload).workload.power_budget == BUDGET
+    assert _settings(*BUDGET_ARGS[:2], workload=workload).workload.power_budget == PowerBudget(total_w=2800.0)
+    assert _settings(*BUDGET_ARGS[2:], workload=workload).workload.power_budget == PowerBudget(per_gpu_w=750.5)
+
+
+def test_a_per_gpu_ceiling_is_held_to_whatever_the_total_one_is() -> None:
+    """Four cards at 800 W each may draw 3200 W, more than the 2800 W the test may: ``hyperloom optimize`` refuses the
+    pair, since its per-card ceilings name cards; here both hold, and the lower one binds."""
+    budget = _settings("--max-power-w", "2800", "--max-per-gpu-power-w", "800", "--tp", "4").workload.power_budget
+
+    assert budget == PowerBudget(2800.0, 800.0)
+
+
+@pytest.mark.parametrize("option", ["--max-power-w", "--max-per-gpu-power-w"])
+@pytest.mark.parametrize("value", ["0", "-5", "nan", "inf"])
+def test_a_power_ceiling_no_test_can_be_held_to_is_refused(option: str, value: str) -> None:
+    with pytest.raises(ValueError, match=f"{option} must be a positive number of watts"):
+        _settings(option, value)
+
+
+@pytest.mark.parametrize(
+    ("option", "values", "complaint"),
+    [
+        ("--max-power-w", ("many",), "argument --max-power-w: invalid float value"),
+        ("--max-per-gpu-power-w", ("0", "700"), "unrecognized arguments: 700"),
+    ],
+    ids=["no-number", "a-card-and-its-ceiling"],
+)
+def test_a_power_ceiling_that_is_not_one_number_of_watts_is_a_usage_error(
+    option: str, values: tuple[str, ...], complaint: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``hyperloom optimize`` takes ``--max-per-gpu-power-w GPU_ID W``; a session's tests hold no fixed card."""
+    with pytest.raises(SystemExit) as exc:
+        _settings(option, *values)
+
+    assert exc.value.code == cli.EXIT_USAGE
+    assert complaint in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("budget", [BUDGET_ARGS, BUDGET_ARGS[:2], BUDGET_ARGS[2:]], ids=["both", "total", "per-gpu"])
+def test_a_scriptable_workload_takes_no_power_budget(budget: tuple[str, ...]) -> None:
+    refusal = "is not taken by a scriptable workload, whose power is recorded over its whole script"
+    with pytest.raises(ValueError) as refused:
+        _settings(*budget, workload=SCRIPTABLE_ARGS)
+
+    assert [f"{option} {refusal}" in str(refused.value) for option in budget[::2]] == [True] * (len(budget) // 2)
+    with pytest.raises(ValueError, match="a scriptable workload takes no power budget"):
+        replace(_settings(workload=SCRIPTABLE_ARGS).workload, power_budget=BUDGET)
+
+
+def test_the_manifest_keeps_the_power_budget_and_one_written_before_it_holds_the_tests_to_none(tmp_path: Path) -> None:
+    settings = _settings(*BUDGET_ARGS)
+    document = encode(
+        SessionManifest(code_version(), dict(rule_pack_identity()), "MB-x", 0.0, 3600.0, settings, "", {})
+    )
+    _write(tmp_path / "MB-manifest.json", document)
+
+    assert document["settings"]["workload"]["power_budget"] == {"total_w": 2800.0, "per_gpu_w": 750.5}
+    assert read_manifest(tmp_path / "MB-manifest.json").settings.workload == settings.workload
+    assert encode(_settings().workload)["power_budget"] == {"total_w": None, "per_gpu_w": None}
+    del document["settings"]["workload"]["power_budget"]
+    _write(tmp_path / "MB-manifest.json", document)
+    assert read_manifest(tmp_path / "MB-manifest.json").settings.workload.power_budget == PowerBudget()
+
+
+def test_a_manifest_whose_power_budget_no_test_can_be_held_to_is_refused(tmp_path: Path) -> None:
+    settings = _settings(*BUDGET_ARGS)
+    document = encode(
+        SessionManifest(code_version(), dict(rule_pack_identity()), "MB-x", 0.0, 3600.0, settings, "", {})
+    )
+    document["settings"]["workload"]["power_budget"]["per_gpu_w"] = -750.5
+    _write(tmp_path / "MB-manifest.json", document)
+
+    with pytest.raises(ValueError, match="a per-GPU power budget is a positive number of watts"):
+        read_manifest(tmp_path / "MB-manifest.json")
+
+
+def test_a_resume_takes_no_power_budget_since_its_manifest_holds_it(tmp_path: Path) -> None:
+    args = cli_options.build_parser().parse_args(["run", "--resume", str(tmp_path), *BUDGET_ARGS])
+
+    with pytest.raises(ValueError, match="given: max_power_w, max_per_gpu_power_w"):
+        cli_options.refuse_options_beside_resume(args)
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_hosted_spec_holds_its_tests_to_the_power_budget_it_names_as_run_would(
+    host: Host, agent_cli: list[RunSettings], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.spec(multibranch={**SPEC["multibranch"], "max_power_w": 2800, "max_per_gpu_power_w": 750.5})
+    on_the_command_line = _settings(*SPEC_RUN_ARGS, *BUDGET_ARGS)
+    monkeypatch.setattr(local_peers, "machine_cards", _no_local_cards)
+
+    assert cli.main(["hosted", "run"]) == 0
+
+    assert agent_cli == [on_the_command_line]
+    assert on_the_command_line.workload.power_budget == BUDGET
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_run_under_a_power_budget_starts_no_session_where_gpu_power_cannot_be_sampled(
+    agent_cli: list[RunSettings],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    monkeypatch.setenv(GPU_POWER_SAMPLING_ENV, "0")
+
+    assert cli.main(["run", *WORKLOAD_ARGS, "--max-power-w", "2800"]) == cli.EXIT_FAILED
+
+    refusal = capsys.readouterr().err
+    assert f"{cli_options.PROG}: cannot run a session, the session sets a power budget" in refusal
+    assert f"cannot sample GPU power, so no test could be shown to keep it: {GPU_POWER_SAMPLING_ENV}=0" in refusal
+    assert agent_cli == [] and not any(tmp_path.iterdir())
+    monkeypatch.setattr(peers_module, "gpu_power_sampling_unavailable", lambda: "")
+    assert cli.main(["run", *WORKLOAD_ARGS, "--max-power-w", "2800"]) == 0
+    assert [run.workload.power_budget for run in agent_cli] == [PowerBudget(total_w=2800.0)]

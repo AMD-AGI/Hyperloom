@@ -12,17 +12,21 @@ from hyperloom_multibranch.rulegate.inferencex import (
     FLOOR_PCT,
     GAIN_BELOW_THRESHOLD,
     GAIN_NOT_CONFIRMED,
+    LONG_CONTEXT_DROPPED,
     DispersionThreshold,
     InferenceXBaseline,
     InferenceXReading,
     compare,
     confirm,
 )
+from hyperloom_multibranch.rulegate.power import GPU_POWER_BUDGET_EXCEEDED, POWER_BUDGET_EXCEEDED, POWER_UNMEASURED
 
 NORMAL = DispersionThreshold((1000.0, 1010.0, 990.0))
 PARENT = {GRADED_OUTPUT: 1000.0}
 BASELINE = InferenceXBaseline(NORMAL.threshold_pct, 0.90)
 SCORES = {True: 0.88, False: 0.80}
+#: Why a power budget refuses a test: a card over its ceiling, the cards' sum over theirs, or no reading.
+CARD, SUM, UNMEASURED = GPU_POWER_BUDGET_EXCEEDED, POWER_BUDGET_EXCEEDED, POWER_UNMEASURED
 
 
 def _reading(throughput: float, accuracy_ok: bool = True) -> InferenceXReading:
@@ -149,6 +153,67 @@ def test_a_gain_is_blocked_only_by_a_defect_both_measurements_show(first, retest
     reading = InferenceXReading(1025.0, SCORES[retest[0]], dropped=retest[1])
     judgement = confirm(provisional, reading, BASELINE, PARENT, "r2")
     assert (judgement.verdict, judgement.refused_by) == (verdict, refused_by)
+
+
+@pytest.mark.parametrize("defect", [CARD, SUM, UNMEASURED])
+@pytest.mark.parametrize(
+    ("throughput", "verdict", "gate"),
+    [
+        (1030.0, Verdict.NEEDS_CONFIRM, ()),
+        (1010.0, Verdict.REGRESSED, (GAIN_BELOW_THRESHOLD,)),
+        (970.0, Verdict.REGRESSED, (GAIN_BELOW_THRESHOLD,)),
+    ],
+    ids=["past-the-bar", "below-the-bar", "slower"],
+)
+def test_a_measurement_that_breaks_the_power_budget_is_a_defect_however_fast(defect, throughput, verdict, gate):
+    judgement = compare(InferenceXReading(throughput, SCORES[True], power_defect=defect), BASELINE, PARENT, "r1")
+    assert (judgement.verdict, judgement.refused_by, judgement.accuracy) == (
+        verdict,
+        (defect, *gate),
+        AccuracyVerdict.PASSED,
+    )
+
+
+@pytest.mark.parametrize(
+    ("first", "retest", "verdict", "refused_by"),
+    [
+        (CARD, CARD, Verdict.BLOCKED, (CARD,)),
+        (UNMEASURED, UNMEASURED, Verdict.BLOCKED, (UNMEASURED,)),
+        (CARD, "", Verdict.INCONCLUSIVE, (CARD,)),
+        ("", SUM, Verdict.INCONCLUSIVE, (SUM,)),
+        (SUM, CARD, Verdict.INCONCLUSIVE, (SUM, CARD)),
+        (UNMEASURED, SUM, Verdict.INCONCLUSIVE, (UNMEASURED, SUM)),
+        ("", "", Verdict.IMPROVED, ()),
+    ],
+    ids=[
+        "over-twice",
+        "unmeasured-twice",
+        "over-first",
+        "over-on-the-retest",
+        "over-in-two-ways",
+        "unmeasured-then-over",
+        "within-twice",
+    ],
+)
+def test_a_gain_is_blocked_by_the_power_budget_only_when_both_measurements_break_it_the_same_way(
+    first, retest, verdict, refused_by
+):
+    provisional = compare(InferenceXReading(1030.0, SCORES[True], power_defect=first), BASELINE, PARENT, "r1")
+    reading = InferenceXReading(1025.0, SCORES[True], power_defect=retest)
+    judgement = confirm(provisional, reading, BASELINE, PARENT, "r2")
+    assert (judgement.verdict, judgement.refused_by) == (verdict, refused_by)
+
+
+def test_a_gain_over_the_power_budget_that_the_retest_loses_is_regressed():
+    first = compare(InferenceXReading(1030.0, SCORES[True], power_defect=CARD), BASELINE, PARENT, "r1")
+    judgement = confirm(first, InferenceXReading(1005.0, SCORES[True], power_defect=CARD), BASELINE, PARENT, "r2")
+    assert (judgement.verdict, judgement.refused_by) == (Verdict.REGRESSED, (CARD, GAIN_NOT_CONFIRMED))
+
+
+def test_a_reading_lists_the_power_budget_after_its_other_defects_and_none_when_it_is_kept():
+    broken = InferenceXReading(1030.0, SCORES[True], dropped=2, long_context_dropped=True, power_defect=SUM)
+    assert broken.defects == (DROPPED_REQUESTS, LONG_CONTEXT_DROPPED, SUM)
+    assert InferenceXReading(1030.0, SCORES[True]).defects == ()
 
 
 @pytest.mark.parametrize(("retest_ok", "verdict"), [(True, Verdict.IMPROVED), (False, Verdict.BLOCKED)])

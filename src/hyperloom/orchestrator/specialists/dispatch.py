@@ -252,7 +252,7 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
             last_ta.get("has_analysis_md") or last_ta.get("hot_kernels_top15")
         )
         if has_evidence and "roofline_evidence" not in params:
-            from hyperloom.orchestrator.trace_analysis.hl_trace.digest import workload_summary
+            from hyperloom.trace_analysis.hl_trace.digest import workload_summary
 
             analysis_path = str(last_ta.get("analysis_md_path") or "")
             executive_summary = await asyncio.to_thread(workload_summary, Path(analysis_path)) if analysis_path else {}
@@ -308,14 +308,6 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
         state = self.shared_state
         # Hardware + workload hints from SharedState; else dataclass defaults win.
         params.setdefault("gpu_type", state.gpu_type or "")
-
-        # Advisory model_arch profile via arch_notes carrier (prompt-context only).
-        if "arch_notes" not in params:
-            from ..state._shared_state.render import render_model_arch_compact
-
-            _arch_notes = render_model_arch_compact(getattr(state, "model_arch", None))
-            if _arch_notes:
-                params["arch_notes"] = _arch_notes
 
         if domain in _MODEL_INFO_DOMAINS and "model_info" not in params:
             _minfo = getattr(state, "model_info", None)

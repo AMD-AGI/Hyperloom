@@ -24,19 +24,15 @@ from inference_suite.contracts.launch import Launch
 
 from ...state.shared_state import SharedState
 from ..artifacts import archived_patch
-from .launch import LaunchNotHandedOver, measured_base
+from hyperloom.bringup.launch import BASE_LAUNCH_FILE, HANDOVER_DIR, PATCHES_DIR, LaunchNotHandedOver, measured_base
 from .patches import NamedPatch, sort_patches
 
 log = logging.getLogger(__name__)
 
-BASE_LAUNCH_FILE = "base_launch.json"
-PATCHES_DIR = "patches"
-_HANDOVER_DIR = "handover"
-
 
 def handover_dir(session_dir: Path) -> Path:
     """``<session_dir>/reports/enablement/handover/``."""
-    return enablement_dir(session_dir) / _HANDOVER_DIR
+    return enablement_dir(session_dir) / HANDOVER_DIR
 
 
 def _left_in_place(state: SharedState) -> tuple[str, ...]:
@@ -108,4 +104,4 @@ def write_handover(session_dir: Path, state: SharedState, baseline_run_dir: str)
         log.warning("ENABLEMENT: kept patches not exported by component: %s", ", ".join(left_out))
 
 
-__all__ = ["BASE_LAUNCH_FILE", "PATCHES_DIR", "handover_dir", "write_handover"]
+__all__ = ["handover_dir", "write_handover"]

@@ -160,7 +160,7 @@ Example: 30min budget, 2 tuners at 15+20 min = 35 min → second tuner may be sk
 
 | Parameter | Description |
 |---|---|
-| `--skip-gpu-check` | Skip rocm-smi preflight (use when Ray manages GPUs) |
+| `--skip-gpu-check` | Skip the preflight that records which GPUs another process holds (use when Ray manages GPUs) |
 | `-v, --verbose` | Enable debug-level logging |
 
 ### `kernelforge gemm-tune plan`
@@ -252,7 +252,7 @@ output-dir/
 ├── result.json              # Structured report (same as stdout JSON)
 ├── plan.json                # Routing plan with time estimates
 ├── run.log                  # Full execution log
-├── gpu_check.json           # GPU preflight status (if not skipped)
+├── gpu_check.json           # Per card {card, busy, pids}: the processes the kernel lists holding it (if not skipped)
 └── tuners/
     ├── fmoe_ck/
     │   ├── untuned_fmoe.csv     # Generated input shapes

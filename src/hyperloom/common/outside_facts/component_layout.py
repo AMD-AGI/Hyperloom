@@ -19,6 +19,10 @@ A component no image installs as a package lies over the pinned checkout of its 
 every section: its sections are the directories a patch may change, and a ``native`` pattern ``<prefix>/*`` names every
 file of each, since only a build of the checkout measures any of them. Everything outside the sections is refused.
 
+A framework the operator runs from a checkout of their own lies over the session's snapshot of that checkout (the
+``tree`` base, :mod:`hyperloom.measure.user_tree`) in every section; no build of it exists, so its ``native`` patterns
+are refused like ``refuse``.
+
 The pack carries the layouts (``component_layout`` entries); this module reads and applies them, and the loader pins each
 entry to its own examples with :func:`check_examples`.
 """
@@ -36,6 +40,7 @@ __all__ = [
     "CHECKOUT_BASE",
     "META_BASE",
     "PACKAGE_BASE",
+    "TREE_BASE",
     "ComponentLayoutSpec",
     "LayoutSection",
     "LayoutSpecError",
@@ -49,9 +54,11 @@ PACKAGE_BASE = "package"
 META_BASE = "meta"
 #: The pinned checkout of the component's upstream, for a component no image installs as a package.
 CHECKOUT_BASE = "checkout"
-BASES = (PACKAGE_BASE, META_BASE, CHECKOUT_BASE)
+#: The session's snapshot of the operator's own checkout, for a framework run from one.
+TREE_BASE = "tree"
+BASES = (PACKAGE_BASE, META_BASE, CHECKOUT_BASE, TREE_BASE)
 #: The bases a layout's first section may lie over: what the component is found by.
-_SOURCE_BASES = (PACKAGE_BASE, CHECKOUT_BASE)
+_SOURCE_BASES = (PACKAGE_BASE, CHECKOUT_BASE, TREE_BASE)
 _EVERY_FILE = "*"
 _REFUSE, _NATIVE, _GENERATED, _INTO, _PLACE = "refuse", "native", "generated", "into", "place"
 _FIELDS = frozenset({"import_name", "sections", _REFUSE, _NATIVE, _GENERATED})
@@ -87,7 +94,8 @@ class ComponentLayoutSpec:
 
     @property
     def source_base(self) -> str:
-        """What the component is found by: its installed package, or the pinned checkout of its upstream."""
+        """What the component is found by: its installed package, the pinned checkout of its upstream, or the session's
+        snapshot of the operator's checkout."""
         return self.sections[0].base
 
     def place(self, path: str) -> tuple[LayoutSection, str] | None:
@@ -158,13 +166,19 @@ def _section(where: str, index: int, raw: Any) -> LayoutSection:
     return LayoutSection(_relative(at, "prefix", prefix), base, _relative(at, "into", into))
 
 
+def _lies_whole(where: str, sections: tuple[LayoutSection, ...], base: str, what: str) -> bool:
+    """Whether ``base`` is the base of every section; refused when it is the base of some only."""
+    over = [section.base == base for section in sections]
+    if any(over) and not all(over):
+        raise LayoutSpecError(f"{where}: a layout lies over the {what} in every section or in none")
+    return all(over)
+
+
 def _check_checkout(where: str, sections: tuple[LayoutSection, ...], native: tuple[str, ...]) -> None:
     """A checkout is the base of every section or of none, and every file of a checkout's section is native: a patch
     the native build does not take must find no other way in."""
-    if all(section.base != CHECKOUT_BASE for section in sections):
+    if not _lies_whole(where, sections, CHECKOUT_BASE, "checkout"):
         return
-    if any(section.base != CHECKOUT_BASE for section in sections):
-        raise LayoutSpecError(f"{where}: a layout lies over the checkout in every section or in none")
     uncovered = [s.prefix for s in sections if f"{s.prefix}{_SLASH}{_EVERY_FILE}" not in native]
     if uncovered:
         raise LayoutSpecError(
@@ -184,7 +198,9 @@ def parse_layout(where: str, body: Mapping[str, Any]) -> ComponentLayoutSpec:
         raise LayoutSpecError(f"{where}: sections must be a list with at least one section")
     sections = tuple(_section(where, index, item) for index, item in enumerate(raw))
     if sections[0].base not in _SOURCE_BASES:
-        raise LayoutSpecError(f"{where}: the first section must lie over the installed package or the checkout")
+        raise LayoutSpecError(
+            f"{where}: the first section must lie over the installed package, the checkout or the operator's tree"
+        )
     prefixes = [section.prefix for section in sections]
     if len(set(prefixes)) != len(prefixes):
         raise LayoutSpecError(f"{where}: two sections have the same prefix")
@@ -193,6 +209,7 @@ def parse_layout(where: str, body: Mapping[str, Any]) -> ComponentLayoutSpec:
     )
     refuse, native = _patterns(where, _REFUSE, body[_REFUSE]), _patterns(where, _NATIVE, body[_NATIVE])
     _check_checkout(where, sections, native)
+    _lies_whole(where, sections, TREE_BASE, "operator's tree")
     return ComponentLayoutSpec(name, sections, refuse, generated, native)
 
 

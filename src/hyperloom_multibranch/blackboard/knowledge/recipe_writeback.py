@@ -41,12 +41,12 @@ from hyperloom_common import gpu_card
 from hyperloom_common.timeutil import epoch_iso
 from hyperloom.common.perf_metric import GRADED_INTVTY_P50, GRADED_TOTAL, TOTAL_TOKEN_THROUGHPUT
 from hyperloom.contracts.recipe import Recipe, RecipeError
-from hyperloom.inference_optimizer.recipe_snapshot_constants import RecipeIdentity, recipe_canonical_id
+from hyperloom.recipe_kb.identity import KbTopology, RecipeIdentity, kb_hardware_slug, recipe_canonical_id
 from hyperloom.measure.compile import BlobStore
 from hyperloom.measure.pins import ImageSource
-from hyperloom.orchestrator.knowledge.remote_recipe import KBStoreError
-from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeClient
-from hyperloom.orchestrator.knowledge.remote_recipe.models import (
+from hyperloom_common.kb_store import KBStoreError
+from hyperloom.recipe_kb.client import RemoteRecipeClient
+from hyperloom.recipe_kb.models import (
     Artifact,
     KBSelectionProfile,
     KnowledgeBundle,
@@ -54,8 +54,8 @@ from hyperloom.orchestrator.knowledge.remote_recipe.models import (
     RemoteRecipeValidationError,
     RemoteWriteResult,
 )
-from hyperloom.orchestrator.knowledge.remote_recipe.sanitize import sanitize_shared_knowledge
-from hyperloom.orchestrator.knowledge.remote_recipe.values import (
+from hyperloom.recipe_kb.sanitize import sanitize_shared_knowledge
+from hyperloom.recipe_kb.document import (
     CURRENT_KNOWLEDGE_SCHEMA_VERSION,
     RECORD_KIND_HYPERLOOM_RECIPE,
 )
@@ -111,11 +111,13 @@ class FinalRecipe:
 
 
 def serving_identity(profile: SessionProfile) -> RecipeIdentity:
-    """The session's seven serving dimensions, which its recipe id is built from."""
+    """The session's seven serving dimensions, which its recipe id is built from. The hardware is the GPU type on
+    whole cards and, on cards the session declares divided into compute partitions, the GPU type with their mode, as
+    the single-lineage flow names it (:func:`kb_hardware_slug`): a recipe tuned on one is not the other's."""
 
     return RecipeIdentity(
         model=profile.model,
-        hardware=profile.hardware,
+        hardware=kb_hardware_slug(profile.hardware, KbTopology(partition_mode=profile.partition_mode)),
         framework_name=profile.framework,
         model_type=profile.model_type,
         architectures=list(profile.architectures),

@@ -15,8 +15,8 @@ from hyperloom.orchestrator.actions.executors.trace_analyze import trace_analyze
 from hyperloom.orchestrator.kernel.gemm_shape_coverage import traced_gemm_shapes
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, publish_card
-from hyperloom.orchestrator.trace_analysis.tracelens.report import ROUTE_ENV, STATUS_FILE
-from hyperloom.orchestrator.trace_analysis.tracelens.report import TRACELENS_REPORT_ENV as REPORT_ENV
+from hyperloom.trace_analysis.tracelens.report import ROUTE_ENV, STATUS_FILE
+from hyperloom.trace_analysis.tracelens.report import TRACELENS_REPORT_ENV as REPORT_ENV
 
 _GEMM = "Cijk_Alik_Bljk_BBS_BH_MT64x16x256_MI16x16x1_SN_K1"
 

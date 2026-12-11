@@ -24,7 +24,7 @@ from hyperloom.orchestrator.loop.coordinator import Coordinator
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 from hyperloom.orchestrator.state.round_store import RoundStore
 from hyperloom.orchestrator.state.shared_state import SharedState
-from hyperloom.orchestrator.state.tests._session_base import freeze_session_base
+from hyperloom.launch.tests._session_base import freeze_session_base
 from hyperloom.orchestrator.loop.sub_agent_runner import (
     SubAgentRunner,
 )

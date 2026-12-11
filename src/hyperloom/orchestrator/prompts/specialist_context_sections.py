@@ -22,7 +22,7 @@ def _section_hardware(inp: SpecialistPromptInputs) -> list[str]:
     """Render Section 2 (hardware + workload context) of the prompt.
 
     Emits GPU type, TP, HBM, peak TFLOPs, and any populated workload
-    fields (precision, concurrency, ISL/OSL, max_model_len, arch notes).
+    fields (precision, concurrency, ISL/OSL, max_model_len).
 
     Args:
         inp (SpecialistPromptInputs): The assembled prompt inputs.
@@ -62,9 +62,6 @@ def _section_hardware(inp: SpecialistPromptInputs) -> list[str]:
         rows.append("")
         rows.append("Workload:")
         rows.extend(workload_rows)
-    if inp.arch_notes:
-        rows.append("")
-        rows.append(f"Model architecture (advisory): {inp.arch_notes}")
     return rows
 
 

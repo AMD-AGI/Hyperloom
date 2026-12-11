@@ -22,7 +22,7 @@ from hyperloom.rounds.runtime_findings import (
     render_runtime_findings,
 )
 from hyperloom.orchestrator.prompts.agentx_context import corpus_lines
-from hyperloom.orchestrator.trace_analysis.hl_trace.digest import DIGEST_JSON, OPS_CSV, workload_summary
+from hyperloom.trace_analysis.hl_trace.digest import DIGEST_JSON, OPS_CSV, workload_summary
 from kernelforge.workflows.rewrite_controller import (
     REPOSITORIES_FILENAME,
     SERVING_CONTEXT_FILENAME,

@@ -29,17 +29,13 @@ PKG_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = Path(__file__).resolve().parents[4]
 # ATOM is a framework option of the 12h demo; its procedure lives in that skill's "## ATOM" section.
 ATOM_DOC = REPO_ROOT / "examples" / "hyperloom-qwen3-14b-fp8-12h" / "SKILL.md"
-FORGE_DOC = REPO_ROOT / "examples" / "hyperloom-qwen3-14b-fp8-12h-forge" / "SKILL.md"
 SETUP_DOC = REPO_ROOT / "src" / "hyperloom" / "skills" / "hyperloom-setup" / "SKILL.md"
+# The launch skill every demo hands its preset to.
+RUN_DOC = REPO_ROOT / "src" / "hyperloom" / "skills" / "hyperloom-run" / "SKILL.md"
+PRESET_DOCS = (REPO_ROOT / "examples" / "hyperloom-qwen3-8b-3h" / "SKILL.md", ATOM_DOC)
 
-# In-package docs ship in the wheel; examples/ only exists in a source checkout.
-RECIPE_DOCS = (
-    PKG_ROOT.parent / "inference_optimizer" / "SKILL.md",
-    REPO_ROOT / "examples" / "hyperloom-custom-advanced" / "SKILL.md",
-    REPO_ROOT / "examples" / "hyperloom-qwen3-8b-3h" / "SKILL.md",
-    ATOM_DOC,
-    FORGE_DOC,
-)
+# The wheel installs both skills; examples/ only exists in a source checkout.
+RECIPE_DOCS = (RUN_DOC, ATOM_DOC)
 CREDENTIAL_ONLY_DOC = REPO_ROOT / "docs" / "how-to" / "optimize-custom-workload.md"
 
 _FENCE = re.compile(r"^```(?:bash|sh)\s*$")
@@ -132,6 +128,53 @@ def _atom_shell() -> str:
     return "\n".join(_atom_section_blocks("ATOM execution shell")[0])
 
 
+def _section_blocks(doc: Path, heading: str) -> list[list[str]]:
+    """The bash blocks of one ``## heading`` section of ``doc``."""
+    section = re.search(
+        rf"^## {re.escape(heading)}\n(.*?)(?=^## |\Z)", doc.read_text(encoding="utf-8"), re.MULTILINE | re.DOTALL
+    )
+    assert section is not None, f"missing ## {heading} in {doc}"
+    return _bash_blocks(section.group(1))
+
+
+def _launch_with(preset: str) -> str:
+    """hyperloom-run's launch block with ``preset`` in place of its ``RUN_FLAGS`` line, as its demos say to put it."""
+    launch = _section_blocks(RUN_DOC, "Launch")[0]
+    (flags_line,) = [i for i, line in enumerate(launch) if line.startswith("RUN_FLAGS=()")]
+    return "\n".join([*launch[:flags_line], preset, *launch[flags_line + 1 :]])
+
+
+def _preset(doc: Path) -> str:
+    return "\n".join(_section_blocks(doc, "Workload Preset")[0])
+
+
+def _probe_python(path: Path, observed: tuple[str, ...]) -> None:
+    """An interpreter at ``path`` that records its argv, the ``observed`` variables, its cwd and stdin."""
+    probe = (
+        "import json, os, sys; "
+        f"json.dump(dict(argv=sys.argv[1:], env={{k:os.environ.get(k) for k in {observed!r}}}, "
+        "cwd=os.getcwd(), stdin=sys.stdin.read()), open('launch.json', 'w')); "
+        "print('session stdout'); print('session stderr', file=sys.stderr)"
+    )
+    path.write_text(
+        f'#!/usr/bin/env bash\nexec {shlex.quote(Path(sys.executable).as_posix())} -c {shlex.quote(probe)} "$@"\n',
+        encoding="utf-8",
+    )
+    path.chmod(0o755)
+
+
+def _launched_flags(argv: list[str], model: Path) -> dict[str, str]:
+    """The ``hyperloom run`` options of a recorded launch, each with its value."""
+    assert argv[:5] == ["-m", "hyperloom", "run", "--model", model.as_posix()]
+    flags: dict[str, str] = {}
+    for arg in argv[5:]:
+        if arg.startswith("--"):
+            flags[arg] = ""
+        else:
+            flags[list(flags)[-1]] = arg
+    return flags
+
+
 def test_atom_run_mode_requires_user_choice() -> None:
     run_mode = " ".join(_atom_section_text("ATOM run mode").split())
     assert "Run Mode Resolution" in run_mode
@@ -144,27 +187,21 @@ def test_atom_run_mode_requires_user_choice() -> None:
     assert "Docker as the default" not in readme_entry
 
 
-def test_atom_forge_demo_opts_into_forge_in_the_atom_shell() -> None:
-    """The forge demo reuses the 12h ATOM procedure and adds only the backend export."""
-    text = FORGE_DOC.read_text(encoding="utf-8")
-    atom = re.search(r"^## ATOM\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
-    assert atom is not None, "missing ## ATOM section in the 12h forge demo"
-    assert "../hyperloom-qwen3-14b-fp8-12h/SKILL.md#atom" in atom.group(1)
-    assert "export KERNEL_OPT_BACKEND_ORDER=forge" in atom.group(1)
-
-
 @pytest.mark.parametrize("mode", ["baremetal", "docker"])
-def test_atom_first_launch_runs_in_selected_context(tmp_path: Path, mode: str) -> None:
-    """Execute mode/selection/launch blocks up to the optimizer process boundary."""
+def test_atom_launch_runs_in_selected_context(tmp_path: Path, mode: str) -> None:
+    """Execute the mode, selection and preset blocks and hyperloom-run's launch, up to the session's process."""
     mode_blocks = _atom_section_blocks("ATOM baremetal" if mode == "baremetal" else "ATOM Docker container")
-    launch = "\n".join(_atom_section_blocks("ATOM first launch")[0])
+    if mode == "docker":
+        # The ATOM section selects the image, then starts the container with hyperloom-run's block.
+        selection, *entry_blocks = mode_blocks
+        mode_blocks = [selection, _section_blocks(RUN_DOC, "Docker container")[0], *entry_blocks]
     workspace = tmp_path / "workspace with spaces"
     workspace.mkdir()
     data = workspace / "user data"
     runtime = data / "runtime"
     runtime.mkdir(parents=True)
     (runtime / "kernel-agent.env.sh").write_text(
-        "export FRAMEWORK=vllm\nexport KERNEL_OPT_BACKEND_ORDER=stale\nexport PYTHON=/stale/python\n"
+        "export FRAMEWORK=vllm\nexport PYTHON=/stale/python\n"
         "export USER_DATA_PATH=/stale/data\nexport INFERENCEX_PATH=/installed/InferenceX\n",
         encoding="utf-8",
     )
@@ -173,10 +210,8 @@ def test_atom_first_launch_runs_in_selected_context(tmp_path: Path, mode: str) -
     (model / "config.json").write_text("{}", encoding="utf-8")
     selected = workspace / "selected python" / "python3"
     selected.parent.mkdir()
-    run_log, launch_info = workspace / "run output.log", workspace / "launch info.json"
     observed = (
         "FRAMEWORK",
-        "KERNEL_OPT_BACKEND_ORDER",
         "PYTHON",
         "USER_DATA_PATH",
         "INFERENCEX_PATH",
@@ -184,24 +219,13 @@ def test_atom_first_launch_runs_in_selected_context(tmp_path: Path, mode: str) -
         "CLAW_SESSION_ID",
         "HYPERLOOM_RUN_MODE",
     )
-    probe = (
-        "import json, os, sys; "
-        f"json.dump(dict(argv=sys.argv[1:], env={{k:os.environ.get(k) for k in {observed!r}}}, "
-        "cwd=os.getcwd(), stdin=sys.stdin.read()), open('launch.json', 'w')); "
-        "print('optimizer stdout'); print('optimizer stderr', file=sys.stderr)"
-    )
-    selected.write_text(
-        f'#!/usr/bin/env bash\nexec {shlex.quote(Path(sys.executable).as_posix())} -c {shlex.quote(probe)} "$@"\n',
-        encoding="utf-8",
-    )
-    selected.chmod(0o755)
+    _probe_python(selected, observed)
     selected_bin = selected.parent.as_posix()
     if os.name == "nt":
         selected_bin = f"/{selected_bin[0].lower()}{selected_bin[2:]}"
     exported = dict(
         USER_DATA_PATH=data.as_posix(),
         MODEL_PATH=model.as_posix(),
-        KERNEL_OPT_BACKEND_ORDER="geak",
         PYTHON=selected.as_posix() if mode == "baremetal" else "/host-only/python",
         PATH="/host-only/bin:/usr/bin:/bin",
         VIRTUAL_ENV="/host-only/venv",
@@ -240,9 +264,8 @@ docker() {
         payload += '[ -z "${INFERENCE_OPTIMIZER_FORCE_PYTHON:-}" ]\n[[ "$PATH" != /host-only/bin:* ]]\n'
     payload += _atom_shell() + "\n"
     payload += "\n".join(_atom_section_blocks("ATOM Python and setup")[0]) + "\n"
-    for key, value in {"RUN_LOG": run_log, "LAUNCH_INFO_FILE": launch_info}.items():
-        payload += f"export {key}={shlex.quote(value.as_posix())}\n"
-    payload += launch + "\n: > launch-finished\n"
+    payload += "\n".join(_atom_section_blocks("ATOM launch")[0]) + "\n"
+    payload += _launch_with(_preset(ATOM_DOC)) + "\n: > launch-finished\n"
     mode_script = "\n".join("\n".join(block) for block in mode_blocks)
     fragment = docker + mode_script
     fragment += (" <<'ATOM_LAUNCH'\n" + payload + "ATOM_LAUNCH\n") if mode == "docker" else "\n" + payload
@@ -250,35 +273,28 @@ docker() {
         fragment,
         workspace,
         exported,
-        dotenv_extra=f"FRAMEWORK=sglang\nKERNEL_OPT_BACKEND_ORDER=forge\nHYPERLOOM_RUN_MODE={'docker' if mode == 'baremetal' else 'baremetal'}\n"
+        dotenv_extra=f"FRAMEWORK=sglang\nHYPERLOOM_RUN_MODE={'docker' if mode == 'baremetal' else 'baremetal'}\n"
         "PYTHON=/host-only/dotenv/python\nVIRTUAL_ENV=/host-only/dotenv/venv\nINFERENCE_OPTIMIZER_FORCE_PYTHON=0\n",
         observed=("REPO_ROOT", "HYPERLOOM_RUN_MODE"),
     )
     record = json.loads((workspace / "launch.json").read_text(encoding="utf-8"))
-    argv = record["argv"]
-    assert argv[:4] == ["-m", "hyperloom", "optimize", "--verbose"]
-    expected_flags = {
-        "--model": model.as_posix(),
+    flags = _launched_flags(record["argv"], model)
+    launch_info = Path(flags.pop("--launch-info-file"))
+    assert launch_info.parent == data / "run-launches" and launch_info.suffix == ".json"
+    assert flags == {
         "--framework": "atom",
         "--tp": "1",
         "--conc": "64",
         "--isl": "1024",
         "--osl": "1024",
         "--precision": "fp8",
-        "--target-gain": "50",
         "--max-hours": "12",
-        "--phase-budget-framework-pct": "0.43",
-        "--phase-budget-kernel-pct": "0.42",
-        "--launch-info-file": launch_info.as_posix(),
     }
-    assert len(argv[4:]) == 2 * len(expected_flags)
-    assert dict(zip(argv[4::2], argv[5::2])) == expected_flags
     assert record["env"] == dict(
         zip(
             observed,
             (
                 "atom",
-                "geak",
                 selected.as_posix(),
                 data.as_posix(),
                 None,
@@ -290,7 +306,8 @@ docker() {
     )
     assert Path(record["cwd"]) == workspace
     assert record["stdin"] == ""
-    assert sorted(run_log.read_text(encoding="utf-8").splitlines()) == ["optimizer stderr", "optimizer stdout"]
+    (run_log,) = (data / "run-launches").glob("run_*.log")
+    assert sorted(run_log.read_text(encoding="utf-8").splitlines()) == ["session stderr", "session stdout"]
     assert (workspace / "launch-finished").exists()
     if mode == "baremetal":
         assert result["HYPERLOOM_RUN_MODE"] == "baremetal"
@@ -303,33 +320,77 @@ docker() {
             ["--device", "/dev/kfd"],
             ["--device", "/dev/dri"],
             ["-v", f"{result['REPO_ROOT']}:{result['REPO_ROOT']}"],
+            ["-e", "SSL_CERT_FILE=/etc/hyperloom/host-ca.pem"],
+            ["-e", "NODE_EXTRA_CA_CERTS=/etc/hyperloom/host-ca.pem"],
         ):
             assert any(creation[i : i + 2] == pair for i in range(len(creation) - 1))
+        # The host's own CA bundle, resolved past its links, read-only at the path the variables name.
+        (ca_mount,) = [arg for arg in creation if arg.endswith(":/etc/hyperloom/host-ca.pem:ro")]
+        host_bundle = Path(ca_mount.removesuffix(":/etc/hyperloom/host-ca.pem:ro"))
+        assert host_bundle.is_file() and not host_bundle.is_symlink()
         assert entry[:4] == ["exec", "-i", "-w", result["REPO_ROOT"]]
         assert entry[-2:] == ["hyperloom-local", "bash"]
 
 
-@pytest.mark.parametrize("missing", ["MODEL_PATH", "PYTHON", "RUN_LOG", "LAUNCH_INFO_FILE"])
-def test_atom_first_launch_requires_prepared_paths(tmp_path: Path, missing: str) -> None:
-    launch = "\n".join(_atom_section_blocks("ATOM first launch")[0])
-    exported = {
-        "MODEL_PATH": (tmp_path / "model files").as_posix(),
-        "PYTHON": "launch_probe",
-        "RUN_LOG": (tmp_path / "run output.log").as_posix(),
-        "LAUNCH_INFO_FILE": (tmp_path / "launch info.json").as_posix(),
-    }
-    del exported[missing]
-    fragment = "launch_probe() { : > launch-reached; }\n" + launch
+@pytest.mark.parametrize("doc", PRESET_DOCS, ids=lambda p: p.parent.name)
+def test_demo_preset_passes_the_framework_setup_wrote(tmp_path: Path, doc: Path) -> None:
+    """``hyperloom run`` reads no FRAMEWORK variable, so a preset passes the one ``.env`` names as --framework."""
+    model = tmp_path / "model"
+    model.mkdir()
+    python = tmp_path / "python3"
+    _probe_python(python, ("PYTHONPATH",))
+    exported = {"USER_DATA_PATH": tmp_path.as_posix(), "MODEL_PATH": model.as_posix(), "PYTHON": python.as_posix()}
+    _run_recipe(_launch_with(_preset(doc)), tmp_path, exported, dotenv_extra="FRAMEWORK=vllm\n")
+    record = json.loads((tmp_path / "launch.json").read_text(encoding="utf-8"))
+    flags = _launched_flags(record["argv"], model)
+    assert flags["--framework"] == "vllm"
+    assert set(flags) >= {"--tp", "--conc", "--isl", "--osl", "--precision", "--max-hours", "--launch-info-file"}
+    assert record["env"]["PYTHONPATH"].split(":")[0] == tmp_path.as_posix()
+
+
+@pytest.mark.parametrize("doc", PRESET_DOCS, ids=lambda p: p.parent.name)
+def test_demo_preset_refuses_a_workspace_without_a_framework(tmp_path: Path, doc: Path) -> None:
+    python = tmp_path / "python3"
+    _probe_python(python, ())
+    exported = {"USER_DATA_PATH": tmp_path.as_posix(), "MODEL_PATH": tmp_path.as_posix(), "PYTHON": python.as_posix()}
+    with pytest.raises(subprocess.CalledProcessError) as failure:
+        _run_recipe(_launch_with(_preset(doc)), tmp_path, exported)
+    assert "FRAMEWORK missing" in failure.value.stderr
+    assert not (tmp_path / "launch.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("atom_importable", "framework", "refusal"),
+    [(False, "atom", "has no ATOM"), (True, "sglang", "not atom"), (True, "atom", None)],
+    ids=["python-without-atom", "not-the-atom-shell", "atom"],
+)
+def test_atom_launch_guard_stops_outside_the_atom_python_and_shell(
+    tmp_path: Path, atom_importable: bool, framework: str, refusal: str | None
+) -> None:
+    site = tmp_path / "site"
+    (site / "atom").mkdir(parents=True)
+    (site / "atom" / "__init__.py").touch()
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "PYTHON": sys.executable, "FRAMEWORK": framework}
+    env |= {"PYTHONNOUSERSITE": "1", "PYTHONPATH": str(site) if atom_importable else ""}
+    guard = "\n".join(_atom_section_blocks("ATOM launch")[0])
+    done = subprocess.run(["bash", "-c", "set -e\n" + guard], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert done.returncode == (0 if refusal is None else 1), done.stderr
+    assert refusal is None or refusal in done.stderr
+
+
+def test_launch_requires_a_model_path(tmp_path: Path) -> None:
+    fragment = "launch_probe() { : > launch-reached; }\n" + _launch_with("RUN_FLAGS=()")
     with pytest.raises(subprocess.CalledProcessError) as exc:
-        _run_recipe(fragment, tmp_path, exported)
-    assert missing in exc.value.stderr
+        _run_recipe(fragment, tmp_path, {"USER_DATA_PATH": tmp_path.as_posix(), "PYTHON": "launch_probe"})
+    assert "MODEL_PATH" in exc.value.stderr
     assert not (tmp_path / "launch-reached").exists()
 
 
-def test_atom_runtime_install_accepts_readonly_user_data_path(tmp_path: Path) -> None:
-    """The install invocation exports the fixed platform path without assigning it."""
-    blocks = _atom_section_blocks("ATOM runtime install")
-    install = "\n".join(next(b for b in blocks if 'bash "$INSTALL_SH"' in b))
+def test_install_in_the_atom_shell_accepts_readonly_user_data_path(tmp_path: Path) -> None:
+    """The install step exports the fixed platform path without assigning it."""
+    install = "\n".join(
+        next(b for b in _bash_blocks(RUN_DOC.read_text(encoding="utf-8")) if b == ['bash "$INSTALL_SH"'])
+    )
     fragment = _atom_shell() + "\nreadonly USER_DATA_PATH\nbash() { INSTALLER_REACHED=yes; }\n" + install
     result = _run_recipe(
         fragment,
@@ -461,35 +522,6 @@ def test_atom_docker_recipe_passes_selected_python_to_setup(tmp_path: Path, doc:
             "/selected/data",
         ]
         assert (tmp_path / "setup-finished").exists()
-
-
-@pytest.mark.parametrize(
-    ("shell_backend", "dotenv_backend", "expected"),
-    [("geak", "forge", "geak"), (None, "forge", "forge"), (None, "geak", "geak"), (None, None, "")],
-    ids=["caller-wins", "dotenv-forge", "dotenv-geak", "cli-default"],
-)
-def test_atom_recipe_preserves_backend_selection(
-    tmp_path: Path, shell_backend: str | None, dotenv_backend: str | None, expected: str
-) -> None:
-    """The workload selection must not discard an explicit kernel backend choice."""
-    fragment = _atom_shell()
-    exported = {"USER_DATA_PATH": tmp_path.as_posix(), "PYTHON": "/selected/bin/python3"}
-    if shell_backend is not None:
-        exported["KERNEL_OPT_BACKEND_ORDER"] = shell_backend
-    dotenv = f"KERNEL_OPT_BACKEND_ORDER={dotenv_backend}\n" if dotenv_backend is not None else ""
-    result = _run_recipe(
-        fragment,
-        tmp_path,
-        exported,
-        dotenv_extra=dotenv + "FRAMEWORK=sglang\n",
-        observed=("FRAMEWORK", "KERNEL_OPT_BACKEND_ORDER", "PYTHON", "USER_DATA_PATH"),
-    )
-    assert result == {
-        "FRAMEWORK": "atom",
-        "KERNEL_OPT_BACKEND_ORDER": expected,
-        "PYTHON": "/selected/bin/python3",
-        "USER_DATA_PATH": tmp_path.as_posix(),
-    }
 
 
 @pytest.mark.parametrize("doc", [ATOM_DOC, SETUP_DOC], ids=["atom-demo", "setup-skill"])

@@ -26,7 +26,7 @@ from hyperloom.rounds.workload.workload_envs import (
     MaterializeOptions,
     WorkloadShape,
 )
-from hyperloom.orchestrator.state.tests._session_base import freeze_base
+from hyperloom.launch.tests._session_base import freeze_base
 from inference_suite import LaunchQuery, SourceSnapshot, resolve_base
 from inference_suite.argv import argv_flag_occurrences, canonical_flag_name, normalize_argv
 from inference_suite.compose import READY_TIMEOUT_SEC, RoundFacts, compose

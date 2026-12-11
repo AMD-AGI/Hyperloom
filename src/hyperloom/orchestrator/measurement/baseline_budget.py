@@ -14,22 +14,18 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-from hyperloom.common.perf_metric import latency_veto_reason, power_veto_reason
+from hyperloom.common.perf_metric import (
+    BASELINE_OVER_LATENCY_BUDGET,
+    BASELINE_OVER_LATENCY_BUDGET_EXPLANATION,
+    latency_veto_reason,
+    power_veto_reason,
+)
 
 log = logging.getLogger(__name__)
 
 #: What the run report says for each stop this module decides; merged into the report's stop-reason table.
 BASELINE_BUDGET_STOP_EXPLANATIONS: dict[str, str] = {
-    "baseline_over_latency_budget": (
-        "The baseline's own mean end-to-end latency exceeded --max-latency-ms, or the baseline reported no "
-        "end-to-end latency at all, so the run stopped before optimizing. The budget refuses any KEEP over the "
-        "ceiling or without a measured latency, and the reference the run is measured against already fails it — no "
-        "candidate built on it could have been promoted, so continuing would have spent the whole time budget "
-        "refusing every winner in turn. If the baseline reported no latency, make the workload's entrypoint write "
-        "e2el_mean_ms; otherwise either the ceiling is lower than this workload's floor on this hardware, or the "
-        "baseline configuration itself is the thing to fix. Relaunch with a ceiling the baseline can meet, or "
-        "without one, to see what the search finds."
-    ),
+    BASELINE_OVER_LATENCY_BUDGET: BASELINE_OVER_LATENCY_BUDGET_EXPLANATION,
     "baseline_over_power_budget": (
         "The baseline's serving GPUs drew more than --max-power-w in total, a card drew more than its "
         "--max-per-gpu-power-w limit, or the baseline round reported no per-GPU power, so the run stopped before "
@@ -60,7 +56,7 @@ def baseline_budget_stop_reason(state: Any, result: Mapping[str, Any]) -> str:
             latency_budget,
             f"{float(e2el):.1f} ms" if isinstance(e2el, (int, float)) else "reported no end-to-end latency",
         )
-        return "baseline_over_latency_budget"
+        return BASELINE_OVER_LATENCY_BUDGET
     power_budget = float(getattr(state, "power_budget_w", 0.0) or 0.0)
     per_gpu_budget = dict(getattr(state, "power_budget_per_gpu_w", None) or {})
     by_gpu = result.get("gpu_power_by_gpu_w")

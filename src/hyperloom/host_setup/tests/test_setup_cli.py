@@ -33,7 +33,6 @@ def test_setup_cli_forwards_flags_and_workspace_env(tmp_path: Path, monkeypatch)
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(setup, "_INSTALL_BAREMETAL_SH", installer)
-    monkeypatch.setattr(setup, "_PACKAGE_SKILL", tmp_path / "SKILL.md")
     monkeypatch.setattr(setup.subprocess, "run", _fake_run)
 
     rc = setup.main(["--check-only", "--dry-run", "--", "--install-framework", "none"])
@@ -50,7 +49,6 @@ def test_setup_cli_forwards_flags_and_workspace_env(tmp_path: Path, monkeypatch)
     env = seen["env"]
     assert env["REPO_ROOT"] == str(tmp_path)
     assert "HYPERLOOM_ENV_FILE" not in env
-    assert env["HYPERLOOM_SKILL_PATH"] == str(tmp_path / "SKILL.md")
 
 
 def test_setup_cli_scrubs_ambient_llm_env_when_dotenv_exists(tmp_path: Path, monkeypatch):
@@ -86,7 +84,6 @@ def test_setup_cli_scrubs_ambient_llm_env_when_dotenv_exists(tmp_path: Path, mon
     monkeypatch.setenv("CLAUDE_MODEL", "stale-claude-model")
     monkeypatch.setenv("CODEX_MODEL", "stale-codex-model")
     monkeypatch.setattr(setup, "_INSTALL_BAREMETAL_SH", installer)
-    monkeypatch.setattr(setup, "_PACKAGE_SKILL", tmp_path / "SKILL.md")
     monkeypatch.setattr(setup.subprocess, "run", _fake_run)
 
     rc = setup.main(["--", "--install-framework", "none"])
@@ -95,7 +92,6 @@ def test_setup_cli_scrubs_ambient_llm_env_when_dotenv_exists(tmp_path: Path, mon
     env = seen["env"]
     assert env["REPO_ROOT"] == str(tmp_path)
     assert "HYPERLOOM_ENV_FILE" not in env
-    assert env["HYPERLOOM_SKILL_PATH"] == str(tmp_path / "SKILL.md")
     assert env["HYPERLOOM_SETUP_ENV_AUTHORITATIVE"] == "1"
     for key in (
         "ANTHROPIC_BASE_URL",
@@ -124,7 +120,6 @@ def test_setup_cli_keeps_ambient_env_when_the_run_mode_line_is_commented_out(tmp
     monkeypatch.delenv("HYPERLOOM_SETUP_ENV_AUTHORITATIVE", raising=False)
     monkeypatch.setenv("CLAUDE_MODEL", "ambient-model")
     monkeypatch.setattr(setup, "_INSTALL_BAREMETAL_SH", installer)
-    monkeypatch.setattr(setup, "_PACKAGE_SKILL", tmp_path / "SKILL.md")
     monkeypatch.setattr(setup.subprocess, "run", _fake_run)
 
     setup.main([])
@@ -160,10 +155,8 @@ def test_setup_cli_scrubs_stale_workspace_runtime_env_when_dotenv_exists(tmp_pat
     monkeypatch.setenv("USER_DATA_PATH", "/old/workspace/session")
     monkeypatch.setenv("HYPERLOOM_RUNTIME_DIR", "/old/workspace/session/runtime")
     monkeypatch.setenv("KERNEL_AGENT_ENV", "/old/workspace/session/runtime/kernel-agent.env.sh")
-    monkeypatch.setenv("HYPERLOOM_SKILL_PATH", "/old/workspace/hyperloom/inference_optimizer/SKILL.md")
     monkeypatch.setenv("PYTHONPATH", "/old/workspace:/old/site-packages")
     monkeypatch.setattr(setup, "_INSTALL_BAREMETAL_SH", installer)
-    monkeypatch.setattr(setup, "_PACKAGE_SKILL", tmp_path / "SKILL.md")
     monkeypatch.setattr(setup.subprocess, "run", _fake_run)
 
     rc = setup.main(["--", "--install-framework", "none"])
@@ -171,7 +164,6 @@ def test_setup_cli_scrubs_stale_workspace_runtime_env_when_dotenv_exists(tmp_pat
     assert rc == 7
     env = seen["env"]
     assert env["REPO_ROOT"] == str(tmp_path)
-    assert env["HYPERLOOM_SKILL_PATH"] == str(tmp_path / "SKILL.md")
     assert env["HYPERLOOM_SETUP_ENV_AUTHORITATIVE"] == "1"
     for key in (
         "USER_DATA_PATH",
@@ -1106,21 +1098,12 @@ def _dotenv_lines(dotenv: Path) -> list[str]:
     ("in_dotenv", "in_env", "expected"),
     [
         pytest.param(None, None, None, id="unset"),
-        pytest.param(None, "", None, id="empty-env"),
-        pytest.param("", None, "", id="empty-dotenv"),
-        pytest.param("", "", "", id="both-empty"),
-        pytest.param(None, "geak", "geak", id="env-geak"),
-        pytest.param(None, "forge", "forge", id="env-forge"),
-        pytest.param(None, "forge,geak", "forge,geak", id="env-ordered"),
-        pytest.param("geak", None, "geak", id="existing-geak"),
-        pytest.param("forge", None, "forge", id="dotenv-forge"),
-        pytest.param("forge,geak", None, "forge,geak", id="dotenv-ordered"),
-        pytest.param("forge", "geak", "geak", id="env-over-dotenv"),
-        pytest.param("geak", "forge", "forge", id="env-replaces-geak"),
-        pytest.param("forge", "", "forge", id="empty-env-uses-dotenv"),
+        pytest.param(None, "forge", None, id="env-not-written"),
+        pytest.param("forge", None, "forge", id="dotenv-line-kept"),
+        pytest.param("geak", "forge", "geak", id="env-does-not-replace-dotenv"),
     ],
 )
-def test_baremetal_main_persists_only_explicit_backend_selection(
+def test_baremetal_main_records_the_framework_and_writes_no_backend(
     tmp_path: Path,
     monkeypatch,
     importable: set[str],
@@ -1130,7 +1113,7 @@ def test_baremetal_main_persists_only_explicit_backend_selection(
     in_env: str | None,
     expected: str | None,
 ):
-    """Setup records the framework without turning an omitted backend into an explicit choice."""
+    """Setup records the framework and writes no kernel backend: a line already in ``.env`` stays as it was."""
     monkeypatch.setenv("REPO_ROOT", tmp_path.as_posix())
     monkeypatch.delenv("FRAMEWORKS", raising=False)
     monkeypatch.delenv("KERNEL_OPT_BACKEND_ORDER", raising=False)
@@ -1149,7 +1132,7 @@ def test_baremetal_main_persists_only_explicit_backend_selection(
         args=args,
         body="\n".join(
             [
-                "base_preflight() { DETECTED_GPU=MI300X; }",
+                "base_preflight() { :; }",
                 "install_requested_framework() { :; }",
                 "apply_rocm_profiler_hotfix() { :; }",
                 "resolve_credentials() { :; }",
@@ -1573,19 +1556,6 @@ def test_baremetal_framework_resolution_keeps_sglang_precedence(tmp_path: Path):
 
     assert res.returncode == 0, res.stderr
     assert "FRAMEWORK=sglang" in _dotenv_lines(dotenv)
-
-
-def test_baremetal_next_steps_names_the_detected_framework(tmp_path: Path):
-    """The closing prompt hardcoded sglang, sending atom hosts down a dead path."""
-    res = _drive_installer(
-        tmp_path,
-        importable={"atom"},
-        dotenv=tmp_path / ".env",
-        body="print_next_steps",
-    )
-
-    assert res.returncode == 0, res.stderr
-    assert "- Framework: atom" in res.stdout
 
 
 def test_baremetal_profiler_hotfix_accepts_an_atom_only_host(tmp_path: Path):
@@ -2623,7 +2593,6 @@ def test_install_sh_scrubs_stale_runtime_env_for_setup_dotenv(tmp_path: Path):
                 "USER_DATA_PATH=/old/workspace/session",
                 "HYPERLOOM_RUNTIME_DIR=/old/workspace/session/runtime",
                 "KERNEL_AGENT_ENV=/old/workspace/session/runtime/kernel-agent.env.sh",
-                "HYPERLOOM_SKILL_PATH=/old/workspace/hyperloom/inference_optimizer/SKILL.md",
                 "PYTHONPATH=/old/workspace",
                 "scrub_stale_workspace_env_for_setup_dotenv",
                 "load_dotenv_no_clobber",
@@ -2872,9 +2841,8 @@ def test_kernel_env_persists_geak_claude_model_to_dotenv(tmp_path: Path):
     assert "GEAK_CLAUDE_MODEL=claude-opus-4-8" in dotenv_text
 
 
-def test_the_installer_and_the_skill_setup_hands_over_are_shipped_files():
+def test_the_installer_setup_runs_is_a_shipped_file():
     assert setup._INSTALL_BAREMETAL_SH.is_file()
-    assert setup._PACKAGE_SKILL.is_file()
 
 
 def test_setup_cli_reports_missing_installer(tmp_path: Path, monkeypatch, capsys):

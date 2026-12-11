@@ -22,11 +22,14 @@ from kernelforge.evaluation.benchmark.runner import (
     measure_wallclock,
 )
 
-# Records the argv it was invoked with so tests can assert on the exact flags bench_wallclock chose to pass.
+# Records the argv it was invoked with so tests can assert on the exact flags bench_wallclock chose to pass, and
+# confirms a --repeat the way a driver that runs the rounds does.
 _ARGV_DRIVER = """
 import json, pathlib, sys
 pathlib.Path(sys.argv[0] + ".argv").write_text(json.dumps(sys.argv[1:]))
 print("mean_ms: 5.0")
+if "--repeat" in sys.argv:
+    print("bench_repeat: " + sys.argv[sys.argv.index("--repeat") + 1])
 """
 
 
@@ -48,6 +51,17 @@ def test_repeat_one_omits_the_flag(tmp_path):
 def test_repeat_above_one_passes_the_flag(tmp_path):
     argv = _run_bench(tmp_path, repeat=3)
     assert argv[argv.index("--repeat") + 1] == "3"
+
+
+def test_a_repeat_the_driver_does_not_confirm_is_refused(tmp_path):
+    """A driver that drops --repeat timed one round; scoring it would record rounds that never ran."""
+    drv = tmp_path / "drv.py"
+    drv.write_text("print('mean_ms: 5.0')\nprint('case_ms: small 2.0')\n")
+
+    res = asyncio.run(bench_wallclock(BenchRun(str(drv), repeat=3)))
+
+    assert not res["success"]
+    assert res["message"].startswith("REPEAT NOT CONFIRMED: asked --repeat 3, but the driver printed nothing")
 
 
 def test_bench_case_times_remain_available_for_scoring(tmp_path):
@@ -192,6 +206,24 @@ def test_warmstart_baseline_defaults_to_single_shot(tmp_path):
     warmstart._bench_once(str(drv))
     argv = json.loads(pathlib.Path(str(drv) + ".argv").read_text())
     assert "--repeat" not in argv
+
+
+def test_a_bench_gets_one_round_limit_per_round(monkeypatch):
+    """The loop and the warm-start baseline give a bench of N rounds N times one round's limit."""
+    from kernelforge.workflows.forge_loop.iteration.iteration_types import IterationConfig
+    from kernelforge.workflows.forge_loop.memory import kb_warmstart as warmstart
+
+    limits = []
+
+    async def bench(_run, *, timeout_sec):
+        limits.append(timeout_sec)
+        return {"success": False}
+
+    monkeypatch.setattr(bench_module, "bench_wallclock", bench)
+    warmstart._bench_once("drv.py", bench_repeat=3)
+    loop = IterationConfig(kernel_file="kernel.py", driver_script="drv.py", bench_repeat=3)
+
+    assert limits == [loop.bench_timeout_sec] == [3 * bench_module.BENCH_ROUND_TIMEOUT_SEC]
 
 
 def _load_driver_module():

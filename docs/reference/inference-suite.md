@@ -15,7 +15,9 @@ and validity stay in Hyperloom.
 
 A fresh session resolves its base launch once, at launch, and freezes it as
 `<session>/base_launch.json` (schema `hyperloom-base-launch/1`). A resume reads
-that file and resolves nothing. An InferenceX base also records, under `point`,
+that file and resolves nothing. The freeze writes the base's digest beside it,
+in `<session>/base_launch.digest`, and a session whose `base_launch.json` is not
+the base that digest names, or is gone, is refused. An InferenceX base also records, under `point`,
 the concurrencies its arm publishes (`source_concs`) and the launch the arm binds
 at each (`source_launches`: `conc`, `args`, `env`, laid out as the base's own),
 which the concurrency sweep seeds each point with; neither enters the digest. A base
@@ -64,7 +66,7 @@ site publishes no commit and its renderings carry no ETag, the URL and body sha2
 of each response it gave. `upstream` is not part of the digest.
 
 To match a run made at an older InferenceX, pin it with `--inferencex-commit
-<sha>` (`resolve`, `hyperloom optimize` and `hyperloom-multibranch run` all take
+<sha>` (`resolve` and `hyperloom run` take
 it, and a hosted multibranch run takes it from its campaign spec's
 `multibranch.inferencex_commit`): a full sha, or a prefix of 7 or more hex digits of a commit on one of
 InferenceX's branches or at the head of one of its refs, a pull request's
@@ -79,8 +81,7 @@ when the commit lacks a function the resolver runs from InferenceX's own code
 (for example, a commit without `acceptance_length`, `generation_role` and
 `verifier` in `infx.srt_slurm.synthetic_acceptance`); the message names what it
 lacks. To run on such a commit, resolve the base where its code was run and hand
-the session the frozen `base_launch.json` as `--reference-script`
-(`hyperloom-multibranch run` takes it the same way).
+the session the frozen `base_launch.json` as `--reference-script`.
 
 A launch script is read, never run. It must start one server of the session's
 framework, on a line that is not a comment, and fix every flag in its own text: a
@@ -297,8 +298,7 @@ with none writes no `pinned_unset` key.
 The golden layer carries a base's golden acceptance length (speculative decoding
 draft and simulation settings) as its own record. An AgentX session runs a GSM8K
 accuracy round, on its own server and without the golden layer, at the baseline and
-at each candidate that passes the KEEP threshold. `hyperloom optimize
---no-agentx-accuracy` turns it off for the session.
+at each candidate that passes the KEEP threshold.
 
 An AgentX round replays the trace corpus for a fixed profiling duration, as
 InferenceX does: the point's `DURATION` in seconds, 3600 when it sets none, passed
@@ -340,12 +340,12 @@ longer `ISL` + `OSL`. The count is written
 into the point as `NUM_PROMPTS` when the point is rendered, on the host that renders
 it: a file that host cannot read, or a line that holds no prompt, fails the render
 naming the file. `NUM_PROMPTS` is not read from the environment; a point's own
-`envs.NUM_PROMPTS` and `hyperloom optimize --extra-env NUM_PROMPTS=<n>` override the
+`envs.NUM_PROMPTS` overrides the
 count in the baseline round and the candidate rounds, which are rendered from the
 session's baseline config. A concurrency sweep sets its own count per rung, for a
 dataset session the file's prompt count whatever is pinned. A boot round sends one
-request. A profile round keeps its own count over a point's `envs.NUM_PROMPTS`, but
-an `--extra-env NUM_PROMPTS=<n>` reaches it too. Pass a shorter file to send fewer.
+request. A profile round keeps its own count over a point's `envs.NUM_PROMPTS`.
+Pass a shorter file to send fewer.
 A round whose concurrency is above the file's prompt count never has
 that many requests in flight, and the client's stderr says so; at concurrency 1 the
 whole file is sent one request at a time, inside the same
@@ -359,13 +359,7 @@ and status, and `benchmark_outcome.refused` of the result lists them. Any other 
 request fails the pass above a 5 % failed share. Token counts are the server's `usage`;
 a request without one fails. The client saves the keys a fixed round reads in
 `client/inferencex_result.json`.
-A `hyperloom optimize` session records the dataset it was seeded with, the path as
-given, in `prompt_dataset` of its `state.json`. A resume whose `DATASET_PATH` is
-another file, or none where the session recorded one, is refused, as a resume in
-another benchmark mode is. `ISL` and `OSL` do not describe such a session's requests,
-so the stores keyed on them leave it out: it publishes and reads no Experience, and
-the Recipe KB neither warm-starts it nor takes its recipe (CLOSE records
-`prompt_dataset_identity_unsupported`). A `hyperloom-multibranch run` session records
+A session records
 the `DATASET_PATH` exported when it starts in its workload, beside `ISL` and `OSL`
 (`settings.workload.inferencex.dataset` of its manifest), and in its session profile.
 Every leg exports the recorded value and removes one the session did not record, so a
@@ -377,11 +371,11 @@ in either direction, is recalled less alike, with `dataset` among the conditions
 differ; a playbook trial pairs only sessions on the same prompts; the session's Recipe
 KB warm start and write-back are skipped. Tree statistics (stall odds, pace, menu
 families) pool sessions across prompt sources, as they do across `ISL` and `OSL`.
-Exported in the environment of `hyperloom optimize` or
-`hyperloom-multibranch run`, the name reaches every rendered point. The file is read
+Exported in the environment of `hyperloom run`, the name reaches every rendered
+point. The file is read
 where the round runs, first by the round before it starts its server: a file it
 cannot read, or a line that holds no prompt, fails the round as
-`config_invalid`. A confined runner of a `hyperloom-multibranch run` test reads it
+`config_invalid`. A confined runner of a session's test reads it
 only in a tree its sandbox shows, such as the model directory or the Hugging Face
 hub cache.
 
@@ -397,9 +391,9 @@ A round holds its server in one of four modes:
 | `external` | Runs the client only, against a server something else starts and stops. Rounds given a `BENCHMARK_BASE_URL` use it. |
 
 A round runs its load and then, when its config enables it, the accuracy eval.
-`hyperloom optimize` tests a single-node fixed workload in a `boot` round whose
-load is discarded and which runs no eval, then a `reuse` round whose load is the
-measurement and which the eval follows.
+A single-node fixed workload is tested in a `boot` round whose load is discarded
+and which runs no eval, then a `reuse` round whose load is the measurement and
+which the eval follows.
 
 Before `own` or `boot` starts a server, the round refuses a port something already
 listens on (`port_in_use`) and GPUs that `amd-smi` does not list or that another

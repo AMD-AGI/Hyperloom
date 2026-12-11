@@ -10,7 +10,7 @@ import threading
 
 import pytest
 
-from hyperloom.inference_optimizer.recipe_snapshot_constants import RecipeIdentity, recipe_canonical_id
+from hyperloom.recipe_kb.identity import RecipeIdentity, recipe_canonical_id
 from hyperloom.orchestrator.knowledge.recipe_kb import cid_to_path_components
 from hyperloom.orchestrator.knowledge.recipe_kb import local_store as ls
 

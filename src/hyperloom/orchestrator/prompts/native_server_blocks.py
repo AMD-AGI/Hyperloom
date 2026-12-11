@@ -17,7 +17,7 @@ from hyperloom.inference_optimizer.session.session_paths import runs_root
 
 from ..specialists.profile import MODE_PATCH
 from ..specialists.prompt_inputs import SpecialistPromptInputs
-from .native_discovery import native_discovery
+from hyperloom.specialist_prompts.native_discovery import native_discovery
 
 __all__ = ["carries_timing_lines", "native_server_blocks"]
 

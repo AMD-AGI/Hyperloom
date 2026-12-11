@@ -1,40 +1,31 @@
 ---
 name: hyperloom-qwen3-14b-fp8-12h
-description: Run a 12-hour Hyperloom Qwen3-14B-FP8 optimization session on SGLang, vLLM or ATOM. Use when the user wants a medium-length Hyperloom demo on the local AMD ROCm environment.
+description: Run a 12-hour Hyperloom Qwen3-14B-FP8 session with hyperloom run on SGLang, vLLM or ATOM. Use when the user wants a medium-length Hyperloom demo on the local AMD ROCm environment.
 ---
 
 # Hyperloom Qwen3-14B-FP8 12h Run
 
-Load `.env` with the preamble below and resolve `HYPERLOOM_SKILL_PATH`. Read and follow the optimizer skill at `@${HYPERLOOM_SKILL_PATH}` before launching. If `HYPERLOOM_SKILL_PATH` is missing, fall back to `@hyperloom/inference_optimizer/SKILL.md` (wheel install) or `@src/hyperloom/inference_optimizer/SKILL.md` (source checkout). This skill provides the concrete workload and launch constraints for a 12-hour Qwen3-14B-FP8 demo.
+This skill gives the workload preset, the model and the container for a 12-hour
+Qwen3-14B-FP8 demo. Load the `hyperloom-run` skill (source checkout:
+`@src/hyperloom/skills/hyperloom-run/SKILL.md`) and follow it for the rest: its
+sections named below own the checks before the launch, the launch, the health check,
+watching the session, the report and resume.
 
 The serving framework is `sglang`, `vllm` or `atom`. SGLang and vLLM follow the
 sections below as written. For ATOM (`FRAMEWORK=atom`, or the user asked for
 ATOM, including a Docker run whose container has not been detected yet), use the
-[ATOM](#atom) section for the execution shell, run mode, setup, runtime install
-and launch command; the workload flags in [Environment](#environment), the model
-choice, [User-visible Progress](#user-visible-progress) and
-[Launch Requirements](#launch-requirements) apply to ATOM unchanged.
+[ATOM](#atom) section for the execution shell, run mode, setup and Python; the
+[Workload Preset](#workload-preset), [Model](#model) and [Run It](#run-it) apply to
+ATOM unchanged.
 
-## Execution Shell
-
-Run this in the current Hyperloom workspace before setup or runtime installation.
-Repeat it in each new execution shell, including inside Docker; the shared loader
-fills dotenv gaps without replacing existing non-empty exports.
-
-```bash
-set -e
-export REPO_ROOT="$(pwd -P)"
-INSTALL_SH="${REPO_ROOT}/hyperloom/host_setup/assets/install.sh"
-if [ ! -f "$INSTALL_SH" ]; then
-  INSTALL_SH="${REPO_ROOT}/src/hyperloom/host_setup/assets/install.sh"
-fi
-. "${INSTALL_SH%/*}/runtime_env.sh"
-load_dotenv_no_clobber
-```
+Start every shell, inside Docker too, with `hyperloom-run` § Execution shell. It loads
+`.env`, which `/hyperloom-setup` wrote: LLM keys and base URLs, `FRAMEWORK`,
+`USER_DATA_PATH`, `HF_TOKEN`. Do not copy secret values into the prompt, terminal
+output, reports or logs. Do not modify `USER_DATA_PATH`.
 
 ## Run Mode
 
-Resolve the run mode before launching Hyperloom:
+Resolve the run mode before launching:
 
 1. If `HYPERLOOM_RUN_MODE=baremetal` or it is unset, run this demo directly on the host.
 2. If `HYPERLOOM_RUN_MODE=docker`, this skill owns the Docker setup. Ask the user whether they want a `vllm` or `sglang` Docker image unless `HYPERLOOM_IMAGE` is already set. Use a ROCm image that already contains the selected framework; do not install the framework inside Docker.
@@ -48,14 +39,12 @@ In docker mode:
 - Pass `--install-framework none --yes` in the container (ROCm/framework comes from
   the image). Do **not** use `--skip-base-check` — let Phase 1 preflight validate
   the container environment.
-- Do not run `python -m hyperloom optimize` on the host.
+- Do not launch the session on the host.
 
-### Prior workload cleanup (required)
-
-Before any replacement launch after a failed or abandoned demo run (`docker run`,
-`install.sh`, or a new/fresh `optimize`), follow **IR-1 — Prior workload cleanup
-gate** in `@${HYPERLOOM_SKILL_PATH}`. Run all probes on the **docker host**; never
-skip the user-approval step (#1314).
+Before replacing a failed or abandoned demo run (`docker run`, `install.sh`, or a new
+launch), run the GPU probe in `hyperloom-run` § Before every launch on the **docker
+host** and the host check where the session runs; never skip the user-approval step
+when the GPU probe or the host check finds a prior workload.
 
 Suggested Docker images:
 
@@ -64,24 +53,9 @@ Suggested Docker images:
 - `sglang` MI355X: `docker.io/lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261206`
 - `atom`: see [ATOM Docker container](#atom-docker-container)
 
-In Docker mode, start a long-running container on `HYPERLOOM_DOCKER_TARGET_HOST`
-(or the current host when it is unset) before running setup or optimize:
-
-```bash
-export REPO_ROOT="$(pwd -P)"
-docker run -d \
-  --name "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" \
-  --shm-size "${HYPERLOOM_SHM_SIZE:-64g}" \
-  --entrypoint tail \
-  --device /dev/kfd \
-  --device /dev/dri \
-  --group-add video \
-  -v "$REPO_ROOT:$REPO_ROOT" \
-  "$HYPERLOOM_IMAGE" \
-  -f /dev/null
-```
-
-Mount the Hyperloom workspace at the same absolute path (`-v "$REPO_ROOT:$REPO_ROOT"`) so paths in `.env`, logs, and session artifacts stay valid. If `USER_DATA_PATH` or a pre-downloaded model directory is outside the workspace, add matching `-v host_path:host_path` mounts before starting the container.
+In Docker mode, start the container on `HYPERLOOM_DOCKER_TARGET_HOST` (or the current
+host when it is unset) as `hyperloom-run` § Docker container says, before running
+setup or the session.
 
 Then run the setup backend inside the container:
 
@@ -90,20 +64,10 @@ docker exec -w "$REPO_ROOT" "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" bash 
   'REPO_ROOT="$(pwd -P)"; PYTHONPATH="$REPO_ROOT" python3 -m hyperloom setup -- --install-framework none --yes'
 ```
 
-After that, run all remaining commands for this demo inside the same container with `docker exec -w "$REPO_ROOT" ...`; do not run `python -m hyperloom optimize` on the host in Docker mode.
-
-**Do not use `docker exec -d` to launch optimize.** Detached `docker exec`
-discards stdout and stderr, so an optimizer that dies on startup looks like
-"backgrounding does not work." Use one **attached**
-`docker exec -w "$REPO_ROOT" "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" bash -lc '…'` that
-runs the Launch recipe in `@${HYPERLOOM_SKILL_PATH}`. Startup preflight loads
-`kernel-agent.env.sh`; do not source it. Under Claw, hand that attached exec
-to the bash tool with `run_in_background=true` and no `setsid`, `nohup`, or
-trailing `&`; otherwise the command inside the exec is
-`setsid nohup … > "$RUN_LOG" 2>&1 < /dev/null &` plus `--launch-info-file`.
-Confirm with `pgrep -af 'hyperloom optimize'`. If nothing
-is alive or the launch-info JSON has no `.session_dir`, read the run log and
-fix that error; do not retry with a different backgrounding trick.
+Setup inside the container writes the image's framework to `FRAMEWORK` in `.env`.
+Run every remaining command for this demo inside the same container with
+`docker exec -e CLAW_SESSION_ID -w "$REPO_ROOT" ...`; `hyperloom-run` § Launch says how to launch through
+`docker exec`.
 
 When the demo is finished, ask the user whether to stop the container. If they say yes, run:
 
@@ -111,24 +75,28 @@ When the demo is finished, ask the user whether to stop the container. If they s
 docker stop "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}"
 ```
 
-## Environment
+## Workload Preset
 
-- `MODEL_PATH=<optional; if unset, download Qwen/Qwen3-14B-FP8 from Hugging Face with the Python steps below, then set MODEL_PATH to that local path>`
-- `FRAMEWORK=<sglang, vllm or atom; provided by the existing environment or repository-root .env; do not invent it>`
-- `GPU_TYPE=<do not set; omit --gpu-type and let Hyperloom auto-detect from ROCm/system info>`
-Required optimize CLI flags:
+Put this in the launch block of `hyperloom-run` § Launch, in place of its `RUN_FLAGS`
+line:
 
-- `--tp 1`
-- `--conc 64`
-- `--isl 1024`
-- `--osl 1024`
-- `--precision fp8`
-- `--target-gain 50`
-- `--max-hours 12`
-- `--phase-budget-framework-pct 0.43`
-- `--phase-budget-kernel-pct 0.42`
+```bash
+RUN_FLAGS=(
+  --framework "${FRAMEWORK:?FRAMEWORK missing from .env: run /hyperloom-setup (inside the container in docker mode)}"
+  --tp 1 --conc 64 --isl 1024 --osl 1024
+  --precision fp8
+  --max-hours 12
+)
+```
 
-Before launch, read the repository-root `.env` file if it exists and load the needed environment variables from it, such as LLM API keys/base URLs, `FRAMEWORK`, and `HF_TOKEN`. Do not copy secret values into the prompt, terminal output, reports, or logs. Do not modify `USER_DATA_PATH`.
+- `--framework` comes from `.env`, where setup writes the framework it found, or from
+  the ATOM execution shell, which sets `atom`: `hyperloom run` does not read
+  `FRAMEWORK` from the environment.
+- The concurrency sweep after CLOSE stays on; it runs outside the twelve hours.
+- Leave `--gpu-type` out; the session reads the card. Do not add flags this preset
+  does not list.
+
+## Model
 
 Before resolving or downloading any model, always ask the user which model path to use. Present the currently resolved option when `MODEL_PATH` is already set, and always offer a custom local path plus the demo default. Do not continue until the user chooses one.
 
@@ -161,94 +129,29 @@ print(target.resolve())
 PY
 ```
 
-## Pre-launch Runtime Install
+## Run It
 
-Before the first `optimize` launch, run the full runtime installer in the same
-environment that will launch the optimizer. Preflight loads `kernel-agent.env.sh`
-before it can reach the later benchmark-client auto-install checks, so this
-step must happen before launching.
+Follow `hyperloom-run` in this order, in the run mode resolved above:
 
-For Docker mode, run this inside the container. For bare-metal mode, run it on
-the host:
+1. § Before every launch: install, the GPU probe, the host check.
+2. Show the launch plan: model path and whether it is a local model or the downloaded
+   default, run mode and container, the preset flags above, and `USER_DATA_PATH`. Get
+   the user's go-ahead.
+3. § Launch with the preset, then § Health check. Report the PID, `$RUN_LOG`, the
+   launch-info file, the session directory and the health check result.
+4. § Watching a running session on each status check the user asks for.
+5. § How the session ended and § Report once it ends.
 
-Use the [execution-shell preamble](#execution-shell) first, then run:
-
-```bash
-load_dotenv_no_clobber
-: "${USER_DATA_PATH:?USER_DATA_PATH missing}"
-export USER_DATA_PATH
-export PYTHONPATH="${REPO_ROOT}:${PYTHONPATH:-}"
-bash "$INSTALL_SH"
-```
-
-The optimizer's startup preflight loads `kernel-agent.env.sh` in process;
-do not source the generated file in the launch shell.
-
-## User-visible Progress
-
-Keep the user informed with concise status updates throughout the demo. Do not
-dump full debug logs into chat; report the important values and paths so the user
-can tell that work is progressing.
-
-Before launch, report the launch plan:
-
-- model path and whether it is an existing local model or a downloaded default;
-- run mode (`baremetal` or `docker`) and target host/container when applicable;
-- framework, TP, concurrency, ISL, OSL, precision, max hours, and required demo
-  flags;
-- `USER_DATA_PATH` and where runtime artifacts will be written.
-
-After the runtime install, report whether it succeeded and the path to
-`kernel-agent.env.sh`. After starting the optimizer, report:
-
-- optimizer PID;
-- run log path;
-- launch-info JSON path;
-- resolved session directory;
-- `state.json` path;
-- initial health check result.
-
-On each requested status check, read persisted state and print a short summary.
-Use platform-scheduled invocations if recurring checks are requested; do not
-start a background watchdog, hold a blocking polling connection, or auto-resume.
-Busy logs alone are not evidence of useful progress. Include:
-
-- process alive/stopped;
-- phase and `stop_reason`;
-- baseline throughput, current best throughput, and cumulative gain when present;
-- latest benchmark result or candidate decision when available;
-- the most relevant recent log lines, excluding secrets.
-
-When the run finishes, report the final status, final report path, best result,
-and the stop reason. Never print API keys, tokens, or custom header values.
-
-## Launch Requirements
-
-1. Run the pre-launch runtime install above; startup preflight loads the generated
-   runtime environment in process.
-2. Keep `PYTHONPATH="$REPO_ROOT:${PYTHONPATH:-}"` in the launch shell so
-   the optimizer's subprocesses can import `hyperloom` after changing cwd.
-3. Run it detached the way the harness understands: if `$CLAW_SESSION_ID` is set and your bash tool takes a `run_in_background` parameter, hand the optimizer command to it with `run_in_background=true`, without shell-level detachment (`setsid`, `nohup`, or a trailing `&`); otherwise use `setsid nohup ... &`. See the Launch section of the packaged `hyperloom/inference_optimizer/SKILL.md` for why — a hand-detached run is invisible to Claw and its sandbox is reclaimed about fifteen minutes after the turn ends. In Docker mode that launch still runs inside one attached `docker exec … bash -lc`; never `docker exec -d`.
-4. Pass all required optimize CLI flags in the `python -m hyperloom optimize` command. Do not rely on `.env` alone for `TP`, `CONC`, `ISL`, `OSL`, or `PRECISION`: the flag is the top of the ladder, while a value reaching the environment from `.env` is indistinguishable from one a previous run left there, and on `--resume-from` the session's recorded workload outranks it.
-5. Include `--phase-budget-framework-pct 0.43` and `--phase-budget-kernel-pct 0.42`
-   in the optimize command. Do **not** pass `--no-framework-agent` or `--no-kernel` —
-   this demo runs the full OPTIMIZE phase (FRAMEWORK_AGENT + KERNEL_AGENT).
-6. Report the session ID, log path, PID, and initial health check result.
-7. Inspect persisted state on requested status checks; report when work stops.
-8. After diagnosing an unexpected crash and obtaining explicit resume approval, only run `optimize --resume-from "$SESSION_DIR"` against the same session dir. After the first launch, never start a new `optimize`; that creates a new `<UTC_ts>` session and is forbidden.
-9. If `stop_reason` in the current session `state.json` is final, stop and exit.
+After the first launch, never start a new session for this demo: a stopped session is
+resumed or finished as `hyperloom-run` § Resume or finish a stopped session says, with
+the user's approval.
 
 ## ATOM
 
 ATOM is an AMD out-of-tree serving engine that Hyperloom launches as
 `python3 -m atom.entrypoints.openai_server`. The subsections below replace the
-generic execution shell, run mode, setup, runtime install and launch command for
-`FRAMEWORK=atom`; everything else above applies unchanged. See IR-8 in the
-optimizer skill. The KERNEL_AGENT phase runs GEAK, the same backend
-every other framework gets when the operator names none; preserve an explicit
-`KERNEL_OPT_BACKEND_ORDER` from the caller or `.env` rather than clearing it. For
-the per-kernel KernelForge backend use the
-[12h forge demo](../hyperloom-qwen3-14b-fp8-12h-forge/SKILL.md).
+generic execution shell, run mode and setup for `FRAMEWORK=atom`; everything else
+above applies unchanged.
 
 ### ATOM run mode
 
@@ -304,28 +207,17 @@ if the environment has no ATOM yet, setup can install it (see
 
 Only after the user selects `HYPERLOOM_RUN_MODE=docker`: use the approved
 `HYPERLOOM_DOCKER_TARGET_HOST`, or the current development host if unset. Do not
-create containers or run setup/optimize on a login host. Reuse completed setup
+create containers or run setup or the session on a login host. Reuse completed setup
 only in the actual execution environment, not a different host Python.
 
 Suggested MI355X image: `docker.io/rocm/atom-dev:v0.1.7-rc0`; preserve an explicit
 `HYPERLOOM_IMAGE`. Choose an image compatible with the target GPU.
-After approval, mount the workspace at the same absolute path. Add matching
-mounts for `USER_DATA_PATH` and any model directory outside the workspace:
+After approval, select the mode and the image, then start the container as
+`hyperloom-run` § Docker container says, in the same shell:
 
 ```bash
 export HYPERLOOM_RUN_MODE=docker
-export REPO_ROOT="$(pwd -P)"
 export HYPERLOOM_IMAGE="${HYPERLOOM_IMAGE:-docker.io/rocm/atom-dev:v0.1.7-rc0}"
-docker run -d \
-  --name "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" \
-  --shm-size "${HYPERLOOM_SHM_SIZE:-64g}" \
-  --entrypoint tail \
-  --device /dev/kfd \
-  --device /dev/dri \
-  --group-add video \
-  -v "$REPO_ROOT:$REPO_ROOT" \
-  "$HYPERLOOM_IMAGE" \
-  -f /dev/null
 ```
 
 Enter the container and feed the ATOM steps below to Bash. This non-TTY form
@@ -338,8 +230,8 @@ existing ATOM environment after entry.
 ```bash
 set -e
 _atom_container_env=()
-for _atom_name in HYPERLOOM_RUN_MODE USER_DATA_PATH MODEL_PATH KERNEL_OPT_BACKEND_ORDER CLAW_SESSION_ID \
-  FORGE_AGENT_BACKEND FORGE_AGENT_CLI CLAUDE_MODEL CODEX_MODEL HYPERLOOM_SKILL_PATH \
+for _atom_name in HYPERLOOM_RUN_MODE USER_DATA_PATH MODEL_PATH CLAW_SESSION_ID \
+  FORGE_AGENT_BACKEND FORGE_AGENT_CLI CLAUDE_MODEL CODEX_MODEL \
   ANTHROPIC_API_KEY ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN OPENAI_API_KEY OPENAI_BASE_URL; do
   if printenv "$_atom_name" > /dev/null; then
     _atom_container_env+=(--env "$_atom_name")
@@ -357,21 +249,24 @@ session's container only with approval after the run finishes.
 
 ### ATOM prior workload cleanup
 
-Before replacement launches, follow **IR-1 — Prior workload cleanup gate** in the
-packaged optimizer skill, on the direct environment or Docker target as applicable.
+Before replacement launches, run the GPU probe and the host check in `hyperloom-run`
+§ Before every launch, on the direct environment or Docker target as applicable.
 ATOM worker command lines can omit the server entrypoint. Identify this session's
 PIDs, process groups, ports and container before proposing cleanup; never broadly
-kill Python workers or restart the machine. Check GPU usage before GPU work:
+kill Python workers or restart the machine. Look for the workers the probe's patterns
+miss before GPU work:
 
 ```bash
-rocm-smi --showmemuse
 pgrep -af "openai_server|spawn_main"
 ```
 
 ### ATOM Python and setup
 
 Activate the existing ATOM venv or select an explicit `PYTHON`; otherwise use
-`python3` from PATH. Do not create a fresh venv or require `/opt/venv`.
+`python3` from PATH. Do not create a fresh venv or require `/opt/venv`. Repeat this
+selection in every shell, on bare metal as in docker: a shell starts with no `PYTHON`
+of its own, and a session launched or resumed on another interpreter runs on another
+stack.
 
 ```bash
 export PYTHON="${PYTHON:-$(command -v python3)}"
@@ -414,90 +309,39 @@ this in Docker mode, where ATOM comes from the image:
 apply ROCm hotfixes; `--yes` is not user consent. Do not bypass base checks, repeat
 onboarding unnecessarily, or install SGLang/vLLM to compensate for missing ATOM.
 
-For additional serving settings, use the optimizer's `--server-args` option.
-Do not launch a separate server or export `EXTRA_ATOM_ARGS`: Hyperloom materializes
-that transport variable. Keep the initial configuration untuned; do not copy
-another GPU's block/KV settings or the final settings of a previous optimization.
+For additional serving settings, write a launch script and pass it as
+`--reference-script` (see `hyperloom-run` § Workload flags). Do not launch a separate
+server or export `EXTRA_ATOM_ARGS`: Hyperloom materializes that transport variable.
+Keep the initial configuration untuned; do not copy another GPU's block/KV settings
+or the final settings of a previous session.
 Persist `FRAMEWORK=atom` in `.env` only when requested.
 
-Resolve the model with the decision flow in [Environment](#environment), in the
+Resolve the model with the decision flow in [Model](#model), in the
 actual execution environment, running its Python steps with the selected
 `"$PYTHON"`. If `huggingface_hub` is missing, obtain approval before installing
 it with `"$PYTHON" -m pip install huggingface_hub`.
 
-### ATOM runtime install
+### ATOM launch
 
-Prepare runtime in the same environment as ATOM, using the existing installer.
-Reuse a prepared runtime; installation needs approval because it installs
-dependencies and may start services. If shell and setup-written `.env` disagree
-on `USER_DATA_PATH`, reconcile the selected root first: the installer treats
-setup's `.env` as authoritative. Never silently replace the artifact root.
-
-Use the ATOM execution-shell preamble and selected Python above, then run:
-
-```bash
-: "${USER_DATA_PATH:?USER_DATA_PATH missing}" "${PYTHON:?Select the existing ATOM Python first}"
-export USER_DATA_PATH
-bash "$INSTALL_SH"
-```
-
-For every launch, including resume, the optimizer loads `kernel-agent.env.sh`
-in process. Startup preflight checks the selected framework. Do not source the
-generated runtime file in the shell. Readiness failures require diagnosis and
-approval for repairs, not a provider switch.
-
-### ATOM first launch
-
-Use the packaged optimizer skill's **Launch a New Optimization** instructions to
-prepare `RUN_LOG`, `PID_FILE`, `LAUNCH_INFO_FILE` and run-scoped metadata in this
-execution environment. Keep the selected ATOM Python and backend for launch.
-After setup and runtime preparation, use this complete command for both modes.
-Do not replace workload flags with environment-only settings or add
-`--no-framework-agent` / `--no-kernel`:
+Run [Run It](#run-it) in the ATOM execution shell, with the Python selected above:
+`hyperloom-run` § Launch takes `$PYTHON` as it is, and the preset's `--framework`
+reads the `atom` that shell exports. Start the script of every launch, a resume or
+`final-only` included, with the ATOM execution shell, the Python selection and these
+lines, which stop it when that Python has no ATOM or the shell is not ATOM's, then the
+launch block:
 
 ```bash
-set -e
-: "${PYTHON:?PYTHON missing}" "${MODEL_PATH:?MODEL_PATH missing}"
-: "${RUN_LOG:?RUN_LOG missing}" "${LAUNCH_INFO_FILE:?LAUNCH_INFO_FILE missing}"
-"$PYTHON" -m hyperloom optimize --verbose \
-  --model "$MODEL_PATH" \
-  --framework atom \
-  --tp 1 --conc 64 --isl 1024 --osl 1024 \
-  --precision fp8 \
-  --target-gain 50 --max-hours 12 \
-  --phase-budget-framework-pct 0.43 --phase-budget-kernel-pct 0.42 \
-  --launch-info-file "$LAUNCH_INFO_FILE" \
-  > "$RUN_LOG" 2>&1 < /dev/null
+# < /dev/null: in a `bash -s` script, standard input is the rest of the script.
+"$PYTHON" -c 'import importlib.util, sys; sys.exit(importlib.util.find_spec("atom") is None)' < /dev/null \
+  || { echo "PYTHON=$PYTHON has no ATOM: select the ATOM Python in this shell" >&2; exit 1; }
+[ "$FRAMEWORK" = atom ] || { echo "FRAMEWORK is '$FRAMEWORK', not atom: run the ATOM execution shell first" >&2; exit 1; }
 ```
 
-Detach through the existing harness-aware launch path: when `CLAW_SESSION_ID` is
-set and the Bash tool supports `run_in_background`, use it without shell-level
-detachment; otherwise prefix the optimize command with `setsid nohup` and append
-`&`. Follow the packaged skill's separate health check and launch-info/PID
-reconciliation; a shell wrapper PID is not the optimizer PID. Do not create a
-second launcher or watchdog for baremetal.
+The installer in § Before every launch prepares the runtime for that Python; it needs
+approval because it installs dependencies. If
+the shell and setup's `.env` disagree on `USER_DATA_PATH`, reconcile the selected root
+first: the installer treats setup's `.env` as authoritative. Never silently replace
+the artifact root.
 
-### ATOM resume
-
-After the first launch, never start another fresh `optimize` to recover a failed
-run. Diagnose it, obtain explicit approval, and pass `--resume-from "$SESSION_DIR"`
-for that same session instead of a new model launch. Repeat the ATOM
-execution-shell preamble and Python selection, retain phase fractions `.43/.42`,
-and follow the ATOM prior workload cleanup for any remaining ATOM workers before
-relaunching. Do not assume resume rewrites launch-info: verify the current
-process and session state rather than using an old PID. A final `stop_reason`
-ends the run; do not automatically restart it.
-
-### ATOM status checks
-
-Report the chosen mode and Python together with the launch plan. Confirm the
-recorded framework and backend immediately after launch, not just the shell
-exports:
-
-```bash
-grep -o '"framework": *"[^"]*"' "$SESSION_DIR/state.json"
-grep -o '"kernel_optimizer": *"[^"]*"' "$SESSION_DIR/state.json"
-```
-
-Expect `atom` and `geak` (or the backend the operator explicitly kept). Report
-mismatches without silently replacing the session.
+After the health check, confirm that the launch-info file says `framework` is `atom`.
+Report a mismatch without silently replacing the session.

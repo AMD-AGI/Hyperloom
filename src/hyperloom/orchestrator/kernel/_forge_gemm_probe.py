@@ -130,7 +130,7 @@ def _resolve_forge_precision_and_quant(state) -> tuple[str, str]:
     from hyperloom.launch.server_args import server_arg_value
     from hyperloom.roofline.roofline_ceiling import resolve_runtime_workload
 
-    from ..state.base_launch import session_server_base
+    from hyperloom.launch.session_base import session_server_base
 
     quant_type = "auto"
 

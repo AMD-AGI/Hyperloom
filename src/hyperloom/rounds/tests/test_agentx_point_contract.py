@@ -10,8 +10,6 @@ import pytest
 import yaml
 
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
-from hyperloom.inference_optimizer.cli.benchmark_config import bind_benchmark, configure_benchmark
-from hyperloom.inference_optimizer.cli.parser import _build_parser
 from hyperloom.rounds.grid.grid_runner import GridVariant, build_variant_yaml, GridRecipe
 from hyperloom.rounds.workload.workload_envs import (
     BenchmarkTarget,
@@ -23,7 +21,7 @@ from hyperloom.rounds.workload.workload_envs import (
 )
 from hyperloom.rounds.agentx_point import bind_source_evidence, enable_profile
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
-from hyperloom.orchestrator.state.tests._session_base import freeze_session_base
+from hyperloom.launch.tests._session_base import freeze_session_base
 
 
 def load_benchmark(path: Path) -> dict:
@@ -53,24 +51,6 @@ def source(tmp_path, monkeypatch):
         )
     )
     return path
-
-
-def test_yaml_binds_workload_and_is_snapshotted(source, tmp_path):
-    args = _build_parser().parse_args(["optimize", "--benchmark-config", str(source)])
-    configure_benchmark(args)
-    assert (args.framework, str(args.model), args.tp, args.ep, args.conc) == ("sglang", "Qwen/Qwen3-0.6B", 1, 1, 8)
-    assert args.enable_conc_sweep is True
-    session = tmp_path / "session"
-    session.mkdir()
-    bind_benchmark(session, args)
-    assert (session / "benchmark.yaml").read_text() == source.read_text()
-
-
-def test_agentx_switch_accepts_explicit_yaml(source, monkeypatch):
-    monkeypatch.setenv("HYPERLOOM_AGENTX", "1")
-    args = _build_parser().parse_args(["optimize", "--benchmark-config", str(source)])
-    configure_benchmark(args)
-    assert args.conc == 8
 
 
 def test_materializer_does_not_turn_native_workload_into_synthetic(source, tmp_path, monkeypatch):
@@ -508,15 +488,6 @@ def test_a_native_variant_outside_the_recipes_draft_bounds_is_refused_before_it_
         GridRecipe(base_yaml_path=base), GridVariant("spec_steps3", within, {}), output_subdir=tmp_path / "within"
     )
     assert load_benchmark(candidate)["agentx"]["launch_overrides"]["append_args"] == within.split(" ")
-
-
-def test_a_malformed_draft_bound_stops_the_session_before_it_starts(source):
-    config = yaml.safe_load(source.read_text())
-    config["benchmark"]["speculative_draft_limits"] = {"draft_tokens": {"max": 0}}
-    source.write_text(yaml.safe_dump(config))
-    args = _build_parser().parse_args(["optimize", "--benchmark-config", str(source)])
-    with pytest.raises(ValueError, match="draft_tokens.max must be a positive integer"):
-        configure_benchmark(args)
 
 
 def test_a_native_variant_is_judged_at_the_tensor_parallel_size_its_launch_carries(vllm_source, tmp_path):

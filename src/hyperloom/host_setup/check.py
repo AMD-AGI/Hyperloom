@@ -31,7 +31,6 @@ from hyperloom.common import kfd_topology
 #: name, whatever the subcommand: its scheduler holds no VRAM, so between two
 #: benchmark servers the VRAM check reads the session's cards as free.
 STALE_PROCESS_PATTERNS = (
-    "hyperloom optimize",
     "hyperloom-multibranch",
     "hyperloom_multibranch",
     "atom.entrypoints",

@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.common.gain_math import gain_pct
-from hyperloom.common.perf_metric import GRADED_INTVTY_P50
+from hyperloom.common.perf_metric import GRADED_INTVTY_P50, LATENCY_BUDGET_EXCEEDED
 
 from hyperloom.contracts.measurement import (
     FailureClass,
@@ -32,9 +32,11 @@ from hyperloom_multibranch.contracts.blackboard.vocab import LineageKind
 from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.repo.git_repo import GitExperimentRepo
 from hyperloom_multibranch.rulegate.gate import RuleGate
+from hyperloom_multibranch.rulegate import inferencex
 from hyperloom_multibranch.rulegate.inferencex import BASELINE_TESTS, DROPPED_REQUESTS, GAIN_BELOW_THRESHOLD
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
-from hyperloom_multibranch.rulegate.rules import AgentXRule, InferenceXRule
+from hyperloom_multibranch.rulegate.power import GPU_POWER_BUDGET_EXCEEDED, POWER_BUDGET_EXCEEDED, POWER_UNMEASURED
+from hyperloom_multibranch.rulegate.rules import AgentXRule, InferenceXRule, ScriptableRule
 from hyperloom_multibranch.rulegate.service import GateService
 from hyperloom_multibranch.scheduling.final import (
     BELOW_REPRODUCTION_TOLERANCE,
@@ -207,6 +209,16 @@ class DroppingRequestsGate(GateService):
         return Judgement(
             Verdict.BLOCKED, 0.0, 1.0, (request_id,), recorded, AccuracyVerdict.PASSED, (DROPPED_REQUESTS,)
         )
+
+
+class LatencyVetoGate(GateService):
+    """The rule gate's session service, which judges every cold start level with its record and over the session's
+    latency budget, by the rule's own comparison; a failure double, not a placeholder."""
+
+    async def compare(self, request_id: str) -> Judgement:
+        reading = inferencex.InferenceXReading(BASELINE_VALUE, 0.9, latency_veto=LATENCY_BUDGET_EXCEEDED)
+        baseline = inferencex.InferenceXBaseline(1.0, 0.9)
+        return inferencex.compare(reading, baseline, {METRIC: BASELINE_VALUE}, request_id)
 
 
 class AgentXRefusingGate(GateService):
@@ -563,6 +575,22 @@ async def test_a_remeasured_root_that_failed_more_requests_is_not_reproduced_and
     )
 
 
+@pytest.mark.parametrize("defect", [GPU_POWER_BUDGET_EXCEEDED, POWER_BUDGET_EXCEEDED, POWER_UNMEASURED])
+async def test_a_remeasured_root_that_breaks_the_power_budget_is_not_reproduced_as_no_speed_gate_waives_it(
+    tmp_path: Path, defect: str
+) -> None:
+    bench = await Bench(tmp_path).build({})
+    refusals = (defect, "p50_gain_below_threshold")
+    bench.gate = AgentXRefusingGate(bench.handle(Role.GATE), bench.toolbox, refusals)
+
+    choice = await bench.selector().select(await _root_candidates(bench))
+
+    [check] = choice.checks
+    assert not check.reproduced and check.refused_by == (defect,)
+    assert check.waived == ("p50_gain_below_threshold",)
+    assert choice.chosen is None
+
+
 async def test_a_remeasured_root_that_fails_the_accuracy_gate_is_not_eligible(tmp_path: Path) -> None:
     bench = await Bench(tmp_path).build({})
     gate = bench.handle(Role.GATE)
@@ -587,6 +615,23 @@ async def test_a_cold_start_that_dropped_requests_is_not_reproduced(tmp_path: Pa
     check = choice.checks[0]
     assert check.reproduced is False and check.accuracy_passed and check.regression_passed
     assert check.refused_by == (DROPPED_REQUESTS,)
+    assert choice.chosen is None
+
+
+@pytest.mark.parametrize("root", [False, True], ids=["commit", "root"])
+async def test_a_cold_start_over_the_latency_budget_is_not_reproduced_even_on_the_root(
+    tmp_path: Path, root: bool
+) -> None:
+    bench = await Bench(tmp_path).build({frozenset({"i1"}): {MAIN_POINT: 1040.0}})
+    gate = bench.handle(Role.GATE)
+    bench.gate = LatencyVetoGate(gate, bench.toolbox, ScriptableRule(gate, CONC, 1000.0), bench.toolbox)
+    candidates = await _root_candidates(bench) if root else bench.candidates(both=False)
+
+    choice = await bench.selector().select(candidates)
+
+    [check] = choice.checks
+    assert not check.reproduced and check.accuracy_passed and check.refused_by == (LATENCY_BUDGET_EXCEEDED,)
+    assert check.waived == ((GAIN_BELOW_THRESHOLD,) if root else ())
     assert choice.chosen is None
 
 

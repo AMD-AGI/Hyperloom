@@ -225,8 +225,8 @@ across ranks before reporting.
 The `roofline` action profiles the server and hands the trace to
 `trace_analyze_handler` (`orchestrator/actions/executors/trace_analyze.py`),
 which digests it in process with no LLM
-(`orchestrator/trace_analysis/hl_trace/digest.py`). The multi-branch `trace` tool runs
-the same digest. `orchestrator/trace_analysis/` holds the trace-file reading
+(`trace_analysis/hl_trace/digest.py`). The multi-branch `trace` tool runs
+the same digest. `trace_analysis/` holds the trace-file reading
 both analyses share, with `hl_trace/` (the digest) and `tracelens/` (the
 optional TraceLens report) beneath it.
 
@@ -276,7 +276,7 @@ optional TraceLens report) beneath it.
 Shell paths in this section follow the recommended `pip install --target .` layout.
 In a source checkout, replace the `hyperloom/` prefix with `src/hyperloom/`.
 
-The kernel tools are modules of the `hyperloom.orchestrator.trace_analysis` and
+The kernel tools are modules of the `hyperloom.trace_analysis` and
 `hyperloom.orchestrator.kernel` packages; the ones that run as subprocesses are
 started with `python -m <module>`. Install everything using:
 
@@ -301,7 +301,7 @@ Required env vars:
 | `ANTHROPIC_BASE_URL` | operator | Anthropic-side endpoint (point it at your gateway) |
 | `OPENAI_API_KEY`, `OPENAI_BASE_URL` | operator | OpenAI-side key and endpoint; with only this side configured, Forge runs on Codex and GEAK cannot start. The DeepSeek Harness (`INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek`) authenticates on this side too |
 | `INFERENCE_OPTIMIZER_AGENT_BACKEND` | operator | `claude`, `codex` or `deepseek`: the agent CLI orchestration, specialists and Forge run on, instead of the credential-ranked choice. Quantization honours only `deepseek`. With `deepseek`, specialists run on the `dsh` CLI with `DSH_PERMISSION_MODE=danger-full-access` |
-| `KERNEL_OPT_BACKEND_ORDER` | Unset/blank resolves to `geak` for every framework, ATOM included; the CLI fills in nothing. Bare-metal setup only persists nonempty choices | Exact, case-insensitive `forge` enables per-kernel Forge; existing `.env` choices are retained |
+| `KERNEL_OPT_BACKEND_ORDER` | Unset/blank resolves to `geak` for every framework, ATOM included; the CLI fills in nothing. Setup never writes it; a value already in `.env` stays | Exact, case-insensitive `forge` enables per-kernel Forge; existing `.env` choices are retained |
 
 Forge needs no path variable: it ships inside the Hyperloom wheel. The
 optional dev override is `KERNELFORGE_PROJECT_ROOT` (a writable root whose

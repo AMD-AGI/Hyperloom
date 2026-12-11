@@ -431,6 +431,66 @@ def test_a_router_skipped_tuner_does_not_spend_a_ceiling_slot(tmp_path, monkeypa
     assert executed == ["a8w8", "dense_bf16"]
 
 
+def test_the_gpu_check_records_the_cards_the_kernel_lists_a_process_on(tmp_path, monkeypatch):
+    """No GPU tool is asked: the kernel's topology numbers the cards and its process list says who holds them."""
+    from hyperloom_common import kfd
+
+    root = tmp_path / "kfd"
+    for node, gpu_id in enumerate((0, 28851, 28868)):
+        (root / "topology" / "nodes" / str(node)).mkdir(parents=True)
+        (root / "topology" / "nodes" / str(node) / "gpu_id").write_text(f"{gpu_id}\n", encoding="utf-8")
+    (root / "proc" / "4242").mkdir(parents=True)
+    (root / "proc" / "4242" / "vram_28868").write_text(f"{8 << 30}\n", encoding="utf-8")
+    gpu_ids, resident_pids = kfd.gpu_ids, kfd.resident_pids
+    monkeypatch.setattr(kfd, "gpu_ids", lambda: gpu_ids(root))
+    monkeypatch.setattr(kfd, "resident_pids", lambda gpus: resident_pids(gpus, root))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    _stub_preflight(monkeypatch)
+
+    class _Tuner:
+        def execute(self):
+            return TuneResult(tuner_name="a8w8", status="no_improvement")
+
+    monkeypatch.setattr(cli_mod, "_create_tuner", lambda _name, _ctx: _Tuner())
+    output = tmp_path / "out"
+    args = ["run", "--model-path", str(_model_dir(tmp_path)), "--framework", "vllm", "--precision", "fp8"]
+    args += ["--gpu-type", "mi300x", "--tuner", "a8w8", "--output-dir", str(output)]
+    result = CliRunner().invoke(gemm_tune, args)
+
+    assert result.exit_code == 0, result.output
+    assert json.loads((output / "gpu_check.json").read_text()) == [
+        {"card": 0, "busy": False, "pids": []},
+        {"card": 1, "busy": True, "pids": [4242]},
+    ]
+
+
+def test_a_kernel_list_that_cannot_be_read_skips_the_gpu_check_and_tunes(tmp_path, monkeypatch):
+    """No driver interface in this view: the check is skipped, it writes no file, and the tuners still run."""
+    from hyperloom_common import kfd
+
+    def unreadable():
+        raise kfd.KfdUnreadable("no AMD GPU driver interface in this view")
+
+    monkeypatch.setattr(kfd, "gpu_ids", unreadable)
+    _stub_preflight(monkeypatch)
+    executed = []
+
+    class _Tuner:
+        def execute(self):
+            executed.append("a8w8")
+            return TuneResult(tuner_name="a8w8", status="no_improvement")
+
+    monkeypatch.setattr(cli_mod, "_create_tuner", lambda _name, _ctx: _Tuner())
+    output = tmp_path / "out"
+    args = ["run", "--model-path", str(_model_dir(tmp_path)), "--framework", "vllm", "--precision", "fp8"]
+    args += ["--gpu-type", "mi300x", "--tuner", "a8w8", "--output-dir", str(output)]
+    result = CliRunner().invoke(gemm_tune, args)
+
+    assert result.exit_code == 0, result.output
+    assert not (output / "gpu_check.json").exists()
+    assert executed == ["a8w8"]
+
+
 @pytest.mark.parametrize(("flag", "expected"), [([], 3), (["--mp", "2"], 2)])
 def test_tuning_spreads_over_every_visible_card_unless_told(tmp_path, monkeypatch, flag, expected):
     """A dev sandbox lease shows its cards as the device mask; gemm-tune run without --mp tunes on all of them."""

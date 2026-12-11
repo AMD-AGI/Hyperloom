@@ -17,16 +17,15 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from hyperloom.inference_optimizer.experience_kb_service import (
-    MAPPING,
-    REQUEST_TIMEOUT_SECONDS,
-    spool_root,
-)
+from hyperloom.experience_kb_service import REQUEST_TIMEOUT_SECONDS, spool_root
 from hyperloom_kb import ConfigurationError, RemoteClientError, experience_kb_from_env
 from hyperloom_kb.collect import MappingError, SourceDocumentError, collect, load_mapping
 
 log = logging.getLogger(__name__)
 
+# The packaged mapping a session's Experiences are collected through; its declaration is the schema the workspace
+# service writes and reads.
+MAPPING = "hyperloom-sbd-v6"
 URL_ENV = "HYPERLOOM_KB_URL"
 RECEIPT = Path("reports") / "experience_collect.json"
 

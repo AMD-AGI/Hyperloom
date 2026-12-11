@@ -13,6 +13,7 @@ from hyperloom_multibranch.contracts.judgement import AccuracyVerdict
 from hyperloom_multibranch.contracts.blackboard import peers, records
 from hyperloom_multibranch.contracts.blackboard.vocab import ClaimStatus, Conclusion, LineageKind, MergeOutcome
 from hyperloom_multibranch.blackboard import codec
+from hyperloom_multibranch.blackboard.tests.factories import profile
 
 
 def _record() -> records.TestRecord:
@@ -92,6 +93,15 @@ def test_a_field_an_older_row_lacks_takes_its_default() -> None:
     del stored["reason"]
 
     assert codec.decode(records.LineageEvent, stored) == records.LineageEvent(LineageKind.OPEN, "s1", from_commit="c0")
+
+
+def test_a_session_profile_keeps_the_partition_mode_it_declares_and_one_written_before_it_declares_none() -> None:
+    divided = profile(partition_mode="CPX")
+    stored = json.loads(json.dumps(codec.encode(divided)))
+
+    assert stored["partition_mode"] == "CPX" and codec.decode(records.SessionProfile, stored) == divided
+    del stored["partition_mode"]
+    assert codec.decode(records.SessionProfile, stored) == profile()
 
 
 def test_a_skipped_merge_written_before_its_outcome_was_recorded_reads_as_a_conflict() -> None:

@@ -24,7 +24,8 @@ attachment placement and ``run_case``) against no server, and lists the verdict 
 every file in the directory it is in (``directory``; a directory attachment beside it is left out).
 ``fake_foreign_cards: [card, ...]`` fails as the runner does when a process outside the test holds one of those cards, if the
 sandbox was given any of them (``status.json`` says ``foreign_process_on_card``); ``fake_card_occupancy: {state, reason,
-checks}`` signs what the runner says of its cards into the manifest; ``fake_notes: [note, ...]`` signs those notes.
+checks}`` signs what the runner says of its cards into the manifest; ``fake_notes: [note, ...]`` signs those notes;
+``fake_power_settings: {observed, node}`` signs what the runner read of its cards' power settings.
 ``fake_phases: [[name, seconds], ...]`` states those phases, back to back, in the manifest's timing (``fake_phases_at``
 is the unix time the first begins, on this fake runner's own clock: 9000 by default); a runner that states none is
 the default.
@@ -335,6 +336,8 @@ def _manifest(
         document["runner"]["card_occupancy"] = config["fake_card_occupancy"]
     if "fake_notes" in config:
         document["notes"] = config["fake_notes"]
+    if "fake_power_settings" in config:
+        document["runner"]["power_settings"] = config["fake_power_settings"]
     return document
 
 

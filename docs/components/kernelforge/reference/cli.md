@@ -128,7 +128,7 @@ and passing one alongside `--resume` is refused rather than silently ignored.
 | `--gpu-target <arch>` | auto-detect | ROCm compilation architecture, such as `gfx950`. When omitted it is read from `GPU_TARGET`, then `rocminfo`, and the run refuses to start when neither names exactly one GPU. Also exported to the environment. |
 | `--gpu-type <sku>` | from the arch | Hardware SKU used in knowledge-base identities. When omitted it follows the resolved GPU arch (`gfx950` → `mi355x`, `gfx942` → `mi300x`). |
 | `--nproc-per-node <n>` | `1` | Ranks the driver self-launches using torchrun, for collective tasks such as all-reduce. Above 1, EVERY rank is profiled in its own rocprofv3 session — wrapping the driver would only profile the launcher process, which runs no kernel. |
-| `--bench-repeat <n>` | `1` | How many times each bench repeats its measurement in-process, reporting the per-case median. Above 1 shrinks run-to-run spread and requires a driver that accepts `--repeat`; the flag is omitted entirely when this is 1. |
+| `--bench-repeat <n>` | `1` | Rounds each bench times in-process; each case scores the median of its rounds. Above 1 shrinks run-to-run spread: the driver gets `--repeat <n>` and must print `bench_repeat: <n>`, or the measurement is refused. Drivers from the reference template and those built on `dist_harness.py` do both; of the packaged examples, only the aiter all-reduce and the two assembly vector-add ones do. Each round may run for 300 s. The flag is omitted entirely when this is 1. |
 | `--case-aggregate <arithmetic\|geometric>` | `arithmetic` | How one measurement's per-case speedups combine into the score every KEEP, in-session gate and report is judged on. Every case weighs the same under both; `arithmetic` counts a large gain on one case in full, `geometric` counts its ratio. Choose the one whoever consumes the result scores by. Immutable per campaign: it is snapshotted into `campaign_config.json`, read back on `--resume`, and named in the result as `case_aggregate`. |
 | `--aiter-cache-max-gb <g>` | `4.0` | Per-attempt AITER cache soft limit in GiB. LRU pruning targets 75% of the limit; `0` disables in-run pruning. |
 | `--profiling` / `--no-profiling` | on | Allow Analysis hardware profiling and Implementer self-profiling guidance on long-horizon runs (>2 hours). Shorter runs keep Analysis static-only regardless. `--no-profiling` disables collection for every duration. |
@@ -364,7 +364,7 @@ Search and execution:
 | `--timeout <s>` | `10800` | Per-tuner timeout. The first run includes JIT compilation. The aiter dense and sglang bf16 tuners tune in chunks, each sized by the wall time the chunks before it took, until this deadline; a chunk killed at it loses only its own shapes. `FORGE_DEMAND_MAX_SHAPES` caps the shapes instead. |
 | `--global-timeout <s>` | `0` (unlimited) | Timeout for the entire session. |
 | `--mp <n>` | `0` | GPUs to tune on in parallel. `0` is every GPU the process can see: the cards its device masks leave it (`HIP_VISIBLE_DEVICES`, else `CUDA_VISIBLE_DEVICES`, counted inside `ROCR_VISIBLE_DEVICES`; a blank mask leaves none), else what torch counts. |
-| `--skip-gpu-check` | off | Skip the `rocm-smi` preflight check. |
+| `--skip-gpu-check` | off | Skip the preflight that records, in `gpu_check.json`, which GPUs the kernel lists another process holding. |
 | `--verbose` / `-v` | off | Verbose logging. |
 
 ### gemm-tune plan

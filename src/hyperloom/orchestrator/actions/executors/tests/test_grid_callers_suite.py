@@ -3,9 +3,8 @@
 
 """The grid's callers on a session that froze a base: their rounds run on inference_suite, played by ScriptedRounds.
 
-The contract: a conc sweep arm boots one server on its first rung, measures that rung on it, reuses it for every rung
-after, and every rung serves the same launch; the arm's server and an explore variant's server are reaped with
-``stop`` on the directory their rounds shared it through, however the rounds ended; an explore variant whose server
+The contract: an explore variant's server is reaped with ``stop`` on the directory its rounds shared it through,
+however the rounds ended; an explore variant whose server
 can be held is tested on one server on a port of its own, a discarded bench that never evaluates and then the
 measured bench with the eval the variant asks for, a variant whose discarded bench failed is recorded with the failed
 step's class and not measured, and an AgentX variant is one round that boots in its slot, whose server is stopped
@@ -21,7 +20,6 @@ accuracy reference.
 from __future__ import annotations
 
 import asyncio
-import shutil
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -30,7 +28,6 @@ import pytest
 import yaml
 
 from hyperloom.common.deadline import Deadline
-from hyperloom.orchestrator.conc_sweep import runner as conc_sweep
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 from hyperloom.rounds.serving import server_lifecycle
 from hyperloom.rounds.grid.grid_base import TS_SKIPPED_DEDUP, VariantResult
@@ -57,7 +54,7 @@ from hyperloom.orchestrator.rehearsal.scenario import ScenarioError
 from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.state.task_registry import Task
-from hyperloom.orchestrator.state.tests._session_base import freeze_base, session_base
+from hyperloom.launch.tests._session_base import freeze_base, session_base
 from inference_suite.contracts import FailedStep, LifecycleMode, Workload, WorkloadKind
 from inference_suite.tests.test_compose import _launch
 
@@ -71,7 +68,6 @@ def eligible(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make every point lifecycle-eligible on ``_PORT``."""
     params = {"eligible": True, "framework": "sglang", "port": _PORT, "reason": ""}
     monkeypatch.setattr(server_lifecycle, "resolve_lifecycle_params", lambda _path: params)
-    monkeypatch.setattr(conc_sweep, "resolve_lifecycle_params", lambda _path: params)
 
 
 def _rounds(monkeypatch: pytest.MonkeyPatch, count: int) -> ScriptedRounds:
@@ -86,65 +82,6 @@ def _scripted(monkeypatch: pytest.MonkeyPatch, *attempts: LaunchAttempt) -> Scri
 
 def _session(suite: SimpleNamespace) -> Path:
     return suite.point.parent / "session"
-
-
-def _sweep(monkeypatch, suite: SimpleNamespace, concs: list[int]) -> list:
-    """Sweep both arms over ``concs`` and return the config of every round played."""
-    rounds = _rounds(monkeypatch, 2 * len(concs))
-    state = replace(
-        SharedState.load_or_init(_session(suite)),
-        framework="sglang",
-        tp=2,
-        conc=concs[0],
-        isl=1024,
-        osl=1024,
-        baseline_config_path=str(suite.point),
-        current_best={"extra_envs": {"SGLANG_X": "1"}},
-        cumulative_gain_validated=5.0,
-        conc_sweep_concs=list(concs),
-    )
-    state.save(_session(suite))
-
-    def materialize(src: Path, out_dir: Path, **_kw: object) -> Path:
-        Path(out_dir).mkdir(parents=True, exist_ok=True)
-        return Path(shutil.copy(src, Path(out_dir) / "conc_sweep_base.with_envs.yaml"))
-
-    monkeypatch.setattr(conc_sweep, "prepare_grid_benchmark_config", materialize)
-    with installed_clock(rounds.clock):
-        payload = asyncio.run(conc_sweep.run_conc_sweep(_session(suite)))
-    assert payload["summary"]["successful_pairs"] == len(concs), payload
-    return [call.config for call in rounds.calls]
-
-
-def test_a_conc_sweep_arm_boots_on_its_first_rung_reuses_one_launch_and_is_reaped(
-    monkeypatch,
-    suite,
-    eligible,
-):
-    configs = _sweep(monkeypatch, suite, [8, 16])
-
-    arms: dict[str, list] = {}
-    for config in configs:
-        arms.setdefault(config.lifecycle.pid_dir, []).append(config)
-    assert len(arms) == 2
-    for pid_dir, (boot, reuse) in arms.items():
-        assert Path(pid_dir).name.startswith("server_")
-        assert (boot.lifecycle.mode, reuse.lifecycle.mode) == (LifecycleMode.BOOT, LifecycleMode.REUSE)
-        assert boot.workload is WorkloadKind.FIXED and boot.fixed.concurrency == 8
-        assert reuse.fixed.concurrency == 16
-        assert boot.server == reuse.server
-        assert Path(pid_dir) in suite.stopped
-
-
-def test_a_conc_sweep_arm_whose_only_rung_booted_its_server_is_reaped_when_the_arm_ends(
-    monkeypatch,
-    suite,
-    eligible,
-):
-    configs = _sweep(monkeypatch, suite, [8])
-
-    assert [config.lifecycle.mode for config in configs] == [LifecycleMode.BOOT] * 2
-    assert {Path(config.lifecycle.pid_dir) for config in configs} <= set(suite.stopped)
 
 
 @pytest.mark.parametrize("outcome", ["measured", "raised"])
