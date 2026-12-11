@@ -485,6 +485,27 @@ was not refused before, now is, before any point is measured:
 
 Sweep such a session under the release that wrote it.
 
+### Required: the trace analysis package is `hyperloom.trace_analysis`
+
+`hyperloom.orchestrator.trace_analysis` (the trace readers, the `hl_trace`
+digest and the optional TraceLens report) moved to `hyperloom.trace_analysis`,
+with the same modules beneath it. No flag, environment variable or artifact
+changes.
+
+* Run TraceLens's analysis by hand with
+  `python -m hyperloom.trace_analysis.tracelens.tracelens_analysis`; the old
+  `python -m hyperloom.orchestrator.trace_analysis.tracelens.tracelens_analysis`
+  fails with `No module named`. The `command` a report records in
+  `tracelens/status.json` names the new module.
+* A log line of these modules names the logger
+  `hyperloom.trace_analysis.<module>` instead of
+  `hyperloom.orchestrator.trace_analysis.<module>`: change a log filter that
+  matches the old names.
+* Out-of-tree Python that imports the old path fails with
+  `ModuleNotFoundError`. `tracelens_arch_json` and `tracelens_root` moved from
+  `hyperloom.inference_optimizer.session.paths` to
+  `hyperloom.common.dep_checkouts`.
+
 ### Required: an enablement no longer writes replay scripts, a replay recipe or a byte snapshot
 
 A session that enabled a combo no longer writes
@@ -566,8 +587,8 @@ installs or runs it unless asked to.
   [Optional TraceLens report](environment-variables/env-vars-tracelens-report.md).
 * **Moved modules.** TraceLens's analysis moved from
   `hyperloom.orchestrator.trace_analysis.<module>` to
-  `hyperloom.orchestrator.trace_analysis.tracelens.<module>`
-  (`python -m hyperloom.orchestrator.trace_analysis.tracelens.tracelens_analysis`),
+  `hyperloom.trace_analysis.tracelens.<module>`
+  (`python -m hyperloom.trace_analysis.tracelens.tracelens_analysis`),
   and `hyperloom.common.kernel_source_contract` and
   `hyperloom.common.tracelens_report` moved into that package too.
 * **Environment variables read only by that report.** `TRACELENS_ROOT`,

@@ -37,7 +37,7 @@ exclude_type_checking_imports = True
 
 
 [importlinter:contract:hl-top-layers]
-name = hyperloom top-level layers (cli > orchestrator > rounds > agents > contracts > inference_optimizer > roofline > launch > frameworks, model_facts > common)
+name = hyperloom top-level layers (cli > orchestrator > rounds > agents > contracts > inference_optimizer > roofline, trace_analysis > launch > frameworks, model_facts > common)
 type = layers
 layers =
     hyperloom.cli
@@ -46,7 +46,7 @@ layers =
     hyperloom.agents
     hyperloom.contracts
     hyperloom.inference_optimizer
-    hyperloom.roofline
+    hyperloom.roofline | hyperloom.trace_analysis
     hyperloom.launch
     hyperloom.frameworks | hyperloom.model_facts
     hyperloom.common
@@ -218,11 +218,12 @@ unmatched_ignore_imports_alerting = none
 name = hyperloom.agents, inference_optimizer, the packages below it and common do not import kernelforge directly
 type = forbidden
 # kernelforge is reached from hyperloom only through hyperloom.cli and the
-# orchestrator (kernel, measurement, trace_analysis).
+# orchestrator (kernel, measurement).
 source_modules =
     hyperloom.agents
     hyperloom.inference_optimizer
     hyperloom.roofline
+    hyperloom.trace_analysis
     hyperloom.launch
     hyperloom.frameworks
     hyperloom.model_facts
@@ -451,6 +452,7 @@ source_modules =
     hyperloom.roofline
     hyperloom.rounds
     hyperloom.sandbox
+    hyperloom.trace_analysis
     hyperloom_common
     hyperloom_kb
     hyperloom_multibranch
@@ -466,7 +468,6 @@ ignore_imports =
     hyperloom_multibranch.tests.** -> **
     hyperloom_multibranch.**.tests.** -> **
     kernelforge.tests.** -> **
-    hyperloom.measure.profile_traces -> hyperloom.orchestrator.trace_analysis
     hyperloom_multibranch.blackboard.knowledge.breakdown -> hyperloom.inference_optimizer.breakdown.session_facts
     hyperloom_multibranch.blackboard.knowledge.breakdown -> hyperloom.inference_optimizer.session.session_paths
     hyperloom_multibranch.blackboard.knowledge.breakdown -> hyperloom.orchestrator.knowledge.remote_recipe.models
@@ -513,12 +514,4 @@ ignore_imports =
     hyperloom_multibranch.specialist.dev_sandbox -> hyperloom.orchestrator.specialists.launch_env
     hyperloom_multibranch.specialist.prompts -> hyperloom.orchestrator.prompts.native_discovery
     hyperloom_multibranch.specialist.prompts -> hyperloom.orchestrator.prompts.specialist_prompt_builder
-    hyperloom_multibranch.toolbox.analysis -> hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix
-    hyperloom_multibranch.toolbox.tools.baseline_lengths -> hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix
-    hyperloom_multibranch.toolbox.tools.op_shares -> hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix
-    hyperloom_multibranch.toolbox.tools.trace -> hyperloom.orchestrator.trace_analysis.hl_trace.digest
-    hyperloom_multibranch.toolbox.tools.trace -> hyperloom.orchestrator.trace_analysis.hl_trace.kernel_shares
-    hyperloom_multibranch.toolbox.tools.trace -> hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix
-    hyperloom_multibranch.toolbox.tools.trace -> hyperloom.orchestrator.trace_analysis.tracelens.analysis_route
-    hyperloom_multibranch.toolbox.tools.trace -> hyperloom.orchestrator.trace_analysis.tracelens.report
 unmatched_ignore_imports_alerting = error

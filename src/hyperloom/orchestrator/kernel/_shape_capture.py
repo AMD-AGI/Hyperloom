@@ -16,7 +16,7 @@ from typing import Any, Mapping, NamedTuple
 
 from hyperloom.common.ports import pick_server_port
 from hyperloom_common.env import env_bool, env_int
-from hyperloom.orchestrator.trace_analysis._capture_shapes import is_capture_fragment as _shared_is_capture_fragment
+from hyperloom.trace_analysis import is_capture_fragment as _shared_is_capture_fragment
 
 from ..actions.executors._kernel_agent_tool import HandlerResult
 

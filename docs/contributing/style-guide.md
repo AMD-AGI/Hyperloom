@@ -202,7 +202,7 @@ Imports between packages point one way, and CI enforces it: the `import-linter (
 
 | Contract | Rule |
 |----------|------|
-| `hl-top-layers` | `hyperloom.cli` > `orchestrator` > `rounds` > `agents` > `contracts` > `inference_optimizer` > `roofline` > `launch` > `frameworks`, `model_facts` > `common`: a package imports only from layers below it |
+| `hl-top-layers` | `hyperloom.cli` > `orchestrator` > `rounds` > `agents` > `contracts` > `inference_optimizer` > `roofline`, `trace_analysis` > `launch` > `frameworks`, `model_facts` > `common`: a package imports only from layers below it |
 | `rounds-below-measure` | `hyperloom.rounds` imports nothing from `hyperloom.measure`, `hyperloom.sandbox` or `hyperloom.hosted`: they drive the round library, as the Coordinator does |
 | `kf-no-hyperloom` | `kernelforge` imports nothing from `hyperloom`; what the two packages share lives in `hyperloom_common` |
 | `kf-evaluation-foundation` | `kernelforge.evaluation` imports no kernelforge product or entry package |
@@ -212,7 +212,7 @@ Imports between packages point one way, and CI enforces it: the `import-linter (
 | `hl-common-is-leaf` | `hyperloom.common` imports nothing from the project but `hyperloom_common`, `kernelforge` included |
 | `agents-independent` | `hyperloom.agents.*` packages do not import each other |
 | `kf-backends-independent` | `kernelforge.kernel_backends.*` packages do not import each other |
-| `kf-entry-protected` | `hyperloom.agents`, `inference_optimizer`, the packages below it (`roofline`, `launch`, `frameworks`, `model_facts`) and `common` do not import `kernelforge` directly; the orchestrator and `hyperloom.cli` are the way in |
+| `kf-entry-protected` | `hyperloom.agents`, `inference_optimizer`, the packages below it (`roofline`, `trace_analysis`, `launch`, `frameworks`, `model_facts`) and `common` do not import `kernelforge` directly; the orchestrator and `hyperloom.cli` are the way in |
 | `kf-public-interfaces` | `hyperloom` imports a kernelforge package only through what its `__init__` exports (or `kernelforge.workflows.forge_loop.api` for the loop), never one of its modules |
 | `acyclic` | no import cycle between sibling packages anywhere under `hyperloom` or `kernelforge` |
 | `optimizer-not-imported` | the packages that stay when `hyperloom.orchestrator` and `hyperloom.inference_optimizer` are removed do not import either of them |

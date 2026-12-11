@@ -350,8 +350,8 @@ omit = [
     # Subprocess wrappers.
     "src/hyperloom/rounds/subprocess_kill.py",
     # Kernel tools that need real traces or a live framework install.
-    "src/hyperloom/orchestrator/trace_analysis/tracelens/tracelens_analysis.py",
-    "src/hyperloom/orchestrator/trace_analysis/tracelens/tracelens_skill_runner.py",
+    "src/hyperloom/trace_analysis/tracelens/tracelens_analysis.py",
+    "src/hyperloom/trace_analysis/tracelens/tracelens_skill_runner.py",
     "src/hyperloom/orchestrator/kernel/apply_kernel_patch.py",
     "src/hyperloom/orchestrator/kernel/patch_restore.py",
     "src/hyperloom/orchestrator/kernel/patch_snapshot.py",

@@ -20,7 +20,7 @@ import shutil
 from collections.abc import Iterator
 from pathlib import Path
 
-from hyperloom.orchestrator.trace_analysis import is_capture_fragment
+from hyperloom.trace_analysis import is_capture_fragment
 from inference_suite.contracts import RunLayout
 from inference_suite.contracts.layout import PROFILE_DIR
 

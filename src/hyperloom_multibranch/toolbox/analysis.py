@@ -38,7 +38,7 @@ from hyperloom_multibranch.toolbox.tools.baseline_lengths import baseline_length
 from hyperloom_multibranch.toolbox.tools.knob_tune import KNOB_TUNE_TOOL
 from hyperloom_multibranch.toolbox.tools.knob_tune import check_params as check_knob_params
 from hyperloom_multibranch.toolbox.tools.op_shares import COMMIT_PARAM, PROFILE_REQUEST_PARAM
-from hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix import ISL_KEY, MEASURED_LENGTH_KEYS, OSL_KEY
+from hyperloom.trace_analysis.hl_trace.phase_mix import ISL_KEY, MEASURED_LENGTH_KEYS, OSL_KEY
 from hyperloom_multibranch.toolbox.tools.trace import TRACE_TOOL, WORKLOAD_HINTS, split_hint
 from hyperloom_multibranch.toolbox.tools.upstream_pr import UPSTREAM_PR_TOOL, build_search
 
