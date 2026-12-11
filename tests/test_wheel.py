@@ -90,6 +90,23 @@ def test_a_checkout_s_tracked_files_are_what_is_carried(build_script, engine_tre
     build_script.carry(engine_tree, dest)
     assert (dest / "packs" / "linked" / "pack.yaml").is_file()  # the tracked link, as a directory
     assert not (dest / ".claude").exists()  # untracked: not the engine's
+    # The copy has no repository to ask, so it carries the commit it was built from, and a run reads it there.
+    head = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    assert (dest / build_script.COMMIT_FILE).read_text() == head + "\n" and build_script.COMMIT_FILE == engine.COMMIT_FILE
+    assert engine.commit(dest) == head and engine.commit(engine_tree) == head
+
+
+def test_a_copy_inside_someone_s_repository_does_not_take_that_repository_s_commit(build_script, engine_tree, tmp_path):
+    """A workspace may be inside a git repository: its commit is not the engine's."""
+    outer = tmp_path / "a repository"
+    outer.mkdir()
+    git = ["git", "-C", str(outer), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "not the engine"], check=True)
+    dest = outer / "workspace" / "hyperloom" / "_engine"
+    build_script.carry(engine_tree, dest)  # the engine's tree here is no checkout
+    assert not (dest / build_script.COMMIT_FILE).exists()
+    assert engine.commit(dest) == "" and build_script.engine_commit(dest) == ""
 
 
 def test_a_build_that_is_not_asked_takes_out_the_engine_a_build_before_left(build_script, engine_tree, tmp_path, monkeypatch):

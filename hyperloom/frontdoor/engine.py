@@ -34,6 +34,8 @@ COMPLETED, FAILED, INVALID, HELD = 0, 1, 2, 3
 EXIT_FILE = "exit.json"
 #: Where a wheel built with the engine carries it, inside this package.
 CARRIED = "_engine"
+#: In a carried copy, the commit of the engine it was built from (the build writes it).
+COMMIT_FILE = ".carried-commit"
 FINISHED = "finished"
 
 
@@ -61,14 +63,23 @@ def root(environ: Mapping[str, str] | None = None) -> Path:
 
 
 def commit(engine_root: Path) -> str:
-    """The engine checkout's commit, or "" when git cannot say."""
+    """The engine's commit: the one a carried copy was built from, else its checkout's; "" when neither says.
+
+    Git is asked only when ``engine_root`` is a repository's own root. A carried copy sits inside a workspace, and
+    a workspace inside someone's repository would answer with that repository's commit.
+    """
+    try:
+        return (engine_root / COMMIT_FILE).read_text(encoding="utf-8").strip()
+    except OSError:
+        pass
     try:
         done = subprocess.run(
-            ["git", "-C", str(engine_root), "rev-parse", "HEAD"], capture_output=True, text=True, check=False
+            ["git", "-C", str(engine_root), "rev-parse", "--show-prefix", "HEAD"], capture_output=True, text=True, check=False
         )
     except OSError:
         return ""
-    return done.stdout.strip() if done.returncode == 0 else ""
+    lines = done.stdout.split("\n")
+    return lines[1].strip() if done.returncode == 0 and len(lines) > 1 and lines[0] == "" else ""
 
 
 def command(config: Path, *, check: bool = False) -> list[str]:

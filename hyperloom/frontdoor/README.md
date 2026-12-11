@@ -103,6 +103,8 @@ PYTHONPATH="$PWD" python3 -m hyperloom setup
 - **The engine** is in the wheel only when the build was asked to carry it: `HYPERLOOM_WHEEL_ENGINE=1` copies the
   engine's tree into the package as `hyperloom/_engine/` (`setup.py`; `HYPERLOOM_WHEEL_ENGINE_ROOT` names the tree
   when it is not at `arbor/`). A wheel built without it runs with `HYPERLOOM_ENGINE_ROOT` set to a checkout.
+  The copy has no repository, so the build writes the engine's commit into it (`.carried-commit`), and a session's
+  manifest names the engine by it.
 - **Checked by** `tests/test_wheel.py`: with `HYPERLOOM_TEST_WHEEL=1` it installs the tree into an empty directory
   both ways and runs the commands from there.
 

@@ -23,6 +23,8 @@ ENV_CARRY = "HYPERLOOM_WHEEL_ENGINE"
 ENV_ENGINE_ROOT = "HYPERLOOM_WHEEL_ENGINE_ROOT"
 DEST = ("hyperloom", "_engine")
 _SKIPPED = {".git", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
+#: Written into the carried copy: the commit of the engine it was built from (hyperloom.frontdoor.engine reads it).
+COMMIT_FILE = ".carried-commit"
 
 
 def carried() -> bool:
@@ -56,6 +58,18 @@ def engine_files(root: Path) -> list[str]:
     return sorted(found)
 
 
+def engine_commit(root: Path) -> str:
+    """The commit of the engine at ``root``, when it is a checkout; "" for a tree that is none."""
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "--show-prefix", "HEAD"], capture_output=True, text=True, check=False
+        )
+    except OSError:
+        return ""
+    lines = done.stdout.split("\n")
+    return lines[1].strip() if done.returncode == 0 and len(lines) > 1 and lines[0] == "" else ""
+
+
 def carry(root: Path, dest: Path) -> int:
     """Copy the engine's files into ``dest``; a link is copied as what it points at. Returns how many files."""
     if not (root / "arbor" / "__main__.py").is_file():
@@ -65,6 +79,7 @@ def carry(root: Path, dest: Path) -> int:
         )
     if dest.exists():
         shutil.rmtree(dest)
+    commit = engine_commit(root)
     count = 0
     for name in engine_files(root):
         source, target = root / name, dest / name
@@ -75,6 +90,8 @@ def carry(root: Path, dest: Path) -> int:
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
             count += 1
+    if commit:  # a carried copy has no repository to ask: it says itself which engine it is
+        (dest / COMMIT_FILE).write_text(commit + "\n", encoding="utf-8")
     return count
 
 
