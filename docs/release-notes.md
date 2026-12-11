@@ -22,12 +22,28 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A multi-branch command can set the power cap and the performance level its session declares, and puts them
+  back.** `hyperloom-multibranch run`, `run --resume`, `final-only` and `conc-sweep` take
+  `--apply-gpu-power-settings`, the option `hyperloom optimize` had. On the cards of the command's integer
+  visible-device mask it sets the declared `--gpu-power-cap-w` and `--gpu-perf-level` once, before it holds the
+  cards to the declaration, and puts back what they were at when it ends, on SIGINT, SIGTERM or SIGHUP too. It
+  needs root and cards it may write: a container that is not privileged has them read-only. Nothing is set, and the
+  command exits 1, without such a mask or on a card that is partitioned, holds a resident model, cannot be read or
+  is held by another running command; `run` given the option with `--measurement hosted`, or declaring neither
+  setting, is a usage error (exit 2). The clock limit, the partition mode and Node Power Management are never set.
+  The option is the command's, not the session's: each command over a session takes it again. A command killed
+  outright leaves the cards as it set them, with a record under `/var/tmp/hyperloom/gpu_power_settings/` that the
+  next command given the option puts them back from, and its log names the `amd-smi set` commands that do so by
+  hand. A command without the option sets nothing, as before, and logs a warning naming the cards a killed command
+  left set. `hyperloom enablement` and a hosted run do not take the option. See
+  [Running a multi-branch session](how-to/run-multibranch.md#letting-the-command-set-the-cards).
+
 - **`hyperloom optimize` is removed; sessions are started with `hyperloom run`.** **Breaking:** `hyperloom
   optimize`, `hyperloom recover` and `hyperloom session breakdown|events|state` are unknown commands, which print
   the `hyperloom` usage and exit 2, and a session directory `hyperloom optimize` wrote is read by nothing. A session
   is a multi-branch session: `hyperloom run` opens one branch, `hyperloom-multibranch run` four, and
   `hyperloom run --resume` and `hyperloom final-only` continue or finish one that stopped before FINAL. Of the 87
-  flags of `hyperloom optimize`, 31 keep their name, 9 are given another way, and the rest are gone; a session
+  flags of `hyperloom optimize`, 32 keep their name, 9 are given another way, and the rest are gone; a session
   no longer quantizes its model (run `hyperloom quantize` first) and has no kernel phase. It ends with
   `MB-reports/MB-report.json` and exit codes 0 to 3. See
   [Upgrade](reference/upgrade.md#required-hyperloom-optimize-is-removed-sessions-are-started-with-hyperloom-run).
@@ -59,8 +75,9 @@ it.
   `--node-power-limit-w` and `--allow-shared-npm-node`, with the names and
   values `hyperloom optimize` takes; a hosted run takes them as the
   `multibranch` fields of those names, and `hyperloom enablement` takes the
-  same options for its tests. Each is an assertion, and a session
-  sets no card. Before a test measures, its runner reads the cards the test
+  same options for its tests. Each is an assertion: a session sets no card,
+  but for the power cap and the performance level under
+  `--apply-gpu-power-settings`. Before a test measures, its runner reads the cards the test
   holds and their node with `amd-smi`, finding the cards of its
   visible-device mask through `amd-smi list`, and a declared value that
   differs or cannot be read fails the test with `preflight_mismatch`, naming
