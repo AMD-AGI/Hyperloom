@@ -32,6 +32,7 @@ MANIFEST_SCHEMA = "hyperloom.manifest/2"
 BASE_LAUNCH = "base_launch.json"
 ENGINE_CONFIG = "engine_config.json"
 ENGINE_DIR = "engine"
+DOSSIER_DIR = "dossier"
 RUNS_DIR = "optimizer_runs"
 ENV_WORKSPACE = "USER_DATA_PATH"
 #: Made with the session, for the files a finished campaign leaves there.
@@ -173,6 +174,7 @@ def resume(settings: Settings, argv: Sequence[str]) -> tuple[Path, dict[str, Any
 
 __all__ = [
     "BASE_LAUNCH",
+    "DOSSIER_DIR",
     "ENGINE_CONFIG",
     "ENGINE_DIR",
     "MANIFEST",

@@ -19,7 +19,7 @@ from typing import Any
 from hyperloom.frontdoor.bench import prompts
 from hyperloom.frontdoor.flags import Campaign
 from hyperloom.frontdoor.launch import Launch
-from hyperloom.frontdoor.session import ENGINE_CONFIG, ENGINE_DIR
+from hyperloom.frontdoor.session import DOSSIER_DIR, ENGINE_CONFIG, ENGINE_DIR
 
 #: The engine's pack for a served text model on a synthetic workload.
 PACK = "serving"
@@ -70,6 +70,9 @@ def build(
         "gpu_ids": list(range(tp)),
         "workspace_root": str(workspace),
         "session_root": str(session_dir / ENGINE_DIR),
+        # The campaign's dossier, in the session. Left unsaid, the engine writes it into its own checkout, which may be
+        # read-only, and which the next campaign there would find.
+        "dossier": str(session_dir / DOSSIER_DIR),
         "server_flags": launch.flags,
         # The pack's bench reads its operating point from the server's environment.
         "server_env": {**launch.env, "ISL": str(campaign.isl), "OSL": str(campaign.osl), "NUM_GPUS": str(tp)},

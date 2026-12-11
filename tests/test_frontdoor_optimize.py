@@ -51,6 +51,7 @@ def test_a_run_makes_the_session_starts_the_engine_on_its_config_and_exits_0(tmp
     assert seen["argv"] == ["launch", "--config", str(session_dir / "engine_config.json")]
     assert seen["ARBOR_ROOT"] == environ[engine.ENV_ROOT]
     assert written["session_root"] == str(session_dir / "engine")
+    assert written["dossier"] == str(session_dir / "dossier")  # in the session, never in the engine's checkout
     assert written["workspace_root"] == str(served.resolve())
     assert (written["tp"], written["gpu_ids"], written["concurrency"], written["num_prompts"]) == (2, [0, 1], 8, 40)
     assert stat.S_IMODE((session_dir / "engine_config.json").stat().st_mode) == 0o600
@@ -321,6 +322,7 @@ def test_the_config_for_a_campaign(tmp_path, suite):
         "gpu_ids": [0, 1, 2, 3],
         "workspace_root": str(tmp_path / "w"),
         "session_root": str(tmp_path / "s" / "engine"),
+        "dossier": str(tmp_path / "s" / "dossier"),
         "server_flags": "--base-flag 1 --tp 4 --x 1",
         "server_env": {"BASE": "1", "A": "1", "ISL": "512", "OSL": "128", "NUM_GPUS": "4"},
         "concurrency": 32,

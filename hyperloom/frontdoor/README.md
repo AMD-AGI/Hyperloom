@@ -86,6 +86,7 @@ with the suite's pinned client, and writes a report.
 | `suite_round.yaml` | the config of one measured round, which every bench of the campaign runs |
 | `engine_config.json` | the config the engine runs on |
 | `engine/` | the engine's own session |
+| `dossier/` | the campaign's dossier: what its agent learned of the model, the system and the code before it planned |
 | `optimizer_runs/` | the engine's output, one log for each start |
 | `session_breakdown.json` | the session, its task, its outcome and one timeline event for each iteration (`hyperloom.session_breakdown.v6.1`) |
 | `reports/final.json`, `reports/final.md` | the result in short, for a program and for a person |
