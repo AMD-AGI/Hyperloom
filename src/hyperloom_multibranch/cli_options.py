@@ -29,6 +29,7 @@ from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.enablement.settings import EnablementSettings
 from hyperloom_multibranch.operator_options import OPERATOR_OPTIONS, operator_script
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
+from hyperloom_multibranch.rulegate.power import PowerBudget
 from hyperloom_multibranch.run_defaults import (
     SCRIPTABLE_CONC,
     THIS_MACHINE,
@@ -154,6 +155,7 @@ def _add_run_options(run: argparse.ArgumentParser) -> None:
     _add_workload_options(run)
     cli_power_options.add_gpu_settings_options(run)
     cli_power_options.add_node_power_options(run)
+    cli_power_options.add_power_budget_options(run)
     _add_budget_options(run)
     _add_specialist_input_options(run)
     _add_concurrency_options(run)
@@ -983,7 +985,7 @@ def _enablement_errors(args: argparse.Namespace) -> list[str]:
 
 def _run_errors(args: argparse.Namespace) -> list[str]:
     """What is wrong with the options only ``run`` takes: those a scriptable workload, which launches no server,
-    refuses, the session's limits and the GPU settings it declares."""
+    refuses, the session's limits, the GPU settings it declares and its power budget."""
 
     checks = (
         (not args.conc_sweep_concs, "--conc-sweep-concs are a server's; a scriptable workload serves none"),
@@ -991,7 +993,12 @@ def _run_errors(args: argparse.Namespace) -> list[str]:
     )
     scriptable = WorkloadKind(args.workload) is WorkloadKind.SCRIPTABLE
     refused = [message for holds, message in checks if scriptable and not holds]
-    return [*refused, *_limit_errors(args), *cli_power_options.declared_errors(args)]
+    return [
+        *refused,
+        *_limit_errors(args),
+        *cli_power_options.declared_errors(args),
+        *cli_power_options.power_budget_errors(args),
+    ]
 
 
 def settings_from(
@@ -1010,7 +1017,11 @@ def settings_from(
     if args.extend_hours is not None:
         raise ValueError("--extend-hours extends the session --resume continues; it is given beside --resume only")
     workload, reference_script, inferencex_commit = _asked_workload(args, machine, _run_errors)
-    workload = replace(workload, declared=cli_power_options.declared_hardware(args))
+    workload = replace(
+        workload,
+        declared=cli_power_options.declared_hardware(args),
+        power_budget=PowerBudget(args.max_power_w, args.max_per_gpu_power_w),
+    )
     parallel = _parallel_tests(args, tests_that_fit)
     caps = RosterCaps(args.max_branches, parallel if args.max_k_per_branch is None else args.max_k_per_branch, parallel)
     prompts, agents = args.specialist_prompts or [], args.agents or []

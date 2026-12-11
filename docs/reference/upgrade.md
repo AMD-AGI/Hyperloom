@@ -1724,6 +1724,30 @@ Hyperloom:
   carries one more warning, `undeclared settings that could not be read: ...`,
   on every test of a machine without `amd-smi`.
 
+### Optional: hold a multi-branch session to a GPU power budget
+
+`hyperloom-multibranch run` takes `--max-power-w W` and `--max-per-gpu-power-w W`, and a hosted campaign spec
+`multibranch.max_power_w` and `multibranch.max_per_gpu_power_w`: ceilings on the mean power a test's serving GPUs
+draw over its measured rounds, summed and for each card. A candidate whose test breaks one is never committed, and
+nothing sets a card; see [Power budget](../how-to/run-multibranch.md#power-budget). A session that sets neither is
+judged as before. What changes for it, and for tools outside Hyperloom:
+
+* Its command line must spell `--max-parallel-tests` out, or no shorter than `--max-pa`: `--max-p` now also begins
+  the two options above, so `hyperloom-multibranch run` and `hyperloom run` refuse it as ambiguous (exit 2).
+* Each round of a test's record whose power recording is valid carries two more metrics: `gpu_power_total_w`, the
+  sum of its serving cards' mean power over the round's measured window, and `gpu_power_max_w`, the highest card's.
+  They appear beside the round's other metrics on the blackboard and in `session_breakdown.json`, among the values
+  of an AgentX baseline record, and in the points of `conc_sweep_summary.json`; `conc_sweep_raw.csv` keeps its
+  columns.
+* `MB-manifest.json` keeps the budget under `settings.workload.power_budget` (`total_w` and `per_gpu_w`, `null` for
+  a ceiling not set); a manifest without it sets none.
+
+Moving a command line from `hyperloom optimize`: `--max-power-w` reads the same, for the serving cards of one test
+rather than of the session. `--max-per-gpu-power-w GPU_ID W`, given once per card there, becomes one
+`--max-per-gpu-power-w W` that holds for every serving card of every test; the two-value form is a usage error
+(exit 2). Unlike there, the per-card ceiling is not checked against the total, and resuming takes neither option:
+`run --resume` keeps the budget the session started with.
+
 ## Upgrading from 1.2.0
 
 ### Required: finish sessions started by 1.2.0 before upgrading

@@ -16,7 +16,8 @@ the legacy entry validated, a multi-branch session needs ``multibranch.workload`
 ``--xdit-model-name`` (a ``scriptable`` workload only), ``multibranch.boot_budget_sec``
 ``--boot-budget-sec``, what the spec declares the cards run at (``multibranch.gpu_power_cap_w``, ``gpu_perf_level``,
 ``gpu_sclk_max_mhz``, ``node_power_management``, ``node_power_limit_w`` and ``compute_partition_mode``) the options of
-those names, ``multibranch.allow_shared_npm_node`` ``--allow-shared-npm-node`` when ``true``, and
+those names, ``multibranch.allow_shared_npm_node`` ``--allow-shared-npm-node`` when ``true``, the session's power
+budget (``multibranch.max_power_w`` and ``max_per_gpu_power_w``) the options of those names, and
 ``placement.max_parallel_tests`` is ``--max-parallel-tests``, at most what runs at once where the session measures.
 The fields ``run`` has no option for --
 ``objective``, ``options``, ``placement.profile`` and ``placement.specialist_capacity`` -- are not read. A spec that
@@ -210,6 +211,7 @@ def run_argv(spec: CampaignSpec, max_hours: float, parallel_tests: int) -> list[
         "max-parallel-tests": min(spec.max_parallel_tests, parallel_tests),
         **_agentx_values(section),
         **_declared_values(section),
+        **_power_budget_values(section),
         "xdit-model-name": _text(section, "xdit_model_name"),
         "boot-budget-sec": _whole_seconds(section, "boot_budget_sec"),
         "conc-sweep-concs": _conc_sweep_concs(section.get("conc_sweep_concs")),
@@ -256,6 +258,13 @@ def _declared_values(section: Mapping[str, Any]) -> dict[str, Any]:
         **{field.replace("_", "-"): _number(section, field) for field in numbers},
         **{field.replace("_", "-"): _text(section, field) for field in names},
     }
+
+
+def _power_budget_values(section: Mapping[str, Any]) -> dict[str, Any]:
+    """The session's power budget, ``multibranch.max_power_w`` and ``multibranch.max_per_gpu_power_w``, as ``run``'s
+    options of the same names; ``run`` checks each value and the workload it is given for."""
+
+    return {field.replace("_", "-"): _number(section, field) for field in ("max_power_w", "max_per_gpu_power_w")}
 
 
 def _number(section: Mapping[str, Any], field: str) -> float | None:

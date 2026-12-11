@@ -596,6 +596,24 @@ def test_a_declared_gpu_setting_of_the_wrong_kind_is_refused_naming_it(given: di
         run_argv(spec, 1.0, 8)
 
 
+def test_a_spec_forwards_the_power_budget_it_names_and_one_that_names_none_forwards_none() -> None:
+    budget = {"max_power_w": 2800, "max_per_gpu_power_w": 750.5}
+    held = run_argv(_spec("hosted", multibranch={"workload": "inferencex", **budget}), 1.0, 8)
+    total_only = run_argv(_spec("hosted", multibranch={"workload": "inferencex", "max_power_w": 2800}), 1.0, 8)
+
+    assert {"--max-power-w=2800", "--max-per-gpu-power-w=750.5"} <= set(held)
+    assert [arg for arg in total_only if arg.startswith(("--max-power", "--max-per-gpu"))] == ["--max-power-w=2800"]
+    assert not [arg for arg in run_argv(_spec("hosted"), 1.0, 8) if arg.startswith(("--max-power", "--max-per-gpu"))]
+
+
+@pytest.mark.parametrize("field", ["max_power_w", "max_per_gpu_power_w"])
+@pytest.mark.parametrize("value", ["2800", True, [2800], {"0": 700}], ids=["text", "flag", "list", "per-card"])
+def test_a_power_ceiling_of_the_wrong_kind_is_refused_naming_it(field: str, value: object) -> None:
+    spec = _spec("hosted", multibranch={"workload": "inferencex", field: value})
+    with pytest.raises(HostedRefused, match=f"multibranch.{field} must be a number"):
+        run_argv(spec, 1.0, 8)
+
+
 @pytest.mark.parametrize(
     ("given", "refusal"),
     [

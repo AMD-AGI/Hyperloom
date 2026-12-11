@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
+from hyperloom.common.gpu_power_settings import gpu_power_sampling_unavailable
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 from hyperloom.measure.compile import BlobStore
 from hyperloom_common.amd_smi import NPM_ENABLED
@@ -192,11 +193,26 @@ def require_declared_settings(workload: Workload, cards: tuple[int, ...]) -> Non
         )
 
 
+def require_power_sampling(workload: Workload) -> None:
+    """Refuse a session whose ``workload`` sets a power budget on a machine that cannot sample GPU power
+    (:func:`~hyperloom.common.gpu_power_settings.gpu_power_sampling_unavailable`): no test could be shown to keep the
+    budget, so the root's baseline tests would break it and the session end in PRELUDE. Raises
+    :class:`PeersUnavailable` saying why; a session with no budget is asked nothing."""
+
+    reason = gpu_power_sampling_unavailable() if workload.power_budget else ""
+    if reason:
+        raise PeersUnavailable(
+            "the session sets a power budget (--max-power-w, --max-per-gpu-power-w) and this machine cannot sample "
+            f"GPU power, so no test could be shown to keep it: {reason}"
+        )
+
+
 def require_ready_cards(workload: Workload, cards: tuple[int, ...]) -> None:
     """What a session of ``workload`` measured on this machine checks of its ``cards`` before it starts, so that it
     creates nothing it could not measure on; raises :class:`PeersUnavailable` naming what is not ready."""
 
     require_declared_settings(workload, cards)
+    require_power_sampling(workload)
 
 
 __all__ = [
@@ -206,5 +222,6 @@ __all__ = [
     "Peers",
     "PeersUnavailable",
     "require_declared_settings",
+    "require_power_sampling",
     "require_ready_cards",
 ]

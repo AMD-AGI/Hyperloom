@@ -20,6 +20,7 @@ from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom_common.fs_utils import lies_within
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
+from hyperloom_multibranch.rulegate.power import PowerBudget
 from hyperloom_multibranch.scheduling.reference import ReferenceSource
 from hyperloom_multibranch.scheduling.roster import RosterCaps
 from inference_suite.contracts import AGENTX_DEFAULT_DURATION_SEC
@@ -133,7 +134,8 @@ class Workload:
     long an attempt of the test may run (:func:`~hyperloom_multibranch.scheduling.local_peers.attempt_timeout_sec`); it
     never shortens either; ``None`` for the defaults of both. ``declared`` is what the operator says the session's cards
     run at, their power settings and compute-partition mode: every test's runner holds its cards to it, and nothing sets
-    any of it.
+    any of it. ``power_budget`` is the ceilings on what a test's serving cards may draw: the rule gate commits no
+    candidate whose test breaks it, and a scriptable workload takes none.
 
     ``gpu_type`` is named, not detected: the toolbox writes it into every measurement spec, built before PRELUDE runs.
     """
@@ -152,10 +154,13 @@ class Workload:
     boot_budget_sec: int | None = None
     scriptable: ScriptableShape | None = None
     declared: DeclaredHardware = DeclaredHardware()
+    power_budget: PowerBudget = PowerBudget()
 
     def __post_init__(self) -> None:
         if self.inferencex is not None and self.scriptable is not None:
             raise ValueError("a workload is an InferenceX one or a scriptable one, not both")
+        if self.scriptable is not None and self.power_budget:
+            raise ValueError("a scriptable workload takes no power budget: its power is recorded over its whole script")
 
     @property
     def operator(self) -> OperatorScript | None:
