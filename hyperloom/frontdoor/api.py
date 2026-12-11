@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from hyperloom.frontdoor import Refused, deliver, engine, optimize
+from hyperloom.frontdoor import Refused, deliver, engine, optimize, session
 from hyperloom.frontdoor.reading import Pair, Reading, pair, reading
 
 
@@ -77,6 +77,16 @@ class Run:
         return deliver.Records(self.session_dir).directions() if self.session_dir is not None else []
 
 
+def has_session(directory: Path | str) -> bool:
+    """Whether ``directory`` holds a session of Hyperloom 2.0: one a campaign there would resume, and a new one
+    would be refused for."""
+    try:
+        document = json.loads((Path(directory) / session.MANIFEST).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(document, dict) and document.get("schema") == session.MANIFEST_SCHEMA
+
+
 def campaign(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Run:
     """Run one campaign from ``argv``, the arguments of ``hyperloom optimize``, and return how it ended.
 
@@ -92,4 +102,4 @@ def campaign(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> R
     return Run(exit_code=exit_code, session_dir=session_dir)
 
 
-__all__ = ["Pair", "Reading", "Run", "campaign", "pair", "reading"]
+__all__ = ["Pair", "Reading", "Run", "campaign", "has_session", "pair", "reading"]

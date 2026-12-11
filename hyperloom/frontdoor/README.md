@@ -87,7 +87,6 @@ with the suite's pinned client, and writes a report.
 | `engine_config.json` | the config the engine runs on |
 | `engine/` | the engine's own session |
 | `readings/` | each reading made of the session, in a folder of its own |
-| `dossier/` | the campaign's dossier: what its agent learned of the model, the system and the code before it planned |
 | `optimizer_runs/` | the engine's output, one log for each start |
 | `session_breakdown.json` | the session, its task, its outcome and one timeline event for each iteration (`hyperloom.session_breakdown.v6.1`) |
 | `reports/final.json`, `reports/final.md` | the result in short, for a program and for a person |
@@ -150,7 +149,8 @@ the suite's tools staged, as a campaign's bench does, and the served tree on thi
 `<session>/readings/`.
 
 The arguments are `hyperloom optimize`'s. A refused run is a result, never an exception or an exit. A resume is the
-same call with `--resume-from <session>`. The files inside a session are the front door's own and may change; the
+same call with `--resume-from <session>`; `api.has_session(directory)` says whether a directory holds a session to
+resume. `--session-dir` is taken only below `$USER_DATA_PATH`. The files inside a session are the front door's own and may change; the
 call's result is the edge to build on.
 
 ## Exit codes

@@ -70,8 +70,9 @@ def build(
         "gpu_ids": list(range(tp)),
         "workspace_root": str(workspace),
         "session_root": str(session_dir / ENGINE_DIR),
-        # The campaign's dossier, in the session. Left unsaid, the engine writes it into its own checkout, which may be
-        # read-only, and which the next campaign there would find.
+        # Where the engine is told to keep the campaign's dossier: in the session, not under its own tree, which may
+        # be read-only. An agent's dossier skill may still file it under the engine's tree: that is the engine's to
+        # hold its skill to.
         "dossier": str(session_dir / DOSSIER_DIR),
         "server_flags": launch.flags,
         # The pack's bench reads its operating point from the server's environment.
