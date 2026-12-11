@@ -1,0 +1,127 @@
+# KernelForge forge-loop runs: one Experience per candidate kernel a run archived (candidates/iter_NNN), the kernel
+# one iteration measured and KernelForge's decision to keep or revert it. An iteration is one round, and a round has
+# one candidate whatever its width: what the round's lanes left on the canonical tree, merged by a session when more
+# than one lane changed the kernel. A run yields one Experience per round that produced a candidate.
+# rationale.reasoning is the whole lesson KernelForge writes for the iteration, lessons/iter_NNN.md: what the round's
+# sessions recorded, including HELD-FIXED, NEGATIVES, and DISPROOF, with the loop's scope and outcome lines after the
+# verdict. A round of several lanes has each session's record under its own heading: every lane, then the merge. When that file is absent, the reasoning is the
+# first three sentences of the rationale the candidate's meta.json records. A lesson longer than the 32 KB a text
+# field holds makes collect skip the candidate. Reasoning is required: a candidate whose logs hold neither becomes
+# no Experience.
+# provenance.extra holds the candidate's metadata, which never reaches a prompt: meta, the scalar measurement and
+# decision fields of the candidate's meta.json (commit_hash, decision, kept, validation_passed, wall_ms,
+# mean_case_speedup, snr_db, vgpr, baseline_wall_ms, best_wall_ms_before, best_mean_case_speedup_before,
+# delta_vs_best_pct, session_end_reason, turns, agent_profile_id, agent_provider, agent_model, blockage_epoch), not
+# its plan, rationale, bench, profile, pmc_diagnosis, or shape; kb_record, the record KernelForge's own experience KB
+# filed a kept candidate under; and candidate_origin, which is always session.
+# An Experience carries no raw logs, since KernelForge's run logs are not collected yet, and none of the profiler's
+# output and none of the Analysis Agent's: the only run files it links are the measured kernel and the archived diff of every file the commit touched
+# (candidates/iter_NNN/change.diff). The diff and the kernel file are different records: the diff has every file the
+# commit touched and not the kernel's unchanged lines, and the kernel file has none of the other files. The
+# kernelforge-v1 mapping names both as code, so collection screens them with the token formats only. The lesson is
+# rationale.reasoning, not a second copy under reflection.
+# The objective and every identity field always form the repeat group, with the schema: Hyperloom groups Experiences
+# that way by itself (hyperloom_kb/query_view.py repeat_group_key) and accepts group: true only on baseline and change
+# fields, so none is declared here.
+schema_version: 2
+
+objectives:
+  - id: kernel_time_ms@v1
+    description: >-
+      Minimize the wall time the kernel takes on the task's benchmark, in milliseconds: the time KernelForge
+      records for it (wall_ms). That time is the median of three run aggregates. KernelForge runs the task's
+      benchmark driver three independent times. One run's time is the median of the wall_ms samples that run
+      printed. If the driver prints one median_ms or mean_ms line instead, that printed number is the run's time.
+      Grouped GEMM's mean_ms is the arithmetic mean of that run's per-case times, so each of its runs contributes
+      a mean, and the recorded time is the median of those three means. KernelForge does not decide on this time:
+      it keeps a candidate only when the candidate's mean case speedup, the equal-weight mean over the benchmark
+      cases of the original kernel's time on a case divided by the candidate's, clears a bar KernelForge sets from
+      the best result so far and the spread of those runs. A KEEP can still be slower on this time, because
+      KernelForge keeps on mean case speedup rather than on it.
+    unit: ms
+    direction: lower_is_better
+
+identity:
+  - {name: operator, description: "Operator the kernel implements: the operator_name the run's campaign_config.json records, e.g. _softmax_kernel, gemm_a8w8_blockscale_bpreshuffle."}
+  - {name: kernel, description: "Kernel the run optimizes: the logical operator KernelForge files its KB records under, the operator's name normalized to lower snake case without a trailing _kernel, e.g. softmax, gemm_a16w16_nt_n1024_k4096."}
+  - {name: framework, description: "Framework that owns the source operator, e.g. aiter. Absent when the run records it as unknown."}
+  - {name: backend, description: "Kernel language of the candidate, e.g. triton, flydsl, hip."}
+  - {name: backend_version, description: "Release of the candidate's kernel language in the run's runtime, e.g. 0.3.2. forge-loop does not record it yet, so Experiences from its runs leave it absent.", kind: version}
+  - {name: gpu, description: "GPU model the candidate was measured on, which also fixes its architecture target, e.g. mi355x (gfx950), mi300x (gfx942)."}
+  - {name: dtype, description: "Data type of the operator's first input in the benchmark cases, e.g. bfloat16, float8_e4m3fn. forge-loop does not record it yet, so Experiences from its runs leave it absent."}
+  - name: driver_sha256
+    description: >-
+      SHA-256 of the benchmark driver file's bytes, as the run's campaign_config.json records it after preparation.
+      The hash is here so two runs of one operator on different benchmark drivers do not share a repeat group and
+      have their times pooled. The same driver bytes group together. A preparation rewrite that changes the driver
+      bytes splits them, because that rewrite is not deterministic; an unchanged driver does not get a new hash.
+      Absent when the run recorded none.
+
+baseline:
+  - name: best_wall_ms_before
+    description: >-
+      The recorded wall time of the best kernel KernelForge had kept when the iteration began, in milliseconds, as
+      the candidate's meta.json records it (best_wall_ms_before): the same median of three run aggregates as
+      candidate_wall_ms, for the kernel the candidate was measured against. Until the first KEEP, it is
+      KernelForge's own measurement of the kernel the forge-loop started from. KernelForge replaces it only when it
+      keeps a candidate, with that candidate's time; since it decides the KEEP on mean case speedup rather than on
+      this time, the value can occasionally rise.
+    kind: number
+    role: measurement
+  - name: source_ms
+    description: >-
+      How long the original kernel took before any change, in milliseconds, the same median of three run aggregates:
+      the pristine baseline the run's run_state.json records, which for a run given --baseline-json is that file's time rather
+      than the time of the kernel the search started from. A run state that records none leaves the baseline time
+      the candidate's meta.json archives (baseline_wall_ms).
+    kind: number
+
+# Hyperloom adds reasoning, alternatives, and preconditions to every declaration, and this one declares no rationale
+# field of its own. Writing a default here fails with `declaration.rationale redeclares a default field`. For this
+# declaration rationale.reasoning is the whole lesson.
+
+change:
+  - name: source_code
+    description: >-
+      The kernel file that was measured, as KernelForge archived it in candidates/iter_NNN/. The Experience links to
+      the file by its name, size, and SHA-256, and the knowledge base stores the file once. This is the anchor kernel
+      only. A wrapper or config edit is in change_diff_file, and the unchanged lines of this file are not in that diff.
+    kind: file
+  - name: change_diff_file
+    description: >-
+      The unified diff of every file the commit touched, as KernelForge archived it beside the kernel in
+      candidates/iter_NNN/change.diff. The Experience links to the file by its name, size, and SHA-256. The name says
+      it is the diff file, not another copy of the kernel: the diff does not contain the kernel's unchanged lines,
+      and the kernel file does not contain the other files the commit touched. Optional: absent when the candidate
+      archived no diff.
+    kind: file
+    required: false
+
+outcome:
+  - name: decision
+    description: KernelForge's decision label for an iteration, as its forge-loop runner assigns them.
+    role: decision
+    values:
+      - KEEP
+      - REVERT_PERF
+      - REVERT_VALIDATION
+      - REVERT_VALIDATION_TIMEOUT
+      - REVERT_VALIDATION_ERROR
+      - BUILD_FAILED
+      - CRASH
+      - REVERT_INTEGRITY
+      - REVERT_CONTENDED
+      - NO_CHANGES
+      - API_ERROR
+      - AGENT_ERROR
+  - name: candidate_wall_ms
+    description: >-
+      The candidate's recorded wall time in milliseconds, as its meta.json records it (wall_ms): the median of three
+      run aggregates. KernelForge runs the task's benchmark driver three independent times. One run's time is the
+      median of the wall_ms samples that run printed, or the single median_ms or mean_ms summary it prints, kept as
+      printed. When the driver prints mean_ms, as the grouped-GEMM driver does for the arithmetic mean of its
+      per-case timings, this is the median of those three means. It is reported, not decided on: KernelForge kept or
+      reverted the candidate on its mean case speedup (provenance.extra.meta.mean_case_speedup), so a kept candidate
+      can be slower than best_wall_ms_before.
+    kind: number
+    role: measurement

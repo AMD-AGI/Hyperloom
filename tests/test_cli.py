@@ -34,19 +34,32 @@ def _scripts() -> dict[str, str]:
 def test_the_six_console_scripts_of_1x_are_declared_and_each_names_a_function():
     scripts = _scripts()
     assert tuple(scripts) == ONE_X_SCRIPTS
-    for target in scripts.values():
+    for script, target in scripts.items():
         module, _, name = target.partition(":")
-        assert callable(getattr(importlib.import_module(module), name))
+        if script == "kernelforge":
+            pytest.importorskip("click", reason="kernelforge's command needs the forge extra")
+        assert callable(getattr(importlib.import_module(module), name)), target
 
 
-@pytest.mark.parametrize("script", [name for name in ONE_X_SCRIPTS if name != "hyperloom"])
-def test_a_script_with_no_code_in_the_tree_answers_in_one_line_and_exits_2(script, capsys):
-    module, _, name = _scripts()[script].partition(":")
+def test_the_script_with_no_code_in_the_tree_answers_in_one_line_and_exits_2(capsys):
+    module, _, name = _scripts()["hyperloom-multibranch"].partition(":")
     assert getattr(importlib.import_module(module), name)(["anything", "--at-all"]) == 2
     out = capsys.readouterr()
     assert out.out == ""
     assert out.err.count("\n") == 1
-    assert f"`{script}`" in out.err and not_carried.ONE_X in out.err
+    assert "`hyperloom-multibranch`" in out.err and not_carried.ONE_X in out.err and "yet" not in out.err
+
+
+def test_the_four_carried_scripts_are_1x_s_own_entry_points():
+    scripts = _scripts()
+    assert {name: scripts[name] for name in ONE_X_SCRIPTS[2:]} == {
+        "kernelforge": "kernelforge.cli:main",
+        "hyperloom-kb": "hyperloom_kb.cli:main",
+        "hyperloom-kb-serve": "hyperloom_kb.http_service:main",
+        "hyperloom-kb-collect": "hyperloom_kb.collect.cli:main",
+    }
+    one_x = tomllib.loads((ROOT / "hyperloom-1.0" / "pyproject.toml").read_text())["project"]["scripts"]
+    assert all(one_x[name] == scripts[name] for name in ONE_X_SCRIPTS[2:])
 
 
 def test_help_lists_the_commands_and_exits_0(capsys):

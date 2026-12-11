@@ -1,7 +1,8 @@
 version = 1
 
 # The files of the 2.0 tree that cannot carry the SPDX lines themselves. Source files under hyperloom/, tests/,
-# hyperloom_common/ and inference_suite/ carry them. hyperloom-1.0/ has its own REUSE.toml, and arbor/ is another
+# hyperloom_common/ and inference_suite/ carry them. kernelforge/ and hyperloom_kb/ are named whole, as Hyperloom
+# 1.x's own REUSE.toml names them, with the files that keep an upstream notice listed after. hyperloom-1.0/ has its own REUSE.toml, and arbor/ is another
 # repository: neither is named here, so that this file adds no notice to what it does not own.
 [[annotations]]
 path = [
@@ -61,3 +62,34 @@ path = "inference_suite/tests/fixtures/llamacpp/**"
 precedence = "override"
 SPDX-FileCopyrightText = "2023-2026 The ggml authors"
 SPDX-License-Identifier = "MIT"
+
+# The two packages carried from Hyperloom 1.x with their pages, scripts and resources. ``aggregate`` adds this notice
+# to a file's own, which is right for what AMD wrote and wrong for anything third-party: the files with an upstream
+# notice are listed below with ``override``, which makes their real licence the only one reported.
+[[annotations]]
+path = ["kernelforge/**", "hyperloom_kb/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Advanced Micro Devices, Inc."
+SPDX-License-Identifier = "MIT"
+
+# Reference kernels copied from the FlyDSL project, carried in forge's knowledge base so the agent can read working
+# examples of the language. They keep their own headers.
+[[annotations]]
+path = [
+    "kernelforge/examples/flydsl-softmax-forge-loop/softmax_kernel.py",
+    "kernelforge/knowledge/local_wiki/resources/languages/flydsl/API_docs/examples/01-vectorAdd.py",
+    "kernelforge/knowledge/local_wiki/resources/languages/flydsl/API_docs/examples/02-tiledCopy.py",
+    "kernelforge/knowledge/local_wiki/resources/languages/flydsl/API_docs/examples/03-tiledMma.py",
+    "kernelforge/knowledge/local_wiki/resources/languages/flydsl/API_docs/examples/04-preshuffle_gemm.py",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "FlyDSL Project Contributors"
+SPDX-License-Identifier = "Apache-2.0"
+
+# The Triton oracle for the mxfp8 grouped-GEMM rewrite example, extracted from SGLang. The rewrite pipeline treats it
+# as read-only input; the FlyDSL port it produces is AMD's.
+[[annotations]]
+path = "kernelforge/examples/triton2flydsl-mxfp8-grouped-gemm/mxfp8_grouped_gemm.py"
+precedence = "override"
+SPDX-FileCopyrightText = "SGLang Team and contributors"
+SPDX-License-Identifier = "Apache-2.0"

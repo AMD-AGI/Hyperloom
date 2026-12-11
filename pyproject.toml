@@ -17,17 +17,34 @@ dependencies = []
 Homepage = "https://github.com/AMD-AGI/Hyperloom"
 Source = "https://github.com/AMD-AGI/Hyperloom"
 
-# The six commands of Hyperloom 1.x. `hyperloom` is 2.0's own; the other five have no code in this tree and answer
-# with one line that says so (hyperloom/frontdoor/not_carried.py).
+# The six commands of Hyperloom 1.x. `hyperloom` is 2.0's own. `kernelforge` and the three `hyperloom-kb` commands
+# are 1.x's, carried with their packages. `hyperloom-multibranch` has no code in this tree and answers with one line
+# that says so (hyperloom/frontdoor/not_carried.py).
 [project.scripts]
 hyperloom = "hyperloom.cli:main"
 hyperloom-multibranch = "hyperloom.frontdoor.not_carried:multibranch"
-kernelforge = "hyperloom.frontdoor.not_carried:kernelforge"
-hyperloom-kb = "hyperloom.frontdoor.not_carried:kb"
-hyperloom-kb-serve = "hyperloom.frontdoor.not_carried:kb_serve"
-hyperloom-kb-collect = "hyperloom.frontdoor.not_carried:kb_collect"
+kernelforge = "kernelforge.cli:main"
+hyperloom-kb = "hyperloom_kb.cli:main"
+hyperloom-kb-serve = "hyperloom_kb.http_service:main"
+hyperloom-kb-collect = "hyperloom_kb.collect.cli:main"
 
 [project.optional-dependencies]
+# LLM backend SDKs, imported on first use by the agent roles.
+llm = [
+    "claude-agent-sdk>=0.2.110",
+    "openai-codex>=0.173",
+    "openai>=1.50",
+    "httpx>=0.27",
+]
+# The kernel-optimization agent (`kernelforge`). `torch` is deliberately absent: the ROCm build is supplied by the
+# container image, and a bare specifier would resolve to the CUDA wheel. `llm` is a hard requirement: forge's agent
+# backends import the SDKs at the first agent turn.
+forge = [
+    "click>=8.0",
+    "PyYAML>=6.0",
+    "pydantic>=2.0",
+    "hyperloom-inference_optimizer[llm]",
+]
 # What a measurement round needs beside the serving stack: its YAML config, and the accuracy pass's client. The
 # framework itself (torch, vllm, sglang) is the serving image's and is never listed here.
 runner = [
@@ -37,8 +54,11 @@ runner = [
     "tenacity",
 ]
 dev = [
+    "hyperloom-inference_optimizer[llm,forge]",
     "pytest>=8",
     "pytest-asyncio>=1.0",
+    "pytest-xdist>=3.5",
+    "jsonschema>=4.18",
     "PyYAML>=6.0",
     "packaging",
     # inference_suite's contract tests run the import contracts in .importlinter.
@@ -49,9 +69,9 @@ dev = [
 # The declarations below are the only source of shipped files that are not modules.
 include-package-data = false
 
-# Three packages are built: hyperloom/ (2.0's own code), and the two carried from Hyperloom 1.x under their own
-# names, hyperloom_common/ and inference_suite/. hyperloom-1.0/ is a reference, and arbor/ is the engine's own
-# repository. Test trees are not part of the distribution.
+# Five packages are built: hyperloom/ (2.0's own code), and four carried from Hyperloom 1.x under their own names:
+# hyperloom_common/, inference_suite/, kernelforge/ and hyperloom_kb/. hyperloom-1.0/ is a reference, and arbor/ is
+# the engine's own repository. Test trees are not part of the distribution.
 [tool.setuptools.packages.find]
 include = [
     "hyperloom",
@@ -60,18 +80,44 @@ include = [
     "hyperloom_common.*",
     "inference_suite",
     "inference_suite.*",
+    "kernelforge",
+    "kernelforge.*",
+    "hyperloom_kb",
+    "hyperloom_kb.*",
 ]
-exclude = ["*.tests", "*.tests.*"]
+exclude = [
+    "*.tests",
+    "*.tests.*",
+    "*.testing",
+    "*.testing.*",
+    # KernelForge's examples and local-wiki resources hold .py reference files. They are data, declared below, and
+    # stay out of package discovery.
+    "kernelforge.examples",
+    "kernelforge.examples.*",
+    "kernelforge.knowledge.local_wiki.resources",
+    "kernelforge.knowledge.local_wiki.resources.*",
+]
+
+[tool.setuptools.data-files]
+# The skill that operates an Experience KB service with the hyperloom-kb command, under each agent's skills folder.
+".agents/skills/hyperloom-kb" = ["hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
+".claude/skills/hyperloom-kb" = ["hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
+".cursor/skills/hyperloom-kb" = ["hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
 
 [tool.setuptools.package-data]
 # install.sh <tool-cache-dir> stages the tools a round runs; the AgentX client's lock; the runner's locks.
 inference_suite = ["install.sh", "agentx-client.lock", "runner*.lock"]
 "inference_suite.recipe" = ["defaults/*.yaml"]
 "inference_suite.load" = ["scripts/*.sh"]
+# KernelForge's read-only resources live with their owning features. The globs take every file type.
+kernelforge = ["examples/**/*"]
+"kernelforge.knowledge.local_wiki" = ["resources/**/*"]
+"kernelforge.roofline_ceiling" = ["resources/**/*"]
+hyperloom_kb = ["py.typed", "declarations/*.yaml", "mappings/*.yaml"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-testpaths = ["tests", "hyperloom_common", "inference_suite"]
+testpaths = ["tests", "hyperloom_common", "inference_suite", "kernelforge", "hyperloom_kb"]
 pythonpath = ["."]
 markers = [
     "upstream_sources: runs a recipe source's own code at a pinned commit fetched over the network; skip with '-m \"not upstream_sources\"'.",

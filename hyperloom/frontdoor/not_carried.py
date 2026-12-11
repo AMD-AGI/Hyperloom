@@ -28,7 +28,7 @@ def answer(command: str, *, yet: bool = False) -> int:
     return EXIT
 
 
-# The console scripts of 1.x that have no code in the 2.0 tree. Each takes the argv a console script is given and
+# The console script of 1.x that has no code in the 2.0 tree. It takes the argv a console script is given and
 # ignores it: there is nothing to forward it to.
 
 
@@ -36,20 +36,4 @@ def multibranch(argv: list[str] | None = None) -> int:
     return answer("hyperloom-multibranch")
 
 
-def kernelforge(argv: list[str] | None = None) -> int:
-    return answer("kernelforge", yet=True)
-
-
-def kb(argv: list[str] | None = None) -> int:
-    return answer("hyperloom-kb", yet=True)
-
-
-def kb_serve(argv: list[str] | None = None) -> int:
-    return answer("hyperloom-kb-serve", yet=True)
-
-
-def kb_collect(argv: list[str] | None = None) -> int:
-    return answer("hyperloom-kb-collect", yet=True)
-
-
-__all__ = ["EXIT", "ONE_X", "answer", "kb", "kb_collect", "kb_serve", "kernelforge", "line", "multibranch"]
+__all__ = ["EXIT", "ONE_X", "answer", "line", "multibranch"]

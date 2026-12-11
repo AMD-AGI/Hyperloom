@@ -124,8 +124,8 @@ def test_planned_imports_keep_every_suite_contract(tmp_path: Path) -> None:
     assert f"Contracts: {len(SUITE_CONTRACTS)} kept, 0 broken." in output, output
 
 
-# 2.0 has one other project package; 1.x had hyperloom_kb, kernelforge and hyperloom_multibranch beside it.
-@pytest.mark.parametrize("project_package", ["hyperloom"])
+# 2.0's other project packages; 1.x had hyperloom_multibranch beside them.
+@pytest.mark.parametrize("project_package", ["hyperloom", "hyperloom_kb", "kernelforge"])
 def test_suite_importing_another_project_package_breaks(tmp_path: Path, project_package: str) -> None:
     output = _lint(tmp_path, {f"{SUITE}.compose": (project_package,)}, ONLY_COMMON)
 
