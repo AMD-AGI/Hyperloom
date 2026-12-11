@@ -15,7 +15,26 @@ The server is the Python package
 It reads the session through the readers of the modules that write it: the run's manifest (`MB-manifest.json`), the
 blackboard (`MB-blackboard/`, opened as an observer, which cannot write), the scheduler's decision log and the judge's
 log (`MB-scheduling/`) and the report (`MB-reports/MB-report.json`). It needs no LLM credential, no GPU and none of the
-environment `hyperloom run` checks.
+environment `hyperloom run` checks. The source of its page (Svelte 5, Vite 6) is in
+[`frontend/inspector`](https://github.com/AMD-AGI/Hyperloom/tree/main/frontend/inspector).
+
+## Build
+
+The server serves the page at `/`, compiled into `src/hyperloom_multibranch/inspector/static/modern/` (gitignored). In
+a tree or an install without that build, `/` answers with an error that says how to get it, and `hyperloom inspect`
+says so when it starts.
+
+Build the page with Node 18.19 or later:
+
+```bash
+cd frontend/inspector
+npm ci
+npm run build    # writes ../../src/hyperloom_multibranch/inspector/static/modern/
+```
+
+Wheels and sdists run `npm ci && npm run build` themselves, through the build backend in `build_backend/`; the
+[Inspector variables](../reference/environment-variables/env-vars-inspector.md) say what happens when npm is missing or
+fails. Editable installs never build the page: run `npm run build` by hand.
 
 ## Run
 
@@ -23,7 +42,7 @@ environment `hyperloom run` checks.
 hyperloom inspect --session-dir "$SESSION_DIR"
 ```
 
-Then open <http://127.0.0.1:8765/api/snapshot>.
+Then open <http://127.0.0.1:8765/>.
 
 Options:
 

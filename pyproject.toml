@@ -268,7 +268,7 @@ hyperloom = [
 ]
 # The Inspector UI, which the build backend builds into static/modern/ with npm. The tree is gitignored, so the glob
 # matches nothing until it is built; scripts/check_wheel_contents.py checks that the wheel has it.
-"hyperloom.inspector" = [
+"hyperloom_multibranch.inspector" = [
     "static/modern/**/*",
 ]
 # KernelForge's read-only resources live with their owning features and are

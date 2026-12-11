@@ -14,7 +14,7 @@ export default defineConfig({
   base: "./",
   build: {
     // Package data of the Python inspector; gitignored, rebuilt by the wheel build.
-    outDir: "../../src/hyperloom/inspector/static/modern",
+    outDir: "../../src/hyperloom_multibranch/inspector/static/modern",
     emptyOutDir: true,
     target: "es2022",
     sourcemap: false,
