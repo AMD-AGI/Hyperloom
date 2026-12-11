@@ -11,8 +11,8 @@ import shlex
 from collections.abc import Mapping
 from typing import Any
 
-from hyperloom.common.env_safety import redact_secret_values, valid_env_key
-from hyperloom_common.credential_names import CONTROL_PLANE_CREDENTIAL_ENV_NAMES, is_credential_env_name
+from hyperloom.common.env_safety import is_declared_credential, redact_secret_values, valid_env_key
+from hyperloom_common.credential_names import CONTROL_PLANE_CREDENTIAL_ENV_NAMES
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from inference_suite.argv import reserialize_json_blobs
 
@@ -51,6 +51,7 @@ PUBLISH_ENV_PREFIX_ALLOWLIST: tuple[str, ...] = (
     "FLASH_ATTENTION_",
     "HIP_",
     "HIPBLASLT_",
+    "HIPDNN_",
     "HSA_",
     "MIOPEN_",
     "NCCL_",
@@ -123,7 +124,7 @@ def _redact_embedded_paths(value: str) -> str:
 
 def _is_publish_env_key(value: str) -> bool:
     upper = str(value or "").strip().upper()
-    if not valid_env_key(upper) or is_credential_env_name(upper) or upper in GPU_MASK_ENV_NAMES:
+    if not valid_env_key(upper) or upper in GPU_MASK_ENV_NAMES:
         return False
     return upper in PUBLISH_ENV_EXACT_ALLOWLIST or any(
         upper.startswith(prefix) for prefix in PUBLISH_ENV_PREFIX_ALLOWLIST
@@ -133,17 +134,15 @@ def _is_publish_env_key(value: str) -> bool:
 def sanitize_publish_env_mapping(
     envs: Mapping[str, object] | None,
 ) -> dict[str, str]:
-    """Return only reviewed, secret-free, host-independent replay envs."""
+    """Return only reviewed, secret-free, host-independent replay envs. The recipe declared them, so a credential is
+    what :func:`~hyperloom.common.env_safety.is_declared_credential` knows, not a guess at the name."""
     safe: dict[str, str] = {}
     for raw_name, raw_value in (envs or {}).items():
         name = str(raw_name or "").strip()
         if not _is_publish_env_key(name):
             continue
         value = os.fspath(raw_value) if isinstance(raw_value, os.PathLike) else str(raw_value)
-        if _is_absolute_path_text(value):
-            continue
-        redacted = redact_secret_values(value)
-        if redacted != value:
+        if _is_absolute_path_text(value) or is_declared_credential(name, value):
             continue
         safe[name] = _redact_embedded_paths(value)
     return safe
