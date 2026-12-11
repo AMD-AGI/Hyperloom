@@ -10,31 +10,22 @@ import json
 import logging
 import math
 import os
-import shutil
-import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
 from hyperloom.common.model_paths import resolve_serving_model_path
-from hyperloom.frameworks.framework_paths import (
-    OPERATOR_SCRIPTS_DIR_ENV,
-    benchmark_script_in,
-    framework_root_env_names,
-)
 from hyperloom.frameworks.framework_registry import is_scriptable, is_supported, model_name_env
 from hyperloom.frameworks.framework_registry import names as framework_names
-from hyperloom.common.workspace import ENV_USER_DATA_PATH, workspace_root
 from hyperloom.common.perf_metric import DATASET_PATH_ENV, add_latency_budget_argument
 from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
-from hyperloom_common.credential_names import is_credential_env_name
-from hyperloom_common.fs_utils import lies_within
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_EP, DEFAULT_ISL, DEFAULT_OSL
 from hyperloom.common.concurrencies import parse_concurrencies
 from hyperloom.launch.context_length import resolve_run_max_model_len
 from hyperloom_multibranch.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.enablement.settings import EnablementSettings
+from hyperloom_multibranch.operator_options import OPERATOR_OPTIONS, operator_script
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
 from hyperloom_multibranch.run_defaults import (
     SCRIPTABLE_CONC,
@@ -58,7 +49,6 @@ from hyperloom_multibranch.scheduling.settings import (
     SHARE_MINUTES,
     InferenceXShape,
     KernelOptimizer,
-    OperatorScript,
     PlaybookMode,
     RunSettings,
     ScriptableShape,
@@ -67,7 +57,7 @@ from hyperloom_multibranch.scheduling.settings import (
 )
 from hyperloom_multibranch.specialist.component_agent import AgentRefused, dossier_lacks, read_launch
 from inference_suite import UserFileError, parse_inferencex_commit, parse_user_file
-from inference_suite.contracts import BaseLaunchError, ConfigError, ScriptableWorkload
+from inference_suite.contracts import BaseLaunchError
 
 log = logging.getLogger(__name__)
 
@@ -175,7 +165,7 @@ def _add_enablement_options(enablement: argparse.ArgumentParser) -> None:
     enablement.add_argument(
         "--out",
         type=Path,
-        metavar="DIR",
+        metavar=DIR_METAVAR,
         help=(
             "Where the run is left: DIR/handover holds verdict.json and, for an enabled combo, base_launch.json and"
             " patches/; the rest of DIR is the run's working files. Default a new directory under the workspace's"
@@ -647,7 +637,7 @@ def _add_agent_review_options(run: argparse.ArgumentParser) -> None:
         dest="agent_dossier",
         type=Path,
         default=None,
-        metavar="DIR",
+        metavar=DIR_METAVAR,
         help=(
             "The dossier the reviewed --agent-directions map was made with, a directory with the component agent's"
             " dossier index: every component agent's branch gets it in its checkout, as it would a dossier pass's"
@@ -695,10 +685,6 @@ def _ships_script(framework: str) -> bool:
     return is_supported(framework) and model_name_env(framework) is not None
 
 
-#: The options that name the operator's own script, which a scriptable workload of ``custom`` runs, by argparse name.
-OPERATOR_OPTIONS = ("framework_path", "benchmark_scripts_dir", "extra_env")
-
-
 def _scriptable_errors(args: argparse.Namespace) -> list[str]:
     """What a scriptable workload's options say wrong, or any other's that only a scriptable one takes: its script
     makes one image at a time and launches no server, so it takes no launch file."""
@@ -742,12 +728,12 @@ def _script_errors(args: argparse.Namespace, operator_given: list[str]) -> tuple
 
 def _scriptable_shape(args: argparse.Namespace, machine: ThisMachine | None) -> ScriptableShape | None:
     """What a scriptable workload's script is asked for, ``None`` for any other workload; raises ValueError for the
-    operator's own script (:func:`_operator_script`) where the session does not measure on this machine's cards
-    (``machine`` ``None``), which alone read the operator's files."""
+    operator's own script (:func:`~hyperloom_multibranch.operator_options.operator_script`) where the session does
+    not measure on this machine's cards (``machine`` ``None``), which alone read the operator's files."""
 
     if WorkloadKind(args.workload) is not WorkloadKind.SCRIPTABLE:
         return None
-    operator = _operator_script(args)
+    operator = operator_script(args)
     if operator is not None and machine is None:
         raise ValueError(
             f"--framework {args.framework} runs the operator's script and checkout, which only a session measured on"
@@ -756,81 +742,6 @@ def _scriptable_shape(args: argparse.Namespace, machine: ThisMachine | None) -> 
     return ScriptableShape(
         model_name=args.xdit_model_name or "", latency_budget_ms=args.max_latency_ms or 0.0, operator=operator
     )
-
-
-def _operator_script(args: argparse.Namespace) -> OperatorScript | None:
-    """The operator's script a scriptable workload of ``custom`` runs, ``None`` for any other workload; raises
-    ValueError when a directory is none, the scripts directory, the session's workspace or the Python environment
-    lies in the checkout (a test reads the scripts directory, and writes its copy of the checkout below the workspace,
-    where the checkout itself is unreadable and the copy holds no environment), the scripts directory holds no script
-    for the GPU type, or a pin is refused (:func:`_extra_env`)."""
-
-    if args.framework_path is None:
-        return None
-    framework_path = _directory("--framework-path", args.framework_path)
-    scripts_dir = _directory("--benchmark-scripts-dir", args.benchmark_scripts_dir)
-    if scripts_dir.is_relative_to(framework_path):
-        raise ValueError(
-            f"--benchmark-scripts-dir {scripts_dir} lies in the --framework-path checkout {framework_path}: keep the"
-            " benchmark scripts outside the framework checkout"
-        )
-    if (workspace := workspace_root().resolve()).is_relative_to(framework_path):
-        raise ValueError(
-            f"the sessions' workspace {workspace} ({ENV_USER_DATA_PATH}) lies in the --framework-path checkout"
-            f" {framework_path}: keep the session directory outside the framework checkout"
-        )
-    if python := _python_in(framework_path):
-        raise ValueError(
-            f"the Python environment {python} lies in the --framework-path checkout {framework_path}: a test runs a"
-            " copy of the checkout, which holds no environment; keep the environment outside the framework checkout"
-        )
-    if benchmark_script_in(scripts_dir, args.framework, args.gpu_type) is None:
-        raise ValueError(
-            f"--benchmark-scripts-dir {scripts_dir} holds no {args.framework}_{args.gpu_type}.sh and not exactly one .sh"
-        )
-    return OperatorScript(str(framework_path), str(scripts_dir), _extra_env(args.extra_env or [], args.framework))
-
-
-def _python_in(checkout: Path) -> str | None:
-    """The Python this session runs in or its script finds first on ``PATH`` when it lies in ``checkout``, by either
-    of its names: a virtual environment in the checkout activated by ``PATH``."""
-
-    found = (sys.prefix, shutil.which("python3"), shutil.which("python"))
-    return next((python for python in found if python and lies_within(python, checkout)), None)
-
-
-def _directory(option: str, path: Path) -> Path:
-    resolved = path.expanduser().resolve()
-    if not resolved.is_dir():
-        raise ValueError(f"{option} {path} is no directory")
-    return resolved
-
-
-def _extra_env(items: list[str], framework: str) -> tuple[tuple[str, str], ...]:
-    """The ``NAME=VALUE`` pins, in order, each value as given: a link's name may matter to the script (a hub snapshot's
-    file), so a path is resolved only to decide where it lies. Raises ValueError for one that is no such pair, or that
-    names what its script may not be given
-    (:class:`~inference_suite.contracts.ScriptableWorkload`: a name the round sets, or one that reads as an acceptance
-    threshold), what the measurement fixes, what the options name, or a credential."""
-
-    from hyperloom.measure.surface import measurement_envs
-
-    pins: dict[str, str] = {}
-    for item in items:
-        name, separator, value = item.partition("=")
-        if not separator or name in pins:
-            raise ValueError(f"--extra-env {item!r} is not NAME=VALUE with a NAME of its own")
-        pins[name] = value
-    try:
-        ScriptableWorkload(params=pins)
-    except ConfigError as exc:
-        raise ValueError(f"--extra-env: {exc}") from exc
-    owned = {*framework_root_env_names(framework), OPERATOR_SCRIPTS_DIR_ENV}
-    if refused := [*measurement_envs(pins), *sorted(owned & set(pins))]:
-        raise ValueError(f"--extra-env sets {', '.join(refused)}, which the measurement or the options own")
-    if credentials := [name for name in pins if is_credential_env_name(name)]:
-        raise ValueError(f"--extra-env sets {', '.join(credentials)}, a credential, which the session would record")
-    return tuple(pins.items())
 
 
 def _workload_shape(args: argparse.Namespace) -> InferenceXShape | None:
