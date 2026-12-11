@@ -61,7 +61,7 @@ from hyperloom_common.cpu_list import cpu_list, runnable_cpus
 
 import hyperloom
 from hyperloom.common.agent_isolation import BwrapIsolation, NoIsolation, bwrap_isolation
-from hyperloom.common.confinement import Confinement, credential_paths, toolchain_paths
+from hyperloom.common.confinement import Confinement, credential_paths, is_credential_location, toolchain_paths
 from hyperloom.common.id_map import unmapped_ids
 from hyperloom.measure import fsafe
 from hyperloom.measure.compile import BlobStore
@@ -314,8 +314,12 @@ def compile_policy(work: Path, child: ChildInterpreter, laid: LaidTree, environ:
 
     Raises:
         BwrapPolicyError: A path the compile reads is reached through ``work``, which the compile writes (one named
-            below ``work`` that a link there points elsewhere is such a path).
+            below ``work`` that a link there points elsewhere is such a path), or a directory the recipe names is a
+            credential location itself (a home, ``~/.ssh``), which no mask could hide.
     """
+    logins = [path for path in laid.recipe.reads if is_credential_location(path, environ)]
+    if logins:
+        raise BwrapPolicyError([f"{path} is a credential location, which its bind would show whole" for path in logins])
     writable = (work,)
     readable = (
         *toolchain_paths(environ, child.python, writable=writable),
