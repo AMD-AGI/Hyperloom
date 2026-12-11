@@ -321,7 +321,7 @@ class TestRegistryOwnsPerFrameworkAssets:
         monkeypatch.setenv("FRAMEWORK", framework)
         config = _default_config(kind)
         assert config.name == f"{kind}_{framework}.yaml"
-        assert config.is_file() is (kind == "baseline" or fr.torch_profiled(framework))
+        assert config.is_file() is (kind == "baseline" or fr.is_profiled(framework))
 
     @pytest.mark.parametrize("kind", ["baseline", "profile"])
     def test_unset_framework_has_no_config(self, monkeypatch, kind):
