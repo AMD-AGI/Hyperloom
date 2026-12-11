@@ -36,6 +36,7 @@ __all__ = [
     "current_boot_id",
     "orphaned_power_records",
     "read_resident_vram_mb",
+    "restore_command_lines",
     "restore_gpu_power_settings",
 ]
 
@@ -108,6 +109,12 @@ def restore_gpu_power_settings(originals: Mapping[int, Mapping[str, Any]]) -> li
         except AmdSmiError as exc:
             problems.append(str(exc))
     return problems
+
+
+def restore_command_lines(originals: Mapping[int, Mapping[str, Any]]) -> list[str]:
+    """The ``amd-smi set`` command lines :func:`restore_gpu_power_settings` runs for ``originals``, for an operator to
+    run by hand when the session that recorded them could not."""
+    return [" ".join(("amd-smi", *args)) for args in _set_commands(originals)]
 
 
 def apply_gpu_power_settings(settings: Mapping[int, Mapping[str, Any]]) -> None:
