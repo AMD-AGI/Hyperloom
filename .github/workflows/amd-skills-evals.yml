@@ -15,7 +15,7 @@ name: AMD Skills Checks
 # ``paths`` covers the skill's parent directory, so a rename still triggers:
 # git reports both the old and the new path as changed.
 #
-# Nothing outside that directory is read: skillscope is pinned below, and the
+# Nothing outside that directory is read: skillgauge is pinned below, and the
 # skill links to nothing beyond itself. A relative link out would have to be
 # listed here too, since structural resolves those and a missing target fails
 # the run.
@@ -60,7 +60,7 @@ jobs:
   structural:
     name: AMD Skills Checks
     # Pinned to the version amd/skills grades this skill with.
-    uses: amd/skillscope/.github/workflows/reusable.yml@v0.2.0
+    uses: amd/skillgauge/.github/workflows/reusable.yml@v0.2.0
     with:
       skills: examples/skills/hyperloom-workload-optimizer
       # Each step can be set to `required`, `optional`, or `off`. The two paid
@@ -85,7 +85,7 @@ jobs:
     env:
       ANTHROPIC_API_KEY: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY }}
       ANTHROPIC_BASE_URL: ${{ vars.PR_REVIEW_ANTHROPIC_BASE_URL }}
-      # skillscope pins automated runs to the `opus` alias and takes no
+      # skillgauge pins automated runs to the `opus` alias and takes no
       # override, so the alias is what has to point at a model the proxy
       # serves. The claude CLI resolves it from this variable.
       ANTHROPIC_DEFAULT_OPUS_MODEL: ${{ vars.PR_REVIEW_MODEL }}
@@ -97,7 +97,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Run the routing eval
-        uses: amd/skillscope@v0.2.0
+        uses: amd/skillgauge@v0.2.0
         with:
           command: routing
           skills: examples/skills/hyperloom-workload-optimizer
