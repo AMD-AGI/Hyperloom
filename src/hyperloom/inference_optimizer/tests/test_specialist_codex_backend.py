@@ -1030,7 +1030,7 @@ def test_codex_mcp_config_is_translated_without_credentials_in_config(tmp_path: 
         },
     )
 
-    lines, additions = agent_cli_config._codex_mcp_config(
+    lines, additions = agent_cli_config.codex_mcp_config(
         mcp_path,
         source={"SOURCE_MCP_TOKEN": mcp_secret},
         child_env={},
@@ -1074,7 +1074,7 @@ def test_codex_mcp_env_rejects_control_and_provider_collisions(tmp_path: Path, c
     )
 
     with pytest.raises(SpecialistAgentUnavailableError) as refused:
-        agent_cli_config._codex_mcp_config(mcp_path, source={}, child_env={}, protected_env_names=frozenset())
+        agent_cli_config.codex_mcp_config(mcp_path, source={}, child_env={}, protected_env_names=frozenset())
 
     assert collision_key in str(refused.value)
     assert "reserved" in str(refused.value)
