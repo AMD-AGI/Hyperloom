@@ -11,13 +11,113 @@ Arranges campaigns into a workflow.
   - the record of a workflow's run, so that it can be stopped and carried on.
 - **What does not:** anything inside one campaign. That is the engine's.
 
+## Status
+
+The runner is built: it starts jobs, keeps the record of a run and carries on after a stop. It runs on fake nodes
+in the tests. The description of a workflow and every decision about the work belong to a planner, and no planner
+is in this package yet. The merge across campaigns is not built.
+
+## The parts
+
+| File | What it is |
+| --- | --- |
+| `planner.py` | what a planner is, and how the runner finds one |
+| `steps.py` | the steps of a run: `init`, `gate`, `plan`, `job`, `book`, `status` |
+| `driver.py` | the built-in driver: it runs the steps in their order, in one process |
+| `__main__.py` | `python -m hyperloom.workflow run`, `status`, `go` |
+| `snakemake/` | the same steps as Snakemake rules: a second driver, for people who run Snakemake |
+
+## A runner and a planner
+
+- **The runner decides nothing about the work.** It knows blocks, jobs, nodes and files.
+- **A planner knows what the work is.** It reads the spec, says which jobs a block has and what command each
+  runs, reads what a job left, books it, and says how far the whole run is. `planner.py` lists the functions.
+- **A planner is named** by `--planner` or by `HYPERLOOM_WORKFLOW_PLANNER`: a module name, or the path of a
+  `.py` file.
+
+## A run
+
+A workflow is a list of blocks. A block's jobs are known only when the block before it is booked, so a block is
+three steps.
+
+```
+state0 -> [gate] -> plan 0 -> job, job, ... -> book 0 -> [gate] -> plan 1 -> ... -> book N-1
+```
+
+```bash
+python -m hyperloom.workflow run    flow.yaml        # drive it; start it again to carry on
+python -m hyperloom.workflow status flow.yaml        # how far it is, and what runs now
+python -m hyperloom.workflow go     flow.yaml 2 "alice: round 1 looks right"
+```
+
+| `run` exits | Meaning |
+| --- | --- |
+| 0 | the workflow is done |
+| 2 | a block that has started was changed in the spec, or removed |
+| 3 | it waits for a go-ahead: the message names the file to write, and `go` writes it |
+| 4 | another driver holds the workdir |
+
+## What a run leaves
+
+Under the spec's workdir:
+
+| Path | What it holds |
+| --- | --- |
+| `state0.json`, `blocks/<k>/state_after.json` | the state before the first block, and after each one |
+| `blocks/<k>/plan.json`, `plan.pinned.json` | a block's jobs; the pinned copy is written once |
+| a job's folder, with `started.json` and `rc` | the launch record, written before the launch, and the job's exit code |
+| `done/<job id>.json` | what a job left, once it ended |
+| `nodes/<node>.claim` | which job holds a node |
+| `go/round<r>`, `gates/` | a round's go-ahead, and the record that it was seen |
+| `driver.lock` | held by the one driver of this workdir |
+
+## What the runner holds to
+
+- **A job is launched at most once,** however often a driver runs its step. The pinned plan, the launch record
+  and the node's claim are files no driver owns.
+- **A job outlives its driver.** It runs in a session of its own; its step only waits for its `rc`.
+- **One job a node.** A job that closes another runs on that job's node, before any other job can take it.
+- **A killed driver is carried on:** a booked block is not run again, a planned block keeps its plan, and a
+  started job is waited for.
+- **A job past its bound is stopped** and booked failed. A job the runner ended itself teaches the planner
+  nothing.
+- **A round can wait for a person** (`go_ahead: true` in the spec).
+
+## What the runner reads of a spec and a state
+
+A planner defines both. The runner reads these keys, and no others.
+
+| Of | Keys |
+| --- | --- |
+| The spec | `_workdir`, `_flow` (each block's `id`, `block`, `round`), `nodes`, `launch`, `launch_by_node`, `measure.job_hours`, `until`, `name`; and its own two, `go_ahead` and `reattach` |
+| A job | `id` (it starts with `s<block number>-`), `kind`, `node`, `of` (the job it closes), `after: prepare` |
+| The state | `step`, `log`, `jobs`, `candidate`, `ended_early` |
+| A status | `beaten_or_on_par`, `of` |
+
+## With Snakemake
+
+```bash
+export HYPERLOOM_WORKFLOW_PLANNER=<planner>
+bash hyperloom/workflow/snakemake/flow.sh run    flow.yaml
+bash hyperloom/workflow/snakemake/flow.sh status flow.yaml
+bash hyperloom/workflow/snakemake/flow.sh go     flow.yaml 2 "alice: round 1 looks right"
+```
+
+It needs Snakemake 9 on `PATH`. The rules run the same steps on the same files, so a run started by one driver
+can be carried on by the other.
+
+| A workflow needs | Snakemake | The steps |
+| --- | --- | --- |
+| the next block's jobs chosen from results | a checkpoint a block | nothing more |
+| a job that ended is never run again | it runs a step again when it did not see it end, and removes that step's output first | the pinned plan, the launch record, the claim |
+| a job that outlives the driver | a step is the driver's child | the job runs in a session of its own |
+| one job a node | its resources count jobs; they do not name nodes | the claim files |
+| a go-ahead | none | a step that fails until a file is there; `flow.sh` turns it into exit 3 and a message |
+| a resume after a kill | needs `--unlock` and `--rerun-incomplete` | `flow.sh` passes both, behind the driver's lock |
+
 ## Where to read first
 
 | In | What is there |
 | --- | --- |
 | `hyperloom-1.0/src/hyperloom_multibranch/` | 1.x's session of several branches: its queue, its rule gate and its integrator are the nearest things to a workflow's runner and its merge |
 | `hyperloom-1.0/src/hyperloom/` | the `conc-sweep` command: a sweep over operating points is a workflow step |
-
-## Status
-
-Empty. Nothing is built.

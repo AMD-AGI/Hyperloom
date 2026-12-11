@@ -1,0 +1,322 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""The workflow's runner (``hyperloom/workflow``): its steps and its built-in driver, on fake nodes.
+
+The planner is a stand-in (``workflow_standin.py``), so these tests hold the runner alone to what it promises: a
+job is launched once, one job a node, a block's plan is pinned, a round waits for its go-ahead, a job past its
+bound is stopped, and a killed driver is carried on. A job on a fake node is a local process
+(``workflow_fake_job.py``), started by the spec's launch line as a real job would be.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import types
+from pathlib import Path
+
+import pytest
+
+from hyperloom.workflow import __main__ as command
+from hyperloom.workflow import driver, planner, steps
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+STANDIN = str(HERE / "workflow_standin.py")
+FAKE = HERE / "workflow_fake_job.py"
+POLL = 0.02
+
+
+def _spec(tmp_path: Path, flow: list[dict], sleep: float = 0.0, extra: str = "", **over) -> Path:
+    shared = tmp_path / "runs" / "fake"
+    job = f"{sys.executable} {FAKE} --out {{out}} --point={{point}} --shared {shared} --sleep {sleep}{extra}"
+    spec = {
+        "name": "demo",
+        "nodes": ["n0", "n1", "n2"],
+        "workdir": "runs",
+        "launch": "export FAKE_NODE={node}; {command}",
+        "commands": {kind: f"{job} --kind {kind}" for kind in ("work", "close", "prepare")},
+        "flow": flow,
+        **over,
+    }
+    path = tmp_path / "flow.json"
+    path.write_text(json.dumps(spec))
+    return path
+
+
+def _flow(path: Path) -> steps.Flow:
+    return steps.load(path, STANDIN)
+
+
+def _run(path: Path) -> int:
+    return driver.run(_flow(path), POLL)
+
+
+def _state(path: Path) -> dict:
+    return steps.latest_state(_flow(path))[1]
+
+
+def _launches(tmp_path: Path) -> list[str]:
+    f = tmp_path / "runs" / "fake" / "launches.log"
+    return [x.split()[0] for x in f.read_text().splitlines()] if f.is_file() else []
+
+
+def _claims(tmp_path: Path) -> list[Path]:
+    return list((tmp_path / "runs" / "nodes").glob("*.claim"))
+
+
+WORK = [{"id": "a", "block": "work", "points": ["p1", "p2", "p3", "p4"]}]
+
+
+def test_a_workflow_runs_to_its_end_with_each_job_launched_once_and_one_job_a_node(tmp_path, capsys):
+    spec = _spec(
+        tmp_path,
+        [
+            {"id": "a", "block": "work", "points": ["p1", "p2", "p3", "p4"], "close": True},
+            {"id": "m", "block": "merge", "points": ["p1", "p2"]},
+            {"id": "b", "block": "work", "points": ["p1", "p2"], "round": 2},
+        ],
+        sleep=0.05,
+    )
+    assert _run(spec) == 0
+    state = _state(spec)
+    assert len(state["jobs"]) == 13 and all(j["state"] == "ended" for j in state["jobs"])
+    launched = _launches(tmp_path)
+    assert len(launched) == len(set(launched)) == 13  # each job once
+    assert not (tmp_path / "runs" / "fake" / "violations.log").exists()  # one job a node
+    by = {j["id"]: j for j in state["jobs"]}
+    closes = [j for j in state["jobs"] if j["kind"] == "close"]
+    assert len(closes) == 4 and all(c["ran_on"] == by[c["of"]]["ran_on"] for c in closes)
+    assert state["tree"] == "merged" and state["learned"] == ["a", "m", "b"] and state["step"] == 3
+    assert len(state["readings"]) == 12  # every job but the prepare left a value
+    assert all(by[j["id"]]["result"]["saw_note"] for j in state["jobs"] if j["kind"] == "work")
+    assert [p.name for p in sorted((tmp_path / "runs").glob("notes-*.md"))] == ["notes-0.md", "notes-1.md", "notes-2.md"]
+    assert not _claims(tmp_path)
+    assert _run(spec) == 0 and len(_launches(tmp_path)) == 13  # run again: nothing is left to do
+    assert steps.status(_flow(spec)) == 0
+    assert "demo: 0/4 points done" in capsys.readouterr().out
+
+
+def test_a_round_waits_for_its_go_ahead(tmp_path, capsys):
+    spec = _spec(tmp_path, [*WORK, {"id": "b", "block": "work", "points": ["p1"], "round": 2}], go_ahead=True)
+    assert _run(spec) == steps.EXIT_WAITING
+    assert "Round 2 waits for a go-ahead" in (tmp_path / "runs" / "WAITING").read_text()
+    assert len(_launches(tmp_path)) == 4
+    assert _run(spec) == steps.EXIT_WAITING and len(_launches(tmp_path)) == 4  # asked again: nothing runs
+    assert steps.status(_flow(spec)) == 0 and "Round 2 waits" in capsys.readouterr().out
+    assert command.main(["go", str(spec), "--planner", STANDIN, "2", "alice:", "round", "1", "read"]) == 0
+    assert _run(spec) == 0
+    assert any("round 2: go-ahead:" in x and "alice: round 1 read" in x for x in _state(spec)["log"])
+    assert not (tmp_path / "runs" / "WAITING").exists() and len(_launches(tmp_path)) == 5
+
+
+def test_a_job_is_launched_once_however_often_its_step_runs(tmp_path):
+    spec = _spec(tmp_path, WORK)
+    flow = _flow(spec)
+    steps.init(flow, steps.state_before(flow, 0))
+    steps.plan(flow, 0, steps.plan_file(flow, 0))
+    jid = steps.read(steps.plan_file(flow, 0))["jobs"][0]["id"]
+    out = steps.done_file(flow, jid)
+    assert steps.job(flow, jid, out, POLL) == 0
+    first = out.read_text()
+    out.unlink()  # as a driver removes the output of a step it runs again
+    assert steps.job(flow, jid, out, POLL) == 0
+    assert _launches(tmp_path) == [jid]
+    assert json.loads(out.read_text())["result"] == json.loads(first)["result"]
+    assert not _claims(tmp_path)  # its node is free again
+
+
+def test_a_block_s_plan_is_pinned_and_a_started_block_the_spec_changed_is_refused(tmp_path, capsys):
+    spec = _spec(tmp_path, WORK)
+    flow = _flow(spec)
+    w = flow.workdir
+    steps.init(flow, steps.state_before(flow, 0))
+    assert steps.plan(flow, 0, w / "a.json") == 0
+    assert steps.plan(flow, 0, w / "b.json") == 0
+    assert steps.read(w / "a.json") == steps.read(w / "b.json")  # the same plan, its time included
+    spec.write_text(spec.read_text().replace('"p4"', '"p5"'))
+    assert steps.plan(_flow(spec), 0, w / "c.json") == steps.EXIT_CHANGED
+    assert "has started, and the spec changed it" in capsys.readouterr().err
+    assert _run(spec) == steps.EXIT_CHANGED and _launches(tmp_path) == []  # the driver refuses it before any step
+    assert "has started, and the spec changed it" in capsys.readouterr().err
+
+
+def test_a_started_block_that_the_spec_no_longer_has_is_refused(tmp_path, capsys):
+    spec = _spec(tmp_path, [*WORK, {"id": "b", "block": "work", "points": ["p1"]}])
+    assert _run(spec) == 0
+    doc = json.loads(spec.read_text())
+    doc["flow"] = doc["flow"][:1]
+    spec.write_text(json.dumps(doc))
+    assert _run(spec) == steps.EXIT_CHANGED
+    assert "the spec no longer has it" in capsys.readouterr().err
+
+
+def test_a_closing_job_fails_with_the_job_it_closes_and_is_not_launched(tmp_path):
+    spec = _spec(tmp_path, [{"id": "a", "block": "work", "points": ["p1"], "close": True}], extra=" --fail p1")
+    assert _run(spec) == 0
+    by = {j["kind"]: j for j in _state(spec)["jobs"]}
+    assert by["work"]["state"] == "failed" and by["close"]["state"] == "failed"
+    assert "the job it closes" in by["close"]["result"]["why"]
+    assert _launches(tmp_path) == [by["work"]["id"]]
+    assert _state(spec)["readings"] == [] and not _claims(tmp_path)
+
+
+def test_a_job_past_its_bound_is_stopped_and_booked_failed(tmp_path):
+    spec = _spec(tmp_path, WORK, sleep=5.0, measure={"job_hours": {"work": 0.00005}})
+    began = time.time()
+    assert _run(spec) == 0
+    assert time.time() - began < 5.0  # no job ran to its own end
+    state = _state(spec)
+    assert len(state["jobs"]) == 4 and all(j["state"] == "failed" and j["result"]["rc"] == 124 for j in state["jobs"])
+    assert all("over its bound" in j["result"]["why"] for j in state["jobs"])
+    assert state["readings"] == [] and not _claims(tmp_path)
+    deadline = time.time() + 5.0  # the stopped jobs are gone: each fake node is free again
+    while list((tmp_path / "runs" / "fake").glob("*.busy")) and time.time() < deadline:
+        time.sleep(0.05)
+    assert not list((tmp_path / "runs" / "fake").glob("*.busy"))
+
+
+@pytest.mark.parametrize("reattach", [True, False])
+def test_a_launch_process_that_dies_is_run_again_only_when_the_spec_says_it_can(tmp_path, reattach):
+    """A launch line that dies the first time it runs, before the job's command: with ``reattach`` it is run again
+    and the job is read; without, the job is booked failed with the launch's exit code."""
+    flag = tmp_path / "died-once"
+    launch = f"export FAKE_NODE={{node}}; if [ ! -e {flag} ]; then touch {flag}; exit 7; fi; {{command}}"
+    spec = _spec(tmp_path, WORK, launch=launch, reattach=reattach, nodes=["n0"])
+    assert _run(spec) == 0
+    jobs = _state(spec)["jobs"]
+    if reattach:
+        assert all(j["state"] == "ended" for j in jobs) and len(_state(spec)["readings"]) == 4
+        records = [json.loads(p.read_text()) for p in (tmp_path / "runs" / "run").glob("s0-*/started.json")]
+        assert sum(int(r.get("reattached", 0)) for r in records) == 1
+    else:
+        first = next(j for j in jobs if j["result"].get("rc") != 0)
+        assert first["state"] == "failed" and first["result"]["rc"] == 7
+        assert sum(j["state"] == "ended" for j in jobs) == 3
+
+
+def test_a_closing_job_takes_its_job_s_node_before_another_job_can(tmp_path):
+    """Two jobs with a closing job each, and one node: each closing job runs right after its job, before the other
+    job changes what is on the node."""
+    spec = _spec(tmp_path, [{"id": "a", "block": "work", "points": ["p1", "p2"], "close": True}], nodes=["n0"])
+    assert _run(spec) == 0
+    jobs = {j["id"]: j for j in _state(spec)["jobs"]}
+    kinds = [(jobs[j]["kind"], jobs[j]["point"]) for j in _launches(tmp_path)]
+    assert len(kinds) == 4 and kinds[0][0] == "work" and kinds[1] == ("close", kinds[0][1])
+    assert kinds[2][0] == "work" and kinds[3] == ("close", kinds[2][1])
+    assert all(j["state"] == "ended" for j in jobs.values()) and not _claims(tmp_path)
+
+
+def test_a_job_whose_plan_names_a_node_runs_there(tmp_path):
+    spec = _spec(tmp_path, [{"id": "a", "block": "work", "points": ["p1", "p2", "p3"], "node": "n1"}], sleep=0.05)
+    assert _run(spec) == 0
+    assert [j["ran_on"] for j in _state(spec)["jobs"]] == ["n1", "n1", "n1"]
+    assert not (tmp_path / "runs" / "fake" / "violations.log").exists()
+
+
+def test_a_prepare_that_gives_no_tree_fails_the_jobs_after_it_and_launches_none(tmp_path):
+    spec = _spec(tmp_path, [{"id": "m", "block": "merge", "points": ["p1", "p2"]}], extra=" --no-tree")
+    assert _run(spec) == 0
+    state = _state(spec)
+    after = [j for j in state["jobs"] if j["kind"] == "work"]
+    assert len(after) == 2 and all(j["state"] == "failed" for j in after)
+    assert all(j["result"]["why"] == "the merge's prepare gave no tree" for j in after)
+    assert len(_launches(tmp_path)) == 1 and state["tree"] is None
+    assert any("merge m rejected" in x for x in state["log"])
+
+
+def test_a_workflow_ends_early_when_every_point_is_done(tmp_path):
+    spec = _spec(tmp_path, [*WORK, {"id": "b", "block": "work", "points": ["p1", "p2"]}], target=1.0)
+    assert _run(spec) == 0
+    state = _state(spec)
+    assert state["ended_early"] == "a" and len(state["jobs"]) == 4 and len(_launches(tmp_path)) == 4
+    assert steps.read(steps.plan_file(_flow(spec), 1))["jobs"] == []
+
+
+def test_a_killed_driver_is_carried_on_and_no_job_is_launched_twice(tmp_path):
+    points = ["p1", "p2", "p3", "p4", "p5", "p6"]
+    spec = _spec(tmp_path, [{"id": "a", "block": "work", "points": points}], sleep=1.0)
+    argv = [sys.executable, "-m", "hyperloom.workflow", "run", str(spec), "--planner", STANDIN, "--poll", "0.05"]
+    first = subprocess.Popen(argv, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        deadline = time.time() + 30.0
+        while len(_launches(tmp_path)) < 2 and time.time() < deadline:
+            time.sleep(0.05)
+        assert len(_launches(tmp_path)) >= 2, "the driver started no job"
+    finally:
+        first.send_signal(signal.SIGKILL)
+        first.wait()
+    assert first.returncode == -signal.SIGKILL
+    assert _run(spec) == 0  # a second driver, in the middle of the block
+    state = _state(spec)
+    launched = _launches(tmp_path)
+    assert sorted(launched) == sorted(j["id"] for j in state["jobs"]) and len(launched) == 6
+    assert all(j["state"] == "ended" for j in state["jobs"])
+    assert not (tmp_path / "runs" / "fake" / "violations.log").exists() and not _claims(tmp_path)
+
+
+def test_a_second_driver_on_one_workdir_is_refused(tmp_path, capsys):
+    spec = _spec(tmp_path, WORK)
+    (tmp_path / "runs").mkdir()
+    with open(tmp_path / "runs" / "driver.lock", "a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        assert _run(spec) == driver.EXIT_HELD
+    assert "another driver holds" in capsys.readouterr().err and _launches(tmp_path) == []
+    assert _run(spec) == 0
+
+
+def test_a_planner_is_named_and_checked(tmp_path, monkeypatch):
+    monkeypatch.delenv(planner.ENV, raising=False)
+    with pytest.raises(planner.NoPlanner, match="no planner: name one with --planner"):
+        planner.load(None)
+    with pytest.raises(planner.NoPlanner, match="json is no planner: it has no load_spec, new_state"):
+        planner.load("json")
+    with pytest.raises(planner.NoPlanner, match="does not load"):
+        planner.load(str(tmp_path / "missing.py"))
+    monkeypatch.setenv(planner.ENV, STANDIN)
+    module = planner.load(None)
+    assert all(callable(getattr(module, name)) for name in planner.REQUIRED)
+    assert planner.constant(module, "ENDED") == "ended" and planner.constant(module, "UNTIL")[0] == "all_beaten_or_on_par"
+
+
+def test_a_spec_without_blocks_is_refused(tmp_path):
+    spec = _spec(tmp_path, WORK)
+    bare = types.ModuleType("bare")
+    bare.load_spec = lambda path: {"name": "no blocks"}
+    with pytest.raises(SystemExit, match="needs a spec whose planner gives it blocks"):
+        steps.load(spec, bare)
+
+
+@pytest.mark.skipif(shutil.which("snakemake") is None, reason="snakemake is not installed")
+def test_the_snakemake_rules_drive_the_same_steps_to_the_same_end(tmp_path):
+    flow = [
+        {"id": "a", "block": "work", "points": ["p1", "p2", "p3", "p4"], "close": True},
+        {"id": "m", "block": "merge", "points": ["p1", "p2"]},
+        {"id": "b", "block": "work", "points": ["p1", "p2"], "round": 2},
+    ]
+    (tmp_path / "one").mkdir()
+    (tmp_path / "two").mkdir()
+    one, two = _spec(tmp_path / "one", flow), _spec(tmp_path / "two", flow)
+    assert _run(one) == 0
+    env = {**os.environ, "PYTHON": sys.executable, planner.ENV: STANDIN}
+    done = subprocess.run(
+        ["bash", str(ROOT / "hyperloom" / "workflow" / "snakemake" / "flow.sh"), "run", str(two), "0.05"],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    assert done.returncode == 0, done.stdout[-2000:]
+
+    def shape(state: dict) -> list:
+        return [(j["id"], j["kind"], j["point"], j["state"]) for j in state["jobs"]]
+
+    assert shape(_state(two)) == shape(_state(one)) and _state(two)["tree"] == "merged"
+    assert len(_launches(tmp_path / "two")) == 13
