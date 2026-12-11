@@ -25,6 +25,7 @@ _TOKEN_FORMATS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("bearer token", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}")),
     ("api key", re.compile(r"\b(?:ak|sk|pk)-(?:lf-)?[A-Za-z0-9_-]{6,}")),
     ("github token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9_]{3,}|github_pat_[A-Za-z0-9_]{10,})")),
+    ("hugging face token", re.compile(r"\bhf_[A-Za-z0-9]{30,}")),
     ("aws access key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b")),
     (
