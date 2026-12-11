@@ -19,7 +19,7 @@ from hyperloom.orchestrator.knowledge.recipe_kb_t0 import (
     T0AnchorRequest,
     run_t0_anchor,
 )
-from hyperloom.inference_optimizer.recipe_snapshot_constants import RecipeIdentity
+from hyperloom.recipe_kb.identity import RecipeIdentity
 from hyperloom.orchestrator.knowledge.recipe_kb import (
     RecipeUpsert,
     LocalRecipeStore,

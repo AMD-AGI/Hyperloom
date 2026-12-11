@@ -128,8 +128,6 @@ BENCHMARK_FILE = "benchmark.yaml"
 #: A claim's lease on the specialist tools: the runtime renews it every 10 minutes.
 CLAIM_TTL_SECONDS = 1800.0
 _RUNTIME_PACING = RuntimePacing(claim_ttl_seconds=CLAIM_TTL_SECONDS)
-#: Where a machine's render nodes are, one ``renderD*`` for every card a process there can open.
-RENDER_NODE_DIR = "/dev/dri"
 #: The switch the main flow and the measurement renderer read an AgentX workload from
 #: (``hyperloom.common.perf_metric.agentx_enabled``).
 AGENTX_ENV = "HYPERLOOM_AGENTX"
@@ -714,24 +712,12 @@ def _lend_dev_sandboxes(
     return leases
 
 
-def render_nodes() -> int:
-    """How many render nodes, ``renderD*`` in :data:`RENDER_NODE_DIR`, this machine holds: one for every card a
-    process here can open, so a container a device plugin gave some of a node's cards holds theirs alone."""
-
-    from pathlib import Path
-
-    try:
-        return sum(1 for node in Path(RENDER_NODE_DIR).iterdir() if node.name.startswith("renderD"))
-    except OSError:
-        return 0
-
-
 def machine_cards() -> tuple[int, ...]:
     """The cards of this machine the session may use: the absolute ids its visible-device masks leave it
-    (:func:`~hyperloom_common.visible_devices.effective_devices`), or, when none is set, as many as ``rocm-smi`` shows from card 0; none when neither shows any. Raises
-    :class:`PeersUnavailable` when ``rocm-smi`` shows more cards than this machine holds render nodes
-    (:func:`render_nodes`): in a container given some of a node's cards it shows them all, and a test leased one it
-    was not given could not open it.
+    (:func:`~hyperloom_common.visible_devices.effective_devices`), or, when none is set, as many from card 0 as the
+    kernel lists to this view (:func:`~hyperloom_common.visible_devices.detect_gpu_count`); none when it lists none. A
+    container given some of a node's cards is refused the others' topology nodes, so it counts its own alone, numbered
+    as the runtime numbers them.
 
     The ids are absolute because every sandbox's ``ROCR_VISIBLE_DEVICES`` is set to its leased cards in place of the
     mask this process runs under; a mask of device UUIDs names no id, so it leaves no card. The main flow resolves its
@@ -743,13 +729,7 @@ def machine_cards() -> tuple[int, ...]:
     devices = effective_devices(os.environ)
     if devices is not None:
         return tuple(parse_device_list(devices))
-    shown, nodes = detect_gpu_count(), render_nodes()
-    if shown > nodes:
-        raise PeersUnavailable(
-            f"rocm-smi shows {shown} cards, more than the {nodes} this machine can open (its render nodes,"
-            f" {RENDER_NODE_DIR}/renderD*): name the cards it was given in ROCR_VISIBLE_DEVICES"
-        )
-    return tuple(range(shown))
+    return tuple(range(detect_gpu_count()))
 
 
 def measurement_host(env: Mapping[str, str], backend: ToolboxBackend) -> MeasurementHost:
@@ -783,16 +763,12 @@ def staged_client() -> InferenceXCheckout:
 
 
 def machine_parallel_tests(tp: int) -> int:
-    """How many tests of ``tp`` cards the local toolbox runs at once on this machine's cards; raises ``ValueError``
-    when a test of ``tp`` cards does not fit on them, or its cards cannot be told (:func:`machine_cards`)."""
+    """How many tests of ``tp`` cards the local toolbox runs at once on this machine's cards (:func:`machine_cards`);
+    raises ``ValueError`` when a test of ``tp`` cards does not fit on them."""
 
     from hyperloom_multibranch.toolbox.local_hosted import max_parallel_tests
 
-    try:
-        cards = machine_cards()
-    except PeersUnavailable as exc:
-        raise ValueError(str(exc)) from exc
-    return max_parallel_tests(len(cards), tp)
+    return max_parallel_tests(len(machine_cards()), tp)
 
 
 def specialist_model(env: Mapping[str, str]) -> str:
@@ -873,7 +849,7 @@ def specialist_env(workload: Workload, backend: AgentBackend) -> dict[str, str]:
     (``backend.prompt_cache_ttl_env``) and the environment lacks on an InferenceX workload; on an AgentX one, whose
     test outlasts even an hour's cache, the CLI keeps its own default."""
 
-    from hyperloom.orchestrator.specialists.agent_runner import build_specialist_env
+    from hyperloom.agent_runtime.agent_cli_config import build_specialist_env
 
     env = dict(build_specialist_env())
     for name in backend.operator_env:
@@ -979,13 +955,13 @@ def specialist_readable(
     """What every specialist of the session at ``session`` reads besides its own trees: the reference directories the
     session copied in, the directory its workload's model is served from when that is one here, what the
     session's ``base`` launch names of its models for a server built from its checkout
-    (:func:`~hyperloom.orchestrator.specialists.model_dirs.launch_model_reads`), and the option inventory the session
+    (:func:`~hyperloom.agent_runtime.model_dirs.launch_model_reads`), and the option inventory the session
     laid in its toolbox directory, that file alone."""
 
     from pathlib import Path
 
     from hyperloom.measure.runner.native.server_options import inventory_path
-    from hyperloom.orchestrator.specialists.model_dirs import launch_model_reads
+    from hyperloom.agent_runtime.model_dirs import launch_model_reads
     from hyperloom_multibranch.scheduling.layout import SessionLayout
 
     model = resolve_serving_model_path(workload.model)
@@ -1172,7 +1148,6 @@ __all__ = [
     "InferenceXCheckout",
     "LocalCards",
     "MeasurementHost",
-    "RENDER_NODE_DIR",
     "SessionWiring",
     "MeasuredSession",
     "SpecialistSessions",
@@ -1187,7 +1162,6 @@ __all__ = [
     "measurement_host",
     "model_backed_sessions",
     "peers_on",
-    "render_nodes",
     "require_framework_package",
     "served_frameworks",
     "specialist_command",

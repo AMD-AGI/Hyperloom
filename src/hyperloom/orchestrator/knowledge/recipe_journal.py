@@ -16,7 +16,7 @@ from hyperloom.inference_optimizer.breakdown.recorder import close_out as _close
 from hyperloom.inference_optimizer.breakdown.recorder.framework_event import (
     ARM_CONFIG,
 )
-from hyperloom.inference_optimizer.recipe_snapshot_constants import RecipeIdentity, detect_framework_version
+from hyperloom.recipe_kb.identity import RecipeIdentity, detect_framework_version
 from hyperloom.inference_optimizer.session.optimization_journal import (
     OUTCOME_KEEP,
     OUTCOME_REVERT,
@@ -804,7 +804,10 @@ class RecipeJournalCollaborator(CoordinatorCollaborator):
         state = self.shared_state
         session_id = str(state.recipe_kb_session_id or state.session_id or self.session_dir.name)
         canonical_id = ""
-        from ..knowledge.remote_recipe import KBStoreError, RemoteRecipeClient, write_final_remote_recipe
+        from hyperloom.recipe_kb.client import RemoteRecipeClient
+        from hyperloom_common.kb_store import KBStoreError
+
+        from ..knowledge.remote_recipe import write_final_remote_recipe
 
         try:
             canonical_id = self.workload_canonical_id()
@@ -910,7 +913,7 @@ class RecipeJournalCollaborator(CoordinatorCollaborator):
 
     def _kb_hardware_slug(self) -> str:
         """Topology-aware hardware dimension for the recipe ``canonical_id``."""
-        from hyperloom.inference_optimizer.recipe_snapshot_constants import kb_hardware_slug, resolve_kb_topology
+        from hyperloom.recipe_kb.identity import kb_hardware_slug, resolve_kb_topology
 
         ss = self.shared_state
         return kb_hardware_slug(ss.gpu_type or "unknown_gpu", resolve_kb_topology(session_ep=ss.ep))

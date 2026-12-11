@@ -176,7 +176,7 @@ command -v claude >/dev/null 2>&1 || die "the layer has no claude CLI ($layer/bi
 ca="$layer/ca.pem"
 if [ -f "$ca" ]; then
   system=""
-  for f in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem; do
+  for f in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/ca-bundle.pem /etc/ssl/cert.pem; do
     if [ -f "$f" ]; then
       system="$f"
       break

@@ -28,9 +28,9 @@ from typing import Any
 from hyperloom_common.jsonio import read_jsonl
 from hyperloom.contracts.recipe import RecipeError
 from hyperloom.measure.compile import BlobError, BlobStore
-from hyperloom.orchestrator.knowledge.remote_recipe import KBStoreError
-from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeClient
-from hyperloom.orchestrator.knowledge.remote_recipe.models import RemoteRecipeValidationError, RemoteWriteResult
+from hyperloom_common.kb_store import KBStoreError
+from hyperloom.recipe_kb.client import RemoteRecipeClient
+from hyperloom.recipe_kb.models import RemoteRecipeValidationError, RemoteWriteResult
 from hyperloom_multibranch.contracts.blackboard.interfaces import Blackboard
 from hyperloom_multibranch.contracts.blackboard.records import BlackboardSnapshot
 from hyperloom_multibranch.contracts.blackboard.vocab import MergeOutcome

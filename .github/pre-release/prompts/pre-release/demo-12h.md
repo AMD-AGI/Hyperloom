@@ -43,9 +43,10 @@ Qwen3-14B-FP8). Verify that path contains `config.json`; if it does, use it and
 continue without asking. Load LLM API keys/base URLs and `FRAMEWORK` from `.env`.
 
 Where the skill asks the user for a go-ahead on the launch plan or on running the
-installer, show the plan and continue without waiting. If the GPU probe in
-`hyperloom-run` § Before every launch finds a prior workload, do **not** stop or kill
-anything: report what it found and stop.
+installer, show the plan and continue without waiting. If the GPU probe or the host
+check in `hyperloom-run` § Before every launch finds a prior workload (a card marked
+`BUSY` or an `existing_process` line included), do **not** stop or kill anything:
+report what it found and stop.
 
 ## Hard constraints (automated release gate)
 

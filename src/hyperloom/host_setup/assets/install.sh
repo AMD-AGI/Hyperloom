@@ -21,6 +21,10 @@
 
 set -euo pipefail
 
+# A non-interactive installer: neither it nor any child (apt-get, pip, git, python) reads the caller's stdin, so a
+# caller that feeds install.sh and the commands after it through one stdin (`bash -s <<EOF`) still runs those commands.
+exec </dev/null
+
 # Container subprocesses may inherit a minimal PATH; git/apt live under /usr/bin.
 # Prepend the standard system bins so child shells still resolve git/apt/python3
 # when callers only prepend /opt/venv/bin.
@@ -622,7 +626,7 @@ PATH="$(dirname "$PYTHON"):${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr
 export PATH
 
 # --- 0a. Torch compatibility gate (ROCm-aware) ---
-# If rocm-smi reports devices, the resolved PYTHON must already have a
+# If the kernel lists an AMD GPU, the resolved PYTHON must already have a
 # ROCm-built torch importable. Two failure modes we explicitly catch:
 #   1. torch missing entirely on a ROCm pod -- letting pip install proceed
 #      will pull the NVIDIA CUDA wheel from PyPI (default `torch`).
@@ -630,33 +634,14 @@ export PATH
 #      -- the kernel-agent RAG-index step auto-detects device=cuda and crashes
 #      at torch._C._cuda_init() with "Found no NVIDIA driver".
 ensure_torch_compatible_with_gpu() {
-  if ! command -v rocm-smi >/dev/null 2>&1; then
-    return 0
-  fi
-  # Both probes below touch the GPU, so both hang forever on a wedged driver --
-  # and this gate runs before the session directory exists, so a hang here leaves
-  # no state.json, no breakdown and nothing for the caller to time out on: the
-  # workload just holds its nodes until the scheduler's wall clock kills it
-  # (observed: 14h on 8xMI355X, job 174683, only `PYTHON=` in the log).
-  #
-  # A timeout is fatal rather than a skip. It is the strongest "this node's GPU
-  # is wedged" signal install.sh gets, and the default path below this gate keeps
-  # touching the driver with no time-box of its own -- `import lpips` in
-  # ensure_scriptable_quality_deps and _torch_hip_version. Falling through would
-  # only move the same hang a minute or two later. Dying here releases the
-  # allocation and names the cause; SKIP_TORCH_GATE covers a node that is merely
-  # slow, the same way it already covers this gate's other verdicts.
-  local smi_rc=0
-  timeout 60 rocm-smi --showid >/dev/null 2>&1 || smi_rc=$?
-  if [ "$smi_rc" -eq 124 ]; then
-    warn "rocm-smi --showid did not answer within 60s -- the GPU driver on this node looks wedged"
-    if [ "${INFERENCE_OPTIMIZER_SKIP_TORCH_GATE:-0}" != "1" ]; then
-      die "refusing to install on a node whose GPU probe hangs (INFERENCE_OPTIMIZER_SKIP_TORCH_GATE=1 to continue anyway)"
-    fi
-    warn "INFERENCE_OPTIMIZER_SKIP_TORCH_GATE=1 set; continuing despite the hanging GPU probe"
-    return 0
-  fi
-  [ "$smi_rc" -eq 0 ] || return 0
+  # A GPU node of the kernel's topology has a gpu_id other than 0; a container is
+  # refused the nodes of the GPUs it is not given, and grep -q passes over those.
+  grep -qsvx 0 /sys/class/kfd/kfd/topology/nodes/*/gpu_id || return 0
+  # The probe asks the driver how many devices it has (through amdsmi or HIP); a wedged
+  # driver hangs inside the 180 s timeout. A timeout is fatal: this gate runs before the
+  # session directory exists, and the steps after it touch the driver with no time-box of
+  # their own, so falling through would only move the hang later and leave nothing that
+  # names it.
   # `local` stays on its own line: folding it into the assignment would mask the
   # command's exit status behind `local`'s own.
   local probe
@@ -669,6 +654,7 @@ try:
     out["torch_version"] = torch.__version__
     out["hip"] = getattr(torch.version, "hip", None)
     out["cuda_str"] = getattr(torch.version, "cuda", None)
+    torch.cuda.device_count()
 except BaseException as exc:
     # A module ``import torch`` loads may call ``sys.exit`` instead of raising.
     out["rc"] = 2
@@ -677,7 +663,7 @@ print(json.dumps(out))
 PY
 )" || probe_rc=$?
   if [ "$probe_rc" -eq 124 ]; then
-    warn "import torch did not finish within 180s (PYTHON=${PYTHON}) -- a wedged GPU driver or a stalled shared mount"
+    warn "the torch probe did not finish within 180s (PYTHON=${PYTHON}) -- a wedged GPU driver or a stalled shared mount"
     if [ "${INFERENCE_OPTIMIZER_SKIP_TORCH_GATE:-0}" != "1" ]; then
       die "refusing to install: the torch probe hangs on this node (INFERENCE_OPTIMIZER_SKIP_TORCH_GATE=1 to continue anyway)"
     fi
@@ -698,8 +684,8 @@ PY
   fi
   if [ "$rc" = "2" ]; then
     local probe_error; probe_error="$("$PYTHON" -c "import json,sys; print(json.loads(sys.argv[1]).get('error') or '')" "$probe_json" 2>/dev/null || echo "")"
-    warn "torch is NOT importable from PYTHON=${PYTHON}: ${probe_error}"
-    warn "this pod has ROCm GPUs (rocm-smi works) -- letting pip install proceed"
+    warn "torch in PYTHON=${PYTHON} does not import, or cannot count the GPUs: ${probe_error}"
+    warn "the kernel lists AMD GPUs on this pod -- letting pip install proceed"
     warn "would pull plain 'torch' from PyPI (= NVIDIA CUDA wheel) and break"
     warn "downstream RAG / baseline / kernel steps with 'Found no NVIDIA driver'."
     warn "Fixes (pick one):"
@@ -707,16 +693,16 @@ PY
     warn "  * install the ROCm torch wheel:    \"\$PYTHON\" -m pip install --pre torch --index-url https://download.pytorch.org/whl/rocm6.x"
     warn "  * opt out of this gate:            INFERENCE_OPTIMIZER_FORCE_PYTHON=1 INFERENCE_OPTIMIZER_SKIP_TORCH_GATE=1 install.sh"
     if [ "${INFERENCE_OPTIMIZER_SKIP_TORCH_GATE:-0}" != "1" ]; then
-      die "refusing to install on ROCm pod with no torch in PYTHON=${PYTHON}"
+      die "refusing to install on ROCm pod with no working torch in PYTHON=${PYTHON}"
     fi
-    warn "INFERENCE_OPTIMIZER_SKIP_TORCH_GATE=1 set; continuing despite missing torch"
+    warn "INFERENCE_OPTIMIZER_SKIP_TORCH_GATE=1 set; continuing despite no working torch"
     return 0
   fi
   local hip; hip="$("$PYTHON" -c "import json,sys; d=json.loads(sys.argv[1]); print(d.get('hip') or '')" "$probe_json" 2>/dev/null || echo "")"
   local tv;  tv="$("$PYTHON"  -c "import json,sys; d=json.loads(sys.argv[1]); print(d.get('torch_version') or '')" "$probe_json" 2>/dev/null || echo "")"
   if [ -z "$hip" ]; then
     warn "torch=${tv} in PYTHON=${PYTHON} is NOT a ROCm build (torch.version.hip is None)"
-    warn "but this pod reports ROCm GPUs via rocm-smi. RAG-index / baseline / kernel"
+    warn "but the kernel lists AMD GPUs on this pod. RAG-index / baseline / kernel"
     warn "steps will crash at torch._C._cuda_init() with 'Found no NVIDIA driver'."
     warn "Fixes (pick one):"
     warn "  * use the canonical ROCm stack:   unset PYTHON; install.sh will pick /opt/venv"

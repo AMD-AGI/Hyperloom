@@ -1132,7 +1132,7 @@ def test_baremetal_main_records_the_framework_and_writes_no_backend(
         args=args,
         body="\n".join(
             [
-                "base_preflight() { DETECTED_GPU=MI300X; }",
+                "base_preflight() { :; }",
                 "install_requested_framework() { :; }",
                 "apply_rocm_profiler_hotfix() { :; }",
                 "resolve_credentials() { :; }",
@@ -1556,19 +1556,6 @@ def test_baremetal_framework_resolution_keeps_sglang_precedence(tmp_path: Path):
 
     assert res.returncode == 0, res.stderr
     assert "FRAMEWORK=sglang" in _dotenv_lines(dotenv)
-
-
-def test_baremetal_next_steps_names_the_detected_framework(tmp_path: Path):
-    """The closing prompt hardcoded sglang, sending atom hosts down a dead path."""
-    res = _drive_installer(
-        tmp_path,
-        importable={"atom"},
-        dotenv=tmp_path / ".env",
-        body="print_next_steps",
-    )
-
-    assert res.returncode == 0, res.stderr
-    assert "- Framework: atom" in res.stdout
 
 
 def test_baremetal_profiler_hotfix_accepts_an_atom_only_host(tmp_path: Path):

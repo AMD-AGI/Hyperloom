@@ -22,7 +22,7 @@ You supply three things; Hyperloom takes over from there.
 
 If you have not installed Hyperloom yet, follow the [installation
 instructions](../install/install.md) first, then return here. For the shipped
-frameworks, see [Run a Hyperloom optimization](optimize.md) instead.
+frameworks, see [Run a Hyperloom session](run-multibranch.md) instead.
 
 ## Launch
 

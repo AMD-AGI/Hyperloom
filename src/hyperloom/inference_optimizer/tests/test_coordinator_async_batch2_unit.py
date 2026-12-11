@@ -1943,9 +1943,6 @@ async def test_warm_specialist_params_rich_context(coord: Coordinator, monkeypat
     from hyperloom.inference_optimizer.session import research_hints as rh
 
     monkeypatch.setattr(rh, "summarise_for_prompt", lambda sd: "HINTS-TEXT")
-    from hyperloom.orchestrator.state._shared_state import render as render_mod
-
-    monkeypatch.setattr(render_mod, "render_model_arch_compact", lambda a: "ARCH-NOTES")
     from hyperloom.frameworks import framework_paths as fp
 
     monkeypatch.setattr(fp, "resolve_kernel_search_roots", lambda: ["/src/root"])
@@ -1955,7 +1952,6 @@ async def test_warm_specialist_params_rich_context(coord: Coordinator, monkeypat
     await coord.specialist_dispatch.warm_specialist_params(params)
     assert params["framework_version"] == "0.4.1"
     assert params["research_hints"] == "HINTS-TEXT"
-    assert params["arch_notes"] == "ARCH-NOTES"
     assert params["framework_source_roots"] == ["/src/root"]
     assert params["session_framework_tree"] == "/src/root/vllm/"
     assert params["gap_symptom"] == "mem bound"

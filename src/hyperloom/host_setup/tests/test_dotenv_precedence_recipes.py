@@ -191,6 +191,10 @@ def test_atom_run_mode_requires_user_choice() -> None:
 def test_atom_launch_runs_in_selected_context(tmp_path: Path, mode: str) -> None:
     """Execute the mode, selection and preset blocks and hyperloom-run's launch, up to the session's process."""
     mode_blocks = _atom_section_blocks("ATOM baremetal" if mode == "baremetal" else "ATOM Docker container")
+    if mode == "docker":
+        # The ATOM section selects the image, then starts the container with hyperloom-run's block.
+        selection, *entry_blocks = mode_blocks
+        mode_blocks = [selection, _section_blocks(RUN_DOC, "Docker container")[0], *entry_blocks]
     workspace = tmp_path / "workspace with spaces"
     workspace.mkdir()
     data = workspace / "user data"
@@ -316,8 +320,14 @@ docker() {
             ["--device", "/dev/kfd"],
             ["--device", "/dev/dri"],
             ["-v", f"{result['REPO_ROOT']}:{result['REPO_ROOT']}"],
+            ["-e", "SSL_CERT_FILE=/etc/hyperloom/host-ca.pem"],
+            ["-e", "NODE_EXTRA_CA_CERTS=/etc/hyperloom/host-ca.pem"],
         ):
             assert any(creation[i : i + 2] == pair for i in range(len(creation) - 1))
+        # The host's own CA bundle, resolved past its links, read-only at the path the variables name.
+        (ca_mount,) = [arg for arg in creation if arg.endswith(":/etc/hyperloom/host-ca.pem:ro")]
+        host_bundle = Path(ca_mount.removesuffix(":/etc/hyperloom/host-ca.pem:ro"))
+        assert host_bundle.is_file() and not host_bundle.is_symlink()
         assert entry[:4] == ["exec", "-i", "-w", result["REPO_ROOT"]]
         assert entry[-2:] == ["hyperloom-local", "bash"]
 

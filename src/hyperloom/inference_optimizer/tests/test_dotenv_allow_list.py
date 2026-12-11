@@ -430,7 +430,6 @@ install_requested_framework() { :; }
 apply_rocm_profiler_hotfix() { :; }
 resolve_python() { return 1; }
 resolve_installed_framework() { :; }
-print_next_steps() { :; }
 main --skip-base-check --yes
 """
 

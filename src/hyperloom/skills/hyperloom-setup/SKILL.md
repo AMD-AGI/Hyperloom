@@ -264,7 +264,7 @@ Write the Anthropic keys plus the common keys:
   hand. After writing the other keys, run:
 
   ```bash
-  PYTHONPATH="$PWD:${PYTHONPATH:-}" python3 -m hyperloom.inference_optimizer.experience_kb_service init-env
+  PYTHONPATH="$PWD:${PYTHONPATH:-}" python3 -m hyperloom.experience_kb_service init-env
   ```
 
   It points `HYPERLOOM_KB_URL` at the workspace's own local service
@@ -414,8 +414,8 @@ PYTHONPATH="$REPO_ROOT" python3 -m hyperloom setup -- --install-framework atom -
 framework is importable, report the missing prerequisite. For ATOM, select an
 existing compatible ATOM environment or install it with `--install-framework atom`
 after approval; do not bypass the check or install a different framework as a substitute.
-`BENCHMARK_BASE_URL` and `HYPERLOOM_SKIP_FRAMEWORK_CHECK` remain available for
-other existing remote/special workflows, not to bypass checks in this local ATOM example.
+`BENCHMARK_BASE_URL` remains available for other existing remote/special
+workflows, not to bypass checks in this local ATOM example.
 
 ### `docker`
 
@@ -425,7 +425,8 @@ The example (workload) skill will start the container and run setup inside it.
 After writing `.env`, tell the user:
 
 - setup on the host is skipped in docker mode;
-- the demo skill will `docker run` + `docker exec` setup inside the ROCm container;
+- the demo skill starts the container as hyperloom-run's Docker container section says,
+  and runs setup inside it with `docker exec`;
 - `FRAMEWORK` being unset after this skill is expected.
 
 This skill does not start a container. `HYPERLOOM_RUN_MODE` is recorded so the
@@ -476,7 +477,7 @@ printing any values:
 set -a
 . "$PWD/.env"
 set +a
-PYTHONPATH="$PWD:${PYTHONPATH:-}" python3 -m hyperloom.inference_optimizer.experience_kb_service ensure
+PYTHONPATH="$PWD:${PYTHONPATH:-}" python3 -m hyperloom.experience_kb_service ensure
 ```
 
 It prints whether the service was started, restarted, or already running,
@@ -492,7 +493,7 @@ one as it is.
 
 The same entry point also runs the `hyperloom-kb` skill's commands on the
 workspace's service, such as
-`python3 -m hyperloom.inference_optimizer.experience_kb_service labels` or
+`python3 -m hyperloom.experience_kb_service labels` or
 `restore <label_id>`, defaulting to this workspace's schema. Setup itself
 runs none of them.
 

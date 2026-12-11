@@ -9,7 +9,7 @@ myst:
 This is the single authoritative reference for credentials and
 environment configuration in Hyperloom. If any other document
 (`README.md`, `src/hyperloom/skills/hyperloom-run/SKILL.md`,
-`docs/reference/kernel-execution-path.md`) appears to contradict this
+`docs/how-to/run-multibranch.md`) appears to contradict this
 page, this page wins. Open an issue against the contradicting file.
 
 ```{note}
@@ -55,12 +55,12 @@ checkout another account can write:
 | `$KERNEL_AGENT_ENV` (container-local)       | Only for the Anthropic-side credentials missing from the shell, when `.env` keeps none and lends none ([below](#a-checkout-another-account-can-write)). |
 
 Shell environment variables always win over `.env`.
-`hyperloom optimize`, every `hyperloom-multibranch` command but `hosted run`
-and `review`, and `src/hyperloom/host_setup/assets/install.sh` honor
-this rule. `hyperloom optimize` requires the `$KERNEL_AGENT_ENV` file
-`install.sh` writes; `hyperloom-multibranch` reads it when it is there and runs
-without it when it is not. Both read `$REPO_ROOT/.env`, else the `.env` of the
-checkout or `pip install --target` workspace they run from. Do *not*
+`hyperloom run`, `hyperloom final-only`, every `hyperloom-multibranch` command
+but `hosted run` and `review`, and
+`src/hyperloom/host_setup/assets/install.sh` honor this rule. A
+session reads the `$KERNEL_AGENT_ENV` file `install.sh` writes when it is there
+and runs without it when it is not. It reads `$REPO_ROOT/.env`, else the `.env`
+of the checkout or `pip install --target` workspace it runs from. Do *not*
 manually `source .env` from chat: it inverts the precedence and can
 overwrite an exported key with a stale value from disk.
 
@@ -183,8 +183,8 @@ Downstream tooling reads the side it belongs to:
   `GEAK_CLAUDE_MODEL`. An OpenAI-only deployment cannot start it.
 * Kernel tools inherit the OpenAI-side credential under its own name,
   `OPENAI_API_KEY`.
-* Orchestration Claude uses the Anthropic-side base URL + key, including the
-  generated `~/.claude/config.json` primary key.
+* `claude` specialists and the judge on Claude use the Anthropic-side base URL
+  + key, including the generated `~/.claude/config.json` primary key.
 
 There are no internal key slots in `.env` to fill: each side's credential
 travels under its own name. Preflight does not cross-fill the per-provider
@@ -335,7 +335,7 @@ loads them and derives `PATH` / `LD_LIBRARY_PATH` from `ROCM_PATH` /
 
 | Variable               | Set by operator? | Default                                          | Description                                                                                                      |
 |------------------------|------------------|--------------------------------------------------|------------------------------------------------------------------------------------------------------------------|
-| `USER_DATA_PATH`       | recommended      | `/workspace/hyperloom` if `/workspace` is writable, else `<cwd>/session` | Writable root for session dirs, `runtime/`, `logs/`, optimizer artifacts. Bare-metal hosts without a writable `/workspace` take the second form, which is also what setup offers. |
+| `USER_DATA_PATH`       | recommended      | `/workspace/hyperloom` if `/workspace` is writable, else `<cwd>/session` | Writable root for session dirs, `runtime/` and `logs/`. Bare-metal hosts without a writable `/workspace` take the second form, which is also what setup offers. |
 | `REPO_ROOT`            | rarely           | auto-detected from script location               | This Hyperloom checkout. Locates `.env`, skills, scripts.                                                        |
 | `KERNEL_AGENT_ENV`     | rarely           | `${TMPDIR:-/tmp}/hyperloom-<uid>-<key>/kernel-agent.env.sh` | Output of `install.sh`; exports resolved paths, LLM aliases and the Anthropic credentials. Kept on the container's own disk in a mode-`0700` directory, never under `USER_DATA_PATH`; see [Environment variables](environment-variables.md). |
 | `HYPERLOOM_RUNTIME_DIR`| rarely           | `$USER_DATA_PATH/runtime`                        | Shared runtime tree (GEAK config, Recipe KB bookkeeping); no credentials.                                        |
@@ -362,12 +362,13 @@ explicit path pointing at a missing directory fails preflight.
 Claude, Codex, and GEAK talk to the configured upstream gateway directly.
 The AMD primus-safe gateway accepts both header styles natively.
 
-At preflight, the inference optimizer CLI:
+A session checks the credentials and writes nothing. `install.sh` (not with
+`--check-only` or `--dry-run`):
 
 - Resolves Anthropic and OpenAI base URLs.
-- Writes `~/.claude/config.json`, as `install.sh` does with the same code:
-  `customApiUrl` is set to the resolved Anthropic-side base URL without the
-  `/v1` or `/v1/messages` the CLI appends itself, and `primaryApiKey` to
+- Writes `~/.claude/config.json`: `customApiUrl` is set to the resolved
+  Anthropic-side base URL without the `/v1` or `/v1/messages` the CLI appends
+  itself, and `primaryApiKey` to
   `ANTHROPIC_API_KEY`, else `ANTHROPIC_AUTH_TOKEN`. A `CLAUDE_CODE_OAUTH_TOKEN`
   is never written here.
 - Fills no other key or endpoint: the per-provider primary keys and the GEAK
@@ -377,8 +378,8 @@ At preflight, the inference optimizer CLI:
 
 1. Confirm `OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL` and the matching
    API key are set and current.
-2. Re-run preflight (any `python -m hyperloom optimize ...` command) or
-   `bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh" --check-only`.
+2. Re-run `bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh"`, which
+   rewrites `~/.claude/config.json`; `--check-only` checks without writing it.
 3. Inspect `~/.claude/config.json` — `customApiUrl` must point at the
    resolved Anthropic-side upstream gateway.
 

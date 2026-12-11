@@ -46,7 +46,7 @@ from hyperloom_common.llm import llm_config
 from hyperloom_common.llm.llm_config import DEFAULT_DEEPSEEK_HARNESS_MODEL
 from hyperloom.common.gpu_power_settings import GPU_POWER_SAMPLING_ENV, DeclaredPowerSettings
 from hyperloom.common.perf_metric import agentx_enabled
-from hyperloom_common import visible_devices
+from hyperloom_common import kfd
 from hyperloom_common.visible_devices import VISIBLE_DEVICE_VARS
 from hyperloom.measure import compile as compile_module
 from hyperloom.measure.compile import (
@@ -126,7 +126,6 @@ from hyperloom_multibranch.scheduling.local_peers import (
     measurement_host,
     model_backed_sessions,
     native_trees,
-    render_nodes,
     require_framework_package,
     specialist_command,
     specialist_model,
@@ -182,8 +181,8 @@ from hyperloom.measure.tests.bundle_factory import base_launch
 from hyperloom.measure.tests._user_trees import snapshot
 from hyperloom.measure.user_tree import USER_TREE_ENV, load_snapshot
 from hyperloom_multibranch.scheduling.tests.framework_checkout import framework_checkout
-from hyperloom.orchestrator.specialists.launch_env import LaunchPlace, specialist_confinement
-from hyperloom.orchestrator.specialists.tests.test_model_dirs import shown
+from hyperloom.agent_runtime.launch_env import LaunchPlace, specialist_confinement
+from hyperloom.agent_runtime.tests.test_model_dirs import shown
 from hyperloom.launch.session_base import ServerBase, freeze_base, frozen_base, server_base
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD
 from hyperloom_common.proctree import REAP_MARK_ENV
@@ -199,6 +198,7 @@ from hyperloom_multibranch.specialist.worktree import BranchWorktree
 from hyperloom_multibranch.toolbox import local_hosted
 from hyperloom.sandbox.e2b import E2BSandboxProvider
 from hyperloom.sandbox.socket import Role as SandboxRole, SandboxInfo
+from hyperloom.sandbox.tests.kernel_tree import KernelTree
 from hyperloom_multibranch.toolbox import hosted_toolbox
 from hyperloom_multibranch.toolbox.hosted_executor import DEFAULT_TEST_TIMEOUT_SEC
 from hyperloom.common.benchmark_config import BenchmarkPoint
@@ -785,59 +785,46 @@ def test_a_hip_mask_picks_the_cards_inside_the_rocr_mask(
     assert machine_cards() == cards
 
 
-def _shown_and_held(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, shown: int, held: int) -> None:
-    """No visible-device mask; ``rocm-smi`` shows ``shown`` cards and the machine holds ``held`` render nodes, beside a
-    node that is not one."""
+def _kernel_lists(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *given: int) -> None:
+    """No visible-device mask and no GPU tool on PATH; the kernel's topology has 8 GPUs, of which a container is given
+    ``given`` (all of them when none is named) and refused the others' nodes."""
 
     for name in VISIBLE_DEVICE_VARS:
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(visible_devices, "rocm_smi_gpu_count", lambda: shown)
-    nodes = tmp_path / "dri"
-    nodes.mkdir()
-    (nodes / "card1").touch()
-    for number in range(held):
-        (nodes / f"renderD{128 + number}").touch()
-    monkeypatch.setattr(local_peers_module, "RENDER_NODE_DIR", str(nodes))
+    machine = KernelTree(tmp_path)
+    if given:
+        machine.show_only(*given)
+        machine.refuse_denied(monkeypatch)
+    gpu_ids = kfd.gpu_ids
+    monkeypatch.setattr(kfd, "gpu_ids", lambda: gpu_ids(machine.kfd))
+    monkeypatch.setenv("PATH", str(tmp_path))
 
 
-@pytest.mark.parametrize(("shown", "held"), [(8, 8), (2, 3), (0, 0)])
-def test_without_a_mask_the_cards_are_as_many_as_rocm_smi_shows_when_the_machine_can_open_them(
-    shown: int, held: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(("given", "cards"), [((), tuple(range(8))), ((4, 5), (0, 1)), ((7,), (0,))])
+def test_without_a_mask_the_cards_are_the_gpus_the_kernel_lists_numbered_as_the_runtime_numbers_them(
+    given: tuple[int, ...], cards: tuple[int, ...], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _shown_and_held(monkeypatch, tmp_path, shown, held)
+    """A container given some of a node's cards is refused the other cards' nodes, so it counts its own alone."""
+    _kernel_lists(monkeypatch, tmp_path, *given)
 
-    assert machine_cards() == tuple(range(shown))
-
-
-def test_a_container_given_fewer_cards_than_rocm_smi_shows_names_both_counts_and_the_mask_to_set(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _shown_and_held(monkeypatch, tmp_path, 8, 2)
-
-    with pytest.raises(PeersUnavailable) as refused:
-        machine_cards()
-
-    assert str(refused.value) == (
-        f"rocm-smi shows 8 cards, more than the 2 this machine can open (its render nodes, {tmp_path / 'dri'}/renderD*):"
-        " name the cards it was given in ROCR_VISIBLE_DEVICES"
-    )
-    with pytest.raises(ValueError, match="rocm-smi shows 8 cards, more than the 2 this machine can open"):
-        machine_parallel_tests(1)
+    assert machine_cards() == cards
+    assert machine_parallel_tests(1) == len(cards)
 
 
-def test_a_mask_names_the_cards_whatever_render_nodes_the_machine_holds(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _shown_and_held(monkeypatch, tmp_path, 8, 0)
+def test_a_mask_names_the_cards_whatever_the_kernel_lists(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _kernel_lists(monkeypatch, tmp_path, 0)
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "4,5")
 
     assert machine_cards() == (4, 5)
 
 
-def test_a_machine_without_render_nodes_holds_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(local_peers_module, "RENDER_NODE_DIR", str(tmp_path / "missing"))
+def test_a_machine_without_the_kernel_interface_has_no_cards(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in VISIBLE_DEVICE_VARS:
+        monkeypatch.delenv(name, raising=False)
+    gpu_ids = kfd.gpu_ids
+    monkeypatch.setattr(kfd, "gpu_ids", lambda: gpu_ids(tmp_path / "missing"))
 
-    assert render_nodes() == 0
+    assert machine_cards() == ()
 
 
 @pytest.mark.parametrize("framework", ["tensorrt-llm", "sglang"])

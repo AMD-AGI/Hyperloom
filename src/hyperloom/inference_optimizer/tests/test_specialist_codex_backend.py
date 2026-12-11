@@ -19,7 +19,7 @@ from hyperloom.common import agent_cli
 from hyperloom.common.deadline import Deadline
 from hyperloom.common.env_safety import AGENT_CLI_ENV_NAMES, AGENT_CLI_HOST_ENV_NAMES, AGENT_CLI_SECRET_ENV_NAMES
 
-import hyperloom.orchestrator.specialists.agent_cli_config as agent_cli_config
+import hyperloom.agent_runtime.agent_cli_config as agent_cli_config
 import hyperloom.orchestrator.specialists.subprocess_ as sp
 from hyperloom.orchestrator.specialists.subprocess_types import SpecialistSpawn
 from hyperloom.inference_optimizer.trace import parse_usage as pu
@@ -29,7 +29,7 @@ AGENT_BACKEND_CODEX = llm_config.AGENT_BACKEND_CODEX
 SpecialistAgentUnavailableError = agent_cli_config.SpecialistAgentUnavailableError
 SpecialistSubprocessConfig = sp.SpecialistSubprocessConfig
 SpecialistSubprocessDispatcher = sp.SpecialistSubprocessDispatcher
-_build_specialist_env = agent_cli_config._build_specialist_env
+build_specialist_env = agent_cli_config.build_specialist_env
 preferred_agent_backend = llm_config.preferred_agent_backend
 
 # Every provider-shape signal ``llm_config`` consults, so a test can pin an exact deployment shape instead of
@@ -770,7 +770,7 @@ def test_specialist_env_drops_the_retired_gateway_key(monkeypatch: pytest.Monkey
     monkeypatch.setenv("LLM_GATEWAY_KEY", "gateway-key-value")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://gateway.invalid/Unified/v1")
 
-    child_env = _build_specialist_env()
+    child_env = build_specialist_env()
 
     assert "LLM_GATEWAY_KEY" not in child_env
 
@@ -1007,74 +1007,37 @@ async def test_a_sandboxed_codex_runs_with_its_own_sandbox_off(
     assert kwargs["env"]["CODEX_HOME"] == str(workspace / ".codex")
 
 
-@pytest.mark.asyncio
-async def test_codex_mcp_config_is_translated_without_credentials_in_config_or_argv(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_codex_mcp_config_is_translated_without_credentials_in_config(tmp_path: Path) -> None:
     """HTTP and stdio MCP definitions retain transport/env through private env refs."""
-
-    _pin_provider_env(monkeypatch, _OPENAI_ONLY_ENV)
-    _enable_codex_bypass(monkeypatch)
     mcp_secret = "mcp-secret-value"
-    monkeypatch.setenv("SOURCE_MCP_TOKEN", mcp_secret)
-    mcp_path = tmp_path / "mcp.json"
-    mcp_path.write_text(
-        json.dumps(
-            {
-                "mcpServers": {
-                    "pr_monitor": {
-                        "type": "http",
-                        "url": "https://mcp.invalid/rpc",
-                        "headers": {"Authorization": "Bearer ${SOURCE_MCP_TOKEN}"},
-                    },
-                    "local_tools": {
-                        "type": "stdio",
-                        "command": "python",
-                        "args": ["server.py", "--serve"],
-                        "env": {
-                            "MCP_TOKEN": "${SOURCE_MCP_TOKEN}",
-                            "MCP_MODE": "strict",
-                        },
-                    },
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
-    fake_codex = _successful_codex_script(tmp_path / "bin" / "codex")
-    captured: dict[str, Any] = {}
-    real_popen = subprocess.Popen
-
-    def _recording_popen(cmd: list[str], *args: Any, **kwargs: Any) -> subprocess.Popen:
-        captured["cmd"] = list(cmd)
-        captured["env"] = dict(kwargs["env"])
-        return real_popen(cmd, *args, **kwargs)
-
-    monkeypatch.setattr(sp.subprocess, "Popen", _recording_popen)
-    workspace = tmp_path / "workspace"
-    result = await SpecialistSubprocessDispatcher(
-        SpecialistSubprocessConfig(
-            agent_backend=AGENT_BACKEND_CODEX,
-            codex_executable=str(fake_codex),
-            mcp_config_path=str(mcp_path),
-            poll_interval_seconds=0.01,
-        )
-    ).run(
-        SpecialistSpawn(
-            task_id="mcp-translation",
-            workspace=workspace,
-            worktree=None,
-            worktree_base=None,
-            system_prompt="mcp system",
-            user_prompt="mcp user",
-            disallowed_tools=frozenset(),
-            deadline=Deadline.after(10.0),
-        )
+    mcp_path = _write_mcp_config(
+        tmp_path,
+        {
+            "pr_monitor": {
+                "type": "http",
+                "url": "https://mcp.invalid/rpc",
+                "headers": {"Authorization": "Bearer ${SOURCE_MCP_TOKEN}"},
+            },
+            "local_tools": {
+                "type": "stdio",
+                "command": "python",
+                "args": ["server.py", "--serve"],
+                "env": {
+                    "MCP_TOKEN": "${SOURCE_MCP_TOKEN}",
+                    "MCP_MODE": "strict",
+                },
+            },
+        },
     )
 
-    assert result.exit_code == 0
-    config_text = (workspace / ".codex" / "config.toml").read_text(encoding="utf-8")
+    lines, additions = agent_cli_config.codex_mcp_config(
+        mcp_path,
+        source={"SOURCE_MCP_TOKEN": mcp_secret},
+        child_env={},
+        protected_env_names=frozenset(),
+    )
+
+    config_text = "\n".join(lines)
     assert "[mcp_servers.pr_monitor]" in config_text
     assert 'url = "https://mcp.invalid/rpc"' in config_text
     assert "[mcp_servers.local_tools]" in config_text
@@ -1083,10 +1046,9 @@ async def test_codex_mcp_config_is_translated_without_credentials_in_config_or_a
     assert 'env_vars = ["MCP_TOKEN", "MCP_MODE"]' in config_text
     assert "[mcp_servers.pr_monitor.env_http_headers]" in config_text
     assert mcp_secret not in config_text
-    assert mcp_secret not in " ".join(captured["cmd"])
-    assert captured["env"]["MCP_TOKEN"] == mcp_secret
-    assert captured["env"]["MCP_MODE"] == "strict"
-    assert "Bearer " + mcp_secret in captured["env"].values()
+    assert additions["MCP_TOKEN"] == mcp_secret
+    assert additions["MCP_MODE"] == "strict"
+    assert "Bearer " + mcp_secret in additions.values()
 
 
 @pytest.mark.parametrize(
@@ -1104,73 +1066,18 @@ async def test_codex_mcp_config_is_translated_without_credentials_in_config_or_a
         "GPU_DEVICE_ORDINAL",
     ],
 )
-@pytest.mark.asyncio
-async def test_codex_mcp_env_rejects_control_and_provider_collisions_before_launch(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    collision_key: str,
-) -> None:
+def test_codex_mcp_env_rejects_control_and_provider_collisions(tmp_path: Path, collision_key: str) -> None:
     """MCP stdio env cannot overwrite child control or provider variables."""
-
-    _pin_provider_env(
-        monkeypatch,
-        {
-            "OPENAI_BASE_URL": "https://gateway.invalid/Unified/v1",
-            "OPENAI_API_KEY": "provider-openai-key",
-            "OPENAI_CUSTOM_HEADERS": "user: provider-header-value",
-        },
-    )
-    monkeypatch.delenv("CODEX_HOME", raising=False)
-    monkeypatch.delenv("HYPERLOOM_CODEX_HTTP_HEADER_0", raising=False)
-    _enable_codex_bypass(monkeypatch)
-    mcp_path = tmp_path / "mcp-collision.json"
-    mcp_path.write_text(
-        json.dumps(
-            {
-                "mcpServers": {
-                    "collision": {
-                        "type": "stdio",
-                        "command": "python",
-                        "args": ["server.py"],
-                        "env": {collision_key: "mcp-override"},
-                    }
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
-    popen_calls = 0
-
-    def _recording_popen(*_args: Any, **_kwargs: Any) -> None:
-        nonlocal popen_calls
-        popen_calls += 1
-
-    monkeypatch.setattr(sp.subprocess, "Popen", _recording_popen)
-    workspace = tmp_path / "workspace"
-    result = await SpecialistSubprocessDispatcher(
-        SpecialistSubprocessConfig(
-            agent_backend=AGENT_BACKEND_CODEX,
-            codex_executable="/usr/bin/codex",
-            mcp_config_path=str(mcp_path),
-            poll_interval_seconds=0.01,
-        )
-    ).run(
-        SpecialistSpawn(
-            task_id=f"mcp-collision-{collision_key.lower()}",
-            workspace=workspace,
-            worktree=None,
-            worktree_base=None,
-            system_prompt="system",
-            user_prompt="user",
-            disallowed_tools=frozenset(),
-            deadline=Deadline.after(10.0),
-        )
+    mcp_path = _write_mcp_config(
+        tmp_path,
+        {"collision": {"type": "stdio", "command": "python", "args": ["server.py"], "env": {collision_key: "x"}}},
     )
 
-    assert collision_key in result.error
-    assert "collision" in result.error.lower() or "reserved" in result.error.lower()
-    assert not (workspace / ".codex" / "config.toml").exists()
-    assert popen_calls == 0
+    with pytest.raises(SpecialistAgentUnavailableError) as refused:
+        agent_cli_config.codex_mcp_config(mcp_path, source={}, child_env={}, protected_env_names=frozenset())
+
+    assert collision_key in str(refused.value)
+    assert "reserved" in str(refused.value)
 
 
 def test_codex_mcp_env_accepts_identical_benign_existing_value(
@@ -1194,7 +1101,7 @@ def test_codex_mcp_env_accepts_identical_benign_existing_value(
         encoding="utf-8",
     )
 
-    lines, additions = agent_cli_config._codex_mcp_config(
+    lines, additions = agent_cli_config.codex_mcp_config(
         str(mcp_path),
         source={"SHARED_BENIGN_SETTING": "same-value"},
         child_env={"SHARED_BENIGN_SETTING": "same-value"},
@@ -1203,25 +1110,6 @@ def test_codex_mcp_env_accepts_identical_benign_existing_value(
 
     assert 'env_vars = ["SHARED_BENIGN_SETTING"]' in lines
     assert additions == {}
-
-
-def test_untranslatable_codex_mcp_server_fails_loudly(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Unknown MCP transports cannot silently disappear from a Codex specialist."""
-    _pin_provider_env(monkeypatch, _OPENAI_ONLY_ENV)
-    mcp_path = tmp_path / "mcp.json"
-    mcp_path.write_text(
-        json.dumps({"mcpServers": {"legacy": {"type": "sse", "url": "https://mcp.invalid/sse"}}}),
-        encoding="utf-8",
-    )
-    with pytest.raises(SpecialistAgentUnavailableError, match="legacy"):
-        _build_cmd(
-            tmp_path,
-            codex_executable="/usr/bin/codex",
-            mcp_config_path=str(mcp_path),
-        )
 
 
 @pytest.mark.asyncio

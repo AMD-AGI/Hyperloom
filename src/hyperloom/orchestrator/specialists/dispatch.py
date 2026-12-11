@@ -309,14 +309,6 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
         # Hardware + workload hints from SharedState; else dataclass defaults win.
         params.setdefault("gpu_type", state.gpu_type or "")
 
-        # Advisory model_arch profile via arch_notes carrier (prompt-context only).
-        if "arch_notes" not in params:
-            from ..state._shared_state.render import render_model_arch_compact
-
-            _arch_notes = render_model_arch_compact(getattr(state, "model_arch", None))
-            if _arch_notes:
-                params["arch_notes"] = _arch_notes
-
         if domain in _MODEL_INFO_DOMAINS and "model_info" not in params:
             _minfo = getattr(state, "model_info", None)
             if isinstance(_minfo, dict) and _minfo:

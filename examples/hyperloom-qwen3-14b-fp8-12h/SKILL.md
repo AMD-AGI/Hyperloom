@@ -43,7 +43,8 @@ In docker mode:
 
 Before replacing a failed or abandoned demo run (`docker run`, `install.sh`, or a new
 launch), run the GPU probe in `hyperloom-run` § Before every launch on the **docker
-host**; never skip its user-approval step.
+host** and the host check where the session runs; never skip the user-approval step
+when the GPU probe or the host check finds a prior workload.
 
 Suggested Docker images:
 
@@ -52,24 +53,9 @@ Suggested Docker images:
 - `sglang` MI355X: `docker.io/lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261206`
 - `atom`: see [ATOM Docker container](#atom-docker-container)
 
-In Docker mode, start a long-running container on `HYPERLOOM_DOCKER_TARGET_HOST`
-(or the current host when it is unset) before running setup or the session:
-
-```bash
-export REPO_ROOT="$(pwd -P)"
-docker run -d \
-  --name "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" \
-  --shm-size "${HYPERLOOM_SHM_SIZE:-64g}" \
-  --entrypoint tail \
-  --device /dev/kfd \
-  --device /dev/dri \
-  --group-add video \
-  -v "$REPO_ROOT:$REPO_ROOT" \
-  "$HYPERLOOM_IMAGE" \
-  -f /dev/null
-```
-
-Mount the Hyperloom workspace at the same absolute path (`-v "$REPO_ROOT:$REPO_ROOT"`) so paths in `.env`, logs, and session artifacts stay valid. If `USER_DATA_PATH` or a pre-downloaded model directory is outside the workspace, add matching `-v host_path:host_path` mounts before starting the container.
+In Docker mode, start the container on `HYPERLOOM_DOCKER_TARGET_HOST` (or the current
+host when it is unset) as `hyperloom-run` § Docker container says, before running
+setup or the session.
 
 Then run the setup backend inside the container:
 
@@ -226,23 +212,12 @@ only in the actual execution environment, not a different host Python.
 
 Suggested MI355X image: `docker.io/rocm/atom-dev:v0.1.7-rc0`; preserve an explicit
 `HYPERLOOM_IMAGE`. Choose an image compatible with the target GPU.
-After approval, mount the workspace at the same absolute path. Add matching
-mounts for `USER_DATA_PATH` and any model directory outside the workspace:
+After approval, select the mode and the image, then start the container as
+`hyperloom-run` § Docker container says, in the same shell:
 
 ```bash
 export HYPERLOOM_RUN_MODE=docker
-export REPO_ROOT="$(pwd -P)"
 export HYPERLOOM_IMAGE="${HYPERLOOM_IMAGE:-docker.io/rocm/atom-dev:v0.1.7-rc0}"
-docker run -d \
-  --name "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" \
-  --shm-size "${HYPERLOOM_SHM_SIZE:-64g}" \
-  --entrypoint tail \
-  --device /dev/kfd \
-  --device /dev/dri \
-  --group-add video \
-  -v "$REPO_ROOT:$REPO_ROOT" \
-  "$HYPERLOOM_IMAGE" \
-  -f /dev/null
 ```
 
 Enter the container and feed the ATOM steps below to Bash. This non-TTY form
@@ -274,14 +249,14 @@ session's container only with approval after the run finishes.
 
 ### ATOM prior workload cleanup
 
-Before replacement launches, run the GPU probe in `hyperloom-run` § Before every
-launch, on the direct environment or Docker target as applicable.
+Before replacement launches, run the GPU probe and the host check in `hyperloom-run`
+§ Before every launch, on the direct environment or Docker target as applicable.
 ATOM worker command lines can omit the server entrypoint. Identify this session's
 PIDs, process groups, ports and container before proposing cleanup; never broadly
-kill Python workers or restart the machine. Check GPU usage before GPU work:
+kill Python workers or restart the machine. Look for the workers the probe's patterns
+miss before GPU work:
 
 ```bash
-rocm-smi --showmemuse
 pgrep -af "openai_server|spawn_main"
 ```
 

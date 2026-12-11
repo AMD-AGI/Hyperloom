@@ -136,8 +136,8 @@ def add_power_budget_options(run: argparse.ArgumentParser) -> None:
         metavar="W",
         help=(
             "Commit no candidate in whose test a serving GPU draws more than W watts, as its mean power across the"
-            " measured rounds: one ceiling for every serving card of every test, where `hyperloom optimize` takes one"
-            " per card. Held to like --max-power-w, and may be given without it."
+            " measured rounds: one ceiling for every serving card of every test. Held to like --max-power-w, and may"
+            " be given without it."
         ),
     )
 

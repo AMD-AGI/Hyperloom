@@ -20,7 +20,8 @@ from typing import Any
 
 from hyperloom_common.env import env_bool
 
-from .utils import check_gpu_status, run_subprocess
+from .script_probe import _TUNER_PYTHON
+from .utils import run_subprocess
 
 log = logging.getLogger(__name__)
 
@@ -50,6 +51,15 @@ ISOLATE_ENV = "FORGE_ISOLATE_SHAPES"
 
 #: ``run_subprocess``'s exit code for a run it killed at its timeout.
 _TIMED_OUT = 124
+
+#: What :func:`gpu_healthy` runs, on the interpreter the tuner scripts run on.
+_GPU_RUNS_WORK = (
+    "import sys, torch\n"
+    "n = torch.cuda.device_count()\n"
+    "sys.exit(0 if n and all(torch.ones(1, device=i).item() == 1 for i in range(n)) else 1)\n"
+)
+#: Most seconds :func:`gpu_healthy` gives that process: a cold ``import torch`` and the runtime's start on every GPU.
+_GPU_HEALTH_TIMEOUT_S = 180
 
 #: Default blocklist location (provenance-keyed JSON).
 #: The directory name predates this package moving under ``kernelforge`` and is
@@ -157,9 +167,14 @@ class FaultBlocklist:
         return kept, skipped
 
 
-def gpu_healthy() -> bool:
-    """Best-effort: rocm-smi responds and reports a GPU."""
-    return bool(check_gpu_status())
+def gpu_healthy(timeout_s: int) -> bool:
+    """Whether the GPUs still run work after a shape faulted: a fresh process, as the next shape is, puts a value on
+    every GPU it sees and reads it back within ``timeout_s``, which the caller keeps inside the shared deadline. A fault
+    the driver did not recover from fails or hangs it; a fault the shape's own process took with it does not."""
+    rc, _out, err = run_subprocess([_TUNER_PYTHON, "-c", _GPU_RUNS_WORK], timeout_s=timeout_s)
+    if rc != 0:
+        log.error("GPU health probe exited rc=%d: %s", rc, err.strip()[-500:])
+    return rc == 0
 
 
 def compare_temp_env() -> dict[str, str]:
@@ -326,7 +341,7 @@ def run_isolated(invocation: TunerInvocation, guard: IsolationGuard) -> tuple[in
         if fault is not None:
             log.warning("shape %d/%d faulted (%s); dropping it", idx + 1, len(rows), fault)
             guard.record_fault(row, fault)
-            if not gpu_healthy():
+            if (probe_s := min(_GPU_HEALTH_TIMEOUT_S, guard.shape_timeout())) > 0 and not gpu_healthy(probe_s):
                 log.error("GPU unhealthy after fault; aborting remaining shapes")
                 merged_err.append("gpu_unhealthy_abort")
                 break

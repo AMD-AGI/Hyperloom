@@ -58,17 +58,16 @@ from typing import Any, Protocol, TypeVar
 
 from hyperloom.contracts.recipe import LaunchConfig, Recipe, RecipeDelta, RecipeError, apply, delta_between
 from hyperloom.launch.server_args import INJECTED_LAUNCH_FLAGS, merge_server_args
-from hyperloom.inference_optimizer.recipe_snapshot_constants import recipe_canonical_id
+from hyperloom.recipe_kb.identity import recipe_canonical_id
 from hyperloom.measure.compile import LOADABLE_KERNEL_KINDS, BlobError, BlobStore
 from hyperloom.measure.eval_context import CONTEXT_FLAGS
-from hyperloom.orchestrator.knowledge.remote_recipe.client import KBStoreError
-from hyperloom.orchestrator.knowledge.remote_recipe.models import (
+from hyperloom.recipe_kb.models import (
     CONFIG_SECTION,
     RecipeScope,
     RemoteRecipeValidationError,
 )
-from hyperloom.orchestrator.knowledge.remote_recipe.values import knowledge_to_warm_recipe
-from hyperloom_common.kb_store import FRAMEWORK_VERSION_LABEL, labels_of
+from hyperloom.recipe_kb.document import knowledge_to_warm_recipe
+from hyperloom_common.kb_store import FRAMEWORK_VERSION_LABEL, KBStoreError, labels_of
 from hyperloom_multibranch.contracts.blackboard.peers import IntentLayer
 from hyperloom_multibranch.contracts.blackboard.records import REPLAY_TOOL, SessionProfile, WarmReplay
 from hyperloom_multibranch.blackboard.changes import same_recipe

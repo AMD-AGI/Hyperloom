@@ -72,9 +72,11 @@ PROMPTS_DIR="$SCRIPT_DIR/prompts/pre-release"
 LEG_ID_RE='^(baremetal|docker)-(sglang|vllm|atom)-12h$'
 # Mirrors COMPLETED_REASONS in hyperloom_multibranch/scheduling/stops.py.
 COMPLETED_REASONS="time_exhausted gpu_hours_exhausted llm_budget_exhausted judge_stopped finished_after_restart"
-# Keys copied from the caller's env into .env when set; secret ones are scrubbed on exit.
+# Keys copied from the caller's env into .env when set. The EXIT trap scrubs the
+# secret ones, and those setup writes there: the subscription token the installers
+# keep and the Experience KB token /hyperloom-setup generates.
 PASSTHROUGH_KEYS="ANTHROPIC_CUSTOM_HEADERS GEAK_CLAUDE_MODEL OPENAI_BASE_URL OPENAI_API_KEY CODEX_MODEL"
-SECRET_KEYS="ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS OPENAI_API_KEY"
+SECRET_KEYS="ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS OPENAI_API_KEY CLAUDE_CODE_OAUTH_TOKEN HYPERLOOM_KB_TOKEN"
 
 log() {
   local line; line="[run-leg $(date -u +%H:%M:%S)] $*"

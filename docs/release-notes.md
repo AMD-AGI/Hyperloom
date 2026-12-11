@@ -22,6 +22,15 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **`hyperloom optimize` is removed; sessions are started with `hyperloom run`.** **Breaking:** `hyperloom
+  optimize`, `hyperloom recover` and `hyperloom session breakdown|events|state` are unknown commands, which print
+  the `hyperloom` usage and exit 2, and a session directory `hyperloom optimize` wrote is read by nothing. A session
+  is a multi-branch session: `hyperloom run` opens one branch, `hyperloom-multibranch run` four, and
+  `hyperloom run --resume` and `hyperloom final-only` continue or finish one that stopped before FINAL. Of the 87
+  flags of `hyperloom optimize`, 31 keep their name, 9 are given another way, and the rest are gone; a session
+  no longer quantizes its model (run `hyperloom quantize` first) and has no kernel phase. It ends with
+  `MB-reports/MB-report.json` and exit codes 0 to 3. See
+  [Upgrade](reference/upgrade.md#required-hyperloom-optimize-is-removed-sessions-are-started-with-hyperloom-run).
 - **`hyperloom optimize` runs no concurrency sweep; `hyperloom run` does.** **Breaking:** `--enable-conc-sweep`,
   `--no-enable-conc-sweep` and `--conc-sweep-concs` are unrecognized by `optimize`, and an optimize session writes no
   `reports/conc_sweep_*` files, no `conc_sweep_summary` in its breakdown and no sweep keys in `final.json`. The
@@ -155,7 +164,7 @@ it.
   `PYTHONPATH` or `LD_LIBRARY_PATH`, which no launch file may set: the session logs a WARNING and writes the patches
   without a record. A record written after patches, installed files or setup commands were left in place lists them
   under `unexpressed`; a multi-branch session that starts from it marks its recipes incomplete and writes none back
-  to the Recipe KB. See [Choose the base launch](how-to/optimize.md#choose-the-base-launch).
+  to the Recipe KB. See [Base launch](reference/inference-suite.md#base-launch).
 - **Files and fields nothing read are no longer written.** **Breaking** for an outside reader of one:
   `kernelforge gemm-tune run` writes no `tuning_artifact_manifest.json`; a forge-loop KB kernel record has no
   `dtypes`; a forge-loop experiment record keeps an `iteration_count` instead of `iterations` and drops its unread
@@ -2983,7 +2992,7 @@ gone.
   Upgrade note: a session whose state predates `base_launch.json`
   cannot be resumed; start a new one. A `current_setting.sh` that records
   launch controls no longer re-feeds as `--reference-script`. See
-  [Choose the base launch](how-to/optimize.md#choose-the-base-launch).
+  [Base launch](reference/inference-suite.md#base-launch).
   A local checkpoint that records no Hugging Face id is looked up by the
   InferenceX model whose `org/repo` ends in its directory name (compared
   without case), and every later recipe source is read by that id.

@@ -4,13 +4,11 @@
 
 from __future__ import annotations
 
-import json
-import shutil
-import subprocess
-from types import SimpleNamespace
+from pathlib import Path
 
 import pytest
 
+from hyperloom_common import kfd
 from hyperloom_common.visible_devices import (
     GPU_MASK_ENV_NAMES,
     detect_gpu_count,
@@ -102,7 +100,7 @@ def test_the_cards_a_process_sees_compose_rocr_then_hip(environ: dict[str, str],
 
 @pytest.mark.parametrize(("raw", "count"), [("3,3,2", 0), ("0;1", 2), ("-1", 0), (",,", 0)])
 def test_detect_gpu_count_counts_the_effective_mask(monkeypatch: pytest.MonkeyPatch, raw: str, count: int) -> None:
-    """A set mask is counted from its effective devices and never falls through to rocm-smi."""
+    """A set mask is counted from its effective devices and never falls through to the kernel's list."""
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", raw)
     monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
     monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
@@ -115,29 +113,36 @@ def test_detect_gpu_count_counts_hip_inside_rocr(monkeypatch: pytest.MonkeyPatch
     assert detect_gpu_count() == 1
 
 
-def test_detect_gpu_count_counts_the_cards_amd_smi_lists_where_there_is_no_rocm_smi(
-    monkeypatch: pytest.MonkeyPatch,
+def _topology(root: Path, gpu_ids: tuple[int, ...]) -> Path:
+    """A kernel topology whose nodes have ``gpu_ids`` (0 for a CPU node)."""
+    (root / "proc").mkdir(parents=True)
+    for node, gpu_id in enumerate(gpu_ids):
+        (root / "topology" / "nodes" / str(node)).mkdir(parents=True)
+        (root / "topology" / "nodes" / str(node) / "gpu_id").write_text(f"{gpu_id}\n")
+    return root
+
+
+@pytest.mark.parametrize(("gpu_ids", "count"), [((0, 28851, 28868, 28885), 3), ((0,), 0)])
+def test_detect_gpu_count_counts_the_gpus_the_kernel_lists_without_a_gpu_tool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gpu_ids: tuple[int, ...], count: int
 ) -> None:
-    """An image that ships ``amd-smi`` and no ``rocm-smi`` (vllm-openai-rocm v0.35.0-rocm101) still shows its cards."""
+    """No mask: the kernel's topology says how many GPUs this view has, on an image with no rocm-smi or amd-smi."""
     for name in GPU_MASK_ENV_NAMES:
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/amd-smi" if name == "amd-smi" else None)
-    asked: list[list[str]] = []
-
-    def fake_run(cmd: list[str], **_kwargs: object) -> SimpleNamespace:
-        asked.append(cmd)
-        rows = [{"gpu": gpu, "node_id": 7 - gpu} for gpu in range(4)]
-        return SimpleNamespace(returncode=0, stdout=json.dumps({"gpu_data": rows}), stderr="")
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    assert detect_gpu_count() == 4
-    assert asked == [["amd-smi", "list", "--json"]]
+    monkeypatch.setenv("PATH", str(tmp_path))
+    root = _topology(tmp_path / "kfd", gpu_ids)
+    read = kfd.gpu_ids
+    monkeypatch.setattr(kfd, "gpu_ids", lambda: read(root))
+    assert detect_gpu_count() == count
 
 
-def test_detect_gpu_count_is_zero_where_neither_smi_tool_exists(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_detect_gpu_count_is_zero_where_the_kernel_interface_is_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     for name in GPU_MASK_ENV_NAMES:
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    read = kfd.gpu_ids
+    monkeypatch.setattr(kfd, "gpu_ids", lambda: read(tmp_path / "missing"))
     assert detect_gpu_count() == 0
 
 

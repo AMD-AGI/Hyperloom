@@ -58,7 +58,6 @@ from hyperloom_common.kb_store import KBStoreClient
 from hyperloom_common.kb_store_local import LocalKBStore
 from hyperloom_common.shared_storage import current_umask
 from hyperloom.common import agent_isolation, codex_session
-from hyperloom_common import visible_devices
 from hyperloom.common.env_safety import RunAs
 from hyperloom_common.llm import llm_config
 from hyperloom_common.llm.llm_config import (
@@ -218,11 +217,10 @@ MAIN_FLOW_RUNTIME = (
     "hyperloom.orchestrator.specialists.runner",
     "hyperloom.orchestrator.kernel.patch_conflict_merge",
 )
-#: The round library is main-flow runtime too, but for the modules that say how a round is stopped and why and the
-#: server-log readers a specialist prompt takes its rule names from; none of them holds process state.
+#: The round library is main-flow runtime too, but for the module that says why a round is stopped and the server-log
+#: readers a specialist prompt takes its rule names from; none of them holds process state.
 ROUND_LIBRARY = "hyperloom.rounds."
 ROUND_STATELESS_MODULES = (
-    "hyperloom.rounds.cancel_channel",
     "hyperloom.rounds.stop_attribution",
     "hyperloom.rounds.runtime_findings",
     "hyperloom.rounds.aiter_shape_lookups",
@@ -4442,26 +4440,6 @@ def test_a_spec_measured_locally_whose_tp_this_container_cannot_hold_ends_the_ru
 
     document = host.exit_document()
     assert (document["final"], document["returncode"]) == (True, cli.EXIT_USAGE)
-    assert agent_cli == [] and not any(host.workspace.iterdir())
-
-
-@pytest.mark.usefixtures("ready_environment")
-def test_a_spec_measured_locally_on_a_container_given_fewer_cards_than_rocm_smi_shows_ends_the_run_for_good(
-    host: Host, agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    for name in visible_devices.VISIBLE_DEVICE_VARS:
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(visible_devices, "rocm_smi_gpu_count", lambda: 8)
-    (tmp_path / "dri").mkdir()
-    (tmp_path / "dri" / "renderD128").touch()
-    monkeypatch.setattr(local_peers, "RENDER_NODE_DIR", str(tmp_path / "dri"))
-    host.spec(**LOCAL)
-
-    assert cli.main(["hosted", "run"]) == cli.EXIT_USAGE
-
-    document = host.exit_document()
-    assert (document["final"], document["returncode"]) == (True, cli.EXIT_USAGE)
-    assert "rocm-smi shows 8 cards, more than the 1 this machine can open" in str(document["error"])
     assert agent_cli == [] and not any(host.workspace.iterdir())
 
 
