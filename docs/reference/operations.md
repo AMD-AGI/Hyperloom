@@ -250,12 +250,12 @@ ingest it whole on session end.
 
 ### Inspector
 
-The Inspector is a read-only web view of a live or finished session: run information, every artifact with a
-diff, and replay. It only reads files, so it is safe
-next to a running optimizer:
+The Inspector is a read-only web view of a live or finished `hyperloom run` session: the run's facts, every test with
+its state, the scheduler's decisions as they are recorded, the judge's calls, every artifact with a diff, and replay.
+It only reads files and needs no LLM credential or GPU, so it is safe next to a running session:
 
 ```bash
-python3 -m hyperloom inspect --session-dir "$SESSION_DIR"
+hyperloom inspect --session-dir "$SESSION_DIR"
 ```
 
 How to run it (in a pod too) and what it shows is in the [Inspector](../inspector/README.md) reference.
