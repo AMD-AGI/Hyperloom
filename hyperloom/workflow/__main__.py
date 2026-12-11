@@ -7,9 +7,10 @@
     python -m hyperloom.workflow status <spec> [--planner P] [--json]             how far it is, and what runs now
     python -m hyperloom.workflow go     <spec> <round> <who and why...>           a round's go-ahead
 
-``run`` exits 0 when the workflow is done, 2 when a started block was changed, 3 when it waits for a go-ahead,
-4 when another driver holds the workdir and 6 when no node is left for the jobs that wait. The planner is a
-module name or the path of a ``.py`` file; without ``--planner`` it is what ``HYPERLOOM_WORKFLOW_PLANNER`` names.
+``run`` exits 0 when the workflow is done, and then prints where it stands; 2 when a started block was changed,
+3 when it waits for a go-ahead, 4 when another driver holds the workdir and 6 when no node is left for the jobs
+that wait. The planner is a module name or the path of a ``.py`` file; without ``--planner`` it is what
+``HYPERLOOM_WORKFLOW_PLANNER`` names.
 """
 
 from __future__ import annotations
@@ -37,7 +38,12 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     flow = steps.load(a.spec, a.planner)
     if a.command == "run":
-        return driver.run(flow, a.poll)
+        code = driver.run(flow, a.poll)
+        if code == 0:  # a stop on the way says why; the end says where the workflow stands
+            print(f"The workflow is done: {len(flow.blocks)} block(s) booked.")
+            print()
+            steps.status(flow)
+        return code
     if a.command == "status":
         return steps.status(flow, a.json)
     go = flow.workdir / "go" / f"round{a.round}"

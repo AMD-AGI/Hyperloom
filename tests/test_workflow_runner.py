@@ -120,6 +120,15 @@ def test_a_round_waits_for_its_go_ahead(tmp_path, capsys):
     assert not (tmp_path / "runs" / "WAITING").exists() and len(_launches(tmp_path)) == 5
 
 
+def test_the_run_command_says_when_the_workflow_is_done_and_where_it_stands(tmp_path, capsys):
+    spec = _spec(tmp_path, WORK)
+    assert command.main(["run", str(spec), "--planner", STANDIN, "--poll", str(POLL)]) == 0
+    out = capsys.readouterr().out
+    assert "The workflow is done: 1 block(s) booked." in out and "demo: " in out
+    assert command.main(["run", str(spec), "--planner", STANDIN, "--poll", str(POLL)]) == 0  # asked again
+    assert "The workflow is done" in capsys.readouterr().out and len(_launches(tmp_path)) == 4
+
+
 def test_a_job_is_launched_once_however_often_its_step_runs(tmp_path):
     spec = _spec(tmp_path, WORK)
     flow = _flow(spec)
