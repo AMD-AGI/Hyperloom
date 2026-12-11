@@ -608,7 +608,7 @@ confirm the test still passes:
 **The rule:** every failure mode of work added after shared state is assigned but before the transaction completes must be contained. `except Exception` does not catch `SystemExit` or `KeyboardInterrupt`, and argparse-based parsing raises `SystemExit` on malformed input, leaving the transaction half-applied -- one field written, its companion unset. Containment means catching `BaseException` at that boundary or not parsing with argparse there at all. A new broad catch is itself constrained by `AGENTS.md`; this rule is about the ordering, not the breadth.
 **Seen in:** PR #1341 -- `parse_known_args` raised `SystemExit` on a malformed value, which `except Exception` did not catch, leaving `current_best` written and `current_best_measurement` unset.
 **Not a finding when:** the mutation happens after the risky call rather than before it, or the shared state is assigned atomically at the end of the transaction so no partial ordering exists.
-**Evidence:** `$WORK/diff.txt` for the assignment-then-call ordering and the handler's exception type; `$WORK/files.txt` for `loop/writeback.py` or an executor in scope.
+**Evidence:** `$WORK/diff.txt` for the assignment-then-call ordering and the handler's exception type.
 **Report as:** `P4: <file>:<line> <call> can raise SystemExit past <handler>, leaving <field A> written and <field B> unset`
 
 ### P5 -- Ordering around whole-object saves and late-resolved values
