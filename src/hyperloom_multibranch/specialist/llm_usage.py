@@ -22,7 +22,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from hyperloom_common.llm.llm_prices import TokenCounts, model_key, price_of
+from hyperloom_multibranch.contracts.llm_prices import TokenCounts, model_key, price_of
 
 #: The model of calls the log does not name: the launch's own model.
 UNNAMED = ""

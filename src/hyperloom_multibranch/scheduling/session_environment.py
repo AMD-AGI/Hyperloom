@@ -36,7 +36,7 @@ from hyperloom_common.shared_storage import make_shared_dirs, setgid_warnings, w
 from hyperloom.common.perf_metric import agentx_enabled
 from hyperloom.measure.long_context.staging import CACHE_ENV as RUNNER_CACHE_ENV
 from hyperloom.recipe_kb.client import RemoteRecipeClient, RemoteRecipeConfigurationError
-from hyperloom_common.llm.llm_prices import price_of
+from hyperloom_multibranch.contracts.llm_prices import price_of
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.blackboard.rsi.archive import ARCHIVE_ENV, LOCAL_ARCHIVE_DIR
 from hyperloom_multibranch.scheduling.layout import SessionLayout

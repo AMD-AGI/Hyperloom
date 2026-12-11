@@ -63,7 +63,7 @@ from hyperloom.measure.runner.tests.test_hardware import NPM_ON, answering, node
 from hyperloom.rounds.suite.rounds import TOOL_CACHE_ENV
 from hyperloom.rounds.workload.workload_envs import WorkloadShape
 from hyperloom_multibranch.contracts.gate import RegressionOutcome
-from hyperloom_common.llm.llm_prices import price_of
+from hyperloom_multibranch.contracts.llm_prices import price_of
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom_multibranch.contracts.blackboard.records import BlackboardSnapshot, JudgementWrite, LineageEvent
 from hyperloom_multibranch.contracts.blackboard.vocab import Conclusion, InboxKind, LearningKind, LeaseKind, LineageKind

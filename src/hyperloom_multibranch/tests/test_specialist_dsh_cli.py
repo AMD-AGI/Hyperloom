@@ -14,7 +14,7 @@ import pytest
 import yaml
 
 from hyperloom_common.llm import deepseek_session
-from hyperloom_common.llm.llm_prices import TokenCounts
+from hyperloom_multibranch.contracts.llm_prices import TokenCounts
 from hyperloom_multibranch.specialist.agent_session import TurnLog
 from hyperloom_multibranch.specialist.backends import dsh_cli
 from hyperloom_multibranch.specialist.backends.dsh import PACKAGES

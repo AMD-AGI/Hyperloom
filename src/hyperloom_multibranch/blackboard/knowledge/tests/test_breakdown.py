@@ -19,7 +19,7 @@ from hyperloom.recipe_kb.models import RemoteWriteResult
 from inference_suite import LaunchQuery, SourceSnapshot, resolve_base
 from inference_suite.contracts import BaseLaunch, Workload
 from inference_suite.recipe.resolve import UnreadSource
-from hyperloom_common.llm.llm_prices import TokenCounts
+from hyperloom_multibranch.contracts.llm_prices import TokenCounts
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom_multibranch.contracts.blackboard.records import (
     CardHold,
