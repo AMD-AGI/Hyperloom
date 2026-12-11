@@ -41,7 +41,8 @@ from hyperloom.measure.points import (
     served_launch,
 )
 from hyperloom.measure.points import _limit_agentx_capture, _seeded
-from hyperloom.measure.surface import SurfaceViolation
+from hyperloom.launch.server_pins import ServerPins
+from hyperloom.measure.surface import MeasurementSurface, SurfaceViolation
 from hyperloom.measure.tests._recipes import IMAGE, clear_workload_env, recipe_with, sha
 from hyperloom.rounds.workload.workload_envs import (
     BenchmarkTarget,
@@ -517,6 +518,17 @@ def test_each_point_is_seeded_with_the_source_launch_at_its_own_concurrency(tmp_
         args = load(point)["benchmark"]["envs"]["EXTRA_SGLANG_ARGS"].split()
         assert [args[i + 1] for i, token in enumerate(args) if token == "--cuda-graph-max-bs"] == [graphs]
         assert "--enable-torch-compile" in args
+
+
+def test_a_point_seeded_at_another_concurrency_holds_the_sessions_pinned_flags():
+    by_conc = {4: ("--tp", "2", "--cuda-graph-max-bs", "4"), 32: ("--tp", "2", "--cuda-graph-max-bs", "32")}
+    launches = tuple(SourcePointLaunch(conc, args, {}) for conc, args in by_conc.items())
+    base = _agentx_base()
+    base = replace(base, args=by_conc[32], point=replace(base.point, source_concs=(4, 32), source_launches=launches))
+    pins = ServerPins(("--cuda-graph-max-bs", "32"))
+    canonical = points.CanonicalMeasurement(Path("c.yaml"), MeasurementSurface({}), 32, frozen_base=base, pins=pins)
+
+    assert canonical.seed_at(4)["server_base"].args.split()[:4] == ["--tp", "2", "--cuda-graph-max-bs", "32"]
 
 
 def test_an_agentx_point_runs_on_the_sessions_frozen_base_as_the_main_flow_composes_it(

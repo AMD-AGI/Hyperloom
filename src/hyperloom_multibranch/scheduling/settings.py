@@ -284,8 +284,8 @@ class RunSettings:
     (:class:`~hyperloom_multibranch.scheduling.final.ConcSweep`); ``conc_sweep_concs`` are the operator's points, in
     place of the base's InferenceX arm's; ``conc_sweep_parallel`` is how many of the sweep's tests run at once, within
     ``caps.max_parallel_tests``. ``pin_server_args`` names the server flags every test holds at the value the base
-    launch gives them, or unset when it sets none (:mod:`~hyperloom_multibranch.scheduling.server_pins`); the manifest
-    keeps them, so a resumed session holds the same."""
+    launch gives them, or unset when it sets none (:mod:`~hyperloom_multibranch.scheduling.session_base`); the
+    manifest keeps them, so a resumed session holds the same."""
 
     workload: Workload
     max_hours: float

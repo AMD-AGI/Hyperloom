@@ -23,7 +23,7 @@ from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_EP, DEFAULT_ISL, DEFAULT_OSL
 from hyperloom.common.concurrencies import parse_concurrencies
 from hyperloom.launch.context_length import resolve_run_max_model_len
-from hyperloom_multibranch import cli_power_options
+from hyperloom_multibranch import cli_pin_options, cli_power_options
 from hyperloom_multibranch.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.enablement.settings import EnablementSettings
@@ -43,7 +43,6 @@ from hyperloom_multibranch.scheduling.budget import MB_DEFAULT_MAX_HOURS
 from hyperloom_multibranch.scheduling.local_peers import machine_parallel_tests
 from hyperloom_multibranch.scheduling.reference import ReferenceSource, reference_source
 from hyperloom_multibranch.scheduling.roster import RosterCaps
-from hyperloom_multibranch.scheduling.server_pins import pin_names
 from hyperloom_multibranch.scheduling.settings import (
     AGENT_PORT,
     DEFAULT_AGENTX_OBJECTIVE,
@@ -154,7 +153,7 @@ def _add_run_options(run: argparse.ArgumentParser) -> None:
         help="Beside --resume: move the session's deadline N hours later, on top of the time it was down.",
     )
     _add_workload_options(run)
-    _add_pin_option(run)
+    cli_pin_options.add_pin_option(run)
     cli_power_options.add_gpu_settings_options(run)
     cli_power_options.add_node_power_options(run)
     cli_power_options.add_power_budget_options(run)
@@ -163,22 +162,6 @@ def _add_run_options(run: argparse.ArgumentParser) -> None:
     _add_concurrency_options(run)
     _add_playbook_option(run)
     _add_leg_options(run)
-
-
-def _add_pin_option(run: argparse.ArgumentParser) -> None:
-    run.add_argument(
-        "--pin-server-args",
-        type=pin_names,
-        default=None,
-        metavar="FLAG[,FLAG...]",
-        help=(
-            "Server flags every test of the session holds as the base launch has them, by long name without the"
-            " dashes (max-model-len,enable-prefix-caching,max-num-seqs). A flag the base sets stays at its value; one"
-            " it does not set stays unset, so the engine keeps choosing it. A test whose launch changes, removes or"
-            " negates a pinned flag, or sets one pinned unset, is refused before its server starts. Refused for a"
-            " scriptable workload and for --measurement hosted."
-        ),
-    )
 
 
 def _add_enablement_options(enablement: argparse.ArgumentParser) -> None:

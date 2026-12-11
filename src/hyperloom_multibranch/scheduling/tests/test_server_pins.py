@@ -13,10 +13,15 @@ from pathlib import Path
 import pytest
 
 from hyperloom.launch.server_pins import SERVER_PINS_FILE, ServerPins, read_server_pins
-from hyperloom.rounds.tests.test_suite_config import _base
+from hyperloom.launch.session_base import server_base_at
+from hyperloom.rounds.suite.config import suite_config
+from hyperloom.rounds.tests.test_suite_config import _base, _point, _settings
+from hyperloom_multibranch.cli_pin_options import pin_names
 from hyperloom_multibranch.scheduling.peers import PeersUnavailable
-from hyperloom_multibranch.scheduling.server_pins import PinRefused, freeze_server_pins, pin_names, pins_from_base
-from inference_suite.contracts import BaseLaunch
+from hyperloom_multibranch.scheduling.session_base import PinRefused, freeze_server_pins, pins_from_base
+from inference_suite.compose import RoundFacts, compose
+from inference_suite.contracts import BaseLaunch, SourcePointLaunch
+from inference_suite.contracts.launch import Launch, VersionCheck
 
 
 def _with(base: BaseLaunch, *args: str) -> BaseLaunch:
@@ -139,6 +144,23 @@ def test_a_resume_asking_for_other_pins_than_the_session_froze_is_refused(
 
     with pytest.raises(PeersUnavailable, match="froze the server pins"):
         freeze_server_pins(tmp_path, base, names)
+
+
+@pytest.mark.parametrize("names", [("max-num-seqs",), ("gpu-memory-utilization",)], ids=["unset", "at a value"])
+def test_a_sweep_level_seeded_with_the_sources_launch_at_its_concurrency_composes_under_the_pins(
+    names: tuple[str, ...],
+) -> None:
+    base = _base("vllm")
+    at_8 = SourcePointLaunch(8, (*base.args, "--max-num-seqs", "8", "--gpu-memory-utilization", "0.5"), base.env)
+    point = replace(base.point, source_concs=(8, 64), source_launches=(at_8, SourcePointLaunch(64, base.args, {})))
+    base = replace(base, point=point)
+    pins = pins_from_base(names, base)
+    seed = server_base_at(base, 8, pins)
+    document = _point("vllm", RUN_EVAL="false", CONC="8", EXTRA_VLLM_ARGS=seed.args)
+
+    config = suite_config(document, base, replace(_settings(), pins=pins))
+
+    assert isinstance(compose(config, base, RoundFacts("0" * 64, "0.0.0", VersionCheck.NOT_APPLICABLE)), Launch)
 
 
 def test_pins_the_base_cannot_hold_stop_the_session_before_it_measures(tmp_path: Path) -> None:

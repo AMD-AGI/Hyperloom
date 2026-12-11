@@ -372,7 +372,8 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   A flag the base sets stays at its value; one it does not set stays unset, so the engine keeps choosing it. A test
   whose launch changes, removes or negates a pinned flag in any spelling the server accepts, or sets one pinned unset,
   is refused before its server starts (`pinned_arg_changed`), and the specialists are told which flags are pinned. The session freezes the pins
-  beside its base launch in `MB-toolbox/server_pins.json`, and a resumed session keeps them. The option is refused for
+  beside its base launch in `MB-toolbox/server_pins.json`, and a resumed session keeps them. A concurrency sweep level
+  seeded with the source's own launch at its concurrency holds the pinned flags as the base launch has them. The option is refused for
   a scriptable workload and for `--measurement hosted`. A start is refused when two names are one option, a name
   abbreviates a flag the base sets, or the launcher passes the flag on every round (the context length on vLLM and
   ATOM, which can be pinned only at a value the base gives).

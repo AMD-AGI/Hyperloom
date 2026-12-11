@@ -66,7 +66,8 @@ from hyperloom.rounds.workload.workload_envs import (
     materialize_benchmark_config,
 )
 from hyperloom.rounds.agentx_point import enable_profile, native_config
-from hyperloom.launch.session_base import launch_change, server_base, server_base_at
+from hyperloom.launch.server_pins import ServerPins
+from hyperloom.launch.session_base import ServerBase, launch_change, server_base, server_base_at
 from inference_suite.argv import argv_flag_occurrences, canonical_flag_name, flag_occurrences
 from inference_suite import runner_owned
 from inference_suite.contracts import BaseLaunch
@@ -116,7 +117,8 @@ class CanonicalMeasurement:
     frozen base launch, whose source launch at a level a point at that level is seeded with; ``None`` seeds every
     level alike. ``quality`` is how a scriptable test's quality gate runs; ``None`` for none. ``pinned_envs`` are the
     variables the session renders into every point itself (an operator's ``--extra-env`` pins and the checkout they
-    run), which no recipe and no compiled environment may set.
+    run), which no recipe and no compiled environment may set. ``pins`` are the server flags the session holds, which
+    a point seeded with the source's launch at its level holds too.
     """
 
     config_path: Path
@@ -126,12 +128,17 @@ class CanonicalMeasurement:
     frozen_base: BaseLaunch | None = None
     quality: QualityGate | None = None
     pinned_envs: frozenset[str] = frozenset()
+    pins: ServerPins = ServerPins()
 
     def seed_at(self, level: int) -> dict[str, Any]:
         """The rendering options that seed a point at ``level`` with the source's own launch there."""
         if self.frozen_base is None:
             return {}
-        return {"server_base": server_base_at(self.frozen_base, level)}
+        return {"server_base": server_base_at(self.frozen_base, level, self.pins)}
+
+    def served_base(self) -> ServerBase:
+        """The server half of the frozen base launch this measurement was taken on; empty for one taken on no base."""
+        return ServerBase() if self.frozen_base is None else server_base(self.frozen_base)
 
     def seeded_by_session(self) -> CanonicalMeasurement:
         """This canonical with every level seeded with the session's own launch, as every test but a concurrency

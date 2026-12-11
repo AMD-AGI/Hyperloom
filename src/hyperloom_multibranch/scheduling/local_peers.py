@@ -81,9 +81,7 @@ from hyperloom_multibranch.scheduling.experience_kb import experience_readers
 from hyperloom_multibranch.scheduling.launch_isolation import announce_launch_isolation, launch_isolation
 from hyperloom_multibranch.scheduling.peers import MeasuredSetup, PeerFactory, Peers, PeerSetup, PeersUnavailable
 from hyperloom_multibranch.scheduling.peers import require_ready_cards
-from hyperloom.launch.server_pins import read_server_pins
-from hyperloom_multibranch.scheduling.server_pins import freeze_server_pins
-from hyperloom_multibranch.scheduling.session_base import freeze_session_base, served_launch
+from hyperloom_multibranch.scheduling.session_base import freeze_server_pins, freeze_session_base, served_launch
 from hyperloom_multibranch.scheduling.session_image import export_operator, require_image_names_environment
 from hyperloom_multibranch.scheduling.settings import AGENT_PORT, Workload
 from hyperloom_multibranch.specialist.backends import BACKENDS, AgentBackend, BackendUnavailable
@@ -172,7 +170,7 @@ class SessionWiring:
         """The server half of the session's frozen base launch, which every test starts from; empty for a canonical
         measurement on no base."""
 
-        return served_base(self.measurement)
+        return self.measurement.served_base()
 
 
 #: Builds the specialist runtime's session factory, and the worktree of each branch the worktree tools serve, on a
@@ -448,27 +446,20 @@ class MeasuredSession(NamedTuple):
     toolbox: RealToolbox
 
 
-def served_base(measurement: CanonicalMeasurement) -> ServerBase:
-    """The server half of the frozen base launch ``measurement`` was taken on; empty for one taken on no base."""
-    from hyperloom.launch.session_base import ServerBase, server_base
-
-    frozen = measurement.frozen_base
-    return ServerBase() if frozen is None else server_base(frozen)
-
-
 def measured_session(host: MeasurementHost, setup: MeasuredSetup) -> MeasuredSession:
     """What a session on ``host`` measures with. Exports the workload and the card its tests run on into this process
-    and freezes the base launch every test runs on in ``MB-toolbox`` unless it froze one. Raises
+    and freezes the base launch every test runs on in ``MB-toolbox`` unless it froze one, and the server pins beside
+    it, which the canonical measurement carries. Raises
     :class:`PeersUnavailable` when the card cannot be described, no base frozen or the canonical measurement not taken."""
     layout, workload = setup.layout, setup.workload
     _export_workload(workload, layout.toolbox, host.image)
     card = _publish_session_card(host.backend, workload)
     frozen = freeze_session_base(layout.toolbox, workload, setup.reference_script, setup.inferencex_commit)
-    freeze_server_pins(layout.toolbox, frozen.launch, setup.pin_server_args)
+    pins = freeze_server_pins(layout.toolbox, frozen.launch, setup.pin_server_args)
     require_image_names_environment(host.image, frozen.launch)
     native = native_trees(os.environ)
     repo = GitExperimentRepo(layout.repo, setup.blobs, native=native)
-    canonical = _canonical(layout.toolbox / CANONICAL_DIR, workload, host, frozen.launch)
+    canonical = replace(_canonical(layout.toolbox / CANONICAL_DIR, workload, host, frozen.launch), pins=pins)
     return MeasuredSession(frozen, native, repo, canonical, _toolbox(host, setup, repo, canonical, card))
 
 
@@ -917,7 +908,7 @@ def model_backed_sessions(command: AgentCommand) -> SpecialistSessions:
                 RoleWorkload(named, workload.kind, objective, workload.latency_budget_ms, own, workload.power_budget),
                 references=wiring.setup.references,
                 server=RoleServer(
-                    wiring.base, (workload.framework,), layout.toolbox, profiled, read_server_pins(layout.toolbox)
+                    wiring.base, (workload.framework,), layout.toolbox, profiled, wiring.measurement.pins
                 ),
                 dev_leases=wiring.dev_leases.limits.cap if wiring.dev_leases else 0,
                 native=wiring.native,
@@ -1188,7 +1179,6 @@ __all__ = [
     "machine_cards",
     "machine_parallel_tests",
     "measured_session",
-    "served_base",
     "measurement_host",
     "model_backed_sessions",
     "peers_on",

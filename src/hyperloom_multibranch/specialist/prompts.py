@@ -904,13 +904,15 @@ recipe on top of it (a flag set again takes the recipe's value). Server argument
 recipe holds only what it changes on this launch: an empty extra_server_args means this launch as it is, so read a \
 flag's state here before you call a change to it a no-op.
 """
+#: What the base and the pins sections say of an empty list.
+_NONE = "none"
 
 
 def _base(base: ServerBase | None) -> str:
     if base is None:
         return ""
     env = " ".join(f"{name}={value}" for name, value in sorted(base.env.items()))
-    return _BASE.format(args=base.args or "none", env=env or "none")
+    return _BASE.format(args=base.args or _NONE, env=env or _NONE)
 
 
 _PINS = """
@@ -923,7 +925,7 @@ whatever spelling the server accepts, is refused before its server starts, so a 
 def _pins(pins: ServerPins) -> str:
     if not pins:
         return ""
-    return _PINS.format(args=" ".join(pins.args) or "none", unset=" ".join(pins.unset) or "none")
+    return _PINS.format(args=" ".join(pins.args) or _NONE, unset=" ".join(pins.unset) or _NONE)
 
 
 def _references(references: Mapping[str, Path]) -> str:

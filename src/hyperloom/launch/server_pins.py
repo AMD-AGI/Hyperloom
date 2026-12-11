@@ -5,17 +5,22 @@
 
 A session freezes its pins beside its base launch. Every round of the session composes its server launch with them
 (``ServerConfig.pinned_args`` and ``ServerConfig.pinned_unset``), so a round whose layers change a pinned flag, or set a
-flag pinned unset, is refused before its server starts. A session that froze no pins has no file and runs with none.
+flag pinned unset, is refused before its server starts. A point seeded with another launch than the base's, the
+source's own at another concurrency, holds them in its seed (:meth:`ServerPins.hold`). A session that froze no pins has
+no file and runs with none.
 """
 
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from hyperloom.common.session_files import shared_options
 from hyperloom_common.io import atomic_write_json
+from inference_suite.argv import decide_pin, flag_groups, normalize_argv, unset_pin_setter
+from inference_suite.frameworks import Framework, framework_facts
 
 SERVER_PINS_FILE = "server_pins.json"
 
@@ -30,6 +35,23 @@ class ServerPins:
 
     def __bool__(self) -> bool:
         return bool(self.args or self.unset)
+
+    def hold(self, args: Sequence[str], after: Sequence[str], framework: str) -> tuple[str, ...]:
+        """``args``, a ``framework`` server argv that ``after`` follows, with these pins held over it: each group of it
+        that sets a flag pinned unset or breaks a pinned group taken out, in any spelling the server accepts, and each
+        pinned group that neither keeps put back at its end."""
+        options = framework_facts(Framework(framework)).options()
+        groups, tail = flag_groups(normalize_argv(args)), flag_groups(normalize_argv(after))
+        for flag in self.unset:
+            while (index := unset_pin_setter(flag, [*groups, *tail], options)) is not None and index < len(groups):
+                del groups[index]
+        for pin in flag_groups(self.args):
+            while not (decision := decide_pin(pin, [*groups, *tail], options)).keeps:
+                if decision.index is None or decision.index >= len(groups):
+                    groups.append(pin)
+                    break
+                del groups[decision.index]
+        return tuple(token for flag, values in groups for token in (flag, *values))
 
     def to_document(self) -> dict[str, list[str]]:
         return {"args": list(self.args), "unset": list(self.unset)}

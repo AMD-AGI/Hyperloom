@@ -96,7 +96,7 @@ class PeerSetup:
     head of its ``main``). ``agentx_early_stop`` is the session's AgentX checkpoint mode (``RunSettings``).
     ``test_points`` is how many points one test measures one after the other; one attempt of a test may run that many
     times as long. ``pin_server_args`` names the server flags every test holds at the base launch's value
-    (:mod:`~hyperloom_multibranch.scheduling.server_pins`).
+    (:func:`~hyperloom_multibranch.scheduling.session_base.freeze_server_pins`).
     """
 
     layout: SessionLayout
