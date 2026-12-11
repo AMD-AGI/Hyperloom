@@ -9,14 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.orchestrator.knowledge.knowledge_plane import KnowledgePlane
 from hyperloom.orchestrator.phases.machine import Transition
-
-
-def test_plane_pr_monitor_is_off_unless_enabled():
-    assert KnowledgePlane.from_clients().pr_monitor_enabled is False
-    assert KnowledgePlane().pr_monitor_enabled is False
-    assert KnowledgePlane.from_clients(pr_monitor_enabled=True).pr_monitor_enabled is True
 
 
 @pytest.mark.asyncio

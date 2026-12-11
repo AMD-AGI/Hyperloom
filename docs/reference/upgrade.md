@@ -290,6 +290,12 @@ launched with an operator-supplied MCP configuration. An AgentX session is start
 `hyperloom run --workload agentx` and its `--agentx-*` options
 (`--agentx-duration-sec`, `--agentx-objective`), not from a workload YAML.
 
+Out-of-tree Python that imports one of these fails with `ImportError` or
+`ModuleNotFoundError`; none has a replacement: `validate_agentx_benchmark` from
+`hyperloom.launch.agentx_benchmark`, the module
+`hyperloom.agent_runtime.mcp_config` (`write_specialist_mcp_config`), and
+`pr_monitor_mcp_url` from `hyperloom_common.pr_monitor_urls`.
+
 ### Required: the install scripts moved to `hyperloom/host_setup/assets/`
 
 `hyperloom setup`, `hyperloom check` and the install scripts no longer live in
@@ -639,8 +645,9 @@ to `hyperloom.launch.resolve`, `resolve_run_max_model_len` from
 `hyperloom.inference_optimizer.cli.launch_shape` to
 `hyperloom.launch.context_length`, and `AgentXWorkload` and
 `write_agentx_benchmark` from `hyperloom.inference_optimizer.cli.benchmark_config`
-to `hyperloom.launch.agentx_benchmark`, where `_validate_agentx_benchmark` is
-now `validate_agentx_benchmark`. The old paths fail with `ImportError`.
+to `hyperloom.launch.agentx_benchmark`; `_validate_agentx_benchmark` is
+removed, since only an operator's `--benchmark-config` file needed it. The old
+paths fail with `ImportError`.
 `write_base_launch` and `shared_state_fields` are removed: `freeze_base` is the
 one writer of a session's base.
 
@@ -1079,7 +1086,8 @@ message changes.
 
   | 1.2.1 module | Now |
   |---|---|
-  | `hyperloom.orchestrator.specialists.agent_backend`, `agent_cli_config`, `agent_runner`, `dsh_launch`, `launch_env`, `mcp_config`, `model_dirs`, `reap_watch`, `resources`, `sandbox_network` | the same names under `hyperloom.agent_runtime` |
+  | `hyperloom.orchestrator.specialists.agent_backend`, `agent_cli_config`, `agent_runner`, `dsh_launch`, `launch_env`, `model_dirs`, `reap_watch`, `resources`, `sandbox_network` | the same names under `hyperloom.agent_runtime` |
+  | `hyperloom.orchestrator.specialists.mcp_config` | removed: `write_specialist_mcp_config` has no replacement; `SPECIALIST_MCP_CONFIG_FILENAME` is in `hyperloom.agent_runtime.launch_env` |
   | `hyperloom.orchestrator.prompts.native_discovery` | `hyperloom.specialist_prompts.native_discovery` |
   | `BASH_KILL_SAFETY_PREAMBLE` in `hyperloom.orchestrator.prompts.specialist_prompt_builder` | `hyperloom.specialist_prompts.prompt_rules` |
   | `ReapKillUnconfirmed` in `hyperloom.orchestrator.specialists.subprocess_`, `ExecutionCleanupUnconfirmed` in `hyperloom.orchestrator.loop.sub_agent_runner`, `UNBOUNDED_REAP_CAP_SEC` in `hyperloom.orchestrator.specialists.subprocess_types` | `hyperloom.agent_runtime.reap` |
