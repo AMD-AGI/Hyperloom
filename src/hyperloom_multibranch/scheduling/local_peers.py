@@ -665,7 +665,7 @@ def _specialist_briefs(setup: PeerSetup, repo: GitExperimentRepo) -> SessionBrie
         learnings=learnings,
         repo=repo,
         stack_slot=repo.stack_kernel_slot,
-        menus=session_menus(setup.workload.metric, setup.layout.reports),
+        menus=session_menus(setup.workload.metric, setup.layout.reports, setup.source_changes),
         cases=CasePool.from_env(),
     )
 
@@ -821,8 +821,9 @@ def require_framework_package(framework: str) -> None:
         )
 
 
-def _role_workload(workload: Workload) -> RoleWorkload:
-    """What the specialists' role is written from for a session of ``workload``."""
+def _role_workload(workload: Workload, source_changes: bool) -> RoleWorkload:
+    """What the specialists' role is written from for a session of ``workload`` that keeps ``source_changes`` or is
+    held to launch configuration."""
     from hyperloom_multibranch.specialist.prompts import RoleWorkload
 
     return RoleWorkload(
@@ -832,6 +833,7 @@ def _role_workload(workload: Workload) -> RoleWorkload:
         workload.latency_budget_ms,
         workload.operator is not None,
         workload.power_budget,
+        source_changes=source_changes,
     )
 
 
@@ -883,7 +885,7 @@ def model_backed_sessions(command: AgentCommand) -> SpecialistSessions:
         agent = AgentSetup(
             command=command,
             role=role_prompt(
-                _role_workload(workload),
+                _role_workload(workload, wiring.setup.source_changes),
                 references=wiring.setup.references,
                 server=RoleServer(wiring.base, (workload.framework,), layout.toolbox, profiled),
                 dev_leases=wiring.dev_leases.limits.cap if wiring.dev_leases else 0,

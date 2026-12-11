@@ -2044,9 +2044,14 @@ async def test_a_session_without_agents_reads_no_canonical(built: _Built, monkey
 
 
 def _specialist_setup(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workload: Workload, backend: str = "claude"
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    workload: Workload,
+    backend: str = "claude",
+    source_changes: bool = True,
 ) -> AgentSetup:
-    """The setup ``model_backed_sessions`` builds every branch's specialist from, on ``workload`` and ``backend``."""
+    """The setup ``model_backed_sessions`` builds every branch's specialist from, on ``workload`` and ``backend``, in a
+    session that keeps ``source_changes`` or is held to launch configuration."""
     built: list[AgentSetup] = []
 
     def sessions(setup: AgentSetup, **_: object) -> ModelSessions:
@@ -2074,6 +2079,7 @@ def _specialist_setup(
         agent_review="",
         agent_maps=None,
         agent_share_minutes=SHARE_MINUTES,
+        source_changes=source_changes,
     )
     wiring = SimpleNamespace(
         setup=setup,
@@ -2117,6 +2123,31 @@ async def test_the_specialists_of_a_session_under_a_power_budget_are_told_it(
         RoleWorkload(WORKLOAD.in_words, power_budget=budget), references={}, server=RoleServer(BASE)
     )
     assert "at most 2800 W for its serving GPUs together and at most 750 W for each of them" in setup.role
+
+
+def test_the_specialists_of_a_session_held_to_launch_configuration_are_told_so_and_others_are_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``run --no-source-changes`` (``PeerSetup.source_changes``) reaches every specialist's role."""
+    held = _specialist_setup(tmp_path, monkeypatch, WORKLOAD, source_changes=False)
+    kept = _specialist_setup(tmp_path, monkeypatch, WORKLOAD)
+
+    named = WORKLOAD.in_words
+    assert held.role == role_prompt(RoleWorkload(named, source_changes=False), references={}, server=RoleServer(BASE))
+    assert kept.role == role_prompt(RoleWorkload(named), references={}, server=RoleServer(BASE))
+    assert "--no-source-changes" in held.role and "--no-source-changes" not in kept.role
+
+
+@pytest.mark.parametrize("kept", [True, False])
+async def test_the_direction_menus_of_the_sessions_briefs_are_drawn_by_its_source_changes_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kept: bool
+) -> None:
+    monkeypatch.setenv(ARCHIVE_ENV, str(tmp_path / "archive"))
+
+    async with _peers(tmp_path / "run", monkeypatch, WORKLOAD, source_changes=kept) as built:
+        menus = built.peers.briefs.menus
+
+    assert menus is not None and menus.source_changes is kept
 
 
 @pytest.mark.parametrize(("workload", "ttl"), [(WORKLOAD, "1h"), (AGENTX, None)])
@@ -2218,6 +2249,7 @@ async def test_the_specialists_are_told_of_and_give_back_the_dev_sandboxes_the_s
                 agent_review="",
                 agent_maps=None,
                 agent_share_minutes=SHARE_MINUTES,
+                source_changes=True,
             ),
             tokens=None,
             repo=None,
@@ -2360,6 +2392,7 @@ def _source_wiring(tmp_path: Path, source: str, native: Mapping[str, object]) ->
         agent_review="",
         agent_maps=None,
         agent_share_minutes=SHARE_MINUTES,
+        source_changes=True,
     )
     return SimpleNamespace(
         setup=setup,
