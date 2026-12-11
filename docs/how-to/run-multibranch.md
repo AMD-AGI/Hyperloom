@@ -322,6 +322,10 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   that card's arch, compute units, memory and clocks. Cards of more than one kind, or cards no probe describes, refuse the
   session before PRELUDE (exit 1), naming each kind. A `--gpu-type` other than the card's own label (`mi355x` for an
   AMD Instinct MI355X) is kept and logged as a warning that names both.
+- **Declared GPU settings:** `--gpu-power-cap-w`, `--gpu-perf-level`, `--gpu-sclk-max-mhz`,
+  `--compute-partition-mode`, `--node-power-management`, `--node-power-limit-w` and `--allow-shared-npm-node` say
+  what the session's cards run at; every test is held to them and nothing sets them (see
+  [Declared GPU settings](#declared-gpu-settings)).
 - **AgentX objective:** `--agentx-objective p50_interactivity|total_token_throughput` (default
   `p50_interactivity`) names the round metric an AgentX session keeps on: `e2e_norm_intvty_p50`, or
   `total_token_throughput` (per server; a session's TP is fixed, so it ranks changes as the per-GPU figure does). A
@@ -483,11 +487,12 @@ has no GPU: the round's test is what tries its change.
   the same container would have its packages replaced under it.
 - **Options:** the workload and base launch options of `run` (`--model`, `--framework`, `--gpu-type`, `--workload`,
   `--tp`, `--ep`, `--conc`, `--isl`, `--osl`, the `--agentx-*` options, `--precision`, `--boot-budget-sec`,
-  `--kernel-optimizer`, `--reference-script`, `--inferencex-commit`), with the same defaults; `--max-hours` (default
-  2, 0 for none); `--out DIR` (default a new `enablement-<UTC>` directory under the workspace's directory of the
-  model); `-v` and `--launch-info-file`. It takes no other option of `run`, and a scriptable workload, which launches
-  no server, is a usage error. The specialist runs the agent backend and model the environment names, as a session's
-  specialists do.
+  `--kernel-optimizer`, `--reference-script`, `--inferencex-commit`), with the same defaults; the options that
+  declare what the cards and their node run at (see [Declared GPU settings](#declared-gpu-settings)); `--max-hours`
+  (default 2, 0 for none); `--out DIR` (default a new `enablement-<UTC>` directory under the workspace's directory of
+  the model); `-v` and `--launch-info-file`. It takes no other option of `run`, and a scriptable workload, which
+  launches no server, is a usage error. The specialist runs the agent backend and model the environment names, as a
+  session's specialists do.
 - **What it leaves:** `DIR/handover/` is the contract; the rest of `DIR` is the run's working files (the tests'
   output, the specialists' sessions, the boot observations, `enablement.log`) and may change.
 
@@ -534,6 +539,72 @@ has no GPU: the round's test is what tries its change.
 A run that is stopped starts over: nothing is resumed, and the installs it ran stay installed. A run that ends not
 enabled after a `needs_runtime` or `needs_targeted_build` install says so in `detail` and writes no `rebuild.sh`:
 restart the container before the next run.
+
+## Declared GPU settings
+
+A session can be told what its cards and their node run at, with the options `hyperloom optimize` takes for it (see
+[GPU power: measured and asserted](../conceptual/optimization-loop.md#gpu-power-measured-and-asserted) and
+[Compute partitioning](../reference/environment-variables/env-vars-compute-partitioning.md)). Each option is an
+assertion: a session sets none of them and takes no `--apply-gpu-power-settings`. Set the cards with `amd-smi set`,
+and Node Power Management on the BMC, before the run.
+
+| Option | What it declares |
+| --- | --- |
+| `--gpu-power-cap-w WATTS` | Each card's power cap, a positive number of watts. |
+| `--gpu-perf-level LEVEL` | Each card's DPM performance level: `auto`, `low`, `high`, `manual`, `stable_std`, `stable_peak`, `stable_min_mclk`, `stable_min_sclk` or `determinism`. |
+| `--gpu-sclk-max-mhz MHZ` | The graphics clock (sclk) maximum each card is limited to, a positive whole number of MHz. |
+| `--compute-partition-mode MODE` | Each card's compute-partition mode: `SPX` (the whole card), `DPX` (2 partitions), `QPX` (4) or `CPX` (8). |
+| `--node-power-management STATE` | Node Power Management (MI350 series) on the node: `enabled` or `disabled`. |
+| `--node-power-limit-w WATTS` | The node power limit firmware enforces under Node Power Management, a positive number of watts. |
+| `--allow-shared-npm-node` | That a test may hold only some of the cards of a node whose Node Power Management is enabled. |
+
+A level, a state or a mode is taken in any case. A value the table does not allow is a usage error (exit 2).
+
+- **Every test:** before a test measures, its runner reads the cards the test holds and their node with `amd-smi`
+  and holds them to the declaration: a power cap or a node limit within 0.5 W, a clock limit within 0.5 MHz, a
+  level, a state or a mode exactly. A declared value that differs, or one that cannot be read, fails the test with
+  `preflight_mismatch`, naming each card with what it read and what was declared (`GPU 3 power cap is 1400.0 W,
+  declared 1000 W`); the test measures nothing and writes no result manifest. That is an infrastructure failure, not
+  the candidate's: the test is tried again, up to three times, and where the tests run in a grant's sandboxes the
+  node is reported and the next attempt avoids it.
+- **Which cards:** the ones the test's visible-device mask (`ROCR_VISIBLE_DEVICES`) names. A mask numbers the cards
+  as ROCm does, which is not always the order `amd-smi` lists them in, so the runner finds them through
+  `amd-smi list` and names each card, in its messages and in what it records, by its `amd-smi` index. A test with no
+  mask is held to every card `amd-smi` lists.
+- **A session measured on this machine** holds all of its cards to the declaration the same way when the command
+  starts, before `run` creates the session directory and before `run --resume`, `final-only` or `conc-sweep` change
+  anything in theirs: where a card differs the command exits 1, naming what differs, since every test would fail on
+  the same cards. With `--measurement hosted` the session starts where it has no cards to read, so only its tests
+  are held to the declaration.
+- **`hyperloom enablement`** takes the same options, and its tests' runners hold their cards to the declaration as
+  a session's do: on partitioned cards it needs `--compute-partition-mode`, and on part of a node with Node Power
+  Management enabled `--allow-shared-npm-node`. It checks nothing when the command starts, so cards that differ
+  fail its first test with `preflight_mismatch` and the run ends `measurement_failed`.
+- **Compute partitions:** cards divided into partitions (DPX, QPX or CPX) are refused, by the same two checks,
+  unless `--compute-partition-mode` declares their mode: a partition does not measure what a whole card does, and a
+  session files its results under the mode it declares. A session that declares no mode runs as before on whole
+  cards, and also where the cards' mode cannot be read.
+- **Node Power Management:** with it enabled, firmware shares one power budget across every card of the node, so a
+  test that holds only some of them is refused, whatever the session declares, unless `--allow-shared-npm-node` is
+  given: a session on such a node needs it whenever `--tp` is less than the node's cards. With it, each result
+  manifest lists the cards outside the test (`shared_npm_node`). The permission is kept with the session, so a
+  resume needs no option. Where `amd-smi` reports no Node Power Management state, declare neither node option: a
+  declared state that cannot be read is refused.
+- **What is recorded:** the declaration is kept in `MB-manifest.json` (`settings.workload.declared`), so a resumed
+  session, a `final-only` and a `conc-sweep` hold their tests to it, and every measurement sheet's `hardware`
+  carries it. Declared or not, each result manifest carries what its runner read (`runner.power_settings`: per card
+  the power cap, performance level, clock limit and partition mode, and the node's state and limit where `amd-smi`
+  reports them), and so does the test's record, on the blackboard and in `session_breakdown.json`, as
+  `sandbox.power_settings` of its result. A reading `amd-smi` does not give is recorded as `null`; a runner that
+  could read nothing writes no `runner.power_settings`, and the record's is `null`. Where a setting that is not
+  declared cannot be read, the test runs and its result says so among its warnings, so a machine without `amd-smi`
+  runs a session that declares nothing as before.
+- **What the results are filed under:** with DPX, QPX or CPX declared, the session reads and writes the Recipe KB
+  under the GPU type with the mode (`mi355x_cpx`, as `hyperloom optimize` does), and its Experiences and learnings
+  carry `compute_partition_mode` and `partitions`. What a session recalls from the Experience KB that was recorded
+  on cards in another mode is marked `compute_partition_mode differ`: such an Experience is a lead to re-verify,
+  never a prior, and such a learning was not learnt under the session's conditions. Whole cards are one mode,
+  whether a record names SPX or no mode at all. With SPX or no mode declared, everything is filed as before.
 
 ## Resuming a stopped session
 

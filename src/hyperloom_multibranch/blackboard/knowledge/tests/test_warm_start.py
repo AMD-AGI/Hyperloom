@@ -202,6 +202,16 @@ def test_the_search_matches_six_dimensions_page_by_page(
     assert len(warm_leads(RemoteRecipeClient(store), PROFILE)) == 1
 
 
+def test_a_session_on_divided_cards_searches_under_the_gpu_type_with_their_mode(store: FakeRecipeStore) -> None:
+    warm_leads(RemoteRecipeClient(store), profile(partition_mode="CPX"))
+    warm_leads(RemoteRecipeClient(store), profile(partition_mode="SPX"))
+
+    divided, whole = store.searches[0]["match"], store.searches[-1]["match"]
+    assert whole == {key: value for key, value in LABELS.items() if key != "framework_version"}
+    assert divided == {**whole, "hardware": "mi355x_cpx"}
+    assert identity_labels(profile(partition_mode="SPX")) == LABELS
+
+
 def test_a_scope_the_kb_cannot_file_reads_nothing(store: FakeRecipeStore) -> None:
     assert warm_leads(RemoteRecipeClient(store), profile(kernel_optimizer="")) == ()
     assert store.searches == []

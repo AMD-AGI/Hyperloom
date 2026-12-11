@@ -30,6 +30,7 @@ from hyperloom.contracts.measurement import AttachmentRef
 from hyperloom.common.env_safety import filter_untrusted_env_mapping, is_allowed_variant_env_key
 from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom.measure.compile import BlobError
+from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.docs import DocumentError, canonical_json
 from hyperloom.measure.spec import DEFAULT_MAX_TOTAL_BYTES, PLATFORM_ENV_NAMES, SPEC_SCHEMA, MeasurementSpec
 from hyperloom.measure.socket import TestCall
@@ -79,8 +80,9 @@ class SpecContext:
     """What the application knows about the session that a single call does not carry.
 
     ``blobs`` is the session's content-addressed blob store (``put``/``get``); attachments are read from it. A runner
-    holds its cards to ``card``. ``operator_scripts`` says whether the runner reads this host's files, so that a
-    scriptable base may run the operator's own script; a hosted sandbox reads none.
+    holds its cards to ``card`` and to ``declared``, what the session says they run at. ``operator_scripts`` says
+    whether the runner reads this host's files, so that a scriptable base may run the operator's own script; a hosted
+    sandbox reads none.
     """
 
     image_ref: str
@@ -94,6 +96,7 @@ class SpecContext:
     process_environ: Mapping[str, str] | None = None
     blob_root: str = ""
     operator_scripts: bool = False
+    declared: DeclaredHardware = DeclaredHardware()
 
 
 # -- reading the call ------------------------------------------------------------------------------------------------
@@ -271,6 +274,7 @@ def _hardware_section(ctx: SpecContext, gpus: int) -> dict[str, Any]:
     return {
         "gpu_type": ctx.gpu_type,
         "gpu_count": gpus,
+        **ctx.declared.to_document(),
         "card": None if ctx.card is None else asdict(ctx.card),
     }
 

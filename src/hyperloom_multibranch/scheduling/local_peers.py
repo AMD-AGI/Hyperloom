@@ -80,6 +80,7 @@ from hyperloom_multibranch.rulegate.service import GateService
 from hyperloom_multibranch.scheduling.experience_kb import experience_readers
 from hyperloom_multibranch.scheduling.launch_isolation import announce_launch_isolation, launch_isolation
 from hyperloom_multibranch.scheduling.peers import MeasuredSetup, PeerFactory, Peers, PeerSetup, PeersUnavailable
+from hyperloom_multibranch.scheduling.peers import require_ready_cards
 from hyperloom_multibranch.scheduling.session_base import freeze_session_base, served_launch
 from hyperloom_multibranch.scheduling.session_image import export_operator, require_image_names_environment
 from hyperloom_multibranch.scheduling.settings import AGENT_PORT, Workload
@@ -618,6 +619,7 @@ def _toolbox(
         blob_root=str(setup.blobs.root),
         card=card,
         operator_scripts=host.backend.on_this_machine,
+        declared=workload.declared,
     )
     quality = session_quality_reference(layout.toolbox, workload)
     planner = HostedPlanner(compiler, canonical, layout.toolbox / POINTS_DIR, quality)
@@ -1095,7 +1097,8 @@ def load_peers(workload: Workload, *, tests_end_by: float | None = None) -> Peer
     """
 
     require_local_model(workload)
-    return peers_on(measurement_host(os.environ, LocalCards(machine_cards(), tests_end_by)), workload)
+    require_ready_cards(workload, cards := machine_cards())
+    return peers_on(measurement_host(os.environ, LocalCards(cards, tests_end_by)), workload)
 
 
 def require_local_model(workload: Workload) -> None:

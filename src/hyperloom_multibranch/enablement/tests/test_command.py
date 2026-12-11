@@ -17,6 +17,8 @@ from types import SimpleNamespace
 import pytest
 
 from hyperloom.bringup.trees import trees_path
+from hyperloom.common.gpu_power_settings import DeclaredPowerSettings
+from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.pins import IMAGE_DIGEST_VAR, IMAGE_REF_VAR, ActiveImage, PinnedImage
 from hyperloom.measure.stack_identity import StackIdentity
 from hyperloom_multibranch import cli, cli_options
@@ -61,6 +63,15 @@ def test_the_settings_are_the_workload_of_run_two_hours_and_a_new_directory_by_d
     assert _settings("--max-hours", "0.5", "--out", "/runs/e1") == EnablementSettings(workload, 0.5, Path("/runs/e1"))
 
 
+def test_the_settings_carry_the_gpu_settings_the_cards_are_declared_to_run_at() -> None:
+    power = ["--gpu-power-cap-w", "600", "--gpu-perf-level", "manual", "--gpu-sclk-max-mhz", "1500"]
+    node = ["--node-power-management", "enabled", "--node-power-limit-w", "6000", "--allow-shared-npm-node"]
+    declared = _settings(*power, "--compute-partition-mode", "cpx", *node).workload.declared
+
+    assert declared == DeclaredHardware(DeclaredPowerSettings(600.0, "manual", 1500, "enabled", 6000.0), "CPX", True)
+    assert _settings().workload.declared == DeclaredHardware()
+
+
 def test_help_names_the_options_and_the_exit_codes(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as shown:
         cli.main(["enablement", "--help"])
@@ -103,6 +114,7 @@ def test_an_option_of_a_session_is_a_usage_error(option: list[str], capsys: pyte
         (["enablement", *SCRIPTABLE_ARGS], "a scriptable workload launches no server"),
         (["enablement", *WORKLOAD_ARGS, "--max-hours", "-1"], "--max-hours must be"),
         (["enablement", *WORKLOAD_ARGS, "--tp", "16"], "--tp does not fit"),
+        (["enablement", *WORKLOAD_ARGS, "--gpu-power-cap-w", "0"], "--gpu-power-cap-w must be"),
     ],
 )
 def test_settings_no_run_can_have_exit_two_naming_the_option(

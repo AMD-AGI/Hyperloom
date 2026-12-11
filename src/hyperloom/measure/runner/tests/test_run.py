@@ -23,6 +23,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from hyperloom.contracts.power_settings import CardSettings, ObservedSettings
 from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom.measure import signing
 from hyperloom.measure.bundle import BundleExpectation, verify_bundle
@@ -33,7 +34,8 @@ from hyperloom.measure.points import default_canonical, generate_points
 from hyperloom.measure.runner import datasets_cache
 from hyperloom.measure.runner import run as runner
 from hyperloom.measure.returncodes import SERVER_BOOT_TIMEOUT_RC
-from hyperloom.measure.runner.hardware import EccCounts, GpuFacts
+from hyperloom.measure.runner.hardware import EccCounts, GpuFacts, check_settings
+from hyperloom.measure.runner.tests.test_hardware import answering, node_amd_smi
 from hyperloom.measure.long_context.plan import LongContextPlan
 from hyperloom.measure.socket import RoundOutcome, TestCall, TestOutcome
 from hyperloom.measure.tests._recipes import IMAGE, clear_workload_env, recipe_with
@@ -497,6 +499,59 @@ def test_a_card_of_the_sheet_s_kind_under_another_name_runs_and_the_result_names
 
     manifest = ResultManifest.from_bytes((tmp_path / "out" / "manifest.json").read_bytes())
     assert manifest.runner.gpu_model == "AMD Instinct MI355 OAM"
+
+
+def _settings_read_from(monkeypatch, printed: dict) -> None:
+    """The runner reads its cards' settings itself, from an ``amd-smi`` that prints ``printed`` (``test_hardware``)."""
+    monkeypatch.setattr(runner.hardware, "check_settings", check_settings)
+    monkeypatch.setattr(subprocess, "run", answering(printed))
+
+
+def test_cards_that_are_not_at_what_the_sheet_declares_are_a_preflight_mismatch_and_no_test_runs(
+    tmp_path, env, monkeypatch
+):
+    _settings_read_from(monkeypatch, node_amd_smi())
+    backend = _Backend(_ok)
+    monkeypatch.setattr(runner, "LocalMeasurementBackend", backend)
+    sheet = _sheet()
+    sheet["hardware"].update(power_cap_w=1000.0, partition_mode="SPX")
+
+    assert _go(tmp_path, env, sheet) == 4
+    status = _status(tmp_path)
+    assert status["error_class"] == "preflight_mismatch" and backend.calls == []
+    assert status["message"] == "GPU 0 power cap is 1400.0 W, declared 1000 W"
+    assert not (tmp_path / "out" / "manifest.json").exists()
+
+
+def test_the_signed_result_states_what_the_test_s_cards_read_as_and_notes_what_could_not_be_read(
+    tmp_path, env, monkeypatch
+):
+    printed = node_amd_smi()
+    del printed["node --power-management"]
+    _settings_read_from(monkeypatch, printed)
+    monkeypatch.setattr(runner, "LocalMeasurementBackend", _Backend(_ok))
+    sheet = _sheet()
+    sheet["hardware"].update(power_cap_w=1400.0, partition_mode="SPX", perf_level="auto", sclk_max_mhz=2400)
+
+    assert _go(tmp_path, env, sheet) == 0
+
+    manifest = ResultManifest.from_bytes((tmp_path / "out" / "manifest.json").read_bytes())
+    assert manifest.runner.power_settings == ObservedSettings((CardSettings(0, 1400.0, "auto", 2400.0, "SPX"),))
+    unread = "undeclared settings that could not be read: the node power management settings"
+    assert [note for note in manifest.notes if note.startswith(unread)] != [], manifest.notes
+
+
+def test_a_runner_that_can_read_none_of_its_cards_settings_states_none_and_says_why(tmp_path, env, monkeypatch):
+    _settings_read_from(monkeypatch, {})
+    monkeypatch.setattr(runner, "LocalMeasurementBackend", _Backend(_ok))
+
+    assert _go(tmp_path, env, _sheet()) == 0
+
+    signed = json.loads((tmp_path / "out" / "manifest.json").read_bytes())
+    assert "power_settings" not in signed["runner"]
+    assert (
+        "undeclared settings that could not be read: the settings of the test's cards" in _status(tmp_path)["message"]
+    )
 
 
 def test_new_uncorrectable_ecc_errors_are_a_node_fault_and_no_result(tmp_path, env, monkeypatch):

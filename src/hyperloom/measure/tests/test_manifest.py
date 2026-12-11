@@ -18,6 +18,7 @@ from hyperloom.measure.tests.bundle_factory import DEFAULT_FILES, manifest_docum
 from jsonschema import Draft202012Validator
 
 from hyperloom.contracts.measurement import PhaseTiming
+from hyperloom.contracts.power_settings import CardSettings, ObservedSettings
 from hyperloom.measure import docs, signing
 from hyperloom.measure.docs import DocumentError, parse_json_object
 from hyperloom.measure.manifest import (
@@ -125,6 +126,48 @@ def test_a_manifest_of_a_runner_with_no_card_states_no_occupancy() -> None:
     null = _edit(lambda d: d["runner"].update(card_occupancy=None))
     assert list(VALIDATOR.iter_errors(null)) == []
     assert ResultManifest.from_document(null).runner.card_occupancy is None
+
+
+CARD = {"power_cap_w": 1400.0, "perf_level": "auto", "sclk_max_mhz": 2400.0, "partition_mode": "SPX"}
+
+
+@pytest.mark.parametrize(
+    ("stated", "expected"),
+    [
+        (
+            {"observed": {"3": CARD, "0": CARD}, "node": {"npm": "disabled", "node_power_limit_w": 0.0}},
+            ObservedSettings(
+                (CardSettings(0, 1400.0, "auto", 2400.0, "SPX"), CardSettings(3, 1400.0, "auto", 2400.0, "SPX")),
+                npm="disabled",
+                node_power_limit_w=0.0,
+            ),
+        ),
+        (
+            {"observed": {"10": {**CARD, "power_cap_w": None}, "2": {}}, "node": None},
+            ObservedSettings((CardSettings(2), CardSettings(10, None, "auto", 2400.0, "SPX"))),
+        ),
+        (
+            {"observed": {}, "node": {"npm": "enabled", "node_power_limit_w": 8000}, "shared_npm_node": [5, 4]},
+            ObservedSettings(npm="enabled", node_power_limit_w=8000, shared_npm_node=(4, 5)),
+        ),
+    ],
+    ids=["cards and their node", "cards in index order, one unread", "a shared node and no card"],
+)
+def test_a_manifest_states_what_its_runner_s_cards_and_their_node_read_as_before_the_test(
+    stated: dict[str, Any], expected: ObservedSettings
+) -> None:
+    document = _edit(lambda d: d["runner"].update(power_settings=stated))
+
+    assert list(VALIDATOR.iter_errors(document)) == []
+    assert ResultManifest.from_bytes(encode_manifest(document)).runner.power_settings == expected
+
+
+def test_a_manifest_of_a_runner_that_read_none_of_its_cards_settings_states_none() -> None:
+    assert "power_settings" not in _document()["runner"]
+    assert ResultManifest.from_document(_document()).runner.power_settings is None
+    null = _edit(lambda d: d["runner"].update(power_settings=None))
+    assert list(VALIDATOR.iter_errors(null)) == []
+    assert ResultManifest.from_document(null).runner.power_settings is None
 
 
 def _timed(phases: list[dict[str, Any]]) -> dict[str, Any]:
@@ -239,7 +282,29 @@ NEGATIVES: dict[str, Callable[[dict[str, Any]], None]] = {
     "card occupancy with an unknown key": lambda d: d["runner"].update(
         card_occupancy={"state": "clean", "reason": None, "checks": 1, "holders": []}
     ),
+    "power settings with an unknown key": lambda d: _read_as(d, {"observed": {}, "declared": {}}),
+    "power settings that list no card": lambda d: _read_as(d, {"node": {"npm": "disabled"}}),
+    "power settings whose cards are a list": lambda d: _read_as(d, {"observed": [CARD]}),
+    "power settings keyed by a name": lambda d: _read_as(d, {"observed": {"gpu0": CARD}}),
+    "power settings keyed by an index with a leading zero": lambda d: _read_as(d, {"observed": {"01": CARD}}),
+    "power settings of a card with an unknown key": lambda d: _read_as(d, {"observed": {"0": {**CARD, "fan": 1}}}),
+    "power settings with a negative power cap": lambda d: _read_as(d, {"observed": {"0": {"power_cap_w": -1}}}),
+    "power settings with a power cap as text": lambda d: _read_as(d, {"observed": {"0": {"power_cap_w": "1400"}}}),
+    "power settings with an empty perf level": lambda d: _read_as(d, {"observed": {"0": {"perf_level": ""}}}),
+    "power settings with a padded partition mode": lambda d: _read_as(
+        d, {"observed": {"0": {"partition_mode": "SPX "}}}
+    ),
+    "power settings of a node in no state": lambda d: _read_as(d, {"observed": {}, "node": {"npm": "on"}}),
+    "power settings of a node with an unknown key": lambda d: _read_as(d, {"observed": {}, "node": {"threshold": 1}}),
+    "power settings of a node as text": lambda d: _read_as(d, {"observed": {}, "node": "disabled"}),
+    "power settings naming a shared card twice": lambda d: _read_as(d, {"observed": {}, "shared_npm_node": [2, 2]}),
+    "power settings naming a negative shared card": lambda d: _read_as(d, {"observed": {}, "shared_npm_node": [-1]}),
 }
+
+
+def _read_as(document: dict[str, Any], power_settings: Any) -> None:
+    """State ``power_settings`` as what the manifest's runner read."""
+    document["runner"].update(power_settings=power_settings)
 
 
 @pytest.mark.parametrize("name", sorted(NEGATIVES))
