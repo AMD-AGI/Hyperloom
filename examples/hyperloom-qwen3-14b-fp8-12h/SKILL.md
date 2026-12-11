@@ -43,7 +43,8 @@ In docker mode:
 
 Before replacing a failed or abandoned demo run (`docker run`, `install.sh`, or a new
 launch), run the GPU probe in `hyperloom-run` § Before every launch on the **docker
-host**; never skip its user-approval step.
+host** and the host check where the session runs; never skip the user-approval step
+when the GPU probe or the host check finds a prior workload.
 
 Suggested Docker images:
 
@@ -274,14 +275,14 @@ session's container only with approval after the run finishes.
 
 ### ATOM prior workload cleanup
 
-Before replacement launches, run the GPU probe in `hyperloom-run` § Before every
-launch, on the direct environment or Docker target as applicable.
+Before replacement launches, run the GPU probe and the host check in `hyperloom-run`
+§ Before every launch, on the direct environment or Docker target as applicable.
 ATOM worker command lines can omit the server entrypoint. Identify this session's
 PIDs, process groups, ports and container before proposing cleanup; never broadly
-kill Python workers or restart the machine. Check GPU usage before GPU work:
+kill Python workers or restart the machine. Look for the workers the probe's patterns
+miss before GPU work:
 
 ```bash
-rocm-smi --showmemuse
 pgrep -af "openai_server|spawn_main"
 ```
 

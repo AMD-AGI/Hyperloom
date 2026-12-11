@@ -28,8 +28,8 @@ SKILL = REPO_ROOT / "src" / "hyperloom" / "skills" / "hyperloom-run" / "SKILL.md
 DEMOS = ("hyperloom-qwen3-8b-3h", "hyperloom-qwen3-14b-fp8-12h", "hyperloom-custom-advanced")
 #: The multi-branch commands the skill runs: ``hyperloom run``, ``final-only`` and ``review`` hand over to the first three.
 MB_COMMANDS = ("run", "final-only", "review", "conc-sweep")
-#: Options of the other programs the skill runs: ``rocm-smi`` and ``docker ps`` in the GPU probe, and the installer.
-OTHER_PROGRAMS_OPTIONS = frozenset({"--showmeminfo", "--json", "--filter", "--format", "--check-only"})
+#: Options of the other programs the skill runs: ``docker ps`` in the GPU probe, and the installer.
+OTHER_PROGRAMS_OPTIONS = frozenset({"--filter", "--format", "--check-only"})
 _OPTION = re.compile(r"(?<![\w-])--[a-z][a-z0-9-]*")
 _BASH_BLOCK = re.compile(r"^```bash\n(.*?)^```", re.MULTILINE | re.DOTALL)
 _RUN_FLAGS_BLOCK = re.compile(r"^```bash\n(RUN_FLAGS=\(.*?)^```", re.MULTILINE | re.DOTALL)

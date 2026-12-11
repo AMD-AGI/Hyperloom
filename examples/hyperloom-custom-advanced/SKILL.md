@@ -40,7 +40,8 @@ In docker mode:
 
 Before replacing a failed or abandoned run (`docker run`, `install.sh`, or a new
 launch), run the GPU probe in `hyperloom-run` § Before every launch on the **docker
-host**; never skip its user-approval step.
+host** and the host check where the session runs; never skip the user-approval step
+when the GPU probe or the host check finds a prior workload.
 
 Suggested Docker images:
 
