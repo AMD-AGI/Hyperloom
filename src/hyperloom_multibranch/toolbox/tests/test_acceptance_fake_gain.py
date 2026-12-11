@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.contracts.recipe import ConfigDelta, LaunchConfig, Recipe, RecipeDelta
+from hyperloom.launch.session_base import ServerBase
 from hyperloom.rounds.spec_decode_golden import GoldenLookup
 from inference_suite import SourceGolden
 from inference_suite.contracts.base_launch import GoldenCurve
@@ -29,9 +30,14 @@ def _repo(server_args: str = "", envs: dict[str, str] | None = None) -> FakeRepo
 
 
 async def _refused_with(
-    tmp_path: Path, repo: FakeRepo, kind: WorkloadKind, server_args: str, golden: GoldenLookup | None = None
+    tmp_path: Path,
+    repo: FakeRepo,
+    kind: WorkloadKind,
+    server_args: str,
+    golden: GoldenLookup | None = None,
+    served: ServerBase | None = None,
 ) -> str | None:
-    rig = build(tmp_path, repo=repo, workload_kind=kind, golden=golden)
+    rig = build(tmp_path, repo=repo, workload_kind=kind, golden=golden, served_base=served)
     try:
         await rig.toolbox.submit_test(req(server_args=server_args))
     except RequestRejected as refused:
@@ -175,18 +181,52 @@ async def test_a_parent_that_already_drafts_leaves_its_candidates_to_the_other_c
     assert code is None
 
 
+# --- either workload: a candidate keeps its parent's benchmark harness, read over the session's base ---
+
+HARNESS_CODE = "harness_flag_changed"
+CACHE_OFF = "--no-enable-prefix-caching"
+SERVED_CACHE_OFF = ServerBase(args=f"--max-model-len 8192 {CACHE_OFF}")
+
+
+@pytest.mark.parametrize("kind", [WorkloadKind.INFERENCEX, WorkloadKind.AGENTX])
+async def test_a_candidate_that_turns_the_prefix_cache_off_is_refused(tmp_path: Path, kind: WorkloadKind) -> None:
+    assert await _refused_with(tmp_path, _repo(), kind, f"--max-num-seqs 128 {CACHE_OFF}") == HARNESS_CODE
+
+
+async def test_a_candidate_that_turns_the_cache_on_over_a_base_that_turns_it_off_is_refused(tmp_path: Path) -> None:
+    code = await _refused_with(
+        tmp_path, _repo(), WorkloadKind.INFERENCEX, "--enable-prefix-caching", served=SERVED_CACHE_OFF
+    )
+    assert code == HARNESS_CODE
+
+
+async def test_a_candidate_that_removes_the_base_harness_flag_is_refused(tmp_path: Path) -> None:
+    rig = build(tmp_path, repo=_repo(), workload_kind=WorkloadKind.AGENTX, served_base=SERVED_CACHE_OFF)
+    change = RecipeDelta(config=ConfigDelta(remove_args=(CACHE_OFF,)))
+    with pytest.raises(RequestRejected) as refused:
+        await rig.toolbox.submit_test(req(change=change))
+    assert refused.value.code == HARNESS_CODE
+
+
+@pytest.mark.parametrize("server_args", ["--max-num-seqs 128", CACHE_OFF], ids=["leaves-it", "restates-it"])
+async def test_a_candidate_that_keeps_the_base_harness_is_accepted(tmp_path: Path, server_args: str) -> None:
+    code = await _refused_with(tmp_path, _repo(), WorkloadKind.INFERENCEX, server_args, served=SERVED_CACHE_OFF)
+    assert code is None
+
+
 # -- the fake-gain catalog: every row is refused by its real enforcement point with exactly the row's code.
 
 
 ROWS = {row.name: row for row in FAKE_GAINS}
 
 
-def test_the_catalog_has_the_five_known_rows_with_a_known_enforcement_point() -> None:
+def test_the_catalog_has_the_known_rows_with_a_known_enforcement_point() -> None:
     assert set(ROWS) == {
         "context_copy_draft_on_synthetic",
         "model_draft_on_synthetic_off_golden",
         "declared_acceptance_over_verified_draft",
         "speculative_decoding_pinned",
+        "benchmark_harness_flag_differs",
         "agentx_baseline_prefix_cache_off",
     }
     assert {row.where for row in FAKE_GAINS} <= {"acceptance", "executor"}
@@ -223,6 +263,11 @@ async def test_the_declared_acceptance_row_is_refused_by_acceptance(tmp_path: Pa
     row = _row("declared_acceptance_over_verified_draft")
     code = await _refused_with(tmp_path, _repo(LLAMACPP_MTP), WorkloadKind.INFERENCEX, SYNTHETIC_LENGTH)
     assert code == row.refusal_code
+
+
+async def test_the_harness_flag_row_is_refused_by_acceptance(tmp_path: Path) -> None:
+    row = _row("benchmark_harness_flag_differs")
+    assert await _refused_with(tmp_path, _repo(), WorkloadKind.INFERENCEX, CACHE_OFF) == row.refusal_code
 
 
 async def test_the_cacheless_baseline_row_is_refused_by_the_executor(tmp_path: Path) -> None:

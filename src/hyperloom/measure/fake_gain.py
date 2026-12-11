@@ -3,13 +3,13 @@
 
 """Public names for main's refusals of a fake gain, so the multi-branch toolbox refuses the same requests.
 
-Main refuses five gains that a measurement can show without the candidate being better: a context-copying
+Main refuses six gains that a measurement can show without the candidate being better: a context-copying
 speculative draft on a synthetic benchmark, a model-based draft turned on there at another acceptance than InferenceX
 records for it, a simulated acceptance in place of a draft the base verifies, a change of a
-draft whose acceptance length is simulated, and an AgentX baseline served with the prefix cache off. Its flow does that
-in the explore and baseline executors, and refuses the context-copying draft in the integrate bench and the PRELUDE
-warm replay too; a test launched through ``hyperloom.measure`` never reaches them. This module re-exports the checks
-without copying their logic.
+draft whose acceptance length is simulated, a benchmark-harness flag set otherwise than for the reference, and an
+AgentX baseline served with the prefix cache off. Its flow does that in the explore and baseline executors, and
+refuses the context-copying draft in the integrate bench and the PRELUDE warm replay too; a test launched through
+``hyperloom.measure`` never reaches them. This module re-exports the checks without copying their logic.
 
 ``FAKE_GAINS`` is the catalog of the known fake gains. The rule: each newly found fake gain lands as a check, a row
 here and a test together; the test sends a minimal example through the real enforcement point named in the row.
@@ -24,6 +24,8 @@ from typing import Any
 
 from hyperloom.common.launch_log_evidence import observed_server_config_from_log
 from hyperloom.contracts.recipe import LaunchConfig
+from hyperloom.launch.server_args import harness_flag_change_reason, merge_server_args
+from hyperloom.launch.session_base import ServerBase
 from hyperloom.rounds.spec_decode_golden import (
     GOLDEN_ACCEPTANCE_REFUSAL,
     GoldenLookup,
@@ -37,10 +39,14 @@ from hyperloom.rounds.spec_decode_pin import (
     declared_acceptance_reason,
     refuse_unpinned_speculative_change,
 )
+from inference_suite.argv import remove_server_args
 
 #: The ``RequestRejected`` code a candidate is refused under when it changes the draft or simulated acceptance its
 #: parent pins; main's grid records the same refusal as a candidate ``serve_flag`` failure.
 SPECULATIVE_DECODING_PINNED = "speculative_decoding_pinned"
+#: The ``RequestRejected`` code a candidate is refused under when a benchmark-harness flag is in effect for it or its
+#: parent alone; main's grid records the same refusal as a candidate ``serve_flag`` failure.
+HARNESS_FLAG_CHANGED = "harness_flag_changed"
 
 
 class RoundUnreadable(ValueError):
@@ -53,10 +59,12 @@ __all__ = [
     "PREFIX_CACHE_OFF_ERROR_CLASS",
     "FAKE_GAINS",
     "FakeGain",
+    "HARNESS_FLAG_CHANGED",
     "RoundUnreadable",
     "SPECULATIVE_DECODING_PINNED",
     "baseline_prefix_cache_refusal",
     "declared_acceptance_refusal",
+    "harness_flag_refusal",
     "launch_context_copy_refusal",
     "launch_golden_acceptance_refusal",
     "pinned_speculative_refusal",
@@ -92,6 +100,18 @@ def pinned_speculative_refusal(base: LaunchConfig, candidate: LaunchConfig) -> s
     except SpeculativeDecodingPinnedError as error:
         return str(error)
     return ""
+
+
+def harness_flag_refusal(served: ServerBase, parent: LaunchConfig, candidate: LaunchConfig) -> str:
+    """Why ``candidate`` may not be measured against ``parent``, or ``""``: a benchmark-harness flag is in effect for
+    one of them alone; main's #2805 check. Each launch is read as its point renders it over the session's ``served``
+    base: the base's argv without the options the launch removes from it, then the launch's own arguments, so the
+    last of a flag's two spellings decides whether a base that sets it is overridden."""
+
+    def laid_over(launch: LaunchConfig) -> str:
+        return merge_server_args(remove_server_args(served.args, launch.remove_args), launch.server_args)
+
+    return harness_flag_change_reason(laid_over(parent), laid_over(candidate)) or ""
 
 
 def _server_log(round_dir: Path) -> str | None:
@@ -182,6 +202,16 @@ FAKE_GAINS = (
         shows_as="Changing a draft whose acceptance length the parent simulates moves the number without a real draft.",
         refusal_code=SPECULATIVE_DECODING_PINNED,
         check=pinned_speculative_refusal,
+        where=_ACCEPTANCE,
+    ),
+    FakeGain(
+        name="benchmark_harness_flag_differs",
+        shows_as=(
+            "A benchmark-harness flag such as --no-enable-prefix-caching, in effect for a candidate and not its parent "
+            "or the reverse, measures the two under different conditions and is not a lever."
+        ),
+        refusal_code=HARNESS_FLAG_CHANGED,
+        check=harness_flag_refusal,
         where=_ACCEPTANCE,
     ),
     FakeGain(
