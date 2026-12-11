@@ -458,21 +458,6 @@ exit 0
     return script_path
 
 
-def use_fake_specialist_cli(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, behavior: str, payload: dict[str, Any] | None = None
-) -> Path:
-    """Point the executor at a fake ``claude`` CLI and a git framework checkout under ``tmp_path``."""
-    import hyperloom.inference_optimizer.cli.executors as cli_mod
-
-    repo = tmp_path / "framework"
-    init_git_repo(repo)
-    monkeypatch.setenv("FRAMEWORK_REPO_PATH", str(repo))
-    monkeypatch.setattr(cli_mod, "resolve_kernel_search_roots", lambda: (str(repo),))
-    fake = make_fake_claude(tmp_path / "bin", behavior=behavior, payload=payload)
-    monkeypatch.setenv("HYPERLOOM_CLAUDE_CLI_PATH", str(fake))
-    return fake
-
-
 @pytest.fixture
 def build_coord(tmp_path):
     """Real Coordinator for targeted-build lifecycle tests."""
@@ -587,53 +572,6 @@ def chatty_child(cadence: ProgressCadence, inner, *, blocks_for_s: float, line_e
         return inner(cmd, *args, **kwargs)
 
     return _run
-
-
-def cli_call_sequence(entry: str) -> list[str]:
-    """Every call ``entry`` makes, in source order, descending into the CLI package's own functions.
-
-    The optimize driver's phases live in sibling functions rather than in one
-    body, so an ordering contract that once read off a single function now spans
-    several. Flattening the path restores the only thing those contracts were
-    ever about -- what happens before what -- and keeps them readable from the
-    source, which is the point of asserting on it at all.
-
-    Recursion stops at a function already on the path, so a cycle cannot hang
-    the test.
-    """
-    import ast
-    import pathlib
-
-    from hyperloom.inference_optimizer import cli
-    from hyperloom.common.preflight import model_catalog
-    from hyperloom.inference_optimizer.cli import launch_shape, session_resume, session_setup
-
-    functions = {}
-    for module in (cli, model_catalog, launch_shape, session_resume, session_setup):
-        tree = ast.parse(pathlib.Path(module.__file__).read_text(encoding="utf-8"))
-        functions.update(
-            {node.name: node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
-        )
-
-    def own_calls(node: ast.AST) -> list[str]:
-        found = [
-            (call.lineno, call.col_offset, call.func.id)
-            for call in ast.walk(node)
-            if isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
-        ]
-        return [name for _lineno, _col, name in sorted(found)]
-
-    def walk(name: str, path: tuple[str, ...]) -> list[str]:
-        if name in path or name not in functions:
-            return []
-        sequence: list[str] = []
-        for called in own_calls(functions[name]):
-            sequence.append(called)
-            sequence.extend(walk(called, path + (name,)))
-        return sequence
-
-    assert entry in functions, f"{entry} is not a module-level function of the CLI any more"
-    return walk(entry, ())
 
 
 def write_benchmark_yaml(

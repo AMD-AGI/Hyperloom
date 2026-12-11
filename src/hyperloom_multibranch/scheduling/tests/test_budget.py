@@ -26,7 +26,6 @@ from hyperloom_multibranch.blackboard.tests.factories import START, FakeClock, i
 from hyperloom_multibranch.scheduling.budget import (
     MB_CLOSE_GRACE_CAP_SECONDS,
     MB_CLOSE_GRACE_FRACTION,
-    MB_DEFAULT_MAX_HOURS,
     MB_EXPLORE_SHARE,
     MB_FINAL_SHARE,
     MB_UNLIMITED_HOURS,
@@ -50,11 +49,9 @@ def _source(relative: str) -> str:
 
 
 def test_constants_match_the_main_flow_sources() -> None:
-    parser = _source("inference_optimizer/cli/parser.py")
     machine = _source("orchestrator/phases/machine_state.py")
     shared = _source("orchestrator/state/shared_state.py")
 
-    assert re.search(rf"^DEFAULT_MAX_HOURS = {MB_DEFAULT_MAX_HOURS}$", parser, re.M)
     assert re.search(r"^DEFAULT_LONGRUN_MAX_MINUTES: int = 14 \* 24 \* 60$", machine, re.M)
     assert MB_UNLIMITED_HOURS == 14 * 24
     shares = {name: int(round(float(pct) * 100)) for name, pct in re.findall(r"PHASE_(\w+): (0\.\d+),", machine)}

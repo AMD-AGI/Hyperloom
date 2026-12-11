@@ -3,19 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import types
 from pathlib import Path
 
 import pytest
 
 from hyperloom_common.env import EnvValueError, env_bool
-from hyperloom.inference_optimizer.cli import parser as cli_parser
-from hyperloom.inference_optimizer.cli import bootstrap as cli_bootstrap
-from hyperloom.inference_optimizer.cli import quantization as cli_quantization
 from hyperloom.orchestrator.phases import quantization_request_handlers as qrh
 from hyperloom.orchestrator.phases import quantization_schemes as qs
-from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD, publish_card
 
 
 @pytest.fixture(autouse=True)
@@ -50,34 +45,6 @@ def _patch_quantize(monkeypatch: pytest.MonkeyPatch, result):
 
     monkeypatch.setattr(quantization_agent, "quantize_via_prompt", _fake)
     return calls
-
-
-# Group A — parser
-
-
-def _parse(argv: list[str]):
-    return cli_parser._build_parser().parse_args(["optimize", "--model", "/tmp/m", *argv])
-
-
-def test_quantize_flag_defaults_none():
-    args = _parse([])
-    assert getattr(args, "quantize") is None
-
-
-def test_quantize_flag_captures_prompt():
-    args = _parse(["--quantize", "fp8, exclude lm_head"])
-    assert args.quantize == "fp8, exclude lm_head"
-
-
-@pytest.mark.parametrize("scheme", ["none", "fp8", "ptpc_fp8", "mxfp4", "mxfp4_fp8"])
-def test_quantize_scheme_flag_parses(scheme):
-    args = _parse(["--quantize-scheme", scheme])
-    assert args.quantize_scheme == scheme
-
-
-def test_quantize_scheme_rejects_unknown_choice():
-    with pytest.raises(SystemExit):  # argparse rejects invalid choice
-        _parse(["--quantize-scheme", "fp16_made_up"])
 
 
 # Group A2 — scheme registry
@@ -179,207 +146,7 @@ def test_adapter_failed_exits_4(tmp_path, monkeypatch, capsys):
     assert run_dir in capsys.readouterr().err
 
 
-# Group C — cli prelude hook
-
-
-class _Args:
-    def __init__(self, *, model, quantize=None, quantize_scheme=None):
-        self.model = Path(model)
-        self.quantize = quantize
-        self.quantize_scheme = quantize_scheme
-
-
-def test_prelude_noop_without_flag(monkeypatch):
-    called = {"n": 0}
-
-    async def _should_not_run(**kwargs):  # pragma: no cover - asserts non-call
-        called["n"] += 1
-        return "x"
-
-    monkeypatch.setattr(qrh, "run_quantization_prelude_async", _should_not_run)
-    args = _Args(model="/models/src", quantize=None)
-    asyncio.run(cli_quantization._run_quantization_prelude(args))
-    assert called["n"] == 0
-    assert str(args.model) == "/models/src"  # unchanged
-
-
-def test_prelude_rewrites_model_on_success(tmp_path, monkeypatch):
-    from hyperloom.common import workspace as workspace_paths
-
-    monkeypatch.setattr(workspace_paths, "workspace_root", lambda: tmp_path)
-
-    async def _fake_async(*, prompt, source_model, workspace):
-        return str(tmp_path / "out" / "quantized")
-
-    monkeypatch.setattr(qrh, "run_quantization_prelude_async", _fake_async)
-    monkeypatch.delenv("MODEL_PATH", raising=False)
-
-    args = _Args(model="/models/src", quantize="fp8")
-    asyncio.run(cli_quantization._run_quantization_prelude(args))
-
-    assert str(args.model) == str(tmp_path / "out" / "quantized")
-    assert os.environ["MODEL_PATH"] == str(tmp_path / "out" / "quantized")
-
-
-def test_prelude_noop_when_scheme_none(monkeypatch):
-    called = {"n": 0}
-
-    async def _should_not_run(**kwargs):  # pragma: no cover - asserts non-call
-        called["n"] += 1
-        return "x"
-
-    monkeypatch.setattr(qrh, "run_quantization_prelude_async", _should_not_run)
-    args = _Args(model="/models/src", quantize=None, quantize_scheme="none")
-    asyncio.run(cli_quantization._run_quantization_prelude(args))
-    assert called["n"] == 0
-    assert str(args.model) == "/models/src"
-
-
-def test_prelude_uses_scheme_enum_when_no_freetext(tmp_path, monkeypatch):
-    from hyperloom.common import workspace as workspace_paths
-
-    monkeypatch.setattr(workspace_paths, "workspace_root", lambda: tmp_path)
-    seen = {}
-
-    async def _fake_async(*, prompt, source_model, workspace):
-        seen["prompt"] = prompt
-        return str(tmp_path / "q")
-
-    monkeypatch.setattr(qrh, "run_quantization_prelude_async", _fake_async)
-    args = _Args(model="/models/src", quantize=None, quantize_scheme="fp8")
-    asyncio.run(cli_quantization._run_quantization_prelude(args))
-    # the fp8 enum resolved to its curated prompt.
-    assert "fp8" in seen["prompt"]
-    assert str(args.model) == str(tmp_path / "q")
-
-
-def test_prelude_skips_on_gpu_scheme_mismatch(tmp_path, monkeypatch, capsys):
-    # mxfp4 on the session's gfx942 card is unsupported: report, skip quantization, continue.
-    called = {"n": 0}
-
-    async def _should_not_run(**kwargs):  # pragma: no cover - asserts non-call
-        called["n"] += 1
-        return "x"
-
-    monkeypatch.setattr(qrh, "run_quantization_prelude_async", _should_not_run)
-    # The label is a name; the card decides.
-    monkeypatch.setenv("GPU_TYPE", "mi355x")
-    publish_card(monkeypatch, MI325X_CARD)
-    args = _Args(model="/models/src", quantize_scheme="mxfp4")
-    asyncio.run(cli_quantization._run_quantization_prelude(args))
-    assert called["n"] == 0
-    assert str(args.model) == "/models/src"  # unchanged -> downstream un-quantized
-    captured = capsys.readouterr()
-    # Skip is detectable via the stdout marker.
-    assert "QUANTIZATION_SKIPPED" in captured.out
-    assert "gfx942" in (captured.out + captured.err)
-
-
-def test_prelude_runs_mxfp4_on_a_gfx950_card(tmp_path, monkeypatch):
-    from hyperloom.common import workspace as workspace_paths
-
-    monkeypatch.setattr(workspace_paths, "workspace_root", lambda: tmp_path)
-    monkeypatch.delenv("GPU_TYPE", raising=False)
-    publish_card(monkeypatch, MI355X_CARD)
-    seen = {}
-
-    async def _fake_async(*, prompt, source_model, workspace):
-        seen["prompt"] = prompt
-        return str(tmp_path / "q")
-
-    monkeypatch.setattr(qrh, "run_quantization_prelude_async", _fake_async)
-    args = _Args(model="/models/src", quantize_scheme="mxfp4")
-    asyncio.run(cli_quantization._run_quantization_prelude(args))
-    assert "mxfp4" in seen["prompt"]
-    assert str(args.model) == str(tmp_path / "q")
-
-
-def test_prelude_freetext_takes_priority_over_scheme(tmp_path, monkeypatch):
-    from hyperloom.common import workspace as workspace_paths
-
-    monkeypatch.setattr(workspace_paths, "workspace_root", lambda: tmp_path)
-    seen = {}
-
-    async def _fake_async(*, prompt, source_model, workspace):
-        seen["prompt"] = prompt
-        return str(tmp_path / "q")
-
-    monkeypatch.setattr(qrh, "run_quantization_prelude_async", _fake_async)
-    args = _Args(model="/models/src", quantize="custom mxfp4 prompt", quantize_scheme="fp8")
-    asyncio.run(cli_quantization._run_quantization_prelude(args))
-    assert seen["prompt"] == "custom mxfp4 prompt"  # free text wins
-
-
-def test_prelude_preserves_source_model_identity(tmp_path, monkeypatch):
-    """The prelude rewrites args.model to the generic ``.../quantized`` export dir, but the session / display model
-    identity must NOT collapse to ``quantized`` (else runs collide and the report loses the real model name).
-    """
-    from hyperloom.common import workspace as workspace_paths
-
-    monkeypatch.setattr(workspace_paths, "workspace_root", lambda: tmp_path)
-
-    async def _fake_async(*, prompt, source_model, workspace):
-        # Mirror the real adapter: export dir basename is always "quantized".
-        return str(tmp_path / "quantization" / "google-gemma-4-26B-A4B-it" / "quantized")
-
-    monkeypatch.setattr(qrh, "run_quantization_prelude_async", _fake_async)
-    monkeypatch.delenv("MODEL_PATH", raising=False)
-
-    args = _Args(model="/path/models/google-gemma-4-26B-A4B-it", quantize="fp8")
-    asyncio.run(cli_quantization._run_quantization_prelude(args))
-
-    # Model path is rewritten to the generic quantized export dir ...
-    assert str(args.model).endswith("/quantized")
-    # ... but the identity used for session_dir / state / manifest is preserved.
-    name = cli_bootstrap.resolve_model_display_name(args)
-    assert name != "quantized"
-    assert name == "google-gemma-4-26B-A4B-it-quantized"
-
-
-def test_prelude_no_display_name_without_quantization(monkeypatch):
-    """Without quantization the prelude leaves args untouched, so the identity resolver falls back to the plain model-path basename."""
-    args = _Args(model="/models/Qwen3-32B", quantize=None)
-    asyncio.run(cli_quantization._run_quantization_prelude(args))
-    assert getattr(args, "model_display_name", None) in (None, "")
-    assert cli_bootstrap.resolve_model_display_name(args) == "Qwen3-32B"
-
-
 # Group D — deterministic env switch ($HYPERLOOM_QUANTIZE_ENABLED)
-
-
-def test_prelude_env_gate_skips_when_disabled(monkeypatch, capsys):
-    """With $HYPERLOOM_QUANTIZE_ENABLED off, the prelude skips quantization even when --quantize is present."""
-    monkeypatch.setenv("HYPERLOOM_QUANTIZE_ENABLED", "0")
-    called = {"n": 0}
-
-    async def _should_not_run(**kwargs):  # pragma: no cover - asserts non-call
-        called["n"] += 1
-        return "x"
-
-    monkeypatch.setattr(qrh, "run_quantization_prelude_async", _should_not_run)
-    args = _Args(model="/models/src", quantize="fp8")
-    asyncio.run(cli_quantization._run_quantization_prelude(args))
-
-    assert called["n"] == 0
-    assert str(args.model) == "/models/src"  # unchanged -> downstream un-quantized
-    captured = capsys.readouterr()
-    assert "QUANTIZATION_SKIPPED" in captured.out
-
-
-def test_prelude_env_gate_skips_when_unset(monkeypatch):
-    """Unset env => disabled: quantization does not run."""
-    monkeypatch.delenv("HYPERLOOM_QUANTIZE_ENABLED", raising=False)
-    called = {"n": 0}
-
-    async def _should_not_run(**kwargs):  # pragma: no cover - asserts non-call
-        called["n"] += 1
-        return "x"
-
-    monkeypatch.setattr(qrh, "run_quantization_prelude_async", _should_not_run)
-    args = _Args(model="/models/src", quantize="fp8")
-    asyncio.run(cli_quantization._run_quantization_prelude(args))
-    assert called["n"] == 0
-    assert str(args.model) == "/models/src"
 
 
 def test_an_unreadable_quantize_switch_is_not_silently_off(monkeypatch):

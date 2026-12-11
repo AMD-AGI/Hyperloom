@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import argparse
 import asyncio
 from dataclasses import dataclass, replace
 from hashlib import sha1
@@ -16,14 +15,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from hyperloom.inference_optimizer.cli import (
-    OrchestrationPromptContext,
-    _build_orchestration_prompt,
-    _custom_specialist_conflict,
-    _load_custom_specialist_args,
-    main,
-)
-from hyperloom.inference_optimizer.cli.custom_specialist import _apply_custom_specialist_resume
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
 from hyperloom.orchestrator.phases.dispatch_order import in_dispatch_order
@@ -34,7 +25,6 @@ from hyperloom.orchestrator.prompts.specialist_prompt_builder import build_speci
 from hyperloom.orchestrator.specialists.dispatch import SpecialistDispatchCollaborator
 from hyperloom.orchestrator.specialists.domains import get_domain
 from hyperloom.orchestrator.specialists.runner import SpecialistRunner, SpecialistSubprocessConfig
-from hyperloom.orchestrator.state.objective import build_objective
 from hyperloom.orchestrator.state.shared_state import SharedState
 from ._dispatch_helpers import wait_for_running_action
 
@@ -167,27 +157,6 @@ async def test_custom_specialist_prompt_shows_the_experience_kb_block_its_warmup
     assert block in prep.user_prompt
 
 
-# Orchestration prompt
-@pytest.mark.parametrize("phase", ["ENABLEMENT", "FRAMEWORK_AGENT"])
-def test_orchestration_prompt_never_offers_custom_specialist(phase):
-    prompt = _build_orchestration_prompt(
-        OrchestrationPromptContext(
-            no_kernel=False, framework="sglang", objective=build_objective({"MAX_HOURS": 1}), max_minutes=60
-        ),
-        phase=phase,
-    )
-    emit = next(line for line in prompt.splitlines() if "delegate{action_name='specialist'" in line)
-    domains = emit.split("domain=<one of ", 1)[1].split(">", 1)[0]
-
-    assert domains == (
-        "serving_specialist|kernel_switch_specialist|comm_specialist|compiler_specialist|system_specialist"
-        "|speculative_decoding_specialist"
-        "|candidate_discovery_specialist|research_scout_specialist|static_recon_specialist"
-        "|framework_rewrite_specialist"
-    )
-    assert prompt.count("custom_specialist") == 0
-
-
 # PolicyGate
 def _delegate(params: dict[str, Any]) -> Intent:
     return Intent(type=IntentType.DELEGATE, payload={"action_name": "specialist", "params": params})
@@ -216,104 +185,6 @@ def test_gate_allows_a_builtin_dispatch_with_the_generic_custom_tag():
 
 
 # CLI
-def _ns(**kw: Any) -> argparse.Namespace:
-    base = {
-        "custom_specialist_prompt_file": None,
-        "custom_specialist_description": None,
-        "custom_specialist_only": False,
-        "orch_prompt": None,
-        "no_framework_agent": False,
-        "research_lane_capacity": 4,
-        "reset_state": False,
-    }
-    base.update(kw)
-    return argparse.Namespace(**base)
-
-
-def test_load_custom_specialist_args_strips_and_sets_values(tmp_path):
-    path = tmp_path / "p.md"
-    path.write_text(f"\n{_PROMPT}\n\n", encoding="utf-8")
-    args = _ns(custom_specialist_prompt_file=str(path), custom_specialist_description=f"  {_DESCRIPTION} ")
-
-    _load_custom_specialist_args(args)
-
-    assert (args.custom_specialist_prompt, args.custom_specialist_description) == (_PROMPT, _DESCRIPTION)
-
-
-@pytest.mark.parametrize(
-    ("content", "description", "message"),
-    [
-        (None, _DESCRIPTION, "must be passed together"),
-        ("x", None, "must be passed together"),
-        ("missing", _DESCRIPTION, "cannot read"),
-        ("  \n", _DESCRIPTION, "is empty"),
-        ("a" * (16 * 1024 + 1), _DESCRIPTION, "exceeds 16384 bytes"),
-        ("x", "   ", "single non-empty line"),
-        ("x", "two\nlines", "single non-empty line"),
-        ("x", "d" * 201, "exceeds 200 characters"),
-    ],
-)
-def test_load_custom_specialist_args_rejects_bad_input(tmp_path, content, description, message):
-    path = None
-    if content == "missing":
-        path = str(tmp_path / "absent.md")
-    elif content is not None:
-        (tmp_path / "p.md").write_text(content, encoding="utf-8")
-        path = str(tmp_path / "p.md")
-    with pytest.raises(ValueError, match=message):
-        _load_custom_specialist_args(_ns(custom_specialist_prompt_file=path, custom_specialist_description=description))
-
-
-def test_resume_without_flags_keeps_the_stored_definition():
-    state = SharedState(custom_specialist_prompt="old", custom_specialist_description="old desc")
-    _apply_custom_specialist_resume(_ns(custom_specialist_prompt=""), state)
-    assert (state.custom_specialist_prompt, state.custom_specialist_description) == ("old", "old desc")
-
-
-def test_resume_with_a_new_definition_replaces_the_stored_one():
-    state = SharedState(custom_specialist_prompt="old", custom_specialist_description="old desc")
-    _apply_custom_specialist_resume(
-        _ns(custom_specialist_prompt=_PROMPT, custom_specialist_description=_DESCRIPTION), state
-    )
-    assert (state.custom_specialist_prompt, state.custom_specialist_description) == (_PROMPT, _DESCRIPTION)
-
-
-@pytest.mark.parametrize(
-    ("overrides", "state_kw", "expected"),
-    [
-        ({}, {}, ""),
-        ({"orch_prompt": "x"}, {}, ""),
-        (
-            {"no_framework_agent": True},
-            {},
-            "the FRAMEWORK_AGENT phase is disabled, so custom_specialist cannot be guaranteed to run",
-        ),
-        (
-            {},
-            {"framework_agent_phase_enabled": False},
-            "the FRAMEWORK_AGENT phase is disabled, so custom_specialist cannot be guaranteed to run",
-        ),
-        ({"research_lane_capacity": 0}, {}, "--research-lane-capacity 0 builds no specialist executor"),
-        ({"reset_state": True}, {}, ""),
-    ],
-)
-def test_custom_specialist_conflicts(overrides, state_kw, expected):
-    state = SharedState(custom_specialist_prompt=_PROMPT, custom_specialist_description=_DESCRIPTION, **state_kw)
-    assert _custom_specialist_conflict(_ns(**overrides), state) == expected
-
-
-@pytest.mark.parametrize("stored", [True, False])
-def test_reset_state_conflicts_with_a_definition_passed_on_this_launch(stored):
-    args = _ns(custom_specialist_prompt=_PROMPT, custom_specialist_description=_DESCRIPTION, reset_state=True)
-    state = SharedState(custom_specialist_prompt=_PROMPT if stored else "")
-    assert _custom_specialist_conflict(args, state) == (
-        "--reset-state wipes the custom specialist definition; reset first, then launch with the flags"
-    )
-
-
-def test_conflicts_are_ignored_when_no_custom_specialist_is_configured():
-    args = _ns(orch_prompt="x", no_framework_agent=True, research_lane_capacity=0, reset_state=True)
-    assert _custom_specialist_conflict(args, SharedState()) == ""
 
 
 def test_custom_specialist_fields_roundtrip_and_default_on_old_state():
@@ -706,103 +577,6 @@ async def test_framework_holds_a_leverage_exit_for_queued_custom_work_but_not_a_
 
 
 # HYPERLOOM_CUSTOM_SPECIALIST_ONLY
-@pytest.fixture
-def launch(tmp_path, monkeypatch):
-    """Run ``main(["optimize", ...])`` up to ``_preflight``; return its exit code and the only mode it settled."""
-    import os
-
-    reached: list[bool] = []
-
-    def _preflight(args):
-        reached.append(args.custom_specialist_only)
-        raise SystemExit(99)
-
-    monkeypatch.setattr("hyperloom.inference_optimizer.cli._preflight", _preflight)
-    prompt_file = tmp_path / "p.md"
-    prompt_file.write_text(_PROMPT, encoding="utf-8")
-    pair = ["--custom-specialist-prompt-file", str(prompt_file), "--custom-specialist-description", _DESCRIPTION]
-    saved = dict(os.environ)
-    os.environ.pop("HYPERLOOM_CUSTOM_SPECIALIST_ONLY", None)
-
-    def _run(*argv: str, with_pair: bool = True) -> tuple[int, list[bool]]:
-        with pytest.raises(SystemExit) as exc:
-            main(["optimize", *(pair if with_pair else []), *argv])
-        return exc.value.code, reached
-
-    yield _run
-    os.environ.clear()
-    os.environ.update(saved)
-
-
-@pytest.mark.parametrize(
-    ("argv", "exported", "expected"),
-    [
-        (["--extra-env", "HYPERLOOM_CUSTOM_SPECIALIST_ONLY=1"], None, (99, [True])),
-        (["--extra-env", "HYPERLOOM_CUSTOM_SPECIALIST_ONLY=0"], "1", (99, [False])),
-        ([], "1", (99, [True])),
-        ([], None, (99, [False])),
-    ],
-)
-def test_only_mode_reaches_the_launch_by_export_or_by_extra_env_pin(launch, argv, exported, expected):
-    import os
-
-    if exported is not None:
-        os.environ["HYPERLOOM_CUSTOM_SPECIALIST_ONLY"] = exported
-
-    assert launch(*argv) == expected
-
-
-@pytest.mark.parametrize(
-    ("argv", "with_pair", "message"),
-    [
-        (["--custom-specialist-only"], True, "unrecognized arguments: --custom-specialist-only"),
-        (
-            ["--extra-env", "HYPERLOOM_CUSTOM_SPECIALIST_ONLY=1"],
-            False,
-            "HYPERLOOM_CUSTOM_SPECIALIST_ONLY requires --custom-specialist-prompt-file and "
-            "--custom-specialist-description",
-        ),
-        (
-            ["--extra-env", "HYPERLOOM_CUSTOM_SPECIALIST_ONLY=maybe"],
-            True,
-            "HYPERLOOM_CUSTOM_SPECIALIST_ONLY='maybe' is not a boolean",
-        ),
-        (["--research-lane-capacity", "0"], True, "--research-lane-capacity 0 builds no specialist executor"),
-    ],
-)
-def test_a_bad_custom_specialist_launch_exits_before_preflight(launch, capsys, argv, with_pair, message):
-    assert launch(*argv, with_pair=with_pair) == (2, [])
-    assert message in capsys.readouterr().err
-
-
-@pytest.mark.parametrize(
-    ("args_kw", "state_kw", "expected"),
-    [
-        (
-            {"custom_specialist_only": True},
-            {},
-            "HYPERLOOM_CUSTOM_SPECIALIST_ONLY requires --custom-specialist-prompt-file and "
-            "--custom-specialist-description",
-        ),
-        ({"custom_specialist_only": True}, {"custom_specialist_prompt": _PROMPT}, ""),
-        (
-            {"custom_specialist_only": True, "custom_specialist_prompt": _PROMPT},
-            {},
-            "",
-        ),
-    ],
-)
-def test_only_mode_needs_a_custom_specialist(args_kw, state_kw, expected):
-    assert _custom_specialist_conflict(_ns(**args_kw), SharedState(**state_kw)) == expected
-
-
-@pytest.mark.parametrize(
-    ("passed", "stored", "expected"), [(True, False, True), (False, True, True), (False, False, False)]
-)
-def test_resume_turns_only_mode_on_and_never_off(passed, stored, expected):
-    state = SharedState(custom_specialist_prompt=_PROMPT, custom_specialist_only=stored)
-    _apply_custom_specialist_resume(_ns(custom_specialist_prompt="", custom_specialist_only=passed), state)
-    assert state.custom_specialist_only is expected
 
 
 def _recorder(calls: list[str]):

@@ -5,14 +5,12 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from hyperloom.inference_optimizer.cli.model_gate import _load_model_config_tags
 from hyperloom.orchestrator.knowledge.recipe_kb_t0 import T0AnchorRequest, run_t0_anchor
 from hyperloom.inference_optimizer.recipe_snapshot_constants import RecipeIdentity
 from hyperloom.orchestrator.knowledge.recipe_kb import (
@@ -20,82 +18,6 @@ from hyperloom.orchestrator.knowledge.recipe_kb import (
     RecipeKB,
     recipe_canonical_id,
 )
-
-
-def _write_config(model_dir: Path, payload: Any) -> Path:
-    model_dir.mkdir(parents=True, exist_ok=True)
-    cfg = model_dir / "config.json"
-    if isinstance(payload, str):
-        cfg.write_text(payload, encoding="utf-8")
-    else:
-        cfg.write_text(json.dumps(payload), encoding="utf-8")
-    return cfg
-
-
-# 1. _load_model_config_tags — happy path + soft-degrade matrix
-def test_load_config_tags_valid(tmp_path: Path) -> None:
-    _write_config(
-        tmp_path / "m",
-        {
-            "architectures": ["LlamaForCausalLM"],
-            "model_type": "llama",
-            "hidden_size": 4096,
-        },
-    )
-    out = _load_model_config_tags(str(tmp_path / "m"))
-    assert out == {"architectures": ["LlamaForCausalLM"], "model_type": "llama"}
-
-
-def test_load_config_tags_missing_file_returns_empty(tmp_path: Path) -> None:
-    assert _load_model_config_tags(str(tmp_path / "nonexistent")) == {}
-
-
-def test_load_config_tags_empty_path_returns_empty() -> None:
-    assert _load_model_config_tags("") == {}
-
-
-def test_load_config_tags_invalid_json_returns_empty(tmp_path: Path) -> None:
-    _write_config(tmp_path / "m", "{not valid json")
-    assert _load_model_config_tags(str(tmp_path / "m")) == {}
-
-
-def test_load_config_tags_non_dict_returns_empty(tmp_path: Path) -> None:
-    _write_config(tmp_path / "m", ["LlamaForCausalLM"])
-    assert _load_model_config_tags(str(tmp_path / "m")) == {}
-
-
-def test_load_config_tags_scalar_architectures_wrapped(tmp_path: Path) -> None:
-    _write_config(
-        tmp_path / "m",
-        {
-            "architectures": "LlamaForCausalLM",
-            "model_type": "llama",
-        },
-    )
-    out = _load_model_config_tags(str(tmp_path / "m"))
-    assert out["architectures"] == ["LlamaForCausalLM"]
-
-
-def test_load_config_tags_omits_empty_fields(tmp_path: Path) -> None:
-    _write_config(tmp_path / "m", {"model_type": "qwen3_moe"})
-    assert _load_model_config_tags(str(tmp_path / "m")) == {"model_type": "qwen3_moe"}
-    _write_config(tmp_path / "n", {"architectures": ["Qwen3MoeForCausalLM"]})
-    assert _load_model_config_tags(str(tmp_path / "n")) == {
-        "architectures": ["Qwen3MoeForCausalLM"],
-    }
-
-
-def test_load_config_tags_drops_blank_entries(tmp_path: Path) -> None:
-    _write_config(
-        tmp_path / "m",
-        {
-            "architectures": ["LlamaForCausalLM", "", "  "],
-            "model_type": "  llama  ",
-        },
-    )
-    out = _load_model_config_tags(str(tmp_path / "m"))
-    assert out["architectures"] == ["LlamaForCausalLM"]
-    assert out["model_type"] == "llama"
 
 
 # 2. T0 anchor stamps the tags into the recipe extras

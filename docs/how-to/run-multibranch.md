@@ -619,11 +619,19 @@ has: a point that would end past the grant's tests' end is not started and reads
 `MB-reports/conc_sweep_summary.json`, `conc_sweep_raw.csv` and `conc_sweep_curve.png`, the summary after every test,
 with `status` `succeeded`, `partial`, `failed`, `skipped` or `cancelled` (a stop signal; the measured points stay;
 a root-only sweep is judged on its baseline points), and
-carries the summary each time as `conc_sweep_summary` in `MB-reports/session_breakdown.json`; its header adds the image the tests ran (`run_image`) beside the base's. A base frozen before it recorded its per-concurrency
-launches is skipped (`no_source_launches`) until they are backfilled (see the single-lineage
-[optimize guide](optimize.md#sweep-concurrency-after-the-session)). A
-later run measures only the points not yet measured, and a hosted restart of a session that closed before its sweep
-finished sweeps it again before it writes `exit.json`.
+carries the summary each time as `conc_sweep_summary` in `MB-reports/session_breakdown.json`; its header adds the image the tests ran (`run_image`) beside the base's. The header also names the framework,
+precision, GPU type and count, TP and EP, the recipe the base came from, where the points' launches come from
+(`point_launches`: `source` or `session`), and the host and process writing it with `updated_at`, so a summary still
+`in_progress` whose process is gone reads as cut short. A base frozen before it recorded its per-concurrency
+launches is skipped (`no_source_launches`) until they are backfilled: rerun `python -m inference_suite resolve` with
+the base's own `query`, `--inferencex-commit <source.commit>` and its cards as `--gpus`, check the new file's `digest`
+is the base's, and copy its `point.source_concs` and `point.source_launches` into the base. A base so backfilled is
+read only by a Hyperloom that knows those fields. A
+later run measures only the points not yet measured (a summary an earlier schema wrote is set aside as
+`conc_sweep_summary.<version>.json` and its points measured again), and a hosted restart of a session that closed
+before its sweep finished sweeps it again before it writes `exit.json`. The latency columns follow InferenceX's own
+reports: for an AgentX workload its client computes `itl` and `tpot` from the same per-request inter-token latency
+(`infx/results/agentic/request_metrics.py`), so `tpot_p90_ms` is the ITL p90.
 
 A hosted run sweeps a closed session with a campaign spec of `flow: "conc_sweep"`: `conc_sweep.session_dir` names the
 session (an absolute path that resolves below the run's `USER_DATA_PATH`, read and written as the directory it resolves

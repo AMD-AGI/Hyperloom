@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import re
@@ -13,13 +12,6 @@ import re
 import pytest
 import yaml
 
-from hyperloom.inference_optimizer.cli.launch_shape import (
-    _export_workload_envs_for_optimize,
-    _resolve_precision,
-    _resolve_run_max_model_len,
-    _resolve_workload_knobs,
-)
-from hyperloom.inference_optimizer.cli.parser import _redact_unknown_args
 from hyperloom.rounds.workload.workload_envs import (
     BenchmarkTarget,
     FrameworkScriptMismatchError,
@@ -50,12 +42,6 @@ def _restore_exported_workload_envs():
             os.environ[key] = value
 
 
-def _ns(**kwargs) -> argparse.Namespace:
-    defaults = {"conc": 64}
-    defaults.update(kwargs)
-    return argparse.Namespace(**defaults)
-
-
 def _write_yaml(path, framework, benchmark_script=None):
     bench = {"framework": framework, "model": "/m", "envs": {}}
     if benchmark_script:
@@ -66,50 +52,6 @@ def _write_yaml(path, framework, benchmark_script=None):
 def _write_yaml_with_envs(path, framework, envs):
     bench = {"framework": framework, "model": "/m", "envs": dict(envs)}
     path.write_text(yaml.safe_dump({"benchmark": bench}), encoding="utf-8")
-
-
-def _resolve_all(args) -> None:
-    """Both halves of the ladder, in the order ``_run_optimize`` calls them."""
-    _resolve_workload_knobs(args)
-    _resolve_precision(args)
-
-
-def _knob_ns(**kwargs) -> argparse.Namespace:
-    base = {"isl": None, "osl": None, "conc": None, "tp": None, "ep": None, "precision": None}
-    base.update(kwargs)
-    return argparse.Namespace(**base)
-
-
-def test_resolve_workload_knobs_fresh_defaults():
-    """Fresh launch, no flags: unset knobs fall back to the shared defaults."""
-    a = _knob_ns()
-    _resolve_all(a)
-    assert (a.isl, a.osl, a.conc, a.tp, a.ep, a.precision) == (1024, 1024, 64, 1, 1, "bf16")
-
-
-def test_resolve_workload_knobs_explicit_flags_win():
-    """Explicit flags are preserved verbatim over defaults."""
-    a = _knob_ns(isl=512, osl=512, conc=32, tp=2, ep=2, precision="fp8")
-    _resolve_all(a)
-    assert (a.isl, a.osl, a.conc, a.tp, a.ep, a.precision) == (512, 512, 32, 2, 2, "fp8")
-
-
-@pytest.mark.parametrize(
-    ("flags", "env", "expected"),
-    [
-        ({}, {}, (None, None)),
-        ({"tp": 8}, {}, (8, None)),
-        ({}, {"TP": "4", "EP": "2"}, (4, 2)),
-    ],
-)
-def test_resolve_workload_knobs_keeps_only_the_operator_topology(monkeypatch, flags, env, expected):
-    """A flag or pin is the operator's topology; a default leaves it open for the recipe."""
-    for name, value in env.items():
-        monkeypatch.setenv(name, value)
-    a = _knob_ns(**flags)
-    _resolve_workload_knobs(a)
-    assert (a.operator_tp, a.operator_ep) == expected
-    assert a.tp == (expected[0] or 1)
 
 
 def test_framework_script_mismatch_fails_fast(tmp_path):
@@ -170,28 +112,6 @@ def test_r9700_materialized_config_is_lifecycle_eligible(tmp_path, monkeypatch):
     info = sl.resolve_lifecycle_params(out)
     assert info["eligible"] is True, info["reason"]
     assert info["framework"] == "vllm"
-
-
-def test_single_node_explicit_tp_overrides_stale_env(monkeypatch):
-    """`optimize --tp N` must reach YAML materialization on single-node."""
-    monkeypatch.setenv("TP", "8")
-
-    _export_workload_envs_for_optimize(_ns(conc=64), tp_resolved=4)
-
-    assert os.environ["TP"] == "4"
-
-
-def test_single_node_exports_resolved_workload_envs(monkeypatch):
-    """Resolved workload knobs project into env unconditionally so SharedState, manifest, and the materialized YAML
-    agree (issue #903).
-    """
-    for key in ("TP", "CONC"):
-        monkeypatch.delenv(key, raising=False)
-
-    _export_workload_envs_for_optimize(_ns(conc=64), tp_resolved=1)
-
-    assert os.environ["TP"] == "1"
-    assert os.environ["CONC"] == "64"
 
 
 def test_operator_server_args_env_routes_to_vllm_args(tmp_path, monkeypatch):
@@ -312,58 +232,3 @@ def test_json_serve_arg_survives_shape_capture_port_removal(tmp_path):
     assert "--port" not in args
     blob = args.split("--compilation-config ", 1)[1].strip()
     assert json.loads(blob) == {"cudagraph_mode": "FULL"}
-
-
-def test_explicit_max_model_len_wins_over_auto(tmp_path, monkeypatch):
-    """Explicit --max-model-len / $MAX_MODEL_LEN must not be recomputed."""
-    model = tmp_path / "model"
-    model.mkdir()
-    (model / "config.json").write_text('{"max_position_embeddings": 4096}', encoding="utf-8")
-    monkeypatch.delenv("MAX_MODEL_LEN", raising=False)
-
-    value, source = _resolve_run_max_model_len(
-        _ns(model=str(model), isl=1024, osl=1024, max_model_len=200000),
-    )
-
-    assert value == 200000
-    assert source == "--max-model-len"
-
-
-def test_env_max_model_len_wins_over_auto(tmp_path, monkeypatch):
-    model = tmp_path / "model"
-    model.mkdir()
-    (model / "config.json").write_text('{"max_position_embeddings": 4096}', encoding="utf-8")
-    monkeypatch.setenv("MAX_MODEL_LEN", "200000")
-
-    value, source = _resolve_run_max_model_len(
-        _ns(model=str(model), isl=1024, osl=1024, max_model_len=None),
-    )
-
-    assert value == 200000
-    assert source == "$MAX_MODEL_LEN"
-
-
-@pytest.mark.parametrize(
-    ("tokens", "expected"),
-    [
-        # The platform hands pod env through --extra-env, so the secret sits in the value rather than in the flag
-        # name.
-        (["--extra-env", "HF_TOKEN=hf_live"], "--extra-env HF_TOKEN=***"),
-        (["--extra-env=HF_TOKEN=hf_live"], "--extra-env=HF_TOKEN=***"),
-        (["--api-key", "sk-live"], "--api-key ***"),
-        (["--api-key=sk-live"], "--api-key=***"),
-        (["--extra-env", "OPENAI_API_KEY=sk-live"], "--extra-env OPENAI_API_KEY=***"),
-        (["--extra-env", "AWS_SECRET_ACCESS_KEY=abc"], "--extra-env AWS_SECRET_ACCESS_KEY=***"),
-        # Non-secret flags stay fully readable: a misspelled real flag lands here too, and redacting its value would
-        # hide the mistake.
-        (["--pod-cpu", "8"], "--pod-cpu 8"),
-        (["--gpus-per-nod", "4"], "--gpus-per-nod 4"),
-        (["--extra-env", "LOG_LEVEL=debug"], "--extra-env LOG_LEVEL=debug"),
-        # A secret flag must not leak its sensitivity onto the next flag's value.
-        (["--api-key", "sk-live", "--pod-cpu", "8"], "--api-key *** --pod-cpu 8"),
-        ([], ""),
-    ],
-)
-def test_unknown_args_are_logged_without_credential_values(tokens, expected):
-    """Unrecognised argv is warned about verbatim, which used to print secrets."""
-    assert _redact_unknown_args(tokens) == expected

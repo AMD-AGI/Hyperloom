@@ -5,13 +5,11 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from hyperloom.inference_optimizer.cli.model_gate import _load_model_arch
 from hyperloom.orchestrator.loop.coordinator import Coordinator
 from hyperloom.orchestrator.state._shared_state.render import render_model_arch_compact
 from hyperloom.orchestrator.state.shared_state import SharedState
@@ -32,160 +30,6 @@ _VALID_ARCH = {
     "norm": "RMSNorm",
     "notes": "DeepSeek V3-style: dense prefix + shared expert + MTP-1 path",
 }
-
-
-def _write(workspace: Path, payload: Any) -> Path:
-    p = workspace / "model_arch.json"
-    p.write_text(
-        payload if isinstance(payload, str) else json.dumps(payload),
-        encoding="utf-8",
-    )
-    return p
-
-
-# 1. _load_model_arch — happy path + soft-degrade matrix
-def test_load_model_arch_valid(tmp_path: Path):
-    _write(tmp_path, _VALID_ARCH)
-    out = _load_model_arch(tmp_path, "DeepSeek-R1-0528")
-    assert out == _VALID_ARCH
-
-
-def test_load_model_arch_matches_on_basename(tmp_path: Path):
-    """The guard compares basenames so a path / bare-name mismatch still matches."""
-    _write(tmp_path, {**_VALID_ARCH, "model_name": "DeepSeek-R1-0528"})
-    out = _load_model_arch(tmp_path, "/weights/nfs/DeepSeek-R1-0528")
-    assert out["attention"] == "MLA"
-
-
-def test_load_model_arch_missing_file_returns_empty(tmp_path: Path):
-    assert _load_model_arch(tmp_path, "anything") == {}
-
-
-def test_load_model_arch_invalid_json_returns_empty(tmp_path: Path):
-    _write(tmp_path, "{not valid json")
-    assert _load_model_arch(tmp_path, "anything") == {}
-
-
-def test_load_model_arch_non_dict_returns_empty(tmp_path: Path):
-    _write(tmp_path, ["a", "list"])
-    assert _load_model_arch(tmp_path, "anything") == {}
-
-
-def test_load_model_arch_missing_model_name_returns_empty(tmp_path: Path):
-    payload = {k: v for k, v in _VALID_ARCH.items() if k != "model_name"}
-    _write(tmp_path, payload)
-    assert _load_model_arch(tmp_path, "DeepSeek-R1-0528") == {}
-
-
-def test_load_model_arch_stale_mismatch_returns_empty(tmp_path: Path):
-    """A leftover file from a different-model run must be ignored."""
-    _write(tmp_path, {**_VALID_ARCH, "model_name": "Llama-3.1-8B"})
-    assert _load_model_arch(tmp_path, "DeepSeek-R1-0528") == {}
-
-
-# 1a. $HYPERLOOM_MODEL_ARCH_FILE pre-seed: the session dir is created and read in the same CLI process, so a launcher
-# can only get a profile in by seeding it before launch.
-def test_load_model_arch_preseed_env_loads_and_copies(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    src = tmp_path / "preseed.json"
-    src.write_text(json.dumps(_VALID_ARCH), encoding="utf-8")
-    session = tmp_path / "session"
-    session.mkdir()
-    monkeypatch.setenv("HYPERLOOM_MODEL_ARCH_FILE", str(src))
-
-    out = _load_model_arch(session, "DeepSeek-R1-0528")
-
-    assert out == _VALID_ARCH
-    # Copied into the session for provenance.
-    assert json.loads((session / "model_arch.json").read_text(encoding="utf-8")) == _VALID_ARCH
-
-
-def test_load_model_arch_in_session_file_wins_over_preseed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    src = tmp_path / "preseed.json"
-    src.write_text(json.dumps({**_VALID_ARCH, "source": "preseed"}), encoding="utf-8")
-    session = tmp_path / "session"
-    session.mkdir()
-    _write(session, {**_VALID_ARCH, "source": "in_session"})
-    monkeypatch.setenv("HYPERLOOM_MODEL_ARCH_FILE", str(src))
-
-    assert _load_model_arch(session, "DeepSeek-R1-0528")["source"] == "in_session"
-
-
-def test_load_model_arch_preseed_unreadable_returns_empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("HYPERLOOM_MODEL_ARCH_FILE", str(tmp_path / "missing.json"))
-    assert _load_model_arch(tmp_path / "session", "DeepSeek-R1-0528") == {}
-
-
-def test_load_model_arch_preseed_still_stale_guarded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """Pre-seeding does not bypass the stale-model guard."""
-    src = tmp_path / "preseed.json"
-    src.write_text(json.dumps({**_VALID_ARCH, "model_name": "Llama-3.1-8B"}), encoding="utf-8")
-    session = tmp_path / "session"
-    session.mkdir()
-    monkeypatch.setenv("HYPERLOOM_MODEL_ARCH_FILE", str(src))
-
-    assert _load_model_arch(session, "DeepSeek-R1-0528") == {}
-
-
-# 1b.
-_HF_SNAPSHOT = (
-    "/root/.cache/huggingface/hub/models--Qwen--Qwen2.5-7B-Instruct/snapshots/a09a35458c702b33eeacc393d103063234e8bc28"
-)
-
-
-def test_load_model_arch_matches_hf_cache_snapshot_clean_name(tmp_path: Path):
-    """Declared clean name matches an HF cache snapshot launch path."""
-    _write(tmp_path, {**_VALID_ARCH, "model_name": "Qwen2.5-7B-Instruct"})
-    out = _load_model_arch(tmp_path, "a09a35458c702b33eeacc393d103063234e8bc28", _HF_SNAPSHOT)
-    assert out["attention"] == "MLA"
-
-
-def test_load_model_arch_matches_hf_cache_snapshot_org_repo(tmp_path: Path):
-    """Declared org--repo form matches an HF cache snapshot launch path."""
-    _write(tmp_path, {**_VALID_ARCH, "model_name": "Qwen--Qwen2.5-7B-Instruct"})
-    out = _load_model_arch(tmp_path, "a09a35458c702b33eeacc393d103063234e8bc28", _HF_SNAPSHOT)
-    assert out["attention"] == "MLA"
-
-
-def test_load_model_arch_matches_hf_cache_snapshot_models_form(tmp_path: Path):
-    """Declared models--org--repo form matches an HF cache snapshot launch path."""
-    _write(tmp_path, {**_VALID_ARCH, "model_name": "models--Qwen--Qwen2.5-7B-Instruct"})
-    out = _load_model_arch(tmp_path, "a09a35458c702b33eeacc393d103063234e8bc28", _HF_SNAPSHOT)
-    assert out["attention"] == "MLA"
-
-
-def test_load_model_arch_matches_repo_id(tmp_path: Path):
-    """A bare HF repo id launch matches a declared clean name."""
-    _write(tmp_path, {**_VALID_ARCH, "model_name": "Qwen2.5-7B-Instruct"})
-    out = _load_model_arch(tmp_path, "Qwen/Qwen2.5-7B-Instruct", "Qwen/Qwen2.5-7B-Instruct")
-    assert out["attention"] == "MLA"
-
-
-def test_load_model_arch_flat_dir_still_matches(tmp_path: Path):
-    """A flat model dir basename still matches (no regression)."""
-    _write(tmp_path, {**_VALID_ARCH, "model_name": "Qwen3-8B"})
-    out = _load_model_arch(tmp_path, "Qwen3-8B", "/primus/models/Qwen3-8B")
-    assert out["attention"] == "MLA"
-
-
-def test_load_model_arch_true_stale_ignored_with_hf_cache(tmp_path: Path):
-    """A different model's leftover file is still ignored under an HF cache launch."""
-    _write(tmp_path, {**_VALID_ARCH, "model_name": "Llama-3.1-8B"})
-    assert _load_model_arch(tmp_path, "a09a35458c702b33eeacc393d103063234e8bc28", _HF_SNAPSHOT) == {}
-
-
-def test_load_model_arch_cross_org_same_repo_name_ignored(tmp_path: Path):
-    """Two different orgs sharing a repo name must NOT match when both qualify org."""
-    _write(tmp_path, {**_VALID_ARCH, "model_name": "MyOrg--Llama-8B"})
-    launch = "/root/.cache/huggingface/hub/models--OtherOrg--Llama-8B/snapshots/deadbeef"
-    assert _load_model_arch(tmp_path, "deadbeef", launch) == {}
-
-
-def test_load_model_arch_bare_name_matches_any_org(tmp_path: Path):
-    """A declared clean name with no org still matches its launched org/repo form."""
-    _write(tmp_path, {**_VALID_ARCH, "model_name": "Llama-8B"})
-    launch = "/root/.cache/huggingface/hub/models--OtherOrg--Llama-8B/snapshots/deadbeef"
-    out = _load_model_arch(tmp_path, "deadbeef", launch)
-    assert out["attention"] == "MLA"
 
 
 # 2. SharedState serialization round-trip

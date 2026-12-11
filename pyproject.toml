@@ -251,8 +251,6 @@ hyperloom = [
 ]
 "hyperloom.inference_optimizer" = [
     "README.md",
-    # preflight_kb.sh, which the optimize preflight runs.
-    "assets/*.sh",
     # Host-side evidence probe, injected into the benchmark process via a
     # PYTHONPATH prefix (see _framework_rewrite_evidence). Shipped so wheel
     # installs can arm it.
@@ -349,10 +347,6 @@ omit = [
     # tests do run (``scripts/tests`` is in ``testpaths``); it is the measured
     # denominator they stay out of, not the suite.
     "scripts/*",
-    # CLI drivers.
-    "src/hyperloom/inference_optimizer/cli/__init__.py",
-    "src/hyperloom/inference_optimizer/cli/session_resume.py",
-    "src/hyperloom/inference_optimizer/cli/session_setup.py",
     # Subprocess wrappers.
     "src/hyperloom/rounds/subprocess_kill.py",
     # Kernel tools that need real traces or a live framework install.
@@ -373,7 +367,6 @@ omit = [
     # Breakdown collectors — exercised end-to-end by the breakdown export tests.
     "src/hyperloom/inference_optimizer/breakdown/collectors/*",
     # Operator CLIs, not library code.
-    "src/hyperloom/inference_optimizer/tools/*",
     "src/hyperloom/host_setup/check.py",
     # Subprocess-heavy benchmark drivers.
     "src/hyperloom/orchestrator/actions/executors/profile.py",
@@ -629,7 +622,6 @@ ignorelist = ["aiter"]
 # close over (cycle-safe or lazy ordering).
 "src/hyperloom/orchestrator/loop/coordinator.py" = ["E402"]
 "src/hyperloom/orchestrator/state/shared_state.py" = ["E402"]
-"src/hyperloom/inference_optimizer/cli/__init__.py" = ["E402"]
 "src/hyperloom/orchestrator/specialists/runner.py" = ["E402"]
 "src/hyperloom/roofline/roofline_ceiling.py" = ["E402"]
 "src/hyperloom/orchestrator/prompts/specialist_prompt_builder.py" = ["E402"]
@@ -655,7 +647,6 @@ ignorelist = ["aiter"]
 # These call the root logger directly; a root-level call configures logging on
 # first use when nothing else has, so moving them to a module logger changes
 # what an unconfigured process prints.
-"src/hyperloom/inference_optimizer/cli/model_gate.py" = ["LOG015"]
 "src/hyperloom/model_facts/model_config_utils.py" = ["LOG015"]
 
 # Markdown formatting in Ruff is still preview/experimental; keep ``ruff format``

@@ -169,6 +169,15 @@ def test_patch_breakdown_raises_on_an_unreadable_breakdown(tmp_path):
     assert target.read_text(encoding="utf-8") == "{bad"
 
 
+def test_a_breakdown_that_is_not_an_object_is_left_alone_and_said_so(tmp_path, caplog):
+    target = tmp_path / ex.BREAKDOWN_FILENAME
+    target.write_text("[]", encoding="utf-8")
+
+    assert ex.patch_breakdown_close(tmp_path) is False
+    assert target.read_text(encoding="utf-8") == "[]"
+    assert "is not a JSON object" in caplog.text
+
+
 # ---- write_minimal_final_report ----
 
 
@@ -302,20 +311,7 @@ def test_write_minimal_final_json_fields(tmp_path):
     assert data["current_best"] == {"action": "baseline", "tput": 35.83}
 
 
-# ---- the concurrency sweep's report ----
-
-_SWEEP = {
-    "status": "in_progress",
-    "concs": [4, 16],
-    "baseline": {"points": [{"conc": 16}]},
-    "optimized": {"points": []},
-}
-
-
-def _write_sweep_report(session_dir: Path) -> None:
-    reports = session_dir / "reports"
-    reports.mkdir(parents=True, exist_ok=True)
-    (reports / "conc_sweep_summary.json").write_text(json.dumps(_SWEEP), encoding="utf-8")
+# ---- the frozen base ----
 
 
 def _frozen_base() -> BaseLaunch:
@@ -425,76 +421,6 @@ def test_a_base_launch_that_cannot_be_read_is_a_warning_not_a_block(tmp_path):
 
     assert "base_launch" not in out["metadata"]
     assert any(w.startswith("base_launch: ") for w in out["metadata"]["warnings"])
-
-
-def test_a_breakdown_of_a_session_no_sweep_ran_for_has_no_sweep_section(tmp_path):
-    assert ex.CONC_SWEEP_SECTION not in ex.build(tmp_path)
-
-
-def test_a_rebuilt_breakdown_keeps_the_sweep_report_on_disk(tmp_path):
-    _write_sweep_report(tmp_path)
-
-    assert ex.build(tmp_path)[ex.CONC_SWEEP_SECTION] == _SWEEP
-
-
-def test_an_unreadable_sweep_report_is_a_warning_not_a_section(tmp_path):
-    (tmp_path / "reports").mkdir()
-    (tmp_path / "reports" / "conc_sweep_summary.json").write_text("{bad", encoding="utf-8")
-
-    out = ex.build(tmp_path)
-
-    assert ex.CONC_SWEEP_SECTION not in out
-    assert any("conc_sweep_summary.json" in w for w in out["metadata"]["warnings"])
-
-
-def test_patch_breakdown_conc_sweep_needs_a_breakdown(tmp_path):
-    target = tmp_path / ex.BREAKDOWN_FILENAME
-
-    assert ex.patch_breakdown_conc_sweep(target, _SWEEP) is False
-    assert not target.exists()
-
-
-def test_patch_breakdown_conc_sweep_carries_the_report_and_keeps_the_rest(tmp_path):
-    target = ex.write_breakdown_json(tmp_path)
-    before = json.loads(target.read_text())
-
-    assert ex.patch_breakdown_conc_sweep(target, _SWEEP) is True
-    after = json.loads(target.read_text())
-    carried = after.pop(ex.CONC_SWEEP_SECTION)
-    assert carried == _SWEEP
-    assert after == before
-    assert ex.patch_breakdown_conc_sweep(target, _SWEEP) is False
-
-
-def test_the_carried_section_holds_what_the_report_file_holds(tmp_path):
-    """The report is written with ``default=str``; the section is serialised the same way, so a Path or a set in the
-    report lands in both as the same string."""
-    target = tmp_path / ex.BREAKDOWN_FILENAME
-    target.write_text("{}", encoding="utf-8")
-    report = {**_SWEEP, "workspace": tmp_path / "runs", "tags": {"a"}}
-
-    assert ex.patch_breakdown_conc_sweep(target, report) is True
-
-    on_file = json.loads(json.dumps(report, default=str))
-    assert json.loads(target.read_text())[ex.CONC_SWEEP_SECTION] == on_file
-
-
-def test_a_breakdown_that_is_not_an_object_is_left_alone_and_said_so(tmp_path, caplog):
-    target = tmp_path / ex.BREAKDOWN_FILENAME
-    target.write_text("[]", encoding="utf-8")
-
-    assert ex.patch_breakdown_conc_sweep(target, _SWEEP) is False
-    assert target.read_text(encoding="utf-8") == "[]"
-    assert "is not a JSON object" in caplog.text
-
-
-def test_patch_breakdown_conc_sweep_writes_a_breakdown_kept_elsewhere(tmp_path):
-    target = tmp_path / "MB-reports" / ex.BREAKDOWN_FILENAME
-    target.parent.mkdir()
-    target.write_text(json.dumps({"schema_version": "multibranch-2"}), encoding="utf-8")
-
-    assert ex.patch_breakdown_conc_sweep(target, {**_SWEEP, "concs": (4, 16)}) is True
-    assert json.loads(target.read_text())[ex.CONC_SWEEP_SECTION]["concs"] == [4, 16]
 
 
 # ---- outcome.final over the close-out's recipe ----

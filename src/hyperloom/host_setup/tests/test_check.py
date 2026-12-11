@@ -90,7 +90,7 @@ def test_stale_scan_skips_the_launcher_ancestry(preflight: ModuleType, monkeypat
     monkeypatch.setattr(
         preflight,
         "_read_cmdline",
-        lambda pid: f"bash -c python -m hyperloom optimize  # pid {pid}",
+        lambda pid: f"bash -c hyperloom-multibranch run  # pid {pid}",
     )
     assert [pid for pid, _ in preflight._find_stale_processes()] == ["12"]
 
@@ -98,8 +98,6 @@ def test_stale_scan_skips_the_launcher_ancestry(preflight: ModuleType, monkeypat
 @pytest.mark.parametrize(
     ("cmdline", "stale"),
     [
-        ("/venv/bin/python3 -m hyperloom optimize --model /m", True),
-        ("/venv/bin/hyperloom optimize --model /m", True),
         ("/venv/bin/python3 -m hyperloom check /m", False),
         ("/venv/bin/python3 /venv/bin/hyperloom-multibranch run --model /m", True),
         ("/venv/bin/python3 -m hyperloom_multibranch run --model /m", True),

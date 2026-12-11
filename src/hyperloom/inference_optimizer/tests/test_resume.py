@@ -245,22 +245,6 @@ class TestN23ResumePerSession:
         except ValueError:
             pass
 
-    @pytest.mark.parametrize(
-        "argv",
-        [
-            ["optimize", "--resume"],
-            # Historical automatic-resume invocations remain unsupported.
-            ["optimize", "--resume", "--resume-from", "/tmp/sess"],
-        ],
-    )
-    def test_no_session_can_be_resumed_without_naming_it(self, argv):
-        """``--resume`` cannot start a run; it exits instead of choosing a session."""
-        from hyperloom.inference_optimizer.cli.parser import _build_parser
-
-        with pytest.raises(SystemExit) as exc:
-            _build_parser().parse_args(argv)
-        assert exc.value.code == 2
-
 
 def _installed_env_file(tmp_path, monkeypatch) -> Path:
     """Where install.sh writes the kernel-agent env file for the workspace ``tmp_path``, its directory made."""

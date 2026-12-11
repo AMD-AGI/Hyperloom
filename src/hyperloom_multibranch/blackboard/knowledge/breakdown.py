@@ -45,12 +45,13 @@ and ``outcome.anchoring_eval``, among others) are left out rather than written e
   (``merges``: the integrator's conflict statistics); given the session's metric, each branch whose lead over
   integration was stranded, for how many minutes and at what peak (``stranded``).
 * ``conc_sweep_summary``: the concurrency sweep's ``MB-reports/conc_sweep_summary.json``, verbatim. Not built here:
-  the sweep runs after CLOSE and adds it each time it rewrites its report; a later CLOSE rebuilds the breakdown
-  without it, and the sweep that follows writes it again.
+  the sweep runs after CLOSE and adds it (:func:`carry_conc_sweep`) each time it rewrites its report; a later CLOSE
+  rebuilds the breakdown without it, and the sweep that follows writes it again.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from collections.abc import Iterable, Mapping
@@ -58,7 +59,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hyperloom_common.io import atomic_write_json
-from hyperloom_common.jsonio import read_json, read_jsonl
+from hyperloom_common.jsonio import read_json, read_json_strict, read_jsonl
 from hyperloom_common.timeutil import epoch_iso, iso_z
 from hyperloom.common.perf_metric import GRADED_AXIS_KEYS, GRADED_OUTPUT, graded_axes_of, snapshot_axis
 from hyperloom.common.workload_signature import workload_signature
@@ -495,6 +496,21 @@ def write_breakdown(directory: Path, breakdown: Mapping[str, object]) -> Path:
     return path
 
 
+def carry_conc_sweep(directory: Path, report: Mapping[str, object]) -> None:
+    """Carry the concurrency sweep's ``report`` as ``conc_sweep_summary`` in the breakdown in ``directory``.
+
+    The section is ``report`` as its JSON file holds it (anything JSON cannot hold written as its ``str``), so it equals
+    that file value for value.
+
+    Raises:
+        OSError: ``directory`` holds no breakdown, or it cannot be read or replaced.
+        ValueError: The breakdown is not a JSON object.
+    """
+    breakdown = read_json_strict(directory / FILENAME, require_dict=True)
+    carried = json.loads(json.dumps(report, default=str))
+    write_breakdown(directory, {**breakdown, "conc_sweep_summary": carried})
+
+
 __all__ = [
     "CLAW_SESSION_KEY",
     "EXPORTER_VERSION",
@@ -512,6 +528,7 @@ __all__ = [
     "build_breakdown",
     "build_usage",
     "card_holds",
+    "carry_conc_sweep",
     "claw_session_id",
     "hosted_records",
     "leg_claw_session_id",

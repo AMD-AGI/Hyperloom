@@ -5,11 +5,8 @@
 
 from __future__ import annotations
 
-import inspect
-
 import pytest
 
-from hyperloom.inference_optimizer import cli
 from hyperloom.orchestrator.loop.coordinator import CoordinatorSettings
 from hyperloom.orchestrator.phases.machine_state import (
     DEFAULT_PHASE_BUDGET_PCT,
@@ -25,150 +22,9 @@ from hyperloom.orchestrator.state.shared_state import SharedState
 from .conftest import make_coordinator
 
 
-def _parse_optimize(argv: list[str]) -> object:
-    parser = cli._build_parser()
-    return parser.parse_args(["optimize", "--model", "/tmp/m", *argv])
-
-
-def test_kernel_pct_override_reaches_kernel_agent() -> None:
-    """The override must survive normalize_budget_pct as KERNEL_AGENT."""
-    args = _parse_optimize(["--phase-budget-kernel-pct", "0.78"])
-    raw = cli._build_phase_budget_pct(args)
-    assert raw.get(PHASE_KERNEL_AGENT) == pytest.approx(0.78)
-
-    normalized = normalize_budget_pct(raw)
-    assert normalized[PHASE_KERNEL_AGENT] == pytest.approx(0.78)
-    # Must not silently fall back to the default.
-    assert normalized[PHASE_KERNEL_AGENT] != pytest.approx(DEFAULT_PHASE_BUDGET_PCT[PHASE_KERNEL_AGENT])
-
-
-def test_kernel_pct_key_is_canonical_phase_name() -> None:
-    """The override key must be the canonical phase name, not the legacy alias."""
-    args = _parse_optimize(["--phase-budget-kernel-pct", "0.5"])
-    raw = cli._build_phase_budget_pct(args)
-    assert "KERNEL" not in raw
-    assert PHASE_KERNEL_AGENT in raw
-
-
-def test_framework_pct_override_reaches_framework_agent() -> None:
-    """FRAMEWORK_AGENT is a budgeted phase, so the override must survive normalize_budget_pct as FRAMEWORK_AGENT."""
-    args = _parse_optimize(["--phase-budget-framework-pct", "0.42"])
-    raw = cli._build_phase_budget_pct(args)
-    assert raw.get(PHASE_FRAMEWORK_AGENT) == pytest.approx(0.42)
-
-    normalized = normalize_budget_pct(raw)
-    assert normalized[PHASE_FRAMEWORK_AGENT] == pytest.approx(0.42)
-    # Must not silently fall back to the default.
-    assert normalized[PHASE_FRAMEWORK_AGENT] != pytest.approx(DEFAULT_PHASE_BUDGET_PCT[PHASE_FRAMEWORK_AGENT])
-
-
-def test_framework_pct_key_is_canonical_phase_name() -> None:
-    """The override key must be the canonical phase name, not the legacy alias."""
-    args = _parse_optimize(["--phase-budget-framework-pct", "0.2"])
-    raw = cli._build_phase_budget_pct(args)
-    assert "FRAMEWORK" not in raw
-    assert PHASE_FRAMEWORK_AGENT in raw
-
-
-def test_all_phase_budget_pct_spellings_parse() -> None:
-    """Every phase accepts its phase-budget flag."""
-    argv = [
-        "--phase-budget-prelude-pct",
-        "0.05",
-        "--phase-budget-framework-pct",
-        "0.20",
-        "--phase-budget-kernel-pct",
-        "0.40",
-        "--phase-budget-close-pct",
-        "0.03",
-    ]
-    args = _parse_optimize(argv)
-    normalized = normalize_budget_pct(cli._build_phase_budget_pct(args))
-    assert normalized["PRELUDE"] == pytest.approx(0.05)
-    assert normalized[PHASE_FRAMEWORK_AGENT] == pytest.approx(0.20)
-    assert normalized[PHASE_KERNEL_AGENT] == pytest.approx(0.40)
-    assert normalized["CLOSE"] == pytest.approx(0.03)
-
-
 def test_cycle_end_has_no_budget_share() -> None:
     """CYCLE_END only drains and validates on entry, which the session budget alone gates."""
     assert PHASE_CYCLE_END not in redistribute_budget_pct(normalize_budget_pct({}))
-
-
-def test_qwen3_8b_3h_no_kernel_budget_shape() -> None:
-    """Pin the 3h demo's framework-on, kernel-off budget shape.
-
-    Values mirror its SKILL.md; phase budgets are independent caps, so their
-    total may exceed 1.0.
-    """
-    args = _parse_optimize(
-        [
-            "--max-hours",
-            "3",
-            "--phase-budget-framework-pct",
-            "0.50",
-            "--no-kernel",
-        ]
-    )
-    assert not args.no_framework_agent
-    normalized = normalize_budget_pct(cli._build_phase_budget_pct(args))
-    # The override survived the range check — it did not fall back to a default.
-    assert normalized[PHASE_FRAMEWORK_AGENT] == pytest.approx(0.50)
-
-    out = redistribute_budget_pct(
-        normalized,
-        kernel_enabled=not args.no_kernel,
-        optimize_enabled=not args.no_framework_agent,
-    )
-    assert out[PHASE_KERNEL_AGENT] == 0.0
-    assert out["PRELUDE"] == pytest.approx(0.03)
-    assert out["CLOSE"] == pytest.approx(0.02)
-    # FRAMEWORK_AGENT takes the freed KERNEL share.
-    assert out[PHASE_FRAMEWORK_AGENT] == pytest.approx(0.50 + DEFAULT_PHASE_BUDGET_PCT[PHASE_KERNEL_AGENT])
-    # The redistributed value must survive the downstream re-normalize instead
-    # of being dropped back to the default.
-    assert normalize_budget_pct(out)[PHASE_FRAMEWORK_AGENT] == pytest.approx(out[PHASE_FRAMEWORK_AGENT])
-
-
-def test_redistribute_caps_absorber_at_full_wall_clock() -> None:
-    """An override that over-absorbs is capped, not silently defaulted.
-
-    ``--phase-budget-framework-pct 0.90`` plus the share freed by ``--no-kernel``
-    sums past ``1.0``. Before the cap that value failed
-    :func:`normalize_budget_pct`'s range check downstream and reverted to the
-    FRAMEWORK_AGENT default — handing the caller *less* budget than the smaller
-    override would have. Clamp at a full wall clock and discard the excess.
-    """
-    args = _parse_optimize(
-        [
-            "--max-hours",
-            "3",
-            "--phase-budget-framework-pct",
-            "0.90",
-            "--no-kernel",
-        ]
-    )
-    normalized = normalize_budget_pct(cli._build_phase_budget_pct(args))
-    out = redistribute_budget_pct(
-        normalized,
-        kernel_enabled=not args.no_kernel,
-        optimize_enabled=not args.no_framework_agent,
-    )
-    assert out[PHASE_FRAMEWORK_AGENT] == pytest.approx(1.0)
-    assert out[PHASE_KERNEL_AGENT] == 0.0
-
-    # The regression this guards: surviving the re-normalize rather than being
-    # dropped back to a default that is *below* the requested override.
-    renormalized = normalize_budget_pct(out)
-    assert renormalized[PHASE_FRAMEWORK_AGENT] == pytest.approx(1.0)
-    assert renormalized[PHASE_FRAMEWORK_AGENT] > DEFAULT_PHASE_BUDGET_PCT[PHASE_FRAMEWORK_AGENT]
-
-
-def test_optimize_path_is_wired_to_helper() -> None:
-    """Guard: the live optimize path must build the budget via the helper."""
-    src = inspect.getsource(cli)
-    assert "_build_phase_budget_pct(args)" in src
-    assert '("phase_budget_kernel_pct", "KERNEL")' not in src
 
 
 def test_redistribute_disabled_phase_share_goes_to_work_phases() -> None:

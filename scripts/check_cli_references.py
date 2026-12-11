@@ -35,7 +35,7 @@ _DOC_GLOBS = (
     "src/hyperloom/orchestrator/prompts/**/*.py",
 )
 # ``-m`` after an interpreter token (python3, /venv/bin/python, "$PYTHON", ${PYTHON}); ``git commit -m`` is not.
-_MODULE_RE = re.compile(r"(?:python[\d.]*|PYTHON\w*\}?)\"?\s+-m\s+([\w.]+)(?:\s+([a-z][\w-]*))?(?:\s+([a-z][\w-]*))?")
+_MODULE_RE = re.compile(r"(?:python[\d.]*|PYTHON\w*\}?)\"?\s+-m\s+([\w.]+)(?:\s+([a-z][\w-]*))?")
 _SCRIPT_RE = re.compile(r"\bsrc/((?:hyperloom|kernelforge)/[\w/.-]+\.py)\b")
 _MAIN_GUARD_RE = re.compile(r"^if __name__ == ['\"]__main__['\"]:", re.MULTILINE)
 _EXTERNAL_MODULES = frozenset({"pip"})
@@ -66,18 +66,14 @@ def _external_module_ok(module: str) -> bool:
     return any(module.startswith(prefix) for prefix in _EXTERNAL_MODULE_PREFIXES)
 
 
-def _check_module(root: Path, module: str, first: str | None, second: str | None) -> str | None:
+def _check_module(root: Path, module: str, command: str | None) -> str | None:
     if module.split(".")[0] not in _RUNNABLE_TOP_LEVEL:
         return None if _external_module_ok(module) else f"module {module} is not a hyperloom/kernelforge module"
     if module != "hyperloom":
         return None if _module_runnable(root, module) else f"module {module} is not runnable with -m"
-    if first is None or first in hyperloom_cli._COMMANDS:
+    if command is None or command in hyperloom_cli.COMMANDS:
         return None
-    if first != "session":
-        return f"`hyperloom {first}` is not a hyperloom command"
-    if second is None or second in hyperloom_cli._SESSION_COMMANDS:
-        return None
-    return f"`hyperloom session {second}` is not a session command"
+    return f"`hyperloom {command}` is not a hyperloom command"
 
 
 def check(root: Path) -> list[str]:

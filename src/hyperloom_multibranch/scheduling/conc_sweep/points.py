@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The concurrencies a conc sweep measures and the order an arm runs them in, for the single-lineage and multi-branch
-sweeps alike; imports nothing of either flow's runtime."""
+"""The concurrencies a conc sweep measures, where its points take their launch from, and the order an arm runs them
+in."""
 
 from __future__ import annotations
 

@@ -1,7 +1,7 @@
 name: CI E2E (single-GPU smoke run)
 
-# A PR targeting `main` or `v1.0-dev` dispatches ONE single-GPU inference-optimizer
-# run built from its branch only while it carries the `run-e2e` label: adding the
+# A PR targeting `main` or `v1.0-dev` dispatches ONE single-GPU Hyperloom session
+# built from its branch only while it carries the `run-e2e` label: adding the
 # label starts a run, and every new commit pushed while it stays starts another.
 # Without the label nothing is dispatched. Only collaborators can label a PR, so the
 # label is also the approval to spend the shared GPUs. The run is monitored and
@@ -186,7 +186,6 @@ jobs:
           # job still releases its GPUs.
           DISPATCH_UID_FILE: ${{ runner.temp }}/e2e_session_uid
           MODEL: ${{ secrets.CI_E2E_MODEL }}
-          MODEL_CLASS: ${{ secrets.CI_E2E_MODEL_CLASS }}
           MODEL_BASE: ${{ secrets.CI_E2E_MODEL_BASE }}
           GPUS: ${{ secrets.CI_E2E_GPUS }}
           TP: ${{ secrets.CI_E2E_TP }}
