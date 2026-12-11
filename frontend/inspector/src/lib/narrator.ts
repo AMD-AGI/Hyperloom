@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 // SPDX-License-Identifier: MIT
 
-// Pure helpers for the narrator panel: split the model's text into paragraphs and bullets, turn graph node names in
-// it into chips, and head the answers that explain an item. The text is always rendered as text, never as HTML.
+// Pure helpers for the narrator panel: split the model's text into paragraphs and bullets, turn branch names in it
+// into chips, and head the answers that explain an item. The text is always rendered as text, never as HTML.
 
 import { labelFor, questionFor, type Records } from "./explain";
-import type { GraphNode, NarratorEntry } from "./types";
+import type { NarratorEntry } from "./types";
 
 export type Block = { kind: "p"; text: string } | { kind: "list"; items: string[] };
 
@@ -41,24 +41,16 @@ export function blocks(text: string): Block[] {
   return out;
 }
 
-export type Segment = { text: string; node?: string };
+export type Segment = { text: string; branch?: string };
 
-/** Names a node is mentioned by: its label and its id without the kind prefix; short names are skipped. */
-function names(nodes: GraphNode[]): Map<string, string> {
-  const byName = new Map<string, string>();
-  for (const n of nodes) {
-    for (const name of [n.label, n.id.replace(/^[a-z]+:/, "")]) {
-      if (name.length >= 4 && !byName.has(name.toLowerCase())) byName.set(name.toLowerCase(), n.id);
-    }
-  }
-  return byName;
-}
+/** Branch names too short to tell from ordinary words are not chips. */
+const MIN_NAME = 3;
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** Build a splitter that cuts text into plain segments and node mentions (whole words, longest name first). */
-export function chipper(nodes: GraphNode[]): (text: string) => Segment[] {
-  const byName = names(nodes);
+/** Build a splitter that cuts text into plain segments and branch mentions (whole words, longest name first). */
+export function chipper(branches: string[]): (text: string) => Segment[] {
+  const byName = new Map(branches.filter((b) => b.length >= MIN_NAME).map((b) => [b.toLowerCase(), b]));
   if (!byName.size) return (text) => [{ text }];
   const alts = [...byName.keys()].sort((a, b) => b.length - a.length).map(escape);
   const re = new RegExp(`(?<![\\w-])(${alts.join("|")})(?![\\w-])`, "gi");
@@ -67,7 +59,7 @@ export function chipper(nodes: GraphNode[]): (text: string) => Segment[] {
     let at = 0;
     for (const m of text.matchAll(re)) {
       if (m.index > at) out.push({ text: text.slice(at, m.index) });
-      out.push({ text: m[0], node: byName.get(m[0].toLowerCase()) });
+      out.push({ text: m[0], branch: byName.get(m[0].toLowerCase()) });
       at = m.index + m[0].length;
     }
     if (at < text.length) out.push({ text: text.slice(at) });
@@ -81,7 +73,7 @@ export function current(entries: NarratorEntry[]): { narration: NarratorEntry | 
   return { narration, answers: entries.filter((e) => e.kind === "answer").slice(-6) };
 }
 
-/** The thread's header for an explained item, e.g. "Explain: roofline". */
+/** The thread's header for an explained item, e.g. "Explain: branch b01". */
 export const explainHead = (label: string): string => `Explain: ${label}`;
 
 /**

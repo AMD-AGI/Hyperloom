@@ -83,7 +83,7 @@
       rows={rel.commits}
       cols={commitCols}
       key={(c) => c.commit_id}
-      onpick={(c) => ui.follow({ kind: "raw", title: `Commit ${shortId(c.commit_id)}`, data: c })}
+      onpick={(c) => ui.follow({ kind: "commit", id: c.commit_id })}
     />
   </Section>
 {/if}

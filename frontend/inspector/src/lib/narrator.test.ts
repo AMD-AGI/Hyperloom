@@ -2,19 +2,16 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, it } from "vitest";
-import type { Records } from "./explain";
+import { questionFor, type Records } from "./explain";
 import { asked, blocks, chipper, current, explainHead } from "./narrator";
-import type { GraphNode, NarratorEntry, View } from "./types";
-
-const node = (id: string, label: string) => ({ id, label }) as GraphNode;
+import type { NarratorEntry } from "./types";
 
 describe("blocks", () => {
   it("splits paragraphs and bullet lists and drops Markdown marks", () => {
-    const text =
-      "## **Explore** is benchmarking\n\n- variant `aiter_moe_on`\n* step 3\n  of 5\n1. next: roofline\nTail.";
+    const text = "## **b01** is testing\n\n- commit `09c621a`\n* test 3\n  of 5\n1. next: merge\nTail.";
     expect(blocks(text)).toEqual([
-      { kind: "p", text: "Explore is benchmarking" },
-      { kind: "list", items: ["variant aiter_moe_on", "step 3 of 5", "next: roofline"] },
+      { kind: "p", text: "b01 is testing" },
+      { kind: "list", items: ["commit 09c621a", "test 3 of 5", "next: merge"] },
       { kind: "p", text: "Tail." },
     ]);
   });
@@ -24,29 +21,21 @@ describe("blocks", () => {
 });
 
 describe("chipper", () => {
-  const nodes = [
-    node("spec:research_scout", "research_scout"),
-    node("exec:explore", "explore"),
-    node("agent:kernel", "kernel agent"),
-    node("bus", "broadcast"),
-    node("x:tp", "tp"),
-  ];
-  const split = chipper(nodes);
-  it("marks whole-word node names, longest first, case-insensitively", () => {
-    expect(split("The kernel agent and Explore ran; research_scout crashed.")).toEqual([
-      { text: "The " },
-      { text: "kernel agent", node: "agent:kernel" },
-      { text: " and " },
-      { text: "Explore", node: "exec:explore" },
-      { text: " ran; " },
-      { text: "research_scout", node: "spec:research_scout" },
-      { text: " crashed." },
+  const split = chipper(["b01", "integration", "b1"]);
+  it("marks whole-word branch names, case-insensitively", () => {
+    expect(split("Integration merged b01; B01 stopped.")).toEqual([
+      { text: "Integration", branch: "integration" },
+      { text: " merged " },
+      { text: "b01", branch: "b01" },
+      { text: "; " },
+      { text: "B01", branch: "b01" },
+      { text: " stopped." },
     ]);
   });
-  it("ignores names inside other words and names shorter than four characters", () => {
-    expect(split("explored tp research_scout_2")).toEqual([{ text: "explored tp research_scout_2" }]);
+  it("ignores names inside other words and names shorter than three characters", () => {
+    expect(split("b01x b1 integration-test")).toEqual([{ text: "b01x b1 integration-test" }]);
   });
-  it("passes text through without nodes", () => {
+  it("passes text through without branches", () => {
     expect(chipper([])("anything")).toEqual([{ text: "anything" }]);
   });
 });
@@ -62,27 +51,25 @@ describe("current", () => {
 });
 
 describe("asked", () => {
-  const rec: Records = {
-    view: { graph: { nodes: [node("spec:roofline", "roofline")] }, tasks: [] } as unknown as View,
-    streams: {},
-  };
-  const answer = (extra: Partial<NarratorEntry>) => ({ id: "1", kind: "answer", ...extra }) as NarratorEntry;
-  const ref = { kind: "node", id: "spec:roofline" } as const;
-  const fixed = "Explain roofline: what does this agent do, what has it done so far, and is anything wrong with it?";
+  const rec: Records = { view: null, streams: { decision: [] } };
+  const answer = (extra: Partial<NarratorEntry>) =>
+    ({ id: "1", kind: "answer", question: "", item: null, label: "", ...extra }) as NarratorEntry;
+  const ref = { kind: "branch", id: "b01" } as const;
+  const fixed = questionFor(ref, rec);
 
   it("shows a typed question without a header", () => {
     expect(asked(answer({ question: "why?" }), rec)).toEqual({ head: null, question: "why?" });
     expect(asked(answer({}), rec)).toEqual({ head: null, question: null });
   });
   it("heads an explanation with the item and drops its fixed question", () => {
-    expect(asked(answer({ question: fixed, item: ref, label: "roofline agent" }), rec)).toEqual({
-      head: "Explain: roofline agent",
+    expect(asked(answer({ question: fixed, item: ref, label: "branch b01" }), rec)).toEqual({
+      head: "Explain: branch b01",
       question: null,
     });
   });
   it("keeps a follow-up's question and falls back to the local label", () => {
     expect(asked(answer({ question: "and now?", item: ref }), rec)).toEqual({
-      head: explainHead("roofline"),
+      head: explainHead("branch b01"),
       question: "and now?",
     });
   });

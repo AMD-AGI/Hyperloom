@@ -1,8 +1,8 @@
 <!-- SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc. -->
 <!-- SPDX-License-Identifier: MIT -->
 <!--
-  The narrator: a short summary of what the run is doing at the clock, written by the configured LLM, with a
-  question box and a pinned focus. Node names in the text are chips that filter the views like a graph click. Auto
+  The narrator: a short summary of what the run is doing at the clock, written by the LLM the run asks, with a
+  question box and a pinned focus. Branch names in the text are chips that filter the views like a graph click. Auto
   mode asks for a narration when the panel opens, on a phase change and every two minutes; the server answers with
   the latest one when nothing material changed. Explained items head their answers in the thread, the pending one
   scrolls the card into view, and the item last explained rides along with typed questions until removed.
@@ -31,8 +31,8 @@
   let wall = $state(Date.now() / 1000);
   let sessionNow = $state(untrack(() => store.now()));
 
-  const nodes = $derived(store.view?.graph.nodes ?? []);
-  const split = $derived(chipper(nodes));
+  const branches = $derived((store.view?.graph.branches ?? []).map((b) => b.branch));
+  const split = $derived(chipper(branches));
   const phase = $derived(store.view?.summary.phase ?? "");
   const latest = $derived(narrator.latest);
   const replay = $derived(store.view?.clock.mode === "replay");
@@ -68,7 +68,7 @@
     if (narrator.open && narrator.auto && available && missing) untrack(() => void narrator.narrate(false));
   });
 
-  // An explanation started (from the drawer or a context menu): bring the card, opened by explain(), into view. Keyed
+  // An explanation started (from the drawer): bring the card, opened by explain(), into view. Keyed
   // on the item, so status refreshes don't scroll again.
   const explainingKey = $derived(narrator.explaining ? JSON.stringify(narrator.explaining.ref) : "");
   $effect(() => {
@@ -126,12 +126,12 @@
 
 {#snippet inline(line: string)}
   {#each split(line) as seg, i (i)}
-    {#if seg.node}
+    {#if seg.branch}
       <button
         class="chip"
-        class:on={ui.filter === seg.node}
-        title="Filter the views to {seg.node}"
-        onclick={() => ui.pickNode(seg.node!)}>{seg.text}</button
+        class:on={ui.filter === seg.branch}
+        title="Filter the views to branch {seg.branch}"
+        onclick={() => ui.pickBranch(seg.branch!)}>{seg.text}</button
       >
     {:else}{seg.text}{/if}
   {/each}
@@ -168,9 +168,9 @@
     <div class="body" transition:slide={{ duration: ms(180) }}>
       {#if narrator.status && !narrator.available}
         <p class="muted" data-testid="nar-off">
-          The narrator is off: {narrator.status.reason ?? "no LLM configured"}. Configure an LLM for Hyperloom, then
-          start the Inspector with <code>--narrate</code> (and <code>--llm-env-file</code> if its environment lacks the LLM
-          settings) to get a running summary here.
+          The narrator is off: {narrator.status.reason}. Start the Inspector with <code>--narrate</code> to have the LLM a
+          run of this environment asks summarize the session here and explain a test, branch, commit, decision or judge call.
+          Without it the Inspector calls no LLM.
         </p>
       {:else if latest.narration}
         <div
@@ -241,7 +241,7 @@
             maxlength="500"
             placeholder={narrator.followUp
               ? `Ask a follow-up about ${narrator.followUp.label}`
-              : "Ask about the run, e.g. why did a specialist crash?"}
+              : "Ask about the run, e.g. why did a branch stop?"}
           />
           <button type="submit" disabled={!question.trim() || !!narrator.asking}>ask</button>
           <button

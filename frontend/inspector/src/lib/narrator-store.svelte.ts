@@ -174,10 +174,7 @@ export class NarratorStore {
 }
 
 /** Whether two references name the same item. */
-export function sameItem(a: ItemRef, b: ItemRef): boolean {
-  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-  return [...keys].every((k) => (a as Record<string, unknown>)[k] === (b as Record<string, unknown>)[k]);
-}
+export const sameItem = (a: ItemRef, b: ItemRef): boolean => a.kind === b.kind && a.id === b.id;
 
 function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e);

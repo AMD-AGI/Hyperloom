@@ -52,10 +52,10 @@ describe("api", () => {
   it("sends the focus and the item of a question only when given", async () => {
     const calls: Call[] = [];
     await postAsk("why?", "", undefined, fake(200, {}, calls));
-    await postAsk("why?", "memory", { kind: "task", id: "t1" }, fake(200, {}, calls));
+    await postAsk("why?", "memory", { kind: "test", id: "r1" }, fake(200, {}, calls));
     expect(calls.map((c) => c.body)).toEqual([
       { question: "why?" },
-      { question: "why?", focus: "memory", item: { kind: "task", id: "t1" } },
+      { question: "why?", focus: "memory", item: { kind: "test", id: "r1" } },
     ]);
   });
 });

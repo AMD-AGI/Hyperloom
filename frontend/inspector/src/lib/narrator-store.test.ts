@@ -123,20 +123,20 @@ describe("NarratorStore", () => {
     await n.refresh();
     n.setOpen(false);
     n.setFocus("memory");
-    const ref = { kind: "task", id: "t1" } as const;
+    const ref = { kind: "test", id: "r1" } as const;
     expect(await n.ask("plain")).toBe(true);
-    const explaining = n.explain(ref, "Explain task roofline: what it did, how it went and why.", "roofline");
+    const explaining = n.explain(ref, "Explain test r1: what did it measure, how did it go, and why?", "test r1");
     expect(n.open).toBe(true);
-    expect(n.explaining).toEqual({ ref, label: "roofline" });
+    expect(n.explaining).toEqual({ ref, label: "test r1" });
     expect(await explaining).toBe(true);
     expect(n.explaining).toBeNull();
-    expect(n.followUp).toEqual({ ref, label: "roofline" });
+    expect(n.followUp).toEqual({ ref, label: "test r1" });
     expect(n.focus).toBe("memory");
     expect(await n.ask("and then?")).toBe(true);
     const bodies = calls.filter((c) => c.method === "POST").map((c) => JSON.parse(c.body!));
     expect(bodies).toEqual([
       { question: "plain", focus: "memory" },
-      { question: "Explain task roofline: what it did, how it went and why.", focus: "memory", item: ref },
+      { question: "Explain test r1: what did it measure, how did it go, and why?", focus: "memory", item: ref },
       { question: "and then?", focus: "memory", item: ref },
     ]);
   });
@@ -148,11 +148,13 @@ describe("NarratorStore", () => {
     ]);
     const n = new NarratorStore(fetcher);
     await n.refresh();
-    expect(await n.explain({ kind: "node", id: "spec:roofline" }, "Explain roofline: …", "roofline")).toBe(true);
+    expect(await n.explain({ kind: "branch", id: "b01" }, "Explain branch b01: …", "branch b01")).toBe(true);
     n.clearFollowUp();
     expect(n.followUp).toBeNull();
     expect(await n.ask("next?")).toBe(true);
-    expect(await n.explain({ kind: "event", seq: 7 }, "Explain this …", "event")).toBe(false);
+    expect(await n.explain({ kind: "decision", id: "7" }, "Explain the scheduler's decision …", "stop: held")).toBe(
+      false,
+    );
     expect(n.explaining).toBeNull();
     expect(n.followUp).toBeNull();
     expect(n.error).toBe("boom");
@@ -172,13 +174,13 @@ describe("NarratorStore", () => {
     }) as typeof fetch;
     const n = new NarratorStore(fetcher);
     await n.refresh();
-    const ref = { kind: "variant", task_id: "t1", label: "dflash" } as const;
+    const ref = { kind: "commit", id: "c1" } as const;
     const narrating = n.narrate(false);
-    const explaining = n.explain(ref, "Explain the candidate dflash: …", "dflash");
-    expect(await n.explain({ ...ref }, "Explain the candidate dflash: …", "dflash")).toBe(false);
+    const explaining = n.explain(ref, "Explain commit c1: …", "commit c1");
+    expect(await n.explain({ ...ref }, "Explain commit c1: …", "commit c1")).toBe(false);
     await Promise.resolve();
     expect(calls).toEqual(["api/narrate?force=0"]);
-    expect(n.explaining?.label).toBe("dflash");
+    expect(n.explaining?.label).toBe("commit c1");
     release();
     await narrating;
     expect(await explaining).toBe(true);
