@@ -71,7 +71,7 @@ class _DeadlineBackport:
             self._handle = loop.call_at(loop.time() + self._delay, self._on_timeout)
         return self
 
-    async def __aexit__(self, exc_type, exc, tb) -> bool:
+    async def __aexit__(self, exc_type, exc, _tb) -> bool:
         if self._handle is not None:
             self._handle.cancel()
         # Our cancellation surfaces as CancelledError; convert it to the same TimeoutError asyncio.timeout raises so
