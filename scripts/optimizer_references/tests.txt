@@ -1,7 +1,6 @@
 scripts/tests/test_code_metrics.py 5
 scripts/tests/test_forge_e2e_gate.py 2
 scripts/tests/test_pr_hygiene.py 1
-scripts/tests/test_pre_release_run_leg.py 1
 scripts/tests/test_review_pr_risk.py 5
 src/hyperloom/common/tests/test_llm_client_architecture.py 1
 src/hyperloom/host_setup/tests/test_install_pinned_component_roots.py 1

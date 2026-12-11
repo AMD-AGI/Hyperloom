@@ -1,7 +1,6 @@
 .claude/skills/review-pr/references/tiers.md 8
 .claude/skills/review-pr/rules.md 31
 .github/CODEOWNERS 40
-.github/pre-release/run-leg.sh 1
 .github/workflows/lint.yml 2
 .github/workflows/packaging.yml 1
 .gitignore 1
