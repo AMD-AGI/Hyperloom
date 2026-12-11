@@ -78,6 +78,8 @@ CALIBRATION_FLOOR = 0.6
 WINDOW_OVERHEAD_HOURS = 0.25
 #: How much longer a run of the window's scale takes than one of the search's (more nodes start and rendezvous).
 WINDOW_RUN_FACTOR = 1.3
+#: How many times a window its preflight refused is booked again.
+REBOOKS = 2
 #: How far past its expected cost a window may run before it starts no more runs.
 WINDOW_OVERRUN = 1.5
 #: A convergence run's startup, and how much slower its steps are than the throughput run's (real routing, real data).
@@ -280,27 +282,41 @@ class _Windows:
         self, plan: WindowPlan, config: RunnerConfig, expected_hours: float, run: WindowRun = run_window
     ) -> dict[str, Any] | str:
         """The window's record (a recorded window is not run again), or why the budget cannot pay for it. Its runs
-        are ``config``'s, with the environment of a multi-node run."""
+        are ``config``'s, with the environment of a multi-node run. A window its preflight refused (a failing node,
+        a slow network) measured nothing: it is kept beside the window as ``<name>.refused-<n>`` and booked again,
+        its failing nodes left out by their quarantine, at most :data:`REBOOKS` times."""
 
         out = self.session / plan.name
-        if (out / "window.json").is_file():
-            record = json.loads((out / "window.json").read_text())
-        else:
-            cost = plan.charged(expected_hours * 3600)
-            if self.spent + cost > self.budget:
-                return f"its expected {cost:.1f} GPU-hours exceed the budget's {self.budget:g}"
-            # A window that runs past what it was expected to cost stops: what is left of the budget, at most half
-            # again its expected cost.
-            cap = min(self.budget - self.spent, WINDOW_OVERRUN * cost)
-            plan = dataclasses.replace(plan, max_gpu_hours=cap)
-            config = dataclasses.replace(config, envs={**config.envs, **self.net_envs}, root_target_gb=None)
-            try:
-                record = run(plan, config, self.state, out)
-            except RuntimeError as refused:
-                # rgpu refused or could not hold the allocation: nothing ran, nothing was spent.
-                return f"its nodes were not booked: {refused}"
-        self.spent += record.get("gpu_hours") or 0.0
+        for attempt in range(REBOOKS + 1):
+            if (out / "window.json").is_file():
+                record = json.loads((out / "window.json").read_text())
+            else:
+                booked = self._run(plan, config, expected_hours, run, out)
+                if isinstance(booked, str):
+                    return booked
+                record = booked
+            self.spent += record.get("gpu_hours") or 0.0
+            if (record.get("preflight") or {}).get("ok", True) or attempt == REBOOKS:
+                return record
+            out.rename(out.with_name(f"{plan.name}.refused-{attempt + 1}"))
         return record
+
+    def _run(
+        self, plan: WindowPlan, config: RunnerConfig, expected_hours: float, run: WindowRun, out: Path
+    ) -> dict[str, Any] | str:
+        cost = plan.charged(expected_hours * 3600)
+        if self.spent + cost > self.budget:
+            return f"its expected {cost:.1f} GPU-hours exceed the budget's {self.budget:g}"
+        # A window that runs past what it was expected to cost stops: what is left of the budget, at most half
+        # again its expected cost.
+        cap = min(self.budget - self.spent, WINDOW_OVERRUN * cost)
+        plan = dataclasses.replace(plan, max_gpu_hours=cap)
+        config = dataclasses.replace(config, envs={**config.envs, **self.net_envs}, root_target_gb=None)
+        try:
+            return run(plan, config, self.state, out)
+        except RuntimeError as refused:
+            # rgpu refused or could not hold the allocation: nothing ran, nothing was spent.
+            return f"its nodes were not booked: {refused}"
 
     def scaled(self, scale: str) -> RunnerConfig:
         """The search's runner config, its runs at ``scale`` with no memory gate."""

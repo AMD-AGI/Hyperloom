@@ -242,3 +242,19 @@ def test_a_confirmed_tree_trains_beside_the_root_at_the_target_and_converges_wit
     assert report["convergence"]["convergence"] == {"kept": {"delta": 0.0, "passed": True}}
     launchers = [path.read_text() for path in (cluster["kept"] / ".hyperloom-launch").glob("*loss*.sh")]
     assert any("export HL_ITERS=500" in text for text in launchers)
+
+
+def test_a_window_its_preflight_refused_is_booked_again_without_the_failing_node(cluster, tmp_path, monkeypatch):
+    session = tmp_path / "funnel"
+    _searched(cluster, session)
+    # The first booking's second node fails its smoke check; the next leaves it out (the fake's next nodes pass).
+    marker = tmp_path / "failed-once"
+    monkeypatch.setenv("FAKE_RGPU_FAIL_HOST", "fabric-8")
+    monkeypatch.setenv("FAKE_RGPU_FAIL_HOST_ONCE", str(marker))
+    assert main(_argv(session, tmp_path / "state")) == 0
+    report = json.loads((session / "funnel.json").read_text())
+    assert report["t2"]["status"] == "measured"
+    assert not json.loads((session / "t2.refused-1" / "window.json").read_text())["preflight"]["ok"]
+    allocs = [json.loads(line)["args"] for line in (cluster["home"] / "calls.jsonl").read_text().splitlines()]
+    second = [args for args in allocs if args[0] == "alloc"][1]
+    assert second[second.index("--exclude") + 1] == "fabric-8"

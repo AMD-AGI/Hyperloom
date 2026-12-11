@@ -17,7 +17,15 @@ esac
 case "$HL_MODE" in
   smoke)
     mkdir -p "$RGPU_OUT/preflight/smoke"
-    STATUS=PASS; [ "${FAKE_HOST:-}" = "${FAKE_RGPU_FAIL_HOST:-none}" ] && STATUS=FAIL
+    STATUS=PASS
+    if [ "${FAKE_HOST:-}" = "${FAKE_RGPU_FAIL_HOST:-none}" ]; then
+      # With FAKE_RGPU_FAIL_HOST_ONCE, only the first window's smoke check sees that host fail.
+      if [ -z "${FAKE_RGPU_FAIL_HOST_ONCE:-}" ]; then
+        STATUS=FAIL
+      elif [ ! -e "$FAKE_RGPU_FAIL_HOST_ONCE" ]; then
+        STATUS=FAIL; touch "$FAKE_RGPU_FAIL_HOST_ONCE"
+      fi
+    fi
     echo "{\"host\": \"${FAKE_HOST:-local}\", \"status\": \"$STATUS\", \"fail_reasons\": [\"xgmi link down\"]}" \
       > "$RGPU_OUT/preflight/smoke/${FAKE_HOST:-local}.json"
     echo '{"completed": true}' > "$RGPU_OUT/result.json"; exit 0 ;;
