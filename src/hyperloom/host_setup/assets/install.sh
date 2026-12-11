@@ -21,6 +21,10 @@
 
 set -euo pipefail
 
+# A non-interactive installer: neither it nor any child (apt-get, pip, git, python) reads the caller's stdin, so a
+# caller that feeds install.sh and the commands after it through one stdin (`bash -s <<EOF`) still runs those commands.
+exec </dev/null
+
 # Container subprocesses may inherit a minimal PATH; git/apt live under /usr/bin.
 # Prepend the standard system bins so child shells still resolve git/apt/python3
 # when callers only prepend /opt/venv/bin.
