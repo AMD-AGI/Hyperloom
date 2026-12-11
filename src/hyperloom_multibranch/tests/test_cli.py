@@ -422,12 +422,16 @@ def _custom_args(tmp_path: Path, *extra: str) -> list[str]:
 
 
 def test_a_custom_run_records_the_operators_checkout_scripts_directory_and_pins_in_order(tmp_path: Path) -> None:
-    workload = _settings(workload=_custom_args(tmp_path, "--extra-env", "STEPS=4", "--extra-env", "OUT=a=b")).workload
+    workload = _settings(
+        workload=_custom_args(tmp_path, "--extra-env", "TOKEN_LAYOUT=4", "--extra-env", "OUT=a=b")
+    ).workload
 
     assert workload.kind is WorkloadKind.SCRIPTABLE and workload.scriptable is not None
     assert workload.scriptable == ScriptableShape(
         operator=OperatorScript(
-            str((tmp_path / "tree").resolve()), str((tmp_path / "scripts").resolve()), (("STEPS", "4"), ("OUT", "a=b"))
+            str((tmp_path / "tree").resolve()),
+            str((tmp_path / "scripts").resolve()),
+            (("TOKEN_LAYOUT", "4"), ("OUT", "a=b")),
         )
     )
 
@@ -461,7 +465,9 @@ def test_a_custom_run_records_its_pins_as_given_even_a_link_whose_name_matters(t
         (["--extra-env", "1X=1"], "--extra-env: "),
         (["--extra-env", "ISL=1024"], "--extra-env sets ISL, which the measurement or the options own"),
         (["--extra-env", "CUSTOM_DIR=/x"], "--extra-env sets CUSTOM_DIR, which the measurement or the options own"),
-        (["--extra-env", "HF_TOKEN=hf_x"], "--extra-env sets HF_TOKEN, a credential"),
+        (["--extra-env", "HF_TOKEN=hf_x"], "--extra-env sets HF_TOKEN, a credential; keep a credential in the shell"),
+        (["--extra-env", "OPENAI_API_KEY=x"], "--extra-env sets OPENAI_API_KEY, a credential"),
+        (["--extra-env", "STEPS=ghp_" + "q" * 36], "--extra-env sets STEPS, a credential"),
     ],
 )
 def test_a_custom_run_refuses_what_its_script_may_not_be_given(tmp_path: Path, extra: list[str], message: str) -> None:
