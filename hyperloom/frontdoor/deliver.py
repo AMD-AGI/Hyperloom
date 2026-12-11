@@ -176,6 +176,55 @@ class Records:
             return None
         return round((final / base - 1.0) * 100.0, 3)
 
+    def lessons(self) -> list[dict[str, Any]]:
+        """What each iteration of the campaign tried and what became of it, in order: the change in the agent's own
+        words, the decision (``KEEP``, ``REVERT``, ``PROBE`` or ``INVALID``), the reason and the findings it recorded,
+        and the figure for each GPU when one was measured."""
+        out = []
+        for row in self.rows:
+            if row.get("decision") not in _ITERATION_DECISIONS:
+                continue
+            findings = row.get("findings")
+            if isinstance(findings, str):
+                try:
+                    findings = json.loads(findings)
+                except ValueError:
+                    findings = [findings]
+            metric = _number(row.get("metric"))
+            out.append(
+                {
+                    "iteration": int(_number(row.get("iteration")) or 0),
+                    "decision": row["decision"],
+                    "change": str(row.get("change") or ""),
+                    "reason": str(row.get("reason") or ""),
+                    "findings": [str(item) for item in findings] if isinstance(findings, list) else [],
+                    "tier": row.get("tier"),
+                    "output_throughput_per_gpu": metric if metric else None,
+                }
+            )
+        return out
+
+    def directions(self) -> list[dict[str, Any]]:
+        """The campaign's map at its end: each direction it considered, with its state (``open``, ``done``, or the
+        word it was closed with, such as ``below_floor``), why it was closed, and how many changes were kept in it."""
+        held = _read(self.engine / "directions.json").get("directions")
+        out = []
+        for item in held if isinstance(held, list) else []:
+            if not isinstance(item, dict) or not item.get("id"):
+                continue
+            out.append(
+                {
+                    "id": str(item["id"]),
+                    "title": str(item.get("title") or ""),
+                    "kind": item.get("kind"),
+                    "tier": item.get("tier"),
+                    "status": str(item.get("status") or ""),
+                    "why": str(item.get("why") or ""),
+                    "keeps": int(_number(item.get("keeps")) or 0),
+                }
+            )
+        return out
+
     def landed_patch(self) -> Path | None:
         """The source changes the campaign kept, when it kept any: a campaign whose kept changes are all in the
         launch leaves an empty patch, which is no deliverable."""

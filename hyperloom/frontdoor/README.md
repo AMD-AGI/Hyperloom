@@ -124,6 +124,8 @@ run.session_dir    # the session; None when the run was refused before one was m
 run.refused        # why it was refused, one line each
 run.result()       # reports/final.json: the baseline, the kept launch's figure and gain, how it stopped
 run.breakdown()    # session_breakdown.json
+run.lessons()      # each iteration: the change, KEEP or REVERT or PROBE, the reason, the findings, the figure
+run.directions()   # the campaign's map at its end: each direction, its state, why it was closed
 ```
 
 The arguments are `hyperloom optimize`'s. A refused run is a result, never an exception or an exit. A resume is the

@@ -8,8 +8,9 @@ and how it ended. It never raises for a run that was refused and never exits the
 would have printed are in the result.
 
 A caller reads a session through this module and not through its files, whose layout is the front door's own:
-``Run.result()`` is the campaign's result in short (``reports/final.json``), and ``Run.breakdown()`` the whole
-record (``session_breakdown.json``).
+``Run.result()`` is the campaign's result in short (``reports/final.json``), ``Run.breakdown()`` the whole record
+(``session_breakdown.json``), ``Run.lessons()`` what each iteration tried and what became of it, and
+``Run.directions()`` the campaign's map at its end.
 """
 
 from __future__ import annotations
@@ -56,6 +57,19 @@ class Run:
     def breakdown(self) -> dict[str, Any] | None:
         """The session's whole record, in Hyperloom 1.x's breakdown schema; ``None`` as for ``result``."""
         return self._document(deliver.BREAKDOWN)
+
+    def lessons(self) -> list[dict[str, Any]]:
+        """What each iteration tried and what became of it, in order. Each has ``iteration``, ``decision``
+        (``KEEP``, ``REVERT``, ``PROBE`` or ``INVALID``), ``change`` and ``reason`` in the agent's own words,
+        ``findings``, ``tier``, and ``output_throughput_per_gpu`` (``None`` when nothing was measured). Empty when
+        there is no session."""
+        return deliver.Records(self.session_dir).lessons() if self.session_dir is not None else []
+
+    def directions(self) -> list[dict[str, Any]]:
+        """The campaign's map at its end: each direction with its ``id``, ``title``, ``kind``, ``tier``, ``status``
+        (``open``, ``done``, or the word it was closed with), ``why`` it was closed, and the ``keeps`` made in it.
+        Empty when there is no session, or the campaign ended before it made a map."""
+        return deliver.Records(self.session_dir).directions() if self.session_dir is not None else []
 
 
 def campaign(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Run:

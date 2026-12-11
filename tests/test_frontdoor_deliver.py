@@ -255,6 +255,36 @@ def test_final_json_and_the_report_for_a_person(finished):
     assert (finished / "patches" / "landed.patch").read_text() == "diff --git a/x b/x\n"
 
 
+def test_the_lessons_of_a_run_are_its_iterations_in_order(finished):
+    record = json.loads((finished / "engine" / "session.json").read_text())
+    record["lessons"][3].update(reason="the gate kept it", findings='["m-kv-dispatch", "m-kv-projection"]')
+    (finished / "engine" / "session.json").write_text(json.dumps(record))
+    lessons = deliver.Records(finished).lessons()
+    assert [(row["iteration"], row["decision"]) for row in lessons] == [
+        (1, "PROBE"), (2, "KEEP"), (3, "REVERT"), (4, "REVERT"), (5, "KEEP"), (6, "INVALID"),
+    ]  # fmt: skip
+    assert lessons[1] == {
+        "iteration": 2, "decision": "KEEP", "change": "m-kv — added --kv-cache-dtype fp8", "reason": "the gate kept it",
+        "findings": ["m-kv-dispatch", "m-kv-projection"], "tier": "config", "output_throughput_per_gpu": 1100.0,
+    }  # fmt: skip
+    assert lessons[3]["output_throughput_per_gpu"] is None and lessons[0]["findings"] == []
+
+
+def test_the_directions_of_a_run_are_its_map_with_each_state_and_why(finished):
+    assert deliver.Records(finished).directions() == []
+    (finished / "engine" / "directions.json").write_text(json.dumps({"version": "2", "directions": [
+        {"id": "m-kv", "title": "fp8 KV cache", "kind": "increment", "tier": "config", "status": "done", "why": "kept at iteration 2", "keeps": 1, "rank": 1},
+        {"id": "m-async", "title": "Async scheduling", "kind": "increment", "tier": "config", "status": "below_floor", "why": "already the default", "keeps": 0},
+        {"id": "m-attn", "title": "Another backend", "kind": "increment", "tier": "config", "status": "open", "why": ""},
+        {"title": "no id"},
+    ]}))  # fmt: skip
+    directions = deliver.Records(finished).directions()
+    assert [(d["id"], d["status"], d["why"], d["keeps"]) for d in directions] == [
+        ("m-kv", "done", "kept at iteration 2", 1), ("m-async", "below_floor", "already the default", 0), ("m-attn", "open", "", 0),
+    ]  # fmt: skip
+    assert set(directions[0]) == {"id", "title", "kind", "tier", "status", "why", "keeps"}
+
+
 def test_an_empty_patch_is_no_deliverable(finished):
     """A campaign whose kept changes are all in the launch leaves an empty patch."""
     (finished / "engine" / "landed.patch").write_text("")
