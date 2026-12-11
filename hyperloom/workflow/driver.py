@@ -51,15 +51,35 @@ def waits_for(doc: dict, job: dict) -> list[str]:
 
 
 def one_pass(flow: Flow, k: int, state: dict, handles: dict, spawn_fn=None) -> bool:
-    """One pass over block ``k``: a look at each job that runs, and a start for each that can start. ``handles``
-    holds the launches this driver made, by job; a job an earlier driver started is looked at through its files.
-    Whether every job of the block has ended."""
+    """One pass over block ``k``: first a look at each job that runs, then a start for each that can start, in the
+    plan's order, a job that closes another before the rest. ``handles`` holds the launches this driver made, by
+    job; a job an earlier driver started is looked at through its files. Whether every job of the block has
+    ended."""
     spec, p = flow.spec, flow.planner
     doc = steps.read(steps.plan_file(flow, k))
-    fresh: set[str] = set()  # started in this pass: looked at from the next one on, as every started job is
-    for planned in doc["jobs"]:
+    for planned in doc["jobs"]:  # what ended, what failed to launch, what ran past its bound
         jid, out = planned["id"], steps.done_file(flow, planned["id"])
-        if out.is_file() or jid in fresh:
+        started = p.job_dir(spec, planned) / "started.json"
+        if out.is_file() or not started.is_file():
+            continue
+        job, before = dict(planned), dict(state)
+        steps.ready(flow, doc, job, before)  # the node of the job it closes, a merge's candidate tree
+        got, rec, handle = steps.look(flow, job, steps.read(started), handles.get(jid), spawn_fn)
+        if got is steps.AGAIN:  # its launch failed: it is pending again, and this pass may start it again
+            handles.pop(jid, None)
+            continue
+        if handle is not None:
+            handles[jid] = handle
+        if got is None:
+            continue
+        chained = steps.finish(flow, doc, job, before, rec, got, out, spawn_fn)
+        handles.pop(jid, None)
+        if chained is not None:  # the job that closes it was started on its node: looked at from the next pass on
+            handles[chained[0]] = chained[1]
+    for planned in sorted(doc["jobs"], key=lambda j: not j.get("of")):  # what can start
+        jid, out = planned["id"], steps.done_file(flow, planned["id"])
+        jdir = p.job_dir(spec, planned)
+        if out.is_file() or (jdir / "started.json").is_file():
             continue
         if not all(steps.done_file(flow, d).is_file() for d in waits_for(doc, planned)):
             continue
@@ -68,34 +88,20 @@ def one_pass(flow: Flow, k: int, state: dict, handles: dict, spawn_fn=None) -> b
         if cannot is not None:
             steps.write(out, cannot)
             continue
-        jdir = p.job_dir(spec, job)
         jdir.mkdir(parents=True, exist_ok=True)
-        started = jdir / "started.json"
-        if not started.is_file():
-            with steps.locked(jdir / "start.lock"):
-                node = None if started.is_file() else steps.try_claim(flow, job, doc)
-                if node is not None:
-                    job["ran_on"] = node
-                    handles[jid] = steps.launch(flow, job, before, node, spawn_fn)[1]
-            continue  # looked at in the next pass
-        got, rec, handle = steps.look(flow, job, steps.read(started), handles.get(jid), spawn_fn)
-        if handle is not None:
-            handles[jid] = handle
-        if got is None:
-            continue
-        chained = steps.finish(flow, doc, job, before, rec, got, out, spawn_fn)
-        handles.pop(jid, None)
-        if chained is not None:
-            handles[chained[0]] = chained[1]
-            fresh.add(chained[0])
+        with steps.locked(jdir / "start.lock"):
+            node = None if (jdir / "started.json").is_file() else steps.try_claim(flow, job, doc)
+            if node is not None:
+                job["ran_on"] = node
+                handles[jid] = steps.launch(flow, job, before, node, spawn_fn)[1]
     return all(steps.done_file(flow, j["id"]).is_file() for j in doc["jobs"])
 
 
 def run(flow: Flow, poll: float = 30.0, spawn_fn=None, max_loops: int | None = None) -> int:
     """Drive the workflow to its end, or to the point where it waits. 0: done. 2: a started block was changed.
     3: it waits for a go-ahead. 4: another driver holds the workdir. 5: ``max_loops`` passes were made, and jobs
-    still run. ``spawn_fn(spec, node, command)`` starts a job and gives a handle with ``poll()``; the default runs
-    the spec's launch line here."""
+    still run. 6: no node is left for the jobs that wait. ``spawn_fn(spec, node, command)`` starts a job and gives
+    a handle with ``poll()``; the default runs the spec's launch line here."""
     w = flow.workdir
     w.mkdir(parents=True, exist_ok=True)
     with open(w / "driver.lock", "a") as lock:  # the kernel drops it when this process ends, however it ends
@@ -111,6 +117,7 @@ def run(flow: Flow, poll: float = 30.0, spawn_fn=None, max_loops: int | None = N
         booked = steps.latest_state(flow)[0]  # the run goes on after its last booked block
         if booked == 0 and not steps.state_before(flow, 0).is_file():
             steps.init(flow, steps.state_before(flow, 0))
+        steps.resumed(flow, booked)  # a new run of the driver: every node gets its launches again
         handles: dict[str, object] = {}
         loops = 0
         for k in range(booked, len(flow.blocks)):
@@ -124,6 +131,10 @@ def run(flow: Flow, poll: float = 30.0, spawn_fn=None, max_loops: int | None = N
                 return code
             state = steps.read(steps.state_before(flow, k))
             while not one_pass(flow, k, state, handles, spawn_fn):
+                why = steps.stranded(flow, k)
+                if why:  # the log's last line says why, and a driver run again tries every node again
+                    steps.event(flow, k, why)
+                    return steps.EXIT_NO_NODE
                 loops += 1
                 if max_loops is not None and loops >= max_loops:
                     return EXIT_PASSES

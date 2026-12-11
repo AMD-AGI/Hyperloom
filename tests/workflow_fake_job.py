@@ -29,12 +29,16 @@ def main() -> int:
     ap.add_argument("--value", type=float, default=1.0)
     ap.add_argument("--fail", nargs="*", default=[])
     ap.add_argument("--no-tree", action="store_true")
+    ap.add_argument("--ignore-term", action="store_true", help="a job that does not end on SIGTERM")
     a = ap.parse_args()
     out, node, shared = Path(a.out), os.environ.get("FAKE_NODE", "?"), Path(a.shared)
     shared.mkdir(parents=True, exist_ok=True)
     with open(shared / "launches.log", "a") as f:
         f.write(f"{out.name} {node} {time.time():.3f}\n")
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # a stopped job still frees its fake node
+    if a.ignore_term:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    else:
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # a stopped job still frees its fake node
     busy = shared / f"{node}.busy"
     try:
         fd = os.open(busy, os.O_CREAT | os.O_EXCL | os.O_WRONLY)

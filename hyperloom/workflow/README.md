@@ -58,6 +58,7 @@ python -m hyperloom.workflow go     flow.yaml 2 "alice: round 1 looks right"
 | 2 | a block that has started was changed in the spec, or removed |
 | 3 | it waits for a go-ahead: the message names the file to write, and `go` writes it |
 | 4 | another driver holds the workdir |
+| 6 | no node is left for the jobs that wait: launches failed on every one. Run it again once they work |
 
 ## What a run leaves
 
@@ -70,6 +71,9 @@ Under the spec's workdir:
 | a job's folder, with `started.json` and `rc` | the launch record, written before the launch, and the job's exit code |
 | `done/<job id>.json` | what a job left, once it ended |
 | `nodes/<node>.claim` | which job holds a node |
+| `nodes/failures.json` | each node's failed launches in a row |
+| `blocks/<k>/events.json` | what happened to a block's jobs and nodes while it ran, for the state's log |
+| a job's folder, with `tries.json` and `launch-<n>.json` | how often its launch failed and where, and each failed launch's record |
 | `go/round<r>`, `gates/` | a round's go-ahead, and the record that it was seen |
 | `driver.lock` | held by the one driver of this workdir |
 
@@ -81,8 +85,12 @@ Under the spec's workdir:
 - **One job a node.** A job that closes another runs on that job's node, before any other job can take it.
 - **A killed driver is carried on:** a booked block is not run again, a planned block keeps its plan, and a
   started job is waited for.
-- **A job past its bound is stopped** and booked failed. A job the runner ended itself teaches the planner
-  nothing.
+- **A launch that fails before its job ran is tried again,** three times at most, on another node when one has
+  not failed it. Three failed launches in a row take a node out, until a driver is run again; a launch that
+  worked ends the row.
+- **A job past its bound is sent SIGTERM, and never SIGKILL.** While its processes still run it keeps its node,
+  and the log says so once; when they are gone it is booked failed. A job the runner ended itself teaches the
+  planner nothing.
 - **A round can wait for a person** (`go_ahead: true` in the spec).
 
 ## What the runner reads of a spec and a state

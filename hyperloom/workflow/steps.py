@@ -57,6 +57,20 @@ from types import ModuleType
 from hyperloom.workflow import planner as planners
 
 EXIT_CHANGED, EXIT_WAITING = 2, 3
+#: No node is left for the jobs that wait: launches failed on every one.
+EXIT_NO_NODE = 6
+#: Launches of one job, and failed launches in a row on one node, before the runner gives up on it.
+LAUNCH_TRIES = 3
+#: Seconds a job stopped at its bound has to end after SIGTERM before the look that stopped it goes on.
+STOP_GRACE_S = 30.0
+#: What a look gives for a job whose launch failed and that is pending again (``launch_failed``).
+AGAIN = {"again": True}
+
+
+class NoNode(RuntimeError):
+    """Every node is out (``LAUNCH_TRIES`` launches in a row failed on it), and jobs wait for one."""
+
+
 #: A launch record without a pid and without a log this long after it was written: the launch itself was lost
 #: (the step died between the record and the launch). The job is booked failed (rc 125), not waited for.
 LAUNCH_GRACE_S = 120.0
@@ -234,22 +248,140 @@ def ours(pid: int, out: Path) -> bool:
         return False
 
 
-def stop(flow: Flow, job: dict, handle=None) -> str:
-    """Stop a job past its bound: its launch line's process group, when that process is still this job's; then its
-    ``rc`` (124) is written. What was done, in words."""
+def alive(rec: dict, handle=None) -> bool:
+    """Whether a stopped job's processes still run: its launch line (the handle), then, once it was signalled, its
+    process group. A launch line runs in a session of its own, and a child that ignores SIGTERM keeps the group
+    after the launch line has ended."""
+    if handle is not None and handle.poll() is None:
+        return True
+    pid, killpg = rec.get("pid"), getattr(os, "killpg", None)
+    if not (pid and killpg and rec.get("signalled")):
+        return False
+    try:
+        killpg(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def stop(flow: Flow, job: dict, rec: dict, handle=None) -> dict:
+    """Stop a job past its bound, with SIGTERM only: a server that is killed can leave its cards unusable, so a job
+    is never sent SIGKILL. The signal goes to the job's process group, or to its handle's ``terminate`` for
+    another kind of launch; never to a launch line that has already exited, whose process group id may be
+    another's by then. A job an earlier driver started is signalled only while its process is still its launch
+    line. Then it waits up to ``STOP_GRACE_S`` for the job's processes to end. The launch record, with what was
+    done in words (``stopping``)."""
     out = flow.planner.job_dir(flow.spec, job)
-    pid = getattr(handle, "pid", None) or job.get("pid")
-    did = "not stopped: no process of this step"
-    if pid and (handle is not None or ours(pid, out)):
+    pid = getattr(handle, "pid", None) or rec.get("pid")
+    killpg = getattr(os, "killpg", None)
+    did = "not stopped: no process of this driver"
+    if handle is not None and handle.poll() is not None:
+        did = f"not signalled: its launch line had already exited ({handle.poll()})"
+    elif pid and killpg and (handle is not None or ours(pid, out)):
         try:
-            os.killpg(pid, signal.SIGTERM)
-            did = f"process group {pid} stopped"
+            killpg(pid, signal.SIGTERM)
+            rec = {**rec, "pid": pid, "signalled": True}
+            did = f"SIGTERM to process group {pid}"
         except (ProcessLookupError, PermissionError) as exc:
             did = f"process group {pid}: {exc}"
-    out.mkdir(parents=True, exist_ok=True)
-    if not (out / "rc").exists():
-        (out / "rc").write_text("124\n")
-    return did
+    elif handle is not None and hasattr(handle, "terminate"):
+        handle.terminate()
+        did = "terminated"
+    rec = {**rec, "stopping": did}
+    end = time.monotonic() + STOP_GRACE_S
+    while alive(rec, handle) and time.monotonic() < end:
+        time.sleep(0.2)
+    return rec
+
+
+def past_bound(flow: Flow, job: dict, rec: dict, handle, hours) -> tuple[dict | None, dict, object]:
+    """A job past its bound: stopped once (``stop``), then booked failed (rc 124) when its processes are gone.
+    While they still run, it stays running and keeps its node, so that no other job starts there; each look looks
+    again, and the log says once why the node is held."""
+    jdir = flow.planner.job_dir(flow.spec, job)
+    started = jdir / "started.json"
+    if not rec.get("stopping"):
+        rec = stop(flow, job, rec, handle)
+        write(started, rec)
+    if alive(rec, handle):
+        if not rec.get("held"):
+            rec = {**rec, "held": True}
+            write(started, rec)
+            event(flow, block_of(job["id"]), f"{job['id']}: still running after {rec['stopping']}; {rec['node']} "
+                  "stays held until its processes end (a job is never sent SIGKILL: a person stops them)")
+        return None, rec, handle
+    if not (jdir / "rc").exists():
+        (jdir / "rc").write_text("124\n")
+    return {"rc": 124, "why": f"over its bound of {hours} h ({rec['stopping']})"}, rec, handle
+
+
+def failures(flow: Flow) -> dict:
+    """Each node's count of failed launches in a row. A node at ``LAUNCH_TRIES`` is out: it gets no job until a
+    driver is run again (``resumed``). A launch that worked sets its node's count back to 0."""
+    f = flow.workdir / "nodes" / "failures.json"
+    return read(f) if f.is_file() else {}
+
+
+def out_nodes(flow: Flow) -> list[str]:
+    fails = failures(flow)
+    return [n for n in flow.spec["nodes"] if fails.get(n, 0) >= LAUNCH_TRIES]
+
+
+def tries(flow: Flow, job: dict) -> dict:
+    """How often a job's launch failed, and on which nodes: ``launches_failed`` and ``failed_on``; empty when never."""
+    f = flow.planner.job_dir(flow.spec, job) / "tries.json"
+    return read(f) if f.is_file() else {}
+
+
+def events_file(flow: Flow, k: int) -> Path:
+    return flow.workdir / f"blocks/{k}/events.json"
+
+
+def events(flow: Flow, k: int) -> list[str]:
+    """What happened to block ``k``'s jobs and nodes while it ran, as lines for the state's log."""
+    f = events_file(flow, k)
+    return read(f)["lines"] if f.is_file() else []
+
+
+def event(flow: Flow, k: int, text: str) -> None:
+    with locked(flow.workdir / "nodes" / "pool.lock"):
+        write(events_file(flow, k), {"lines": [*events(flow, k), f"{now()} {text}"]})
+    print(text, file=sys.stderr)
+
+
+def resumed(flow: Flow, k: int) -> None:
+    """A new run of a driver gives every node its launches again: the counts of failed launches were of the last
+    run (an outage, a node since fixed), and kept, they would leave a healthy resume with no node."""
+    with locked(flow.workdir / "nodes" / "pool.lock"):
+        out = sorted(n for n, count in failures(flow).items() if count)
+        if out:
+            write(flow.workdir / "nodes" / "failures.json", {})
+    if out:
+        event(flow, k, f"a new run of the driver: {', '.join(out)} get jobs again (their failed launches were of "
+                       "the last run)")
+
+
+def stranded(flow: Flow, k: int) -> str | None:
+    """Why block ``k`` cannot go on: every node is out, jobs wait for one, and no job runs. ``None`` while it can."""
+    spec, p = flow.spec, flow.planner
+    if len(out_nodes(flow)) < len(spec["nodes"]):
+        return None
+    waiting = 0
+    for j in read(pinned(flow, k))["jobs"]:
+        if done_file(flow, j["id"]).is_file():
+            continue
+        if (p.job_dir(spec, j) / "started.json").is_file():
+            return None  # it runs: the block ends with why only once nothing does
+        waiting += 1
+    if not waiting:
+        return None
+    return (
+        f"no node is left: {LAUNCH_TRIES} launches in a row failed on each of {', '.join(spec['nodes'])}, and "
+        f"{waiting} job(s) wait. Fix the launch (the node, ssh), then run the driver again: it gives every node its "
+        "launches again"
+    )
 
 
 def claim(flow: Flow, job: dict, poll: float, plan: dict) -> str:
@@ -263,14 +395,19 @@ def claim(flow: Flow, job: dict, poll: float, plan: dict) -> str:
         node = try_claim(flow, job, plan)
         if node is not None:
             return node
+        if len(out_nodes(flow)) == len(flow.spec["nodes"]):
+            raise NoNode(f"no node is left for {job['id']}: {LAUNCH_TRIES} launches in a row failed on each")
         time.sleep(poll)
 
 
 def try_claim(flow: Flow, job: dict, plan: dict) -> str | None:
-    """One try of ``claim``: the node the job holds or could take now, else ``None``."""
+    """One try of ``claim``: the node the job holds or could take now, else ``None``. A node that is out is not
+    taken. Nor is one where this job's launch failed, while another node that could run it has not failed it:
+    the job waits for that one."""
     spec = flow.spec
     pool, me = flow.workdir / "nodes", str(flow.planner.job_dir(spec, job))
     want = [job["node"]] if job.get("node") else list(spec["nodes"])
+    failed_on = tries(flow, job).get("failed_on") or []
 
     def ended(who: str) -> bool:
         name = Path(who).name
@@ -279,6 +416,9 @@ def try_claim(flow: Flow, job: dict, plan: dict) -> str | None:
         return (Path(who) / "rc").is_file()
 
     with locked(pool / "pool.lock"):
+        fails = failures(flow)
+        usable = [n for n in spec["nodes"] if fails.get(n, 0) < LAUNCH_TRIES and job.get("node") in (None, n)]
+        avoid = set(failed_on) if any(n not in failed_on for n in usable) else set()
         held = {}
         for n in spec["nodes"]:
             f = pool / f"{n}.claim"
@@ -291,9 +431,9 @@ def try_claim(flow: Flow, job: dict, plan: dict) -> str | None:
                 held[n] = who
         mine = [n for n, who in held.items() if who == me]
         if mine:
-            return mine[0]
+            return mine[0] if mine[0] in usable else None
         for n in want:
-            if n not in held:
+            if n not in held and n in usable and n not in avoid:
                 (pool / f"{n}.claim").write_text(me)
                 return n
     return None
@@ -424,7 +564,7 @@ def ready(flow: Flow, doc: dict, job: dict, state: dict) -> dict | None:
     if job.get("of"):  # a closing job: on the node of the job it closes, and failed with it
         first = read(done_file(flow, job["of"]))
         if first.get("state") != ended_well:
-            return failed(f"the job it closes ({job['of']}) {first.get('state')}")
+            return failed(f"its {first.get('kind', 'job')} {job['of']} {first.get('state')}")
         job["node"] = first.get("ran_on")  # what the first job left is in that node's workspace
     if job.get("after") == "prepare":  # the candidate tree is the prepare's result, when it ended well
         prep = read(done_file(flow, next(j for j in doc["jobs"] if j["kind"] == "prepare")["id"]))
@@ -435,16 +575,53 @@ def ready(flow: Flow, doc: dict, job: dict, state: dict) -> dict | None:
     return None
 
 
+def launch_failed(flow: Flow, job: dict, rec: dict, code: int) -> dict:
+    """A launch line that exited non-zero before the job wrote its ``rc``: nothing ran, so nothing was measured.
+    The job is pending again (``AGAIN``), up to ``LAUNCH_TRIES`` launches; then it is booked failed, with no
+    ``rc`` of its own, which teaches the planner nothing. Its node's count of failed launches in a row grows, and
+    at ``LAUNCH_TRIES`` the node is out."""
+    spec, node, k = flow.spec, rec["node"], block_of(job["id"])
+    jdir = flow.planner.job_dir(spec, job)
+    with locked(flow.workdir / "nodes" / "pool.lock"):
+        fails = failures(flow)
+        fails[node] = fails.get(node, 0) + 1
+        write(flow.workdir / "nodes" / "failures.json", fails)
+    if fails[node] == LAUNCH_TRIES:
+        event(flow, k, f"{node}: {LAUNCH_TRIES} launches in a row failed on it; it gets no job until the driver is "
+                       "run again")
+    had = tries(flow, job)
+    count = int(had.get("launches_failed", 0)) + 1
+    write(jdir / "tries.json", {"launches_failed": count, "failed_on": [*(had.get("failed_on") or []), node]})
+    if count >= LAUNCH_TRIES:
+        return {"rc": code, "why": f"the launch line failed {count} times before the job wrote its rc"}
+    os.replace(jdir / "started.json", jdir / f"launch-{count}.json")  # its launch record is set aside
+    if not job.get("of"):  # a closing job keeps its node: no other job may take it before it has run there
+        release(flow, node, str(jdir))
+    event(flow, k, f"{job['id']}: the launch on {node} failed (exit {code}); the job is pending again")
+    return AGAIN
+
+
+def good_launch(flow: Flow, node: str) -> None:
+    """A launch that worked (its line exited 0, or the job wrote its ``rc``) ends its node's row of failed ones."""
+    if failures(flow).get(node):
+        with locked(flow.workdir / "nodes" / "pool.lock"):
+            write(flow.workdir / "nodes" / "failures.json", {**failures(flow), node: 0})
+
+
 def look(flow: Flow, job: dict, rec: dict, handle, spawn_fn=None) -> tuple[dict | None, dict, object]:
     """One look at a started job. What it left when it has ended (its ``rc`` is there, or this look ended it: a
-    launch line that failed, a launch that was lost, a job past its bound), else ``None``; with the launch record
-    and the launch's handle, which a launch line run again (``reattach``) changes."""
+    launch that failed for the last time, a launch that was lost, a job past its bound); ``AGAIN`` when its launch
+    failed and it is pending again; else ``None``. With the launch record and the launch's handle, which a launch
+    line run again (``reattach``) changes."""
     spec, p = flow.spec, flow.planner
     jdir = p.job_dir(spec, job)
     started = jdir / "started.json"
     if (jdir / "rc").is_file():
+        good_launch(flow, rec["node"])
         return p.collect(spec, job), rec, handle
     code = handle.poll() if handle is not None else None
+    if code == 0:
+        good_launch(flow, rec["node"])
     if (jdir / "rc").is_file():  # it ended while this look was made: the next look reads what it left
         if code in (None, 0):
             return None, rec, handle
@@ -452,27 +629,26 @@ def look(flow: Flow, job: dict, rec: dict, handle, spawn_fn=None) -> tuple[dict 
     age = time.time() - rec["started_s"]
     hours = {**flow.constant("JOB_HOURS"), **((spec.get("measure") or {}).get("job_hours") or {})}
     bound = hours.get(job["kind"], DEFAULT_JOB_HOURS)
+    if rec.get("stopping"):  # it was stopped at its bound, and its processes had not ended at the last look
+        return past_bound(flow, job, rec, handle, bound)
     if code not in (None, 0) and spec.get("reattach") and int(rec.get("reattached", 0)) < MAX_REATTACH:
-        # The launch's process died and left no rc (it was killed: its command writes an rc for every other
-        # end). It is run again; the job itself was not touched.
+        # The spec says its launch line finds its job by the job's id: the line is run again on the same node,
+        # and the job itself was not touched.
         handle = (spawn_fn or spawn)(spec, rec["node"], rec["command"])
         rec = {**rec, "pid": getattr(handle, "pid", None), "reattached": int(rec.get("reattached", 0)) + 1}
         write(started, rec)
         return None, rec, handle
     if code not in (None, 0):
-        got = {"rc": code, "why": "the launch line failed before the job wrote its rc"}
-    elif "pid" not in rec and handle is None and age > LAUNCH_GRACE_S and not (jdir / "job.log").exists():
-        got = {"rc": 125, "why": "the launch was lost: a launch record, and no job"}
-    elif age > 3600 * float(bound):
-        did = stop(flow, {**job, "pid": rec.get("pid")}, handle)
-        got = {"rc": 124, "why": f"over its bound of {bound} h ({did})"}
-    else:
-        return None, rec, handle
-    if not (jdir / "rc").exists():
-        (jdir / "rc").write_text(f"{got['rc']}\n")
-    # A job this look ended itself has no result of its own: `book` then counts nothing of it, and the planner
+        return launch_failed(flow, job, rec, code), rec, None
+    # A job this look ends itself has no result of its own: `book` then counts nothing of it, and the planner
     # learns nothing from it.
-    return got, rec, handle
+    if "pid" not in rec and handle is None and age > LAUNCH_GRACE_S and not (jdir / "job.log").exists():
+        if not (jdir / "rc").exists():
+            (jdir / "rc").write_text("125\n")
+        return {"rc": 125, "why": "the launch was lost: a launch record, and no job"}, rec, handle
+    if age > 3600 * float(bound):
+        return past_bound(flow, job, rec, handle, bound)
+    return None, rec, handle
 
 
 def finish(flow: Flow, doc: dict, job: dict, state: dict, rec: dict, got: dict, out, spawn_fn=None):
@@ -492,6 +668,7 @@ def finish(flow: Flow, doc: dict, job: dict, state: dict, rec: dict, got: dict, 
         out,
         {
             **job,
+            **tries(flow, job),
             "state": flow.constant("ENDED") if got.get("rc", 1) == 0 else flow.constant("FAILED"),
             "ran_on": rec["node"],
             "started": rec["started"],
@@ -518,25 +695,33 @@ def job(flow: Flow, jid: str, out, poll: float = 30.0, spawn_fn=None) -> int:
     if cannot is not None:
         write(out, cannot)
         return 0
-    started, handle = jdir / "started.json", None
-    with locked(jdir / "start.lock"):
-        if not started.is_file():
-            node = claim(flow, job, poll, doc)
-            job["ran_on"] = node
-            rec, handle = launch(flow, job, state, node, spawn_fn)
-        elif spec.get("reattach") and not (jdir / "rc").is_file():
-            # The launch's own process is gone and left no rc (the host of an earlier driver went down with it):
-            # the launch line is run again, and finds its job.
-            rec = read(started)
-            if not ("pid" in rec and ours(rec["pid"], jdir)):
-                handle = (spawn_fn or spawn)(spec, rec["node"], rec["command"])
-                write(started, {**rec, "pid": handle.pid, "reattached": int(rec.get("reattached", 0)) + 1})
-    rec = read(started)
+    started = jdir / "started.json"
     while True:
-        got, rec, handle = look(flow, job, rec, handle, spawn_fn)
-        if got is not None:
+        handle = None
+        with locked(jdir / "start.lock"):
+            if not started.is_file():
+                try:
+                    node = claim(flow, job, poll, doc)
+                except NoNode as exc:
+                    print(exc, file=sys.stderr)
+                    return EXIT_NO_NODE
+                job["ran_on"] = node
+                rec, handle = launch(flow, job, state, node, spawn_fn)
+            elif spec.get("reattach") and not (jdir / "rc").is_file():
+                # The launch's own process is gone and left no rc (the host of an earlier driver went down with
+                # it): the launch line is run again, and finds its job.
+                rec = read(started)
+                if not ("pid" in rec and ours(rec["pid"], jdir)):
+                    handle = (spawn_fn or spawn)(spec, rec["node"], rec["command"])
+                    write(started, {**rec, "pid": handle.pid, "reattached": int(rec.get("reattached", 0)) + 1})
+        rec = read(started)
+        while True:
+            got, rec, handle = look(flow, job, rec, handle, spawn_fn)
+            if got is not None:
+                break
+            time.sleep(poll)
+        if got is not AGAIN:
             break
-        time.sleep(poll)
     finish(flow, doc, job, state, rec, got, out, spawn_fn)
     return 0
 
@@ -551,7 +736,8 @@ def book(flow: Flow, k: int, out) -> int:
         state["step"] = k + 1
         write(out, state)
         return 0
-    state["log"] += doc["log"] + [f"{doc['planned']} {b['id']}: {len(doc['jobs'])} job(s)"]
+    state["log"] += doc["log"] + [f"{doc['planned']} {b['id']}: {len(doc['jobs'])} job(s)"] + events(flow, k)
+    state["launch_failures"] = failures(flow)
     for planned in doc["jobs"]:
         done = read(done_file(flow, planned["id"]))
         got = done.pop("result")
@@ -595,10 +781,15 @@ def live_state(flow: Flow) -> dict:
     spec, p = flow.spec, flow.planner
     k, state = latest_state(flow)
     state["step"] = len(flow.blocks) if state.get("ended_early") else k
-    if state.get("ended_early") or k >= len(flow.blocks) or not pinned(flow, k).is_file():
+    if state.get("ended_early") or k >= len(flow.blocks):
+        return state
+    state["launch_failures"] = failures(flow)
+    if not pinned(flow, k).is_file():
+        state["log"] += events(flow, k)
         return state
     doc = read(pinned(flow, k))
     state["log"] += doc["log"] + [f"{doc['planned']} {flow.blocks[k]['id']}: {len(doc['jobs'])} job(s)"]
+    state["log"] += events(flow, k)
     for planned in doc["jobs"]:
         done, started = done_file(flow, planned["id"]), p.job_dir(spec, planned) / "started.json"
         if done.is_file():
@@ -607,7 +798,7 @@ def live_state(flow: Flow) -> dict:
             state["jobs"].append(job)
             p.book(spec, state, job, got)
             continue
-        job = dict(planned)
+        job = {**planned, **tries(flow, planned)}
         state["jobs"].append(job)
         if not started.is_file():
             job["state"] = flow.constant("PENDING")
@@ -620,6 +811,7 @@ def live_state(flow: Flow) -> dict:
             started_s=rec["started_s"],
             command=rec["command"],
             pid=rec.get("pid"),
+            **{key: rec[key] for key in ("signalled", "stopping", "held") if key in rec},  # stopped at its bound
         )
         if (p.job_dir(spec, planned) / "rc").is_file():  # it has ended, and its step has not booked it yet
             p.book(spec, state, job, p.collect(spec, job))
@@ -656,7 +848,7 @@ def main(argv=None) -> int:
     ap.add_argument("--spec", required=True)
     ap.add_argument("--planner", default=None, help=f"a module name or a .py path; else ${planners.ENV}")
     sub = ap.add_subparsers(dest="step", required=True)
-    for name in ("init", "gate", "plan", "job", "book", "status", "workdir"):
+    for name in ("init", "gate", "plan", "job", "book", "status", "workdir", "resumed"):
         p = sub.add_parser(name)
         if name in ("init", "gate", "plan", "job", "book"):
             p.add_argument("--out", required=True)
@@ -673,6 +865,9 @@ def main(argv=None) -> int:
     flow = load(a.spec, a.planner)
     if a.step == "workdir":
         print(flow.workdir)
+        return 0
+    if a.step == "resumed":  # a driver that runs a step a job says so when it starts
+        resumed(flow, latest_state(flow)[0])
         return 0
     if a.step == "init":
         rc = init(flow, a.out)

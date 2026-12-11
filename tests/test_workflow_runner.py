@@ -11,6 +11,7 @@ bound is stopped, and a killed driver is carried on. A job on a fake node is a l
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import json
 import os
@@ -165,7 +166,7 @@ def test_a_closing_job_fails_with_the_job_it_closes_and_is_not_launched(tmp_path
     assert _run(spec) == 0
     by = {j["kind"]: j for j in _state(spec)["jobs"]}
     assert by["work"]["state"] == "failed" and by["close"]["state"] == "failed"
-    assert "the job it closes" in by["close"]["result"]["why"]
+    assert by["close"]["result"]["why"] == f"its work {by['work']['id']} failed"
     assert _launches(tmp_path) == [by["work"]["id"]]
     assert _state(spec)["readings"] == [] and not _claims(tmp_path)
 
@@ -178,6 +179,7 @@ def test_a_job_past_its_bound_is_stopped_and_booked_failed(tmp_path):
     state = _state(spec)
     assert len(state["jobs"]) == 4 and all(j["state"] == "failed" and j["result"]["rc"] == 124 for j in state["jobs"])
     assert all("over its bound" in j["result"]["why"] for j in state["jobs"])
+    assert all("SIGTERM to process group" in j["result"]["why"] for j in state["jobs"])
     assert state["readings"] == [] and not _claims(tmp_path)
     deadline = time.time() + 5.0  # the stopped jobs are gone: each fake node is free again
     while list((tmp_path / "runs" / "fake").glob("*.busy")) and time.time() < deadline:
@@ -185,23 +187,63 @@ def test_a_job_past_its_bound_is_stopped_and_booked_failed(tmp_path):
     assert not list((tmp_path / "runs" / "fake").glob("*.busy"))
 
 
+def test_a_job_that_does_not_end_on_sigterm_keeps_its_node_until_its_processes_are_gone(tmp_path, monkeypatch):
+    """One node and a job past its bound that ignores SIGTERM. The runner signals it once and never kills it: the
+    job stays running and holds its node, so the next job is not started beside it. Once a person has ended it,
+    it is booked failed and the node is free."""
+    monkeypatch.setattr(steps, "STOP_GRACE_S", 0.3)
+    spec = _spec(tmp_path, [{"id": "a", "block": "work", "points": ["p1", "p2"]}], sleep=30.0,
+                 extra=" --ignore-term", nodes=["n0"], measure={"job_hours": {"work": 0.00005}})
+    flow, pids = _flow(spec), []
+    try:
+        assert driver.run(flow, 0.1, max_loops=8) == driver.EXIT_PASSES
+        live = steps.live_state(flow)
+        first, second = live["jobs"]
+        pids.append(first["pid"])
+        assert first["state"] == "running" and first["signalled"] and steps.alive(first)
+        assert "SIGTERM to process group" in first["stopping"] and second["state"] == "pending"
+        assert sum("stays held" in x for x in live["log"]) == 1 and len(_launches(tmp_path)) == 1
+        assert len(_claims(tmp_path)) == 1
+        os.killpg(first["pid"], signal.SIGKILL)  # a person ends it: the test, not the runner
+        deadline = time.time() + 5.0
+        while steps.alive(first) and time.time() < deadline:
+            time.sleep(0.05)
+        assert driver.run(flow, 0.1, max_loops=3) == driver.EXIT_PASSES  # a new driver: the group is gone
+        live = steps.live_state(flow)
+        first, second = live["jobs"]
+        pids.append(second.get("pid"))
+        assert first["state"] == "failed" and first["result"]["rc"] == 124
+        assert "SIGTERM to process group" in first["result"]["why"]
+        assert second["state"] == "running" and len(_launches(tmp_path)) == 2  # the node went to the next job
+    finally:
+        for pid in pids:
+            if pid:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(pid, signal.SIGKILL)
+
+
 @pytest.mark.parametrize("reattach", [True, False])
-def test_a_launch_process_that_dies_is_run_again_only_when_the_spec_says_it_can(tmp_path, reattach):
-    """A launch line that dies the first time it runs, before the job's command: with ``reattach`` it is run again
-    and the job is read; without, the job is booked failed with the launch's exit code."""
+def test_a_launch_line_that_dies_before_its_job_ran_is_run_again(tmp_path, reattach):
+    """A launch line that dies the first time it runs, before the job's command. Nothing ran, so the job is
+    launched again: as a new launch, with the failed one's record set aside; or, when the spec says its launch
+    line finds its job (``reattach``), as the same launch, on the same record."""
     flag = tmp_path / "died-once"
     launch = f"export FAKE_NODE={{node}}; if [ ! -e {flag} ]; then touch {flag}; exit 7; fi; {{command}}"
     spec = _spec(tmp_path, WORK, launch=launch, reattach=reattach, nodes=["n0"])
     assert _run(spec) == 0
-    jobs = _state(spec)["jobs"]
+    state = _state(spec)
+    assert all(j["state"] == "ended" for j in state["jobs"]) and len(state["readings"]) == 4
+    assert len(_launches(tmp_path)) == 4  # the job's own command ran once for each job
+    run = tmp_path / "runs" / "run"
+    records = [json.loads(p.read_text()) for p in run.glob("s0-*/started.json")]
+    again = [x for x in state["log"] if "the launch on n0 failed (exit 7); the job is pending again" in x]
     if reattach:
-        assert all(j["state"] == "ended" for j in jobs) and len(_state(spec)["readings"]) == 4
-        records = [json.loads(p.read_text()) for p in (tmp_path / "runs" / "run").glob("s0-*/started.json")]
-        assert sum(int(r.get("reattached", 0)) for r in records) == 1
+        assert sum(int(r.get("reattached", 0)) for r in records) == 1 and not again
+        assert not list(run.glob("s0-*/launch-1.json"))
     else:
-        first = next(j for j in jobs if j["result"].get("rc") != 0)
-        assert first["state"] == "failed" and first["result"]["rc"] == 7
-        assert sum(j["state"] == "ended" for j in jobs) == 3
+        assert sum(int(r.get("reattached", 0)) for r in records) == 0 and len(again) == 1
+        assert [j.get("launches_failed") for j in state["jobs"]] == [1, None, None, None]
+        assert len(list(run.glob("s0-*/launch-1.json"))) == 1  # the failed launch's record
 
 
 def test_a_closing_job_takes_its_job_s_node_before_another_job_can(tmp_path):
@@ -338,6 +380,61 @@ def test_the_fixed_steps_end_when_every_point_is_done(tmp_path):
     assert state["ended_early"] == "ONE" and len(state["jobs"]) == 2 and len(started) == 2
     assert [x.split()[1] for x in state["log"] if x.endswith("job(s)")] == ["ONE:"]  # the step after it adds nothing
     assert steps.live_state(flow)["step"] == 2  # at its end
+
+
+class _Dead:
+    """A launch line that exits non-zero at once, before its job wrote anything."""
+
+    pid = None
+
+    def poll(self):
+        return 255
+
+
+def test_a_node_whose_launches_fail_three_times_in_a_row_is_out_and_its_jobs_run_elsewhere(tmp_path):
+    spec = _spec(tmp_path, [{"id": "a", "block": "work", "points": [f"p{i}" for i in range(1, 9)]}])
+    flow, started = _flow(spec), []
+    good = _starter(started)
+    assert driver.run(flow, 0, lambda s, node, c: _Dead() if node == "n0" else good(s, node, c), max_loops=500) == 0
+    state = _state(spec)
+    assert all(j["state"] == "ended" and j["ran_on"] != "n0" for j in state["jobs"])  # each ran on another node
+    assert state["launch_failures"] == {"n0": steps.LAUNCH_TRIES}
+    assert sum("n0: 3 launches in a row failed on it" in x for x in state["log"]) == 1  # said once
+    assert sum("the job is pending again" in x for x in state["log"]) == 3
+    assert sorted(j["launches_failed"] for j in state["jobs"] if j.get("launches_failed")) == [1, 1, 1]
+    assert not _claims(tmp_path)
+
+
+def test_a_launch_that_worked_ends_its_node_s_row_of_failed_ones(tmp_path):
+    spec = _spec(tmp_path, [{"id": "a", "block": "work", "points": [f"p{i}" for i in range(1, 7)]}], nodes=["n0"])
+    flow, started, launches = _flow(spec), [], []
+    good = _starter(started)
+
+    def every_other(s, node, command):
+        launches.append(node)
+        return _Dead() if len(launches) % 2 else good(s, node, command)
+
+    assert driver.run(flow, 0, every_other, max_loops=2000) == 0
+    state = _state(spec)
+    assert len(launches) == 12 and all(j["state"] == "ended" for j in state["jobs"])
+    assert not any("in a row failed" in x for x in state["log"]) and state["launch_failures"] == {"n0": 0}
+
+
+def test_with_no_node_left_the_driver_stops_and_says_why_and_a_driver_run_again_tries_again(tmp_path, capsys):
+    spec = _spec(tmp_path, WORK, nodes=["n0"])
+    flow, started = _flow(spec), []
+    assert driver.run(flow, 0, lambda s, node, c: _Dead(), max_loops=500) == steps.EXIT_NO_NODE
+    live = steps.live_state(flow)
+    first = live["jobs"][0]
+    assert first["state"] == "failed" and first["launches_failed"] == 3 and first["failed_on"] == ["n0"] * 3
+    assert first["result"]["why"] == "the launch line failed 3 times before the job wrote its rc"
+    assert not (flow.planner.job_dir(flow.spec, first) / "rc").exists()  # it left no rc of its own: it never ran
+    assert [j["state"] for j in live["jobs"][1:]] == ["pending"] * 3 and live["launch_failures"] == {"n0": 3}
+    assert "no node is left" in live["log"][-1] and "3 job(s) wait" in capsys.readouterr().err
+    assert driver.run(flow, 0, _starter(started), max_loops=500) == 0  # the launches work again
+    state = _state(spec)
+    assert any("n0 get jobs again" in x for x in state["log"]) and len(started) == 3
+    assert [j["state"] for j in state["jobs"]] == ["failed", "ended", "ended", "ended"]
 
 
 def test_a_planner_is_named_and_checked(tmp_path, monkeypatch):

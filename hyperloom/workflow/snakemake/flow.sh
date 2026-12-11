@@ -40,6 +40,8 @@ flow() {
       exec 9>> "$w/driver.lock"
       flock -n 9 || { echo "another driver holds $w" >&2; return 4; }
       width="$("$py" -c 'import sys; from hyperloom.workflow import steps; print(max(1, len(steps.load(sys.argv[1]).spec.get("nodes") or ())))' "$spec")" || return 2
+      # A new run of a driver gives every node its launches again (a node is out after failed launches in a row).
+      "$py" -m hyperloom.workflow.steps --spec "$spec" resumed || return 2
       snakemake --snakefile "$here/Snakefile" --directory "$w/.sm" --config spec="$spec" poll="$poll" \
         --unlock > /dev/null 2>&1
       # --rerun-incomplete: a step the last driver did not see end is run again (it launches nothing twice).
