@@ -7,14 +7,10 @@
 AGENTS.md 1
 CONTRIBUTING.md 5
 docs/components/geak.md 1
-docs/conceptual/optimization-loop.md 1
-docs/contributing/style-guide.md 9
+docs/contributing/style-guide.md 8
 docs/reference/environment-variables/env-vars-security.md 11
 docs/reference/environment-variables/env-vars-session-handoff.md 2
-docs/reference/integrate-kb.md 1
 docs/reference/kernel-execution-path.md 6
-docs/reference/operations.md 1
-docs/reference/operator-scripts.md 1
 docs/reference/session-breakdown.md 18
 pyproject.toml 23
 scripts/check_cli_references.py 2
