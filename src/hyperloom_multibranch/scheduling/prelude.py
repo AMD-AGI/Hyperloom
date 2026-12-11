@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING, Any
 
 from hyperloom_common.io import SHARED, atomic_write_json
 from hyperloom_common.jsonio import read_jsonl
+from hyperloom_common.kb_store import KBStoreError
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.common.perf_metric import GRADED_OUTPUT
 from hyperloom.contracts.measurement import Purpose, TestKind, TestResult
@@ -49,7 +50,6 @@ from hyperloom.contracts.recipe import Recipe
 from hyperloom.model_facts.model_config_utils import summarize_model_config
 from hyperloom.roofline.roofline_ceiling import compute_roofline_breakdown_from_state
 from hyperloom.measure.compile import BlobStore
-from hyperloom.orchestrator.knowledge.remote_recipe.client import KBStoreError
 from hyperloom_multibranch.contracts.gate import NotMeasured, SessionGate
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom_multibranch.contracts.blackboard.records import LineageEvent, SessionProfile

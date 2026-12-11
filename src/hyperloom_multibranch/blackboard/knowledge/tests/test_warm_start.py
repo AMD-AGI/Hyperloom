@@ -27,13 +27,13 @@ from hyperloom.contracts.recipe import (
 )
 from hyperloom.measure.compile import BlobError, LocalBlobStore
 from hyperloom.measure.pins import ImageSource
-from hyperloom.orchestrator.knowledge.remote_recipe.client import KBStoreError, RemoteRecipeClient
-from hyperloom.orchestrator.knowledge.remote_recipe.models import RecipeScope
-from hyperloom.orchestrator.knowledge.remote_recipe.values import (
+from hyperloom.recipe_kb.client import RemoteRecipeClient
+from hyperloom.recipe_kb.models import RecipeScope
+from hyperloom.recipe_kb.document import (
     CURRENT_KNOWLEDGE_SCHEMA_VERSION,
     RECORD_KIND_HYPERLOOM_RECIPE,
 )
-from hyperloom_common.kb_store import IDENTITY_LABELS, labels_of
+from hyperloom_common.kb_store import IDENTITY_LABELS, KBStoreError, labels_of
 from hyperloom_multibranch.contracts.blackboard.peers import IntentLayer
 from hyperloom_multibranch.contracts.blackboard.records import BlackboardSnapshot
 from hyperloom_multibranch.blackboard.knowledge.recipe_kb import overlay_ref

@@ -632,6 +632,39 @@ was not refused before, now is, before any point is measured:
 
 Sweep such a session under the release that wrote it.
 
+### Required: the Recipe KB client and the workspace's Experience KB service moved out of the optimizer
+
+The workspace's Experience KB service is now run as
+`python -m hyperloom.experience_kb_service`; `python -m
+hyperloom.inference_optimizer.experience_kb_service` fails with `No module named
+hyperloom.inference_optimizer.experience_kb_service`. Its subcommands
+(`init-env`, `ensure`, `health`, `label`, `labels`, `restore`, `exclude`,
+`export`, ...), their flags and their output are unchanged, and `label` and
+`labels` still default to the `inference-recipe-v1` schema, now read from the
+packaged declaration instead of by loading the `hyperloom-sbd-v6` mapping. The setup skill
+generates the new command; replace the old module path in any script or `.env`
+tooling of your own. `mapping_schema_ref` is now `declaration_schema_ref`, and
+`MAPPING` moved to `hyperloom.inference_optimizer.experience_collect`.
+
+The Recipe KB client is now the `hyperloom.recipe_kb` package:
+`hyperloom.orchestrator.knowledge.remote_recipe.client`, `.models` and
+`.sanitize` are `hyperloom.recipe_kb.client`, `.models` and `.sanitize`;
+`CURRENT_KNOWLEDGE_SCHEMA_VERSION`, `RECORD_KIND_HYPERLOOM_RECIPE`,
+`has_replay_material` and `knowledge_to_warm_recipe` moved from
+`remote_recipe.values` to `hyperloom.recipe_kb.document`; and
+`hyperloom.inference_optimizer.recipe_snapshot_constants` is
+`hyperloom.recipe_kb.identity`. `RecipeScope.from_state` and
+`KBSelectionProfile.from_state` are now `recipe_scope_from_state` and
+`selection_profile_from_state` in `hyperloom.orchestrator.knowledge.remote_recipe`,
+which no longer re-exports the client's names; import `KBStoreError` from
+`hyperloom_common.kb_store`. The old paths fail with `ImportError`. What is
+written to and read from the KB Store is unchanged. Their log records now come
+from the `hyperloom.recipe_kb.client` and `hyperloom.recipe_kb.identity`
+loggers instead of `hyperloom.orchestrator.knowledge.remote_recipe.client` and
+`hyperloom.inference_optimizer.recipe_snapshot_constants`, and the service's
+from `hyperloom.experience_kb_service`: update a logging filter that names the
+old ones.
+
 ### Required: the trace analysis package is `hyperloom.trace_analysis`
 
 `hyperloom.orchestrator.trace_analysis` (the trace readers, the `hl_trace`

@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from hyperloom.inference_optimizer.recipe_snapshot_constants import (
+from hyperloom.recipe_kb.identity import (
     DEFAULT_FRAMEWORK_VERSION_SLUG,
     RecipeIdentity,
     recipe_canonical_id,

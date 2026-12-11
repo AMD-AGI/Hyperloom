@@ -24,14 +24,10 @@ src/hyperloom/rounds/tests/test_suite_agentx_point.py 1
 src/hyperloom/rounds/tests/test_suite_round.py 1
 src/hyperloom/trace_analysis/hl_trace/tests/test_trace_formats.py 1
 src/hyperloom/trace_analysis/tracelens/tests/test_tracelens_arch_benchmark.py 1
-src/hyperloom_multibranch/blackboard/knowledge/tests/test_breakdown.py 1
-src/hyperloom_multibranch/blackboard/knowledge/tests/test_recipe_kb.py 1
-src/hyperloom_multibranch/blackboard/knowledge/tests/test_recipe_writeback.py 4
-src/hyperloom_multibranch/blackboard/knowledge/tests/test_warm_start.py 3
+src/hyperloom_multibranch/blackboard/knowledge/tests/test_recipe_writeback.py 1
 src/hyperloom_multibranch/scheduling/tests/conftest.py 1
-src/hyperloom_multibranch/scheduling/tests/peer_fakes.py 3
 src/hyperloom_multibranch/scheduling/tests/test_budget.py 2
-src/hyperloom_multibranch/scheduling/tests/test_close.py 3
+src/hyperloom_multibranch/scheduling/tests/test_close.py 1
 src/hyperloom_multibranch/scheduling/tests/test_hosted_peers.py 1
 src/hyperloom_multibranch/scheduling/tests/test_hosted_restart_and_ledger.py 3
 src/hyperloom_multibranch/scheduling/tests/test_launch_isolation.py 2

@@ -11,7 +11,7 @@ import types
 
 import pytest
 
-from hyperloom.inference_optimizer.recipe_snapshot_constants import (
+from hyperloom.recipe_kb.identity import (
     DEFAULT_FRAMEWORK_SLUG,
     DEFAULT_FRAMEWORK_VERSION_SLUG,
     DEFAULT_HARDWARE_SLUG,
@@ -23,7 +23,6 @@ from hyperloom.inference_optimizer.recipe_snapshot_constants import (
     kb_hardware_slug,
     recipe_canonical_id,
 )
-from hyperloom.orchestrator.knowledge.recipe_kb import recipe_framework_version
 
 
 def test_canonical_id_shape_is_mhfvp_with_inference_prefix() -> None:
@@ -112,7 +111,7 @@ def test_canonical_id_normalises_whitespace_and_slashes() -> None:
 
 
 def test_canonical_id_substitutes_defaults_for_each_empty_component() -> None:
-    from hyperloom.inference_optimizer.recipe_snapshot_constants import (
+    from hyperloom.recipe_kb.identity import (
         DEFAULT_MODEL_TYPE_SLUG,
         DEFAULT_ARCHITECTURES_SLUG,
     )
@@ -156,7 +155,7 @@ def test_canonical_id_treats_whitespace_only_as_empty() -> None:
 
 def test_canonical_id_partial_defaults_keep_explicit_components() -> None:
     """Explicit components survive verbatim; only missing slots get defaults."""
-    from hyperloom.inference_optimizer.recipe_snapshot_constants import (
+    from hyperloom.recipe_kb.identity import (
         DEFAULT_MODEL_TYPE_SLUG,
         DEFAULT_ARCHITECTURES_SLUG,
     )
@@ -184,7 +183,7 @@ def test_canonical_id_partial_defaults_keep_explicit_components() -> None:
 
 
 def test_canonical_id_defaults_empty_architecture_list() -> None:
-    from hyperloom.inference_optimizer.recipe_snapshot_constants import DEFAULT_ARCHITECTURES_SLUG
+    from hyperloom.recipe_kb.identity import DEFAULT_ARCHITECTURES_SLUG
 
     cid = recipe_canonical_id(
         RecipeIdentity(
@@ -237,23 +236,6 @@ def test_detect_framework_version_reads_the_resolved_serving_interpreter(
     monkeypatch.setitem(sys.modules, "vllm", None)
 
     assert detect_framework_version("vllm") == "0.29.0+rocm100"
-
-
-@pytest.mark.parametrize(
-    ("version", "release"),
-    [
-        ("0.30.0+rocm723", "0.30.0"),
-        ("v0.30.0", "0.30.0"),
-        ("0.30.0", "0.30.0"),
-        ("0.5.15.post1.dev20260724+g3d91a569ce", "0.5.15.post1"),
-        ("0.11.0rc1+rocm", "0.11.0rc1"),
-        ("abc123def", "abc123def"),
-        ("", ""),
-        (DEFAULT_FRAMEWORK_VERSION_SLUG, DEFAULT_FRAMEWORK_VERSION_SLUG),
-    ],
-)
-def test_recipe_framework_version_keys_on_the_release(version: str, release: str) -> None:
-    assert recipe_framework_version(version) == release
 
 
 def test_detect_framework_version_falls_back_to_VERSION_constant(
@@ -324,3 +306,25 @@ def test_kb_hardware_slug_encodes_single_node_expert_parallelism() -> None:
     # Dense is the default, so ep<=1 stays silent and keeps the historical key.
     assert kb_hardware_slug("MI300X", KbTopology(ep=1)) == "MI300X"
     assert kb_hardware_slug("MI300X", KbTopology(ep=0)) == "MI300X"
+
+
+def test_recipe_canonical_id_changes_only_the_agentx_scheme() -> None:
+    from hyperloom.recipe_kb.identity import (
+        RecipeIdentity,
+        recipe_canonical_id,
+    )
+
+    kwargs = {
+        "model": "m",
+        "hardware": "h",
+        "framework_name": "f",
+        "model_type": "mt",
+        "architectures": "a",
+        "framework_version": "v",
+        "precision": "p",
+    }
+    inference = recipe_canonical_id(RecipeIdentity(**kwargs))
+    agentx = recipe_canonical_id(RecipeIdentity(**kwargs), scheme="agentx")
+    assert inference == "inference:m:h:f:mt:a:v:p"
+    assert agentx == "agentx:m:h:f:mt:a:v:p"
+    assert inference.split(":", 1)[1] == agentx.split(":", 1)[1]

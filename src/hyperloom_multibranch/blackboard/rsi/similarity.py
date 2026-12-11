@@ -22,7 +22,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from hyperloom.common.agentx_objective import AgentXObjective
-from hyperloom.inference_optimizer.recipe_snapshot_constants import RecipeIdentity, recipe_canonical_id
+from hyperloom.recipe_kb.identity import RecipeIdentity, recipe_canonical_id
 from hyperloom_common.kb_store import MODEL_LABEL, labels_of
 from hyperloom_multibranch.contracts.blackboard.records import SessionProfile
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind

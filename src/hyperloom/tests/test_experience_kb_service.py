@@ -14,7 +14,7 @@ from typing import Any, cast
 import pytest
 
 import hyperloom
-from hyperloom.inference_optimizer import experience_kb_service
+from hyperloom import experience_kb_service
 from hyperloom_kb import (
     ExperienceDeclaration,
     LocalService,
@@ -257,10 +257,10 @@ def test_workspace_labels_restores_and_exclusions_act_on_the_schema_its_runs_wri
         service.process.terminate()
         service.process.wait(timeout=10)
 
-    assert label["schema_ref"] == labels["schema_ref"] == experience_kb_service.mapping_schema_ref()
+    assert label["schema_ref"] == labels["schema_ref"] == experience_kb_service.declaration_schema_ref()
     assert (
         ExperienceDeclaration.from_dict(exported["declaration"]).schema_ref
-        == experience_kb_service.mapping_schema_ref()
+        == experience_kb_service.declaration_schema_ref()
     )
     assert [entry["label_id"] for entry in labels["labels"]] == [label["label_id"]]
     assert (restored["restored"]["label_id"], restored["saved"]) == (label["label_id"], None)
@@ -273,14 +273,14 @@ def test_setup_skill_describes_the_service_by_the_commands_and_variables_it_read
     for name in ("HYPERLOOM_KB_URL", "HYPERLOOM_KB_TOKEN", experience_kb_service.HOME_ENV):
         assert name in setup
     # Every workspace gets its local service: setup generates its .env entries and starts it; nobody opts out.
-    assert "hyperloom.inference_optimizer.experience_kb_service init-env" in setup
-    assert "hyperloom.inference_optimizer.experience_kb_service ensure" in setup
+    assert "hyperloom.experience_kb_service init-env" in setup
+    assert "hyperloom.experience_kb_service ensure" in setup
     assert "No Experience KB" not in setup
     assert "pip install your_package.whl --target ." in setup
     assert "hyperloom_kb-" not in setup
     assert "[kb]" not in setup
     # Labels, restores, and exclusions are the hyperloom-kb skill's commands, run through the workspace entry point.
-    assert "hyperloom.inference_optimizer.experience_kb_service labels" in setup
+    assert "hyperloom.experience_kb_service labels" in setup
     assert "`hyperloom-kb` skill" in " ".join(setup.split())
     for retired in ("HYPERLOOM_GLOBAL_KB", "HYPERLOOM_FLEET_KB", "HYPERLOOM_KB_ENABLE", "HYPERLOOM_KB_DECL"):
         assert retired not in setup

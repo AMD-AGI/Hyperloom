@@ -171,7 +171,7 @@ from hyperloom.hosted.toolbox_inputs import ToolboxInputsError
 from hyperloom.common.workspace import workspace_root
 from hyperloom.measure.pins import PinnedImage
 from hyperloom.measure.runner.cache_build import CacheBuildError
-from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeClient
+from hyperloom.recipe_kb.client import RemoteRecipeClient
 from hyperloom_multibranch.cli_options import (
     CONC_SWEEP_COMMAND,
     ENABLEMENT_COMMAND,

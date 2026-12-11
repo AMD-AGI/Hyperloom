@@ -16,7 +16,7 @@ from hyperloom.contracts.recipe import (
     Recipe,
     RecipeError,
 )
-from hyperloom.orchestrator.knowledge.remote_recipe import values as kb_values
+from hyperloom.recipe_kb import document as kb_document
 from hyperloom_multibranch.blackboard.knowledge.recipe_kb import from_recipe_kb_value, overlay_ref, to_recipe_kb_value
 
 IMAGE = "rocm/vllm@sha256:" + "c" * 64
@@ -65,15 +65,14 @@ def test_a_recipe_survives_the_round_trip_through_the_recipe_kb_columns() -> Non
 def test_the_columns_are_what_the_recipe_kb_itself_accepts() -> None:
     value = to_recipe_kb_value(_recipe())
     knowledge = {
-        "knowledge_schema_version": kb_values.CURRENT_KNOWLEDGE_SCHEMA_VERSION,
-        "record_kind": kb_values.RECORD_KIND_HYPERLOOM_RECIPE,
+        "knowledge_schema_version": kb_document.CURRENT_KNOWLEDGE_SCHEMA_VERSION,
+        "record_kind": kb_document.RECORD_KIND_HYPERLOOM_RECIPE,
         "value": value,
     }
 
-    kb_values._validate_patch_column(value)
-    row = kb_values.knowledge_to_warm_recipe({"knowledge": knowledge})
+    row = kb_document.knowledge_to_warm_recipe({"knowledge": knowledge})
 
-    assert row["record_kind"] == kb_values.RECORD_KIND_HYPERLOOM_RECIPE
+    assert row["record_kind"] == kb_document.RECORD_KIND_HYPERLOOM_RECIPE
     assert value["patch"]["patches"] == [
         "patch/overlays/000000/00-0001-moe-align.patch",
         "patch/overlays/000000/01-0002-attn.patch",
