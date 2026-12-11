@@ -30,11 +30,11 @@ Each group of variables has its own reference page:
 | [Multi-branch RSI archive](environment-variables/env-vars-rsi-archive.md) | RSI snapshot archive location and retention |
 | [Multi-branch prompt-cache TTL](environment-variables/env-vars-prompt-cache-ttl.md) | Per-branch prompt-cache time-to-live settings |
 | [Kernel-opt backend selection](environment-variables/env-vars-kernel-backend.md) | GEAK, Forge, and kernel agent backend switches |
-| [Fusion lane](environment-variables/env-vars-fusion-lane.md) | Fusion kernel candidate lane controls |
+| [Fusion lane](environment-variables/env-vars-fusion-lane.md) | Calibration of forge-fuse's predicted fusion gain |
 | [KERNEL lane behaviour](environment-variables/env-vars-kernel-lane.md) | Tick cadence, idle policy, and lane scheduling |
 | [Codex (OpenAI) agent sandbox](environment-variables/env-vars-codex-sandbox.md) | OpenAI Codex agent execution environment |
 | [Compute partitioning](environment-variables/env-vars-compute-partitioning.md) | Partition mode, hand-off variables, and sweep script |
-| [Quantization prelude](environment-variables/env-vars-quantization.md) | Quantization format and calibration settings |
+| [Quantization](environment-variables/env-vars-quantization.md) | The Quark checkout `hyperloom quantize` uses |
 | [Enablement admission](environment-variables/env-vars-enablement.md) | Phase and feature enablement gates |
 | [Benchmark deadlines](environment-variables/env-vars-benchmark-deadlines.md) | Timeout and deadline controls for benchmark rounds |
 | [GPU card](environment-variables/env-vars-gpu-card.md) | Card identity, GFX arch override, and runner card recording |
@@ -50,7 +50,7 @@ Each group of variables has its own reference page:
 | [Knowledge base](environment-variables/env-vars-knowledge-base.md) | Recipe backend mode, KB Store endpoint, token, and remote-mode handoffs |
 | [Session / observability hand-off](environment-variables/env-vars-session-handoff.md) | Gateway attribution and session IDs |
 | [AgentX performance metric](environment-variables/env-vars-agentx-performance.md) | 2-D interactivity grading and MLPerf agentic backend |
-| [Phase tuning](environment-variables/env-vars-phase-tuning.md) | Macro-cycle duration, idle thresholds, and variant timeouts |
+| [Phase tuning](environment-variables/env-vars-phase-tuning.md) | Minimum remaining time for a new macro-cycle |
 | [Hosted run inputs](environment-variables/env-vars-hosted-inputs.md) | Campaign request file, run ID, state directory, and sandbox variables |
 | [Measurement card guard](environment-variables/env-vars-measurement-guard.md) | GPU card hold policy during measurement |
 | [Merge smoke](environment-variables/env-vars-merge-smoke.md) | Pre-sandbox Python import smoke test for patched files |

@@ -249,6 +249,38 @@ Nothing else is compared, so these are not refused:
 * A `state.json` another tree wrote beside such a database loads with the keys
   this release does not know dropped.
 
+### Required: agents load the `hyperloom-run` skill; the optimize skill, the forge demo and optimize's variables are removed
+
+The agent instructions `hyperloom/inference_optimizer/SKILL.md` and that
+package's `README.md` are no longer shipped, and `HYPERLOOM_SKILL_PATH` is no
+longer written by `hyperloom setup` or read: delete the line from `.env`. A
+prompt or launcher that names the old file, or `@${HYPERLOOM_SKILL_PATH}`, loads
+the `hyperloom-run` skill by name instead. A wheel install puts it in
+`.agents/skills/`, `.claude/skills/` and `.cursor/skills/`; a source checkout
+loads `@src/hyperloom/skills/hyperloom-run/SKILL.md`. The demo skill
+`hyperloom-qwen3-14b-fp8-12h-forge` is removed; `hyperloom-qwen3-8b-3h`,
+`hyperloom-qwen3-14b-fp8-12h` and `hyperloom-custom-advanced` launch
+`hyperloom run` through `hyperloom-run`.
+
+These variables are no longer documented or listed in `.env.template`: only
+`hyperloom optimize` read them, and a `hyperloom run` session ignores them, so
+drop them:
+
+* the kernel phase's GEAK budget: `GEAK_E2E_TIMEOUT_S`, `GEAK_BUDGET_MARGIN_S`
+  and `GEAK_MIN_RUN_S`;
+* its GEMM tuning: `HYPERLOOM_GEMM_SHAPE_CAPTURE`,
+  `HYPERLOOM_GEMM_SHAPE_CAPTURE_TIMEOUT_SEC` and `HYPERLOOM_GEMM_PAIRED_PAIRS`;
+* its fusion lane: `HYPERLOOM_SKIP_FUSION`, `FORGE_FUSION_TIMEOUT`,
+  `FORGE_FUSION_MAX_TURNS` and `HYPERLOOM_FUSION_KEEP_PCT`;
+* the Coordinator's phases: `INFERENCE_OPTIMIZER_CYCLE_HOURS`,
+  `INFERENCE_OPTIMIZER_KERNEL_IDLE_MAX_TICKS`,
+  `INFERENCE_OPTIMIZER_KERNEL_IDLE_MIN_SECONDS` and
+  `HYPERLOOM_ENABLEMENT_DISABLE_TARGETED_BUILD` (`hyperloom enablement` does not
+  read it);
+* the `optimize` command itself: `HYPERLOOM_SKIP_FRAMEWORK_CHECK`,
+  `HYPERLOOM_CONTEXT_HEADROOM_TOKENS`, `HYPERLOOM_QUANTIZE_ENABLED` and
+  `SANDBOX_USER_ID`.
+
 ### Required: the install scripts moved to `hyperloom/host_setup/assets/`
 
 `hyperloom setup`, `hyperloom check` and the install scripts no longer live in
