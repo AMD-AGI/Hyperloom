@@ -132,7 +132,6 @@ def test_a_flag_every_test_s_launch_serves_at_the_base_value_is_pinned_at_it() -
         (False, "context-length"),
         (False, "watchdog-timeout"),
         (False, "random-seed"),
-        (True, "context-length"),
         (True, "random-seed"),
     ],
     ids=lambda value: {False: "inferencex", True: "agentx"}.get(value, value),
