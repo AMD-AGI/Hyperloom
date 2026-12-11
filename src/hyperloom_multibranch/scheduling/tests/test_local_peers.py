@@ -184,6 +184,7 @@ from hyperloom.measure.user_tree import USER_TREE_ENV, load_snapshot
 from hyperloom_multibranch.scheduling.tests.framework_checkout import framework_checkout
 from hyperloom.orchestrator.specialists.launch_env import LaunchPlace, specialist_confinement
 from hyperloom.orchestrator.specialists.tests.test_model_dirs import shown
+from hyperloom.launch.server_pins import ServerPins
 from hyperloom.launch.session_base import ServerBase, freeze_base, frozen_base, server_base
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD
 from hyperloom_common.proctree import REAP_MARK_ENV
@@ -2077,7 +2078,7 @@ def _specialist_setup(
         native={},
         agent_sandboxes=None,
         base=BASE,
-        measurement=None,
+        measurement=SimpleNamespace(pins=ServerPins()),
     )
     model_backed_sessions(AgentCommand(backend, backend))(wiring)
     [setup] = built
@@ -2219,7 +2220,7 @@ async def test_the_specialists_are_told_of_and_give_back_the_dev_sandboxes_the_s
             native={},
             agent_sandboxes=None,
             base=BASE,
-            measurement=None,
+            measurement=SimpleNamespace(pins=ServerPins()),
         )
         model_backed_sessions(AgentCommand("claude", "claude"))(wiring)
 
@@ -2363,7 +2364,7 @@ def _source_wiring(tmp_path: Path, source: str, native: Mapping[str, object]) ->
         native=native,
         agent_sandboxes=None,
         base=BASE,
-        measurement=None,
+        measurement=SimpleNamespace(pins=ServerPins()),
     )
 
 
