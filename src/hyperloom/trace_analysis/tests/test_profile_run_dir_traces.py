@@ -5,8 +5,6 @@
 
 from __future__ import annotations
 
-import gzip
-import json
 from pathlib import Path
 
 import pytest
@@ -14,13 +12,6 @@ import pytest
 from hyperloom.trace_analysis import is_capture_fragment
 from inference_suite.contracts import RunLayout
 from inference_suite.contracts.layout import CAPTURE_TRACE_DIRS
-
-
-def _trace(path: Path, events: list[dict], pad: int = 0) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with gzip.open(path, "wt", encoding="utf-8") as fh:
-        json.dump({"traceEvents": events, "pad": "x" * pad}, fh)
-    return path
 
 
 def _run_dir(tmp_path: Path) -> RunLayout:

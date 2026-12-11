@@ -52,7 +52,6 @@ def test_each_path_takes_the_risk_tiers_md_gives_it(
     risk: ModuleType, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     expected = {
-        "src/hyperloom/orchestrator/state/shared_state.py": "high",
         ".github/workflows/lint.yml": "high",
         ".claude/skills/review-pr/SKILL.md": "high",
         "docs/compatibility.rst": "high",
@@ -76,7 +75,7 @@ def test_each_path_takes_the_risk_tiers_md_gives_it(
 @pytest.mark.parametrize(
     ("paths", "level"),
     [
-        pytest.param(("README.md", "src/hyperloom/orchestrator/state/shared_state.py"), "high", id="high-wins"),
+        pytest.param(("README.md", ".github/workflows/lint.yml"), "high", id="high-wins"),
         pytest.param(("docs/guide.md", "tests/test_mod.py"), "low", id="docs-and-tests"),
         pytest.param(("tools/unlisted.py",), "medium", id="unlisted-is-medium"),
     ],

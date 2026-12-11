@@ -1,26 +1,13 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
-"""Behavioral tests for geak_runner's graceful-stop / flush contract."""
+"""Resolving GEAK's end-to-end runner: the newest pinned GEAK in the cache, else the cache directory."""
 
 from __future__ import annotations
 
-import contextlib
-import json
-import os
-import signal
-import sys
-import textwrap
-import time
-from pathlib import Path
 
 import pytest
 
 from hyperloom.common.dep_checkouts import resolve_e2e_runner
-from hyperloom.orchestrator.kernel import geak_runner as psr
-
-
-
-
 
 
 def test_resolve_runner_falls_back_to_cache_dir(tmp_path, monkeypatch):
@@ -51,24 +38,6 @@ def test_resolve_runner_prefers_newest_pinned_geak_in_cache(tmp_path, monkeypatc
     monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(cache))
 
     assert resolve_e2e_runner() == str(new_runner)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 if __name__ == "__main__":

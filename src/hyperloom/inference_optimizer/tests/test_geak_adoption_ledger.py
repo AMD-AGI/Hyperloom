@@ -7,14 +7,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any
 
 from hyperloom.common.overlay import overlay_is_loadable
-
-
-def _spec(name: str, delta: float, **extra: Any) -> dict[str, Any]:
-    return {"short_name": name, "e2e_delta_pct": delta, **extra}
 
 
 # Which acceptances count as a kernel
@@ -32,7 +26,3 @@ def test_manifest_that_is_not_an_object_is_not_loadable(tmp_path: Path) -> None:
 
 
 # The per-kernel ledger row
-
-
-def _phase() -> SimpleNamespace:
-    return SimpleNamespace(shared_state=SimpleNamespace(kernel_integrate_attempts={}, macro_cycle=3))

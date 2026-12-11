@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Phase 1 local/remote KnowledgePlane contract tests."""
+"""The knowledge-store configuration: local under ``USER_DATA_PATH`` by default, remote only with KB Store
+credentials."""
 
 from __future__ import annotations
 
@@ -12,11 +13,6 @@ import pytest
 from kernelforge.config import (
     KnowledgeConfig,
     KnowledgeStoreMode,
-)
-from hyperloom.orchestrator.knowledge.knowledge_plane import KnowledgePlane
-from hyperloom.orchestrator.knowledge.recipe_kb import (
-    LocalRecipeStore,
-    RecipeKB,
 )
 
 
@@ -81,5 +77,3 @@ def test_remote_config_accepts_kb_store_credentials_and_keeps_optional_gbrain() 
         }
     )
     assert config.mode is KnowledgeStoreMode.REMOTE
-
-

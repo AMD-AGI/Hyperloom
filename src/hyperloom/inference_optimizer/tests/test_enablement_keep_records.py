@@ -7,72 +7,9 @@ from __future__ import annotations
 
 import os
 import sys
-from pathlib import Path
-from types import SimpleNamespace
-from typing import Any
 
-import pytest
-import yaml
 
 from hyperloom.bringup.environment_closure import probe_environment_closure
-from hyperloom.rounds.serving.server_argv import ConfigUnreadable
-from hyperloom.orchestrator.enablement.recipe.keep_probe import (
-    KeepEvidence,
-    graded_framework,
-    graded_launch_env,
-    keep_assertion_packages,
-    probe_keep_environment,
-    resolve_keep_interpreter,
-)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_a_switch_set_to_off_is_not_a_credential_channel(tmp_path):
@@ -103,8 +40,6 @@ def test_an_empty_drop_in_directory_is_not_a_credential_store(tmp_path):
     (drop_in / "private.conf").write_text("machine repo login u password p\n", encoding="utf-8")
 
     assert detect_credential_channels({}, fs_root=str(tmp_path)) == ["apt_auth"]
-
-
 
 
 def test_the_probe_names_the_interpreter_it_ran():

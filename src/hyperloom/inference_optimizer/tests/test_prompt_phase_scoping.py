@@ -1,38 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Phase scoping of the orchestration system prompt."""
+"""An agent's prompt snapshot is named for the phase it was taken in."""
 
 from __future__ import annotations
-
-
-import pytest
-
-from hyperloom.inference_optimizer.protocol.action_surfaces import ACTION_CATALOGUE
-
-
-@pytest.fixture(scope="module")
-def registry() -> dict:
-    return ACTION_CATALOGUE
-
-
-# Rules-fragment tag filtering
-FRAGMENT = """\
-> maintainer note, stripped
-
-### Common block
-
-always here
-
-<!-- phase: EXPLORE, FRAMEWORK_AGENT -->
-### Scoped block
-
-only for explore
-
-### Trailing common block
-
-also always here
-"""
 
 
 # Snapshot paths: one artefact per scope the model ran under

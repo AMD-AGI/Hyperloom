@@ -1,15 +1,14 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A long task's heartbeat: reported by the executor, landed on its own row."""
+"""A long step's heartbeat: it keeps reporting while the step's child talks, goes stale when the child goes quiet, and
+stops with the step."""
 
 from __future__ import annotations
 
 import asyncio
 import sqlite3
 import threading
-import time
-from datetime import datetime, timezone
 
 import pytest
 
@@ -22,25 +21,9 @@ from hyperloom.rounds.task_progress import (
 )
 
 
-def _progress_notes(task) -> list[dict]:
-    return [row["progress"] for row in task.history if "progress" in row]
-
-
-def _iso_ago(seconds: float) -> str:
-    """Build the ISO timestamp a task that started ``seconds`` ago would carry."""
-    return datetime.fromtimestamp(time.time() - seconds, tz=timezone.utc).isoformat()
-
-
 # Bound on every wait paced by the heartbeat driver, so a regression that stops the driver fails in seconds instead of
 # hanging the suite.
 _HEARTBEAT_BACKSTOP_S = 10.0
-
-# Bound on every wait for a worker thread the rollback tests hold a lock in, so a regression that never frees it fails
-# instead of hanging the suite.
-_ROLLBACK_BACKSTOP_S = 5.0
-
-# How long a cancelled write is given to come back before it is called early.
-_RETURNED_EARLY_WINDOW_S = 0.2
 
 
 async def _await_notes(notes: list[dict], label: str, count: int, *, interval_s: float) -> None:
@@ -227,18 +210,6 @@ async def test_a_cancel_landing_in_teardown_still_cancels_the_step() -> None:
     await asyncio.sleep(0.02)  # the body has returned; teardown is waiting
     step.cancel()
     await _await_cancelled(step)
-
-
-def _rollback_gated_on(db, entered: threading.Event, release: threading.Event, monkeypatch) -> None:
-    """Make ``db``'s rollback announce itself and then wait for ``release``."""
-    real_rollback = db._rollback
-
-    def _gated_rollback() -> None:
-        entered.set()
-        release.wait(_ROLLBACK_BACKSTOP_S)
-        real_rollback()
-
-    monkeypatch.setattr(db, "_rollback", _gated_rollback)
 
 
 def test_the_tally_is_safe_to_advance_from_reader_threads() -> None:

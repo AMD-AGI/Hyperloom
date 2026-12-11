@@ -5,11 +5,9 @@
 
 from __future__ import annotations
 
-import json
 
 import pytest
 
-from hyperloom.orchestrator.enablement.recipe.build_inputs import ambient_closure, build_input_record
 from hyperloom.bringup.credentials import (
     classify_credential_class,
     classify_credential_value,
@@ -19,8 +17,6 @@ from hyperloom.bringup.credentials import (
 )
 from hyperloom.common.url_userinfo import strip_url_userinfo
 from hyperloom.bringup.setup_ledger import SetupExecution, build_execution_row, command_digest
-from hyperloom.build_runtime import targeted_build
-from hyperloom.build_runtime.build_actions import TargetedBuildAction
 
 NO_FS = "/nonexistent-probe-root"
 
@@ -56,18 +52,6 @@ def test_credentialed_command_is_sanitized_without_losing_its_digest(cmd):
         assert row["cmd_digest"] == command_digest(cmd)
     assert len({row["cmd_digest"] for row in rows}) == 1
     assert {row["credential_class"] for row in rows} == {"index_url"}
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_credential_classes_over_the_admitted_grammar():

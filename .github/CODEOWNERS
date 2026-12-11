@@ -36,14 +36,6 @@
 # Hyperloom Core
 /src/hyperloom/inference_optimizer/                             @AMD-AGI/SaFE
 /src/hyperloom/trace_analysis/                                  @AMD-AGI/SaFE
-/src/hyperloom/orchestrator/kernel/apply_kernel_patch.py        @AMD-AGI/SaFE
-/src/hyperloom/orchestrator/kernel/patch_restore.py             @AMD-AGI/SaFE
-/src/hyperloom/orchestrator/kernel/patch_snapshot.py            @AMD-AGI/SaFE
-/src/hyperloom/orchestrator/kernel/patch_source_check.py        @AMD-AGI/SaFE
-/src/hyperloom/orchestrator/kernel/patch_jit_cache.py           @AMD-AGI/SaFE
-/src/hyperloom/orchestrator/kernel/patch_rebuild.py             @AMD-AGI/SaFE
-/src/hyperloom/orchestrator/kernel/forge_gemm_tuning.py         @AMD-AGI/SaFE
-/src/hyperloom/orchestrator/kernel/forge_fusion.py              @AMD-AGI/SaFE
 
 # InferenceSuite
 /src/inference_suite/                                           @AMD-AGI/SaFE
@@ -54,21 +46,5 @@
 /src/hyperloom/trace_analysis/tracelens/_idle_gate.py                @tsrikris @devalshahamd @AMD-AGI/SaFE
 /src/hyperloom/trace_analysis/tracelens/tracelens_arch_benchmark.py  @devalshahamd @AMD-AGI/SaFE
 
-# Profile and roofline executors
-/src/hyperloom/orchestrator/actions/executors/serving/_profile_evidence.py @devalshahamd @AMD-AGI/SaFE
-
 # KERNEL opt (the kernel_optimization.py CLI wrapper was retired)
-/src/hyperloom/orchestrator/kernel/_aiter_tuner_support.py   @iraj465 @yueliu14 @chao-xu-spec @tsrikris @devalshahamd @Ahmedhasssan-aig @AMD-AGI/SaFE
-/src/hyperloom/orchestrator/kernel/_forge_gemm_probe.py      @iraj465 @yueliu14 @chao-xu-spec @tsrikris @devalshahamd @Ahmedhasssan-aig @AMD-AGI/SaFE
-/src/hyperloom/orchestrator/kernel/_forge_shapes.py          @iraj465 @yueliu14 @chao-xu-spec @tsrikris @devalshahamd @Ahmedhasssan-aig @AMD-AGI/SaFE
-/src/hyperloom/orchestrator/kernel/_integrate_outcomes.py    @iraj465 @yueliu14 @chao-xu-spec @tsrikris @devalshahamd @Ahmedhasssan-aig @AMD-AGI/SaFE
-/src/hyperloom/orchestrator/kernel/_integrate_payload.py     @iraj465 @yueliu14 @chao-xu-spec @tsrikris @devalshahamd @Ahmedhasssan-aig @AMD-AGI/SaFE
-/src/hyperloom/orchestrator/kernel/_tuning_audit_trace.py    @iraj465 @yueliu14 @chao-xu-spec @tsrikris @devalshahamd @Ahmedhasssan-aig @AMD-AGI/SaFE
-/src/hyperloom/orchestrator/kernel/_untuned_gemm_csv.py      @iraj465 @yueliu14 @chao-xu-spec @tsrikris @devalshahamd @Ahmedhasssan-aig @AMD-AGI/SaFE
-/src/hyperloom/orchestrator/kernel/keep_thresholds.py        @iraj465 @yueliu14 @chao-xu-spec @tsrikris @devalshahamd @Ahmedhasssan-aig @AMD-AGI/SaFE
-/src/hyperloom/orchestrator/kernel/served_imports.py         @iraj465 @yueliu14 @chao-xu-spec @tsrikris @devalshahamd @Ahmedhasssan-aig @AMD-AGI/SaFE
-/src/hyperloom/orchestrator/kernel/serving_log_evidence.py   @iraj465 @yueliu14 @chao-xu-spec @tsrikris @devalshahamd @Ahmedhasssan-aig @AMD-AGI/SaFE
 /src/kernelforge/cli/                                           @iraj465 @yueliu14 @chao-xu-spec @tsrikris @devalshahamd @Ahmedhasssan-aig @AMD-AGI/SaFE
-
-# GEAK integration
-/src/hyperloom/orchestrator/kernel/geak_runner.py               @iraj465 @yueliu14 @chao-xu-spec @AMD-AGI/SaFE

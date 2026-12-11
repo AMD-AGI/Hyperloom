@@ -12,19 +12,16 @@ import pytest
 
 import hyperloom
 
-#: The layers a session's wall-clock budget crosses on its way from the
-#: dispatcher's arithmetic to the reaper's kill, plus the session clock that
-#: produces it. The rule is scoped here rather than repo-wide on purpose: this
+#: The layers an agent's wall-clock budget crosses on its way from the
+#: dispatcher's arithmetic to the reaper's kill. The rule is scoped here rather
+#: than repo-wide on purpose: this
 #: is the path along which a duration is handed down layer by layer, and
 #: therefore the only path on which one layer's falsy test can silently undo
 #: the layer above. Patterns rather than filenames, so a module joining one of
 #: these layers is covered the day it lands.
 _GUARDED = (
     "common/deadline.py",
-    "orchestrator/specialists/*.py",
-    "orchestrator/state/shared_state.py",
-    "orchestrator/state/_shared_state/*.py",
-    "orchestrator/enablement/*.py",
+    "agent_runtime/*.py",
 )
 
 #: A name holding a duration or an instant is one this rule covers. Matched as

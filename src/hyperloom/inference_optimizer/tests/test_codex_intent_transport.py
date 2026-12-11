@@ -1,12 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Codex intent transport: one schema, derived from the intent vocabulary."""
+"""A Codex turn runs without an output schema unless its caller names one."""
 
 from __future__ import annotations
 
 import asyncio
-import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -14,30 +13,6 @@ from typing import Any
 import pytest
 
 from hyperloom.common import codex_session
-from hyperloom.common.codex_session import (
-    CodexSession,
-    CodexSessionResult,
-    CodexTurnRequest,
-)
-
-
-def _intent_type_enum(schema: dict[str, Any]) -> list[str]:
-    """Pull the ``intent_type`` enum out of a generated envelope schema."""
-    return schema["properties"]["intents"]["items"]["properties"]["intent_type"]["enum"]
-
-
-def _object_nodes(node: Any) -> list[dict[str, Any]]:
-    """Every ``{"type": "object"}` subschema in a generated schema, depth first."""
-    found: list[dict[str, Any]] = []
-    if isinstance(node, dict):
-        if node.get("type") == "object":
-            found.append(node)
-        for value in node.values():
-            found.extend(_object_nodes(value))
-    elif isinstance(node, list):
-        for item in node:
-            found.extend(_object_nodes(item))
-    return found
 
 
 # Drift guard: the enum is the intent vocabulary, never a hand-written literal.
@@ -50,43 +25,6 @@ def _object_nodes(node: Any) -> list[dict[str, Any]]:
 
 
 # End-to-end round trip through the backend with a mocked Codex SDK.
-
-
-_KERNEL_REQUEST_PAYLOAD = {
-    "target_agent": "kernel_agent",
-    "kind": "run_optimization",
-    "kernel_id": "k001",
-    "backend": "forge",
-}
-
-
-def _schema_enforced_reply(intent_type: str, payload: dict[str, Any]) -> str:
-    """Render the exact wire shape ``output_schema`` forces the model to emit."""
-    return json.dumps({"intents": [{"intent_type": intent_type, "payload": json.dumps(payload)}]})
-
-
-def _stub_turn(monkeypatch: pytest.MonkeyPatch, result: CodexSessionResult | BaseException) -> dict[str, Any]:
-    """Replace the SDK session with a recorder returning ``result``."""
-    captured: dict[str, Any] = {}
-
-    async def _start(session: CodexSession) -> None:
-        captured["developer_instructions"] = session.developer_instructions
-
-    async def _turn(session: CodexSession, request: CodexTurnRequest) -> CodexSessionResult:
-        captured["prompt"] = request.prompt
-        captured["timeout_sec"] = request.timeout_sec
-        captured["output_schema"] = request.output_schema
-        if isinstance(result, BaseException):
-            raise result
-        return result
-
-    async def _aclose(session: CodexSession) -> None:
-        captured["closed"] = True
-
-    monkeypatch.setattr(CodexSession, "start", _start)
-    monkeypatch.setattr(CodexSession, "turn", _turn)
-    monkeypatch.setattr(CodexSession, "aclose", _aclose)
-    return captured
 
 
 # The session wrapper actually forwards the schema to the SDK.

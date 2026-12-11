@@ -644,7 +644,7 @@ def _golden_lookup(toolbox_dir: Path, workload: Workload) -> GoldenLookup | None
     model of the base launch frozen in ``toolbox_dir``; ``None`` for an AgentX workload and for one that sends a
     prompt dataset, whose prompts are real."""
 
-    from hyperloom.orchestrator.state.golden_lookup import session_golden_lookup
+    from hyperloom.rounds.golden_lookup import session_golden_lookup
 
     if workload.inferencex is None or workload.inferencex.dataset:
         return None
@@ -734,8 +734,7 @@ def machine_cards() -> tuple[int, ...]:
     was not given could not open it.
 
     The ids are absolute because every sandbox's ``ROCR_VISIBLE_DEVICES`` is set to its leased cards in place of the
-    mask this process runs under; a mask of device UUIDs names no id, so it leaves no card. The main flow resolves its
-    whole-machine pool by the same rule (``hyperloom.orchestrator.bus.gpu_pool``), which the scheduler does not load.
+    mask this process runs under; a mask of device UUIDs names no id, so it leaves no card.
     """
 
     from hyperloom_common.visible_devices import detect_gpu_count, effective_devices, parse_device_list

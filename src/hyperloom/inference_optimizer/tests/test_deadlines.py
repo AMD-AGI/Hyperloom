@@ -5,34 +5,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 
 import pytest
 
 from hyperloom.common.deadline import Deadline, seconds_until
-from hyperloom.agent_runtime.reap import UNBOUNDED_REAP_CAP_SEC, ReapPolicy
-
-
-def _at(unix: float) -> datetime:
-    """Return ``unix`` as an aware UTC datetime, for budget math on fixed times."""
-    return datetime.fromtimestamp(unix, tz=timezone.utc)
-
-
-class _NeverExits:
-    """A process that has to be killed, because it will not stop on its own."""
-
-    def __init__(self) -> None:
-        self.pid = -1
-        self.returncode: int | None = None
-        self.killed = False
-
-    def poll(self) -> int | None:
-        """Return ``None`` until something kills this process."""
-        return self.returncode
-
-
-#: The dispatcher's poll, and a quiet window long enough that the only live stop is the deadline.
-_POLICY = ReapPolicy(poll_interval_seconds=5.0, quiet_window_seconds=10 * UNBOUNDED_REAP_CAP_SEC)
 
 
 class TestUnboundedIsNotUnlimited:

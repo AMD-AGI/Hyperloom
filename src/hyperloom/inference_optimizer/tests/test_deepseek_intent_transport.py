@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -16,7 +15,6 @@ from hyperloom_common.llm import deepseek_session
 from hyperloom_common.llm.deepseek_session import (
     DeepSeekSession,
     DeepSeekSessionError,
-    DeepSeekSessionResult,
     DeepSeekSessionUnavailableError,
     compaction_usage,
     normalize_run_result,
@@ -28,63 +26,6 @@ from hyperloom_common.llm.deepseek_session import (
 def _private_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the harness home every session writes its patches into out of the real home."""
     monkeypatch.setenv("HOME", str(tmp_path))
-
-
-_KERNEL_REQUEST_PAYLOAD = {
-    "target_agent": "kernel_agent",
-    "kind": "run_optimization",
-    "kernel_id": "k001",
-    "backend": "forge",
-}
-
-
-def _reply(intent_type: str, payload: dict[str, Any]) -> str:
-    """Render the envelope the output contract asks the model for."""
-    return json.dumps({"intents": [{"intent_type": intent_type, "payload": json.dumps(payload)}]})
-
-
-def _stub_turn(
-    monkeypatch: pytest.MonkeyPatch,
-    result: DeepSeekSessionResult | BaseException,
-) -> dict[str, Any]:
-    """Replace the SDK session with a recorder returning ``result``."""
-    captured: dict[str, Any] = {"resets": 0}
-
-    async def _start(session: DeepSeekSession) -> None:
-        captured["instructions"] = session.instructions
-
-    async def _turn(session: DeepSeekSession, prompt: str, *, timeout_sec: float) -> DeepSeekSessionResult:
-        captured["prompt"] = prompt
-        captured["timeout_sec"] = timeout_sec
-        captured["instructions"] = session.instructions
-        if isinstance(result, BaseException):
-            raise result
-        return result
-
-    async def _aclose(session: DeepSeekSession) -> None:
-        captured["closed"] = True
-
-    def _reset(session: DeepSeekSession) -> None:
-        captured["resets"] += 1
-
-    monkeypatch.setattr(DeepSeekSession, "start", _start)
-    monkeypatch.setattr(DeepSeekSession, "turn", _turn)
-    monkeypatch.setattr(DeepSeekSession, "aclose", _aclose)
-    monkeypatch.setattr(DeepSeekSession, "reset_conversation", _reset)
-    return captured
-
-
-def _stub_turns(monkeypatch: pytest.MonkeyPatch, results: list[DeepSeekSessionResult]) -> list[str]:
-    """Replace the SDK session with one replying ``results`` in order; returns the prompts it was sent."""
-    prompts: list[str] = []
-    _stub_turn(monkeypatch, DeepSeekSessionResult(text=""))
-
-    async def _turn(session: DeepSeekSession, prompt: str, *, timeout_sec: float) -> DeepSeekSessionResult:
-        prompts.append(prompt)
-        return results[len(prompts) - 1]
-
-    monkeypatch.setattr(DeepSeekSession, "turn", _turn)
-    return prompts
 
 
 # The reply shapes a model can emit when nothing enforces a schema.

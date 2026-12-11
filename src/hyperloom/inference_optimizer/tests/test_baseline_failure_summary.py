@@ -8,26 +8,6 @@ from __future__ import annotations
 
 from hyperloom.rounds.failure_evidence import classify_root_cause_type
 
-_BENIGN_WARN = (
-    "[WARN] Error: [Errno 2] No such file or directory: '/app/.../transformers/models/cohere2/modeling_cohere2.py'"
-)
-
-_SERVER_LOG_OOM = (
-    "non-default args: {'tensor_parallel_size': 8}\n"
-    "[aiter] import [module_aiter_core] ...\n"
-    "[2] [FATAL ERROR]: HIP failure: 'out of memory' "
-    "(in ncclCommInitRank during init_model_parallel)\n"
-    "RuntimeError: NCCL error: unhandled cuda error\n"
-    "EngineCore failed to start.\n"
-)
-
-# A subprocess_nonzero stderr tail that mixes the benign WARN with the real fault on separate lines.
-_MIXED_STDERR = (
-    f"{_BENIGN_WARN}\n"
-    "Loading safetensors checkpoint shards: 100% complete\n"
-    "[2] [FATAL ERROR]: HIP failure: 'out of memory' during ncclCommInitRank\n"
-)
-
 
 def test_classify_root_cause_type():
     assert classify_root_cause_type("server_init_dead", "HIP out of memory") == "oom"

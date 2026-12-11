@@ -1,22 +1,12 @@
-"""Path A feedback-fidelity tests (A1 inbox formatter / A2 get_recent_outcomes)."""
+"""``flatten_for_prompt`` folds every line separator into one line."""
 
 from __future__ import annotations
 
 import re
 
-import pytest
-
-from hyperloom.inference_optimizer.session.paths import make_session_dir
-
 
 # The shape of a prompt section header; untrusted text must never render as one.
 _SECTION_RE = re.compile(r"^\s*===\s*(.+?)\s*===\s*$")
-
-
-
-
-
-
 
 
 def test_flatten_for_prompt_covers_all_splitlines_separators():

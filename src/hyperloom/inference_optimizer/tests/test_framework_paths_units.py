@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import importlib.util
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -505,9 +504,6 @@ def test_probe_framework_source_roots_includes_defaults(tmp_path, monkeypatch):
 # rebuild gates keyed only ``/aiter/csrc/``, so a KEPT aiter_meta .cu deployed
 # but never re-JIT'd -> integrate saw a stale binary and REVERT'd
 # (fault_attempts_exhausted; observed 07.25-07.30 on Qwen3-8B/Llama/Mixtral).
-
-_AITER_META_CU = Path("/usr/local/lib/python3.12/dist-packages/aiter_meta/csrc/kernels/quant_kernels.cu")
-_AITER_META_CPP_ITFS_CU = Path("/usr/local/lib/python3.12/dist-packages/aiter_meta/csrc/cpp_itfs/mha_fwd.cu")
 
 
 class TestPointSessionFrameworkRoot:

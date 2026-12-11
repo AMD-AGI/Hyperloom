@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""ProfileExecutor + kernel REQUEST programmatic handler tests."""
+"""Rendering a point's benchmark config: its model, its visible devices, and the window a profiling round records."""
 
 from __future__ import annotations
 
@@ -903,64 +903,7 @@ def test_materialize_config_atom_profile_skips_profiler_flags(
     assert "--mark-trace" not in extra
 
 
-def _native_profile_result(trace: Path) -> dict:
-    """What ``ProfileExecutor`` returns for a profiled AgentX round."""
-    from hyperloom.common.round_measurement import round_measurement
-    from hyperloom.common.tests.test_round_measurement import _agentx
-    from inference_suite.contracts import ProfileResult
-
-    profile = ProfileResult(trace_dirs=("profile/torch_trace",))
-    return {
-        **round_measurement(_agentx(profile=profile), None),
-        "status": "succeeded",
-        "main_trace_path": str(trace),
-        "trace_input_ready": True,
-        "launch_evidence_path": "/tmp/profile/launch_evidence.json",
-    }
-
-
-def _capture_trace_dir(
-    tmp_path,
-    *,
-    cpu_ops: int,
-    with_input_dims: int,
-    dirname: str = "capture_traces",
-) -> object:
-    """Write a capture file carrying a chosen number of cpu_op events."""
-    import gzip
-    import json as _json
-
-    capture = tmp_path / dirname
-    capture.mkdir()
-    # Shaped like a real Kineto event: ``cpu_op`` is the category and the name is the operator. The old fixture
-    # set both keys, which no capture ever does, and that let the check pass here while matching nothing in
-    # production.
-    events = [{"cat": "cpu_op", "name": "aten::mm"} for _ in range(cpu_ops)]
-    for index in range(with_input_dims):
-        events[index]["args"] = {"Input Dims": [[1, 2]]}
-    if not cpu_ops:
-        # ROCm/SGLang logs the same work under its own event names.
-        events = [{"name": "sglang_profiler::forward", "cat": "cpu_instant_event"}]
-    with gzip.open(capture / "rank0.pt.trace.json.gz", "wt", encoding="utf-8") as fh:
-        fh.write(_json.dumps({"traceEvents": events}))
-    return capture
-
-
-def _check_row(health: dict, check_id: str) -> dict:
-    return next(row for row in health["checks"] if row["check_id"] == check_id)
-
-
 # trace_health_warnings must reach the Orchestration LLM.
-
-
-def _gz_trace(path: Path, payload_bytes: int) -> Path:
-    """Write a ``*.trace.json.gz`` of roughly the requested size."""
-    import gzip
-
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with gzip.open(path, "wt") as fh:
-        json.dump({"traceEvents": [{"n": "x" * payload_bytes}]}, fh)
-    return path
 
 
 @pytest.mark.parametrize(

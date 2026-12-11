@@ -10,12 +10,9 @@ import asyncio
 import http.server
 import ipaddress
 import json
-import logging
-import os
 import socket
 import sys
 import subprocess
-import tempfile
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -23,37 +20,22 @@ from typing import Callable, Iterator
 
 import pytest
 
-from hyperloom_common.git_safety import app_git, recorded_admin_dir, trusted_admin_dir, worktree_head
 from hyperloom_common.tests._bwrap_host import unavailable, usable_bwrap
-from hyperloom.common import agent_isolation, confinement
-from hyperloom.common.agent_isolation import BwrapIsolation, session_isolation_lines
-from hyperloom.common.deadline import Deadline
-from hyperloom_common.llm.llm_config import ANTHROPIC_CREDENTIAL_ENV_ORDER
-from hyperloom_common.proctree import REAP_MARK_ENV
+from hyperloom.common import confinement
+from hyperloom.common.agent_isolation import BwrapIsolation
 from hyperloom.agent_runtime import agent_runner, launch_env
-from hyperloom.orchestrator.specialists import subprocess_ as ss
-from hyperloom.agent_runtime.agent_runner import AgentConfigError, McpEndpoint
+from hyperloom.agent_runtime.agent_runner import McpEndpoint
 from hyperloom.agent_runtime.launch_env import (
-    CLAUDE_LOGIN_REFUSAL,
-    CLAUDE_LOGIN_UNCONFINED,
     LaunchPlace,
     SandboxedProcess,
     prepare_launch,
 )
-from hyperloom.orchestrator.specialists.subprocess_ import (
-    SpecialistSubprocessConfig,
-    SpecialistSubprocessDispatcher,
-)
 from hyperloom.agent_runtime.tests._agent_fixtures import (
-    FORGES_ITS_GIT,
     TOKEN_ENV,
     make_runner,
     make_spec,
     wait_finished,
 )
-from hyperloom.orchestrator.specialists.worktrees import _setup_worktree, link_worktree
-from hyperloom.orchestrator.specialists.subprocess_types import SpecialistSpawn
-from hyperloom.orchestrator.tests._helpers import init_git_repo
 
 pytestmark = pytest.mark.agent_isolation
 
@@ -92,28 +74,6 @@ def sandboxed(monkeypatch: pytest.MonkeyPatch) -> BwrapIsolation:
     return isolation
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 async def test_a_cancelled_sandboxed_cli_runs_its_own_stop_and_a_failed_setup_reads_as_that(
     tmp_path: Path, sandboxed: BwrapIsolation, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -144,8 +104,6 @@ async def test_a_cancelled_sandboxed_cli_runs_its_own_stop_and_a_failed_setup_re
     status = await wait_finished(runner, failed)
     await runner.collect(failed)
     assert status.returncode is None and "sandbox could not be set up: bwrap: Can't find source path" in status.error
-
-
 
 
 def test_a_login_the_app_replaces_or_makes_while_a_specialist_runs_is_not_shown_to_it(
@@ -197,8 +155,6 @@ def test_a_login_the_app_replaces_or_makes_while_a_specialist_runs_is_not_shown_
     assert child.returncode == 0, err
     assert "SECRET" not in out + err
     assert json.loads(out) == {"token": "ENOENT", "login": "ENOENT", "model": "ok:weights", "doc": "ok:reference"}
-
-
 
 
 def _host_address() -> str:
@@ -253,8 +209,6 @@ def http_servers() -> Iterator[Callable[[str, str], _RecordingServer]]:
     for server in started:
         server.shutdown()
         server.server_close()
-
-
 
 
 #: The stand-in codex CLI: it calls the MCP servers its runner configured, one on this host's loopback and one at the

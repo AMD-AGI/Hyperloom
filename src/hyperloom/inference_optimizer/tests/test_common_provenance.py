@@ -534,10 +534,6 @@ def test_the_venv_is_not_scanned_under_probe_false(tmp_path):
     assert fp["vllm"] == "unknown"
 
 
-
-
-
-
 def test_the_fingerprint_and_the_recorded_framework_version_read_one_pin(monkeypatch):
     """FRAMEWORK_VERSION, which --framework-version sets, beats a framework's own <FW>_VERSION in both."""
     from hyperloom.recipe_kb.identity import detect_framework_version

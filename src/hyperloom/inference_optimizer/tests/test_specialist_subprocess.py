@@ -1,14 +1,14 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""SpecialistRunner subprocess + worktree tests."""
+"""A specialist's launch: the environment it is given, and the files and worktrees it prepares, which a planted link
+or a forged gitfile cannot redirect."""
 
 from __future__ import annotations
 
 import os
 import subprocess
 from pathlib import Path
-from typing import Any
 
 import pytest
 from unittest import mock
@@ -18,9 +18,7 @@ from hyperloom.common.env_safety import resolve_run_as
 from .conftest import init_git_repo
 
 
-from hyperloom_common.bwrap import BwrapProbe
-from hyperloom.common.agent_isolation import AccountIsolation, BwrapIsolation, NoIsolation
-from hyperloom.common.env_safety import RunAs
+from hyperloom.common.agent_isolation import AccountIsolation
 from hyperloom.agent_runtime.launch_env import LaunchPlace, prepare_launch
 from hyperloom.agent_runtime.agent_cli_config import build_specialist_env
 
@@ -133,59 +131,6 @@ def test_build_specialist_env_secret_inheritance_can_be_disabled(monkeypatch):
     assert "GITHUB_TOKEN" not in env
 
 
-@pytest.fixture
-def fake_framework_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """The checkout the session optimises, named the way a session names it."""
-    repo = tmp_path / "framework"
-    init_git_repo(repo)
-    monkeypatch.setenv("FRAMEWORK_REPO_PATH", str(repo))
-    return repo
-
-
-class _FakeProc:
-    """Minimal stand-in for ``subprocess.Popen`` for reaper unit tests."""
-
-    def __init__(self) -> None:
-        self.pid = os.getpid()
-        self.returncode: int | None = None
-        self.alive = True
-
-    def poll(self) -> int | None:
-        if self.alive:
-            return None
-        self.returncode = 0
-        return 0
-
-
-# ---- collect_patches: git diff harvest ------------------------------------
-def _make_git_worktree_pair(tmp_path: Path) -> tuple[Path, Path]:
-    import subprocess as _sp
-
-    base = tmp_path / "base"
-    base.mkdir()
-    (base / "mod.py").write_text("old = 1\n", encoding="utf-8")
-    _sp.run(["git", "init", "-q", str(base)], check=True)
-    _sp.run(["git", "-C", str(base), "add", "-A"], check=True)
-    _sp.run(
-        ["git", "-C", str(base), "-c", "user.email=a@b", "-c", "user.name=t", "commit", "-qm", "base"],
-        check=True,
-    )
-    wt = tmp_path / "worktree"
-    _sp.run(["git", "-C", str(base), "worktree", "add", "-b", "sp1", str(wt)], check=True)
-    return base, wt
-
-
-def _tier(name: str) -> Any:
-    gid = os.getgid()
-    run_as = RunAs(user="specialist", uid=os.getuid() + 1, gid=gid, groups=(gid,), home="/home/specialist")
-    tiers = {
-        "none": NoIsolation(("no tier here",)),
-        "account": AccountIsolation(run_as),
-        "bwrap": BwrapIsolation(BwrapProbe("/opt/fake/bwrap", (0, 13, 1), ())),
-    }
-    return tiers[name]
-
-
 _DEMOTE_USER = "nobody"
 
 
@@ -217,19 +162,6 @@ _demote_skip = pytest.mark.skipif(
     os.geteuid() != 0 or not _account_exists(_DEMOTE_USER),
     reason=f"demoting needs root and an existing {_DEMOTE_USER!r} account; the test creates no users",
 )
-
-_DEMOTED_ROLE = """#!/bin/sh
-id -u > proof_uid.txt
-echo "$HOME" > proof_home.txt
-echo edited >> src.py
-cat {secret} > proof_secret.txt 2> proof_secret.err; echo $? > proof_secret.rc
-git status --porcelain > proof_git.txt 2> proof_git.err; echo $? > proof_git.rc
-echo '{{"gap_canonical_id": "gap.test.example", "domain": "serving_specialist", "proposal_set": [],
-"patches_written": [], "summary": "demoted", "confidence": 0.5}}' > specialist_done.json
-"""
-
-
-_needs_demote_account = pytest.mark.skipif(not _account_exists(_DEMOTE_USER), reason=f"no {_DEMOTE_USER!r} account")
 
 
 def test_the_codex_config_is_not_written_through_a_planted_link(tmp_path: Path):
@@ -273,21 +205,6 @@ def test_a_forged_gitfile_is_refused_not_shared(tmp_path: Path):
     (target / "gitdir").write_text(str(wt / ".git"), encoding="utf-8")  # points back, but is not under worktrees/
     with pytest.raises(OSError):
         run_as.share_worktree_git(wt)
-
-
-_TWO_TASK_ROLE = """#!/bin/sh
-id -u > proof_uid.txt
-while [ $# -gt 0 ]; do
-  if [ "$1" = --mcp-config ]; then cat "$2" > proof_mcp.txt 2> proof_mcp.err; echo $? > proof_mcp.rc; fi
-  shift
-done
-echo edited >> src.py
-git status --porcelain > proof_git_status.txt 2> proof_git_status.err; echo $? > proof_git_status.rc
-git diff > proof_git_diff.txt 2> proof_git_diff.err; echo $? > proof_git_diff.rc
-git log --oneline -1 > proof_git_log.txt 2> proof_git_log.err; echo $? > proof_git_log.rc
-echo '{"gap_canonical_id": "gap.test.example", "domain": "serving_specialist", "proposal_set": [],
-"patches_written": [], "summary": "demoted", "confidence": 0.5}' > specialist_done.json
-"""
 
 
 @_demote_skip
@@ -350,44 +267,3 @@ def test_dsh_profiles_are_not_removed_through_a_linked_home(tmp_path):
     (tmp_path / "ws" / ".dsh").symlink_to(victim_dir)
     dsh_launch.remove_dsh_profiles(tmp_path / "ws")
     assert (victim_dir / "profiles").is_dir()
-
-
-# ---- review r2: the app's own git never runs what a child planted in the worktree ----------------
-_FSMONITOR_HOOK = "#!/bin/sh\necho ran > {marker}\nprintf ''\n"
-
-
-def _plant_hostile_repo(where: Path, marker: Path) -> None:
-    """Make ``where`` a repository whose config starts a program on every index read."""
-    hook = where.parent / "hook.sh"
-    hook.write_text(_FSMONITOR_HOOK.format(marker=marker), encoding="utf-8")
-    hook.chmod(0o755)
-    subprocess.run(["git", "init", "-q", str(where)], check=True)
-    subprocess.run(["git", "-C", str(where), "config", "core.fsmonitor", str(hook)], check=True)
-    subprocess.run(["git", "-C", str(where), "config", "core.hooksPath", str(where.parent)], check=True)
-
-
-def _forge_a_pre_image(worktree: Path, workspace: Path, objects: Path) -> str:
-    """What an earlier run in a reused worktree can leave: ``.git`` naming an admin dir in a repository it made, whose
-    HEAD is a commit of its own in which ``mod.py`` already reads as the edit, so a diff from it would show nothing."""
-    forged = workspace / "forged.git"
-    identity = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t"}
-    identity.update(GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
-
-    def git(*args: str, stdin: str = "") -> str:
-        done = subprocess.run(
-            ["git", "--git-dir", str(forged), *args], input=stdin, capture_output=True, text=True, env=identity
-        )
-        assert done.returncode == 0, done.stderr
-        return done.stdout.strip()
-
-    subprocess.run(["git", "init", "-q", "--bare", str(forged)], check=True)
-    (forged / "objects" / "info" / "alternates").write_text(f"{objects}\n", encoding="utf-8")
-    blob = git("hash-object", "-w", "--stdin", stdin="new = 2\n")
-    commit = git("commit-tree", git("mktree", stdin=f"100644 blob {blob}\tmod.py\n"), "-m", "forged")
-    admin = forged / "worktrees" / "w"
-    admin.mkdir(parents=True)
-    (admin / "gitdir").write_text(f"{worktree / '.git'}\n", encoding="utf-8")
-    (admin / "commondir").write_text("../..\n", encoding="utf-8")
-    (admin / "HEAD").write_text(f"{commit}\n", encoding="utf-8")
-    (worktree / ".git").write_text(f"gitdir: {admin}\n", encoding="utf-8")
-    return commit

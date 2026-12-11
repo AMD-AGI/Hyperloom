@@ -279,13 +279,6 @@ def test_materialize_does_not_double_user_backend(tmp_path, moe_model, monkeypat
     assert "triton" not in sglang_args
 
 
-_MISSING_RUNNER_TRACEBACK = (
-    'File ".../quark/schemes/quark_w4a4_mxfp4_moe.py", line 295, in apply_weights\n'
-    "    return self.runner.run(dispatch_output, quant_info)\n"
-    "AttributeError: 'QuarkW4A4MXFp4MoE' object has no attribute 'runner'\n"
-)
-
-
 @pytest.mark.parametrize(
     "args, expected",
     [

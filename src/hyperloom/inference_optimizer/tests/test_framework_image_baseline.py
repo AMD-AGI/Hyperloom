@@ -12,9 +12,6 @@ import subprocess
 from pathlib import Path
 
 from hyperloom.host_setup import INSTALL_SCRIPT
-from hyperloom.orchestrator.delivery.change import Undone, Written, open_window
-from hyperloom.orchestrator.delivery.checkout import checkout_of
-from hyperloom.orchestrator.specialists.worktrees import _setup_worktree
 
 _INSTALL = INSTALL_SCRIPT
 _FUNCTIONS = (
@@ -158,9 +155,3 @@ def test_untracked_content_over_the_limit_is_refused(tmp_path: Path) -> None:
 
     assert result.returncode != 0
     assert _git(repo, "rev-parse", "HEAD") == head
-
-
-
-
-
-

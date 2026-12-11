@@ -100,8 +100,6 @@ def test_a_candidate_that_unsets_hit_logging_runs_without_it(source, tmp_path):
     assert (launch["env"], launch["unset_env"]) == ({}, ["AITER_LOG_TUNED_CONFIG"])
 
 
-
-
 @pytest.mark.parametrize("seeded", [False, True], ids=["no-overrides", "cli-generated"])
 def test_pre_baseline_candidate_carries_operator_server_args(source, tmp_path, monkeypatch, seeded):
     if seeded:

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Coordinator resume tests."""
+"""``preflight_env`` loads the kernel-agent env file, or stops the run when it cannot."""
 
 from __future__ import annotations
 
@@ -10,8 +10,6 @@ from pathlib import Path
 import pytest
 
 from hyperloom.common.preflight import preflight_env as cli_preflight_env
-
-
 
 
 def _installed_env_file(tmp_path, monkeypatch) -> Path:
@@ -144,5 +142,3 @@ class TestN24KernelAgentEnvHardFail:
         outcome = cli_preflight_env.load_kernel_agent_env_fallback()
 
         assert outcome["detail"]["env_file"] == str(custom)
-
-

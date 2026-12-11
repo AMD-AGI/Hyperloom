@@ -199,22 +199,6 @@ class TestScriptableMeasurement:
         assert br.is_valid_measurement(m) is False
 
 
-def _per_framework_tables() -> dict[str, dict]:
-    from hyperloom.build_runtime import adapters
-    from inference_suite.frameworks import Framework, framework_facts
-
-    return {
-        "_ADAPTERS": adapters._ADAPTERS,
-        # D7 holds a Python server to its parser and a native one to its --help.
-        "flag_check": {
-            item.value: item
-            for item in Framework
-            if framework_facts(item).parser_source is not None
-            or (framework_facts(item).server_command is not None and framework_facts(item).server_command.native)
-        },
-    }
-
-
 class TestLifecycleScriptableSkip:
     """Verify server_lifecycle correctly skips scriptable frameworks."""
 

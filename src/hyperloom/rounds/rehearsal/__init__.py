@@ -5,13 +5,13 @@
 
 from __future__ import annotations
 
-from hyperloom.orchestrator.rehearsal.clock import VirtualClock, installed_clock
-from hyperloom.orchestrator.rehearsal.launch import (
+from hyperloom.rounds.rehearsal.clock import VirtualClock, installed_clock
+from hyperloom.rounds.rehearsal.launch import (
     RecordedRound,
     ScenarioExhausted,
     ScriptedRounds,
 )
-from hyperloom.orchestrator.rehearsal.scenario import (
+from hyperloom.rounds.rehearsal.scenario import (
     DIED_SILENTLY,
     HANG,
     READY,

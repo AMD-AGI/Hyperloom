@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The grading chokepoint reads candidate and reference off ONE axis, interactivity under AgentX."""
+"""A measurement's graded axes: what its snapshot carries, and the axis each backend grades on."""
 
 from __future__ import annotations
 
@@ -33,62 +33,7 @@ _ANCHOR = {
 }
 
 
-class _State:
-    """Minimal SharedState double: the attributes the resolvers read."""
-
-    def __init__(
-        self,
-        *,
-        current_best=None,
-        baseline_perf=None,
-        baseline_tput=0.0,
-        framework="vllm",
-        benchmark_mode="",
-    ):
-        self.current_best = current_best if current_best is not None else {}
-        self.baseline_perf = baseline_perf if baseline_perf is not None else {}
-        self.baseline_tput = baseline_tput
-        self.framework = framework
-        self.benchmark_mode = benchmark_mode
-
-
-def _agentx(monkeypatch, native_benchmark) -> None:
-    monkeypatch.delenv("HYPERLOOM_PERF_METRIC", raising=False)
-    monkeypatch.setenv("HYPERLOOM_BENCHMARK_CONFIG", str(native_benchmark))
-
-
-def _synthetic(monkeypatch) -> None:
-    monkeypatch.delenv("HYPERLOOM_PERF_METRIC", raising=False)
-    monkeypatch.delenv("HYPERLOOM_BENCHMARK_CONFIG", raising=False)
-
-
-def _full_measurement(
-    *,
-    total: float,
-    output: float,
-    intvty: float,
-    intvty_p50: float | None = None,
-    duration: float | None = None,
-    error_rate: float = 0.0,
-) -> dict:
-    # The median tracks the slow tail unless a case overrides it, so a round that moved interactivity moves both.
-    scaled = _ANCHOR["e2e_norm_intvty_p50"] * intvty / _ANCHOR["e2e_norm_intvty_p90"]
-    return {
-        "output_throughput": output,
-        "input_throughput": total - output,
-        "total_token_throughput": total,
-        "e2e_norm_intvty_p90": intvty,
-        "e2e_norm_intvty_p50": scaled if intvty_p50 is None else intvty_p50,
-        "duration_seconds": _ANCHOR["duration_seconds"] if duration is None else duration,
-        "request_error_rate": error_rate,
-    }
-
-
 # --- both sides, one axis ---
-
-
-def _with_decode_speed(source: dict, decode_speed: float | None) -> dict:
-    return dict(source) if decode_speed is None else {**source, TPOT_P50_MS: 1000.0 / decode_speed}
 
 
 def test_snapshot_derives_the_decode_speed_from_the_tpot():

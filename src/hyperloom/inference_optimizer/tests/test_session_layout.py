@@ -5,30 +5,14 @@
 
 from __future__ import annotations
 
-import re
-from pathlib import Path
 
 import pytest
 
-from hyperloom.inference_optimizer.session import paths
-from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR, ENV_USER_DATA_PATH, session_dir, workspace_root
 from hyperloom.inference_optimizer.session.session_paths import (
     agent_prompt_snapshot,
     patches_dir,
     runs_dir,
 )
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 # manifest "dependencies" block records each upstream's SHA/remote.

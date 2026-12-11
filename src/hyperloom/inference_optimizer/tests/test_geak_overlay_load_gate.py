@@ -9,9 +9,6 @@ import json
 from pathlib import Path
 
 from hyperloom.common.overlay import overlay_is_loadable
-from hyperloom.orchestrator.kernel.geak_config import (
-    _geak_overlay_digest,
-)
 
 
 def _overlay(root: Path, *, sitecustomize: bool = True, manifest: dict | None = None) -> str:
@@ -76,11 +73,3 @@ def test_unreadable_manifest_is_not_loadable(tmp_path: Path) -> None:
 
 
 # The digest — the content check the config fingerprint does not do
-
-
-
-
-
-
-
-

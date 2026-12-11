@@ -19,8 +19,6 @@ import pytest
 
 from hyperloom.rounds import aiter_jit, aiter_serving_once
 
-_PREPARE = "hyperloom.rounds.aiter_serving_once.prepare_serving_so_for_csvs"
-
 
 @pytest.fixture(autouse=True)
 def _isolate_serving_package(tmp_path, monkeypatch):

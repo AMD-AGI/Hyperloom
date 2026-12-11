@@ -8,20 +8,6 @@ from __future__ import annotations
 import pytest
 
 from hyperloom.inference_optimizer.trace import _row_utils as ru
-from hyperloom.inference_optimizer.trace import conversation_trace as ct
-from hyperloom.inference_optimizer.trace import parse_usage as pu
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 # --- _row_utils: closed-schema validation ----------------------------------
@@ -92,7 +78,3 @@ def test_validate_closed_row_accepts_valid_row():
 
 
 # --- conversation_trace: tolerant I/O ---------------------------------------
-
-
-
-

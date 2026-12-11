@@ -118,13 +118,3 @@ def test_the_boot_observation_places_a_death_after_ready_above_it(log_text, serv
 )
 def test_only_a_server_that_never_served_has_an_engine_init_root_cause(error_class, log_text, root_cause):
     assert classify_root_cause_type(error_class, log_text) == root_cause
-
-
-def _failed_roofline(profile_error_class: str) -> dict:
-    return {
-        "status": "failed",
-        "error_class": "profile_failed",
-        "phase": "profile",
-        "error": "the profile's server died",
-        "sub_result": {"status": "failed", "error_class": profile_error_class, "error": "the profile's server died"},
-    }

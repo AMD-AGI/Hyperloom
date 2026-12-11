@@ -16,7 +16,7 @@ import inference_suite
 from hyperloom.common.bringup import LadderStage
 from hyperloom.rounds.accuracy_gate import parse_eval_results, read_eval_probe
 from hyperloom.bringup import observe_bringup
-from hyperloom.orchestrator.rehearsal import (
+from hyperloom.rounds.rehearsal import (
     DIED_SILENTLY,
     HANG,
     READY,

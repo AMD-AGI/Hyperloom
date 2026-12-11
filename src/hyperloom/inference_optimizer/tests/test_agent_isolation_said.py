@@ -1,9 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A local run that cannot isolate its agents says so: one WARNING when the optimize command starts, before any agent
-runs, and a line in the session's final report (the full one and the safety net), with the launches that ran
-unconfined."""
+"""A local run that cannot isolate its agents says so: one WARNING when it starts, before any agent runs."""
 
 from __future__ import annotations
 
@@ -26,12 +24,3 @@ def test_a_local_run_without_bubblewrap_warns_once_at_start_up(caplog: pytest.Lo
         "agents run unconfined on this host, as before"
     ]
     assert _ABSENT in caplog.records[0].getMessage()
-
-
-def _said(count: int) -> tuple[str, ...]:
-    report = agent_isolation.announce_agent_isolation()
-    for _ in range(count):
-        unconfined_launch(NoIsolation(report.reasons[:2]))
-    lines = agent_isolation.session_isolation_lines()
-    assert lines[0] == report.line() and len(lines) == (2 if count else 1)
-    return lines

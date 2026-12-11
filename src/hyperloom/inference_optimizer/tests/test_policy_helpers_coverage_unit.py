@@ -1,9 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Coverage for policy/gate.py pure helpers + PolicyGate path helpers: GPU-count probing,
-lane ceilings and path allowlists.
-"""
+"""GPU-count probing: the visible-device mask first, then rocm-smi."""
 
 from __future__ import annotations
 

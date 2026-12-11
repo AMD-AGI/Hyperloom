@@ -9,25 +9,16 @@ import json
 from pathlib import Path
 
 import pytest
-import yaml
 
-from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
 from hyperloom.launch.speculative import (
     CAPABILITY_UNSUPPORTED,
     DRAFT_LIMITS_KEY,
     DraftLimits,
     SpeculativeCapabilityUnsupportedError,
     refuse_unrunnable_speculative_stack,
-    speculative_capability_lines,
     speculative_capability_reason,
     speculative_descriptor,
 )
-from hyperloom.rounds.grid.grid_runner import GridVariant
-from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import (
-    ServingStack,
-    apply_compatibility_filter,
-)
-from hyperloom.orchestrator.prompts.speculative_decoding_focus import speculative_decoding_focus
 
 
 def _draft_model(tmp_path: Path, *, heads: int = 16, nested: bool = False) -> str:
@@ -136,8 +127,6 @@ def test_a_self_drafting_mtp_launch_is_judged_on_the_model_it_drafts_from(tmp_pa
     assert speculative_capability_reason(args, framework="vllm", model_path=wide) is None
 
 
-
-
 def test_the_sixteen_head_fp8_draft_is_refused_with_the_capability_error_class(tmp_path):
     args = _spec_args(_draft_model(tmp_path))
     with pytest.raises(SpeculativeCapabilityUnsupportedError) as excinfo:
@@ -149,12 +138,6 @@ def test_the_sixteen_head_fp8_draft_is_refused_with_the_capability_error_class(t
     # A runnable draft is not refused at all.
     runnable = _spec_args(_draft_model(tmp_path / "ok"), num_speculative_tokens=5)
     refuse_unrunnable_speculative_stack(runnable, {"framework": "vllm"})
-
-
-
-
-
-
 
 
 # A deployment whose patched-in kernel verifies at most four tokens per step, and a draft spelling six.
@@ -217,7 +200,3 @@ def test_a_setting_the_launch_leaves_to_the_engine_is_not_judged():
 def test_a_malformed_declaration_is_refused(declared, message):
     with pytest.raises(ValueError, match=message):
         DraftLimits.declared({DRAFT_LIMITS_KEY: declared})
-
-
-
-

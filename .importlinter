@@ -384,18 +384,6 @@ ignore_imports =
     kernelforge.tests.** -> **
     hyperloom_multibranch.**.tests.** -> **
     hyperloom_common.llm.llm_config -> hyperloom_common.llm.claude_oneshot
-    hyperloom.inference_optimizer.trace.decision_trace -> hyperloom.inference_optimizer.breakdown.collectors._common
-    hyperloom.inference_optimizer.trace.decision_trace -> hyperloom.inference_optimizer.breakdown.recorder.phase_event
-    hyperloom.orchestrator.actions.executors._kernel_agent_tool -> hyperloom.orchestrator.kernel.apply_kernel_patch
-    hyperloom.orchestrator.actions.executors.report -> hyperloom.orchestrator.kernel.attempt_summary
-    hyperloom.orchestrator.actions.executors.report -> hyperloom.orchestrator.kernel.kernel_decisions
-    hyperloom.orchestrator.bus.resource_lock -> hyperloom.orchestrator.state.task_states
-    hyperloom.orchestrator.knowledge.remote_recipe -> hyperloom.orchestrator.knowledge.agent_kb
-    hyperloom.orchestrator.knowledge.remote_recipe.values -> hyperloom.orchestrator.knowledge.agent_kb
-    hyperloom.orchestrator.measurement.integrate_performance -> hyperloom.orchestrator.state.shared_state
-    hyperloom.orchestrator.state._shared_state.render -> hyperloom.orchestrator.actions.executors._proposal_identity
-    hyperloom.orchestrator.state._shared_state.render -> hyperloom.orchestrator.kernel.kernel_decisions
-    hyperloom.orchestrator.state._shared_state.action_records -> hyperloom.orchestrator.kernel.kernel_decisions
     kernelforge.workflows.gemm_tune.dense_shapes -> kernelforge.workflows.gemm_tune.tuners._aiter_dense_inputs
     kernelforge.kernel_backends.fusion.prompts -> kernelforge.workflows.forge_fusion.harness_contract
     kernelforge.kernel_backends.fusion.prompts -> kernelforge.workflows.forge_fusion.validate
@@ -449,5 +437,4 @@ ignore_imports =
     hyperloom_multibranch.tests.** -> **
     hyperloom_multibranch.**.tests.** -> **
     kernelforge.tests.** -> **
-    hyperloom_multibranch.scheduling.local_peers -> hyperloom.orchestrator.state.golden_lookup
 unmatched_ignore_imports_alerting = error

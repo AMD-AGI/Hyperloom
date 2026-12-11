@@ -688,5 +688,3 @@ def test_an_unknown_model_type_is_not_assumed_to_be_a_tokenizer_mode(tmp_path):
 
     assert _client_tokenizer_mode(_write_model(tmp_path, "kimi_k25")) == ""
     assert _client_tokenizer_mode(_write_model(tmp_path, "some_future_model")) == ""
-
-

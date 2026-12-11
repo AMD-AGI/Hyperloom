@@ -12,7 +12,6 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
-from typing import Any
 
 
 def init_git_repo(
@@ -83,9 +82,3 @@ def git_repo_tracking(checkout: Path, *files: str) -> Path:
         check=True,
     )
     return checkout
-
-
-
-
-
-

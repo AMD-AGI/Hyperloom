@@ -5,20 +5,10 @@
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
 
 import pytest
 
 from hyperloom.recipe_kb.identity import RecipeIdentity
-from hyperloom.orchestrator.knowledge.recipe_kb import (
-    RecipeUpsert,
-    LocalRecipeStore,
-    cid_to_path_components,
-    recipe_canonical_id,
-)
-
-
 
 
 def test_item1_canonical_id_keyword_only_no_positional_drift() -> None:
@@ -27,17 +17,3 @@ def test_item1_canonical_id_keyword_only_no_positional_drift() -> None:
     bad_positional_args = ["m", "h", "fw", "v", "p"]
     with pytest.raises(TypeError):
         RecipeIdentity(*bad_positional_args)  # type: ignore[misc]
-
-
-
-
-
-
-
-
-
-
-
-
-
-

@@ -13,7 +13,6 @@ from __future__ import annotations
 import dataclasses
 import json
 import sys
-from pathlib import Path
 
 import pytest
 
@@ -22,10 +21,6 @@ from hyperloom.agent_runtime.tests._isolation import isolate_agent_isolation
 
 MI355X_CARD = GpuCard("AMD Instinct MI355X", "75a3", "gfx950", 256, 294912, 8000.0, 2400)
 MI325X_CARD = GpuCard("AMD Instinct MI325X", "74a5", "gfx942", 304, 262128, 6144.0, 2100)
-
-
-
-
 
 
 def publish_card(monkeypatch, card: GpuCard) -> GpuCard:
@@ -127,6 +122,6 @@ def virtual_clock():
     clock's. This one is that clock, and can be handed to ``ProgressCadence``
     so a test using both keeps one timeline.
     """
-    from hyperloom.orchestrator.rehearsal import VirtualClock
+    from hyperloom.rounds.rehearsal import VirtualClock
 
     return VirtualClock()

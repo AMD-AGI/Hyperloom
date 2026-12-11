@@ -5,11 +5,8 @@
 
 from __future__ import annotations
 
-import json
 import os
-import stat
 import sys
-import time
 from importlib.machinery import ModuleSpec
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -79,8 +76,9 @@ def process_environ():
         yield
 
 
-
-
+def launches_by_round_slot(recorded: list[dict]) -> dict[str, dict]:
+    """Index recorded benchmark launches by the output slot each round ran in."""
+    return {launch["round_slot"]: launch for launch in recorded}
 
 
 class SdkOptions:
@@ -128,80 +126,7 @@ def session_dir(tmp_path) -> Path:
     return session
 
 
-
-
 # Progress cadence: how long a long-running path may go unreported
-
-
-# Production seconds per real test second.
-PROGRESS_TIME_SCALE: float = 600.0
-
-
-class ProgressCadence:
-    """Records when a path reported progress, on a simulated production clock."""
-
-    def __init__(self, scale: float = PROGRESS_TIME_SCALE, clock=None) -> None:
-        """Start the clock at zero.
-
-        Args:
-            scale (float): Production seconds per real second.
-            clock: A ``VirtualClock`` to charge the simulated work to instead of
-                a private counter, for a test that also drives a scripted round
-                and needs both to agree about when things happened.
-        """
-        self.scale = scale
-        self.notes: list[dict] = []
-        self.reported_at: list[float] = []
-        self._clock = clock
-        self._elapsed = 0.0
-
-    def now(self) -> float:
-        """Production seconds of simulated work done so far."""
-        return self._clock.elapsed if self._clock is not None else self._elapsed
-
-    def sleep(self, simulated_s: float) -> None:
-        """Charge ``simulated_s`` production seconds, blocking the real time they map to.
-
-        The real block is what gives the heartbeat driver — ticking on the same
-        compressed timescale — its chance to notice the output and report.
-
-        Args:
-            simulated_s (float): Production seconds the simulated child spent.
-        """
-        if self._clock is not None:
-            self._clock.advance(simulated_s)
-        else:
-            self._elapsed += simulated_s
-        time.sleep(simulated_s / self.scale)
-
-    def sink(self):
-        """Return the ambient progress sink to pass to ``progress_scope``."""
-
-        async def _sink(**note) -> None:
-            self.notes.append(note)
-            self.reported_at.append(self.now())
-
-        return _sink
-
-    def widest_silence(self) -> float:
-        """Longest unreported stretch, in production seconds."""
-        marks = [0.0, *self.reported_at, self.now()]
-        return max(later - earlier for earlier, later in zip(marks, marks[1:]))
-
-
-
-
-def chatty_child(cadence: ProgressCadence, inner, *, blocks_for_s: float, line_every_s: float):
-    """Wrap a fake ``run_with_session_kill`` so its child talks while it blocks."""
-
-    def _run(cmd, *args, on_output=None, **kwargs):
-        for _ in range(int(blocks_for_s / line_every_s)):
-            cadence.sleep(line_every_s)
-            if on_output is not None:
-                on_output()
-        return inner(cmd, *args, **kwargs)
-
-    return _run
 
 
 def write_benchmark_yaml(

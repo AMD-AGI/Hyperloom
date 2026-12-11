@@ -12,58 +12,8 @@ import yaml
 from hyperloom.rounds.grid.grid_runner import GridVariant, build_variant_yaml, GridRecipe
 from hyperloom.rounds.runtime_environment import apply_runtime_override
 from hyperloom.build_runtime.stack_actions import (
-    EnablementStackAction,
     FrameworkRuntime,
-    ProvisionResult,
 )
-
-
-def _params(**extra) -> dict:
-    """Params for an enablement round."""
-    return {"enablement": True, **extra}
-
-
-_REQUEST = {"packages": ["transformers==4.57.1"], "capability": "deepseek_v4"}
-
-
-def _candidate(framework: str = "vllm") -> dict:
-    return EnablementStackAction(
-        framework=framework,
-        capability="deepseek_v4",
-        acquisition_method="wheel",
-        index_url="https://rocm.repo/whl",
-        packages=("vllm",),
-    ).to_state()
-
-
-class _FakeAdapter:
-    """Adapter double whose provision outcome is programmable."""
-
-    def __init__(self, result: ProvisionResult):
-        self._result = result
-        self.provision_calls = 0
-
-    def provision(self, action, attempt_dir):
-        self.provision_calls += 1
-        # Simulate an on-disk venv so GC has something to remove.
-        (attempt_dir / "venv" / "bin").mkdir(parents=True, exist_ok=True)
-        (attempt_dir / "provision.log").write_text("$ pip install\nrc=1\n", encoding="utf-8")
-        return self._result
-
-    def build_stack_action(self, request):
-        return EnablementStackAction.from_state(_candidate())
-
-
-def _ok_result(venv_root: str) -> ProvisionResult:
-    return ProvisionResult(
-        ok=True,
-        runtime=FrameworkRuntime(
-            bin_path=f"{venv_root}/bin",
-            python_path=f"{venv_root}/bin/python",
-            venv_root=venv_root,
-        ),
-        installed_versions={"vllm": "0.21.0"},
-    )
 
 
 @pytest.fixture(autouse=True)
@@ -88,13 +38,6 @@ def _neutralize_disk_preflight(monkeypatch):
 
 
 # provision stage: which rounds acquire a runtime at all
-
-
-def _forbid_the_adapter(monkeypatch) -> None:
-    def _forbidden(_fw):
-        pytest.fail("adapter must not be consulted for a round that acquires nothing")
-
-    monkeypatch.setattr("hyperloom.build_runtime.adapters.get_adapter", _forbidden)
 
 
 # provision ok / fail

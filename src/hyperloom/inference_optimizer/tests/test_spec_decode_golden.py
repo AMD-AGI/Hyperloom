@@ -19,8 +19,8 @@ import pytest
 from inference_suite import GoldenLookupError, SourceGolden
 from inference_suite.contracts.base_launch import GoldenCurve
 
-from hyperloom.orchestrator.state import golden_lookup
-from hyperloom.orchestrator.state.golden_lookup import session_golden_lookup
+from hyperloom.rounds import golden_lookup
+from hyperloom.rounds.golden_lookup import session_golden_lookup
 from hyperloom.launch.tests._session_base import freeze_session_base
 from hyperloom.rounds.spec_decode_context_copy import CONTEXT_COPY_REFUSAL
 from hyperloom.rounds.spec_decode_pin import (

@@ -14,15 +14,8 @@ from hyperloom.launch.server_args import (
     refuse_harness_flag_change,
 )
 from hyperloom.rounds.grid.grid_base import GridVariant
-from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import ServingStack, apply_compatibility_filter
 
 NO_PC = "--no-enable-prefix-caching"
-
-
-
-
-
-
 
 
 @pytest.mark.parametrize(
@@ -59,8 +52,6 @@ def test_a_harness_flag_exactly_one_launch_carries_is_refused_either_way(referen
 )
 def test_the_spelling_the_server_reads_last_decides_a_harness_flag(reference, candidate, differs):
     assert (harness_flag_change_reason(reference, candidate) is not None) is differs
-
-
 
 
 def _vllm_recipe(tmp_path, operator_args: str):
@@ -133,13 +124,3 @@ def test_the_launch_refuses_a_harness_flag_set_through_the_variants_env(tmp_path
     variant = GridVariant("env_sets_carrier", "", extra_envs={"EXTRA_VLLM_ARGS": f"--max-num-seqs 256 {NO_PC}"})
     with pytest.raises(HarnessFlagChangeError, match=NO_PC):
         build_variant_yaml(_vllm_recipe(tmp_path, "--max-num-seqs 256"), variant, output_subdir=tmp_path / "v")
-
-
-
-
-
-
-
-
-
-

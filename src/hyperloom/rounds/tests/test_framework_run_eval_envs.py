@@ -5,33 +5,10 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
-from typing import Any
 
-import pytest
-
-from hyperloom.orchestrator.tests._helpers import (
-    patch_integrate_patch_roots,
-)
 
 from hyperloom.rounds.accuracy_gate import framework_run_eval_envs
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_framework_run_eval_envs_forces_for_authored_with_baseline():
@@ -59,8 +36,6 @@ def test_framework_run_eval_envs_forces_only_for_eval_origin_enablement():
 def test_framework_run_eval_envs_none_for_generic_explore():
     assert framework_run_eval_envs({"specialist_task_id": "s1", "accuracy_baseline": 0.8}) is None
     assert framework_run_eval_envs({}) is None
-
-
 
 
 def test_session_framework_root_is_named_not_guessed(tmp_path: Path, monkeypatch):
@@ -113,12 +88,6 @@ def test_session_framework_root_ignores_other_framework_env(
     assert resolve_session_framework_root() == f"{active}/"
 
 
-
-
-
-
-
-
 # --------------------------------------------------------------------------- #
 # Structural vetting of an untrusted diff, before it reaches ``git apply``.
 #
@@ -127,7 +96,3 @@ def test_session_framework_root_ignores_other_framework_env(
 # gates cover them: patch-root resolution, and ``_stage_apply``'s unified-diff
 # and path checks. The invariant asserted here is the one they jointly hold.
 # --------------------------------------------------------------------------- #
-
-
-
-

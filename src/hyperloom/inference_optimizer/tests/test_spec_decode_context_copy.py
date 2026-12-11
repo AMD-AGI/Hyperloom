@@ -13,7 +13,6 @@ import json
 from pathlib import Path
 
 import pytest
-import yaml
 
 from hyperloom.rounds.spec_decode_context_copy import (
     CONTEXT_COPY_REFUSAL,
@@ -140,27 +139,6 @@ def _isolate(monkeypatch):
     )
 
 
-def _base_yaml(path: Path) -> Path:
-    cfg = {
-        "benchmark": {
-            "framework": "vllm",
-            "model": "/path/models/Qwen-Qwen3-14B-FP8",
-            "precision": "fp8",
-            "run_mode": "local",
-            "envs": {"TP": 1, "CONC": 64, "ISL": 1024, "OSL": 1024},
-            "benchmark_script": "vllm_mi355x.sh",
-            "timeout_seconds": 600,
-            "profiler": {
-                "torch_profiler": {"enabled": False},
-                "system_profiler": {"enabled": False},
-            },
-            "gpu_selection": {"auto": False},
-        },
-    }
-    path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
-    return path
-
-
 def _write_round(slot: Path, tput: float) -> None:
     workspace = slot / "benchmark_vllm_20261014_205059"
     workspace.mkdir(parents=True)
@@ -194,18 +172,7 @@ _ARGS = {
     "drop_draft": "--max-num-seqs 64",
 }
 _ENTRIES = {"drop_draft": {"remove_args": ["--speculative-config"]}}
-_BASE_TPUT = 3909.10
 
 
 def _refused(out: dict) -> dict[str, str]:
     return {sd["name"]: sd["detail"] for sd in out["skipped_dup"] if sd["reason"] == CONTEXT_COPY_REFUSAL}
-
-
-# --------------------------------------------------------------------------
-# integrate_patch
-# --------------------------------------------------------------------------
-_STACK_ARGS = "--max-num-seqs 128 --kv-cache-dtype fp8"
-_NGRAM_GPU = (
-    '--speculative-config {"method":"ngram_gpu","num_speculative_tokens":2,"prompt_lookup_min":1,"prompt_lookup_max":5}'
-)
-_MTP = '--speculative-config {"method":"mtp","num_speculative_tokens":1}'

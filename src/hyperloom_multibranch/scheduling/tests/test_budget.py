@@ -18,8 +18,6 @@ from hyperloom_multibranch.contracts.blackboard.vocab import LeaseEndReason, Lea
 from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.blackboard.tests.factories import START, FakeClock, intent, request, result
 from hyperloom_multibranch.scheduling.budget import (
-    MB_CLOSE_GRACE_CAP_SECONDS,
-    MB_CLOSE_GRACE_FRACTION,
     MB_UNLIMITED_HOURS,
     HardStop,
     SessionBudget,

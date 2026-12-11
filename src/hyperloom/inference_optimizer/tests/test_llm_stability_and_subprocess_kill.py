@@ -6,20 +6,13 @@
 from __future__ import annotations
 
 import io
-import os
-import signal
 import subprocess
 import sys
 import threading
-import time
 
 import pytest
 
 from hyperloom_common.llm.llm_stability_env import apply_llm_stability_env
-from hyperloom.orchestrator.actions.executors._kernel_agent_tool import _run_subprocess, _tool_label
-from hyperloom.rounds.task_progress import progress_scope
-
-from .conftest import chatty_child
 
 
 def test_apply_llm_stability_env_sets_defaults():
@@ -38,16 +31,6 @@ def test_apply_llm_stability_env_respects_operator_override():
     # Must not clobber an operator-set value.
     assert env["API_TIMEOUT_MS"] == "60000"
     assert env["DISABLE_AUTOUPDATER"] == "1"
-
-
-
-
-
-
-
-
-
-
 
 
 @pytest.mark.parametrize("stream_name", ["stdout", "stderr"])
@@ -98,9 +81,3 @@ def test_stream_capture_tees_partial_output_before_child_exit(monkeypatch, strea
                 proc.kill()
                 proc.wait(timeout=5)
             capture.finish()
-
-
-
-
-
-

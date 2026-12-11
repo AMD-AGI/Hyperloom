@@ -5,13 +5,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 import yaml
 
-from hyperloom.common.benchmark_config import BenchmarkPointError
 from hyperloom.rounds.accuracy_gate import materialized_run_eval_disabled
 from hyperloom.rounds.workload.launch_evidence import RequestedLaunch, build_launch_evidence
-from hyperloom.orchestrator.actions.executors.workload._launch_restatement import read_launch
 
 _NO_BLOCK = {"other": {}}
 
@@ -39,7 +36,3 @@ def test_launch_evidence_of_a_config_that_is_not_a_point_declares_nothing(tmp_pa
 
     assert (evidence["framework"], evidence["model_path"], evidence["requested_server_env"]) == ("vllm", "", {})
     assert evidence["materialized_config_path"] == str(path)
-
-
-
-

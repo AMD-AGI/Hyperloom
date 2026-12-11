@@ -8,9 +8,6 @@ import json
 from pathlib import Path
 
 from hyperloom.common.overlay import overlay_is_loadable
-from hyperloom.orchestrator.kernel.geak_config import (
-    _geak_overlay_digest,
-)
 
 _KERNEL_MANIFEST = {
     "modules": [
@@ -87,13 +84,3 @@ def test_unreadable_manifest_is_refused_not_assumed_good(tmp_path: Path) -> None
     (root / "sitecustomize.py").write_text("# installs\n")
     (root / "_overlay_manifest.json").write_text("{not json")
     assert overlay_is_loadable(root.as_posix()) is False
-
-
-
-
-
-
-
-
-
-

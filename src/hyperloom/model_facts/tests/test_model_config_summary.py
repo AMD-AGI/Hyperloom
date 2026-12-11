@@ -313,8 +313,6 @@ def test_qwen3_vl_resolves_to_qwen3_family(tmp_path: Path) -> None:
     assert out["model_family"] == "qwen3"
 
 
-
-
 @pytest.mark.parametrize(
     "model_type,name,expected_family",
     [

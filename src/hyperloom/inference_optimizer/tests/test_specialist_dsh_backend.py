@@ -6,8 +6,6 @@
 from __future__ import annotations
 
 import json
-import stat
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -15,13 +13,8 @@ from typing import Any
 import pytest
 import yaml
 
-from hyperloom_common.llm import llm_config
-from hyperloom.common.deadline import Deadline
 
 import hyperloom.agent_runtime.dsh_launch as dsh_launch
-import hyperloom.orchestrator.specialists.subprocess_ as sp
-from hyperloom.orchestrator.specialists.subprocess_types import SpecialistSpawn
-from hyperloom.inference_optimizer.trace.parse_dsh_session import parse_dsh_session_trace
 
 
 _PROVIDER_ENV_KEYS: tuple[str, ...] = (
@@ -41,16 +34,6 @@ _OPENAI_ENV: dict[str, str] = {
     "OPENAI_BASE_URL": "https://gateway.invalid/Unified/v1",
     "OPENAI_API_KEY": "openai-side-key",
 }
-
-
-
-
-
-
-
-
-
-
 
 
 class _PatchLoader(yaml.SafeLoader):
@@ -84,28 +67,6 @@ def _pin_provider_env(monkeypatch: pytest.MonkeyPatch, shape: dict[str, str]) ->
         monkeypatch.delenv(key, raising=False)
     for key, value in shape.items():
         monkeypatch.setenv(key, value)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_mcp_servers_become_dsh_client_rows_without_their_secrets(
@@ -208,8 +169,6 @@ def test_the_dsh_specialist_reaches_the_gateway_over_the_anthropic_messages_prot
     assert {"low", "high", "max"} <= set(model["reasoningEfforts"])
 
 
-
-
 def _start_harness(tmp_path: Path, env: dict[str, str], **launch: Any) -> tuple[dict[str, Any], str]:
     """Start a harness runtime on a fake SDK, its launch naming ``launch`` beside the defaults; return what it was
     constructed with and its gateway route patch."""
@@ -281,8 +240,6 @@ def test_a_runtime_boots_the_profile_and_the_patches_its_launch_names_over_its_o
 _SESSION_GATEWAY = {"OPENAI_BASE_URL": "https://gateway.invalid/v1", "OPENAI_API_KEY": "gateway-key"}
 
 
-
-
 @pytest.mark.parametrize(("asked", "declared"), [("long", "long"), ("", None)])
 def test_a_conversation_s_route_keeps_a_prompt_cached_for_as_long_as_its_home_asks(
     tmp_path: Path, asked: str, declared: str | None
@@ -293,13 +250,3 @@ def test_a_conversation_s_route_keeps_a_prompt_cached_for_as_long_as_its_home_as
 
     route = _patch_rows(boot.patch.read_text(encoding="utf-8"))["llm-pi-ai"]["config"]["providers"]["gateway"]
     assert route.get("cacheRetention") == declared
-
-
-
-
-
-
-
-
-
-

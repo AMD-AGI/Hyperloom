@@ -1,5 +1,8 @@
 # Hyperloom session_breakdown.json (SBD V6) Framework attempts -> inference-recipe-v1 Experiences.
 #
+# No longer shipped: the collect engine's tests run on it, and the multi-branch mapping is held to its config
+# fingerprint, under which the Experience KB already stores the single-lineage sessions' Experiences.
+#
 # One Experience per timeline[type=framework_agent].ext.attempts[] row. Source-arm attempts
 # carry their patches in attempts[].patch_material: [{path, sha256, content}], ordered as
 # patch_path, patches_applied, patches_reverted with duplicate paths removed.

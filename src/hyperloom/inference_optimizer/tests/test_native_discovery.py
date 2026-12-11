@@ -20,12 +20,6 @@ from hyperloom.specialist_prompts.native_discovery import OptionList, gpu_kernel
 _CARRIED = "your task ends with them."
 _LOGS = "under /session/runs"
 
-#: A line llama-server logged when a request ended, at its default verbosity.
-_LLAMA_SERVER_LOG = (
-    "10.44.529.863 I slot print_timing: id  0 | task 6888 |        eval time =   15449.58 ms /   512 tokens "
-    "(   30.23 ms per token,    33.08 tokens per second)"
-)
-
 
 #: The option list of a session whose server takes 212 options, 15 of them set by its launch.
 _OPTIONS = OptionList(Path("/session/server_options.json"), total=212, unset=197)
@@ -52,10 +46,3 @@ def test_the_section_names_of_the_server_only_what_the_rule_pack_states_of_it():
     assert server_options_named(section) == server_options_named(_STATED)
     assert identifiers_named(section) <= identifiers_named(_STATED) | {_OPTIONS.file.stem}
     assert not knob_words_named(section) and not pull_requests_named(section)
-
-
-_FINDINGS = "runtime findings for /s/server.log [llamacpp]" + chr(10) + "    " + _LLAMA_SERVER_LOG
-_PATCH_WITH_CARDS = {"worktree_base": "/f", "workspace_path": "/ws/worktree", "allocated_gpu_ids": [3]}
-
-
-_KNOB_TUNE = "python -m hyperloom.measure.runner.native.knob_tune"

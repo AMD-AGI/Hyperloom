@@ -1,14 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Unit tests for the ``framework_rewrite_specialist`` domain and its dispatch."""
+"""Publishing a scriptable framework's checkout root: an operator's value wins, and a blank path publishes nothing."""
 
 from __future__ import annotations
-
-from typing import Any
-
-
-DOMAIN_KEY = "framework_rewrite_specialist"
 
 
 # catalogue
@@ -20,40 +15,7 @@ DOMAIN_KEY = "framework_rewrite_specialist"
 # phase routing
 
 
-class _State:
-    """Minimal SharedState stand-in for the domain router."""
-
-    def __init__(self, framework: str, evidence: str = "", status: str = "") -> None:
-        self.framework = framework
-        self.last_framework_rewrite_evidence = evidence
-        self.last_framework_rewrite_evidence_status = status
-
-
 # dispatch payload
-
-
-class _Tasks:
-    """Record ``create_or_return_existing`` calls."""
-
-    def __init__(self) -> None:
-        self.created: list[dict[str, Any]] = []
-
-    async def create_or_return_existing(self, spec):
-        """Record the dispatch and return a fresh-task sentinel."""
-        self.created.append(vars(spec))
-        from types import SimpleNamespace
-
-        return SimpleNamespace(task_id=f"t-{len(self.created)}", state="queued"), False
-
-
-class _GpuLanesStub:
-    def framework_authoring_lanes_ttl(self, _params, *, base_ttl_sec: int) -> tuple[list[str], int]:
-        return [], base_ttl_sec
-
-
-class _SpecialistDispatchStub:
-    async def warm_specialist_params(self, _params) -> None:
-        return None
 
 
 # scriptable source-root registration

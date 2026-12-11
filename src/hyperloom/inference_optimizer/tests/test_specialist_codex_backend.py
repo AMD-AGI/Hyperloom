@@ -7,22 +7,15 @@ from __future__ import annotations
 
 import json
 import stat
-import subprocess
 from pathlib import Path
 from typing import Any
-from unittest import mock
 
 import pytest
 
 from hyperloom_common.llm import llm_config
 from hyperloom.common import agent_cli
-from hyperloom.common.deadline import Deadline
-from hyperloom.common.env_safety import AGENT_CLI_ENV_NAMES, AGENT_CLI_HOST_ENV_NAMES, AGENT_CLI_SECRET_ENV_NAMES
 
 import hyperloom.agent_runtime.agent_cli_config as agent_cli_config
-import hyperloom.orchestrator.specialists.subprocess_ as sp
-from hyperloom.orchestrator.specialists.subprocess_types import SpecialistSpawn
-from hyperloom.inference_optimizer.trace import parse_usage as pu
 
 AGENT_BACKEND_CLAUDE = llm_config.AGENT_BACKEND_CLAUDE
 AGENT_BACKEND_CODEX = llm_config.AGENT_BACKEND_CODEX
@@ -55,9 +48,6 @@ _ANTHROPIC_ONLY_ENV: dict[str, str] = {
 _BOTH_CONFIGURED_ENV: dict[str, str] = {**_OPENAI_ONLY_ENV, **_ANTHROPIC_ONLY_ENV}
 
 
-
-
-
 def _pin_provider_env(monkeypatch: pytest.MonkeyPatch, shape: dict[str, str]) -> None:
     """Clear every provider signal, then set exactly ``shape``."""
     for key in _PROVIDER_ENV_KEYS:
@@ -72,12 +62,6 @@ def _write_executable(path: Path, body: str) -> Path:
     path.write_text(body, encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
     return path
-
-
-
-
-
-
 
 
 # Backend selection per credential shape
@@ -105,26 +89,6 @@ def test_agent_backend_follows_the_credential_shape(
     monkeypatch.setattr(llm_config, "claude_agent_sdk_installed", lambda: True)
     monkeypatch.setattr(llm_config, "codex_agent_sdk_installed", lambda: True)
     assert preferred_agent_backend() == expected, shape_name
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 # Codex runtime resolution
@@ -190,44 +154,10 @@ def test_resolve_codex_executable_falls_back_to_the_sdk_runtime(
         assert Path(resolved).name == "codex"
 
 
-
-
-
-
 # Codex JSONL parsers
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 # Secure Codex specialist integration regressions
-
-
-
-
 
 
 def test_specialist_env_drops_the_retired_gateway_key(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -240,18 +170,6 @@ def test_specialist_env_drops_the_retired_gateway_key(monkeypatch: pytest.Monkey
     child_env = build_specialist_env()
 
     assert "LLM_GATEWAY_KEY" not in child_env
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_codex_mcp_env_accepts_identical_benign_existing_value(
@@ -284,10 +202,6 @@ def test_codex_mcp_env_accepts_identical_benign_existing_value(
 
     assert 'env_vars = ["SHARED_BENIGN_SETTING"]' in lines
     assert additions == {}
-
-
-
-
 
 
 def _write_mcp_config(tmp_path: Path, servers: dict[str, Any]) -> str:

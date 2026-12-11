@@ -4,47 +4,11 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 
 from hyperloom.inference_optimizer.session.session_paths import (
     forge_cycle_dir,
     next_forge_attempt_dir,
 )
-from hyperloom.orchestrator.kernel.campaign_baseline import RepoBaseline
-from hyperloom.orchestrator.kernel.forge_handoff import build_workload_md, write_forge_handoff
-from kernelforge.workflows.rewrite_controller import read_handoff
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_each_kernel_entry_gets_its_own_attempt_directory(tmp_path: Path) -> None:
@@ -68,5 +32,3 @@ def test_a_foreign_directory_does_not_disturb_attempt_numbering(tmp_path: Path) 
     (cycle / "attempt-not-a-number").mkdir()
 
     assert next_forge_attempt_dir(session, 0) == cycle / "attempt-1"
-
-

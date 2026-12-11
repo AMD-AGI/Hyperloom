@@ -20,8 +20,8 @@ from typing import Callable
 import yaml
 
 from hyperloom.common.bringup import LadderStage
-from hyperloom.orchestrator.rehearsal.clock import VirtualClock
-from hyperloom.orchestrator.rehearsal.scenario import (
+from hyperloom.rounds.rehearsal.clock import VirtualClock
+from hyperloom.rounds.rehearsal.scenario import (
     DIED_SILENTLY,
     HANG,
     READY,
