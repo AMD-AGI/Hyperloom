@@ -20,6 +20,7 @@ from typing import Any
 
 from hyperloom_common.coerce import first_text
 from hyperloom.common.prompt_safety import defang_prompt_structure
+from hyperloom.specialist_prompts.prompt_rules import BASH_KILL_SAFETY_PREAMBLE
 from hyperloom.frameworks.framework_registry import python_package
 from .native_server_blocks import carries_timing_lines, native_server_blocks
 from .roofline_evidence_section import roofline_evidence_section
@@ -86,16 +87,6 @@ _TASK_KIND_BRIEFS: dict[str, str] = {
         " Study the apply errors in the notes, produce a corrected patch."
     ),
 }
-
-
-# Forbids global process cleanup that could kill the optimizer's serving /
-# benchmark process. Shared by bash-enabled specialist and leaf prompts.
-BASH_KILL_SAFETY_PREAMBLE = (
-    "Do NOT run global process cleanup. Never run `ps aux | grep ... | xargs "
-    "kill`, `pgrep -f ... | xargs kill`, or `killall` — these can kill the "
-    "optimizer's serving / benchmark process. Only manage processes you "
-    "started yourself, by their own PID."
-)
 
 
 # Section 1 — Identity & autonomy

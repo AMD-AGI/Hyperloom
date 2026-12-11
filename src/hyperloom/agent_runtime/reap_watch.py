@@ -9,7 +9,6 @@ import os
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 from hyperloom_common.proctree import boot_unix, descendants, running
 
@@ -29,18 +28,10 @@ class ReapWatch:
         workspace: Task workspace; :func:`specialist_activity_paths` of it are
             the liveness signals.
         done_files: Candidate done-file paths to poll.
-        partial_files: Candidate partial-checkpoint paths polled for live
-            progress; never an exit signal.
-        progress_cb: Optional async callback for each new checkpoint.
-        task_id: Task identifier used to pick up live ``extend_lease``
-            wall-budget extensions each poll.
     """
 
     workspace: Path
     done_files: tuple[Path, ...]
-    partial_files: tuple[Path, ...] = ()
-    progress_cb: Any = None
-    task_id: str = ""
 
 
 def specialist_activity_paths(workspace: Path) -> tuple[Path, ...]:

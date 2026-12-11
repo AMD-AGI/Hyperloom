@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 
-from hyperloom.orchestrator.specialists.mcp_config import write_specialist_mcp_config
+from hyperloom.agent_runtime.mcp_config import write_specialist_mcp_config
 
 
 def test_specialist_mcp_config_writes_pr_monitor(tmp_path):

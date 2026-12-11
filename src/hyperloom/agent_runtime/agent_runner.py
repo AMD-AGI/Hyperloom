@@ -4,26 +4,22 @@
 """AI work socket: launch, poll, cancel and collect agent CLI sessions.
 
 The local implementation spawns the argv the existing command builders produced,
-and hands the existing reap loop an absolute deadline, so a long-lived session is
-not cut by the 4 hour cap that only applies to an unbounded run. Heartbeat rules,
-environment allowlist, tree kill and reap-mark sweep are the dispatcher's: each
+and hands the reap loop (:func:`~.reap.reap`) an absolute deadline, so a long-lived
+session is not cut by the 4 hour cap that only applies to an unbounded run. Each
 launch puts its own ``HYPERLOOM_REAP_MARK`` in the CLI's environment, and however
 supervision ends (exit, done file, silence, deadline, cancel) the CLI's tree is
 killed if its root still runs, and then every process that still carries that
 mark, however it detached. Nothing else is found: a process the CLI started that
 dropped its environment (one exec'd with an empty one, say) carries no mark, so
-unless it is still in the tree of a live root it outlives the session, as it
-outlives the dispatcher's. Whether a session that ended or was lost is restarted,
-and from what, is the caller's decision; this module only launches, polls, cancels
-and collects, and, for a session launched with its stdin open, sends it further
-messages.
+unless it is still in the tree of a live root it outlives the session. Whether a
+session that ended or was lost is restarted, and from what, is the caller's
+decision; this module only launches, polls, cancels and collects, and, for a
+session launched with its stdin open, sends it further messages.
 
 Tokens reach the CLI only through environment variables: the MCP configuration
 written to disk names the variable, never its value.
 
-Each launch is isolated as
-:class:`~hyperloom.orchestrator.specialists.subprocess_.SpecialistSubprocessDispatcher`'s
-are (:mod:`~hyperloom.orchestrator.specialists.launch_env`): as the account
+Each launch is isolated by :mod:`~.launch_env`: as the account
 ``HYPERLOOM_SPECIALIST_USER`` names, with the workspace and ``cwd`` shared with
 it; in a bubblewrap sandbox that writes the workspace and ``cwd`` and reads its
 toolchain and ``readable``; or unconfined as before. Every file the runner writes
@@ -51,11 +47,6 @@ from hyperloom.common.deadline import Deadline
 from hyperloom.common.agent_isolation import AgentIsolation
 from hyperloom.common.env_safety import RunAsError, redact_secret_values
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
-from hyperloom.inference_optimizer.session.session_paths import (
-    CONTAINER_RECORD_KIND,
-    RESOURCES_RELATIVE_PATH,
-    SPECIALIST_RECORD_KIND,
-)
 from hyperloom_common.fs_utils import (
     append_text_nofollow,
     create_nofollow,
@@ -74,7 +65,7 @@ from .agent_backend import (
     McpEndpoint,
     Wiring,
 )
-from .agent_cli_config import _build_specialist_env as build_specialist_env
+from .agent_cli_config import codex_mcp_config, write_private_codex_config
 from .launch_env import (
     LaunchPlace,
     PreparedLaunch,
@@ -87,17 +78,14 @@ from .launch_env import (
     stamp_reap_mark,
 )
 from .mcp_config import SPECIALIST_MCP_CONFIG_FILENAME
-from .reap_watch import PROCESS_LOG_NAME, cli_alive, newest_activity
-from .resources import ProcessTreeSampler, read_container_cgroup
-from .subprocess_ import (
-    ExecutionCleanupUnconfirmed,
-    ReapKillUnconfirmed,
-    ReapWatch,
-    SpecialistSubprocessConfig,
-    SpecialistSubprocessDispatcher,
-    _codex_mcp_config,
-    _write_private_codex_config,
-    clear_wall_budget_extension,
+from .reap import ExecutionCleanupUnconfirmed, ReapKillUnconfirmed, ReapPolicy, kill_tree_of, reap
+from .reap_watch import PROCESS_LOG_NAME, ReapWatch, cli_alive, newest_activity
+from .resources import (
+    CONTAINER_RECORD_KIND,
+    RESOURCES_RELATIVE_PATH,
+    SPECIALIST_RECORD_KIND,
+    ProcessTreeSampler,
+    read_container_cgroup,
 )
 
 log = logging.getLogger(__name__)
@@ -118,7 +106,6 @@ __all__ = [
     "LocalAgentRunner",
     "McpEndpoint",
     "RunnerHost",
-    "build_specialist_env",
     "wire_codex_mcp",
 ]
 
@@ -254,7 +241,7 @@ def _strip_mcp_block(text: str) -> str:
 
 def wire_codex_mcp(spec: AgentLaunchSpec, env: dict[str, str], mcp_json: Path) -> None:
     """Append the ``[mcp_servers.*]`` tables to the task's private Codex home and add the private header variables."""
-    lines, additions = _codex_mcp_config(
+    lines, additions = codex_mcp_config(
         str(mcp_json), source=dict(env), child_env=dict(env), protected_env_names=frozenset()
     )
     codex_home = Path(env["CODEX_HOME"])
@@ -264,7 +251,7 @@ def wire_codex_mcp(spec: AgentLaunchSpec, env: dict[str, str], mcp_json: Path) -
         if re.search(rf"^\[mcp_servers\.{re.escape(endpoint.name)}[.\]]", existing, re.MULTILINE):
             raise AgentConfigError(f"Codex config already defines MCP server {endpoint.name!r}")
     block = [_MCP_BLOCK_BEGIN, *lines, _MCP_BLOCK_END]
-    _write_private_codex_config(
+    write_private_codex_config(
         codex_home=codex_home,
         developer_instructions="",
         mcp_lines=[*existing.splitlines(), "", *block],
@@ -361,7 +348,7 @@ class RunnerHost:
 class Liveness:
     """When a session counts as alive: CPU work of ``activity_cpu_seconds`` in one sampling period beats its heartbeat,
     and ``lost_after_seconds`` is how long its CLI may be silent. ``poll`` and the reap loop apply
-    :func:`~hyperloom.orchestrator.specialists.reap_watch.cli_alive` over that window, the CLI's output or a tool call it
+    :func:`~hyperloom.agent_runtime.reap_watch.cli_alive` over that window, the CLI's output or a tool call it
     started after that output; ``poll`` also counts a beat, which the reap loop does not read."""
 
     activity_cpu_seconds: float = ACTIVITY_CPU_SECONDS
@@ -416,11 +403,7 @@ class LocalAgentRunner:
         self._popen = host.popen
         self._cgroup_root = host.cgroup_root
         self._version_probe = version_probe
-        self._dispatcher = SpecialistSubprocessDispatcher(
-            SpecialistSubprocessConfig(
-                poll_interval_seconds=self._poll_interval, heartbeat_stale_seconds=self._lost_after
-            )
-        )
+        self._reap_policy = ReapPolicy(poll_interval_seconds=self._poll_interval, quiet_window_seconds=self._lost_after)
         self._sleep = host.sleep
         self._activity_cpu = float(liveness.activity_cpu_seconds)
         self._live: dict[int, _Session] = {}
@@ -431,7 +414,6 @@ class LocalAgentRunner:
     async def launch(self, spec: AgentLaunchSpec) -> AgentHandle:
         _validate_spec(spec, self._wall())
         _refuse_stale_done_paths(spec)
-        clear_wall_budget_extension(spec.task_id)  # an extension left by an earlier run must not move this deadline
         env = dict(spec.env)
         argv = list(spec.argv)
         isolation = spec.backend.isolation(_launch_isolation(), env)
@@ -556,7 +538,7 @@ class LocalAgentRunner:
         session: _Session = handle.session
         session.cancelled = True
         if session.proc.poll() is None:
-            await asyncio.to_thread(self._dispatcher._kill, session.proc)
+            await asyncio.to_thread(kill_tree_of, session.proc)
 
     async def send(self, handle: AgentHandle, data: bytes) -> None:
         """Write ``data`` to the stdin of a session launched with ``stdin_open``; raises :class:`AgentEnded` once its
@@ -657,9 +639,10 @@ class LocalAgentRunner:
     async def _supervise(self, session: _Session) -> None:
         spec = session.spec
         try:
-            session.outcome = await self._dispatcher._reap_loop(
+            session.outcome = await reap(
                 session.proc,
-                ReapWatch(workspace=spec.workspace, done_files=tuple(spec.done_paths), task_id=spec.task_id),
+                ReapWatch(workspace=spec.workspace, done_files=tuple(spec.done_paths)),
+                self._reap_policy,
                 deadline=session.deadline,
                 started=session.started_mono,
             )
@@ -722,7 +705,7 @@ class LocalAgentRunner:
         if session.proc.poll() is not None:
             return
         try:
-            self._dispatcher._kill(session.proc)
+            kill_tree_of(session.proc)
         except ExecutionCleanupUnconfirmed as exc:  # the kill could not confirm the tree is gone
             log.exception("agent %s: tree cleanup unconfirmed: %r", session.spec.task_id, exc)
             session.outcome["error"] = f"{session.outcome.get('error', '')}; tree cleanup unconfirmed: {exc!r}".strip(
@@ -743,7 +726,7 @@ class LocalAgentRunner:
 
     def _beat(self, session: _Session) -> None:
         """Refresh the mtime of the heartbeat file, which ``poll`` reads; the reap loop reads only the CLI's own output
-        (:func:`~hyperloom.orchestrator.specialists.reap_watch.specialist_activity_paths`)."""
+        (:func:`~hyperloom.agent_runtime.reap_watch.specialist_activity_paths`)."""
         if session.finished_mono is not None:
             return
         now = self._wall()

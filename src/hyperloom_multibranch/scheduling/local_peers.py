@@ -873,7 +873,7 @@ def specialist_env(workload: Workload, backend: AgentBackend) -> dict[str, str]:
     (``backend.prompt_cache_ttl_env``) and the environment lacks on an InferenceX workload; on an AgentX one, whose
     test outlasts even an hour's cache, the CLI keeps its own default."""
 
-    from hyperloom.orchestrator.specialists.agent_runner import build_specialist_env
+    from hyperloom.agent_runtime.agent_cli_config import build_specialist_env
 
     env = dict(build_specialist_env())
     for name in backend.operator_env:
@@ -979,13 +979,13 @@ def specialist_readable(
     """What every specialist of the session at ``session`` reads besides its own trees: the reference directories the
     session copied in, the directory its workload's model is served from when that is one here, what the
     session's ``base`` launch names of its models for a server built from its checkout
-    (:func:`~hyperloom.orchestrator.specialists.model_dirs.launch_model_reads`), and the option inventory the session
+    (:func:`~hyperloom.agent_runtime.model_dirs.launch_model_reads`), and the option inventory the session
     laid in its toolbox directory, that file alone."""
 
     from pathlib import Path
 
     from hyperloom.measure.runner.native.server_options import inventory_path
-    from hyperloom.orchestrator.specialists.model_dirs import launch_model_reads
+    from hyperloom.agent_runtime.model_dirs import launch_model_reads
     from hyperloom_multibranch.scheduling.layout import SessionLayout
 
     model = resolve_serving_model_path(workload.model)

@@ -17,8 +17,8 @@ from pathlib import Path
 import pytest
 
 from hyperloom_common.proctree import descendants
-from hyperloom.orchestrator.specialists.dsh_launch import dsh_home
-from hyperloom.orchestrator.specialists.reap_watch import cli_alive
+from hyperloom.agent_runtime.dsh_launch import dsh_home
+from hyperloom.agent_runtime.reap_watch import cli_alive
 
 WINDOW = 60.0
 IDLE_CLI = "import time; time.sleep(60)"

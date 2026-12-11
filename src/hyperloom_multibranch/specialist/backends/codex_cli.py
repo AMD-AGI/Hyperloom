@@ -26,7 +26,7 @@ thread's rollout too, so a later process restores it; a conversation that cannot
 ``init``, as a Claude CLI ends that cannot resume. The role (``--system-prompt-file``) is the thread's developer
 instructions. The MCP servers are the ``config.toml`` of ``CODEX_HOME``, which the launcher writes. The thread runs
 unattended, with no approval asked and no sandbox of Codex's own: a launch must say so with
-:data:`~hyperloom.orchestrator.specialists.launch_env.CODEX_BYPASS_FLAG`, as a launch of ``codex exec`` did.
+:data:`~hyperloom.agent_runtime.launch_env.CODEX_BYPASS_FLAG`, as a launch of ``codex exec`` did.
 
 ``--print`` runs one turn on the prompt stdin holds as plain text and exits, non-zero when the turn failed.
 ``--read-only`` runs it over a checkout that is not trusted, on a thread no conversation goes on with: the app-server
@@ -68,7 +68,7 @@ from hyperloom.common.codex_session import (
     reasoning_effort_overrides,
     resolve_codex_provider_config,
 )
-from hyperloom.orchestrator.specialists.launch_env import CODEX_BYPASS_FLAG
+from hyperloom.agent_runtime.launch_env import CODEX_BYPASS_FLAG
 from hyperloom_common.fs_utils import read_text_nofollow, write_text_nofollow
 from hyperloom_common.llm.llm_config import AGENT_BACKEND_CODEX, resolve_forge_llm_model
 from hyperloom_multibranch.specialist.backends.codex import HOME_ENV, MODULE

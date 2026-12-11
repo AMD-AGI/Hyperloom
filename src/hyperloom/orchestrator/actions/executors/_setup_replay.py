@@ -20,7 +20,7 @@ from hyperloom.inference_optimizer.session.session_paths import runs_dir
 from hyperloom.bringup.credentials import sanitize_command_text
 from hyperloom.bringup.setup_allowlist import is_allowlisted_setup_command
 from hyperloom.bringup.setup_ledger import CMD_SANITIZED_CHARS, SetupExecution, build_execution_row
-from hyperloom.rounds.cancel_channel import cancel_scope_listener, stop_was_asked_for
+from hyperloom.common.deadline import cancel_scope_listener, stop_was_asked_for
 
 if TYPE_CHECKING:
     from ._integrate_attempt import IntegrateAttempt

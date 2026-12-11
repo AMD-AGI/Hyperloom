@@ -20,24 +20,26 @@ import pytest
 
 from hyperloom.common.deadline import Deadline
 from hyperloom_common.proctree import descendants
-from hyperloom.orchestrator.specialists import agent_runner
-from hyperloom.orchestrator.specialists import reap_watch
-from hyperloom.orchestrator.specialists import resources
-from hyperloom.orchestrator.specialists import subprocess_ as ss
-from hyperloom.orchestrator.specialists.agent_runner import (
+from hyperloom.agent_runtime import agent_runner
+from hyperloom.agent_runtime import reap_watch
+from hyperloom.agent_runtime import resources
+from hyperloom.agent_runtime import reap as reap_module
+from hyperloom.agent_runtime.reap import ReapPolicy, reap
+from hyperloom.agent_runtime.reap_watch import ReapWatch
+from hyperloom.agent_runtime.agent_runner import (
     LOST_AFTER_SEC,
     AgentConfigError,
     AgentEnded,
     Liveness,
     McpEndpoint,
 )
-from hyperloom.orchestrator.specialists.tests._agent_fixtures import (
+from hyperloom.agent_runtime.tests._agent_fixtures import (
     child_argv,
     make_runner,
     make_spec,
     wait_finished,
 )
-from hyperloom.orchestrator.specialists.tests.test_resource_sampling import write_cgroup
+from hyperloom.agent_runtime.tests.test_resource_sampling import write_cgroup
 
 HOUR = 3600.0
 
@@ -101,9 +103,13 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
     """
     fake = FakeClock()
     monkeypatch.setattr(resources, "descendants", lambda pid: [])
-    monkeypatch.setattr(ss, "time", SimpleNamespace(monotonic=fake.monotonic, time=fake.time, sleep=fake.sleep))
     monkeypatch.setattr(
-        ss, "asyncio", SimpleNamespace(sleep=fake.sleep, to_thread=inline, CancelledError=real_asyncio.CancelledError)
+        reap_module, "time", SimpleNamespace(monotonic=fake.monotonic, time=fake.time, sleep=fake.sleep)
+    )
+    monkeypatch.setattr(
+        reap_module,
+        "asyncio",
+        SimpleNamespace(sleep=fake.sleep, to_thread=inline, CancelledError=real_asyncio.CancelledError),
     )
     return fake
 
@@ -139,13 +145,11 @@ async def test_the_four_hour_cap_exists_for_an_unbounded_run(tmp_path: Path, clo
     clock.files = [process_log]
     proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"], start_new_session=True)
     try:
-        dispatcher = ss.SpecialistSubprocessDispatcher(
-            ss.SpecialistSubprocessConfig(poll_interval_seconds=5.0, heartbeat_stale_seconds=LOST_AFTER_SEC)
-        )
         started = clock.mono
-        outcome = await dispatcher._reap_loop(
+        outcome = await reap(
             proc,
-            ss.ReapWatch(workspace=ws, done_files=(ws / "specialist_done.json",)),
+            ReapWatch(workspace=ws, done_files=(ws / "specialist_done.json",)),
+            ReapPolicy(poll_interval_seconds=5.0, quiet_window_seconds=LOST_AFTER_SEC),
             deadline=None,
             started=started,
         )
@@ -639,7 +643,7 @@ async def test_default_token_variable_matches_the_tool_layer() -> None:
 
 
 async def test_a_fired_cancel_scope_stops_the_session_and_kills_its_tree(tmp_path: Path) -> None:
-    from hyperloom.rounds.cancel_channel import CancelScope, use_cancel_scope
+    from hyperloom.common.deadline import CancelScope, use_cancel_scope
 
     runner = make_runner(tmp_path / "session")
     scope = CancelScope()
@@ -662,16 +666,6 @@ async def test_cancelling_the_supervising_task_kills_the_child(tmp_path: Path) -
     with pytest.raises(real_asyncio.CancelledError):
         await handle.session.task
     assert handle.session.proc.poll() is not None
-
-
-async def test_a_wall_budget_extension_left_by_an_earlier_run_does_not_move_the_new_deadline(tmp_path: Path) -> None:
-    # The registry the runner clears is the one its own imported function sees, whatever else rebound module names.
-    registry = agent_runner.clear_wall_budget_extension.__globals__["_WALL_BUDGET_EXTENSIONS"]
-    registry["task-1"] = 3600.0
-    runner = make_runner(tmp_path / "session")
-    handle = await runner.launch(make_spec(tmp_path / "w"))
-    assert "task-1" not in registry
-    await stop_and_collect(runner, handle)
 
 
 QUIET_TOOL = "import subprocess; subprocess.run(['sleep', '60'])"  # the CLI waits on a command it started

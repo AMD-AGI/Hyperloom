@@ -19,7 +19,7 @@ from hyperloom.measure.runner.native.server_options import build_inventory, writ
 from hyperloom.orchestrator.prompts.specialist_prompt_builder import build_specialist_prompts
 from hyperloom.orchestrator.specialists import option_reviews, runner as sr
 from hyperloom.orchestrator.specialists.domains import get_domain
-from hyperloom.orchestrator.specialists.model_dirs import session_reads
+from hyperloom.orchestrator.specialists.session_reads import session_reads
 from hyperloom.orchestrator.specialists.profile import MODE_PATCH, MODE_RESEARCH
 from hyperloom.orchestrator.specialists.prompt_inputs import SpecialistPromptInputs
 
