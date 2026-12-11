@@ -5,20 +5,31 @@ from __future__ import annotations
 
 import json
 import time
+from pathlib import Path
 
 import pytest
 
-from hyperloom.inspector import artifacts
-from hyperloom.inspector.tests.conftest import FAKE_KEY
+from hyperloom_multibranch.inspector import artifacts
+from hyperloom_multibranch.inspector.tests.conftest import FAKE_KEY, copy_of
+from hyperloom_multibranch.scheduling.layout import SessionLayout
+
+
+@pytest.fixture
+def session_dir(tmp_path: Path) -> Path:
+    root = tmp_path / "MB-session"
+    root.mkdir()
+    (root / "doc.json").write_text(json.dumps({"metric": "output_tps", "api_key": FAKE_KEY}), encoding="utf-8")
+    (root / ".env").write_text(f"ANTHROPIC_API_KEY={FAKE_KEY}\n", encoding="utf-8")
+    return root
 
 
 @pytest.mark.parametrize(
     ("name", "kind"),
     [
         ("rank0.pt.trace.json.gz", "trace"),
-        ("coordinator.db", "binary"),
+        ("session.db", "binary"),
         ("transcript.jsonl", "jsonl"),
-        ("state.json", "json"),
+        ("MB-manifest.json", "json"),
         ("server.log", "log"),
         ("prompt.md", "text"),
         ("baseline_config.with_envs.yaml", "config"),
@@ -31,17 +42,18 @@ def test_classify(name, kind):
 
 def test_index_never_lists_env_files(session_dir):
     (session_dir / ".env").write_text("A=1", encoding="utf-8")
-    (session_dir / "runs" / ".env.local").write_text("A=1", encoding="utf-8")
+    (session_dir / "MB-logs").mkdir()
+    (session_dir / "MB-logs" / ".env.local").write_text("A=1", encoding="utf-8")
     env_dir = session_dir / ".envs"
     env_dir.mkdir()
     (env_dir / "x.txt").write_text("A=1", encoding="utf-8")
-    paths = [r["path"] for r in artifacts.index(session_dir, {})]
+    paths = [r["path"] for r in artifacts.index(session_dir)]
     assert paths and not any(".env" in p for p in paths)
 
 
 def test_view_modes(session_dir):
-    j = artifacts.view(session_dir, "state.json")
-    assert j["mode"] == "json" and isinstance(j["data"], dict)
+    j = artifacts.view(session_dir, "doc.json")
+    assert j["mode"] == "json" and j["data"]["api_key"] == "<redacted>"
     (session_dir / "big.log").write_text("x" * 10 + f"\n{FAKE_KEY}\n", encoding="utf-8")
     t = artifacts.view(session_dir, "big.log")
     assert t["mode"] == "text" and FAKE_KEY not in t["text"] and not t["truncated"]
@@ -82,36 +94,51 @@ def test_diff_rows_and_identical(session_dir):
 def test_diff_refuses_binary_and_env(session_dir):
     (session_dir / "x.db").write_bytes(b"\0")
     with pytest.raises(ValueError):
-        artifacts.diff(session_dir, "x.db", "state.json")
+        artifacts.diff(session_dir, "x.db", "doc.json")
     with pytest.raises(PermissionError):
-        artifacts.diff(session_dir, ".env", "state.json")
+        artifacts.diff(session_dir, ".env", "doc.json")
 
 
 def test_index_marks_large_subtrees_as_bulk(session_dir, monkeypatch):
     monkeypatch.setattr(artifacts, "BULK_MIN_FILES", 3)
-    task = session_dir / "runs" / "specialist" / "tbig"
     for i in range(5):
-        (task / "worktree" / "pkg").mkdir(parents=True, exist_ok=True)
-        (task / "worktree" / "pkg" / f"m{i}.py").write_text("x = 1\n")
-    (task / "prompt.md").write_text("hi\n")
-    for i in range(5):
-        (session_dir / "reports" / "many").mkdir(parents=True, exist_ok=True)
-        (session_dir / "reports" / "many" / f"r{i}.json").write_text("{}")
-    by_path = {a["path"]: a for a in artifacts.index(session_dir, {"tbig": "spec:static_recon"})}
-    assert by_path["runs/specialist/tbig/worktree/pkg/m0.py"]["bulk"] == "runs/specialist/tbig/worktree"
-    assert "bulk" not in by_path["runs/specialist/tbig/prompt.md"]
-    # Outside a task the first segment is the root, so reports/many (not reports) is the tree.
-    assert by_path["reports/many/r0.json"]["bulk"] == "reports/many"
+        (session_dir / "MB-toolbox" / "tests" / "r1").mkdir(parents=True, exist_ok=True)
+        (session_dir / "MB-toolbox" / "tests" / "r1" / f"round{i}.json").write_text("{}")
+    (session_dir / "MB-toolbox" / "stack-identity.json").write_text("{}")
+    by_path = {a["path"]: a for a in artifacts.index(session_dir)}
+    # The first segment is never the root, so MB-toolbox/tests (not MB-toolbox) is the tree.
+    assert by_path["MB-toolbox/tests/r1/round0.json"]["bulk"] == "MB-toolbox/tests"
+    assert "bulk" not in by_path["MB-toolbox/stack-identity.json"]
+
+
+def test_a_bare_repository_and_a_checkout_are_each_one_entry_and_are_not_walked_so_the_report_stays_listed(
+    ran_session, tmp_path, monkeypatch
+):
+    session = copy_of(ran_session, tmp_path)
+    layout = SessionLayout(session)
+    worktree = layout.branch_dir("b99") / "worktree"
+    (worktree / "src").mkdir(parents=True)
+    (worktree / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+    for i in range(50):
+        (worktree / "src" / f"m{i}.py").write_text("x = 1\n", encoding="utf-8")
+    monkeypatch.setattr(artifacts, "MAX_FILES", len(artifacts.index(ran_session)) + 10)
+
+    listed = artifacts.index(session)
+
+    repositories = sorted(a["path"] for a in listed if a["type"] == "repository")
+    assert repositories == sorted(p.relative_to(session).as_posix() for p in (layout.repo, worktree))
+    assert not any(a["path"].startswith(f"{repo}/") for repo in repositories for a in listed)
+    assert layout.report.relative_to(session).as_posix() in {a["path"] for a in listed} and not listed.truncated
 
 
 def test_index_says_when_it_stops_at_the_cap(tmp_path, monkeypatch):
     monkeypatch.setattr(artifacts, "MAX_FILES", 3)
     for i in range(3):
         (tmp_path / f"f{i}.txt").write_text("x", encoding="utf-8")
-    full = artifacts.index(tmp_path, {})
+    full = artifacts.index(tmp_path)
     assert len(full) == 3 and not full.truncated
     (tmp_path / "f3.txt").write_text("x", encoding="utf-8")
-    cut = artifacts.index(tmp_path, {})
+    cut = artifacts.index(tmp_path)
     assert [a["path"] for a in cut] == ["f0.txt", "f1.txt", "f2.txt"] and cut.truncated
 
 
@@ -143,7 +170,7 @@ def test_a_json_file_is_masked_by_key_whatever_mode_the_client_asks(session_dir,
 
 def test_an_unknown_mode_is_refused(session_dir):
     with pytest.raises(ValueError, match="bogus"):
-        artifacts.view(session_dir, "state.json", mode="bogus")
+        artifacts.view(session_dir, "doc.json", mode="bogus")
 
 
 def test_diff_refuses_files_with_too_many_lines(session_dir):

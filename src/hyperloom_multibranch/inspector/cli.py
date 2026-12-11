@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``hyperloom inspect``: resolve the session directory and start the Inspector."""
+"""``hyperloom inspect``: find the session directory and start the Inspector on it."""
 
 from __future__ import annotations
 
@@ -10,53 +10,40 @@ import logging
 import sys
 from pathlib import Path
 
-from hyperloom.inference_optimizer.session import paths
+from hyperloom_multibranch.inspector.server import ServeOptions, serve
+from hyperloom_multibranch.inspector.watcher import WatchOptions
+from hyperloom_multibranch.scheduling.layout import SessionLayout
 
+COMMAND = "inspect"
 _SEARCH_DEPTH = 3
 #: The argparse action of a switch, an option that takes no value and is on when given.
 SWITCH = "store_true"
 
 
-def _session_marks(path: Path) -> list[Path]:
-    """What a session directory holds once it has started: a session file, the database every account opens, or the
-    mark that the database is kept outside it."""
-    return [
-        *(path / name for name in paths.SESSION_FILES),
-        paths.shared_db_path_for(path),
-        paths.ledger_mark_path(path),
-    ]
-
-
-def _is_session(path: Path) -> bool:
-    return any(mark.is_file() for mark in _session_marks(path))
-
-
-def _started_at(path: Path) -> float:
-    """When the session at *path* last wrote one of its session files; 0 when it has none."""
-    times = [(path / name).stat().st_mtime for name in paths.SESSION_FILES if (path / name).is_file()]
-    return max(times, default=0.0)
+def _manifest(path: Path) -> Path:
+    """What a ``hyperloom run`` session directory holds from its first act on."""
+    return SessionLayout(path).manifest
 
 
 def resolve_session_dir(path: Path) -> Path:
-    """Return *path* if it is a session, else the newest session up to three levels below it.
+    """Return *path* if it is a session, else the one up to three levels below it whose manifest was written last.
 
-    This lets ``--session-dir`` take ``$USER_DATA_PATH/<model>`` (or the workspace root) as well as a session.
-    Raises ``FileNotFoundError`` when there is none.
+    This lets ``--session-dir`` take the workspace or ``<workspace>/<model>`` as well as a session. Raises
+    ``FileNotFoundError`` when there is none.
     """
     path = path.expanduser().absolute()
     if not path.is_dir():
         raise FileNotFoundError(f"not a directory: {path}")
-    if _is_session(path):
+    if _manifest(path).is_file():
         return path
     found: list[Path] = []
     level = [path]
     for _ in range(_SEARCH_DEPTH):
         level = [c for p in level for c in _subdirs(p)]
-        found.extend(c for c in level if _is_session(c))
+        found.extend(c for c in level if _manifest(c).is_file())
     if not found:
-        marks = ", ".join(mark.relative_to(path).as_posix() for mark in _session_marks(path))
-        raise FileNotFoundError(f"no session ({marks}) under {path}")
-    return max(found, key=lambda p: (_started_at(p), p.name))
+        raise FileNotFoundError(f"no session ({_manifest(path).name}) at or up to {_SEARCH_DEPTH} levels below {path}")
+    return max(found, key=lambda p: (_manifest(p).stat().st_mtime, p.name))
 
 
 def _subdirs(path: Path) -> list[Path]:
@@ -66,14 +53,16 @@ def _subdirs(path: Path) -> list[Path]:
         return []
 
 
-def add_inspect_arguments(insp: argparse.ArgumentParser) -> None:
-    """The options of ``hyperloom inspect``."""
+def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """The ``inspect`` command and its options."""
+
+    insp = commands.add_parser(COMMAND, help="Serve a read-only web view of a live or finished session.")
     insp.add_argument(
         "--session-dir",
         type=Path,
         required=True,
-        help="Session directory, or a directory above sessions (e.g. $USER_DATA_PATH/<model>): the newest "
-        "session below it is used.",
+        help="Session directory, or a directory above sessions (the workspace, or <workspace>/<model>): the session "
+        "below it whose manifest was written last is used.",
     )
     insp.add_argument(
         "--host",
@@ -87,33 +76,29 @@ def add_inspect_arguments(insp: argparse.ArgumentParser) -> None:
     insp.add_argument(
         "--replay",
         action=SWITCH,
-        help="Replay the session on a virtual clock from its first record.",
+        help="Replay the session on a virtual clock from its start. A replay shows no claims, and the report only "
+        "once the clock passes its close.",
     )
     insp.add_argument("--speed", type=float, default=1.0, help="Replay speed factor. Default: 1.0.")
     insp.add_argument("--verbose", "-v", action="count", default=0, help="Verbose logging (-v INFO, -vv DEBUG)")
 
 
-def run_inspect(args: argparse.Namespace) -> int:
-    """Entry point for the ``inspect`` subcommand."""
-    from hyperloom.inspector.server import ServeOptions, serve
-    from hyperloom.inspector.watcher import WatchOptions
-
+def main(args: argparse.Namespace) -> int:
+    """Serve the Inspector until interrupted: 2 when there is no session, 1 when it cannot listen."""
     logging.basicConfig(
         level=logging.WARNING - 10 * min(args.verbose, 2), format="%(asctime)s %(name)s [%(levelname)s] %(message)s"
     )
     try:
         session_dir = resolve_session_dir(Path(args.session_dir))
     except FileNotFoundError as exc:
-        print(f"inspect: {exc}", file=sys.stderr)
+        print(f"{COMMAND}: {exc}", file=sys.stderr)
         return 2
     try:
-        options = ServeOptions(
-            host=args.host,
-            port=args.port,
-            watch=WatchOptions(replay=args.replay, speed=args.speed),
-        )
-        serve(session_dir, options)
+        serve(session_dir, ServeOptions(args.host, args.port, WatchOptions(replay=args.replay, speed=args.speed)))
     except OSError as exc:
-        print(f"inspect: cannot serve on {args.host}:{args.port}: {exc}", file=sys.stderr)
+        print(f"{COMMAND}: cannot serve on {args.host}:{args.port}: {exc}", file=sys.stderr)
         return 1
     return 0
+
+
+__all__ = ["COMMAND", "add_parser", "main", "resolve_session_dir"]

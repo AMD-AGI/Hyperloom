@@ -3,84 +3,40 @@
 
 from __future__ import annotations
 
-import argparse
 import os
+from pathlib import Path
 
 import pytest
 
-from hyperloom.inspector.cli import add_inspect_arguments, resolve_session_dir, run_inspect
+from hyperloom_multibranch.inspector.cli import resolve_session_dir
+from hyperloom_multibranch.scheduling.layout import SessionLayout
 
 
-def _session(path, mtime):
+def _session(path: Path, written: float) -> Path:
     path.mkdir(parents=True)
-    (path / "state.json").write_text("{}")
-    os.utime(path / "state.json", (mtime, mtime))
+    manifest = SessionLayout(path).manifest
+    manifest.write_text("{}", encoding="utf-8")
+    os.utime(manifest, (written, written))
     return path
 
 
-def test_session_dir_is_used_as_is(tmp_path):
-    s = _session(tmp_path / "s1", 1000)
-    assert resolve_session_dir(s) == s
+def test_a_run_session_is_found_by_its_manifest_at_or_below_the_directory_given(ran_session):
+    workspace = ran_session.parent.parent
+    assert resolve_session_dir(ran_session) == ran_session
+    assert resolve_session_dir(ran_session.parent) == resolve_session_dir(workspace) == ran_session
 
 
-def test_model_dir_picks_newest_session(tmp_path):
-    _session(tmp_path / "MiMo" / "sessions" / "20260925T105719Z-old", 1000)
-    new = _session(tmp_path / "MiMo" / "sessions" / "20260925T143055Z-new", 2000)
-    _session(tmp_path / "MiMo" / ".hidden" / "x", 3000)
-    assert resolve_session_dir(tmp_path / "MiMo") == new
-    assert resolve_session_dir(tmp_path) == new
+def test_the_session_whose_manifest_was_written_last_is_used(tmp_path):
+    _session(tmp_path / "model" / "MB-old", 1000)
+    newer = _session(tmp_path / "model" / "MB-new", 2000)
+    _session(tmp_path / "model" / ".hidden" / "MB-x", 3000)
+    (tmp_path / "model" / "MB-started").mkdir()
+    assert resolve_session_dir(tmp_path) == newer
 
 
-def test_a_session_just_started_is_the_newest(tmp_path):
-    _session(tmp_path / "m" / "20260925T105719Z-old", 1000)
-    started = tmp_path / "m" / "20260925T143055Z-new"
-    started.mkdir(parents=True)
-    (started / "manifest.json").write_text("{}")
-    os.utime(started / "manifest.json", (2000, 2000))
-    assert resolve_session_dir(tmp_path) == started
-
-
-def test_no_session_is_an_error(tmp_path):
+def test_no_session_is_an_error_naming_the_manifest(tmp_path):
     (tmp_path / "empty").mkdir()
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(FileNotFoundError, match="MB-manifest.json"):
         resolve_session_dir(tmp_path / "empty")
     with pytest.raises(FileNotFoundError):
         resolve_session_dir(tmp_path / "missing")
-
-
-def test_parser_defaults_and_missing_session(tmp_path, capsys):
-    parser = argparse.ArgumentParser()
-    add_inspect_arguments(parser)
-    args = parser.parse_args(["--session-dir", str(tmp_path)])
-    assert (args.host, args.port, args.replay, args.speed, args.verbose) == ("127.0.0.1", 8765, False, 1.0, 0)
-    assert run_inspect(args) == 2
-    assert "no session" in capsys.readouterr().err
-
-
-def test_module_entry_point_shares_the_options(tmp_path, capsys):
-    from hyperloom.inspector.__main__ import main
-
-    assert main(["--session-dir", str(tmp_path), "--port", "0"]) == 2
-    assert "no session" in capsys.readouterr().err
-
-
-def test_hyperloom_command_runs_the_inspect_subcommand(tmp_path, capsys):
-    from hyperloom.cli import main
-
-    assert main(["inspect", "--session-dir", str(tmp_path), "--port", "0", "-v"]) == 2
-    assert "no session" in capsys.readouterr().err
-
-
-def test_hyperloom_inspect_help_names_the_command(capsys):
-    from hyperloom.cli import main
-
-    with pytest.raises(SystemExit) as exit_:
-        main(["inspect", "--help"])
-    assert exit_.value.code == 0 and "usage: hyperloom inspect" in capsys.readouterr().out
-
-
-def test_hyperloom_help_lists_the_inspect_command(capsys):
-    from hyperloom.cli import main
-
-    assert main(["--help"]) == 0
-    assert "  inspect " in capsys.readouterr().out

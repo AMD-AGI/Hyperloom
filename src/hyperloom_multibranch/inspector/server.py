@@ -11,7 +11,7 @@ Endpoints (all GET unless noted):
 * ``/api/artifacts``: the artifact index (replay: released by mtime).
 * ``/api/artifact?path=&mode=&offset=&limit=``: one artifact's typed payload.
 * ``/api/diff?a=&b=``: side-by-side diff of two text artifacts.
-* ``/api/conversation?call_id=``: prompt/response of one LLM call.
+* ``/api/conversation?call_id=``: prompt/reply of one judge call, by its number in the judge's log.
 * ``POST /api/replay?t=&speed=&paused=``: move the replay clock.
 
 The Host header must name a loopback address or the bound address (not a wildcard one, which no client names), so a
@@ -34,8 +34,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from hyperloom.inspector import artifacts
-from hyperloom.inspector.watcher import Watcher, WatchOptions
+from hyperloom_multibranch.inspector import artifacts
+from hyperloom_multibranch.inspector.watcher import Watcher, WatchOptions
 
 log = logging.getLogger(__name__)
 
@@ -128,7 +128,7 @@ class Handler(BaseHTTPRequestHandler):
             if route == "/api/diff":
                 return self._json(artifacts.diff(w.session_dir, q.get("a", ""), q.get("b", "")))
             if route == "/api/conversation":
-                rec = w.conversation(q.get("call_id", ""), q.get("task_id", ""), q.get("turn", ""))
+                rec = w.conversation(q.get("call_id", ""))
                 return (
                     self._json(rec)
                     if rec is not None
