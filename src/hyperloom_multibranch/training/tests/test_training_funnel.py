@@ -239,7 +239,8 @@ def test_a_confirmed_tree_trains_beside_the_root_at_the_target_and_converges_wit
     assert main(_argv(session, tmp_path / "state", "--convergence-iters", "500", "--budget-gpu-hours", "10000")) == 0
     report = json.loads((session / "funnel.json").read_text())
     assert report["convergence"]["status"] == "measured" and report["convergence"]["iters"] == 500
-    assert report["convergence"]["convergence"] == {"kept": {"delta": 0.0, "passed": True}}
+    assert report["convergence"]["convergence"] == {"kept": {"delta": 0.0, "allowed": 0.05, "passed": True}}
+    assert [len(runs) for runs in report["convergence"]["tail_loss"].values()] == [2, 2]
     launchers = [path.read_text() for path in (cluster["kept"] / ".hyperloom-launch").glob("*loss*.sh")]
     assert any("export HL_ITERS=500" in text for text in launchers)
 

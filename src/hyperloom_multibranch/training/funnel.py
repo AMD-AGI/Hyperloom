@@ -23,8 +23,8 @@ whose record exists is not run again, so a stopped funnel resumes where it was:
 - **Sweep** (``sweep/``). With ``--sweep``, the kept tree under host variants (communication settings, bucket sizes,
   overlap) against itself in one window; the fastest found faster is kept as the run's host settings.
 - **Convergence** (``convergence/``). With ``--convergence-iters``, the root and the kept tree (with those host
-  settings) trained that many iterations each on real data at the target's scale, the kept tree's mean loss over its
-  last tenth held to the root's within 0.05.
+  settings) trained that many iterations ``--convergence-repeats`` times each on real data at the target's scale, the
+  kept tree's mean tail loss held to the root's within 0.05 or the runs' own spread, whichever is wider.
 - **T3, the target** (``t3/``). With ``--t3-cluster``, the root and the kept tree, with those host settings, at the
   target's full scale, for a tree T2 found faster with its loss unchanged.
 
@@ -443,10 +443,10 @@ def _convergence_window(
     tokens = target.global_batch * int(dict(env.split("=", 1) for env in options.env).get("PRIMUS_SEQ_LENGTH", 4096))
     step = tokens / (statistics.fmean(readings) * target.gpus)
     run_seconds = CONVERGENCE_STARTUP_SECONDS + options.convergence_iters * step * CONVERGENCE_LOSS_FACTOR
-    hours = WINDOW_OVERHEAD_HOURS + len(arms) * run_seconds / 3600
+    hours = WINDOW_OVERHEAD_HOURS + options.convergence_repeats * len(arms) * run_seconds / 3600
     plan = WindowPlan(
-        "convergence", target.nodes, options.cluster, arms, options.account, max(1.0, math.ceil(2 * hours)),
-        loss_check=False,
+        "convergence", target.nodes, options.cluster, arms, options.account, max(1.0, math.ceil(1.5 * hours)),
+        repeats=options.convergence_repeats, loss_check=False,
     )  # fmt: skip
     config = windows.scaled(layout_args(target))
     config = dataclasses.replace(
@@ -792,6 +792,12 @@ def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=0,
         help="train the root and the kept tree this many iterations each on real data at the target, after its "
         "window confirmed the tree (0: no convergence run)",
+    )
+    parser.add_argument(
+        "--convergence-repeats",
+        type=int,
+        default=2,
+        help="the convergence runs of each tree: their spread is the noise the trees' gap is held to",
     )
     parser.add_argument("--foreground", action="store_true", help="stay attached to this shell")
     return parser.parse_args(argv)

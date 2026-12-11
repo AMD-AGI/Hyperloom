@@ -411,39 +411,57 @@ def tail_loss(curve: LossCurve) -> float | None:
     return statistics.fmean(tail) if tail else None
 
 
-def converge(runners: Mapping[str, Runner], arms: Sequence[Arm], iters: int, out: Path) -> dict[str, Any]:
-    """One long loss run of each arm, real data and real routing, ``iters`` iterations; each other arm's tail loss is
-    held to the root's (:data:`CONVERGENCE_TOLERANCE`; lower passes)."""
+def converge(runners: Mapping[str, Runner], arms: Sequence[Arm], iters: int, repeats: int, out: Path) -> dict[str, Any]:
+    """``repeats`` long loss runs of each arm, real data and real routing, ``iters`` iterations, in rounds of one each.
+    A mixture of experts trained with real routing is not deterministic: runs of one tree differ (0.39 between four
+    runs of GPT-OSS-120B's 1-node proxy at 300 iterations). An arm passes when its mean tail loss exceeds the root's by
+    at most :data:`CONVERGENCE_TOLERANCE` or the noise, the widest spread between runs of one arm, whichever is wider."""
 
-    tails: dict[str, float | None] = {}
-    failures: dict[str, str] = {}
-    for arm in arms:
-        runner = runners[arm.name]
-        try:
-            job, _ = runner.job(arm.tree)
-            job = dataclasses.replace(job, envs={**job.envs, "HL_ITERS": str(iters)})
-            tails[arm.name] = tail_loss(loss_curve(runner.run(arm.tree, LOSS, job, out / arm.name)))
-        except RunFailed as failed:
-            failures[arm.name] = failed.reason
-            tails[arm.name] = None
-    root = tails[arms[0].name]
+    tails: dict[str, list[float | None]] = {arm.name: [] for arm in arms}
+    failures: dict[str, list[str]] = {}
+    for r in range(repeats):
+        for arm in arms:
+            runner = runners[arm.name]
+            try:
+                job, _ = runner.job(arm.tree)
+                job = dataclasses.replace(job, envs={**job.envs, "HL_ITERS": str(iters)})
+                curve = loss_curve(runner.run(arm.tree, LOSS, job, out / f"r{r + 1}-{arm.name}"))
+                tails[arm.name].append(tail_loss(curve))
+            except RunFailed as failed:
+                failures.setdefault(arm.name, []).append(failed.reason)
+                tails[arm.name].append(None)
+    noise, checked = convergence_verdict(tails, arms[0].name)
+    return {"iters": iters, "tail_loss": tails, "noise": noise, "failures": failures, "convergence": checked}
+
+
+def convergence_verdict(
+    tails: Mapping[str, Sequence[float | None]], root: str
+) -> tuple[float, dict[str, dict[str, Any]]]:
+    """The noise of convergence runs (the widest spread between runs of one arm) and each other arm's verdict: its mean
+    tail loss less the root's, passing within :data:`CONVERGENCE_TOLERANCE` or the noise, whichever is wider."""
+
+    measured = {name: [tail for tail in values if tail is not None] for name, values in tails.items()}
+    noise = max((max(values) - min(values) for values in measured.values() if len(values) >= 2), default=0.0)
+    allowed = max(CONVERGENCE_TOLERANCE, noise)
     checked = {}
-    for arm in arms[1:]:
-        tail = tails[arm.name]
-        delta = None if tail is None or root is None else tail - root
-        checked[arm.name] = {"delta": delta, "passed": delta is not None and delta <= CONVERGENCE_TOLERANCE}
-    return {"iters": iters, "tail_loss": tails, "failures": failures, "convergence": checked}
+    for name, own in measured.items():
+        if name == root:
+            continue
+        delta = statistics.fmean(own) - statistics.fmean(measured[root]) if own and measured[root] else None
+        checked[name] = {"delta": delta, "allowed": allowed, "passed": delta is not None and delta <= allowed}
+    return noise, checked
 
 
 def run_convergence(
     plan: WindowPlan, config: RunnerConfig, state: WindowState, out: Path, iters: int
 ) -> dict[str, Any]:
-    """Book, check and release a window that trains each arm ``iters`` iterations on real data (:func:`converge`);
-    measured when the root's run gave a tail loss."""
+    """Book, check and release a window that trains each arm ``iters`` iterations on real data, :attr:`WindowPlan.repeats`
+    times (:func:`converge`); measured when a root's run gave a tail loss."""
 
     def converged(runners: Mapping[str, Runner], record: dict[str, Any], ready: float) -> None:
-        record.update(converge(runners, plan.arms, iters, out / "runs"))
-        record["status"] = MEASURED if record["tail_loss"][plan.arms[0].name] is not None else NOT_MEASURED
+        record.update(converge(runners, plan.arms, iters, plan.repeats, out / "runs"))
+        measured = any(tail is not None for tail in record["tail_loss"][plan.arms[0].name])
+        record["status"] = MEASURED if measured else NOT_MEASURED
 
     return _held(plan, config, state, out, converged)
 

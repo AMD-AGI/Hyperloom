@@ -153,3 +153,14 @@ def test_a_tail_loss_is_the_mean_of_a_curve_s_last_tenth():
 
     curve = LossCurve(tuple(range(1, 21)), tuple(float(n) for n in range(20, 0, -1)), (1.0,) * 20)
     assert tail_loss(curve) == pytest.approx(1.5)
+
+
+def test_a_convergence_gap_is_held_to_the_tolerance_or_the_runs_own_spread():
+    from hyperloom_multibranch.training.windows import convergence_verdict
+
+    # GPT-OSS-120B's 1-node proxy at 300 iterations: one tree's runs spread 0.39.
+    noise, checked = convergence_verdict({"root": [5.70, 5.76], "kept": [5.94, 5.55]}, "root")
+    assert noise == pytest.approx(0.39) and checked["kept"]["passed"]
+    noise, checked = convergence_verdict({"root": [4.75, 4.76], "kept": [4.99, 5.00]}, "root")
+    assert checked["kept"] == {"delta": pytest.approx(0.24), "allowed": 0.05, "passed": False}
+    assert not convergence_verdict({"root": [4.75], "kept": [None]}, "root")[1]["kept"]["passed"]
