@@ -28,11 +28,52 @@ hyperloom-kb-serve = "hyperloom.frontdoor.not_carried:kb_serve"
 hyperloom-kb-collect = "hyperloom.frontdoor.not_carried:kb_collect"
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+# What a measurement round needs beside the serving stack: its YAML config, and the accuracy pass's client. The
+# framework itself (torch, vllm, sglang) is the serving image's and is never listed here.
+runner = [
+    "PyYAML>=6.0",
+    "packaging",
+    "lm_eval[api]==0.4.13",
+    "tenacity",
+]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=1.0",
+    "PyYAML>=6.0",
+    "packaging",
+    # inference_suite's contract tests run the import contracts in .importlinter.
+    "import-linter==2.15",
+]
 
-# Only hyperloom/ is packaged. hyperloom-1.0/ is a reference, and arbor/ is the engine's own repository.
+[tool.setuptools]
+# The declarations below are the only source of shipped files that are not modules.
+include-package-data = false
+
+# Three packages are built: hyperloom/ (2.0's own code), and the two carried from Hyperloom 1.x under their own
+# names, hyperloom_common/ and inference_suite/. hyperloom-1.0/ is a reference, and arbor/ is the engine's own
+# repository. Test trees are not part of the distribution.
 [tool.setuptools.packages.find]
-include = ["hyperloom", "hyperloom.*"]
+include = [
+    "hyperloom",
+    "hyperloom.*",
+    "hyperloom_common",
+    "hyperloom_common.*",
+    "inference_suite",
+    "inference_suite.*",
+]
+exclude = ["*.tests", "*.tests.*"]
+
+[tool.setuptools.package-data]
+# install.sh <tool-cache-dir> stages the tools a round runs; the AgentX client's lock; the runner's locks.
+inference_suite = ["install.sh", "agentx-client.lock", "runner*.lock"]
+"inference_suite.recipe" = ["defaults/*.yaml"]
+"inference_suite.load" = ["scripts/*.sh"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+asyncio_mode = "auto"
+testpaths = ["tests", "hyperloom_common", "inference_suite"]
+pythonpath = ["."]
+markers = [
+    "upstream_sources: runs a recipe source's own code at a pinned commit fetched over the network; skip with '-m \"not upstream_sources\"'.",
+    "agent_isolation: launches a real bubblewrap sandbox; skipped where the host has none.",
+]

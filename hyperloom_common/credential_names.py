@@ -1,0 +1,119 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""Which environment-variable names hold a credential, so a record that leaves the process keeps none in the clear."""
+
+from __future__ import annotations
+
+import re
+
+__all__ = [
+    "CONTROL_PLANE_CREDENTIAL_ENV_NAMES",
+    "env_name_spelled_by",
+    "is_credential_env_name",
+    "is_credential_flag",
+]
+
+#: Hyperloom's own credentials, named whole because some carry no marker (``HYPERLOOM_SANDBOX_KEY_DEV``).
+CONTROL_PLANE_CREDENTIAL_ENV_NAMES: frozenset[str] = frozenset(
+    {
+        "AMD_API_KEY",
+        "AMD_LLM_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_CUSTOM_HEADERS",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "CLAW_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "GEAK_API_KEY",
+        "KB_STORE_TOKEN",
+        "LLM_API_KEY",
+        "LLM_GATEWAY_KEY",
+        "LLM_PROXY_API_KEY",
+        "OPENAI_API_KEY",
+        "OPENAI_CUSTOM_HEADERS",
+        # Hosted measurement: a sandbox API key per role, the application's MCP token and the path of a sealed
+        # runner's signing key.
+        "HYPERLOOM_MCP_TOKEN",
+        "HYPERLOOM_SANDBOX_KEY_DEV",
+        "HYPERLOOM_SANDBOX_KEY_MEASUREMENT",
+        "HYPERLOOM_SANDBOX_KEY_SUBRUN",
+        "HYPERLOOM_SIGNING_KEY_FILE",
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+        # Legacy: nothing reads it, but it is scrubbed if present.
+        "SAFE_API_KEY",
+    }
+)
+
+_MARKERS: tuple[str, ...] = (
+    "SECRET",
+    "TOKEN",
+    "PASSWORD",
+    "PASSWD",
+    "PASSPHRASE",
+    "CREDENTIAL",
+    "PRIVATE_KEY",
+    "PRIVATEKEY",
+    "API_KEY",
+    "APIKEY",
+    "ACCESS_KEY",
+    "SECRET_KEY",
+    "AUTH",
+    "SIGNATURE",
+    "HEADERS",
+    "CUSTOM_HEADERS",
+)
+
+# Knobs whose names carry a credential marker in a phrase that can also name one (an auth token's cache, a header that
+# carries Authorization, AUTH in AUTHOR), matched whole in the form :func:`env_name_spelled_by` gives.
+_CREDENTIAL_MARKED_KNOBS: frozenset[str] = frozenset(
+    {
+        "ALLOWED_HEADERS",
+        "GIT_AUTHOR_DATE",
+        "GIT_AUTHOR_EMAIL",
+        "GIT_AUTHOR_NAME",
+        "HYPERLOOM_SETUP_ENV_AUTHORITATIVE",
+        "NODE_TLS_REJECT_UNAUTHORIZED",
+        "SGLANG_CHAT_SEGMENT_TOKEN_CACHE",
+        "SGLANG_CHAT_SEGMENT_TOKEN_CACHE_MAX_TOKENS",
+    }
+)
+# As a substring TOKEN also hits counts and tokenizers (``MAX_NUM_BATCHED_TOKENS``, ``TOKENIZERS_PARALLELISM``), so it
+# names a credential only where a word ends in it (``HF_TOKEN``, ``HFTOKEN``, ``GITHUB_TOKEN_BACKUP``), and never in a
+# phrase that sizes, selects or balances tokens (``SGLANG_USE_AITER_FP8_PER_TOKEN``, ``--long-prefill-token-threshold``,
+# ``SGLANG_SIMULATE_ACC_TOKEN_MODE``, ``--prefill-delayer-token-usage-low-watermark``, ``DEEPEP_COMBINE_TOKEN_BALANCED``).
+_SUBSTRING_MARKERS_EXCEPT_TOKEN: tuple[str, ...] = tuple(m for m in _MARKERS if m != "TOKEN")
+_TOKEN_WORD_END_RE = re.compile(r"TOKEN(?=_|$)")
+_TOKEN_KNOB_PHRASE_RE = re.compile(
+    r"(?:^|_)(?:PER_TOKEN|TOKEN_(?:THRESHOLD|NUM|BUDGETS?|PROB|IDS|MAP|MODE|REUSE|USAGE|BALANCED))(?=_|$)"
+)
+_KEY_LAST_SEGMENT_RE = re.compile(r"(?:^|_)KEY$")
+_CAMEL_BOUNDARY_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+
+
+def env_name_spelled_by(name: object) -> str:
+    """The env name an env name or a flag spells: ``--hf-auth`` and ``--hfAuth`` as ``HF_AUTH``."""
+    text = str(name or "").strip().lstrip("-")
+    return _CAMEL_BOUNDARY_RE.sub("_", text).replace("-", "_").upper()
+
+
+def is_credential_env_name(name: object) -> bool:
+    """Whether an env name, or the flag spelling one, holds a credential rather than a launch knob.
+
+    A flag is compared as the env name it spells, so an env and a flag of the same name are never classified apart.
+    """
+    upper = env_name_spelled_by(name)
+    if upper in CONTROL_PLANE_CREDENTIAL_ENV_NAMES:
+        return True
+    if upper in _CREDENTIAL_MARKED_KNOBS:
+        return False
+    if any(marker in upper for marker in _SUBSTRING_MARKERS_EXCEPT_TOKEN) or _KEY_LAST_SEGMENT_RE.search(upper):
+        return True
+    return bool(_TOKEN_WORD_END_RE.search(_TOKEN_KNOB_PHRASE_RE.sub("", upper)))
+
+
+def is_credential_flag(flag: str) -> bool:
+    """Whether the command-line option ``flag`` (``--api-key``, ``--hf-token=...``) is named like a credential."""
+    return is_credential_env_name(flag.partition("=")[0])

@@ -1,16 +1,63 @@
 version = 1
 
-# The files of the 2.0 tree that cannot carry the SPDX lines themselves. Source files under hyperloom/ and tests/
-# carry them. hyperloom-1.0/ has its own REUSE.toml, and arbor/ is another repository: neither is named here, so
-# that this file adds no notice to what it does not own.
+# The files of the 2.0 tree that cannot carry the SPDX lines themselves. Source files under hyperloom/, tests/,
+# hyperloom_common/ and inference_suite/ carry them. hyperloom-1.0/ has its own REUSE.toml, and arbor/ is another
+# repository: neither is named here, so that this file adds no notice to what it does not own.
 [[annotations]]
 path = [
     "README.md",
     "pyproject.toml",
     ".gitignore",
     ".gitmodules",
+    ".importlinter",
     "hyperloom/**/*.md",
+    # The two packages carried from Hyperloom 1.x: their files that are not source.
+    "hyperloom_common/tests/fixtures/**",
+    "inference_suite/*.lock",
+    "inference_suite/recipe/defaults/**",
+    "inference_suite/tests/fixtures/mlperf_agentic_smoke/**",
+    # The runner's locks, which inference_suite ships copies of, and its operator reference.
+    "requirements/**",
+    "docs/**",
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Advanced Micro Devices, Inc."
+SPDX-License-Identifier = "MIT"
+
+# Snapshots that inference_suite's recipe sources are tested against, each under its upstream's own notice, as in
+# Hyperloom 1.x's REUSE.toml.
+
+# Recorded from InferenceX: configs, recipes and golden curves, and what its code answered for them.
+[[annotations]]
+path = "inference_suite/tests/fixtures/inferencex/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2025 SemiAnalysis LLC, Advanced Micro Devices, NVIDIA CORPORATION"
+SPDX-License-Identifier = "Apache-2.0"
+
+# A snapshot of the sglang cookbook: deployment configs, AgentX launches and pages.
+[[annotations]]
+path = "inference_suite/tests/fixtures/sglang/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2023-2026 SGLang Team"
+SPDX-License-Identifier = "Apache-2.0"
+
+# Responses of the vLLM recipes site.
+[[annotations]]
+path = "inference_suite/tests/fixtures/vllm_recipes/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2025-2026 vLLM Team"
+SPDX-License-Identifier = "Apache-2.0"
+
+# A snapshot of ATOM: benchmark catalogs and recipe pages.
+[[annotations]]
+path = "inference_suite/tests/fixtures/atom/**"
+precedence = "override"
+SPDX-FileCopyrightText = "Advanced Micro Devices, Inc."
+SPDX-License-Identifier = "MIT"
+
+# The --help text of llama-server, which the native server flag check is tested against.
+[[annotations]]
+path = "inference_suite/tests/fixtures/llamacpp/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2023-2026 The ggml authors"
 SPDX-License-Identifier = "MIT"

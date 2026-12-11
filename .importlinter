@@ -1,0 +1,99 @@
+# Architecture contracts of the 2.0 tree's three packages, checked by import-linter (`lint-imports`).
+#
+# Run locally (no install of the project needed):
+#     pip install "import-linter==2.15"
+#     lint-imports --no-cache
+#
+# hyperloom_common and inference_suite are carried from Hyperloom 1.x, and their contracts with them:
+# hyperloom_common is a leaf, inference_suite builds on it alone, and hyperloom reaches inference_suite only through
+# its public modules. The front door goes further and imports nothing of inference_suite: it runs it as a command.
+#
+# Tests are exempt from every contract: they exercise code across layers by design. Imports under
+# `if TYPE_CHECKING:` are excluded: the contracts describe runtime dependency direction. Imports inside functions
+# are seen.
+
+[importlinter]
+root_packages =
+    hyperloom
+    hyperloom_common
+    inference_suite
+include_external_packages = False
+exclude_type_checking_imports = True
+
+
+[importlinter:contract:common-is-leaf]
+name = hyperloom_common imports nothing else from the project
+type = forbidden
+source_modules = hyperloom_common
+forbidden_modules =
+    hyperloom
+    inference_suite
+ignore_imports =
+    hyperloom_common.tests.** -> **
+    hyperloom_common.llm.tests.** -> **
+unmatched_ignore_imports_alerting = none
+
+
+[importlinter:contract:is-only-common]
+name = inference_suite builds on hyperloom_common and nothing else from the project
+type = forbidden
+source_modules = inference_suite
+forbidden_modules =
+    hyperloom
+ignore_imports =
+    inference_suite.tests.** -> **
+    inference_suite.**.tests.** -> **
+unmatched_ignore_imports_alerting = none
+
+
+[importlinter:contract:is-public-interface]
+name = hyperloom uses inference_suite only through its public modules
+type = forbidden
+# The public surface is the package root, contracts, argv, golden, server_log and frameworks.
+# Every other module can move without breaking an importer. Plain names, not `.**`: a forbidden
+# module covers its descendants, and `.**` would leave the package module itself importable.
+source_modules =
+    hyperloom
+forbidden_modules =
+    inference_suite.__main__
+    inference_suite.aiperf_patch
+    inference_suite.cli
+    inference_suite.client_env
+    inference_suite.compose
+    inference_suite.eval
+    inference_suite.framework_probe
+    inference_suite.framework_version
+    inference_suite.golden_lookup
+    inference_suite.load
+    inference_suite.parser_check
+    inference_suite.pins
+    inference_suite.profile
+    inference_suite.recipe
+    inference_suite.run
+    inference_suite.runtime
+    inference_suite.staging
+    inference_suite.telemetry
+allow_indirect_imports = True
+ignore_imports =
+    hyperloom.**.tests.** -> **
+unmatched_ignore_imports_alerting = none
+
+
+[importlinter:contract:is-layers]
+name = inference_suite modules depend downward only, and modules of one layer not on each other
+type = layers
+# Full module names rather than `containers`, so each layer is also a package unit of the design checks.
+layers =
+    inference_suite.__main__
+    inference_suite.cli
+    inference_suite.run
+    inference_suite.load | inference_suite.eval | inference_suite.profile
+    inference_suite.runtime
+    inference_suite.telemetry
+    inference_suite.compose | inference_suite.golden_lookup
+    inference_suite.recipe | inference_suite.parser_check | inference_suite.framework_version
+    inference_suite.framework_probe | inference_suite.staging
+    inference_suite.client_env
+    inference_suite.contracts | inference_suite.aiperf_patch
+    inference_suite.golden | inference_suite.frameworks | inference_suite.pins | inference_suite.server_log
+    inference_suite.argv
