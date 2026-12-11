@@ -74,6 +74,42 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
 
 ## What it shows
 
+### The page
+
+- **Header**: the session id, the furthest phase, the scheduler's state, the run's end, the spend and the badges.
+  "Run information" unfolds the manifest, the baseline, the report and the agent resources.
+  - **Scheduler state**: `running since <time>` or `ended`, read from the newest scheduler the session's pid file
+    records. When this machine cannot answer for that process it shows `unknown` with the reason: the scheduler runs in
+    another environment (another container or host), this machine cannot tell which environment it is in, or the pid
+    file is damaged. An unknown state is never shown as ended. A session that records no scheduler shows
+    `none recorded`.
+  - **Run end**: the time the run ended (the newest scheduler's stop decision or report, or, when that scheduler
+    exited without either, its last decision), `still running`, or `cannot tell` while the scheduler's state is
+    unknown.
+  - **Agent resources**: what the agent runner sampled: a row per specialist run (backend, GPUs, wall time, peak
+    memory, CPU seconds, how it ended), and the container's last reading (memory peak and limit, OOM kills, the most
+    specialists that ran at once).
+- **Graph**: the four roles that write the blackboard besides the branches (scheduler, gate, integrator, toolbox),
+  each with what it wrote, and a node per branch. Edges are forks (dashed) and merges. A branch's node shows its
+  health: stopped and why, crashed out (its specialist gave up after crashing again and again), how many probations
+  (stalls) it was held through, and, live, silent (its specialist's log has not grown for ten minutes, the time after
+  which the runtime counts a specialist as lost). Picking a branch filters the tabs to it.
+- **Timeline**: a lane per branch, the root branch first, coloured by the branch's health; a bar per test from its
+  request to its measurement or withdrawal, growing while it runs, coloured by the test's health; a dot per decision;
+  the phase bands; and a line at the run's end. Idle stretches can be compressed.
+  - **Test health**: `running`, `ok` (measured), `withdrawn`, `candidate_failed` (the candidate failed),
+    `infra_failed` (the measurement's infrastructure failed) or `unclear` (failed for a reason the toolbox could not
+    tell).
+  - **Host metrics strip**, live only: memory (from the container's cgroup) and per-GPU use and VRAM (from
+    `amd-smi`) of the machine the Inspector runs on, sampled every few seconds. They are the run's figures only when
+    the run uses the same machine; while the scheduler runs in another environment none are sampled and the strip
+    says why.
+- **Tabs**: tests, decisions, judge calls (picking one fetches its prompt and reply), claims (live only) and
+  artifacts. A picked row opens in a drawer with what relates to it: a test's decisions and files (those under a
+  directory named after its request id), a branch's tests, forks, merges, commits, decisions and files.
+
+### The API
+
 `GET /api/snapshot` returns the whole view at the clock; `GET /api/stream` sends the same as Server-Sent Events.
 
 - **Run facts**: the manifest as the session wrote it (the build it ran on, its settings, metric, start and deadline),
@@ -120,6 +156,9 @@ report's close); `POST /api/replay?t=&speed=&paused=` moves it. At the clock it 
 the decisions and judge calls up to then, and files whose modification time has passed. Its limits:
 
 - It shows no claims: the session keeps only each claim's current state, not its history. A badge says so.
+- It shows no scheduler state and no run end: whether a process runs can only be read now, not at a past time.
+- It samples no host metrics: they would be this machine's now, not the run's then.
+- Agent resources show what the agent runner had written by the clock, and the phase bands the phases entered by then.
 - The report is hidden until the clock passes its `closed_at`.
 - A seek moves only the clock; the blackboard is read at the new time on the next poll, and until then the view
   shows no blackboard (a badge says it is being read) rather than one later than the clock.
