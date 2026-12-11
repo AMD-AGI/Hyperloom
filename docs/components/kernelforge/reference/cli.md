@@ -364,7 +364,7 @@ Search and execution:
 | `--timeout <s>` | `10800` | Per-tuner timeout. The first run includes JIT compilation. The aiter dense and sglang bf16 tuners tune in chunks, each sized by the wall time the chunks before it took, until this deadline; a chunk killed at it loses only its own shapes. `FORGE_DEMAND_MAX_SHAPES` caps the shapes instead. |
 | `--global-timeout <s>` | `0` (unlimited) | Timeout for the entire session. |
 | `--mp <n>` | `0` | GPUs to tune on in parallel. `0` is every GPU the process can see: the cards its device masks leave it (`HIP_VISIBLE_DEVICES`, else `CUDA_VISIBLE_DEVICES`, counted inside `ROCR_VISIBLE_DEVICES`; a blank mask leaves none), else what torch counts. |
-| `--skip-gpu-check` | off | Skip the `rocm-smi` preflight check. |
+| `--skip-gpu-check` | off | Skip the preflight that records, in `gpu_check.json`, which GPUs the kernel lists another process holding. |
 | `--verbose` / `-v` | off | Verbose logging. |
 
 ### gemm-tune plan

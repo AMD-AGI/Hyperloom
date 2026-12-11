@@ -20,6 +20,7 @@ from typing import Any
 
 from hyperloom_common.coerce import first_text
 from hyperloom.common.prompt_safety import defang_prompt_structure
+from hyperloom.specialist_prompts.prompt_rules import BASH_KILL_SAFETY_PREAMBLE
 from hyperloom.frameworks.framework_registry import python_package
 from .native_server_blocks import carries_timing_lines, native_server_blocks
 from .roofline_evidence_section import roofline_evidence_section
@@ -86,16 +87,6 @@ _TASK_KIND_BRIEFS: dict[str, str] = {
         " Study the apply errors in the notes, produce a corrected patch."
     ),
 }
-
-
-# Forbids global process cleanup that could kill the optimizer's serving /
-# benchmark process. Shared by bash-enabled specialist and leaf prompts.
-BASH_KILL_SAFETY_PREAMBLE = (
-    "Do NOT run global process cleanup. Never run `ps aux | grep ... | xargs "
-    "kill`, `pgrep -f ... | xargs kill`, or `killall` — these can kill the "
-    "optimizer's serving / benchmark process. Only manage processes you "
-    "started yourself, by their own PID."
-)
 
 
 # Section 1 — Identity & autonomy
@@ -322,17 +313,16 @@ def _cpu_selfcheck_block(inp: SpecialistPromptInputs) -> list[str]:
 
 def _freeform_block(inp: SpecialistPromptInputs) -> list[str]:
     """Free-form mandate appended when ``scope == 'freeform'``. The
-    specialist is NOT bound
-    to the domain catalogue — the Orchestration ``task_description`` is the
-    whole mandate. The single deliverable is still ONE ``specialist_done``.
+    specialist is NOT bound to the domain catalogue — the Orchestration task
+    rendered in §0 is the whole mandate. The single deliverable is still ONE
+    ``specialist_done``.
 
     Args:
-        inp: The specialist prompt inputs (reads ``task_description``).
+        inp: The specialist prompt inputs.
 
     Returns:
         The rendered free-form mandate lines.
     """
-    desc = (inp.task_description or "").strip() or "(no task description provided)"
     if _authors_patches(inp):
         reach = "upstream PRs, host probing, source patches"
         deliverable = "``proposal_set`` + ``patches_written``"
@@ -344,12 +334,8 @@ def _freeform_block(inp: SpecialistPromptInputs) -> list[str]:
         "### Free-form mandate (scope = freeform)",
         "",
         "You are dispatched as a **free-form** specialist: you are NOT bound to "
-        + "the domain catalogue above. The Orchestration mandate below is your "
-        + f"whole task — investigate it wherever it leads (framework internals, {reach}).",
-        "",
-        "Mandate from Orchestration:",
-        "",
-        f"> {desc}",
+        + "the domain catalogue above. The task from Orchestration in Section 0 is "
+        + f"your whole task — investigate it wherever it leads (framework internals, {reach}).",
         "",
         "Set ``scope='freeform'`` on each proposal. Your single deliverable is "
         + f"still ONE ``specialist_done`` carrying {deliverable}.",
@@ -394,7 +380,7 @@ def _section_mandate(inp: SpecialistPromptInputs) -> list[str]:
     """Render §0: deliverable contract, run status, and task-kind brief."""
     # Deliverable line based on scope × mode.
     if inp.scope == "freeform":
-        anchor = inp.task_description.split("\n")[0].strip()[:120]
+        anchor = ""
         deliverable = "freeform investigation — see task description"
     else:
         anchor = inp.gap_canonical_id
@@ -414,6 +400,7 @@ def _section_mandate(inp: SpecialistPromptInputs) -> list[str]:
         rows.append(f"- anchor: `{anchor}`")
     rows.extend(_mandate_kept_row(inp))
     rows.extend(_mandate_run_status(inp))
+    rows.extend(_mandate_task(inp))
 
     rows.extend(
         [
@@ -459,6 +446,15 @@ def _section_mandate(inp: SpecialistPromptInputs) -> list[str]:
             rows.append(f"  - {ref} [{status}]{gain_str}{why_str}")
 
     return rows
+
+
+def _mandate_task(inp: SpecialistPromptInputs) -> list[str]:
+    """Render the dispatch's task from Orchestration as a quote; empty when none was given."""
+    task = inp.task_description.strip()
+    if not task:
+        return []
+    quoted = [f"> {line}" for line in task.splitlines()]
+    return ["", "Task from Orchestration (your target for this dispatch):", "", *quoted]
 
 
 def _mandate_run_status(inp: SpecialistPromptInputs) -> list[str]:

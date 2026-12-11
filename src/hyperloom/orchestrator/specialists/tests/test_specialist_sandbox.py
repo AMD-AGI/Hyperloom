@@ -30,10 +30,10 @@ from hyperloom.common.agent_isolation import BwrapIsolation, session_isolation_l
 from hyperloom.common.deadline import Deadline
 from hyperloom_common.llm.llm_config import ANTHROPIC_CREDENTIAL_ENV_ORDER
 from hyperloom_common.proctree import REAP_MARK_ENV
-from hyperloom.orchestrator.specialists import agent_runner, launch_env
+from hyperloom.agent_runtime import agent_runner, launch_env
 from hyperloom.orchestrator.specialists import subprocess_ as ss
-from hyperloom.orchestrator.specialists.agent_runner import AgentConfigError, McpEndpoint
-from hyperloom.orchestrator.specialists.launch_env import (
+from hyperloom.agent_runtime.agent_runner import AgentConfigError, McpEndpoint
+from hyperloom.agent_runtime.launch_env import (
     CLAUDE_LOGIN_REFUSAL,
     CLAUDE_LOGIN_UNCONFINED,
     LaunchPlace,
@@ -44,7 +44,7 @@ from hyperloom.orchestrator.specialists.subprocess_ import (
     SpecialistSubprocessConfig,
     SpecialistSubprocessDispatcher,
 )
-from hyperloom.orchestrator.specialists.tests._agent_fixtures import (
+from hyperloom.agent_runtime.tests._agent_fixtures import (
     FORGES_ITS_GIT,
     TOKEN_ENV,
     make_runner,

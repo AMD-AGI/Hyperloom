@@ -12,9 +12,13 @@ import logging
 import os
 import re
 import subprocess
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Sequence
+
+from hyperloom_common import kfd
+from hyperloom_common.visible_devices import effective_devices
 
 from kernelforge.config.resources import default_project_root
 
@@ -460,46 +464,54 @@ def _installed_package_dir(pkg: str) -> str:
     return str(Path(spec.origin).parent)
 
 
-def _free_vram_fraction(gpu: str, *, _run=None) -> Optional[float]:
-    """Fraction of the target GPU's memory that is free, or None if unknown."""
-    run = _run or (lambda cmd: subprocess.run(cmd, capture_output=True, text=True, timeout=60))
-    try:
-        out = run(["rocm-smi", "--showmemuse"]).stdout
-    except (OSError, subprocess.SubprocessError):
-        return None
-    used = re.findall(r"\(VRAM%\):\s*(\d+)", out)
-    if not used:
-        return None
-    idx = 0
-    with contextlib.suppress(ValueError):
-        idx = min(int(gpu), len(used) - 1)
-    return 1.0 - int(used[idx]) / 100.0
-
-
-def gpu_is_free_enough(gpu: str, *, _probe=None) -> tuple[bool, str]:
-    """Whether the card has room for a server, before one is launched.
+def gpu_is_free_enough(env: Mapping[str, str]) -> tuple[bool, str]:
+    """Whether the cards a server started with ``env`` would use are free, before one is launched.
 
     A card still held by a previous stage fails the launch with an allocator
     error, which reads as the fused kernel crashing the server. Three runs were
     abandoned that way -- one of them the highest-headroom model in the set --
     after being told across every attempt that their kernel was not CUDA-graph
-    safe. Checking first costs a subprocess and turns that into a statement
-    about the machine.
+    safe. Checking first turns that into a statement about the machine.
 
-    An unreadable card is not treated as busy: the probe is advisory, and a
-    false alarm here would block runs on any host without ``rocm-smi``.
+    A card is held when the kernel lists a process with more than 1 GiB resident on
+    it (:func:`hyperloom_common.kfd.resident_pids`), the rule ``hyperloom check``
+    applies; the cards are those ``env``'s visible-device masks name, in the order
+    the runtime numbers the GPUs of this view. Where the kernel's list cannot be
+    read there is no GPU driver interface here, and the launch says more than this
+    check could, so it does not block it.
     """
-    probe = _probe or _free_vram_fraction
-    free = probe(gpu)
-    if free is None:
+    named = effective_devices(env) or []
+    try:
+        cards = _cards_the_kernel_lists(named, kfd.gpu_ids())
+        holders = kfd.resident_pids(list(cards.values()))
+    except kfd.KfdUnreadable as exc:
+        log.info("serving smoke GPU check skipped card(s) %s: the kernel's GPU list cannot be read (%s)", named, exc)
         return True, ""
-    if free >= 0.5:
+    held = {card: holders[gpu_id] for card, gpu_id in cards.items() if holders[gpu_id]}
+    if not held:
         return True, ""
     return False, (
-        f"GPU {gpu} has only {free * 100:.0f}% of its memory free before the server "
-        f"starts, so the launch would fail on allocation regardless of the kernel "
+        f"GPU {', '.join(f'{card} (pid {pids})' for card, pids in held.items())} is held by another process before "
+        f"the server starts, so the launch would fail on allocation regardless of the kernel "
         f"-- something from an earlier stage is still holding the card"
     )
+
+
+def _cards_the_kernel_lists(named: Sequence[str], gpu_ids: Sequence[int]) -> dict[int, int]:
+    """The named cards that name a GPU this view lists, mapped to its kernel id; the others are logged and skipped."""
+    cards: dict[int, int] = {}
+    for token in named:
+        if not token.isdigit():
+            log.info(
+                "serving smoke GPU check skipped card %s: a UUID names no position in the kernel's GPU list", token
+            )
+        elif int(token) >= len(gpu_ids):
+            log.info(
+                "serving smoke GPU check skipped card %s: the kernel lists %d GPUs in this view", token, len(gpu_ids)
+            )
+        else:
+            cards[int(token)] = gpu_ids[int(token)]
+    return cards
 
 
 def serving_smoke(server: SmokeServer, **kwargs) -> tuple[bool, str]:
@@ -701,11 +713,10 @@ def serving_smoke_verdict(
     if not same_tree:
         return SmokeVerdict(False, mismatch, SMOKE_STAGE_FRAMEWORK_MISMATCH)
 
-    roomy, busy = gpu_is_free_enough(str(server.gpu))
+    env = _serving_smoke_env(server)
+    roomy, busy = gpu_is_free_enough(env)
     if not roomy:
         return SmokeVerdict(False, busy, SMOKE_STAGE_GPU_BUSY)
-
-    env = _serving_smoke_env(server)
 
     slog = log_path or str(_runtime_dir("serving_smoke") / f"server_{server.port}.log")
     if metrics is not None:

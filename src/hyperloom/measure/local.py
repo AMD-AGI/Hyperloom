@@ -90,7 +90,7 @@ from hyperloom.rounds.grid.grid_runner import GridLaunch, GridRecipe, GridStop, 
 from hyperloom.rounds.grid.grid_base import GridVariant, VariantResult, grid_run_dirs
 from hyperloom.rounds.workload.workload_envs import LaunchLayer
 from hyperloom.rounds.serving.server_lifecycle import resolve_lifecycle_params
-from hyperloom.rounds.cancel_channel import CancelScope, current_cancel_scope, use_cancel_scope
+from hyperloom.common.deadline import CancelScope, current_cancel_scope, use_cancel_scope
 from hyperloom.launch.session_base import freeze_base
 
 __all__ = ["LocalMeasurementBackend", "SUPPORTED_KINDS", "TestCallRefused"]

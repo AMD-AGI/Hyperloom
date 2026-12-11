@@ -12,7 +12,6 @@ import logging
 import os
 import subprocess
 import time
-from dataclasses import dataclass
 from pathlib import Path
 
 from hyperloom_common.visible_devices import effective_devices
@@ -59,53 +58,11 @@ TUNER_ENV_VARS = {
 }
 
 
-@dataclass
-class GpuInfo:
-    """GPU status from rocm-smi."""
-
-    gpu_id: int
-    utilization: str
-    busy: bool
-
-
 def find_tuner_script(tuner_name: str) -> Path | None:
     """Locate a specific aiter tuner script by name."""
     from .script_discovery import discover_tuner_script
 
     return discover_tuner_script(tuner_name)
-
-
-def check_gpu_status() -> list[GpuInfo]:
-    """Run rocm-smi and return GPU status list. Returns empty if rocm-smi is unavailable."""
-    try:
-        proc = subprocess.run(
-            ["rocm-smi", "--showuse", "--json"],
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-        if proc.returncode != 0:
-            log.warning("rocm-smi returned %d", proc.returncode)
-            return []
-        data = json.loads(proc.stdout)
-        gpus = []
-        for key, info in data.items():
-            if not key.startswith("card"):
-                continue
-            gpu_id = int(key.replace("card", ""))
-            util_str = str(info.get("GPU use (%)", info.get("GPU Utilization (%)", "0")))
-            util_val = float(util_str.replace("%", "").strip() or "0")
-            gpus.append(
-                GpuInfo(
-                    gpu_id=gpu_id,
-                    utilization=util_str,
-                    busy=util_val > 50.0,
-                )
-            )
-        return gpus
-    except (subprocess.TimeoutExpired, FileNotFoundError, json.JSONDecodeError) as exc:
-        log.warning("GPU check failed: %s", exc)
-        return []
 
 
 #: MI355X/ROCm 7.2 measured 1.64 GiB peak per hipcc job; round up to cover

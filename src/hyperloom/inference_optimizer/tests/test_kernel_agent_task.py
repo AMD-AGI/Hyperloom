@@ -18,7 +18,7 @@ from hyperloom.inference_optimizer.protocol.action_surfaces import (
     ACTION_CATALOGUE,
     COORDINATOR_INTERNAL_ACTIONS,
 )
-from hyperloom.rounds.cancel_channel import cancel_scope_listener
+from hyperloom.common.deadline import cancel_scope_listener
 from hyperloom.orchestrator.phases import machine_state as ps
 from hyperloom.orchestrator.phases.controller_settlement import CONTROLLER_TERMINAL_STATUSES
 from hyperloom.orchestrator.phases import phase_predicates, phase_transitions

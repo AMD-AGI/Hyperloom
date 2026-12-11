@@ -111,7 +111,7 @@ from hyperloom.measure.socket import RoundPlan, SessionFacts, TestCall
 from hyperloom.measure.spec import SPEC_SCHEMA, MeasurementSpec, fingerprint, spec_sha256
 from hyperloom.measure.surface import extract_surface
 from hyperloom.measure.user_tree import UserTreeError
-from hyperloom.rounds.cancel_channel import CancelScope
+from hyperloom.common.deadline import CancelScope
 from hyperloom.rounds.suite.rounds import TOOL_CACHE_ENV
 from hyperloom.rounds.aiter_serving_once import build_image_own_once
 from hyperloom.sandbox.card_occupancy import card_guard, own_sandbox_processes

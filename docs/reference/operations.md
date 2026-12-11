@@ -32,57 +32,52 @@ first — it does not survive a new shell.
 
 ## Sizing and resource requirements
 
-The following resource requirements apply to a single optimization session.
+The following resource requirements apply to a single session.
 
 ### Per-session sandbox
 
-A single Hyperloom optimization session is a long-running Python
-process that drives benchmarks; the heavy GPU work happens in the
-inference server it benchmarks (sglang or vllm) and in GEAK's kernel
-attempts. The Coordinator pod itself is small.
+A single Hyperloom session is a long-running Python process, the
+scheduler, that drives one specialist agent per open branch; the heavy
+GPU work happens in the inference servers its tests start (sglang or
+vllm), each in a sandbox of its own on the session's cards.
 
 | Component                          | CPU       | RAM       | GPU                                       | Disk                                                                                       |
 |------------------------------------|-----------|-----------|-------------------------------------------|--------------------------------------------------------------------------------------------|
-| Coordinator + Orchestration        | 4 cores   | 16 GiB    | none                                      | minimal                                                                                    |
-| GEAK (kernel optimization)         | 4 cores   | 16 GiB    | none for the driver; attempts below       | varies                                                                                     |
-| GEAK attempt                       | 8 cores   | 32 GiB    | 1 × MI300X, MI325X, or MI355X             | ~10 GB per attempt for build artifacts                                                     |
+| Scheduler and specialists          | 4 cores   | 16 GiB    | none                                      | minimal                                                                                    |
 | Inference server (sglang or vllm)  | 16 cores  | 128 GiB   | 1–8 × MI300X, MI325X, or MI355X (matches TP)| weights + KV cache; depends on model                                                      |
-| GEAK retrieval-augmented generation (RAG) index (first build) | 4 cores   | 16 GiB    | 1 × any GPU (CPU is hours-slow)           | ~1.3 GB BGE embedding model + index in `~/.cache/amd-ai-devtool/semantic-index/`           |
 
 Minimum viable node: one AMD GPU (MI300X, MI325X, or MI355X) with
 ≥ 256 GiB system RAM, 32 cores, and 500 GB local fast disk for the
-session dir + GEAK build artifacts.
+session directory and its tests' output.
 
 ### Storage for `USER_DATA_PATH`
 
-By default, each optimization session lives under a per-model timestamped
-directory:
+Each session lives under a per-model directory named by its start time and
+a random id:
 
 ```text
-$USER_DATA_PATH/<model_basename>/<YYYYMMDDTHHMMSSZ>/
+$USER_DATA_PATH/<model_basename>/MB-<YYYYMMDDTHHMMSSZ>-<id>/
 ```
 
 Commands below use `$SESSION_DIR` for that concrete session directory.
 
-| Workload                  | Typical session size              | Retention recommendation                |
-|---------------------------|-----------------------------------|-----------------------------------------|
-| 2-hour `--no-kernel` run  | 5–10 GB                           | 30 days (then archive `session_breakdown.json` only) |
-| 24-hour full run with kernel-opt | 50–100 GB                  | 14 days (then archive selectively)      |
-| Multi-day run             | 200 GB+                           | 7 days (move artifacts to cold storage) |
+| Session length            | Retention recommendation                |
+|---------------------------|-----------------------------------------|
+| A few hours               | 30 days (then archive `MB-reports/` only) |
+| 24 hours                  | 14 days (then archive selectively)      |
+| Multi-day                 | 7 days (move artifacts to cold storage) |
 
 The largest contributors are:
 
-* `$SESSION_DIR/runs/<action>/<task_id>/` InferenceSuite run directories
-  (server and client logs, `report.json`, profile traces).
-* `$SESSION_DIR/kernel-agent/runs/<session_id>/` kernel optimization
-  artifacts (especially GEAK reports, prompts, traces, and patches).
-* `$SESSION_DIR/kernel-agent/runs/trace_digest/` trace digests (each
-  `ops.csv` and `trace_digest.json` is small; the traces they read stay in the
-  profile run directories).
+* `$SESSION_DIR/MB-toolbox/tests/<request_id>/attempt-<n>/`, the output of
+  every test (server and client logs, `report.json`, profile traces).
+* `$SESSION_DIR/MB-branches/<branch>/`, each branch's worktree and its
+  specialist's session.
+* `$SESSION_DIR/MB-repo/` and `$SESSION_DIR/MB-blobs/`, the experiment
+  repository and the patch and kernel files its recipes name.
 
-If you only need long-term observability, the only file you must
-preserve is `session_breakdown.json` (1–10 MB; see
-[`session_breakdown.json` integration in Hyperloom](session-breakdown.md)).
+If you only need long-term observability, the files you must preserve
+are `MB-reports/session_breakdown.json` and `MB-reports/MB-report.json`.
 
 When `USER_DATA_PATH` must stay on a cluster-wide shared mount, keep session
 directories there but, for Codex SDK turns, set `HYPERLOOM_RUNTIME_DIR` to a
@@ -99,9 +94,8 @@ self-hosters:
 
 ```
 namespace: hyperloom
-├── Job: hyperloom-session-<session_id>   # short-lived, one per optimization run
-│   ├── Pod: coordinator                  # Python CLI
-│   └── (subprocess) GEAK (launched by the kernel GEAK dispatch phase)
+├── Job: hyperloom-session-<session_id>   # one per session
+│   └── Pod: session                      # hyperloom run: the scheduler, its specialists and its tests
 ├── PersistentVolumeClaim: user-data       # mounted at /workspace/hyperloom
 ├── Secret: hyperloom-creds                # OPENAI_API_KEY
 └── ConfigMap: hyperloom-env               # path env, KB env, observability env
@@ -109,14 +103,13 @@ namespace: hyperloom
 
 Notes:
 
-* GEAK runs as a subprocess of the Coordinator
-  (`orchestrator/phases/kernel_geak_dispatch.py`), not in a separate
-  kernel-agent process. A session does not use Ray and does not
-  require Ray's Kubernetes operator.
+* The specialists and every test's server run as processes of the
+  session's pod. A session does not use Ray and does not require Ray's
+  Kubernetes operator.
 * Pin the pod to a single node with `nodeSelector` matching your AMD
-  GPU labels; the session assigns GPUs from those visible in the pod.
+  GPU labels; the session measures on the cards visible in the pod.
 * Mount `USER_DATA_PATH` on a fast local SSD or NVMe (RWO). Network
-  storage (NFS, WekaFS) works but adds latency to the per-tick state.json reads.
+  storage (NFS, WekaFS) works but adds latency to the blackboard's reads and writes.
   If session outputs must use shared storage and Codex SDK turns are enabled,
   also provide node-local disk for `HYPERLOOM_RUNTIME_DIR` (see
   [Storage for `USER_DATA_PATH`](#storage-for-user_data_path)).
@@ -130,10 +123,10 @@ The following table describes the key lifecycle events for a Hyperloom session.
 
 | Phase           | Trigger                                            | Action                                                  |
 |-----------------|----------------------------------------------------|---------------------------------------------------------|
-| Session start   | API call / Job creation                            | Coordinator creates `$SESSION_DIR` and writes `manifest.json`, `state.json`. |
-| Heartbeat       | Every Coordinator tick: back to back while work moves, else when running work finishes or every 10 s (`--tick-interval-sec` adds a wait after each tick, ended early when running work finishes or a stop arrives; default `0`) | Coordinator atomically rewrites `state.json` (temp `.state.json.*.tmp` + `os.replace`) inside `$SESSION_DIR`. |
-| Session end     | `target_reached` / `time_exhausted` / `global_converged` | Coordinator writes `session_breakdown.json`, exits 0. |
-| Crash recovery  | Pod OOM / preemption                               | Re-launch with `--resume-from "$SESSION_DIR"`; reads `manifest.json` + `state.json`. If the resume is refused because the lost pod's execution ownership cannot be established, confirm that pod is gone with `hyperloom recover --confirm-scope-gone` first ([Scenario A](#scenario-a-pod-was-oom-killed-mid-session)). |
+| Session start   | API call / Job creation                            | `hyperloom run` creates `$SESSION_DIR`, prints the launch line and writes `MB-manifest.json`. |
+| Progress        | While the session runs                             | The scheduler appends to `MB-logs/MB-scheduler.log` and `MB-scheduling/MB-decisions.jsonl`. |
+| Session end     | `time_exhausted` / `gpu_hours_exhausted` / `llm_budget_exhausted` / `judge_stopped` / a stop signal | CLOSE writes `MB-reports/MB-report.json`, `MB-report.md` and `session_breakdown.json`; exit 0 when the session ran its course, 1 otherwise. |
+| Crash recovery  | Pod OOM / preemption                               | `hyperloom run --resume "$SESSION_DIR"` continues a session that stopped before FINAL; `hyperloom final-only "$SESSION_DIR"` finishes it ([Scenario A](#scenario-a-pod-was-oom-killed-mid-session)). |
 
 ---
 
@@ -147,33 +140,33 @@ Back up the following artifacts from each session.
 
 | Artifact                                | Source path                                                       | Retention                                                                                                |
 |-----------------------------------------|-------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------|
-| Session manifest + state                | `$SESSION_DIR/manifest.json`,<br>`$SESSION_DIR/state.json`        | Until the session ends; not normally needed afterwards.                                                  |
-| `session_breakdown.json` (downstream contract) | `$SESSION_DIR/`<br>`session_breakdown.json`                | Permanent. This is the canonical record consumed by downstream dashboards and notebooks.                 |
-| Local knowledge root                    | `${KNOWLEDGE_LOCAL_ROOT:-$USER_DATA_PATH/knowledge}` (otherwise `${XDG_CACHE_HOME:-~/.cache}/hyperloom/knowledge`) | Permanent. Backup before cleanup of `USER_DATA_PATH`. |
-| Kernel-opt attempts                     | `$SESSION_DIR/kernel-agent/`<br>`runs/<session_id>/`<br>`optimization_attempts.jsonl` | 14 days unless an attempt was promoted; keep promoted attempts permanently.          |
-| Per-attempt artifacts (full)            | `$SESSION_DIR/kernel-agent/`<br>`runs/<session_id>/`<br>`{logs,results,verification}/` | 7–14 days. Cold-archive only if you need full reproducibility.                    |
+| Session manifest                        | `$SESSION_DIR/MB-manifest.json`                                    | Until the session ends; `run --resume` and `final-only` read it.                                         |
+| Session report and breakdown            | `$SESSION_DIR/MB-reports/`<br>`MB-report.json`, `session_breakdown.json` | Permanent. The record downstream dashboards and notebooks read.                                    |
+| Local knowledge root                    | `${KNOWLEDGE_LOCAL_ROOT:-$USER_DATA_PATH/knowledge}` | Permanent: its `multibranch` sub-directory is the local Recipe KB. Backup before cleanup of `USER_DATA_PATH`. |
+| RSI archive                             | `$HYPERLOOM_RSI_ARCHIVE`, else `$USER_DATA_PATH/rsi-archive`       | Permanent: the search trees later sessions learn from.                                                   |
+| Test output                             | `$SESSION_DIR/MB-toolbox/tests/`                                   | 7–14 days. Cold-archive only if you need full reproducibility.                                           |
 
 ### Suggested cron
 
 Use the following cron jobs to automate session backup and cleanup.
 
 ```bash
-# Daily: ship session_breakdown.json + KB to S3
-find "$USER_DATA_PATH" -name session_breakdown.json -mtime -1 \
-  -exec aws s3 cp {} s3://my-bucket/hyperloom/sessions/ \;
+# Daily: ship each session's MB-reports + KB to S3
+find "$USER_DATA_PATH" -mindepth 3 -maxdepth 3 -type d -name MB-reports -mtime -1 \
+  -exec sh -c 'aws s3 sync "$1" "s3://my-bucket/hyperloom/sessions/$(basename "$(dirname "$1")")/"' _ {} \;
 KB_ROOT="${KNOWLEDGE_LOCAL_ROOT:-${USER_DATA_PATH:-$HOME/.cache/hyperloom}/knowledge}"
 aws s3 sync "$KB_ROOT" s3://my-bucket/hyperloom/knowledge/
 
 # Weekly: prune session dirs older than 14 days
-find "$USER_DATA_PATH" -mindepth 2 -maxdepth 2 -type d -name '20??????T??????Z' -mtime +14 -exec rm -rf {} \;
+find "$USER_DATA_PATH" -mindepth 2 -maxdepth 2 -type d -name 'MB-20??????T??????Z-*' -mtime +14 -exec rm -rf {} \;
 ```
 
 ---
 
 ## LLM gateway credential checks
 
-GEAK and forge workers call the configured upstream gateway
-directly using the aliases generated by preflight and the kernel-agent installer.
+The specialists, the judge and KernelForge call the configured upstream
+gateway directly using the aliases generated by preflight and the kernel-agent installer.
 
 Operational checks:
 
@@ -189,49 +182,48 @@ or the split Anthropic/OpenAI credentials.
 
 ---
 
+## Host readiness check
+
+Before a launcher starts a session, `hyperloom check MODEL_PATH` checks the
+host: running or leftover Hyperloom sessions and serving processes, torch/ROCm
+device visibility, GPU VRAM occupancy (it exits non-zero when the kernel lists a
+process with more than 1 GiB on any card; where that cannot be read, when a card
+uses more than 1% of its total capacity and more than 1 GiB), and that the model
+path exists. A non-zero exit must abort the launch.
+
+---
+
 ## Launcher contract
 
-Launchers can rely on these outputs of `hyperloom optimize`. `hyperloom-multibranch` gives the same launch line,
-`--launch-info-file` and exit codes 0 to 3; [what differs](#multi-branch-sessions) is listed below.
+Launchers can rely on these outputs of `hyperloom run`, `hyperloom run --resume`, `hyperloom final-only` and
+`hyperloom conc-sweep`. The guide's
+[Launcher contract](../how-to/run-multibranch.md#launcher-contract) has every key and when it is printed.
 
 ### Exit codes
 
 | Code | Meaning |
 |---|---|
-| 0 | The run finished with a completed outcome |
-| 1 | The run failed or was aborted, including by a signal |
-| 2 | Invalid arguments or a startup check failed (topology, resume, model gate, credentials) |
-| 3 | The session lock is held by another optimizer |
-| 4 | The `--quantize` prelude failed; the run refuses to optimize the unquantized model |
-
-`hyperloom recover` exits 0 on success (including a cleanup confirmation that found nothing to confirm), 1 when the breakdown
-rebuild fails, and 2 on invalid arguments or when a `--confirm-stopped` / `--confirm-scope-gone` confirmation is refused.
+| 0 | The session ran its course, a spent budget included |
+| 1 | The session failed or was stopped, or the environment kept it from starting |
+| 2 | A usage error |
+| 3 | Another process holds the session: a lock file `MB-final-only.lock`, or a process the session recorded that still runs |
 
 ### Launch line
 
-Once the session directory exists, stdout carries one line
+Once the session directory exists, stdout carries the directory on a line of its own, then one line
 
 ```text
-HYPERLOOM_LAUNCH event=launch pid=... session_dir=... session_id=... run_log= manifest=... gpu_type=... framework=... model=...
+HYPERLOOM_LAUNCH event=launch pid=... session_dir=... session_id=... run_log=... manifest=... gpu_type=... framework=... model=...
 ```
 
-with shell-quoted values (`run_log` is empty), and `--launch-info-file PATH` writes the same keys as JSON. A skipped quantization prelude prints a line starting
-with `QUANTIZATION_SKIPPED:`.
-
-### Multi-branch sessions
-
-`hyperloom-multibranch run`, `run --resume`, `final-only` and `conc-sweep` print the same line with the same keys and
-take `--launch-info-file`. What differs from `hyperloom optimize`:
-
-- `manifest` names `MB-manifest.json`, which a new session writes a moment after the line is printed, and `run_log`
-  names the scheduler's log `MB-logs/MB-scheduler.log`; `session_id` is the name of the session directory.
-- Exit code 3 also covers a session that is still running, not only a held lock file.
-- There is no exit code 4: a multi-branch session has no quantization prelude.
+with shell-quoted values, and `--launch-info-file PATH` writes the same keys as JSON. `manifest` names
+`MB-manifest.json`, which a new session writes a moment after the line is printed, `run_log` names the scheduler's
+log `MB-logs/MB-scheduler.log`, and `session_id` is the name of the session directory. The line says where the
+session is, not how it went: read `stop_reason` from `MB-reports/MB-report.json`; a session with no report whose
+`pid` is gone was killed.
 
 `hyperloom enablement` prints the line too, with `manifest` naming the `handover/verdict.json` its run ends with and
 exit code 3 for a held `--out` directory.
-
-See [Launcher contract](../how-to/run-multibranch.md#launcher-contract) in the multi-branch guide.
 
 ---
 
@@ -242,10 +234,13 @@ is JSONL-on-disk + (optional) downstream collectors.
 
 | Signal                         | File / location                                                                  | Format          |
 |--------------------------------|----------------------------------------------------------------------------------|-----------------|
-| Per-tick Coordinator state     | `$SESSION_DIR/state.json`                                                        | JSON, snapshot  |
-| Session breakdown (final)      | `$SESSION_DIR/session_breakdown.json`                                            | JSON, snapshot  |
-| Kernel-opt attempts            | `$SESSION_DIR/kernel-agent/runs/<session_id>/optimization_attempts.jsonl`        | JSONL, append   |
-| Inference server logs          | `$SESSION_DIR/runs/<action>/<task>/server.log`                                  | text            |
+| Scheduler log                  | `$SESSION_DIR/MB-logs/MB-scheduler.log`                                          | text            |
+| Scheduling decisions           | `$SESSION_DIR/MB-scheduling/MB-decisions.jsonl`                                  | JSONL, append   |
+| Judge calls                    | `$SESSION_DIR/MB-scheduling/MB-judge.jsonl`                                      | JSONL, append   |
+| Merge attempts                 | `$SESSION_DIR/MB-integration/MB-merges.jsonl`                                    | JSONL, append   |
+| Session report (final)         | `$SESSION_DIR/MB-reports/MB-report.json`                                         | JSON, snapshot  |
+| Session breakdown (final)      | `$SESSION_DIR/MB-reports/session_breakdown.json`                                 | JSON, snapshot  |
+| Test output, server logs       | `$SESSION_DIR/MB-toolbox/tests/<request_id>/attempt-<n>/`                        | text            |
 
 Recommended pipeline: `vector` / `fluentbit` tailing the JSONL files
 and forwarding to your observability stack of choice (Datadog, Loki,
@@ -258,91 +253,36 @@ ingest it whole on session end.
 
 ### Scenario A: pod was OOM-killed mid-session
 
-1. Locate the affected session directory and verify the PV is intact:
-   `ls "$SESSION_DIR/state.json"`.
-2. Relaunch with `--resume-from`:
+1. Locate the affected session directory, from the launch line or the
+   `--launch-info-file` JSON, and verify the PV is intact:
+   `ls "$SESSION_DIR/MB-manifest.json"`.
+2. Confirm the old session process is gone. A session that ran in a pod
+   that no longer exists records processes of another environment, which
+   do not keep it busy; a lock file `MB-final-only.lock` whose pid is gone
+   is deleted by hand.
+3. Continue the session, which runs EXPLORE again on the integration head,
+   then FINAL and CLOSE:
    ```bash
-   python3 -m hyperloom optimize --resume-from "$SESSION_DIR"
+   hyperloom run --resume "$SESSION_DIR" --extend-hours 2
    ```
-3. Coordinator reads `manifest.json` + `state.json`, re-enters the
-   loop at the last completed action. The current in-flight action
-   (if any) is re-played from scratch.
-There is no automatic supervision or resume. Confirm the old Coordinator is gone
-and inspect the failure before relaunching. SIGHUP follows normal terminal drain;
-`--max-hours` is cooperative and cannot guarantee termination of a frozen
-Coordinator. Historical stop reasons remain readable but do not trigger a restart.
+   Without `--extend-hours` the session has only the time it had left when
+   it stopped. Or finish it now, FINAL and CLOSE alone:
+   ```bash
+   hyperloom final-only "$SESSION_DIR"
+   ```
 
-When the resume is refused: A relaunch in a new pod (or a restarted
-container) is a different execution environment, so it cannot observe whether
-the tasks the lost pod was running have exited. The resume then exits 2 with
-`resume blocked: prior execution exit cannot be established in this
-environment`, lists the blocking tasks, and names the owner scopes recorded in
-the session on an `other owner scopes:` line. An owner scope identifies one
-execution environment: a boot, a PID namespace and a container start. Nothing is
-cleared, and the resume stays refused until the ownership is confirmed.
-
-Once you have verified that the environment named by an owner scope no longer
-exists (its pod, container or machine is gone, so nothing it started can still
-be running), record that once for the whole scope, then relaunch:
-
-```bash
-  python3 -m hyperloom recover --session-dir "$SESSION_DIR" \
-    --confirm-scope-gone "$OWNER_SCOPE" --confirmation-reason "pod OOM-killed; pod deleted"
-  python3 -m hyperloom optimize --resume-from "$SESSION_DIR"
-```
-
-Pass the scope exactly as printed, without the surrounding quotes. The
-confirmation cancels the unfinished tasks recorded under that scope, so the
-resumed run redoes them instead of counting their results; releases their
-execution and GPU ownership records; and appends the confirmation to
-`runtime/pod_history.jsonl` (if that append fails, the confirmation still stands
-and a warning is printed). It does not stop any process and does not resume
-the run. When nothing is recorded under the named scope it changes no task or
-lease record, reports `cancelled_tasks=0 released_leases=0` and exits 0; check
-those counts. It is refused, with exit code 2 and no task or lease record
-changed, when:
-
-* the named scope is the current environment's, or the current environment's
-  scope cannot be read;
-* an execution lease held by any other scope has not yet expired (another
-  environment may still be writing the session);
-* a task under the named scope also holds a lease recorded under a different
-  scope;
-* the session lock is held (an optimizer is still running on the session), or
-  POSIX session locking is unavailable;
-* `--confirmation-reason` is missing or empty, or the option is combined with
-  `--confirm-stopped` or `--force`.
-
-If the relaunch is still refused after the scope confirmation for tasks that
-name no owner scope, confirm each of them with `--confirm-stopped TASK_ID`, then
-relaunch. Such a task holds no ownership record under any owner scope, so
-`--confirm-scope-gone` releases nothing for it; a CLOSE-phase step, for example,
-runs without a lane and so is recorded without one. The refusal names owner
-scopes only on its `other owner scopes:` line, not per task, so let
-`--confirm-stopped` check: it refuses, with exit code 2 and nothing changed, a
-task recorded under a nonempty owner scope. It confirms one task at a time,
-after you have verified that task's whole process tree and any remote workers
-have stopped.
-
-To rebuild only the `session_breakdown` and the artifact package for a run
-that exited abnormally — without re-running the optimization loop — use the
-dedicated subcommand instead of `--resume-from`:
-
-```bash
-  python3 -m hyperloom recover --session-dir "$SESSION_DIR" [--force]
-```
-
-`recover` reads only the local session directory. `--force` re-runs even when
-the session already looks complete (`close_sequence_done` in `state.json` and a
-`session_breakdown.json` on disk).
-`--resume-from` = keep optimizing; `recover` = rebuild the breakdown artifact,
-or, with `--confirm-scope-gone` / `--confirm-stopped`, record a cleanup
-confirmation that lets a refused resume proceed.
+There is no automatic supervision or resume. Inspect the failure before
+relaunching. A resume is refused (exit 2, nothing changed) when the session
+already chose in FINAL, failed in PRELUDE or was written by another release;
+the refusals and what a resume continues are under
+[Resuming a stopped session](../how-to/run-multibranch.md#resuming-a-stopped-session).
+A session whose `MB-reports/MB-report.json` exists has closed: nothing is left
+to recover.
 
 ### Scenario B: PV lost or corrupted
 
-1. The session is unrecoverable. Restart from scratch with a fresh
-   `--model …` invocation.
+1. The session is unrecoverable. Start a new one with
+   `hyperloom run --model …`.
 2. KB is unaffected if `KNOWLEDGE_LOCAL_ROOT` lives on a different
    volume (recommended). The next run gets the same local recipe store.
 
@@ -362,8 +302,8 @@ confirmation that lets a refused resume proceed.
    KB_ROOT="${KNOWLEDGE_LOCAL_ROOT:-${USER_DATA_PATH:-$HOME/.cache/hyperloom}/knowledge}"
    mv "$KB_ROOT" "$KB_ROOT.corrupt.$(date -u +%Y%m%dT%H%M%SZ)"
    ```
-2. Restart the optimizer with the same `KNOWLEDGE_LOCAL_ROOT` (or default). The
-   local store is recreated lazily on first write.
+2. Start the next session with the same `KNOWLEDGE_LOCAL_ROOT` (or default),
+   which makes the local Recipe KB's directory again when it starts.
 
 ---
 
@@ -391,7 +331,7 @@ Before going to production with self-hosted Hyperloom, ensure:
 - `OPENAI_API_KEY` rotation runbook (key is long-lived; rotation
   requires only re-export + `install.sh` re-run).
 - LLM gateway credential and endpoint check in the session startup probe.
-- Daily ship of `session_breakdown.json` to long-term storage.
+- Daily ship of `MB-reports/` to long-term storage.
 - Weekly prune of `USER_DATA_PATH` for completed sessions
   > 14 days old.
-- Pager rotation for "Coordinator process exit code ≠ 0".
+- Pager rotation for "session exit code ≠ 0".

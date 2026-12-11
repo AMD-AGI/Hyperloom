@@ -47,7 +47,7 @@ from hyperloom.measure.runner.native.knob_sweep import (
 )
 from hyperloom.measure.runner.native.session import NativeBuildSession
 from hyperloom.measure.runner.native.session_builds import SessionNativeBuilds
-from hyperloom.rounds.cancel_channel import CancelScope, current_cancel_scope
+from hyperloom.common.deadline import CancelScope, current_cancel_scope
 from hyperloom.sandbox.socket import SandboxUnavailable
 from hyperloom_multibranch.contracts.blackboard.vocab import LeaseKind
 from hyperloom_multibranch.contracts.toolbox import LeaseCharge, RequestRejected

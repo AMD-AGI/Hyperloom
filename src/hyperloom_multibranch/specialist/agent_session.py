@@ -66,7 +66,7 @@ from typing import Protocol
 from hyperloom_common.fs_utils import read_text_nofollow, write_text_nofollow
 from hyperloom_common.shared_storage import make_shared_dirs
 from hyperloom.contracts.measurement import Purpose, TestKind, Validity
-from hyperloom.orchestrator.specialists.agent_runner import (
+from hyperloom.agent_runtime.agent_runner import (
     STATE_LOST,
     AgentEnded,
     AgentHandle,
@@ -79,7 +79,7 @@ from hyperloom.orchestrator.specialists.agent_runner import (
     LocalAgentRunner,
     McpEndpoint,
 )
-from hyperloom.orchestrator.specialists.reap_watch import PROCESS_LOG_NAME
+from hyperloom.agent_runtime.reap_watch import PROCESS_LOG_NAME
 from hyperloom_multibranch.contracts.branch_log import BranchLogEntry, BranchLogType
 from hyperloom_multibranch.contracts.llm_prices import TokenCounts
 from hyperloom_multibranch.contracts.blackboard.interfaces import (

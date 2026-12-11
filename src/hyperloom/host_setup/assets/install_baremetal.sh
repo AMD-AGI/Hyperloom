@@ -488,8 +488,6 @@ detect_gpu_label() {
   echo "${name:-unnamed GPU}${gfx:+ (${gfx})}"
 }
 
-DETECTED_GPU="unknown"
-
 base_preflight() {
   local rc=0
   log "Phase 1: base preflight"
@@ -506,11 +504,12 @@ base_preflight() {
     warn "ROCm: neither rocm-smi nor amd-smi found. ${IMAGE_HINT}"; rc=1
   fi
 
-  DETECTED_GPU="$(detect_gpu_label)"
-  if [ "$DETECTED_GPU" = "unknown" ]; then
+  local gpu
+  gpu="$(detect_gpu_label)"
+  if [ "$gpu" = "unknown" ]; then
     warn "GPU: not described by amd-smi"
   else
-    log "GPU: ${DETECTED_GPU}"
+    log "GPU: ${gpu}"
   fi
 
   local py
@@ -2661,44 +2660,6 @@ write_runtime_dotenv() {
   log "updated ${DOTENV} with bare-metal runtime env"
 }
 
-print_next_steps() {
-  local framework_hint run_skill
-  # A wheel installs the skill into the agents' skill dirs; a source checkout keeps it in src/.
-  run_skill=".cursor/skills/hyperloom-run/SKILL.md"
-  [ -f "${REPO_ROOT}/src/hyperloom/skills/hyperloom-run/SKILL.md" ] && run_skill="src/hyperloom/skills/hyperloom-run/SKILL.md"
-  framework_hint="$INSTALL_FRAMEWORK"
-  if [ "$framework_hint" = "none" ]; then
-    # Nothing was installed, so the prompt must name the engine this host
-    # actually has. Falling back to a hardcoded sglang sent atom-only hosts
-    # down a framework that is not present.
-    framework_hint="$(resolve_installed_framework)"
-    [ -n "$framework_hint" ] || framework_hint="<none detected — install or pick one>"
-  fi
-  cat <<EOF
-
-[install-baremetal] install complete.
-
-Open this folder in Cursor as the workspace:
-  ${REPO_ROOT}
-
-Then paste this into Cursor Chat and fill in your workload:
-
-Use the hyperloom-run skill (@${run_skill}) to run this workload:
-- Model: /path/to/your/model
-- Framework: ${framework_hint}
-- GPU: ${DETECTED_GPU}
-- TP: 1
-- CONC: 64
-- ISL: 1024
-- OSL: 1024
-- Budget: 24 hours
-
-Requirements:
-1. Report the session directory, log path, PID, and initial health check result.
-2. When the session ends, report its stop reason and final selection.
-EOF
-}
-
 main() {
   # Asked before any write below, which replaces .env with a file of this account's.
   DOTENV_NOT_PRIVATE="$(runtime_env_dotenv_not_private "$DOTENV")"
@@ -2762,7 +2723,6 @@ main() {
 
   if [ "$SKIP_BASE_CHECK" -eq 1 ]; then
     warn "skipping Phase 1 base preflight (--skip-base-check)"
-    DETECTED_GPU="$(detect_gpu_label)"
   else
     base_preflight
   fi
@@ -2780,7 +2740,7 @@ main() {
   if [ "$DRY_RUN" -eq 1 ]; then log "done (dry-run: no changes made)"; return 0; fi
   if [ "$CHECK_ONLY" -eq 1 ]; then log "done (check-only: verification pass complete)"; return 0; fi
 
-  print_next_steps
+  log "install complete"
 }
 
 main "$@"

@@ -45,7 +45,7 @@ from inference_suite.contracts import (
     Telemetry,
 )
 
-from ..cancel_channel import cancel_scope_listener
+from hyperloom.common.deadline import cancel_scope_listener
 from ..accuracy_gate import ACCURACY_DIR
 from ..workload.agentx_checkpoint import AgentxCheckpoint, SuiteRoundCheckpoint
 from ..benchmark_interpreter import resolve_probe_python

@@ -16,7 +16,7 @@ from hyperloom.common.deadline import Deadline
 from hyperloom_common.llm.llm_attribution import current_action_scope
 from hyperloom_common.proctree import TERM_GRACE_SEC
 from hyperloom.inference_optimizer.session.optimization_journal import Verdict
-from hyperloom.rounds.cancel_channel import CancelScope, use_cancel_scope
+from hyperloom.common.deadline import CancelScope, use_cancel_scope
 from hyperloom.rounds.subprocess_kill import (
     COOPERATIVE_REAP_BUDGET_SEC,
     STOP_GATE_POLL_SECONDS,

@@ -143,4 +143,4 @@ starts. A profile round adds the profiler layer to the round's launch, preservin
 capture window once the replay reaches measurement. InferenceSuite owns the profiler
 flags and the capture and flush; the trace digest reads each window's trace.
 Profile reports are diagnostic only and cannot supply KEEP evidence.
-See [Optimize an AgentX workload](../../how-to/optimize.md#optimize-an-agentx-workload).
+See [An AgentX session](../../how-to/run-multibranch.md#an-agentx-session).
