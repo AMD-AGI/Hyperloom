@@ -97,6 +97,11 @@ the session configure with them after the runner's own arguments. CMake takes th
 argument that repeats one of the runner's `-D` names overrides it. An argument CMake rejects fails the base build
 when the session starts.
 
+`build_setup` writes `build.env` from its own command line alone. Repeat every `--cmake-arg` on each run, including
+the one after the checkout's `HEAD` moves: a run without them leaves the variable out, and the next session builds
+with the runner's arguments only. A shell that sourced the earlier `build.env` still exports the old value after
+sourcing the new one; `unset HYPERLOOM_BUILD_CMAKE_ARGS` there, or start a new shell.
+
 The compile and the measured server each run in a sandbox that shows the system roots (`/usr`, `/opt`, ...) and
 little else. Install the dependency's prefix, and any directory the server reads at run time, under one of them,
 readable by every user, at the same path on every host that builds or measures. hip-ep's own build installs into
