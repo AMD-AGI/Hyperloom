@@ -84,7 +84,9 @@ REBOOKS = 2
 WINDOW_OVERRUN = 1.5
 #: A convergence run's startup, and how much slower its steps are than the throughput run's (real routing, real data).
 CONVERGENCE_STARTUP_SECONDS = 600
-CONVERGENCE_LOSS_FACTOR = 1.5
+#: Measured on GPT-OSS-120B FP8 at 8 MI355X nodes: a loss run's step (real routing, full recompute) took 2.3 times the
+#: throughput run's.
+CONVERGENCE_LOSS_FACTOR = 2.5
 #: A target window's run may take this many times its expected length before it is ended as hung.
 TARGET_RUN_TIMEOUT = 3
 

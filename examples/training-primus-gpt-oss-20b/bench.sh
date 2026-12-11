@@ -314,7 +314,10 @@ TRAINED=0
   --train_iters "$ITERS" "${MODE_ARGS[@]}" "$@" &
 RUN=$!
 STALL=${HL_STALL_SECONDS:-1200}
-while kill -0 "$RUN" 2>/dev/null; do
+# Only the node that logs the iterations can tell a hung run from a quiet one: the last (the only one, on one node).
+# Its ranks' abort ends the others' through their collectives.
+if [ "${NNODES:-1}" -gt 1 ] && [ "${NODE_RANK:-0}" -ne $((NNODES - 1)) ]; then STALL=; fi
+while [ -n "$STALL" ] && kill -0 "$RUN" 2>/dev/null; do
   sleep 30
   [ -f "$OUT/train.log" ] || continue
   SILENT=$(( $(date +%s) - $(stat -c %Y "$OUT/train.log") ))
