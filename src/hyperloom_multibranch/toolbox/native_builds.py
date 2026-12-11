@@ -22,6 +22,9 @@ reads. So it also needs:
 - ``HYPERLOOM_BUILDER_IMAGE`` (the active image when unset): the digest of the image the build runs in;
 - ``HYPERLOOM_BUILD_SGLANG_REF`` (unset when the image names its own): the image's sglang commit, a full commit id, for
   an image that names none (``build_setup --sglang-ref`` records it);
+- ``HYPERLOOM_BUILD_CMAKE_ARGS`` (none when unset): arguments, shell-quoted, that llama.cpp's CMake configure step is
+  given after the runner's own, so one that repeats a ``-D`` name overrides the runner's value (``build_setup
+  --cmake-arg`` records them); they are part of the build's key;
 - ``HYPERLOOM_BUILD_CPUS`` (any when unset): the CPUs every compile is pinned to, kept apart from the ones the measured
   servers run on (:func:`~hyperloom.measure.runner.native.isolated.build_cpus`).
 
@@ -39,6 +42,7 @@ and the trust file are registered as the app's private paths
 from __future__ import annotations
 
 import os
+import shlex
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -74,6 +78,7 @@ from hyperloom_multibranch.toolbox.store_builds import StoreBuildDriver
 from hyperloom_multibranch.toolbox.toolbox import AcceptanceSetup
 
 __all__ = [
+    "BUILD_CMAKE_ARGS_ENV",
     "BUILD_GFX_ENV",
     "BUILD_IMAGE_ROOT_ENV",
     "BUILD_SIGNING_KEY_ENV",
@@ -93,6 +98,7 @@ BUILD_SOURCES_ENV = "HYPERLOOM_BUILD_SOURCES"
 BUILD_IMAGE_ROOT_ENV = "HYPERLOOM_BUILD_IMAGE_ROOT"
 BUILD_GFX_ENV = "HYPERLOOM_BUILD_GFX"
 BUILDER_IMAGE_ENV = "HYPERLOOM_BUILDER_IMAGE"
+BUILD_CMAKE_ARGS_ENV = "HYPERLOOM_BUILD_CMAKE_ARGS"
 _DEFAULT_PYTHON = "python3"
 
 
@@ -140,6 +146,13 @@ def named_commits(environ: Mapping[str, str]) -> dict[str, str]:
     return {**named, **pinned}
 
 
+def _cmake_args(environ: Mapping[str, str]) -> list[str]:
+    try:
+        return shlex.split(environ.get(BUILD_CMAKE_ARGS_ENV, ""))
+    except ValueError as exc:
+        raise BuildStoreConfigError(f"{BUILD_CMAKE_ARGS_ENV}: {exc}") from None
+
+
 def _signer(path: Path) -> Signer:
     """The service's key, from a file only this user can read: a key the compile could read is a key it could forge
     records with.
@@ -167,8 +180,8 @@ def native_builds(
 
     Raises:
         BuildStoreConfigError: The store is half configured, its trust or signing key cannot be read, a variable the
-            service needs is not set, the sglang commit it names is not a full commit id, or the build CPUs it names are
-            not a CPU list.
+            service needs is not set, the sglang commit it names is not a full commit id, the build CPUs it names are
+            not a CPU list, or the CMake arguments it names are not shell words.
     """
     store = store_from_environment(environ)
     if store is None:
@@ -189,7 +202,7 @@ def native_builds(
     confinement.PRIVATE_PATHS.add(shared[1], "the native build store's trust file")
     preflight = PreflightSite(*shared, key, sources, image_root, machine.python, named_commits(environ))
     commits = {up.component: up.ref for up in build_preflight(preflight)}
-    recipes = native_recipes()
+    recipes = native_recipes(_cmake_args(environ))
     site = NativeSite(machine, recipes, sources, image_root, commits, build_cpus(environ))
     session = open_session(store, signer, site, blobs, isolation)
     built = {**recipes, AITER_COMPONENT: aiter_module_recipe()}

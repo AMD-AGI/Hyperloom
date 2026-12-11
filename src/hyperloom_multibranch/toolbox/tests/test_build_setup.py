@@ -340,12 +340,13 @@ def test_a_pinned_checkout_is_set_up_as_a_worktree_at_its_head_the_toolbox_build
     tmp_path: Path, bare_image: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """llama.cpp is no image's: its commit is the HEAD of the framework checkout the sessions name, and its checkout
-    under the sources is a detached worktree of it, in the directory named by that full commit."""
+    under the sources is a detached worktree of it, in the directory named by that full commit. The CMake arguments
+    given are the ones the toolbox's llama.cpp recipe configures with, word for word."""
     head = git_repo(tmp_path / "llama.cpp", _LLAMA)
     _open_to_nobody(tmp_path, monkeypatch, tmp_path / "llama.cpp", bare_image)
     root = tmp_path / "root"
     argv = [str(root), "--image-root", str(bare_image), "--gfx", "gfx1100", "--python", "python3"]
-    argv += ["--framework-repo", str(tmp_path / "llama.cpp")]
+    argv += ["--framework-repo", str(tmp_path / "llama.cpp"), "--cmake-arg=-DGGML_X=ON", "--cmake-arg=-DX_DIR=/opt/a b"]
 
     assert (main(argv), capsys.readouterr().err) == (0, "")
 
@@ -359,7 +360,9 @@ def test_a_pinned_checkout_is_set_up_as_a_worktree_at_its_head_the_toolbox_build
         environ, LocalBlobStore(tmp_path / "blobs"), "sha256:" + "a" * 64, isolation=lambda: Unisolated("a stand-in")
     )
     assert native is not None and native.session.planner.site.commits == {"llamacpp": head}
-    assert native.session.planner.base("llamacpp").inputs.recipe_version == f"llamacpp/3+{head}"
+    recipe = native.session.planner.site.recipes["llamacpp"]
+    assert recipe.configure_args == ("-DGGML_X=ON", "-DX_DIR=/opt/a b")
+    assert native.session.planner.base("llamacpp").inputs.recipe_version == recipe.build_version(head)
 
     assert main(argv) == 0
     assert f"llamacpp checkout of {head}: kept" in capsys.readouterr().out

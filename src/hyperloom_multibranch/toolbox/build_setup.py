@@ -6,7 +6,8 @@
 Run it once on the host, as the user the toolbox runs as (root: the compile runs as user 65534 through ``setpriv``)::
 
     python -m hyperloom_multibranch.toolbox.build_setup ROOT --image-root /opt/venv/lib/python3.10/site-packages \\
-        --gfx gfx950 [--builder-image sha256:...] [--sglang-ref COMMIT] [--sglang-repo DIR_OR_URL]
+        --gfx gfx950 [--builder-image sha256:...] [--sglang-ref COMMIT] [--sglang-repo DIR_OR_URL] \\
+        [--cmake-arg=-DNAME=VALUE ...]
 
 Under ``ROOT`` (on storage the runners share) it makes the build store ``store/``, the service's signing key
 ``signing.pem`` (Ed25519, mode 0600, this user's; an existing one is kept, never replaced), the trust file
@@ -18,7 +19,9 @@ built from the checkout the operator pinned, such as ``llamacpp``, as a detached
 ``build.env``, the ``HYPERLOOM_BUILD_*`` variables. ``--sglang-ref`` may be a full commit id, or a tag, branch or short
 id the local checkout ``--sglang-repo`` (or the image's) resolves; anything else is refused before anything is made. The
 commit of an override is recorded in ``build.env`` (``HYPERLOOM_BUILD_SGLANG_REF``), where the toolbox's check reads it
-for an image that names no commit of its own. It then reports what the toolbox's check at start would refuse: a checkout
+for an image that names no commit of its own. Each ``--cmake-arg=ARG`` is recorded there too
+(``HYPERLOOM_BUILD_CMAKE_ARGS``): llama.cpp's CMake configure step is given them after the runner's own arguments, so
+one that repeats a ``-D`` name overrides the runner's value. It then reports what the toolbox's check at start would refuse: a checkout
 of a commit other than the image's, every path user 65534 cannot reach and every one another user (such as the
 specialists') could change, and exits 1 if there is one (or the existing key, trust file or checkout is not usable).
 Running it again changes nothing that is in place.
@@ -68,6 +71,7 @@ from hyperloom_multibranch.toolbox.build_preflight import (
     tamper_problems,
 )
 from hyperloom_multibranch.toolbox.native_builds import (
+    BUILD_CMAKE_ARGS_ENV,
     BUILD_GFX_ENV,
     BUILD_IMAGE_ROOT_ENV,
     BUILD_SIGNING_KEY_ENV,
@@ -112,6 +116,8 @@ class BuildSetup:
     image_checkouts: Mapping[str, Path] = field(default_factory=lambda: MappingProxyType(IMAGE_CHECKOUTS))
     #: The framework checkout the sessions name (``FRAMEWORK_REPO_PATH``), whose ``HEAD`` a pinned component builds.
     framework_repo: Path | None = None
+    #: The operator's arguments of llama.cpp's CMake configure step, given after the runner's own.
+    cmake_args: tuple[str, ...] = ()
 
 
 def _directory(path: Path) -> Path:
@@ -276,6 +282,8 @@ def _environment(setup: BuildSetup, clones: Sequence[_Clone]) -> dict[str, str]:
     overridden = [clone.ref for clone in clones if clone.component == IMAGE_COMPONENT]
     if overridden and (setup.sglang_ref or setup.sglang_repo):
         variables[COMMIT_ENV] = overridden[0]
+    if setup.cmake_args:
+        variables[BUILD_CMAKE_ARGS_ENV] = shlex.join(setup.cmake_args)
     return variables
 
 
@@ -359,6 +367,14 @@ def _parser() -> argparse.ArgumentParser:
         default=os.environ.get(GENERIC_FRAMEWORK_ROOT_ENV) or None,
         help=f"the framework checkout the sessions name (default: ${GENERIC_FRAMEWORK_ROOT_ENV})",
     )
+    parser.add_argument(
+        "--cmake-arg",
+        action="append",
+        default=[],
+        metavar="ARG",
+        help="an argument llama.cpp's CMake configure step is given after the runner's own, which it overrides where "
+        "it repeats a -D name; repeatable, and written --cmake-arg=-DNAME=VALUE (with '=', as ARG starts with '-')",
+    )
     return parser
 
 
@@ -373,6 +389,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         sglang_ref=args.sglang_ref,
         sglang_repo=args.sglang_repo,
         framework_repo=args.framework_repo,
+        cmake_args=tuple(args.cmake_arg),
     )
     try:
         for line in set_up(setup):
