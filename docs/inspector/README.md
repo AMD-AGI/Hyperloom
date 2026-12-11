@@ -119,8 +119,8 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
   or `withdrawn`; the times it was requested, measured, judged or withdrawn; and its validity and failure reason once
   measured.
 - **Summary**: the phase the decision log last records the session entering (`prelude`, `explore`, `final`, `resume`,
-  `close`), the
-  baseline, the committed commits, and the spend: LLM dollars, GPU hours of the tests and card hours held outside them.
+  `close`), the baseline, the committed commits, and the spend: LLM dollars, GPU hours of the tests and card hours held
+  outside them.
 - **Claims** in force, in the live view.
 - **Decisions**: the scheduler's decision log, streamed as it grows: phases, branches opened, forked, stopped or
   re-sized, judge calls, merges, the final choice and the session stop, each with its reason.
