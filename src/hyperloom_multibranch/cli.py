@@ -135,7 +135,8 @@ another run over it holds its lock file.
 the deadline moved by the time it was down and by those N hours. It logs the deadline it resumes up to, with a warning when that leaves
 EXPLORE no time. It is refused, holds the lock and archives as ``final-only`` does, and is refused too as
 :func:`resumable_run` says. Either, and ``conc-sweep SESSION_DIR``, is refused, exit 1, before it tests anything, when
-the image pinned now is not the one the session's root was committed on.
+the image pinned now is not the one the session's root was committed on, or when a session of the operator's own
+checkout lacks the snapshot of it it took as it started.
 
 ``enablement`` runs no session: it takes ``run``'s workload and base launch options, ``--max-hours`` and ``--out DIR``,
 tries the combo's baseline on this machine's cards, repairs it one round at a time when it does not pass
@@ -152,6 +153,7 @@ import contextlib
 import io
 import logging
 import os
+import shutil
 import sys
 from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, replace
@@ -241,7 +243,12 @@ from hyperloom_multibranch.scheduling.resumption import (
     resumable_run,
     resume_deadline,
 )
-from hyperloom_multibranch.scheduling.session_image import pin_local_image, record_stack
+from hyperloom_multibranch.scheduling.session_image import (
+    hold_user_tree,
+    pin_local_image,
+    record_stack,
+    take_user_tree,
+)
 from hyperloom_multibranch.scheduling.session_environment import (
     EnvironmentIncomplete,
     hosted_runner_cache,
@@ -762,11 +769,31 @@ def _announce_new(
     announce: SessionAnnouncer, pinned: PinnedImage | None, layout: SessionLayout, workload: Workload
 ) -> None:
     """``announce`` a new session, once the stack a session measured on this machine's cards runs on is recorded in
-    it."""
+    it: for the operator's own checkout, a stack pinned only now, on the snapshot of the checkout taken first. A new
+    session whose snapshot or pin fails leaves no directory behind."""
 
+    if workload.operator is not None:
+        try:
+            take_user_tree(layout, workload.operator, workload.framework)
+            pinned = pin_local_image(workload.framework, None)
+        except BaseException:
+            shutil.rmtree(layout.root, ignore_errors=True)
+            raise
     if pinned is not None:
         record_stack(layout, pinned)
     announce(layout, workload)
+
+
+def _local_image(workload: Workload, taken_up: SessionLayout | None) -> PinnedImage | None:
+    """The image a session measured on this machine's cards runs on, pinned now (``taken_up`` is the session taken up
+    again, ``None`` for a new one); ``None`` for a new session of the operator's own checkout, whose stack is pinned
+    once its snapshot is taken (:func:`_announce_new`). One taken up again first names the snapshot it took."""
+
+    if workload.operator is not None:
+        if taken_up is None:
+            return None
+        hold_user_tree(taken_up.toolbox)
+    return pin_local_image(workload.framework, taken_up)
 
 
 def _enablement(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
@@ -848,7 +875,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         taken_up = swept if persisted is None else persisted.layout
         if grant is None:
-            pinned = pin_local_image(settings.workload.framework, taken_up)
+            pinned = _local_image(settings.workload, taken_up)
             name_local_storage(os.environ, workspace_root(), taken_up)
         if swept is not None:
             ready = ready_session(settings.workload, load_peers, recipe_kb=_swept_recipe_kb)

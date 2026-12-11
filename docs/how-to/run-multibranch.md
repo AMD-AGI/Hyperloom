@@ -291,12 +291,15 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   each),
   `--agentx-duration-sec` (the trace window each test replays, the harness's default when not given) and
   `--agentx-objective` for `agentx` only; `--kernel-optimizer`;
-  `--xdit-model-name` (the model's Hugging Face id, e.g. `black-forest-labs/FLUX.2-dev`) for `scriptable` only, which
-  it requires. A `scriptable` workload runs `--framework xdit`'s shipped `xdit.sh`, graded on images per second with
-  its image-quality gate against the BF16 reference image the baseline makes as the accuracy check; it needs
-  `--framework xdit` given, takes `--conc 1` and refuses `--isl`/`--osl`, `--reference-script`, `--conc-sweep-concs`
-  and `--autonomous-agent`;
-  `--max-latency-ms N` for `scriptable` only, a ceiling on the mean end-to-end latency of every test: a test
+  `--xdit-model-name` (the model's Hugging Face id, e.g. `black-forest-labs/FLUX.2-dev`) for a `scriptable` workload
+  of `--framework xdit` only, which it requires; `--framework custom` refuses it.
+  A `scriptable` workload runs a script: `--framework xdit`'s shipped `xdit.sh`, graded on images per second with
+  its image-quality gate against the BF16 reference image the baseline makes as the accuracy check, or, with
+  `--framework custom`, the operator's own script on the operator's own checkout (see
+  [Optimize your own workload](optimize-custom-workload.md)); it needs one of the two given as `--framework`, takes
+  `--conc 1` and refuses `--isl`/`--osl`, `--reference-script`, `--conc-sweep-concs` and `--autonomous-agent`;
+  `--max-latency-ms N` for `scriptable` only (`xdit` or `custom`), a ceiling on the mean end-to-end latency of every
+  test: a test
   whose mean end-to-end latency (the `mean_e2el_ms` its script writes) is over N ms, or that reports none, is refused
   (`latency_budget_exceeded`, `latency_unmeasured`) whatever it gains, and root tests over it fail PRELUDE with
   `baseline_over_latency_budget`. Each measurement is held to the cap, so set it with headroom above the baseline's
@@ -304,6 +307,18 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   `--boot-budget-sec` (see **Boot budget** below);
   `--inferencex-commit SHA` to resolve the session's base launch from InferenceX at that commit instead of `main`
   (see [Base launch](../reference/inference-suite.md#base-launch)).
+- **`--framework custom`:** three more options, each refused for any other framework; the session runs only on this
+  machine's cards (`--measurement hosted` refuses it).
+  - `--framework-path DIR` (required): the checkout to optimize, snapshotted once at start; every test, the baseline
+    included, runs its own copy of the snapshot. Refused at start: a directory that is not the top of a git checkout
+    with a remote, changes to its tracked files, the session directory, `--benchmark-scripts-dir` or a Python
+    environment (the session's own, or the first `python` on `PATH`) inside it, and untracked build artifacts over
+    8 GiB.
+  - `--benchmark-scripts-dir DIR` (required): the directory holding the script, `custom_<gpu-type>.sh`, else its only
+    `.sh`. Refused at start: a directory holding neither.
+  - `--extra-env NAME=VALUE` (repeatable): a variable every test gives the script, kept as given. Refused at start: a
+    name the round, the measurement or these options set, one that reads as an acceptance threshold or a credential,
+    and a path inside the checkout the snapshot does not hold, or one no confined test can read.
 - **GPU type and card:** `--gpu-type` is the label the session files its results under (recipes and the Recipe KB),
   in any case; any name is accepted. Not given, it is the label of this machine's cards (`mi355x` for an AMD Instinct
   MI355X), and a machine whose cards cannot be described is a usage error asking for it; `--measurement hosted` must

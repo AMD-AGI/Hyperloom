@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 
 """A change checked on the CPU before a test is paid for: the files it writes compile, and its package imports with
-the change laid over the installed one.
+the change laid over the installed one. A framework run from the operator's own checkout has no package to import: its
+change is only compiled (:func:`compile_change`).
 
 The import runs in a fresh interpreter that finds a mirror of the installed package first: every file links to the
 installed one, the files the change writes are copies from the worktree, and the files it deletes are absent, so the
@@ -33,15 +34,15 @@ class CheckFailed(Exception):
     """The change does not compile, or its package does not import with it."""
 
 
+def compile_change(worktree: BranchWorktree, component: str) -> int:
+    """Compile the Python files the worktree's change to ``component`` writes; returns how many compiled."""
+    return _compile_written(worktree.path, worktree.changed(component))
+
+
 def check_change(worktree: BranchWorktree, component: str, layout: ComponentLayout, package: PackageBase) -> int:
     """Check the worktree's change to ``component``; returns how many Python files compiled."""
     changes = worktree.changed(component)
-    written = [path for path in changes.written if path.endswith(".py")]
-    for path in written:
-        try:
-            compile((worktree.path / path).read_bytes(), path, "exec")
-        except (SyntaxError, ValueError) as error:
-            raise CheckFailed(f"{path} does not compile: {error}") from error
+    compiled = _compile_written(worktree.path, changes)
     with tempfile.TemporaryDirectory(prefix="mb-check-") as scratch:
         _mirror(package.path, Path(scratch) / layout.import_name, worktree.path, layout.upstream_prefix, changes)
         try:
@@ -57,6 +58,16 @@ def check_change(worktree: BranchWorktree, component: str, layout: ComponentLayo
     if done.returncode != 0:
         output = (done.stdout + done.stderr).decode(errors="replace")[-OUTPUT_CHARS:]
         raise CheckFailed(f"import {layout.import_name} failed with the change:\n{output}")
+    return compiled
+
+
+def _compile_written(root: Path, changes: Changes) -> int:
+    written = [path for path in changes.written if path.endswith(".py")]
+    for path in written:
+        try:
+            compile((root / path).read_bytes(), path, "exec")
+        except (SyntaxError, ValueError) as error:
+            raise CheckFailed(f"{path} does not compile: {error}") from error
     return len(written)
 
 
@@ -100,4 +111,4 @@ def _link(source: Path, destination: Path) -> None:
         shutil.copy2(source, destination)
 
 
-__all__ = ["IMPORT_TIMEOUT_S", "OUTPUT_CHARS", "CheckFailed", "check_change"]
+__all__ = ["IMPORT_TIMEOUT_S", "OUTPUT_CHARS", "CheckFailed", "check_change", "compile_change"]

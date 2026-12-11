@@ -18,11 +18,11 @@ from typing import Any, TypeVar
 
 from hyperloom.contracts.recipe import ComponentChange, RecipeDelta
 from hyperloom.hosted.mcp_server import CallContext, InvalidParamsError, McpServer, ToolError
-from hyperloom.common.outside_facts.component_layout import CHECKOUT_BASE
+from hyperloom.common.outside_facts.component_layout import CHECKOUT_BASE, TREE_BASE
 from hyperloom.measure.compile import COMPONENT_LAYOUTS, UnsupportedComponentError, locate_source
 from hyperloom_multibranch.contracts.repo import ExperimentRepo
 from hyperloom_multibranch.contracts.toolbox import SCOPE_SPECIALIST
-from hyperloom_multibranch.specialist.precheck import CheckFailed, check_change
+from hyperloom_multibranch.specialist.precheck import CheckFailed, check_change, compile_change
 from hyperloom_multibranch.specialist.worktree import BranchWorktree, component_upstream
 
 _T = TypeVar("_T")
@@ -124,15 +124,17 @@ def _check(worktrees: WorktreeFor) -> Callable[[dict[str, Any], CallContext], An
     async def handle(arguments: dict[str, Any], ctx: CallContext) -> dict[str, Any]:
         component = arguments["component"]
         worktree = worktrees(ctx.principal.branch)
-        layout = COMPONENT_LAYOUTS.get(component)
-        if layout is None or not worktree.holds(component):
-            raise InvalidParamsError(f"your worktree holds no source of {component}")
+        _require_held(worktree, component)
+        layout = COMPONENT_LAYOUTS[component]
         if layout.spec.source_base == CHECKOUT_BASE:
             raise ToolError(
                 f"{component} is compiled from its checkout, not imported: submit_test builds your change before the "
                 "test, and a change that does not compile ends the test as compile_error with the compiler's lines"
             )
         try:
+            if layout.spec.source_base == TREE_BASE:
+                compiled = await asyncio.to_thread(_holding, worktree, lambda: compile_change(worktree, component))
+                return {"component": component, "compiled": compiled}
             package = locate_source(layout)
             compiled = await asyncio.to_thread(
                 _holding, worktree, lambda: check_change(worktree, component, layout, package)
@@ -144,12 +146,18 @@ def _check(worktrees: WorktreeFor) -> Callable[[dict[str, Any], CallContext], An
     return handle
 
 
+def _require_held(worktree: BranchWorktree, component: str) -> None:
+    """Refuse a component ``worktree`` holds no source of, naming those it holds."""
+    if not worktree.holds(component):
+        held = [name for name in COMPONENT_LAYOUTS if worktree.holds(name)]
+        raise InvalidParamsError(f"your worktree holds no source of {component}; it holds {', '.join(held) or 'none'}")
+
+
 def _patch(repo: ExperimentRepo, worktrees: WorktreeFor) -> Callable[[dict[str, Any], CallContext], Any]:
     async def handle(arguments: dict[str, Any], ctx: CallContext) -> dict[str, Any]:
         branch, component = ctx.principal.branch, arguments["component"]
         worktree = worktrees(branch)
-        if not worktree.holds(component):
-            raise InvalidParamsError(f"your worktree holds no source of {component}")
+        _require_held(worktree, component)
         head = await repo.head(branch)
         read = await asyncio.to_thread(_holding, worktree, lambda: _Change(worktree.head(), worktree.diff(component)))
         if read.head != head:

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from hyperloom_common.coerce import to_int
+from hyperloom_common.fs_utils import VENV_MARKER
 from hyperloom_common.gpu_card import session_gfx
 
 from hyperloom.common.outside_facts import ENV_CONC, ENV_EP, ENV_ISL, ENV_MAX_MODEL_LEN, ENV_OSL, ENV_TP
@@ -153,7 +154,7 @@ def _framework_site_packages(env: Mapping[str, str], component: str) -> list[str
     if not exe_path.is_absolute():
         return None
     venv_root = exe_path.parent.parent
-    if (venv_root / "pyvenv.cfg").is_file():
+    if (venv_root / VENV_MARKER).is_file():
         # A real venv's own sys.path also holds what the glob misses: ``.pth`` entries (a ``setup.py develop``
         # checkout) and the host site-packages a ``--system-site-packages`` overlay inherits.
         resolved = _interpreter_sys_path(python_exe)

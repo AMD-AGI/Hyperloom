@@ -81,7 +81,7 @@ from hyperloom_multibranch.scheduling.experience_kb import experience_readers
 from hyperloom_multibranch.scheduling.launch_isolation import announce_launch_isolation, launch_isolation
 from hyperloom_multibranch.scheduling.peers import MeasuredSetup, PeerFactory, Peers, PeerSetup, PeersUnavailable
 from hyperloom_multibranch.scheduling.session_base import freeze_session_base, served_launch
-from hyperloom_multibranch.scheduling.session_image import require_image_names_environment
+from hyperloom_multibranch.scheduling.session_image import export_operator, require_image_names_environment
 from hyperloom_multibranch.scheduling.settings import AGENT_PORT, Workload
 from hyperloom_multibranch.specialist.backends import BACKENDS, AgentBackend, BackendUnavailable
 from hyperloom_multibranch.specialist.fix_check import FixChecking
@@ -245,6 +245,7 @@ class LocalCards:
         from hyperloom_multibranch.toolbox.local_hosted import (
             LocalOptions,
             LocalSession,
+            OperatorReadRefused,
             build_local_toolbox,
             runner_cache_dir,
         )
@@ -253,7 +254,7 @@ class LocalCards:
             suite_publish.publish_own_inference_suite(runner_cache_dir(os.environ))
         except suite_publish.SuitePublishError as exc:
             raise PeersUnavailable(f"the inference_suite staging the runners read cannot be published: {exc}") from exc
-        layout = setup.layout
+        layout, operator = setup.layout, setup.workload.operator
         session = LocalSession(layout.toolbox, layout.session_id, self.cards, setup.workload.tp)
         # The tests read private copies of the tables of the aiter this machine's servers import (a vLLM image's
         # site-packages, not an SGLang image's workspace), or a keep that adds rows to a default table is refused.
@@ -265,8 +266,13 @@ class LocalCards:
             boot_budget_sec=setup.workload.boot_budget_sec,
             framework_configs=str(image_configs()),
             tests_end_by=self.tests_end_by,
+            operator_reads=None if operator is None else operator.host_reads(),
+            operator_checkout=None if operator is None else operator.framework_path,
         )
-        return build_local_toolbox(session, blackboard, acceptance, spec, options=options)
+        try:
+            return build_local_toolbox(session, blackboard, acceptance, spec, options=options)
+        except OperatorReadRefused as exc:
+            raise PeersUnavailable(f"a confined test cannot read a path of the operator's script: {exc}") from exc
 
     def card(self) -> GpuCard:
         """The card ``amd-smi`` describes for :attr:`cards`; raises :class:`PeersUnavailable` when it describes none or
@@ -293,14 +299,13 @@ def workload_environment(workload: Workload) -> Mapping[str, str]:
     renders the canonical measurement and every test's points with, and to the kernel tuning the toolbox runs, which
     takes its backend from ``KERNEL_OPT_BACKEND_ORDER``; ``hyperloom optimize`` exports the same, the model resolved to
     the directory a server loads it from, and ``GPU_TYPE`` the board. An InferenceX workload carries the prompt dataset
-    it names; an AgentX one carries :data:`AGENTX_ENV` instead. The shape the points run at reaches the renderer as
-    :func:`workload_shape`."""
+    it names; an AgentX one carries :data:`AGENTX_ENV` instead; a scriptable one of the script its framework ships the
+    model's registry name. The shape the points run at reaches the renderer as :func:`workload_shape`."""
 
     shape = workload.inferencex
     if workload.scriptable is not None:
         name_env = model_name_env(workload.framework)
-        assert name_env is not None, "run admits a scriptable workload only of a framework that ships its script"
-        workload_specific = {name_env: workload.scriptable.model_name}
+        workload_specific = {} if name_env is None else {name_env: workload.scriptable.model_name}
     elif shape is None:
         workload_specific = {AGENTX_ENV: "1"}
     else:
@@ -357,8 +362,11 @@ def _export_workload(workload: Workload, toolbox_dir: Path, image: ActiveImage) 
     ``HYPERLOOM_BENCHMARK_CONFIG``: the canonical measurement is rendered from it. The benchmark serves at the
     workload's EP and names ``image``, the image the session runs on, as its image, and none when that is a stack's
     identity, which no registry serves. It pins the model's directory
-    when the model is one, which the command line names by its resolved path."""
+    when the model is one, which the command line names by its resolved path. A workload of the operator's own script
+    names what that script runs (:func:`~hyperloom_multibranch.scheduling.session_image.export_operator`) first."""
 
+    if workload.operator is not None:
+        export_operator(workload.operator, workload.framework, toolbox_dir)
     exported = workload_environment(workload)
     os.environ.update(exported)
     if DATASET_PATH_ENV not in exported:
@@ -398,12 +406,13 @@ def _canonical(out_dir: Path, workload: Workload, host: MeasurementHost, frozen:
     """The canonical measurement every point of the session is rendered from. The renderer takes the model and the
     runner type only as arguments, so a point never falls back to the shipped YAML's model, and the server half of the
     session's ``frozen`` base too, at each point's level: this process is no Hyperloom session, so an AgentX point is
-    seeded with no base it would find. Raises :class:`PeersUnavailable` when it cannot be rendered."""
+    seeded with no base it would find. No recipe may set what the workload pins for every point
+    (``Workload.pinned_envs``). Raises :class:`PeersUnavailable` when it cannot be rendered."""
 
     from hyperloom.measure.points import PointError, default_canonical
 
     try:
-        return default_canonical(
+        canonical = default_canonical(
             out_dir,
             primary_concurrency=workload.conc,
             model_path=resolve_serving_model_path(workload.model),
@@ -414,6 +423,7 @@ def _canonical(out_dir: Path, workload: Workload, host: MeasurementHost, frozen:
         )
     except PointError as exc:
         raise PeersUnavailable(f"the canonical measurement cannot be taken: {exc}") from exc
+    return replace(canonical, pinned_envs=workload.pinned_envs)
 
 
 def specialist_recall(reports: Path, learnings: ExperienceReader | None = None) -> LessonRecall:
@@ -607,8 +617,9 @@ def _toolbox(
         blobs=setup.blobs,
         blob_root=str(setup.blobs.root),
         card=card,
+        operator_scripts=host.backend.on_this_machine,
     )
-    quality = session_quality_reference(layout.toolbox, workload.kind)
+    quality = session_quality_reference(layout.toolbox, workload)
     planner = HostedPlanner(compiler, canonical, layout.toolbox / POINTS_DIR, quality)
     blackboard = LocalBlackboard(layout.blackboard, Writer(Role.TOOLBOX, TOOLBOX_WRITER))
     checkpoint = None
@@ -838,7 +849,9 @@ def _specialist_role(workload: Workload) -> str:
         if shape is None
         else f"ISL {shape.isl}, OSL {shape.osl}"
     )
-    if workload.scriptable is not None:
+    if workload.operator is not None:
+        requests = f"the operator's own server-less script graded on its reported throughput ({workload.metric})"
+    elif workload.scriptable is not None:
         requests = f"a server-less script graded on images per second ({workload.metric}) and image quality"
     return (
         f"{workload.model_basename} on {workload.framework}, {workload.precision}, TP {workload.tp}, "
@@ -892,12 +905,13 @@ def model_backed_sessions(command: AgentCommand) -> SpecialistSessions:
         layout, workload = wiring.setup.layout, wiring.setup.workload
         profiled = torch_profiled(workload.framework)
         objective = workload.agentx_objective if workload.agentx else None
+        own = workload.operator is not None
         agent = AgentSetup(
             command=command,
             role=role_prompt(
-                RoleWorkload(_specialist_role(workload), workload.kind, objective, workload.latency_budget_ms),
+                RoleWorkload(_specialist_role(workload), workload.kind, objective, workload.latency_budget_ms, own),
                 references=wiring.setup.references,
-                server=RoleServer(wiring.base, _checkout_built((workload.framework,)), layout.toolbox, profiled),
+                server=RoleServer(wiring.base, (workload.framework,), layout.toolbox, profiled),
                 dev_leases=wiring.dev_leases.limits.cap if wiring.dev_leases else 0,
                 native=wiring.native,
             ),
@@ -995,15 +1009,6 @@ def _lease_area(wiring: SessionWiring) -> Callable[[str], Path] | None:
         return toolbox.leases.holder_area
     branch_dir = wiring.setup.layout.branch_dir
     return lambda branch: make_shared_dirs(branch_dir(branch) / DEV_DIR)
-
-
-def _checkout_built(components: tuple[str, ...]) -> tuple[str, ...]:
-    """Those of ``components`` whose source is the checkout they are built from."""
-
-    from hyperloom.common.outside_facts.component_layout import CHECKOUT_BASE
-    from hyperloom.measure.compile import COMPONENT_LAYOUTS
-
-    return tuple(name for name in components if COMPONENT_LAYOUTS[name].spec.source_base == CHECKOUT_BASE)
 
 
 def native_trees(environ: Mapping[str, str]) -> dict[str, NativeTree]:
@@ -1148,9 +1153,10 @@ def _framework_source(framework: str) -> ComponentLayout:
 def peers_on(host: MeasurementHost, workload: Workload) -> PeerFactory:
     """The factory of the real peers of a session of ``workload`` measured on ``host``; raises
     :class:`PeersUnavailable` when the image lacks the framework's package or the agent CLI is not installed. Creates
-    nothing."""
+    nothing: a session of the operator's own checkout runs on the snapshot of it the command line takes."""
 
-    require_framework_package(workload.framework)
+    if workload.operator is None:
+        require_framework_package(workload.framework)
     command = specialist_command(os.environ)
     return partial(local_peers, host, model_backed_sessions(command))
 

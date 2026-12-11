@@ -226,6 +226,21 @@ def test_a_scriptable_role_tells_its_latency_cap_only_when_the_session_has_one()
     assert "latency_budget_exceeded" not in uncapped and "latency_unmeasured" not in uncapped
 
 
+@pytest.mark.parametrize("cap", [0.0, 1200.5], ids=["uncapped", "capped"])
+def test_a_role_of_the_operators_own_script_names_its_report_and_nothing_of_xdit(cap):
+    told = role_prompt(RoleWorkload(NAMED, WorkloadKind.SCRIPTABLE, latency_budget_ms=cap, operator_script=True))
+    role = " ".join(told.split())
+
+    assert "the operator's own script once per test, with no arguments" in role
+    assert "graded on the output_throughput its report gives, in the unit the report declares" in role
+    assert "the quality_gate its report gives must pass" in role
+    assert not any(
+        word in role for word in ("xDiT", "xfuser", "images per second", "image-quality", "BF16", "denoising")
+    )
+    assert prompts._SCRIPTABLE_LEVERS not in told
+    assert ("over the session's cap of 1200.5 ms (latency_budget_exceeded)" in role) == bool(cap)
+
+
 @pytest.mark.parametrize("objective", list(AgentXObjective))
 def test_an_agentx_role_tells_its_objective_bar_and_guards(monkeypatch, objective):
     monkeypatch.setenv("HYPERLOOM_PERF_NOISE_PCT", "4")
@@ -383,6 +398,8 @@ def test_each_prompt_is_versioned_by_its_own_text(monkeypatch):
         ("_scriptable_grading", lambda grade: lambda cap: replace(grade(cap), trade_off=", more"), "specialist_role"),
         ("_LATENCY_CAP", lambda text: text + " One more rule.", "specialist_role"),
         ("_SCRIPTABLE_LEVERS", lambda text: text + " One more rule.", "specialist_role"),
+        ("_OPERATOR_SCRIPT_BAR", lambda text: text + " One more rule.", "specialist_role"),
+        ("_OPERATOR_SCRIPT_GATE", lambda text: text + " One more rule.", "specialist_role"),
         ("_LEASE_WAKE", lambda text: text + " One more rule.", "specialist_launch"),
         ("_UNPROFILED", lambda text: text + " One more rule.", "specialist_role"),
         ("_CHECKOUT_REVIEW", lambda text: text + " One more rule.", "specialist_role"),
@@ -481,7 +498,7 @@ def test_the_role_names_native_sources_only_when_the_session_lays_them_out(tmp_p
 
 
 def test_the_role_tells_a_specialist_of_a_checkout_built_framework_which_trees_it_may_change():
-    server = RoleServer(checkouts=("llamacpp",), test_outputs=_TEST_OUTPUTS)
+    server = RoleServer(components=("llamacpp",), test_outputs=_TEST_OUTPUTS)
     prompt = " ".join(role_prompt(WORKLOAD, server=server).split())
 
     assert "llamacpp's source: your worktree holds the llamacpp repository" in prompt
@@ -490,8 +507,16 @@ def test_the_role_tells_a_specialist_of_a_checkout_built_framework_which_trees_i
     assert "llamacpp's source" not in role_prompt(WORKLOAD)
 
 
+def test_the_role_tells_a_specialist_of_the_operator_s_checkout_the_component_it_is_and_where_it_lies():
+    prompt = " ".join(role_prompt(WORKLOAD, server=RoleServer(components=("custom",))).split())
+
+    assert "your worktree's root holds the operator's own checkout" in prompt
+    assert "as the component named custom" in prompt and 'pass component "custom" to worktree_check' in prompt
+    assert "custom's source" not in role_prompt(WORKLOAD) and "llamacpp's source" not in prompt
+
+
 def test_what_a_specialist_of_a_checkout_built_server_or_a_scriptable_script_is_told_names_no_answer(tmp_path):
-    server = RoleServer(checkouts=("llamacpp",), test_outputs=_inventory(tmp_path).parent, profiled=False)
+    server = RoleServer(components=("llamacpp",), test_outputs=_inventory(tmp_path).parent, profiled=False)
     role = role_prompt(WORKLOAD, server=server)
 
     assert _handed_over(role) == set()

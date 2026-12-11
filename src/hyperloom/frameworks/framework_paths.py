@@ -427,14 +427,19 @@ OPERATOR_SCRIPTS_DIR_ENV: str = "HYPERLOOM_BYPASS_SCRIPTS_DIR"
 
 
 def operator_benchmark_script(framework: str, runner_type: str) -> str | None:
-    """The operator's entrypoint for ``framework`` in :data:`OPERATOR_SCRIPTS_DIR_ENV`, ``None`` when it names none.
+    """The operator's entrypoint for ``framework`` in :data:`OPERATOR_SCRIPTS_DIR_ENV`, ``None`` when it names none
+    (:func:`benchmark_script_in`)."""
+    raw = os.environ.get(OPERATOR_SCRIPTS_DIR_ENV, "").strip()
+    return benchmark_script_in(Path(raw), framework, runner_type) if raw else None
+
+
+def benchmark_script_in(scripts_dir: Path, framework: str, runner_type: str) -> str | None:
+    """The entrypoint for ``framework`` in ``scripts_dir``, ``None`` when it names none.
 
     ``<framework>_<runner_type>.sh`` first, then the directory's only ``.sh``: an operator who wrote one script for
     one machine has just that.
     """
-    raw = os.environ.get(OPERATOR_SCRIPTS_DIR_ENV, "").strip()
-    scripts_dir = Path(raw)
-    if not raw or not scripts_dir.is_dir():
+    if not scripts_dir.is_dir():
         return None
     preferred = scripts_dir / f"{framework}_{runner_type}.sh"
     if preferred.is_file():
@@ -756,6 +761,7 @@ __all__ = [
     "KERNEL_LIBRARY_PACKAGES",
     "OPERATOR_SCRIPTS_DIR_ENV",
     "FrameworkTree",
+    "benchmark_script_in",
     "framework_apply_tree",
     "head_import_roots",
     "operator_benchmark_script",

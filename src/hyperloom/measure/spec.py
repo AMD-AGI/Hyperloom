@@ -34,6 +34,7 @@ from hyperloom.measure.jit.native.needs import (
     EXECUTABLE_ROOT,
     PACKAGE_ROOT,
     RUNTIME_ROOT,
+    TREE_ROOT,
     BuildRef,
 )
 from hyperloom.measure.long_context.plan import LongContextPlan
@@ -354,7 +355,7 @@ class EnvRoot:
         dist.done()
         root = cls(
             id=r.text("id", pattern=_ID_RE) or "",
-            kind=r.choice(_KIND, (PACKAGE_ROOT, RUNTIME_ROOT, EXECUTABLE_ROOT)) or "",
+            kind=r.choice(_KIND, (PACKAGE_ROOT, RUNTIME_ROOT, EXECUTABLE_ROOT, TREE_ROOT)) or "",
             import_name=r.text("import_name") or "",
             dist_name=dist_name,
             dist_version=dist_version,

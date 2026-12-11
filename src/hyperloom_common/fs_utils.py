@@ -216,3 +216,19 @@ def file_sha256(path: Path) -> str:
         while chunk := handle.read(1 << 20):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+#: What lies at the top of a Python virtual environment (PEP 405).
+VENV_MARKER = "pyvenv.cfg"
+
+
+def path_aliases(path: str | os.PathLike[str]) -> tuple[Path, ...]:
+    """``path`` as named (absolute and normalised, its links kept) and as it resolves, each once: a process may reach a
+    file by either, so a rule about where a path lies holds for both."""
+    named = Path(os.path.abspath(path))
+    return tuple(dict.fromkeys((named, Path(os.path.realpath(named)))))
+
+
+def lies_within(path: str | os.PathLike[str], tree: str | os.PathLike[str]) -> bool:
+    """Whether ``path``, by either of its names (:func:`path_aliases`), is ``tree`` or lies below it, by either of its."""
+    return any(alias.is_relative_to(root) for alias in path_aliases(path) for root in path_aliases(tree))

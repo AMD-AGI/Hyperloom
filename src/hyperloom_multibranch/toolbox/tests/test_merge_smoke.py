@@ -457,3 +457,20 @@ def test_a_stack_with_an_executable_root_is_smoked_without_it_and_its_import_fai
 
     assert smoke.check(replace(good, roots=(*good.roots, server)), (point,)) is None
     assert smoke.check(replace(broken, roots=(*broken.roots, server)), (point,)) is None
+
+
+def test_a_tree_root_is_compiled_and_never_imported(tmp_path: Path) -> None:
+    """The operator's own checkout is no package: its patched Python is compiled, and nothing of it is imported."""
+    framework = _framework(tmp_path / "framework", IMAGE_FILES)
+    environment = _environment(tmp_path, framework, MERGE_OWN)
+    store = LocalBlobStore(environment.blob_root)
+    point = point_yaml(tmp_path, "smoke-point.yaml")
+    smoke = MergeSmoke(default_python=framework.python)
+
+    def tree(text: str) -> EnvRoot:
+        entry = EnvEntry("run.py", "upsert", store.put(text.encode()), "0644")
+        return EnvRoot("custom", "custom_tree", "custom_tree", "f" * 64, (entry,), kind="tree")
+
+    assert smoke.check(replace(environment, roots=(tree("x = 1"),)), (point,)) is None
+    error = smoke.check(replace(environment, roots=(tree("x = ("),)), (point,))
+    assert error is not None and error.startswith("custom_tree/run.py:1: SyntaxError"), error
