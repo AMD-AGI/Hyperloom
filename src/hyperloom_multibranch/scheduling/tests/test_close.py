@@ -25,7 +25,7 @@ import pytest
 
 from hyperloom_common.io import append_jsonl, atomic_write_json
 from hyperloom.common.owner_scope import local_owner_scope
-from hyperloom.inference_optimizer.breakdown.session_facts import workload_signature
+from hyperloom.common.workload_signature import workload_signature
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.contracts.recipe import LaunchConfig, Recipe
 from hyperloom.measure.compile import LocalBlobStore

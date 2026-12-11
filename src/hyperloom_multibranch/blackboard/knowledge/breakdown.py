@@ -61,6 +61,7 @@ from hyperloom_common.io import atomic_write_json
 from hyperloom_common.jsonio import read_json, read_jsonl
 from hyperloom_common.timeutil import epoch_iso, iso_z
 from hyperloom.common.perf_metric import GRADED_AXIS_KEYS, GRADED_OUTPUT, graded_axes_of, snapshot_axis
+from hyperloom.common.workload_signature import workload_signature
 from hyperloom.contracts.measurement import BuildPayment
 from hyperloom.orchestrator.knowledge.remote_recipe.models import RemoteWriteResult
 from hyperloom.inference_optimizer.session.base_launch import base_launch_metadata
@@ -221,10 +222,6 @@ def task_metadata(profile: SessionProfile | None, metric: str, benchmark_mode: s
     """The single-lineage ``task_config``, ``grading`` and ``versions`` blocks, as far as ``profile`` fills them: the
     workload with the single-lineage digest of it, the ``benchmark_mode`` it was measured in and the ``metric`` it was
     graded on, and the framework it was served by. No profile, as before PRELUDE writes it, gives none of them."""
-
-    # Imported here: the single-lineage breakdown package loads its whole exporter, which only CLOSE needs.
-    from hyperloom.inference_optimizer.breakdown.session_facts import workload_signature
-
     if profile is None:
         return {}
     grading: dict[str, object] = {"benchmark_mode": benchmark_mode, "objective": metric}

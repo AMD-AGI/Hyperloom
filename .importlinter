@@ -580,7 +580,6 @@ ignore_imports =
     hyperloom.rounds.suite.rounds -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.workload.benchmark_runtime -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.workload.workload_envs -> hyperloom.orchestrator.state.base_launch
-    hyperloom_multibranch.blackboard.knowledge.breakdown -> hyperloom.inference_optimizer.breakdown.session_facts
     hyperloom_multibranch.blackboard.knowledge.breakdown -> hyperloom.inference_optimizer.session.base_launch
     hyperloom_multibranch.blackboard.knowledge.breakdown -> hyperloom.inference_optimizer.session.session_paths
     hyperloom_multibranch.blackboard.knowledge.breakdown -> hyperloom.orchestrator.knowledge.remote_recipe.models
