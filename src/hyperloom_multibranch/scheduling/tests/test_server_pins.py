@@ -20,7 +20,7 @@ from hyperloom.measure.points import CanonicalMeasurement, default_canonical
 from hyperloom.measure.surface import MeasurementSurface
 from hyperloom.measure.tests._recipes import clear_workload_env
 from hyperloom.measure.tests.test_points import agentx_source
-from hyperloom.orchestrator.actions.executors.tests.test_suite_accuracy_round import _agentx_base
+from hyperloom.launch.tests._session_base import session_base
 from hyperloom.rounds.suite.config import suite_config
 from hyperloom.rounds.tests.test_suite_config import _base, _point, _settings
 from hyperloom.rounds.workload.workload_envs import WorkloadShape
@@ -28,7 +28,7 @@ from hyperloom_multibranch.cli_pin_options import pin_names
 from hyperloom_multibranch.scheduling.peers import PeersUnavailable
 from hyperloom_multibranch.scheduling.session_base import PinRefused, freeze_server_pins, pins_from_base
 from inference_suite.compose import RoundFacts, compose
-from inference_suite.contracts import BaseLaunch, SourcePointLaunch
+from inference_suite.contracts import BaseLaunch, SourcePointLaunch, Workload
 from inference_suite.contracts.launch import Launch, VersionCheck
 
 
@@ -134,12 +134,14 @@ def test_a_flag_the_session_adds_to_every_sglang_test_stops_the_session_before_i
     model = tmp_path / "model"
     model.mkdir()
     (model / "config.json").write_text(json.dumps({"max_position_embeddings": 32768}))
+    base = session_base(("--kv-cache-dtype", "fp8_e4m3", "--mem-fraction-static", "0.8"), {"SGLANG_USE_AITER": "1"})
+    base = replace(base, query=replace(base.query, workload=Workload.AGENTX, isl=None, osl=None))
     canonical = default_canonical(
         tmp_path / "canonical",
         primary_concurrency=32,
         config_path=agentx_source(tmp_path / "bench" / "benchmark.yaml", 32),
         model_path=str(model),
-        frozen_base=_agentx_base(),
+        frozen_base=base,
         shape=WorkloadShape(),
     )
     toolbox = tmp_path / "toolbox"
