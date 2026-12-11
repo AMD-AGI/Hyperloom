@@ -194,7 +194,7 @@ def _add_leg_options(parser: argparse.ArgumentParser) -> None:
         "--degraded-kb",
         action=SWITCH,
         help=(
-            "Run with no Recipe KB, as hyperloom optimize's --degraded-kb: PRELUDE reads no warm-start leads and CLOSE"
+            "Run with no Recipe KB: PRELUDE reads no warm-start leads and CLOSE"
             " writes nothing back (final-only runs CLOSE only; conc-sweep reads no Recipe KB with or without it)."
             " KB_STORE_URL, KB_STORE_TOKEN and KNOWLEDGE_LOCAL_ROOT are not read."
         ),
@@ -221,9 +221,8 @@ def _add_scriptable_options(run: argparse.ArgumentParser) -> None:
         dest="xdit_model_name",
         default=None,
         help=(
-            "The name xDiT's model registry knows --model by, its Hugging Face id (e.g. black-forest-labs/FLUX.2-dev),"
-            " as for hyperloom optimize; required for a scriptable workload of --framework xdit, refused for any"
-            " other."
+            "The name xDiT's model registry knows --model by, its Hugging Face id (e.g. black-forest-labs/FLUX.2-dev);"
+            " required for a scriptable workload of --framework xdit, refused for any other."
         ),
     )
     run.add_argument(
@@ -232,8 +231,8 @@ def _add_scriptable_options(run: argparse.ArgumentParser) -> None:
         default=None,
         metavar=DIR_METAVAR,
         help=(
-            "The checkout a scriptable workload of --framework custom runs, as for hyperloom optimize; required for"
-            " it, refused for any other. Only a session measured on this machine's cards takes it."
+            "The checkout a scriptable workload of --framework custom runs; required for it, refused for any other."
+            " Only a session measured on this machine's cards takes it."
         ),
     )
     run.add_argument(
@@ -252,8 +251,8 @@ def _add_scriptable_options(run: argparse.ArgumentParser) -> None:
         default=None,
         metavar="NAME=VALUE",
         help=(
-            "A variable every test of --framework custom gives the operator's script, as for hyperloom optimize;"
-            " repeatable. Refused for any other framework, and for a name the round, the measurement or the"
+            "A variable every test of --framework custom gives the operator's script; repeatable."
+            " Refused for any other framework, and for a name the round, the measurement or the"
             " options above set, or one that reads as an acceptance threshold."
         ),
     )
@@ -345,7 +344,7 @@ def _add_workload_shape_options(run: argparse.ArgumentParser) -> None:
     run.add_argument(
         "--precision",
         help=(
-            "Model precision, as hyperloom optimize spells it; default the one the checkpoint's config.json names,"
+            "Model precision, e.g. bf16, fp8 or fp4; default the one the checkpoint's config.json names,"
             " required when it cannot be read or names none. A given one the checkpoint contradicts is kept, with a"
             " warning."
         ),
@@ -353,8 +352,7 @@ def _add_workload_shape_options(run: argparse.ArgumentParser) -> None:
 
 
 def _add_workload_options(run: argparse.ArgumentParser) -> None:
-    """The fixed workload, spelled as ``hyperloom optimize`` spells it, and the kernel optimizer its recipes are scoped
-    to."""
+    """The fixed workload, and the kernel optimizer its recipes are scoped to."""
 
     run.add_argument("--model", help="Model path, or an id found under HL_MODEL_BASE or in the Hugging Face cache.")
     _add_workload_shape_options(run)
@@ -384,7 +382,7 @@ def _add_workload_options(run: argparse.ArgumentParser) -> None:
         default=None,
         metavar=FILE_METAVAR,
         help=(
-            "The session's base launch, as for hyperloom optimize: a shell launch script, or a base launch record"
+            "The session's base launch, a local file: a shell launch script, or a base launch record"
             " (hyperloom-base-launch/1) frozen by another session, which is frozen without reading any recipe source"
             " (examples/multibranch-agent-launch). It wins over every recipe source; omitted, the base comes from"
             " InferenceX, then the framework's cookbook, then the default table. Every component agent is"

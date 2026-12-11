@@ -64,10 +64,7 @@ class ThisMachine:
             raise ValueError(f"this machine's GPU type cannot be read ({exc}); pass --gpu-type") from exc
 
     def card_count(self) -> int:
-        try:
-            return len(machine_cards())
-        except PeersUnavailable as exc:
-            raise ValueError(f"this machine's cards cannot be counted ({exc}); pass --tp") from exc
+        return len(machine_cards())
 
     def framework(self) -> str:
         """The one framework whose package this machine holds."""

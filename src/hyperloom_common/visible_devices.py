@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Which GPUs a ROCm process sees: the visible-devices mask variables, their parsing and the device count.
 
-Standard library only: every package reads it.
+Standard library and :mod:`hyperloom_common.kfd` only: every package reads it.
 
 Two levels select cards. ``ROCR_VISIBLE_DEVICES`` slices the host's cards and renumbers them ``0..N-1``;
 ``HIP_VISIBLE_DEVICES`` (``CUDA_VISIBLE_DEVICES`` when HIP's is unset) indexes into whatever ROCr exposed, so its ids
@@ -17,6 +17,7 @@ import os
 from collections.abc import Iterable, Mapping, MutableMapping
 from typing import Any
 
+from hyperloom_common import kfd
 
 __all__ = [
     "GPU_MASK_ENV_NAMES",
@@ -30,7 +31,6 @@ __all__ = [
     "mask_tokens",
     "parse_device_list",
     "pin_cards",
-    "rocm_smi_gpu_count",
 ]
 
 #: The ROCr-level mask: slices the host's cards and renumbers them ``0..N-1``.
@@ -44,8 +44,6 @@ VISIBLE_DEVICE_VARS: tuple[str, ...] = ROCR_LEVEL_VARS + HIP_LEVEL_VARS
 
 #: Every name that has selected hardware, the legacy ones included, for env scrubbing and hiding.
 GPU_MASK_ENV_NAMES: tuple[str, ...] = VISIBLE_DEVICE_VARS + ("HSA_VISIBLE_DEVICES", "GPU_DEVICE_ORDINAL")
-
-_ROCM_SMI = "rocm-smi"
 
 
 def is_rocr_level(var: str) -> bool:
@@ -147,60 +145,16 @@ def pin_cards(env: MutableMapping[str, Any], cards: Iterable[int | str]) -> None
     env[HIP_LEVEL_VARS[0]] = ",".join(str(index) for index in range(len(named)))
 
 
-def _amd_smi_gpu_count() -> int:
-    """The cards ``amd-smi list`` shows.
-
-    Raises:
-        subprocess.SubprocessError: ``amd-smi`` failed or printed no JSON.
-    """
-    import subprocess
-
-    from hyperloom_common.amd_smi import AmdSmiError, gpu_rows, read_amd_smi_json
-
-    try:
-        return len(gpu_rows(read_amd_smi_json("list")))
-    except AmdSmiError as exc:
-        raise subprocess.SubprocessError(str(exc)) from exc
-
-
-def rocm_smi_gpu_count() -> int:
-    """Distinct GPU indices ``rocm-smi --showid`` lists (it prints several ``GPU[<index>]`` lines per device); on a host
-    that has ``amd-smi`` and no ``rocm-smi`` (the vLLM ROCm 10.1 image), the cards ``amd-smi list`` shows.
-
-    Raises:
-        subprocess.CalledProcessError: ``rocm-smi`` exited non-zero.
-        subprocess.SubprocessError: ``amd-smi`` failed.
-        OSError, subprocess.TimeoutExpired: neither tool could run.
-    """
-    import shutil
-    import subprocess
-
-    if shutil.which(_ROCM_SMI) is None and shutil.which("amd-smi") is not None:
-        return _amd_smi_gpu_count()
-    proc = subprocess.run([_ROCM_SMI, "--showid"], capture_output=True, text=True, timeout=5)
-    if proc.returncode != 0:
-        raise subprocess.CalledProcessError(proc.returncode, _ROCM_SMI)
-    indices: set[str] = set()
-    for line in (proc.stdout or "").splitlines():
-        stripped = line.strip()
-        if stripped.startswith("GPU["):
-            idx, _, _ = stripped[4:].partition("]")
-            if idx:
-                indices.add(idx)
-    return len(indices)
-
-
 def detect_gpu_count() -> int:
-    """How many GPUs this process sees: its masks' :func:`effective_devices`, else the SMI tool's count
-    (:func:`rocm_smi_gpu_count`); 0 when nothing can be probed."""
+    """How many GPUs this process sees: its masks' :func:`effective_devices`, else the GPUs the kernel lists to this view
+    (:func:`hyperloom_common.kfd.gpu_ids`, which leaves out a container's refused nodes as the runtime does); 0 when the
+    kernel lists none or its list cannot be read."""
     devices = effective_devices(os.environ)
     if devices is not None:
         return len(devices)
-    import subprocess
-
     try:
-        return rocm_smi_gpu_count()
-    except (OSError, subprocess.SubprocessError):
+        return len(kfd.gpu_ids())
+    except kfd.KfdUnreadable:
         return 0
 
 

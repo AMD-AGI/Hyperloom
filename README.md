@@ -61,58 +61,54 @@ is allowed to change.
 A session is a closed loop: **input → optimize → validate → learn**.
 
 ```text
-PRELUDE → ENABLEMENT → FRAMEWORK_AGENT → KERNEL_AGENT → CYCLE_END → CLOSE
+PRELUDE → EXPLORE → FINAL → CLOSE
 ```
 
-After CYCLE_END, the coordinator either closes or starts another cycle when budget
-remains, the run has not converged, and roofline analysis still shows headroom.
-A hard cycle ceiling prevents unbounded looping. A new cycle resumes at the
-framework layer from the established baseline, rather than starting over.
+The search is a tree of branches. Each branch is worked by one specialist agent;
+an integration branch collects the changes that hold up together, and FINAL
+chooses between it and the best single branch.
 
 | Phase | What it does |
 |-------|----------------|
-| **Prelude** | Measures a stock baseline (the anchor for every later comparison), optionally replays the closest recipe from the knowledge base, then profiles and builds a roofline so later phases know where the headroom is. |
-| **Enablement** | Makes the model run at all (serving flags through targeted rebuilds), graded on runnability and accuracy. Only entered when a baseline fails; skipped on healthy runs. |
-| **Framework optimization** | Searches serving flags, precision, attention, batching, and ranked upstream diffs. |
-| **Kernel optimization** | Delegates hot kernels to one AMD backend — [GEAK](https://github.com/AMD-AGI/GEAK) or [KernelForge](https://github.com/AMD-AGI/Hyperloom/blob/main/docs/components/kernelforge/what-is-kernelforge.md) — then re-measures every accepted change end to end. Only one backend runs per phase. |
-| **Cycle end** | Integrates pending kernel KEEPs and validates the accumulated stack, then decides whether another cycle opens. |
-| **Close** | Records why the run stopped, writes the recipe knowledge base, final report, and machine-readable session artifacts. |
+| **Prelude** | Measures a stock baseline (the anchor for every later comparison, and the noise bar a gain must clear), profiles it so the specialists know where the time goes, and replays the closest recipe from the knowledge base. |
+| **Explore** | Specialists work on their branches in parallel, each in its own worktree: serving flags, environment, framework source and kernels. Every candidate is measured end to end in a fresh sandbox. A judge decides which branches go on and which open, and an integrator merges the gains that combine. |
+| **Final** | Validates the integration head and the best single branch with a cold-start reproduction, a concurrency sweep and every regression case, and chooses one. |
+| **Close** | Records why the session stopped, writes the chosen recipe to the knowledge base, and writes the final report and machine-readable session artifacts. |
 
-Benchmarks are run by the coordinator, not by the model. A gain an agent predicts
-is logged for calibration and never decides a keep. A kernel backend's claimed
-speedup is held as unverified until Hyperloom re-measures it under the session
-protocol. Changes that fail validation are reverted; successful changes become
-the new baseline.
+Benchmarks are run by the toolbox, not by the model. A gain an agent predicts
+never decides a keep: a measured gain must clear the session's noise bar and be
+confirmed on another sandbox, and keep the accuracy gate, before it lands on its
+branch. A merge is tested again on the integration head with its regression
+cases, so nothing on the integration branch is ever reverted.
 
-See the [optimization loop](https://github.com/AMD-AGI/Hyperloom/blob/main/docs/conceptual/optimization-loop.md) for the runtime
-contracts, enablement ladder, and phase allowlists.
+See the [optimization loop](https://github.com/AMD-AGI/Hyperloom/blob/main/docs/conceptual/optimization-loop.md) for each
+phase, how a candidate is judged, and the files a session leaves.
 
 ### Multi-agent harness
 
-The Coordinator runs Orchestration turns and dispatches specialists when
-needed. Each turn is grounded in persisted session state rather than an
-automatic supervision or recovery loop:
+The scheduler runs the session and holds its caps; LLM roles bring judgement
+inside them:
 
 | Role | When it runs | How it keeps the run on-goal |
 |------|----------------|------------------------------|
-| **Orchestration** | Every tick; in KERNEL_AGENT only when kernel progress changes, or after 15 minutes without a turn | Continuous planner; mission and progress are re-seeded from the state file, not from the transcript |
-| **Specialist** | Authoring only | Ephemeral. Returns a diff, not a decision |
+| **Specialist** | One per branch, for as long as the branch is open | A long-running agent that writes changes and submits tests; the rule gate, not the specialist, decides from the measurement what lands on its branch |
+| **Judge** | Every judge interval (10 minutes by default), and at once when an event changes what the branches are worth | Reads each branch's measured progress and the budget left, and decides each branch's test concurrency, which branches stop and which open; the scheduler applies the decision within its caps |
 
-Orchestration decides what to try; the measurement gate decides what stays.
-Risky source edits go through an isolated worktree, a unified-diff gate, a
-policy check, and a coordinator benchmark, and the KEEP or REVERT is read from
-that measurement. A refused action names the rule it broke so the next attempt
-is a fix, not a repeat.
+The judge decides where to look; the measurement decides what stays. A
+candidate that carries patches is compiled and imported before it is given cards,
+and a refused candidate names the rule it broke so the next attempt is a fix, not
+a repeat.
 
 ### Recipe knowledge base
 
 Every session reads the recipe knowledge base (Recipe KB) before it starts and
 writes back when it finishes. A row stores the winning configuration, measured
-throughput, useful lessons, and failures worth remembering. Lookup relaxes one
-field at a time (model, hardware, framework, model type, architecture, framework
-version, precision) so a close match can warm-start the next run. Past failures
-are evidence in prompt context, not hard disqualifiers; what *enters* the KB is
-strict, because a bad entry outlives the run that created it.
+throughput, useful lessons, and failures worth remembering. Lookup matches the
+session's model, hardware, framework, model type, architecture and precision,
+and takes a recipe measured on another framework version too, so the previous
+release's champion can warm-start the next run. Past failures are evidence in
+prompt context, not hard disqualifiers; what *enters* the KB is strict, because a
+bad entry outlives the run that created it.
 
 Profiling and bottleneck analysis are Hyperloom's own trace digest, over traces
 collected by the profile rounds of
@@ -129,7 +125,7 @@ the knowledge base are described further in
 | Platform | Instinct MI300X, MI325X, MI355X validated; Radeon AI PRO R9700, Radeon AI PRO R9600D, Radeon PRO W7900 and Radeon PRO W7900D with the frameworks the [compatibility matrix](docs/compatibility.rst) lists for each; any other AMD GPU `amd-smi` describes runs untested |
 | Framework | SGLang, vLLM, xDiT |
 | Kernel language | HIP, Triton, FlyDSL |
-| Kernel backends | GEAK, KernelForge |
+| Kernel backends | KernelForge (in dev sandboxes, `--dev-leases`), GEAK (as an autonomous agent, `--autonomous-agent`) |
 | LLM backend | Claude, Codex, DeepSeek Harness (opt-in) |
 
 ## Get started
@@ -137,11 +133,12 @@ the knowledge base are described further in
 | Goal | Guide |
 |------|-------|
 | Set up Hyperloom and run a demo | [Quickstart](https://github.com/AMD-AGI/Hyperloom/blob/main/examples/README.md) |
-| Launch and monitor an optimization | [Run an optimization](https://github.com/AMD-AGI/Hyperloom/blob/main/docs/how-to/optimize.md) |
+| Launch and monitor a session | [Run a Hyperloom session](https://github.com/AMD-AGI/Hyperloom/blob/main/docs/how-to/run-multibranch.md) |
 | Understand the algorithm | [Optimization loop](https://github.com/AMD-AGI/Hyperloom/blob/main/docs/conceptual/optimization-loop.md) |
+| Upgrade from an earlier release | [Upgrade guide](https://github.com/AMD-AGI/Hyperloom/blob/main/docs/reference/upgrade.md) |
 
 ```bash
-python -m hyperloom optimize
+hyperloom run --model /path/to/model
 ```
 
 ## Documentation
@@ -170,13 +167,13 @@ feedback through the
 
 - Runtime package: `src/hyperloom/`
 - Contributor & AI authoring contract: [`AGENTS.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/AGENTS.md)
-- Main agent instructions: [`src/hyperloom/skills/hyperloom-run/SKILL.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/skills/hyperloom-run/SKILL.md)
+- Agent launch instructions: [`src/hyperloom/skills/hyperloom-run/SKILL.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/skills/hyperloom-run/SKILL.md)
 - CLI entry point: `hyperloom <command>` (or `python -m hyperloom <command>`)
 - Compute-partition sweep: `python3 scripts/partition_mode_sweep.py` — sets each
   AMD partition mode (`SPX`/`DPX`/`QPX`/`CPX`) on one card in turn, runs the same
   benchmark on every partition that mode creates, sums the throughput and restores
   the entry mode. Answers which shape a workload wants before a session commits to
-  one; `optimize` itself only ever reads the mode. Needs privilege for the set, so
+  one; a session itself never sets the mode. Needs privilege for the set, so
   it is a script rather than part of the loop.
 - Platform tuning audit: `python3 scripts/platform_audit.py` — checks the host CPU
   tuning that silently changes benchmark results. Judges Core Performance Boost and
