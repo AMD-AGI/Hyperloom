@@ -1,18 +1,21 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``hyperloom inspect``: find the session directory and start the Inspector on it."""
+"""``hyperloom inspect``: find the session directory and start the Inspector on it, with ``--narrate`` on the LLM the
+run itself asks, taken from the environment as a run takes it."""
 
 from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 from pathlib import Path
 
 from hyperloom_multibranch.inspector.server import ServeOptions, serve
 from hyperloom_multibranch.inspector.watcher import WatchOptions
 from hyperloom_multibranch.scheduling.layout import SessionLayout
+from hyperloom_multibranch.scheduling.session_environment import EnvironmentIncomplete, load_operator_env, single_call
 
 COMMAND = "inspect"
 _SEARCH_DEPTH = 3
@@ -80,11 +83,22 @@ def add_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "once the clock passes its close.",
     )
     insp.add_argument("--speed", type=float, default=1.0, help="Replay speed factor. Default: 1.0.")
+    insp.add_argument(
+        "--narrate",
+        action=SWITCH,
+        help="Turn the narrator on: it asks the LLM a run of this environment asks (the environment filled from the "
+        "checkout's .env and the kernel-agent env file, as a run fills it) to summarize the session at the clock, "
+        "explain a test, branch, commit, decision or judge call, and answer questions; the page asks for a summary "
+        "every 120 s while its panel is open. What it sends is masked. Off by default: without it the Inspector reads "
+        "no LLM setting and calls no LLM.",
+    )
     insp.add_argument("--verbose", "-v", action="count", default=0, help="Verbose logging (-v INFO, -vv DEBUG)")
 
 
 def main(args: argparse.Namespace) -> int:
-    """Serve the Inspector until interrupted: 2 when there is no session, 1 when it cannot listen."""
+    """Serve the Inspector until interrupted: 2 when there is no session, 1 when ``--narrate`` finds the environment
+    incomplete or it cannot listen. The environment is filled before any thread starts: filling it changes the process
+    environment and redirects stdout while it runs."""
     logging.basicConfig(
         level=logging.WARNING - 10 * min(args.verbose, 2), format="%(asctime)s %(name)s [%(levelname)s] %(message)s"
     )
@@ -93,8 +107,17 @@ def main(args: argparse.Namespace) -> int:
     except FileNotFoundError as exc:
         print(f"{COMMAND}: {exc}", file=sys.stderr)
         return 2
+    narration = None
+    if args.narrate:
+        try:
+            load_operator_env()
+            narration = single_call(os.environ)
+        except (EnvironmentIncomplete, ValueError) as exc:
+            print(f"{COMMAND}: cannot narrate, {exc}", file=sys.stderr)
+            return 1
+    watch = WatchOptions(replay=args.replay, speed=args.speed)
     try:
-        serve(session_dir, ServeOptions(args.host, args.port, WatchOptions(replay=args.replay, speed=args.speed)))
+        serve(session_dir, ServeOptions(args.host, args.port, watch, narration))
     except OSError as exc:
         print(f"{COMMAND}: cannot serve on {args.host}:{args.port}: {exc}", file=sys.stderr)
         return 1

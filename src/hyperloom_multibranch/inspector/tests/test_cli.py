@@ -3,13 +3,19 @@
 
 from __future__ import annotations
 
+import argparse
 import os
+import re
 from pathlib import Path
 
 import pytest
 
+from hyperloom_multibranch.cli_options import build_parser
+from hyperloom_multibranch.inspector import cli
 from hyperloom_multibranch.inspector.cli import resolve_session_dir
+from hyperloom_multibranch.inspector.server import InspectorServer
 from hyperloom_multibranch.scheduling.layout import SessionLayout
+from hyperloom_multibranch.scheduling.session_environment import EnvironmentIncomplete
 
 
 def _session(path: Path, written: float) -> Path:
@@ -40,3 +46,62 @@ def test_no_session_is_an_error_naming_the_manifest(tmp_path):
         resolve_session_dir(tmp_path / "empty")
     with pytest.raises(FileNotFoundError):
         resolve_session_dir(tmp_path / "missing")
+
+
+def _inspect(session: Path, *flags: str) -> argparse.Namespace:
+    return build_parser().parse_args(["inspect", "--session-dir", str(session), "--port", "0", *flags])
+
+
+@pytest.mark.parametrize(
+    ("piece", "failure"),
+    [
+        ("load_operator_env", EnvironmentIncomplete("the kernel-agent env file /x/env is refused")),
+        ("single_call", ValueError("INFERENCE_OPTIMIZER_AGENT_BACKEND names no backend")),
+    ],
+)
+def test_narrate_with_an_incomplete_environment_ends_with_its_reason_before_anything_is_served(
+    ran_session, monkeypatch, capsys, piece, failure
+):
+    def refuse(*_args):
+        raise failure
+
+    monkeypatch.setattr(cli, "load_operator_env", lambda: None)
+    monkeypatch.setattr(cli, piece, refuse)
+    monkeypatch.setattr(cli, "serve", lambda *_args: pytest.fail("served"))
+
+    assert cli.main(_inspect(ran_session, "--narrate")) == 1
+    assert capsys.readouterr().err == f"inspect: cannot narrate, {failure}\n"
+
+
+class _Reads(dict):
+    """An environment that remembers which names were read."""
+
+    def __init__(self, env) -> None:
+        super().__init__(env)
+        self.read: set[str] = set()
+
+    def __getitem__(self, key):
+        self.read.add(key)
+        return super().__getitem__(key)
+
+    def get(self, key, default=None):
+        self.read.add(key)
+        return super().get(key, default)
+
+    def __contains__(self, key) -> bool:
+        self.read.add(key)
+        return super().__contains__(key)
+
+
+_LLM_SETTING = re.compile(r"^(ANTHROPIC|OPENAI|CLAUDE|CODEX|DEEPSEEK)_|AGENT_BACKEND")
+
+
+def test_without_narrate_no_llm_setting_is_loaded_or_read(ran_session, monkeypatch):
+    environ = _Reads(os.environ)
+    monkeypatch.setattr(os, "environ", environ)
+    monkeypatch.setattr(cli, "load_operator_env", lambda: pytest.fail("the operator's environment was loaded"))
+    monkeypatch.setattr(cli, "single_call", lambda env: pytest.fail("an LLM was configured"))
+    monkeypatch.setattr(InspectorServer, "serve_forever", lambda self, poll_interval=0.5: None)
+
+    assert cli.main(_inspect(ran_session)) == 0
+    assert sorted(name for name in environ.read if _LLM_SETTING.search(name)) == []

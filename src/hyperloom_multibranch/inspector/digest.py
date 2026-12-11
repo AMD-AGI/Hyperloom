@@ -1,33 +1,32 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A plain-text digest of one snapshot, for the narrator's LLM.
+"""A plain-text digest of the view at the clock, for the narrator's LLM.
 
-The input is the watcher's snapshot (already redacted, streams included); the output is redacted again and capped,
-so the model sees what the page shows at the clock and nothing past it.
+It reads only the watcher's snapshot, which holds nothing later than the clock: the blackboard as it stood then, the
+decisions and judge calls released by then and, in replay, the report only once it was written. The snapshot is
+masked already; the digest is masked again and capped, since it goes into a prompt.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import json
+from collections import Counter
+from collections.abc import Mapping, Sequence
 from typing import Any
 
-from hyperloom.inspector.redact import redact_text
+from hyperloom_multibranch.inspector.redact import redact_text
 
 MAX_CHARS = 24_000
-_LINE = 240
+LINE = 240
+_DECISIONS, _FINISHED, _EARLIER_TEXT = 25, 12, 1500
 _REPLAY = "replay"
-_EVENTS, _FINISHED, _CALLS, _JOURNAL = 25, 12, 10, 10
-_CALL_KEYS = ("phase", "status", "latency_ms", "output_tokens", "error_type", "error_message")
-_JOURNAL_KEYS = ("phase", "change", "outcome", "throughput", "gain_pct")
-_GIST_KEYS = ("kind", "state", "domain", "verdict", "decision", "status", "outcome", "reason", "change", "summary")
+_IN_FLIGHT = "in_flight"
 
 
 def hms(t: float | None) -> str:
-    if t is None:
-        return "?"
-    return dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%H:%M:%S")
+    return "?" if t is None else dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%H:%M:%S")
 
 
 def ago(t: float | None, clock: float) -> str:
@@ -37,210 +36,166 @@ def ago(t: float | None, clock: float) -> str:
     return f"{sec}s ago" if sec < 90 else f"{sec // 60}m ago" if sec < 5400 else f"{sec / 3600:.1f}h ago"
 
 
-def _clip(text: str, n: int = _LINE) -> str:
-    text = " ".join(str(text).split())
+def clip(text: Any, n: int = LINE) -> str:
+    text = " ".join(compact(text).split())
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
-def _round(value: Any) -> Any:
-    if isinstance(value, float):
-        return round(value, 1)
-    if isinstance(value, dict):
-        return {k: _round(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_round(v) for v in value]
-    return value
+def compact(value: Any) -> str:
+    return value if isinstance(value, str) else json.dumps(value, default=str, separators=(",", ":"))
 
 
-def _compact(value: Any) -> str:
-    return value if isinstance(value, str) else json.dumps(_round(value), default=str, separators=(",", ":"))
+def short(commit_or_request: str | None) -> str:
+    return (commit_or_request or "")[:12]
 
 
-def _odd(task: dict) -> bool:
-    """Health worth mentioning: anything but ok or a restatement of the state."""
-    return task.get("health") not in (None, "ok", task.get("state"))
+def clock_of(view: Mapping) -> float:
+    return float(view["clock"]["now"])
 
 
-def _fields(row: dict, keys: tuple[str, ...]) -> str:
-    return " ".join(f"{k}={_compact(row[k])}" for k in keys if row.get(k) not in (None, "", [], {}))
+def test_line(test: Mapping, clock: float) -> str:
+    """One test: where it ran, what it was for, how it went and when."""
+    end = test["measured_at"] or test["withdrawn_at"]
+    line = f"test {short(test['request_id'])} on {test['branch']} ({test['kind']}, {test['purpose']}): {test['state']}"
+    line += f", {test['health']}" if test["health"] not in ("ok", "running") else ""
+    line += f", requested {ago(test['requested_at'], clock)}" + (f", ended {ago(end, clock)}" if end else "")
+    if test["conclusion"]:
+        line += f", concluded {test['conclusion']}" + (f" as {short(test['commit_id'])}" if test["commit_id"] else "")
+    why = test["failure_reason"] or test["withdrawal_reason"]
+    return line + (f": {clip(why, 160)}" if why else "")
 
 
-def _run(view: dict) -> list[str]:
-    run, s, clock = view.get("run") or {}, view.get("summary") or {}, view.get("clock") or {}
-    mode = _REPLAY if clock.get("mode") == _REPLAY else "live"
-    manifest = run.get("manifest") or {}
-    lines = [
-        f"Session {run.get('session_id')} ({mode}); clock {hms(clock.get('now'))} UTC"
-        + (f", replay started {hms(clock.get('start'))}, ends {hms(clock.get('end'))}" if mode == _REPLAY else ""),
-        f"Model {run.get('model')}; framework {s.get('framework')} {s.get('framework_version') or ''}; "
-        f"GPU {s.get('gpu_type')} TP={s.get('tp')} EP={s.get('ep')}",
-        f"Workload ISL={s.get('isl')} OSL={s.get('osl')} conc={s.get('conc')} precision={s.get('precision')}",
-    ]
-    if manifest.get("objective"):
-        lines.append("Objective: " + _clip(_compact(manifest["objective"])))
+def branch_line(branch: Mapping, clock: float) -> str:
+    line = f"branch {branch['branch']} ({branch['origin']}, opened {ago(branch['opened_at'], clock)})"
+    line += f", head {short(branch['head_commit'])}"
+    if branch["stopped_at"] is not None:
+        line += f", stopped {ago(branch['stopped_at'], clock)}: {clip(branch['stop_reason'] or '', 120)}"
+    if branch["crashed_out"]:
+        line += ", its specialist gave up after crashing again and again"
+    if branch["probations"]:
+        line += f", held through {branch['probations']} stalls"
+    return line + (", its specialist's log is silent" if branch["silent"] else "")
+
+
+def commit_line(commit: Mapping, metric: str) -> str:
+    line = f"commit {short(commit['commit_id'])} on {commit['branch']}: {commit['gain_pct']:+.2f}% {metric}"
+    line += f" over {short(commit['parent_commit'])} (test {short(commit['request_id'])})"
+    if commit["merged_into"]:
+        return line + f", merged into {short(commit['merged_into'])}"
+    merge = commit["last_merge"]
+    return line + (f", last merge {merge['outcome']}: {clip(merge['reason'], 120)}" if merge else ", not merged")
+
+
+def decision_line(decision: Mapping, clock: float) -> str:
+    where = f" [{decision['branch']}]" if decision["branch"] else ""
+    return f"{ago(decision['at'], clock)} {decision['kind']}{where}: {clip(decision['reason'], 200)}"
+
+
+def _run(view: Mapping) -> list[str]:
+    run, clock = view["run"], view["clock"]
+    lines = [f"Session {run['session_id']} ({clock['mode']}); clock {hms(clock['now'])} UTC"]
+    if clock["mode"] == _REPLAY:
+        lines[0] += f", replayed from {hms(clock['start'])} to {hms(clock['end'])}"
+    manifest = run["manifest"]
+    if manifest is not None:
+        settings, workload = manifest["settings"], manifest["settings"]["workload"]
+        lines += [
+            f"Workload: {workload['model']} on {workload['framework']}, {workload['gpu_type']} TP={workload['tp']} "
+            f"EP={workload['ep']}, concurrency {workload['conc']}, {workload['precision']}",
+            f"Optimizes {manifest['metric']}; started {ago(manifest['started_at'], clock['now'])}, deadline "
+            f"{hms(manifest['deadline'])} UTC; caps {compact(settings['caps'])}",
+        ]
+    if run["scheduler"] is not None:
+        lines.append(f"Scheduler: {run['scheduler']['state']}")
+    if run["ended_at"] is not None:
+        lines.append(f"The run ended {ago(run['ended_at'], clock['now'])}")
+    if run["report"] is not None:
+        lines.append(f"Report written {ago(run['report']['closed_at'], clock['now'])}")
     return lines
 
 
-def _health(view: dict) -> list[str]:
-    lines = [f"Badge ({b.get('level')}): {b.get('text')}" for b in view.get("badges") or []]
-    optimizer = (view.get("run") or {}).get("optimizer") or {}
-    if optimizer.get("alive") is not None:
-        lines.append(f"Optimizer process alive: {optimizer.get('alive')}")
+def _state(view: Mapping) -> list[str]:
+    summary, gain = view["summary"], view["gain"]
+    lines = [f"Phase {summary['phase'] or 'not started'}"]
+    if summary["board_at"] is None:
+        lines.append("The blackboard is not shown at this clock yet.")
+    else:
+        lines.append(
+            f"Spent ${summary['llm_usd']:.2f} on LLMs, {summary['gpu_hours']:.2f} GPU hours, "
+            f"{summary['held_card_hours']:.2f} held card hours"
+        )
+    if gain is not None and gain["baseline"] is not None:
+        lines.append(f"Baseline {gain['metric']} {gain['baseline']:.1f}")
+    lines += [f"Badge ({badge['level']}): {badge['text']}" for badge in view["badges"]]
+    container = view["agent_resources"]["container"]
+    if container is not None and container["oom_kill"]:
+        lines.append(f"The container's OOM killer fired {container['oom_kill']} times")
     return lines
 
 
-def _state(view: dict) -> list[str]:
-    s, clock = view.get("summary") or {}, (view.get("clock") or {}).get("now") or 0.0
-    budget, best = view.get("budget") or {}, s.get("current_best") or {}
-    lines = [
-        f"Phase {s.get('phase')} (tick {s.get('tick')})",
-        f"Budget used {budget.get('pct')}% of {round((budget.get('total_sec') or 0) / 60)} min; "
-        f"baseline {_compact(s.get('baseline_tput'))} tok/s; best {_clip(_compact(best), 160)}",
-    ]
-    phases = [r for r in s.get("phase_history") or [] if isinstance(r, dict)][-6:]
-    if phases:
-        lines.append(
-            "Phase history: "
-            + "; ".join(f"{r.get('from_phase')}→{r.get('to_phase')} {ago(_ts(r), clock)}" for r in phases)
-        )
-    return lines + _health(view)
+def _tests(view: Mapping) -> list[str]:
+    tests, clock = view["tests"], clock_of(view)
+    counts = Counter(f"{t['state']}/{t['health']}" for t in tests)
+    lines = ["Tests: " + (", ".join(f"{key} {n}" for key, n in sorted(counts.items())) or "none")]
+    lines += ["In flight: " + test_line(t, clock) for t in tests if t["state"] == _IN_FLIGHT]
+    done = sorted(
+        (t for t in tests if t["state"] != _IN_FLIGHT), key=lambda t: t["measured_at"] or t["withdrawn_at"] or 0
+    )
+    return lines + ["Ended: " + test_line(t, clock) for t in done[-_FINISHED:]]
 
 
-def _ts(row: dict) -> float | None:
-    for key in ("ts_unix", "ts", "at"):
-        value = row.get(key)
-        if isinstance(value, (int, float)):
-            return float(value)
-        if isinstance(value, str):
-            try:
-                return dt.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
-            except ValueError:
-                continue
-    return None
+def _commits(view: Mapping) -> list[str]:
+    commits, gain = view["summary"]["commits"], view["gain"]
+    metric = gain["metric"] if gain is not None else "the session's metric"
+    return [commit_line(c, metric) for c in commits or ()]
 
 
-def _task_times(task: dict) -> tuple[float | None, float | None]:
-    times = [_ts(h) for h in task.get("history") or [] if isinstance(h, dict)]
-    times = [t for t in times if t is not None]
-    return (times[0] if times else None), (times[-1] if times else None)
+def _decisions(view: Mapping) -> list[str]:
+    decisions, clock = view["streams"]["decision"], clock_of(view)
+    lines = [f"{len(decisions)} decisions so far; the last {min(len(decisions), _DECISIONS)}:"] if decisions else []
+    return lines + ["  " + decision_line(d, clock) for d in decisions[-_DECISIONS:]]
 
 
-def _tasks(view: dict) -> list[str]:
-    tasks, clock = view.get("tasks") or [], (view.get("clock") or {}).get("now") or 0.0
-    by_state: dict[str, int] = {}
-    for t in tasks:
-        key = f"{t.get('state')}/{t.get('health')}" if _odd(t) else str(t.get("state"))
-        by_state[key] = by_state.get(key, 0) + 1
-    lines = ["Tasks: " + (", ".join(f"{k} {n}" for k, n in sorted(by_state.items())) or "none")]
-    for t in tasks:
-        if t.get("state") != "running":
-            continue
-        current = (t.get("progress") or {}).get("current") or {}
-        start, _ = _task_times(t)
-        lines.append(
-            f"Running: {t.get('label')} ({t.get('kind')}, node {t.get('node')}) since {ago(start, clock)}"
-            + (f", step {current.get('label')}" if current.get("label") else "")
-            + (f", health {t.get('health')}: {t.get('reason')}" if _odd(t) else "")
-        )
-    done = [t for t in tasks if t.get("state") not in ("running", "queued", "pending")]
-    done.sort(key=lambda t: _task_times(t)[1] or 0)
-    for t in done[-_FINISHED:]:
-        reason = t.get("reason")
-        lines.append(
-            f"Finished {ago(_task_times(t)[1], clock)}: {t.get('label')} ({t.get('kind')}) {t.get('state')}"
-            + (f", health {t.get('health')}" if _odd(t) else "")
-            + (f": {_clip(_compact(reason), 120)}" if reason else "")
-        )
-    return lines
-
-
-def _gist(payload: Any) -> str:
-    if not isinstance(payload, dict):
-        return _clip(_compact(payload), 120) if payload else ""
-    return _clip(_fields(payload, _GIST_KEYS), 160)
-
-
-def _events(view: dict, labels: dict[str, str]) -> list[str]:
-    events, clock = (view.get("streams") or {}).get("event") or [], (view.get("clock") or {}).get("now") or 0.0
-    lines = [f"Bus events: {len(events)} so far; the last {min(len(events), _EVENTS)}:"] if events else []
-    for e in events[-_EVENTS:]:
-        payload = e.get("payload")
-        task = labels.get(payload.get("task_id")) if isinstance(payload, dict) else None
-        lines.append(
-            f"  {ago(e.get('_t'), clock)} {e.get('from_agent')}→{e.get('to_agent')} {e.get('topic')}"
-            + (f" [{task}]" if task else "")
-            + (f" {_gist(payload)}" if payload else "")
-        )
-    return lines
-
-
-def _llm(view: dict, labels: dict[str, str]) -> list[str]:
-    roles, clock = view.get("llm") or {}, (view.get("clock") or {}).get("now") or 0.0
-    lines = [
-        f"LLM {role}: {r.get('calls')} calls, {r.get('errors')} errors, avg {r.get('latency_ms_avg')} ms"
-        for role, r in roles.items()
-        if isinstance(r, dict)
-    ]
-    for c in ((view.get("streams") or {}).get("llm_call") or [])[-_CALLS:]:
-        task = labels.get(c.get("task_id") or "")
-        head = f"  call {ago(c.get('_t'), clock)} {c.get('role') or c.get('component')}" + (
-            f" [{task}]" if task else ""
-        )
-        lines.append(_clip(f"{head} {_fields(c, _CALL_KEYS)}"))
-    return _collapse(lines)
-
-
-def _collapse(lines: list[str]) -> list[str]:
-    """Runs of identical lines (a specialist's turns, say) as one line with a count."""
-    out: list[tuple[str, int]] = []
-    for line in lines:
-        if out and out[-1][0] == line:
-            out[-1] = (line, out[-1][1] + 1)
-        else:
-            out.append((line, 1))
-    return [line if n == 1 else f"{line} (×{n})" for line, n in out]
-
-
-def _journal(view: dict, labels: dict[str, str]) -> list[str]:
-    rows, clock = (view.get("streams") or {}).get("journal") or [], (view.get("clock") or {}).get("now") or 0.0
+def _judge_and_spend(view: Mapping) -> list[str]:
+    calls, clock = view["judge_calls"], clock_of(view)
     lines = []
-    for r in rows[-_JOURNAL:]:
-        task = labels.get(r.get("task_id") or "")
-        head = f"Journal {ago(r.get('_t'), clock)}:" + (f" [{task}]" if task else "")
-        lines.append(f"{head} {_fields(r, _JOURNAL_KEYS)}")
-    metrics = (view.get("streams") or {}).get("metrics") or []
-    if metrics:
-        last = {k: v for k, v in metrics[-1].items() if k != "_t"}
-        lines.append(f"Resources {ago(metrics[-1].get('_t'), clock)}: {_clip(_compact(last), 300)}")
+    if calls:
+        failed = sum(c["failed"] for c in calls)
+        lines.append(f"Judge calls: {len(calls)}, {failed} failed, the last {ago(calls[-1]['at'], clock)}")
+    for usage in view["usage"]:
+        who = usage["branch"] or "the scheduler"
+        tokens = usage["tokens"]
+        lines.append(
+            f"LLM {usage['source']} for {who}: ${usage['cost_usd']:.2f} over {usage['rows']} calls "
+            f"({usage['unpriced_rows']} unpriced), {tokens['input']} input, {tokens['output']} output, "
+            f"{tokens['cache_read']} cache-read tokens"
+        )
     return lines
 
 
-def _earlier(entries: list[dict], clock: float) -> list[str]:
+def _earlier(entries: Sequence[Mapping], clock: float) -> list[str]:
     lines = []
-    for e in entries:
-        head = f"{'Narration' if e.get('kind') == 'narration' else 'Q&A'} at {hms(e.get('clock'))}"
-        head += f" ({ago(e.get('clock'), clock)})"
-        if e.get("question"):
-            head += f": Q: {_clip(e['question'], 300)}"
-        lines += [head, _clip(e.get("text") or "", 1500)]
+    for entry in entries:
+        head = f"{'Narration' if entry['kind'] == 'narration' else 'Answer'} at {hms(entry['clock'])}"
+        head += f" ({ago(entry['clock'], clock)})" + (
+            f", Q: {clip(entry['question'], 300)}" if entry["question"] else ""
+        )
+        lines += [head, clip(entry["text"], _EARLIER_TEXT)]
     return lines
 
 
-def build(view: dict, earlier: list[dict] | None = None, max_chars: int = MAX_CHARS) -> str:
-    """The digest of *view*; *earlier* are prior narrations and answers, oldest first, all at or before the clock."""
-    labels = {t["task_id"]: str(t.get("label") or t.get("kind")) for t in view.get("tasks") or [] if t.get("task_id")}
-    clock = (view.get("clock") or {}).get("now") or 0.0
+def build(view: Mapping, earlier: Sequence[Mapping] = ()) -> str:
+    """The digest of *view* (a snapshot with its streams); *earlier* are prior narrations and answers, oldest first,
+    none later than the view's clock."""
     sections = [
         ("Run", _run(view)),
         ("State", _state(view)),
-        ("Tasks", _tasks(view)),
-        ("Recent bus traffic", _events(view, labels)),
-        ("LLM use", _llm(view, labels)),
-        ("Results", _journal(view, labels)),
-        ("Earlier narration and questions", _earlier(earlier or [], clock)),
+        ("Branches", [branch_line(b, clock_of(view)) for b in view["graph"]["branches"]]),
+        ("Tests", _tests(view)),
+        ("Commits", _commits(view)),
+        ("The scheduler's decisions", _decisions(view)),
+        ("Judge and LLM spend", _judge_and_spend(view)),
+        ("Earlier narration and questions", _earlier(earlier, clock_of(view))),
     ]
-    text = "\n\n".join(f"## {title}\n" + "\n".join(lines) for title, lines in sections if lines)
-    text = redact_text(text)
-    if len(text) > max_chars:
-        text = text[: max_chars - 40] + "\n[digest truncated]"
-    return text
+    text = redact_text("\n\n".join(f"## {title}\n" + "\n".join(lines) for title, lines in sections if lines))
+    return text if len(text) <= MAX_CHARS else text[: MAX_CHARS - 40] + "\n[digest truncated]"
