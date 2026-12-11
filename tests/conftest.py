@@ -1,7 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""What the front door's tests share: a stand-in for ``inference_suite resolve``, and a card that needs no machine."""
+"""What the tests share: a stand-in for ``inference_suite resolve`` and a card that needs no machine (``suite``), and
+what a run needs with no GPU: a stand-in engine (``stand_in``), a served tree (``served``) and the run's environment
+(``environ``). With them ``hyperloom.frontdoor.api.campaign`` runs a whole campaign in a test."""
 
 from __future__ import annotations
 
@@ -12,7 +14,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from hyperloom.frontdoor import bench, card, launch
+from frontdoor_run import STAND_IN
+from hyperloom.frontdoor import bench, card, engine, launch, session
 
 
 @pytest.fixture
@@ -52,3 +55,47 @@ def suite(monkeypatch):
     monkeypatch.setattr(bench, "base_digest", lambda document: "sha256:" + "0" * 64)
     monkeypatch.setattr(card, "read", lambda: card.Card(label="testcard", gfx="gfx950", memory_mib=1000, count=8))
     return held
+
+
+@pytest.fixture
+def stand_in(tmp_path):
+    root = tmp_path / "engine"
+    (root / "arbor").mkdir(parents=True)
+    (root / "arbor" / "__init__.py").write_text("")
+    (root / "arbor" / "__main__.py").write_text(STAND_IN)
+    return root
+
+
+@pytest.fixture
+def served(tmp_path):
+    """A framework's tree that is no git repository, as an installed package is."""
+    served = tmp_path / "site-packages" / "vllm"
+    (served / "__pycache__").mkdir(parents=True)
+    (served / "__init__.py").write_text("# the framework\n")
+    (served / "__pycache__" / "x.pyc").write_text("compiled")
+    (served / "native.so").write_text("built")
+    return served
+
+
+@pytest.fixture
+def environ(tmp_path, stand_in, suite, monkeypatch):
+    """The environment of a run: the stand-in as the engine, a stand-in for the suite's resolve, a workspace, and a
+    git with no identity of its own."""
+    home = tmp_path / "home"
+    home.mkdir()
+    values = {
+        engine.ENV_ROOT: str(stand_in),
+        session.ENV_WORKSPACE: str(tmp_path / "workspace"),
+        # Nothing is staged in a test's workspace: the engine's own bench, unless a test stages a tool cache.
+        bench.ENV_BENCH: bench.ENGINE,
+        "HOME": str(home),
+        "GIT_CONFIG_GLOBAL": str(home / "gitconfig"),
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+    for name in ("STAND_IN_CODE", "STAND_IN_OUTCOME", "HYPERLOOM_TOOL_CACHE", "MODEL_PATH", "FRAMEWORK", "GPU_TYPE", "PORT",
+                 "INFERENCE_OPTIMIZER_AGENT_BACKEND", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME",
+                 "GIT_COMMITTER_EMAIL", "PYTHONPATH"):  # fmt: skip
+        monkeypatch.delenv(name, raising=False)
+    for name, value in values.items():
+        monkeypatch.setenv(name, value)
+    return values

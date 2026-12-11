@@ -3,9 +3,9 @@
 
 """``hyperloom optimize`` from the command line to the engine's exit, on a stand-in engine.
 
-The stand-in is a directory with a package named as the engine's, whose ``launch`` records what it was given, writes
-what the test asks of its end, and exits with the code the test asks. It stands where the engine's checkout does
-(``HYPERLOOM_ENGINE_ROOT``), so the front door runs it exactly as it runs the engine.
+The stand-in engine and the run's environment are fixtures of ``tests/conftest.py`` (``stand_in``, ``served``,
+``environ``); the stand-in stands where the engine's checkout does (``HYPERLOOM_ENGINE_ROOT``), so the front door
+runs it exactly as it runs the engine.
 """
 
 from __future__ import annotations
@@ -23,84 +23,11 @@ import pytest
 from hyperloom.frontdoor import bench, config, engine, flags, launch, optimize, session, tree
 from hyperloom.frontdoor.card import Card
 
+from frontdoor_run import argv as _argv
+from frontdoor_run import session_of as _session
+
 ROOT = Path(__file__).resolve().parent.parent
 CARD = Card(label="testcard", gfx="gfx950", memory_mib=1000, count=8)
-
-STAND_IN = '''
-import json, os, sys
-from pathlib import Path
-
-argv = sys.argv[1:]
-assert argv[0] == "launch" and argv[1] == "--config", argv
-config = json.loads(Path(argv[2]).read_text())
-session = Path(config["session_root"])
-session.mkdir(parents=True, exist_ok=True)
-seen = {"argv": argv, "config": config, "ARBOR_ROOT": os.environ.get("ARBOR_ROOT"),
-        "git": {k: v for k, v in os.environ.items() if k.startswith("GIT_")},
-        "starts": len(list(session.glob("seen-*.json"))) + 1}
-(session / f"seen-{seen['starts']}.json").write_text(json.dumps(seen))
-print("stand-in engine: started", flush=True)
-outcome = os.environ.get("STAND_IN_OUTCOME", "finished")
-if outcome != "none":
-    (session / "exit.json").write_text(json.dumps({"schema": "arbor.exit/1", "outcome": outcome, "reason": "test"}))
-print("stand-in engine: ended", file=sys.stderr, flush=True)
-sys.exit(int(os.environ.get("STAND_IN_CODE", "0")))
-'''
-
-
-@pytest.fixture
-def stand_in(tmp_path):
-    root = tmp_path / "engine"
-    (root / "arbor").mkdir(parents=True)
-    (root / "arbor" / "__init__.py").write_text("")
-    (root / "arbor" / "__main__.py").write_text(STAND_IN)
-    return root
-
-
-@pytest.fixture
-def served(tmp_path):
-    """A framework's tree that is no git repository, as an installed package is."""
-    served = tmp_path / "site-packages" / "vllm"
-    (served / "__pycache__").mkdir(parents=True)
-    (served / "__init__.py").write_text("# the framework\n")
-    (served / "__pycache__" / "x.pyc").write_text("compiled")
-    (served / "native.so").write_text("built")
-    return served
-
-
-@pytest.fixture
-def environ(tmp_path, stand_in, suite, monkeypatch):
-    """The environment of a run: the stand-in as the engine, a stand-in for the suite's resolve, a workspace, and a
-    git with no identity of its own."""
-    home = tmp_path / "home"
-    home.mkdir()
-    values = {
-        engine.ENV_ROOT: str(stand_in),
-        session.ENV_WORKSPACE: str(tmp_path / "workspace"),
-        # Nothing is staged in a test's workspace: the engine's own bench, unless a test stages a tool cache.
-        bench.ENV_BENCH: bench.ENGINE,
-        "HOME": str(home),
-        "GIT_CONFIG_GLOBAL": str(home / "gitconfig"),
-        "GIT_CONFIG_NOSYSTEM": "1",
-    }
-    for name in ("STAND_IN_CODE", "STAND_IN_OUTCOME", "HYPERLOOM_TOOL_CACHE", "MODEL_PATH", "FRAMEWORK", "GPU_TYPE", "PORT",
-                 "INFERENCE_OPTIMIZER_AGENT_BACKEND", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME",
-                 "GIT_COMMITTER_EMAIL", "PYTHONPATH"):  # fmt: skip
-        monkeypatch.delenv(name, raising=False)
-    for name, value in values.items():
-        monkeypatch.setenv(name, value)
-    return values
-
-
-def _argv(served, *more):
-    return ["--model", "/models/my-model", "--framework", "vllm", "--framework-path", str(served),
-            "--server-args", "--max-num-seqs 256", *more]  # fmt: skip
-
-
-def _session(tmp_path) -> Path:
-    (found,) = (tmp_path / "workspace" / "my-model").iterdir()
-    return found
-
 
 def _git(tree_, *args):
     return subprocess.run(["git", "-C", str(tree_), *args], capture_output=True, text=True, check=True).stdout
