@@ -264,16 +264,16 @@ has been written in `docker` mode, the setup skill offers a model demo run
 and hands off to the matching demo skill. Choose a fixed preset or the advanced
 custom run:
 
-- [`3h`](../../examples/hyperloom-qwen3-8b-3h/SKILL.md): Qwen3-8B, short no-kernel run; best
-  for a first end-to-end check.
+- [`3h`](../../examples/hyperloom-qwen3-8b-3h/SKILL.md): Qwen3-8B, short run; best for a
+  first end-to-end check.
 - [`12h`](../../examples/hyperloom-qwen3-14b-fp8-12h/SKILL.md): Qwen3-14B-FP8, medium-length FP8 run.
 - [`custom advanced`](../../examples/hyperloom-custom-advanced/SKILL.md): user-selected
-  model, framework, TP/EP, concurrency, ISL/OSL, precision, budget, phase
-  toggles, and advanced CLI flags.
+  model, framework, TP/EP, concurrency, ISL/OSL, precision, budget, and advanced
+  `hyperloom run` flags.
 
 The preset demos reuse the values already in `.env`, so nothing needs to be
-re-entered. The custom advanced run also reuses setup values, then asks for
-workload and phase choices before launch.
+re-entered. The custom advanced run also reuses setup values, then asks for the
+workload choices before launch.
 
 ## Use a custom model
 
@@ -296,8 +296,8 @@ automatically retune tensor parallelism, concurrency, input/output lengths,
 precision, or the run budget. If the custom model is much larger, smaller, or
 uses a different architecture than the preset model, use
 [`custom advanced`](../../examples/hyperloom-custom-advanced/SKILL.md) to choose
-the model, framework, TP/EP, CONC, ISL/OSL, precision, budget, skip flags, and
-other optimizer CLI flags explicitly.
+the model, framework, TP/EP, CONC, ISL/OSL, precision, budget, and other
+`hyperloom run` flags explicitly.
 
 ## What to expect during a demo
 
@@ -307,16 +307,14 @@ launch.
 
 Before launch, expect a short plan that includes the resolved model path, run
 mode, framework, TP, concurrency, ISL/OSL, precision, run budget, and
-`USER_DATA_PATH`. After launch, expect the optimizer PID, run log path,
-launch-info JSON path, session directory, `state.json` path, and the initial
-health check result.
+`USER_DATA_PATH`. After launch, expect the session's PID, run log path,
+launch-info file path, session directory, and the initial health check result.
 
-During the run, the agent should report a concise status summary about every
-300 seconds. Useful fields include whether the process is still alive, the
-current phase, `stop_reason`, baseline throughput, current best throughput,
-cumulative gain, latest benchmark result or candidate decision, and the most
-relevant recent log lines. Secrets such as API keys, tokens, and custom headers
-must never be printed.
+On each status check during the run, the agent reports whether the process is
+still alive and the most relevant recent log lines. When the session ends, it
+reports the stop reason and the final selection from `MB-reports/MB-report.md`:
+the chosen commit and its gain over the baseline. Secrets such as API keys,
+tokens, and custom headers must never be printed.
 
 ## Troubleshooting
 
