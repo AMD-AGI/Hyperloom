@@ -118,6 +118,7 @@ from hyperloom_multibranch.toolbox.leased_toolbox import (
 from hyperloom_multibranch.toolbox.queue import QueuePolicy
 from hyperloom_multibranch.toolbox.long_context import LongContextSetup, staged_long_context
 from hyperloom_multibranch.toolbox.native_builds import (
+    BUILD_DEP_PREFIX_ENV,
     NativeBuilds,
     base_bins_env,
     native_builds,
@@ -818,6 +819,8 @@ def build_local_toolbox(
     options: LocalOptions = LocalOptions(),
 ) -> LocalHostedToolbox:
     """Build a :class:`RealToolbox` whose tests run in local sandboxes; call ``await toolbox.start()`` before use.
+    A confined test reads the directories the native builds read (``HYPERLOOM_BUILD_DEP_PREFIX``) as it reads
+    ``options.operator_reads``.
 
     Args:
         session: Where and on what the toolbox runs, see :class:`LocalSession`.
@@ -866,6 +869,8 @@ def build_local_toolbox(
     acceptance = replace(acceptance, aiter_builds_missing=aiter_builds_missing({**template.envs, **shared_dirs}))
     base_bins = base_bins_env(native, directory / _BASE_BUILDS)
     measured = _measured_template(session, template, options, shared_dirs, base_bins)
+    reads = {str(path): BUILD_DEP_PREFIX_ENV for path in (native.reads if native else ())}
+    options = replace(options, operator_reads={**(options.operator_reads or {}), **reads})
     provider = _provider(session, cards, measured, options, spec.model_dir)
     backend = started_backend(provider, config)
     leases = BranchLeases(provider, directory / _BRANCH_SANDBOXES, tp, lease_envs, CardDrain(options.card_memory))
