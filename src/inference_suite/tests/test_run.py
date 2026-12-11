@@ -286,6 +286,7 @@ class _Rig:
         self.installed = "0.5.23"
         self.refusal: FlagRefusal | None = None
         self.probe_cwds: list[Path] = []
+        self.checked_unset: list[tuple[str, ...]] = []
         monkeypatch.setattr(run, "probe_install", self._probe)
         monkeypatch.setattr(parser_check, "check", self._check)
         monkeypatch.setattr(run, "_lm_eval_version", lambda: "0.4.9")
@@ -323,8 +324,9 @@ class _Rig:
         roots = {name: f"/site-packages/{name}" for name in ("sglang", *packages)}
         return FrameworkInstall(python, "3.12.3", "/site-packages/sglang/__init__.py", self.installed, roots)
 
-    def _check(self, launch, python, env, *, cwd):
+    def _check(self, launch, python, env, *, cwd, unset=()):
         self.probe_cwds.append(cwd)
+        self.checked_unset.append(tuple(unset))
         return self.refusal
 
     def config(self, run_dir: str, **changes) -> SuiteConfig:
@@ -993,6 +995,19 @@ def test_a_flag_the_parser_refuses_names_the_candidate_layer(rig):
 
     assert report.failed_step is FailedStep.FLAG_UNKNOWN
     assert report.failure_detail == "the candidate layer: unrecognized arguments"
+
+
+def test_a_flag_pinned_unset_is_held_to_the_parser_which_stops_the_round_when_it_has_no_such_option(rig):
+    detail = "--max-num-sqs is pinned unset, but the installed sglang server takes no such option"
+    rig.refusal = FlagRefusal((RefusedFlag("--max-num-sqs", LayerSource.BASE),), detail, FailedStep.PINNED_ARG_CHANGED)
+    config = rig.config("r1")
+    config = replace(config, server=replace(config.server, pinned_unset=("--max-num-sqs",)))
+
+    report = run.run_round(config).report
+
+    assert ("--max-num-sqs",) in rig.checked_unset
+    assert report.failed_step is FailedStep.PINNED_ARG_CHANGED
+    assert report.failure_detail == f"the base layer: {detail}"
 
 
 def test_a_cancelled_round_stops_and_reaps_its_server(rig):

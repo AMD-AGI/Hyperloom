@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from inference_suite.contracts import FailedStep
 from inference_suite.contracts.launch import Launch, LaunchArg, LayerSource
 from inference_suite.parser_check import HelpOption, RefusedFlag, check, help_options
 from inference_suite.tests.test_compose import _llamacpp_compose
@@ -69,6 +70,16 @@ def test_an_entry_is_one_option_with_every_spelling_and_its_wrapped_description_
 def test_a_launch_of_listed_flags_passes(tmp_path, launch):
     env = _server(tmp_path)
     assert check(_with(launch, ("-np", ("8",)), ("-kvu", ())), "unused", env, cwd=tmp_path) is None
+
+
+def test_a_flag_pinned_unset_the_help_lists_no_option_for_is_refused(tmp_path, launch):
+    env = _server(tmp_path)
+    refusal = check(launch, "unused", env, cwd=tmp_path, unset=("--parallel", "--paralel"))
+
+    assert refusal is not None
+    assert refusal.step is FailedStep.PINNED_ARG_CHANGED
+    assert refusal.flags == (RefusedFlag("--paralel", LayerSource.BASE),)
+    assert refusal.detail == "--paralel is pinned unset, but llama-server takes no such option"
 
 
 def test_flags_the_server_does_not_take_are_refused_naming_their_layer(tmp_path, launch):

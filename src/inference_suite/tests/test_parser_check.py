@@ -131,6 +131,19 @@ def test_an_abbreviated_flag_is_refused_naming_the_option_and_its_layer(env):
     assert "--por abbreviates --port" in refusal.detail
 
 
+def test_a_flag_pinned_unset_the_parser_has_no_option_for_is_refused_as_a_pin_that_holds_nothing(env):
+    refusal = check(_launch(), sys.executable, env, cwd=_NEUTRAL, unset=("--watchdog-timeout", "--max-num-sqs"))
+
+    assert refusal is not None
+    assert refusal.step is FailedStep.PINNED_ARG_CHANGED
+    assert refusal.flags == (RefusedFlag("--max-num-sqs", LayerSource.BASE),)
+    assert refusal.detail == "--max-num-sqs is pinned unset, but the installed sglang server takes no such option"
+
+
+def test_flags_pinned_unset_the_parser_has_options_for_pass(env):
+    assert check(_launch(), sys.executable, env, cwd=_NEUTRAL, unset=("--watchdog-timeout", "--enable-metrics")) is None
+
+
 def test_an_interpreter_without_the_framework_is_a_probe_error(tmp_path):
     with pytest.raises(FrameworkProbeError, match="no answer"):
         check(_launch(), sys.executable, {"PYTHONPATH": str(tmp_path)}, cwd=_NEUTRAL)

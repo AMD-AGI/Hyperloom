@@ -386,7 +386,8 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   abbreviates a flag the base sets, or the session itself serves every test with the flag: the launcher passes the
   context length on every round on vLLM and ATOM, an InferenceX test's SGLang launch adds `--context-length` and
   `--watchdog-timeout`, and every test's launch adds the engine seed. Such a flag can be pinned only at a value the
-  base gives, and only where every test serves that value.
+  base gives, and only where every test serves that value. A name pinned unset that the installed server has no option
+  for, such as a misspelt one, refuses the session's first test before its server starts (`pinned_arg_changed`).
 - **Limits:** `--max-hours` (default 2, 0 for none), `--max-gpu-hours` and `--max-llm-usd` (0 for none),
   `--max-branches` (default 4; 1 under `hyperloom run`). A negative or non-finite limit is a usage error.
 - **Concurrency:** `--max-parallel-tests` (default: as many as fit at TP), `--max-k-per-branch` (default:
