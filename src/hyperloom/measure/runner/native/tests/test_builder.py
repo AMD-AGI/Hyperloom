@@ -202,7 +202,10 @@ class _Planner:
 def test_the_build_child_runs_the_steps_in_order_with_the_arch_the_jobs_and_the_commit_filled(
     bench: Bench, tmp_path: Path
 ) -> None:
+    """The laid recipe's configure arguments reach the child, which makes its recipe by the factory, and end the first
+    step as they were given."""
     request = _with_steps(bench.request(bench.patch({KERNEL: PATCHED})), *stepped_recipe().steps)
+    request = replace(request, recipe=replace(request.recipe, configure_args=("-DX={gfx} y", "-DZ=1")))
     inputs, root = plan(request, bench.blobs)
     runner = IsolatedBuilds(
         _Planner(Planned(request, root)),  # type: ignore[arg-type]
@@ -216,7 +219,7 @@ def test_the_build_child_runs_the_steps_in_order_with_the_arch_the_jobs_and_the_
     staged = runner(inputs)(scratch)
 
     assert staged.status == READY, staged.failure
-    assert f"step -DT=gfx942 -j 1 -DC={request.stack.upstream_ref}" in staged.log
+    assert f"step -DT=gfx942 -j 1 -DC={request.stack.upstream_ref} -DX={{gfx}} y -DZ=1\n" in staged.log
     assert [output.path for output in staged.outputs] == [OUTPUT]
 
 

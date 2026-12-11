@@ -164,6 +164,20 @@ def test_the_llamacpp_build_is_position_independent() -> None:
     assert "-DCMAKE_POSITION_INDEPENDENT_CODE=ON" in configure
 
 
+def test_the_operators_cmake_arguments_end_the_llamacpp_configure_step_and_are_part_of_the_key() -> None:
+    ref, given = "c" * 40, ("-DGGML_HIP_GRAPHS=OFF", "-Ddep_DIR=/opt/dep {gfx}")
+    plain, argued = native_recipes()["llamacpp"], native_recipes(given)["llamacpp"]
+
+    assert plain == llamacpp_recipe() and plain.build_version(ref) == f"llamacpp/3+{ref}"
+    configure, compile_step = plain.commands("python3", "gfx1201", ref)
+    assert argued.commands("python3", "gfx1201", ref) == [[*configure, *given], compile_step]
+    assert argued.build_version(ref) not in {
+        plain.build_version(ref),
+        native_recipes(given[:1])["llamacpp"].build_version(ref),
+    }
+    assert native_recipes(given)["vllm"] == vllm_recipe()
+
+
 def test_the_llamacpp_compile_is_given_the_rocm_root_and_its_clang(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

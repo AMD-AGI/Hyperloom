@@ -340,10 +340,12 @@ def _laid_in(work: Path, path: Path) -> bool:
 
 
 def job_document(laid: LaidTree, factory: str) -> dict[str, Any]:
-    """What the child needs to compile ``laid``: the recipe by the factory that makes it, and the laid tree's facts."""
+    """What the child needs to compile ``laid``: the recipe by the factory that makes it and the operator's configure arguments
+    it carries, and the laid tree's facts."""
     machine = laid.machine
     return {
         "factory": factory,
+        "configure_args": list(laid.recipe.configure_args),
         "machine": {
             "image_digest": machine.image_digest,
             "builder_image_digest": machine.builder_image_digest,
