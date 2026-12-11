@@ -44,7 +44,8 @@ LEGS = {
 # backend in .env; a resumed turn fed a demo prompt writes a multi-branch session
 # (an MB-report.json ending for STUB_STOP_REASON) and the launch-info.json naming it;
 # the knobs in session() shape that report. STUB_SETUP=never keeps setup from
-# completing. STUB_OWN=none skips this run's session; STUB_FOREIGN=<stop_reason> also
+# completing, and a completed setup writes the Experience KB token into .env as
+# /hyperloom-setup does. STUB_OWN=none skips this run's session; STUB_FOREIGN=<stop_reason> also
 # writes, later and with a future mtime, another run's session under the same root.
 # Every turn appends its background-task switch, CLAW_SESSION_ID and Experience KB
 # home to turns.log.
@@ -85,6 +86,8 @@ case "$(printf '%s\n' "$prompt" | head -n1)" in
     echo "launched; session at $d" ;;
   *)
     [ "${STUB_SETUP:-}" = never ] && { echo "still installing"; exit 0; }
+    printf 'HYPERLOOM_KB_URL=http://127.0.0.1:1\nHYPERLOOM_KB_TOKEN=stub-kb-token\n' >> .env
+    echo "CLAUDE_CODE_OAUTH_TOKEN=stub-oauth-token" >> .env
     if [ -n "${STUB_VENV:-}" ]; then
       mkdir -p "$STUB_VENV/bin"; printf '#!/bin/sh\n' > "$STUB_VENV/bin/python3"; chmod +x "$STUB_VENV/bin/python3"
       echo "VIRTUAL_ENV=$STUB_VENV" >> .env
@@ -193,6 +196,9 @@ def test_a_completed_session_passes_and_the_key_does_not_outlive_the_leg(leg_env
     assert f"USER_DATA_PATH={leg_env['USER_DATA_PATH']}" in lines
     for text in (dotenv.read_text(encoding="utf-8"), result.stdout, result.stderr):
         assert FAKE_KEY not in text
+    assert "HYPERLOOM_KB_URL=http://127.0.0.1:1" in lines
+    assert "stub-kb-token" not in dotenv.read_text(encoding="utf-8")
+    assert "stub-oauth-token" not in dotenv.read_text(encoding="utf-8")
 
 
 def test_a_group_writable_work_root_still_gives_setup_a_private_dotenv(leg_env: dict[str, str]) -> None:
