@@ -21,7 +21,7 @@ patch. A confined runner cannot read the checkout at all; an unconfined one coul
 itself. Such a test that ended well must also show it ran the copy, the baseline too, or it ends so as well: when no
 process loaded the watch (a script that set its own ``PYTHONPATH``, or ran Python with ``-I``, ``-E`` or ``-S``) nothing
 can be told; a test whose patch writes files must have opened one of them in some process, since a process may run one
-file of the copy and import the patched module from elsewhere (the framework installed in its environment); a baseline,
+file of the copy and import the patched module from elsewhere, or not at all; a baseline,
 or a patch that only deletes files, must have opened some file of the copy. A baseline that fails so stops the session
 in its prelude, rather than every candidate failing later.
 
@@ -179,13 +179,14 @@ def _never_read(farm: Farm, notes: list[ImportNote]) -> str | None:
     if tree.upserted and PATCH_READ not in read:
         return (
             f"{INERT_PATCH}: no process of the server opened a file the patch writes ({_shown(list(tree.upserted))}) in "
-            f"the test's copy of the operator's checkout at {tree.path}: it ran another copy of them (the framework "
-            f"installed in its environment), so {ran}"
+            f"the test's copy of the operator's checkout at {tree.path} (they were imported from elsewhere, not imported "
+            f"at all, or read by a process that is not Python), so {ran}"
         )
     if COPY_READ not in read:
         return (
             f"{INERT_PATCH}: no process of the server opened a file of the test's copy of the operator's checkout at "
-            f"{tree.path}: it ran another copy of the framework (one installed in its environment), so {ran}"
+            f"{tree.path} (the framework was imported from elsewhere, or the copy read only by a process that is not "
+            f"Python), so {ran}"
         )
     return None
 
