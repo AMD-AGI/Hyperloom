@@ -66,7 +66,6 @@ def test_build_claude_cmd_full(tmp_path: Path) -> None:
     fw.mkdir()
     d = _dispatcher(
         model="claude-opus-4-7",
-        mcp_config_path="/cfg/mcp.json",
         framework_source_roots=(str(fw),),
     )
     wt = tmp_path / "wt"
@@ -83,7 +82,6 @@ def test_build_claude_cmd_full(tmp_path: Path) -> None:
     )
     assert "--model" in cmd and "claude-opus-4-7" in cmd
     assert cmd[cmd.index("--system-prompt-file") + 1] == str(sys_file)
-    assert "--mcp-config" in cmd and "/cfg/mcp.json" in cmd
     assert "--allowedTools" not in cmd
     assert "-p" not in cmd
     deny_idx = cmd.index("--disallowedTools") + 1

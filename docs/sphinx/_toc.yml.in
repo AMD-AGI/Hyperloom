@@ -116,7 +116,7 @@ subtrees:
       - file: reference/environment-variables/env-vars-compute-partitioning.md
         title: Compute partitioning
       - file: reference/environment-variables/env-vars-quantization.md
-        title: Quantization prelude
+        title: Quantization
       - file: reference/environment-variables/env-vars-enablement.md
         title: Enablement admission
       - file: reference/environment-variables/env-vars-benchmark-deadlines.md

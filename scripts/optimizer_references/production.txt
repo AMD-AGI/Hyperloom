@@ -9,7 +9,6 @@ CONTRIBUTING.md 5
 docs/components/geak.md 1
 docs/contributing/style-guide.md 8
 docs/reference/environment-variables/env-vars-security.md 8
-docs/reference/environment-variables/env-vars-session-handoff.md 2
 docs/reference/kernel-execution-path.md 6
 docs/reference/session-breakdown.md 18
 pyproject.toml 23

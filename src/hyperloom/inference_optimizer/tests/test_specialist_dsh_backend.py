@@ -391,12 +391,8 @@ async def test_an_unconfigured_gateway_fails_the_dsh_task(
     assert "OPENAI_BASE_URL" in (result.error or "")
 
 
-def test_mcp_servers_become_dsh_client_rows_without_their_secrets(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The Claude-style MCP config the CLI generates is wired into dsh; secret values stay in the child env."""
-    _pin_provider_env(monkeypatch, _OPENAI_ENV)
+def test_mcp_servers_become_dsh_client_rows_without_their_secrets(tmp_path: Path) -> None:
+    """A Claude-style MCP config is wired into dsh; secret values stay in the runtime's env."""
     mcp_config = tmp_path / "mcp.json"
     mcp_config.write_text(
         json.dumps(
@@ -413,21 +409,14 @@ def test_mcp_servers_become_dsh_client_rows_without_their_secrets(
         ),
         encoding="utf-8",
     )
-    monkeypatch.setenv("PR_TOKEN", "pr-secret")
-    monkeypatch.setenv("TOOL_KEY", "tool-secret")
-    request = dsh_launch.DshLaunchRequest(
-        executable="/usr/bin/dsh",
-        model="deepseek-v4-flash",
-        mcp_config_path=str(mcp_config),
-        workspace=tmp_path / "workspace",
-        system_prompt="sys",
-        user_prompt="usr",
+    request = dsh_launch.DshSessionHome(tmp_path / ".dsh", "deepseek-v4-flash", mcp_config_path=str(mcp_config))
+
+    boot = dsh_launch.prepare_session_home(
+        request, {**_SESSION_GATEWAY, "PR_TOKEN": "pr-secret", "TOOL_KEY": "tool-secret"}
     )
+    env_additions = boot.env_additions
 
-    launch = dsh_launch.build_dsh_launch(request, dict(_OPENAI_ENV))
-    cmd, env_additions = launch.cmd, launch.env_additions
-
-    patch = Path(cmd[cmd.index("--patch") + 1]).read_text(encoding="utf-8")
+    patch = boot.patch.read_text(encoding="utf-8")
     assert "pr-secret" not in patch and "tool-secret" not in patch
     rows = _patch_rows(patch)
     http = rows["mcp-pr_monitor"]["config"]
@@ -445,7 +434,6 @@ def _dsh_request(tmp_path: Path) -> dsh_launch.DshLaunchRequest:
     return dsh_launch.DshLaunchRequest(
         executable="/usr/bin/dsh",
         model="claude-opus-5.5",
-        mcp_config_path=None,
         workspace=tmp_path / "workspace",
         system_prompt="sys",
         user_prompt="usr",

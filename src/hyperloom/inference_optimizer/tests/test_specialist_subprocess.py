@@ -930,7 +930,6 @@ def test_build_claude_cmd_includes_optional_flags_and_filters_emit_intent(tmp_pa
 
     cfg = SpecialistSubprocessConfig(
         model="claude-test",
-        mcp_config_path="/tmp/mcp.json",
         framework_source_roots=(str(framework), str(framework)),
     )
     cmd = SpecialistSubprocessDispatcher(cfg)._build_claude_cmd(
@@ -951,7 +950,6 @@ def test_build_claude_cmd_includes_optional_flags_and_filters_emit_intent(tmp_pa
     assert "KillShell" in denied
     assert "SlashCommand" in denied
     assert cmd[cmd.index("--agents") + 1] == build_leaf_agents_json()
-    assert cmd[cmd.index("--mcp-config") + 1] == "/tmp/mcp.json"
     add_dirs = [cmd[i + 1] for i, value in enumerate(cmd[:-1]) if value == "--add-dir"]
     # Worktree first, workspace second, then each distinct framework root.
     # integrate_patch is the only writer of source; the specialist gets neither.
@@ -1661,10 +1659,6 @@ def test_a_forged_gitfile_is_refused_not_shared(tmp_path: Path):
 
 _TWO_TASK_ROLE = """#!/bin/sh
 id -u > proof_uid.txt
-while [ $# -gt 0 ]; do
-  if [ "$1" = --mcp-config ]; then cat "$2" > proof_mcp.txt 2> proof_mcp.err; echo $? > proof_mcp.rc; fi
-  shift
-done
 echo edited >> src.py
 git status --porcelain > proof_git_status.txt 2> proof_git_status.err; echo $? > proof_git_status.rc
 git diff > proof_git_diff.txt 2> proof_git_diff.err; echo $? > proof_git_diff.rc
@@ -1675,7 +1669,7 @@ echo '{"gap_canonical_id": "gap.test.example", "domain": "serving_specialist", "
 
 
 @_demote_skip
-async def test_every_demoted_specialist_gets_git_and_its_mcp_config_with_the_app_umask_007(monkeypatch, restore_umask):
+async def test_every_demoted_specialist_gets_git_with_the_app_umask_007(monkeypatch, restore_umask):
     import shutil
     import tempfile
 
@@ -1698,16 +1692,12 @@ async def test_every_demoted_specialist_gets_git_and_its_mcp_config_with_the_app
         for parent in (session_dir, session_dir / "runs", session_dir / "runs" / "specialist"):
             parent.mkdir(exist_ok=True)
             parent.chmod(0o755)  # the account traverses these; the app never changes their modes
-        mcp = session_dir / "runtime" / "specialist_mcp.json"
-        mcp.write_text('{"mcpServers": {"pr_monitor": {"type": "http", "url": "http://x"}}}', encoding="utf-8")
-        mcp.chmod(0o600)
         runner = SpecialistRunner(
             subprocess_config=SpecialistSubprocessConfig(
                 claude_executable=str(role),
                 model="",
                 framework_source_roots=(str(repo),),
                 poll_interval_seconds=0.2,
-                mcp_config_path=str(mcp),
             ),
             session_dir=session_dir,
         )
@@ -1718,9 +1708,6 @@ async def test_every_demoted_specialist_gets_git_and_its_mcp_config_with_the_app
             assert result.status == "succeeded", result.error
             for tool in ("status", "diff", "log"):
                 assert proof[f"proof_git_{tool}.rc"] == "0", (task_id, tool, proof[f"proof_git_{tool}.err"])
-            assert proof["proof_mcp.rc"] == "0", (task_id, proof["proof_mcp.err"])
-            assert "pr_monitor" in proof["proof_mcp.txt"]
-        assert mcp.stat().st_mode & 0o077 == 0  # the original stays the app's
     finally:
         shutil.rmtree(base, ignore_errors=True)
 
