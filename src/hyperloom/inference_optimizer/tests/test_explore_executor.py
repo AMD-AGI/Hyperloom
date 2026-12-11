@@ -775,7 +775,7 @@ _MOE_INIT_DEATH = (
 
 async def _explore_after_a_dead_change(runner, tmp_path, monkeypatch, *, died, grid, **params):
     """Run an explore task whose session saw v00's AITER pair stop a server before ready; the launched names and result."""
-    from hyperloom.inference_optimizer.canonical_fingerprint import workload_signature
+    from hyperloom.common.workload_signature import workload_signature
     from hyperloom.orchestrator.actions.executors import explore as explore_mod
     from hyperloom.rounds.grid.grid_base import VariantResult
 
@@ -789,7 +789,7 @@ async def _explore_after_a_dead_change(runner, tmp_path, monkeypatch, *, died, g
             **v00,
             "round_id": "explore-001",
             "outcome": "FAILED",
-            "workload_signature": workload_signature(state),
+            "workload_signature": workload_signature(vars(state), state.benchmark_mode),
             "extra_server_args": "",
             "error_class": "server_init_dead",
             "error_excerpt": _MOE_INIT_DEATH,

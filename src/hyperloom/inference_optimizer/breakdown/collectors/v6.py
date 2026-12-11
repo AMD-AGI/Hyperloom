@@ -15,10 +15,11 @@ from typing import Any
 
 from hyperloom_common.coerce import first_str, to_unix, to_mapping
 from hyperloom.common.env_safety import redact_secret_env_values
+from hyperloom.common.workload_signature import workload_signature
 
 from ...session.sbd_v6 import read_timeline_events
 from ..recorder.baseline_event import anchoring_baseline_action, anchoring_eval_from_timeline
-from ..session_facts import architecture_block, grading_block, workload_signature
+from ..session_facts import architecture_block, grading_block
 from ..stop_reasons import MODEL_GATE_STOP_REASONS, outcome_status as _outcome_status
 from ..variant_funnel import variants_from_timeline
 from ._common import (

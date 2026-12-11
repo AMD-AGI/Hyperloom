@@ -21,9 +21,10 @@ from typing import Any, Mapping
 
 from hyperloom_common.coerce import to_unix
 from hyperloom.common.env_safety import redact_secret_env_values
+from hyperloom.common.workload_signature import workload_signature
 from hyperloom_common.timeutil import iso_z
 
-from ..session_facts import architecture_block, grading_block, recovery_block, workload_signature
+from ..session_facts import architecture_block, grading_block, recovery_block
 from .recorder import Recorder, recorder_for
 from .trace import trace_skip
 

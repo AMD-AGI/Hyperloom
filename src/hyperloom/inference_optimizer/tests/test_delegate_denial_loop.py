@@ -371,7 +371,8 @@ async def test_delegate_explore_kernel_overlay_grid_is_never_counted_as_queued(s
 @pytest.mark.asyncio
 async def test_delegate_explore_grid_already_measured_on_this_stack_is_denied(session_dir):
     """A grid whose every launch already has a verdict on the current stack is not queued; on a moved stack it is."""
-    from hyperloom.inference_optimizer.canonical_fingerprint import canonical_fingerprint, workload_signature
+    from hyperloom.common.workload_signature import workload_signature
+    from hyperloom.inference_optimizer.canonical_fingerprint import canonical_fingerprint
 
     c = _silent_coordinator(session_dir)
     try:
@@ -386,7 +387,7 @@ async def test_delegate_explore_grid_already_measured_on_this_stack_is_denied(se
                     "extra_server_args": "--max-running-requests 48",
                     "extra_envs": {},
                     "outcome": "REVERT",
-                    "workload_signature": workload_signature(c.shared_state),
+                    "workload_signature": workload_signature(vars(c.shared_state), c.shared_state.benchmark_mode),
                     "measured_against": {
                         "throughput": 800.0,
                         "extra_server_args": "",
@@ -412,7 +413,8 @@ async def test_delegate_explore_grid_already_measured_on_this_stack_is_denied(se
 @pytest.mark.asyncio
 async def test_delegate_explore_grid_refused_on_throughput_is_admitted_once_the_bar_decays(session_dir):
     """A +0.7% REVERT answers a grid under cycle 0's 1.0% bar but not under cycle 1's lower one."""
-    from hyperloom.inference_optimizer.canonical_fingerprint import canonical_fingerprint, workload_signature
+    from hyperloom.common.workload_signature import workload_signature
+    from hyperloom.inference_optimizer.canonical_fingerprint import canonical_fingerprint
 
     c = _silent_coordinator(session_dir)
     try:
@@ -429,7 +431,7 @@ async def test_delegate_explore_grid_refused_on_throughput_is_admitted_once_the_
                     "outcome": "REVERT",
                     "reason": "gain_below_threshold",
                     "graded_gain_pct": 0.7,
-                    "workload_signature": workload_signature(c.shared_state),
+                    "workload_signature": workload_signature(vars(c.shared_state), c.shared_state.benchmark_mode),
                     "measured_against": {
                         "throughput": 800.0,
                         "extra_server_args": "",
@@ -564,7 +566,7 @@ def test_explore_grid_coverage_refuses_a_grid_made_only_of_known_dead_changes():
     """A grid whose every variant carries a change the framework refused at start launches nothing; it is refused."""
     from types import SimpleNamespace
 
-    from hyperloom.inference_optimizer.canonical_fingerprint import workload_signature
+    from hyperloom.common.workload_signature import workload_signature
     from hyperloom.orchestrator.actions.executors.explore_prefilter.measured_variants import (
         explore_grid_already_covered,
     )
@@ -573,7 +575,7 @@ def test_explore_grid_coverage_refuses_a_grid_made_only_of_known_dead_changes():
     death = {
         "name": "v00",
         "outcome": "FAILED",
-        "workload_signature": workload_signature(SharedState()),
+        "workload_signature": workload_signature(vars(SharedState()), ""),
         "extra_server_args": "",
         "extra_envs": dict(aiter_on),
         "error_class": "server_init_dead",

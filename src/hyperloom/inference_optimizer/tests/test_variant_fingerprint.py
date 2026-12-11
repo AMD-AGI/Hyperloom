@@ -5,8 +5,7 @@
 
 from __future__ import annotations
 
-from hyperloom.inference_optimizer.canonical_fingerprint import canonical_fingerprint, workload_signature
-from hyperloom.orchestrator.state.shared_state import SharedState
+from hyperloom.inference_optimizer.canonical_fingerprint import canonical_fingerprint
 
 
 def test_fingerprint_args_order_independent() -> None:
@@ -130,16 +129,3 @@ def test_fingerprint_negative_number_is_value_not_flag() -> None:
     fp_flag = canonical_fingerprint("-k -1", {})
     fp_val = canonical_fingerprint("-1 -k", {})
     assert fp_flag != fp_val
-
-
-def _signature_of(benchmark_mode: str) -> str:
-    return workload_signature(
-        SharedState(conc=8, isl=1024, osl=1024, precision="bf16", tp=8, benchmark_mode=benchmark_mode)
-    )
-
-
-def test_workload_signature_keys_on_the_sessions_benchmark_mode(monkeypatch) -> None:
-    """An AgentX and a synthetic session at one shape never share a digest; the shell's AgentX switch is not read."""
-    monkeypatch.setenv("HYPERLOOM_AGENTX", "1")
-    assert _signature_of("synthetic") == _signature_of("")
-    assert _signature_of("agentx") != _signature_of("synthetic")

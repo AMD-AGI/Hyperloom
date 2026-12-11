@@ -57,7 +57,7 @@ from ...state.shared_state import (
 )
 from hyperloom.rounds.stop_attribution import StoppedByTheRun, stopped_by_the_run_class, variant_budget_stop
 from hyperloom.rounds.accuracy_gate import AccuracyReference, parse_eval_results
-from hyperloom.inference_optimizer.canonical_fingerprint import workload_signature
+from hyperloom.common.workload_signature import workload_signature
 from ._proposal_identity import (
     BaseControls,
     controls_of,
@@ -264,7 +264,7 @@ class _ExploreRound:
         self.accuracy_reference = AccuracyReference.of_session(self.ss, params)
         # The synthetic benchmark's repetition loops would grade a draft at an acceptance real text does not reach.
         self.synthetic = not agentx_active(benchmark_mode=getattr(self.ss, "benchmark_mode", ""))
-        self.ws_sig = workload_signature(self.ss)
+        self.ws_sig = workload_signature(vars(self.ss), self.ss.benchmark_mode)
         # Seeded by the Coordinator from the durable cursor: this executor holds no history of its own, so it
         # cannot count the rounds before this one.
         self.round_id = f"explore-{(to_int(params.get('explore_search_cursor'), 0) or 0) + 1:03d}"

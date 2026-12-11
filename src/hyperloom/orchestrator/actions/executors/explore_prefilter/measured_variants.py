@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any, Iterable, Mapping
 
 from hyperloom_common.coerce import to_str_list
-from hyperloom.inference_optimizer.canonical_fingerprint import workload_signature
+from hyperloom.common.workload_signature import workload_signature
 from ....policy.denial import PolicyDenied
 
 from hyperloom.rounds.grid.grid_base import DEFAULT_KEEP_THRESHOLD_PCT
@@ -147,7 +147,7 @@ def explore_grid_already_covered(params: Mapping[str, Any], active: Iterable[Any
         return None
     now = MeasuredOn(
         stack_of(params),
-        workload_signature(state),
+        workload_signature(vars(state), state.benchmark_mode),
         float(params.get("keep_threshold_pct", DEFAULT_KEEP_THRESHOLD_PCT)),
     )
     pending = {

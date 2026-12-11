@@ -10,12 +10,9 @@ import json
 import shlex
 from typing import Any
 
-from hyperloom.common.perf_metric import is_agentx_mode
-
 __all__ = [
     "canonical_fingerprint",
     "change_items",
-    "workload_signature",
 ]
 
 
@@ -124,15 +121,3 @@ def change_items(
     if (mode := _args_mode(args_mode)) != _APPEND_MODE:
         items.add(("args_mode", mode))
     return frozenset(items)
-
-
-def workload_signature(state: Any) -> str:
-    """Return a stable 12-char digest of the workload contract ``state`` (the session's state) records."""
-    # ``benchmark_mode`` is in the digest so an AgentX and a synthetic session with the same CONC/TP never collide.
-    benchmark_mode = "agentx" if is_agentx_mode(state.benchmark_mode) else "synthetic"
-    fields = {
-        "benchmark_mode": benchmark_mode,
-        **{name: str(getattr(state, name)).strip() for name in ("conc", "isl", "osl", "precision", "tp")},
-    }
-    payload = json.dumps(fields, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha1(payload.encode("utf-8"), usedforsecurity=False).hexdigest()[:12]
