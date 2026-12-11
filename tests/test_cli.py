@@ -84,11 +84,22 @@ def test_a_command_2_0_leaves_out_says_so_and_exits_2(command, capsys):
     assert "yet" not in err
 
 
-@pytest.mark.parametrize("argv", [["check"], ["setup", "--yes"]])
-def test_a_command_2_0_will_carry_says_not_yet_and_exits_2(argv, capsys):
-    assert cli.main(argv) == 2
+def test_a_command_2_0_will_carry_says_not_yet_and_exits_2(monkeypatch, capsys):
+    """No command is in that state now; the answer is kept for the next one that is."""
+    monkeypatch.setitem(cli._LATER, "later", "A command that is not built")
+    assert cli.main(["later", "--yes"]) == 2
     err = capsys.readouterr().err
     assert " yet;" in err and not_carried.ONE_X in err
+    assert "(not in 2.0 yet)" in cli._usage()
+
+
+def test_check_and_setup_are_commands_of_2_0(capsys):
+    """Each runs its module: its own --help, exit 0."""
+    for command in ("check", "setup"):
+        with pytest.raises(SystemExit) as exit_:
+            cli.main([command, "--help"])
+        assert exit_.value.code == 0
+        assert f"usage: hyperloom {command}" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("command", ["events", "state"])

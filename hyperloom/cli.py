@@ -17,14 +17,13 @@ from hyperloom.frontdoor import not_carried
 
 # command -> (module whose ``main(argv)`` runs it, one-line help)
 _COMMANDS: dict[str, tuple[str, str]] = {
+    "setup": ("hyperloom.frontdoor.setup", "Make this host ready: packages, the bench's tools, what a run needs"),
+    "check": ("hyperloom.frontdoor.check", "Check host readiness for a model before optimizing"),
     "optimize": ("hyperloom.frontdoor.optimize", "Run an optimization campaign on the engine"),
 }
 
-# Carried from 1.x, and not built in this tree yet: command -> one-line help.
-_LATER: dict[str, str] = {
-    "check": "Check host readiness for a model before optimizing",
-    "setup": "Install and configure Hyperloom on this host",
-}
+# Carried from 1.x, and not built in this tree yet: command -> one-line help. None is left.
+_LATER: dict[str, str] = {}
 
 # Commands of 1.x that 2.0 leaves out.
 _NOT_CARRIED: tuple[str, ...] = ("recover", "run", "final-only", "review", "conc-sweep", "quantize", "hosted")

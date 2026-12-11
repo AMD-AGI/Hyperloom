@@ -71,7 +71,8 @@ include-package-data = false
 
 # Five packages are built: hyperloom/ (2.0's own code), and four carried from Hyperloom 1.x under their own names:
 # hyperloom_common/, inference_suite/, kernelforge/ and hyperloom_kb/. hyperloom-1.0/ is a reference, and arbor/ is
-# the engine's own repository. Test trees are not part of the distribution.
+# the engine's own repository, which setup.py carries as files when asked. Test trees are not part of the
+# distribution.
 [tool.setuptools.packages.find]
 include = [
     "hyperloom",
@@ -99,12 +100,24 @@ exclude = [
 ]
 
 [tool.setuptools.data-files]
+# With `pip install --target .` each skill lands under the workspace's agent folders, as in Hyperloom 1.x.
+# The skills that set a host up (`hyperloom setup`) and run a campaign (`hyperloom check`, `hyperloom optimize`).
+".agents/skills/hyperloom-setup" = ["hyperloom/skills/hyperloom-setup/SKILL.md"]
+".claude/skills/hyperloom-setup" = ["hyperloom/skills/hyperloom-setup/SKILL.md"]
+".cursor/skills/hyperloom-setup" = ["hyperloom/skills/hyperloom-setup/SKILL.md"]
+".agents/skills/hyperloom-optimize" = ["hyperloom/skills/hyperloom-optimize/SKILL.md"]
+".claude/skills/hyperloom-optimize" = ["hyperloom/skills/hyperloom-optimize/SKILL.md"]
+".cursor/skills/hyperloom-optimize" = ["hyperloom/skills/hyperloom-optimize/SKILL.md"]
 # The skill that operates an Experience KB service with the hyperloom-kb command, under each agent's skills folder.
 ".agents/skills/hyperloom-kb" = ["hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
 ".claude/skills/hyperloom-kb" = ["hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
 ".cursor/skills/hyperloom-kb" = ["hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
 
 [tool.setuptools.package-data]
+# The two skills, also beside the package, and the workflow's Snakemake rules and their script. The engine is not
+# listed here: setup.py carries it under hyperloom/_engine/ when the build is asked to (HYPERLOOM_WHEEL_ENGINE=1).
+hyperloom = ["skills/*/SKILL.md"]
+"hyperloom.workflow" = ["snakemake/Snakefile", "snakemake/flow.sh"]
 # install.sh <tool-cache-dir> stages the tools a round runs; the AgentX client's lock; the runner's locks.
 inference_suite = ["install.sh", "agentx-client.lock", "runner*.lock"]
 "inference_suite.recipe" = ["defaults/*.yaml"]

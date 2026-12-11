@@ -42,8 +42,10 @@ In development.
 - **`kernelforge` and the three `hyperloom-kb` commands** are 1.x's own, carried with their packages.
 - **An AgentX workload** is asked for with 1.x's `--benchmark-config`: each measurement is one trace replay, and
   the campaign is graded on interactivity. It is tested on stand-ins only so far.
-- **Not there yet:** `hyperloom check` and `setup`, and `hyperloom-multibranch`, which answers with one line that
-  says so.
+- **`hyperloom setup` and `hyperloom check`** make a host ready and gate a launch: setup installs what the
+  campaign's Python lacks and stages the bench's tools, and check is 1.x's gate with what 2.0's own run needs.
+  The wheel installs two skills for them, and carries the engine only when its build is asked to.
+- **Not there:** `hyperloom-multibranch`, which answers with one line that says so.
   [`hyperloom/frontdoor/`](hyperloom/frontdoor/) has the list.
 - **The three parts** are empty packages, each with a page that says what belongs in it.
 

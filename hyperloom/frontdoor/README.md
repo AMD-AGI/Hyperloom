@@ -11,7 +11,8 @@ hyperloom optimize --model /models/my-model --framework vllm --tp 1 --conc 64 \
 ## What a run does
 
 1. Reads the command line. Each flag of 1.x is in one of four classes (below).
-2. Finds the engine: `$HYPERLOOM_ENGINE_ROOT`, else `arbor/` in this tree.
+2. Finds the engine: `$HYPERLOOM_ENGINE_ROOT`, else `arbor/` in this tree, else the copy an installed package
+   carries (`hyperloom/_engine/`).
 3. Reads the machine's cards, and takes the base launch, which is what the server is started with.
    It also finds the staged tools the bench needs (below).
 4. Finds the served framework's tree (`--framework-path`; else the repository the installed package is in; else the
@@ -23,6 +24,68 @@ hyperloom optimize --model /models/my-model --framework vllm --tp 1 --conc 64 \
 8. Writes the deliverables from what the engine left, also when it ended badly.
 
 Everything that can refuse a run comes before anything is made.
+
+## Before a run: `hyperloom setup` and `hyperloom check`
+
+```bash
+python3 -m hyperloom setup                 # once for a host and a workspace
+python3 -m hyperloom check /models/my-model   # before each run
+```
+
+Both run with the Python that serves the model: the one that imports vLLM or SGLang.
+
+**`hyperloom setup`** makes the host ready, in this order:
+
+| Step | What it does |
+| --- | --- |
+| The framework | verifies that one 2.0 serves imports. It is never installed here |
+| The packages | installs what this Python lacks of PyYAML, `packaging`, `claude-agent-sdk` and `lm_eval`, with pip |
+| The engine and git | verifies both are found |
+| The workspace | makes `$USER_DATA_PATH` (or `--user-data-path`) |
+| The bench's tools | stages them once into `<workspace>/runtime/tool-cache`, with a Python of their own: a venv at `<workspace>/runtime/stage-venv`, or the one `$HYPERLOOM_STAGE_PYTHON` names. It needs the network and takes some minutes |
+| The credential | verifies one is in the environment. Setup keeps none |
+
+- **`--check-only`** changes nothing and says everything that is missing; **`--dry-run`** says each command it would
+  run. Exit code 0 when the host is ready, 1 when something is left: each such line starts `NOT READY:`.
+- **Why a Python of their own for the tools:** staging installs the suite's pinned packages into the Python that
+  runs it, which would replace versions the serving image ships.
+- **What 1.x's setup did and 2.0's does not:** install a framework, patch ROCm's profiler libraries, write
+  credentials and settings to `.env`. `--install-framework` with anything but `none`, `--framework-env`,
+  `--vllm-venv-root`, `--deps-root` and `--verify-hotfix` are refused by name. 2.0 reads no `.env`: export what a
+  run needs in the shell.
+- **There is no `install.sh` to run before each launch.** Setup once, then `check`.
+
+**`hyperloom check MODEL_PATH`** is 1.x's gate before a launch, with its answer: one `name=value` line for each
+thing it looked at, exit code 0 when all is ready and 2 when something is not. It changes nothing.
+
+| Line | Not ready when |
+| --- | --- |
+| `model_path_ok` | the model's directory is missing (`model_path_missing`, on stderr) |
+| `torch_cuda_available`, `torch_cuda_device_count` | torch does not import, or sees no GPU |
+| `gpuN=idle` | a process holds memory on a GPU (`gpuN=BUSY pids ...`), or the GPUs cannot be read |
+| `existing_process <pid>: ...` | an optimizer, the engine or a server is left from a run before |
+| `framework_ok` | no framework 2.0 serves imports, or `$FRAMEWORK` names another |
+| `engine_ok`, `python_ok` | the engine is not found, or this Python lacks what it imports |
+| `git_ok` | git is not on `PATH` |
+| `credentials_ok` | no LLM credential is in the environment. Only names are printed |
+| `tool_cache_ok` | the bench's tools are not staged (with `HYPERLOOM_BENCH=engine` none are needed) |
+
+Every check runs, so one run says all that is not ready.
+
+## The install
+
+```bash
+pip install hyperloom-inference-optimizer --target .     # into an empty workspace directory
+PYTHONPATH="$PWD" python3 -m hyperloom setup
+```
+
+- **The skills** land under the workspace's agent folders (`.claude/skills/`, `.agents/skills/`, `.cursor/skills/`),
+  as in 1.x: `hyperloom-setup`, `hyperloom-optimize` and `hyperloom-kb`. 1.x's four demo skills are not carried.
+- **The engine** is in the wheel only when the build was asked to carry it: `HYPERLOOM_WHEEL_ENGINE=1` copies the
+  engine's tree into the package as `hyperloom/_engine/` (`setup.py`; `HYPERLOOM_WHEEL_ENGINE_ROOT` names the tree
+  when it is not at `arbor/`). A wheel built without it runs with `HYPERLOOM_ENGINE_ROOT` set to a checkout.
+- **Checked by** `tests/test_wheel.py`: with `HYPERLOOM_TEST_WHEEL=1` it installs the tree into an empty directory
+  both ways and runs the commands from there.
 
 ## The flags
 
@@ -66,10 +129,10 @@ with the suite's pinned client, and writes a report.
   `python hyperloom/frontdoor/bench.py --config <session>/suite_round.yaml --port <port> --out <dir>`. It runs
   `python -m inference_suite run`, then writes `<dir>/bench.json` with the names the engine reads: the output
   throughput for each GPU, the whole server's, and the latencies.
-- **What it needs staged, once:** `python -m inference_suite stage --tool-cache <dir>`, into
-  `$USER_DATA_PATH/runtime/tool-cache` or the directory `$HYPERLOOM_TOOL_CACHE` names. It needs the network.
-  Stage with a Python of its own, not the serving image's: staging installs packages into the Python that
-  runs it.
+- **What it needs staged, once:** the suite's tools, in `$USER_DATA_PATH/runtime/tool-cache` or the directory
+  `$HYPERLOOM_TOOL_CACHE` names. `hyperloom setup` stages them. By hand it is
+  `python -m inference_suite stage --tool-cache <dir>`, with a Python of its own, not the serving image's:
+  staging installs packages into the Python that runs it. It needs the network.
 - **With nothing staged the run is refused,** before anything is made, with the stage command in the words.
 - **`HYPERLOOM_BENCH=engine`** measures with the engine pack's own bench instead. The manifest's `bench.by` says
   which bench made a session's numbers, and the two are not compared.
@@ -223,5 +286,4 @@ call's result is the edge to build on.
 
 ## Not here yet
 
-A target given as a gain, a GSM8K round and a reading for an AgentX session, and `hyperloom check` and `setup`
-(which will stage the bench's tools).
+A target given as a gain, and a GSM8K round and a reading for an AgentX session.

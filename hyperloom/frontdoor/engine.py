@@ -3,9 +3,10 @@
 
 """The engine: where it is, how it is started, and what its exit means.
 
-The engine is a checkout, found as ``$HYPERLOOM_ENGINE_ROOT`` or as ``arbor/`` beside this package in the tree. It
-is run as a child process, ``python -m arbor launch --config <file>``, with its root in the environment; nothing of
-it is imported here. Its output goes to the terminal and to a log in the session.
+The engine is a directory: the one ``$HYPERLOOM_ENGINE_ROOT`` names, else ``arbor/`` beside this package in the
+tree, else the copy a wheel carries inside the package (``hyperloom/_engine/``, when the wheel was built with one).
+It is run as a child process, ``python -m arbor launch --config <file>``, with its root in the environment; nothing
+of it is imported here. Its output goes to the terminal and to a log in the session.
 
 The exit code of ``hyperloom optimize`` keeps Hyperloom 1.x's meanings: 0 completed, 1 failed or aborted, 2 invalid
 arguments or a refused start, 3 another process holds the session.
@@ -31,6 +32,8 @@ ENGINE_LEASE_HELD = 73
 #: ``hyperloom optimize``'s exit codes.
 COMPLETED, FAILED, INVALID, HELD = 0, 1, 2, 3
 EXIT_FILE = "exit.json"
+#: Where a wheel built with the engine carries it, inside this package.
+CARRIED = "_engine"
 FINISHED = "finished"
 
 
@@ -47,9 +50,10 @@ def root(environ: Mapping[str, str] | None = None) -> Path:
         if not _is_engine(named):
             raise Refused(f"${ENV_ROOT}={given} is not the engine's checkout")
         return named.resolve()
-    beside = Path(__file__).resolve().parents[2] / "arbor"
-    if _is_engine(beside):
-        return beside
+    here = Path(__file__).resolve()
+    for place in (here.parents[2] / "arbor", here.parents[1] / CARRIED):
+        if _is_engine(place):
+            return place
     raise Refused(
         f"the engine is not found: set ${ENV_ROOT} to its checkout, "
         "or in a clone of Hyperloom run `git submodule update --init arbor`"

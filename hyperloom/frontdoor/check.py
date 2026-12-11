@@ -1,0 +1,271 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""``hyperloom check MODEL_PATH``: is this host ready for a campaign on the model?
+
+The command is Hyperloom 1.x's gate before a launch, and keeps its answer: one ``name=value`` line for each thing it
+looked at, exit code 0 when all of it is ready and 2 when something is not. It changes nothing.
+
+1.x's four checks are here as they were: the model's directory, torch's view of the GPUs, that no GPU is held, and
+that no optimizer or serving process is left from a run before. 2.0 adds what its own ``hyperloom optimize`` would
+refuse a run for, so the refusal is met here first: a served framework, the engine and what its Python needs, git,
+an LLM credential, and the bench's staged tools.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import os
+import pathlib
+import shutil
+import sys
+from collections.abc import Mapping
+
+from hyperloom.frontdoor import Refused, bench, engine, session
+
+READY, NOT_READY = 0, 2
+
+#: Command-line fragments of a process a run before may have left: an optimizer, the engine, or a server. vLLM and
+#: SGLang are matched twice, by the module an older launch names and by the name the server gives its own processes
+#: once it runs (``VLLM::EngineCore``). A server that is still reading weights holds no memory on a card yet, so the
+#: scan sees what the check of the cards cannot.
+STALE_PROCESS_PATTERNS = (
+    "hyperloom optimize",
+    "hyperloom.frontdoor",
+    "hyperloom-multibranch",
+    "hyperloom_multibranch",
+    "-m arbor",
+    "atom.entrypoints",
+    "sglang.launch_server",
+    "sglang::",
+    "vllm.entrypoints",
+    "vllm serve",
+    "VLLM::",
+)
+FRAMEWORKS = ("vllm", "sglang")
+#: What the engine's own Python must import: the module, and the name to install it by.
+ENGINE_NEEDS = (("yaml", "PyYAML"), ("claude_agent_sdk", "claude-agent-sdk"))
+#: What the front door's bench needs beside them.
+BENCH_NEEDS = (("packaging", "packaging"),)
+ENV_FRAMEWORK = "FRAMEWORK"
+
+
+def _say(name: str, value: object = "") -> None:
+    print(f"{name}={value}")
+
+
+# -- 1.x's checks ------------------------------------------------------------------------------------------------------
+
+
+def _model(path: pathlib.Path) -> bool:
+    if not path.is_dir():
+        print(f"model_path_missing={path}", file=sys.stderr)
+        return False
+    _say("model_path_ok", path)
+    return True
+
+
+def _torch() -> bool:
+    """Print what torch sees of the GPUs, and say whether it can use one."""
+    try:
+        import torch
+    except ImportError as error:
+        _say("torch_check_error", f"{type(error).__name__} {str(error)[:300]}")
+        return False
+    available, count = bool(torch.cuda.is_available()), int(torch.cuda.device_count())
+    _say("torch_cuda_available", available)
+    _say("torch_cuda_device_count", count)
+    return available and count > 0
+
+
+def _gpus() -> bool:
+    """Say for each GPU whether a process holds memory on it; ``False`` when one does, or when that cannot be read."""
+    from hyperloom_common import kfd
+
+    try:
+        cards = kfd.gpu_ids()
+        resident = kfd.resident_pids(cards)
+    except kfd.KfdUnreadable as error:
+        _say("gpu_occupancy", f"unreadable ({error})")
+        return False
+    if not cards:
+        _say("gpu_occupancy", "unreadable (no GPU is listed)")
+        return False
+    idle = True
+    for index, card in enumerate(cards):
+        pids = resident.get(card) or []
+        _say(f"gpu{index}", "BUSY pids " + ",".join(str(pid) for pid in pids) if pids else "idle")
+        idle = idle and not pids
+    return idle
+
+
+def _read_cmdline(pid: str) -> str:
+    try:
+        raw = pathlib.Path("/proc", pid, "cmdline").read_bytes()
+    except OSError:
+        return ""
+    return raw.replace(b"\0", b" ").decode("utf-8", "ignore")
+
+
+def _parent_pid(pid: int) -> int:
+    try:
+        status = pathlib.Path("/proc", str(pid), "status").read_text(encoding="utf-8")
+    except OSError:
+        return 0
+    for line in status.splitlines():
+        if line.startswith("PPid:"):
+            return int(line.split()[1])
+    return 0
+
+
+def _own_process_chain() -> set[int]:
+    """This process and every one above it. The shell that ran the command holds the command's text in its own
+    arguments, so it would match the patterns with nothing left over."""
+    chain: set[int] = set()
+    pid = os.getpid()
+    while pid > 1 and pid not in chain:
+        chain.add(pid)
+        pid = _parent_pid(pid)
+    return chain
+
+
+def _stale_processes() -> list[tuple[str, str]]:
+    own = _own_process_chain()
+    found = []
+    try:
+        pids = [pid for pid in os.listdir("/proc") if pid.isdigit()]
+    except OSError:
+        return []
+    for pid in pids:
+        if int(pid) in own:
+            continue
+        text = _read_cmdline(pid)
+        if text and any(pattern in text for pattern in STALE_PROCESS_PATTERNS):
+            found.append((pid, text[:300]))
+    return found
+
+
+def _stale() -> bool:
+    found = _stale_processes()
+    for pid, cmdline in found:
+        print(f"existing_process {pid}: {cmdline}")
+    return not found
+
+
+# -- what 2.0's own run needs ------------------------------------------------------------------------------------------
+
+
+def _has(module: str) -> bool:
+    try:
+        return importlib.util.find_spec(module) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def _framework(environ: Mapping[str, str]) -> bool:
+    """A framework this Python can serve: the one ``$FRAMEWORK`` names, else any 2.0 serves."""
+    named = environ.get(ENV_FRAMEWORK, "").strip().lower()
+    wanted = (named,) if named else FRAMEWORKS
+    if named and named not in FRAMEWORKS:
+        _say("framework_refused", f"{named} (2.0 serves {' and '.join(FRAMEWORKS)})")
+        return False
+    found = [name for name in wanted if _has(name)]
+    if not found:
+        _say("framework_missing", ",".join(wanted))
+        return False
+    _say("framework_ok", ",".join(found))
+    return True
+
+
+def _engine(environ: Mapping[str, str]) -> bool:
+    try:
+        root = engine.root(environ)
+    except Refused as refused:
+        _say("engine_missing", " ".join(refused.lines))
+        return False
+    _say("engine_ok", root)
+    missing = [name for module, name in (*ENGINE_NEEDS, *BENCH_NEEDS) if not _has(module)]
+    if missing:
+        _say("python_missing", ",".join(missing))
+        return False
+    _say("python_ok", sys.executable)
+    return True
+
+
+def _git() -> bool:
+    found = shutil.which("git")
+    _say("git_ok" if found else "git_missing", found or "the served tree is kept as a git repository")
+    return bool(found)
+
+
+def _credentials(environ: Mapping[str, str]) -> bool:
+    """Whether the environment names a credential the engine's agent can use. Only names are printed."""
+    from hyperloom_common.llm import llm_config
+
+    if llm_config.anthropic_agent_credentialed(environ):
+        names = sorted(
+            name for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", llm_config.CLAUDE_OAUTH_TOKEN_ENV)
+            if environ.get(name, "").strip()
+        )  # fmt: skip
+        _say("credentials_ok", ",".join(names) or "set")
+        return True
+    _say("credentials_missing", "ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN)")
+    return False
+
+
+def _bench(environ: Mapping[str, str]) -> bool:
+    try:
+        by = bench.which(environ)
+        if by != bench.SUITE:
+            _say("bench", f"{by} (${bench.ENV_BENCH})")
+            return True
+        cache, _ = bench.tool_cache(session.workspace_root(environ), environ)
+    except Refused as refused:
+        _say("tool_cache_missing", refused.lines[0])
+        for more in refused.lines[1:]:
+            print(f"  {more}")
+        return False
+    _say("tool_cache_ok", cache)
+    return True
+
+
+# -- the command -------------------------------------------------------------------------------------------------------
+
+
+def run_checks(argv: list[str] | None = None, environ: Mapping[str, str] | None = None) -> int:
+    """Run every check, print each one's line, and return the exit code: 0 ready, 2 not."""
+    parser = argparse.ArgumentParser(prog="hyperloom check", description=(__doc__ or "").split("\n\n")[0])
+    parser.add_argument("model_path", help="The model's directory")
+    args = parser.parse_args(argv)
+    environ = os.environ if environ is None else environ
+    # Every check runs, so one run of the command says all that is not ready.
+    results = [
+        _model(pathlib.Path(args.model_path)),
+        _torch(),
+        _gpus(),
+        _stale(),
+        _framework(environ),
+        _engine(environ),
+        _git(),
+        _credentials(environ),
+        _bench(environ),
+    ]
+    return READY if all(results) else NOT_READY
+
+
+def _exit(code: int) -> None:
+    """Leave the process with ``code`` and no interpreter teardown. A launcher branches on this status, and on some
+    ROCm builds importing torch makes the teardown exit 0 whatever the status was."""
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(code)
+
+
+def main(argv: list[str] | None = None) -> int:
+    code = run_checks(argv)
+    _exit(code)
+    return code  # only when ``_exit`` is stood in for, in a test
+
+
+__all__ = ["NOT_READY", "READY", "STALE_PROCESS_PATTERNS", "main", "run_checks"]

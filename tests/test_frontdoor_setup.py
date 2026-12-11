@@ -1,0 +1,188 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""``hyperloom setup``: what it installs, what it stages, what it only verifies. Every command it would run is
+recorded and not run."""
+
+from __future__ import annotations
+
+import sys
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from hyperloom.frontdoor import bench, check, engine, setup
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def host(tmp_path, stand_in, monkeypatch):
+    """A host with a framework, the engine, git and a credential, nothing staged, and every package but those in
+    ``lacking``. ``commands`` holds each command setup ran; ``codes`` maps a word of a command to its exit code."""
+    held = type("Host", (), {})()
+    held.commands, held.codes, held.lacking = [], {}, set()
+    held.workspace = tmp_path / "workspace"
+    held.environ = {engine.ENV_ROOT: str(stand_in), "USER_DATA_PATH": str(held.workspace), "ANTHROPIC_API_KEY": "k"}
+
+    def run_command(argv, env):
+        held.commands.append((list(argv), dict(env)))
+        code = next((code for word, code in held.codes.items() if word in argv), 0)
+        if code == 0 and argv[1:3] == ["-m", "venv"]:
+            (Path(argv[3]) / "bin").mkdir(parents=True)
+            (Path(argv[3]) / "bin" / "python").write_text("")
+        if code == 0 and "stage" in argv:
+            cache = Path(argv[argv.index("--tool-cache") + 1])
+            cache.mkdir(parents=True)
+            (cache / "staging_manifest.json").write_text("{}")
+        return code
+
+    monkeypatch.setattr(setup, "run_command", run_command)
+    monkeypatch.setattr(check, "_has", lambda module: module not in held.lacking)
+    monkeypatch.setattr(setup.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(setup, "externally_managed", lambda: False)
+    return held
+
+
+def _lines(capsys) -> str:
+    return capsys.readouterr().out
+
+
+def test_a_first_run_stages_the_tools_with_a_python_of_their_own_and_ends_ready(host, capsys):
+    assert setup.run([], host.environ) == 0
+    venv = host.workspace / "runtime" / "stage-venv"
+    cache = host.workspace / "runtime" / "tool-cache"
+    made, pip, stage = (argv for argv, _ in host.commands)
+    assert made == [sys.executable, "-m", "venv", str(venv)]
+    assert pip == [str(venv / "bin" / "python"), "-m", "pip", "install", "--no-input", "--disable-pip-version-check",
+                   "PyYAML>=6.0", "packaging"]  # fmt: skip
+    assert stage == [str(venv / "bin" / "python"), "-m", "inference_suite", "stage", "--tool-cache", str(cache)]
+    # The staging Python imports the suite from where this one does.
+    assert host.commands[2][1]["PYTHONPATH"].split(":")[0] == str(ROOT)
+    out = _lines(capsys)
+    assert f"the bench's tools: staged at {cache}" in out and "this host is ready" in out
+    assert "next: hyperloom check <model directory>" in out and "NOT READY" not in out
+
+
+def test_a_second_run_finds_everything_and_runs_nothing(host, capsys):
+    assert setup.run([], host.environ) == 0
+    host.commands.clear()
+    assert setup.run(["--yes", "--install-framework", "none"], host.environ) == 0
+    assert host.commands == []
+    assert "the packages the engine and the bench import are here" in _lines(capsys)
+
+
+def test_what_this_python_lacks_is_installed_into_it(host, monkeypatch, capsys):
+    host.lacking = {"claude_agent_sdk", "lm_eval"}
+    assert setup.run([], host.environ) == 0
+    assert host.commands[0][0] == [sys.executable, "-m", "pip", "install", "--no-input", "--disable-pip-version-check",
+                                   "claude-agent-sdk>=0.2.110", "lm_eval[api]==0.4.13"]  # fmt: skip
+    # The system's own Python is changed only when pip is told it may be.
+    host.commands.clear()
+    monkeypatch.setattr(setup, "externally_managed", lambda: True)
+    assert setup.run([], host.environ) == 0
+    assert "--break-system-packages" in host.commands[0][0]
+
+
+def test_the_pins_are_the_extras(host):
+    extras = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["optional-dependencies"]
+    listed = set(extras["llm"]) | set(extras["runner"])
+    assert {requirement for _, requirement in setup.PACKAGES} <= listed
+    assert set(setup.STAGE_PACKAGES) <= listed
+    # Everything `hyperloom check` asks of this Python is something setup installs.
+    assert {module for module, _ in (*check.ENGINE_NEEDS, *check.BENCH_NEEDS)} <= {module for module, _ in setup.PACKAGES}
+
+
+def test_check_only_changes_nothing_and_says_all_that_is_missing(host, capsys):
+    host.lacking = {"lm_eval"}
+    assert setup.run(["--check-only"], host.environ) == 1
+    assert host.commands == [] and not host.workspace.exists()
+    out = _lines(capsys)
+    assert f"NOT READY: {sys.executable} lacks lm_eval[api]==0.4.13" in out
+    assert f"NOT READY: the bench's tools are not staged at {host.workspace / 'runtime' / 'tool-cache'}" in out
+    assert "this host is not ready" in out
+
+
+def test_dry_run_says_each_command_and_runs_none(host, capsys):
+    host.lacking = {"yaml"}
+    assert setup.run(["--dry-run"], host.environ) == 0
+    assert host.commands == [] and not host.workspace.exists()
+    out = _lines(capsys)
+    assert f"would run: {sys.executable} -m pip install" in out and "PyYAML>=6.0" in out
+    assert "would make a venv for staging at" in out and "-m inference_suite stage --tool-cache" in out
+    assert "done (dry run: nothing was changed)" in out
+
+
+def test_a_python_named_for_staging_is_used_and_no_venv_is_made(host, tmp_path, capsys):
+    python = tmp_path / "py"
+    python.write_text("")
+    python.chmod(0o755)
+    assert setup.run([], {**host.environ, setup.ENV_STAGE_PYTHON: str(python)}) == 0
+    assert [argv[0] for argv, _ in host.commands] == [str(python)]
+    assert setup.run(["--user-data-path", str(tmp_path / "other")], {**host.environ, setup.ENV_STAGE_PYTHON: "/no/python"}) == 1
+    assert "$HYPERLOOM_STAGE_PYTHON=/no/python is not a Python that can be run" in _lines(capsys)
+
+
+def test_staging_is_tried_three_times_and_a_failure_is_not_ready(host, capsys):
+    host.codes = {"stage": 2}
+    assert setup.run([], host.environ) == 1
+    assert sum("stage" in argv for argv, _ in host.commands) == 3
+    out = _lines(capsys)
+    assert "staging did not finish (try 3 of 3)" in out and "could not be staged" in out
+
+
+def test_a_venv_or_a_package_that_cannot_be_made_is_not_ready(host, capsys):
+    host.codes = {"venv": 1}
+    assert setup.run([], host.environ) == 1
+    assert "name a Python that has PyYAML and packaging with $HYPERLOOM_STAGE_PYTHON" in _lines(capsys)
+    host.codes, host.lacking = {"pip": 1}, {"yaml"}
+    assert setup.run([], host.environ) == 1
+    assert f"pip could not install PyYAML>=6.0 into {sys.executable}" in _lines(capsys)
+
+
+def test_the_engine_s_own_bench_and_tools_staged_elsewhere_need_no_staging(host, tmp_path, capsys):
+    assert setup.run([], {**host.environ, bench.ENV_BENCH: "engine"}) == 0
+    assert host.commands == [] and "no tools are staged" in _lines(capsys)
+    elsewhere = tmp_path / "tools"
+    elsewhere.mkdir()
+    (elsewhere / "staging_manifest.json").write_text("{}")
+    assert setup.run([], {**host.environ, bench.ENV_TOOL_CACHE: str(elsewhere)}) == 0
+    assert host.commands == [] and f"staged at {elsewhere}" in _lines(capsys)
+
+
+def test_no_framework_no_engine_no_git_and_no_credential_are_each_not_ready(host, monkeypatch, tmp_path, capsys):
+    host.lacking = {"vllm", "sglang"}
+    assert setup.run(["--check-only"], host.environ) == 1
+    assert "imports none of vllm, sglang" in _lines(capsys)
+    host.lacking = set()
+    assert setup.run(["--check-only"], {**host.environ, engine.ENV_ROOT: str(tmp_path / "none")}) == 1
+    assert "is not the engine's checkout" in _lines(capsys)
+    monkeypatch.setattr(setup.shutil, "which", lambda name: None)
+    assert setup.run(["--check-only"], host.environ) == 1
+    assert "git is not on PATH" in _lines(capsys)
+    monkeypatch.setattr(setup.shutil, "which", lambda name: "/usr/bin/git")
+    bare = {name: value for name, value in host.environ.items() if name != "ANTHROPIC_API_KEY"}
+    assert setup.run(["--check-only"], bare) == 1
+    out = _lines(capsys)
+    assert "no LLM credential is in the environment" in out and "setup keeps no credential" in out
+
+
+def test_a_workspace_given_by_flag_is_made_and_the_export_is_said(host, tmp_path, capsys):
+    other = tmp_path / "another workspace"
+    assert setup.run(["--user-data-path", str(other)], host.environ) == 0
+    assert (other / "runtime" / "tool-cache" / "staging_manifest.json").is_file()
+    assert f"before a run: export USER_DATA_PATH='{other}'" in _lines(capsys)
+
+
+def test_1x_s_words_after_the_separator_are_taken_and_what_2_0_does_not_do_is_refused(host, capsys):
+    assert setup.run(["--check-only", "--", "--install-framework", "none", "--yes"], {**host.environ, bench.ENV_BENCH: "engine"}) == 0
+    assert setup.run(["--", "--install-framework", "vllm", "--framework-env", "isolated", "--verify-hotfix"], host.environ) == 2
+    err = capsys.readouterr().err.splitlines()
+    assert [line.split(" is refused")[0] for line in err] == [
+        "hyperloom setup: --framework-env", "hyperloom setup: --verify-hotfix", "hyperloom setup: --install-framework vllm",
+    ]  # fmt: skip
+    assert host.commands == []
+    with pytest.raises(SystemExit) as exit_:
+        setup.run(["--no-such-flag"], host.environ)
+    assert exit_.value.code == 2
