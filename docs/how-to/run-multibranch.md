@@ -15,31 +15,87 @@ its spec says `placement.measurement: local`, on the app container's own cards; 
 [Run hosted multi-branch on a new cluster](hosted-multibranch-new-cluster.md)).
 
 ```bash
-export HYPERLOOM_RSI_ARCHIVE=/mnt/shared/hyperloom/rsi-archive
-hyperloom-multibranch run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
-  --workload inferencex --tp 2 --conc 16 --isl 1024 --osl 512 --precision fp8 --max-hours 6
+hyperloom-multibranch run --model /models/Llama-3-8B --framework vllm --tp 2 --conc 16 --isl 1024 --osl 512
 ```
 
+Only `--model` is required: each workload option not given takes its default or is read from the checkpoint or the
+machine's cards (see [Options of `run`](#options-of-run)), and the session logs one line naming every value and
+whether it was passed, a default or detected. Environment variables such as `TP` or `FRAMEWORK` are not read.
 The session directory is created under `USER_DATA_PATH` and its path is printed when it starts, followed by the
 launch line a launcher reads (see [Launcher contract](#launcher-contract)).
 
+## Starting a session with `hyperloom run`
+
+`hyperloom run` starts the same session with the same options, with one default changed: **it opens one branch, where
+`hyperloom-multibranch run` opens four.** The same command line therefore gives a different session under each
+name; pass `--max-branches N` to either for the same one.
+
+```bash
+hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
+  --workload inferencex --tp 2 --conc 16 --isl 1024 --osl 512 --precision fp8 --max-hours 6
+```
+
+- **One branch:** the only branch runs as many tests at once as fit at TP. A new branch opens only after it is
+  stopped, so there is rarely a second branch to fork from or to repair. `--specialist-prompt` and
+  `--autonomous-agent` each take a branch: more than one of them in total is a usage error unless `--max-branches`
+  makes room.
+- **Resume, finish and sweep:** `hyperloom run --resume SESSION_DIR`, `hyperloom final-only SESSION_DIR` and
+  `hyperloom conc-sweep SESSION_DIR` are `hyperloom-multibranch run --resume`, `final-only` and `conc-sweep`. Either
+  name continues, finishes or sweeps a session the other started, on the branch count its manifest holds.
+- **The command behind it:** `hyperloom run`, `hyperloom final-only`, `hyperloom conc-sweep`, `hyperloom review`
+  and `hyperloom enablement` replace themselves with `python -m hyperloom_multibranch` on the running interpreter, so the process an operator
+  started is the command's, help and error messages are `hyperloom-multibranch`'s, and no console script needs to be
+  on `PATH` (a `pip install --target` workspace has its scripts in a `bin` no `PATH` names). `hyperloom run` adds
+  `--max-branches 1` to the command line it hands over unless that line gives `--max-branches` or `--resume`, in any
+  spelling `hyperloom-multibranch` reads as one of them (`--max-b 2`, `--res=DIR`); `final-only`, `conc-sweep`,
+  `review` and `enablement` are handed over as given.
+
+`hyperloom optimize` is unchanged and is not a multi-branch session.
+
 ## Environment
 
-Every variable below is checked before anything is created: a missing or malformed one fails the command with no
-session directory left behind. Two steps run later, in the new session before PRELUDE: the read of
+Every command but `hosted run` and `review` first takes each variable its shell leaves unset from the checkout's
+`.env` (`$REPO_ROOT/.env`, else the `.env` of the checkout or `pip install --target` workspace it runs from) and
+from the kernel-agent env file `install.sh` wrote in this container, when there is one, by the rules
+`hyperloom optimize` uses: the shell wins, a `.env` another account can write lends no credential, and a variable
+outside the `.env` allow list is named on stderr and skipped (see
+[Credential precedence](../reference/authentication.md#credential-precedence)). What these loaders report goes to
+stderr; stdout carries the session directory alone. A test's runner on this machine starts from the environment the
+command was launched with, plus the image's own variables (`SGLANG_*`, `AITER_*`, `HIP_*`, `HSA_*`, `ROCM*`,
+`PYTORCH_*`, `TORCH*`, `TRITON_*`, `LD_LIBRARY_PATH`) and the Hugging Face cache variables: another server setting
+that only `.env` names does not reach it, so export it in the shell.
+
+The LLM credentials are then held to the rule `hyperloom optimize` holds them to (one provider's key never paired with
+the other's endpoint, and at least one usable endpoint and key), and when the session's roles run on Claude, the
+Anthropic gateway's model catalog must list the model they run on; a catalog that cannot be read refuses the session
+too. Either failure exits 1 with the reason on stderr, before anything is created. `conc-sweep`, which calls no LLM,
+checks neither.
+
+Every variable below is checked before the session directory is created: a missing or malformed one fails the command
+with no session directory left behind. A session on this machine's cards may by then have made the two directories it
+takes where `HYPERLOOM_RSI_ARCHIVE` and `HYPERLOOM_RUNNER_CACHE` are unset, and they stay in the workspace.
+Two steps run later, in the new session before PRELUDE: the read of
 the session's card (from the machine, or the recording `HYPERLOOM_RUNNER_GPU_CARD` names with `--measurement
 hosted`), which fails the command (exit 1) with the session directory left behind when the cards cannot be described
 or are not one kind; and on a local session the publish of the inference_suite staging into the runner cache, which
-fails it the same way when that directory cannot be written.
+fails it the same way when the staging cannot be fetched or built.
+
+A session on this machine's cards logs, when it starts, the RSI archive and the runner cache it uses. The archive's
+line says where it comes from: the variable, the workspace, or for a command over an existing session, that session's
+record; the runner cache's says when the variable names it. A variable the loaders skipped counts as unset: a `.env`
+another account can write lends neither of the two, so a session that names them only there takes the workspace's own
+directories, where it used to be refused for want of an archive. The loaders name each skipped key on stderr; export
+the variables in the shell there.
 
 | Variable | Required | Meaning |
 | --- | --- | --- |
-| `HYPERLOOM_RSI_ARCHIVE` | yes | Writable shared directory the session reads its predecessors from and archives its search tree in. No default. |
-| `HYPERLOOM_RUNNER_CACHE` | with `--measurement hosted` | This host's runner cache directory, which holds the inference_suite staging every test runs. Hosted: an absolute path on storage the measurement sandboxes mount, no default. Local: `/runner-cache` when unset, and it must be writable. |
+| `HYPERLOOM_RSI_ARCHIVE` | with `--measurement hosted` | Writable directory the session reads its predecessors from and archives its search tree in. A directory named here that does not exist is refused. Hosted: no default. Local: `rsi-archive` in the workspace (`USER_DATA_PATH`) when unset, made when missing; then only the sessions of that workspace learn from each other, so name one directory for every workspace that should share what its sessions learn. A session records the archive it uses, and a `run --resume`, `final-only` or `conc-sweep` over it takes the recorded one when this is unset (see [Resuming a stopped session](#resuming-a-stopped-session)). |
+| `HYPERLOOM_RUNNER_CACHE` | with `--measurement hosted` | This host's runner cache directory, which holds the inference_suite staging every test runs, and which must be writable. Hosted: an absolute path on storage the measurement sandboxes mount, no default. Local: `runner-cache` in the workspace when unset; made when missing, named or not, and the command fails naming the variable when it cannot be made or written. |
 | `HYPERLOOM_RUNNER_GPU_CARD` | with `--measurement hosted` | A recording of `amd-smi static --json` on a node the measurement sandboxes run on, which the session takes its card from (see `--gpu-type` below and [Run hosted multi-branch on a new cluster](hosted-multibranch-new-cluster.md#app-host)). Read in the new session, as said above. A local session reads its own cards and ignores it. |
 | `INFERENCE_SUITE_TOOL_CACHE` | no | The tool cache `install.sh` staged the pinned InferenceX client in, which every test runs. Default `inference-suite-tools` under the dependency cache. Without a staging there that verifies, the command fails, naming `python -m inference_suite stage --tool-cache <dir>`. |
-| `KB_STORE_URL`, `KB_STORE_TOKEN` | no | Both set: PRELUDE reads warm-start leads from the Recipe KB and CLOSE writes the final recipe back. Neither set: no Recipe KB. Only one set is refused. |
-| `HYPERLOOM_KB_URL`, `HYPERLOOM_KB_TOKEN` | no | The Experience KB: the workspace's loopback service, whose URL and token `hyperloom-setup` writes into the workspace `.env`. Export them as the other variables here: `hyperloom-multibranch` reads no `.env`. Set: the briefs and the learnings tool recall past sessions' tests and learnings from it, and CLOSE writes this session's there; what the service does not take waits in the spool beside its data. A loopback service that is not serving is started before the session and left serving after it; one serving with other settings is not restarted. A service that cannot start, or a URL without its token, logs a warning and the session runs without it. Unset: no Experience KB. |
+| `KB_STORE_URL`, `KB_STORE_TOKEN` | no | The Recipe KB PRELUDE reads warm-start leads from and CLOSE writes the final recipe back to. Both set: the KB Store's. Neither set: the local Recipe KB in `multibranch` under `KNOWLEDGE_LOCAL_ROOT` (see below); with `--measurement hosted` or `hosted run`, no Recipe KB. Only one set is refused. Each leg of a session (`run`, `run --resume`, `final-only`) takes the Recipe KB its own environment names; `conc-sweep`, which runs no PRELUDE or CLOSE, reads no Recipe KB and neither variable. A leg given `--degraded-kb` has no Recipe KB and reads neither these nor `KNOWLEDGE_LOCAL_ROOT`. |
+| `KNOWLEDGE_LOCAL_ROOT` | no | The local knowledge root ([knowledge base variables](../reference/environment-variables/env-vars-knowledge-base.md)); a session without `KB_STORE_*` reads and writes its local Recipe KB in its `multibranch` sub-directory. Not read by a hosted session or by `conc-sweep`. The command makes that directory when it is missing and fails naming the variable when it cannot be made or written. A session made with another directory, an empty one included, starts cold. Not read with `--degraded-kb`. See [Local Recipe KB](#local-recipe-kb). |
+| `HYPERLOOM_KB_URL`, `HYPERLOOM_KB_TOKEN` | no | The Experience KB: the workspace's loopback service, whose URL and token `hyperloom-setup` writes into the workspace `.env`, where the session reads them. Set: the briefs and the learnings tool recall past sessions' tests and learnings from it, and CLOSE writes this session's there; what the service does not take waits in the spool beside its data. A loopback service that is not serving is started before the session and left serving after it; one serving with other settings is not restarted. A service that cannot start, or a URL without its token, logs a warning and the session runs without it. Unset: no Experience KB. |
 | `HYPERLOOM_AGENTX_EARLY_STOP` | no | AgentX checkpoint mode: `shadow` (default here), `enforce` or `off`. Read once when the session starts and kept in `MB-manifest.json`, so a resumed session keeps it. Any other value is a usage error. |
 | `GITHUB_TOKEN` | no | Not checked when the session starts. The GitHub token this process asks GitHub with when a specialist searches an upstream repository's pull requests. `GH_TOKEN` is read when it is unset. Without either the session runs, logs one WARNING when its toolbox is built and asks GitHub anonymously, which GitHub refuses once the address's small quota is spent. See [Upstream pull-request search](#upstream-pull-request-search). |
 
@@ -62,7 +118,24 @@ FINAL and baseline tests, correctness fixes and retractions are never judged, no
 `total_token_throughput`, where P50 is only a guard within a 5% band and nothing shows the first half hour predicts a
 throughput verdict.
 
-`HYPERLOOM_ACTIVE_IMAGE_REF` and `HYPERLOOM_ACTIVE_IMAGE_DIGEST` must name the image the session runs on, and the
+`HYPERLOOM_ACTIVE_IMAGE_REF` and `HYPERLOOM_ACTIVE_IMAGE_DIGEST` name the image the session runs on. A session on
+this machine's cards whose launcher sets neither runs on the identity of its software stack instead: a `sha256` over
+the Python and ROCm versions, the `hipcc` version, and the version and `RECORD` hash of the installed torch, Triton,
+aiter and framework distributions, with the git `HEAD`, diff and untracked files of any of them installed editable. Its
+reference reads `hyperloom-stack/<framework>-<version>`, which no registry serves. The session logs which it runs on
+and pins it once as it starts: every recipe carries it as its base image, the compiled-code cache, the native build
+store and the regression cases are shared with sessions on the same stack, and the Recipe KB records it with
+`base_image_source: stack`. The ROCm version is read from `.info/version` under the root `hipconfig --rocmpath`
+prints, with the `hipconfig` on `PATH`, so an image that installs ROCm as Python wheels and puts their `hipcc` and
+`hipconfig` entry-point scripts first on `PATH` (`/opt/venv/bin` in the SGLang ROCm 10 MI300X image) is identified
+too. A fact that cannot be probed, `hipcc` or `hipconfig` not on `PATH` say, a root without `.info/version`, or one of
+those distributions installed without a `RECORD` (a legacy `setup.py develop` or egg install), refuses the session, as
+one of the two variables without the other does. Git reads an editable tree with none of the account's git
+configuration or `GIT_*` variables. The same image named by its digest and identified by its stack is two images to
+the caches and the KB, which replays the other's champion without its kernels: in a container, set both variables.
+`run --resume`, `final-only` and `conc-sweep` are refused, before any test, when the image pinned now is not the one the
+session's root was committed on, naming both and, between two stacks, the facts that changed. `--measurement hosted` and
+`hosted run` still need both variables. The
 agent CLI the specialists run must be installed: `claude` on `PATH` or in `~/.local/bin`, where `install.sh`
 puts it (only a shell that sourced the kernel-agent env file has that on `PATH`), and for `codex` the Codex SDK
 (`openai-codex`). `--measurement hosted` also needs the grant variables its help lists
@@ -105,12 +178,41 @@ where a GPU is seen, a missing module, a `NameError`) is logged and not judged, 
 (`smoke_not_run`), retried once. `HYPERLOOM_MERGE_SMOKE=off` in the session's environment turns it off; any
 value but `on`, `off` or empty is refused when the toolbox is built.
 
+## Local Recipe KB
+
+A session run on this machine without `KB_STORE_URL` and `KB_STORE_TOKEN` keeps its Recipe KB in the `multibranch`
+sub-directory of the local knowledge root, `KNOWLEDGE_LOCAL_ROOT`. The command names it on standard error when it starts,
+before the session's own log is opened (`Recipe KB: the local one in ...`). It answers what the KB Store would:
+PRELUDE reads the champions of the session's identity and scope as warm-start leads and replays the best one's launch
+config, patches and kernel files; CLOSE writes the final recipe and its files back when it beats the scope's champion
+(`close.kb_write_back` in `session_breakdown.json` is `written`, `skipped` with `not_better_than_champion`, or
+`failed`, as for the KB Store). The command makes the directory when it starts, if it is missing.
+
+- It is not `hyperloom optimize`'s local Recipe KB: the two hold different records and neither reads the other's.
+  Both live under one `KNOWLEDGE_LOCAL_ROOT`; the multi-branch records sit in its `multibranch` sub-directory.
+- The layout is one directory per part of the canonical id
+  (`multibranch/<scheme>/<model>/<hardware>/<framework>/<model type>/<architectures>/<framework version>/<precision>/`),
+  holding the identity's sessions (knowledge, file manifest and files) and one champion file per scope
+  (`champions/conc=64,isl=1024,kernel_optimizer=forge,osl=1024,tp=8.json`).
+- Several sessions, and several accounts of one group, can share the directory: a write holds the identity's lock and
+  replaces each file by rename, and a directory set up to be shared (`chmod 2775`) keeps what is written in it
+  group-writable.
+- Nothing expires. To retire an identity's records, for example after an image update whose champion no longer
+  applies, remove its directory; to retire one scope's champion, remove its file under `champions/`.
+- A comparison that must start cold, or must not be steered by another session's champion, runs each leg with
+  `--degraded-kb`: no Recipe KB at all, as `hyperloom optimize --degraded-kb`. PRELUDE reads no warm-start leads,
+  CLOSE writes nothing back (`close.kb_write_back` is `disabled`), and neither `KB_STORE_*` nor
+  `KNOWLEDGE_LOCAL_ROOT` is read; the command logs `Recipe KB: disabled (--degraded-kb)` when it starts. Each leg
+  takes its own: a `run --resume` or `final-only` without it has the Recipe KB its environment names (`final-only`
+  runs CLOSE only). `conc-sweep` accepts the flag and reads no Recipe KB with or without it.
+- Back it up as you would the KB Store's data: it is the only copy.
+
 ## Upstream pull-request search
 
 A specialist of a session measured on this machine's cards (`--measurement local`) can search the pull requests of
 its component's upstream repository (`upstream_pr_search`), to learn of a change upstream already has before it
 writes one. The repositories are the ones the rule pack names: sgl-project/sglang,
-vllm-project/vllm, ROCm/aiter, pytorch/pytorch and ggml-org/llama.cpp. The session's own process asks GitHub, with
+vllm-project/vllm, ROCm/aiter, pytorch/pytorch, ggml-org/llama.cpp and ROCm/ATOM. The session's own process asks GitHub, with
 the token in its environment.
 
 The token is not in the environment of a specialist's CLI or of a measurement, and no result or error of the search
@@ -127,26 +229,18 @@ To give the session a token:
    private repository.
 2. Put it in the workspace `.env`, which git ignores, as `GITHUB_TOKEN=<token>`, on one line. Never commit it, and
    never write it into a command: a command line is readable by every account of the machine.
-3. `hyperloom-multibranch` reads its process environment, not `.env`. Load `.env` into the shell that starts the
-   session:
-
-   ```bash
-   export REPO_ROOT="${REPO_ROOT:-$(pwd -P)}"
-   INSTALL_SH="$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh"
-   [ -f "$INSTALL_SH" ] || INSTALL_SH="$REPO_ROOT/src/hyperloom/inference_optimizer/assets/install.sh"
-   . "${INSTALL_SH%/*}/runtime_env.sh"
-   load_dotenv_no_clobber
-   ```
-
-   A `.env` another account can write lends no token, and the loader names the variable it refused. Read the token
+3. `hyperloom-multibranch` reads it from `.env` when the shell does not set it (see [Environment](#environment)). A
+   `.env` another account can write lends no token, and the session names the variable it refused. Read the token
    into the shell there, without echo: `read -rs GITHUB_TOKEN && export GITHUB_TOKEN`.
-4. Check it before a long run, in the shell that will start the session. This prints `5000` with a token GitHub
-   accepts and `60` with none, and ends in `HTTP Error 401` for one GitHub rejects; the token is in no command line
-   and is not printed:
+4. Check it before a long run, in the shell that will start the session; the check reads `.env` as the session
+   does. This prints `5000` with a token GitHub accepts and `60` with none, and ends in `HTTP Error 401` for one
+   GitHub rejects; the token is in no command line and is not printed:
 
    ```bash
    python3 - <<'EOF'
    import json, os, urllib.request
+   from hyperloom.common.preflight.preflight_env import load_dotenv
+   load_dotenv()
    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
    ask = urllib.request.Request(
        "https://api.github.com/rate_limit", headers={"Authorization": f"Bearer {token}"} if token else {}
@@ -177,19 +271,38 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
 
 `hyperloom-multibranch run --help` has the full text of each option.
 
-- **Workload:** `--model`, `--framework`, `--gpu-type`, `--workload` (`inferencex`, `agentx` or `scriptable`), `--tp`,
-  `--ep` (expert-parallel size, default 1), `--conc`, `--precision`; `--isl`/`--osl` for `inferencex` only,
+- **Workload:** `--model`, the one option `run` requires; `--framework` (default the one a base launch record given
+  as `--reference-script` was resolved for, else the one whose package this machine holds; a machine holding none or
+  several is a usage error asking for it), `--gpu-type`, `--workload` (`inferencex`, `agentx` or `scriptable`; default
+  the record's, else `inferencex`, or `agentx` when `HYPERLOOM_AGENTX` is on; a `--framework` or `--workload` that
+  contradicts the record is a usage error), `--tp` (default the TP the session's base launch resolves to on this
+  machine's cards, as for `hyperloom optimize`: `--reference-script`'s, else the recipe's, else the default table's 1;
+  a model no source serves, as an `agentx` one with no recipe, is refused before anything is created; 1 for
+  `scriptable`) and `--ep` (default the base launch's when `--tp` is not given or `--reference-script` is, else 1),
+  `--conc` (default 64 for `inferencex` and 1 for `scriptable`; an `agentx` workload must give it), `--precision`
+  (default the precision the checkpoint's `config.json` names: its quantization method, else `torch_dtype` or `dtype`;
+  a checkpoint whose config this machine cannot read, or that names none, is a usage error asking for it; one given
+  that the checkpoint contradicts is kept, with a warning); `--isl`/`--osl` for `inferencex` only (default 1024
+  each),
   `--agentx-duration-sec` (the trace window each test replays, the harness's default when not given) and
   `--agentx-objective` for `agentx` only; `--kernel-optimizer`;
   `--xdit-model-name` (the model's Hugging Face id, e.g. `black-forest-labs/FLUX.2-dev`) for `scriptable` only, which
   it requires. A `scriptable` workload runs `--framework xdit`'s shipped `xdit.sh`, graded on images per second with
-  its image-quality gate against the BF16 reference image the baseline makes as the accuracy check; it takes
-  `--conc 1` and refuses `--isl`/`--osl`, `--reference-script`, `--conc-sweep-concs` and `--autonomous-agent`;
+  its image-quality gate against the BF16 reference image the baseline makes as the accuracy check; it needs
+  `--framework xdit` given, takes `--conc 1` and refuses `--isl`/`--osl`, `--reference-script`, `--conc-sweep-concs`
+  and `--autonomous-agent`;
+  `--max-latency-ms N` for `scriptable` only, the same constraint as `hyperloom optimize --max-latency-ms`: a test
+  whose mean end-to-end latency (the `mean_e2el_ms` its script writes) is over N ms, or that reports none, is refused
+  (`latency_budget_exceeded`, `latency_unmeasured`) whatever it gains, and root tests over it fail PRELUDE with
+  `baseline_over_latency_budget`. Each measurement is held to the cap, so set it with headroom above the baseline's
+  run-to-run spread: a cap hugging the baseline can refuse the root's own re-measurement;
   `--boot-budget-sec` (see **Boot budget** below);
   `--inferencex-commit SHA` to resolve the session's base launch from InferenceX at that commit instead of `main`
   (see [Base launch](../reference/inference-suite.md#base-launch)).
 - **GPU type and card:** `--gpu-type` is the label the session files its results under (recipes and the Recipe KB),
-  in any case; any name is accepted. The facts come from the card itself: when
+  in any case; any name is accepted. Not given, it is the label of this machine's cards (`mi355x` for an AMD Instinct
+  MI355X), and a machine whose cards cannot be described is a usage error asking for it; `--measurement hosted` must
+  give it and `--tp`, and `--framework` where no `--reference-script` record names it. The facts come from the card itself: when
   the session starts it reads the cards it measures on (`amd-smi`, else `rocm-smi`, else torch; in a hosted session,
   the recording `HYPERLOOM_RUNNER_GPU_CARD` names) and every test's base launch, roofline and measurement sheet follow
   that card's arch, compute units, memory and clocks. Cards of more than one kind, or cards no probe describes, refuse the
@@ -228,9 +341,13 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
 - **Base launch:** `--reference-script FILE`, a shell launch script or a base launch record frozen elsewhere, as for
   `hyperloom optimize`; the session freezes it as its base, a record without reading any recipe source. Without it
   the base comes from the recipe sources. Every component agent is served the frozen base unless `--agent-launch`
-  gives a launch file.
+  gives a launch file. To start from a combo `hyperloom enablement` repaired, give the record it wrote,
+  `<out>/handover/base_launch.json`, in the environment the enablement ran in (see
+  [Repairing a combo first](#repairing-a-combo-first-hyperloom-enablement)). When that
+  record names something as `unexpressed` (patches, installed files or setup commands the enablement left in place),
+  the session's recipes name it too, and CLOSE writes none back to the Recipe KB (`incomplete_recipe`).
 - **Limits:** `--max-hours` (default 2, 0 for none), `--max-gpu-hours` and `--max-llm-usd` (0 for none),
-  `--max-branches` (default 4). A negative or non-finite limit is a usage error.
+  `--max-branches` (default 4; 1 under `hyperloom run`). A negative or non-finite limit is a usage error.
 - **Concurrency:** `--max-parallel-tests` (default: as many as fit at TP), `--max-k-per-branch` (default:
   `--max-parallel-tests`; the tests a specialist's branch runs at once when it opens, which the judge then lowers and
   raises branch by branch; the integration branch's K is bounded by `--max-parallel-tests`),
@@ -240,14 +357,169 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
 - **Directions:** `--specialist-prompt FILE` and `--reference NAME=DIR`, each repeatable.
 - **Third-party agents:** `--autonomous-agent SOURCE` (repeatable; a URL carrying credentials is refused),
   `--agent-directions`, `--agent-dossier-minutes`, `--agent-share-minutes`, `--agent-pack`, `--agent-launch`,
-  `--agent-port`, `--stop-after-map`, `--agent-dossier`, `--no-review-gate`.
+  `--agent-port`, `--stop-after-map`, `--agent-dossier`, `--no-review-gate`; for GEAK see
+  [GEAK on an autonomous branch](#geak-on-an-autonomous-branch).
   Each agent measures with the gate's own client: on `agentx`, the gate's replay run by
   `python -m inference_suite run` against the agent's server, so an agent needs no bench variables in its launch.
+  Its spec names where that client's result holds the session's metric (`metric_file` and the dotted `metric_field`:
+  on `agentx`, `report.json` and for example `agentx.throughput.total_tokens_per_second`; on `inferencex`,
+  `inferencex_result.json` and `output_throughput`), and on `agentx` the trace window each test replays
+  (`workload.duration_s`), which the onboarding hands the agent as its workload's length.
   A component agent is a source whose checkout an adapter recognises. An adapter is a package of its own, installed
   beside Hyperloom and declared under the entry-point group `hyperloom_multibranch.component_agents`; Hyperloom ships
   none. With none installed, every source is onboarded by a model, and the map, pack, launch and dossier options have
   no agent to act on.
 - **Scheduling playbook:** `--playbook auto|champion|challenger` (default `auto`).
+- **Recipe KB:** `--degraded-kb` runs the session with no Recipe KB, whatever `KB_STORE_*` and `KNOWLEDGE_LOCAL_ROOT`
+  say (see [Local Recipe KB](#local-recipe-kb)); `run --resume` and `final-only` take it too, each leg its own, and
+  `conc-sweep` accepts it, reading no Recipe KB either way. With `--measurement hosted` it means the same.
+
+## GEAK on an autonomous branch
+
+[GEAK](../components/geak.md) runs in a multi-branch session only as a third-party agent:
+`--autonomous-agent https://github.com/AMD-AGI/GEAK` (`URL@ref` for a ref, or a local checkout) opens one branch
+whose agent is GEAK's end-to-end workflow. The scheduler never opens a GEAK branch of its own accord, and there is no
+other GEAK switch for a session.
+
+- **How it runs:** MB recognises a GEAK checkout by its `interface/run_e2e.py`, whose `SCHEMA_VERSION` must declare
+  the result schema 2. The onboarding model writes GEAK's handoff for the branch's spec, and the install; MB writes
+  that handoff to `hyperloom-mb/geak-handoff.json` in the checkout, with `accepted_flags` and `accepted_env` set to the
+  launch the gate serves the branch's start commit with, `exp_root` set to `hyperloom-mb/geak` in the checkout, and
+  any `baseline_env_spec`, `launch_recipe`, `max_model_len` or `mem_fraction` left out: the first two lay a launch of
+  their own under that seed, and GEAK folds the other two into it as flags. It runs
+  `python3 interface/run_e2e.py hyperloom-mb/geak-handoff.json hyperloom-mb/geak-result.json --timeout-s SECONDS`,
+  `SECONDS` being the time left, when GEAK starts (a restart after a crash included), to the agent's deadline: the
+  branch's EXPLORE end less the margin the import of its last keep needs to be measured and judged in EXPLORE, or the
+  EXPLORE end itself when the branch starts inside that margin. It is at least 1, as GEAK reads 0 or less as no budget
+  and runs for its own default of 12 hours, and at most 20 days, as GEAK's timers fire at once past about 24.8 days.
+  Each new `accepted_config` in `geak-result.json` is a keep: GEAK writes the result when its run ends, and may write
+  it up to twice more to add its knowledge-base receipts, which is the same keep. The `accepted_config` (`flags`, and
+  `env_map`) of a result of GEAK's own workflow return (`result_source` `workflow_return`) is read as GEAK's whole
+  launch, which grows from that seed, so only what it changes of the served launch is imported; a variable GEAK could
+  not split, which its `env_unparsed` lists, keeps the value it was served. A checkout whose `run_e2e.py` declares
+  another schema, or none, is onboarded by the model alone, as any other source, with a WARNING naming what it
+  declares.
+- **Concurrency:** the agent's branch is one of `--max-branches`. With two or more slots GEAK runs while the
+  specialists fill the others; with `--max-branches 1` only GEAK runs.
+- **Prerequisites:** at least twice `--tp` GPUs on the host, as GEAK's sandbox leases `--tp` cards for its own
+  servers and the gate measures each import on another `--tp`; the onboarding CLI (`claude`, see
+  [Environment](#environment)); and the gateway credentials GEAK's own Claude runs need (`ANTHROPIC_*`), with
+  `GEAK_CLAUDE_MODEL` naming a model the gateway serves, since GEAK's default may not be one. These are forwarded into
+  the agent's sandbox.
+- **What is imported:** GEAK writes its result once, when its run ends, so its run is one keep. The import carries
+  the server arguments and environment GEAK accepted, the kernel tables that environment loads from GEAK's own files
+  (`AITER_CONFIG_*`, `PYTORCH_TUNABLEOP_FILENAME`), and any change GEAK left in the branch's worktree to the
+  framework or to aiter. GEAK tunes aiter's tables in place, in the aiter its processes import. On a vLLM image that
+  is the worktree's, so the tables go in as an aiter patch. On an SGLang image it is the image's installed aiter
+  (`/sgl-workspace/aiter`), outside the worktree: for each `AITER_CONFIG_*` variable that neither GEAK's keep nor
+  the launch it was served sets (the session's base launch and the branch's start commit, its tables included), the
+  rows GEAK added to the tables aiter then reads for it go in as a kernel table of their own, read over the image's
+  default tables as at the session's start. A variable that launch sets is left out, as GEAK's servers read the table
+  it names, not the image's. Any other variable GEAK accepted whose value names a path in its checkout or the
+  branch's worktree (as `GEAK_A8W8_BS_TUNED_JSON`, which GEAK's agent set for a file it wrote in one run) is not
+  imported, since a recipe does not carry that file and a test runs where it is not: the branch keeps the value its
+  head has, if any, and the branch log names each one.
+- **A run cut by its time budget:** GEAK then writes its result with status `timeout`, salvaged from its run directory
+  when its own recovery finds an accepted result there. Of a salvaged result (any `result_source` but
+  `workflow_return`, which the branch log's import line names) only the kernel tables its `env_map` loads, other than
+  one at the value GEAK was served, are imported, as additions, with the launch GEAK was started with: its
+  `accepted_config` holds what the recovery could find, often only what tuning added, which read as a whole launch
+  would remove every served flag. What GEAK left in its worktree and in the image's aiter tables goes in with it. A
+  `timeout` result with nothing salvaged holds no `accepted_config`; GEAK exits 0 with it, and those trees are taken
+  as its last keep, on the launch it was started with, the branch log naming the file. An `error` result makes GEAK
+  exit 1, a crash of the branch's agent, which is restarted as any agent's crash is.
+
+## Repairing a combo first: `hyperloom enablement`
+
+A session whose baseline does not serve ends in PRELUDE (`prelude_baseline_failed`); it repairs nothing.
+`hyperloom enablement` (`hyperloom-multibranch enablement`) is the command that does, on this machine's cards, before
+the session:
+
+```bash
+hyperloom enablement --model /models/NewModel --framework sglang --out /runs/newmodel-enablement
+hyperloom run --model /models/NewModel --framework sglang \
+    --reference-script /runs/newmodel-enablement/handover/base_launch.json
+```
+
+It measures the baseline once. A baseline that serves and meets the accuracy floor a session's PRELUDE holds its own
+to (0.5) is handed over as it is. Otherwise it repairs one round at a time: it classifies where the boot stopped,
+gives one specialist session the mandate for that failure, takes what the session delivers, tests it and keeps the
+change when the combo then serves and meets the floor (the repair ends) or stops at a deeper failure (the next round
+starts there). A round that does neither is dropped, and eight dropped rounds in a row end the repair. The specialist
+has no GPU: the round's test is what tries its change.
+
+- **What a round can deliver:** server flags and environment variables, source patches to the framework and aiter as
+  installed, package or tool installs (`setup_commands`, run for the specialist before the test, each held to an
+  install-only allowlist), whole files written into a source tree, and one install: another version of the framework
+  or of a dependency (`needs_runtime`) or a compiled build of aiter, sgl-kernel or vLLM (`needs_targeted_build`).
+- **An install changes the environment, and is not undone.** A request is first tried in a throwaway venv laid over
+  the installed packages and held to the image's ROCm builds: a version is installed there, a component is built
+  there in its own tree. A request that does not resolve, build or import there, or that would replace amd-aiter or
+  sglang-kernel with an index's build, is dropped with the environment as it was. One that does is installed into
+  the interpreter the server runs: a framework ref and a build as the wheels built from their trees, each requested
+  package at the version the trial resolved. No test is measured on the venv, since a test's server runs in the
+  interpreter its files were compiled over; the round's test runs after the install. When that test passes or stops
+  deeper, the repair goes on from the new environment. When it does neither, or the install breaks off part-way, the
+  run ends (`environment_changed`): restart the container to get the image's packages back. From the first install
+  on, the tests are measured under the identity of the software stack this machine then runs, whatever image the
+  launcher named. A round that asks for an install delivers no patch, and an install that replaces a component an
+  earlier kept patch is cut against is dropped. SGLang takes a ref and packages, vLLM packages only (a vLLM ref is
+  a build), and the other frameworks neither; a request a framework cannot carry out is dropped and listed in
+  `verdict.json`. Nothing but this command should be using the environment while it runs: a session measuring in
+  the same container would have its packages replaced under it.
+- **Options:** the workload and base launch options of `run` (`--model`, `--framework`, `--gpu-type`, `--workload`,
+  `--tp`, `--ep`, `--conc`, `--isl`, `--osl`, the `--agentx-*` options, `--precision`, `--boot-budget-sec`,
+  `--kernel-optimizer`, `--reference-script`, `--inferencex-commit`), with the same defaults; `--max-hours` (default
+  2, 0 for none); `--out DIR` (default a new `enablement-<UTC>` directory under the workspace's directory of the
+  model); `-v` and `--launch-info-file`. It takes no other option of `run`, and a scriptable workload, which launches
+  no server, is a usage error. The specialist runs the agent backend and model the environment names, as a session's
+  specialists do.
+- **What it leaves:** `DIR/handover/` is the contract; the rest of `DIR` is the run's working files (the tests'
+  output, the specialists' sessions, the boot observations, `enablement.log`) and may change.
+
+  | File | When | Holds |
+  |---|---|---|
+  | `verdict.json` | always | `enabled`; `origin` (`none`: the baseline passed, `boot`: its server did not serve, `eval`: it served below the floor); `rounds`; the baseline's `metric`, `value` and `accuracy` with the `accuracy_floor`; `stop_reason` and `detail` when not enabled; `unsupported`, the install requests the framework could not carry out; `left_in_place`, what the run left in the environment that no launch carries |
+  | `base_launch.json` | enabled | The launch the passing baseline was measured with, a `hyperloom-base-launch/1` record for `--reference-script`; its `unexpressed` names what `left_in_place` names |
+  | `patches/<component>/NNNN-<sha256>.patch` | enabled, with patches | The accepted patches, relative to the component's upstream repository, in the order they apply |
+  | `environment.json` | enabled, with anything left in place | A `hyperloom-enablement-environment/1` record: the `installs` made, each with its request and what it resolved to; `distributions`, the version of every distribution they changed; `stack`, the facts of the software stack afterwards (empty when the launcher named the image and no install was made) |
+  | `rebuild.sh`, `installs/NN/*.whl`, `files/` | enabled, with anything left in place | The script that makes the changes again on the image the run started on, and the wheels and files it installs |
+
+- **What it changes in the environment:** the installs of every round that ran them, kept or not; the whole files of
+  the kept rounds, put back when the run ends not enabled; and, when the run ends enabled, the accepted patches,
+  laid over the installed packages, since a session started from the record measures the installed packages. The
+  record names these as `unexpressed` (`setup_commands`, `kept_artifacts`, `patch`), and the installs of a
+  `needs_runtime` or `needs_targeted_build` request as `environment_closure`. A setup command that replaces a
+  component of the stack the tests are measured on (torch, Triton, aiter or the framework) ends the run
+  (`stack_changed`): another framework version is asked for as an install, not run as a setup command.
+- **After a container restart, run `DIR/handover/rebuild.sh` before the session.** What the run left in the
+  environment is gone with the container. The script makes the changes again in the order the run made them: the
+  setup commands, the installs (the built wheels from `installs/`, by name and from no index, then every other
+  distribution an install changed, at the version it left), the whole files and the patched files. A setup command
+  that held a credential is not in the script; it names the command without the credential and says so when it
+  runs. It ends with `python -m hyperloom_multibranch.enablement.environment environment.json`, which compares the
+  versions and the stack facts with the record and exits 1 when they differ, 2 when they cannot be read; `PYTHON`
+  names another interpreter than the one the run used. A session whose launcher names no image is identified by
+  those stack facts, so one that was not rebuilt is refused on resume as running on another image.
+- **A base launch that names `environment_closure` is refused under a named image.** The installs replaced
+  packages of the image, so `HYPERLOOM_ACTIVE_IMAGE_REF` and `HYPERLOOM_ACTIVE_IMAGE_DIGEST` no longer name the
+  environment, and the compiled-code cache, the native builds and the RSI cases of a session would be kept under
+  the wrong image. `hyperloom run` and `hyperloom enablement` refuse to start on such a record while either
+  variable is set; unset both, and the session runs under the identity of the software stack this machine runs.
+- **Stop reasons:** `enablement_attempts_exhausted` (eight dropped rounds in a row), `environment_fault` (the model
+  path does not exist; nothing was tested), `measurement_failed` (a test failed for the machine, or the baseline
+  could not be tested), `stack_changed`, `environment_changed` (an install was made, and its test moved nothing, it
+  broke off, or no test could be measured on what it left), `time_exhausted` (`--max-hours`), `signal`, and `not_handed_over` (the combo
+  passes, but its launch sets a variable no record may carry, such as `PYTHONPATH`, or its patches could not be laid
+  over the installed packages).
+- **Exit codes:** 0 the combo is enabled and `base_launch.json` is written; 1 it is not, or this machine cannot run
+  the command; 2 a usage error; 3 another run holds `DIR` (`DIR/enablement.lock`, which holds that run's pid).
+- **Launch line:** as [a session's](#launch-line), with `session_dir` the run's `DIR`, `run_log`
+  `DIR/enablement.log` and `manifest` `DIR/handover/verdict.json`, which appears when the run ends.
+
+A run that is stopped starts over: nothing is resumed, and the installs it ran stay installed. A run that ends not
+enabled after a `needs_runtime` or `needs_targeted_build` install says so in `detail` and writes no `rebuild.sh`:
+restart the container before the next run.
 
 ## Resuming a stopped session
 
@@ -263,11 +535,23 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   CLOSE writes `session_breakdown.json`. The id follows the leg that runs: a `run --resume` or a `final-only` given
   `CLAW_SESSION_ID` writes that id to the manifest and the breakdown, as the LLM attribution header carries it, and
   logs the old and the new id when it changes; a leg given none keeps the recorded id. The manifest is the one record
-  of the id: the toolbox's `state.json` and `retest_view.json` do not carry it.
+  of the id.
 - **Deadline:** the session's deadline moves by its downtime, the time between the last decision the earlier run
-  recorded and the resume. The new deadline is written to the manifest and recorded as a `resume` phase in
-  `MB-decisions.jsonl` with `ended`, `downtime_seconds` and `deadline`. GPU hours are not given back: the session
-  reads what it spent, before the stop included, from its blackboard.
+  recorded and the resume, and by `--extend-hours N` when it is given: N more hours, a positive number. The new
+  deadline is written to the manifest and recorded as a `resume` phase in `MB-decisions.jsonl` with `ended`,
+  `downtime_seconds`, `extended_seconds` (0 without `--extend-hours`) and `deadline`. A later resume starts from the
+  deadline the manifest then holds, so the hours of several resumes add up. `settings.max_hours` in the manifest
+  stays what the session was started with: the frontier policy and the budget the RSI archive records still follow
+  it, and the time the session has is `deadline` less `started_at`. GPU hours and LLM dollars are not given back: the
+  session reads what it spent, before the stop included, from its blackboard, and `--extend-hours` extends neither
+  `--max-gpu-hours` nor `--max-llm-usd`.
+- **Time left:** the resume logs one line with the deadline it had, the downtime and the extension that moved it, the
+  new deadline and the time that leaves. Without `--extend-hours` a resume has only what the session had left when it
+  stopped, and a WARNING says what that costs: with no more than FINAL keeps for its validation (the longest root
+  test and the CLOSE grace) the leg has no EXPLORE and goes straight to FINAL, and once the deadline has passed, as
+  for a session that ended `time_exhausted` before FINAL, the leg ends at once as `time_exhausted` again with no
+  FINAL. Give `--extend-hours`, or finish the session with `final-only`. The resumed leg starts on the integration
+  head with fresh branches, so the hours buy new exploration, not a continuation of the branches that were open.
 - **Hosted:** a session measured in a grant's sandboxes is resumed by a restart of its hosted run, not by
   `run --resume`. Its budget counts from the original start, for `--max-hours` as for `--max-gpu-hours`: the deadline
   stays the one the first start set and the `resume` phase records it with the downtime. Such a resume is refused when
@@ -283,12 +567,28 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   steps: no RSI archive, playbook proposal or lesson curation. Each is reported `skipped` with the reason
   `an earlier CLOSE of this session archived its search tree`. This holds for every later CLOSE of that session, a
   second `--resume` or a `final-only` included, and also when the earlier CLOSE's exports failed after it archived.
+- **RSI archive:** a session records the archive it uses as the top-level `rsi_archive` of `MB-manifest.json`, an
+  absolute path. A `--resume`, a `final-only` or a `conc-sweep` run with `HYPERLOOM_RSI_ARCHIVE` unset takes the
+  recorded archive, whatever its own `USER_DATA_PATH`, and logs that it does. A recorded archive that is no longer
+  there is refused (exit 1) before the session directory is touched, and none is made in its place: name the archive
+  to use in the variable. A session an earlier build wrote records none, having named its archive in the variable. A
+  `--resume` and a `final-only` do not run over a session another tree wrote (see the refusals below), so this is
+  the case of a `conc-sweep`, or of two builds the manifest cannot tell apart: a leg that leaves the variable unset
+  is refused the same way, naming the variable, so name that archive again. A leg given `HYPERLOOM_RSI_ARCHIVE`
+  takes the archive it names, and a `--resume` or a `final-only` records it. When that is not the recorded one the
+  leg logs a warning: it reads the named archive's predecessors, and unless that archive already holds the session's
+  search tree, as the recorded archive moved to another place does once a CLOSE archived it, its CLOSE archives the
+  tree there and runs the knowledge steps, again when an earlier CLOSE ran them on the recorded one.
+- **Runner cache:** each leg takes it from its own environment, not from the session's records: the directory
+  `HYPERLOOM_RUNNER_CACHE` names, else `runner-cache` in the leg's own `USER_DATA_PATH`.
 - **Refusals (exit 2, nothing changed):** `SESSION_DIR` is not a directory or holds no session that ran; the session
   was written by another tree than this one (the package version and commit `MB-manifest.json` records),
   already chose in FINAL, failed in PRELUDE or recorded no baseline, was
   measured in a grant's sandboxes (`--measurement hosted`), was to stop once its map was made, or already spent the GPU
-  hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL; or
-  any `run` option other than `-v` and `--launch-info-file` is given beside `--resume`.
+  hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL;
+  `--extend-hours` is given to a session started with `--max-hours 0`, which has no time limit to extend, is not a
+  positive number, or is given without `--resume`; or any `run` option other than `--extend-hours`, `-v`,
+  `--launch-info-file` and `--degraded-kb` is given beside `--resume`.
 - **Busy (exit 3, nothing changed):** the session is still running, or another run over it holds its lock; see
   [Launcher contract](#launcher-contract).
 

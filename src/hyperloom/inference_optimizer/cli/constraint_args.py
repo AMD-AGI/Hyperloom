@@ -8,21 +8,8 @@ from __future__ import annotations
 import argparse
 from math import isfinite
 
-
-def _positive_ms_arg(value: str) -> float:
-    """argparse type for a millisecond ceiling.
-
-    The gate this feeds fails closed, so its switch must not fail open: an
-    unusable value has to stop the launch rather than resolve to "no budget" and
-    leave the operator believing an SLA is enforced.
-    """
-    try:
-        parsed = float(str(value).strip())
-    except (TypeError, ValueError) as exc:
-        raise argparse.ArgumentTypeError(f"expected a positive number of milliseconds, got {value!r}") from exc
-    if not isfinite(parsed) or parsed <= 0:
-        raise argparse.ArgumentTypeError(f"expected a positive number of milliseconds, got {value!r}")
-    return parsed
+from hyperloom.common.perf_metric import add_latency_budget_argument
+from hyperloom.frameworks.framework_registry import is_scriptable, names
 
 
 def positive_watts_arg(value: str) -> float:
@@ -74,17 +61,7 @@ def add_constraint_arguments(opt: argparse._ActionsContainer) -> None:
     objectives: they say which winners are admissible rather than when to
     stop, so they compose with whichever target is in use.
     """
-    opt.add_argument(
-        "--max-latency-ms",
-        type=_positive_ms_arg,
-        default=None,
-        help=(
-            "Scriptable frameworks (xdit, custom) only. Refuse any KEEP whose mean "
-            "end-to-end latency exceeds N ms. Off by default. A candidate that "
-            "reported no end-to-end latency is refused too, since an unmeasured "
-            "constraint is not a satisfied one."
-        ),
-    )
+    add_latency_budget_argument(opt, (name for name in names() if is_scriptable(name)))
     opt.add_argument(
         "--max-power-w",
         type=positive_watts_arg,

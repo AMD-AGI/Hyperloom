@@ -6,16 +6,8 @@
 from __future__ import annotations
 
 import gzip
-import logging
 import shutil
-from dataclasses import dataclass
 from pathlib import Path
-
-from hyperloom.inference_optimizer.grid_server_args import with_capture_disabled
-from inference_suite.argv import SGLANG_DISABLE_GRAPH_FLAGS
-
-log = logging.getLogger(__name__)
-
 
 # Strong cuda-graph capture markers: stream-capture incompatibility, reliably recoverable by disabling cuda-graph.
 _CUDA_GRAPH_STRONG_MARKERS = (
@@ -55,54 +47,6 @@ _ATTEMPTS_DIRNAME = "attempts"
 #: that produced no log retains nothing, so the index cannot be counted off the
 #: retained directories.
 _ATTEMPT_COUNTER_NAME = "next_index"
-
-
-@dataclass(frozen=True)
-class BringupLog:
-    """One bring-up log as far as it could be read.
-
-    Attributes:
-        text: The decoded log; empty when no log was written and empty when
-            the log could not be read.
-        degraded: Empty when the read answered for the log's contents;
-            :data:`~hyperloom.orchestrator.bringup.DEGRADED_UNREADABLE` when a
-            log that exists could not be read back.
-    """
-
-    text: str
-    degraded: str = ""
-
-
-def read_bringup_log(path: Path) -> BringupLog:
-    """Read a server log whole for bring-up classification.
-
-    Neither what the ladder looks for nor where it lies is bounded: a build that
-    logs per kernel shape pushes the later milestones megabytes in, and a worker's
-    root traceback can sit megabytes above the engine-dead consequence that ends
-    the log. The read is linear in the log's size, so callers run it off the
-    event loop.
-
-    A log that was never written and a log the mount refuses to serve are
-    different answers, and both are answers: an ESTALE or EIO on the session
-    mount degrades the observation rather than costing the round.
-
-    Args:
-        path: The log file to read.
-
-    Returns:
-        BringupLog: The decoded text and the degraded outcome when a log that
-        exists could not be read.
-    """
-    from ....bringup import DEGRADED_UNREADABLE
-
-    try:
-        data = path.read_bytes()
-    except FileNotFoundError:
-        return BringupLog("")
-    except OSError as exc:
-        log.warning("bringup: server log %s could not be read (%s)", path, exc)
-        return BringupLog("", DEGRADED_UNREADABLE)
-    return BringupLog(data.decode("utf-8", "replace"))
 
 
 def open_bringup_attempt(output_dir: Path) -> int:
@@ -195,28 +139,3 @@ def _classify_cuda_graph_capture_failure(*texts: str) -> tuple[str, str]:
     if saw_pure_weak and not blob_has_oom and not blob_has_non_recoverable:
         return CUDA_GRAPH_CAPTURE_CONFIG, _CUDA_GRAPH_WEAK_MARKER
     return "", ""
-
-
-# Disable cuda-graph capture per framework: sglang uses --disable-decode-cuda-graph --disable-prefill-cuda-graph,
-# vllm uses the dotted --compilation-config.cudagraph_mode NONE (which keeps inductor), atom still uses
-# --enforce-eager.
-_DISABLE_CUDA_GRAPH_FLAGS = {
-    "sglang": " ".join(SGLANG_DISABLE_GRAPH_FLAGS),
-    "vllm": "--compilation-config.cudagraph_mode NONE",
-    "atom": "--enforce-eager",
-    "llamacpp": "",  # llama-server takes no option for it
-}
-
-
-def _disable_cuda_graph_flag(framework: str) -> str:
-    """Return the framework-correct flag that disables cuda-graph capture."""
-    return _DISABLE_CUDA_GRAPH_FLAGS.get(
-        (framework or "").strip().lower(),
-        _DISABLE_CUDA_GRAPH_FLAGS["sglang"],
-    )
-
-
-def _with_cuda_graph_disabled(extra_server_args: str, framework: str) -> str:
-    """Apply the framework-correct disable-cuda-graph flag once (idempotent)."""
-    flag = _disable_cuda_graph_flag(framework)
-    return with_capture_disabled(extra_server_args or "", flag) if flag else extra_server_args or ""

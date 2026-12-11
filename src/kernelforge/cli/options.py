@@ -126,17 +126,6 @@ _agent_runtime_options = option_group(
         help="Provider executable path or command",
     ),
     click.option(
-        "--agent-timeout-sec",
-        type=click.IntRange(min=1),
-        default=None,
-        help="Timeout for one Agent session",
-    ),
-    click.option(
-        "--agent-reasoning-effort",
-        default=None,
-        help="Provider reasoning effort value",
-    ),
-    click.option(
         "--agent-sandbox-mode",
         default=None,
         help="Provider sandbox mode",
@@ -147,11 +136,6 @@ _agent_runtime_options = option_group(
         callback=_validate_fallback_provider,
         help="Fallback provider name, or 'none'. Under model relay it is the member preferred when the primary "
         "cannot run, and 'none' refuses to start a session that has no profile to resume on any other member",
-    ),
-    click.option(
-        "--agent-precheck/--no-agent-precheck",
-        default=None,
-        help="Enable provider preflight and capability probe",
     ),
     click.option(
         "--agent-options-json",

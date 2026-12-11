@@ -167,13 +167,12 @@ def test_an_off_ladder_effort_is_refused_rather_than_rewritten() -> None:
         resolve_deepseek_reasoning_effort("enormous")
 
 
-def test_the_retired_deepseek_variables_are_not_consulted(monkeypatch: pytest.MonkeyPatch) -> None:
-    """This provider must not resurrect a spelling the preflight migrates away from.
+def test_an_ambient_deepseek_gateway_is_not_consulted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The gateway comes from ``OPENAI_BASE_URL``/``OPENAI_API_KEY`` alone.
 
-    ``DEEPSEEK_BASE_URL``/``DEEPSEEK_API_KEY`` are retired: the preflight
-    rewrites them into the two standard lines. Reading them here would make a
-    box configured the old way work by accident and stop reporting the
-    deprecation it is supposed to.
+    ``DEEPSEEK_BASE_URL``/``DEEPSEEK_API_KEY`` are the names this backend sets
+    for the harness child, not operator input, so a shell that exports them
+    configures nothing.
     """
     monkeypatch.setenv("DEEPSEEK_BASE_URL", "https://retired.example.invalid/v1")
     monkeypatch.setenv("DEEPSEEK_API_KEY", "retired-key")

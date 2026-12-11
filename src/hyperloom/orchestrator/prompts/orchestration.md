@@ -207,7 +207,8 @@ an enablement patch — that gate does not exist yet.
 The phase terminates normally when the revalidation baseline promotes
 (`baseline_tput > 0`, `validation_pending` cleared, and all in-flight
 enablement work drained). It exits terminally on `server_argv_invalid`,
-`environment_fault`, or `enablement_attempts_exhausted`.
+`environment_fault`, `enablement_attempts_exhausted`, or, under
+`--no-source-changes`, `enablement_blocked_by_no_source_changes`.
 
 <!-- phase: FRAMEWORK_AGENT -->
 ### OPTIMIZE — phase goal
@@ -240,12 +241,10 @@ has covered the gap yet.
 
 **Where a grid comes from.** `=== Untested proposals (current cycle) ===`
 carries the executable proposals this cycle that no explore round has benched
-or has in its grid: predictor rows (`provenance: primatune`) first when a predictor is
-configured, then specialist proposals, most recent round first. Once no explore is
+or has in its grid: specialist proposals, most recent round first. Once no explore is
 queued or running, the Coordinator benches its head automatically (4 variants at
 a time), so dispatch an `explore` only for variants **not already in this
-queue** — except predictor rows, which that block asks you to copy into your
-own grid verbatim, keeping each row's name, fields and `provenance: primatune`.
+queue**.
 A proposal that a queued or running grid already holds is listed by name only;
 do not copy it again.
 Target **4 variants per grid, hard maximum 6**: they run serially on one

@@ -20,13 +20,18 @@ from hyperloom.common.env_safety import operator_extra_env
 
 from hyperloom.common.failure_signature import SERVE_FLAG
 
-from ._grid_base import (
+from hyperloom.rounds.grid.grid_base import (
     GridVariant,
     apply_variant_env,
 )
-from ..framework_change._spec_decode_pin import speculative_pin_reason
-from hyperloom.inference_optimizer.grid_server_args import compose_server_args
-from hyperloom.inference_optimizer.speculative_capability import (
+from hyperloom.rounds.spec_decode_pin import speculative_pin_reason
+from hyperloom.frameworks.framework_registry import server_args_env_name
+from hyperloom.launch.server_args import (
+    compose_server_args,
+    dedupe_extra_server_args,
+    harness_flag_change_reason,
+)
+from hyperloom.launch.speculative import (
     CAPABILITY_UNSUPPORTED,
     DraftLimits,
     speculative_capability_reason,
@@ -60,79 +65,6 @@ def _parse_skip_spec(spec: str) -> list[str]:
             if t:
                 out.append(t)
     return out
-
-
-# Matches ``--cuda-graph-max-bs 64`` and ``--cuda_graph_max_bs=64``; captures the integer value.
-_RE_CUDA_GRAPH_MAX_BS = re.compile(r"--cuda[-_]graph[-_]max[-_]bs[= ]+(\d+)")
-
-# Multi-node grid prioritisation + invalid-variant filtering: params tags first, then backend tiers.
-_MN_PRIORITY_TAGS: tuple[str, ...] = (
-    "cuda_graph_max_bs",
-    "max_running_requests",
-    "chunked_prefill",
-    "schedule",
-    "decode_steps",
-    "torch_compile",
-    "mem_fraction",
-    "tier1",
-    "tier2",
-    "tier3",
-    "tier4",
-    "tier5_comm",
-    "tier5",
-    "comm_custom_ar",
-)
-
-
-def _mn_priority_index(variant: "GridVariant") -> int:
-    """Return the rank of ``variant`` against ``_MN_PRIORITY_TAGS`` (lower = first)."""
-    haystack = variant.note or variant.name or ""
-    for idx, tag in enumerate(_MN_PRIORITY_TAGS):
-        if tag in haystack:
-            return idx
-    return len(_MN_PRIORITY_TAGS)
-
-
-def reorder_grid_for_multi_node(grid: list["GridVariant"]) -> list["GridVariant"]:
-    """Stable-sort ``grid`` so likely multi-node winners run first."""
-    from .._multi_node_env import is_multi_node
-
-    if not is_multi_node():
-        return grid
-    # ``sorted`` is stable, so ties keep input order.
-    return sorted(grid, key=_mn_priority_index)
-
-
-def apply_multi_node_invalid_variants(
-    grid: list["GridVariant"],
-) -> tuple[list["GridVariant"], list[dict]]:
-    """Drop variants that are known regressions/invalid on multi-node fabrics."""
-    from .._multi_node_env import is_multi_node
-
-    if not is_multi_node():
-        return grid, []
-    try:
-        conc = int(os.environ.get("CONC", "64") or 64)
-    except ValueError:
-        conc = 64
-    kept: list["GridVariant"] = []
-    dropped: list[dict] = []
-    for v in grid:
-        m = _RE_CUDA_GRAPH_MAX_BS.search(v.extra_server_args or "")
-        if m and int(m.group(1)) < conc:
-            dropped.append(
-                {
-                    "name": v.name,
-                    "source": "multi_node_invalid",
-                    "reason": (
-                        f"cuda_graph_max_bs={m.group(1)} < CONC={conc} "
-                        "(multi-node graph-cache miss is a known ~50% regression)"
-                    ),
-                }
-            )
-            continue
-        kept.append(v)
-    return kept, dropped
 
 
 # Matches ``--moe-runner-backend aiter`` and ``--moe_runner_backend=aiter``.
@@ -366,6 +298,23 @@ def _speculative_pin_reason(
     )
 
 
+def _harness_flag_reason(variant: "GridVariant", *, base_server_args: str, args_env: str) -> str | None:
+    """Why this variant would run a different benchmark harness than its reference, else ``None``.
+
+    Composed and deduped the way the launch would be, so a removal or a replacing snapshot counts as the launch counts
+    it, then read from ``args_env`` after the variant's own env layer, which can replace that carrier undeduped.
+    """
+    composed = compose_server_args(
+        base_extra_args=base_server_args,
+        variant_extra_args=variant.extra_server_args,
+        remove_args=variant.remove_args,
+        args_mode=variant.args_mode,
+    )
+    launch_envs = {args_env: dedupe_extra_server_args(composed)}
+    apply_variant_env(launch_envs, variant, None, None)
+    return harness_flag_change_reason(dedupe_extra_server_args(base_server_args), launch_envs.get(args_env, ""))
+
+
 def apply_compatibility_filter(
     grid: list["GridVariant"],
     *,
@@ -400,8 +349,13 @@ def apply_compatibility_filter(
             dropped.append({"name": v.name, "source": CAPABILITY_UNSUPPORTED, "reason": skip_reason})
             continue
         # A lever the base launch pins: the round would score it against an acceptance length that no longer
-        # describes it, so it is not a variant this base can own.
-        skip_reason = _speculative_pin_reason(v, base_server_args=base_server_args, base_envs=base_envs or {})
+        # describes it, so it is not a variant this base can own. Likewise a variant that runs a harness the
+        # reference does not: its uplift would be partly the harness flag's.
+        skip_reason = _speculative_pin_reason(
+            v, base_server_args=base_server_args, base_envs=base_envs or {}
+        ) or _harness_flag_reason(
+            v, base_server_args=base_server_args, args_env=server_args_env_name(serving.framework)
+        )
         if skip_reason:
             dropped.append({"name": v.name, "source": SERVE_FLAG, "reason": skip_reason})
             continue

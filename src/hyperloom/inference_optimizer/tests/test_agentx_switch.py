@@ -12,7 +12,7 @@ import sys
 
 import yaml
 
-from hyperloom.orchestrator.actions.executors.workload import _workload_envs as we
+from hyperloom.rounds.workload import workload_envs as we
 
 _AGENTX_ENV_KEYS = (
     "HYPERLOOM_AGENTX",
@@ -51,7 +51,12 @@ def _write(path, **bench_extra):
     return path
 
 
+#: An AgentX session's rendering options: the mode is the session's, not the shell's.
+_AGENTX_SESSION = we.MaterializeOptions(shape=we.WorkloadShape(benchmark_mode="agentx"))
+
+
 def _materialize(src, out, **kw):
+    kw.setdefault("options", we.MaterializeOptions(shape=we.WorkloadShape()))
     res = we.materialize_config_with_envs(src, out, **kw)
     return yaml.safe_load(res.read_text())["benchmark"]
 
@@ -101,7 +106,7 @@ def test_switch_off_omits_workload_spec(tmp_path, monkeypatch):
 
 def test_runtime_overrides_off_keeps_the_point_script(monkeypatch):
     _clear_env(monkeypatch)  # HYPERLOOM_AGENTX cleared => OFF
-    from hyperloom.orchestrator.actions.executors.workload._benchmark_runtime import (
+    from hyperloom.rounds.workload.benchmark_runtime import (
         apply_runtime_benchmark_overrides,
     )
 
@@ -110,26 +115,29 @@ def test_runtime_overrides_off_keeps_the_point_script(monkeypatch):
     assert bench["benchmark_script"] == "vllm_custom.sh"
 
 
-# ── A2: OFF path never imports the agentx package (lazy-import guarantee) ─────
+# ── A2: OFF path never imports the AgentX harness modules (lazy-import guarantee) ─────
 _PROBE_OFF = """
 import sys
 from pathlib import Path
-from hyperloom.orchestrator.actions.executors.grid import _grid_runner  # noqa: F401
+from hyperloom.rounds.grid import grid_runner  # noqa: F401
 from hyperloom.common.perf_metric import agentx_enabled
-from hyperloom.orchestrator.actions.executors.workload import _workload_envs as we
+from hyperloom.rounds.workload import workload_envs as we
 
 assert not agentx_enabled()
 we.materialize_config_with_envs(
-    Path(sys.argv[1]), Path(sys.argv[2]), target=we.BenchmarkTarget(gpu_type="mi300x", model_path="/m")
+    Path(sys.argv[1]),
+    Path(sys.argv[2]),
+    target=we.BenchmarkTarget(gpu_type="mi300x", model_path="/m"),
+    options=we.MaterializeOptions(shape=we.WorkloadShape()),
 )
-leaked = [m for m in sys.modules if m.startswith("hyperloom.inference_optimizer.agentx")]
-assert not leaked, "agentx package imported on OFF path: %r" % (leaked,)
+leaked = [m for m in sys.modules if m.startswith(("hyperloom.rounds.workload.agentx_preflight", "hyperloom.rounds.workload.agentx_report"))]
+assert not leaked, "AgentX harness modules imported on OFF path: %r" % (leaked,)
 print("OFF_OK")
 """
 
 
 def test_agentx_package_not_imported_on_off_path(tmp_path):
-    """A2: the default (OFF) benchmark path must never import the agentx package."""
+    """A2: the default (OFF) benchmark path must never import the AgentX preflight or report reader."""
     src = tmp_path / "base.yaml"
     out = tmp_path / "out"
     src.write_text("benchmark:\n  framework: vllm\n  model: /m\n  envs: {}\n", encoding="utf-8")
@@ -147,16 +155,16 @@ def test_agentx_package_not_imported_on_off_path(tmp_path):
 _PROBE_CONTRAST = """
 import sys
 
-assert not any(m.startswith("hyperloom.inference_optimizer.agentx") for m in sys.modules)
-from hyperloom.inference_optimizer.agentx.preflight import check_mlperf_harness  # noqa: F401
+assert "hyperloom.rounds.workload.agentx_preflight" not in sys.modules
+from hyperloom.rounds.workload.agentx_preflight import check_mlperf_harness  # noqa: F401
 
-assert any(m.startswith("hyperloom.inference_optimizer.agentx") for m in sys.modules)
+assert "hyperloom.rounds.workload.agentx_preflight" in sys.modules
 print("CONTRAST_OK")
 """
 
 
 def test_agentx_package_importable_contrast():
-    """Contrast: the agentx package is real and importable (the ON _grid_runner branch does exactly this lazy import), so the OFF assertion is not vacuous."""
+    """Contrast: the preflight module is real and importable (the ON branch does exactly this lazy import), so the OFF assertion is not vacuous."""
     r = subprocess.run(
         [sys.executable, "-c", _PROBE_CONTRAST],
         env=dict(os.environ),
@@ -172,11 +180,12 @@ def test_agentx_package_importable_contrast():
 
 def test_switch_on_mlperf_backend_pins_client_and_port(tmp_path, monkeypatch):
     _clear_env(monkeypatch)
-    monkeypatch.setenv("HYPERLOOM_AGENTX", "1")
     monkeypatch.setenv("HYPERLOOM_AGENTIC_BACKEND", "mlperf")
     monkeypatch.setenv("CONC", "16")
     src = _write(tmp_path / "base.yaml", framework="sglang")
-    bench = _materialize(src, tmp_path / "out", target=we.BenchmarkTarget(gpu_type="mi355x", model_path="/m"))
+    bench = _materialize(
+        src, tmp_path / "out", target=we.BenchmarkTarget(gpu_type="mi355x", model_path="/m"), options=_AGENTX_SESSION
+    )
     assert bench["benchmark_script"] == "mlperf_agentic_client.sh"
     spec = bench.get("workload_spec") or {}
     assert spec.get("client") == "mlperf"
@@ -195,18 +204,16 @@ def test_switch_on_mlperf_backend_pins_client_and_port(tmp_path, monkeypatch):
 
 def test_mlperf_hardware_names_the_session_label(tmp_path, monkeypatch):
     _clear_env(monkeypatch)
-    monkeypatch.setenv("HYPERLOOM_AGENTX", "1")
     monkeypatch.setenv("HYPERLOOM_AGENTIC_BACKEND", "mlperf")
     monkeypatch.delenv("MLPERF_AGENTIC_HARDWARE", raising=False)
     monkeypatch.setenv("GPU_TYPE", "mi325x")
     src = _write(tmp_path / "base.yaml", framework="sglang")
-    bench = _materialize(src, tmp_path / "out", target=we.BenchmarkTarget(model_path="/m"))
+    bench = _materialize(src, tmp_path / "out", target=we.BenchmarkTarget(model_path="/m"), options=_AGENTX_SESSION)
     assert bench["envs"]["MLPERF_AGENTIC_HARDWARE"] == "mi325x"
 
 
 def test_mlperf_concurrency_follows_the_round_not_the_baseline(tmp_path, monkeypatch):
     _clear_env(monkeypatch)
-    monkeypatch.setenv("HYPERLOOM_AGENTX", "1")
     monkeypatch.setenv("HYPERLOOM_AGENTIC_BACKEND", "mlperf")
     monkeypatch.setenv("AGENTIC_CONCURRENCY", "16")
     src = _write(
@@ -215,6 +222,9 @@ def test_mlperf_concurrency_follows_the_round_not_the_baseline(tmp_path, monkeyp
         envs={"CONC": 4, "AGENTIC_CONCURRENCY": "16"},
     )
     bench = _materialize(
-        src, tmp_path / "out", target=we.BenchmarkTarget(gpu_type="mi355x", model_path="/models/kimi-k3")
+        src,
+        tmp_path / "out",
+        target=we.BenchmarkTarget(gpu_type="mi355x", model_path="/models/kimi-k3"),
+        options=_AGENTX_SESSION,
     )
     assert bench["envs"]["AGENTIC_CONCURRENCY"] == "4"

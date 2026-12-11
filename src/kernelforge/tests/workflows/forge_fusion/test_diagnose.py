@@ -146,7 +146,7 @@ class TestLoadTrace:
         ]
         p = tmp_path / "decode.trace.json"
         self._write(p, events)
-        d = dg.diagnose_trace(p, decode_steps=1)
+        d = dg.diagnose_trace(p)
         assert d.is_candidate
         assert d.kernels_per_step == 5
         assert d.category_shares["gemm"] == 40 / 70

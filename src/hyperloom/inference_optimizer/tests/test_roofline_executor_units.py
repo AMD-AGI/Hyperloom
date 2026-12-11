@@ -157,7 +157,7 @@ def test_profile_server_log_tail_reads_newest_log(tmp_path):
 
 
 def test_profile_server_log_tail_swallows_oserror(monkeypatch, tmp_path):
-    # _find_server_logs succeeds but read_bytes raises OSError -> best-effort "" instead of propagating.
+    # find_server_logs succeeds but read_bytes raises OSError -> best-effort "" instead of propagating.
     trace_dir = tmp_path / "torch_trace"
     trace_dir.mkdir()
     log = trace_dir / "server.log"
@@ -489,12 +489,15 @@ def test_resolve_framework_prefers_params(monkeypatch):
     assert exe._resolve_framework(ctx) == "sglang"
 
 
-def test_the_framework_env_outranks_shared_state(monkeypatch):
-    """Without a framework param, FRAMEWORK in the environment names the stack ahead of shared_state.framework."""
+def test_without_a_framework_param_the_session_state_names_the_stack(monkeypatch):
+    """Without a framework param, the session's own record names the stack; ``FRAMEWORK`` only stands in when the
+    state records none."""
     monkeypatch.setenv("FRAMEWORK", "vllm")
     state = _state()
-    state.framework = "atom"
     ctx = _ctx(params={"base_extra_args": ""})
+    state.framework = "atom"
+    assert RooflineExecutor(shared_state=state)._resolve_framework(ctx) == "atom"
+    state.framework = ""
     assert RooflineExecutor(shared_state=state)._resolve_framework(ctx) == "vllm"
 
 
@@ -502,9 +505,7 @@ async def test_orphan_reap_failure_propagates(monkeypatch, tmp_path):
     def _boom(_session_dir):
         raise OSError("pidfile scan failed")
 
-    monkeypatch.setattr(
-        "hyperloom.orchestrator.actions.executors.serving._server_lifecycle.reap_orphaned_servers", _boom
-    )
+    monkeypatch.setattr("hyperloom.rounds.serving.server_lifecycle.reap_orphaned_servers", _boom)
 
     with pytest.raises(OSError, match="pidfile scan failed"):
         await reap_session_orphans(tmp_path)

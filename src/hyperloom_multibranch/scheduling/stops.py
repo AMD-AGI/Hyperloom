@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Why a session stops, the operator's stop signals, and the two session-wide stops.
+"""Why a session stops, how it ended, the operator's stop signals, and the two session-wide stops.
 
 Ending exploration stops every specialist branch, withdraws the tests the branches stopped earlier were left to finish,
 and keeps the integration branch for FINAL; a branch stop or a withdrawal that fails there is logged, not raised.
@@ -76,6 +76,47 @@ class SessionStopReason(str, Enum):
     #: start left before FINAL and FINAL chose a commit: the run finished, after a restart, and counts as one that ran
     #: its course. Only ``hosted run`` ends a session for it; ``final-only`` keeps the reason the session ended for.
     FINISHED_AFTER_RESTART = "finished_after_restart"
+
+
+#: Stop reasons a session ends with when it ran its course, a budget spent as set included.
+COMPLETED_REASONS = frozenset(
+    {
+        SessionStopReason.TIME_EXHAUSTED,
+        SessionStopReason.GPU_HOURS_EXHAUSTED,
+        SessionStopReason.LLM_BUDGET_EXHAUSTED,
+        SessionStopReason.JUDGE_STOPPED,
+        SessionStopReason.FINISHED_AFTER_RESTART,
+    }
+)
+#: Stop reasons from outside the optimization: an operator's signal, the machine dying under the session, or a toolbox
+#: short of the cards one test needs; the single-lineage breakdown reports such an ending as aborted.
+ABORTED_REASONS = frozenset(
+    {SessionStopReason.SIGNAL, SessionStopReason.KILLED, SessionStopReason.NO_MEASUREMENT_CARDS}
+)
+
+
+class SessionStatus(str, Enum):
+    """How a session ended, as its breakdown's ``outcome.status`` names it (:func:`session_status`)."""
+
+    COMPLETED = "completed"
+    FAILED = "failed"
+    ABORTED = "aborted"
+
+
+def session_status(reason: SessionStopReason, chose: bool, error: str, clean: bool) -> SessionStatus:
+    """How a session that stopped for ``reason`` ended.
+
+    It completed, and exits 0, only when it ran its course without an ``error``, FINAL chose a commit (``chose``), and
+    the stop left no process and no test behind (``clean``); or when, asked to stop after its map, it kept one without
+    an error and the stop left nothing behind; or when a person rejected its agent map at its review and the stop left
+    nothing behind. Any other ending was aborted when it stopped for one of :data:`ABORTED_REASONS`, and failed when it
+    stopped for any other reason, :attr:`SessionStopReason.ABORTED` included.
+    """
+
+    unoptimized = reason in (SessionStopReason.MAPPED, SessionStopReason.REVIEW_REJECTED)
+    if not error and clean and (unoptimized or (chose and reason in COMPLETED_REASONS)):
+        return SessionStatus.COMPLETED
+    return SessionStatus.ABORTED if reason in ABORTED_REASONS else SessionStatus.FAILED
 
 
 class StopSignals:
@@ -258,12 +299,16 @@ class SessionStopper:
 
 
 __all__ = [
+    "ABORTED_REASONS",
+    "COMPLETED_REASONS",
     "STOP_OVERRAN",
     "STOP_SIGNALS",
     "TOOLBOX_CLOSE_OVERRAN",
     "TOOLBOX_CLOSE_SECONDS",
+    "SessionStatus",
     "SessionStopReason",
     "SessionStopper",
     "StopReport",
     "StopSignals",
+    "session_status",
 ]

@@ -39,9 +39,9 @@ from hyperloom.measure.round_marks import (
     round_boundaries,
     stalled_in_profile_window,
 )
-from hyperloom.orchestrator.actions.executors import grid_run_dirs, variant_slot
-from hyperloom.orchestrator.actions.executors.grid._grid_base import MN_WARMUP_DIR, WARMUP_ROUND_DIR
-from hyperloom.orchestrator.actions.executors._suite.rounds import _next_run_dir
+from hyperloom.rounds.grid.grid_base import grid_run_dirs, variant_slot
+from hyperloom.rounds.grid.grid_base import WARMUP_ROUND_DIR
+from hyperloom.rounds.suite.rounds import _next_run_dir
 from inference_suite.contracts import FailedStep, ReadyStamp, RunLayout
 from inference_suite.profile.inject import START_PROFILE_PATH, STOP_PROFILE_PATH
 from inference_suite.runtime.phases import Phase
@@ -164,16 +164,6 @@ def test_a_run_an_earlier_round_left_in_the_same_slot_is_not_this_rounds(tmp_pat
 
     assert run.directory == tmp_path / "variant_00_test" / "suite_run_1"
     assert run.ready == T0 + 5.0
-
-
-def test_a_multi_node_warmup_pass_is_a_run_of_the_round_before_its_measured_one(tmp_path: Path) -> None:
-    _write_run(_run_dir(tmp_path, "test", below=MN_WARMUP_DIR), T0 + 20.0, 0.0, ended=T0 + 80.0)
-    _write_run(_run_dir(tmp_path, "test"), T0 + 90.0, 0.0, ended=T0 + 200.0)
-
-    warmup, measured = _read(tmp_path)
-
-    assert warmup.directory == tmp_path / "variant_00_test" / "mn_warmup" / "suite_run_0"
-    assert measured.ready == T0 + 90.0
 
 
 def test_a_stamp_an_earlier_round_left_in_the_directory_is_not_this_rounds(tmp_path: Path) -> None:
@@ -622,14 +612,8 @@ def _marked_round(directory: Path, marks: dict[str, float], capture: dict[str, o
 
 
 def _agentx_capture(error: str | None) -> dict[str, object]:
-    """An AgentX window's ``profile/capture.json``: opened 300 s into the profiling phase and closed, with ``error``."""
-    return {
-        "profiling_start_unix": 1_000.0,
-        "window_open_unix": 1_300.0,
-        "window_close_unix": 1_400.3,
-        "running_requests_in_window": 64,
-        "error": error,
-    }
+    """An AgentX window's ``profile/capture.json``: closed 400 s into the profiling phase, with ``error``."""
+    return {"profiling_start_unix": 1_000.0, "window_close_unix": 1_400.3, "error": error}
 
 
 #: An AgentX round whose replay ended at 500 (``finished`` is back-dated to the replay's end), which closed the window

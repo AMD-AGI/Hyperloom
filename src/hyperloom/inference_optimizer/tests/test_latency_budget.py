@@ -21,7 +21,7 @@ from hyperloom.common.perf_metric import (
     VERDICT_REVERT,
     latency_veto_reason,
 )
-from hyperloom.orchestrator.actions.executors.grid._grid_base import VariantResult
+from hyperloom.rounds.grid.grid_base import VariantResult
 from hyperloom.orchestrator.state.shared_state import SharedState, resolve_graded_comparison
 
 
@@ -318,6 +318,14 @@ class TestBaselineFailsClosedAtTheBoundary:
         assert state.set_stop_reason("baseline_over_latency_budget") == "baseline_over_latency_budget"
         assert state.stop_reason == "baseline_over_latency_budget"
 
+    def test_its_explanation_names_the_field_a_workload_writes(self):
+        """A round reads ``mean_e2el_ms`` from the workload's result and files it as ``e2el_mean_ms``; an operator
+        told to write the second writes a field no round reads."""
+        from hyperloom.orchestrator.measurement.baseline_budget import BASELINE_BUDGET_STOP_EXPLANATIONS
+
+        explanation = BASELINE_BUDGET_STOP_EXPLANATIONS["baseline_over_latency_budget"]
+        assert "make the workload's entrypoint write mean_e2el_ms;" in explanation
+
 
 class TestCliValidation:
     """The switch on a fail-closed gate must not itself fail open."""
@@ -414,3 +422,13 @@ class TestPromptBlock:
         assert "250 ms" in block
         assert "latency_budget_exceeded" in block
         assert "explore_search" in block
+
+
+def test_the_latency_budget_flag_names_every_scriptable_framework():
+    from hyperloom.inference_optimizer.cli.constraint_args import add_constraint_arguments
+
+    parser = argparse.ArgumentParser()
+    add_constraint_arguments(parser)
+    (budget,) = (a for a in parser._actions if "--max-latency-ms" in a.option_strings)
+
+    assert budget.help.startswith("Scriptable frameworks (xdit, custom) only. Refuse any KEEP")

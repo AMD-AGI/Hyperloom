@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.inference_optimizer.session import paths
+from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR, ENV_USER_DATA_PATH, session_dir, workspace_root
 from hyperloom.inference_optimizer.session.manifest import (
     SCHEMA_VERSION,
     build_session_id,
@@ -37,50 +38,18 @@ from hyperloom.inference_optimizer.session.session_paths import (
 from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
 
 
-def test_session_dir_default_follows_the_host(monkeypatch, tmp_path):
-    """/workspace is a container convention, absent on bare metal off root."""
-    import os as _os
-
-    monkeypatch.delenv(paths.ENV_USER_DATA_PATH, raising=False)
-
-    monkeypatch.setattr(_os, "access", lambda _p, _m: True)
-    assert paths.session_dir() == Path("/workspace/hyperloom")
-
-    monkeypatch.setattr(_os, "access", lambda _p, _m: False)
-    monkeypatch.chdir(tmp_path)
-    assert paths.session_dir() == tmp_path / "session"
-
-
-def test_session_dir_user_data_path_overrides_default(tmp_path, monkeypatch):
-    """USER_DATA_PATH overrides the /workspace/hyperloom default."""
-    monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path / "ud"))
-    assert paths.session_dir() == tmp_path / "ud"
-
-
 def test_make_session_dir_creates_full_skeleton(tmp_path, monkeypatch):
-    monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path))
+    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path))
     sd = paths.make_session_dir()
     # No model_name -> session_dir == workspace_root.
     assert sd == tmp_path
     for sub in paths._SESSION_SKELETON:
         assert (sd / sub).is_dir(), f"missing per-session skeleton subdir: {sub}"
     for sub in paths._WORKSPACE_SKELETON:
-        assert (paths.workspace_root() / sub).is_dir(), f"missing workspace skeleton subdir: {sub}"
+        assert (workspace_root() / sub).is_dir(), f"missing workspace skeleton subdir: {sub}"
     # Re-running must be idempotent.
     sd2 = paths.make_session_dir()
     assert sd2 == sd
-
-
-def test_workspace_root_returns_user_data_path(tmp_path, monkeypatch):
-    monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path))
-    assert paths.workspace_root() == tmp_path
-
-
-def test_workspace_root_independent_of_session_pin(tmp_path, monkeypatch):
-    """workspace_root() never consults the session pin (runtime/ etc. are workspace-scoped)."""
-    monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path))
-    monkeypatch.setenv(paths.ENV_CURRENT_SESSION_DIR, str(tmp_path / "x/y/z"))
-    assert paths.workspace_root() == tmp_path
 
 
 def test_relative_user_data_path_resolves_identically_from_every_cwd(tmp_path, monkeypatch):
@@ -93,21 +62,21 @@ def test_relative_user_data_path_resolves_identically_from_every_cwd(tmp_path, m
 
     (tmp_path / "nested").mkdir()
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv(paths.ENV_USER_DATA_PATH, "relws")
+    monkeypatch.setenv(ENV_USER_DATA_PATH, "relws")
     with pytest.raises(SystemExit):
         cli.main([])  # no subcommand; the boundary normalises before parsing
-    ws = paths.workspace_root()
+    ws = workspace_root()
     assert ws == Path.cwd() / "relws"
     sd = paths.make_session_dir(model_name="DeepSeek-R1-0528")
 
     monkeypatch.chdir(tmp_path / "nested")
-    assert paths.workspace_root() == ws
-    assert paths.session_dir() == sd
+    assert workspace_root() == ws
+    assert session_dir() == sd
 
 
 def test_make_session_dir_per_model_ts_layout(tmp_path, monkeypatch):
     """Default: per-model/per-launch subdir + pin propagation."""
-    monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path))
+    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path))
     sd = paths.make_session_dir(model_name="/path/models/DeepSeek-R1-0528")
     # Layout: <ws>/DeepSeek-R1-0528/<UTC ts>-<rand8>/
     assert sd.parent.parent == tmp_path
@@ -116,8 +85,8 @@ def test_make_session_dir_per_model_ts_layout(tmp_path, monkeypatch):
     assert re.fullmatch(r"\d{8}T\d{6}Z-[0-9a-f]{8}", sd.name), sd.name
     import os as _os
 
-    assert _os.environ[paths.ENV_CURRENT_SESSION_DIR] == str(sd)
-    assert paths.session_dir() == sd
+    assert _os.environ[ENV_CURRENT_SESSION_DIR] == str(sd)
+    assert session_dir() == sd
     for sub in paths._SESSION_SKELETON:
         assert (sd / sub).is_dir()
     # Workspace skeleton landed under ws, not under sd.
@@ -132,7 +101,7 @@ def test_make_session_dir_same_second_launches_get_distinct_dirs(tmp_path, monke
     ``session_dir.name`` is also the de-facto session id (KB fact writes,
     per-session sinks), so a shared dir merges two runs' identity as well.
     """
-    monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path))
+    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path))
     monkeypatch.setattr(paths, "utc_now_compact", lambda: "20260814T073026Z")
     first = paths.make_session_dir(model_name="DeepSeek-R1-0528")
     second = paths.make_session_dir(model_name="DeepSeek-R1-0528")
@@ -142,14 +111,14 @@ def test_make_session_dir_same_second_launches_get_distinct_dirs(tmp_path, monke
 
 def test_make_session_dir_sanitises_model_basename(tmp_path, monkeypatch):
     """HF ids, absolute paths, and unsafe chars all reduce to a filename-safe basename."""
-    monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path))
+    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path))
     sd = paths.make_session_dir(model_name="meta-llama/Llama-3.1-70B-Instruct")
     assert sd.parent.name == "Llama-3.1-70B-Instruct"
 
 
 def test_make_session_dir_accepts_path_object(tmp_path, monkeypatch):
     """The helper must accept any os.PathLike (args.model is a Path in the CLI), not just str."""
-    monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path))
+    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path))
     sd = paths.make_session_dir(
         model_name=Path("/path/models/DeepSeek-R1-0528"),
     )
@@ -158,99 +127,18 @@ def test_make_session_dir_accepts_path_object(tmp_path, monkeypatch):
 
 def test_make_session_dir_overwrites_stale_pin(tmp_path, monkeypatch):
     """A subsequent make_session_dir() overwrites the pin (no cross-test pollution)."""
-    monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path))
+    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path))
     sd1 = paths.make_session_dir(model_name="A")
     sd2 = paths.make_session_dir(model_name="B")
     assert sd1 != sd2
     import os as _os
 
-    assert _os.environ[paths.ENV_CURRENT_SESSION_DIR] == str(sd2)
-    assert paths.session_dir() == sd2
-
-
-def test_runtime_dir_is_workspace_shared(tmp_path, monkeypatch):
-    """runtime/ lives under workspace_root, not the per-session subdir."""
-    monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path))
-    assert paths.runtime_dir() == tmp_path / "runtime"
-
-
-def test_deps_cache_root_defaults_to_repo_root_cache(tmp_path, monkeypatch):
-    # Default is $REPO_ROOT/.cache: portable and repo-local.
-    monkeypatch.delenv("HYPERLOOM_CACHE_DIR", raising=False)
-    monkeypatch.setenv(paths.ENV_REPO_ROOT, str(tmp_path / "repo"))
-    assert paths.deps_cache_root() == tmp_path / "repo" / ".cache"
-
-
-def test_deps_cache_root_without_repo_root_is_install_sh_s_root_not_the_working_directory(tmp_path, monkeypatch):
-    # install.sh resolves REPO_ROOT from its own location: the source checkout holding pyproject.toml, else the
-    # directory holding the installed package. A process started from another directory must find the same .cache.
-    monkeypatch.delenv("HYPERLOOM_CACHE_DIR", raising=False)
-    monkeypatch.delenv(paths.ENV_REPO_ROOT, raising=False)
-    monkeypatch.chdir(tmp_path)
-    package_parent = Path(paths.__file__).resolve().parents[3]
-    source_root = package_parent.parent
-    expected = source_root if (source_root / "pyproject.toml").is_file() else package_parent
-    assert paths.deps_cache_root() == expected / ".cache"
-    assert paths.deps_cache_root() != tmp_path / ".cache"
-
-
-def test_deps_cache_root_of_a_packaged_install_is_the_package_parent(tmp_path, monkeypatch):
-    site = tmp_path / "site-packages"
-    fake = site / "hyperloom" / "inference_optimizer" / "session" / "paths.py"
-    fake.parent.mkdir(parents=True)
-    fake.write_text("", encoding="utf-8")
-    monkeypatch.delenv("HYPERLOOM_CACHE_DIR", raising=False)
-    monkeypatch.delenv(paths.ENV_REPO_ROOT, raising=False)
-    monkeypatch.setattr(paths, "__file__", str(fake))
-    assert paths.deps_cache_root() == site / ".cache"
-
-
-def test_deps_cache_root_honours_explicit_override(tmp_path, monkeypatch):
-    monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "custom"))
-    assert paths.deps_cache_root() == tmp_path / "custom"
-
-
-def test_resolve_dep_dir_prefers_env_var(tmp_path, monkeypatch):
-    # The installer-exported env var is the exact, preferred checkout.
-    monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "cache"))
-    monkeypatch.setenv("GEAK_ROOT", str(tmp_path / "operator-geak"))
-    assert paths.resolve_dep_dir("GEAK", "GEAK_ROOT") == tmp_path / "operator-geak"
-
-
-def test_resolve_dep_dir_globs_pinned_checkout_when_env_unset(tmp_path, monkeypatch):
-    # install.sh clones <name>@<sha>; a process that did NOT inherit the exported
-    # env var must still resolve that checkout, not the bare path the installer
-    # never created (the #3 regression).
-    monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "cache"))
-    monkeypatch.delenv("GEAK_ROOT", raising=False)
-    pinned = tmp_path / "cache" / "GEAK@deadbeef"
-    pinned.mkdir(parents=True)
-    assert paths.resolve_dep_dir("GEAK", "GEAK_ROOT") == pinned
-
-
-def test_resolve_dep_dir_picks_newest_pinned_checkout(tmp_path, monkeypatch):
-    import os as _os
-
-    monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "cache"))
-    monkeypatch.delenv("GEAK_ROOT", raising=False)
-    old = tmp_path / "cache" / "GEAK@1111111"
-    new = tmp_path / "cache" / "GEAK@2222222"
-    old.mkdir(parents=True)
-    new.mkdir(parents=True)
-    _os.utime(old, (1_000_000, 1_000_000))
-    _os.utime(new, (2_000_000, 2_000_000))  # newest wins regardless of glob order
-    assert paths.resolve_dep_dir("GEAK", "GEAK_ROOT") == new
-
-
-def test_resolve_dep_dir_falls_back_to_bare_when_no_pinned(tmp_path, monkeypatch):
-    # No <name>@<sha> dir (a pip-installed tool): bare default.
-    monkeypatch.setenv("HYPERLOOM_CACHE_DIR", str(tmp_path / "cache"))
-    monkeypatch.delenv("GEAK_ROOT", raising=False)
-    assert paths.resolve_dep_dir("GEAK", "GEAK_ROOT") == tmp_path / "cache" / "GEAK"
+    assert _os.environ[ENV_CURRENT_SESSION_DIR] == str(sd2)
+    assert session_dir() == sd2
 
 
 def test_write_manifest_writes_v1_schema(tmp_path, monkeypatch):
-    monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path))
+    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path))
     sd = paths.make_session_dir()
     m = write_manifest(sd, args=None, session_id="explicit-id-123")
     assert m["schema_version"] == SCHEMA_VERSION
@@ -264,7 +152,7 @@ def test_manifest_records_dependencies_block_empty_when_envs_unset(
     tmp_path,
     monkeypatch,
 ):
-    monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path))
+    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path))
     monkeypatch.delenv("INFERENCEX_PATH", raising=False)
     sd = paths.make_session_dir()
     m = write_manifest(sd, args=None, session_id="empty-deps")
@@ -298,7 +186,7 @@ def test_manifest_records_dependencies_block_picks_up_git_metadata(
     fake_infx = tmp_path / "InferenceX"
     _init_repo(fake_infx, "https://example.test/InferenceX.git", "i")
 
-    monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path / "user_data"))
+    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path / "user_data"))
     monkeypatch.setenv("INFERENCEX_PATH", str(fake_infx))
 
     sd = paths.make_session_dir()
@@ -317,7 +205,7 @@ def test_manifest_dependencies_block_is_fail_soft_on_non_repo_paths(
     """Path exists but isn't a git checkout -> path is recorded, sha/remote stay empty."""
     not_a_repo = tmp_path / "plain_dir"
     not_a_repo.mkdir()
-    monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path / "user_data"))
+    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path / "user_data"))
     monkeypatch.setenv("INFERENCEX_PATH", str(not_a_repo))
 
     sd = paths.make_session_dir()
@@ -336,7 +224,7 @@ def test_manifest_pod_local_dependency_warning_matches_default_policy(
 ):
     from hyperloom.inference_optimizer.session import manifest
 
-    monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path / "user_data"))
+    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path / "user_data"))
     monkeypatch.setenv("INFERENCEX_PATH", "/workspace/hyperloom_runtime_smoke/InferenceX")
 
     with caplog.at_level(logging.WARNING, logger="hyperloom.inference_optimizer.session.manifest"):
@@ -383,7 +271,7 @@ def test_agent_prompt_snapshot_path(tmp_path):
 
 async def _run_one_task(tmp_path, monkeypatch, kind: str, idempotency_key: str):
     """Run one ``kind`` task in a fresh session; return the session, the task, its result and what its ctx carried."""
-    monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path))
+    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path))
     sd = paths.make_session_dir()
     db = SqliteConnection(tmp_path / "x.db")
     locks = SqliteLeaseBackend(db)
@@ -420,9 +308,11 @@ async def test_sub_agent_runner_premkdirs_workspace(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_sub_agent_runner_skips_unknown_action(tmp_path, monkeypatch):
-    """`target_analysis` is not in _RUNS_ACTIONS — runner shouldn't fabricate a path."""
-    sd, _task, _res, captured = await _run_one_task(tmp_path, monkeypatch, "target_analysis", "target-analysis-test-1")
-    # target_analysis has no runs/ subtree — workspace stays unset.
+    """`session_breakdown` is not in _RUNS_ACTIONS — runner shouldn't fabricate a path."""
+    sd, _task, _res, captured = await _run_one_task(
+        tmp_path, monkeypatch, "session_breakdown", "session-breakdown-test-1"
+    )
+    # session_breakdown has no runs/ subtree — workspace stays unset.
     assert captured["workspace"] is None
     assert captured["session_dir"] == str(sd)
 

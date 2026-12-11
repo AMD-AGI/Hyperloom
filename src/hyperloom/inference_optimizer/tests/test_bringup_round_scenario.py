@@ -49,7 +49,7 @@ def _ctx(task_id: str) -> RunnerContext:
 
 
 @pytest.fixture
-def round_slot(tmp_path, monkeypatch):
+def round_slot(tmp_path):
     """A session root and a round workspace."""
     session = tmp_path / "session"
     session.mkdir()
@@ -123,7 +123,9 @@ def _lane(session: Path, tasks: TaskRegistry, rounds: RoundStore, launch_log: st
         (EnablementLane, "maybe_rearm_enablement"),
         (EnablementLane, "_maybe_enqueue_enablement_specialist"),
         (EnablementLane, "enablement_admitted"),
+        (EnablementLane, "_reached_terminal"),
         (EnablementLane, "_check_environment_terminal"),
+        (EnablementLane, "_check_source_change_terminal"),
         (EnablementLane, "_environment_verdict"),
         (EnablementLane, "enablement_in_flight"),
         (EnablementLane, "_round_has_live_work"),
@@ -133,6 +135,7 @@ def _lane(session: Path, tasks: TaskRegistry, rounds: RoundStore, launch_log: st
         (EnablementLane, "close_lane_event"),
         (EnablementBuild, "maybe_enqueue_specialist_requested_build"),
         (EnablementBuild, "maybe_escalate_to_targeted_build"),
+        (EnablementBuild, "_targeted_builds_off"),
     ):
         setattr(shim, name, types.MethodType(getattr(owner, name), shim))
     # Collaborator access goes through self._coord, so route it back to the shim.
@@ -162,13 +165,9 @@ async def _seed_failed_rounds(rounds: RoundStore, n: int) -> None:
 async def test_the_enablement_attempt_cap_stops_a_round_that_keeps_asking(
     round_slot,
     registry,
-    monkeypatch,
 ):
     """Consecutive rounds that repair nothing exhaust the cap and stop the run."""
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as multi_node
     from hyperloom.orchestrator.phases.machine_state import ENABLEMENT_MAX_ATTEMPTS as _ENABLEMENT_MAX_ATTEMPTS
-
-    monkeypatch.setattr(multi_node, "is_multi_node", lambda: False)
 
     session, _slot = round_slot
     tasks, rounds, _locks = registry
@@ -191,16 +190,107 @@ async def test_the_enablement_attempt_cap_stops_a_round_that_keeps_asking(
 
 
 @pytest.mark.asyncio
+async def test_a_round_whose_fix_no_source_changes_refuses_stops_the_run(round_slot, registry):
+    """The first round that delivers a source change ends the lane: the rounds after it would be refused too."""
+    from hyperloom.inference_optimizer.breakdown.stop_reasons import SOURCE_CHANGE_REFUSED_STOP_REASON
+
+    session, _slot = round_slot
+    tasks, rounds, _locks = registry
+    lane = _lane(session, tasks, rounds, boot_log_for(LadderStage.ENGINE_INIT))
+    specialist = await lane._maybe_enqueue_enablement_specialist()
+    assert specialist
+
+    await lane.maybe_rearm_enablement(
+        {
+            "enablement": True,
+            "status": "skipped",
+            "skipped_reason": "no_source_changes",
+            "source_changes": ["1 patch(es)"],
+            "specialist_task_id": specialist,
+        }
+    )
+    assert await rounds.held() is None
+
+    assert await lane._maybe_enqueue_enablement_specialist() == ""
+    assert lane.shared_state.stop_reason == SOURCE_CHANGE_REFUSED_STOP_REASON
+    assert await rounds.consecutive_stalled() == 1
+
+
+def test_only_the_last_rounds_refused_source_change_is_held_against_the_lane():
+    """A round that settles without one clears it, so a stall for another reason leaves the lane running."""
+    lane_state = EnablementRound()
+    lane_state.record_round_defects({"status": "skipped", "source_changes": ["1 patch(es)"]})
+    assert lane_state.last_refused_source_changes == ["1 patch(es)"]
+
+    lane_state.record_round_defects({"status": "reverted"})
+    assert lane_state.last_refused_source_changes == []
+
+
+@pytest.mark.parametrize(("status", "held"), [("reverted", True), ("kept", False), ("advanced", False)])
+def test_a_refused_build_request_outlives_its_rounds_configuration_unless_that_bought_ground(status, held):
+    """A round may deliver configuration beside a build request: the request stands until the configuration works."""
+    lane_state = EnablementRound()
+    lane_state.note_refused_build_request()
+
+    lane_state.record_round_defects({"status": status})
+
+    assert lane_state.last_refused_source_changes == (["a targeted build"] if held else [])
+
+
+@pytest.mark.parametrize(("status", "held"), [("reverted", True), ("kept", False), ("advanced", False)])
+def test_a_dropped_session_file_proposal_outlives_its_rounds_configuration_unless_that_bought_ground(status, held):
+    """The same rule as for a build request, and the two are held together when one round delivers both."""
+    lane_state = EnablementRound()
+    lane_state.note_refused_build_request()
+    lane_state.note_refused_session_file_proposal()
+    lane_state.note_refused_session_file_proposal()
+
+    lane_state.record_round_defects({"status": status})
+
+    both = ["a targeted build", "a proposal that names a session file"]
+    assert lane_state.last_refused_source_changes == (both if held else [])
+
+
+@pytest.mark.asyncio
+async def test_a_session_file_proposal_dropped_with_no_round_to_run_stops_the_run(round_slot, registry):
+    """The round's only fix was dropped at admission, so nothing was integrated: the lane ends before another round."""
+    from hyperloom.inference_optimizer.breakdown.stop_reasons import SOURCE_CHANGE_REFUSED_STOP_REASON
+
+    session, _slot = round_slot
+    tasks, rounds, _locks = registry
+    lane = _lane(session, tasks, rounds, boot_log_for(LadderStage.ENGINE_INIT))
+    lane.shared_state.enablement.note_refused_session_file_proposal()
+
+    assert await lane._maybe_enqueue_enablement_specialist() == ""
+    assert lane.shared_state.stop_reason == SOURCE_CHANGE_REFUSED_STOP_REASON
+
+
+@pytest.mark.asyncio
+async def test_a_round_whose_configuration_fails_beside_a_refused_build_request_stops_the_run(round_slot, registry):
+    """The configuration is tried first; when it buys nothing, what is left is a build the flag refuses."""
+    from hyperloom.inference_optimizer.breakdown.stop_reasons import SOURCE_CHANGE_REFUSED_STOP_REASON
+
+    session, _slot = round_slot
+    tasks, rounds, _locks = registry
+    lane = _lane(session, tasks, rounds, boot_log_for(LadderStage.ENGINE_INIT))
+    specialist = await lane._maybe_enqueue_enablement_specialist()
+    assert specialist
+    lane.shared_state.enablement.note_refused_build_request()
+
+    await lane.maybe_rearm_enablement({"enablement": True, "status": "reverted", "specialist_task_id": specialist})
+    assert await rounds.held() is None
+
+    assert await lane._maybe_enqueue_enablement_specialist() == ""
+    assert lane.shared_state.stop_reason == SOURCE_CHANGE_REFUSED_STOP_REASON
+
+
+@pytest.mark.asyncio
 async def test_an_advancing_round_does_not_exhaust_the_cap(
     round_slot,
     registry,
-    monkeypatch,
 ):
     """An advancing round resets the streak so a bring-up outlives the cap."""
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as multi_node
     from hyperloom.orchestrator.phases.machine_state import ENABLEMENT_MAX_ATTEMPTS as _ENABLEMENT_MAX_ATTEMPTS
-
-    monkeypatch.setattr(multi_node, "is_multi_node", lambda: False)
 
     session, _slot = round_slot
     tasks, rounds, _locks = registry
@@ -230,13 +320,8 @@ async def test_an_advancing_round_does_not_exhaust_the_cap(
 async def test_a_round_settles_when_the_caller_has_no_reason_to_give(
     round_slot,
     registry,
-    monkeypatch,
 ):
     """Most settles carry a reason and some carry none; both end the round."""
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as multi_node
-
-    monkeypatch.setattr(multi_node, "is_multi_node", lambda: False)
-
     session, _slot = round_slot
     tasks, rounds, _locks = registry
     lane = _lane(session, tasks, rounds, boot_log_for(LadderStage.ENGINE_INIT))

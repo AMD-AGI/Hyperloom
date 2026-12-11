@@ -12,9 +12,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from hyperloom.common.visible_devices import ROCR_LEVEL_VARS, VISIBLE_DEVICE_VARS
+from hyperloom_common.visible_devices import ROCR_LEVEL_VARS, VISIBLE_DEVICE_VARS
 from hyperloom.measure.runner.native import knob_tune
-from hyperloom.orchestrator.actions.executors.candidate_builds import TreeBuild, TreeBuildStatus
+from hyperloom.rounds.candidate_builds import TreeBuild, TreeBuildStatus
 
 _MMVQ = "int f() {\n    if (table_id == MMVQ_PARAMETERS_RDNA3_0) {\n        return 1;\n    }\n}\n"
 _HEADER = (

@@ -13,6 +13,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -20,6 +21,28 @@ from hyperloom_common.gpu_card import SESSION_CARD_ENV, GpuCard
 
 MI355X_CARD = GpuCard("AMD Instinct MI355X", "75a3", "gfx950", 256, 294912, 8000.0, 2400)
 MI325X_CARD = GpuCard("AMD Instinct MI325X", "74a5", "gfx942", 304, 262128, 6144.0, 2100)
+
+
+#: The file of the frame :func:`pin_a_crashing_tree`'s log ends in, relative to the tree it pins.
+PINNED_CRASH_FILE = "engine/model_runner.py"
+
+
+def pin_a_crashing_tree(session_dir: Path, failure: str = "could not allocate 4096 bytes") -> str:
+    """Pin one source tree in the session's bring-up records and return a crash log whose frame is inside it.
+
+    Only a reader given those records names the frame by :data:`PINNED_CRASH_FILE`.
+    """
+    from hyperloom.bringup.trees import TreeIdentity, path_slug, write_trees
+    from hyperloom.inference_optimizer.session.session_paths import bringup_dir
+
+    root = "/opt/venv/lib/python3.10/site-packages/vllm"
+    write_trees([TreeIdentity(tree_id=path_slug(root), root=root)], bringup_dir(session_dir))
+    return (
+        "Traceback (most recent call last):\n"
+        f'  File "{root}/{PINNED_CRASH_FILE}", line 884, in load_model\n'
+        "    self._load()\n"
+        f"RuntimeError: {failure}\n"
+    )
 
 
 def publish_card(monkeypatch, card: GpuCard) -> GpuCard:
@@ -30,8 +53,8 @@ def publish_card(monkeypatch, card: GpuCard) -> GpuCard:
 
 @pytest.fixture(autouse=True)
 def _isolate_session_layout_env(monkeypatch, tmp_path_factory):
-    """Isolate a test from the host: no session-dir pin, single-node, no session card, no live GPU power sampling, and
-    a sandbox aiter.
+    """Isolate a test from the host: no session-dir pin, no session card, no live GPU power sampling, and a sandbox
+    aiter.
 
     Sampling follows ``amd-smi``, so on a GPU host every watchdog-driven test would otherwise query the real cards.
     Tests of the sampler turn it back on themselves.
@@ -43,9 +66,6 @@ def _isolate_session_layout_env(monkeypatch, tmp_path_factory):
     monkeypatch.delenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", raising=False)
     monkeypatch.delenv(SESSION_CARD_ENV, raising=False)
     monkeypatch.setenv("HYPERLOOM_GPU_POWER_SAMPLING", "0")
-    mn_state_sentinel = tmp_path_factory.mktemp("mn_state") / "missing_state.json"
-    monkeypatch.setenv("MULTI_NODE_STATE_FILE", str(mn_state_sentinel))
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_NODES", raising=False)
 
     aiter_sandbox = tmp_path_factory.mktemp("aiter_sandbox")
     (aiter_sandbox / "aiter" / "jit").mkdir(parents=True)
@@ -59,7 +79,7 @@ def _isolate_session_layout_env(monkeypatch, tmp_path_factory):
     # Not imported here: that would pull the executors (and their third-party deps) into every test, including the
     # packaging lint that runs on bare pytest. A test that reaches the module has imported it by collection time, and
     # the sandbox already wins over the probe paths for discovery.
-    aiter_jit = sys.modules.get("hyperloom.orchestrator.actions.executors._aiter_jit")
+    aiter_jit = sys.modules.get("hyperloom.rounds.aiter_jit")
     if aiter_jit is not None:
         monkeypatch.setattr(aiter_jit, "AITER_JIT_PROBE_PATHS", ())
     _isolate_framework_trees(monkeypatch)
@@ -103,7 +123,8 @@ def _isolate_agent_isolation(monkeypatch) -> None:
 
 
 def _isolate_framework_trees(monkeypatch) -> None:
-    """Leave a test no host framework checkout to stash, reset or seal unless it names one itself.
+    """Leave a test no host framework checkout to stash, reset or seal unless it names one itself, in an SGLang
+    session (``FRAMEWORK``) unless it names another.
 
     The CLI writes ``FRAMEWORK`` and ``FRAMEWORK_REPO_PATH`` into ``os.environ``, so one CLI test
     would otherwise point every later test at the host's live tree.
@@ -111,8 +132,9 @@ def _isolate_framework_trees(monkeypatch) -> None:
     from hyperloom.orchestrator.kernel import campaign_baseline
 
     monkeypatch.setattr(campaign_baseline, "head_import_roots", lambda _framework: ())
-    for name in ("FRAMEWORK", "FRAMEWORK_REPO_PATH", "INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS"):
+    for name in ("FRAMEWORK_REPO_PATH", "INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("FRAMEWORK", "sglang")
 
 
 class NoLaunchBackendInstalled(BaseException):
@@ -132,7 +154,7 @@ def launch_backend(monkeypatch):
     the definition and the names the eager importers bound are patched, so a
     launch made on a worker thread the test never sees is covered too.
     """
-    from hyperloom.orchestrator.actions.executors import _subprocess_kill
+    from hyperloom.rounds import subprocess_kill
 
     installed: list = []
 
@@ -141,7 +163,7 @@ def launch_backend(monkeypatch):
             raise NoLaunchBackendInstalled(f"no launch backend is installed for this test; cmd={list(cmd)[:3]}")
         return installed[-1].run(cmd, **kwargs)
 
-    monkeypatch.setattr(_subprocess_kill, "run_with_session_kill", _run)
+    monkeypatch.setattr(subprocess_kill, "run_with_session_kill", _run)
 
     def _install(backend):
         installed.append(backend)

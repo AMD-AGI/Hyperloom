@@ -10,15 +10,13 @@ and programmatic Kernel handlers through baseline measurement, profiling,
 parameter search, kernel optimization, and validated promotion. There is no
 runtime RCA agent or automatic supervision/resume loop.
 
-This is the package referenced by `src/hyperloom/inference_optimizer/SKILL.md`;
-it is installed from the `hyperloom-inference_optimizer` wheel published on
+It is installed from the `hyperloom-inference_optimizer` wheel published on
 GitHub Releases (see `examples/README.md`), not from PyPI.
 
 ## Where to read next
 
-* **[SKILL.md](SKILL.md)** — the agent-facing instructions: full
-  optimization protocol, prompt templates, failure handling, and
-  knowledge-base usage. Cursor and Claw load this on demand.
+* **[../skills/hyperloom-run/SKILL.md](../skills/hyperloom-run/SKILL.md)** — the
+  agent-facing instructions for launching and watching a `hyperloom run` session.
 * **[../../../README.md](../../../README.md)** — repository-level overview,
   quickstart links, and the documentation index.
 * **[../../../docs/conceptual/optimization-loop.md](../../../docs/conceptual/optimization-loop.md)**
@@ -64,7 +62,6 @@ Cursor and Claw.
 ```
 src/hyperloom/inference_optimizer/
 ├── SKILL.md                    # Agent instructions (Cursor / Claw entry point)
-├── references/                 # SKILL reference chapters (troubleshooting, rewrite patterns)
 ├── cli/                        # `python -m hyperloom optimize` entry point
 │   ├── __init__.py             # main()/_run_optimize()
 │   ├── parser.py               # _build_parser()
@@ -72,17 +69,16 @@ src/hyperloom/inference_optimizer/
 │   ├── gpu_power_args.py       # --gpu-*, --apply-gpu-power-settings, --node-power-* and --allow-shared-npm-node flags
 │   ├── gpu_power_apply.py      # sets and restores the cards for --apply-gpu-power-settings
 │   ├── backends/bootstrap/executors/kb/model_gate/preflight.py
-│   └── credentials/multi_node/quantization/recover.py
-├── model_config_utils.py       # stdlib-only model-config leaf shared by cli/ and the orchestrator
+│   └── credentials/quantization/recover.py
 ├── session/                    # Session paths, manifest writer, single-optimizer lock
 │   ├── manifest.py             # Session manifest writer
 │   ├── paths.py                # USER_DATA_PATH-rooted path helpers
 │   ├── session_paths.py        # Per-session artifact path helpers
+│   ├── research_hints.py       # Research-scout hint artifacts
 │   └── lock.py                 # Single-optimizer session lock
-├── baseline_comparison/        # InferenceX reference fetching & target analysis
 ├── breakdown/                  # session_breakdown.json producer (downstream contract)
 ├── tools/                      # Operator CLIs (dump_session_breakdown/event_counts/…)
-├── assets/                     # install.sh + bare-metal/profile configs
+├── assets/                     # Baseline/profile configs, host probe
 └── tests/                      # Unit + regression tests
 ```
 

@@ -9,7 +9,7 @@ import logging
 import os
 from dataclasses import dataclass
 
-from hyperloom.common.visible_devices import COUNTING_VISIBLE_DEVICE_VARS, parse_device_list
+from hyperloom_common.visible_devices import detect_gpu_count, effective_devices, parse_device_list
 
 from .storage.connection import SqliteConnection
 
@@ -32,14 +32,10 @@ def _explicit_pool() -> list[int] | None:
     return ids
 
 
-def _visible_device_mask() -> tuple[list[int], bool]:
-    """Return absolute ids and whether a visible-GPU mask was explicitly set."""
-    for env_name in COUNTING_VISIBLE_DEVICE_VARS:
-        raw = os.environ.get(env_name)
-        if raw is None:
-            continue
-        return parse_device_list(raw), True
-    return [], False
+def _visible_device_ids() -> list[int] | None:
+    """The absolute ids of the cards this process's masks leave it, or ``None`` when no mask narrows them."""
+    devices = effective_devices(os.environ)
+    return None if devices is None else parse_device_list(devices)
 
 
 def resolve_gpu_specialist_devices(
@@ -55,8 +51,8 @@ def resolve_gpu_specialist_devices(
     if explicit is not None:
         return explicit[:cap]
     serving = max(0, int(serving_tp or 0))
-    mask_ids, mask_present = _visible_device_mask()
-    if mask_present:
+    mask_ids = _visible_device_ids()
+    if mask_ids is not None:
         return mask_ids[serving:][:cap]
     return list(range(cap))[serving:]
 
@@ -66,12 +62,9 @@ def resolve_whole_machine_devices() -> list[int]:
     explicit = _explicit_pool()
     if explicit is not None:
         return explicit
-    mask_ids, mask_present = _visible_device_mask()
-    if mask_present:
+    mask_ids = _visible_device_ids()
+    if mask_ids is not None:
         return mask_ids
-    # No mask: fall back to the detected machine GPU count.
-    from hyperloom.common.visible_devices import detect_gpu_count
-
     return list(range(max(0, int(detect_gpu_count() or 0))))
 
 

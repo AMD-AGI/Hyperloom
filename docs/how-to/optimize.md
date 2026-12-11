@@ -14,20 +14,16 @@ Open the Hyperloom workspace in Claude Code or Codex, then paste the following
 prompt into the agent chat, filling in your workload details:
 
 ```{note}
-- The prompt includes `install.sh`. This is intentional: the agent runs in its own
-  shell process, which does not inherit the environment you sourced during
-  installation. The agent must re-source the env files and re-run `install.sh` in
-  its own context before launching the optimizer. Because `install.sh` is
-  idempotent, the second run is fast and safe.
+- The `hyperloom-run` skill runs `install.sh` in the agent's own shell before every
+  launch: that shell does not inherit the environment you sourced during
+  installation. Because `install.sh` is idempotent, the second run is fast and safe.
 - Paths in the prompts on this page follow the recommended `pip install --target .`
-  layout. In a source checkout, replace the `hyperloom/` prefix with
-  `src/hyperloom/`.
+  layout. In a source checkout, load `@src/hyperloom/skills/hyperloom-run/SKILL.md`
+  instead.
 ```
 
 ```text
-@hyperloom/inference_optimizer/SKILL.md
-
-Optimize inference for this workload:
+Use the hyperloom-run skill (@.cursor/skills/hyperloom-run/SKILL.md) to run this workload:
 - Model: /path/to/your/model
 - Framework: sglang
 - GPU: MI300X
@@ -35,18 +31,11 @@ Optimize inference for this workload:
 - CONC: 64
 - ISL: 1024
 - OSL: 1024
-- Goal: improve throughput by at least 10%
 - Budget: 24 hours
 
-Before launch, run exactly:
-export REPO_ROOT="$(pwd -P)"
-export USER_DATA_PATH='/path/to/hyperloom-run'
-bash "$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh"
-# The optimizer preflight loads the generated runtime environment in process.
-
 Requirements:
-1. Report the session ID, log path, PID, and initial health check result.
-2. Read persisted state on requested status checks; report completion or failure. Do not start a watchdog or automatic resume loop.
+1. Report the session directory, log path, PID, and initial health check result.
+2. When the session ends, report its stop reason and final selection.
 ```
 
 | Field | Meaning | How to choose |
@@ -64,10 +53,9 @@ affect what is measured — the server's context window comes from the session's
 base launch.
 ```
 
-See [`src/hyperloom/inference_optimizer/SKILL.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/inference_optimizer/SKILL.md)
-for the full prompt field reference (every field maps to a CLI flag defined in
-`cli/parser.py`, in `cli/constraint_args.py` for the latency and power budgets,
-or in `cli/gpu_power_args.py` for the GPU power settings).
+See the Workload flags table of the `hyperloom-run` skill
+([`src/hyperloom/skills/hyperloom-run/SKILL.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/skills/hyperloom-run/SKILL.md))
+for the flag each prompt field becomes.
 
 ## Monitor the run
 
@@ -86,17 +74,12 @@ for the independent benchmark and session limits.
 Paste this prompt into the agent chat to resume an existing session:
 
 ```text
-@hyperloom/inference_optimizer/SKILL.md
-
-Resume the existing Hyperloom optimization session.
+Use the hyperloom-run skill (@.cursor/skills/hyperloom-run/SKILL.md) to resume the existing Hyperloom session.
 
 Requirements:
-1. Launch `python -m hyperloom optimize --resume-from "$SESSION_DIR"`; do not start a new session.
-2. Do not pass `--model`; read the model and workload from the saved manifest.
-3. Resolve `$SESSION_DIR` from the launch-info JSON or the `HYPERLOOM_LAUNCH` line, never from the newest timestamp dir.
-4. Before launching, verify `manifest.json` and `state.json` exist.
-5. Report the log path, PID, health check, current phase, cumulative gain, and best config.
-6. Read persisted state on requested status checks; report completion or failure. Do not start a watchdog or automatic resume loop.
+1. Resume it with `hyperloom run --resume "$SESSION_DIR"`; do not start a new session.
+2. Resolve `$SESSION_DIR` from the session's launch-info JSON or the `HYPERLOOM_LAUNCH` line, never from the newest session directory.
+3. Report the log path, PID, and initial health check result; when the session ends, report its stop reason and final selection.
 ```
 
 ## Choose the base launch
@@ -153,6 +136,19 @@ recorded under `stripped`, because the runner sets them every round.
 `$SESSION_DIR/current_setting.sh` re-feeds as a launch file unless it carries
 launch controls (an overlay, unset envs, removed args or replaced args).
 
+A session whose enablement repaired the combo writes the repaired launch as a
+base launch record, `$SESSION_DIR/reports/enablement/handover/base_launch.json`:
+the launch the baseline that showed the combo enabled was measured with. Give it
+to the next session as `--reference-script`
+(`hyperloom-multibranch run --reference-script` takes it the same way). The
+patches the enablement kept are beside it, under `patches/<component>/`, each
+relative to the component's upstream repository and numbered in the order they
+were applied; they stay applied in the environment, so the next session runs in
+that environment. A repair that reaches the server through a variable no launch
+file may set (the `PATH`, `PYTHONPATH` or `LD_LIBRARY_PATH` prefix of a runtime
+the enablement provisioned, or of an overlay) has no record: the session logs a
+WARNING naming the variables and writes the patches only.
+
 ---
 
 ## Output and artifacts
@@ -163,9 +159,9 @@ fields to read first are:
 
 | Field | What it tells you |
 |-------|-------------------|
-| `final.output_throughput` | Validated end-of-session serving throughput — the headline number for SGLang / vLLM |
-| `final.cumulative_gain_pct_validated` | Validated gain over baseline |
-| `final.action_path` | Ordered list of changes that make up the final optimized stack |
+| `outcome.final.output_throughput` | End-of-session serving throughput of the configuration the session closed on — the headline number for SGLang / vLLM |
+| `outcome.final.gain_pct` | Validated gain over baseline |
+| `outcome.final.action_path` | Ordered list of changes that make up the final optimized stack |
 
 For the full schema — useful if you are building a dashboard, reporting
 pipeline, or downstream integration on top of this file — see
@@ -174,12 +170,14 @@ pipeline, or downstream integration on top of this file — see
 ## Sweep concurrency after the session
 
 A concurrency sweep runs once the session closes, apart from its time budget
-(on by default; `--no-enable-conc-sweep` turns it off); `hyperloom conc-sweep SESSION_DIR` runs the same sweep by
-hand on a finished session. It runs only when the session kept a validated
+(on by default; `--no-enable-conc-sweep` turns it off). `hyperloom conc-sweep`
+sweeps a [multi-branch session](run-multibranch.md#concurrency-sweep-after-close)
+and refuses the directory of an optimize session, so this sweep has no command
+that runs it by hand. It runs only when the session kept a validated
 gain, and measures the baseline and the optimized launch at every concurrency
 the session's InferenceX recipe publishes for its workload (its TP and EP, and
 its ISL/OSL or agentic scenario), with the session's own `--conc` among them.
-`--conc-sweep-concs C1,C2,...`, on `optimize` or on `conc-sweep`, sweeps those
+`--conc-sweep-concs C1,C2,...` sweeps those
 concurrencies instead; a base from `--reference-script` has no recipe points and
 needs them.
 
@@ -219,10 +217,9 @@ base frozen before it recorded `point.source_launches` is skipped
 inference_suite resolve` with the base's own `query`, `--inferencex-commit
 <source.commit>` and its cards as `--gpus`, check the new file's `digest` is the
 base's, and copy its `point.source_concs` and `point.source_launches` into the
-base. A base so backfilled is read only by a Hyperloom that knows those fields. Multi-node and MLPerf sessions are skipped, and so are a
+base. A base so backfilled is read only by a Hyperloom that knows those fields. MLPerf sessions are skipped, and so are a
 session whose server is built from its checkout (`checkout_built_server`) and one
 whose retained overlay cannot load (`optimized_overlay_unavailable`).
-The session package is rebuilt after the sweep so it carries the report.
 
 The latency columns follow InferenceX's own reports: for an AgentX workload its
 client computes `itl` and `tpot` from the same per-request inter-token latency
@@ -264,7 +261,7 @@ concurrency stays fixed for the session.
 
 AgentX rejects `--isl`, `--osl`, `--profile-osl`,
 `--max-model-len`, `--quantize` and `--quantize-scheme`.
-It also rejects multi-node execution and frameworks other than SGLang, vLLM and ATOM.
+It also rejects frameworks other than SGLang, vLLM and ATOM.
 An ATOM session takes its base from InferenceX's ATOM agentic entries; ATOM's own catalog serves
 fixed workloads only.
 Through `--extra-env`, `ISL`, `OSL`, `RANDOM_RANGE_RATIO`, `MAX_MODEL_LEN`,
@@ -273,7 +270,7 @@ use `--ep` for expert parallelism. Prepare any quantized checkpoint before this 
 and start a separate session for another concurrency.
 
 To define the workload in a file, pass a YAML. Start with
-`src/hyperloom/inference_optimizer/assets/configs/agentx_sglang.yaml`:
+`src/hyperloom/rounds/configs/agentx_sglang.yaml`:
 
 ```bash
 hyperloom optimize --benchmark-config /workspace/agentx.yaml --max-hours 12

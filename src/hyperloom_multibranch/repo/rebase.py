@@ -17,7 +17,8 @@ import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 
-from hyperloom_multibranch.repo.isolated_git import INIT, git_argv, git_env
+from hyperloom_common.git_safety import git_argv, git_env
+from hyperloom_multibranch.repo.isolated_git import INIT
 
 #: A file's content by its path in the component's upstream repository, ``None`` where there is no file.
 Files = Mapping[str, bytes | None]

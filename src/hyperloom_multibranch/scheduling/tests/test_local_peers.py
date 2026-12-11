@@ -33,7 +33,7 @@ from hyperloom.common import agent_isolation, codex_session
 from hyperloom.common.agent_isolation import BWRAP, NONE
 from hyperloom.common.env_safety import SPECIALIST_USER_ENV
 from hyperloom.contracts.measurement import AttachmentRef, Purpose, TestKind, TestRequest
-from hyperloom.contracts.recipe import Recipe, RecipeDelta
+from hyperloom.contracts.recipe import LaunchConfig, Recipe, RecipeDelta
 from hyperloom_common import bwrap as bwrap_module
 from hyperloom_common import gpu_card
 from hyperloom_common.amd_smi import AmdSmiError
@@ -43,8 +43,8 @@ from hyperloom_common.env import forge_explicitly_enabled
 from hyperloom_common.llm import llm_config
 from hyperloom_common.llm.llm_config import DEFAULT_DEEPSEEK_HARNESS_MODEL
 from hyperloom.common.perf_metric import agentx_enabled
-from hyperloom.common import visible_devices
-from hyperloom.common.visible_devices import COUNTING_VISIBLE_DEVICE_VARS
+from hyperloom_common import visible_devices
+from hyperloom_common.visible_devices import VISIBLE_DEVICE_VARS
 from hyperloom.measure import compile as compile_module
 from hyperloom.measure.compile import (
     COMPONENT_LAYOUTS,
@@ -55,7 +55,8 @@ from hyperloom.measure.compile import (
 )
 from hyperloom.measure.hosted_spec import SpecContext
 from hyperloom.measure.pins import ActiveImage
-from hyperloom.orchestrator.actions.executors import TOOL_CACHE_ENV
+from hyperloom.rounds.suite.rounds import TOOL_CACHE_ENV
+from hyperloom.rounds.workload.workload_envs import WorkloadShape
 from hyperloom_multibranch.contracts.gate import RegressionOutcome
 from hyperloom_multibranch.contracts.llm_prices import price_of
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
@@ -105,7 +106,6 @@ from hyperloom_multibranch.scheduling.launch_isolation import HOSTED, launch_iso
 from hyperloom_multibranch.scheduling.local_peers import (
     AGENTX_ENV,
     AGENTX_OUTSIDE_TRACE_SEC,
-    AGENTX_TRACE_SEC,
     OUTSIDE_BOOT_SEC,
     InferenceXCheckout,
     LocalCards,
@@ -127,6 +127,7 @@ from hyperloom_multibranch.scheduling.local_peers import (
     specialist_recall,
     workload_environment,
     workload_rule,
+    workload_shape,
     _agent_spec,
     _export_workload,
     _lease_area,
@@ -149,14 +150,15 @@ from hyperloom_multibranch.specialist import model_sessions as model_sessions_mo
 from hyperloom_multibranch.specialist import worktree as worktree_module
 from hyperloom_multibranch.specialist.agent_session import AgentCommand, AgentSetup
 from hyperloom_multibranch.specialist.agent_sessions import LocalAgentSandboxes, RemoteAgentSandboxes
+from hyperloom_multibranch.specialist.agent_spec import AgentSpec
+from hyperloom_multibranch.specialist.component_agent import Served
 from hyperloom_multibranch.specialist.backends.claude import PROMPT_CACHE_TTL_ENV
 from hyperloom_multibranch.specialist.dev_sandbox import DEV_DIR, DevLeases
-from hyperloom_multibranch.specialist.directions import CHECKOUT_DIRECTIONS, DIRECTIONS, direction_name
 from hyperloom_multibranch.specialist.remote_sandbox import RemoteAgentSandbox
 from hyperloom_multibranch.tests.fakes import RefusingCritic
 from hyperloom_multibranch.tests.staging_rig import verified_tool_cache
-from hyperloom.inference_optimizer.cli import base_launch as cli_base_launch
-from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR, ENV_USER_DATA_PATH
+from hyperloom.launch import resolve as launch_resolve
+from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR, ENV_USER_DATA_PATH
 from hyperloom.measure.farm import BASE_BINS_ENV
 from hyperloom.measure.runner import suite_publish
 from hyperloom.measure.runner.native.server_options import SERVER_OPTIONS_FILE, read_inventory
@@ -165,12 +167,12 @@ from hyperloom.measure.runner.suite_publish import SuitePublishError
 from hyperloom.measure.tests.bundle_factory import base_launch
 from hyperloom.orchestrator.specialists.launch_env import LaunchPlace, specialist_confinement
 from hyperloom.orchestrator.specialists.tests.test_model_dirs import shown
-from hyperloom.orchestrator.state.base_launch import ServerBase, freeze_base, frozen_base, server_base
+from hyperloom.launch.session_base import ServerBase, freeze_base, frozen_base, server_base
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD
 from hyperloom_common.proctree import REAP_MARK_ENV
 from inference_suite import SourceSnapshot
 from inference_suite.recipe.resolve import UnreadSource
-from inference_suite.contracts import BaseLaunch
+from inference_suite.contracts import AGENTX_DEFAULT_DURATION_SEC, BaseLaunch
 from hyperloom_multibranch.toolbox.hosted_leases import HostedBranchLease
 from hyperloom_multibranch.specialist.gate_client import AgentxGateClient, GateClient
 from hyperloom_multibranch.specialist.model_sessions import ModelSessions
@@ -250,15 +252,16 @@ def test_the_workload_reaches_the_renderer_as_hyperloom_optimize_exports_it(monk
     assert workload_environment(WORKLOAD) == {
         "FRAMEWORK": "sglang",
         "MODEL_PATH": "/models/Llama-3-8B",
-        "TP": "2",
-        "EP": "1",
-        "ISL": "1024",
-        "OSL": "512",
-        "PRECISION": "bf16",
         "GPU_TYPE": "mi355x",
-        "TARGET_GPU_TYPE": "mi355x",
         "KERNEL_OPT_BACKEND_ORDER": "forge",
     }
+
+
+def test_the_points_are_rendered_at_the_workloads_shape() -> None:
+    assert workload_shape(WORKLOAD) == WorkloadShape(
+        tp=2, ep=1, conc=16, isl=1024, osl=512, precision="bf16", benchmark_mode="synthetic"
+    )
+    assert workload_shape(replace(WORKLOAD, ep=8)).ep == 8
 
 
 def test_a_workload_on_a_prompt_dataset_reaches_the_renderer_with_it(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -268,14 +271,11 @@ def test_a_workload_on_a_prompt_dataset_reaches_the_renderer_with_it(monkeypatch
     assert "DATASET_PATH" not in workload_environment(WORKLOAD)
 
 
-def test_a_workload_reaches_the_renderer_at_the_context_it_was_settled_at_and_an_earlier_one_at_none(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
+def test_a_workload_is_rendered_at_the_context_it_was_settled_at_and_an_earlier_one_at_none() -> None:
     settled = replace(WORKLOAD, inferencex=InferenceXShape(8192, 1024, max_model_len=13312))
 
-    assert workload_environment(settled)["MAX_MODEL_LEN"] == "13312"
-    assert "MAX_MODEL_LEN" not in workload_environment(WORKLOAD)
+    assert workload_shape(settled).max_model_len == 13312
+    assert workload_shape(WORKLOAD).max_model_len == 0
 
 
 @pytest.mark.parametrize(
@@ -298,21 +298,16 @@ def test_a_leg_sends_the_prompts_its_workload_records_whatever_its_shell_exports
     else:
         monkeypatch.setenv("DATASET_PATH", exported)
 
-    _export_workload(workload, tmp_path, IMAGE.ref)
+    _export_workload(workload, tmp_path, IMAGE)
 
     assert os.environ.get("DATASET_PATH") == sent
-
-
-def test_an_inferencex_workload_at_an_ep_reaches_the_renderer_at_that_ep(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
-    assert workload_environment(replace(WORKLOAD, ep=8))["EP"] == "8"
 
 
 def test_an_mi350x_is_exported_as_itself(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("HL_MODEL_BASE", raising=False)
     environment = workload_environment(replace(WORKLOAD, gpu_type="mi350x"))
 
-    assert (environment["GPU_TYPE"], environment["TARGET_GPU_TYPE"]) == ("mi350x", "mi350x")
+    assert environment["GPU_TYPE"] == "mi350x"
 
 
 def test_an_agentx_workload_reaches_the_renderer_as_agentx_without_sequence_lengths(
@@ -321,7 +316,11 @@ def test_an_agentx_workload_reaches_the_renderer_as_agentx_without_sequence_leng
     monkeypatch.delenv("HL_MODEL_BASE", raising=False)
     environment = workload_environment(AGENTX)
 
-    assert not {"ISL", "OSL"} & set(environment)
+    assert (workload_shape(AGENTX).isl, workload_shape(AGENTX).osl, workload_shape(AGENTX).benchmark_mode) == (
+        0,
+        0,
+        "agentx",
+    )
     assert environment[AGENTX_ENV] == "1" and agentx_enabled(environment)
     assert AGENTX_ENV not in workload_environment(WORKLOAD)
 
@@ -352,6 +351,12 @@ def test_the_agents_are_asked_for_the_metric_the_session_is_graded_on() -> None:
     )
 
 
+def test_the_agents_are_handed_the_trace_window_an_agentx_test_replays_and_an_inferencex_workload_none() -> None:
+    assert _agent_spec(replace(TOTAL_AGENTX, agentx_duration_sec=1800)).workload["duration_s"] == 1800
+    assert _agent_spec(TOTAL_AGENTX).workload["duration_s"] == AGENTX_DEFAULT_DURATION_SEC
+    assert "duration_s" not in _agent_spec(WORKLOAD).workload
+
+
 def test_the_specialists_are_told_an_agentx_workload_and_no_sequence_lengths() -> None:
     assert _specialist_role(WORKLOAD) == "Llama-3-8B on sglang, bf16, TP 2, ISL 1024, OSL 512, concurrency 16, mi355x"
     assert _specialist_role(AGENTX) == (
@@ -359,6 +364,13 @@ def test_the_specialists_are_told_an_agentx_workload_and_no_sequence_lengths() -
         "concurrency 16, mi355x"
     )
     assert "graded on total token throughput (total_token_throughput)," in _specialist_role(TOTAL_AGENTX)
+
+
+def test_a_workload_s_latency_budget_is_its_scriptable_shape_s_and_none_elsewhere() -> None:
+    capped = replace(XDIT, scriptable=replace(XDIT.scriptable, latency_budget_ms=1200.0))
+
+    assert capped.latency_budget_ms == 1200.0
+    assert XDIT.latency_budget_ms == WORKLOAD.latency_budget_ms == AGENTX.latency_budget_ms == 0.0
 
 
 def test_the_agents_spec_names_the_pack_the_session_gives_its_component_agents_and_none_by_default() -> None:
@@ -582,7 +594,7 @@ def test_the_dollar_cap_is_counted_at_the_harness_model_s_rates_when_the_harness
 def four_cards(monkeypatch: pytest.MonkeyPatch) -> None:
     """This machine shows four cards, the upper half of an eight-card node."""
 
-    for name in COUNTING_VISIBLE_DEVICE_VARS:
+    for name in VISIBLE_DEVICE_VARS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "4,5,6,7")
 
@@ -620,18 +632,30 @@ def test_a_tool_cache_whose_staging_does_not_verify_refuses_the_peers(
 
 @pytest.mark.parametrize("mask", ["ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"])
 def test_the_cards_are_the_ids_the_visible_device_mask_names(mask: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in COUNTING_VISIBLE_DEVICE_VARS:
+    for name in VISIBLE_DEVICE_VARS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv(mask, "6,2")
 
     assert machine_cards() == (6, 2)
 
 
+@pytest.mark.parametrize(("hip", "cards"), [("1", (5,)), ("", ()), ("4", ())])
+def test_a_hip_mask_picks_the_cards_inside_the_rocr_mask(
+    hip: str, cards: tuple[int, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in VISIBLE_DEVICE_VARS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "4,5")
+    monkeypatch.setenv("HIP_VISIBLE_DEVICES", hip)
+
+    assert machine_cards() == cards
+
+
 def _shown_and_held(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, shown: int, held: int) -> None:
     """No visible-device mask; ``rocm-smi`` shows ``shown`` cards and the machine holds ``held`` render nodes, beside a
     node that is not one."""
 
-    for name in COUNTING_VISIBLE_DEVICE_VARS:
+    for name in VISIBLE_DEVICE_VARS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(visible_devices, "rocm_smi_gpu_count", lambda: shown)
     nodes = tmp_path / "dri"
@@ -691,7 +715,9 @@ def test_a_framework_whose_source_cannot_be_laid_out_refuses_the_peers(
 
     monkeypatch.setattr(compile_module, "locate_installed_package", not_installed)
 
-    with pytest.raises(PeersUnavailable, match=f"{framework} .*(no package layout|not installed in this image)"):
+    with pytest.raises(
+        PeersUnavailable, match=f"{framework} .*(no package layout|not installed in this image).*; --framework names"
+    ):
         require_framework_package(framework)
 
 
@@ -710,16 +736,13 @@ def test_a_server_built_from_its_checkout_refuses_the_peers_on_a_host_with_no_bu
     require_framework_package("llamacpp")
 
 
-@pytest.mark.parametrize(
-    ("framework", "dealt", "profiled"), [("llamacpp", CHECKOUT_DIRECTIONS, False), ("sglang", DIRECTIONS, True)]
-)
-def test_the_specialists_of_a_server_built_from_its_checkout_get_its_directions_test_outputs_and_no_profiler(
-    framework: str, dealt: tuple[str, ...], profiled: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(("framework", "profiled"), [("llamacpp", False), ("sglang", True)])
+def test_the_specialists_of_a_server_built_from_its_checkout_get_its_test_outputs_and_no_profiler(
+    framework: str, profiled: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     setup = _specialist_setup(tmp_path, monkeypatch, replace(WORKLOAD, framework=framework))
     role = " ".join(setup.role.split())
 
-    assert "; ".join(direction_name(direction) for direction in dealt) + "." in role
     assert setup.profiled is profiled
     assert ("This server runs under no profiler here" in role) is not profiled
     assert (str(tmp_path / "MB-toolbox") in role) is (framework == "llamacpp")
@@ -946,8 +969,8 @@ async def test_an_agentx_session_replays_the_trace_window_it_names_and_its_tests
     [
         (WORKLOAD, DEFAULT_TEST_TIMEOUT_SEC),
         (replace(WORKLOAD, boot_budget_sec=5400), OUTSIDE_BOOT_SEC + 5400),
-        (AGENTX, AGENTX_TRACE_SEC + AGENTX_OUTSIDE_TRACE_SEC),
-        (replace(AGENTX, boot_budget_sec=5400), AGENTX_TRACE_SEC + OUTSIDE_BOOT_SEC + 5400),
+        (AGENTX, AGENTX_DEFAULT_DURATION_SEC + AGENTX_OUTSIDE_TRACE_SEC),
+        (replace(AGENTX, boot_budget_sec=5400), AGENTX_DEFAULT_DURATION_SEC + OUTSIDE_BOOT_SEC + 5400),
         (replace(AGENTX, agentx_duration_sec=600, boot_budget_sec=5400), 600 + OUTSIDE_BOOT_SEC + 5400),
     ],
     ids=["inferencex", "inferencex-budget", "agentx", "agentx-budget", "agentx-window-budget"],
@@ -974,7 +997,7 @@ def test_an_inferencex_budget_under_half_an_hour_keeps_the_hour_and_its_half_hou
 def test_an_agentx_budget_of_half_an_hour_keeps_the_window_s_timeout_and_its_hour_long_boot() -> None:
     timeout = attempt_timeout_sec(replace(AGENTX, boot_budget_sec=1800))
 
-    assert timeout == AGENTX_TRACE_SEC + AGENTX_OUTSIDE_TRACE_SEC
+    assert timeout == AGENTX_DEFAULT_DURATION_SEC + AGENTX_OUTSIDE_TRACE_SEC
     assert boot_limit_sec(_serving_point(timeout), timeout, 1800) == timeout * BOOT_SHARE, (
         "not halved to the 1800 s budget"
     )
@@ -1003,6 +1026,27 @@ async def test_the_boot_budget_and_the_timeout_it_sets_reach_the_local_toolbox(
     assert (budget.timeout_sec, budget.boot_budget_sec) == (OUTSIDE_BOOT_SEC + 5400, 5400)
     assert (default.timeout_sec, default.boot_budget_sec) == (DEFAULT_TEST_TIMEOUT_SEC, None)
     assert executors == [(OUTSIDE_BOOT_SEC + 5400, 5400), (DEFAULT_TEST_TIMEOUT_SEC, None)]
+
+
+async def test_an_agent_s_lease_names_the_workload_s_model_the_launching_shell_did_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A confined agent sandbox reads ``MODEL_PATH`` and binds its tree from its lease's environment, which starts
+    from the launch environment: the workload's model reaches it there however the session was launched."""
+    from hyperloom.measure import local_templates
+
+    model = tmp_path / "models" / "Llama-3-8B"
+    model.mkdir(parents=True)
+    launched = tmp_path / "launched-environ"
+    launched.write_bytes(b"")
+    monkeypatch.setattr(local_templates, "_LAUNCH_ENVIRON", launched)
+
+    async with _peers(tmp_path / "workspace", monkeypatch, replace(WORKLOAD, model=str(model))) as built:
+        scheduler = LocalBlackboard(built.layout.blackboard, Writer(Role.SCHEDULER, "test-scheduler"))
+        await scheduler.record_lineage(LineageEvent(LineageKind.ROOT, INTEGRATION_BRANCH, commit_id="c0"))
+        await scheduler.record_lineage(LineageEvent(LineageKind.OPEN, "b02", from_commit="c0"))
+        lease = await built.peers.toolbox.lease_branch_sandbox("b02", 1)
+        assert lease.env["MODEL_PATH"] == str(model)
 
 
 def _executors_built(monkeypatch: pytest.MonkeyPatch, module: object) -> list[tuple[int, int | None]]:
@@ -1049,7 +1093,7 @@ async def test_an_agentx_test_may_outlast_its_trace_window_and_an_inferencex_tes
         pass
 
     [agentx, inferencex] = given
-    assert agentx.timeout_sec > max(AGENTX_TRACE_SEC, AGENTX_TEST_PAST_AN_HOUR_SEC)
+    assert agentx.timeout_sec > max(AGENTX_DEFAULT_DURATION_SEC, AGENTX_TEST_PAST_AN_HOUR_SEC)
     assert inferencex.timeout_sec == DEFAULT_TEST_TIMEOUT_SEC
 
 
@@ -1204,7 +1248,7 @@ async def test_a_fresh_session_freezes_its_base_launch_in_the_toolbox_directory_
         queries.append(query)
         return SourceSnapshot(None, 1_793_000_000, user_file=user_file, unread=UnreadSource("InferenceX", "offline"))
 
-    monkeypatch.setattr(cli_base_launch, "fetch_sources", offline)
+    monkeypatch.setattr(launch_resolve, "fetch_sources", offline)
 
     async with _peers(tmp_path, monkeypatch, WORKLOAD, freeze=False) as built:
         frozen = frozen_base(built.layout.toolbox)
@@ -1222,7 +1266,7 @@ async def test_a_fresh_session_reads_inferencex_at_the_commit_its_setup_names(
         commits.append(inferencex_commit)
         return SourceSnapshot(None, 1_793_000_000, user_file=user_file, unread=UnreadSource("InferenceX", "offline"))
 
-    monkeypatch.setattr(cli_base_launch, "fetch_sources", offline)
+    monkeypatch.setattr(launch_resolve, "fetch_sources", offline)
 
     async with _peers(tmp_path, monkeypatch, WORKLOAD, freeze=False, inferencex_commit="8a76a78e41"):
         assert commits == ["8a76a78e41"]
@@ -1576,7 +1620,7 @@ async def test_an_agentx_test_in_the_services_sandboxes_may_outlast_its_trace_wi
         pass
 
     [agentx] = given
-    assert agentx.timeout_sec > max(AGENTX_TRACE_SEC, AGENTX_TEST_PAST_AN_HOUR_SEC)
+    assert agentx.timeout_sec > max(AGENTX_DEFAULT_DURATION_SEC, AGENTX_TEST_PAST_AN_HOUR_SEC)
 
 
 async def test_the_boot_budget_and_the_timeout_it_sets_reach_the_toolbox_in_the_services_sandboxes(
@@ -1651,6 +1695,29 @@ async def test_the_agents_are_given_the_reviewed_dossier_the_run_names_and_none_
     )
 
     assert dossiers == [dossier]
+
+
+async def test_the_agents_servers_start_with_what_a_test_of_the_session_serves(
+    built: _Built, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The agents are served what the session's canonical measurement renders for a recipe: the frozen base's
+    arguments among them."""
+
+    served: list[Served] = []
+
+    def agents(spec: AgentSpec, *args: object, **_: object) -> object:
+        served.append(args[5])  # type: ignore[arg-type]
+        return SimpleNamespace()
+
+    _agent_clients(monkeypatch)
+    monkeypatch.setattr(agent_sessions_module, "AgentSessions", agents)
+
+    model_backed_sessions(AgentCommand("claude", "claude"))(_with_agent(built.wiring))
+
+    [serve] = served
+    flags = serve(LaunchConfig("--chunked-prefill-size 4096")).server_flags.split()
+    base = [word for word in built.wiring.base.args.split() if word.startswith("--")]
+    assert base and set(base) <= set(flags) and "--chunked-prefill-size" in flags
 
 
 def _agentx_base() -> BaseLaunch:
@@ -1752,6 +1819,7 @@ def _specialist_setup(
         native={},
         agent_sandboxes=None,
         base=BASE,
+        measurement=None,
     )
     model_backed_sessions(AgentCommand(backend, backend))(wiring)
     [setup] = built
@@ -1881,6 +1949,7 @@ async def test_the_specialists_are_told_of_and_give_back_the_dev_sandboxes_the_s
             native={},
             agent_sandboxes=None,
             base=BASE,
+            measurement=None,
         )
         model_backed_sessions(AgentCommand("claude", "claude"))(wiring)
 
@@ -2024,6 +2093,7 @@ def _source_wiring(tmp_path: Path, source: str, native: Mapping[str, object]) ->
         native=native,
         agent_sandboxes=None,
         base=BASE,
+        measurement=None,
     )
 
 

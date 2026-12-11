@@ -4,13 +4,15 @@
 """``hyperloom-multibranch``: command-line entry for a multi-branch session.
 
 ``run`` takes the fixed workload, spelled as ``hyperloom optimize`` spells it, the wall-clock budget and the kernel
-optimizer its recipes are scoped to, and the hard limits the judge works within. ``--workload`` names the workload
+optimizer its recipes are scoped to, and the hard limits the judge works within. Of the workload only ``--model`` is
+required: the other options take the values :mod:`~hyperloom_multibranch.run_defaults` gives, logged with where each
+came from. ``--workload`` names the workload
 kind: ``inferencex`` takes ``--isl`` and ``--osl``, and ``agentx`` refuses them, as the trace it replays fixes its
-requests; either takes ``--ep``, the expert-parallel size its server runs at, 1 when not given; ``agentx`` takes
+requests; either takes ``--ep``, the expert-parallel size its server runs at; ``agentx`` takes
 ``--agentx-duration-sec``, the trace window its tests replay (the measuring harness's default when not given), and
 ``--agentx-objective``, the axis it is graded on (``p50_interactivity`` when not given, or
 ``total_token_throughput``), and ``inferencex`` refuses both. An agentx session serves its
-model in the image ``HYPERLOOM_ACTIVE_IMAGE_REF`` names, and a ``--model`` that is a directory is recorded by its
+model in the image the session runs on, and a ``--model`` that is a directory is recorded by its
 resolved path, which its benchmark pins. An operator environment whose ``HYPERLOOM_AGENTX`` says otherwise than
 ``--workload``, or that names a benchmark YAML in ``HYPERLOOM_BENCHMARK_CONFIG``, is refused.
 ``--boot-budget-sec`` (at most 6 h; the round raises the server's own start timeout above it) is how long, at least,
@@ -71,16 +73,31 @@ the session ran its course, its wall-clock, GPU-hour or LLM budget spent include
 over. Once the session directory is in place, and for a command over an existing session once it holds the session's
 lock, stdout carries the directory on one line and the ``HYPERLOOM_LAUNCH`` line a launcher harvests
 (:func:`announce_session`); ``--launch-info-file PATH``, which ``run``, ``final-only`` and ``conc-sweep`` take, writes
-the line's keys to PATH as JSON. The environment and the peers a session needs are checked before
-anything is created, so a missing one fails the command without leaving a session directory behind: the Recipe KB that
-PRELUDE reads warm-start leads from and CLOSE writes the final recipe back to is configured by ``KB_STORE_URL`` and
-``KB_STORE_TOKEN``, both or neither, and is not used without them; the RSI archive ``HYPERLOOM_RSI_ARCHIVE``
-names must be set and a writable directory (no path is assumed: each deployment names its own shared folder); a
-session's runners read the inference_suite staging from ``HYPERLOOM_RUNNER_CACHE``, this host's directory of the runner
-cache, which a session measured in hosted sandboxes must set and one on this machine's cards takes as ``/runner-cache``
-when unset and publishes the staging into once the session directory exists; the image the session runs on must be named by both
-``HYPERLOOM_ACTIVE_IMAGE_REF`` and ``HYPERLOOM_ACTIVE_IMAGE_DIGEST``; the application's inference_suite tool cache
-must hold a staging of the InferenceX client that verifies; the framework's package must be installed in the image;
+the line's keys to PATH as JSON. Every command but ``hosted run`` and ``review`` first fills what
+its environment leaves unset from the checkout's ``.env`` and the kernel-agent env file install.sh wrote, if there is
+one, as ``hyperloom optimize`` does
+(:func:`~hyperloom_multibranch.scheduling.session_environment.load_operator_env`). The environment and the peers a
+session needs are checked before the session directory is created (a session on this machine's cards may by then have
+made the two workspace directories it takes by default, named below, and they stay), so a missing one fails the command
+without leaving a session directory behind: LLM credentials ``hyperloom optimize`` refuses, and for roles that run on
+Claude a gateway whose model
+catalog cannot be read or does not list their model, are refused, except by ``conc-sweep``, which calls no LLM; the
+Recipe KB that PRELUDE reads warm-start leads from and CLOSE writes the final recipe back to is the KB Store's when
+``KB_STORE_URL`` and ``KB_STORE_TOKEN`` are both set, one alone being refused, and without them the local one in
+``multibranch`` under the local knowledge root (``KNOWLEDGE_LOCAL_ROOT``, else ``$USER_DATA_PATH/knowledge``), which
+must be writable, or none for a hosted session; ``--degraded-kb``, which ``run`` and ``final-only`` take, gives the
+session none and reads none of these, and ``conc-sweep`` reads none at all; the RSI archive ``HYPERLOOM_RSI_ARCHIVE``
+names must be a writable directory, which a session measured on this machine's cards takes, when it is unset, as
+``rsi-archive`` in its workspace, made when missing, and one measured in hosted sandboxes must set (a deployment names
+its shared folder), and a command over an existing session, run with it unset, takes the one that session's manifest
+records; a session's runners read the inference_suite staging from ``HYPERLOOM_RUNNER_CACHE``, this host's
+directory of the runner cache, which must be writable, which a session measured in hosted sandboxes must set and one on
+this machine's cards takes as ``runner-cache`` in its workspace when unset, made when missing, and publishes the
+staging into once the session directory exists; the image the session runs on is named
+by both ``HYPERLOOM_ACTIVE_IMAGE_REF`` and ``HYPERLOOM_ACTIVE_IMAGE_DIGEST``, one of them alone is refused, and a
+session on this machine's cards given neither runs on the identity of its software stack, which must be probed in full
+(:mod:`~hyperloom_multibranch.scheduling.session_image`), while a hosted one is refused; the application's
+inference_suite tool cache must hold a staging of the InferenceX client that verifies; the framework's package must be installed in the image;
 and the agent CLI the specialists run must be installed. A canonical measurement that cannot be taken fails the command
 the same way once the session directory exists. The Experience KB ``HYPERLOOM_KB_URL`` names (none when unset) gives
 the briefs past sessions' tests and learnings and takes this session's at CLOSE;
@@ -112,13 +129,21 @@ also what its exit code says: a session that did not run its course stays a fail
 session that was killed with its machine wrote no report at all; it ends for ``killed``, and so fails too. The
 search tree the session's own CLOSE archived is left as it was. It is refused with exit code 2, having written
 nothing, when the directory is no session that ran, was written by another tree than this one, committed no
-root or already chose in FINAL, and with exit code 3, having written nothing, when the session is still
+root or already chose in FINAL, and with exit code 3, having written nothing in it, when the session is still
 running -- any process ``MB-pids.jsonl`` records, the scheduler included, still alive in this environment -- or
 another run over it holds its lock file.
-``run --resume SESSION_DIR`` continues such a session on its manifest's settings and no option but ``-v`` and
-``--launch-info-file``: no PRELUDE,
-new branches on the integration head, the deadline moved by the time it was down. It is refused, holds the lock and
-archives as ``final-only`` does, and is refused too as :func:`resumable_run` says.
+``run --resume SESSION_DIR`` continues such a session on its manifest's settings and no option but ``-v``,
+``--launch-info-file``, ``--degraded-kb`` and ``--extend-hours N``: no PRELUDE, new branches on the integration head,
+the deadline moved by the time it was down and by those N hours. It logs the deadline it resumes up to, with a warning when that leaves
+EXPLORE no time. It is refused, holds the lock and archives as ``final-only`` does, and is refused too as
+:func:`resumable_run` says. Either, and ``conc-sweep SESSION_DIR``, is refused, exit 1, before it tests anything, when
+the image pinned now is not the one the session's root was committed on.
+
+``enablement`` runs no session: it takes ``run``'s workload and base launch options, ``--max-hours`` and ``--out DIR``,
+tries the combo's baseline on this machine's cards, repairs it one round at a time when it does not pass
+(:mod:`~hyperloom_multibranch.enablement`), and leaves ``DIR/handover``. It exits 0 when the combo is enabled and
+:data:`EXIT_FAILED` when it is not; any other option of ``run`` is a usage error, and a ``DIR`` another run holds is
+:data:`EXIT_BUSY`.
 """
 
 from __future__ import annotations
@@ -135,7 +160,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 from hyperloom_common.llm.llm_config import expand_custom_header_env_refs
 from hyperloom.common.launch_info import LaunchInfo, emit_launch_info
@@ -143,17 +168,20 @@ from hyperloom_common.shared_storage import open_shared_append
 from hyperloom.hosted.campaign import FLOW_CONC_SWEEP, MEASUREMENT_LOCAL, CampaignSpec
 from hyperloom.hosted.host_info import HostGroup, HostInfo, take_host_info
 from hyperloom.hosted.toolbox_inputs import ToolboxInputsError
-from hyperloom.inference_optimizer.session.paths import workspace_root
+from hyperloom.common.workspace import workspace_root
+from hyperloom.measure.pins import PinnedImage
 from hyperloom.measure.runner.cache_build import CacheBuildError
 from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeClient
 from hyperloom_multibranch.cli_options import (
     CONC_SWEEP_COMMAND,
+    ENABLEMENT_COMMAND,
     ENCODING,
     FINAL_ONLY_COMMAND,
     HOSTED_COMMAND,
     HOSTED_MEASUREMENT,
     PROG,
     build_parser,
+    enablement_settings,
     refuse_options_beside_resume,
     settings_from,
 )
@@ -209,14 +237,21 @@ from hyperloom_multibranch.scheduling.peers import PeerFactory, PeersUnavailable
 from hyperloom_multibranch.scheduling.processes import ProcessRegistry, adopting_orphans
 from hyperloom_multibranch.scheduling.resumption import (
     PersistedRun,
-    deadline_after_downtime,
+    ResumeDeadline,
+    manifest_of_run,
     persisted_run,
     resumable_run,
+    resume_deadline,
 )
+from hyperloom_multibranch.scheduling.session_image import pin_local_image, record_stack
 from hyperloom_multibranch.scheduling.session_environment import (
     EnvironmentIncomplete,
     hosted_runner_cache,
+    load_operator_env,
+    name_local_storage,
     recipe_kb_from_env,
+    recipe_kb_or_local,
+    require_llm_access,
     require_session_environment,
     require_writable_storage,
     single_call,
@@ -328,7 +363,7 @@ async def _run_session(
     session = Session(settings, peer_factory, host, services)
     outcome = await session.run(None if grant is None else grant.explore_cap)
     if _sweeps_after(settings, outcome):
-        with _session_lock(layout) as held:
+        with _lock_file(layout.final_only_lock) as held:
             if held:
                 end = None if grant is None else grant.tests_end_by
                 await sweep_closed(layout, settings, peer_factory, services, end)
@@ -377,7 +412,7 @@ def conc_sweep(
     """``conc-sweep SESSION_DIR``: :func:`sweep_closed` under the session's lock file, with ``announce`` called once
     it is held; 0 once the sweep settled, :data:`EXIT_BUSY` when another run holds the lock."""
 
-    with _session_lock(layout) as held:
+    with _lock_file(layout.final_only_lock) as held:
         if not held:
             return EXIT_BUSY
         announce(layout, settings.workload)
@@ -407,7 +442,7 @@ def final_only(
 def resume(
     persisted: PersistedRun,
     ready: ReadySession,
-    until: float,
+    until: ResumeDeadline,
     grant: GrantEnd | None,
     announce: SessionAnnouncer = announce_session,
 ) -> int:
@@ -432,7 +467,7 @@ def _over_session(
     """Run ``leg`` over the session directory ``persisted`` was read from, holding the session's lock file while it
     works; a second run over the same directory is refused rather than left to write over the first one's report."""
 
-    with _session_lock(persisted.layout) as held:
+    with _lock_file(persisted.layout.final_only_lock) as held:
         if not held:
             return EXIT_BUSY
         announce(persisted.layout, persisted.settings.workload)
@@ -441,10 +476,9 @@ def _over_session(
 
 
 @contextlib.contextmanager
-def _session_lock(layout: SessionLayout) -> Iterator[bool]:
-    """Hold the session's lock file for the block, yielding whether it was free; a held one is named on stderr."""
+def _lock_file(lock: Path) -> Iterator[bool]:
+    """Hold the lock file ``lock`` for the block, yielding whether it was free; a held one is named on stderr."""
 
-    lock = layout.final_only_lock
     try:
         holder = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError:
@@ -493,28 +527,54 @@ class ReadySession:
     services: SessionServices
 
 
-def hosted_ready_session(host: HostInfo, workload: Workload, *, local: bool = False) -> ReadySession:
+#: What makes the Recipe KB a session runs on, ``None`` for none.
+RecipeKbSource = Callable[[], RemoteRecipeClient | None]
+
+
+class _RecipeKbOverride(TypedDict, total=False):
+    """The Recipe KB a command line sets in place of the default of the builder it is passed to."""
+
+    recipe_kb: RecipeKbSource
+
+
+def _no_recipe_kb() -> None:
+    """No Recipe KB, as ``--degraded-kb`` asks: the KB Store's variables and the local knowledge root go unread."""
+
+    log.info("Recipe KB: disabled (--degraded-kb)")
+
+
+def _swept_recipe_kb() -> None:
+    """The Recipe KB of a conc sweep: none, as it runs no PRELUDE or CLOSE to read or write one."""
+
+
+def hosted_ready_session(
+    host: HostInfo, workload: Workload, *, local: bool = False, recipe_kb: RecipeKbSource = recipe_kb_from_env
+) -> ReadySession:
     """:func:`ready_session` measured in the sandboxes of ``host``'s grant, or this container's cards with ``local``:
     the one builder of the peers of ``hosted run`` and ``run --measurement hosted``. Either way the tests end by the
     stop of the grant (:func:`local_grant_peers`)."""
 
     cache = hosted_runner_cache(os.environ)
     load = local_grant_peers(host) if local else partial(load_hosted_peers, inputs=PinnedToolboxInputs(host, cache))
-    return ready_session(workload, load, **hosted_storage(cache))
+    return ready_session(workload, load, recipe_kb=recipe_kb, **hosted_storage(cache))
 
 
-def ready_session(workload: Workload, load: Callable[[Workload], PeerFactory], **storage: Path) -> ReadySession:
-    """The peers ``load`` has for ``workload`` and the services, the Recipe KB, the RSI archive and the directories of
-    ``storage`` checked and the Experience KB service started first; raises :class:`EnvironmentIncomplete` or
-    :class:`PeersUnavailable` naming the problem. The credential references of the gateway headers are expanded before
-    anything starts, as ``hyperloom optimize``'s preflight does: the specialists' agent CLI sends the headers it
-    inherits as written."""
+def ready_session(
+    workload: Workload,
+    load: Callable[[Workload], PeerFactory],
+    *,
+    recipe_kb: RecipeKbSource = recipe_kb_or_local,
+    **storage: Path,
+) -> ReadySession:
+    """The peers ``load`` has for ``workload`` and the services, the Recipe KB ``recipe_kb`` makes (on this machine the
+    KB Store's or the local one; a hosted session has none without the KB Store), the RSI archive and the directories
+    of ``storage`` checked and the Experience KB service started first; raises :class:`EnvironmentIncomplete` or
+    :class:`PeersUnavailable` naming the problem."""
 
-    expand_custom_header_env_refs()
-    recipe_kb = recipe_kb_from_env()
+    client = recipe_kb()
     require_writable_storage(os.environ, storage)
     start_experience_kb()
-    return ReadySession(load(workload), session_services(recipe_kb))
+    return ReadySession(load(workload), session_services(client))
 
 
 @dataclass(frozen=True)
@@ -530,6 +590,9 @@ def hosted_run() -> int:
     of the run began; writes ``exit.json`` with ``final: true`` once CLOSE ran or when the run cannot be served."""
 
     logging.basicConfig(level=logging.INFO, format=LOG_FORMAT)
+    # The specialists' agent CLI sends the gateway headers it inherits as written; a local run expands them as it
+    # loads the operator's environment (load_operator_env).
+    expand_custom_header_env_refs()
     host = take_host_info(os.environ, require=())
     try:
         start = _hosted_start(host)
@@ -573,7 +636,8 @@ def _hosted_start(host: HostInfo) -> HostedStart:
         return HostedStart(lambda: EXIT_FAILED)
     if earlier.sweep is not None:  # it closed and was killed during its conc sweep: the exit code is the sweep's
         settings = read_manifest(earlier.sweep.manifest).settings
-        ready = hosted_ready_session(host, settings.workload, local=spec.measurement == MEASUREMENT_LOCAL)
+        local = spec.measurement == MEASUREMENT_LOCAL
+        ready = hosted_ready_session(host, settings.workload, local=local, recipe_kb=_swept_recipe_kb)
         return HostedStart(partial(conc_sweep, earlier.sweep, settings, ready, grant_tests_end_by(host)))
     persisted = earlier.finish
     if (taken := persisted or earlier.left) is not None:
@@ -608,7 +672,7 @@ def _hosted_sweep(host: HostInfo, spec: CampaignSpec) -> HostedStart:
     fit = machine_parallel_tests if local else grant_tests_that_fit(host)
     tests = min(spec.max_parallel_tests, fit(settings.workload.tp))
     settings = replace(settings, caps=replace(settings.caps, max_parallel_tests=tests))
-    ready = hosted_ready_session(host, settings.workload, local=local)
+    ready = hosted_ready_session(host, settings.workload, local=local, recipe_kb=_swept_recipe_kb)
     take_over_swept_session(host.state_dir, layout)
     sweep = partial(conc_sweep, layout, settings, ready, grant_tests_end_by(host))
     return HostedStart(sweep, partial(sweep_stop_reason, layout))
@@ -675,46 +739,102 @@ def _run_settings(args: argparse.Namespace, grant: HandedGrant | None) -> RunSet
     if grant is None:
         return settings_from(args)
     fits = grant_tests_that_fit(grant.host)
-    settings = replace(settings_from(args, fits), max_hours=grant.max_hours)
+    settings = replace(settings_from(args, fits, machine=None), max_hours=grant.max_hours)
     refuse_unhosted_branches(settings, grant.host, os.environ)
     return settings
 
 
-def _start(settings: RunSettings, grant: HandedGrant | None, announce: SessionAnnouncer) -> int:
+def _start(
+    settings: RunSettings,
+    grant: HandedGrant | None,
+    announce: SessionAnnouncer,
+    pinned: PinnedImage | None,
+    kb: _RecipeKbOverride,
+) -> int:
     if grant is None:
-        ready = ready_session(settings.workload, load_peers)
+        ready = ready_session(settings.workload, load_peers, **kb)
     else:
-        ready = hosted_ready_session(grant.host, settings.workload)
+        ready = hosted_ready_session(grant.host, settings.workload, **kb)
         _stop_before_grant_ends(grant.host)
     end = None if grant is None else grant_end(grant.host)
-    return run_session(settings, ready.peer_factory, ready.services, announce, end)
+    return run_session(settings, ready.peer_factory, ready.services, partial(_announce_new, announce, pinned), end)
+
+
+def _announce_new(
+    announce: SessionAnnouncer, pinned: PinnedImage | None, layout: SessionLayout, workload: Workload
+) -> None:
+    """``announce`` a new session, once the stack a session measured on this machine's cards runs on is recorded in
+    it."""
+
+    if pinned is not None:
+        record_stack(layout, pinned)
+    announce(layout, workload)
+
+
+def _enablement(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    """Run ``enablement`` on ``args``: exit code 2 for a usage error, :data:`EXIT_FAILED` when this machine cannot run
+    it or the combo is left not enabled, :data:`EXIT_BUSY` when another run holds its directory."""
+
+    from hyperloom_multibranch.enablement import command
+
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format=LOG_FORMAT)
+    try:
+        load_operator_env()
+        ready = command.prepared(enablement_settings(args))
+    except ValueError as exc:
+        parser.error(str(exc))
+    except (EnvironmentIncomplete, PeersUnavailable) as exc:
+        return _no_enablement(exc)
+    ready.out.mkdir(parents=True, exist_ok=True)
+    with _lock_file(ready.out / command.LOCK_FILE) as held:
+        if not held:
+            return EXIT_BUSY
+        try:
+            return command.run(ready, args.launch_info_file)
+        except (EnvironmentIncomplete, PeersUnavailable) as exc:
+            return _no_enablement(exc)
+
+
+def _no_enablement(exc: Exception) -> int:
+    print(f"{PROG}: cannot run an enablement, {exc}", file=sys.stderr)
+    return EXIT_FAILED
+
+
+#: The commands that run no session on the options of ``run``, each on the parsed command line and its parser.
+_OTHER_COMMANDS: dict[str, Callable[[argparse.Namespace, argparse.ArgumentParser], int]] = {
+    HOSTED_COMMAND: lambda args, parser: hosted_run(),
+    "review": lambda args, parser: review.main(args),
+    ENABLEMENT_COMMAND: _enablement,
+}
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.command == HOSTED_COMMAND:
-        return hosted_run()
-    if args.command == "review":
-        return review.main(args)
-    persisted = grant = swept = None
+    if args.command in _OTHER_COMMANDS:
+        return _OTHER_COMMANDS[args.command](args, parser)
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format=LOG_FORMAT)
+    persisted = grant = swept = pinned = None
     try:
+        load_operator_env()
         if args.command == CONC_SWEEP_COMMAND:
             swept = SessionLayout(args.session_dir)
             settings = _with_sweep_options(
-                read_manifest(swept.manifest).settings, args.conc_sweep_concs, args.conc_sweep_parallel
+                manifest_of_run(swept).settings, args.conc_sweep_concs, args.conc_sweep_parallel
             )
         elif args.command == FINAL_ONLY_COMMAND:
             persisted = persisted_run(args.session_dir)
             settings = persisted.settings
         elif args.resume is not None:
             refuse_options_beside_resume(args)
-            persisted = resumable_run(args.resume)
+            persisted = resumable_run(args.resume, args.extend_hours)
             settings = persisted.settings
         else:
             grant = _handed_grant(args) if args.measurement == HOSTED_MEASUREMENT else None
             settings = _run_settings(args, grant)
         require_session_environment(settings, os.environ)
+        if swept is None:
+            require_llm_access(os.environ)
     except SessionBusy as exc:
         print(f"{PROG}: {exc}", file=sys.stderr)
         return EXIT_BUSY
@@ -726,18 +846,23 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{PROG}: cannot run a session, {exc}", file=sys.stderr)
         return EXIT_FAILED
     announce = partial(announce_session, launch_info_file=args.launch_info_file)
-    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format=LOG_FORMAT)
+    kb: _RecipeKbOverride = {"recipe_kb": _no_recipe_kb} if args.degraded_kb else {}
     try:
+        taken_up = swept if persisted is None else persisted.layout
+        if grant is None:
+            pinned = pin_local_image(settings.workload.framework, taken_up)
+            name_local_storage(os.environ, workspace_root(), taken_up)
         if swept is not None:
-            return conc_sweep(swept, settings, ready_session(settings.workload, load_peers), announce=announce)
+            ready = ready_session(settings.workload, load_peers, recipe_kb=_swept_recipe_kb)
+            return conc_sweep(swept, settings, ready, announce=announce)
         if persisted is not None:
-            ready = ready_session(settings.workload, load_peers)
+            ready = ready_session(settings.workload, load_peers, **kb)
             if args.command == FINAL_ONLY_COMMAND:
                 return final_only(persisted, ready, announce=announce)
-            deadline = deadline_after_downtime(persisted.layout, Clock().now())
+            deadline = resume_deadline(persisted.layout, Clock().now(), args.extend_hours)
             require_specialist_reach(persisted.layout.branches)
             return resume(persisted, ready, deadline, None, announce)
-        return _start(settings, grant, announce)
+        return _start(settings, grant, announce, pinned, kb)
     except (EnvironmentIncomplete, PeersUnavailable, CacheBuildError, ToolboxInputsError) as exc:
         print(f"{PROG}: cannot run a session, {exc}", file=sys.stderr)
         return EXIT_FAILED

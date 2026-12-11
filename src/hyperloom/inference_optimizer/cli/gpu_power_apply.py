@@ -260,7 +260,7 @@ def _recover_orphans(lease: PowerSettingsLease) -> list[int]:
     return sorted(live)
 
 
-def apply_declared_gpu_power_settings(declared: DeclaredPowerSettings, *, nodes: int, owner: str) -> dict[str, Any]:
+def apply_declared_gpu_power_settings(declared: DeclaredPowerSettings, *, owner: str) -> dict[str, Any]:
     """Set the declared cap / perf level on the session's masked cards, recording the originals first; the record.
 
     The restore is handed to the session's guard before the first set.
@@ -275,8 +275,6 @@ def apply_declared_gpu_power_settings(declared: DeclaredPowerSettings, *, nodes:
     """
     if not any(value for value in declared.as_row().values()):
         raise GpuPowerSettingsError("--apply-gpu-power-settings needs --gpu-power-cap-w and/or --gpu-perf-level")
-    if nodes >= 2:
-        raise GpuPowerSettingsError("--apply-gpu-power-settings cannot set the cards of a multi-node session")
     cap = declared.power_cap_w
     if cap is not None and not float(cap).is_integer():
         raise GpuPowerSettingsError(f"--apply-gpu-power-settings sets a whole number of watts; {cap:g} W was declared")
@@ -473,7 +471,7 @@ def warn_about_orphaned_cards() -> None:
         print(f"WARNING: {warning}.", file=sys.stderr)
 
 
-def apply_for_session(declared: DeclaredPowerSettings, *, nodes: int, owner: str) -> dict[str, Any]:
+def apply_for_session(declared: DeclaredPowerSettings, *, owner: str) -> dict[str, Any]:
     """Apply the declared settings, their restore held by the session's guard; the ``applied`` record to archive.
 
     Raises:
@@ -487,6 +485,6 @@ def apply_for_session(declared: DeclaredPowerSettings, *, nodes: int, owner: str
             "--apply-gpu-power-settings needs root, as amd-smi set does: relaunch as root, or drop the flag and set "
             "the cards with amd-smi set before launch"
         )
-    record = apply_declared_gpu_power_settings(declared, nodes=nodes, owner=owner)
+    record = apply_declared_gpu_power_settings(declared, owner=owner)
     print(f"GPU power settings applied to GPU(s) {', '.join(map(str, record['gpus']))}; restored at exit.")
     return record

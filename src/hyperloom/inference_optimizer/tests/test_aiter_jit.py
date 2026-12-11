@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Tests for the shared aiter JIT lock-cleanup helpers (``_aiter_jit``)."""
+"""Tests for the shared aiter JIT lock-cleanup helpers (``aiter_jit``)."""
 
 import os
 import time
@@ -15,9 +15,8 @@ try:
 except ModuleNotFoundError:  # optional runtime dependency
     psutil = None
 
-from hyperloom.orchestrator.actions.executors import _aiter_jit
+from hyperloom.rounds import aiter_jit
 from hyperloom.orchestrator.actions.executors import baseline
-from hyperloom.orchestrator.actions.executors.benchmark_run.records import BenchmarkAttempt
 from hyperloom.orchestrator.kernel import _integrate_rebaseline as integrate_rebaseline
 
 
@@ -78,7 +77,7 @@ def test_any_live_compiler_true_on_name_match(monkeypatch):
             _FakeProc(name="hipcc"),
         ],
     )
-    assert _aiter_jit._any_live_compiler() is True
+    assert aiter_jit._any_live_compiler() is True
 
 
 @requires_psutil
@@ -90,7 +89,7 @@ def test_any_live_compiler_false_when_no_compiler(monkeypatch):
             _FakeProc(name="python", cmdline=["python", "serve.py"]),
         ],
     )
-    assert _aiter_jit._any_live_compiler() is False
+    assert aiter_jit._any_live_compiler() is False
 
 
 @requires_psutil
@@ -102,7 +101,7 @@ def test_any_live_compiler_matches_cmdline_when_name_is_wrapper(monkeypatch):
             _FakeProc(name="perl", cmdline=["/opt/rocm/bin/hipcc", "-c", "x.cu"]),
         ],
     )
-    assert _aiter_jit._any_live_compiler() is True
+    assert aiter_jit._any_live_compiler() is True
 
 
 @requires_psutil
@@ -111,7 +110,7 @@ def test_any_live_compiler_none_on_enumeration_error(monkeypatch):
         raise psutil.Error("boom")
 
     monkeypatch.setattr(psutil, "process_iter", _boom)
-    assert _aiter_jit._any_live_compiler() is None
+    assert aiter_jit._any_live_compiler() is None
 
 
 @requires_psutil
@@ -122,7 +121,7 @@ def test_any_live_compiler_skips_dead_procs(monkeypatch):
             raise psutil.NoSuchProcess(pid=1)
 
     _patch_process_iter(monkeypatch, [_RaisingProc(), _FakeProc(name="ninja")])
-    assert _aiter_jit._any_live_compiler() is True
+    assert aiter_jit._any_live_compiler() is True
 
 
 @requires_psutil
@@ -158,7 +157,7 @@ def test_sweep_distinguishes_zombies_from_unreadable_live_processes(monkeypatch,
 
     monkeypatch.setattr(psutil, "process_iter", process_iter)
     layout = _make_aiter_tree(tmp_path)
-    stats = _aiter_jit.sweep_stale_aiter_locks_if_dead(aiter_jit_dir=tmp_path)
+    stats = aiter_jit.sweep_stale_aiter_locks_if_dead(aiter_jit_dir=tmp_path)
 
     if process_state == "zombie":
         assert stats["compiler_alive"] is False
@@ -178,8 +177,8 @@ def test_sweep_distinguishes_zombies_from_unreadable_live_processes(monkeypatch,
 # sweep_stale_aiter_locks_if_dead
 def test_sweep_skips_when_compiler_alive(monkeypatch, tmp_path):
     layout = _make_aiter_tree(tmp_path)
-    monkeypatch.setattr(_aiter_jit, "_any_live_compiler", lambda *_args: True)
-    stats = _aiter_jit.sweep_stale_aiter_locks_if_dead(aiter_jit_dir=tmp_path)
+    monkeypatch.setattr(aiter_jit, "_any_live_compiler", lambda *_args: True)
+    stats = aiter_jit.sweep_stale_aiter_locks_if_dead(aiter_jit_dir=tmp_path)
     assert stats["skipped_live"] is True
     assert stats["deleted"] == 0
     assert layout["stale_lock"].exists()
@@ -188,8 +187,8 @@ def test_sweep_skips_when_compiler_alive(monkeypatch, tmp_path):
 
 def test_sweep_deletes_stale_locks_when_dead(monkeypatch, tmp_path):
     layout = _make_aiter_tree(tmp_path)
-    monkeypatch.setattr(_aiter_jit, "_any_live_compiler", lambda *_args: False)
-    stats = _aiter_jit.sweep_stale_aiter_locks_if_dead(aiter_jit_dir=tmp_path)
+    monkeypatch.setattr(aiter_jit, "_any_live_compiler", lambda *_args: False)
+    stats = aiter_jit.sweep_stale_aiter_locks_if_dead(aiter_jit_dir=tmp_path)
     assert stats["compiler_alive"] is False
     assert stats["deleted"] == 2
     assert stats["skipped_fresh"] == 1
@@ -201,8 +200,8 @@ def test_sweep_deletes_stale_locks_when_dead(monkeypatch, tmp_path):
 
 def test_sweep_unknown_liveness_preserves_all_locks(monkeypatch, tmp_path):
     layout = _make_aiter_tree(tmp_path)
-    monkeypatch.setattr(_aiter_jit, "_any_live_compiler", lambda *_args: None)
-    stats = _aiter_jit.sweep_stale_aiter_locks_if_dead(aiter_jit_dir=tmp_path)
+    monkeypatch.setattr(aiter_jit, "_any_live_compiler", lambda *_args: None)
+    stats = aiter_jit.sweep_stale_aiter_locks_if_dead(aiter_jit_dir=tmp_path)
     assert stats["compiler_alive"] is None
     assert stats["deleted"] == 0
     assert stats["scanned"] == 0
@@ -214,8 +213,8 @@ def test_sweep_unknown_liveness_preserves_all_locks(monkeypatch, tmp_path):
 async def test_integrate_does_not_retry_when_compiler_probe_is_unknown(monkeypatch, tmp_path):
 
     layout = _make_aiter_tree(tmp_path / "jit")
-    monkeypatch.setattr(_aiter_jit, "_resolve_lock_sweep_dirs", lambda *_args: [tmp_path / "jit"])
-    monkeypatch.setattr(_aiter_jit, "_any_live_compiler", lambda *_args: None)
+    monkeypatch.setattr(aiter_jit, "_resolve_lock_sweep_dirs", lambda *_args: [tmp_path / "jit"])
+    monkeypatch.setattr(aiter_jit, "_any_live_compiler", lambda *_args: None)
     (tmp_path / "server.log").write_text(
         f"[aiter] waiting for baton release at {layout['stale_lock']}\n",
         encoding="utf-8",
@@ -240,49 +239,7 @@ def test_benchmark_timeout_does_not_probe_or_expand_for_jit(monkeypatch):
     def unexpected_probe():
         pytest.fail("benchmark timeout resolution must not probe the JIT cache")
 
-    monkeypatch.setattr(_aiter_jit, "probe_aiter_jit_cache", unexpected_probe)
+    monkeypatch.setattr(aiter_jit, "probe_aiter_jit_cache", unexpected_probe)
     monkeypatch.setenv("INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC", "7800")
     exe = baseline.BaselineExecutor()
     assert exe._resolve_timeout({}) == 7800
-
-
-@pytest.fixture
-def baseline_launch(monkeypatch, tmp_path):
-    from hyperloom.orchestrator.actions.executors.serving import _multi_node_server_lifecycle
-    from hyperloom.orchestrator.actions.executors.profile import ProfileExecutor
-
-    config = tmp_path / "baseline.yaml"
-    config.write_text("benchmark:\n  framework: sglang\n", encoding="utf-8")
-    jit_dir = tmp_path / "jit"
-    jit_dir.mkdir()
-    monkeypatch.setattr(_aiter_jit, "_resolve_lock_sweep_dirs", lambda *_args: [jit_dir])
-    monkeypatch.setattr(baseline, "build_benchmark_command", lambda **kwargs: ["fake-benchmark"])
-
-    async def no_restart(_server, **kwargs):
-        return None
-
-    monkeypatch.setattr(_multi_node_server_lifecycle, "restart_server_for_round", no_restart)
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC", "7800")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_SILENCE_TIMEOUT_SEC", "600")
-    state = SimpleNamespace()
-    baseline_executor = baseline.BaselineExecutor(session_dir=tmp_path, shared_state=state)
-    profile_executor = ProfileExecutor(session_dir=tmp_path)
-    profile_executor.shared_state = state
-
-    async def launch(*, profile=False, ready=False, extra=None):
-        executor = profile_executor if profile else baseline_executor
-        return await executor._run_single_benchmark(
-            BenchmarkAttempt(
-                timeout_sec=123,
-                resolved_model="fixture-model",
-                materialized_config_path=config,
-                effective_extra_server_args="",
-                params={},
-                ctx=SimpleNamespace(extra=extra or {}),
-            ),
-            config_path=config,
-            output_dir=tmp_path / "round",
-            server_already_ready=ready,
-        )
-
-    return launch, jit_dir

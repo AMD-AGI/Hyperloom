@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 
 from hyperloom.inference_optimizer import roofline_snapshot as rs
-from hyperloom.inference_optimizer.roofline_ceiling import RooflineBreakdown
+from hyperloom.roofline.roofline_ceiling import RooflineBreakdown
 
 
 _WORKLOAD = {
@@ -54,8 +54,7 @@ def test_build_roofline_snapshot_reports_ceiling_overshoot():
     assert snap["roofline_ceiling_exceeded"] is True
 
 
-def test_direction_saturation_threshold(monkeypatch):
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_SATURATION_WITHIN_PCT", raising=False)
+def test_direction_saturation_threshold():
     snap = {
         "compute_pct": 80.0,
         "idle_pct": 1.0,
@@ -70,8 +69,7 @@ def test_direction_saturation_threshold(monkeypatch):
     assert out["domain_hint"]["domain"] == "kernel_switch_specialist"
 
 
-def test_direction_saturation_missing_within_not_saturated(monkeypatch):
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_SATURATION_WITHIN_PCT", "90")
+def test_direction_saturation_missing_within_not_saturated():
     out = rs.direction_saturation({"comm_pct": 99.0})
     assert out["direction"] == "comm"
     assert out["saturated"] is False

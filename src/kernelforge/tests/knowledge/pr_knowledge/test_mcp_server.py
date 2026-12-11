@@ -485,7 +485,7 @@ def test_serve_maps_tool_failures_to_jsonrpc_errors(monkeypatch, capsys):
     monkeypatch.setenv("PR_KB_REPO", "ROCm/aiter")
 
     def exploding_client():
-        raise ValueError("invalid PR_KB_TOP_K")
+        raise ValueError("invalid PR KB configuration")
 
     monkeypatch.setattr(server, "_client", exploding_client)
     _feed_stdin(
@@ -507,7 +507,7 @@ def test_serve_maps_tool_failures_to_jsonrpc_errors(monkeypatch, capsys):
 
     reply = json.loads(capsys.readouterr().out.strip())
     assert reply["error"]["code"] == -32603
-    assert "invalid PR_KB_TOP_K" in reply["error"]["message"]
+    assert "invalid PR KB configuration" in reply["error"]["message"]
 
 
 def test_main_runs_the_serve_loop(monkeypatch):

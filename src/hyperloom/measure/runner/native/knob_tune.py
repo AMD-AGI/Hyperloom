@@ -28,10 +28,10 @@ from collections.abc import Iterator, Mapping
 from functools import partial
 from pathlib import Path
 
-from hyperloom.common.env_safety import is_secret_shaped_env_name
+from hyperloom_common.child_env import without_credentials
 from hyperloom.common.outside_facts.kernel_knob import KnobSpecError
-from hyperloom.common.visible_devices import HIP_LEVEL_VARS
-from hyperloom.inference_optimizer.session.paths import session_dir
+from hyperloom_common.visible_devices import HIP_LEVEL_VARS
+from hyperloom.common.workspace import session_dir
 from hyperloom.measure.runner.native.backend_ops import check_cases, time_cases
 from hyperloom.measure.runner.native.knob_sweep import (
     DEFAULT_COPIES,
@@ -42,7 +42,7 @@ from hyperloom.measure.runner.native.knob_sweep import (
     plan_sweep,
     run_sweep,
 )
-from hyperloom.inference_optimizer.native_builds import NativeBuildsRefused
+from hyperloom.frameworks.native_builds import NativeBuildsRefused
 from hyperloom.measure.runner.native.session_builds import SessionNativeBuilds, tune_native_builds
 
 __all__ = ["main"]
@@ -95,11 +95,7 @@ def _held(lock: Path | None, env: Mapping[str, str]) -> Iterator[Mapping[str, st
 
 
 def _bench_env() -> dict[str, str]:
-    return {
-        name: value
-        for name, value in os.environ.items()
-        if name not in HIP_LEVEL_VARS and not is_secret_shaped_env_name(name)
-    }
+    return without_credentials({name: value for name, value in os.environ.items() if name not in HIP_LEVEL_VARS})
 
 
 def _refuse_arch(plan: SweepPlan, builds: SessionNativeBuilds) -> None:

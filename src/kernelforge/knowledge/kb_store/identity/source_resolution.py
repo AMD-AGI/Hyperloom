@@ -89,28 +89,6 @@ def _read_text_safe(
         return ""
 
 
-def find_defining_source(
-    operation: str,
-    anchor_path: str,
-    anchor_source: str,
-    source_files: list[str] | None,
-    *,
-    source_contents: dict[str, str] | None = None,
-) -> str:
-    """Return the source text that defines an operation."""
-    if not operation:
-        return anchor_source or ""
-    definition_pattern = re.compile(r"\bdef\s+" + re.escape(operation) + r"\b")
-    global_pattern = re.compile(r"__global__[^\n]*\b" + re.escape(operation) + r"\b")
-    if definition_pattern.search(anchor_source or "") or global_pattern.search(anchor_source or ""):
-        return anchor_source or ""
-    for source_file in source_files or []:
-        text = _read_text_safe(source_file, source_contents)
-        if text and (definition_pattern.search(text) or global_pattern.search(text)):
-            return text
-    return anchor_source or ""
-
-
 def find_defining_path(
     operation: str,
     anchor_path: str,
@@ -164,7 +142,6 @@ __all__ = [
     "detect_backend_language",
     "detect_framework",
     "find_defining_path",
-    "find_defining_source",
     "infer_source_owner_framework",
     "resolve_operation",
 ]

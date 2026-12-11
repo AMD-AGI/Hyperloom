@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors.grid._grid_base import GridVariant
+from hyperloom.rounds.grid.grid_base import GridVariant
 from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import (
     apply_aiter_moe_pin_filter,
 )

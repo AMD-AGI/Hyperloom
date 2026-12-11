@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
-import os
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -26,11 +25,13 @@ from hyperloom.orchestrator.actions.executors.baseline import (
     BaselineExecutor,
     BenchmarkRunExecutor,
 )
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
-    default_baseline_config,
-    materialize_benchmark_config,
+from hyperloom.rounds.workload.workload_envs import (
     BenchmarkTarget,
+    default_baseline_config,
     LaunchLayer,
+    materialize_benchmark_config,
+    MaterializeOptions,
+    WorkloadShape,
 )
 from hyperloom.orchestrator.actions.executors.profile import (
     ProfileExecutor,
@@ -52,12 +53,13 @@ from hyperloom.orchestrator.loop.sub_agent_runner import (
     SubAgentRunner,
 )
 from hyperloom.inference_optimizer.session.manifest import build_manifest
-from hyperloom.inference_optimizer.session.paths import asset_root, make_session_dir
+from hyperloom.inference_optimizer.session.paths import make_session_dir
+from hyperloom.rounds.shipped_configs import SHIPPED_CONFIGS_DIR
 from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
 from hyperloom.orchestrator.kernel import _integrate_payload as integrate_payload
 
-_PROFILE_SGLANG_CONFIG = asset_root() / "assets" / "configs" / "profile_sglang.yaml"
-_PROFILE_VLLM_CONFIG = asset_root() / "assets" / "configs" / "profile_vllm.yaml"
+_PROFILE_SGLANG_CONFIG = SHIPPED_CONFIGS_DIR / "profile_sglang.yaml"
+_PROFILE_VLLM_CONFIG = SHIPPED_CONFIGS_DIR / "profile_vllm.yaml"
 
 
 # fixtures
@@ -85,7 +87,6 @@ def _backends_silent() -> dict[str, object]:
 
 def test_mi325x_session_records_the_real_gpu_type(tmp_path, monkeypatch):
     monkeypatch.setenv("FRAMEWORK", "sglang")
-    monkeypatch.setenv("TARGET_GPU_TYPE", "mi325x")
     args = cli_parser._build_parser().parse_args(
         ["optimize", "--model", "/models/Qwen3", "--max-hours", "1", "--gpu-type", "mi325x"]
     )
@@ -105,12 +106,10 @@ def test_mi325x_session_records_the_real_gpu_type(tmp_path, monkeypatch):
     assert manifest["gpu_card"] == dataclasses.asdict(MI325X_CARD)
     assert manifest["gfx_arch"] == "gfx942"
     assert state.gpu_type == "mi325x"
-    assert os.environ["TARGET_GPU_TYPE"] == "mi325x"
 
 
 def test_mi308x_session_records_the_real_gpu_type(tmp_path, monkeypatch):
     monkeypatch.setenv("FRAMEWORK", "sglang")
-    monkeypatch.setenv("TARGET_GPU_TYPE", "mi308x")
     args = cli_parser._build_parser().parse_args(
         ["optimize", "--model", "/models/Qwen3", "--max-hours", "1", "--gpu-type", "mi308x"]
     )
@@ -128,7 +127,6 @@ def test_mi308x_session_records_the_real_gpu_type(tmp_path, monkeypatch):
     # A label given without a readable card: the name is kept, and no facts are invented for it.
     assert (manifest["gpu_card"], manifest["gfx_arch"]) == (None, None)
     assert state.gpu_type == "mi308x"
-    assert os.environ["TARGET_GPU_TYPE"] == "mi308x"
 
 
 # ProfileExecutor
@@ -149,6 +147,7 @@ def test_materialize_config_injects_model_path(tmp_path):
         _PROFILE_SGLANG_CONFIG,
         tmp_path,
         target=BenchmarkTarget(model_path="/path/models/DeepSeek-R1-0528"),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     with out.open() as f:
         rendered = yaml.safe_load(f)
@@ -162,7 +161,9 @@ def test_materialize_config_leaves_model_alone_without_override(tmp_path, monkey
     # Clear ISL/OSL/MAX_MODEL_LEN env so they don't inject
     for k in ("ISL", "OSL", "MAX_MODEL_LEN", "PRECISION"):
         monkeypatch.delenv(k, raising=False)
-    out = materialize_benchmark_config(_PROFILE_SGLANG_CONFIG, tmp_path)
+    out = materialize_benchmark_config(
+        _PROFILE_SGLANG_CONFIG, tmp_path, options=MaterializeOptions(shape=WorkloadShape())
+    )
     with out.open() as f:
         rendered = yaml.safe_load(f)
     assert "Qwen" in rendered["benchmark"]["model"]
@@ -177,6 +178,7 @@ def test_materialize_config_injects_model_with_other_overrides(tmp_path):
         tmp_path,
         launch=LaunchLayer(extra_envs={"BENCH_FOO": "bar"}),
         target=BenchmarkTarget(model_path="/some/model"),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     with out.open() as f:
         rendered = yaml.safe_load(f)
@@ -193,6 +195,7 @@ def test_shipped_points_materialize_without_a_runner_label_or_script(tmp_path, m
             config_path,
             tmp_path / config_path.stem,
             target=BenchmarkTarget(gpu_type="r9700"),
+            options=MaterializeOptions(shape=WorkloadShape()),
         )
         rendered = yaml.safe_load(out.read_text())["benchmark"]
         assert "runner_type" not in rendered
@@ -208,68 +211,32 @@ def test_the_board_leaves_the_point_script_as_written(tmp_path, script):
     src_yaml.write_text(yaml.safe_dump({"benchmark": bench}))
     out_dir = tmp_path / "out"
     out_dir.mkdir()
-    out = materialize_benchmark_config(src_yaml, out_dir, target=BenchmarkTarget(gpu_type="mi325x"))
+    out = materialize_benchmark_config(
+        src_yaml, out_dir, target=BenchmarkTarget(gpu_type="mi325x"), options=MaterializeOptions(shape=WorkloadShape())
+    )
     rendered = yaml.safe_load(out.read_text())["benchmark"]
     assert "runner_type" not in rendered
     assert rendered.get("benchmark_script") == script
 
 
-# TP / CONC env must override yaml hardcode.
-def test_materialize_config_tp_env_overrides_yaml_hardcode(tmp_path, monkeypatch):
-    """TP env var must override yaml hardcode (was 1, becomes 8)."""
-    import yaml
-
-    monkeypatch.setenv("TP", "8")
-    monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
-    out = materialize_benchmark_config(_PROFILE_SGLANG_CONFIG, tmp_path)
-    rendered = yaml.safe_load(out.read_text())
-    envs = rendered["benchmark"]["envs"]
-    assert envs["TP"] == 8, f"TP not overridden: {envs.get('TP')}"
-
-
-def test_materialize_config_conc_env_overrides_yaml_hardcode(tmp_path, monkeypatch):
-    """CONC env var must override yaml hardcode."""
-    import yaml
-
-    monkeypatch.setenv("CONC", "64")
-    out = materialize_benchmark_config(_PROFILE_SGLANG_CONFIG, tmp_path)
-    rendered = yaml.safe_load(out.read_text())
-    envs = rendered["benchmark"]["envs"]
-    assert envs["CONC"] == 64, f"CONC not overridden: {envs.get('CONC')}"
-
-
-def test_materialize_config_rocr_visible_devices_auto_expands_when_tp_overridden(
+def test_materialize_config_rocr_visible_devices_auto_expands_to_the_points_tp(
     tmp_path,
     monkeypatch,
 ):
-    """When TP=8 is set via env but ROCR_VISIBLE_DEVICES isn't explicit, expand the GPU list to 0..TP-1 so vllm/sglang
-    sees enough devices.
+    """When the point runs at TP=8 and ROCR_VISIBLE_DEVICES isn't explicit, expand the GPU list to 0..TP-1 so
+    vllm/sglang sees enough devices.
     """
     import yaml
 
-    monkeypatch.setenv("TP", "8")
     monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
-    out = materialize_benchmark_config(_PROFILE_SGLANG_CONFIG, tmp_path)
+    out = materialize_benchmark_config(
+        _PROFILE_SGLANG_CONFIG, tmp_path, options=MaterializeOptions(shape=WorkloadShape())
+    )
     rendered = yaml.safe_load(out.read_text())
     envs = rendered["benchmark"]["envs"]
     assert envs["ROCR_VISIBLE_DEVICES"] == "0,1,2,3,4,5,6,7", (
         f"ROCR_VISIBLE_DEVICES not auto-expanded: {envs.get('ROCR_VISIBLE_DEVICES')}"
     )
-
-
-def test_materialize_config_rocr_visible_devices_explicit_env_wins_when_enough(
-    tmp_path,
-    monkeypatch,
-):
-    """Explicit ROCR_VISIBLE_DEVICES wins when it has at least TP devices."""
-    import yaml
-
-    monkeypatch.setenv("TP", "4")
-    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "4,5,6,7")
-    out = materialize_benchmark_config(_PROFILE_SGLANG_CONFIG, tmp_path)
-    rendered = yaml.safe_load(out.read_text())
-    envs = rendered["benchmark"]["envs"]
-    assert envs["ROCR_VISIBLE_DEVICES"] == "4,5,6,7"
 
 
 def test_materialize_config_rocr_visible_devices_stays_on_session_cards_when_under_tp(
@@ -279,9 +246,10 @@ def test_materialize_config_rocr_visible_devices_stays_on_session_cards_when_und
     """A process mask narrower than TP is not widened onto cards outside it."""
     import yaml
 
-    monkeypatch.setenv("TP", "8")
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "4,5,6,7")
-    out = materialize_benchmark_config(_PROFILE_SGLANG_CONFIG, tmp_path)
+    out = materialize_benchmark_config(
+        _PROFILE_SGLANG_CONFIG, tmp_path, options=MaterializeOptions(shape=WorkloadShape())
+    )
     rendered = yaml.safe_load(out.read_text())
     envs = rendered["benchmark"]["envs"]
     assert envs["ROCR_VISIBLE_DEVICES"] == "4,5,6,7"
@@ -311,7 +279,7 @@ def test_materialize_config_rocr_unchanged_when_tp1(tmp_path, monkeypatch):
     )
     for k in ("TP", "ROCR_VISIBLE_DEVICES"):
         monkeypatch.delenv(k, raising=False)
-    out = materialize_benchmark_config(src_yaml, tmp_path)
+    out = materialize_benchmark_config(src_yaml, tmp_path, options=MaterializeOptions(shape=WorkloadShape()))
     rendered = yaml.safe_load(out.read_text())
     envs = rendered["benchmark"]["envs"]
     # yaml default is "1" — should be preserved as-is when TP not overridden upward
@@ -362,7 +330,7 @@ def test_materialize_profile_window_vllm_skill_formula_default_R(
 
     _clear_workload_env(monkeypatch)
     src = _profile_yaml(tmp_path, "vllm", {"CONC": 32, "ISL": 256, "OSL": 1024})
-    out = materialize_benchmark_config(src, tmp_path)
+    out = materialize_benchmark_config(src, tmp_path, options=MaterializeOptions(shape=WorkloadShape()))
     rendered = yaml.safe_load(out.read_text())
     extra = rendered["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
     assert "--profiler-config.delay_iterations 6080" in extra, extra
@@ -395,7 +363,7 @@ def test_materialize_profile_does_not_duplicate_an_explicit_profiler_flag(
             ),
         },
     )
-    out = materialize_benchmark_config(src, tmp_path)
+    out = materialize_benchmark_config(src, tmp_path, options=MaterializeOptions(shape=WorkloadShape()))
     extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
     assert extra.count("--profiler-config.profiler") == 1, extra
     assert extra.count("--profiler-config.torch_profiler_dir") == 1, extra
@@ -406,21 +374,20 @@ def test_materialize_profile_window_vllm_skill_formula_explicit_R(
     tmp_path,
     monkeypatch,
 ):
-    """vLLM: explicit R=0.5 must shrink delay (warmup: 3*OSL*(R+1) term)."""
+    """vLLM: a pinned R=0.5 must shrink delay (warmup: 3*OSL*(R+1) term)."""
     import yaml
 
     _clear_workload_env(monkeypatch)
-    monkeypatch.setenv("RANDOM_RANGE_RATIO", "0.5")
+    monkeypatch.setenv("INFERENCE_OPTIMIZER_EXTRA_ENV", json.dumps({"RANDOM_RANGE_RATIO": "0.5"}))
     src = _profile_yaml(tmp_path, "vllm", {"CONC": 32, "ISL": 256, "OSL": 1024})
-    out = materialize_benchmark_config(src, tmp_path)
+    out = materialize_benchmark_config(src, tmp_path, options=MaterializeOptions(shape=WorkloadShape()))
     rendered = yaml.safe_load(out.read_text())
     envs = rendered["benchmark"]["envs"]
     # R=0.5: max capped at 128; delay = 1024 * 1.5 * 3 - 128/2 = 4608 - 64 = 4544.
     extra = envs["EXTRA_VLLM_ARGS"]
     assert "--profiler-config.delay_iterations 4544" in extra, extra
     assert "--profiler-config.max_iterations 128" in extra, extra
-    # And R must round-trip into the YAML as a float, not stringified-int.
-    assert envs["RANDOM_RANGE_RATIO"] == 0.5
+    assert float(envs["RANDOM_RANGE_RATIO"]) == 0.5
 
 
 def test_materialize_profile_bounds_survive_a_replacing_candidate(
@@ -450,6 +417,7 @@ def test_materialize_profile_bounds_survive_a_replacing_candidate(
         src,
         tmp_path,
         launch=LaunchLayer(extra_server_args=candidate, args_mode="replace"),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
     assert "--profiler-config.delay_iterations 6080" in extra, extra
@@ -477,6 +445,7 @@ def test_materialize_profile_bounds_survive_an_extra_envs_override(
         src,
         tmp_path,
         launch=LaunchLayer(extra_envs={"EXTRA_VLLM_ARGS": "--quantization fp8"}),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
     assert "--profiler-config.delay_iterations 6080" in extra, extra
@@ -502,7 +471,7 @@ def test_materialize_profile_states_ignore_frontend_exactly_once(
             "EXTRA_VLLM_ARGS": "--profiler-config.ignore_frontend True",
         },
     )
-    out = materialize_benchmark_config(src, tmp_path)
+    out = materialize_benchmark_config(src, tmp_path, options=MaterializeOptions(shape=WorkloadShape()))
     extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
     assert extra.count("--profiler-config.ignore_frontend True") == 1, extra
 
@@ -516,7 +485,7 @@ def test_materialize_profile_adds_ignore_frontend_when_yaml_omits_it(
 
     _clear_workload_env(monkeypatch)
     src = _profile_yaml(tmp_path, "vllm", {"CONC": 32, "ISL": 256, "OSL": 1024})
-    out = materialize_benchmark_config(src, tmp_path)
+    out = materialize_benchmark_config(src, tmp_path, options=MaterializeOptions(shape=WorkloadShape()))
     extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
     assert "--profiler-config.ignore_frontend True" in extra, extra
 
@@ -539,7 +508,7 @@ def test_materialize_profile_cap_wins_over_a_max_iterations_pinned_in_the_yaml(
             "EXTRA_VLLM_ARGS": "--profiler-config.max_iterations 100000",
         },
     )
-    out = materialize_benchmark_config(src, tmp_path)
+    out = materialize_benchmark_config(src, tmp_path, options=MaterializeOptions(shape=WorkloadShape()))
     extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
     assert "--profiler-config.max_iterations 128" in extra, extra
     # Last occurrence wins in vLLM's argparse, so the injected cap must come after.
@@ -564,7 +533,7 @@ def test_materialize_profile_shapes_flag_wins_over_a_stale_yaml_value(
             "EXTRA_VLLM_ARGS": "--profiler-config.torch_profiler_record_shapes False",
         },
     )
-    out = materialize_benchmark_config(src, tmp_path)
+    out = materialize_benchmark_config(src, tmp_path, options=MaterializeOptions(shape=WorkloadShape()))
     extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
     assert "--profiler-config.torch_profiler_record_shapes True" in extra, extra
     assert extra.rindex("torch_profiler_record_shapes True") > extra.rindex("torch_profiler_record_shapes False"), extra
@@ -590,7 +559,7 @@ def test_materialize_profile_annotation_flag_wins_over_a_stale_yaml_value(
             "EXTRA_VLLM_ARGS": "--profiler-config.detailed_trace_annotation False",
         },
     )
-    out = materialize_benchmark_config(src, tmp_path)
+    out = materialize_benchmark_config(src, tmp_path, options=MaterializeOptions(shape=WorkloadShape()))
     extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
     assert "--profiler-config.detailed_trace_annotation True" in extra, extra
     assert extra.rindex("detailed_trace_annotation True") > extra.rindex("detailed_trace_annotation False"), extra
@@ -611,6 +580,7 @@ def test_materialize_profile_restore_rejects_a_zero_max_iterations(
         src,
         tmp_path,
         launch=LaunchLayer(extra_server_args="--profiler-config.max_iterations 0", args_mode="replace"),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
     assert "--profiler-config.max_iterations 128" in extra, extra
@@ -631,6 +601,7 @@ def test_materialize_profile_restore_rejects_a_max_iterations_above_the_cap(
         src,
         tmp_path,
         launch=LaunchLayer(extra_server_args="--profiler-config.max_iterations 100000", args_mode="replace"),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
     assert extra.rindex("max_iterations 128") > extra.rindex("max_iterations 100000"), extra
@@ -651,6 +622,7 @@ def test_materialize_profile_restore_rejects_ignore_frontend_false(
         src,
         tmp_path,
         launch=LaunchLayer(extra_server_args="--profiler-config.ignore_frontend False", args_mode="replace"),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
     assert "--profiler-config.ignore_frontend True" in extra, extra
@@ -674,6 +646,7 @@ def test_materialize_profile_disables_the_summary_table_even_when_a_candidate_re
         launch=LaunchLayer(
             extra_server_args="--profiler-config.torch_profiler_dump_cuda_time_total True", args_mode="replace"
         ),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
     flag = "--profiler-config.torch_profiler_dump_cuda_time_total"
@@ -708,6 +681,7 @@ def test_materialize_profile_restore_accepts_a_bound_that_already_holds(
                 ),
             }
         ),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
     assert extra.count("--profiler-config.max_iterations") == 1, extra
@@ -734,6 +708,7 @@ def test_materialize_profile_bounds_outlive_remove_args(
             args_mode="replace",
             remove_args=["--profiler-config.max_iterations"],
         ),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
     assert "--profiler-config.max_iterations 128" in extra, extra
@@ -753,6 +728,7 @@ def test_materialize_profile_restores_max_iterations_even_when_delay_survives(
         src,
         tmp_path,
         launch=LaunchLayer(extra_server_args="--profiler-config.delay_iterations 0", args_mode="replace"),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
     assert "--profiler-config.max_iterations 128" in extra, extra
@@ -780,6 +756,7 @@ def test_materialize_profile_restore_does_not_duplicate_surviving_flags(
                 "EXTRA_VLLM_ARGS": "--profiler-config.ignore_frontend True --quantization fp8",
             }
         ),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
     assert extra.count("--profiler-config.ignore_frontend True") == 1, extra
@@ -796,7 +773,7 @@ def test_materialize_profile_window_sglang_skill_formula(
 
     _clear_workload_env(monkeypatch)
     src = _profile_yaml(tmp_path, "sglang", {"CONC": 32, "ISL": 256, "OSL": 1024})
-    out = materialize_benchmark_config(src, tmp_path)
+    out = materialize_benchmark_config(src, tmp_path, options=MaterializeOptions(shape=WorkloadShape()))
     rendered = yaml.safe_load(out.read_text())
     body = json.loads(rendered["benchmark"]["envs"]["PROFILE_EXTRA_BODY"])
     # max capped at 128; delay = 1024 * 2 * 3 - 128/2 = 6080.
@@ -814,7 +791,7 @@ def test_materialize_persists_inferencex_path(
     _clear_workload_env(monkeypatch)
     monkeypatch.setenv("INFERENCEX_PATH", "/path/InferenceX")
     src = _profile_yaml(tmp_path, "sglang", {"CONC": 32, "ISL": 256, "OSL": 1024})
-    out = materialize_benchmark_config(src, tmp_path)
+    out = materialize_benchmark_config(src, tmp_path, options=MaterializeOptions(shape=WorkloadShape()))
     rendered = yaml.safe_load(out.read_text())
     assert rendered["benchmark"]["inferencex_path"] == "/path/InferenceX"
 
@@ -828,7 +805,7 @@ def test_materialize_profile_window_clamps_to_skill_floor(
 
     _clear_workload_env(monkeypatch)
     src = _profile_yaml(tmp_path, "vllm", {"CONC": 64, "ISL": 256, "OSL": 256})
-    out = materialize_benchmark_config(src, tmp_path)
+    out = materialize_benchmark_config(src, tmp_path, options=MaterializeOptions(shape=WorkloadShape()))
     rendered = yaml.safe_load(out.read_text())
     extra = rendered["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
     assert "--profiler-config.max_iterations 128" in extra, extra
@@ -844,7 +821,7 @@ def test_materialize_profile_num_prompts_covers_steady_state_window(
 
     _clear_workload_env(monkeypatch)
     src = _profile_yaml(tmp_path, "vllm", {"CONC": 32, "ISL": 256, "OSL": 1024})
-    out = materialize_benchmark_config(src, tmp_path)
+    out = materialize_benchmark_config(src, tmp_path, options=MaterializeOptions(shape=WorkloadShape()))
     envs = yaml.safe_load(out.read_text())["benchmark"]["envs"]
     # delay=6080, max=128 → required=6208; floor(6208*32/1024)=194; *2 = 388.
     assert envs["NUM_PROMPTS"] == 388, envs.get("NUM_PROMPTS")
@@ -859,7 +836,7 @@ def test_materialize_profile_num_prompts_floors_at_conc_for_tiny_osl(
 
     _clear_workload_env(monkeypatch)
     src = _profile_yaml(tmp_path, "vllm", {"CONC": 32, "ISL": 64, "OSL": 64})
-    out = materialize_benchmark_config(src, tmp_path)
+    out = materialize_benchmark_config(src, tmp_path, options=MaterializeOptions(shape=WorkloadShape()))
     envs = yaml.safe_load(out.read_text())["benchmark"]["envs"]
     # max=128, delay=64*2*3-64=320, required=448; 448*32/64=224; *2=448.
     assert envs["NUM_PROMPTS"] == 448, envs.get("NUM_PROMPTS")
@@ -879,7 +856,7 @@ def test_materialize_profile_force_overrides_user_num_prompts(
         # Caller deliberately under-sizes to trip the regression.
         {"CONC": 32, "ISL": 256, "OSL": 1024, "NUM_PROMPTS": 32},
     )
-    out = materialize_benchmark_config(src, tmp_path)
+    out = materialize_benchmark_config(src, tmp_path, options=MaterializeOptions(shape=WorkloadShape()))
     envs = yaml.safe_load(out.read_text())["benchmark"]["envs"]
     # Hyperloom-computed 388 must win over the caller's 32.
     assert envs["NUM_PROMPTS"] == 388, envs.get("NUM_PROMPTS")
@@ -906,7 +883,7 @@ def test_materialize_non_profile_keeps_legacy_seq_cost_factor(
             }
         )
     )
-    out = materialize_benchmark_config(src, tmp_path)
+    out = materialize_benchmark_config(src, tmp_path, options=MaterializeOptions(shape=WorkloadShape()))
     envs = yaml.safe_load(out.read_text())["benchmark"]["envs"]
     # seq_cost=1280 → factor=5 → CONC*5 = 160 (legacy baseline path).
     assert envs["NUM_PROMPTS"] == 160, envs.get("NUM_PROMPTS")
@@ -968,7 +945,12 @@ def test_materialize_profile_sglang_drops_graph_capture_flag_when_eager(
         "sglang",
         {"CONC": 32, "ISL": 256, "OSL": 1024, "EXTRA_SGLANG_ARGS": "--enable-profile-cuda-graph"},
     )
-    out = materialize_benchmark_config(src, tmp_path, launch=LaunchLayer(extra_server_args="--disable-cuda-graph"))
+    out = materialize_benchmark_config(
+        src,
+        tmp_path,
+        launch=LaunchLayer(extra_server_args="--disable-cuda-graph"),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
     extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_SGLANG_ARGS"]
     assert "--disable-cuda-graph" in extra.split(), extra
     assert "--enable-profile-cuda-graph" not in extra.split(), extra
@@ -990,6 +972,7 @@ def test_materialize_profile_sglang_drops_graph_capture_flag_when_both_graphs_ar
         src,
         tmp_path,
         launch=LaunchLayer(extra_server_args="--disable-decode-cuda-graph --disable-prefill-cuda-graph"),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_SGLANG_ARGS"]
     assert "--enable-profile-cuda-graph" not in extra.split(), extra
@@ -1011,6 +994,7 @@ def test_materialize_profile_sglang_keeps_graph_capture_flag_with_one_graph_disa
         src,
         tmp_path,
         launch=LaunchLayer(extra_server_args="--disable-prefill-cuda-graph"),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_SGLANG_ARGS"]
     assert "--enable-profile-cuda-graph" in extra.split(), extra
@@ -1029,7 +1013,7 @@ def test_materialize_profile_sglang_keeps_graph_capture_flag_without_eager(
         "sglang",
         {"CONC": 32, "ISL": 256, "OSL": 1024, "EXTRA_SGLANG_ARGS": "--enable-profile-cuda-graph"},
     )
-    out = materialize_benchmark_config(src, tmp_path)
+    out = materialize_benchmark_config(src, tmp_path, options=MaterializeOptions(shape=WorkloadShape()))
     extra = yaml.safe_load(out.read_text())["benchmark"]["envs"]["EXTRA_SGLANG_ARGS"]
     assert "--enable-profile-cuda-graph" in extra.split(), extra
 
@@ -1065,16 +1049,9 @@ def test_profile_server_args_sanitizer_degrades_on_unbalanced_quote():
     assert "--bar" in result
 
 
-def test_atom_disables_cuda_graphs_with_its_own_flag():
-    """atom's argparse knows ``--enforce-eager``, not sglang's ``--disable-cuda-graph``."""
-    from hyperloom.orchestrator.actions.executors.benchmark_run.bringup import _with_cuda_graph_disabled
-
-    assert _with_cuda_graph_disabled("--trust-remote-code", "atom") == "--trust-remote-code --enforce-eager"
-
-
 def test_server_args_env_name_atom():
     """atom maps to EXTRA_ATOM_ARGS (the atom branch sits before vllm to avoid substring collisions)."""
-    from hyperloom.inference_optimizer.framework_registry import server_args_env_name
+    from hyperloom.frameworks.framework_registry import server_args_env_name
 
     assert server_args_env_name("atom") == "EXTRA_ATOM_ARGS"
     assert server_args_env_name("ATOM") == "EXTRA_ATOM_ARGS"
@@ -1092,7 +1069,7 @@ def test_materialize_config_atom_profile_skips_profiler_flags(
     monkeypatch.setenv("FRAMEWORK", "atom")
     monkeypatch.setenv("PROFILE", "1")
     src = default_baseline_config()  # baseline_atom.yaml
-    out = materialize_benchmark_config(src, tmp_path)
+    out = materialize_benchmark_config(src, tmp_path, options=MaterializeOptions(shape=WorkloadShape()))
     rendered = yaml.safe_load(out.read_text())
     envs = rendered["benchmark"]["envs"]
     extra = str(envs.get("EXTRA_ATOM_ARGS", ""))
@@ -1277,7 +1254,7 @@ def _native_profile_result(trace: Path) -> dict:
     from hyperloom.common.tests.test_round_measurement import _agentx
     from inference_suite.contracts import ProfileResult
 
-    profile = ProfileResult(trace_dirs=("profile/torch_trace",), has_step_traces=True)
+    profile = ProfileResult(trace_dirs=("profile/torch_trace",))
     return {
         **round_measurement(_agentx(profile=profile), None),
         "status": "succeeded",
@@ -1740,7 +1717,7 @@ async def test_coordinator_request_integrate_uses_handler(session_dir):
 
     captured: dict = {}
 
-    async def fake_handler(payload, *, session_dir):
+    async def fake_handler(payload, *, session_dir, native=None):
         captured["payload"] = payload
         captured["session_dir"] = session_dir
         return {"status": "ok", "decision": "NEEDS_REVIEW", "kernel_id": "k009"}
@@ -1809,7 +1786,7 @@ async def test_a_padded_target_agent_reaches_its_handler(session_dir):
     c = Coordinator(session_dir, backends=_backends_silent())
     c.shared_state.baseline_tput = 1234.5
 
-    async def fake_handler(payload, *, session_dir):
+    async def fake_handler(payload, *, session_dir, native=None):
         return {"status": "ok", "decision": "NEEDS_REVIEW", "kernel_id": "k009"}
 
     with patch.dict(krh.KERNEL_REQUEST_HANDLERS, {"integrate": fake_handler}):
@@ -1833,7 +1810,7 @@ async def test_coordinator_request_handler_exception_recorded(session_dir):
     c = Coordinator(session_dir, backends=_backends_silent())
     c.shared_state.baseline_tput = 1234.5
 
-    async def bad_handler(payload, *, session_dir):
+    async def bad_handler(payload, *, session_dir, native=None):
         raise RuntimeError("boom")
 
     with patch.dict(krh.KERNEL_REQUEST_HANDLERS, {"integrate": bad_handler}):

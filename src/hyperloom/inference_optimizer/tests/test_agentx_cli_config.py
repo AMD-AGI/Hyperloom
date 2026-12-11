@@ -13,19 +13,18 @@ from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV, benchmark_co
 from hyperloom.common.perf_metric import agentx_enabled
 from hyperloom.inference_optimizer import cli
 from hyperloom.inference_optimizer.cli import launch_shape
-from hyperloom.inference_optimizer.cli.benchmark_config import (
-    AgentXWorkload,
-    bind_benchmark,
-    configure_benchmark,
-    write_agentx_benchmark,
-)
+from hyperloom.inference_optimizer.cli.benchmark_config import bind_benchmark, configure_benchmark
 from hyperloom.inference_optimizer.cli.parser import _build_parser
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
+from hyperloom.launch.agentx_benchmark import AgentXWorkload, write_agentx_benchmark
+from hyperloom.rounds.workload.workload_envs import (
     default_baseline_config,
-    materialize_benchmark_config,
     LaunchLayer,
+    materialize_benchmark_config,
+    MaterializeOptions,
+    WorkloadShape,
 )
-from hyperloom.orchestrator.actions.executors.agentx_point import enable_profile
+from hyperloom.rounds.agentx_point import enable_profile
+from hyperloom.rounds.shipped_configs import SHIPPED_CONFIGS_DIR
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD
 
 
@@ -42,7 +41,6 @@ def isolated_env(monkeypatch):
         "FRAMEWORK",
         "FRAMEWORK_VERSION",
         "GPU_TYPE",
-        "TARGET_GPU_TYPE",
         "MODEL_PATH",
         "TP",
         "EP",
@@ -54,9 +52,7 @@ def isolated_env(monkeypatch):
         "INFERENCE_OPTIMIZER_EXTRA_ENV",
         "INFERENCE_OPTIMIZER_SERVER_ARGS",
         "TEST_SERVER_KNOB",
-        "INFERENCE_OPTIMIZER_NODES",
         "SKIP_VARIANTS",
-        "PD_MODE",
     ):
         monkeypatch.setenv(key, "")
     monkeypatch.setenv("HYPERLOOM_AGENTX", "1")
@@ -112,7 +108,10 @@ def test_standard_cli_generates_native_yaml_and_candidate_controls(tmp_path, mon
     assert agentx_enabled()
     assert default_baseline_config() == source
     candidate = materialize_benchmark_config(
-        source, tmp_path / "round", launch=LaunchLayer(extra_envs={"TEST_SERVER_KNOB": "2"})
+        source,
+        tmp_path / "round",
+        launch=LaunchLayer(extra_envs={"TEST_SERVER_KNOB": "2"}),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     launch = load_benchmark(candidate)["agentx"]["launch_overrides"]
     assert launch["append_args"] == ["--disable-custom-all-reduce"]
@@ -134,7 +133,9 @@ def test_cli_defaults_and_operator_workload_pins_use_existing_resolver(tmp_path,
     assert bench["precision"] == "bf16"
     assert bench["envs"] == {"TP": 2, "EP_SIZE": 2, "CONC": 32}
     assert "docker_image" not in bench
-    round_path = materialize_benchmark_config(source, tmp_path / "round")
+    round_path = materialize_benchmark_config(
+        source, tmp_path / "round", options=MaterializeOptions(shape=WorkloadShape())
+    )
     assert load_benchmark(round_path)["agentx"]["launch_overrides"]["env"] == {"AITER_LOG_TUNED_CONFIG": "1"}
 
 
@@ -158,7 +159,7 @@ def test_explicit_workload_values_write_the_yaml_the_cli_generates_and_bind_agre
     assert (bound.ep, bound.docker_image, benchmark_config_path()) == (1, None, written.resolve())
 
 
-SHIPPED_AGENTX = Path(cli.__file__).parent.parent / "assets" / "configs" / "agentx_sglang.yaml"
+SHIPPED_AGENTX = SHIPPED_CONFIGS_DIR / "agentx_sglang.yaml"
 
 
 def test_the_shipped_agentx_yaml_starts_a_session(monkeypatch):
@@ -175,13 +176,6 @@ def test_an_agentx_yaml_asking_for_several_captures_is_refused_before_the_sessio
     monkeypatch.setenv(BENCHMARK_CONFIG_ENV, str(written))
     with pytest.raises(ValueError, match="num_profiles 3; a profile round captures one window"):
         configure_benchmark(_build_parser().parse_args(["optimize"]))
-
-
-def test_explicit_workload_values_are_validated_before_writing(tmp_path):
-    target = tmp_path / "benchmark.yaml"
-    with pytest.raises(ValueError, match="positive envs.TP and envs.CONC"):
-        write_agentx_benchmark(target, AgentXWorkload("sglang", "/model", "bf16", tp=1, ep=1, conc=0))
-    assert not target.exists()
 
 
 def test_resume_reuses_saved_workload_without_switch_or_yaml_flag(tmp_path, monkeypatch):
@@ -217,7 +211,6 @@ def test_native_resume_does_not_regenerate_missing_snapshot(tmp_path):
 @pytest.mark.parametrize(
     "flags",
     [
-        ["--nodes", "2"],
         ["--isl", "1024"],
         ["--osl", "512"],
         ["--quantize", "fp8"],
@@ -246,8 +239,8 @@ def test_an_operator_launch_file_is_accepted_for_agentx(tmp_path):
 
 def test_operator_switch_uses_same_native_validation(monkeypatch):
     monkeypatch.setenv("HYPERLOOM_AGENTX", "")
-    args = _build_parser().parse_args(["optimize", "--extra-env", "HYPERLOOM_AGENTX=1", "--nodes", "2"])
-    with pytest.raises(ValueError, match="one node"):
+    args = _build_parser().parse_args(["optimize", "--extra-env", "HYPERLOOM_AGENTX=1", "--isl", "1024"])
+    with pytest.raises(ValueError, match="does not support these CLI overrides"):
         configure_benchmark(args)
 
 
@@ -279,7 +272,6 @@ def test_generated_snapshot_records_the_base_topology_and_precedes_manifest(tmp_
     configure_benchmark(args)
     launch_shape._resolve_run_topology(args)
     for name in (
-        "_enforce_expected_framework",
         "_apply_operator_supplied_paths",
         "_require_custom_entrypoint",
     ):
@@ -304,13 +296,16 @@ def test_generated_snapshot_records_the_base_topology_and_precedes_manifest(tmp_
 
     monkeypatch.setattr(cli, "write_manifest", manifest)
     with pytest.raises(ManifestReached):
-        asyncio.run(cli._seed_fresh_session(args, nodes_resolved=1))
+        asyncio.run(cli._seed_fresh_session(args))
 
 
 def test_operator_argument_can_be_ablated(tmp_path, monkeypatch):
     _, source = _launch(tmp_path, monkeypatch, "--server-args=--cuda-graph-max-bs 256")
     candidate = materialize_benchmark_config(
-        source, tmp_path / "ablate", launch=LaunchLayer(remove_args=["--cuda-graph-max-bs"])
+        source,
+        tmp_path / "ablate",
+        launch=LaunchLayer(remove_args=["--cuda-graph-max-bs"]),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     launch = load_benchmark(candidate)["agentx"]["launch_overrides"]
     assert launch["append_args"] == launch["remove_args"] == []
@@ -319,7 +314,10 @@ def test_operator_argument_can_be_ablated(tmp_path, monkeypatch):
 def test_operator_env_can_be_removed_or_replaced_by_a_candidate(tmp_path, monkeypatch):
     _, source = _launch(tmp_path, monkeypatch, "--extra-env", "TEST_SERVER_KNOB=1")
     candidate = materialize_benchmark_config(
-        source, tmp_path / "removed", launch=LaunchLayer(unset_envs=["TEST_SERVER_KNOB"])
+        source,
+        tmp_path / "removed",
+        launch=LaunchLayer(unset_envs=["TEST_SERVER_KNOB"]),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     launch = load_benchmark(candidate)["agentx"]["launch_overrides"]
     assert "TEST_SERVER_KNOB" not in launch["env"]
@@ -328,6 +326,7 @@ def test_operator_env_can_be_removed_or_replaced_by_a_candidate(tmp_path, monkey
         source,
         tmp_path / "replaced",
         launch=LaunchLayer(unset_envs=["TEST_SERVER_KNOB"], extra_envs={"TEST_SERVER_KNOB": "2"}),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     launch = load_benchmark(candidate)["agentx"]["launch_overrides"]
     assert launch["env"]["TEST_SERVER_KNOB"] == "2"
@@ -337,7 +336,9 @@ def test_operator_env_can_be_removed_or_replaced_by_a_candidate(tmp_path, monkey
 def test_operator_switch_can_generate_native_workload(tmp_path, monkeypatch):
     monkeypatch.setenv("HYPERLOOM_AGENTX", "")
     _, source = _launch(tmp_path, monkeypatch, "--extra-env", "HYPERLOOM_AGENTX=1")
-    rendered = materialize_benchmark_config(source, tmp_path / "round")
+    rendered = materialize_benchmark_config(
+        source, tmp_path / "round", options=MaterializeOptions(shape=WorkloadShape())
+    )
     assert load_benchmark(rendered)["agentx"]["enabled"] is True
     assert "HYPERLOOM_AGENTX" not in load_benchmark(rendered)["agentx"]["launch_overrides"]["env"]
 

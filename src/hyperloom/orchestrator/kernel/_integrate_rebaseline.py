@@ -5,26 +5,24 @@
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import os
 import time
 from pathlib import Path
-from typing import Any, BinaryIO, Iterator, NamedTuple
+from typing import Any, BinaryIO, Mapping, NamedTuple
 
 from hyperloom_common.coerce import to_str_list
 
 from . import patch_jit_cache
 from ..actions.executors._kernel_agent_tool import HandlerResult
-from ._integrate_outcomes import _FRAMEWORK_APPLYBACK_ARTIFACT_KIND, _FailureVerdict, _integrate_failure
-from ._integrate_payload import _is_paired_gemm_measurement
+from ._integrate_outcomes import _FRAMEWORK_APPLYBACK_ARTIFACT_KIND
 
 log = logging.getLogger(__name__)
 
 
 def _sweep_integrate_aiter_locks(*, reason: str) -> dict[str, Any]:
     """Best-effort orphaned-lock sweep immediately before an integrate boot."""
-    from ..actions.executors._aiter_jit import sweep_stale_aiter_locks_if_dead
+    from hyperloom.rounds.aiter_jit import sweep_stale_aiter_locks_if_dead
 
     try:
         stats = sweep_stale_aiter_locks_if_dead()
@@ -70,7 +68,7 @@ def _compiled_registry_error_text(
     The excerpt names the kernel aiter could not find, which is the only thing that
     identifies the module at fault when the round's env does not.
     """
-    from ..actions.executors._aiter_jit import is_aiter_jit_registry_mismatch
+    from hyperloom.rounds.aiter_jit import is_aiter_jit_registry_mismatch
 
     for name in _INTEGRATE_LOG_NAMES:
         path = workspace / name
@@ -127,7 +125,7 @@ async def _retry_after_registry_mismatch(
     executor: Any, ctx: Any, result: dict[str, Any], *, workspace: Path, reason: str
 ) -> dict[str, Any]:
     """Drop the serving modules a JIT registry miss names, then run the baseline once more."""
-    from ..actions.executors._aiter_jit import drop_serving_so_for_envs, result_is_aiter_jit_registry_mismatch
+    from hyperloom.rounds.aiter_jit import drop_serving_so_for_envs, result_is_aiter_jit_registry_mismatch
 
     envs = _integrate_extra_envs(ctx)
     log_sizes = _workspace_log_sizes(workspace)
@@ -137,7 +135,7 @@ async def _retry_after_registry_mismatch(
     # AITER_CONFIG_FMOE maps to no serving module at all. Read the module out of
     # the kernel the error named, or the drop unlinks nothing and the retry
     # repeats the failure.
-    from ..actions.executors._aiter_jit import registry_mismatch_modules
+    from hyperloom.rounds.aiter_jit import registry_mismatch_modules
 
     named_modules = registry_mismatch_modules(
         str(result.get("error") or ""),
@@ -178,7 +176,7 @@ async def _run_integrate_rebaseline_with_lock_retry(
     reason: str,
 ) -> dict[str, Any]:
     """Run one integrate baseline and retry once after a JIT registry miss or baton stall."""
-    from ..actions.executors._aiter_jit import find_aiter_baton_wait, result_is_aiter_jit_registry_mismatch
+    from hyperloom.rounds.aiter_jit import find_aiter_baton_wait, result_is_aiter_jit_registry_mismatch
 
     prelaunch_sweep = _sweep_integrate_aiter_locks(reason=reason)
     first_started_unix = time.time()
@@ -244,15 +242,12 @@ class _IntegrateRebaseline(NamedTuple):
 
 
 def _integrate_rebaseline(
-    payload: dict,
-    state: Any,
-    *,
-    session_dir: Path,
-    performance_policy: dict[str, float],
+    payload: dict, state: Any, *, session_dir: Path, apply_result: Mapping[str, Any]
 ) -> _IntegrateRebaseline:
     from hyperloom.inference_optimizer.breakdown.recorder.event_ids import INLINE_EVENT_PARAM
     from hyperloom.inference_optimizer.breakdown.recorder.kernel_event import kernel_event_id
-    from hyperloom.inference_optimizer.session.session_paths import fs_safe_id, unique_runs_dir
+    from hyperloom.inference_optimizer.session.session_paths import unique_runs_dir
+    from hyperloom.common.path_segment import fs_safe_id
     from ..actions.executors.baseline import BaselineExecutor
     from ..loop.sub_agent_runner import RunnerContext
     from ..state.task_registry import Task
@@ -263,9 +258,6 @@ def _integrate_rebaseline(
     # It is a legal id but not a legal directory name everywhere -- fold it.
     task_id = f"integrate-{fs_safe_id(payload.get('kernel_id'))}"
     workspace = unique_runs_dir(session_dir, "integrate", task_id)
-    keep_policy = (
-        {} if _is_paired_gemm_measurement(payload) else {"post_measure_accuracy_keep_policy": performance_policy}
-    )
     task = Task(
         task_id=task_id,
         kind="baseline",
@@ -275,20 +267,17 @@ def _integrate_rebaseline(
             "output_dir": str(workspace),
             "extra_server_args": extra_args,
             "extra_envs": dict(payload.get("extra_envs") or {}),
-            "runtime_override": payload.get("runtime_override", {}),
+            "runtime_override": _rebaseline_runtime(payload, apply_result),
             "remove_args": to_str_list(payload.get("remove_args")),
             "unset_envs": to_str_list(payload.get("unset_envs")),
             "args_mode": str(payload.get("args_mode") or "append"),
             # The only artifact that patches FlyDSL sources, so the only run that
             # needs the JIT cache key widened.
             "flydsl_source_dirs": (str(payload.get("artifact_kind") or "") == _FRAMEWORK_APPLYBACK_ARTIFACT_KIND),
-            "defer_accuracy_until_after_measure": True,
-            "post_measure_accuracy_min_tput": performance_policy["base_tput"]
-            * (1.0 + performance_policy["keep_threshold_pct"] / 100.0),
-            **keep_policy,
             # Synthetic kind="baseline": candidate A/B validation against the
-            # already-anchored reference. It runs eval for the kernel accuracy
-            # gate but never establishes a replacement quality reference.
+            # already-anchored reference. Its measured round runs the eval for
+            # the kernel accuracy gate but never establishes a replacement
+            # quality reference.
             "quality_ref_exempt": True,
             # A sub-step of the KERNEL phase's own event, not a dispatched
             # measurement, so it records into that event rather than leaving a
@@ -305,66 +294,24 @@ def _integrate_rebaseline(
     )
 
 
-@contextlib.contextmanager
-def _forced_cpp_itfs_rebuild(apply_result: dict) -> Iterator[None]:
-    if not (apply_result.get("cpp_itfs_cache_backup") or {}).get("is_cpp_itfs"):
-        yield
-        return
-    previous = os.environ.get("AITER_REBUILD")
-    os.environ["AITER_REBUILD"] = "1"
-    try:
-        yield
-    finally:
-        if previous is None:
-            os.environ.pop("AITER_REBUILD", None)
-        else:
-            os.environ["AITER_REBUILD"] = previous
+def _rebuilds_cpp_itfs(apply_result: Mapping[str, Any]) -> bool:
+    """Whether the applied patch is a cpp_itfs kernel, which aiter compiles at runtime: the servers of its
+    re-baseline must rebuild aiter's build dir rather than load the build of the unpatched source."""
+    return bool((apply_result.get("cpp_itfs_cache_backup") or {}).get("is_cpp_itfs"))
 
 
-async def _multi_node_restart_failure(
-    rebaseline: _IntegrateRebaseline,
-    payload: dict,
-    apply_result: dict,
-) -> HandlerResult | None:
-    from ..actions.executors._multi_node_env import is_multi_node
-
-    if not is_multi_node():
-        return None
-    # The sweep runs even when the regular JIT cache is warm: cpp_itfs attention
-    # uses the separate AITER_ROOT_DIR/build tree and can carry a stale baton
-    # from a timed-out Forge driver.
-    _sweep_integrate_aiter_locks(reason="integrate server startup")
-    from ..actions.executors._multi_node_env import round_server_env
-    from ..actions.executors.serving._multi_node_server_lifecycle import (
-        RoundServer,
-        ServerRestartFailed,
-        restart_server_for_round,
-    )
-
-    params = rebaseline.ctx.task.params
-    try:
-        await restart_server_for_round(
-            RoundServer.from_env(
-                rebaseline.server_args,
-                (str(payload.get("model_path") or "").strip() or os.environ.get("MODEL_PATH") or None),
-            ),
-            extra_env=round_server_env(params["extra_envs"], params["unset_envs"]) or None,
-            unset_env=params["unset_envs"] or None,
-            force_full_restart=True,
-        )
-    except ServerRestartFailed as exc:
-        return _integrate_failure(
-            payload, apply_result, _FailureVerdict("mn_server_restart_failed_post_patch", str(exc), "REVERT")
-        )
-    ctx = rebaseline.ctx
-    ctx.extra = {**(getattr(ctx, "extra", None) or {}), "mn_round_restarted": True}
-    return None
+def _rebaseline_runtime(payload: dict, apply_result: Mapping[str, Any]) -> Any:
+    """The re-baseline launch's runtime override: the request's, with ``AITER_REBUILD=1`` for a cpp_itfs patch."""
+    runtime = payload.get("runtime_override", {})
+    if not _rebuilds_cpp_itfs(apply_result):
+        return runtime
+    runtime = dict(runtime or {})
+    runtime["runtime_env"] = {**(runtime.get("runtime_env") or {}), "AITER_REBUILD": "1"}
+    return runtime
 
 
 def _cpp_itfs_rebuild_check(apply_result: dict) -> HandlerResult:
-    from ..actions.executors._multi_node_env import is_multi_node
-
     cpp_itfs_backup = apply_result.get("cpp_itfs_cache_backup") or {}
-    if not cpp_itfs_backup.get("is_cpp_itfs") or is_multi_node():
+    if not cpp_itfs_backup.get("is_cpp_itfs"):
         return {"verified": True, "status": "skipped"}
     return patch_jit_cache.verify_cpp_itfs_rebuilt(cpp_itfs_backup)

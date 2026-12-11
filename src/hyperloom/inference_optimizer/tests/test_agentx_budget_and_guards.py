@@ -50,7 +50,7 @@ def test_agentx_does_not_expand_benchmark_caps(native_benchmark, monkeypatch):
     _on(monkeypatch, native_benchmark)
     args = _budget_args()
     _apply_default_budget(args)
-    from hyperloom.orchestrator.actions.executors._subprocess_kill import resolve_benchmark_timeouts
+    from hyperloom.rounds.subprocess_kill import resolve_benchmark_timeouts
 
     monkeypatch.delenv("INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC", raising=False)
     assert resolve_benchmark_timeouts()[1] == 7800
@@ -172,5 +172,13 @@ def test_agentic_backend_names_inferencex_unless_mlperf_is_asked_for():
     from hyperloom.common.agentx_workload import agentic_backend
 
     assert agentic_backend({}) == "inferencex"
-    assert agentic_backend({"HYPERLOOM_AGENTIC_BACKEND": "other"}) == "inferencex"
+    assert agentic_backend({"HYPERLOOM_AGENTIC_BACKEND": "inferencex"}) == "inferencex"
     assert agentic_backend({"HYPERLOOM_AGENTIC_BACKEND": "MLPerf"}) == "mlperf"
+
+
+def test_agentic_backend_refuses_a_value_that_names_no_backend():
+    from hyperloom.common.agentx_workload import agentic_backend
+    from hyperloom_common.env import EnvValueError
+
+    with pytest.raises(EnvValueError, match="HYPERLOOM_AGENTIC_BACKEND"):
+        agentic_backend({"HYPERLOOM_AGENTIC_BACKEND": "MLPerf-v6"})

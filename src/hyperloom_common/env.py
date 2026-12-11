@@ -12,17 +12,20 @@ still answers the one question it can answer honestly -- "the operator said
 nothing" -- and an unreadable value is a configuration error at the boundary
 that read it.
 
-Two readers are deliberately outside that contract. :func:`is_truthy`
+One reader is deliberately outside that contract. :func:`is_truthy`
 interprets a value somebody else already read -- an LLM-authored Intent
 parameter, an operator's grid ``extra_envs`` entry -- where an unrecognised
 token is data to fall back on, not a configuration error that should abort the
-run. :func:`env_flag` is the opt-in lenient variant its callers already chose.
+run.
 """
 
 from __future__ import annotations
 
 import os
 from collections.abc import Mapping
+from pathlib import Path
+
+from hyperloom_common.paths import user_cache_root, user_data_path
 
 _TRUE_TOKENS = frozenset({"1", "true", "yes", "on"})
 # Canonical "off" vocabulary. The empty string is an explicit off token: a
@@ -86,22 +89,13 @@ def env_bool(name: str, default: bool = False, *, env: Mapping[str, str] | None 
     return parsed
 
 
-def env_flag(name: str, default: bool = False) -> bool:
-    """Read a boolean env var, falling back to *default* for unrecognised values.
-
-    Unlike ``env_bool``, a value that is neither a true-token nor a false-token
-    returns *default* rather than raising.
-    """
-    raw = os.environ.get(name)
-    return is_truthy(raw, default=default)
-
-
-def env_int(name: str, default: int = 0) -> int:
+def env_int(name: str, default: int = 0, *, env: Mapping[str, str] | None = None) -> int:
     """Read an integer env var.
 
     Args:
         name: Environment variable to read.
         default: Returned when the variable is unset or blank.
+        env: Environment to read from; ``os.environ`` when omitted.
 
     Returns:
         The integer the variable spells.
@@ -109,7 +103,7 @@ def env_int(name: str, default: int = 0) -> int:
     Raises:
         EnvValueError: The variable is set to a value that is not an integer.
     """
-    raw = (os.environ.get(name) or "").strip()
+    raw = ((os.environ if env is None else env).get(name) or "").strip()
     if not raw:
         return default
     try:
@@ -118,12 +112,13 @@ def env_int(name: str, default: int = 0) -> int:
         raise EnvValueError(f"{name}={raw!r} is not an integer") from exc
 
 
-def env_float(name: str, default: float = 0.0) -> float:
+def env_float(name: str, default: float = 0.0, *, env: Mapping[str, str] | None = None) -> float:
     """Read a float env var.
 
     Args:
         name: Environment variable to read.
         default: Returned when the variable is unset or blank.
+        env: Environment to read from; ``os.environ`` when omitted.
 
     Returns:
         The float the variable spells.
@@ -131,7 +126,7 @@ def env_float(name: str, default: float = 0.0) -> float:
     Raises:
         EnvValueError: The variable is set to a value that is not a number.
     """
-    raw = (os.environ.get(name) or "").strip()
+    raw = ((os.environ if env is None else env).get(name) or "").strip()
     if not raw:
         return default
     try:
@@ -148,6 +143,26 @@ def env_str(name: str, default: str = "") -> str:
     return raw.strip()
 
 
+def knowledge_store_mode(env: Mapping[str, str] | None = None) -> str:
+    """``$KNOWLEDGE_STORE_MODE`` stripped and lower-cased: ``local`` (the default when blank) or ``remote``."""
+    source = os.environ if env is None else env
+    raw_mode = (source.get("KNOWLEDGE_STORE_MODE") or "").strip()
+    mode = raw_mode.lower() or "local"
+    if mode not in ("local", "remote"):
+        raise EnvValueError(f"invalid KNOWLEDGE_STORE_MODE={raw_mode!r}; expected 'local' or 'remote'")
+    return mode
+
+
+def knowledge_local_root(env: Mapping[str, str] | None = None) -> Path:
+    """``$KNOWLEDGE_LOCAL_ROOT``, else ``$USER_DATA_PATH/knowledge``, else ``<user cache>/hyperloom/knowledge``."""
+    source = os.environ if env is None else env
+    configured = (source.get("KNOWLEDGE_LOCAL_ROOT") or "").strip()
+    if configured:
+        return Path(configured).expanduser()
+    workspace = user_data_path(source)
+    return workspace / "knowledge" if workspace else user_cache_root(source) / "hyperloom" / "knowledge"
+
+
 def forge_explicitly_enabled() -> bool:
     """Whether per-kernel forge is opted in."""
     return env_str("KERNEL_OPT_BACKEND_ORDER").lower() == "forge"
@@ -157,9 +172,10 @@ __all__ = [
     "EnvValueError",
     "is_truthy",
     "env_bool",
-    "env_flag",
     "env_int",
     "env_float",
     "env_str",
     "forge_explicitly_enabled",
+    "knowledge_local_root",
+    "knowledge_store_mode",
 ]

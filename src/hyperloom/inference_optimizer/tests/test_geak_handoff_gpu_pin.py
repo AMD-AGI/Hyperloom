@@ -21,16 +21,15 @@ from __future__ import annotations
 
 import pytest
 
-from hyperloom.common.visible_devices import parse_device_list
-from hyperloom.orchestrator.actions.executors.gpu._gpu_pin import (
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES, parse_device_list
+from hyperloom.rounds.gpu.gpu_pin import (
     coerce_tp,
     _is_autofilled_rocr,
     resolve_gpu_pin,
-    _resolve_handoff_gpu_ids,
-    _resolve_handoff_gpu_ids_space,
-    _resolve_handoff_tp,
+    resolve_handoff_gpu_ids,
+    resolve_handoff_gpu_ids_space,
+    resolve_handoff_tp,
 )
-from hyperloom.common.visible_devices import VISIBLE_DEVICE_VARS
 
 
 def _autofilled(tp: int) -> dict[str, object]:
@@ -43,7 +42,7 @@ def _autofilled(tp: int) -> dict[str, object]:
     return {"TP": tp, "ROCR_VISIBLE_DEVICES": ",".join(str(i) for i in range(tp))}
 
 
-_MASK_VARS = VISIBLE_DEVICE_VARS
+_MASK_VARS = GPU_MASK_ENV_NAMES
 
 
 @pytest.fixture(autouse=True)
@@ -62,7 +61,7 @@ def testparse_device_list_forms() -> None:
     assert parse_device_list("4,5,6,7") == [4, 5, 6, 7]
     assert parse_device_list(" 6 ") == [6]
     assert parse_device_list("0;1") == [0, 1]
-    assert parse_device_list("3,3,2") == [3, 2]
+    assert parse_device_list("3,3,2") == []
 
 
 def testparse_device_list_tolerates_junk_and_empty() -> None:
@@ -124,7 +123,7 @@ def test_pin_uses_recipe_when_the_process_is_unmasked() -> None:
 def test_a_blank_value_shadows_a_real_pin_further_down_the_chain() -> None:
     """A blank ROCR HIDES a later HIP pin, because ROCm hides every device.
 
-    ``gpu_pool._visible_device_mask`` and ``visible_devices.detect_gpu_count`` read
+    ``visible_devices.effective_devices``, which the pool and the GPU count read, reads
     ``VAR=""`` as "zero devices visible"; this resolver first skipped it
     entirely, then recorded it only as a fallback that a real pin outranked.
     Both were wrong in the same direction — with a blank ROCR and a stale
@@ -142,7 +141,7 @@ def test_a_blank_value_shadows_a_real_pin_further_down_the_chain() -> None:
     assert out["var"] == "ROCR_VISIBLE_DEVICES"
     assert out["count"] == 0
     assert out["ids"] == []
-    assert _resolve_handoff_gpu_ids_space(gpu_pin=out) == "none"
+    assert resolve_handoff_gpu_ids_space(gpu_pin=out) == "none"
 
 
 # --------------------------------------------------------------------------- #
@@ -165,13 +164,13 @@ def test_autofilled_recipe_rocr_does_not_override_a_hip_pin() -> None:
     )
     assert out["var"] == "HIP_VISIBLE_DEVICES"
     assert out["ids"] == [4, 5]
-    assert _resolve_handoff_gpu_ids(gpu_pin=out, tp=2) == "4,5"  # pre-PR value, preserved
+    assert resolve_handoff_gpu_ids(gpu_pin=out, tp=2) == "4,5"  # pre-PR value, preserved
 
 
 def test_autofilled_recipe_rocr_leaves_an_unpinned_run_unpinned() -> None:
     """The documented ``{}`` contract has to be reachable in production."""
     assert resolve_gpu_pin(recipe_envs=_autofilled(4), environ={}) == {}
-    assert _resolve_handoff_gpu_ids(gpu_pin={}, tp=4) == "0,1,2,3"
+    assert resolve_handoff_gpu_ids(gpu_pin={}, tp=4) == "0,1,2,3"
 
 
 def test_a_real_recipe_rocr_pin_survives_the_autofill_check() -> None:
@@ -205,40 +204,40 @@ def test_pin_reads_process_env_by_default(monkeypatch: pytest.MonkeyPatch) -> No
 
 
 # --------------------------------------------------------------------------- #
-# _resolve_handoff_gpu_ids
+# resolve_handoff_gpu_ids
 # --------------------------------------------------------------------------- #
 
 
 def test_gpu_ids_unpinned_is_range_tp() -> None:
     """Unchanged legacy behaviour for an unpinned run."""
-    assert _resolve_handoff_gpu_ids(gpu_pin={}, tp=4) == "0,1,2,3"
-    assert _resolve_handoff_gpu_ids(gpu_pin=None, tp=1) == "0"
-    assert _resolve_handoff_gpu_ids(gpu_pin={}, tp=0) == "0"
+    assert resolve_handoff_gpu_ids(gpu_pin={}, tp=4) == "0,1,2,3"
+    assert resolve_handoff_gpu_ids(gpu_pin=None, tp=1) == "0"
+    assert resolve_handoff_gpu_ids(gpu_pin={}, tp=0) == "0"
 
 
 def test_gpu_ids_rocr_pin_is_logical() -> None:
     """HIP indexes into the ROCr-visible set, so ROCR=6 is HIP index 0."""
     pin = resolve_gpu_pin(recipe_envs={}, environ={"ROCR_VISIBLE_DEVICES": "6"})
-    assert _resolve_handoff_gpu_ids(gpu_pin=pin, tp=1) == "0"
+    assert resolve_handoff_gpu_ids(gpu_pin=pin, tp=1) == "0"
 
     pin4 = resolve_gpu_pin(recipe_envs={}, environ={"ROCR_VISIBLE_DEVICES": "4,5,6,7"})
-    assert _resolve_handoff_gpu_ids(gpu_pin=pin4, tp=4) == "0,1,2,3"
+    assert resolve_handoff_gpu_ids(gpu_pin=pin4, tp=4) == "0,1,2,3"
     # Capped at tp, as the unpinned path always was.
-    assert _resolve_handoff_gpu_ids(gpu_pin=pin4, tp=2) == "0,1"
+    assert resolve_handoff_gpu_ids(gpu_pin=pin4, tp=2) == "0,1"
     # ...and at the mask when tp overshoots it: you cannot serve on cards you
     # cannot see.
-    assert _resolve_handoff_gpu_ids(gpu_pin=pin4, tp=8) == "0,1,2,3"
+    assert resolve_handoff_gpu_ids(gpu_pin=pin4, tp=8) == "0,1,2,3"
 
 
 def test_gpu_ids_hip_pin_is_verbatim() -> None:
     """No ROCr mask => ROCr shows every card, so HIP ids are absolute."""
     pin = resolve_gpu_pin(recipe_envs={}, environ={"HIP_VISIBLE_DEVICES": "4,5"})
-    assert _resolve_handoff_gpu_ids(gpu_pin=pin, tp=2) == "4,5"
+    assert resolve_handoff_gpu_ids(gpu_pin=pin, tp=2) == "4,5"
 
 
 def test_gpu_ids_cuda_pin_is_verbatim() -> None:
     pin = resolve_gpu_pin(recipe_envs={}, environ={"CUDA_VISIBLE_DEVICES": "3"})
-    assert _resolve_handoff_gpu_ids(gpu_pin=pin, tp=1) == "3"
+    assert resolve_handoff_gpu_ids(gpu_pin=pin, tp=1) == "3"
 
 
 def test_gpu_ids_forwards_a_non_numeric_hip_mask_instead_of_recentring_on_card_0() -> None:
@@ -251,7 +250,7 @@ def test_gpu_ids_forwards_a_non_numeric_hip_mask_instead_of_recentring_on_card_0
     pin = resolve_gpu_pin(recipe_envs={}, environ={"HIP_VISIBLE_DEVICES": "GPU-a1b2c3,GPU-d4e5f6"})
     assert pin["ids"] == []
     assert pin["count"] == 2
-    assert _resolve_handoff_gpu_ids(gpu_pin=pin, tp=2) == "GPU-a1b2c3,GPU-d4e5f6"
+    assert resolve_handoff_gpu_ids(gpu_pin=pin, tp=2) == "GPU-a1b2c3,GPU-d4e5f6"
 
 
 def test_handoff_tp_never_exceeds_the_advertised_device_count() -> None:
@@ -262,16 +261,16 @@ def test_handoff_tp_never_exceeds_the_advertised_device_count() -> None:
     cards and fail to load weights.
     """
     pin = resolve_gpu_pin(recipe_envs={}, environ={"ROCR_VISIBLE_DEVICES": "6"})
-    ids = _resolve_handoff_gpu_ids(gpu_pin=pin, tp=2)
+    ids = resolve_handoff_gpu_ids(gpu_pin=pin, tp=2)
     assert ids == "0"
-    assert _resolve_handoff_tp(gpu_ids=ids, tp=2) == 1
+    assert resolve_handoff_tp(gpu_ids=ids, tp=2) == 1
     # A four-card pin with a stale TP=8 clamps to the four cards it can see.
     pin4 = resolve_gpu_pin(recipe_envs={}, environ={"ROCR_VISIBLE_DEVICES": "4,5,6,7"})
-    ids4 = _resolve_handoff_gpu_ids(gpu_pin=pin4, tp=8)
+    ids4 = resolve_handoff_gpu_ids(gpu_pin=pin4, tp=8)
     assert ids4 == "0,1,2,3"
-    assert _resolve_handoff_tp(gpu_ids=ids4, tp=8) == 4
+    assert resolve_handoff_tp(gpu_ids=ids4, tp=8) == 4
     # An unpinned run is unaffected.
-    assert _resolve_handoff_tp(gpu_ids="0,1", tp=2) == 2
+    assert resolve_handoff_tp(gpu_ids="0,1", tp=2) == 2
 
 
 def test_coerce_tp_never_raises_out_of_its_own_fallback() -> None:
@@ -290,7 +289,7 @@ def test_coerce_tp_never_raises_out_of_its_own_fallback() -> None:
 def test_gpu_ids_never_empty_for_a_blank_mask() -> None:
     """A present-but-empty mask must not produce an empty device list."""
     pin = {"var": "ROCR_VISIBLE_DEVICES", "value": "", "ids": [], "count": 0, "source": "process_env"}
-    assert _resolve_handoff_gpu_ids(gpu_pin=pin, tp=2) == "0,1"
+    assert resolve_handoff_gpu_ids(gpu_pin=pin, tp=2) == "0,1"
 
 
 def test_gpu_ids_counts_a_uuid_mask_instead_of_falling_back_to_card_0() -> None:
@@ -307,7 +306,7 @@ def test_gpu_ids_counts_a_uuid_mask_instead_of_falling_back_to_card_0() -> None:
     assert pin["ids"] == []
     assert pin["count"] == 2
     assert pin["value"] == "GPU-a1b2c3,GPU-d4e5f6"  # re-exportable as-is
-    assert _resolve_handoff_gpu_ids(gpu_pin=pin, tp=2) == "0,1"
+    assert resolve_handoff_gpu_ids(gpu_pin=pin, tp=2) == "0,1"
 
 
 def test_a_yaml_sequence_mask_is_not_stringified_into_junk() -> None:
@@ -324,8 +323,8 @@ def test_a_recipe_only_rocr_pin_names_absolute_cards() -> None:
     renumbers nothing: re-exporting ``"0,1"`` would move the servers onto cards 0 and 1.
     """
     pin = resolve_gpu_pin(recipe_envs={"TP": 2, "ROCR_VISIBLE_DEVICES": "6,7"}, environ={})
-    assert _resolve_handoff_gpu_ids_space(gpu_pin=pin) == "absolute"
-    assert _resolve_handoff_gpu_ids(gpu_pin=pin, tp=2) == "6,7"
+    assert resolve_handoff_gpu_ids_space(gpu_pin=pin) == "absolute"
+    assert resolve_handoff_gpu_ids(gpu_pin=pin, tp=2) == "6,7"
 
 
 # --------------------------------------------------------------------------- #
@@ -337,30 +336,25 @@ def test_a_recipe_only_rocr_pin_names_absolute_cards() -> None:
     ("var", "expect_logical"),
     [
         ("ROCR_VISIBLE_DEVICES", True),
-        ("HSA_VISIBLE_DEVICES", True),
         ("HIP_VISIBLE_DEVICES", False),
         ("CUDA_VISIBLE_DEVICES", False),
-        ("GPU_DEVICE_ORDINAL", False),
     ],
 )
 def test_every_mask_spelling_counts_as_a_pin(monkeypatch: pytest.MonkeyPatch, var: str, expect_logical: bool) -> None:
-    """A run pinned with a legacy spelling is pinned; omitting it read as unpinned."""
     monkeypatch.setenv(var, "6")
     pin = resolve_gpu_pin(recipe_envs=_autofilled(1))
     assert pin["var"] == var
     assert pin["ids"] == [6]
     # ROCr-level masks renumber the child's devices, HIP-level ones index into them.
-    assert (_resolve_handoff_gpu_ids_space(gpu_pin=pin) == "logical") is expect_logical
-    assert _resolve_handoff_gpu_ids(gpu_pin=pin, tp=1) == ("0" if expect_logical else "6")
+    assert (resolve_handoff_gpu_ids_space(gpu_pin=pin) == "logical") is expect_logical
+    assert resolve_handoff_gpu_ids(gpu_pin=pin, tp=1) == ("0" if expect_logical else "6")
 
 
-def test_a_recipe_autofill_is_ignored_under_the_legacy_rocr_spelling_too() -> None:
-    """``HSA_VISIBLE_DEVICES`` gets the same autofill test as its modern name."""
-    pin = resolve_gpu_pin(
-        recipe_envs={"TP": 2, "HSA_VISIBLE_DEVICES": "0,1"},
-        environ={},
-    )
-    assert pin == {}
+@pytest.mark.parametrize("var", ["HSA_VISIBLE_DEVICES", "GPU_DEVICE_ORDINAL"])
+def test_a_legacy_mask_name_is_no_pin(monkeypatch: pytest.MonkeyPatch, var: str) -> None:
+    """ROCm selects no card by these names, so a run that sets only one is unpinned."""
+    monkeypatch.setenv(var, "6")
+    assert resolve_gpu_pin(recipe_envs=_autofilled(1)) == {}
 
 
 def test_an_empty_mask_reports_zero_devices_rather_than_unpinned() -> None:
@@ -373,15 +367,15 @@ def test_an_empty_mask_reports_zero_devices_rather_than_unpinned() -> None:
     # falls straight back to 0..tp-1 (interface/run_e2e.py), so an empty string
     # buys nothing. The ids are declared placeholders instead — that is what
     # the third coordinate space exists for.
-    assert _resolve_handoff_gpu_ids(gpu_pin=pin, tp=2) == "0,1"
-    assert _resolve_handoff_gpu_ids_space(gpu_pin=pin) == "none"
+    assert resolve_handoff_gpu_ids(gpu_pin=pin, tp=2) == "0,1"
+    assert resolve_handoff_gpu_ids_space(gpu_pin=pin) == "none"
 
 
 def test_a_mask_with_no_valid_ordinal_is_also_reported_as_zero_devices() -> None:
     """``ROCR="-1"`` is non-blank but exposes nothing; it must not read as a pin."""
     pin = resolve_gpu_pin(recipe_envs={}, environ={"ROCR_VISIBLE_DEVICES": "-1"})
     assert pin["count"] == 0
-    assert _resolve_handoff_gpu_ids_space(gpu_pin=pin) == "none"
+    assert resolve_handoff_gpu_ids_space(gpu_pin=pin) == "none"
 
 
 def test_a_uuid_mask_is_not_mistaken_for_zero_devices() -> None:
@@ -389,7 +383,7 @@ def test_a_uuid_mask_is_not_mistaken_for_zero_devices() -> None:
     pin = resolve_gpu_pin(recipe_envs={}, environ={"ROCR_VISIBLE_DEVICES": "GPU-a1b2c3,GPU-d4e5f6"})
     assert pin["ids"] == []
     assert pin["count"] == 2
-    assert _resolve_handoff_gpu_ids_space(gpu_pin=pin) == "logical"
+    assert resolve_handoff_gpu_ids_space(gpu_pin=pin) == "logical"
 
 
 def test_an_empty_rocr_mask_outranks_a_later_hip_pin() -> None:
@@ -408,7 +402,7 @@ def test_an_empty_rocr_mask_outranks_a_later_hip_pin() -> None:
     assert pin["var"] == "ROCR_VISIBLE_DEVICES"
     assert pin["count"] == 0
     assert pin["ids"] == []
-    assert _resolve_handoff_gpu_ids_space(gpu_pin=pin) == "none"
+    assert resolve_handoff_gpu_ids_space(gpu_pin=pin) == "none"
 
 
 def test_an_empty_hip_mask_nested_in_a_rocr_pin_is_zero_devices() -> None:
@@ -428,7 +422,7 @@ def test_an_empty_hip_mask_nested_in_a_rocr_pin_is_zero_devices() -> None:
     assert pin["count"] == 0
     assert pin["inner"]["var"] == "HIP_VISIBLE_DEVICES"
     assert pin["inner"]["count"] == 0
-    assert _resolve_handoff_gpu_ids_space(gpu_pin=pin) == "none"
+    assert resolve_handoff_gpu_ids_space(gpu_pin=pin) == "none"
 
 
 def test_an_empty_hip_mask_outranks_a_later_cuda_mask() -> None:
@@ -439,7 +433,7 @@ def test_an_empty_hip_mask_outranks_a_later_cuda_mask() -> None:
     )
     assert pin["var"] == "HIP_VISIBLE_DEVICES"
     assert pin["count"] == 0
-    assert _resolve_handoff_gpu_ids_space(gpu_pin=pin) == "none"
+    assert resolve_handoff_gpu_ids_space(gpu_pin=pin) == "none"
 
 
 def test_a_hip_mask_nested_in_a_rocr_pin_is_forwarded_not_overwritten() -> None:
@@ -451,7 +445,7 @@ def test_a_hip_mask_nested_in_a_rocr_pin_is_forwarded_not_overwritten() -> None:
     assert pin["var"] == "ROCR_VISIBLE_DEVICES"
     assert pin["inner"]["var"] == "HIP_VISIBLE_DEVICES"
     assert pin["inner"]["ids"] == [2, 3]
-    assert _resolve_handoff_gpu_ids(gpu_pin=pin, tp=2) == "2,3"
+    assert resolve_handoff_gpu_ids(gpu_pin=pin, tp=2) == "2,3"
 
 
 def test_a_nested_hip_mask_pointing_outside_the_rocr_set_is_dropped() -> None:
@@ -460,7 +454,7 @@ def test_a_nested_hip_mask_pointing_outside_the_rocr_set_is_dropped() -> None:
         recipe_envs={},
         environ={"ROCR_VISIBLE_DEVICES": "6", "HIP_VISIBLE_DEVICES": "3"},
     )
-    assert _resolve_handoff_gpu_ids(gpu_pin=pin, tp=1) == "0"
+    assert resolve_handoff_gpu_ids(gpu_pin=pin, tp=1) == "0"
 
 
 def test_no_inner_mask_is_recorded_for_a_hip_level_pin() -> None:
@@ -470,8 +464,8 @@ def test_no_inner_mask_is_recorded_for_a_hip_level_pin() -> None:
 
 
 def test_gpu_ids_space_is_absolute_when_unpinned() -> None:
-    assert _resolve_handoff_gpu_ids_space(gpu_pin={}) == "absolute"
-    assert _resolve_handoff_gpu_ids_space(gpu_pin=None) == "absolute"
+    assert resolve_handoff_gpu_ids_space(gpu_pin={}) == "absolute"
+    assert resolve_handoff_gpu_ids_space(gpu_pin=None) == "absolute"
 
 
 def test_a_recipe_rocr_pin_carries_no_nested_process_mask() -> None:
@@ -481,20 +475,29 @@ def test_a_recipe_rocr_pin_carries_no_nested_process_mask() -> None:
         environ={"HIP_VISIBLE_DEVICES": "1"},
     )
     assert (pin["source"], "inner" in pin) == ("baseline_recipe", False)
-    ids = _resolve_handoff_gpu_ids(gpu_pin=pin, tp=4)
-    assert (ids, _resolve_handoff_gpu_ids_space(gpu_pin=pin)) == ("4,5,6,7", "absolute")
-    assert _resolve_handoff_tp(gpu_ids=ids, tp=4) == 4
+    ids = resolve_handoff_gpu_ids(gpu_pin=pin, tp=4)
+    assert (ids, resolve_handoff_gpu_ids_space(gpu_pin=pin)) == ("4,5,6,7", "absolute")
+    assert resolve_handoff_tp(gpu_ids=ids, tp=4) == 4
 
 
 def test_a_nested_hip_mask_cannot_inflate_the_device_count() -> None:
-    """``-1`` names no device and a repeated ordinal is not a second one."""
+    """``-1`` names no device."""
     pin = resolve_gpu_pin(
         recipe_envs={},
-        environ={"ROCR_VISIBLE_DEVICES": "4,5,6,7", "HIP_VISIBLE_DEVICES": "-1,2,2"},
+        environ={"ROCR_VISIBLE_DEVICES": "4,5,6,7", "HIP_VISIBLE_DEVICES": "-1,2"},
     )
-    ids = _resolve_handoff_gpu_ids(gpu_pin=pin, tp=4)
+    ids = resolve_handoff_gpu_ids(gpu_pin=pin, tp=4)
     assert ids == "2"
-    assert _resolve_handoff_tp(gpu_ids=ids, tp=4) == 1
+    assert resolve_handoff_tp(gpu_ids=ids, tp=4) == 1
+
+
+def test_a_nested_hip_mask_repeating_a_card_leaves_no_device() -> None:
+    pin = resolve_gpu_pin(
+        recipe_envs={},
+        environ={"ROCR_VISIBLE_DEVICES": "4,5,6,7", "HIP_VISIBLE_DEVICES": "2,2"},
+    )
+    assert pin["count"] == 0
+    assert resolve_handoff_gpu_ids_space(gpu_pin=pin) == "none"
 
 
 def test_a_yaml_sequence_mask_is_joined_not_stringified() -> None:
@@ -510,28 +513,19 @@ def test_a_yaml_sequence_mask_is_joined_not_stringified() -> None:
 # --------------------------------------------------------------------------- #
 
 
-def test_a_repeated_ordinal_does_not_inflate_the_device_count() -> None:
-    """ROCR="3,3,2" exposes two devices; logical index 2 would abort the server."""
-    pin = resolve_gpu_pin(recipe_envs={}, environ={"ROCR_VISIBLE_DEVICES": "3,3,2"})
-    assert pin["count"] == 2
-    assert pin["ids"] == [3, 2]
-    assert _resolve_handoff_gpu_ids(gpu_pin=pin, tp=3) == "0,1"
+@pytest.mark.parametrize("var", ["ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES"])
+def test_a_mask_repeating_a_card_pins_the_run_to_no_device(var: str) -> None:
+    """ROCm refuses a mask naming a card twice whole, so the handoff says there is nothing to launch on."""
+    pin = resolve_gpu_pin(recipe_envs={}, environ={var: "3,3,2"})
+    assert pin["count"] == 0
+    assert pin["ids"] == []
+    assert resolve_handoff_gpu_ids_space(gpu_pin=pin) == "none"
 
 
 def test_a_negative_ordinal_is_not_counted_as_a_device() -> None:
     pin = resolve_gpu_pin(recipe_envs={}, environ={"ROCR_VISIBLE_DEVICES": "-1,2"})
     assert pin["count"] == 1
     assert pin["ids"] == [2]
-
-
-def test_a_repeated_hip_ordinal_keeps_ids_and_count_in_agreement() -> None:
-    """The mirror of the count case: gpu_ids must not deflate below ``count``."""
-    pin = resolve_gpu_pin(recipe_envs={}, environ={"HIP_VISIBLE_DEVICES": "4,4"})
-    gpu_ids = _resolve_handoff_gpu_ids(gpu_pin=pin, tp=2)
-    assert gpu_ids == "4"
-    assert len(gpu_ids.split(",")) == pin["count"] == 1
-    # tp follows gpu_ids down, so GEAK is never told "tp=2" alongside one device.
-    assert _resolve_handoff_tp(gpu_ids=gpu_ids, tp=2) == 1
 
 
 def test_a_yaml_sequence_element_is_stripped_before_it_reaches_value() -> None:

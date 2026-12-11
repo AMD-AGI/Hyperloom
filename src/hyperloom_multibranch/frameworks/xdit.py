@@ -17,7 +17,7 @@ import math
 from collections.abc import Mapping, Sequence
 
 from hyperloom.common.outside_facts import ENV_TP
-from hyperloom.inference_optimizer.framework_registry import extra_args_env
+from hyperloom.frameworks.framework_registry import extra_args_env
 from hyperloom_multibranch.frameworks.base import FrameworkTraits
 from inference_suite.argv import OptionOccurrence, option_occurrences
 from inference_suite.frameworks import Framework

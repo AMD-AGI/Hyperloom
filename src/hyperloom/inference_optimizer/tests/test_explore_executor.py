@@ -16,11 +16,11 @@ from hyperloom.orchestrator.actions.executors.explore import ExploreExecutor
 from hyperloom.inference_optimizer.canonical_fingerprint import (
     canonical_fingerprint,
 )
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridRecipe, GridVariant
+from hyperloom.rounds.grid.grid_runner import GridRecipe, GridVariant
 from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import apply_compatibility_filter
 from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import ServingStack
-from hyperloom.orchestrator.actions.executors.workload._launch_evidence import RequestedLaunch, build_launch_evidence
-from hyperloom.orchestrator.actions.executors.grid._grid_base import _atom_default_grid
+from hyperloom.rounds.workload.launch_evidence import RequestedLaunch, build_launch_evidence
+from hyperloom.rounds.grid.grid_base import _atom_default_grid
 from hyperloom.orchestrator.actions.executors.explore_prefilter.launch_filters import (
     filter_baseline_noop_variants,
     observed_launch_from_state,
@@ -37,7 +37,7 @@ from hyperloom.orchestrator.state.task_registry import TaskRegistry, TaskSpec
 from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
 
 from .conftest import write_benchmark_yaml
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import BenchmarkTarget, LaunchLayer
+from hyperloom.rounds.workload.workload_envs import BenchmarkTarget, LaunchLayer
 
 
 #: What the report mapper stamps on every AgentX round it accepts as evidence.
@@ -610,7 +610,7 @@ async def test_explore_executor_empty_grid_returns_failed(sub_agent_runner, tmp_
         ),
     )
     sub.register_executor("explore", ExploreExecutor(session_dir=tmp_path))
-    res = await sub.run_task(task)
+    res = await sub.run_task(task, extra_context={"shared_state": SharedState()})
     assert res.result["status"] == "failed"
     assert res.result["error_class"] == "empty_grid"
 
@@ -719,7 +719,7 @@ async def test_explore_executor_atom_empty_grid_seeds_default_grid(
     tmp_path,
     monkeypatch,
 ):
-    """An empty grid on an atom session falls through to ``_default_grid_for_framework('atom', ...)`` rather than failing."""
+    """An empty grid on an atom session falls through to ``default_grid_for_framework('atom', ...)`` rather than failing."""
     sub, tr, _ = sub_agent_runner
     base = tmp_path / "base_atom.yaml"
     _write_atom_baseline_yaml(base)
@@ -754,7 +754,7 @@ async def test_explore_executor_atom_empty_grid_seeds_default_grid(
     )
     sub.register_executor("explore", ExploreExecutor(session_dir=tmp_path))
 
-    await sub.run_task(task)
+    await sub.run_task(task, extra_context={"shared_state": SharedState()})
 
     assert received_grid, "run_grid was not invoked by the seed path"
     flat_names = [n for sub in received_grid for n in sub]
@@ -777,7 +777,7 @@ async def _explore_after_a_dead_change(runner, tmp_path, monkeypatch, *, died, g
     """Run an explore task whose session saw v00's AITER pair stop a server before ready; the launched names and result."""
     from hyperloom.inference_optimizer.canonical_fingerprint import workload_signature
     from hyperloom.orchestrator.actions.executors import explore as explore_mod
-    from hyperloom.orchestrator.actions.executors.grid._grid_base import VariantResult
+    from hyperloom.rounds.grid.grid_base import VariantResult
 
     sub, tr, _ = runner
     base = tmp_path / "base.yaml"
@@ -789,7 +789,7 @@ async def _explore_after_a_dead_change(runner, tmp_path, monkeypatch, *, died, g
             **v00,
             "round_id": "explore-001",
             "outcome": "FAILED",
-            "workload_signature": workload_signature(),
+            "workload_signature": workload_signature(state),
             "extra_server_args": "",
             "error_class": "server_init_dead",
             "error_excerpt": _MOE_INIT_DEATH,
@@ -888,7 +888,7 @@ async def test_explore_executor_sglang_empty_grid_still_fails_with_empty_grid(
         ),
     )
     sub.register_executor("explore", ExploreExecutor(session_dir=tmp_path))
-    res = await sub.run_task(task)
+    res = await sub.run_task(task, extra_context={"shared_state": SharedState()})
     assert res.result["status"] == "failed"
     assert res.result["error_class"] == "empty_grid"
 

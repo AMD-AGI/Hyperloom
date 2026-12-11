@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import types as _types
 from pathlib import Path
 
@@ -13,13 +14,19 @@ import pytest
 
 from hyperloom_common.gpu_card import GpuCard
 from hyperloom.orchestrator.actions.executors.targeted_build_executor import TargetedBuildExecutor
-from hyperloom.orchestrator.enablement.runtime.build_actions import TargetedBuildAction, BuildResult, FrameworkRuntime
+from hyperloom.build_runtime.build_actions import TargetedBuildAction, BuildResult, FrameworkRuntime
 from hyperloom.orchestrator.loop.build_lifecycle import BuildLifecycleCollaborator
 from hyperloom.orchestrator.enablement.recipe.keep_probe import _linked_build_row
 from hyperloom.orchestrator.enablement.build import _repo_matches_targeted_build_component
 from hyperloom.orchestrator.state._shared_state.enablement_round import EnablementRound
 from hyperloom.orchestrator.enablement.params import EnablementParams
-from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD, publish_card
+from hyperloom.orchestrator.tests._fixtures import (
+    MI325X_CARD,
+    MI355X_CARD,
+    PINNED_CRASH_FILE,
+    pin_a_crashing_tree,
+    publish_card,
+)
 
 _R9700_CARD = GpuCard("AMD Radeon AI PRO R9700", "7551", "gfx1201", 64, 32624, 640.0, 2920)
 
@@ -82,10 +89,6 @@ async def test_escalate_enqueues_for_compiled_gap(coord, monkeypatch, card):
     publish_card(monkeypatch, card)
     coord.shared_state.framework = "vllm"
 
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
-
     hip_kernel_log = "hipErrorNoBinaryForGpu: no kernel image is available"
     await coord.enablement_build.maybe_escalate_to_targeted_build(hip_kernel_log)
 
@@ -97,14 +100,32 @@ async def test_escalate_enqueues_for_compiled_gap(coord, monkeypatch, card):
 
 
 @pytest.mark.asyncio
+async def test_an_escalation_with_no_recorded_observation_is_logged_under_the_digest_the_pinned_trees_give(
+    coord, monkeypatch, caplog
+):
+    from hyperloom.bringup import observe_bringup
+    from hyperloom.common.bringup import failure_digest
+    from hyperloom.inference_optimizer.session.session_paths import bringup_dir
+
+    publish_card(monkeypatch, MI355X_CARD)
+    coord.shared_state.framework = "vllm"
+    launch_log = pin_a_crashing_tree(coord.session_dir, "hipErrorNoBinaryForGpu: no kernel image is available")
+    against_the_pin = observe_bringup(
+        wrapper_stderr=launch_log, session_dir=coord.session_dir, records=bringup_dir(coord.session_dir)
+    )
+    assert against_the_pin.observation.terminal_frame.file_rel == PINNED_CRASH_FILE
+
+    with caplog.at_level(logging.INFO):
+        await coord.enablement_build.maybe_escalate_to_targeted_build(launch_log)
+
+    assert f"digest={failure_digest(against_the_pin.observation)[:12]} " in caplog.text
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("entry", ["escalate", "route"])
 async def test_build_pumps_propagate_their_failures(coord, monkeypatch, entry):
     """A failing pump reaches the lane's recording handler instead of dying at debug level."""
     coord.shared_state.framework = "vllm"
-
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
 
     async def _boom(*_args, **_kwargs):
         raise RuntimeError("store down")
@@ -121,12 +142,22 @@ async def test_build_pumps_propagate_their_failures(coord, monkeypatch, entry):
 
 
 @pytest.mark.asyncio
-async def test_escalate_skipped_for_pure_python_gap(coord, monkeypatch):
+async def test_no_build_is_escalated_under_no_source_changes(coord, monkeypatch):
+    """A build can only end in a launch-only round the integrate gate skips, so it is never started."""
+    publish_card(monkeypatch, MI355X_CARD)
     coord.shared_state.framework = "vllm"
+    coord.shared_state.no_source_changes = True
 
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
+    await coord.enablement_build.maybe_escalate_to_targeted_build(
+        "hipErrorNoBinaryForGpu: no kernel image is available"
+    )
 
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
+    assert [t for t in await coord.tasks.queued() if t.kind == "targeted_build"] == []
+
+
+@pytest.mark.asyncio
+async def test_escalate_skipped_for_pure_python_gap(coord):
+    coord.shared_state.framework = "vllm"
 
     python_log = "Model architecture 'DeepseekV4ForCausalLM' is not supported"
     await coord.enablement_build.maybe_escalate_to_targeted_build(python_log)
@@ -136,25 +167,8 @@ async def test_escalate_skipped_for_pure_python_gap(coord, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_escalate_skipped_on_multi_node(coord, monkeypatch):
+async def test_escalate_idempotent_same_gap(coord):
     coord.shared_state.framework = "vllm"
-
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: True)
-
-    log = "hipErrorNoBinaryForGpu"
-    await coord.enablement_build.maybe_escalate_to_targeted_build(log)
-    assert len([t for t in await coord.tasks.queued() if t.kind == "targeted_build"]) == 0
-
-
-@pytest.mark.asyncio
-async def test_escalate_idempotent_same_gap(coord, monkeypatch):
-    coord.shared_state.framework = "vllm"
-
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
 
     log = "hipErrorNoBinaryForGpu"
     await coord.enablement_build.maybe_escalate_to_targeted_build(log)
@@ -165,8 +179,9 @@ async def test_escalate_idempotent_same_gap(coord, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_escalate_disabled_by_env(coord, monkeypatch):
-    monkeypatch.setenv("HYPERLOOM_ENABLEMENT_DISABLE_TARGETED_BUILD", "1")
+@pytest.mark.parametrize("value", ["1", "true"])
+async def test_escalate_disabled_by_env(coord, monkeypatch, value):
+    monkeypatch.setenv("HYPERLOOM_ENABLEMENT_DISABLE_TARGETED_BUILD", value)
     coord.shared_state.framework = "vllm"
     log = "hipErrorNoBinaryForGpu"
     await coord.enablement_build.maybe_escalate_to_targeted_build(log)
@@ -181,10 +196,6 @@ async def test_escalate_disabled_by_env(coord, monkeypatch):
 async def test_arch_stall_escalates_to_vllm_source_after_attempts(coord, monkeypatch):
     coord.shared_state.framework = "vllm"
     publish_card(monkeypatch, MI355X_CARD)
-
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
 
     log = "Model architecture 'DeepseekV4ForCausalLM' is not supported"
     # attempt 0: give the cheap source-patch path first crack -> no build yet.
@@ -201,12 +212,8 @@ async def test_arch_stall_escalates_to_vllm_source_after_attempts(coord, monkeyp
 
 
 @pytest.mark.asyncio
-async def test_arch_stall_not_escalated_on_non_vllm(coord, monkeypatch):
+async def test_arch_stall_not_escalated_on_non_vllm(coord):
     coord.shared_state.framework = "sglang"
-
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
 
     log = "Model architecture 'FooForCausalLM' is not supported"
     # Even at a high attempt count, the from-source vLLM recipe is vLLM-only.
@@ -221,10 +228,6 @@ async def test_arch_stall_not_escalated_on_non_vllm(coord, monkeypatch):
 async def test_specialist_requested_build_enqueued(coord, monkeypatch):
     coord.shared_state.framework = "vllm"
     publish_card(monkeypatch, MI355X_CARD)
-
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
 
     tid = "spec-abc123"
     wd = coord.session_dir / "runs" / "specialist" / tid
@@ -258,12 +261,48 @@ async def test_specialist_requested_build_enqueued(coord, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_specialist_requested_build_enqueued_from_payload(coord, monkeypatch):
+async def test_no_specialist_requested_build_starts_under_no_source_changes(coord, monkeypatch):
+    """The request is consumed, not built: its runtime could only reach a round integrate_patch skips."""
     coord.shared_state.framework = "vllm"
+    publish_card(monkeypatch, MI355X_CARD)
+    coord.shared_state.no_source_changes = True
 
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
+    tid = "spec-no-source"
+    coord.shared_state.enablement.last_specialist_task_id = tid
 
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
+    await coord.enablement_build.maybe_enqueue_specialist_requested_build(
+        task_id=tid,
+        payload={
+            "needs_targeted_build": {
+                "component": "aiter",
+                "capability": "deepseek_v4_nsa",
+                "repo_url": "https://github.com/ROCm/aiter",
+                "ref": "PR:1234",
+            }
+        },
+    )
+
+    assert [t for t in await coord.tasks.queued() if t.kind == "targeted_build"] == []
+    assert coord.shared_state.enablement.last_specialist_task_id == ""
+    assert coord.shared_state.enablement.last_refused_source_changes == ["a targeted build"]
+
+
+@pytest.mark.asyncio
+async def test_a_build_request_switched_off_by_the_environment_is_not_a_refused_source_change(coord, monkeypatch):
+    """Only ``--no-source-changes`` turns a dropped build request into the lane's terminal."""
+    monkeypatch.setenv("HYPERLOOM_ENABLEMENT_DISABLE_TARGETED_BUILD", "1")
+
+    await coord.enablement_build.maybe_enqueue_specialist_requested_build(
+        task_id="spec-env-off",
+        payload={"needs_targeted_build": {"component": "aiter", "capability": "deepseek_v4_nsa"}},
+    )
+
+    assert coord.shared_state.enablement.last_refused_source_changes == []
+
+
+@pytest.mark.asyncio
+async def test_specialist_requested_build_enqueued_from_payload(coord):
+    coord.shared_state.framework = "vllm"
 
     payload = {
         "needs_targeted_build": {
@@ -284,12 +323,8 @@ async def test_specialist_requested_build_enqueued_from_payload(coord, monkeypat
 
 
 @pytest.mark.asyncio
-async def test_specialist_requested_build_rejects_repo_component_mismatch(coord, monkeypatch):
+async def test_specialist_requested_build_rejects_repo_component_mismatch(coord):
     coord.shared_state.framework = "vllm"
-
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
 
     tid = "spec-wrong-repo"
     wd = coord.session_dir / "runs" / "specialist" / tid
@@ -312,12 +347,8 @@ async def test_specialist_requested_build_rejects_repo_component_mismatch(coord,
 
 
 @pytest.mark.asyncio
-async def test_specialist_requested_build_defaults_component_to_vllm_source(coord, monkeypatch):
+async def test_specialist_requested_build_defaults_component_to_vllm_source(coord):
     coord.shared_state.framework = "vllm"
-
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
 
     tid = "spec-nocomp"
     wd = coord.session_dir / "runs" / "specialist" / tid
@@ -337,12 +368,8 @@ async def test_specialist_requested_build_defaults_component_to_vllm_source(coor
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("marker", ["spec-plain", ""], ids=["done-file-without-request", "no-task-id"])
-async def test_specialist_requested_build_noop_without_request(coord, monkeypatch, marker):
+async def test_specialist_requested_build_noop_without_request(coord, marker):
     coord.shared_state.framework = "vllm"
-
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
 
     wd = coord.session_dir / "runs" / "specialist" / "spec-plain"
     wd.mkdir(parents=True, exist_ok=True)
@@ -621,12 +648,8 @@ def test_build_params_no_injection_when_no_build_failure():
 
 
 @pytest.mark.asyncio
-async def test_escalate_builds_the_kept_ref(coord, monkeypatch):
+async def test_escalate_builds_the_kept_ref(coord):
     """The kept stack action's repo and ref are the build's."""
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
-
     coord.shared_state.framework = "vllm"
     coord.shared_state.enablement.kept_stack_action = {
         "ref": "v0.99.0",
@@ -644,11 +667,7 @@ async def test_escalate_builds_the_kept_ref(coord, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_escalate_without_a_kept_ref_names_no_ref(coord, monkeypatch):
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
-
+async def test_escalate_without_a_kept_ref_names_no_ref(coord):
     coord.shared_state.framework = "vllm"
 
     await coord.enablement_build.maybe_escalate_to_targeted_build("hipErrorNoBinaryForGpu")

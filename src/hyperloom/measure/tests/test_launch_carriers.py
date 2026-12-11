@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 
 from hyperloom.common.benchmark_config import BenchmarkPointError
-from hyperloom.inference_optimizer.framework_registry import FRAMEWORKS
+from hyperloom.frameworks.framework_registry import FRAMEWORKS
 from hyperloom.measure.points import launch_carriers
 
 _SGLANG_ARGS = FRAMEWORKS["sglang"].extra_args_env

@@ -62,7 +62,7 @@ def _write(path: Path, text: object) -> None:
     path.write_text(f"{text}\n")
 
 
-def _card(root: Path, index: int, bdf: str, hwmon: dict[str, Any], vram_used: int) -> None:
+def _card(root: Path, index: int, bdf: str, hwmon: dict[str, Any], vram_used: int, power_file: str) -> None:
     device = root / "bus" / "pci" / "devices" / bdf
     mon = device / "hwmon" / f"hwmon{8 + index}"
     channels = {
@@ -75,7 +75,7 @@ def _card(root: Path, index: int, bdf: str, hwmon: dict[str, Any], vram_used: in
     }
     for name, (label, value) in channels.items():
         _write(mon / f"{name}_label", label)
-        _write(mon / f"{name}_input", value)
+        _write(mon / (power_file if name == "power1" else f"{name}_input"), value)
     for name, key in (("cap", "power_cap_w"), ("cap_default", "power_cap_default_w"), ("cap_max", "power_cap_max_w")):
         _write(mon / f"power1_{name}", int(hwmon[key] * 1e6))
     _write(mon / "power1_cap_min", 0)
@@ -99,11 +99,12 @@ def _sysfs(
     serving: tuple[int, ...] = (0, 1, 2, 3),
     npm: str | None = None,
     rapl: bool = False,
+    power_file: str = "power1_input",
 ) -> Path:
-    """A sysfs tree with ``cards`` cards, each reading as its recorded card did."""
+    """A sysfs tree with ``cards`` cards, each reading as its recorded card did, its power in ``power_file``."""
     for gpu in range(cards):
         hwmon = _FIXTURE["hwmon"][_bdf(gpu % _RECORDED)]
-        _card(root, gpu, _bdf(gpu), hwmon, _SERVING_VRAM if gpu in serving else 297_766_912)
+        _card(root, gpu, _bdf(gpu), hwmon, _SERVING_VRAM if gpu in serving else 297_766_912, power_file)
     if npm is not None:
         board = root / "class" / "drm" / "card0" / "device" / "board"
         for name, value in (("npm_status", npm), ("node_power", 3_100), ("cur_node_power_limit", 3_200)):
@@ -225,6 +226,25 @@ def test_a_card_amd_smi_reads_as_na_is_measured_from_sysfs(tmp_path):
     assert document["phases"]["measured"]["per_gpu"]["2"]["power_w"]["avg"] == 255.0
     assert document["energy"]["per_gpu"]["2"]["integral_j"] > 0
     assert document["scope"]["unread_gpus"] == []
+
+
+def test_a_card_publishing_only_the_average_power_channel_is_measured_from_it(tmp_path):
+    recorder = _recorder(tmp_path, power_file="power1_average")
+    _round(recorder)
+    document = recorder.close().document(_COUNTS)
+    assert document["static"]["start"]["gpus"]["1"]["power_channel"] == "power1_average"
+    assert document["phases"]["measured"]["per_gpu"]["1"]["power_w"]["avg"] == 249.0
+    assert document["energy"]["power_valid"] == 1, document["energy"]["reasons"]
+    assert document["scope"]["unread_gpus"] == [] and document["errors"] == {}
+
+
+def test_the_instantaneous_power_channel_is_read_where_a_card_publishes_both(tmp_path):
+    root = _sysfs(tmp_path / "sys", cards=1)
+    hwmon = next((root / "bus" / "pci" / "devices" / _bdf(0) / "hwmon").iterdir())
+    _write(hwmon / "power1_average", 1_000_000)
+    files = SysfsNode(root).gpu_files({0: _bdf(0)})[0]
+    assert files.static()["power_channel"] == "power1_input"
+    assert files.read()[FAST_COLUMNS.index("power_w")] == 256.0
 
 
 def test_the_window_opens_at_the_marks_instant_not_when_it_was_heard(tmp_path):

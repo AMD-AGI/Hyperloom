@@ -5,19 +5,12 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 
-from hyperloom_common.env import env_bool
+from hyperloom_common.env import knowledge_store_mode
 
 
 KB_STORE_URL_ENV = "KB_STORE_URL"
-PR_MONITOR_ENABLED_ENV = "HYPERLOOM_PR_MONITOR_ENABLED"
 PR_MONITOR_MOUNT = "pr-monitor"
 DEFAULT_KB_STORE_URL = "https://global.primus-safe.amd.com/knowledge-base"
-
-
-def pr_monitor_enabled(env: Mapping[str, str] | None = None) -> bool:
-    """Return whether runtime preflight left PR Monitor enabled."""
-
-    return env_bool(PR_MONITOR_ENABLED_ENV, True, env=env)
 
 
 def kb_store_url(
@@ -31,8 +24,7 @@ def kb_store_url(
     configured = str(value if value is not None else source.get(KB_STORE_URL_ENV, "")).strip().rstrip("/")
     if configured:
         return configured
-    mode = str(source.get("KNOWLEDGE_STORE_MODE") or "local").strip().lower()
-    return DEFAULT_KB_STORE_URL if mode == "local" else ""
+    return DEFAULT_KB_STORE_URL if knowledge_store_mode(source) == "local" else ""
 
 
 def pr_monitor_base_url(
@@ -60,10 +52,8 @@ def pr_monitor_mcp_url(
 __all__ = [
     "DEFAULT_KB_STORE_URL",
     "KB_STORE_URL_ENV",
-    "PR_MONITOR_ENABLED_ENV",
     "PR_MONITOR_MOUNT",
     "kb_store_url",
     "pr_monitor_base_url",
-    "pr_monitor_enabled",
     "pr_monitor_mcp_url",
 ]

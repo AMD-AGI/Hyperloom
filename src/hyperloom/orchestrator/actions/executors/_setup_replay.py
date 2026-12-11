@@ -14,12 +14,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from hyperloom_common.child_env import without_control_plane_credentials
 from hyperloom.inference_optimizer.session.session_paths import runs_dir
 
-from ...enablement.recipe.credentials import sanitize_command_text
-from ...enablement.recipe.setup_allowlist import is_allowlisted_setup_command
-from ...enablement.recipe.setup_ledger import CMD_SANITIZED_CHARS, SetupExecution, build_execution_row
-from ..cancel_channel import cancel_scope_listener, stop_was_asked_for
+from hyperloom.bringup.credentials import sanitize_command_text
+from hyperloom.bringup.setup_allowlist import is_allowlisted_setup_command
+from hyperloom.bringup.setup_ledger import CMD_SANITIZED_CHARS, SetupExecution, build_execution_row
+from hyperloom.rounds.cancel_channel import cancel_scope_listener, stop_was_asked_for
 
 if TYPE_CHECKING:
     from ._integrate_attempt import IntegrateAttempt
@@ -148,7 +149,7 @@ def run_setup_commands(
     applied: list[str] = []
     recorded = 0
     log_path = log_dir / "enablement_setup.log"
-    env = dict(os.environ)
+    env = without_control_plane_credentials(os.environ)
     env.setdefault("DEBIAN_FRONTEND", "noninteractive")
     env.setdefault("PIP_DISABLE_PIP_VERSION_CHECK", "1")
 

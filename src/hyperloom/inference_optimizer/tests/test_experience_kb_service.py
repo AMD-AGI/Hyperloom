@@ -12,13 +12,10 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from hyperloom_kb.tests.database_fixtures import new_database, postgres_conninfo  # noqa: F401
 
 import hyperloom
 from hyperloom.inference_optimizer import cli, experience_collect, experience_kb_service
 from hyperloom_kb import (
-    GLOBAL_TOKEN_ENV,
-    GLOBAL_URL_ENV,
     ExperienceDeclaration,
     LocalService,
     LocalServiceError,
@@ -222,78 +219,21 @@ def test_a_launch_continues_when_the_packaged_mapping_cannot_load(monkeypatch, c
     assert "the run continues without them" in caplog.text
 
 
-def _push_report(**overrides: Any) -> dict[str, Any]:
-    return {
-        "status": "completed",
-        "global_url": "https://global.example",
-        "created": 2,
-        "unchanged": 0,
-        "skipped": 0,
-        "held_back": 1,
-        "rejected": [],
-        **overrides,
-    }
+def _set_up_workspace(monkeypatch: pytest.MonkeyPatch, workspace: Path) -> None:
+    """Load what setup writes into ``workspace``'s .env, with its data under ``workspace`` and no planner gateway."""
 
-
-def _opt_into_auto_push(monkeypatch) -> None:
-    monkeypatch.setenv("HYPERLOOM_KB_AUTO_PUSH", "1")
-    monkeypatch.setenv("HYPERLOOM_GLOBAL_KB_URL", "https://global.example")
-    monkeypatch.setenv("HYPERLOOM_GLOBAL_KB_TOKEN", "global-token")
-
-
-def test_auto_push_is_off_until_the_workspace_opts_in(monkeypatch, caplog) -> None:
-    pushed: list[str] = []
-    monkeypatch.setattr(experience_kb_service, "sync_with_global", lambda direction: pushed.append(direction))
-    monkeypatch.delenv("HYPERLOOM_KB_AUTO_PUSH", raising=False)
-    experience_kb_service.auto_push()
-    assert pushed == []
-
-    monkeypatch.setattr(experience_kb_service, "sync_with_global", lambda direction: _push_report())
-    _opt_into_auto_push(monkeypatch)
-    with caplog.at_level(logging.INFO):
-        experience_kb_service.auto_push()
-    assert "push with https://global.example: 2 created, 0 unchanged, 0 skipped, 1 held_back, 0 rejected" in caplog.text
-
-
-@pytest.mark.parametrize(
-    "outcome",
-    [
-        LocalServiceError("Experience service exited with status 1"),
-        _push_report(status="incomplete", created=1, error="global KB went away"),
-    ],
-)
-def test_a_failed_auto_push_is_logged_and_never_fails_the_run(monkeypatch, caplog, outcome: Any) -> None:
-    def push(_direction: str) -> Any:
-        if isinstance(outcome, Exception):
-            raise outcome
-        return outcome
-
-    monkeypatch.setattr(experience_kb_service, "sync_with_global", push)
-    _opt_into_auto_push(monkeypatch)
-
-    with caplog.at_level(logging.WARNING):
-        experience_kb_service.auto_push()
-
-    assert "auto push" in caplog.text
-    assert "the next push" in caplog.text
-
-
-def test_push_without_a_global_kb_explains_what_is_missing(monkeypatch, capsys) -> None:
-    monkeypatch.delenv("HYPERLOOM_GLOBAL_KB_URL", raising=False)
-
-    assert experience_kb_service.main(["push"]) == 1
-    assert "HYPERLOOM_GLOBAL_KB_URL is not configured" in capsys.readouterr().err
-
-
-def test_setup_then_launch_start_one_service_for_the_workspace(monkeypatch, tmp_path: Path, capsys) -> None:
-    env_file = tmp_path / ".env"
+    env_file = workspace / ".env"
     env_file.write_text(f"HYPERLOOM_KB_URL=http://127.0.0.1:{_free_port()}\n", encoding="utf-8")
     experience_kb_service.init_env(env_file)
     for key, value in _env_values(env_file).items():
         monkeypatch.setenv(key, value)
-    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "data"))
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace / "data"))
     for key in ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
         monkeypatch.delenv(key, raising=False)
+
+
+def test_setup_then_launch_start_one_service_for_the_workspace(monkeypatch, tmp_path: Path, capsys) -> None:
+    _set_up_workspace(monkeypatch, tmp_path)
 
     service = experience_kb_service.ensure_service()
     assert service is not None and service.process is not None
@@ -306,27 +246,23 @@ def test_setup_then_launch_start_one_service_for_the_workspace(monkeypatch, tmp_
         service.process.wait(timeout=10)
 
 
-def test_a_push_never_stops_the_service_a_run_may_be_reading_from(monkeypatch, tmp_path: Path, caplog, capsys) -> None:
-    env_file = tmp_path / ".env"
-    env_file.write_text(f"HYPERLOOM_KB_URL=http://127.0.0.1:{_free_port()}\n", encoding="utf-8")
-    experience_kb_service.init_env(env_file)
-    for key, value in _env_values(env_file).items():
-        monkeypatch.setenv(key, value)
-    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "data"))
-    for key in ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", GLOBAL_URL_ENV, GLOBAL_TOKEN_ENV):
-        monkeypatch.delenv(key, raising=False)
+def test_a_workspace_command_never_stops_the_service_a_run_may_be_reading_from(
+    monkeypatch, tmp_path: Path, caplog, capsys
+) -> None:
+    _set_up_workspace(monkeypatch, tmp_path)
     launched = experience_kb_service.ensure_service()
     relaunched: LocalService | None = None
     assert launched is not None and launched.process is not None
     try:
-        monkeypatch.setenv(GLOBAL_URL_ENV, "https://global.example")
-        monkeypatch.setenv(GLOBAL_TOKEN_ENV, "global-token")
+        # A planner gateway the service only calls when a read plans.
+        monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:9")
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "key")
         with caplog.at_level(logging.WARNING):
-            assert experience_kb_service.main(["push"]) == 1
+            assert experience_kb_service.main(["health"]) == 0
 
         assert launched.process.poll() is None
         assert "runs with other settings" in caplog.text
-        assert "started without a global Experience KB" in capsys.readouterr().err
+        assert json.loads(capsys.readouterr().out)["pid"] == launched.process.pid
 
         relaunched = experience_kb_service.ensure_service()
         assert relaunched is not None and relaunched.restarted
@@ -341,14 +277,7 @@ def test_a_push_never_stops_the_service_a_run_may_be_reading_from(monkeypatch, t
 def test_workspace_labels_restores_and_exclusions_act_on_the_schema_its_runs_write(
     monkeypatch, tmp_path: Path, capsys
 ) -> None:
-    env_file = tmp_path / ".env"
-    env_file.write_text(f"HYPERLOOM_KB_URL=http://127.0.0.1:{_free_port()}\n", encoding="utf-8")
-    experience_kb_service.init_env(env_file)
-    for key, value in _env_values(env_file).items():
-        monkeypatch.setenv(key, value)
-    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "data"))
-    for key in ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", GLOBAL_URL_ENV, GLOBAL_TOKEN_ENV):
-        monkeypatch.delenv(key, raising=False)
+    _set_up_workspace(monkeypatch, tmp_path)
     service = experience_kb_service.ensure_service()
     assert service is not None and service.process is not None
     try:
@@ -377,13 +306,11 @@ def test_workspace_labels_restores_and_exclusions_act_on_the_schema_its_runs_wri
     assert "Experience KB exclude failed" in refused and "404" in refused
 
 
-def test_skills_describe_the_service_by_the_commands_and_variables_it_reads() -> None:
+def test_setup_skill_describes_the_service_by_the_commands_and_variables_it_reads() -> None:
     setup = (_PACKAGE / "skills/hyperloom-setup/SKILL.md").read_text(encoding="utf-8")
-    optimizer = (_PACKAGE / "inference_optimizer/SKILL.md").read_text(encoding="utf-8")
 
     for name in ("HYPERLOOM_KB_URL", "HYPERLOOM_KB_TOKEN", experience_kb_service.HOME_ENV):
         assert name in setup
-        assert name in optimizer
     # Every workspace gets its local service: setup generates its .env entries and starts it; nobody opts out.
     assert "hyperloom.inference_optimizer.experience_kb_service init-env" in setup
     assert "hyperloom.inference_optimizer.experience_kb_service ensure" in setup
@@ -391,23 +318,12 @@ def test_skills_describe_the_service_by_the_commands_and_variables_it_reads() ->
     assert "pip install your_package.whl --target ." in setup
     assert "hyperloom_kb-" not in setup
     assert "[kb]" not in setup
-    assert "experience_kb_injections" in optimizer
-    for name in (GLOBAL_URL_ENV, GLOBAL_TOKEN_ENV, experience_kb_service.AUTO_PUSH_ENV):
-        for text in (setup, optimizer):
-            assert name in text
-    for command in ("push", "pull"):
-        assert f"hyperloom.inference_optimizer.experience_kb_service {command}" in setup
-        assert f"hyperloom.inference_optimizer.experience_kb_service {command}" in optimizer
     # Labels, restores, and exclusions are the hyperloom-kb skill's commands, run through the workspace entry point.
     assert "hyperloom.inference_optimizer.experience_kb_service labels" in setup
-    assert "experience_kb_service restore <label_id>" in optimizer
-    for text in (setup, optimizer):
-        assert "`hyperloom-kb` skill" in " ".join(text.split())
-    for text in (setup, optimizer):
-        assert "HYPERLOOM_FLEET_KB" not in text
-        assert "HYPERLOOM_KB_ENABLE" not in text
-        assert "HYPERLOOM_KB_DECL" not in text
-        assert "Hyperloom-KB.git" not in text
-        assert "trust_state" not in text
-        assert "unverified" not in text
-        assert "slack" not in text.lower()
+    assert "`hyperloom-kb` skill" in " ".join(setup.split())
+    for retired in ("HYPERLOOM_GLOBAL_KB", "HYPERLOOM_FLEET_KB", "HYPERLOOM_KB_ENABLE", "HYPERLOOM_KB_DECL"):
+        assert retired not in setup
+    assert "Hyperloom-KB.git" not in setup
+    assert "trust_state" not in setup
+    assert "unverified" not in setup
+    assert "slack" not in setup.lower()

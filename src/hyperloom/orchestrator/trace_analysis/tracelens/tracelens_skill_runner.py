@@ -38,7 +38,7 @@ from hyperloom.common.codex_session import (
 )
 from hyperloom_common.llm import llm_config
 from hyperloom.common.deepseek_task import DeepSeekTaskRequest
-from hyperloom_common.llm.llm_config import DEFAULT_CLAUDE_MODEL, DEFAULT_CODEX_MODEL, claude_sdk_env_options
+from hyperloom_common.llm.llm_config import claude_sdk_env_options
 from .._capture_shapes import discover_capture_folder
 from ._literal_utils import LITERAL_EVAL_ERRORS as _LITERAL_EVAL_ERRORS
 from ._literal_utils import safe_literal_eval as _safe_literal_eval
@@ -440,7 +440,7 @@ def _import_sdk() -> tuple[Any, Any]:
         spec = importlib.util.find_spec("claude_agent_sdk")
         if spec is None:
             raise RuntimeError(
-                "claude_agent_sdk not installed; run src/hyperloom/inference_optimizer/assets/install.sh first"
+                "claude_agent_sdk not installed; run src/hyperloom/host_setup/assets/install.sh first"
             ) from exc
         raise RuntimeError(
             f"claude_agent_sdk failed to import from {spec.origin} in {sys.executable}: {type(exc).__name__}: {exc}"
@@ -460,62 +460,6 @@ def _iter_message_text(message: Any) -> Iterable[str]:
     from hyperloom_common.llm.claude_oneshot import message_text
 
     yield from (t for t in message_text(message) if t)
-
-
-class _TrajectoryCall:
-    """The run's ``llm.call`` span on the Hyperloom trajectory ledger, with one ``llm.request`` row per model request.
-
-    The ledger drops rows when no session is in scope, so outside a Hyperloom-launched run this records nothing.
-    """
-
-    def __init__(self, model: str) -> None:
-        self._model = model
-        self._usage: dict[str, Any] = {}
-        self._tracker: Any = None
-        self._span_cm: Any = None
-        self._span: Any = None
-
-    def __enter__(self) -> "_TrajectoryCall":
-        from hyperloom.orchestrator.roles.claude_requests import ClaudeRequestTracker
-        from hyperloom.inference_optimizer.trace.llm_trace import new_call_id
-        from hyperloom.inference_optimizer.trace.trajectory_trace import EVENT_LLM_CALL, trajectory_span
-
-        self._tracker = ClaudeRequestTracker()
-        self._span_cm = trajectory_span(
-            EVENT_LLM_CALL,
-            call_id=new_call_id(),
-            component="tracelens",
-            agent="tracelens",
-            attributes={"name": "tracelens", "model": self._model},
-        )
-        self._span = self._span_cm.__enter__()
-        return self
-
-    def observe(self, message: Any) -> None:
-        """Feed one SDK stream message to the per-request tracker."""
-        self._tracker.observe(message)
-        usage = getattr(message, "usage", None)
-        if type(message).__name__ == "ResultMessage" and isinstance(usage, dict):
-            self._usage = dict(usage)
-
-    def finish(self, sdk_error: str) -> None:
-        """Close the call with the run's ``ResultMessage`` usage, ``failed`` when the SDK reported an error."""
-        from hyperloom.inference_optimizer.trace.trajectory_trace import (
-            STATUS_COMPLETED,
-            STATUS_FAILED,
-            llm_call_summary,
-        )
-
-        attributes = llm_call_summary({**self._usage, "model": self._model})
-        if sdk_error:
-            self._span.finish(STATUS_FAILED, error_message=sdk_error[:500], **attributes)
-        else:
-            self._span.finish(STATUS_COMPLETED, **attributes)
-
-    def __exit__(self, *exc_info: Any) -> Any:
-        # Requests are written while the call span is still the ambient parent.
-        self._tracker.record_trajectory(attempt=1, fallback_model=self._model)
-        return self._span_cm.__exit__(*exc_info)
 
 
 async def _abort_idle_stream(
@@ -546,7 +490,6 @@ async def _drive_sdk_stream(
     stream: Any,
     bounds: _StreamIdleBounds,
     *,
-    observe: Callable[[Any], None],
     log: Callable[[str], None] | None,
 ) -> str:
     """Consume the SDK stream, logging its text; return the SDK error, ``""`` when there was none.
@@ -572,7 +515,6 @@ async def _drive_sdk_stream(
             except asyncio.TimeoutError:
                 sdk_error = await _abort_idle_stream(stream_iter, in_flight, wait_for, log)
                 break
-            observe(message)
             in_flight.observe(message)
             if log:
                 for text in _iter_message_text(message):
@@ -674,7 +616,8 @@ def _claude_skill_options(run: _SkillRun, model: str, bounds: _StreamIdleBounds)
         "allowed_tools": DEFAULT_ALLOWED_TOOLS,
         "stderr": lambda line: log(f"[claude-sdk] {line.rstrip()}") if log else None,
         "model": model,
-        # Stream events time each model request of the run onto the trajectory ledger.
+        # Without partial messages the CLI emits a content block only once it is complete, so one long block
+        # would trip the per-message idle timeout; its stream events arrive throughout the reply.
         "include_partial_messages": True,
         # Roots Bash relative paths at TraceLens; harmless in tests via FakeOptions.
         "cwd": str(run.request.tracelens_root),
@@ -711,9 +654,8 @@ async def run_tracelens_skill(
             session (floored at 60s, matching the other TraceLens subprocess
             timeouts); the Claude path bounds each SDK message by a
             stream-idle timeout instead.
-        model (str | None): Optional model override. Defaults to
-            :data:`DEFAULT_CLAUDE_MODEL` on the Claude SDK path, or ``$CODEX_MODEL`` /
-            :data:`DEFAULT_CODEX_MODEL` on the Codex SDK path. The DeepSeek
+        model (str | None): Optional model override. Defaults to the backend's
+            model (:func:`llm_config.resolve_forge_llm_model`). The DeepSeek
             Harness path ignores it: the harness session owns its model.
         sdk (SdkEntryPoints): Optional injected query factory, options class
             and Codex turn entry point (used by tests); the query factory and
@@ -756,7 +698,7 @@ async def run_tracelens_skill(
         return _skill_result(run, runner="deepseek", label="DeepSeek", raw_text=result.text, error=result.error)
 
     if runner == llm_config.AGENT_BACKEND_CODEX and (sdk.codex_turn_runner is not None or no_injected_sdk):
-        codex_model = resolved_model or (os.environ.get("CODEX_MODEL") or "").strip() or DEFAULT_CODEX_MODEL
+        codex_model = resolved_model or llm_config.resolve_forge_llm_model(llm_config.AGENT_BACKEND_CODEX)
         return await _run_tracelens_skill_codex(
             run,
             CodexTurnRequest(prompt, timeout_sec=timeout_sec),
@@ -772,7 +714,7 @@ async def run_tracelens_skill(
         os.environ.setdefault("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
         os.environ.setdefault("DISABLE_AUTOUPDATER", "1")
 
-    resolved_model = resolved_model or DEFAULT_CLAUDE_MODEL
+    resolved_model = resolved_model or llm_config.resolve_forge_llm_model(llm_config.AGENT_BACKEND_CLAUDE)
     idle_timeout = _resolve_stream_idle_timeout_sec()
     bounds = _StreamIdleBounds(idle_timeout, _resolve_tool_idle_timeout_sec(idle_timeout))
     kwargs = _claude_skill_options(run, resolved_model, bounds)
@@ -788,14 +730,7 @@ async def run_tracelens_skill(
     # Drive the SDK stream manually so each next message is bounded by a
     # per-message idle timeout (inactivity, not a total budget); the in-process
     # SDK has no client-side read timeout and would otherwise block on a stall.
-    with _TrajectoryCall(resolved_model) as trajectory:
-        sdk_error = await _drive_sdk_stream(
-            sdk_query_factory(prompt=prompt, options=options),
-            bounds,
-            observe=trajectory.observe,
-            log=log,
-        )
-        trajectory.finish(sdk_error)
+    sdk_error = await _drive_sdk_stream(sdk_query_factory(prompt=prompt, options=options), bounds, log=log)
     return _skill_result(run, runner="claude_agent_sdk", label="SDK", error=sdk_error)
 
 

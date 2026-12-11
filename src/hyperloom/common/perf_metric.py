@@ -8,10 +8,11 @@ from __future__ import annotations
 from hyperloom.common.benchmark_config import DATASET_PATH_ENV, configured_benchmark, is_agentx
 from hyperloom_common.coerce import optional_positive_float
 
+import argparse
 import os
 from dataclasses import dataclass
 from math import isfinite
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 from hyperloom_common.env import env_bool, env_float, env_str
 
@@ -194,13 +195,6 @@ def intvty_serving_grading_enabled(*, scriptable: bool = False, benchmark_mode: 
     return intvty_grading_enabled(benchmark_mode=benchmark_mode) and not scriptable
 
 
-def graded_metric_key(*, benchmark_mode: str = "") -> str:
-    """The curve-row field a session's speedups are measured on."""
-    if intvty_grading_enabled(benchmark_mode=benchmark_mode):
-        return GRADED_INTVTY
-    return GRADED_OUTPUT
-
-
 def parse_intvty_noise_pct() -> float:
     """Noise band in percent from ``HYPERLOOM_PERF_NOISE_PCT``."""
     return env_float("HYPERLOOM_PERF_NOISE_PCT", _DEFAULT_INTVTY_NOISE_PCT)
@@ -375,10 +369,9 @@ def _within_band(candidate: float, anchor: float, band_pct: float) -> bool:
 def stamp_output_per_gpu(measurement: Any, tp: Any) -> None:
     """Derive the frontier's y axis onto *measurement* in place; a non-positive chip count leaves it unstamped.
 
-    The chip count is the tensor-parallel degree, the same stand-in the roofline ceiling and the competitor gap
-    already divide by. It undercounts a deployment that spreads over data or pipeline parallelism, disaggregated
-    prefill, or several nodes; correcting it belongs with those callers, since a second denominator here would
-    publish two different per-GPU figures for one session.
+    The chip count is the tensor-parallel degree, the same stand-in the roofline ceiling already divides by. It
+    undercounts a deployment that spreads over data or pipeline parallelism; correcting it belongs with those callers,
+    since a second denominator here would publish two different per-GPU figures for one session.
     """
     if not isinstance(measurement, dict):
         return
@@ -476,6 +469,14 @@ def _ceiling_veto(observed: Any, ceiling: float | None, *, exceeded: str, unmeas
     return exceeded if value > float(ceiling) else ""
 
 
+#: The mean end-to-end latency a measurement reports, the figure ``--max-latency-ms`` caps.
+E2EL_MEAN_MS = "e2el_mean_ms"
+LATENCY_BUDGET_EXCEEDED = "latency_budget_exceeded"
+LATENCY_UNMEASURED = "latency_unmeasured"
+#: Every reason :func:`latency_veto_reason` refuses a candidate for.
+LATENCY_VETO_REASONS = frozenset({LATENCY_BUDGET_EXCEEDED, LATENCY_UNMEASURED})
+
+
 def latency_veto_reason(observed_ms: Any, budget_ms: float) -> str:
     """Why the latency budget refuses this candidate, or "" when it does not.
 
@@ -485,7 +486,58 @@ def latency_veto_reason(observed_ms: Any, budget_ms: float) -> str:
     selects for. Off entirely when *budget_ms* is not positive. Every lane copies
     ``e2el_mean_ms`` onto the dict it promotes.
     """
-    return _ceiling_veto(observed_ms, budget_ms, exceeded="latency_budget_exceeded", unmeasured="latency_unmeasured")
+    return _ceiling_veto(observed_ms, budget_ms, exceeded=LATENCY_BUDGET_EXCEEDED, unmeasured=LATENCY_UNMEASURED)
+
+
+# The session latency budget, ``--max-latency-ms``, as ``hyperloom optimize`` and ``hyperloom-multibranch run`` both
+# take it: the flag, and the stop when the baseline itself breaks it. The veto it puts on a candidate is
+# :func:`latency_veto_reason`.
+
+#: The stop reason when the baseline's own latency breaks the budget.
+BASELINE_OVER_LATENCY_BUDGET = "baseline_over_latency_budget"
+#: What an operator is told for :data:`BASELINE_OVER_LATENCY_BUDGET`.
+BASELINE_OVER_LATENCY_BUDGET_EXPLANATION = (
+    "The baseline's own mean end-to-end latency exceeded --max-latency-ms, or the baseline reported no "
+    "end-to-end latency at all, so the run stopped before optimizing. The budget refuses any KEEP over the "
+    "ceiling or without a measured latency, and the reference the run is measured against already fails it — no "
+    "candidate built on it could have been promoted, so continuing would have spent the whole time budget "
+    "refusing every winner in turn. If the baseline reported no latency, make the workload's entrypoint write "
+    "mean_e2el_ms; otherwise either the ceiling is lower than this workload's floor on this hardware, or the "
+    "baseline configuration itself is the thing to fix. Relaunch with a ceiling the baseline can meet, or "
+    "without one, to see what the search finds."
+)
+
+
+def _positive_ms_arg(value: str) -> float:
+    """argparse type for a millisecond ceiling.
+
+    The gate this feeds fails closed, so its switch must not fail open: an
+    unusable value has to stop the launch rather than resolve to "no budget" and
+    leave the operator believing an SLA is enforced.
+    """
+    try:
+        parsed = float(str(value).strip())
+    except (TypeError, ValueError) as exc:
+        raise argparse.ArgumentTypeError(f"expected a positive number of milliseconds, got {value!r}") from exc
+    if not isfinite(parsed) or parsed <= 0:
+        raise argparse.ArgumentTypeError(f"expected a positive number of milliseconds, got {value!r}")
+    return parsed
+
+
+def add_latency_budget_argument(parser: argparse._ActionsContainer, frameworks: Iterable[str]) -> None:
+    """Add ``--max-latency-ms`` (``max_latency_ms``, ``None`` when not given) to *parser*, whose command takes it for
+    *frameworks* only."""
+    parser.add_argument(
+        "--max-latency-ms",
+        type=_positive_ms_arg,
+        default=None,
+        help=(
+            f"Scriptable frameworks ({', '.join(frameworks)}) only. Refuse any KEEP whose mean "
+            "end-to-end latency exceeds N ms. Off by default. A candidate that "
+            "reported no end-to-end latency is refused too, since an unmeasured "
+            "constraint is not a satisfied one."
+        ),
+    )
 
 
 _POWER_UNMEASURED = "power_unmeasured"
@@ -547,7 +599,7 @@ def constraint_veto_reason(measurement: Any, state: Any) -> str:
     source = measurement if isinstance(measurement, Mapping) else {}
     return (
         native_agentx_veto(source, state)
-        or latency_veto_reason(source.get("e2el_mean_ms"), float(getattr(state, "latency_budget_ms", 0.0) or 0.0))
+        or latency_veto_reason(source.get(E2EL_MEAN_MS), float(getattr(state, "latency_budget_ms", 0.0) or 0.0))
         or power_veto_reason(
             source.get("gpu_power_by_gpu_w"),
             total_budget_w=float(getattr(state, "power_budget_w", 0.0) or 0.0),
@@ -559,7 +611,7 @@ def constraint_veto_reason(measurement: Any, state: Any) -> str:
 #: Every measurement field a session constraint reads, with the mean power reported beside the per-card figures. A
 #: carrier that hands a measurement to a KEEP decision copies them together, so no lane drops one.
 CONSTRAINT_FIELDS = (
-    "e2el_mean_ms",
+    E2EL_MEAN_MS,
     "gpu_power_avg_w",
     "gpu_power_by_gpu_w",
     "valid_measurement",
@@ -629,10 +681,13 @@ class GradingAnchor:
 __all__ = [
     "AGENTX_CHECKPOINT_MAX_DROP_PCT",
     "AGENTX_CHECKPOINT_SEC",
+    "BASELINE_OVER_LATENCY_BUDGET",
+    "BASELINE_OVER_LATENCY_BUDGET_EXPLANATION",
     "CONSTRAINT_FIELDS",
     "DATASET_PATH_ENV",
     "DECODE_SPEED_P50",
     "DURATION_DRIFT_PCT",
+    "E2EL_MEAN_MS",
     "ERROR_RATE_SLACK_PCT",
     "GradedComparison",
     "GradingAnchor",
@@ -651,14 +706,17 @@ __all__ = [
     "GRADED_UNSERVED_REQUESTS",
     "INTVTY_OBJECTIVES",
     "INTVTY_V1",
+    "LATENCY_BUDGET_EXCEEDED",
+    "LATENCY_UNMEASURED",
+    "LATENCY_VETO_REASONS",
     "VERDICT_KEEP",
     "VERDICT_REVERT",
+    "add_latency_budget_argument",
     "agentx_active",
     "axis_of",
     "baseline_on_axis",
     "decode_speed_of",
     "graded_axes_of",
-    "graded_metric_key",
     "guard_holds",
     "holds_within_band",
     "incomparability_reason",

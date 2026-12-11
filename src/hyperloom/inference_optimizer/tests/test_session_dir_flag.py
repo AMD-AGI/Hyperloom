@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``optimize --session-dir``, the session skeleton, and the application-private archive directory."""
+"""``optimize --session-dir`` and the session skeleton."""
 
 from __future__ import annotations
 
@@ -15,9 +15,13 @@ from pathlib import Path
 import pytest
 
 from hyperloom.inference_optimizer.cli import session_resume
-from hyperloom.inference_optimizer.breakdown import session_package
 from hyperloom.inference_optimizer.cli.parser import _build_parser
 from hyperloom.inference_optimizer.session import paths
+from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR, ENV_USER_DATA_PATH
+from hyperloom.inference_optimizer.session.manifest import manifest_path
+from hyperloom.launch.session_base import BASE_LAUNCH_DIGEST_FILE
+from hyperloom.launch.tests._session_base import freeze_session_base
+from hyperloom.orchestrator.state.shared_state import SharedState
 
 
 _SRC = str(Path(paths.__file__).parents[3])
@@ -25,8 +29,8 @@ _SRC = str(Path(paths.__file__).parents[3])
 
 @pytest.fixture
 def workspace(tmp_path, monkeypatch):
-    monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path))
-    monkeypatch.delenv(paths.ENV_CURRENT_SESSION_DIR, raising=False)
+    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path))
+    monkeypatch.delenv(ENV_CURRENT_SESSION_DIR, raising=False)
     return tmp_path
 
 
@@ -78,7 +82,7 @@ def test_make_session_dir_creates_exactly_the_target_and_its_skeleton(workspace)
     assert made == target
     assert (target / "storage").is_dir() and (workspace / "logs").is_dir()
     assert sorted(p.name for p in (workspace / "model").iterdir()) == ["run-1"]
-    assert os.environ[paths.ENV_CURRENT_SESSION_DIR] == str(target)
+    assert os.environ[ENV_CURRENT_SESSION_DIR] == str(target)
 
 
 def test_make_session_dir_refuses_a_target_outside_the_workspace(workspace, tmp_path_factory):
@@ -100,6 +104,37 @@ def test_resume_refuses_a_session_dir_flag(workspace, capsys):
     assert "cannot be combined with --resume-from" in capsys.readouterr().err
 
 
+def _resumable(workspace, monkeypatch) -> argparse.Namespace:
+    """A session ``--resume-from`` admits: its manifest, its state and a frozen base."""
+    session = workspace / "m" / "s"
+    session.mkdir(parents=True)
+    manifest_path(session).write_text("{}", encoding="utf-8")
+    SharedState(session_id="s").save(session)
+    freeze_session_base(session)
+    monkeypatch.setattr(session_resume, "_persist_install_event", lambda *_: None)
+    return argparse.Namespace(resume_from=str(session), session_dir=None)
+
+
+def test_resume_admits_a_session_whose_frozen_base_is_the_one_it_recorded(workspace, monkeypatch):
+    args = _resumable(workspace, monkeypatch)
+
+    started = session_resume._open_resumed_session(args)
+
+    started.session_lock.release()
+    assert started.session_dir == Path(args.resume_from)
+
+
+def test_resume_refuses_a_session_another_tree_wrote_before_anything_runs(workspace, monkeypatch, capsys):
+    args = _resumable(workspace, monkeypatch)
+    (Path(args.resume_from) / BASE_LAUNCH_DIGEST_FILE).unlink()  # as a tree that kept the digest in state.json
+
+    with pytest.raises(SystemExit) as raised:
+        session_resume._open_resumed_session(args)
+
+    assert raised.value.code == 2
+    assert "another Hyperloom release or tree wrote this session" in capsys.readouterr().err
+
+
 def _mode(path):
     return stat.S_IMODE(os.lstat(path).st_mode)
 
@@ -116,15 +151,3 @@ def test_the_session_skeleton_is_group_shared_whatever_the_umask(workspace):
     made = [session.parent, session, *session.rglob("*")]
     assert all((session / sub).is_dir() for sub in paths._SESSION_SKELETON)
     assert {path: _mode(path) for path in made} == dict.fromkeys(made, 0o2775)
-
-
-def test_the_session_package_never_walks_into_private_subdirectories(tmp_path):
-    (tmp_path / "archive" / "r").mkdir(parents=True)
-    (tmp_path / "archive" / "r" / "result.json").write_text("{}")
-    (tmp_path / "reports").mkdir()
-    (tmp_path / "reports" / "final.json").write_text("{}")
-    (tmp_path / "nested" / "archive").mkdir(parents=True)
-    (tmp_path / "nested" / "archive" / "kept.txt").write_text("x")
-    found = {p.relative_to(tmp_path).as_posix() for p in session_package._iter_session_files(tmp_path)}
-    assert found == {"reports/final.json", "nested/archive/kept.txt"}
-    assert paths.PRIVATE_SESSION_SUBDIRS == ("archive",)

@@ -3,7 +3,8 @@
 
 """PRELUDE: root the session and measure its baseline, every test of it through the toolbox.
 
-The root recipe is the framework checkout the session runs on, at its ``HEAD``, on the toolbox's image
+The root recipe is the framework checkout the session runs on, at its ``HEAD``, on the toolbox's image, naming as
+unexpressed what the session's frozen base launch names
 (:func:`~hyperloom_multibranch.scheduling.prelude_reader.launched_root`): the experiment repository stores it as the
 root commit, the integration branch is opened on it with its K at once, and the session profile is written, with the decode ceiling the
 main flow's roofline models for the workload (:func:`roofline_ceiling`). Three
@@ -45,8 +46,8 @@ from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.common.perf_metric import GRADED_OUTPUT
 from hyperloom.contracts.measurement import Purpose, TestKind, TestResult
 from hyperloom.contracts.recipe import Recipe
-from hyperloom.inference_optimizer.model_config_utils import summarize_model_config
-from hyperloom.inference_optimizer.roofline_ceiling import compute_roofline_breakdown_from_state
+from hyperloom.model_facts.model_config_utils import summarize_model_config
+from hyperloom.roofline.roofline_ceiling import compute_roofline_breakdown_from_state
 from hyperloom.measure.compile import BlobStore
 from hyperloom.orchestrator.knowledge.remote_recipe.client import KBStoreError
 from hyperloom_multibranch.contracts.gate import NotMeasured, SessionGate
@@ -223,9 +224,16 @@ class Prelude:
 
     async def _launched_root(self, framework: str, base_image_digest: str) -> Recipe:
         try:
-            return await asyncio.to_thread(launched_root, framework, os.environ, base_image_digest)
+            return await asyncio.to_thread(self._read_root, framework, base_image_digest)
         except PreludeReadError as exc:
             raise PreludeFailed(f"cannot root the session on the framework checkout it runs on: {exc}") from exc
+
+    def _read_root(self, framework: str, base_image_digest: str) -> Recipe:
+        from hyperloom.launch.session_base import frozen_base
+
+        frozen = frozen_base(self._layout.toolbox)
+        unexpressed = () if frozen is None else frozen.launch.unexpressed
+        return launched_root(framework, os.environ, base_image_digest, unexpressed)
 
     async def _open_root(self, recipe: Recipe, workload: Workload) -> _OpenedRoot:
         atomic_write_json(self._layout.root_recipe, recipe.to_document(), options=SHARED)
@@ -368,7 +376,7 @@ def _longest_wall_seconds(results: Iterable[TestResult]) -> float:
 
 def roofline_ceiling(workload: Workload) -> dict[str, float]:
     """The decode ceiling the main flow's roofline snapshot records for ``workload``
-    (:func:`~hyperloom.inference_optimizer.roofline_ceiling.compute_roofline_breakdown_from_state`), keyed by the output
+    (:func:`~hyperloom.roofline.roofline_ceiling.compute_roofline_breakdown_from_state`), keyed by the output
     throughput it bounds. Empty for an AgentX workload, which is graded on interactivity, for a scriptable one, which
     is graded on its script's images per second, and when the model's checkpoint cannot be read on this host or the
     session published no card."""

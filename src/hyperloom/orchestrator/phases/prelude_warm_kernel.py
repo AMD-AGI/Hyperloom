@@ -12,7 +12,9 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from hyperloom.common.env_safety import ENV_FILE_LIST_SEP, env_file_list_elements, is_file_referencing_env_name
-from hyperloom.inference_optimizer import framework_paths
+from hyperloom.common.outside_facts import TUNABLEOP_TABLE_ENV
+from hyperloom_common.tunableop import place_device_tables
+from hyperloom.frameworks import framework_paths
 from hyperloom.inference_optimizer.breakdown.recorder.warm_replay_event import SKIP_KERNEL_PREPARATION_FAILED
 from inference_suite.argv import tokenize_server_args_preserving_json
 
@@ -82,7 +84,8 @@ def _reground_env_values(envs: dict[str, str], by_name: Mapping[str, str]) -> No
     """Re-point every env value that names files at this run's downloads.
 
     A config-file list is re-grounded element by element, so the value this run launches with names only files this
-    run can read; anything else by the single filename it carries.
+    run can read; anything else by the single filename it carries. A TunableOp table is also copied to the name each
+    device ordinal reads it under.
     """
     for name, value in list(envs.items()):
         if "/" not in value:
@@ -101,6 +104,8 @@ def _reground_env_values(envs: dict[str, str], by_name: Mapping[str, str]) -> No
             )
         if grounded:
             envs[name] = ENV_FILE_LIST_SEP.join(grounded)
+            if name == TUNABLEOP_TABLE_ENV:
+                place_device_tables(Path(grounded[0]))
         else:
             # Nothing of the champion's list survives here; unset so the stack loads its default config table.
             envs.pop(name, None)
@@ -463,7 +468,7 @@ class _WarmKernelPrepMixin:
             return "warm_replay_disabled"
         if bool(getattr(self.knowledge_plane, "kb_disabled", False)):
             return "kb_degraded"
-        from ..knowledge.config import KnowledgeConfig, KnowledgeStoreMode
+        from kernelforge.config import KnowledgeConfig, KnowledgeStoreMode
 
         config = getattr(self.knowledge_plane, "config", None) or KnowledgeConfig.from_env()
         if config.mode is not KnowledgeStoreMode.REMOTE:

@@ -61,3 +61,38 @@ def test_the_loader_refuses_a_knob_whose_example_does_not_give_its_expected_text
 
     with pytest.raises(RulePackError, match="(?s)kernel_knob_llamacpp_mmvq_nwarps_rdna3.*not its expected text"):
         load_pack(path)
+
+
+_RDNA4_KNOBS = (
+    "mmvq_nwarps_rdna4",
+    "mmvq_rows_rdna4",
+    "mmq_nthreads_rdna4",
+    "mmq_occupancy_rdna4",
+)
+
+
+def test_default_pack_declares_rdna4_llamacpp_knobs() -> None:
+    knobs = load_pack(DEFAULT_PACK_PATH).kernel_knobs()
+    for name in _RDNA4_KNOBS:
+        assert name in knobs
+        knob = knobs[name]
+        assert knob.component == "llamacpp"
+        assert "gfx1201" in knob.archs
+        assert "gfx1200" in knob.archs
+        assert knob.bench_case(knob.keys()[0]) == {"type_a": knob.keys()[0][0], "n": knob.keys()[0][1]}
+
+
+@pytest.mark.parametrize("name", _RDNA4_KNOBS)
+def test_the_loader_refuses_an_rdna4_knob_whose_example_does_not_give_its_expected_text(
+    tmp_path: Path, name: str
+) -> None:
+    entry_id = f"kernel_knob_llamacpp_{name}"
+    document = yaml.safe_load(DEFAULT_PACK_PATH.read_text(encoding="utf-8"))
+    entry = copy.deepcopy(document["facts"][entry_id])
+    entry["examples"][0]["expected"] = entry["examples"][0]["source"]
+    document["facts"][entry_id] = entry
+    path = tmp_path / "pack.yaml"
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+
+    with pytest.raises(RulePackError, match=rf"(?s){entry_id}.*not its expected text"):
+        load_pack(path)

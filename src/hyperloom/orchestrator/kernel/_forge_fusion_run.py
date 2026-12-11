@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from hyperloom.common import codex_session
+from hyperloom_common.env import env_int
 from hyperloom_common.llm import llm_config
 
 from . import forge_fusion
@@ -201,7 +202,7 @@ async def run_fusion_handler(payload: dict, *, session_dir: Path) -> HandlerResu
             "agent_backend": agent_backend,
             "llm_model": llm_model,
             "agent_sandbox_mode": agent_sandbox_mode,
-            "max_turns": int(os.environ.get("FORGE_FUSION_MAX_TURNS") or 100),
+            "max_turns": env_int("FORGE_FUSION_MAX_TURNS", 100),
             "gpu": "0",
             "timeout": _forge_fusion_timeout_sec(lane_budget_sec=fusion_lane.budget_sec),
             # How many recipes the lane's share pays for. Omitted when none could be

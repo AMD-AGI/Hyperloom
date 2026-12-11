@@ -11,7 +11,7 @@ import os
 import re
 from functools import lru_cache
 
-from hyperloom.inference_optimizer.framework_paths import (
+from hyperloom.frameworks.framework_paths import (
     FRAMEWORK_SOURCE_PACKAGES as _FRAMEWORK_SOURCE_PACKAGES,
     resolve_kernel_search_roots as _resolve_kernel_search_roots,
 )

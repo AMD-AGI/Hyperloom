@@ -349,17 +349,17 @@ class TestPartitionEnv:
         env = pms.partition_env({}, layout, device=11, streams_per_partition=2)
         assert env["ROCR_VISIBLE_DEVICES"] == "11"
 
-    def test_an_inherited_hip_mask_is_removed_not_kept(self):
+    def test_an_inherited_hip_mask_is_replaced_by_the_partitions_own(self):
         """Two masks apply in sequence, the second indexing into the first."""
         layout = pms.layout_for("CPX", cu_per_partition=32)
         env = pms.partition_env(
-            {"HIP_VISIBLE_DEVICES": "0", "CUDA_VISIBLE_DEVICES": "0"},
+            {"HIP_VISIBLE_DEVICES": "3", "CUDA_VISIBLE_DEVICES": "3", "HSA_VISIBLE_DEVICES": "3"},
             layout,
             device=11,
             streams_per_partition=2,
         )
-        assert "HIP_VISIBLE_DEVICES" not in env
-        assert "CUDA_VISIBLE_DEVICES" not in env
+        assert (env["ROCR_VISIBLE_DEVICES"], env["HIP_VISIBLE_DEVICES"]) == ("11", "0")
+        assert "CUDA_VISIBLE_DEVICES" not in env and "HSA_VISIBLE_DEVICES" not in env
 
     def test_publishes_the_same_contract_the_optimizer_publishes(self):
         """An entrypoint written against a session's env must work here unchanged."""

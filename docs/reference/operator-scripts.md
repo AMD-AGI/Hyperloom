@@ -124,13 +124,12 @@ shows many `kernel_request:*` and few `kernel_response:*`.
 The same tools package also contains smaller utilities that are useful during
 incident response or launch validation:
 
-* `backfill_langfuse.py`: replay one finished session's `reports/trace/` into
-  Langfuse after the fact:
-  `python -m hyperloom session backfill --session-dir <SD> [--dry-run]`.
-* `preflight_optimizer.py`: launcher-side local preflight for running or
+* `check.py` (in `src/hyperloom/host_setup/`): launcher-side local preflight for running or
   leftover optimizer sessions (`hyperloom optimize` and multi-branch) and serving
   processes, torch/ROCm device visibility, GPU VRAM occupancy (exits non-zero
-  when any card exceeds 1% of its total capacity), and model path existence:
+  when the kernel lists a process with more than 1 GiB on any card; where it
+  cannot be read, when a card uses more than 1% of its total capacity and more
+  than 1 GiB), and model path existence:
   `python -m hyperloom check MODEL_PATH`.
   A non-zero exit must abort the launch.
 * `read_optimizer_state.py`: concise `state.json` / lifecycle summary:

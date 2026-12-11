@@ -14,15 +14,14 @@ from typing import Any
 from hyperloom_common.coerce import first_text
 from hyperloom.common.gain_math import gain_pct, gain_pct_or_zero, graded_gate_row
 from hyperloom.common.perf_metric import VERDICT_KEEP, GradedComparison, GradingAnchor
-from hyperloom.orchestrator.measurement.runtime_findings import KEEP_REASON_CORRECTNESS_FIX
+from hyperloom.rounds.runtime_findings import KEEP_REASON_CORRECTNESS_FIX
 
-from ....state.failure_evidence import FAILURE_ATTRIBUTION_ENVIRONMENT, classify_failure_attribution
+from hyperloom.rounds.failure_evidence import FAILURE_ATTRIBUTION_ENVIRONMENT, classify_failure_attribution
 from ....state.shared_state import SharedState, resolve_anchor_with_drift, resolve_graded_comparison
-from ...stop_attribution import stopped_by_the_run_class
-from .._accuracy_gate import accuracy_keep_block, eval_probe_summary
+from hyperloom.rounds.stop_attribution import stopped_by_the_run_class
+from hyperloom.rounds.accuracy_gate import accuracy_keep_block, eval_probe_summary
 from ..benchmark_run.accuracy import accuracy_round_due
 from ..framework_change._enablement_config import DEFAULT_SWITCH_OFF_PARITY_BAND_PCT
-from .._git import _git_head_sha
 from .._integrate_attempt import IntegrateAttempt
 from ._integrate_refusals import (
     _correctness_fix_refusals,
@@ -38,12 +37,29 @@ from ._integrate_results import (
     _kept_patch,
     _perf_revert,
     _revert_status,
+    _uncommitted_revert,
 )
 from ._integrate_vocabulary import BENCH_UNMEASURED_CLASS, RESULT_GRADED
-from ..patching._patch_git import _uncommitted_revert
 from ..patching._patch_sources import _done_field
 
 log = logging.getLogger(__name__)
+
+
+def _written_scope(attempt: IntegrateAttempt) -> tuple[list[str], dict[str, str]]:
+    """The files the attempt wrote in its framework root, and what its patches did to each one they wrote."""
+    written = attempt.written(attempt.framework_root)
+    declared_ops = {write.path: "delete" if write.op == "delete" else "upsert" for write in written if write.patch}
+    return [write.path for write in written], declared_ops
+
+
+def _artifacts_outside_root(attempt: IntegrateAttempt) -> int:
+    """How many artifacts the attempt installed into another tree than its framework root.
+
+    Such a file is not addressable by a path under this root, so a KEEP whose gain lives outside the tree reads as
+    a known gap rather than as a clean capture.
+    """
+    here = attempt.framework_root.resolve()
+    return sum(Path(entry["root"]).resolve() != here for entry in attempt.applied_artifacts)
 
 
 class PerfGateMixin:
@@ -245,27 +261,15 @@ class PerfGateMixin:
         if framework_root is None:
             return evidence
         try:
-            from ....enablement.runtime.adapters import get_adapter
+            from hyperloom.build_runtime.adapters import get_adapter
             from ....source_snapshot import MANIFEST_NAME, SourceLayer, snapshot_source_layer
-            from ..patching._patch_snapshot import _patch_touched_paths_split, harvest_realized_diff
+            from ....delivery.checkout import checkout_of, realized_diff
 
-            base_sha = _git_head_sha(framework_root)
+            tracked = checkout_of(framework_root)
+            base_sha = tracked.head if tracked else ""
             evidence["base_sha"] = base_sha
-            upserted, deleted = _patch_touched_paths_split(framework_root, attempt.applied)
-            declared_ops = dict.fromkeys(upserted, "upsert")
-            declared_ops.update(dict.fromkeys(deleted, "delete"))
-            # An artifact installed into a sibling tree is not addressable by a rel
-            # path under this root, so a KEEP whose gain lives outside the tree
-            # reads as a known gap rather than as a clean capture.
-            here = framework_root.resolve()
-            rel_paths = upserted + deleted
-            outside = 0
-            for entry in attempt.applied_artifacts:
-                if Path(str(entry.get("root") or framework_root)).resolve() == here:
-                    rel_paths.append(str(entry["rel_target"]))
-                else:
-                    outside += 1
-            evidence["source_artifacts_outside_root"] = outside
+            rel_paths, declared_ops = _written_scope(attempt)
+            evidence["source_artifacts_outside_root"] = _artifacts_outside_root(attempt)
             import_root = get_adapter(str(params.get("framework") or "")).source_import_root(str(framework_root))
             evidence["source_import_root"] = import_root
             slot = attempt.specialist_task_id or str(attempt.task_id or "keep")
@@ -298,9 +302,10 @@ class PerfGateMixin:
             # diff as this KEEP's realized change. Leaving it empty falls back to the
             # delivered patch (realized=False), which is the honest record.
             if committed:
-                evidence["source_realized_patch"] = harvest_realized_diff(
-                    framework_root, rel_paths, Path(snapshot_dir) / "realized.patch"
-                )
+                realized = Path(snapshot_dir) / "realized.patch"
+                checkout = checkout_of(framework_root)
+                if checkout is not None and realized_diff(checkout, checkout.head, realized):
+                    evidence["source_realized_patch"] = str(realized)
         except (OSError, RuntimeError, KeyError):
             log.exception("integrate_patch: source-layer snapshot failed")
         return evidence

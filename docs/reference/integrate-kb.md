@@ -19,6 +19,11 @@ Hyperloom uses a recipe-snapshot KB and selects exactly one store:
 
 Ambient KB Store or GBrain credentials do not select remote mode.
 
+These are `hyperloom optimize`'s rules. `hyperloom-multibranch` selects its Recipe KB by the KB Store variables alone:
+both set, the KB Store; neither set, a local Recipe KB of its own in the `multibranch` sub-directory of
+`KNOWLEDGE_LOCAL_ROOT`, which keeps the KB Store's record shape and is not the store this page describes; see
+[Run multi-branch sessions](../how-to/run-multibranch.md#local-recipe-kb).
+
 ---
 
 ## Start a run
@@ -30,8 +35,10 @@ local recipe KB under:
 $USER_DATA_PATH/knowledge
 ```
 
-If `USER_DATA_PATH` is unset, the default is
-`~/.cache/hyperloom/knowledge`.
+`hyperloom optimize` exports the workspace it defaults to when `USER_DATA_PATH`
+is unset, so its runs use `<that workspace>/knowledge`. Elsewhere, an unset or
+blank `USER_DATA_PATH` means `$XDG_CACHE_HOME/hyperloom/knowledge` (an absolute
+`XDG_CACHE_HOME`), else `~/.cache/hyperloom/knowledge`.
 
 To choose an explicit local path:
 
@@ -52,7 +59,8 @@ python3 -m hyperloom optimize --degraded-kb ...
 Local/default mode uses this resolver order:
 
 1. `KNOWLEDGE_LOCAL_ROOT` when set
-2. `$USER_DATA_PATH/knowledge`, otherwise `~/.cache/hyperloom/knowledge`
+2. `$USER_DATA_PATH/knowledge`, otherwise `$XDG_CACHE_HOME/hyperloom/knowledge`
+   or `~/.cache/hyperloom/knowledge`
 
 The store uses a nested on-disk layout keyed by recipe canonical-id components.
 Treat the directory as Hyperloom-owned; use the CLI/runtime APIs rather than
@@ -168,7 +176,8 @@ mode or `--degraded-kb` rather than relying on an implicit fallback.
 **Q: Can I back up the KB?**
 
 Yes. Back up the directory selected by `KNOWLEDGE_LOCAL_ROOT`, or the
-default `$USER_DATA_PATH/knowledge`.
+default `$USER_DATA_PATH/knowledge`. It holds the local Recipe KB of multi-branch
+sessions without the KB Store too, in its `multibranch` sub-directory.
 
 **Q: Do I need the KB for a first run?**
 

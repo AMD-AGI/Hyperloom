@@ -16,8 +16,8 @@
   branches beside its control, go beside the receipts and the archive (:mod:`rsi.outcomes`), and, given the judge's
   transcript, its exchanges beside the archive for R2 to ask again (:mod:`rsi.decisions`). The regression cases the
   session registered go to the case pool beside the archive, for the sessions after it on the same image and model
-  (:mod:`rsi.cases`). A step that cannot be done says why and never stops CLOSE; :meth:`KnowledgeClose.document` is
-  what the breakdown records of the steps (``CloseOutcome.knowledge`` of ``build_breakdown``).
+  (:mod:`rsi.cases`). A step that cannot be done says why and never stops CLOSE; :meth:`KnowledgeClose.steps` are
+  what the breakdown records (``CloseOutcome.knowledge`` of ``build_breakdown``).
 * :func:`judge_history` is the stall odds the judge reads every round, as text (:mod:`rsi.history`): how often a
   stalled branch and a new one went on to commit, here and in the archived sessions, and the stop bar they set;
   :func:`judge_open_areas` is where a new branch could open, and whether one should open at all
@@ -55,7 +55,7 @@ from hyperloom_multibranch.blackboard.rsi.archive import (
     archive_session,
     tree_from_snapshot,
 )
-from hyperloom_multibranch.blackboard.rsi.cases import CasePool, image_digest_from_env, pool_cases
+from hyperloom_multibranch.blackboard.rsi.cases import NO_PROFILE, CasePool, image_digest_from_env, pool_cases
 from hyperloom_multibranch.blackboard.rsi.decisions import archive_decisions
 from hyperloom_multibranch.blackboard.rsi.history import MAX_CHARS, session_stall_odds, stall_odds
 from hyperloom_multibranch.blackboard.rsi.lesson_close import publish_lessons, session_standings
@@ -90,7 +90,6 @@ WRITTEN = "written"
 DISABLED = "disabled"
 FAILED = "failed"
 NO_KB = "no_experience_kb_configured"
-NO_PROFILE = "no_session_profile"
 EXPERIENCE_RECEIPT = "experience_kb_experiences.json"
 MULTIBRANCH_RECEIPT = "experience_kb_multibranch_experiences.json"
 LEARNING_RECEIPT = "experience_kb_learnings.json"
@@ -99,8 +98,6 @@ STOP_AUDIT_REPORT = "stop-audit.md"
 #: The scheduling replay rerun over the archive, written beside the receipts at every CLOSE.
 SCHEDULING_REPLAY_REPORT = "scheduling-replay.md"
 NO_REPORTS = "no_reports_folder"
-#: The scores log's usual name in the session's reports folder.
-FRONTIER_LOG = "frontier.jsonl"
 NO_RETRIEVAL_LOG = "no_retrieval_log"
 NO_LESSON_SHOWN = "no_pooled_lesson_shown"
 ALREADY_RECORDED = "already_recorded"
@@ -175,11 +172,6 @@ class KnowledgeClose:
             "judge_decisions": self.judge_decisions,
             "regression_cases": self.regression_cases,
         }
-
-    def document(self) -> dict[str, object]:
-        """The steps as JSON-ready data: the breakdown's ``close.knowledge``."""
-
-        return {name: encode(step) for name, step in self.steps().items()}
 
 
 def _failed(what: str, exc: Exception) -> CloseStep:
@@ -574,7 +566,6 @@ __all__ = [
     "DISABLED",
     "EXPERIENCE_RECEIPT",
     "FAILED",
-    "FRONTIER_LOG",
     "LEARNING_RECEIPT",
     "NO_KB",
     "ALREADY_RECORDED",

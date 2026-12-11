@@ -377,17 +377,7 @@ def test_a_start_that_fails_on_credentials_raises_immediately():
     assert backend.run_calls == 1
 
 
-# ── operator overrides ────────────────────────────────────────────────────────
-
-
-def test_the_retry_budget_is_tunable_without_a_redeploy(monkeypatch):
-    monkeypatch.setenv("FORGE_AGENT_API_MAX_RESUMES", "1")
-    backend = _Backend([_api_failure()], [_api_failure()])
-
-    result = _run(backend)
-
-    assert len(backend.resume_calls) == 1
-    assert result.end_reason == EXHAUSTED_END_REASON
+# ── backoff ───────────────────────────────────────────────────────────────────
 
 
 def test_backoff_grows_between_resume_attempts():

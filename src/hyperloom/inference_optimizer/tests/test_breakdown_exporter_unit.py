@@ -14,7 +14,7 @@ import pytest
 from hyperloom_common.timeutil import iso_z
 from hyperloom.inference_optimizer.breakdown import exporter as ex
 from hyperloom.inference_optimizer.breakdown.collectors import sessions
-from hyperloom.inference_optimizer.session.base_launch import write_base_launch
+from hyperloom.launch.session_base import freeze_base
 from hyperloom.inference_optimizer.trace import decision_trace
 from inference_suite import LaunchQuery, SourceSnapshot, resolve_base
 from inference_suite.contracts import BaseLaunch, Workload
@@ -156,20 +156,15 @@ def test_write_breakdown_json_custom_output(tmp_path):
     assert out.is_file()
 
 
-# ---- patch_breakdown_langfuse ----
+# ---- patch_breakdown_close ----
 
 
-def test_patch_breakdown_langfuse_no_breakdown(tmp_path):
-    assert ex.patch_breakdown_langfuse(tmp_path) is False
-
-
-@pytest.mark.parametrize("patch", [ex.patch_breakdown_langfuse, ex.patch_breakdown_close])
-def test_patch_breakdown_raises_on_an_unreadable_breakdown(tmp_path, patch):
+def test_patch_breakdown_raises_on_an_unreadable_breakdown(tmp_path):
     target = tmp_path / ex.BREAKDOWN_FILENAME
     target.write_text("{bad", encoding="utf-8")
 
     with pytest.raises(json.JSONDecodeError, match="Expecting property name"):
-        patch(tmp_path)
+        ex.patch_breakdown_close(tmp_path)
 
     assert target.read_text(encoding="utf-8") == "{bad"
 
@@ -336,7 +331,7 @@ def _frozen_base() -> BaseLaunch:
 
 def test_a_breakdown_reports_where_the_frozen_base_came_from_its_image_and_topology(tmp_path):
     base = _frozen_base()
-    write_base_launch(tmp_path, base)
+    freeze_base(tmp_path, base)
     document = base.to_document()
 
     reported = ex.build(tmp_path)["metadata"]["base_launch"]
@@ -352,7 +347,7 @@ def test_a_session_that_froze_no_base_has_no_base_launch(tmp_path):
 
 
 def test_a_base_launch_that_no_longer_matches_its_digest_is_a_warning_not_a_block(tmp_path):
-    path = write_base_launch(tmp_path, _frozen_base())
+    path = freeze_base(tmp_path, _frozen_base()).path
     tampered = json.loads(path.read_text(encoding="utf-8"))
     tampered["digest"] = tampered["digest"][:-8] + "00000000"
     path.write_text(json.dumps(tampered), encoding="utf-8")
@@ -387,7 +382,7 @@ _IX_IMAGE = {
 
 def _frozen_with(session_dir, **parts) -> None:
     """Freeze a base whose ``source`` and ``image`` read as ``parts`` say; neither is under the base's digest."""
-    path = write_base_launch(session_dir, _frozen_base())
+    path = freeze_base(session_dir, _frozen_base()).path
     document = json.loads(path.read_text(encoding="utf-8"))
     path.write_text(json.dumps({**document, **parts}), encoding="utf-8")
 
@@ -500,20 +495,6 @@ def test_patch_breakdown_conc_sweep_writes_a_breakdown_kept_elsewhere(tmp_path):
 
     assert ex.patch_breakdown_conc_sweep(target, {**_SWEEP, "concs": (4, 16)}) is True
     assert json.loads(target.read_text())[ex.CONC_SWEEP_SECTION]["concs"] == [4, 16]
-
-
-def test_patch_breakdown_langfuse_success(tmp_path):
-    from hyperloom.inference_optimizer.trace.langfuse_emitter import _receipt_path
-
-    ex.write_breakdown_json(tmp_path)
-    receipt_path = _receipt_path(tmp_path)
-    receipt_path.parent.mkdir(parents=True, exist_ok=True)
-    receipt_path.write_text(json.dumps({"enabled": True, "counts_final": True}), encoding="utf-8")
-
-    assert ex.patch_breakdown_langfuse(tmp_path) is True
-    bd = json.loads((tmp_path / ex.BREAKDOWN_FILENAME).read_text())
-    assert bd["metadata"]["langfuse"]["enabled"] is True
-    assert ex.patch_breakdown_langfuse(tmp_path) is False
 
 
 # ---- outcome.final over the close-out's recipe ----

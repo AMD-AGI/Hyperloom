@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import csv
-import os
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,8 +15,8 @@ from ._idle_gate import (
     build_graph_under_recorded_warning as _build_graph_under_recorded_warning,
     build_high_idle_warning as _build_high_idle_warning,
     build_low_compute_warning as _build_low_compute_warning,
-    resolve_idle_pct_threshold,
-    resolve_min_compute_pct_threshold,
+    HIGH_IDLE_PCT_THRESHOLD,
+    LOW_COMPUTE_PCT_THRESHOLD,
 )
 from .._trace_reader import analyze_trace
 
@@ -34,11 +33,11 @@ class WorkloadShares:
 def _evaluate_high_idle_gate(idle_pct: float | None, report_path: Path) -> tuple[float, dict[str, Any] | None]:
     """Return the idle threshold plus a warning when the gate is exceeded.
 
-    ``_build_high_idle_warning`` and ``resolve_idle_pct_threshold`` are the
-    shared ``_idle_gate`` helpers imported at module top, so the threshold, gate
-    semantics, and warning shape stay unified across routes.
+    ``_build_high_idle_warning`` and ``HIGH_IDLE_PCT_THRESHOLD`` come from the
+    shared ``_idle_gate`` module, so the threshold, gate semantics, and warning
+    shape stay unified across routes.
     """
-    threshold = resolve_idle_pct_threshold()
+    threshold = HIGH_IDLE_PCT_THRESHOLD
     if idle_pct is None or idle_pct <= threshold:
         return threshold, None
     return threshold, _build_high_idle_warning(
@@ -84,7 +83,7 @@ def _evaluate_idle_gate_with_graph_guard(
         ``(threshold, high_idle_warning, graph_under_recorded_warning)`` where at
         most one of the two warnings is non-``None``.
     """
-    threshold = resolve_idle_pct_threshold()
+    threshold = HIGH_IDLE_PCT_THRESHOLD
     if idle_pct is None or idle_pct <= threshold:
         return threshold, None, None
     cov = _graph_coverage_from_raw_trace(trace_path)
@@ -126,7 +125,7 @@ def _evaluate_low_compute_gate(
         The resolved threshold and the ``low_gpu_compute_pct`` warning, or
         ``None`` when the gate does not fire.
     """
-    threshold = resolve_min_compute_pct_threshold()
+    threshold = LOW_COMPUTE_PCT_THRESHOLD
     if compute_pct is None or compute_pct >= threshold:
         return threshold, None
     return threshold, _build_low_compute_warning(
@@ -137,33 +136,11 @@ def _evaluate_low_compute_gate(
     )
 
 
-_DEFAULT_CHUNK_QUALITY_MIN_BUSY_RATIO = 0.05  # 5%
+#: Busy ratio below which a steady-state chunk fails the N36 quality gate.
+CHUNK_QUALITY_MIN_BUSY_RATIO = 0.05  # 5%
 
 # Alternate must beat the requested mode by this margin to avoid thrashing.
 CHUNK_QUALITY_ALTERNATE_MARGIN = 0.10  # 10 ppt
-
-
-def resolve_min_busy_ratio() -> float:
-    """Return the minimum chunk busy-ratio threshold for the N36 quality gate.
-
-    Reads ``INFERENCE_OPTIMIZER_CHUNK_QUALITY_MIN_BUSY_RATIO`` and falls back
-    to :data:`_DEFAULT_CHUNK_QUALITY_MIN_BUSY_RATIO` when unset, out of the
-    ``[0.0, 1.0]`` range, or unparseable.
-
-    Returns:
-        float: The busy-ratio threshold in the inclusive range ``[0.0, 1.0]``.
-    """
-    raw = os.environ.get(
-        "INFERENCE_OPTIMIZER_CHUNK_QUALITY_MIN_BUSY_RATIO",
-        "",
-    ).strip()
-    if not raw:
-        return _DEFAULT_CHUNK_QUALITY_MIN_BUSY_RATIO
-    try:
-        v = float(raw)
-        return v if 0.0 <= v <= 1.0 else _DEFAULT_CHUNK_QUALITY_MIN_BUSY_RATIO
-    except ValueError:
-        return _DEFAULT_CHUNK_QUALITY_MIN_BUSY_RATIO
 
 
 def _read_busy_ratio(row: "dict[str, str] | None") -> "float | None":
@@ -267,7 +244,7 @@ def _check_chunk_quality(
         return None
     if sel_ratio is None:
         sel_ratio = 0.0
-    threshold = resolve_min_busy_ratio()
+    threshold = CHUNK_QUALITY_MIN_BUSY_RATIO
     if sel_ratio >= threshold:
         return None
 
@@ -298,14 +275,13 @@ def _check_chunk_quality(
         "non_empty_modes": non_empty_modes,
         "alternate_busy_ratios": dict(alternates),
         "remediation": (
-            "Re-issue roofline with env "
-            "INFERENCE_OPTIMIZER_STEADY_STATE_MODE set to one of "
+            "Re-run tracelens_analysis with --steady-state-mode set to one of "
             f"{non_empty_modes}. The TraceLens splitter chunk for the "
             f"requested mode '{mode}' has busy_ratio={sel_ratio * 100:.2f}% "
             f"(threshold {threshold * 100:.0f}%) -- "
             f"{'zero GPU events' if sel_events == 0 else 'non-empty but substantively garbage'}. "
             "Most common cause for prefill-heavy workloads: profile window "
-            "misalignment (_workload_envs.delay_iters formula only considers "
+            "misalignment (workload_envs.delay_iters formula only considers "
             "OSL, so high-ISL workloads land in pure-decode windows)."
         ),
         "message": (

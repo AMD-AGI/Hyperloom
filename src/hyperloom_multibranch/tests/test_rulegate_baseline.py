@@ -131,7 +131,6 @@ async def test_an_agentx_baseline_is_its_one_root_test(session):
 
     assert (record.values, record.request_ids, record.dispersion_pct) == (AGENTX_READING, ("b0",), {})
     assert record.threshold_pct == {GRADED_INTVTY_P50: 2.0}
-    assert (record.source, record.wall_seconds) == ("", None)
     assert await session.gate.baseline() == record
 
 
@@ -184,11 +183,8 @@ async def test_a_total_throughput_agentx_baseline_sets_its_bar_on_total_token_th
     assert record.values[TOTAL_TOKEN_THROUGHPUT] == 5000.0
 
 
-def test_a_baseline_written_before_it_named_a_source_reads_back_with_none():
-    """An older record: no source or wall time, and the short-prompt floor the gate no longer writes."""
-
+def test_a_baseline_written_with_the_short_prompt_floor_reads_back_without_it():
     stored = codec.encode(BaselineRecord(ROOT, AGENTX, {}, {GRADED_INTVTY_P50: 1.0}, ("b0",)))
-    del stored["source"], stored["wall_seconds"]
     stored["short_prompt_floor"] = 3
 
     decoded = codec.decode(BaselineRecord, stored)

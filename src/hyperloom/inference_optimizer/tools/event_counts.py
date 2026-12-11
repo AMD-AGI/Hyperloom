@@ -56,7 +56,7 @@ def main(argv: list[str] | None = None) -> int:
         session_dir = pathlib.Path(args.session_dir)
     else:
         # Resolve via session.paths (env > default).
-        from hyperloom.inference_optimizer.session.paths import session_dir as _resolve_sd
+        from hyperloom.common.workspace import session_dir as _resolve_sd
 
         session_dir = _resolve_sd()
     from hyperloom.inference_optimizer.session.paths import db_path_for

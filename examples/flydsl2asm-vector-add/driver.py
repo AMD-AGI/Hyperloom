@@ -131,6 +131,7 @@ def benchmark(kernel, warmup, iters, case="", repeat=1):
         print(f"case_ms: {name} {median:.9f}")
         del graph
     print(f"mean_ms: {statistics.mean(medians):.9f}")
+    print(f"bench_repeat: {repeat}")
 
 
 def main():

@@ -13,7 +13,7 @@ pip install your_package.whl --target .
 ```
 
 The Experience KB service ships inside Hyperloom. Setup deploys one local
-service per workspace; every optimize run reads from and writes to it.
+service per workspace; every session reads from and writes to it.
 
 The current directory is the Hyperloom workspace and install target. It is normal
 for this directory to contain many Python package folders; users do not need to
@@ -53,7 +53,7 @@ You must run this as an interactive onboarding flow. Do not stop after listing
 required values. Ask the user each question, collect the answer, warn before
 writing `.env`, write `.env`, read it back for validation, and continue to the
 setup command. If setup already completed for this workspace and the user is not
-changing provider, model, `USER_DATA_PATH`, run mode, Docker target host, or
+changing provider, model, `USER_DATA_PATH`, run mode, or
 bare-metal framework setup choice, reuse the existing setup, but still run the
 Experience KB service step before handing off to a demo.
 
@@ -162,10 +162,10 @@ value.
      `Use AMD gateway (https://llm-api.amd.com/anthropic)` / `Custom`.
    - Ask `CLAUDE_MODEL`: options `Use default (claude-opus-5-5)` / `Custom`.
 4. Explain `USER_DATA_PATH`:
-   - It is the writable root for Hyperloom runtime files, dependency checkouts, logs, optimizer runs, and generated env files.
+   - It is the writable root for Hyperloom runtime files, dependency checkouts, logs, sessions, and generated env files.
    - Offer `<workspace>/session` (the current workspace directory plus a
      `session` subdirectory) as the default/recommended option, using its
-     absolute path. Each optimizer run still creates its own UTC-stamped
+     absolute path. Each session still creates its own UTC-stamped
      subdirectory under it.
    - If an existing `USER_DATA_PATH` is visible in the current shell or terminal context, offer that exact value as one option.
      Say that another workspace using the same value shares its Experience KB data home, which only one workspace's
@@ -192,36 +192,7 @@ value.
    - `baremetal`: run the setup backend directly in the current development
      Python environment, including when the development platform is a container.
 
-6. Only when the user chose `docker`, resolve the Docker target host
-   (`HYPERLOOM_DOCKER_TARGET_HOST`). This is where the example skill will run
-   `docker run` / `docker exec` later.
-
-   First inspect the current machine and any Slurm allocation:
-
-   ```bash
-   echo "current host: $(hostname)"
-   if command -v squeue >/dev/null 2>&1; then
-     echo "SLURM detected — current allocations:"
-     squeue -u "$USER" 2>/dev/null || squeue 2>/dev/null
-     echo "allocated nodes: $(squeue -u "$USER" -h -t RUNNING -o '%N' 2>/dev/null | paste -sd, -)"
-   else
-     echo "no SLURM (squeue not found) — use the current host"
-   fi
-   ```
-
-   - If `squeue` is not available, set `HYPERLOOM_DOCKER_TARGET_HOST` to the
-     current host (`$(hostname)`) without asking another question.
-   - If Slurm is detected but there are no allocated nodes, set
-     `HYPERLOOM_DOCKER_TARGET_HOST` to the current host and explain that no
-     Slurm allocation was available to choose.
-   - If Slurm is detected and the user has allocated nodes, ask which host should
-     run the Docker container. Offer the current host, each allocated node, and a
-     custom host option.
-   - If the chosen host is not the current host, tell the user that the demo
-     skill will first SSH to that host and run all Docker commands there. Do not
-     start or restart any Slurm job from setup.
-
-7. Only when the user chose `baremetal`, ask whether to install a serving
+6. Only when the user chose `baremetal`, ask whether to install a serving
    framework (used as the `--install-framework` value in Step 4). Present exactly
    these four option labels in this order and do not reorder them by
    recommendation:
@@ -232,7 +203,7 @@ value.
    3. `vllm (isolated)`: install vLLM into a dedicated venv, leaving the host
       torch/SGLang stack untouched. On ROCm 10 vLLM is built from source in a
       venv that reuses the host ROCm torch. On ROCm 7.2.x the ROCm wheel brings
-      its own torch, but vLLM 0.34.0 publishes no ROCm 7.2 wheel, so the default
+      its own torch, but vLLM 0.35.0 publishes no ROCm 7.2 wheel, so the default
       install stops there.
    4. `atom`: install ATOM and its AITER dependency from source (shared with the
       host torch). The ATOM commit defaults to the one `rocm/atom-dev:v0.1.7-rc0`
@@ -252,9 +223,9 @@ value.
      when multiple serving frameworks are installed. Do not change global
      framework defaults or choose whichever other framework happens to import first.
 
-8. Only when the user chose `baremetal` **and** `vllm (isolated)` in Step 7,
+7. Only when the user chose `baremetal` **and** `vllm (isolated)` in question 6,
    briefly note that on ROCm 7.2.x the installer enforces the vLLM 0.28.0+
-   wheel's glibc floor (glibc >= 2.39) and refuses the default vLLM 0.34.0
+   wheel's glibc floor (glibc >= 2.39) and refuses the default vLLM 0.35.0
    because upstream publishes no ROCm 7.2 wheel for it; the ROCm 10 source build
    has neither gate. If setup later fails with either error, explain it in plain
    language and point the user to Docker mode, a ROCm 10 host, or the matching
@@ -273,7 +244,7 @@ Before writing, explicitly tell the user:
   `.env`.
 
 - For every value the user chose in this run (base URL, model, run
-  mode, `USER_DATA_PATH`, Docker target host), write exactly what the user
+  mode, `USER_DATA_PATH`), write exactly what the user
   selected. This wins over any pre-existing value in `.env` or the shell
   environment — e.g. if the user picked the Anthropic official URL, write
   `ANTHROPIC_BASE_URL=https://api.anthropic.com`
@@ -301,30 +272,11 @@ Write the Anthropic keys plus the common keys:
   generates `HYPERLOOM_KB_TOKEN`, but only for a key that is missing or
   still `<PLEASE_FILL_IN>`; it keeps every other value. It prints only whether
   each key was `written` or `kept`, never the token.
-- `Global Experience KB`: do not ask for one and do not write its keys.
-  `HYPERLOOM_GLOBAL_KB_URL`, `HYPERLOOM_GLOBAL_KB_TOKEN`, and
-  `HYPERLOOM_KB_AUTO_PUSH` are optional and the user's to set; keep any value
-  already in `.env`. Unset, the workspace uses only its local KB. With them
-  set, `python3 -m hyperloom.inference_optimizer.experience_kb_service push`
-  and `python3 -m hyperloom.inference_optimizer.experience_kb_service pull`
-  sync with that global KB; setup runs neither.
 
 Common keys:
 
 - `USER_DATA_PATH`
 - `HYPERLOOM_RUN_MODE` (`baremetal` or `docker`, the resolved run mode for this session)
-- `HYPERLOOM_DOCKER_TARGET_HOST` (only when `HYPERLOOM_RUN_MODE=docker`; the host
-  where the demo skill should run Docker)
-- `HYPERLOOM_SKILL_PATH` — absolute path to the optimizer skill
-  (`<workspace>/hyperloom/inference_optimizer/SKILL.md` for a wheel install,
-  `<workspace>/src/hyperloom/inference_optimizer/SKILL.md` for a source checkout).
-  Write it in both modes so the demo skill can resolve it even when `docker`
-  mode skips the host setup backend.
-- `KERNEL_OPT_BACKEND_ORDER` (write `forge` when explicitly selected in Step 7).
-  Preserve an existing explicit value from `.env` or the shell. With no selection,
-  do not add a key: every framework, ATOM included, resolves an unset value to
-  GEAK. Keep the original value; exact `forge` opts in, anything else routes to
-  GEAK.
 
 ### AMD APIM subscription header
 
@@ -478,7 +430,7 @@ After writing `.env`, tell the user:
 
 This skill does not start a container. `HYPERLOOM_RUN_MODE` is recorded so the
 example (workload) skill can decide whether to generate a Docker container when
-it runs the optimization.
+it runs the session.
 
 ## Step 5: Confirm Detected Framework
 
@@ -509,13 +461,13 @@ the demo skill runs setup inside the container. Read
 
 ## Experience KB service
 
-The workspace's Experience KB service runs wherever the optimizer runs. Its
+The workspace's Experience KB service runs wherever the sessions run. Its
 data and `service.log` live under `$HYPERLOOM_KB_HOME` when set, otherwise
 `$USER_DATA_PATH/experience-kb`, and every
-optimize launch starts it again when nothing serves `HYPERLOOM_KB_URL`.
+session launch starts it again when nothing serves `HYPERLOOM_KB_URL`.
 
 In `docker` mode, skip this step: the service starts inside the container at
-the first optimize launch.
+the first session launch.
 
 In `baremetal` mode, start it now and check its health, loading `.env` without
 printing any values:
@@ -534,8 +486,9 @@ with a different token, ask the user to set another port in `HYPERLOOM_KB_URL`
 and rerun this step. Do not continue to a demo until it succeeds.
 
 When the `.env` settings the service uses change (the Anthropic gateway or
-model), or Hyperloom is upgraded, the next run of this step or of an optimize
-launch restarts it with them.
+model), or Hyperloom is upgraded, the next run of this step restarts it with
+them; a session launch starts a service that is not serving but leaves a serving
+one as it is.
 
 The same entry point also runs the `hyperloom-kb` skill's commands on the
 workspace's service, such as
@@ -549,13 +502,12 @@ Report:
 
 - The `.env` path.
 - The run mode (`baremetal` or `docker`).
-- The Docker target host when `HYPERLOOM_RUN_MODE=docker`.
 - The setup command that was run (or that host setup was skipped in `docker` mode).
 - Whether setup completed or failed (in `docker` mode, report that host setup was skipped).
 - The detected `FRAMEWORK` value (or that it is unset).
 - Experience KB service: in `baremetal` mode, `ready` with its URL once the
   service step succeeds, or `failed`; in `docker` mode, that it starts inside
-  the container at the first optimize launch.
+  the container at the first session launch.
 - The last relevant error lines on failure.
 
 Do not print secret values back to the user.
@@ -564,65 +516,21 @@ Do not print secret values back to the user.
 
 When setup and the Experience KB service step completed in `baremetal` mode, or
 when `.env` is written in `docker` mode, ask the user whether they want to run a
-demo optimization now, and if so which option:
+demo session now, and if so which option:
 
-- `3h` — short, no-kernel run. Best for a first end-to-end check.
+- `3h` — short Qwen3-8B run. Best for a first end-to-end check.
 - `12h` — medium-length Qwen3-14B-FP8 run on SGLang, vLLM or ATOM; the demo
   follows its ATOM section when ATOM is detected or explicitly selected
   (including a Docker run awaiting detection).
-- `custom advanced` — user-selected model, framework, workload, budget, phase
-  toggles, and advanced CLI flags.
-
-### Kernel backend follow-up (only for `12h`)
-
-When — and only when — the user picks `12h`, ask one follow-up question with the
-structured UI: which kernel optimization backend the KERNEL_AGENT phase should
-use. Do not ask this for `3h` (it runs `--no-kernel`, so there is no kernel
-phase to route) or for `custom advanced` (that skill collects its own flags).
-
-When `FRAMEWORK=atom`, or the user selected ATOM in Docker mode before
-container-side detection, ask the same backend question; the same two demo
-skills cover ATOM. If no backend was selected, write nothing
-to `.env`. Preserve an explicit shell or `.env` value; if it is non-empty and
-does not opt in, report the original value and ask whether to keep it or
-explicitly switch before launch. Never silently unset or delete it.
-
-Present exactly these two option labels in this order:
-
-1. `geak` — the default backend, which owns the whole kernel phase.
-2. `forge` — the per-kernel KernelForge backend.
-
-Both options run the identical Qwen3-14B-FP8 workload and budget; only the
-kernel backend differs, so the two runs stay directly comparable.
-
-The choice selects which demo skill to load and sets
-`KERNEL_OPT_BACKEND_ORDER`:
-
-- `geak` → load `hyperloom-qwen3-14b-fp8-12h`. Leave
-  `KERNEL_OPT_BACKEND_ORDER` unset, or write `geak`; anything that does not opt
-  in means GEAK.
-- `forge` → load `hyperloom-qwen3-14b-fp8-12h-forge`, and write
-  `KERNEL_OPT_BACKEND_ORDER=forge` to `.env`. The session records the backend
-  when it is created, so a `--resume-from` relaunch keeps it either way.
-
-`KERNEL_OPT_BACKEND_ORDER` is the only switch, and the opt-in is an **exact**
-match on `forge` after trimming whitespace and lowercasing. There is no CLI flag
-for it; do not invent one. KernelForge is vendored into Hyperloom and reuses the
-LLM credentials written above, so do not ask for any other `FORGE_*` value.
-Leave CLI dependency preparation to the existing runtime installer for the
-selected backend. Report actual installer or runtime failures before proposing
-an approved repair; do not infer failure from `command -v claude` or add a new
-API probe.
-
-If `.env` was already written before this question, update it with the selected
-value rather than re-running the whole setup backend.
+- `custom advanced` — user-selected model, framework, workload, budget, and
+  advanced `hyperloom run` flags.
 
 If the user wants to run a custom model with a preset workload, keep using one
 of the fixed demo presets. Ask the user for a local model path, confirm that the
 directory exists and contains `config.json`, then export `MODEL_PATH=<that path>`
 before loading the selected demo skill. Explain that the model path is replaced,
 but the selected fixed demo still owns the workload preset: tensor parallelism,
-concurrency, input/output lengths, precision, target gain, and run budget are
+concurrency, input/output lengths, precision, and run budget are
 not retuned. If the user wants to choose those workload values explicitly, load
 the `custom advanced` demo skill instead.
 
@@ -637,12 +545,11 @@ The demo skills are installed under each agent's discovery dir (`.agents/skills/
 `.claude/skills/`, `.cursor/skills/`); load the matching one by name:
 
 - `3h` → `hyperloom-qwen3-8b-3h`
-- `12h` + `geak` → `hyperloom-qwen3-14b-fp8-12h` (SGLang, vLLM or ATOM)
-- `12h` + `forge` → `hyperloom-qwen3-14b-fp8-12h-forge` (SGLang, vLLM or ATOM)
+- `12h` → `hyperloom-qwen3-14b-fp8-12h` (SGLang, vLLM or ATOM)
 - `custom advanced` → `hyperloom-custom-advanced`
 
 The demo skill reads the values already in `.env` (LLM keys/base URLs,
 `FRAMEWORK`, `USER_DATA_PATH`). Fixed presets do not ask the user to re-enter
 workload settings. The custom advanced skill reuses setup values, then asks for
-workload and phase choices. It resolves the optimizer skill from `.env`
-`HYPERLOOM_SKILL_PATH` (written by Step 3).
+the workload choices. Every demo loads the `hyperloom-run` skill by name for the
+checks before the launch, the launch, watching the session and the report.

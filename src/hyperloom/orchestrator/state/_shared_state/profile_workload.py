@@ -81,7 +81,7 @@ class _ProfileWorkloadMixin:
         overrides: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Return the normalized workload and runtime identity for a profile trace."""
-        from hyperloom.inference_optimizer.grid_server_args import normalize_server_args
+        from hyperloom.launch.server_args import normalize_server_args
 
         params = overrides if isinstance(overrides, dict) else {}
         workload = {

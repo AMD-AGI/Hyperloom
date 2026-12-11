@@ -15,8 +15,7 @@ every rank has ended all the weight loads the launch runs (SGLang logs
 the target's, then each draft runner's), or until the server is ready when it
 never says so, as vLLM does not (it logs its load time from one rank only)
 (`hyperloom_common.weight_prefetch`). The number of loads comes from the
-launch's flags (every spelling argparse accepts, prefixes such as
-`--speculative-algo` included) and, for `EAGLE` and `NEXTN`, the checkpoint's
+launch's flags and, for `EAGLE` and `NEXTN`, the checkpoint's
 `config.json`: one without `--speculative-algorithm` or with `NONE`, `NGRAM` or `UNO`, which build no draft runner; two with `EAGLE`,
 `NEXTN`, `EAGLE3`, `STANDALONE` or `DSPARK` (whatever its
 `--speculative-dspark-block-size`), so the reads go on until the draft is
@@ -98,4 +97,4 @@ and how many file reads failed.
 
 | Variable | Default | Description |
 |---|---|---|
-| `HYPERLOOM_WEIGHT_PREFETCH` | Unset (off) for every kind of run | `1` turns the prefetch on. It is read in the process that boots the round's server. A hosted measurement sandbox takes it from the `measurement` template's environment (see [Measurement sandbox template](../../how-to/hosted-multibranch-new-cluster.md#measurement-sandbox-template)); the runner never sets it. A local sandbox runner (the local toolbox) takes it from the environment that starts the session, and a round run in the session's own process reads that environment directly. |
+| `HYPERLOOM_WEIGHT_PREFETCH` | Unset (off) for every kind of run | `1` turns the prefetch on (`true`/`yes`/`on` too; `0`/`false`/`no`/`off` leave it off, and any other value fails the round). It is read in the process that boots the round's server. A hosted measurement sandbox takes it from the `measurement` template's environment (see [Measurement sandbox template](../../how-to/hosted-multibranch-new-cluster.md#measurement-sandbox-template)); the runner never sets it. A local sandbox runner (the local toolbox) takes it from the environment that starts the session, and a round run in the session's own process reads that environment directly. |

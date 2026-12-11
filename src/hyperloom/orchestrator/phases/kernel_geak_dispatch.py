@@ -20,26 +20,28 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
+from hyperloom.frameworks.framework_registry import session_framework
 from . import geak_rebench as _geak_rebench, machine_state as _phase_state
 from .kernel_round_budget import rebench_round_sec
 from hyperloom_common.env import env_float, env_int
 from hyperloom_common.jsonio import read_json
 from hyperloom.common.benchmark_config import BenchmarkPoint, BenchmarkPointError, read_benchmark_point
-from hyperloom.inference_optimizer.agentx.report import replayed_trace
+from hyperloom.rounds.workload.agentx_report import replayed_trace
 from inference_suite import CLIENT_ROOT_ENV, CLIENT_SCRIPT, inferencex_root
-from ..actions.executors import read_round_launch, staged_tool_cache
-from ..actions.executors.workload._agentx_switch import geak_grading_fields, geak_metric_axis
+from hyperloom.rounds.round_folder import read_round_launch
+from hyperloom.rounds.suite.rounds import staged_tool_cache
+from hyperloom.rounds.workload.agentx_switch import geak_grading_fields, geak_metric_axis
 from ..bus.message_bus import Message
 from ..kernel.geak_config import _geak_has_accepted_kernel
 from ..kernel.lane_budget import INSUFFICIENT_BUDGET
-from ..actions.executors.gpu._gpu_pin import (
+from hyperloom.rounds.gpu.gpu_pin import (
     coerce_tp,
     resolve_gpu_pin,
-    _resolve_handoff_gpu_ids,
-    _resolve_handoff_gpu_ids_space,
-    _resolve_handoff_physical_gpus,
-    _resolve_handoff_tp,
-    _resolve_serving_fidelity,
+    resolve_handoff_gpu_ids,
+    resolve_handoff_gpu_ids_space,
+    resolve_handoff_physical_gpus,
+    resolve_handoff_tp,
+    resolve_serving_fidelity,
 )
 from .kernel_geak_promotion import GeakRunnerFacts
 from .kernel_gemm_tuning import _first_text
@@ -195,7 +197,7 @@ class _GeakDispatchMixin:
         The ``kernel_agent`` task holds every serving lane by now, but a lane only records that the round holding it
         ended, not that the server the round booted went with it.
         """
-        from ..actions.executors.serving._server_lifecycle import free_gpus_for_handoff
+        from hyperloom.rounds.serving.server_lifecycle import free_gpus_for_handoff
 
         gpus = await asyncio.to_thread(
             free_gpus_for_handoff, self.session_dir, cards, timeout_sec=_GEAK_GPU_FREE_WAIT_SEC
@@ -221,7 +223,7 @@ class _GeakDispatchMixin:
         A card still holding the VRAM of a process GEAK's run left behind fails the server's memory-balance check at
         boot, and the candidate is then dropped unvalidated. The rebench is attempted either way: this only waits.
         """
-        from ..actions.executors.serving._server_lifecycle import free_gpus_for_handoff
+        from hyperloom.rounds.serving.server_lifecycle import free_gpus_for_handoff
 
         gpus = await asyncio.to_thread(
             free_gpus_for_handoff, self.session_dir, cards, timeout_sec=_GEAK_GPU_FREE_WAIT_SEC
@@ -247,7 +249,7 @@ class _GeakDispatchMixin:
         reaped when it returns, however it detached.
         """
         from hyperloom_common.proctree import REAP_MARK_ENV
-        from ..actions.executors._subprocess_kill import RoundWatch, run_with_session_kill
+        from hyperloom.rounds.subprocess_kill import RoundWatch, run_with_session_kill
 
         runner_timeout, kill_timeout, budget_known = timeouts
         cmd = [
@@ -273,9 +275,7 @@ class _GeakDispatchMixin:
             benchmark_mode=str(self.shared_state.benchmark_mode or ""),
             grading=self.shared_state.grading or None,
         )
-        from hyperloom.inference_optimizer.multi_node.state_paths import multi_node_state_env
-
-        runner_env = {**os.environ, **client_env, **multi_node_state_env()}
+        runner_env = {**os.environ, **client_env}
         runner_env["E2E_METRIC"] = metric
         runner_env[REAP_MARK_ENV] = uuid.uuid4().hex
         # Only injection point needed for the whole GEAK chain: geak_runner and run_e2e both hand their full
@@ -350,9 +350,9 @@ class _GeakDispatchMixin:
     @staticmethod
     def _geak_device_fields(recipe_envs: Mapping[str, Any]) -> dict[str, Any]:
         gpu_pin = resolve_gpu_pin(recipe_envs=recipe_envs)
-        tp = coerce_tp(recipe_envs.get("TP"), os.environ.get("TP"))
-        gpu_ids = _resolve_handoff_gpu_ids(gpu_pin=gpu_pin, tp=tp)
-        space = _resolve_handoff_gpu_ids_space(gpu_pin=gpu_pin)
+        tp = coerce_tp(recipe_envs.get("TP"))
+        gpu_ids = resolve_handoff_gpu_ids(gpu_pin=gpu_pin, tp=tp)
+        space = resolve_handoff_gpu_ids_space(gpu_pin=gpu_pin)
         if space == "none":
             # An empty visibility mask means the ids are placeholders, not devices.
             log.error(
@@ -362,7 +362,7 @@ class _GeakDispatchMixin:
                 gpu_ids,
             )
         return {
-            "tp": _resolve_handoff_tp(gpu_ids=gpu_ids, tp=tp),
+            "tp": resolve_handoff_tp(gpu_ids=gpu_ids, tp=tp),
             # The serving/optimization device set, as HIP-level ids (what the
             # consumer exports as HIP_VISIBLE_DEVICES). Logical positions inside
             # an inherited ROCR mask, a HIP/CUDA mask as-is, else 0..tp-1.
@@ -384,10 +384,10 @@ class _GeakDispatchMixin:
         server_args = str(spec_config.get("server_launch_flags") or "")
         if not server_args:
             # Reuse baseline server settings so GEAK measures the same engine config.
-            from hyperloom.inference_optimizer.roofline_ceiling import read_baseline_server_args
+            from hyperloom.roofline.roofline_ceiling import read_baseline_server_args
 
             inherited = read_baseline_server_args(self.shared_state) or ""
-            from hyperloom.inference_optimizer.grid_server_args import compose_server_args
+            from hyperloom.launch.server_args import compose_server_args
 
             server_args = compose_server_args(
                 inherited_args=inherited,
@@ -395,7 +395,7 @@ class _GeakDispatchMixin:
                 remove_args=spec_config.get("remove_args"),
                 args_mode=str(spec_config.get("args_mode") or "append"),
             )
-        return _resolve_serving_fidelity(
+        return resolve_serving_fidelity(
             baseline_server_args=server_args,
             state_max_model_len=int(self.shared_state.max_model_len or 0),
         )
@@ -434,7 +434,7 @@ class _GeakDispatchMixin:
             # v2 adds baseline_env_spec; v3 adds actual GPU-pinning metadata.
             "schema_version": 3,
             "model_path": str(state.model_path or os.environ.get("MODEL_PATH", "")),
-            "framework": str(state.framework or os.environ.get("FRAMEWORK", "") or "sglang"),
+            "framework": str(state.framework or session_framework()),
             "gpu_type": str(state.gpu_type or os.environ.get("GPU_TYPE", "")),
             **({"gpu_perf_level": perf_level} if perf_level else {}),
             "workload": {"isl": int(state.isl), "osl": int(state.osl), "conc": int(state.conc or 64)},
@@ -809,7 +809,7 @@ class _GeakDispatchMixin:
         handoff = self._open_geak_handoff(agentx=agentx)
         if handoff is None:
             return
-        cards = _resolve_handoff_physical_gpus(
+        cards = resolve_handoff_physical_gpus(
             gpu_ids=handoff["gpu_ids"], gpu_ids_space=handoff["gpu_ids_space"], gpu_pin=handoff.get("gpu_pin") or {}
         )
         if await self._promote_crashed_geak_result(handoff, cards=cards):

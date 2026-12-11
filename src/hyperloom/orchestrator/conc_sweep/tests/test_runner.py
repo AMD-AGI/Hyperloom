@@ -14,9 +14,10 @@ from typing import Any
 import pytest
 
 from hyperloom.orchestrator.conc_sweep import points, runner
-from hyperloom.orchestrator.actions.cancel_channel import CancelScope, use_cancel_scope
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridVariant, VariantResult
-from hyperloom.orchestrator.state import base_launch as state_base_launch
+from hyperloom.rounds.cancel_channel import CancelScope, use_cancel_scope
+from hyperloom.rounds.grid.grid_runner import GridVariant, VariantResult
+from hyperloom.rounds.workload.workload_envs import MaterializeOptions, WorkloadShape
+from hyperloom.launch import session_base as launch_session_base
 from hyperloom.orchestrator.state.shared_state import SharedState
 from inference_suite.contracts.base_launch import SourceKind, SourcePointLaunch
 
@@ -76,6 +77,7 @@ def grid(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """The rounds the sweep runs and the rounds told to fail, with its base and a held-server framework patched in."""
     calls: list[dict[str, Any]] = []
     failing: set[str] = set()
+    shapes: list[WorkloadShape] = []
 
     async def run_grid(*, grid: SimpleNamespace[GridVariant], launch: Any, **_: Any) -> list[VariantResult]:
         (variant,) = grid
@@ -91,7 +93,8 @@ def grid(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         )
         return [_result(variant, status="failed" if variant.name in failing else "succeeded")]
 
-    def materialize(src: Path, out_dir: Path, **_: Any) -> Path:
+    def materialize(src: Path, out_dir: Path, *, options: MaterializeOptions, **_: Any) -> Path:
+        shapes.append(options.shape)
         out_dir.mkdir(parents=True, exist_ok=True)
         out = out_dir / "conc_sweep_base.with_envs.yaml"
         out.write_text(Path(src).read_text())
@@ -103,8 +106,8 @@ def grid(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(runner, "teardown_variant_server", lambda _: [])
     frozen = SimpleNamespace(launch=_base(SourceKind.INFERENCEX, (4, 8, 32)))
     monkeypatch.setattr(runner, "frozen_base", lambda _: frozen)
-    monkeypatch.setattr(state_base_launch, "frozen_base", lambda _: frozen)
-    return SimpleNamespace(calls=calls, failing=failing)
+    monkeypatch.setattr(launch_session_base, "frozen_base", lambda _: frozen)
+    return SimpleNamespace(calls=calls, failing=failing, shapes=shapes)
 
 
 def _summary(session_dir: Path) -> dict[str, Any]:
@@ -133,7 +136,6 @@ def test_a_base_no_inferencex_arm_gave_sweeps_the_operators_points_or_none():
 @pytest.mark.parametrize(
     ("fields", "reason"),
     [
-        ({"nodes": 2}, "multi_node"),
         ({"framework": "xdit"}, "non_serving_workload"),
         ({"framework": "llamacpp"}, "checkout_built_server"),
         ({"benchmark_mode": "agentx", "agentx_backend": "mlperf"}, "mlperf_backend"),
@@ -174,6 +176,17 @@ def test_each_arm_runs_the_session_conc_first_then_low_to_high_on_one_held_serve
     assert payload["concs_source"] == points.SOURCE_INFERENCEX
     rows = (session_dir / "reports" / "conc_sweep_raw.csv").read_text().splitlines()
     assert len(rows) == 1 + 8
+
+
+def test_the_sweep_renders_its_base_at_the_shape_the_session_recorded(
+    session_dir: Path, grid: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(session_dir))
+    _state(session_dir)
+
+    asyncio.run(runner.run_conc_sweep(session_dir))
+
+    assert set(grid.shapes) == {WorkloadShape(tp=8, conc=16, isl=1024, osl=1024)}
 
 
 @pytest.mark.parametrize("workload", ["agentx", "dataset"])
@@ -378,9 +391,9 @@ def test_the_session_report_points_at_the_sweep(session_dir: Path, grid: SimpleN
 
 
 def test_the_operators_points_are_swept_in_place_of_the_recipes(session_dir: Path, grid: SimpleNamespace):
-    _state(session_dir)
+    _state(session_dir, conc_sweep_concs=[2])
 
-    payload = asyncio.run(runner.run_conc_sweep(session_dir, concs=(2,)))
+    payload = asyncio.run(runner.run_conc_sweep(session_dir))
 
     assert (payload["concs"], payload["concs_source"]) == ([2, 16], points.SOURCE_OPERATOR)
     assert [call["name"] for call in grid.calls][:2] == ["baseline_conc16", "baseline_conc2"]
@@ -413,7 +426,7 @@ def _per_conc_base(monkeypatch: pytest.MonkeyPatch, base_args: str, by_conc: dic
     launches = tuple(SourcePointLaunch(conc, tuple(args.split()), {}) for conc, args in by_conc.items())
     frozen = SimpleNamespace(launch=_base(SourceKind.INFERENCEX, tuple(by_conc), launches, base_args))
     monkeypatch.setattr(runner, "frozen_base", lambda _: frozen)
-    monkeypatch.setattr(state_base_launch, "frozen_base", lambda _: frozen)
+    monkeypatch.setattr(launch_session_base, "frozen_base", lambda _: frozen)
 
 
 _SLOTS = {4: "--max-running-requests 8", 16: "--max-running-requests 32", 32: "--max-running-requests 64"}
@@ -549,17 +562,6 @@ def test_cold_points_run_a_concurrencys_two_arms_together(session_dir: Path, gri
     ]
 
 
-def test_a_later_run_over_other_points_keeps_the_points_both_runs_name(session_dir: Path, grid: SimpleNamespace):
-    _state(session_dir)
-    asyncio.run(runner.run_conc_sweep(session_dir, concs=(2,)))
-    grid.calls.clear()
-
-    asyncio.run(runner.run_conc_sweep(session_dir))
-
-    assert not any(call["name"].endswith("_conc16") for call in grid.calls)
-    assert {call["name"].rsplit("conc", 1)[1] for call in grid.calls} == {"4", "8", "32"}
-
-
 def test_an_inferencex_base_frozen_before_it_recorded_its_launches_is_skipped_until_backfilled(
     session_dir: Path, grid: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ):
@@ -567,7 +569,7 @@ def test_an_inferencex_base_frozen_before_it_recorded_its_launches_is_skipped_un
     frozen = SimpleNamespace(launch=_base(SourceKind.INFERENCEX, (4, 8, 32)))
     frozen.launch.point.source_launches = ()
     monkeypatch.setattr(runner, "frozen_base", lambda _: frozen)
-    monkeypatch.setattr(state_base_launch, "frozen_base", lambda _: frozen)
+    monkeypatch.setattr(launch_session_base, "frozen_base", lambda _: frozen)
 
     payload = asyncio.run(runner.run_conc_sweep(session_dir))
 
@@ -595,7 +597,7 @@ def test_a_skip_sets_aside_an_earlier_report_that_measured_points_and_the_sessio
     frozen = SimpleNamespace(launch=_base(SourceKind.INFERENCEX, (4, 8, 32)))
     frozen.launch.point.source_launches = ()
     monkeypatch.setattr(runner, "frozen_base", lambda _: frozen)
-    monkeypatch.setattr(state_base_launch, "frozen_base", lambda _: frozen)
+    monkeypatch.setattr(launch_session_base, "frozen_base", lambda _: frozen)
 
     asyncio.run(runner.run_conc_sweep(session_dir))
 

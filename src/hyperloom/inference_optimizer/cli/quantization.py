@@ -31,9 +31,8 @@ async def _run_quantization_prelude(args: argparse.Namespace) -> None:
             validate_scheme(scheme, gpu_card.session_gfx())
         except SchemeNotSupportedError as exc:
             # Pre-flight config error: skip quantization and continue on the un-quantized model, made
-            # machine-detectable via a stdout marker + env var.
+            # machine-detectable via a stdout marker.
             reason = str(exc)
-            os.environ["HYPERLOOM_QUANTIZATION_SKIPPED"] = reason
             print(
                 f"QUANTIZATION_SKIPPED: {reason}; continuing optimization on the "
                 "un-quantized model. Pick a scheme this GPU supports to actually quantize."
@@ -48,14 +47,13 @@ async def _run_quantization_prelude(args: argparse.Namespace) -> None:
     # the flags.
     if not env_bool("HYPERLOOM_QUANTIZE_ENABLED"):
         reason = "HYPERLOOM_QUANTIZE_ENABLED is not set to a truthy value"
-        os.environ["HYPERLOOM_QUANTIZATION_SKIPPED"] = reason
         print(
             f"QUANTIZATION_SKIPPED: {reason}; continuing optimization on the "
             "un-quantized model. Set HYPERLOOM_QUANTIZE_ENABLED=1 to quantize."
         )
         return
 
-    from ..session.paths import workspace_root
+    from hyperloom.common.workspace import workspace_root
 
     source_model = str(args.model)
     workspace = workspace_root() / "quantization" / Path(source_model).name

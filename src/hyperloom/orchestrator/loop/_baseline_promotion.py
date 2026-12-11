@@ -11,16 +11,15 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from hyperloom_common.coerce import optional_positive_float, to_float
-from hyperloom_common.env import is_truthy
 from hyperloom.common.benchmark_config import BenchmarkPointError, read_benchmark_point
 from hyperloom.common.gain_math import accuracy_meets_floor
 from hyperloom.common.perf_metric import constraint_fields, graded_axes_of, stamp_output_per_gpu
 from hyperloom.inference_optimizer.breakdown.recorder import enablement_event
-from hyperloom.inference_optimizer.framework_registry import server_args_env_name
+from hyperloom.frameworks.framework_registry import server_args_env_name
 from hyperloom.inference_optimizer.session.optimization_journal import Verdict
 import yaml
 
-from ..actions.executors._accuracy_gate import (
+from hyperloom.rounds.accuracy_gate import (
     ACCURACY_DEFINITION_DIGEST_KEY,
     BASELINE_EVAL_EVIDENCE_KEY,
     BASELINE_EVAL_FAILURE_KIND_KEY,
@@ -83,11 +82,6 @@ def _parse_baseline_workload_extra(yaml_path: str) -> dict[str, Any]:
             out[count_field] = int(tokens[index + 1])
         except ValueError:
             continue
-    # Torch compile may also be a separate env var.
-    if "enable_torch_compile" not in out:
-        tc_env = envs.get("ENABLE_TORCH_COMPILE")
-        if isinstance(tc_env, str):
-            out["enable_torch_compile"] = is_truthy(tc_env)
     return out
 
 
@@ -267,8 +261,9 @@ class BaselinePromotionMixin:
     ) -> None:
         enablement = self.shared_state.enablement
         tracked_tid = str(getattr(enablement, "revalidation_task_id", "") or "").strip()
+        run_dir = str(result.get("workspace") or "")
         if not bool(getattr(enablement, "validation_pending", False)):
-            await self._coord.enablement_lane.on_baseline_promoted()
+            await self._coord.enablement_lane.on_baseline_promoted(run_dir)
             return
         if not is_revalidation:
             log.info(
@@ -282,8 +277,15 @@ class BaselinePromotionMixin:
         accuracy = result.get("accuracy")
         floor = float(getattr(enablement, "accuracy_floor", 0.0) or 0.0)
         generation = int(getattr(enablement, "revalidation_generation", 0) or 0)
+        if result.get("measure_round_dropped"):
+            # The budget kept the round that evaluates from running, so nothing was scored: the window stays open.
+            await self._reopen_revalidation_window()
+            enablement_event.record_revalidation_stopped(
+                generation=generation, task_id=promoting_tid, accuracy_floor=floor
+            )
+            return
         if accuracy_meets_floor(accuracy, floor):
-            await self._close_enablement_lane(generation, accuracy, floor, promoting_tid)
+            await self._close_enablement_lane(generation, accuracy, floor, promoting_tid, run_dir)
             return
         await self._rearm_enablement_after_subfloor(generation, accuracy, floor, promoting_tid)
 
@@ -293,6 +295,7 @@ class BaselinePromotionMixin:
         accuracy: Any,
         floor: float,
         promoting_tid: str,
+        run_dir: str,
     ) -> None:
         enablement_event.record_revalidation_outcome(
             enablement_event.RevalidationOutcome(
@@ -305,7 +308,7 @@ class BaselinePromotionMixin:
         )
         # This promote is the lane's terminal: the KEEP that preceded it was
         # provisional, so the round that landed it did not close the lane.
-        await self._coord.enablement_lane.close_booted(reason="revalidation promoted")
+        await self._coord.enablement_lane.close_booted(reason="revalidation promoted", baseline_run_dir=run_dir)
 
     async def _rearm_enablement_after_subfloor(
         self,

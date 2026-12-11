@@ -181,7 +181,7 @@ async def test_unpromotable_baseline_agentx_preflight_stops_immediately(
     coord: Coordinator,
 ) -> None:
     """A missing AgentX client is a supply gap, not a code gap."""
-    from hyperloom.orchestrator.actions.executors._subprocess_kill import (
+    from hyperloom.rounds.subprocess_kill import (
         AGENTX_PREFLIGHT_ERROR_CLASS,
     )
     from hyperloom.inference_optimizer.breakdown.stop_reasons import AGENTX_PREFLIGHT_STOP_REASON
@@ -324,7 +324,6 @@ _ORCHESTRATION_ADVISORIES = (
     ("=== Warm start (Recipe KB T0) ===", "shared_state", "to_warm_start_summary"),
     ("=== Current gaps ===", "shared_state", "to_gaps_summary"),
     (None, "conversation", "_specialist_findings_block"),
-    ("=== External target gap (advisory) ===", "conversation", "target_gap_advisory_block"),
     ("=== Priors-match (advisory ordering) ===", "conversation", "_priors_match_advisory_block"),
     ("=== Intervention mix (telemetry) ===", "shared_state", "to_intervention_mix_summary"),
     ("=== Bottleneck redirect (advisory) ===", "conversation", "_bottleneck_redirect_advisory_block"),
@@ -432,66 +431,14 @@ async def test_trajectory_reviewer_task_is_seeded_without_a_digest_when_the_dige
     assert _error_messages(caplog) == ["Coordinator: trajectory review digest failed"]
 
 
-def test_primary_gap_lookup_failure_propagates(coord: Coordinator, monkeypatch) -> None:
-    from hyperloom.inference_optimizer.baseline_comparison import research_hints as rh
-
-    monkeypatch.setattr(rh, "load_competitor_target", _unreadable("target unreadable"))
-    coord.shared_state.target_advisory_enabled = True
-
-    with pytest.raises(RuntimeError, match="target unreadable"):
-        coord.conversation._current_primary_gap()
-
-
-@pytest.mark.parametrize("failing", ["load_hints", "load_competitor_target"])
-def test_priors_match_advisory_failure_propagates(coord: Coordinator, monkeypatch, failing: str) -> None:
-    from hyperloom.inference_optimizer.baseline_comparison import research_hints as rh
+def test_priors_match_advisory_failure_propagates(coord: Coordinator, monkeypatch) -> None:
+    from hyperloom.inference_optimizer.session import research_hints as rh
 
     monkeypatch.setattr(coord.conversation, "_recent_proposed_variants", lambda: [{"name": "v"}])
-    monkeypatch.setattr(rh, "load_hints", lambda _session_dir: {})
-    monkeypatch.setattr(rh, "load_competitor_target", lambda _session_dir: None)
-    monkeypatch.setattr(rh, failing, _unreadable("hints unreadable"))
-    coord.shared_state.target_advisory_enabled = True
+    monkeypatch.setattr(rh, "load_hints", _unreadable("hints unreadable"))
 
     with pytest.raises(RuntimeError, match="hints unreadable"):
         coord.conversation._priors_match_advisory_block()
-
-
-# -- advisory blocks -------------------------------------------------------
-def test_no_target_advisory_withholds_the_target_gap(coord: Coordinator, monkeypatch) -> None:
-    from hyperloom.inference_optimizer.baseline_comparison import research_hints as rh
-
-    monkeypatch.setattr(rh, "load_competitor_target", lambda _sd: {"name": "comp"})
-    monkeypatch.setattr(rh, "gap_analysis", lambda *a, **k: {"primary_gap": "throughput"})
-    coord.shared_state.current_best = {"tput": 1000.0, "tpot_mean_ms": 5.0}
-    coord.shared_state.target_advisory_enabled = False
-    assert coord.conversation.target_gap_advisory_block() == ""
-    assert coord.conversation._current_primary_gap() is None
-
-
-# -- _harvest_specialist_findings -----------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_harvest_specialist_findings_does_not_persist_llm_competitor_target(coord: Coordinator) -> None:
-    """LLM-authored competitor numbers must never be persisted as a consumable competitor target."""
-    from hyperloom.inference_optimizer.session import session_paths
-    from hyperloom.inference_optimizer.baseline_comparison import research_hints
-
-    await coord.specialist_dispatch._harvest_specialist_findings(
-        {
-            "new_findings": [{"what": "try mtp", "source": "https://pr/1"}],
-            "competitor_target": {
-                "gpu": "b200",
-                "model": "m",
-                "per_conc": [
-                    {"conc": 64, "tput_per_gpu": 999999.0, "source": "some blog"},
-                ],
-            },
-        }
-    )
-
-    assert not session_paths.competitor_target_json(coord.session_dir).exists()
-    assert research_hints.load_competitor_target(coord.session_dir) is None
 
 
 # -- _handle_escalate_strategy_change --------------------------------------
@@ -814,52 +761,6 @@ async def test_compose_prompt_time_only_objective_leaves_no_gap(coord: Coordinat
     assert "target_gap_pct=0.00" in text
 
 
-# -- advisory blocks enabled paths -----------------------------------------
-def test_target_gap_advisory_enabled(coord: Coordinator, monkeypatch) -> None:
-    from hyperloom.inference_optimizer.baseline_comparison import research_hints as rh
-
-    monkeypatch.setattr(rh, "load_competitor_target", lambda _sd: {"name": "comp"})
-    monkeypatch.setattr(rh, "gap_analysis", lambda *a, **k: {"primary_gap": "throughput"})
-    monkeypatch.setattr(rh, "full_gap_summary", lambda g: "GAP-SUMMARY")
-    coord.shared_state.target_advisory_enabled = True
-    coord.shared_state.current_best = {"tput": 1000.0, "tpot_mean_ms": 5.0}
-    coord.shared_state.tp = 1
-    coord.shared_state.conc = 64
-    assert coord.conversation.target_gap_advisory_block() == "GAP-SUMMARY"
-    assert coord.conversation._current_primary_gap() == "throughput"
-
-
-def test_agentx_advisory_and_primary_gap_share_accepted_state(coord: Coordinator, monkeypatch) -> None:
-    from hyperloom.inference_optimizer.baseline_comparison import research_hints as rh
-
-    target = {
-        "benchmark_mode": "agentx",
-        "throughput_basis": "total_token_throughput_per_gpu",
-        "per_conc": [
-            {"conc": 4, "tput_per_gpu": 800.0, "e2e_norm_intvty_p90": 20.0, "benchmark_id": "2", "source": "api"}
-        ],
-    }
-    monkeypatch.setattr(rh, "load_competitor_target", lambda _sd: target)
-    state = coord.shared_state
-    state.benchmark_mode = "agentx"
-    state.current_best = {"total_throughput": 800.0, "e2e_norm_intvty_p90": 5.0}
-    state.tp = 2
-    state.conc = 4
-    text = coord.conversation.target_gap_advisory_block()
-    assert "total throughput/GPU gap vs target: +50.0%" in text
-    assert "E2E normalized interactivity P90 gap vs target: +75.0%" in text
-    assert coord.conversation._current_primary_gap() == "latency"
-
-
-def test_target_gap_advisory_no_target(coord: Coordinator, monkeypatch) -> None:
-    from hyperloom.inference_optimizer.baseline_comparison import research_hints as rh
-
-    monkeypatch.setattr(rh, "load_competitor_target", lambda _sd: None)
-    coord.shared_state.target_advisory_enabled = True
-    assert coord.conversation.target_gap_advisory_block() == ""
-    assert coord.conversation._current_primary_gap() is None
-
-
 # -- promote_warm_replay --------------------------------------------------
 def test_promote_warm_replay_non_dict(coord: Coordinator) -> None:
     coord.phase_prelude.promote_warm_replay("nope")  # type: ignore[arg-type]
@@ -895,22 +796,20 @@ def _result(state="failed", result=None, error=None):
 
 
 @pytest.mark.asyncio
-async def test_auto_retry_disabled_by_env(coord: Coordinator, monkeypatch) -> None:
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_SPECIALIST_AUTO_RETRY", "0")
+async def test_auto_retry_disabled_by_a_zero_cap(coord: Coordinator, monkeypatch) -> None:
+    monkeypatch.setattr("hyperloom.orchestrator.specialists.dispatch.SPECIALIST_AUTO_RETRY_MAX", 0)
     assert await coord.specialist_dispatch.maybe_auto_retry_specialist(_spec_task(), _result()) is False
 
 
 @pytest.mark.asyncio
-async def test_auto_retry_not_eligible(coord: Coordinator, monkeypatch) -> None:
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_SPECIALIST_AUTO_RETRY", "1")
+async def test_auto_retry_not_eligible(coord: Coordinator) -> None:
     res = _result(result={"runner_status": "empty_synthesised"}, error="no_output")
     assert await coord.specialist_dispatch.maybe_auto_retry_specialist(_spec_task(), res) is False
 
 
 @pytest.mark.asyncio
 async def test_auto_retry_caps_attempts(coord: Coordinator, monkeypatch) -> None:
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_SPECIALIST_AUTO_RETRY", "1")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_SPECIALIST_AUTO_RETRY_MAX", "1")
+    monkeypatch.setattr("hyperloom.orchestrator.specialists.dispatch.SPECIALIST_AUTO_RETRY_MAX", 1)
     res = _result(result={"runner_status": "stale"}, error="timeout")
     task = _spec_task(_auto_retry_attempt=1)
     assert await coord.specialist_dispatch.maybe_auto_retry_specialist(task, res) is False
@@ -1107,3 +1006,53 @@ async def test_unpromotable_baseline_failures_in_prelude_with_enablement_admitte
         await coord.writeback.handle_unpromotable_result(_baseline_task(f"bl-pre-{i}"), result)
     assert coord.shared_state.baseline_failure_streak == 3
     assert coord.shared_state.stop_reason != "baseline_failed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("session", "caller", "expected"),
+    [(True, False, True), (True, None, True), (False, True, None), (False, None, None)],
+)
+async def test_the_session_not_the_caller_decides_no_source_changes(
+    coord: Coordinator, session: bool, caller: bool | None, expected: bool | None
+) -> None:
+    """A delegate cannot opt a specialist out of the session's policy, nor into one the session does not hold."""
+    coord.shared_state.no_source_changes = session
+    params: dict = {"domain": "serving_specialist"}
+    if caller is not None:
+        params["no_source_changes"] = caller
+
+    await coord.specialist_dispatch.warm_specialist_params(params)
+
+    assert params.get("no_source_changes") is expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("no_source_changes", [True, False])
+async def test_a_delegated_patch_specialist_is_admitted_at_its_research_price_under_no_source_changes(
+    coord: Coordinator, tmp_path, no_source_changes: bool
+) -> None:
+    """With 35 minutes left a 60-minute patch dispatch is refused, but under the flag it runs as 10-minute research."""
+    state = coord.shared_state
+    state.phase = "FRAMEWORK_AGENT"
+    state.baseline_tput = 1000.0
+    state.no_source_changes = no_source_changes
+    source_root = tmp_path / "framework"
+    (source_root / ".git").mkdir(parents=True)
+    state.framework_repo_path = str(source_root)
+    state.upsert_gap({"canonical_id": "gap.serving", "domain_hint": "serving_specialist", "severity": "high"})
+    state.max_minutes = 60
+    state.elapsed_minutes = lambda **_kw: 25.0  # type: ignore[method-assign]
+    intent = Intent(
+        type=IntentType.DELEGATE,
+        payload={
+            "action_name": "specialist",
+            "params": {"domain": "serving_specialist", "gap_canonical_id": "gap.serving"},
+            "idempotency_key": "spec-budget",
+        },
+    )
+
+    await coord.router.handle_delegate("orchestration", intent)
+
+    queued = [t for t in await coord.tasks.queued() if t.kind == "specialist"]
+    assert len(queued) == (1 if no_source_changes else 0)

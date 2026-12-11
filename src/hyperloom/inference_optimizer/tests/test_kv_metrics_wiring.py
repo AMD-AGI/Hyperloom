@@ -13,7 +13,7 @@ import math
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors import _subprocess_kill as sk
+from hyperloom.rounds import subprocess_kill as sk
 from inference_suite.contracts.layout import KV_METRICS
 from inference_suite.telemetry.kv_poll import KvSample
 from inference_suite.telemetry.kv_record import KvMetricsRecorder, counter_delta
@@ -404,13 +404,6 @@ def test_a_failing_judge_fails_the_round():
 
     with pytest.raises(RuntimeError, match="^boom$"):
         _watch(_DoneProc(), sk.RoundWatch(timeout=5, checkpoint=_Checkpoint(_Exploding())))
-
-
-def test_artifact_is_in_the_package_globs():
-    """It lives in the round workspace, which the bundle does not otherwise reach."""
-    from hyperloom.inference_optimizer.breakdown.session_package import PACKAGE_GLOBS
-
-    assert "runs/**/kv_metrics.json" in PACKAGE_GLOBS
 
 
 # ---------------------------------------------------------------------------

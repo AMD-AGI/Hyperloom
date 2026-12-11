@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from hyperloom.inference_optimizer.grid_server_args import (
+from hyperloom.launch.server_args import (
     DEFAULT_SGLANG_CONTEXT_FLOOR_TOKENS,
     DEFAULT_SGLANG_CONTEXT_HEADROOM_TOKENS,
     WorkloadTokenWindow,
@@ -17,9 +17,11 @@ from hyperloom.inference_optimizer.grid_server_args import (
     resolve_sglang_context_cap,
     validate_warm_replay_context_length,
 )
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
-    materialize_config_with_envs,
+from hyperloom.rounds.workload.workload_envs import (
     LaunchLayer,
+    MaterializeOptions,
+    WorkloadShape,
+    materialize_config_with_envs,
 )
 
 # Mistral-Nemo-12B's native window — the value that triggered the production aiter OOM.
@@ -30,9 +32,6 @@ _HUGE_MAX_POS = 1_024_000
 def _hermetic_env(monkeypatch):
     """Clear the workload env knobs so the rendered YAML is hermetic."""
     for key in (
-        "SGLANG_CONTEXT_HEADROOM_TOKENS",
-        "SGLANG_CONTEXT_FLOOR_TOKENS",
-        "SGLANG_WATCHDOG_TIMEOUT",
         "CONC",
         "ISL",
         "OSL",
@@ -97,6 +96,7 @@ def _materialize_envs(
     extra_server_args: str = "",
     extra_envs: dict | None = None,
     runner_type: str | None = None,
+    shape: WorkloadShape = WorkloadShape(),
 ) -> dict:
     """Render a YAML via the production choke point and return its envs map."""
     base = tmp_path / "base.yaml"
@@ -107,6 +107,7 @@ def _materialize_envs(
         base,
         out,
         launch=LaunchLayer(extra_server_args=extra_server_args, extra_envs=extra_envs),
+        options=MaterializeOptions(shape=shape),
     )
     cfg = yaml.safe_load(materialized.read_text())
     return cfg["benchmark"]["envs"]
@@ -133,20 +134,6 @@ def test_cap_uses_floor_for_small_workload():
 def test_cap_uses_workload_plus_headroom_above_floor():
     # 4096 + 4096 + 2048 = 10240 > 8192 -> workload+headroom wins.
     assert resolve_sglang_context_cap(4096, 4096) == 10240
-
-
-def test_cap_reads_env_overrides(monkeypatch):
-    monkeypatch.setenv("SGLANG_CONTEXT_HEADROOM_TOKENS", "1024")
-    monkeypatch.setenv("SGLANG_CONTEXT_FLOOR_TOKENS", "4096")
-    assert resolve_sglang_context_cap(2048, 2048) == 2048 + 2048 + 1024
-    assert resolve_sglang_context_cap(256, 256) == 4096
-
-
-@pytest.mark.parametrize("bad", ["", "  ", "abc", "1.5", "-5"])
-def test_cap_bad_env_falls_back_to_default(monkeypatch, bad):
-    monkeypatch.setenv("SGLANG_CONTEXT_HEADROOM_TOKENS", bad)
-    monkeypatch.setenv("SGLANG_CONTEXT_FLOOR_TOKENS", bad)
-    assert resolve_sglang_context_cap(256, 256) == 8192
 
 
 # inject_sglang_context_length (pure helper)
@@ -217,12 +204,11 @@ def test_inject_ignores_absent_or_nonpositive_max_model_len(tmp_path, bad):
 
 
 def test_materialize_sglang_clamps_context_length_to_max_model_len(tmp_path, monkeypatch):
-    """An explicit MAX_MODEL_LEN env caps the injected --context-length at the production choke point."""
+    """The session's MAX_MODEL_LEN caps the injected --context-length at the production choke point."""
     model = _write_model(tmp_path, _HUGE_MAX_POS)
-    monkeypatch.setenv("ISL", "80000")
-    monkeypatch.setenv("OSL", "2000")
-    monkeypatch.setenv("MAX_MODEL_LEN", "82000")
-    envs = _materialize_envs(tmp_path, framework="sglang", model=model)
+    envs = _materialize_envs(
+        tmp_path, framework="sglang", model=model, shape=WorkloadShape(isl=80000, osl=2000, max_model_len=82000)
+    )
     sglang_args = envs["EXTRA_SGLANG_ARGS"]
     assert _context_length_value(sglang_args) == 82000
 
@@ -356,9 +342,7 @@ def test_materialize_vllm_no_context_length(tmp_path):
 # inject_sglang_attention_backend (dual chunk attention)
 @pytest.fixture(autouse=True)
 def _default_dual_chunk_env(monkeypatch: pytest.MonkeyPatch):
-    """Clear operator overrides so the default ``dual_chunk_flash_attn`` assertions hold."""
     monkeypatch.delenv("GPU_TYPE", raising=False)
-    monkeypatch.delenv("HYPERLOOM_DUAL_CHUNK_BACKEND", raising=False)
 
 
 def _write_dual_chunk_model(tmp_path: Path, *, dual_chunk: bool, nested: bool = False) -> str:
@@ -387,14 +371,6 @@ def test_dual_chunk_injects_via_nested_text_config(tmp_path):
     model = _write_dual_chunk_model(tmp_path, dual_chunk=True, nested=True)
     out = inject_sglang_attention_backend("", "sglang", model)
     assert "--attention-backend dual_chunk_flash_attn" in out
-
-
-def test_dual_chunk_backend_env_override(tmp_path, monkeypatch):
-    """HYPERLOOM_DUAL_CHUNK_BACKEND replaces the default backend."""
-    monkeypatch.setenv("HYPERLOOM_DUAL_CHUNK_BACKEND", "flashinfer")
-    model = _write_dual_chunk_model(tmp_path, dual_chunk=True)
-    out = inject_sglang_attention_backend("", "sglang", model)
-    assert "--attention-backend flashinfer" in out
 
 
 def test_dual_chunk_noop_without_config(tmp_path):

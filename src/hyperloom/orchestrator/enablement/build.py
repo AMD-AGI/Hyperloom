@@ -5,25 +5,26 @@
 
 from __future__ import annotations
 
-import os
 import sqlite3
 from typing import TYPE_CHECKING, Any
 
 from hyperloom_common import gpu_card
 from hyperloom_common.coerce import first_text
+from hyperloom_common.env import env_bool
 from hyperloom_common.fs_utils import read_text_nofollow
 from hyperloom.orchestrator.lever import LEVER_ENABLEMENT
 
 from ..collaborator import CoordinatorCollaborator
-from ..bringup import recorded_verdict, session_root
+from hyperloom.bringup import recorded_verdict, session_root
+from hyperloom.inference_optimizer.session.session_paths import bringup_dir
 from .params import _enablement_carrier_params
 from .generation_scan import GenerationScan
 
 if TYPE_CHECKING:
-    from ..bringup.observe import BringupVerdict
-    from ..bringup.persist import LoadedObservation
+    from hyperloom.bringup.observe import BringupVerdict
+    from hyperloom.bringup.persist import LoadedObservation
     from ..state.task_registry import Task
-    from .runtime.build_actions import TargetedBuildAction
+    from hyperloom.build_runtime.build_actions import TargetedBuildAction
 
 import logging as _logging
 
@@ -52,12 +53,8 @@ _ROUTING_FIELDS: tuple[str, ...] = ("routed", "probe_task_id")
 
 
 def _targeted_build_unavailable() -> bool:
-    """The operator switched targeted builds off, or the run is multi-node, where none is attempted."""
-    if os.environ.get("HYPERLOOM_ENABLEMENT_DISABLE_TARGETED_BUILD", "").strip() == "1":
-        return True
-    from ..actions.executors._multi_node_env import is_multi_node
-
-    return is_multi_node()
+    """The operator switched targeted builds off."""
+    return env_bool("HYPERLOOM_ENABLEMENT_DISABLE_TARGETED_BUILD")
 
 
 def _compiled_gap_component(framework: str, symbol: str, launch_log: str) -> str:
@@ -104,6 +101,22 @@ def _log_escalated_build(
 class EnablementBuild(CoordinatorCollaborator):
     """Escalates to a compiled build and routes the result back into the lane."""
 
+    def _targeted_builds_off(self) -> bool:
+        """No targeted build starts this session: switched off, or ``--no-source-changes``.
+
+        Under ``--no-source-changes`` a build can only end in a launch-only round on the built runtime, which
+        integrate_patch skips.
+        """
+        return _targeted_build_unavailable() or bool(getattr(self.shared_state, "no_source_changes", False))
+
+    def _note_refused_build_request(self, payload: dict[str, Any] | None) -> None:
+        """Record a specialist's build request that ``--no-source-changes`` refuses, for the lane to stop on."""
+        state = self.shared_state
+        if not getattr(state, "no_source_changes", False) or not isinstance(payload, dict):
+            return
+        if isinstance(payload.get("needs_targeted_build"), dict):
+            state.enablement.note_refused_build_request()
+
     async def maybe_escalate_to_targeted_build(
         self,
         launch_log: str,
@@ -111,7 +124,7 @@ class EnablementBuild(CoordinatorCollaborator):
         attempt: int = 0,
     ) -> None:
         """Enqueue a targeted build row when the residual gap is a compiled miss."""
-        if _targeted_build_unavailable():
+        if self._targeted_builds_off():
             return
         from hyperloom.common.failure_signature import (
             MISSING_MODEL_ARCH,
@@ -119,15 +132,17 @@ class EnablementBuild(CoordinatorCollaborator):
             NOT_IMPLEMENTED,
             is_targeted_build_candidate,
         )
-        from .runtime.build_actions import TargetedBuildAction
+        from hyperloom.build_runtime.build_actions import TargetedBuildAction
 
         state = self.shared_state
         # The round's own filed observation; wrapper text is the fallback,
         # named by ``degraded`` in the log line below.
+        root = session_root(self)
         verdict, loaded = recorded_verdict(
             state.enablement.launch_observation_path,
             wrapper_text=launch_log,
-            session_dir=session_root(self),
+            session_dir=root,
+            records=bringup_dir(root) if root is not None else None,
         )
         signature = verdict.signature
         framework = first_text(getattr(state, "framework", "")).lower()
@@ -197,7 +212,8 @@ class EnablementBuild(CoordinatorCollaborator):
                 state.enablement.last_specialist_task_id = ""
 
         try:
-            if _targeted_build_unavailable():
+            if self._targeted_builds_off():
+                self._note_refused_build_request(payload)
                 _consume_marker()
                 return
             if payload is None:
@@ -236,15 +252,15 @@ class EnablementBuild(CoordinatorCollaborator):
 
     def _specialist_build_action(self, req: dict[str, Any], capability: str) -> TargetedBuildAction | None:
         """The targeted build a specialist request names, or ``None`` when its repo cannot build the component."""
-        from .runtime.build_actions import (
-            _COMPONENTS,
+        from hyperloom.build_runtime.build_actions import (
+            COMPONENTS,
             TargetedBuildAction,
             resolve_build_ref,
         )
 
         state = self.shared_state
         component = first_text(req.get("component")).lower()
-        if component not in _COMPONENTS:
+        if component not in COMPONENTS:
             # A from-source framework build is the safest default for an arch/model request that named no valid
             # compiled component.
             component = "vllm_source"
@@ -302,9 +318,9 @@ class EnablementBuild(CoordinatorCollaborator):
         attempt_root = str((getattr(task, "params", {}) or {}).get("attempt_root") or "")
         br = None
         if attempt_root:
-            from .runtime.targeted_build import _load_result_json
+            from hyperloom.build_runtime.targeted_build import load_result_json
 
-            br = _load_result_json(attempt_root)
+            br = load_result_json(attempt_root)
 
         if br is None or not br.ok or not br.runtime.to_runtime_override():
             log.info("ENABLEMENT: targeted_build artifact-unreadable task=%s; nothing to launch", task_id)

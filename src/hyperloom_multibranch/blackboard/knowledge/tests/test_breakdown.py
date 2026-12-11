@@ -13,7 +13,8 @@ import pytest
 
 from hyperloom.contracts.measurement import BuildCharge, BuildPayment
 from hyperloom.contracts.recipe import LaunchConfig, Recipe
-from hyperloom.inference_optimizer.session.base_launch import write_base_launch
+from hyperloom.launch.session_base import freeze_base
+from hyperloom.measure.pins import ImageSource
 from hyperloom.orchestrator.knowledge.remote_recipe.models import RemoteWriteResult
 from inference_suite import LaunchQuery, SourceSnapshot, resolve_base
 from inference_suite.contracts import BaseLaunch, Workload
@@ -75,6 +76,7 @@ def test_the_breakdown_lays_out_the_session_tree_tests_and_measurement(snapshot:
     ]
     assert breakdown["close"]["kb_write_back"]["status"] == "written"
     assert build_breakdown(snapshot)["close"] == {"final": None, "selection": {}, "kb_write_back": None}
+    assert "outcome" not in breakdown, "no ending was given, so there is no outcome to write"
     assert breakdown["builds"] == {"by_branch": [], "total": {"paid": 0, "build_seconds": 0, "reused": 0}}
 
 
@@ -116,7 +118,7 @@ def test_a_hosted_run_adds_the_session_block_and_its_records_under_the_names_the
     hosted = {
         "CLAW_SESSION_ID": "claw-7",
         "HYPERLOOM_CODE_REVISION": "not-this-one",
-        "HYPERLOOM_IMAGE": "rocm/sglang:x",
+        "HYPERLOOM_ACTIVE_IMAGE_REF": "rocm/sglang:x",
     }
     sandbox = {"request_id": "r1", "sandbox_id": "sb-1", "node_name": "node-1", "same_node": True}
     (tmp_path / "hosted").mkdir()
@@ -137,6 +139,8 @@ def test_a_hosted_run_adds_the_session_block_and_its_records_under_the_names_the
         "claw_session_id": "claw-7",
         "image": "rocm/sglang:x",
         "node_name": None,
+        "created_at_utc": None,
+        "ended_at_utc": None,
     }
     assert metadata["measurement_sandboxes"] == [sandbox]
     assert not {"specialist_resources", "container_resources", "hosted_measurement"} & set(metadata)
@@ -175,7 +179,7 @@ def test_the_metadata_reports_where_the_frozen_base_came_from_its_image_and_topo
     snapshot: BlackboardSnapshot, tmp_path: Path
 ) -> None:
     base = frozen_base_launch()
-    write_base_launch(tmp_path, base)
+    freeze_base(tmp_path, base)
     document = base.to_document()
 
     metadata = build_breakdown(snapshot, place=SessionPlace(toolbox_dir=tmp_path))["metadata"]
@@ -191,7 +195,7 @@ def test_no_frozen_base_gives_no_base_launch(snapshot: BlackboardSnapshot, tmp_p
 def test_a_base_that_fails_its_digest_check_is_logged_and_left_out(
     snapshot: BlackboardSnapshot, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    path = write_base_launch(tmp_path, frozen_base_launch())
+    path = freeze_base(tmp_path, frozen_base_launch()).path
     tampered = json.loads(path.read_text(encoding="utf-8"))
     tampered["digest"] = tampered["digest"][:-8] + "00000000"
     path.write_text(json.dumps(tampered), encoding="utf-8")
@@ -251,7 +255,7 @@ def test_the_card_holds_count_each_lease_to_the_snapshot_and_total_them_by_branc
 
 
 def test_the_close_section_names_the_commit_final_selection_chose_and_how(snapshot: BlackboardSnapshot) -> None:
-    final = FinalRecipe("i1", FINAL_RECIPE, Path("files"), "output_tps")
+    final = FinalRecipe("i1", FINAL_RECIPE, Path("files"), "output_tps", ImageSource.DECLARED)
     selection = {"candidates": ["i1", "c1"], "chosen": "i1", "reason": "the integration head held its gain"}
 
     close = build_breakdown(snapshot, CloseOutcome(final=final, selection=selection))["close"]

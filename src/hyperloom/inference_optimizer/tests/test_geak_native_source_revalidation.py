@@ -18,10 +18,11 @@ from hyperloom.common.perf_metric import GRADED_OUTPUT
 from hyperloom.inference_optimizer.session.geak_rebench_verdict import REBENCH_UNMEASURED_GIVEN_UP
 from hyperloom.orchestrator.actions.executors.benchmark_run.accuracy import AccuracyRoundOutcome
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_bench
+from hyperloom.orchestrator.delivery.change import ChangeWindow
 from hyperloom.orchestrator.actions.executors.integrate._integrate_vocabulary import RESULT_GRADED
 from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import FrameworkScriptMismatchError
-from hyperloom.orchestrator.actions.stop_attribution import SESSION_TIME_EXHAUSTED_CLASS, STOPPED_BY_THE_RUN
+from hyperloom.rounds.workload.workload_envs import FrameworkScriptMismatchError
+from hyperloom.rounds.stop_attribution import SESSION_TIME_EXHAUSTED_CLASS, STOPPED_BY_THE_RUN
 from hyperloom.orchestrator.phases.geak_native_revalidation import ORIGIN, source_rebench_params
 from hyperloom.orchestrator.phases.geak_rebench import REVALIDATION_UNMEASURED, geak_candidate_is_adjudicated
 from hyperloom.orchestrator.phases.kernel_geak_promotion import GeakRunnerFacts
@@ -162,11 +163,6 @@ async def test_unkept_measurement_settles_no_promote_without_promotion(coordinat
             },
             "previous integration still requires recovery",
             id="earlier_integration_left_unrestored",
-        ),
-        pytest.param(
-            {"status": "skipped", "skipped_reason": "multi_node_unsupported", "reason": "not supported multi-node"},
-            "not supported multi-node",
-            id="multi_node_skip",
         ),
         pytest.param(
             {"status": "apply_failed", "error_class": "git_apply_failed", "error": _APPLY_ERRORS},
@@ -415,10 +411,11 @@ async def test_graded_bench_below_the_keep_bar_settles_no_promote(coordinator, t
 @pytest.mark.asyncio
 async def test_cleared_candidate_whose_keep_cannot_be_committed_stays_open(coordinator, tmp_path, monkeypatch):
     repo = _framework_tree(tmp_path, monkeypatch)
-    hook = repo / ".git" / "hooks" / "pre-commit"
-    hook.parent.mkdir(exist_ok=True)
-    hook.write_text("#!/bin/sh\nexit 1\n")
-    hook.chmod(0o755)
+
+    def refused(_window, _checkout, _message):
+        raise OSError("git update-ref: cannot lock ref 'HEAD'")
+
+    monkeypatch.setattr(ChangeWindow, "commit", refused)
     slot = tmp_path / "variant_00"
 
     async def round_without_a_score(slot, launch, state, *, session):
@@ -429,7 +426,7 @@ async def test_cleared_candidate_whose_keep_cannot_be_committed_stays_open(coord
     reported = await _measure_with_bench(coordinator, tmp_path, monkeypatch, cleared)
     state = coordinator.shared_state
     assert state.geak_result["revalidation_status"] == "failed"
-    assert state.geak_result["revalidation_error"] == "git commit failed"
+    assert state.geak_result["revalidation_error"] == "git commit failed: git update-ref: cannot lock ref 'HEAD'"
     assert not state.optimization_stack
     assert (repo / "kernel.py").read_text() == "old\n"
     assert not geak_candidate_is_adjudicated(state.geak_result, reported)

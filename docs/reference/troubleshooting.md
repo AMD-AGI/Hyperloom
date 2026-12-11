@@ -6,9 +6,9 @@ myst:
 ---
 # Troubleshooting Hyperloom
 
-A consolidated symptom-cause-fix index for the most common Hyperloom failures. If a symptom isn't listed here, check the
-upstream SKILL file for the component you're touching:
-[`inference_optimizer/SKILL.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/inference_optimizer/SKILL.md),
+A consolidated symptom-cause-fix index for the most common Hyperloom failures. If a symptom isn't listed here, check
+the agent instructions for the run, or the reference for the component you're touching:
+[`hyperloom-run/SKILL.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/skills/hyperloom-run/SKILL.md),
 [`kernel-execution-path.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/docs/reference/kernel-execution-path.md).
 
 ```{note}
@@ -42,9 +42,9 @@ configured upstream gateway.
 2. Re-run preflight (idempotent — rewrites `~/.claude/config.json`
    `customApiUrl` and `primaryApiKey` and re-derives all alias keys):
    ```bash
-   bash "$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh" --check-only
+   bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh" --check-only
    # If check-only reports issues, re-run without --check-only:
-   bash "$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh"
+   bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh"
    ```
 3. Inspect `~/.claude/config.json` — `customApiUrl` must point at the
    upstream gateway (for example, `https://<your-gateway-host>/api/v1/llm-proxy/v1`).
@@ -68,8 +68,8 @@ still exported by the launching shell therefore wins over a rotated `.env` value
 
 1. Reconcile any stale credential export, then use the shared workspace loader:
    ```bash
-   INSTALL_SH="$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh"
-   [ -f "$INSTALL_SH" ] || INSTALL_SH="$REPO_ROOT/src/hyperloom/inference_optimizer/assets/install.sh"
+   INSTALL_SH="$REPO_ROOT/hyperloom/host_setup/assets/install.sh"
+   [ -f "$INSTALL_SH" ] || INSTALL_SH="$REPO_ROOT/src/hyperloom/host_setup/assets/install.sh"
    . "${INSTALL_SH%/*}/runtime_env.sh"
    load_dotenv_no_clobber
    ```
@@ -77,7 +77,7 @@ still exported by the launching shell therefore wins over a rotated `.env` value
    snapshot; do not source it over the current launch environment.
 2. To refresh the snapshot itself, re-run the installer:
    ```bash
-   bash "$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh"
+   bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh"
    ```
    On a checkout another account can write, `.env` holds no credentials, so a key
    written there is not one `install.sh` keeps: export the new key in the shell that
@@ -159,9 +159,9 @@ hiccup and the installer continued.
 **Fix**:
 
 ```bash
-bash "$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh" --check-only
+bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh" --check-only
 # If --check-only reports missing packages, re-run without --check-only:
-bash "$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh"
+bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh"
 ```
 
 The installer is idempotent and re-installs only what's missing.
@@ -201,7 +201,7 @@ path.
 
 **Scope**: This entry covers SDK turns that go through `_codex_home_parent` only.
 It does not cover Forge-fusion / GEAK Codex (KernelForge uses its own home
-under `~/.cache/kernelforge/codex_home`) or subprocess specialist Codex
+under `${XDG_CACHE_HOME:-~/.cache}/kernelforge/codex_home`) or subprocess specialist Codex
 tasks (`CODEX_HOME=<task-workspace>/.codex`, which also ignores
 `HYPERLOOM_RUNTIME_DIR`). Treat stalls on those paths as separate placement
 issues.
@@ -219,7 +219,7 @@ chmod 700 "$HYPERLOOM_RUNTIME_DIR"
 ```
 
 Use a per-job subdirectory when several runs can share one node (for example,
-`/var/lib/hyperloom/runtime-$SLURM_JOB_ID`).
+`/var/lib/hyperloom/runtime-<job-id>`).
 
 **Verify**:
 
@@ -296,26 +296,6 @@ Missing remote credentials and failed legacy migration are startup errors by
 design; they prevent silent cold starts. See
 [Integrate Recipe knowledge base in Hyperloom](integrate-kb.md) for the
 detailed resolver and mode contracts.
-
----
-
-## InferenceX target comparison missing
-
-**Symptom**: Target-analysis step writes a `no_target_gpu_configured`
-marker and the run proceeds without an external reference (no "vs
-B200" number in the report).
-
-**Cause**: `--compare-against-gpu` was not supplied. The removed `classify`
-action no longer derives this automatically.
-
-**Fix**: Add the flag at launch:
-
-```bash
-python3 -m hyperloom optimize ... --compare-against-gpu B200
-```
-
-The marker is informational, not a failure — the optimisation still
-runs against your local baseline.
 
 ---
 

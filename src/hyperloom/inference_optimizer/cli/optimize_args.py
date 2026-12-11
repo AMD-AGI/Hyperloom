@@ -7,11 +7,10 @@ from __future__ import annotations
 
 import argparse
 
-from hyperloom.common import predictor_config
 from hyperloom.common.concurrencies import parse_concurrencies
 from hyperloom.common.workload_defaults import DEFAULT_PRECISION
 
-from .. import framework_registry
+from hyperloom.frameworks import framework_registry
 from .benchmark_config import add_benchmark_argument
 
 
@@ -73,10 +72,8 @@ def add_framework_arguments(opt: argparse.ArgumentParser) -> None:
         "--framework > sglang (default). Selection is "
         "session-wide; mixing frameworks in a single session is not "
         "supported: --resume-from uses the framework the session was "
-        "created with, and refuses a --framework that differs. NOTE: --framework atom is single-node-only "
-        "(``--nodes>=2`` fails fast); profile / roofline, "
+        "created with, and refuses a --framework that differs. NOTE: profile / roofline, "
         "kernel-agent, and framework-agent are all enabled on atom. "
-        "The auto-tighten guard only enforces ``--nodes 1``. "
         "--framework xdit is a server-less (scriptable) diffusion "
         "workload (xDiT): no serving server, throughput is img/s, and "
         "the accuracy gate is an image-quality gate (LPIPS/SSIM/MSE). "
@@ -116,38 +113,12 @@ def add_framework_arguments(opt: argparse.ArgumentParser) -> None:
 
 
 def add_cluster_arguments(opt: argparse.ArgumentParser) -> None:
-    """Add the node-count and multi-node backend flags of ``optimize``."""
-    from ..multi_node.pd_session import SSH_BACKENDS
-
-    opt.add_argument(
-        "--nodes",
-        type=int,
-        default=1,
-        help="Total number of GPU nodes for the inference cluster. "
-        "1 (default) keeps the legacy single-pod path. "
-        ">=2: `optimize` adopts the cluster the platform provisioned and handed "
-        "over via HYPERLOOM_MN_EXT_* (see multi_node/SKILL.md), runs bootstrap "
-        "once. It never creates or "
-        "releases the cluster; without a hand-off it exits 2. "
-        "Default: 1.",
-    )
-    opt.add_argument(
-        "--mn-backend",
-        choices=("rayjob", *SSH_BACKENDS),
-        default=None,
-        help="Multi-node backend when --nodes>=2: 'rayjob' (default, Ray "
-        "head+workers), 'infera' (idle InferaDeployment + SSH control "
-        "plane), or 'atomesh' / 'sglangrouter' (a PD-disaggregated cluster "
-        "handed over as $HYPERLOOM_MN_NODE_LIST, launched over SSH). Defaults "
-        "to the node list's frontend, else rayjob, when omitted. Single-node "
-        "runs ignore this flag.",
-    )
+    """Add the GPUs-per-node and pinned-env flags of ``optimize``."""
     opt.add_argument(
         "--gpus-per-node",
         type=int,
         default=None,
-        help="GPUs per node: sizes each multi-node pod (Infera worker/prefill/decode or RayJob "
-        "head+workers) and, with --nodes, the GPUs the base launch is chosen for. Defaults to 8 when omitted.",
+        help="GPUs on the node the base launch is chosen for. Defaults to 8 when omitted.",
     )
     opt.add_argument(
         "--extra-env",
@@ -155,93 +126,6 @@ def add_cluster_arguments(opt: argparse.ArgumentParser) -> None:
         default=[],
         metavar="NAME=VALUE",
         help="Pinned into every round's benchmark environment; repeatable.",
-    )
-    # Platform-owned, inert here.
-    opt.add_argument("--mn-image", default=None, help=argparse.SUPPRESS)
-    opt.add_argument("--cpus-per-node", type=int, default=None, help=argparse.SUPPRESS)
-    opt.add_argument("--mem-per-node", type=int, default=None, help=argparse.SUPPRESS)
-
-
-def add_pd_topology_arguments(opt: argparse.ArgumentParser) -> None:
-    """Add the prefill-decode mode and group-shape flags of ``optimize``."""
-    opt.add_argument(
-        "--pd-mode",
-        choices=("aggregated", "disaggregated"),
-        default="aggregated",
-        help="Prefill-Decode disaggregation mode. ALWAYS defaults to "
-        "`aggregated` regardless of any inherited $PD_MODE env, so "
-        "PD only turns on when the agent explicitly passes "
-        "`--pd-mode disaggregated` (driven by the prompt's "
-        "Environment block having a PD_MODE=disaggregated line). "
-        "Stale env from a previous restart cannot accidentally "
-        "re-enable PD.",
-    )
-    opt.add_argument(
-        "--pd-prefill-nodes",
-        type=int,
-        default=0,
-        help="Number of prefill nodes (disaggregated only); pn+dn=nodes",
-    )
-    opt.add_argument(
-        "--pd-decode-nodes",
-        type=int,
-        default=0,
-        help="Number of decode nodes (disaggregated only)",
-    )
-    opt.add_argument(
-        "--pd-prefill-tp",
-        type=int,
-        default=0,
-        help="TP for prefill group (disaggregated only); default = --tp",
-    )
-    opt.add_argument(
-        "--pd-decode-tp",
-        type=int,
-        default=0,
-        help="TP for decode group (disaggregated only); default = --tp",
-    )
-
-
-def add_pd_role_arguments(opt: argparse.ArgumentParser) -> None:
-    """Add the prefill-decode transport and per-role server flags of ``optimize``."""
-    opt.add_argument(
-        "--pd-transfer-backend",
-        type=str,
-        default="",
-        help="sglang: mooncake|nixl ; vllm: NixlConnector|...; empty = default",
-    )
-    opt.add_argument(
-        "--pd-ib-device",
-        type=str,
-        default="",
-        help="comma-separated IB/RoCE device list (e.g. mlx5_0,mlx5_1). "
-        "Empty = use $NCCL_IB_HCA from RayJob pod env at server-launch time.",
-    )
-    opt.add_argument(
-        "--pd-prefill-ep",
-        type=int,
-        default=0,
-        help="EP for the prefill group (disaggregated only); 0 = fall back to --ep. Multi-node PD only.",
-    )
-    opt.add_argument(
-        "--pd-decode-ep",
-        type=int,
-        default=0,
-        help="EP for the decode group (disaggregated only); 0 = fall back to --ep. Multi-node PD only.",
-    )
-    opt.add_argument(
-        "--pd-prefill-extra-args",
-        type=str,
-        default="",
-        help="Per-role sglang server args for the prefill group, appended after "
-        "the shared server args (disaggregated only). Multi-node PD only.",
-    )
-    opt.add_argument(
-        "--pd-decode-extra-args",
-        type=str,
-        default="",
-        help="Per-role sglang server args for the decode group, appended after "
-        "the shared server args (disaggregated only). Multi-node PD only.",
     )
 
 
@@ -372,24 +256,39 @@ def add_run_mode_arguments(opt: argparse.ArgumentParser) -> None:
         "--no-kernel",
         action="store_true",
         default=False,
-        help="Disable the Kernel-agent entirely. The run will "
-        "only do baseline + explore + sweep (pure "
-        "parameter search). Useful when GEAK/GPU "
-        "compile env is unavailable or you just want the "
-        "quick-win parameter path. Default: kernel enabled.",
+        help="Disable the Kernel-agent entirely: the KERNEL_AGENT phase and "
+        "its actions are skipped. Useful when GEAK/GPU compile env is "
+        "unavailable. The framework phase can still land source patches; "
+        "pass --no-source-changes instead for a run that keeps only server "
+        "arguments and environment variables. Default: kernel enabled.",
     )
     opt.add_argument(
         "--launch-info-file",
         type=str,
         default=None,
         help="Write a JSON file with the launched session's pid, "
-        "session_dir, session_id, run_log, manifest path, gpu_type, "
+        "session_dir, session_id, manifest path, gpu_type, "
         "framework and model. Launcher scripts can ``jq -r .pid`` / "
         "``jq -r .session_dir`` instead of grepping stdout or "
         "pgrep'ing. Always emitted alongside the ``HYPERLOOM_LAUNCH "
         "<key=value> ...`` single-line sentinel that is printed to "
         "stdout for stream-based parsers.",
     )
+
+
+class _NoSourceChangesAction(argparse.Action):
+    """``--no-source-changes``, which also turns off the kernel phase and the PRELUDE warm replay.
+
+    Neither lands its source changes through integrate_patch, so the gate there cannot keep them out.
+    """
+
+    def __init__(self, option_strings, dest, **kwargs):
+        super().__init__(option_strings, dest, nargs=0, default=False, **kwargs)
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        namespace.no_source_changes = True
+        namespace.no_kernel = True
+        namespace.no_warm_replay = True
 
 
 def add_framework_agent_arguments(opt: argparse.ArgumentParser) -> None:
@@ -431,6 +330,17 @@ def add_framework_agent_arguments(opt: argparse.ArgumentParser) -> None:
         "restores the historical behavior of exiting after "
         "DISCOVER_FAILURE_RETRY_LIMIT (3) empty/failed discoveries. Requires "
         "the authoring track (has no effect under diff-only mode).",
+    )
+    opt.add_argument(
+        "--no-source-changes",
+        dest="no_source_changes",
+        action=_NoSourceChangesAction,
+        help="Keep only server arguments and environment variables. No source, "
+        "file or runtime change from the framework phase, specialists, upstream "
+        "PRs or enablement is kept: a round that carries a patch, a tuned "
+        "artifact, a rewrite switch, an install or another runtime is skipped. "
+        "The kernel phase and the PRELUDE warm replay are off as well, as with "
+        "--no-kernel and --no-warm-replay. Default: source changes are kept.",
     )
 
 
@@ -480,28 +390,7 @@ def add_kb_arguments(opt: argparse.ArgumentParser) -> None:
 
 
 def add_service_arguments(opt: argparse.ArgumentParser) -> None:
-    """Add the PrimaTune predictor and PR Monitor flags of ``optimize``."""
-    # PrimaTune predictor: off unless an endpoint is given, so a session that passes none behaves as before.
-    opt.add_argument(
-        "--primatune-endpoint",
-        dest="primatune_endpoint",
-        type=str,
-        default=None,
-        help="Base URL of a PrimaTune predictor service, asked once per FRAMEWORK_AGENT decision point. "
-        "Its proposals join the untested-proposal queue beside the specialists' and are graded by the "
-        "same KEEP threshold. Exported as $HYPERLOOM_PREDICTOR_ENDPOINT. "
-        "See docs/reference/primatune-predictor.md.",
-    )
-    opt.add_argument(
-        "--primatune-mode",
-        dest="primatune_mode",
-        type=str,
-        choices=predictor_config.MODES,
-        default=None,
-        help="'shadow' (the default once an endpoint is set) asks and logs, queueing nothing; "
-        "'active' queues the answer for benchmarking; 'off' disables. "
-        "Exported as $HYPERLOOM_PREDICTOR_MODE.",
-    )
+    """Add the PR Monitor flags of ``optimize``."""
     # PR Monitor REST + MCP are co-hosted by KB Store and derived from $KB_STORE_URL.
     opt.add_argument(
         "--degraded-pr",
@@ -558,7 +447,7 @@ def add_research_arguments(opt: argparse.ArgumentParser) -> None:
 
 
 def add_recon_arguments(opt: argparse.ArgumentParser) -> None:
-    """Add the static-recon, recipe-sediment and target-advisory toggles of ``optimize``."""
+    """Add the static-recon and recipe-sediment toggles of ``optimize``."""
     opt.add_argument(
         "--static-recon",
         dest="static_recon",
@@ -584,18 +473,6 @@ def add_recon_arguments(opt: argparse.ArgumentParser) -> None:
         "re-testing them. Default on; pass ``--no-recipe-sediment`` to "
         "keep the recipe purely ephemeral.",
     )
-    opt.add_argument(
-        "--target-advisory",
-        dest="target_advisory",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="Inject an advisory 'External target gap' block (throughput / "
-        "TPOT / interactivity gap vs the LLM-authored competitor "
-        "target) into the orchestration and specialist prompts; when "
-        "the TPOT ratio dominates it nudges toward latency-reducing "
-        "directions. Advisory only — never gates Objective or scoring. "
-        "Default on; pass ``--no-target-advisory`` to disable.",
-    )
 
 
 def add_conc_sweep_arguments(opt: argparse.ArgumentParser) -> None:
@@ -606,8 +483,7 @@ def add_conc_sweep_arguments(opt: argparse.ArgumentParser) -> None:
         action=argparse.BooleanOptionalAction,
         default=True,
         help="Once the session closes, sweep its baseline and its optimized launch over the concurrencies of the "
-        "base's InferenceX recipe and write reports/conc_sweep_summary.json + conc_sweep_raw.csv; "
-        "`hyperloom conc-sweep SESSION_DIR` runs the same sweep by hand. On by default.",
+        "base's InferenceX recipe and write reports/conc_sweep_summary.json + conc_sweep_raw.csv. On by default.",
     )
     opt.add_argument(
         "--conc-sweep-concs",

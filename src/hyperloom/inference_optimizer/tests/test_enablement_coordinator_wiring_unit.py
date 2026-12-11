@@ -15,13 +15,13 @@ import pytest
 from hyperloom.common.bringup import BootObservation, Excerpt, LadderStage, TerminalFrame
 from hyperloom.common.failure_signature import FailureSignature
 from hyperloom.inference_optimizer.breakdown.stop_reasons import HOST_GPUS_UNAVAILABLE
-from hyperloom.orchestrator.bringup import observation_summary
+from hyperloom.bringup import observation_summary
 from hyperloom.orchestrator.state._shared_state.enablement_round import EnablementRound
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.state.task_registry import Task, TaskSpec, create_in_cursor
 
-from hyperloom.orchestrator.actions.executors._subprocess_kill import AGENTX_PREFLIGHT_ERROR_CLASS
-from hyperloom.orchestrator.actions.stop_attribution import SESSION_TIME_EXHAUSTED_CLASS
+from hyperloom.rounds.subprocess_kill import AGENTX_PREFLIGHT_ERROR_CLASS
+from hyperloom.rounds.stop_attribution import SESSION_TIME_EXHAUSTED_CLASS
 from hyperloom.orchestrator.loop.coordinator import Coordinator
 from hyperloom.orchestrator.loop._baseline_failures import _authorable_launch_log
 from hyperloom.orchestrator.enablement.params import EnablementParams
@@ -230,6 +230,15 @@ def _enqueue_self(tmp_path, **state_kw):
     return coord
 
 
+def test_a_session_pins_its_source_trees_in_its_bringup_records_at_boot(tmp_path):
+    from hyperloom.bringup.trees import trees_path
+    from hyperloom.inference_optimizer.session.session_paths import bringup_dir
+
+    make_coordinator(tmp_path)
+
+    assert trees_path(bringup_dir(tmp_path)).is_file()
+
+
 def _observation_at(root: Path, name: str, stage: LadderStage, *, detail: str) -> str:
     """Write a boot observation artifact and return its path.
 
@@ -255,10 +264,7 @@ def _observation_at(root: Path, name: str, stage: LadderStage, *, detail: str) -
 
 
 @pytest.mark.asyncio
-async def test_enqueue_dispatches_when_baseline_unrunnable(monkeypatch, tmp_path):
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
+async def test_enqueue_dispatches_when_baseline_unrunnable(tmp_path):
     fake = _enqueue_self(tmp_path)
     tid = await fake.enablement_lane._maybe_enqueue_enablement_specialist()
     assert tid
@@ -285,10 +291,7 @@ async def test_enqueue_dispatches_when_baseline_unrunnable(monkeypatch, tmp_path
         ("all", "eval", True),
     ],
 )
-async def test_enqueue_admission_follows_mode_and_origin(monkeypatch, mode, origin, dispatched, tmp_path):
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
+async def test_enqueue_admission_follows_mode_and_origin(mode, origin, dispatched, tmp_path):
     fake = _enqueue_self(tmp_path, enablement_mode=mode, enablement_origin=origin)
     tid = await fake.enablement_lane._maybe_enqueue_enablement_specialist()
     assert bool(tid) is dispatched
@@ -296,21 +299,16 @@ async def test_enqueue_admission_follows_mode_and_origin(monkeypatch, mode, orig
 
 
 @pytest.mark.asyncio
-async def test_enqueue_noop_when_already_succeeded(monkeypatch, tmp_path):
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
+async def test_enqueue_noop_when_already_succeeded(tmp_path):
     fake = _enqueue_self(tmp_path, enablement_succeeded=True)
     assert await fake.enablement_lane._maybe_enqueue_enablement_specialist() == ""
     assert await _queued_of_kind(fake, "specialist") == []
 
 
 @pytest.mark.asyncio
-async def test_enqueue_noop_when_run_deadline_passed(monkeypatch, tmp_path):
+async def test_enqueue_noop_when_run_deadline_passed(tmp_path):
     from hyperloom.common.deadline import Deadline
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
 
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
     # Deadline already in the past -> no new enablement work is opened.
     fake = _enqueue_self(tmp_path, run_deadline=Deadline.after(-1.0))
     assert await fake.enablement_lane._maybe_enqueue_enablement_specialist() == ""
@@ -318,10 +316,7 @@ async def test_enqueue_noop_when_run_deadline_passed(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_enqueue_retries_with_next_attempt_after_revert(monkeypatch, tmp_path):
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
+async def test_enqueue_retries_with_next_attempt_after_revert(tmp_path):
     fake = _enqueue_self(tmp_path)
     # First dispatch.
     tid1 = await fake.enablement_lane._maybe_enqueue_enablement_specialist()
@@ -342,15 +337,12 @@ async def test_enqueue_retries_with_next_attempt_after_revert(monkeypatch, tmp_p
 
 
 @pytest.mark.asyncio
-async def test_the_lane_leaves_a_silently_finished_round_to_the_repair_pass(monkeypatch, tmp_path):
+async def test_the_lane_leaves_a_silently_finished_round_to_the_repair_pass(tmp_path):
     """The lane refuses to open a second round and repairs nothing.
 
     Repairing here would put the repair back behind this method's admission
     guards, which is where a stuck round keeps it from running.
     """
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
     fake = _enqueue_self(tmp_path)
     await _hold_round(fake, "spec-stuck", holder_state="succeeded")
 
@@ -360,15 +352,12 @@ async def test_the_lane_leaves_a_silently_finished_round_to_the_repair_pass(monk
 
 
 @pytest.mark.asyncio
-async def test_the_repair_pass_ends_a_round_whose_holder_finished_silently(monkeypatch, tmp_path):
+async def test_the_repair_pass_ends_a_round_whose_holder_finished_silently(tmp_path):
     """The round is charged and given up, so a fresh round can dispatch.
 
     The round left no observation, which is the strongest case for stopping:
     it spends an evidence-stall credit rather than costing nothing.
     """
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
     fake = _enqueue_self(tmp_path)
     await _hold_round(fake, "spec-stuck", holder_state="succeeded")
 
@@ -380,11 +369,8 @@ async def test_the_repair_pass_ends_a_round_whose_holder_finished_silently(monke
 
 
 @pytest.mark.asyncio
-async def test_watchdog_does_not_fire_when_task_running(monkeypatch, tmp_path):
+async def test_watchdog_does_not_fire_when_task_running(tmp_path):
     """When the inflight_task_id maps to a running task, the round is not counted as a stall — the specialist is still working."""
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
     fake = _enqueue_self(tmp_path)
     await _hold_round(fake, "spec-running", holder_state="running")
     assert await fake.enablement_lane._maybe_enqueue_enablement_specialist() == ""
@@ -408,11 +394,8 @@ async def test_in_flight_ignores_integrate_task_for_other_specialist(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_no_false_stall_while_the_integrate_task_is_queued(monkeypatch, tmp_path):
+async def test_no_false_stall_while_the_integrate_task_is_queued(tmp_path):
     """Regression: a terminal specialist whose integrate_patch is still queued must not bump the stall streak nor dispatch a second concurrent round."""
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
     fake = _enqueue_self(tmp_path)
     await _hold_round(fake, "spec-done")
     await _seed_task(fake, "ip-1", kind="integrate_patch", params={"specialist_task_id": "spec-done"})
@@ -423,7 +406,7 @@ async def test_no_false_stall_while_the_integrate_task_is_queued(monkeypatch, tm
 
 
 @pytest.mark.asyncio
-async def test_rearm_kept_opens_revalidation_window(monkeypatch, tmp_path):
+async def test_rearm_kept_opens_revalidation_window(tmp_path):
     fake = _enqueue_self(tmp_path, enablement_revalidation_generation=1)
     await _hold_round(fake, "spec-1")
     await fake.enablement_lane.maybe_rearm_enablement({"enablement": True, "status": "kept"})
@@ -437,9 +420,6 @@ async def test_rearm_kept_opens_revalidation_window(monkeypatch, tmp_path):
     # Tracked task_id is cleared for the new window.
     assert fake.shared_state.enablement.revalidation_task_id == ""
     # The specialist pump is blocked while validation is pending.
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
     assert await fake.enablement_lane._maybe_enqueue_enablement_specialist() == ""
 
 
@@ -509,7 +489,7 @@ async def test_revalidation_prefers_accepted_config_over_probe(tmp_path):
 @pytest.mark.asyncio
 async def test_revalidation_carries_active_runtime(tmp_path):
     """When an active runtime is recorded, its override is included in params."""
-    from hyperloom.orchestrator.enablement.runtime.stack_actions import FrameworkRuntime
+    from hyperloom.build_runtime.stack_actions import FrameworkRuntime
 
     rt = FrameworkRuntime(bin_path="/attempt/bin", python_path="/attempt/bin/python", venv_root="/attempt/venv")
     fake = _enqueue_self(
@@ -761,7 +741,7 @@ async def test_rearm_kept_records_patches_in_stack(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_rearm_ignores_non_enablement(monkeypatch, tmp_path):
+async def test_rearm_ignores_non_enablement(tmp_path):
     fake = _enqueue_self(tmp_path)
     await _hold_round(fake, "spec-1")
     await fake.enablement_lane.maybe_rearm_enablement({"status": "reverted"})
@@ -855,11 +835,8 @@ async def test_a_late_failure_from_an_ended_round_does_not_charge_the_next_one(t
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("origin", "ends_lane"), [("", True), ("eval", False)], ids=["boot", "eval"])
-async def test_an_anchor_reached_by_another_route_ends_a_boot_lane(monkeypatch, tmp_path, origin, ends_lane):
+async def test_an_anchor_reached_by_another_route_ends_a_boot_lane(tmp_path, origin, ends_lane):
     """A boot lane left open after the combo booted adopted a perf patch and revalidated its gain into the anchor."""
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
     fake = _enqueue_self(tmp_path, enablement_origin=origin)
     assert await fake.enablement_lane._maybe_enqueue_enablement_specialist()
 
@@ -875,7 +852,7 @@ async def test_an_anchor_reached_by_another_route_ends_a_boot_lane(monkeypatch, 
 
 
 @pytest.mark.asyncio
-async def test_rearm_advanced_stacks_patch_and_reclassifies(monkeypatch, tmp_path):
+async def test_rearm_advanced_stacks_patch_and_reclassifies(tmp_path):
     """A patch that clears one gap and reveals a new gap is STACKED, not reverted."""
     fake = _enqueue_self(tmp_path)
     new_gap_log = (
@@ -902,7 +879,7 @@ async def test_rearm_advanced_stacks_patch_and_reclassifies(monkeypatch, tmp_pat
 
 
 @pytest.mark.asyncio
-async def test_rearm_advanced_dedups_stacked_patches(monkeypatch, tmp_path):
+async def test_rearm_advanced_dedups_stacked_patches(tmp_path):
     """Re-applied base patches are not double-recorded; only the new one is added."""
     fake = _enqueue_self(
         tmp_path,
@@ -928,7 +905,7 @@ async def test_rearm_advanced_dedups_stacked_patches(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_rearm_advanced_stacks_setup_commands(monkeypatch, tmp_path):
+async def test_rearm_advanced_stacks_setup_commands(tmp_path):
     """Q3: applied setup commands are stacked on advance for durable replay next round."""
     fake = _enqueue_self(tmp_path)
     fake.shared_state.enablement.setup_commands = []
@@ -946,7 +923,7 @@ async def test_rearm_advanced_stacks_setup_commands(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_rearm_kept_stacks_setup_commands(monkeypatch, tmp_path):
+async def test_rearm_kept_stacks_setup_commands(tmp_path):
     """Q3: a runnable KEEP also records the setup commands it relied on."""
     fake = _enqueue_self(tmp_path)
     fake.shared_state.enablement.setup_commands = ["apt-get install -y gh"]
@@ -1025,11 +1002,8 @@ def test_build_params_notes_prior_patches_for_mandate(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_enqueue_dispatches_for_unknown_nonblank_log(monkeypatch, tmp_path):
+async def test_enqueue_dispatches_for_unknown_nonblank_log(tmp_path):
     """Q1: a non-blank UNKNOWN failure DISPATCHES."""
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
     fake = _enqueue_self(tmp_path, enablement_launch_log="some totally unrelated noise line")
     tid = await fake.enablement_lane._maybe_enqueue_enablement_specialist()
     assert tid
@@ -1039,10 +1013,7 @@ async def test_enqueue_dispatches_for_unknown_nonblank_log(monkeypatch, tmp_path
 
 
 @pytest.mark.asyncio
-async def test_enqueue_noop_when_already_dispatched(monkeypatch, tmp_path):
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
+async def test_enqueue_noop_when_already_dispatched(tmp_path):
     fake = _enqueue_self(tmp_path)
     # Simulate the round's holder being actively running in the registry.
     await _hold_round(fake, "spec-1", holder_state="running")
@@ -1052,23 +1023,10 @@ async def test_enqueue_noop_when_already_dispatched(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_enqueue_noop_when_not_in_enablement_phase(monkeypatch, tmp_path):
+async def test_enqueue_noop_when_not_in_enablement_phase(tmp_path):
     """The pump phase-gates: outside ENABLEMENT it no-ops immediately."""
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
     fake = _enqueue_self(tmp_path, phase="PRELUDE")
     assert await fake.enablement_lane.pump_enablement_safely() is None
-    assert await _queued_of_kind(fake, "specialist") == []
-
-
-@pytest.mark.asyncio
-async def test_enqueue_noop_on_multi_node(monkeypatch, tmp_path):
-    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
-
-    monkeypatch.setattr(mne, "is_multi_node", lambda: True)
-    fake = _enqueue_self(tmp_path)
-    assert await fake.enablement_lane._maybe_enqueue_enablement_specialist() == ""
     assert await _queued_of_kind(fake, "specialist") == []
 
 
@@ -1160,7 +1118,7 @@ def test_derive_weight_facts_fires_on_missing_key_phrase(tmp_path):
     assert "CHECKPOINT WEIGHT FACTS" in out
 
 
-def test_derive_weight_facts_exception_guarded(monkeypatch, tmp_path):
+def test_derive_weight_facts_exception_guarded(tmp_path):
     # An unreadable index (invalid JSON) must degrade to "" rather than raise.
     (tmp_path / "model.safetensors.index.json").write_text("{not valid json")
     fake = _facts_self(model_path=str(tmp_path))
@@ -1302,7 +1260,7 @@ async def test_rearm_authored_lane_enablement_apply_failed_is_not_counted_as_per
 
 
 @pytest.mark.asyncio
-async def test_rearm_advanced_accumulates_config_only_envs(monkeypatch, tmp_path):
+async def test_rearm_advanced_accumulates_config_only_envs(tmp_path):
     """An advanced round that carries only env changes (no patch) is recorded."""
     fake = _enqueue_self(tmp_path)
     await fake.enablement_lane.maybe_rearm_enablement(
@@ -1322,7 +1280,7 @@ async def test_rearm_advanced_accumulates_config_only_envs(monkeypatch, tmp_path
 
 
 @pytest.mark.asyncio
-async def test_rearm_advanced_merges_repeated_config_rounds(monkeypatch, tmp_path):
+async def test_rearm_advanced_merges_repeated_config_rounds(tmp_path):
     """Successive advanced rounds accumulate envs without overwriting prior ones."""
     fake = _enqueue_self(tmp_path)
     await fake.enablement_lane.maybe_rearm_enablement(
@@ -1377,7 +1335,7 @@ async def test_rearm_advanced_merges_args_by_flag_not_substring(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_rearm_advanced_stacks_artifacts(monkeypatch, tmp_path):
+async def test_rearm_advanced_stacks_artifacts(tmp_path):
     """Artifacts applied in an advanced round must be recorded in kept_artifacts,
     which feeds the next round's mandate note."""
     fake = _enqueue_self(tmp_path)
@@ -1405,7 +1363,7 @@ async def test_rearm_advanced_stacks_artifacts(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_rearm_advanced_deduplicates_artifacts(monkeypatch, tmp_path):
+async def test_rearm_advanced_deduplicates_artifacts(tmp_path):
     """A base artifact present from a prior round is not double-counted."""
     art = {
         "target": "/sgl-workspace/sglang/srt/server_args.py",
@@ -1440,7 +1398,7 @@ async def test_rearm_records_the_rounds_disposition_on_the_executions_it_perform
     A discarded round still mutated the shared venv, so its rows stay in the
     ledger carrying the outcome the lane reported for them.
     """
-    from hyperloom.orchestrator.enablement.recipe.setup_ledger import SetupExecution, build_execution_row
+    from hyperloom.bringup.setup_ledger import SetupExecution, build_execution_row
 
     fake = _enqueue_self(tmp_path)
     await _hold_round(fake, "spec-1")

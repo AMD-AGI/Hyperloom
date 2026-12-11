@@ -45,7 +45,7 @@ import sys
 from pathlib import Path
 
 from ..breakdown import build, write_breakdown_json
-from ..session.paths import session_dir as default_session_dir
+from hyperloom.common.workspace import session_dir as default_session_dir
 from ..session.session_paths import BREAKDOWN_FILENAME
 
 

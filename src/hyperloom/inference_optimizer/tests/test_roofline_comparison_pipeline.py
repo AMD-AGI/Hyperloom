@@ -337,7 +337,7 @@ class TestBuildSnapshotCeilingFields:
         assert snap["gap_to_roofline_pct"] is None
 
     def test_peak_plus_achieved_yields_within_and_gap(self, tmp_path):
-        from hyperloom.inference_optimizer.roofline_ceiling import RooflineBreakdown
+        from hyperloom.roofline.roofline_ceiling import RooflineBreakdown
         from hyperloom.inference_optimizer.roofline_snapshot import (
             RooflineReading,
             build_roofline_snapshot,
@@ -361,7 +361,7 @@ class TestBuildSnapshotCeilingFields:
         assert snap["gap_to_roofline_pct"] == pytest.approx(47.25, abs=0.01)
 
     def test_zero_peak_keeps_within_gap_none(self, tmp_path):
-        from hyperloom.inference_optimizer.roofline_ceiling import RooflineBreakdown
+        from hyperloom.roofline.roofline_ceiling import RooflineBreakdown
         from hyperloom.inference_optimizer.roofline_snapshot import (
             RooflineReading,
             build_roofline_snapshot,
@@ -602,8 +602,8 @@ class TestFormatTableRendersCeiling:
 
 def _capture_roofline_arm(monkeypatch) -> dict[str, object]:
     """Stub the state roofline breakdown at a 1000 tok/s memory-bound ceiling and record the arm it is asked for."""
-    from hyperloom.inference_optimizer import roofline_ceiling
-    from hyperloom.inference_optimizer.roofline_ceiling import RooflineBreakdown
+    from hyperloom.roofline import roofline_ceiling
+    from hyperloom.roofline.roofline_ceiling import RooflineBreakdown
 
     seen_arm: dict[str, object] = {}
 
@@ -621,8 +621,8 @@ class TestRecordTraceAnalyzeStampsCeiling:
     @staticmethod
     def _mock_breakdown(monkeypatch, *, mem=0.0, cmp=0.0, peak=0.0, kind="unknown"):
         """Patch ``compute_roofline_breakdown_from_state`` to return a stub ``RooflineBreakdown``."""
-        from hyperloom.inference_optimizer import roofline_ceiling
-        from hyperloom.inference_optimizer.roofline_ceiling import (
+        from hyperloom.roofline import roofline_ceiling
+        from hyperloom.roofline.roofline_ceiling import (
             RooflineBreakdown,
         )
 
@@ -827,7 +827,7 @@ class TestBuildSnapshotTwoSidedRoofline:
     """``build_roofline_snapshot`` carries T_mem / T_cmp / bound_kind alongside the legacy peak field."""
 
     def test_two_sided_fields_default_to_unknown_for_legacy_callers(self):
-        from hyperloom.inference_optimizer.roofline_ceiling import RooflineBreakdown
+        from hyperloom.roofline.roofline_ceiling import RooflineBreakdown
         from hyperloom.inference_optimizer.roofline_snapshot import (
             RooflineReading,
             build_roofline_snapshot,
@@ -849,7 +849,7 @@ class TestBuildSnapshotTwoSidedRoofline:
         assert snap["roofline_bound_kind"] == "unknown"
 
     def test_two_sided_fields_populated_when_provided(self):
-        from hyperloom.inference_optimizer.roofline_ceiling import RooflineBreakdown
+        from hyperloom.roofline.roofline_ceiling import RooflineBreakdown
         from hyperloom.inference_optimizer.roofline_snapshot import (
             RooflineReading,
             build_roofline_snapshot,
@@ -872,7 +872,7 @@ class TestBuildSnapshotTwoSidedRoofline:
         assert snap["theoretical_peak_tok_per_sec"] == 8000.0
 
     def test_zero_mem_cmp_serialize_as_none(self):
-        from hyperloom.inference_optimizer.roofline_ceiling import RooflineBreakdown
+        from hyperloom.roofline.roofline_ceiling import RooflineBreakdown
         from hyperloom.inference_optimizer.roofline_snapshot import (
             RooflineReading,
             build_roofline_snapshot,
@@ -898,8 +898,8 @@ class TestRecordTraceAnalyzeStampsTwoSidedRoofline:
 
     @staticmethod
     def _mock_breakdown(monkeypatch, *, mem, cmp, peak, kind):
-        from hyperloom.inference_optimizer import roofline_ceiling
-        from hyperloom.inference_optimizer.roofline_ceiling import (
+        from hyperloom.roofline import roofline_ceiling
+        from hyperloom.roofline.roofline_ceiling import (
             RooflineBreakdown,
         )
 
@@ -997,7 +997,7 @@ class TestRecordTraceAnalyzeStampsTwoSidedRoofline:
         tmp_path,
         monkeypatch,
     ):
-        from hyperloom.inference_optimizer import roofline_ceiling, roofline_model_meta
+        from hyperloom.roofline import roofline_ceiling, roofline_model_meta
         from hyperloom.orchestrator.state.shared_state import SharedState
 
         self._mock_breakdown(
@@ -1042,7 +1042,8 @@ class TestRecordTraceAnalyzeStampsTwoSidedRoofline:
 
 
 def test_attach_perfmodel_breakdown_propagates_perfmodel_failure(monkeypatch):
-    from hyperloom.inference_optimizer import roofline_ceiling, roofline_snapshot
+    from hyperloom.inference_optimizer import roofline_snapshot
+    from hyperloom.roofline import roofline_ceiling
 
     def perfmodel_fails(*_args, **_kwargs):
         raise RuntimeError("perfmodel bug")

@@ -26,7 +26,7 @@ from .event_fields import (
     now_iso_seconds as _now_iso,
     worst_status as _worst_status,
 )
-from ... import framework_registry
+from hyperloom.frameworks import framework_registry
 from .event_ids import event_id
 from .event_rows import group_rows, rows_for_event, sort_rows, wire_rows
 from .event_sink import EventSink
@@ -70,7 +70,6 @@ ANCHORING_BASELINE_STATUSES = frozenset({"succeeded", "degraded"})
 ROUND_SINGLE = "single"
 ROUND_WARMUP = "warmup"
 ROUND_MEASURE = "measure"
-ROUND_ACCURACY = "accuracy"
 
 # Where the recorded ``framework_args`` came from. The ordinary answer is
 # ``launch_extra_server_args``, including when the string is empty -- a
@@ -114,7 +113,6 @@ __all__ = [
     "EVENT_KIND",
     "EVENT_TYPE",
     "PRODUCER",
-    "ROUND_ACCURACY",
     "ROUND_MEASURE",
     "ROUND_SINGLE",
     "ROUND_WARMUP",

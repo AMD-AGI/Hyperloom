@@ -18,8 +18,6 @@ subtrees:
   entries:
   - file: install/install.md
     title: Install on Docker or bare metal
-  - file: install/slurm.md
-    title: Install on a Slurm cluster
 
 - caption: Overview
   entries:
@@ -109,8 +107,6 @@ subtrees:
         title: Multi-branch RSI archive
       - file: reference/environment-variables/env-vars-prompt-cache-ttl.md
         title: Multi-branch prompt-cache TTL
-      - file: reference/environment-variables/env-vars-primatune.md
-        title: PrimaTune predictor
       - file: reference/environment-variables/env-vars-kernel-backend.md
         title: Kernel-opt backend selection
       - file: reference/environment-variables/env-vars-fusion-lane.md
@@ -121,8 +117,6 @@ subtrees:
         title: Codex (OpenAI) agent sandbox
       - file: reference/environment-variables/env-vars-compute-partitioning.md
         title: Compute partitioning
-      - file: reference/environment-variables/env-vars-multinode-pd.md
-        title: Multi-node / prefill-decode
       - file: reference/environment-variables/env-vars-quantization.md
         title: Quantization prelude
       - file: reference/environment-variables/env-vars-enablement.md
@@ -135,8 +129,6 @@ subtrees:
         title: CPU placement on a shared host
       - file: reference/environment-variables/env-vars-checkpoint-prefetch.md
         title: Checkpoint prefetch
-      - file: reference/environment-variables/env-vars-explore-prefilters.md
-        title: EXPLORE pre-filters
       - file: reference/environment-variables/env-vars-reactor-budgets.md
         title: Reactor budgets
       - file: reference/environment-variables/env-vars-tracelens-report.md
@@ -189,10 +181,6 @@ subtrees:
     title: Experience schema
   - file: reference/operator-scripts.md
     title: Operator scripts
-  - file: reference/multi-node.md
-    title: Multi-node inference optimization
-  - file: reference/primatune-predictor.md
-    title: PrimaTune predictor
   - file: reference/troubleshooting.md
     title: Troubleshooting
 

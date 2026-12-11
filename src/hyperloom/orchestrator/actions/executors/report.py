@@ -26,7 +26,7 @@ from ...bus.storage.connection import SqliteConnection
 from hyperloom.inference_optimizer.session.optimization_journal import read_journal_entries
 from hyperloom.inference_optimizer.session.paths import db_path_for
 from ...kernel import kernel_decisions
-from ...state.failure_evidence import classify_root_cause_type
+from hyperloom.rounds.failure_evidence import classify_root_cause_type
 from ...state.shared_state import SharedState, resolve_graded_comparison
 from ..stop_reason_explanations import STOP_REASON_EXPLANATIONS
 
@@ -184,11 +184,8 @@ def _explain_stop_reason(stop_reason) -> str:
 
 
 def _platform_fingerprint() -> dict[str, Any]:
-    """Platform record for the run report, scoped to this session's node count."""
-    # Local import keeps this free of executor import order.
-    from ._multi_node_env import is_multi_node
-
-    return platform_fingerprint(multi_node=is_multi_node())
+    """Platform record for the run report, scoped to this single-node session."""
+    return platform_fingerprint()
 
 
 def _format_composite_perf_section(summary: dict[str, Any]) -> list[str]:
@@ -247,7 +244,6 @@ def _build_summary_dict(
     ev_counts: dict[str, int],
     highlights: list[dict],
     *,
-    external_baseline: dict[str, Any] | None = None,
     session_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Assemble the machine-readable session summary dict."""
@@ -311,8 +307,6 @@ def _build_summary_dict(
         # How this run's agents were isolated, and the launches that ran unconfined.
         "agent_isolation": list(session_isolation_lines()),
     }
-    if external_baseline:
-        summary["external_baseline"] = _external_baseline_with_comparison(state, external_baseline, session_dir)
     # Roofline comparison: emit only when at least one snapshot exists.
     from hyperloom.inference_optimizer.roofline_snapshot import build_roofline_comparison_from_history
 
@@ -331,7 +325,7 @@ def _build_summary_dict(
 def _format_throughput_section(summary: dict[str, Any]) -> list[str]:
     # Per-framework primary metric: serving reports throughput (tok/s), scriptable xDiT reports per-image latency
     # (e2el_mean_ms).
-    from hyperloom.inference_optimizer import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     cb = summary.get("current_best") or {}
     fw = summary.get("framework")
@@ -392,13 +386,7 @@ def _format_run_summary_section(summary: dict[str, Any]) -> list[str]:
         lines.append("")
         return lines
 
-    if plat.get("multi_node_session"):
-        lines.append(
-            f"- platform scope : ⚠ multi-node session — sampled on `{plat.get('host')}` "
-            f"(the orchestrator), which may not be the benchmark node"
-        )
-    else:
-        lines.append(f"- host           : {plat.get('host', 'unknown')}")
+    lines.append(f"- host           : {plat.get('host', 'unknown')}")
 
     def _q(value: Any) -> str:
         """Render an unresolved field as '?' rather than the word None."""
@@ -479,10 +467,6 @@ def _format_md(summary: dict[str, Any]) -> str:
     roofline_cmp = summary.get("roofline_comparison")
     if roofline_cmp:
         lines.extend(_format_roofline_comparison_section(roofline_cmp))
-
-    ext = summary.get("external_baseline")
-    if ext:
-        lines.extend(_format_external_baseline_section(ext))
 
     lines.extend(_format_star_request(summary))
 
@@ -666,115 +650,6 @@ def _format_roofline_comparison_section(cmp: dict[str, Any]) -> list[str]:
     return lines
 
 
-def _external_baseline_with_comparison(
-    state: SharedState, external: dict[str, Any], session_dir: Path | None
-) -> dict[str, Any]:
-    """Use the same persisted target as prompt advisory, never reconstructing missing evidence."""
-    from hyperloom.common.perf_metric import agentx_active
-    from hyperloom.inference_optimizer.baseline_comparison.research_hints import (
-        ComparisonReason,
-        gap_for_state,
-        load_competitor_target,
-    )
-
-    if not agentx_active(benchmark_mode=state.benchmark_mode):
-        return external
-    target = load_competitor_target(session_dir) if session_dir and external.get("status") == "ok" else None
-    gap = gap_for_state(target, state)
-    reason: ComparisonReason = "target_unavailable"
-    if gap is None:
-        log.warning("AgentX report: reason=%s session_dir=%s requested_conc=%s", reason, session_dir, state.conc)
-    return {
-        **external,
-        "comparison": gap or {"benchmark_mode": "agentx", "status": "unavailable", "reason": reason},
-    }
-
-
-_ADVISORY_NOTE = (
-    "> Advisory only. This block does not feed Objective, scoring, or "
-    "any agent prompt; it is shown here purely for post-mortem "
-    "comparison."
-)
-
-
-def _reference_best_lines(best: dict[str, Any]) -> list[str]:
-    lines = [
-        "",
-        f"- Reference best per-GPU throughput: "
-        f"**{float(best.get('tput_per_gpu', 0.0)):.1f}** tok/s/GPU "
-        f"at concurrency {best.get('conc')}, decode TP {best.get('decode_tp')}",
-    ]
-    for label, key, places in (
-        ("TTFT", "mean_ttft_ms", 1),
-        ("TPOT", "mean_tpot_ms", 3),
-        ("E2E latency", "mean_e2el_ms", 1),
-    ):
-        value = float(best.get(key) or 0.0)
-        if value:
-            lines.append(f"- Reference mean {label}: {value:.{places}f} ms")
-    if best.get("date"):
-        lines.append(f"- Reference run date: {best.get('date')}")
-    return lines
-
-
-def _format_external_baseline_section(ext: dict[str, Any]) -> list[str]:
-    """Render the advisory external-baseline section (report-only)."""
-    status = str(ext.get("status") or "unknown")
-    reason = str(ext.get("reason") or "").strip()
-    fetched = f"- Fetched at: {ext.get('fetched_at') or '(unknown)'}"
-    if reason == "no_target_gpu_configured":
-        return [
-            "## External baseline (not requested)",
-            "",
-            "- No `--compare-against-gpu` was specified; only a marker JSON "
-            "was written. Re-run with `--compare-against-gpu <gpu>` (e.g. "
-            "`b300` / `mi355x` / `h200`) to fetch the matching InferenceX "
-            "reference data point.",
-            fetched,
-            f"- Status: `{status}` reason=`{reason}` (rows matched: {ext.get('row_count', 0)})",
-            "",
-            _ADVISORY_NOTE,
-            "",
-        ]
-
-    lines: list[str] = ["## External baseline (competitor target, advisory)", ""]
-    q = ext.get("query") or {}
-    lines.append(
-        "- Query: "
-        f"model=`{q.get('model') or '(unset)'}`  "
-        f"gpu=`{q.get('gpu') or '(unset)'}`  "
-        f"framework=`{q.get('framework') or '(any)'}`  "
-        f"precision=`{q.get('precision') or '(any)'}`  "
-        f"ISL/OSL=`{q.get('isl') or '(any)'}/{q.get('osl') or '(any)'}`"
-    )
-    lines.append(fetched)
-    reason_suffix = f" reason=`{reason}`" if reason else ""
-    lines.append(f"- Status: `{status}`{reason_suffix} (rows matched: {ext.get('row_count', 0)})")
-    warning = ext.get("warning")
-    if warning:
-        lines.append(f"- Warning: {warning}")
-
-    comparison = ext.get("comparison")
-    if isinstance(comparison, dict) and comparison.get("benchmark_mode") == "agentx":
-        from hyperloom.inference_optimizer.baseline_comparison.research_hints import full_gap_summary
-
-        lines.extend(["", full_gap_summary(comparison)])
-        lines.append("")
-        return lines
-
-    best = ext.get("best")
-    if status == "ok" and isinstance(best, dict):
-        lines.extend(_reference_best_lines(best))
-    else:
-        lines.append("")
-        lines.append("- No reference best available — orchestrator was not affected by this section.")
-
-    lines.append("")
-    lines.append(_ADVISORY_NOTE)
-    lines.append("")
-    return lines
-
-
 # Not read from the package metadata: the report has to render however Hyperloom was installed.
 _STAR_REQUEST = (
     "If Hyperloom was useful, a star on https://github.com/AMD-AGI/Hyperloom helps other AMD GPU users find it."
@@ -786,24 +661,6 @@ def _format_star_request(summary: dict[str, Any]) -> list[str]:
     if summary.get("cumulative_validation_status") != "current":
         return []
     return ["", "---", "", _STAR_REQUEST, ""]
-
-
-def _load_external_baseline(session_dir: Path) -> dict[str, Any] | None:
-    """Best-effort load of ``target_analysis/target_baseline.json``; ``None`` when missing / unreadable (errors swallowed so a corrupt JSON never breaks report generation)."""
-    try:
-        from hyperloom.inference_optimizer.session.session_paths import target_baseline_json
-
-        path = target_baseline_json(session_dir)
-        if not path.exists():
-            return None
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        log.warning(
-            "report_executor: failed to load external baseline from %s: %s",
-            session_dir,
-            exc,
-        )
-        return None
 
 
 def _write_kernel_opt_summary(
@@ -872,7 +729,7 @@ def write_stop_report(session_dir: Path, state: SharedState, *, stop_detail: str
     """Write the final report of a session a gate stopped before its ``report`` action ran."""
     from hyperloom.inference_optimizer.session.session_paths import reports_dir
 
-    summary = _build_summary_dict(state, {}, [], external_baseline=None)
+    summary = _build_summary_dict(state, {}, [])
     summary["stop_detail"] = stop_detail
     output_dir = reports_dir(session_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -960,12 +817,10 @@ class ReportExecutor:
             db.close()
 
         highlights = highlights[:max_highlights]
-        external_baseline = _load_external_baseline(session_dir)
         summary = _build_summary_dict(
             state,
             dict(ev_counts),
             highlights,
-            external_baseline=external_baseline,
             session_dir=session_dir,
         )
 

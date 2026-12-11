@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import time
 from dataclasses import dataclass, field, replace
@@ -20,11 +19,11 @@ from kernelforge.knowledge.pr_knowledge.client import (
     extract_items,
 )
 from kernelforge.knowledge.pr_knowledge.search import (
+    DEFAULT_TOP_K,
     HIT_FILE_PATH,
     HIT_SEARCH,
     PRLifecycle,
     PRReference,
-    _explicit_or_env,
     components_of_interest,
     discover,
     filter_references_by_relevance,
@@ -48,7 +47,6 @@ log = logging.getLogger(__name__)
 PR_REFS_REL = Path("forge_experiments") / "pr_refs"
 SNAPSHOT_NAME = "snapshot.json"
 INDEX_NAME = "index.md"
-PROVENANCE_NAME = "provenance.json"
 
 DEFAULT_MAX_BYTES = 4096
 # Five 700-byte entries plus the disclaimer fit within 4 KiB.
@@ -139,8 +137,8 @@ def render_entry(reference: PRReference) -> str:
 
 
 def render_reference_set(references: Iterable[PRReference], *, max_bytes: int = 0) -> str:
-    """Render a bounded block; zero bytes uses ``PR_KB_MAX_BYTES``."""
-    budget = max_bytes or int(os.environ.get("PR_KB_MAX_BYTES", DEFAULT_MAX_BYTES) or DEFAULT_MAX_BYTES)
+    """Render a bounded block; zero bytes uses ``DEFAULT_MAX_BYTES``."""
+    budget = max_bytes or DEFAULT_MAX_BYTES
     entries = [render_entry(reference) for reference in references]
     entries = [entry for entry in entries if entry.strip()]
     if not entries:
@@ -288,7 +286,7 @@ def is_query_empty(snapshot: Snapshot, key: str) -> bool:
 
 
 def refs_dir(workspace_dir: str) -> Path:
-    """Directory holding the snapshot, index and provenance sidecar."""
+    """Directory holding the snapshot and index."""
     return Path(workspace_dir).resolve() / PR_REFS_REL
 
 
@@ -471,7 +469,7 @@ def collect_references(
     """Resolve, discover, persist, and render upstream PR references."""
     # One absolute cutoff for every stage below: preflight, repository listing, snapshot loading, path probing,
     # discovery, and enrichment spend the same seconds.
-    deadline = time.monotonic() + _explicit_or_env(budget_sec, "PR_KB_BUDGET_SEC", 30, float)
+    deadline = time.monotonic() + (budget_sec or 30.0)
     client = client or PRMonitorClient()
     # Load after starting the clock so a slow filesystem cannot silently extend the lookup beyond the caller's
     # finalization reserve.
@@ -603,15 +601,7 @@ def _ranked_from_snapshot(snapshot: Snapshot, context: PRQueryContext) -> list[P
     ]
     if not references:
         return []
-    limit = int(os.environ.get("PR_KB_TOP_K", "5") or 5)
     interest = components_of_interest(context)
     relevant = filter_references_by_relevance(references, interest)
     ranked = rank_references(relevant, components_of_interest=interest)
-    return ranked[:limit]
-
-
-def write_provenance(workspace_dir: str, payload: dict[str, Any]) -> Path:
-    """Write PR reference exposure data beside the best-artifact manifest."""
-    path = refs_dir(workspace_dir) / PROVENANCE_NAME
-    atomic_write_text(path, json.dumps(payload, indent=2, sort_keys=True), options=DURABLE)
-    return path
+    return ranked[:DEFAULT_TOP_K]

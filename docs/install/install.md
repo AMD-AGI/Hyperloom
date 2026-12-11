@@ -80,8 +80,7 @@ Setup writes placeholders for missing secrets and preserves existing
 non-placeholder credentials. Fill in secrets directly in `.env`, never in chat.
 It also asks for `USER_DATA_PATH` (recommended: `<workspace>/session`), reuses a
 valid run mode from the shell or workspace `.env`, or asks you to choose
-`docker` or `baremetal`. It records the Docker target host when applicable.
-Demo skills reuse these settings.
+`docker` or `baremetal`. Demo skills reuse these settings.
 
 See [Authentication and credentials](../reference/authentication.md) for
 credential details.
@@ -108,7 +107,7 @@ Requirements:
   ``VLLM_VERSION=0.27.1 VLLM_ROCM_VARIANT=rocm723``) or use Docker mode instead.
 - ROCm runtime and ROCm torch are already installed. ROCm 7.2.x and ROCm 10.0
   are the validated stacks; on ROCm 10.0, bare-metal vLLM is built from source.
-  vLLM 0.34.0 publishes no ROCm 7.2 wheel, so on ROCm 7.2.x the vLLM install
+  vLLM 0.35.0 publishes no ROCm 7.2 wheel, so on ROCm 7.2.x the vLLM install
   stops before any change: use Docker mode or a ROCm 10.0 host, or install 0.33.0
   with ``VLLM_VERSION=0.33.0 VLLM_ROCM_VARIANT=rocm72``. See {doc}`Compatibility </compatibility>` for the combination the release is
   tested against. Other ROCm versions are not validated.
@@ -140,6 +139,15 @@ The backend runs `install_baremetal.sh` in five phases:
 4. **Credentials**: Resolves LLM gateway credentials into `.env`.
 5. **Runtime env**: Persists bare-metal runtime vars (framework, ROCm/venv roots,
    etc.) into `.env`.
+
+A multi-branch session (`hyperloom-multibranch run`) on bare metal needs no image
+named: it runs on the identity of the host's software stack (see
+[Run a multi-branch session](../how-to/run-multibranch.md)), which needs `hipcc`
+and `hipconfig` on `PATH` and the ROCm version file `.info/version` under the
+root `hipconfig --rocmpath` prints. It still looks for the framework
+only in the interpreter it runs under, in `site-packages` or as an editable
+tree inside the image roots, so a vLLM in the isolated framework venv is not
+found and the session is refused at its start.
 
 The installer never installs ROCm itself; the host or image provides the runtime
 and a ROCm-built torch. Two framework-install details are worth knowing:
@@ -182,22 +190,6 @@ Requirements:
 In this scenario, `/hyperloom-setup` writes `.env` only and does *not* start a
 container. The selected demo skill owns the container lifecycle.
 
-If Slurm is available, setup also checks the current user's allocation so Docker
-runs on the intended single GPU host instead of a login host. The user chooses
-whether Docker should run on:
-
-- the current host;
-- one allocated Slurm host;
-- a custom host.
-
-The chosen host is written to `.env`:
-
-```bash
-HYPERLOOM_DOCKER_TARGET_HOST=<hostname>
-```
-
-The demo skill reads this value to target the chosen host.
-
 The demo skill runs the setup backend inside the container, so Phase 3 applies
 the ROCm profiler hotfix there too, but only for SGLang images: vLLM ROCm images
 ship their own profiler workaround. Setup reads the run mode from `.env`, so keep
@@ -220,7 +212,6 @@ Common keys:
 
 - `USER_DATA_PATH`
 - `HYPERLOOM_RUN_MODE`
-- `HYPERLOOM_DOCKER_TARGET_HOST` (only when `HYPERLOOM_RUN_MODE=docker`)
 
 Bare-metal setup might also write runtime vars such as `FRAMEWORK`, `ROCM_PATH`,
 `VIRTUAL_ENV`, and `VLLM_VENV_ROOT`. `AITER_REF` pins ROCm/aiter to a released
@@ -263,7 +254,7 @@ To also keep specialists away from the app's own files and `/proc/<pid>/environ`
 
 `.env` in the current workspace is the single source of truth; no extra script
 needs sourcing. Setup only needs to run again when changing the LLM provider,
-base URL, model, `USER_DATA_PATH`, run mode, Docker target host, or bare-metal
+base URL, model, `USER_DATA_PATH`, run mode, or bare-metal
 framework setup choice.
 
 ## Run a demo
@@ -273,16 +264,16 @@ has been written in `docker` mode, the setup skill offers a model demo run
 and hands off to the matching demo skill. Choose a fixed preset or the advanced
 custom run:
 
-- [`3h`](../../examples/hyperloom-qwen3-8b-3h/SKILL.md): Qwen3-8B, short no-kernel run; best
-  for a first end-to-end check.
+- [`3h`](../../examples/hyperloom-qwen3-8b-3h/SKILL.md): Qwen3-8B, short run; best for a
+  first end-to-end check.
 - [`12h`](../../examples/hyperloom-qwen3-14b-fp8-12h/SKILL.md): Qwen3-14B-FP8, medium-length FP8 run.
 - [`custom advanced`](../../examples/hyperloom-custom-advanced/SKILL.md): user-selected
-  model, framework, TP/EP, concurrency, ISL/OSL, precision, budget, phase
-  toggles, and advanced CLI flags.
+  model, framework, TP/EP, concurrency, ISL/OSL, precision, budget, and advanced
+  `hyperloom run` flags.
 
 The preset demos reuse the values already in `.env`, so nothing needs to be
-re-entered. The custom advanced run also reuses setup values, then asks for
-workload and phase choices before launch.
+re-entered. The custom advanced run also reuses setup values, then asks for the
+workload choices before launch.
 
 ## Use a custom model
 
@@ -305,8 +296,8 @@ automatically retune tensor parallelism, concurrency, input/output lengths,
 precision, or the run budget. If the custom model is much larger, smaller, or
 uses a different architecture than the preset model, use
 [`custom advanced`](../../examples/hyperloom-custom-advanced/SKILL.md) to choose
-the model, framework, TP/EP, CONC, ISL/OSL, precision, budget, skip flags, and
-other optimizer CLI flags explicitly.
+the model, framework, TP/EP, CONC, ISL/OSL, precision, budget, and other
+`hyperloom run` flags explicitly.
 
 ## What to expect during a demo
 
@@ -316,16 +307,14 @@ launch.
 
 Before launch, expect a short plan that includes the resolved model path, run
 mode, framework, TP, concurrency, ISL/OSL, precision, run budget, and
-`USER_DATA_PATH`. After launch, expect the optimizer PID, run log path,
-launch-info JSON path, session directory, `state.json` path, and the initial
-health check result.
+`USER_DATA_PATH`. After launch, expect the session's PID, run log path,
+launch-info file path, session directory, and the initial health check result.
 
-During the run, the agent should report a concise status summary about every
-300 seconds. Useful fields include whether the process is still alive, the
-current phase, `stop_reason`, baseline throughput, current best throughput,
-cumulative gain, latest benchmark result or candidate decision, and the most
-relevant recent log lines. Secrets such as API keys, tokens, and custom headers
-must never be printed.
+On each status check during the run, the agent reports whether the process is
+still alive and the most relevant recent log lines. When the session ends, it
+reports the stop reason and the final selection from `MB-reports/MB-report.md`:
+the chosen commit and its gain over the baseline. Secrets such as API keys,
+tokens, and custom headers must never be printed.
 
 ## Troubleshooting
 
@@ -451,9 +440,7 @@ With that in place, open the repository root in the agent and paste a launch
 prompt, filling in your workload and configuration:
 
 ```text
-@src/hyperloom/inference_optimizer/SKILL.md
-
-Optimize inference for this workload:
+Use the hyperloom-run skill (@src/hyperloom/skills/hyperloom-run/SKILL.md) to run this workload:
 - Model: /path/to/your/model
 - Framework: sglang
 - GPU: MI300X
@@ -461,12 +448,11 @@ Optimize inference for this workload:
 - CONC: 64
 - ISL: 1024
 - OSL: 1024
-- Goal: improve throughput by at least 10%
 - Budget: 24 hours
 
 Requirements:
-1. Report the session ID, log path, PID, and initial health check result.
-2. Read persisted state on requested status checks; report completion or failure. Do not start a watchdog or automatic resume loop.
+1. Report the session directory, log path, PID, and initial health check result.
+2. When the session ends, report its stop reason and final selection.
 ```
 
 ### Docker (source)
@@ -475,7 +461,7 @@ It is recommended that you use a ROCm image that already ships the serving
 framework, so nothing needs to be installed inside the container beyond
 Hyperloom's runtime deps. The following images are recommended:
 
-- `vllm`: `docker.io/vllm/vllm-openai-rocm:v0.34.0-rocm100`
+- `vllm`: `docker.io/vllm/vllm-openai-rocm:v0.35.0-rocm101`
 - `sglang` MI300X: `docker.io/lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206`
 - `sglang` MI355X: `docker.io/lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261206`
 
@@ -483,7 +469,7 @@ Start a long-running container from the repo root, mounting it at the same path
 so `.env`, logs, and session artifacts stay valid:
 
 ```bash
-export HYPERLOOM_IMAGE=docker.io/vllm/vllm-openai-rocm:v0.34.0-rocm100
+export HYPERLOOM_IMAGE=docker.io/vllm/vllm-openai-rocm:v0.35.0-rocm101
 export REPO_ROOT="$(pwd -P)"
 docker run -d \
   --name "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" \

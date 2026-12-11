@@ -12,10 +12,8 @@ from hyperloom_multibranch.contracts.blackboard.exhausted import (
     exhausted_refusal,
     read_exhausted,
 )
-from hyperloom_multibranch.specialist.directions import DIRECTIONS, session_direction
 
 RECORD = {
-    "direction": "Fusion",
     "head": "a" * 40,
     "tried": ["r1", "r2"],
     "why": "no_ceiling_above_bar",
@@ -26,7 +24,6 @@ RECORD = {
 
 def test_a_record_is_read_back_from_its_branch_log_entry():
     assert read_exhausted(EXHAUSTED_PREFIX + json.dumps(RECORD)) == Exhausted(
-        "Fusion",
         "a" * 40,
         ("r1", "r2"),
         ExhaustedWhy.NO_CEILING_ABOVE_BAR,
@@ -50,15 +47,6 @@ def test_a_record_after_a_note_in_the_same_entry_is_read():
     content = "a1b2c3d4 regressed, so triton loses. " + EXHAUSTED_PREFIX + json.dumps(RECORD) + " Next: Fusion."
 
     assert read_exhausted(content) == read_exhausted(EXHAUSTED_PREFIX + json.dumps(RECORD))
-
-
-def test_a_record_names_a_session_direction_by_its_name_or_the_name_and_a_qualifier():
-    gemm = next(d for d in DIRECTIONS if d.startswith("GEMM tuning:"))
-
-    assert session_direction("GEMM tuning", DIRECTIONS) == gemm
-    assert session_direction(" gemm TUNING (decode blockscale CK table)", DIRECTIONS) == gemm
-    assert session_direction("GEMM tunings", DIRECTIONS) is None
-    assert session_direction("server args/env settings", DIRECTIONS) is None
 
 
 # Details of blocked_by_tool records in the shape a session writes them.
@@ -114,7 +102,7 @@ def test_a_blocked_record_whose_detail_names_no_tried_path_is_refused_saying_wha
     assert read_exhausted(_blocked(detail, why)) is None
 
     refusal = exhausted_refusal(_blocked(detail, why))
-    assert "Fusion" in refusal and why in refusal and lacks in refusal and detail in refusal
+    assert why in refusal and lacks in refusal and detail in refusal
 
 
 def test_other_reasons_need_no_tried_path_and_an_entry_with_no_record_is_not_refused():

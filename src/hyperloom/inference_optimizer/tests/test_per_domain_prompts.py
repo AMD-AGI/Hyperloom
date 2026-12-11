@@ -116,6 +116,15 @@ def test_enablement_user_prompt_keeps_the_gap_and_the_tools_to_find_a_fix():
         assert tool.removeprefix("mcp__pr_monitor__") in user, tool
 
 
+def test_enablement_prompt_asks_for_a_runtime_or_a_build_and_says_nothing_of_the_commands_install():
+    """The identity and the playbook agree that both requests exist, and neither carries the rules of
+    ``hyperloom enablement``, whose install lands in the server's environment: a session keeps it in a venv."""
+    text = _build("enablement_specialist")
+    assert "ENABLEMENT METHODOLOGY" in text
+    assert "``needs_runtime`` request for another version" in text and "``needs_targeted_build`` schema" in text
+    assert "NOT UNDONE" not in text and "ENVIRONMENT THE SERVER RUNS IN" not in text
+
+
 def test_enablement_user_prompt_strips_perf_only_sections():
     """Pre-baseline perf context is omitted for the enablement domain."""
     _system, user = _build_split("enablement_specialist")
@@ -154,6 +163,24 @@ def test_enablement_mandate_carries_the_dispatch_evidence():
     _system, user = build_specialist_prompts(inp)
     assert "SOURCE CONTEXT" in user
     assert weights in user
+
+
+@pytest.mark.parametrize("no_source_changes", [True, False])
+def test_the_enablement_playbook_says_which_rung_is_kept_exactly_under_no_source_changes(no_source_changes):
+    """The specialist is told that a fix above Rung 1 is refused and ends the run, so it looks for configuration first."""
+    domain = get_domain("enablement_specialist")
+    inp = SpecialistPromptInputs(
+        domain=domain,
+        gap_canonical_id="gap.enablement.example",
+        gap_symptom="example symptom",
+        gap_layer=domain.layer,
+        framework="vllm",
+        enablement_failure_signature=_DISPATCHED,
+        no_source_changes=no_source_changes,
+    )
+    _system, user = build_specialist_prompts(inp)
+    assert ("### Launch configuration only (`--no-source-changes`)" in user) is no_source_changes
+    assert ("enablement_blocked_by_no_source_changes" in user) is no_source_changes
 
 
 def test_enablement_mandate_renders_the_dispatched_signature():
@@ -685,3 +712,40 @@ def test_enablement_ladder_rendered_exactly_once():
     _, user = build_specialist_prompts(inp)
     count = user.count("ENABLEMENT METHODOLOGY")
     assert count == 1, f"Expected 'ENABLEMENT METHODOLOGY' exactly once, found {count}"
+
+
+@pytest.mark.parametrize("no_source_changes", [True, False])
+def test_a_patch_mode_mandate_says_only_configuration_is_kept_exactly_under_no_source_changes(no_source_changes):
+    """A benching or enablement specialist still runs in patch mode under the flag; it is told what will be kept."""
+    domain = get_domain("serving_specialist")
+    inp = SpecialistPromptInputs(
+        domain=domain,
+        gap_canonical_id="gap.serving.example",
+        gap_symptom="example symptom",
+        framework="vllm",
+        workspace_path="/tmp/test/serving",
+        no_source_changes=no_source_changes,
+    )
+    system, user = build_specialist_prompts(inp)
+    text = system + "\n" + user
+    assert ("deliver configuration proposals" in text) is no_source_changes
+    assert ("Altitude — where the durable wins are" in text) is not no_source_changes
+
+
+@pytest.mark.parametrize("no_source_changes", [True, False])
+def test_a_research_mode_mandate_says_what_is_kept_exactly_under_no_source_changes(no_source_changes):
+    """Research is the common mode under the flag; its proposals are what the session benches."""
+    domain = get_domain("serving_specialist")
+    inp = SpecialistPromptInputs(
+        domain=domain,
+        mode="research",
+        gap_canonical_id="gap.serving.example",
+        gap_symptom="example symptom",
+        framework="vllm",
+        workspace_path="/tmp/test/serving",
+        no_source_changes=no_source_changes,
+    )
+    system, user = build_specialist_prompts(inp)
+    text = system + "\n" + user
+    assert ("A proposal with a setting that names a file you wrote is dropped." in text) is no_source_changes
+    assert "deliver configuration proposals" not in text

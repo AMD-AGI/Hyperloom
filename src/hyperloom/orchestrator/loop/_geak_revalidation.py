@@ -31,7 +31,7 @@ from ..kernel.geak_config import (
     geak_candidate_launch,
     geak_spec_name,
 )
-from ..state.base_launch import session_runner_owned
+from hyperloom.launch.session_base import session_runner_owned
 from ..state.shared_state import resolve_graded_comparison, stack_base_params
 from ..state.task_registry import Task
 
@@ -219,7 +219,7 @@ class GeakRevalidation(CoordinatorCollaborator):
         lists count as identity: a removal whose effect the composed flags cannot show still changes the launch.
         """
         from hyperloom.inference_optimizer.canonical_fingerprint import canonical_fingerprint
-        from hyperloom.inference_optimizer.grid_server_args import compose_server_args, without_runner_owned
+        from hyperloom.launch.server_args import compose_server_args, without_runner_owned
 
         launch = self.current_best_launch_config()
         complete_flags = without_runner_owned(

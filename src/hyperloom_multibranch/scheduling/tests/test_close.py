@@ -25,9 +25,12 @@ import pytest
 
 from hyperloom_common.io import append_jsonl, atomic_write_json
 from hyperloom.common.owner_scope import local_owner_scope
+from hyperloom.inference_optimizer.breakdown.session_facts import workload_signature
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.contracts.recipe import LaunchConfig, Recipe
 from hyperloom.measure.compile import LocalBlobStore
+from hyperloom.measure.pins import ActiveImage, PinnedImage
+from hyperloom.measure.stack_identity import StackIdentity
 from hyperloom.orchestrator.knowledge.remote_recipe import KBStoreError
 from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeClient
 from hyperloom.contracts.recipe import PatchRef
@@ -38,7 +41,7 @@ from hyperloom_multibranch.contracts.repo import RebasedPatch, ReplacedPatch, Re
 from hyperloom_multibranch.contracts.toolbox import QueueState
 from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.blackboard.knowledge.recipe_writeback import FinalRecipe
-from hyperloom.inference_optimizer.session.base_launch import write_base_launch
+from hyperloom.launch.session_base import freeze_base
 from hyperloom_multibranch.blackboard.knowledge.tests.fakes import FakeRecipeStore
 from hyperloom_multibranch.blackboard.knowledge.tests.test_breakdown import frozen_base_launch
 from hyperloom_multibranch.blackboard.knowledge.tests.test_recipe_writeback import final
@@ -89,6 +92,7 @@ from hyperloom_multibranch.scheduling.launch_isolation import LaunchIsolation
 from hyperloom_multibranch.scheduling.layout import SessionLayout, create_session
 from hyperloom_multibranch.scheduling.manifest import CodeVersion, SessionManifest
 from hyperloom_multibranch.scheduling.roster import RosterCaps
+from hyperloom_multibranch.scheduling.session_image import record_stack
 from hyperloom_multibranch.scheduling.settings import InferenceXShape, KernelOptimizer, RunSettings, Workload
 from hyperloom_multibranch.scheduling.processes import SCHEDULER_BRANCH, ProcessRecord
 from hyperloom_multibranch.scheduling.stops import SessionStopReason, StopReport
@@ -113,9 +117,11 @@ ANOTHER_POD = "0" * 32 + ":1:1"
 #: A session that started long before this test process, so a pid it recorded is another process's by now.
 LONG_AGO = 1_700_000_000.0
 AGENT_ARGV = ("claude", "-p")
-CHOICE = FinalChoice(
-    FinalCandidate("integration", INTEGRATION_BRANCH, CHOSEN, 1041.0), (), "the higher value", METRIC, 64
+#: FINAL's check of the integration head: it reproduced 1060 at the primary conc, 6% over the root's 1000.
+CHECK = CandidateCheck(
+    FinalCandidate("integration", INTEGRATION_BRANCH, CHOSEN, 1041.0), {64: 1060.0}, True, True, True, gain_pct=6.0
 )
+CHOICE = FinalChoice(CHECK.candidate, (CHECK,), "the higher value", METRIC, 64)
 LEFTOVER = ProcessRecord(4242, 4242, 0.0, "b01", ("sleep", "600"), "scope")
 BUDGET_SECONDS = 2 * 3600.0
 KB_URL = "HYPERLOOM_KB_URL"
@@ -261,14 +267,21 @@ def _clean() -> RecordingStopper:
     return RecordingStopper(StopReport((), QueueState()))
 
 
+@pytest.mark.parametrize(
+    ("stack", "source"), [(None, "declared"), (StackIdentity("vllm", "0.9.0", {"vllm.version": "0.9.0"}), "stack")]
+)
 async def test_close_publishes_the_final_recipe_exports_and_stops_everything(
     layout: SessionLayout,
     blackboard: LocalBlackboard,
     final: FinalRecipe,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    stack: StackIdentity | None,
+    source: str,
 ) -> None:
     monkeypatch.setenv(ARCHIVE_ENV, str(tmp_path / "archive"))
+    if stack is not None:
+        record_stack(layout, PinnedImage(ActiveImage(stack.ref, stack.digest), stack))
     store = FakeRecipeStore(champion={"metric": "optimized_throughput", "session_id": "older", "value": 1000.0})
     stopper = _clean()
     author, curator = ScriptedCompletion(), ScriptedCompletion()
@@ -283,6 +296,7 @@ async def test_close_publishes_the_final_recipe_exports_and_stops_everything(
     assert store.promoted is not None and store.promoted[2] == 1041.0
     assert store.knowledge is not None
     assert store.knowledge["provenance"]["rule_pack"] == dict(rule_pack_identity())
+    assert store.knowledge["provenance"]["base_image_source"] == source
     recipe_files = sorted(path.read_bytes() for path in final.files_root.rglob("*") if path.is_file())
     assert sorted(store.uploads.values()) == recipe_files and not any(layout.final.iterdir())
     assert (stopper.reasons, stopper.events) == ([SessionStopReason.TIME_EXHAUSTED], [f"stop by {HARD_STOP}"])
@@ -394,7 +408,7 @@ async def test_the_close_breakdown_reports_the_base_frozen_in_the_toolbox(
 ) -> None:
     layout.toolbox.mkdir(parents=True, exist_ok=True)
     base = frozen_base_launch()
-    write_base_launch(layout.toolbox, base)
+    freeze_base(layout.toolbox, base)
 
     closed = await _closer(layout, blackboard, _clean(), final, None).close(
         SessionStopReason.TIME_EXHAUSTED, CHOICE, "", HARD_STOP
@@ -449,6 +463,80 @@ async def test_without_a_kb_client_or_a_final_choice_the_write_back_is_recorded_
     assert close["final"] is None and close["selection"]["chosen"] is None
     assert close["merges"] == NO_MERGES
     assert json.loads(layout.report.read_text())["error"] == "prelude failed"
+
+
+NOTHING_CHOSEN = FinalChoice(None, (CHECK,), "no candidate passed the final validation", METRIC, 64)
+#: When the sessions whose ending these tests export stopped everything, half an hour after they started.
+STOPPED_AT = NOW + 1800.0
+
+
+def _record_run(layout: SessionLayout, *phases: str) -> None:
+    """The scheduler's decision log of a session that entered ``phases`` and stopped everything at
+    :data:`STOPPED_AT`."""
+
+    for phase in phases:
+        DecisionLog(layout.decisions, CLOCK).record(Decision(DecisionKind.PHASE, phase))
+    stops = DecisionLog(layout.decisions, Clock(now=lambda: STOPPED_AT))
+    stops.record(Decision(DecisionKind.SESSION_STOP, REASON.value))
+
+
+async def test_close_exports_a_completed_ending_with_the_gain_final_reproduced_for_the_commit_it_chose(
+    layout: SessionLayout, blackboard: LocalBlackboard, final: FinalRecipe
+) -> None:
+    _record_run(layout, "prelude", "explore", "final", "close")
+
+    closed = await _closer(layout, blackboard, _clean(), final, None).close(REASON, CHOICE, "", HARD_STOP)
+
+    assert closed.exports is not None
+    breakdown = json.loads(closed.exports.breakdown.read_text())
+    outcome = breakdown["outcome"]
+    ending = (outcome["stop_reason"], outcome["status"], outcome["stage_reached"])
+    assert ending == ("time_exhausted", "completed", "final")
+    assert (outcome["final"]["gain_pct"], outcome["final"]["graded_on"]) == (6.0, METRIC)
+    metadata = breakdown["metadata"]
+    times = (metadata["session"]["created_at_utc"], metadata["session"]["ended_at_utc"])
+    assert times == ("2027-01-15T08:00:00Z", "2027-01-15T08:30:00Z")
+    workload = {
+        "model_name": "DeepSeek-R1",
+        "model_path": "deepseek-ai/DeepSeek-R1",
+        "framework_name": "vllm",
+        "framework_version": "0.11.0",
+        "gpu_type": "MI355X",
+        "tp": 8,
+        "conc": 64,
+        "isl": 1024,
+        "osl": 1024,
+        "precision": "fp8",
+        "architecture": {"model_type": "deepseek_v3", "architectures": ["DeepseekV3ForCausalLM"]},
+    }
+    assert metadata["task_config"] == {**workload, "workload_signature": workload_signature(workload, "synthetic")}
+    assert metadata["grading"] == {"benchmark_mode": "synthetic", "objective": METRIC}
+    assert metadata["versions"] == {"framework": "vllm", "framework_version": "0.11.0"}
+    assert not {"timeline", "workflow", "variants"} & set(breakdown)
+
+
+@pytest.mark.parametrize(
+    ("choice", "leftovers", "graded"),
+    [(NOTHING_CHOSEN, (), (None, None)), (CHOICE, (LEFTOVER,), (6.0, METRIC))],
+    ids=["final-chose-nothing", "the-stop-left-a-process"],
+)
+async def test_a_session_final_chose_nothing_for_or_whose_stop_left_a_process_exports_a_failed_ending(
+    layout: SessionLayout,
+    blackboard: LocalBlackboard,
+    final: FinalRecipe,
+    choice: FinalChoice,
+    leftovers: tuple[ProcessRecord, ...],
+    graded: tuple[float | None, str | None],
+) -> None:
+    _record_run(layout, "prelude", "explore", "final", "close")
+    stopper = RecordingStopper(StopReport(leftovers, QueueState()))
+
+    closed = await _closer(layout, blackboard, stopper, final, None).close(REASON, choice, "", HARD_STOP)
+
+    assert closed.exports is not None
+    outcome = json.loads(closed.exports.breakdown.read_text())["outcome"]
+    assert (outcome["status"], outcome["stage_reached"]) == ("failed", "final")
+    assert (outcome["final"]["gain_pct"], outcome["final"]["graded_on"]) == graded
 
 
 #: ``close.merges`` of a session that merged nothing: no merge log, and no patch a model wrote.

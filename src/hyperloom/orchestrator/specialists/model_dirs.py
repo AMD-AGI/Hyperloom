@@ -25,9 +25,9 @@ from typing import Any
 
 from hyperloom.common.confinement import credential_paths
 from hyperloom.common.outside_facts import NATIVE_AUX_MODEL_FLAGS
-from hyperloom.inference_optimizer.framework_registry import native_component
-from hyperloom.inference_optimizer.native_builds import server_options
-from hyperloom.orchestrator.state.base_launch import frozen_base, server_base
+from hyperloom.frameworks.framework_registry import native_component
+from hyperloom.frameworks.native_builds import server_options
+from hyperloom.launch.session_base import frozen_base, server_base
 from inference_suite.argv import canonical_flag_name, flag_occurrences
 from inference_suite.frameworks import Framework, ModelFileError, framework_facts
 
@@ -58,7 +58,7 @@ def session_reads(session: Path | None, params: Mapping[str, Any] | None) -> tup
     the server it built. For any other framework the base launch is not read.
 
     Raises:
-        BaseLaunchMismatch: As :func:`~hyperloom.orchestrator.state.base_launch.frozen_base`.
+        BaseLaunchMismatch: As :func:`~hyperloom.launch.session_base.frozen_base`.
     """
     task = params or {}
     framework, model_path = str(task.get("framework") or ""), str(task.get("model_path") or "")

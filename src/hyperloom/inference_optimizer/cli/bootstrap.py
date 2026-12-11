@@ -36,16 +36,16 @@ from hyperloom.common.workload_defaults import (
     DEFAULT_PRECISION,
 )
 from ..session.paths import _SESSION_SKELETON
-from ..session.base_launch import shared_state_fields
-from .base_launch import resolve_base_launch, server_session_query
+from hyperloom.frameworks.framework_paths import resolve_session_framework_root
+from .base_launch import resolve_base_launch
 from .executors import _build_specialist_executor, _register_executors
 from .model_gate import _load_model_arch, _load_model_config_tags
-from ..model_config_utils import summarize_model_config
-from ..native_builds import NativeBuildsRefused, record_server_options, start_candidate_builds
+from hyperloom.model_facts.model_config_utils import summarize_model_config
+from hyperloom.frameworks.native_builds import NativeBuildsRefused, record_server_options, start_candidate_builds
 from inference_suite import FrameworkProbeError
 
 if TYPE_CHECKING:
-    from hyperloom.orchestrator.actions.executors.candidate_builds import CandidateBuilds
+    from hyperloom.rounds.candidate_builds import CandidateBuilds
     from hyperloom.orchestrator.loop.coordinator import Coordinator
     from inference_suite.contracts import BaseLaunch
 
@@ -54,19 +54,6 @@ log = logging.getLogger(__name__)
 _AGENTX_MODE = "agentx"
 _SYNTHETIC_MODE = "synthetic"
 _RESEARCH_SCOUT_INTERVAL = 3
-
-
-def warn_without_target_gpu(args: argparse.Namespace) -> None:
-    """Say on stderr that no target GPU was given, so the target analysis writes only its marker file."""
-    if (getattr(args, "compare_against_gpu", None) or "").strip():
-        return
-    print(
-        "[target_analysis] no --compare-against-gpu set; will write a "
-        "marker JSON at $SESSION_DIR/target_analysis/target_baseline.json "
-        "(reason=no_target_gpu_configured) — set --compare-against-gpu "
-        "to fetch real InferenceX reference data.",
-        file=sys.stderr,
-    )
 
 
 def parse_operator_extra_env(args: argparse.Namespace) -> dict[str, str]:
@@ -93,10 +80,9 @@ def _requested_framework(args: Any) -> str:
 
 
 def resolve_framework_version(args: argparse.Namespace) -> str:
-    """Resolve ``framework_version``: --framework-version > $FRAMEWORK_VERSION > auto-detect > ""."""
-    explicit = (getattr(args, "framework_version", None) or "").strip() or (
-        os.environ.get("FRAMEWORK_VERSION", "") or ""
-    ).strip()
+    """Resolve ``framework_version``: --framework-version > the pinned or detected one (``detect_framework_version``)
+    > ""."""
+    explicit = (getattr(args, "framework_version", None) or "").strip()
     if explicit:
         return explicit
     framework = _requested_framework(args)
@@ -127,7 +113,7 @@ def seed_grading(framework: str, benchmark_mode: str) -> dict[str, Any]:
         parse_intvty_noise_pct,
     )
 
-    from .. import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     on_intvty = intvty_serving_grading_enabled(
         scriptable=framework_registry.is_scriptable(framework),
@@ -187,7 +173,7 @@ def latency_budget_scope_error(framework: str | None, requested_ms: float | None
     serving sessions already REVERT that trade on interactivity, and the fixed ISL/OSL serving mode takes no new
     capability, so the budget is refused there rather than silently doing nothing.
     """
-    from .. import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     if requested_ms is None or framework_registry.is_scriptable(framework):
         return ""
@@ -245,7 +231,7 @@ def per_gpu_power_budget_resume_conflict(state: Any, requested: dict[str, float]
 
 
 def power_budget_unmeasurable_error(
-    *, total_w: float | None, per_gpu_w: dict[str, float] | None, nodes: int, framework: str | None
+    *, total_w: float | None, per_gpu_w: dict[str, float] | None, framework: str | None
 ) -> str:
     """Why a power budget could never be measured on this session, or ``""``; checked at launch and on resume.
 
@@ -254,12 +240,7 @@ def power_budget_unmeasurable_error(
     """
     if not (total_w and float(total_w) > 0) and not per_gpu_w:
         return ""
-    if nodes >= 2:
-        return (
-            "--max-power-w / --max-per-gpu-power-w cannot be measured on a multi-node session: the GPU power sampler "
-            "reads only this host's cards"
-        )
-    from .. import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     if framework_registry.is_scriptable(framework):
         return (
@@ -305,7 +286,6 @@ def per_gpu_power_budget_error(
 _MAX_LATENCY_MS = "max_latency_ms"
 _MAX_POWER_W = "max_power_w"
 _MAX_PER_GPU_POWER_W = "max_per_gpu_power_w"
-_NODES = "nodes"
 _GPU_POWER_CAP_W = "gpu_power_cap_w"
 _GPU_PERF_LEVEL = "gpu_perf_level"
 _GPU_SCLK_MAX_MHZ = "gpu_sclk_max_mhz"
@@ -340,14 +320,13 @@ def constraint_budget_resume_conflict(args: Any, state: Any) -> str:
         or power_budget_unmeasurable_error(
             total_w=getattr(state, "power_budget_w", 0.0),
             per_gpu_w=getattr(state, "power_budget_per_gpu_w", None),
-            nodes=max(int(getattr(args, _NODES, 1) or 1), int(getattr(state, _NODES, 1) or 1)),
             framework=state.framework,
         )
     )
 
 
 def _established_gpu_power_settings(
-    declared: Any, *, nodes: int, apply: bool, owner: str, allow_shared_npm_node: bool
+    declared: Any, *, apply: bool, owner: str, allow_shared_npm_node: bool
 ) -> tuple[dict[str, Any], str]:
     """Apply the declared settings when permitted, then check and record them; ``(record, error)``.
 
@@ -361,12 +340,12 @@ def _established_gpu_power_settings(
     applied: dict[str, Any] = {}
     try:
         if apply:
-            applied = gpu_power_apply.apply_for_session(declared, nodes=nodes, owner=owner)
+            applied = gpu_power_apply.apply_for_session(declared, owner=owner)
         else:
             gpu_power_apply.warn_about_orphaned_cards()
     except AmdSmiError as exc:
         return {}, f"cannot apply the declared GPU power settings: {exc}"
-    record, error = resolve_gpu_power_settings(declared, nodes=nodes, just_applied=bool(applied))
+    record, error = resolve_gpu_power_settings(declared, just_applied=bool(applied))
     if applied:
         record["applied"] = applied
     outside, shared = _shared_npm_node(record.get("node"))
@@ -411,7 +390,7 @@ def _per_gpu_launch_error(args: Any, available_gpus: set[int] | None) -> str:
     )
 
 
-def resolve_launch_gpu_power(args: Any, *, nodes: int, owner: str) -> dict[str, Any]:
+def resolve_launch_gpu_power(args: Any, *, owner: str) -> dict[str, Any]:
     """The launch's GPU power settings record; exits 2 before anything runs when the declared settings cannot be
     applied or a requested power budget cannot be measured or checked. Nothing is applied when a budget is refused."""
     from hyperloom_common.amd_smi import AmdSmiError
@@ -423,7 +402,6 @@ def resolve_launch_gpu_power(args: Any, *, nodes: int, owner: str) -> dict[str, 
     error = power_budget_unmeasurable_error(
         total_w=getattr(args, _MAX_POWER_W, None),
         per_gpu_w=getattr(args, _MAX_PER_GPU_POWER_W, None),
-        nodes=nodes,
         framework=_requested_framework(args),
     )
     if not error and getattr(args, _MAX_PER_GPU_POWER_W, None):
@@ -442,7 +420,6 @@ def resolve_launch_gpu_power(args: Any, *, nodes: int, owner: str) -> dict[str, 
                 npm=getattr(args, _NODE_POWER_MANAGEMENT, None) or "",
                 node_power_limit_w=getattr(args, _NODE_POWER_LIMIT_W, None),
             ),
-            nodes=nodes,
             apply=bool(getattr(args, "apply_gpu_power_settings", False)),
             owner=owner,
             allow_shared_npm_node=bool(getattr(args, _ALLOW_SHARED_NPM_NODE, False)),
@@ -472,7 +449,6 @@ def resume_gpu_power_settings(args: Any, state: Any) -> tuple[dict[str, Any], st
             npm=getattr(args, _NODE_POWER_MANAGEMENT, None) or declared.get("npm") or "",
             node_power_limit_w=getattr(args, _NODE_POWER_LIMIT_W, None) or declared.get("node_power_limit_w"),
         ),
-        nodes=max(int(getattr(args, _NODES, 1) or 1), int(getattr(state, _NODES, 1) or 1)),
         apply=apply,
         owner=str(getattr(state, "session_id", "") or ""),
         allow_shared_npm_node=bool(getattr(args, _ALLOW_SHARED_NPM_NODE, False)),
@@ -509,7 +485,6 @@ def _node_power_settings(declared: DeclaredPowerSettings) -> tuple[dict[str, Any
 def resolve_gpu_power_settings(
     declared_settings: DeclaredPowerSettings,
     *,
-    nodes: int,
     just_applied: bool = False,
 ) -> tuple[dict[str, Any], str]:
     """Read the cards' and the node's power settings and check the declared ones; ``(record, error)``.
@@ -525,14 +500,6 @@ def resolve_gpu_power_settings(
     from hyperloom.common.gpu_power_settings import read_gpu_power_settings, visible_gpu_indices
 
     declared = declared_settings.as_record()
-    if nodes >= 2:
-        if declared:
-            return {}, (
-                "--gpu-power-cap-w / --gpu-perf-level / --gpu-sclk-max-mhz / --node-power-management / "
-                "--node-power-limit-w cannot be checked on a multi-node session: they describe the benchmark nodes' "
-                "cards, which this process cannot read, and an unverifiable assertion is not a satisfied one"
-            )
-        return {}, ""
     # The node's settings need neither the cards' reading nor the mask, so only a card declaration refuses without them.
     cards_declared = any(declared_settings.card_row().values())
     try:
@@ -623,12 +590,12 @@ def _install_executors(
             session_dir=session_dir,
             knowledge_plane=knowledge_plane,
         )
+    coordinator.native_builds = _start_native_builds(coordinator, session_dir)
     _register_executors(
         coordinator,
-        compare_against_gpu=getattr(args, "compare_against_gpu", None),
         session_dir=session_dir,
         specialist_executor=specialist_executor,
-        native=_start_native_builds(coordinator, session_dir),
+        native=coordinator.native_builds,
     )
 
 
@@ -739,6 +706,7 @@ def _phase_toggle_fields(args: argparse.Namespace) -> dict[str, Any]:
         "framework_agent_phase_enabled": not bool(getattr(args, "no_framework_agent", False)),
         # FRAMEWORK local-exploration arm; --no-framework-local-explore opts out.
         "framework_local_explore_enabled": not bool(getattr(args, "no_framework_local_explore", False)),
+        "no_source_changes": bool(getattr(args, "no_source_changes", False)),
         # Enablement self-heal lanes; --enablement off opts out.
         "enablement_mode": str(getattr(args, "enablement", "all")),
         "research_scout_enabled": bool(getattr(args, "research_scout", True)),
@@ -746,7 +714,6 @@ def _phase_toggle_fields(args: argparse.Namespace) -> dict[str, Any]:
             1, int(getattr(args, "research_scout_interval", _RESEARCH_SCOUT_INTERVAL) or _RESEARCH_SCOUT_INTERVAL)
         ),
         "static_recon_enabled": bool(getattr(args, "static_recon", True)),
-        "target_advisory_enabled": bool(getattr(args, "target_advisory", True)),
         "recipe_sediment_enabled": bool(getattr(args, "recipe_sediment", True)),
     }
 
@@ -757,26 +724,13 @@ def _benchmark_mode() -> str:
 
 def resolve_session_base(session_dir: Path, args: argparse.Namespace, *, framework: str) -> BaseLaunch:
     """Resolve a fresh session's base launch at its CONC; it settles the TP and EP the manifest and the seeded state
-    record.
-
-    A PD session has no single-node base: it freezes its PD launch and returns the client base its rounds measure it
-    with.
-    """
-    from .multi_node import freeze_pd_session_launch, is_pd_session
-
-    benchmark_mode = _benchmark_mode()
-    concurrencies = (int(args.conc),)
-    if is_pd_session(args):
-        query, inferencex_commit = server_session_query(
-            args, framework=framework, benchmark_mode=benchmark_mode, concurrencies=concurrencies
-        )
-        return freeze_pd_session_launch(session_dir, args, query, inferencex_commit)
+    record."""
     return resolve_base_launch(
         args,
         session_dir,
         framework=framework,
-        benchmark_mode=benchmark_mode,
-        concurrencies=concurrencies,
+        benchmark_mode=_benchmark_mode(),
+        concurrencies=(int(args.conc),),
     )
 
 
@@ -824,17 +778,16 @@ def _seed_shared_state(
         agentx_corpus_shape=_build_agentx_corpus_shape_seed() if is_agentx_mode(benchmark_mode) else {},
         baseline_tput=0.0,
         cumulative_gain_validated=0.0,
-        **shared_state_fields(settled.base),
+        base_launch_digest=settled.base.digest() if settled.base is not None else "",
         # Operator launch shape; the process env carries it for one process only, so a resume re-exports it from here
         # rather than from argv.
         operator_server_args=str(getattr(args, "server_args", "") or "").strip(),
         operator_extra_env=parse_operator_extra_env(args),
         **_custom_specialist_fields(args),
         bypass_scripts_dir=os.environ.get("HYPERLOOM_BYPASS_SCRIPTS_DIR", "").strip(),
-        framework_repo_path=os.environ.get("FRAMEWORK_REPO_PATH", "").strip(),
+        framework_repo_path=resolve_session_framework_root(),
         xdit_model_name=os.environ.get("XDIT_MODEL_NAME", "").strip(),
         compute_partition=dict(settled.compute_partition),
-        nodes=max(1, int(getattr(args, _NODES, 1) or 1)),
         **_warm_replay_fields(args),
         max_minutes=int((args.max_hours or 0) * 60),
         research_lane_capacity=resolve_research_lane_capacity(args),
@@ -894,7 +847,7 @@ def _print_final_summary(
     print(f"  stop_reason          : {stop_reason}")
     print(f"  session_id           : {state.session_id}")
     print(f"  model                : {state.model_name}")
-    from .. import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     print(
         f"  baseline             : {framework_registry.format_primary_metric(getattr(state, 'framework', ''), state.baseline_tput)}"
