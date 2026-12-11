@@ -224,6 +224,30 @@ def test_a_refused_run_makes_nothing_and_exits_2(tmp_path, served, environ, capf
     assert not (served / ".git").exists()
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
+def test_a_tree_this_account_cannot_change_is_refused_before_a_session_is_made(tmp_path, served, environ, capfd):
+    """As a framework installed by root into the image's site-packages is, for the account that runs the campaign."""
+    served.chmod(0o555)
+    try:
+        assert optimize.main(_argv(served)) == 2
+    finally:
+        served.chmod(0o755)
+    captured = capfd.readouterr()
+    assert "is not writable by this account" in captured.err and "--framework-path" in captured.err
+    assert "HYPERLOOM_LAUNCH" not in captured.out
+    assert not (tmp_path / "workspace").exists() and not (served / ".git").exists()
+
+
+def test_a_tree_that_cannot_be_made_a_repository_leaves_no_session(tmp_path, served, environ, monkeypatch, capfd):
+    def fails(tree_, environ_=None):
+        raise optimize.Refused(f"cannot make {tree_} a git repository: no")
+
+    monkeypatch.setattr(tree, "make_repository", fails)
+    assert optimize.main(_argv(served)) == 2
+    assert "cannot make" in capfd.readouterr().err
+    assert not (tmp_path / "workspace").exists()
+
+
 def test_without_an_engine_the_run_is_refused(tmp_path, served, environ, monkeypatch, capfd):
     monkeypatch.setenv(engine.ENV_ROOT, str(tmp_path / "not-an-engine"))
     assert optimize.main(_argv(served)) == 2

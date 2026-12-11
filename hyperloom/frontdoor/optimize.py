@@ -7,7 +7,7 @@ The order of a new run. Everything that can refuse comes before anything is made
 
 1. the command line (``flags``), and the engine's checkout (``engine``);
 2. the base launch (``launch``) and the served tree (``tree``);
-3. the session directory, its manifest, and the tree as a git repository;
+3. the tree as a git repository, then the session directory and its manifest;
 4. the engine's config (``config``), and the launch line (``launch_info``);
 5. the engine, as a child process, until it ends.
 
@@ -33,8 +33,11 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
     campaign = flags.campaign(settings, environ)
     base = launch.resolve(campaign, environ)
     workspace = tree.find(campaign.framework, campaign.framework_path)
+    tree.writable(workspace)
     session_dir = session.place(settings, campaign, environ)
 
+    # The first thing made is the tree's repository: if that fails, no session is left behind.
+    made_repository = tree.make_repository(workspace, environ)
     session.create(session_dir, base)
     session_dir = session_dir.resolve()
     document = session.manifest(
@@ -49,7 +52,7 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
     session.write_manifest(session_dir, document)
     for flag in settings.noted:
         _say(f"{flag}: taken; Hyperloom 2.0 does not run what it turns off")
-    if tree.make_repository(workspace, environ):
+    if made_repository:
         _say(f"{workspace} was not a git repository: made it one, with one commit of the tree as it stands")
     config.write(
         config.build(campaign, base, session_dir=session_dir, engine_root=engine_root, workspace=workspace, environ=environ),

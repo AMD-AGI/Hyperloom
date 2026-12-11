@@ -53,6 +53,15 @@ def find(framework: str, framework_path: str | None) -> Path:
     return package
 
 
+def writable(tree: Path) -> None:
+    """Refuse a tree this account cannot change: the campaign edits the framework's files there and commits them."""
+    if not os.access(tree, os.W_OK | os.X_OK):
+        raise Refused(
+            f"{tree} is not writable by this account, and a campaign changes the framework's files there",
+            "make the tree writable, or give a source tree of your own with --framework-path",
+        )
+
+
 def _git(tree: Path, *args: str, env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", "-C", str(tree), *args], capture_output=True, text=True, env=env, check=False)
 
@@ -97,4 +106,4 @@ def make_repository(tree: Path, environ: Mapping[str, str] | None = None) -> boo
     return True
 
 
-__all__ = ["EXCLUDES", "FIRST_COMMIT", "IDENTITY", "find", "identity", "is_repository", "make_repository"]
+__all__ = ["EXCLUDES", "FIRST_COMMIT", "IDENTITY", "find", "identity", "is_repository", "make_repository", "writable"]
