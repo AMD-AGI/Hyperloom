@@ -471,6 +471,10 @@ so `.env`, logs, and session artifacts stay valid:
 ```bash
 export HYPERLOOM_IMAGE=docker.io/vllm/vllm-openai-rocm:v0.35.0-rocm101
 export REPO_ROOT="$(pwd -P)"
+HOST_CA_BUNDLE=""
+for f in "${SSL_CERT_FILE:-}" /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/ca-bundle.pem /etc/ssl/cert.pem; do
+  if [ -f "$f" ]; then HOST_CA_BUNDLE="$(readlink -f "$f")"; break; fi
+done
 docker run -d \
   --name "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" \
   --shm-size "${HYPERLOOM_SHM_SIZE:-64g}" \
@@ -479,9 +483,17 @@ docker run -d \
   --device /dev/dri \
   --group-add video \
   -v "$REPO_ROOT:$REPO_ROOT" \
+  -v "${HOST_CA_BUNDLE:?no CA bundle found on this host}:/etc/hyperloom/host-ca.pem:ro" \
+  -e SSL_CERT_FILE=/etc/hyperloom/host-ca.pem \
+  -e NODE_EXTRA_CA_CERTS=/etc/hyperloom/host-ca.pem \
   "$HYPERLOOM_IMAGE" \
   -f /dev/null
 ```
+
+The container trusts the CAs the host trusts: the host's `SSL_CERT_FILE` if it names a
+file, else the system CA bundle, is mounted read-only, `SSL_CERT_FILE` points the
+Python clients of the LLM gateway and the KB service at it, and `NODE_EXTRA_CA_CERTS`
+the Claude CLI.
 
 Then run all Hyperloom commands inside that container with
 `docker exec -w "$REPO_ROOT" "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" ...`,

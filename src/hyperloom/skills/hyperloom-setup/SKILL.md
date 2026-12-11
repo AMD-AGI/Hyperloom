@@ -425,7 +425,8 @@ The example (workload) skill will start the container and run setup inside it.
 After writing `.env`, tell the user:
 
 - setup on the host is skipped in docker mode;
-- the demo skill will `docker run` + `docker exec` setup inside the ROCm container;
+- the demo skill starts the container as hyperloom-run's Docker container section says,
+  and runs setup inside it with `docker exec`;
 - `FRAMEWORK` being unset after this skill is expected.
 
 This skill does not start a container. `HYPERLOOM_RUN_MODE` is recorded so the

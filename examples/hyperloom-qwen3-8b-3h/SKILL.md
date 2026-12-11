@@ -45,24 +45,9 @@ Suggested Docker images:
 - `sglang` MI300X: `docker.io/lmsysorg/sglang-rocm:v1.0.0-rocm10-mi30x-20261206`
 - `sglang` MI355X: `docker.io/lmsysorg/sglang-rocm:v1.0.0-rocm10-mi35x-20261206`
 
-In Docker mode, start a long-running container on `HYPERLOOM_DOCKER_TARGET_HOST`
-(or the current host when it is unset) before running setup or the session:
-
-```bash
-export REPO_ROOT="$(pwd -P)"
-docker run -d \
-  --name "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" \
-  --shm-size "${HYPERLOOM_SHM_SIZE:-64g}" \
-  --entrypoint tail \
-  --device /dev/kfd \
-  --device /dev/dri \
-  --group-add video \
-  -v "$REPO_ROOT:$REPO_ROOT" \
-  "$HYPERLOOM_IMAGE" \
-  -f /dev/null
-```
-
-Mount the Hyperloom workspace at the same absolute path (`-v "$REPO_ROOT:$REPO_ROOT"`) so paths in `.env`, logs, and session artifacts stay valid. If `USER_DATA_PATH` or a pre-downloaded model directory is outside the workspace, add matching `-v host_path:host_path` mounts before starting the container.
+In Docker mode, start the container on `HYPERLOOM_DOCKER_TARGET_HOST` (or the current
+host when it is unset) as `hyperloom-run` § Docker container says, before running
+setup or the session.
 
 Then run the setup backend inside the container:
 

@@ -56,11 +56,45 @@ export USER_DATA_PATH
 Do not modify `USER_DATA_PATH`, and never print the values of keys, tokens or custom
 headers from `.env`.
 
-In `docker` mode (`HYPERLOOM_RUN_MODE=docker`) the demo skill starts the container.
-Run install, the host check and the launch inside it; run the GPU probe below on the
-docker host. Every `docker exec` that runs a block of this skill passes
-`-e CLAW_SESSION_ID`: the container does not inherit it, and it names `RUN_ENV`, the
-file later blocks find the session through, and the session's owner.
+In `docker` mode (`HYPERLOOM_RUN_MODE=docker`) start the container as
+[Docker container](#docker-container) says, with the image the demo skill chose. Run
+install, the host check and the launch inside it; run the GPU probe below on the docker
+host. Every `docker exec` that runs a block of this skill passes `-e CLAW_SESSION_ID`:
+the container does not inherit it, and it names `RUN_ENV`, the file later blocks find
+the session through, and the session's owner.
+
+## Docker container
+
+In `docker` mode, start one long-running container on the docker host, from the
+workspace, with `HYPERLOOM_IMAGE` set to the image the demo skill chose:
+
+```bash
+export REPO_ROOT="$(pwd -P)"
+HOST_CA_BUNDLE=""
+for f in "${SSL_CERT_FILE:-}" /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/ca-bundle.pem /etc/ssl/cert.pem; do
+  if [ -f "$f" ]; then HOST_CA_BUNDLE="$(readlink -f "$f")"; break; fi
+done
+docker run -d \
+  --name "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" \
+  --shm-size "${HYPERLOOM_SHM_SIZE:-64g}" \
+  --entrypoint tail \
+  --device /dev/kfd \
+  --device /dev/dri \
+  --group-add video \
+  -v "$REPO_ROOT:$REPO_ROOT" \
+  -v "${HOST_CA_BUNDLE:?no CA bundle found on this host}:/etc/hyperloom/host-ca.pem:ro" \
+  -e SSL_CERT_FILE=/etc/hyperloom/host-ca.pem \
+  -e NODE_EXTRA_CA_CERTS=/etc/hyperloom/host-ca.pem \
+  "$HYPERLOOM_IMAGE" \
+  -f /dev/null
+```
+
+Mount the workspace at the same absolute path so paths in `.env`, logs and session
+artifacts stay valid. If `USER_DATA_PATH` or the model directory is outside the
+workspace, add matching `-v host_path:host_path` mounts. The container trusts the CAs
+this host trusts: the host's `SSL_CERT_FILE` if it names a file, else the system bundle,
+is mounted read-only; `SSL_CERT_FILE` points the Python clients of the LLM gateway and
+the KB service at it, `NODE_EXTRA_CA_CERTS` the Claude CLI.
 
 ## Before every launch
 
