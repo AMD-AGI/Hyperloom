@@ -55,6 +55,7 @@ from typing import TYPE_CHECKING, Any
 
 from hyperloom.common.gain_math import conc_pair_comparison, gain_pct
 from hyperloom.contracts.measurement import Purpose, TestKind, TestResult, Validity
+from hyperloom.launch.server_pins import ServerPins, read_server_pins
 from hyperloom.measure.pins import ImagePinError, active_image
 from hyperloom_common.jsonio import read_json_strict
 from hyperloom_multibranch.contracts.gate import NotMeasured
@@ -510,7 +511,8 @@ class SweepPlan:
 
 
 class FrozenBaseUnusable(ValueError):
-    """The closed session's frozen base no longer loads; a sweep started again would meet the same file."""
+    """The closed session's frozen base, or the server pins beside it, no longer loads; a sweep started again would
+    meet the same file."""
 
 
 def _gaining_commit(choice: FinalChoice) -> str | None:
@@ -544,16 +546,20 @@ def sweep_plan(layout: SessionLayout, settings: RunSettings) -> SweepPlan | str:
         return NO_SWEEP_POINTS
     if frozen is None:
         return SweepPlan(chosen, points)
-    return _seeded_plan(chosen, points, frozen.launch)
+    try:
+        pins = read_server_pins(layout.toolbox)
+    except (OSError, ValueError) as exc:
+        raise FrozenBaseUnusable(f"the session's server pins cannot be read: {exc}") from exc
+    return _seeded_plan(chosen, points, frozen.launch, pins)
 
 
-def _seeded_plan(chosen: str | None, points: SweepPoints, base: BaseLaunch) -> SweepPlan:
-    """``points`` grouped by the source launch each is seeded with."""
+def _seeded_plan(chosen: str | None, points: SweepPoints, base: BaseLaunch, pins: ServerPins) -> SweepPlan:
+    """``points`` grouped by the source launch each is seeded with, the session's ``pins`` held in it."""
     from hyperloom.launch.session_base import server_base_at
 
     by_launch: dict[tuple[str, tuple[tuple[str, str], ...]], list[int]] = {}
     for conc in points.concs:
-        seed = server_base_at(base, conc)
+        seed = server_base_at(base, conc, pins)
         by_launch.setdefault((seed.args, tuple(sorted(seed.env.items()))), []).append(conc)
     groups = tuple(tuple(group) for group in by_launch.values()) if len(by_launch) > 1 else ()
     return SweepPlan(chosen, points, groups)

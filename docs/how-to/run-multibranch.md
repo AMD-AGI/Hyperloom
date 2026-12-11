@@ -383,8 +383,10 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   sheet carries them to its runner, local or hosted, which freezes them in the test's own session. A concurrency sweep
   level seeded with the source's own launch at its concurrency holds the pinned flags as the base launch has them. The
   option is refused for a scriptable workload. A start is refused when two names are one option, a name
-  abbreviates a flag the base sets, or the launcher passes the flag on every round (the context length on vLLM and
-  ATOM, which can be pinned only at a value the base gives).
+  abbreviates a flag the base sets, or the session itself serves every test with the flag: the launcher passes the
+  context length on every round on vLLM and ATOM, and every test's launch adds flags of its own, such as SGLang's
+  `--context-length` and `--watchdog-timeout` and the engine seed. Such a flag can be pinned only at a value the base
+  gives, and only where every test serves that value.
 - **Limits:** `--max-hours` (default 2, 0 for none), `--max-gpu-hours` and `--max-llm-usd` (0 for none),
   `--max-branches` (default 4; 1 under `hyperloom run`). A negative or non-finite limit is a usage error.
 - **Concurrency:** `--max-parallel-tests` (default: as many as fit at TP), `--max-k-per-branch` (default:

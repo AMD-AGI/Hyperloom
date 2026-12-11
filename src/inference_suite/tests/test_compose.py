@@ -11,7 +11,6 @@ from dataclasses import dataclass, replace
 
 import pytest
 
-from inference_suite.argv import pin_touch
 from inference_suite.compose import (
     GPU_MASK_ENV,
     READY_MARGIN_SEC,
@@ -33,7 +32,6 @@ from inference_suite.contracts.launch import (
     Removal,
     VersionCheck,
 )
-from inference_suite.frameworks import Framework, framework_facts
 from inference_suite.recipe.image_version import recipe_image_facts
 from inference_suite.contracts.base_launch import Workload
 from inference_suite.tests.test_base_launch_contract import _base
@@ -760,51 +758,48 @@ _VLLM_PINS = (
 
 
 @pytest.mark.parametrize(
-    ("pinned", "base_args", "added", "removed", "composed_keeps", "touch_keeps"),
+    ("pinned", "base_args", "added", "removed", "keeps"),
     [
-        pytest.param(_SEQS, _SEQS, ("--max-num-seqs", "128"), (), False, False, id="other-value"),
-        pytest.param(_SEQS, _SEQS, _SEQS, (), True, True, id="same-value-restated"),
-        pytest.param(_SWITCH, _SWITCH, _SWITCH, (), True, True, id="switch-restated"),
-        pytest.param(_SWITCH, _SWITCH, ("--enable-x", "1"), (), False, False, id="switch-followed-by-a-value"),
-        pytest.param(_SWITCH, _SWITCH, ("--no-enable-x",), (), False, False, id="negation-added"),
-        pytest.param(("--no-enable-x",), ("--no-enable-x",), _SWITCH, (), False, False, id="switch-added-on-negation"),
-        pytest.param(_SWITCH, _SWITCH, ("--no-enable-x", "--enable-x"), (), True, True, id="negation-then-switch"),
+        pytest.param(_SEQS, _SEQS, ("--max-num-seqs", "128"), (), False, id="other-value"),
+        pytest.param(_SEQS, _SEQS, _SEQS, (), True, id="same-value-restated"),
+        pytest.param(_SWITCH, _SWITCH, _SWITCH, (), True, id="switch-restated"),
+        pytest.param(_SWITCH, _SWITCH, ("--enable-x", "1"), (), False, id="switch-followed-by-a-value"),
+        pytest.param(_SWITCH, _SWITCH, ("--no-enable-x",), (), False, id="negation-added"),
+        pytest.param(("--no-enable-x",), ("--no-enable-x",), _SWITCH, (), False, id="switch-added-on-negation"),
+        pytest.param(_SWITCH, _SWITCH, ("--no-enable-x", "--enable-x"), (), True, id="negation-then-switch"),
         # vLLM pairs --enable-x with --disable-x: each undoes the other.
-        pytest.param(_SWITCH, _SWITCH, ("--disable-x",), (), False, False, id="paired-disable-added"),
-        pytest.param(("--disable-x",), ("--disable-x",), _SWITCH, (), False, False, id="paired-enable-added"),
-        pytest.param(_SWITCH, _SWITCH, ("--disable-x", "--enable-x"), (), True, True, id="paired-disable-then-switch"),
+        pytest.param(_SWITCH, _SWITCH, ("--disable-x",), (), False, id="paired-disable-added"),
+        pytest.param(("--disable-x",), ("--disable-x",), _SWITCH, (), False, id="paired-enable-added"),
+        pytest.param(_SWITCH, _SWITCH, ("--disable-x", "--enable-x"), (), True, id="paired-disable-then-switch"),
         pytest.param(
             _COMPILATION,
             _COMPILATION,
             ("--compilation-config.cudagraph_mode", "PIECEWISE"),
             (),
             False,
-            False,
             id="dotted-sub-key",
         ),
-        pytest.param(("--x.y", "a"), ("--x.y", "a"), ("--x", '{"y":"b"}'), (), True, True, id="dotted-pin-exact"),
-        pytest.param(_CTX_PIN, ("-c", "8192"), ("-c", "4096"), (), False, False, id="alias-other-value"),
-        pytest.param(_CTX_PIN, _CTX_PIN, ("-c", "8192"), (), True, True, id="alias-same-value"),
-        pytest.param(_CTX_PIN, ("-c", "8192"), ("-C", "ff"), (), True, True, id="cpu-mask-beside-c"),
-        pytest.param(_SEQS, _SEQS, (), ("--max-num-seqs",), False, False, id="removal"),
-        pytest.param(_SEQS, _SEQS, _SEQS, ("--max-num-seqs",), True, True, id="removal-plus-restate"),
-        pytest.param(_CTX_PIN, _CTX_PIN, ("-c", "8192"), ("--ctx-size",), True, True, id="replaced-in-other-spelling"),
-        pytest.param(_CTX_PIN, _CTX_PIN, ("-c", "4096"), ("--ctx-size",), False, False, id="replaced-other-value"),
-        # Neither can the change rule see that the launch spells it -c, which a --ctx-size removal leaves.
-        pytest.param(_CTX_PIN, ("-c", "8192"), (), ("--ctx-size",), True, False, id="other-spelling-removed"),
+        pytest.param(("--x.y", "a"), ("--x.y", "a"), ("--x", '{"y":"b"}'), (), True, id="dotted-pin-exact"),
+        pytest.param(_CTX_PIN, ("-c", "8192"), ("-c", "4096"), (), False, id="alias-other-value"),
+        pytest.param(_CTX_PIN, _CTX_PIN, ("-c", "8192"), (), True, id="alias-same-value"),
+        pytest.param(_CTX_PIN, ("-c", "8192"), ("-C", "ff"), (), True, id="cpu-mask-beside-c"),
+        pytest.param(_SEQS, _SEQS, (), ("--max-num-seqs",), False, id="removal"),
+        pytest.param(_SEQS, _SEQS, _SEQS, ("--max-num-seqs",), True, id="removal-plus-restate"),
+        pytest.param(_CTX_PIN, _CTX_PIN, ("-c", "8192"), ("--ctx-size",), True, id="replaced-in-other-spelling"),
+        pytest.param(_CTX_PIN, _CTX_PIN, ("-c", "4096"), ("--ctx-size",), False, id="replaced-other-value"),
+        pytest.param(_CTX_PIN, ("-c", "8192"), (), ("--ctx-size",), True, id="other-spelling-removed"),
         # argparse serves an unambiguous prefix of a long option as that option.
-        pytest.param(_SEQS, _SEQS, ("--max-num-se", "128"), (), False, False, id="abbreviation-other-value"),
-        pytest.param(_SEQS, _SEQS, ("--max-num-se", "64"), (), True, True, id="abbreviation-same-value"),
-        pytest.param(_SEQS, _SEQS, ("--max-num-se", "64"), ("--max-num-seqs",), False, False, id="abbreviation-alone"),
-        pytest.param(_SWITCH, _SWITCH, ("--enable",), (), True, True, id="abbreviated-switch"),
-        pytest.param(_SWITCH, _SWITCH, ("--no-enable",), (), False, False, id="abbreviated-negation"),
-        pytest.param(_SWITCH, _SWITCH, ("--disable",), (), False, False, id="abbreviated-paired-disable"),
+        pytest.param(_SEQS, _SEQS, ("--max-num-se", "128"), (), False, id="abbreviation-other-value"),
+        pytest.param(_SEQS, _SEQS, ("--max-num-se", "64"), (), True, id="abbreviation-same-value"),
+        pytest.param(_SEQS, _SEQS, ("--max-num-se", "64"), ("--max-num-seqs",), False, id="abbreviation-alone"),
+        pytest.param(_SWITCH, _SWITCH, ("--enable",), (), True, id="abbreviated-switch"),
+        pytest.param(_SWITCH, _SWITCH, ("--no-enable",), (), False, id="abbreviated-negation"),
+        pytest.param(_SWITCH, _SWITCH, ("--disable",), (), False, id="abbreviated-paired-disable"),
         pytest.param(
             _COMPILATION,
             _COMPILATION,
             ("--compilation-conf.cudagraph_mode", "PIECEWISE"),
             (),
-            False,
             False,
             id="abbreviated-dotted-sub-key",
         ),
@@ -815,29 +810,25 @@ _VLLM_PINS = (
             ("--tokenizer", "/t"),
             (),
             False,
-            False,
             id="another-option-sharing-the-prefix",
         ),
-        pytest.param(_CTX_PIN, _CTX_PIN, ("-ct", "4096"), (), True, True, id="single-dash-prefix"),
-        pytest.param(_TP_PIN, _TP_PIN, ("-tp", "4"), (), False, False, id="short-alias-other-value"),
-        pytest.param(_TP_PIN, _TP_PIN, ("-tp", "8"), (), True, True, id="short-alias-same-value"),
-        pytest.param(_QUANT_PIN, (*_TP_PIN, *_QUANT_PIN), ("-q", "mxfp4"), (), False, False, id="one-letter-alias"),
+        pytest.param(_CTX_PIN, _CTX_PIN, ("-ct", "4096"), (), True, id="single-dash-prefix"),
+        pytest.param(_TP_PIN, _TP_PIN, ("-tp", "4"), (), False, id="short-alias-other-value"),
+        pytest.param(_TP_PIN, _TP_PIN, ("-tp", "8"), (), True, id="short-alias-same-value"),
+        pytest.param(_QUANT_PIN, (*_TP_PIN, *_QUANT_PIN), ("-q", "mxfp4"), (), False, id="one-letter-alias"),
         # vLLM reads -O<n> as --optimization-level <n>.
-        pytest.param(_LEVEL_PIN, (*_TP_PIN, *_LEVEL_PIN), ("-O3",), (), False, False, id="attached-level"),
-        pytest.param(_LEVEL_PIN, (*_TP_PIN, *_LEVEL_PIN), ("-O0",), (), True, True, id="attached-same-level"),
+        pytest.param(_LEVEL_PIN, (*_TP_PIN, *_LEVEL_PIN), ("-O3",), (), False, id="attached-level"),
+        pytest.param(_LEVEL_PIN, (*_TP_PIN, *_LEVEL_PIN), ("-O0",), (), True, id="attached-same-level"),
         # vLLM's -ep spells --enable-expert-parallel, so it undoes either negation.
+        pytest.param(_EP_OFF_PIN, (*_TP_PIN, *_EP_OFF_PIN), ("-ep",), (), False, id="alias-of-the-negated-switch"),
         pytest.param(
-            _EP_OFF_PIN, (*_TP_PIN, *_EP_OFF_PIN), ("-ep",), (), False, False, id="alias-of-the-negated-switch"
-        ),
-        pytest.param(
-            _EP_DISABLE_PIN, (*_TP_PIN, *_EP_DISABLE_PIN), ("-ep",), (), False, False, id="alias-of-the-paired-switch"
+            _EP_DISABLE_PIN, (*_TP_PIN, *_EP_DISABLE_PIN), ("-ep",), (), False, id="alias-of-the-paired-switch"
         ),
         pytest.param(
             _EP_DISABLE_PIN,
             (*_TP_PIN, *_EP_DISABLE_PIN),
             ("-ep", *_EP_DISABLE_PIN),
             (),
-            True,
             True,
             id="alias-of-the-paired-switch-then-pin",
         ),
@@ -848,66 +839,48 @@ _VLLM_PINS = (
             ("--ep", '{"num_redundant_experts":1}'),
             (),
             False,
-            False,
             id="long-prefix-spelled-like-a-short-alias",
         ),
-        pytest.param(_EPLB_PIN, (*_TP_PIN, *_EPLB_PIN), ("-ep",), (), True, True, id="short-alias-sharing-the-prefix"),
-        pytest.param(
-            _DP_SYNC_PIN, (*_TP_PIN, *_DP_SYNC_PIN), ("--dp", "2"), (), False, False, id="dp-abbreviates-dp-sync"
-        ),
+        pytest.param(_EPLB_PIN, (*_TP_PIN, *_EPLB_PIN), ("-ep",), (), True, id="short-alias-sharing-the-prefix"),
+        pytest.param(_DP_SYNC_PIN, (*_TP_PIN, *_DP_SYNC_PIN), ("--dp", "2"), (), False, id="dp-abbreviates-dp-sync"),
         # A flag pinned unset is broken by any group that may set it, whatever it carries.
-        pytest.param(_SEQS_UNSET, (), _SEQS, (), False, False, id="unset-spelled"),
-        pytest.param(_QUANT_UNSET, _TP_PIN, ("-q", "fp8"), (), False, False, id="unset-short-alias"),
-        pytest.param(_CTX_UNSET, (), ("-c", "4096"), (), False, False, id="unset-one-letter-alias"),
-        pytest.param(_SWITCH_UNSET, (), _SWITCH, (), False, False, id="unset-switch"),
-        pytest.param(_SWITCH_UNSET, (), ("--no-enable-x",), (), False, False, id="unset-negation"),
-        pytest.param(_SWITCH_UNSET, (), ("--disable-x",), (), False, False, id="unset-paired-disable"),
+        pytest.param(_SEQS_UNSET, (), _SEQS, (), False, id="unset-spelled"),
+        pytest.param(_QUANT_UNSET, _TP_PIN, ("-q", "fp8"), (), False, id="unset-short-alias"),
+        pytest.param(_CTX_UNSET, (), ("-c", "4096"), (), False, id="unset-one-letter-alias"),
+        pytest.param(_SWITCH_UNSET, (), _SWITCH, (), False, id="unset-switch"),
+        pytest.param(_SWITCH_UNSET, (), ("--no-enable-x",), (), False, id="unset-negation"),
+        pytest.param(_SWITCH_UNSET, (), ("--disable-x",), (), False, id="unset-paired-disable"),
         pytest.param(
             _COMPILATION_UNSET,
             (),
             ("--compilation-config.cudagraph_mode", "PIECEWISE"),
             (),
             False,
-            False,
             id="unset-dotted-sub-key",
         ),
-        pytest.param(_SEQS_UNSET, (), ("--max-num-se", "64"), (), False, False, id="unset-abbreviation"),
-        pytest.param(_SWITCH_UNSET, (), ("--enable",), (), False, False, id="unset-abbreviated-switch"),
-        pytest.param(_LEVEL_UNSET, _TP_PIN, ("-O3",), (), False, False, id="unset-attached-number"),
-        pytest.param(_SEQS_UNSET, (), ("--max-num-batched-tokens", "8192"), (), True, True, id="unset-left-unset"),
-        pytest.param(_SEQS_UNSET, (), (), ("--max-num-seqs",), True, True, id="unset-removed"),
+        pytest.param(_SEQS_UNSET, (), ("--max-num-se", "64"), (), False, id="unset-abbreviation"),
+        pytest.param(_SWITCH_UNSET, (), ("--enable",), (), False, id="unset-abbreviated-switch"),
+        pytest.param(_LEVEL_UNSET, _TP_PIN, ("-O3",), (), False, id="unset-attached-number"),
+        pytest.param(_SEQS_UNSET, (), ("--max-num-batched-tokens", "8192"), (), True, id="unset-left-unset"),
+        pytest.param(_SEQS_UNSET, (), (), ("--max-num-seqs",), True, id="unset-removed"),
     ],
 )
-def test_compose_and_pin_touch_decide_a_pin_alike(
-    tmp_path, pinned, base_args, added, removed, composed_keeps, touch_keeps
-):
-    """One rule decides a pin on a whole launch (every round's composition) and on a change (a kept step): they may
-    differ only where the change rule cannot see the launch, and then only by refusing what the launch would keep.
-
-    Once kept, the change is part of the launch the next round composes as its user layer, under the framework's own
-    options."""
+def test_compose_decides_a_pin_on_the_launch_a_kept_change_leaves(tmp_path, pinned, base_args, added, removed, keeps):
+    """A kept change is part of the launch the next round composes as its user layer, under the framework's own
+    options, so the pin is decided on that whole launch."""
     kept = LaunchDelta(args_add=added, args_remove=removed)
     served, unset = ((), (pinned.flag,)) if isinstance(pinned, _Unset) else (pinned, ())
     pins = {"pinned_args": served, "pinned_unset": unset, "user": kept}
     if pinned in (_CTX_PIN, _CTX_UNSET):
         (tmp_path / "Qwen-Q8_0.gguf").write_text("")
-        framework = Framework.LLAMACPP
         composed = _llamacpp_compose(tmp_path, args=("-ngl", "99", *base_args), **pins)
     elif pinned in _VLLM_PINS:
-        base = _base(framework="vllm", entrypoint=("vllm", "serve"), args=base_args)
-        framework = Framework.VLLM
-        composed = _compose(base, **pins)
+        composed = _compose(_base(framework="vllm", entrypoint=("vllm", "serve"), args=base_args), **pins)
     else:
-        base = _base(args=("--tp", "8", *base_args))
-        framework = Framework(base.framework)
-        composed = _compose(base, **pins)
+        composed = _compose(_base(args=("--tp", "8", *base_args)), **pins)
 
-    touched = pin_touch(served, unset, added, removed, framework_facts(framework).options())
-
-    assert isinstance(composed, Launch) is composed_keeps, composed
-    assert (touched is None) is touch_keeps, touched
-    assert composed_keeps or not touch_keeps
-    if not composed_keeps:
+    assert isinstance(composed, Launch) is keeps, composed
+    if not keeps:
         assert composed.step is FailedStep.PINNED_ARG_CHANGED
 
 

@@ -447,17 +447,17 @@ class MeasuredSession(NamedTuple):
 def measured_session(host: MeasurementHost, setup: MeasuredSetup) -> MeasuredSession:
     """What a session on ``host`` measures with. Exports the workload and the card its tests run on into this process
     and freezes the base launch every test runs on in ``MB-toolbox`` unless it froze one, and the server pins beside
-    it, which the canonical measurement carries. Raises
-    :class:`PeersUnavailable` when the card cannot be described, no base frozen or the canonical measurement not taken."""
+    it, which the canonical measurement carries. Raises :class:`PeersUnavailable` when the card cannot be described, no
+    base frozen, the canonical measurement not taken or the pins not held on it."""
     layout, workload = setup.layout, setup.workload
     _export_workload(workload, layout.toolbox, host.image)
     card = _publish_session_card(host.backend, workload)
     frozen = freeze_session_base(layout.toolbox, workload, setup.reference_script, setup.inferencex_commit)
-    pins = freeze_server_pins(layout.toolbox, frozen.launch, setup.pin_server_args)
     require_image_names_environment(host.image, frozen.launch)
+    canonical = _canonical(layout.toolbox / CANONICAL_DIR, workload, host, frozen.launch)
+    canonical = replace(canonical, pins=freeze_server_pins(layout.toolbox, canonical, setup.pin_server_args))
     native = native_trees(os.environ)
     repo = GitExperimentRepo(layout.repo, setup.blobs, native=native)
-    canonical = replace(_canonical(layout.toolbox / CANONICAL_DIR, workload, host, frozen.launch), pins=pins)
     return MeasuredSession(frozen, native, repo, canonical, _toolbox(host, setup, repo, canonical, card))
 
 
