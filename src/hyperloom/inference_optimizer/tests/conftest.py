@@ -20,7 +20,6 @@ import pytest
 import yaml
 
 from hyperloom.inference_optimizer.session.paths import make_session_dir
-from hyperloom.orchestrator.mcp_tool_names import EMIT_INTENT_TOOL_QUALIFIED, MCP_SERVER_NAME
 from hyperloom.orchestrator.tests._helpers import git_commit_all, init_git_repo  # noqa: F401
 from hyperloom.orchestrator.tests._fixtures import (  # noqa: F401
     NoLaunchBackendInstalled,
@@ -28,24 +27,6 @@ from hyperloom.orchestrator.tests._fixtures import (  # noqa: F401
     launch_backend,
     virtual_clock,
 )
-
-
-@pytest.fixture(autouse=True)
-def _restore_recording_session_binding():
-    """Undo any recording-session binding a test leaves behind.
-
-    ``Coordinator.__init__`` binds the session and drops the token, so a test
-    that constructs one leaves every later test in the worker running with a
-    session bound. Restoring a token is the only way back -- no public call
-    unbinds to "nothing" -- hence the reach for the module's ContextVar.
-    """
-    from hyperloom.inference_optimizer.session import session_binding
-
-    token = session_binding._CURRENT_SESSION.set(session_binding._CURRENT_SESSION.get())
-    try:
-        yield
-    finally:
-        session_binding._CURRENT_SESSION.reset(token)
 
 
 @pytest.fixture(autouse=True)
@@ -104,45 +85,6 @@ def launches_by_round_slot(recorded: list[dict]) -> dict[str, dict]:
     return {launch["round_slot"]: launch for launch in recorded}
 
 
-def seed_kernel_keep(
-    state,
-    kernel_id: str,
-    *,
-    decision: str = "KEEP",
-    micro: float = 1.5,
-    source_file: str = "",
-    artifact: str = "",
-    task_group_key: str = "",
-) -> str:
-    """Queue one KEEP patch in the shape the integrate lane stores it; a non-KEEP decision queues nothing."""
-    from hyperloom.orchestrator.kernel.kernel_decisions import _kernel_integration_id
-
-    if decision.upper() != "KEEP":
-        return ""
-    task_key = task_group_key or f"seed:{kernel_id}"
-    integration_id = _kernel_integration_id(
-        task_key=task_key,
-        source_file=source_file,
-        artifact_path=artifact,
-        artifact_bundle={},
-    )
-    state.pending_kernel_integrations[integration_id] = {
-        "integration_id": integration_id,
-        "task_key": task_key,
-        "task_group_key": task_group_key,
-        "kernel_id": kernel_id,
-        "source_file": source_file,
-        "artifact_path": artifact,
-        "artifact_bundle": {},
-        "deploy_patch_path": artifact,
-        "micro_speedup": micro,
-        "optimization_decision": "KEEP",
-        "trace_gpu_pct": 0.0,
-        "status": "pending",
-    }
-    return integration_id
-
-
 def seed_integrate_verdict(
     state,
     kernel_id: str,
@@ -164,38 +106,6 @@ def seed_integrate_verdict(
     )
 
 
-def make_coordinator(session_dir: Path, *, shared_state_overrides: dict[str, Any] | None = None, **coord_kwargs: Any):
-    """Build a real Coordinator with idle mock backends and optional state overrides.
-
-    Returns a fully initialised :class:`~hyperloom.orchestrator.loop.coordinator.Coordinator`.
-    Callers that need to replace collaborator state (``tasks``, ``bus``, etc.) may do so
-    by assigning to the returned instance directly after construction.
-    """
-    from hyperloom.orchestrator.loop.coordinator import Coordinator
-    from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
-    from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
-
-    def _idle_plan() -> ScriptedPlan:
-        return ScriptedPlan(
-            turns=[],
-            default_intent=Intent(type=IntentType.SEND_MESSAGE, payload={"topic": "heartbeat", "body_md": "ok"}),
-        )
-
-    backends = coord_kwargs.pop("backends", None) or {
-        "orchestration": MockBackend(_idle_plan(), name="orchestration"),
-    }
-    coord = Coordinator(
-        session_dir=session_dir,
-        backends=backends,
-        **coord_kwargs,
-    )
-    coord.orch_prompt.set("orchestration", "SYSTEM PROMPT")
-    if shared_state_overrides:
-        for k, v in shared_state_overrides.items():
-            setattr(coord.shared_state, k, v)
-    return coord
-
-
 class SdkOptions:
     """Stand-in for ``ClaudeAgentOptions`` that keeps the keyword arguments it was built with."""
 
@@ -212,35 +122,6 @@ def _sdk_tool(name: str, description: str, input_schema: dict[str, Any]):
     return lambda handler: SimpleNamespace(
         name=name, description=description, input_schema=input_schema, handler=handler
     )
-
-
-async def call_emit_intent(options: Any, tool_input: Any) -> dict[str, Any]:
-    """Call the ``emit_intent`` tool ``options`` registers the way the SDK does: its input schema first, then its handler."""
-    tool = options.kwargs["mcp_servers"][MCP_SERVER_NAME]["tools"][0]
-    import jsonschema
-
-    try:
-        jsonschema.validate(instance=tool_input, schema=tool.input_schema)
-    except jsonschema.ValidationError as exc:
-        return {"content": [{"type": "text", "text": f"Input validation error: {exc.message}"}], "is_error": True}
-    return await tool.handler(tool_input)
-
-
-def sdk_messages(messages: list[Any]):
-    """A ``claude_agent_sdk.query`` that streams ``messages`` and makes each ``emit_intent`` call they carry.
-
-    Claude Code runs a tool call when the assistant message that carries it is complete, so the call is made before
-    the message is streamed on.
-    """
-
-    async def _query(*, prompt: Any, options: Any):
-        for message in messages:
-            for block in getattr(message, "content", None) or ():
-                if getattr(block, "name", None) == EMIT_INTENT_TOOL_QUALIFIED:
-                    await call_emit_intent(options, block.input)
-            yield message
-
-    return _query
 
 
 @pytest.fixture
@@ -458,37 +339,6 @@ exit 0
     return script_path
 
 
-@pytest.fixture
-def build_coord(tmp_path):
-    """Real Coordinator for targeted-build lifecycle tests."""
-    return make_coordinator(tmp_path)
-
-
-def patch_integrate_patch_roots(monkeypatch, tmp_path: Path) -> None:
-    """Register common tmp_path framework repos as integrate_patch search roots."""
-    from hyperloom.frameworks import framework_paths as fp
-    from hyperloom.orchestrator.actions.executors.patching import _patch_artifacts, _patch_sources
-
-    real = fp.resolve_kernel_search_roots
-
-    def _merged() -> tuple[str, ...]:
-        # The tmp repos lead: a relative artifact target must land in the tree
-        # the test built, not in whatever framework happens to be installed on
-        # the host running the suite.
-        merged: list[str] = []
-        for name in ("fw", "repo", "framework"):
-            cand = tmp_path / name
-            if cand.is_dir():
-                merged.append(str(cand.resolve()))
-        for root in real():
-            if root not in merged:
-                merged.append(root)
-        return tuple(merged)
-
-    for module in (_patch_sources, _patch_artifacts):
-        monkeypatch.setattr(module, "resolve_kernel_search_roots", _merged)
-
-
 # Progress cadence: how long a long-running path may go unreported
 
 
@@ -600,27 +450,3 @@ def write_benchmark_yaml(
         benchmark["benchmark_script"] = benchmark_script
     with path.open("w") as f:
         yaml.safe_dump({"benchmark": benchmark}, f)
-
-
-def make_idle_coordinator(session_dir: Path):
-    """A real Coordinator whose orchestration plan is empty."""
-    from hyperloom.orchestrator.loop.coordinator import Coordinator
-    from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
-
-    backends = {
-        "orchestration": MockBackend(ScriptedPlan(turns=[]), name="orchestration"),
-    }
-    coordinator = Coordinator(session_dir, backends=backends)
-    coordinator.orch_prompt.set("orchestration", "SYSTEM PROMPT")
-    return coordinator
-
-
-def silent_backends() -> dict[str, object]:
-    """An orchestration mock backend whose plan only sends heartbeats."""
-    from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
-    from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
-
-    silent = ScriptedPlan(
-        turns=[], default_intent=Intent(type=IntentType.SEND_MESSAGE, payload={"topic": "heartbeat", "body_md": "ok"})
-    )
-    return {"orchestration": MockBackend(silent, name="o")}

@@ -5,7 +5,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from hyperloom.orchestrator.actions.executors.benchmark_run.launch import _attach_baseline_launch_evidence
 from hyperloom.rounds.runtime_findings import (
     correctness_fix_refusal,
     persist_runtime_findings,
@@ -360,44 +359,6 @@ def test_render_lists_unknown_reason(tmp_path):
         "- unknown: aiter.tuned_miss (no_server_log)",
         "- unknown: runtime.traceback (no_server_log)",
     ]
-
-
-def test_baseline_writes_runtime_findings(tmp_path):
-    (tmp_path / "config.yaml").write_text(
-        "benchmark:\n  framework: vllm\n  envs:\n    VLLM_FOO: '1'\n    VLLM_DIR: /opt/vllm\n", encoding="utf-8"
-    )
-    (tmp_path / "server.log").write_text(
-        "Unknown vLLM environment variable detected: VLLM_FOO\n"
-        "Unknown vLLM environment variable detected: VLLM_PYTHON\n"
-        "Unknown vLLM environment variable detected: VLLM_DIR\n",
-        encoding="utf-8",
-    )
-    result: dict = {}
-
-    _attach_baseline_launch_evidence(
-        result, config_path=tmp_path / "config.yaml", output_dir=tmp_path, framework="vllm"
-    )
-
-    out = render_runtime_findings(result)
-    assert out.splitlines()[1:] == [
-        "- detected [correctness] vllm.unknown_env:VLLM_FOO x1: Unknown vLLM environment variable detected: VLLM_FOO",
-        "- not_detected: feature_disabled, capability_disabled, engine_adjusted, aiter.tuned_miss, runtime.traceback",
-    ]
-
-
-def test_agentx_baseline_writes_runtime_findings(tmp_path):
-    (tmp_path / "config.yaml").write_text("benchmark:\n  framework: sglang\n  model: /m\n", encoding="utf-8")
-    (tmp_path / "server.log").write_text(
-        "[2026-10-28 03:42:18 TP0 EP0] [AR] All-reduce call path: NCCL (custom AR disabled)\n", encoding="utf-8"
-    )
-    result: dict = {}
-
-    _attach_baseline_launch_evidence(
-        result, config_path=tmp_path / "config.yaml", output_dir=tmp_path, framework="sglang"
-    )
-
-    out = render_runtime_findings(result)
-    assert out.splitlines()[1].startswith("- detected [perf_path] comm.custom_ar_disabled:custom_all_reduce x1: ")
 
 
 def _report(*findings: tuple[str, str, str, str]) -> dict:

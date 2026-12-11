@@ -4,16 +4,12 @@
 """Concrete ActionRunner implementations."""
 
 from ._proposal_identity import content_fingerprint, controls_of, is_executable, normalize_proposal
-from .baseline import baseline_executor
-from .explore import explore_executor
 from .report import report_executor
 from .session_breakdown import session_breakdown_executor
 
 __all__ = [
-    "baseline_executor",
     "content_fingerprint",
     "controls_of",
-    "explore_executor",
     "is_executable",
     "normalize_proposal",
     "report_executor",

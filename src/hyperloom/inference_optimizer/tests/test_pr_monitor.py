@@ -7,12 +7,6 @@ from __future__ import annotations
 
 import json
 
-from hyperloom.orchestrator.policy.gate import PR_MONITOR_TOOL_NAMES as _PR_MONITOR_TOOL_NAMES
-
-
-def test_pr_monitor_tool_names_count():
-    assert len(_PR_MONITOR_TOOL_NAMES) == 12
-
 
 def test_mcp_config_writes_pr_monitor_only(tmp_path):
     from hyperloom.agent_runtime.mcp_config import (

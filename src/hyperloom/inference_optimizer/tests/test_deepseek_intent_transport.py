@@ -22,10 +22,6 @@ from hyperloom_common.llm.deepseek_session import (
     normalize_run_result,
     usage_from_events,
 )
-from hyperloom.inference_optimizer.protocol.intent import IntentType, NoIntentEmitted
-from hyperloom.orchestrator.roles import deepseek as deepseek_module
-from hyperloom.orchestrator.roles.base import LLMCallFailed
-from hyperloom.orchestrator.roles.deepseek import DeepSeekBackend, decode_intent_envelope
 
 
 @pytest.fixture(autouse=True)
@@ -45,13 +41,6 @@ _KERNEL_REQUEST_PAYLOAD = {
 def _reply(intent_type: str, payload: dict[str, Any]) -> str:
     """Render the envelope the output contract asks the model for."""
     return json.dumps({"intents": [{"intent_type": intent_type, "payload": json.dumps(payload)}]})
-
-
-def _backend(tmp_path: Path) -> DeepSeekBackend:
-    return DeepSeekBackend(
-        model="deepseek-v4-flash",
-        cwd=tmp_path / "orchestration",
-    )
 
 
 def _stub_turn(
@@ -98,197 +87,13 @@ def _stub_turns(monkeypatch: pytest.MonkeyPatch, results: list[DeepSeekSessionRe
     return prompts
 
 
-async def test_a_rejected_envelope_is_corrected_in_the_same_conversation(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A schema-backed transport hands the validation error back to the model; this route must too."""
-    rejected = _reply("alert", {"severity": "info", "summary": "holding"})
-    corrected = _reply("alert", {"severity": "low", "summary": "holding"})
-    prompts = _stub_turns(
-        monkeypatch,
-        [DeepSeekSessionResult(text=rejected, session_id="s1"), DeepSeekSessionResult(text=corrected, session_id="s1")],
-    )
-
-    result = await _backend(tmp_path).run("status?")
-
-    assert [intent.type for intent in result.intents] == [IntentType.ALERT]
-    assert len(prompts) == 2
-    assert "severity must be one of" in prompts[1]
-
-
-async def test_a_correction_that_is_still_rejected_fails_the_call(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    prompts = _stub_turns(
-        monkeypatch,
-        [DeepSeekSessionResult(text="no envelope", session_id="s1"), DeepSeekSessionResult(text="still none")],
-    )
-
-    with pytest.raises(NoIntentEmitted, match="no JSON object"):
-        await _backend(tmp_path).run("status?")
-    assert len(prompts) == 2
-
-
 # The reply shapes a model can emit when nothing enforces a schema.
-
-
-async def test_a_bare_envelope_round_trips_through_the_backend(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The happy path: the model answered with exactly the object asked for."""
-    _stub_turn(
-        monkeypatch,
-        DeepSeekSessionResult(
-            text=_reply("request", _KERNEL_REQUEST_PAYLOAD),
-            usage={"input_tokens": 120, "output_tokens": 8},
-            session_id="session-1",
-        ),
-    )
-    result = await _backend(tmp_path).run("kernel k001 needs optimization")
-
-    assert len(result.intents) == 1
-    intent = result.intents[0]
-    assert intent.type is IntentType.REQUEST
-    assert intent.payload["target_agent"] == "kernel_agent"
-    assert result.metadata["input_tokens"] == 120
-    assert result.metadata["session_id"] == "session-1"
-
-
-async def test_an_envelope_inside_a_code_fence_is_still_read(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """No schema holds the reply, so the model may fence it as it would any JSON."""
-    fenced = "```json\n" + _reply("request", _KERNEL_REQUEST_PAYLOAD) + "\n```"
-    _stub_turn(monkeypatch, DeepSeekSessionResult(text=fenced))
-    result = await _backend(tmp_path).run("kernel k001 needs optimization")
-
-    assert [intent.type for intent in result.intents] == [IntentType.REQUEST]
-
-
-async def test_an_envelope_wrapped_in_prose_is_still_read(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Recovering the object beats discarding a turn whose content was fine."""
-    text = "Here is my decision:\n" + _reply("request", _KERNEL_REQUEST_PAYLOAD) + "\nLet me know if that works."
-    _stub_turn(monkeypatch, DeepSeekSessionResult(text=text))
-    result = await _backend(tmp_path).run("kernel k001 needs optimization")
-
-    assert [intent.type for intent in result.intents] == [IntentType.REQUEST]
-
-
-def test_braces_in_the_prose_before_the_envelope_do_not_hide_it() -> None:
-    """A live run lost most intents: prose like `delegate:{action_name}` was taken for the envelope."""
-    envelope = _reply("alert", {"severity": "high", "summary": "explore lane stalled"})
-    text = (
-        "The contract says delegate:{action_name} and request:{target_agent,kind}; "
-        "an escalation is warranted.\n\n" + envelope
-    )
-    decoded = decode_intent_envelope(text)
-    assert decoded["intents"][0]["intent_type"] == "alert"
-
-
-def test_a_json_object_in_the_prose_that_is_not_an_envelope_is_skipped() -> None:
-    """Quoting a payload shape in the reasoning must not stand in for the reply."""
-    text = 'An example payload is {"topic": "observation"}.\n' + _reply("send_message", {"topic": "heartbeat"})
-    decoded = decode_intent_envelope(text)
-    assert decoded["intents"][0]["payload"] == {"topic": "heartbeat"}
-
-
-def test_an_unserialized_payload_object_is_accepted() -> None:
-    """The contract asks for a serialized payload; an inlined object still decodes."""
-    envelope = decode_intent_envelope(json.dumps({"intents": [{"intent_type": "request", "payload": {"a": 1}}]}))
-    assert envelope["intents"][0]["payload"] == {"a": 1}
-
-
-@pytest.mark.parametrize(
-    ("reply", "named"),
-    [
-        # Prose-only is the failure this route is most exposed to; it must be named.
-        ("I think we should wait for the next profile.", "no JSON object"),
-        # An empty list would otherwise read as a successful tick that did nothing.
-        (json.dumps({"intents": []}), "empty 'intents' list"),
-        # Valid JSON is not yet an envelope.
-        (json.dumps({"decision": "wait"}), "no 'intents' list"),
-        # A payload that is neither JSON nor an object cannot be validated.
-        (json.dumps({"intents": [{"intent_type": "request", "payload": "not json"}]}), "not decodable JSON"),
-        (
-            json.dumps({"intents": [{"intent_type": "alert", "intent_payload": {"severity": "low"}}]}),
-            r"no 'payload' key \(keys: intent_payload, intent_type\)",
-        ),
-    ],
-)
-def test_a_reply_that_is_not_an_envelope_is_rejected_with_what_it_lacked(reply: str, named: str) -> None:
-    with pytest.raises(NoIntentEmitted, match=named):
-        decode_intent_envelope(reply)
 
 
 # What the harness is told, given it has no field for a system prompt.
 
 
-async def test_instructions_and_every_turn_carry_the_whole_envelope_contract(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The harness has no system-prompt field and no schema, so the wording is all that holds the model to the shape."""
-    captured = _stub_turn(monkeypatch, DeepSeekSessionResult(text=_reply("send_message", {"topic": "heartbeat"})))
-    await _backend(tmp_path).run("status?", system_prompt="You are the Coordinator.")
-
-    instructions = captured["instructions"]
-    legal = ", ".join(sorted(t.value for t in IntentType))
-    # Carried on the first message: the runtime mapping, the system prompt, the output format, the exact legal names
-    # (a live run emitted 'send_message:kernel'), and a payload written inline (a serialized one broke on 1 tick in 5).
-    assert deepseek_session.DEEPSEEK_RUNTIME_MAPPING.strip() in instructions
-    assert "You are the Coordinator." in instructions
-    assert "OUTPUT FORMAT" in instructions
-    assert f"`intent_type` MUST be exactly one of: {legal}." in instructions
-    assert "Do not serialize it into a string" in instructions
-    # Instructions ride the first message only and compaction folds it away, so each turn restates the contract.
-    prompt = captured["prompt"]
-    assert deepseek_module._ENVELOPE_REMINDER in prompt
-    assert '{"intents": [{"intent_type": "<type>", "payload": {<JSON object>}}]}' in prompt
-    assert "not a string" in prompt
-
-
-async def test_a_changed_system_prompt_reaches_the_next_round(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Instructions ride a conversation's first message, and every round opens a new conversation."""
-    captured = _stub_turn(monkeypatch, DeepSeekSessionResult(text=_reply("send_message", {"topic": "heartbeat"})))
-    backend = _backend(tmp_path)
-    await backend.run("status?", system_prompt="You are the Coordinator.")
-    assert "You are the Coordinator." in captured["instructions"]
-    await backend.run("status?", system_prompt="You are the Coordinator of a resumed session.")
-    assert "You are the Coordinator of a resumed session." in captured["instructions"]
-    assert captured["resets"] == 1
-
-
 # Failures the harness reports without failing the call.
-
-
-async def test_a_session_error_becomes_an_llm_call_failure(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The reactor distinguishes a transport failure from a model that said nothing."""
-    _stub_turn(monkeypatch, DeepSeekSessionError("runtime died"))
-    with pytest.raises(LLMCallFailed, match="runtime died"):
-        await _backend(tmp_path).run("status?")
-
-
-async def test_a_reported_turn_error_becomes_an_llm_call_failure(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The harness completes the run and reports the provider fault in the result."""
-    _stub_turn(monkeypatch, DeepSeekSessionResult(text="", error="upstream_error: gateway refused"))
-    with pytest.raises(LLMCallFailed, match="gateway refused"):
-        await _backend(tmp_path).run("status?")
 
 
 def test_a_spent_output_cap_is_surfaced_rather_than_read_as_silence() -> None:
@@ -450,46 +255,6 @@ def _recording_harness(monkeypatch: pytest.MonkeyPatch, **behaviour: Any) -> lis
 
 def _session(tmp_path: Path) -> DeepSeekSession:
     return DeepSeekSession(cwd=tmp_path, model="deepseek-v4-flash")
-
-
-async def test_every_round_opens_a_fresh_conversation_on_the_same_runtime(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Each round's prompt carries the whole run state, so carrying the history only grows every request.
-
-    The harness resends the full conversation on every model step and compacts
-    only near the model's window, so a conversation held for a whole run grew
-    each round to hundreds of thousands of tokens. A correction is still asked
-    in the round's own conversation, because it refers to the reply just given.
-    """
-    _pin_gateway(monkeypatch)
-    sessions: list[str] = []
-    bodies: list[str] = []
-    replies = iter(
-        ["no envelope", _reply("send_message", {"topic": "heartbeat"})]
-        + [_reply("send_message", {"topic": "heartbeat"})]
-    )
-
-    def _run(self: Any, body: str, *, session_id: str) -> Any:
-        sessions.append(session_id)
-        bodies.append(body)
-        return SimpleNamespace(
-            final_response=next(replies), finish_reason="completed", events=[], session_id=session_id
-        )
-
-    instances = _recording_harness(monkeypatch, run=_run)
-    backend = _backend(tmp_path)
-
-    await backend.run("round 1", system_prompt="You are the Coordinator.")
-    await backend.run("round 2", system_prompt="You are the Coordinator.")
-    await backend.aclose()
-
-    assert len(instances) == 1
-    assert sessions[0] == sessions[1]
-    assert sessions[2] != sessions[0]
-    assert "You are the Coordinator." in bodies[0]
-    assert "You are the Coordinator." in bodies[2]
 
 
 async def test_a_timed_out_turn_is_stopped_and_the_next_one_runs_on_a_fresh_runtime(
@@ -658,28 +423,6 @@ def test_the_context_peak_is_the_largest_single_step_request() -> None:
     usage = usage_from_events(events)
     assert usage["context_tokens_peak"] == 1050
     assert usage["input_tokens"] == 150
-
-
-async def test_the_reported_context_peak_reaches_the_checkpoint_policy(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    usage = {"input_tokens": 150, "cache_read_input_tokens": 1900, "context_tokens_peak": 1050}
-    _stub_turn(monkeypatch, DeepSeekSessionResult(text=_reply("send_message", {"topic": "x"}), usage=usage))
-    result = await _backend(tmp_path).run("status?")
-
-    assert result.metadata["context_tokens_peak"] == 1050
-
-
-async def test_the_turn_row_carries_the_cache_writes_the_harness_reported(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    usage = {"input_tokens": 6, "cache_read_input_tokens": 16506, "cache_creation_input_tokens": 11141}
-    _stub_turn(monkeypatch, DeepSeekSessionResult(text=_reply("send_message", {"topic": "x"}), usage=usage))
-    result = await _backend(tmp_path).run("status?")
-
-    assert result.metadata["cache_creation_input_tokens"] == 11141
 
 
 def test_a_turn_reporting_no_usage_reports_no_fields() -> None:

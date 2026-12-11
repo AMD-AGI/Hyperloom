@@ -7,20 +7,13 @@ is a class of its own whose failure says which timeout ran out, and a roofline t
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 from hyperloom.common.bringup import LadderStage
 from hyperloom.rounds.failed_step import failed_step_error_class
 from hyperloom.rounds.grid.grid_base import failed_step_class
-from hyperloom.orchestrator.actions.executors.benchmark_run.launch import _suite_round_failure
 from hyperloom.bringup import observe_bringup
-from hyperloom.orchestrator.state.analysis_failures import (
-    RECIPE_PARAM,
-    remember_roofline_failure,
-    repeated_roofline_failure,
-)
 from hyperloom.rounds.failure_evidence import (
     ENGINE_EXECUTE_TIMEOUT,
     SERVER_DIED,
@@ -115,30 +108,6 @@ def test_the_boot_observation_places_a_death_after_ready_above_it(log_text, serv
     assert (observation.stage_failed > LadderStage.HTTP_READY) == served
 
 
-def _round_failure(tmp_path: Path, stop: Stop) -> dict:
-    round_ = SimpleNamespace(output_dir=tmp_path / "round", capture_meta={})
-    finished = SimpleNamespace(returncode=1, workspace=tmp_path / "run", runtime_sec=1.0, boot_observation_ref="")
-    measurement = {"failed_step": stop.step.value, "failure_detail": stop.detail, "run_status": "failed"}
-    return _suite_round_failure(round_, finished, measurement, [])
-
-
-def test_a_rounds_execute_timeout_names_the_timeout_that_ran_out_beside_the_death(tmp_path):
-    result = _round_failure(tmp_path, _server_stop(tmp_path, _READY_THEN_RPC_TIMEOUT))
-
-    assert result["error_class"] == ENGINE_EXECUTE_TIMEOUT
-    assert "RPC call to sample_tokens timed out" in result["error"]
-    assert "VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS" in result["error"]
-
-
-@pytest.mark.parametrize("log_text", [_READY_THEN_ENGINE_DEATH, _NEVER_READY], ids=["ready-then-death", "never-ready"])
-def test_any_other_server_death_keeps_its_own_excerpt_without_the_timeout_hint(tmp_path, log_text):
-    stop = _server_stop(tmp_path, log_text)
-    result = _round_failure(tmp_path, stop)
-
-    assert result["error"] == stop.detail
-    assert "VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS" not in result["error"]
-
-
 @pytest.mark.parametrize(
     ("error_class", "log_text", "root_cause"),
     [
@@ -159,20 +128,3 @@ def _failed_roofline(profile_error_class: str) -> dict:
         "error": "the profile's server died",
         "sub_result": {"status": "failed", "error_class": profile_error_class, "error": "the profile's server died"},
     }
-
-
-def test_a_roofline_whose_profile_hit_the_execute_timeout_is_not_re_run_on_its_recipe():
-    state = SimpleNamespace(analysis_failures={})
-
-    failure = remember_roofline_failure(state, {RECIPE_PARAM: "recipe-3"}, _failed_roofline(ENGINE_EXECUTE_TIMEOUT))
-
-    assert failure == ENGINE_EXECUTE_TIMEOUT
-    assert repeated_roofline_failure(state, "recipe-3")["failure"] == ENGINE_EXECUTE_TIMEOUT
-    assert repeated_roofline_failure(state, "recipe-4") is None
-
-
-def test_a_roofline_whose_profile_server_died_otherwise_may_run_again():
-    state = SimpleNamespace(analysis_failures={})
-
-    assert remember_roofline_failure(state, {RECIPE_PARAM: "recipe-3"}, _failed_roofline(SERVER_DIED)) == ""
-    assert repeated_roofline_failure(state, "recipe-3") is None

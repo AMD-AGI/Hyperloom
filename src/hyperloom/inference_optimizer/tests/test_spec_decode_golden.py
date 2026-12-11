@@ -11,7 +11,6 @@ under its own reason beside a context-copying one.
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -20,11 +19,9 @@ import pytest
 from inference_suite import GoldenLookupError, SourceGolden
 from inference_suite.contracts.base_launch import GoldenCurve
 
-from hyperloom.inference_optimizer.tests.test_explore_executor import _noop_filter_kwargs
 from hyperloom.orchestrator.state import golden_lookup
 from hyperloom.orchestrator.state.golden_lookup import session_golden_lookup
 from hyperloom.launch.tests._session_base import freeze_session_base
-from hyperloom.rounds.grid.grid_runner import GridVariant
 from hyperloom.rounds.spec_decode_context_copy import CONTEXT_COPY_REFUSAL
 from hyperloom.rounds.spec_decode_pin import (
     declared_acceptance_reason,
@@ -35,10 +32,6 @@ from hyperloom.rounds.spec_decode_golden import (
     GoldenLookup,
     golden_acceptance_refusal,
     synthetic_draft_refusal,
-)
-from hyperloom.orchestrator.actions.executors.explore_prefilter.launch_filters import (
-    filter_synthetic_drafts,
-    launch_forces_acceptance,
 )
 
 _CURVE = GoldenCurve(
@@ -264,82 +257,3 @@ def test_a_session_looks_a_draft_up_for_the_model_of_its_frozen_base(tmp_path: P
 
     assert lookup.framework == "sglang"
     assert asked == [(tmp_path / "tools", "sglang", "org/model", ("--speculative-config", "{}"))]
-
-
-# --------------------------------------------------------------------------
-# explore
-# --------------------------------------------------------------------------
-def test_explore_drops_each_variant_under_its_own_reason_and_keeps_the_forced_draft(tmp_path: Path) -> None:
-    recipe = _noop_filter_kwargs(tmp_path)["recipe"]
-    grid = [
-        GridVariant("real", extra_server_args=_SGLANG),
-        GridVariant("forced", extra_server_args=_SGLANG, extra_envs=_SGLANG_FORCED),
-        GridVariant("copying", extra_server_args="--speculative-algorithm NGRAM"),
-        GridVariant("lever", extra_server_args="--max-running-requests 64"),
-    ]
-
-    kept, dropped = filter_synthetic_drafts(grid, recipe=recipe, lookup=GoldenLookup("sglang", _Lookup()))
-
-    assert [gv.name for gv in kept] == ["forced", "lever"]
-    assert {name: reason for name, reason, _ in dropped} == {
-        "real": GOLDEN_ACCEPTANCE_REFUSAL,
-        "copying": CONTEXT_COPY_REFUSAL,
-    }
-    assert "SGLANG_SIMULATE_ACC_LEN=2.32" in {name: detail for name, _, detail in dropped}["real"]
-
-
-@pytest.mark.parametrize(
-    ("variant", "forces"),
-    [
-        pytest.param(GridVariant("forced", extra_server_args=_SGLANG, extra_envs=_SGLANG_FORCED), True, id="forced"),
-        pytest.param(GridVariant("real", extra_server_args=_SGLANG), False, id="real-draft"),
-        pytest.param(GridVariant("lever", extra_server_args="--max-running-requests 64"), False, id="no-draft"),
-    ],
-)
-def test_explore_knows_which_launch_would_eval_under_a_forced_acceptance(tmp_path: Path, variant, forces) -> None:
-    recipe = _noop_filter_kwargs(tmp_path)["recipe"]
-
-    assert launch_forces_acceptance(recipe, variant) is forces
-
-
-def test_a_stack_revalidation_is_never_refused_and_a_forcing_it_replays_has_its_eval_run_on_its_own(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from hyperloom.orchestrator.actions.executors import explore
-
-    recipe = _noop_filter_kwargs(tmp_path)["recipe"]
-    rnd = explore._ExploreRound.__new__(explore._ExploreRound)
-    rnd.synthetic, rnd.params, rnd.forcing, rnd.skipped = True, {"source": explore.STACK_REVALIDATE_SOURCE}, set(), []
-    rnd._recipe = lambda: recipe
-    monkeypatch.setattr(explore, "session_golden_lookup", lambda *_: pytest.fail("a revalidation is never looked up"))
-    forced = GridVariant("forced", extra_server_args=_SGLANG, extra_envs=_SGLANG_FORCED)
-    real = GridVariant("real", extra_server_args=_SGLANG)
-
-    assert not asyncio.run(rnd._refuses_synthetic_draft(forced))
-    assert not asyncio.run(rnd._refuses_synthetic_draft(real))
-    assert rnd.forcing == {"forced"} and rnd.skipped == []
-
-
-def test_a_prompt_dataset_session_refuses_only_a_copying_draft_and_still_notes_a_forcing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from types import SimpleNamespace
-
-    from hyperloom.orchestrator.actions.executors import explore
-
-    recipe = _noop_filter_kwargs(tmp_path)["recipe"]
-    rnd = explore._ExploreRound.__new__(explore._ExploreRound)
-    rnd.synthetic, rnd.params, rnd.forcing, rnd.skipped = True, {}, set(), []
-    rnd.ss = SimpleNamespace(prompt_dataset="/data/prompts.jsonl")
-    rnd._recipe = lambda: recipe
-    monkeypatch.setattr(explore, "session_golden_lookup", lambda *_: pytest.fail("a dataset session is not looked up"))
-
-    assert not asyncio.run(rnd._refuses_synthetic_draft(GridVariant("real", extra_server_args=_SGLANG)))
-    assert not asyncio.run(
-        rnd._refuses_synthetic_draft(GridVariant("forced", extra_server_args=_SGLANG, extra_envs=_SGLANG_FORCED))
-    )
-    assert asyncio.run(
-        rnd._refuses_synthetic_draft(GridVariant("copying", extra_server_args="--speculative-algorithm NGRAM"))
-    )
-    assert rnd.forcing == {"forced"}
-    assert [(row["name"], row["reason"]) for row in rnd.skipped] == [("copying", CONTEXT_COPY_REFUSAL)]

@@ -8,15 +8,8 @@ lane ceilings and path allowlists.
 from __future__ import annotations
 
 import subprocess
-from pathlib import Path
 
 from hyperloom_common.visible_devices import detect_gpu_count
-from hyperloom.orchestrator.policy import gate as pol
-from hyperloom.orchestrator.policy.gate import (
-    PolicyGate,
-    research_lane_ceiling,
-)
-from hyperloom.orchestrator.policy.projection import gpu_specialist_ceiling
 
 
 # -- detect_gpu_count ------------------------------------------------------
@@ -57,37 +50,3 @@ def test_detect_gpu_count_rocm_smi_missing(monkeypatch) -> None:
 
     monkeypatch.setattr(subprocess, "run", _boom)
     assert detect_gpu_count() == 0
-
-
-# -- research_lane_ceiling / gpu_specialist_ceiling -----------------------
-def test_research_lane_ceiling(monkeypatch) -> None:
-    monkeypatch.setattr(pol, "detect_gpu_count", lambda: 4)
-    assert research_lane_ceiling() == 8
-    monkeypatch.setattr(pol, "detect_gpu_count", lambda: 0)
-    assert research_lane_ceiling() == pol.RESEARCH_LANE_CEILING_FALLBACK
-
-
-def test_gpu_specialist_ceiling_shared_state() -> None:
-    class _SS:
-        gpu_specialist_capacity = 3
-
-    assert gpu_specialist_ceiling(_SS()) == 3
-
-
-def test_gpu_specialist_ceiling_shared_state_invalid() -> None:
-    class _SS:
-        gpu_specialist_capacity = "bad"
-
-    assert gpu_specialist_ceiling(_SS()) == 0
-
-
-# -- PolicyGate path helpers ----------------------------------------------
-def _gate(session_dir: Path | None = None) -> PolicyGate:
-    return PolicyGate(session_dir=session_dir)
-
-
-def test_path_under_session_inside_and_escape(tmp_path: Path) -> None:
-    g = _gate(tmp_path)
-    assert g._path_under_session(str(tmp_path / "a" / "b.txt")) is True
-    assert g._path_under_session(str(tmp_path)) is True
-    assert g._path_under_session("/etc/passwd") is False

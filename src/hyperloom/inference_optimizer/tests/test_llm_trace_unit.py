@@ -137,12 +137,3 @@ def test_append_llm_call_rejects_unknown_status(tmp_path: Path):
     record.status = "partially_ok"
     with pytest.raises(llm_trace.LLMTraceRowError):
         llm_trace.append_llm_call(session_dir=tmp_path, record=record)
-
-
-def test_llm_call_failed_is_a_backend_error(tmp_path: Path):
-    """The marker must stay catchable as ``BackendError``."""
-    from hyperloom.orchestrator.roles.base import BackendError, LLMCallFailed
-
-    assert issubclass(LLMCallFailed, BackendError)
-    with pytest.raises(BackendError):
-        raise LLMCallFailed("gateway 400")

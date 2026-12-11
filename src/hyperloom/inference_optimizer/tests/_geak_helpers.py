@@ -8,9 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
 
-from hyperloom.orchestrator.phases.kernel import KernelPhase
 from inference_suite.contracts import RunLayout
 from inference_suite.contracts.launch import Launch
 from inference_suite.tests.test_compose import _launch
@@ -30,20 +28,6 @@ def replay_env_spec(run_dir: Path, launch: Launch | None = None) -> dict[str, st
     RunLayout(run_dir).root.mkdir(parents=True, exist_ok=True)
     RunLayout(run_dir).launch.write_text(json.dumps(launch.to_document()), encoding="utf-8")
     return {"launch_json": str(RunLayout(run_dir).launch)}
-
-
-def stop_geak_before_launch(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Leave GEAK no run budget, so the phase returns once the handoff is written."""
-    monkeypatch.setattr(KernelPhase, "_geak_timeouts", lambda _self: (0, 0, True))
-
-
-def forbid_geak_launch(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fail the test if the phase gets past its recovery short-circuit to the runner launch."""
-
-    def _launch_reached(_self: KernelPhase) -> tuple[int, int, bool]:
-        raise AssertionError("GEAK runner launch reached")
-
-    monkeypatch.setattr(KernelPhase, "_geak_timeouts", _launch_reached)
 
 
 def resume_pending(state) -> bool:

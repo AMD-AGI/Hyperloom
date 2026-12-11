@@ -54,34 +54,12 @@ def foreign_repo(tmp_path, monkeypatch):
     return repo
 
 
-def test_patch_snapshot_base_comes_from_head_not_the_dirty_worktree(foreign_repo, tmp_path):
-    """The on-disk fallback exists for non-git frameworks, not for a refusal."""
-    from hyperloom.orchestrator.actions.executors import _kernel_agent_tool
-
-    (foreign_repo / "kern.py").write_text(_DIRTY, encoding="utf-8")
-    patch = tmp_path / "fusion.patch"
-    patch.write_text(_PATCH, encoding="utf-8")
-
-    snap = _kernel_agent_tool.materialize_unified_patch_snapshot(
-        patch_path=patch,
-        repo_root=foreign_repo,
-        snapshot_dir=tmp_path / "snap",
-    )
-
-    from pathlib import Path
-
-    # Snapshot mode carries final bytes, so success itself is the evidence: the patch only applies against the
-    # committed base, never the dirty one.
-    assert (Path(snap) / "kern.py").read_text(encoding="utf-8") == "patched\n"
-
-
 # Verbs git refuses on a foreign-owned checkout, measured rather than assumed.
 _BLOCKED_VERBS = ("rev-parse", "status", "tag", "show", "clean", "ls-files", "checkout", "reset")
 
 _GUARDED_MODULES = (
     "orchestrator/actions/executors/_kernel_agent_tool.py",
     "build_runtime/targeted_build.py",
-    "orchestrator/actions/executors/benchmark_run/warm_patches.py",
 )
 
 

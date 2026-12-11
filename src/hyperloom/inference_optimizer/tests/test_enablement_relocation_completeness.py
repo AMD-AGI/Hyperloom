@@ -135,44 +135,6 @@ def test_no_stray_pre_relocation_module_paths() -> None:
     assert not stray, "references to moved modules:\n  " + "\n  ".join(stray[:40])
 
 
-@pytest.mark.parametrize(
-    "line",
-    [
-        "from hyperloom.orchestrator.phases import _enablement_artifacts as art",
-        "from ..phases import _enablement_artifacts",
-        "from hyperloom.orchestrator.framework import targeted_build",
-        "from ..framework import adapters",
-        "from hyperloom.agents.framework import enablement",
-        "from hyperloom.agents.framework import enablement_ops",
-        "from ..phases import machine_state, _enablement_artifacts",
-    ],
-)
-def test_the_pattern_sees_a_module_imported_from_its_package(line: str) -> None:
-    """``from <package> import <module>`` is the form the sweep used to miss.
-
-    Every other alternative anchors on ``package.module`` or ``package/module``,
-    which this spelling never writes. The sweep stayed green over two live
-    examples -- one raised ImportError in a single test, the other broke
-    collection in 53 files -- so the cases are pinned here rather than left to
-    the next relocation to rediscover.
-    """
-    assert _OLD_PATH_PATTERN.search(line), f"the sweep would not see: {line}"
-
-
-@pytest.mark.parametrize(
-    "line",
-    [
-        "from hyperloom.build_runtime import targeted_build",
-        "from hyperloom.orchestrator.framework import paths as fp",
-        "from hyperloom.orchestrator.framework.artifacts import candidate_key",
-        "from hyperloom.orchestrator.enablement import artifacts as art",
-    ],
-)
-def test_the_pattern_leaves_the_surviving_spellings_alone(line: str) -> None:
-    """The new alternatives must not condemn the paths the move kept."""
-    assert not _OLD_PATH_PATTERN.search(line), f"false positive on: {line}"
-
-
 def test_no_agents_framework_imports_orchestrator() -> None:
     """``agents/framework`` importing ``orchestrator`` inverts the layering."""
     root = _repo_root()
@@ -181,35 +143,3 @@ def test_no_agents_framework_imports_orchestrator() -> None:
 
     stray = [f"{rel}:{lineno}: {line}" for rel, lineno, line in _agents_fw_orchestrator_imports(root)]
     assert not stray, "move the shared code to hyperloom.common instead:\n  " + "\n  ".join(stray[:40])
-
-
-def test_relocated_modules_are_importable() -> None:
-    """The move targets are dotted strings in registries; only an import proves them."""
-    import importlib
-
-    for module in (
-        "hyperloom.common.failure_signature",
-        "hyperloom.bringup.mandate",
-        "hyperloom.orchestrator.enablement.artifacts",
-        "hyperloom.build_runtime.adapters",
-        "hyperloom.build_runtime.stack_actions",
-        "hyperloom.build_runtime.build_actions",
-        "hyperloom.build_runtime.build_utils",
-        "hyperloom.build_runtime.targeted_build",
-    ):
-        importlib.import_module(module)
-
-
-def test_targeted_build_spawn_path_matches_the_module() -> None:
-    """``_driver_command`` spawns ``python -m``; a stale path fails only at build time."""
-    import tempfile
-
-    from hyperloom.build_runtime import targeted_build
-    from hyperloom.build_runtime.build_actions import TargetedBuildAction
-    from hyperloom.orchestrator.loop.build_lifecycle import _driver_command
-
-    action = TargetedBuildAction(framework="vllm", component="aiter", capability="c")
-    with tempfile.TemporaryDirectory() as tmp:
-        argv = _driver_command(action, tmp)
-    assert argv[1] == "-m"
-    assert argv[2] == targeted_build.__name__

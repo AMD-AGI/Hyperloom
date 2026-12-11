@@ -369,8 +369,6 @@ omit = [
     # Operator CLIs, not library code.
     "src/hyperloom/host_setup/check.py",
     # Subprocess-heavy benchmark drivers.
-    "src/hyperloom/orchestrator/actions/executors/profile.py",
-    "src/hyperloom/orchestrator/actions/executors/baseline.py",
     "src/hyperloom/orchestrator/actions/executors/benchmark_run/*",
     # --- kernelforge (ported verbatim from KernelForge's own omit list) ---
     "*/test_*.py",
@@ -620,11 +618,8 @@ ignorelist = ["aiter"]
 "**/tests/**/*.py" = ["F811", "E402", "F841", "C408", "A002", "A006"]
 # Modules whose imports sit below the module-level constants / helpers they
 # close over (cycle-safe or lazy ordering).
-"src/hyperloom/orchestrator/loop/coordinator.py" = ["E402"]
 "src/hyperloom/orchestrator/state/shared_state.py" = ["E402"]
-"src/hyperloom/orchestrator/specialists/runner.py" = ["E402"]
 "src/hyperloom/roofline/roofline_ceiling.py" = ["E402"]
-"src/hyperloom/orchestrator/prompts/specialist_prompt_builder.py" = ["E402"]
 # The import sits under the comment block explaining why the attribute name is
 # shared with kernelforge.agent_backends rather than redeclared here.
 "src/kernelforge/workflows/forge_fusion/llm_failure.py" = ["E402"]

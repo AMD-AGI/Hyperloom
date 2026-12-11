@@ -209,14 +209,10 @@ SCRIPTABLE_ARGS = [
 
 #: Main-flow runtime packages the scheduler must not load; it shares no process state with the main flow.
 MAIN_FLOW_RUNTIME = (
-    "hyperloom.orchestrator.loop",
-    "hyperloom.orchestrator.phases",
     "hyperloom.orchestrator.state",
     "hyperloom.orchestrator.bus",
     "hyperloom.orchestrator.actions.executors",
     "hyperloom.orchestrator.specialists.subprocess_",
-    "hyperloom.orchestrator.specialists.runner",
-    "hyperloom.orchestrator.kernel.patch_conflict_merge",
 )
 #: The round library is main-flow runtime too, but for the module that says why a round is stopped and the server-log
 #: readers a specialist prompt takes its rule names from; none of them holds process state.

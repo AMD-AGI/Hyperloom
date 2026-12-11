@@ -5,14 +5,10 @@
 
 from __future__ import annotations
 
-import dataclasses
-import types
-from pathlib import Path
 
 import pytest
 import yaml
 
-from hyperloom.orchestrator.actions.executors import integrate_patch as ip
 from hyperloom.rounds.grid.grid_runner import GridVariant, build_variant_yaml, GridRecipe
 from hyperloom.rounds.runtime_environment import apply_runtime_override
 from hyperloom.build_runtime.stack_actions import (
@@ -20,8 +16,6 @@ from hyperloom.build_runtime.stack_actions import (
     FrameworkRuntime,
     ProvisionResult,
 )
-from hyperloom.orchestrator.state._shared_state.enablement_round import EnablementRound
-from hyperloom.orchestrator.enablement.lane import EnablementLane
 
 
 def _params(**extra) -> dict:
@@ -30,21 +24,6 @@ def _params(**extra) -> dict:
 
 
 _REQUEST = {"packages": ["transformers==4.57.1"], "capability": "deepseek_v4"}
-
-
-def _attempt(task_id: str = "t-1", *, kept: dict | None = None, request: dict | None = None):
-    """An attempt whose shared state carries the round the executor derives from.
-
-    ``request`` is the ``needs_runtime`` the specialist emitted, nested the way a done payload may carry it.
-    """
-    attempt = ip.IntegrateAttempt(task_id=task_id)
-    attempt.done_payload = {"payload": {"needs_runtime": request}} if request else {}
-    attempt.shared_state = types.SimpleNamespace(
-        framework="vllm",
-        gpu_type="mi355x",
-        enablement=EnablementRound(kept_stack_action=dict(kept) if kept else {}),
-    )
-    return attempt
 
 
 def _candidate(framework: str = "vllm") -> dict:
@@ -87,11 +66,6 @@ def _ok_result(venv_root: str) -> ProvisionResult:
     )
 
 
-@pytest.fixture()
-def _executor(tmp_path):
-    return ip.IntegratePatchExecutor(session_dir=tmp_path / "session")
-
-
 @pytest.fixture(autouse=True)
 def _neutralize_disk_preflight(monkeypatch):
     """Stop the real disk_preflight from leaking the runner's free-space into these tests."""
@@ -123,220 +97,10 @@ def _forbid_the_adapter(monkeypatch) -> None:
     monkeypatch.setattr("hyperloom.build_runtime.adapters.get_adapter", _forbidden)
 
 
-@pytest.mark.parametrize(
-    "params",
-    [
-        pytest.param({}, id="not_an_enablement_round"),
-        pytest.param(_params(enablement_launch_only=True), id="launch_only_bench"),
-    ],
-)
-async def test_rounds_that_acquire_nothing_are_a_noop(_executor, monkeypatch, params):
-    """Not even a kept runtime is re-provisioned outside an acquiring enablement round."""
-    _forbid_the_adapter(monkeypatch)
-    attempt = _attempt(kept=_candidate())
-    assert await _executor._stage_provision_attempt_runtime(attempt, params, "t-1") is None
-    assert attempt.provision_result is None
-
-
-@pytest.mark.parametrize(
-    "request_",
-    [
-        pytest.param(None, id="no_request"),
-        pytest.param({"reason": "a newer sglang"}, id="request_naming_nothing"),
-    ],
-)
-async def test_without_a_kept_runtime_a_round_that_requests_none_acquires_nothing(_executor, monkeypatch, request_):
-    """A code gap alone does not pick a runtime; only the specialist's request does."""
-    _forbid_the_adapter(monkeypatch)
-    attempt = _attempt(request=request_)
-    assert await _executor._stage_provision_attempt_runtime(attempt, _params(), "t-1") is None
-    assert attempt.provision_result is None
-
-
-async def test_the_requested_runtime_is_what_the_adapter_builds(_executor, monkeypatch):
-    """The specialist's request alone selects the runtime."""
-    seen: dict = {}
-
-    class _Recorder(_FakeAdapter):
-        def build_stack_action(self, request):
-            seen["request"] = request
-            return EnablementStackAction.from_state(_candidate())
-
-    adapter = _Recorder(_ok_result(str(_executor.session_dir / "v")))
-    monkeypatch.setattr("hyperloom.build_runtime.adapters.get_adapter", lambda _fw: adapter)
-    attempt = _attempt(request=_REQUEST)
-    assert await _executor._stage_provision_attempt_runtime(attempt, _params(), "t-1") is None
-    assert seen["request"].packages == ("transformers==4.57.1",)
-    assert seen["request"].capability == "deepseek_v4"
-    assert attempt.stack_action is not None
-
-
-async def test_kept_action_is_reprovisioned_instead_of_a_fresh_candidate(_executor, monkeypatch):
-    """Serial stacking reuses the runtime the last KEEP promoted; a new request does not replace it."""
-
-    class _NoBuild(_FakeAdapter):
-        def build_stack_action(self, request):
-            pytest.fail("a round with a kept stack action must not build a fresh candidate")
-
-    adapter = _NoBuild(_ok_result(str(_executor.session_dir / "v")))
-    monkeypatch.setattr("hyperloom.build_runtime.adapters.get_adapter", lambda _fw: adapter)
-    kept = _candidate()
-    attempt = _attempt(kept=kept, request=_REQUEST)
-    assert await _executor._stage_provision_attempt_runtime(attempt, _params(), "t-1") is None
-    assert adapter.provision_calls == 1
-    assert attempt.provision_result is not None
-    assert attempt.stack_action is not None
-    assert attempt.stack_action.capability == EnablementStackAction.from_state(kept).capability
-
-
 # provision ok / fail
 
 
-@pytest.mark.asyncio
-async def test_provision_runs_off_the_event_loop_thread(_executor, monkeypatch):
-    """Adapter provision (venv/pip, 1800s) must not occupy the event-loop thread."""
-    import threading
-
-    seen: dict[str, int] = {}
-    loop_ident = threading.get_ident()
-    venv = str(_executor.session_dir / "enablement" / "stacks" / "vllm" / "t-1" / "venv")
-    adapter = _FakeAdapter(_ok_result(venv))
-    orig = adapter.provision
-
-    def _spy_provision(action, attempt_dir):
-        seen["ident"] = threading.get_ident()
-        return orig(action, attempt_dir)
-
-    adapter.provision = _spy_provision
-    monkeypatch.setattr("hyperloom.build_runtime.adapters.get_adapter", lambda _fw: adapter)
-    attempt = _attempt(kept=_candidate())
-    out = await _executor._stage_provision_attempt_runtime(attempt, _params(), "t-1")
-    assert out is None
-    assert "ident" in seen
-    assert seen["ident"] != loop_ident
-
-
-async def test_provision_fail_returns_reverted_and_gcs_the_venv_but_keeps_its_log(_executor, monkeypatch):
-    adapter = _FakeAdapter(ProvisionResult(ok=False, error="pip failed"))
-    monkeypatch.setattr("hyperloom.build_runtime.adapters.get_adapter", lambda _fw: adapter)
-    attempt = _attempt(kept=_candidate())
-    out = await _executor._stage_provision_attempt_runtime(attempt, _params(), "t-1")
-    assert out is not None
-    assert out["status"] == "reverted"
-    assert out["error_class"] == "provision_failed"
-    assert out["enablement"] is True
-    attempt = _executor.session_dir / "enablement" / "stacks" / "vllm" / "t-1"
-    assert not (attempt / "venv").exists()
-    assert (attempt / "provision.log").read_text(encoding="utf-8").startswith("$ pip install")
-
-
-async def test_a_provision_fault_no_result_describes_is_raised_with_the_venv_gone(_executor, monkeypatch):
-    class _Faulty(_FakeAdapter):
-        def provision(self, action, attempt_dir):
-            super().provision(action, attempt_dir)
-            raise ValueError("unreadable probe output")
-
-    adapter = _Faulty(ProvisionResult(ok=False))
-    monkeypatch.setattr("hyperloom.build_runtime.adapters.get_adapter", lambda _fw: adapter)
-    attempt = _attempt(kept=_candidate())
-    with pytest.raises(ValueError, match="unreadable probe output"):
-        await _executor._stage_provision_attempt_runtime(attempt, _params(), "t-1")
-    assert attempt.provision_result is None
-    attempt_dir = _executor.session_dir / "enablement" / "stacks" / "vllm" / "t-1"
-    assert [child.name for child in attempt_dir.iterdir()] == ["provision.log"]
-
-
-async def test_disk_preflight_failure_returns_reverted(_executor, monkeypatch):
-    import hyperloom.agents.framework.isolation as iso
-
-    def _boom(*_a, **_k):
-        raise iso.DiskPreflightError("no space")
-
-    monkeypatch.setattr(iso, "disk_preflight", _boom)
-    called = {"n": 0}
-    monkeypatch.setattr(
-        "hyperloom.build_runtime.adapters.get_adapter",
-        lambda _fw: called.__setitem__("n", called["n"] + 1),
-    )
-    attempt = _attempt(kept=_candidate())
-    out = await _executor._stage_provision_attempt_runtime(attempt, _params(), "t-1")
-    assert out is not None
-    assert out["error_class"] == "disk_preflight_failed"
-    assert called["n"] == 0  # never reached the adapter
-
-
 # apply stage: an acquired runtime is itself the round's change
-
-
-def _apply_ready(executor, task_id: str = "t-1", *, kept: dict | None = None, request: dict | None = None):
-    """An attempt the apply stage can run against, carrying no deliverable."""
-    attempt = _attempt(task_id, kept=kept, request=request)
-    attempt.specialist_task_id = "t-spec-1"
-    attempt.specialist_workspace = executor.session_dir / "ws"
-    attempt.specialist_workspace.mkdir(parents=True, exist_ok=True)
-    attempt.shared_state.save = lambda *_a, **_k: None
-    return attempt
-
-
-async def test_a_runtime_only_round_reaches_the_bench(_executor, monkeypatch):
-    """Rung 3's whole deliverable is the runtime; benching it is how the round is judged."""
-    venv = str(_executor.session_dir / "enablement" / "stacks" / "vllm" / "t-1" / "venv")
-    adapter = _FakeAdapter(_ok_result(venv))
-    monkeypatch.setattr("hyperloom.build_runtime.adapters.get_adapter", lambda _fw: adapter)
-    attempt = _apply_ready(_executor, request=_REQUEST)
-    assert await _executor._stage_provision_attempt_runtime(attempt, _params(), "t-1") is None
-    assert attempt.attempt_venv_root == venv
-
-    assert await _executor._stage_apply(attempt, _params(), {}) is None
-    # The sentinel carries the runtime the launch has to boot into.
-    assert attempt.pending["attempt_venv_root"] == venv
-
-
-async def test_patches_apply_to_the_tree_the_runtime_imports(_executor, monkeypatch, tmp_path):
-    """A patch to the shared framework tree is invisible to a server booting the attempt runtime."""
-    runtime_tree = tmp_path / "attempt-src"
-    runtime_tree.mkdir()
-    shared_tree = tmp_path / "shared-framework"
-    shared_tree.mkdir()
-    venv = str(_executor.session_dir / "enablement" / "stacks" / "vllm" / "t-1" / "venv")
-    result = ProvisionResult(
-        ok=True,
-        runtime=FrameworkRuntime(
-            bin_path=f"{venv}/bin",
-            python_path=f"{venv}/bin/python",
-            venv_root=venv,
-            source_root=str(runtime_tree),
-        ),
-    )
-    monkeypatch.setattr("hyperloom.build_runtime.adapters.get_adapter", lambda _fw: _FakeAdapter(result))
-    attempt = _apply_ready(_executor, request=_REQUEST)
-    params = _params(framework_source_root=str(shared_tree))
-    assert await _executor._stage_provision_attempt_runtime(attempt, params, "t-1") is None
-
-    assert await _executor._stage_apply(attempt, params, {}) is None
-    assert attempt.pending["framework_source_root"] == str(runtime_tree)
-
-
-async def test_a_round_that_acquired_nothing_is_still_no_patches(_executor):
-    """No runtime and no deliverable leaves nothing for the bench to measure."""
-    attempt = _apply_ready(_executor)
-    out = await _executor._stage_apply(attempt, _params(), {})
-    assert out is not None
-    assert out["status"] == "no_patches"
-
-
-async def test_the_kept_runtime_alone_is_still_no_patches(_executor, monkeypatch):
-    """The last KEEP already graded the kept stack; booting it again with nothing added re-observes its wall."""
-    venv = str(_executor.session_dir / "enablement" / "stacks" / "vllm" / "t-1" / "venv")
-    adapter = _FakeAdapter(_ok_result(venv))
-    monkeypatch.setattr("hyperloom.build_runtime.adapters.get_adapter", lambda _fw: adapter)
-    attempt = _apply_ready(_executor, kept=_candidate())
-    assert await _executor._stage_provision_attempt_runtime(attempt, _params(), "t-1") is None
-    assert attempt.attempt_venv_root == venv
-
-    out = await _executor._stage_apply(attempt, _params(), {})
-    assert out is not None
-    assert out["status"] == "no_patches"
 
 
 # decision gate: runtime lands in materialized YAML, not os.environ
@@ -373,69 +137,3 @@ def test_opt_venv_path_never_replaced(tmp_path):
     parts = envs["PATH"].split(":")
     assert parts[0] == f"{venv}/bin"  # attempt bin first
     assert "/opt/venv/bin" in parts  # shared venv still present, not replaced
-
-
-def test_accepted_runtime_records_only_when_provision_succeeded(tmp_path):
-    """Kept and advanced verdicts share this payload; nothing is recorded without a successful provision."""
-    action = EnablementStackAction.from_state(_candidate())
-    provisioned = dataclasses.replace(
-        _ok_result(str(tmp_path / "venv")),
-        resolved_ref="c" * 40,
-        resolved_packages={"vllm": {"version": "0.21.0", "artifact_digest": "sha256:ab"}},
-    )
-    attempt = ip.IntegrateAttempt(task_id="t", stack_action=action, provision_result=provisioned)
-    records = attempt.accepted_runtime_records()
-    assert records["enablement_active_runtime"]["venv_root"] == str(tmp_path / "venv")
-    assert records["enablement_kept_stack_action"]["packages"] == ["vllm"]
-    assert records["enablement_kept_stack_action"]["resolved_ref"] == "c" * 40
-    assert records["enablement_kept_stack_action"]["resolved_packages"] == {
-        "vllm": {"version": "0.21.0", "artifact_digest": "sha256:ab"}
-    }
-    attempt.provision_result = ProvisionResult(ok=False)
-    assert attempt.accepted_runtime_records() == {}
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("status", ["kept", "advanced"])
-async def test_an_accepted_runtime_survives_rearm_as_the_session_framework_tree(monkeypatch, tmp_path, status):
-    from hyperloom.frameworks.framework_paths import resolve_session_framework_root
-    from hyperloom.orchestrator.state.shared_state import SharedState
-
-    checkout = tmp_path / "attempt-src"
-    checkout.mkdir()
-    for key in ("SGLANG_REPO_PATH", "SGLANG_DIR", "FRAMEWORK_REPO_PATH"):
-        monkeypatch.setenv(key, "")
-    monkeypatch.setenv("FRAMEWORK", "sglang")
-
-    # Simulate a coordinator with just enough surface for maybe_rearm_enablement.
-    state = SharedState()
-    state.framework = "sglang"
-    coord = types.SimpleNamespace(shared_state=state, session_dir=Path("/tmp/does-not-matter"))
-    coord.save = lambda *a, **k: None
-
-    async def _no_round(*_a, **_k):
-        """No round is open, so the rearm's settle is a no-op."""
-
-    async def _no_stalls(*_a, **_k):
-        """An empty ledger, which the rearm reads to stamp the round's row."""
-        return 0
-
-    coord.rounds = types.SimpleNamespace(consecutive_stalled=_no_stalls, held=_no_round)
-
-    action_state = _candidate()
-    runtime_state = FrameworkRuntime(bin_path="/a/bin", venv_root="/a", source_root=str(checkout)).to_state()
-    res = {
-        "enablement": True,
-        "status": status,
-        "enablement_kept_stack_action": action_state,
-        "enablement_active_runtime": runtime_state,
-    }
-
-    monkeypatch.setattr(state, "save", lambda *a, **k: None, raising=False)
-    await EnablementLane.maybe_rearm_enablement(coord, res)
-
-    assert state.enablement.kept_stack_action == action_state
-    assert state.enablement.active_runtime == runtime_state
-    assert runtime_state in state.enablement.attempt_runtimes
-    assert state.framework_repo_path == str(checkout)
-    assert resolve_session_framework_root() == f"{checkout}/"

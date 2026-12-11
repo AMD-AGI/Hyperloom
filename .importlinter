@@ -387,37 +387,12 @@ ignore_imports =
     hyperloom.inference_optimizer.trace.decision_trace -> hyperloom.inference_optimizer.breakdown.collectors._common
     hyperloom.inference_optimizer.trace.decision_trace -> hyperloom.inference_optimizer.breakdown.recorder.phase_event
     hyperloom.orchestrator.actions.executors._kernel_agent_tool -> hyperloom.orchestrator.kernel.apply_kernel_patch
-    hyperloom.orchestrator.actions.executors.baseline -> hyperloom.orchestrator.loop.sub_agent_runner
-    hyperloom.orchestrator.actions.executors.baseline -> hyperloom.orchestrator.phases.machine_state
-    hyperloom.orchestrator.actions.executors.grid._grid_inputs -> hyperloom.orchestrator.phases.machine_state
     hyperloom.orchestrator.actions.executors.report -> hyperloom.orchestrator.kernel.attempt_summary
     hyperloom.orchestrator.actions.executors.report -> hyperloom.orchestrator.kernel.kernel_decisions
-    hyperloom.orchestrator.actions.executors.roofline -> hyperloom.orchestrator.loop.sub_agent_runner
-    hyperloom.orchestrator.actions.executors.roofline -> hyperloom.orchestrator.phases.machine_state
-    hyperloom.orchestrator.actions.executors.targeted_build_executor -> hyperloom.orchestrator.loop.build_lifecycle
-    hyperloom.orchestrator.actions.executors.targeted_build_executor -> hyperloom.orchestrator.loop.sub_agent_runner
     hyperloom.orchestrator.bus.resource_lock -> hyperloom.orchestrator.state.task_states
-    hyperloom.orchestrator.enablement.lane -> hyperloom.orchestrator.loop.offload
-    hyperloom.orchestrator.enablement.lane -> hyperloom.orchestrator.phases.machine_state
-    hyperloom.orchestrator.enablement.params -> hyperloom.orchestrator.actions.executors.patching._apply_feedback
-    hyperloom.orchestrator.gpu_lanes -> hyperloom.orchestrator.specialists.profile
-    hyperloom.orchestrator.kernel._forge_lane_budget -> hyperloom.orchestrator.phases.machine_state
-    hyperloom.orchestrator.kernel._integrate_rebaseline -> hyperloom.orchestrator.loop.sub_agent_runner
-    hyperloom.orchestrator.kernel._shape_capture -> hyperloom.orchestrator.loop.sub_agent_runner
     hyperloom.orchestrator.knowledge.remote_recipe -> hyperloom.orchestrator.knowledge.agent_kb
     hyperloom.orchestrator.knowledge.remote_recipe.values -> hyperloom.orchestrator.knowledge.agent_kb
     hyperloom.orchestrator.measurement.integrate_performance -> hyperloom.orchestrator.state.shared_state
-    hyperloom.orchestrator.phases.close -> hyperloom.orchestrator.loop.time_budget
-    hyperloom.orchestrator.phases.framework_proposals -> hyperloom.orchestrator.loop.proposals
-    hyperloom.orchestrator.phases.kernel_stack -> hyperloom.orchestrator.loop.sub_agent_runner
-    hyperloom.orchestrator.phases.macro_cycle -> hyperloom.orchestrator.loop.maintenance
-    hyperloom.orchestrator.phases.prelude -> hyperloom.orchestrator.loop.time_budget
-    hyperloom.orchestrator.prompts.prompt_builder -> hyperloom.orchestrator.phases.machine_state
-    hyperloom.orchestrator.prompts.specialist_prompt_builder -> hyperloom.orchestrator.policy.gate
-    hyperloom.orchestrator.specialists.dispatch -> hyperloom.orchestrator.knowledge.static_recon_checklist
-    hyperloom.orchestrator.specialists.dispatch -> hyperloom.orchestrator.phases.machine_state
-    hyperloom.orchestrator.specialists.runner -> hyperloom.orchestrator.loop.sub_agent_runner
-    hyperloom.orchestrator.specialists.runner -> hyperloom.orchestrator.prompts.specialist_prompt_builder
     hyperloom.orchestrator.state._shared_state.render -> hyperloom.orchestrator.actions.executors._proposal_identity
     hyperloom.orchestrator.state._shared_state.render -> hyperloom.orchestrator.kernel.kernel_decisions
     hyperloom.orchestrator.state._shared_state.action_records -> hyperloom.orchestrator.kernel.kernel_decisions

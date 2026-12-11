@@ -10,10 +10,8 @@ way an acceptance the slot's own layer forces is taken out, so the eval scores t
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -31,7 +29,6 @@ from hyperloom.rounds.suite.rounds import (
 )
 from hyperloom.rounds.agentx_point import LaunchChanges, apply_launch_changes
 from hyperloom.rounds.agentx_point import seed_session_base
-from hyperloom.orchestrator.actions.executors.benchmark_run.accuracy import AccuracyRoundOutcome, run_accuracy_round
 from hyperloom.rounds.tests.test_suite_config import _base, _point, _seeded, _settings
 from hyperloom.launch.session_base import ServerBase
 from hyperloom.launch.tests._session_base import freeze_base, session_base
@@ -286,27 +283,3 @@ def test_a_point_off_the_session_base_refuses_the_accuracy_round_as_config_inval
         run_accuracy_suite_round(route, AccuracyRound(point, slot, 900.0), on_poll=lambda: None)
 
     assert refused.value.error_class == failed_step_error_class(FailedStep.CONFIG_INVALID)
-
-
-def test_the_accuracy_round_entry_reports_the_step_the_round_failed_at(session, tmp_path, monkeypatch) -> None:
-    slot = tmp_path / "slot"
-    point = _write(slot / "point.yaml", _agentx_point(_agentx_base()))
-    failed = SimpleNamespace(
-        report=SimpleNamespace(failed_step=FailedStep.EVAL_FAILED), layout=SimpleNamespace(root=slot)
-    )
-    monkeypatch.setattr(suite_rounds, "run_round", lambda config, cancel: failed)
-
-    outcome = asyncio.run(run_accuracy_round(AccuracyRound(point, slot, 900.0), session=session))
-
-    assert outcome == AccuracyRoundOutcome(slot, failed_step_error_class(FailedStep.EVAL_FAILED))
-
-
-def test_a_session_that_froze_no_base_has_no_accuracy_round(tmp_path) -> None:
-    unfrozen = tmp_path / "unfrozen"
-    unfrozen.mkdir()
-    slot = tmp_path / "slot"
-    point = _write(slot / "point.yaml", _agentx_point(_agentx_base()))
-
-    outcome = asyncio.run(run_accuracy_round(AccuracyRound(point, slot, 900.0), session=unfrozen))
-
-    assert outcome == AccuracyRoundOutcome(slot, failed_step_error_class(FailedStep.CONFIG_INVALID))

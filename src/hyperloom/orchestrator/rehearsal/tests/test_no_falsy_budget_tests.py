@@ -21,8 +21,6 @@ import hyperloom
 #: these layers is covered the day it lands.
 _GUARDED = (
     "common/deadline.py",
-    "orchestrator/loop/*.py",
-    "orchestrator/phases/*.py",
     "orchestrator/specialists/*.py",
     "orchestrator/state/shared_state.py",
     "orchestrator/state/_shared_state/*.py",

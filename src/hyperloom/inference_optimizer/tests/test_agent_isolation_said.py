@@ -13,8 +13,6 @@ import pytest
 
 from hyperloom.common import agent_isolation
 from hyperloom.common.agent_isolation import NoIsolation, unconfined_launch
-from hyperloom.inference_optimizer.breakdown import exporter
-from hyperloom.orchestrator.actions.executors import report as rp
 
 _ABSENT = "bubblewrap: not found on PATH"
 
@@ -30,16 +28,6 @@ def test_a_local_run_without_bubblewrap_warns_once_at_start_up(caplog: pytest.Lo
     assert _ABSENT in caplog.records[0].getMessage()
 
 
-@pytest.fixture
-def state(monkeypatch: pytest.MonkeyPatch):
-    from hyperloom.orchestrator.state.shared_state import SharedState
-
-    monkeypatch.setattr(rp, "_platform_fingerprint", lambda *_: {"status": "not_recorded"})
-    found = SharedState()
-    found.framework = "vllm"
-    return found
-
-
 def _said(count: int) -> tuple[str, ...]:
     report = agent_isolation.announce_agent_isolation()
     for _ in range(count):
@@ -47,28 +35,3 @@ def _said(count: int) -> tuple[str, ...]:
     lines = agent_isolation.session_isolation_lines()
     assert lines[0] == report.line() and len(lines) == (2 if count else 1)
     return lines
-
-
-def test_the_final_report_carries_the_isolation_line_and_the_unconfined_launches(state) -> None:
-    lines = _said(2)
-
-    summary = rp._build_summary_dict(state, {}, [])
-    rendered = rp._format_md(summary)
-
-    assert summary["agent_isolation"] == list(lines)
-    assert lines[1].startswith("agent isolation: 2 agent launches ran unconfined: ")
-    assert all(f"- {line}\n" in rendered for line in lines)
-
-
-def test_a_run_that_said_nothing_reports_no_isolation_line(state) -> None:
-    summary = rp._build_summary_dict(state, {}, [])
-    assert summary["agent_isolation"] == []
-    assert "agent isolation" not in rp._format_md(summary)
-
-
-def test_the_safety_net_final_report_carries_the_isolation_line_too(tmp_path) -> None:
-    lines = _said(0)
-
-    text = exporter.write_minimal_final_report(tmp_path).read_text(encoding="utf-8")
-
-    assert f"- {lines[0]}\n" in text and "specialists none, sandboxes none" in text
