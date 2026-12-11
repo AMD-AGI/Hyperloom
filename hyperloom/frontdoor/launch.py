@@ -3,17 +3,19 @@
 
 """The base launch: the flags and the environment the server is started with, before the campaign changes anything.
 
-Two ways give it today:
+It is a ``base_launch.json`` (``hyperloom-base-launch/1``), as in Hyperloom 1.x, from one of three places:
 
-- ``--reference-script`` naming a frozen ``base_launch.json`` (``hyperloom-base-launch/1``), as a Hyperloom session
-  writes one;
-- ``--server-args`` and ``--extra-env``, which are added after the frozen launch's, or are the launch when there is
-  none.
+- ``--reference-script`` naming a frozen ``base_launch.json``, as a Hyperloom session writes one: taken as it is;
+- ``--reference-script`` naming the operator's own launch file (a shell script, say): ``inference_suite`` reads it
+  and writes the base launch;
+- nothing: ``inference_suite`` resolves the base launch from the recipe sources for the model, the framework and
+  the card, and from its default table when no recipe serves them.
+
+``--server-args`` and ``--extra-env`` are added after the base launch's.
 
 The engine places some of the launch itself: where the server listens, the model and its served name, and for vLLM
-the tensor-parallel size. Those flags are taken out of a frozen launch here, with the flags and variables the
-launch's own ``runner_owned`` names and the GPU masks. Resolving a launch from a recipe, or from a shell script, is
-not in 2.0 yet; a run that gives neither of the two ways is refused with words that say so.
+the tensor-parallel size. Those flags are taken out of the base launch here, with the flags and variables the
+launch's own ``runner_owned`` names and the GPU masks.
 """
 
 from __future__ import annotations
@@ -23,12 +25,16 @@ import json
 import os
 import re
 import shlex
+import subprocess
+import sys
+import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from hyperloom.frontdoor import Refused
+from hyperloom.frontdoor.card import Card
 from hyperloom.frontdoor.flags import Campaign
 
 SCHEMA = "hyperloom-base-launch/1"
@@ -47,10 +53,7 @@ TP_FLAG = {"vllm": "--tensor-parallel-size", "sglang": "--tp"}
 GPU_MASKS = frozenset({"ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"})
 MAX_MODEL_LEN = "--max-model-len"
 
-_TWO_WAYS = (
-    "give the launch one of two ways: --reference-script <a frozen base_launch.json>, "
-    "or --server-args '<the server's flags>'"
-)
+_HUB_SNAPSHOT = re.compile(r"models--([^/]+?)--([^/]+)/snapshots/[^/]+/?$")
 _PLAIN = re.compile(r"[A-Za-z0-9_@%+=:,./-]+")
 
 
@@ -61,8 +64,10 @@ class Launch:
     flags: str
     env: dict[str, str]
     tp: int
-    #: The frozen base launch's path, when one was given.
-    record: Path | None = None
+    #: The base launch, which the session keeps as its ``base_launch.json``.
+    document: dict[str, Any]
+    #: Where the base launch came from: the record's own ``source.kind``, or ``frozen`` for a file given as it is.
+    kind: str = ""
 
 
 def split_words(text: str) -> list[str]:
@@ -125,18 +130,95 @@ def _value(group: tuple[str, list[str]]) -> str:
     return value if eq else (words[1] if len(words) > 1 else "")
 
 
-def read_record(path: Path) -> dict[str, Any]:
-    """The frozen base launch in ``path``. Refuses a file that is missing, or that is anything else."""
+def frozen(path: Path) -> dict[str, Any] | None:
+    """The frozen base launch in ``path``, or ``None`` when the file is something else: the operator's own launch
+    file, which ``inference_suite`` reads. Refuses a file that is missing."""
     if not path.is_file():
         raise Refused(f"--reference-script {path} is not a file")
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
     except (ValueError, UnicodeDecodeError):
-        record = None
-    if not isinstance(record, dict) or record.get("schema") != SCHEMA:
+        return None
+    return record if isinstance(record, dict) and record.get("schema") == SCHEMA else None
+
+
+def model_id(model: str) -> str:
+    """The name recipe sources are asked for the model by: its hub id when the path or the name says one, else the
+    last part of its path."""
+    text = model.strip().rstrip("/")
+    snapshot = _HUB_SNAPSHOT.search(text + "/")
+    if snapshot:
+        return f"{snapshot.group(1)}/{snapshot.group(2)}"
+    if text.count("/") == 1 and not text.startswith((".", "~")) and not Path(text).exists():
+        return text
+    return text.rsplit("/", 1)[-1]
+
+
+def query(campaign: Campaign, recorded: Mapping[str, Any], card: Card) -> dict[str, Any]:
+    """The question ``inference_suite`` resolves a base launch for (its ``LaunchQuery``): a fixed workload at the
+    campaign's point, on the campaign's card. The sizes are the operator's only when the command line gave them."""
+    return {
+        "model_id": model_id(campaign.model),
+        "framework": campaign.framework,
+        "board": campaign.gpu_type,
+        "workload": "fixed",
+        "concurrencies": [campaign.conc],
+        "tp": campaign.tp,
+        "ep": recorded.get("ep"),
+        "isl": campaign.isl,
+        "osl": campaign.osl,
+        "gfx": card.gfx,
+        "memory_mib": card.memory_mib,
+    }
+
+
+def run_suite(argv: Sequence[str], environ: Mapping[str, str]) -> subprocess.CompletedProcess[str]:
+    """Run ``python -m inference_suite`` with ``argv``, from this tree or from where it is installed."""
+    here = str(Path(__file__).resolve().parents[2])
+    env = dict(environ)
+    env["PYTHONPATH"] = os.pathsep.join(part for part in (here, environ.get("PYTHONPATH", "")) if part)
+    return subprocess.run(
+        [sys.executable, "-m", "inference_suite", *argv], env=env, capture_output=True, text=True, check=False
+    )
+
+
+def resolved(
+    campaign: Campaign,
+    recorded: Mapping[str, Any],
+    card: Card,
+    environ: Mapping[str, str],
+    *,
+    user_file: Path | None = None,
+) -> dict[str, Any]:
+    """The base launch ``inference_suite`` resolves for ``campaign``: from the operator's ``user_file`` when there
+    is one, else from the recipe sources, else from its default table. Refuses when it resolves none."""
+    if not campaign.gpu_type:
         raise Refused(
-            f"--reference-script {path} is not a frozen base launch ({SCHEMA})",
-            f"Hyperloom 2.0 does not resolve a launch from a script yet: {_TWO_WAYS}",
+            "the base launch is resolved for a kind of GPU, and no card could be read here: pass --gpu-type",
+        )
+    gpus = int(recorded.get("gpus_per_node") or card.count or campaign.tp or 1)
+    with tempfile.TemporaryDirectory(prefix="hyperloom-launch-") as scratch:
+        asked, out = Path(scratch) / "query.json", Path(scratch) / "base_launch.json"
+        asked.write_text(json.dumps(query(campaign, recorded, card)), encoding="utf-8")
+        argv = ["resolve", "--query", str(asked), "--gpus", str(gpus), "--out", str(out)]
+        if user_file is not None:
+            argv += ["--user-file", str(user_file)]
+        if recorded.get("inferencex_commit"):
+            argv += ["--inferencex-commit", str(recorded["inferencex_commit"])]
+        done = run_suite(argv, environ)
+        record = None
+        if done.returncode == 0 and out.is_file():
+            try:
+                record = json.loads(out.read_text(encoding="utf-8"))
+            except ValueError:
+                record = None
+    if not isinstance(record, dict) or record.get("schema") != SCHEMA:
+        said = [line for line in (done.stderr or done.stdout or "").strip().splitlines() if line.strip()][-8:]
+        raise Refused(
+            "no base launch could be resolved for this run"
+            + (f" from {user_file}" if user_file is not None else "")
+            + ":",
+            *(said or [f"inference_suite resolve exited {done.returncode} and said nothing"]),
         )
     return record
 
@@ -215,28 +297,33 @@ def _tensor_parallel(campaign: Campaign, named: str | None) -> int:
     return campaign.tp or launch_tp or 1
 
 
-def resolve(campaign: Campaign, environ: Mapping[str, str] | None = None) -> Launch:
-    """The launch of ``campaign``. Refuses a run that gives no launch, in words that say which two ways work."""
+def resolve(
+    campaign: Campaign,
+    environ: Mapping[str, str] | None = None,
+    *,
+    recorded: Mapping[str, Any] | None = None,
+    card: Card | None = None,
+) -> Launch:
+    """The launch of ``campaign``: its base launch, with ``--server-args`` and ``--extra-env`` after it."""
     environ = os.environ if environ is None else environ
     framework = campaign.framework
     record = None
     path = None
+    kind = "frozen"
     if campaign.reference_script:
         path = Path(campaign.reference_script).expanduser()
-        record = read_record(path)
-    elif not campaign.server_args:
-        raise Refused(f"Hyperloom 2.0 does not resolve a base launch by itself yet: {_TWO_WAYS}")
+        record = frozen(path)
+    if record is None:
+        record = resolved(campaign, recorded or {}, card or Card(), environ, user_file=path)
+        source = record.get("source")
+        kind = str(source.get("kind") or "resolved") if isinstance(source, dict) else "resolved"
 
-    words: list[str] = []
-    env: dict[str, str] = {}
-    named_tp = None
-    if record is not None:
-        theirs = record.get("framework")
-        if isinstance(theirs, str) and theirs.lower() != framework:
-            raise Refused(f"the base launch is for {theirs}, and this run's framework is {framework}")
-        _entrypoint(record, framework)
-        words, named_tp = _record_words(record, framework)
-        env = _record_env(record, environ)
+    theirs = record.get("framework")
+    if isinstance(theirs, str) and theirs.lower() != framework:
+        raise Refused(f"the base launch is for {theirs}, and this run's framework is {framework}")
+    _entrypoint(record, framework)
+    words, named_tp = _record_words(record, framework)
+    env = _record_env(record, environ)
 
     added = groups(split_words(campaign.server_args))
     for group in added:
@@ -263,7 +350,20 @@ def resolve(campaign: Campaign, environ: Mapping[str, str] | None = None) -> Lau
     flags = " ".join(part for part in parts if part)
     if not flags:
         raise Refused("the launch leaves no server flag, and the engine needs one: add one with --server-args")
-    return Launch(flags=flags, env=env, tp=tp, record=path)
+    return Launch(flags=flags, env=env, tp=tp, document=record, kind=kind)
 
 
-__all__ = ["ENTRYPOINTS", "Launch", "SCHEMA", "groups", "join_words", "read_record", "resolve", "split_words"]
+__all__ = [
+    "ENTRYPOINTS",
+    "Launch",
+    "SCHEMA",
+    "frozen",
+    "groups",
+    "join_words",
+    "model_id",
+    "query",
+    "resolve",
+    "resolved",
+    "run_suite",
+    "split_words",
+]

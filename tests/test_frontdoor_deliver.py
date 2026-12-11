@@ -145,6 +145,33 @@ def test_the_kept_launch_is_told_apart_from_the_one_the_campaign_started_from(fi
     assert (task["model_name"], task["framework_name"], task["tp"], task["conc"], task["precision"]) == ("my-model", "vllm", 2, 8, "fp8")
 
 
+def test_the_base_launch_s_source_is_reported_without_what_a_url_can_carry_of_a_credential(finished):
+    deliver.write(finished)
+    assert "base_launch" not in json.loads((finished / "session_breakdown.json").read_text())["metadata"]
+    (finished / "base_launch.json").write_text(json.dumps({
+        "schema": "hyperloom-base-launch/1", "args": ["--x"], "topology": {"tp": 2, "ep": 1}, "image": {"run": None},
+        "source": {"kind": "user_file", "path": "https://user:pw@example.com/launch.sh?sig=abc#frag", "repo": None, "commit": "c0ffee"},
+    }))  # fmt: skip
+    deliver.write(finished)
+    document = json.loads((finished / "session_breakdown.json").read_text())
+    assert document["metadata"]["base_launch"] == {
+        "source": {"kind": "user_file", "path": "https://example.com/launch.sh", "repo": None, "commit": "c0ffee"},
+        "image": {"run": None},
+        "topology": {"tp": 2, "ep": 1},
+    }
+    assert "args" not in document["metadata"]["base_launch"]
+
+
+def test_the_final_figure_names_the_launch_that_serves_it_again(finished):
+    deliver.write(finished)
+    final = json.loads((finished / "session_breakdown.json").read_text())["outcome"]["final"]
+    assert final["invocation"] == {
+        "framework_args": "--max-num-seqs 256 --block-size 32 --kv-cache-dtype fp8",
+        "framework_args_source": "kept_launch",
+        "workspace": None,
+    }
+
+
 def test_the_timeline_has_the_baseline_and_one_event_for_each_iteration(finished):
     deliver.write(finished)
     timeline = json.loads((finished / "session_breakdown.json").read_text())["timeline"]

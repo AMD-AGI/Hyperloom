@@ -28,10 +28,12 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from hyperloom import __version__
 from hyperloom.frontdoor import launch as launch_module
 from hyperloom.frontdoor.flags import masked
+from hyperloom.frontdoor.session import BASE_LAUNCH as BASE_LAUNCH_FILE
 from hyperloom.frontdoor.session import ENGINE_CONFIG, ENGINE_DIR, MANIFEST
 
 SCHEMA_VERSION = "hyperloom.session_breakdown.v6.1"
@@ -182,6 +184,34 @@ class Records:
 
 # -- session_breakdown.json ----------------------------------------------------------------------------------------
 
+#: The fields of a base launch's ``source`` that name a location.
+_SOURCE_LOCATIONS = ("repo", "path", "entry", "locator")
+
+
+def _plain_location(value: object) -> object:
+    """A location without what a URL can carry of a credential: its userinfo, and its query and fragment."""
+    if not isinstance(value, str) or "://" not in value:
+        return value
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return value
+    host = parts.netloc.rsplit("@", 1)[-1]
+    return urlunsplit((parts.scheme, host, parts.path, "", ""))
+
+
+def _base_launch(records: Records) -> dict[str, Any] | None:
+    """Where the session's base launch came from, the image it names and its topology; ``None`` without one."""
+    record = _read(records.session_dir / BASE_LAUNCH_FILE)
+    if not record:
+        return None
+    found = {key: record[key] for key in ("source", "image", "topology") if key in record}
+    if isinstance(found.get("source"), dict):
+        found["source"] = {
+            key: _plain_location(value) if key in _SOURCE_LOCATIONS else value for key, value in found["source"].items()
+        }
+    return found
+
 
 def _metadata(records: Records, exported: str) -> dict[str, Any]:
     manifest, campaign, session = records.manifest, records.campaign, records.session
@@ -198,7 +228,9 @@ def _metadata(records: Records, exported: str) -> dict[str, Any]:
     starts = manifest.get("starts") or [{}]
     engine = manifest.get("engine") or {}
     flags, env = str(records.config.get("server_flags") or ""), records.config.get("server_env") or {}
+    base_launch = _base_launch(records)
     return {
+        **({"base_launch": base_launch} if base_launch is not None else {}),
         "exported_at_utc": exported,
         "versions": {
             "framework": campaign.get("framework"),
@@ -292,6 +324,12 @@ def _outcome(records: Records) -> dict[str, Any]:
             "action_path": [str(row.get("change") or "").split(" ", 1)[0] for row in kept],
             "extra_envs": {name: masked(name, value) for name, value in added_env.items()},
             "extra_server_args": added_flags,
+            # What serves the final figure again: the kept launch's flags, in the tree the campaign changed.
+            "invocation": {
+                "framework_args": records.kept_launch()[0],
+                "framework_args_source": "kept_launch",
+                "workspace": records.manifest.get("workspace_root"),
+            },
         },
         "validation": {
             "graded_on": "output_throughput",

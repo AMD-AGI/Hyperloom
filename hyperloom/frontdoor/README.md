@@ -12,7 +12,7 @@ hyperloom optimize --model /models/my-model --framework vllm --tp 1 --conc 64 \
 
 1. Reads the command line. Each flag of 1.x is in one of four classes (below).
 2. Finds the engine: `$HYPERLOOM_ENGINE_ROOT`, else `arbor/` in this tree.
-3. Takes the base launch, which is what the server is started with.
+3. Reads the machine's cards, and takes the base launch, which is what the server is started with.
 4. Finds the served framework's tree (`--framework-path`; else the repository the installed package is in; else the
    package's own directory), and makes it a git
    repository when it is none: the engine commits what it keeps there.
@@ -36,15 +36,23 @@ Everything that can refuse a run comes before anything is made.
 
 ## The base launch
 
-Give it one of two ways:
+Every session has one, kept as `base_launch.json` (`hyperloom-base-launch/1`), as in 1.x. It comes from the
+first of:
 
-- `--reference-script <base_launch.json>`: a frozen base launch (`hyperloom-base-launch/1`), as a Hyperloom session
-  writes one. The flags the engine places itself (host, port, model, served name, and vLLM's tensor-parallel size)
-  are taken out, with the launch's own runner-owned flags and the GPU masks.
-- `--server-args "<flags>"` and `--extra-env NAME=VALUE`: added after the frozen launch's, or the whole launch when
-  there is none.
+1. `--reference-script <base_launch.json>`: a frozen base launch, as a Hyperloom session writes one. Taken as it
+   is.
+2. `--reference-script <your own launch file>` (a shell script, say): `inference_suite` reads it.
+3. Nothing: `inference_suite` resolves it from the recipe sources for the model, the framework and the card,
+   and from its default table when no recipe serves them. This reads the sources over the network.
 
-A run that gives neither is refused: resolving a launch from a recipe is not in 2.0 yet.
+`--server-args "<flags>"` and `--extra-env NAME=VALUE` are added after the base launch's. The server reads the
+last of a flag given twice, so they win.
+
+- **What the engine places itself is taken out:** host, port, model, served name and vLLM's tensor-parallel
+  size, with the launch's own runner-owned flags and the GPU masks.
+- **The card:** a base launch is resolved for a kind of GPU. The front door reads the machine's cards for their
+  label, architecture and memory; `--gpu-type` names the label when no card can be read, and wins when given.
+- **The front door imports nothing of `inference_suite`:** it runs `python -m inference_suite resolve`.
 
 ## The session directory
 
@@ -91,4 +99,5 @@ They are projected from the engine's records, and nothing is measured again.
 
 ## Not here yet
 
-A launch resolved from a recipe, an AgentX workload, a target given as a gain, and `hyperloom check` and `setup`.
+The bench through `inference_suite run`, an AgentX workload, a target given as a gain, and `hyperloom check` and
+`setup`.

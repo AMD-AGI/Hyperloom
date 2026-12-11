@@ -21,8 +21,10 @@ from pathlib import Path
 import pytest
 
 from hyperloom.frontdoor import config, engine, flags, launch, optimize, session, tree
+from hyperloom.frontdoor.card import Card
 
 ROOT = Path(__file__).resolve().parent.parent
+CARD = Card(label="testcard", gfx="gfx950", memory_mib=1000, count=8)
 
 STAND_IN = '''
 import json, os, sys
@@ -67,8 +69,9 @@ def served(tmp_path):
 
 
 @pytest.fixture
-def environ(tmp_path, stand_in, monkeypatch):
-    """The environment of a run: the stand-in as the engine, a workspace, and a git with no identity of its own."""
+def environ(tmp_path, stand_in, suite, monkeypatch):
+    """The environment of a run: the stand-in as the engine, a stand-in for the suite's resolve, a workspace, and a
+    git with no identity of its own."""
     home = tmp_path / "home"
     home.mkdir()
     values = {
@@ -134,7 +137,7 @@ def test_a_run_makes_the_session_starts_the_engine_on_its_config_and_exits_0(tmp
     breakdown = json.loads((session_dir / "session_breakdown.json").read_text())
     assert breakdown["outcome"]["status"] == "completed" and breakdown["outcome"]["baseline"]["output_throughput"] is None
     assert breakdown["metadata"]["session"]["user_data_path"] == environ[session.ENV_WORKSPACE]
-    assert (session_dir / "current_setting.sh").read_text().endswith("vllm serve $MODEL --max-num-seqs 256\n")
+    assert (session_dir / "current_setting.sh").read_text().endswith("vllm serve $MODEL --base-flag 1 --max-num-seqs 256\n")
 
 
 def test_the_launch_line_is_1x_s_and_the_file_has_the_same_keys(tmp_path, served, environ, capfd):
@@ -148,7 +151,7 @@ def test_the_launch_line_is_1x_s_and_the_file_has_the_same_keys(tmp_path, served
     assert pairs["session_dir"] == str(session_dir) and pairs["session_id"] == session_dir.name
     assert pairs["manifest"] == str(session_dir / "manifest.json")
     assert pairs["run_log"] == str(session_dir / "optimizer_runs" / "engine-001.log")
-    assert (pairs["gpu_type"], pairs["framework"], pairs["model"]) == ("", "vllm", "/models/my-model")
+    assert (pairs["gpu_type"], pairs["framework"], pairs["model"]) == ("testcard", "vllm", "/models/my-model")
     document = json.loads(info.read_text())
     assert {key: str(value) for key, value in document.items()} == pairs
 
@@ -218,7 +221,6 @@ def test_a_refused_run_makes_nothing_and_exits_2(tmp_path, served, environ, capf
     cases = [
         (_argv(served, "--quantize", "int8"), "--quantize is refused"),
         (["--framework", "vllm", "--framework-path", str(served), "--server-args", "--x 1"], "needs the model"),
-        (["--model", "/models/my-model", "--framework", "vllm", "--framework-path", str(served)], "--server-args"),
         (_argv(tmp_path / "nowhere"), "is not a directory"),
         (_argv(served, "--session-dir", "relative/dir"), "not an absolute path"),
         (_argv(served, "--session-dir", str(tmp_path / "elsewhere")), "not a directory below $USER_DATA_PATH"),
@@ -256,6 +258,24 @@ def test_a_tree_that_cannot_be_made_a_repository_leaves_no_session(tmp_path, ser
     assert not (tmp_path / "workspace").exists()
 
 
+def test_a_run_no_base_launch_resolves_for_makes_nothing(tmp_path, served, environ, suite, capfd):
+    suite.state["fail"] = "no source serves the query"
+    assert optimize.main(_argv(served)) == 2
+    captured = capfd.readouterr()
+    assert "no base launch could be resolved for this run:" in captured.err and "no source serves the query" in captured.err
+    assert not (tmp_path / "workspace").exists() and not (served / ".git").exists()
+
+
+def test_the_card_gives_the_label_when_the_command_line_gives_none(tmp_path, served, environ, suite, capfd):
+    assert optimize.main(_argv(served)) == 0
+    session_dir = _session(tmp_path)
+    assert json.loads((session_dir / "manifest.json").read_text())["gpu_type"] == "testcard"
+    assert suite.queries[-1]["board"] == "testcard" and suite.queries[-1]["gfx"] == "gfx950"
+    kept = json.loads((session_dir / "base_launch.json").read_text())
+    assert kept["schema"] == launch.SCHEMA and kept["source"] == {"kind": "default_table"}
+    assert json.loads((session_dir / "manifest.json").read_text())["launch"]["kind"] == "default_table"
+
+
 def test_without_an_engine_the_run_is_refused(tmp_path, served, environ, monkeypatch, capfd):
     monkeypatch.setenv(engine.ENV_ROOT, str(tmp_path / "not-an-engine"))
     assert optimize.main(_argv(served)) == 2
@@ -278,7 +298,7 @@ def test_a_frozen_base_launch_is_kept_in_the_session(tmp_path, served, environ):
     session_dir = _session(tmp_path)
     assert json.loads((session_dir / "base_launch.json").read_text()) == json.loads(record.read_text())
     assert json.loads((session_dir / "engine_config.json").read_text())["server_flags"] == "--max-num-seqs 64"
-    assert json.loads((session_dir / "manifest.json").read_text())["launch"] == {"from": "base_launch.json", "tp": 1}
+    assert json.loads((session_dir / "manifest.json").read_text())["launch"] == {"from": "base_launch.json", "kind": "frozen", "tp": 1}
 
 
 def test_a_resume_starts_the_engine_again_on_the_same_session(tmp_path, served, environ, monkeypatch, capfd):
@@ -310,15 +330,15 @@ def test_a_directory_that_is_not_a_2_0_session_is_not_resumed(tmp_path, environ,
     assert "is not a Hyperloom 2.0 session" in capfd.readouterr().err
 
 
-def test_the_config_for_a_campaign(tmp_path):
+def test_the_config_for_a_campaign(tmp_path, suite):
     campaign = flags.campaign(
-        flags.parse(["-m", "/models/Qwen3", "--tp", "4", "--conc", "32", "--isl", "512", "--osl", "128", "--max-hours", "1.5",
+        flags.parse(["-m", "/models/Qwen3", "--gpu-type", "testcard", "--tp", "4", "--conc", "32", "--isl", "512", "--osl", "128", "--max-hours", "1.5",
                      "--target-tput", "2000", "--server-args", "--x 1", "--extra-env", "A=1", "--no-kernel",
                      "--claude-model", "the-model"], {}),
         {},
     )  # fmt: skip
     built = config.build(
-        campaign, launch.resolve(campaign, {}), session_dir=tmp_path / "s", engine_root=tmp_path / "e",
+        campaign, launch.resolve(campaign, {}, card=CARD), session_dir=tmp_path / "s", engine_root=tmp_path / "e",
         workspace=tmp_path / "w", environ={"PORT": "8123"},
     )  # fmt: skip
     assert built == {
@@ -333,8 +353,8 @@ def test_the_config_for_a_campaign(tmp_path):
         "gpu_ids": [0, 1, 2, 3],
         "workspace_root": str(tmp_path / "w"),
         "session_root": str(tmp_path / "s" / "engine"),
-        "server_flags": "--x 1 --tp 4",
-        "server_env": {"A": "1", "ISL": "512", "OSL": "128", "NUM_GPUS": "4"},
+        "server_flags": "--base-flag 1 --tp 4 --x 1",
+        "server_env": {"BASE": "1", "A": "1", "ISL": "512", "OSL": "128", "NUM_GPUS": "4"},
         "concurrency": 32,
         "num_prompts": 160,
         "isl": 512,
@@ -348,8 +368,8 @@ def test_the_config_for_a_campaign(tmp_path):
         "agent_model": "the-model",
         "policy": {"kernel_lane": "off"},
     }
-    plain = flags.campaign(flags.parse(["-m", "/m", "--server-args", "--x 1"], {}), {})
-    built = config.build(plain, launch.resolve(plain, {}), session_dir=tmp_path, engine_root=tmp_path, workspace=tmp_path, environ={})
+    plain = flags.campaign(flags.parse(["-m", "/m", "--gpu-type", "testcard"], {}), {})
+    built = config.build(plain, launch.resolve(plain, {}, card=CARD), session_dir=tmp_path, engine_root=tmp_path, workspace=tmp_path, environ={})
     assert not {"port", "target", "agent_model", "policy"} & set(built)
     assert built["time_budget_minutes"] == 120
 
@@ -377,7 +397,7 @@ def _the_engine() -> Path | None:
 
 @pytest.mark.skipif(_the_engine() is None, reason="no engine checkout here (HYPERLOOM_TEST_ENGINE_ROOT, or the submodule)")
 @pytest.mark.parametrize("framework", ["vllm", "sglang"])
-def test_the_engine_s_own_check_accepts_the_config(tmp_path, served, environ, monkeypatch, framework):
+def test_the_engine_s_own_check_accepts_the_config(tmp_path, served, environ, monkeypatch, framework):  # noqa: PLR0913
     """The config the front door writes is one the engine's ``launch --check`` takes, which needs no GPU."""
     real = _the_engine()
     assert real is not None
@@ -386,9 +406,9 @@ def test_the_engine_s_own_check_accepts_the_config(tmp_path, served, environ, mo
     model = tmp_path / "models" / "my-model"
     model.mkdir(parents=True)
     campaign = flags.campaign(
-        flags.parse(["-m", str(model), "--framework", framework, "--framework-path", str(served), "--server-args", "--x 1"], {}), {}
+        flags.parse(["-m", str(model), "--gpu-type", "testcard", "--framework", framework, "--framework-path", str(served)], {}), {}
     )
-    base = launch.resolve(campaign, {})
+    base = launch.resolve(campaign, {}, card=CARD)
     tree.make_repository(served, dict(os.environ))
     session_dir = tmp_path / "workspace" / "s"
     session.create(session_dir, base)
@@ -402,8 +422,11 @@ def test_the_engine_s_own_check_accepts_the_config(tmp_path, served, environ, mo
 
 
 def test_python_m_runs_the_command_end_to_end(tmp_path, served, environ):
+    """In a process of its own nothing stands in for the suite, so the base launch is given frozen."""
+    record = tmp_path / "frozen.json"
+    record.write_text(json.dumps({"schema": launch.SCHEMA, "framework": "vllm", "args": ["--max-num-seqs", "64"]}))
     done = subprocess.run(
-        [sys.executable, "-m", "hyperloom", "optimize", *_argv(served)],
+        [sys.executable, "-m", "hyperloom", "optimize", *_argv(served, "--reference-script", str(record), "--gpu-type", "x")],
         cwd=ROOT, env={**os.environ, **environ}, capture_output=True, text=True, check=False,
     )  # fmt: skip
     assert done.returncode == 0, done.stderr

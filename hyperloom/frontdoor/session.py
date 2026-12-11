@@ -16,7 +16,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
@@ -83,11 +82,10 @@ def place(settings: Settings, campaign: Campaign, environ: Mapping[str, str] | N
 
 
 def create(session_dir: Path, launch: Launch) -> None:
-    """Make the session directory, and keep the frozen base launch in it when one was given."""
+    """Make the session directory, and keep the base launch in it."""
     for name in ("", *_SKELETON):
         (session_dir / name).mkdir(parents=True, exist_ok=True)
-    if launch.record is not None:
-        shutil.copyfile(launch.record, session_dir / BASE_LAUNCH)
+    (session_dir / BASE_LAUNCH).write_text(json.dumps(launch.document, indent=2) + "\n", encoding="utf-8")
 
 
 def manifest(
@@ -113,7 +111,7 @@ def manifest(
         "campaign": campaign.document(launch.tp),
         "recorded": dict(settings.recorded),
         "noted": list(settings.noted),
-        "launch": {"from": BASE_LAUNCH if launch.record is not None else "--server-args", "tp": launch.tp},
+        "launch": {"from": BASE_LAUNCH, "kind": launch.kind, "tp": launch.tp},
         "workspace_root": str(workspace),
         "user_data_path": str(workspace_root(environ)),
         "engine": dict(engine),

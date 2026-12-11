@@ -8,6 +8,7 @@ use the `main` branch (1.x).
 | Path | What it holds |
 | --- | --- |
 | [`hyperloom/`](hyperloom/) | Hyperloom 2.0's own code, a reference design: workflows across campaigns, plugins, and CPU/GPU orchestration |
+| [`hyperloom_common/`](hyperloom_common/), [`inference_suite/`](inference_suite/) | two packages carried from Hyperloom 1.x under their own names: the shared base, and the suite that resolves a base launch and measures one round |
 | `arbor/` | the engine, a git submodule |
 | [`hyperloom-1.0/`](hyperloom-1.0/) | Hyperloom 1.x as it was on `main` at `fb59120e6`, kept as a reference to read and to copy from |
 
@@ -17,6 +18,11 @@ use the `main` branch (1.x).
   - [`hyperloom/workflow/`](hyperloom/workflow/): arranges campaigns into a workflow;
   - [`hyperloom/plugins/`](hyperloom/plugins/): code that plugs in to a campaign at the engine's named places;
   - [`hyperloom/orchestration/`](hyperloom/orchestration/): keeps work that needs a GPU apart from work that does not.
+- **`hyperloom_common/` and `inference_suite/`** are 1.x's code, copied from `hyperloom-1.0/src/` with their tests.
+  They keep their names because they import each other by them. The suite's reference is
+  [`docs/reference/inference-suite.md`](docs/reference/inference-suite.md), and its runner's locks are in
+  `requirements/`. A few of their tests need a module of 1.x's host that 2.0 does not have, and are skipped with
+  that reason.
 - **`arbor/`** runs one campaign. It is a submodule while both are developed, and it follows the engine's own
   `hyperloom-2.0` branch: `git submodule update --remote arbor` moves it to that branch's tip.
 - **`hyperloom-1.0/`** is not built or run from this branch. Change 1.x on `main`, not here. When 2.0 takes code
@@ -30,7 +36,9 @@ In development.
   runs the engine, keeps 1.x's exit codes and launch line, and leaves the files 1.x's readers look for
   (`session_breakdown.json`, `reports/final.*`, `current_setting.sh`). It is tested on a stand-in engine, and the
   engine's own start check accepts the config it writes.
-- **Not there yet:** a launch resolved from a recipe, an AgentX workload, `hyperloom check` and `setup`, and the
+- **The base launch is resolved as in 1.x:** from the operator's own launch file, else from the recipe sources for
+  the model, the framework and the card, else from the suite's default table.
+- **Not there yet:** the bench through the suite, an AgentX workload, `hyperloom check` and `setup`, and the
   other five commands of 1.x, which answer with one line that says so.
   [`hyperloom/frontdoor/`](hyperloom/frontdoor/) has the list.
 - **The three parts** are empty packages, each with a page that says what belongs in it.
@@ -41,8 +49,9 @@ In development.
 git clone --branch hyperloom-2.0 https://github.com/AMD-AGI/Hyperloom.git
 cd Hyperloom
 git submodule update --init arbor      # needs access to the engine's repository
-python3 -m pip install -e .
-python3 -m pytest tests
+python3 -m pip install -e ".[dev]"
+python3 -m pytest                      # the front door's tests and the two carried packages'
+python3 -m pytest tests                # the front door's alone
 ```
 
 ## Licence

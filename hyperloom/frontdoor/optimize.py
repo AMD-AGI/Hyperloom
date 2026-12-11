@@ -6,7 +6,7 @@
 The order of a new run. Everything that can refuse comes before anything is made:
 
 1. the command line (``flags``), and the engine's checkout (``engine``);
-2. the base launch (``launch``) and the served tree (``tree``);
+2. the machine's cards (``card``), the base launch (``launch``) and the served tree (``tree``);
 3. the tree as a git repository, then the session directory and its manifest;
 4. the engine's config (``config``), and the launch line (``launch_info``);
 5. the engine, as a child process, until it ends;
@@ -17,12 +17,13 @@ A resume skips 2 to 4: the session has its config, and the engine carries on fro
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from hyperloom.frontdoor import Refused, config, deliver, engine, flags, launch, launch_info, session, tree
+from hyperloom.frontdoor import Refused, card, config, deliver, engine, flags, launch, launch_info, session, tree
 
 
 def _say(text: str) -> None:
@@ -32,7 +33,10 @@ def _say(text: str) -> None:
 def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, str], engine_root: Path) -> tuple[Path, dict]:
     """Make a new session and its config. Returns the session directory and its manifest."""
     campaign = flags.campaign(settings, environ)
-    base = launch.resolve(campaign, environ)
+    seen = card.read()
+    if not campaign.gpu_type and seen.label:
+        campaign = dataclasses.replace(campaign, gpu_type=seen.label)
+    base = launch.resolve(campaign, environ, recorded=settings.recorded, card=seen)
     workspace = tree.find(campaign.framework, campaign.framework_path)
     tree.writable(workspace)
     session_dir = session.place(settings, campaign, environ)
