@@ -79,7 +79,12 @@ credential.
 
 ## What differs from Hyperloom 1.x
 
-- Setup installs no framework, does not patch ROCm's profiler libraries, and writes no `.env`. Flags that ask for
-  those are refused by name.
-- 2.0 reads no `.env`. In a workspace that has one from 1.x, export it first: `set -a; . ./.env; set +a`.
+- Setup installs no framework and writes no `.env`. Flags that ask for a framework install are refused by name.
+- 2.0 reads no `.env`. In a workspace that has one from 1.x, run `"$PYTHON" -m hyperloom setup --migrate-env .env`
+  once: it moves the installer's settings to a file under the workspace, and prints the line that loads the
+  credentials from the old file into the shell. Run that line yourself only if the user agrees; never print what
+  it loads.
+- On a host with ROCm 7.2, `"$PYTHON" -m hyperloom setup --apply-hotfix` also applies the ROCm profiler hotfix,
+  as 1.x's setup did. It writes ROCm's library directory, so ask the user before running it, and run it as an
+  account that may. `--verify-hotfix` only checks it.
 - There is no `install.sh` to run before each launch: `hyperloom setup` once, then `hyperloom check` before a run.

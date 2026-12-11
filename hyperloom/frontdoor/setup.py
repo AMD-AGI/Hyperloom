@@ -13,9 +13,18 @@ It is run once, with the Python that will run the campaign: the one that imports
 6. an LLM credential in the environment.
 
 ``--check-only`` looks and changes nothing; ``--dry-run`` says what would be done. Exit code 0 when the host is
-ready, 1 when a step failed or something is still missing. Hyperloom 1.x's setup also installed a framework, patched
-ROCm's profiler libraries and wrote credentials to ``.env``; 2.0's does none of that, and refuses the flags that ask
-for it by name.
+ready, 1 when a step failed or something is still missing.
+
+Three flags do one more thing each, with Hyperloom 1.x's own installer, carried in ``hyperloom.host_setup``:
+
+- ``--apply-hotfix`` runs its host phases: the base preflight, then the ROCm profiler hotfix where it applies (a
+  torch built for ROCm 7.2). It needs an account that may write ROCm's library directory.
+- ``--verify-hotfix`` only checks that the hotfix is in place, and exits with that answer.
+- ``--migrate-env FILE`` moves a 1.x workspace's ``.env`` over: the installer's settings go to the host file under
+  the workspace, and the credentials stay where they are.
+
+1.x's setup also installed a framework and wrote credentials to ``.env``. 2.0's keeps no credential, and refuses
+the flags that ask for a framework install by name.
 """
 
 from __future__ import annotations
@@ -31,7 +40,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from hyperloom import host_setup
 from hyperloom.frontdoor import Refused, bench, check, engine, session
+from hyperloom.host_setup import hostfile
 
 READY, FAILED = 0, 1
 #: What this Python must import, and the requirement that installs it: the pins of the ``llm`` and ``runner``
@@ -52,7 +63,6 @@ _REFUSED = {
     "--framework-env": "2.0 installs no framework: serve from a Python that already has one",
     "--vllm-venv-root": "2.0 installs no framework: serve from a Python that already has one",
     "--deps-root": "2.0 clones no dependency: the bench's tools go under the workspace",
-    "--verify-hotfix": "2.0 does not patch ROCm's profiler libraries",
 }
 
 
@@ -76,10 +86,12 @@ class Setup:
         self.ok = False
         print(f"[hyperloom setup] NOT READY: {text}", flush=True)
 
-    def run(self, argv: Sequence[str], *, env: Mapping[str, str] | None = None) -> int:
-        """Run ``argv`` with its output on the terminal; under ``--dry-run`` only say it."""
-        self.say(("would run: " if self.dry_run else "running: ") + shlex.join(argv))
-        if self.dry_run:
+    def run(self, argv: Sequence[str], *, env: Mapping[str, str] | None = None, always: bool = False) -> int:
+        """Run ``argv`` with its output on the terminal; under ``--dry-run`` only say it. ``always`` is for a
+        command that changes nothing itself in the mode this run is in."""
+        said_only = self.dry_run and not always
+        self.say(("would run: " if said_only else "running: ") + shlex.join(argv))
+        if said_only:
             return 0
         return run_command(argv, dict(self.environ if env is None else env))
 
@@ -236,6 +248,79 @@ def _credentials(setup: Setup) -> None:
         )
 
 
+# -- the host, with 1.x's installer ------------------------------------------------------------------------------------
+
+
+def installer_env(setup: Setup, workspace: Path) -> dict[str, str]:
+    """The carried installer's environment: this one without anything that names a credential, with its root under
+    the workspace, this Python as the one it verifies, and the switch that keeps it to the host."""
+    env = {name: value for name, value in setup.environ.items() if not hostfile.is_credential(name)}
+    env.update({
+        "REPO_ROOT": str(hostfile.place(workspace)),
+        host_setup.ENV_HOST_ONLY: "1",
+        session.ENV_WORKSPACE: str(workspace),
+        "PYTHON": sys.executable,
+        "INFERENCE_OPTIMIZER_FORCE_PYTHON": "1",
+    })  # fmt: skip
+    return env
+
+
+def _installer(setup: Setup, workspace: Path, *argv: str) -> int:
+    """Run the carried installer with ``argv``, in the mode this run is in: its own ``--check-only`` and
+    ``--dry-run`` change nothing, so it is run in every mode."""
+    if not host_setup.INSTALLER.is_file():
+        setup.missing(f"the installer is not at {host_setup.INSTALLER}")
+        return 1
+    if setup.acts:
+        hostfile.place(workspace).mkdir(parents=True, exist_ok=True)
+    mode = ["--check-only"] if setup.check_only else ["--dry-run"] if setup.dry_run else []
+    return setup.run(["bash", str(host_setup.INSTALLER), *mode, *argv], env=installer_env(setup, workspace), always=True)
+
+
+def _hotfix(setup: Setup, workspace: Path) -> None:
+    """The installer's host phases: its base preflight, and the ROCm profiler hotfix where its own rule applies it."""
+    if _installer(setup, workspace, "--install-framework", "none", "--yes") != 0:
+        setup.missing("the installer's host phases did not pass; its lines above say why")
+        return
+    kept = hostfile.credentials_in(hostfile.path(workspace))
+    if kept:  # the switch keeps the installer from writing one; a file that holds one all the same is said
+        setup.missing(f"{hostfile.path(workspace)} names a credential ({', '.join(kept)}): remove it from that file")
+        return
+    found = hostfile.read(hostfile.path(workspace))
+    if found:
+        setup.say(f"the host file: {hostfile.path(workspace)} ({', '.join(sorted(found))})")
+
+
+def migrate(source: str, workspace: Path | None, environ: Mapping[str, str]) -> int:
+    """``--migrate-env``: bring a 1.x ``.env`` over. Returns the command's exit code."""
+
+    def say(text: str) -> None:
+        print(f"[hyperloom setup] {text}", flush=True)
+
+    file = Path(source).expanduser()
+    if not file.is_file():
+        print(f"hyperloom setup: --migrate-env {source} is not a file", file=sys.stderr)
+        return 2
+    found = hostfile.survey(file)
+    target = workspace or (Path(found.workspace).expanduser() if found.workspace else session.workspace_root(environ))
+    say(f"migrating {file} to the workspace {target}")
+    if found.moved:
+        hostfile.write(hostfile.path(target), found.moved)
+        say(f"moved to {hostfile.path(target)}: {', '.join(found.moved)}")
+    else:
+        say("it holds none of the installer's settings: nothing is moved")
+    if found.workspace or workspace:
+        say(f"the workspace is not kept in a file: export {session.ENV_WORKSPACE}={shlex.quote(str(target))}")
+    if found.credentials:
+        say(f"credentials stay in {file}, and are copied nowhere: {', '.join(found.credentials)}")
+        say("export them in the shell that runs Hyperloom; this line loads them from that file:")
+        print(f"  {hostfile.load_line(found)}", flush=True)
+    if found.left:
+        say(f"left in {file}; Hyperloom 2.0 reads none of them: {', '.join(found.left)}")
+    say(f"{file} is not changed. Once the settings above are in use, it is yours to remove")
+    return READY
+
+
 # -- the command -------------------------------------------------------------------------------------------------------
 
 
@@ -251,6 +336,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--frameworks", default=None, help=argparse.SUPPRESS)
     parser.add_argument("--require-frameworks", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--skip-base-check", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--apply-hotfix", action="store_true", help="Also run 1.x's host phases: the base preflight and the ROCm profiler hotfix (ROCm 7.2)")
+    parser.add_argument("--verify-hotfix", action="store_true", help="Only check that the ROCm profiler hotfix is in place")
+    parser.add_argument("--migrate-env", default=None, metavar="FILE", help="Only bring a Hyperloom 1.x .env over to the workspace")
     for flag in _REFUSED:
         parser.add_argument(flag, nargs="?", const=True, default=None, help=argparse.SUPPRESS)
     return parser
@@ -278,11 +366,22 @@ def run(argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = N
             print(f"hyperloom setup: {line}", file=sys.stderr)
         return 2
     setup = Setup(check_only=args.check_only, dry_run=args.dry_run, environ=os.environ if environ is None else environ)
+    if args.migrate_env:
+        return migrate(args.migrate_env, Path(args.user_data_path).expanduser() if args.user_data_path else None, setup.environ)
+    if args.verify_hotfix:
+        # As in 1.x: only this, and its answer is the command's.
+        given = Path(args.user_data_path).expanduser() if args.user_data_path else session.workspace_root(setup.environ)
+        setup.check_only = True
+        return READY if setup.run(
+            ["bash", str(host_setup.INSTALLER), "--verify-hotfix"], env=installer_env(setup, given), always=True
+        ) == 0 else FAILED
     _framework(setup)
     _packages(setup)
     _engine_and_git(setup)
     workspace = _workspace(setup, args.user_data_path)
     _tools(setup, workspace)
+    if args.apply_hotfix:
+        _hotfix(setup, workspace)
     _credentials(setup)
     if not setup.ok:
         setup.say("this host is not ready: the lines marked NOT READY say what is left")

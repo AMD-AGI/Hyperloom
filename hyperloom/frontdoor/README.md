@@ -49,10 +49,29 @@ Both run with the Python that serves the model: the one that imports vLLM or SGL
   run. Exit code 0 when the host is ready, 1 when something is left: each such line starts `NOT READY:`.
 - **Why a Python of their own for the tools:** staging installs the suite's pinned packages into the Python that
   runs it, which would replace versions the serving image ships.
-- **What 1.x's setup did and 2.0's does not:** install a framework, patch ROCm's profiler libraries, write
-  credentials and settings to `.env`. `--install-framework` with anything but `none`, `--framework-env`,
-  `--vllm-venv-root`, `--deps-root` and `--verify-hotfix` are refused by name. 2.0 reads no `.env`: export what a
-  run needs in the shell.
+- **What 1.x's setup did and 2.0's does not:** install a framework, and write credentials to `.env`.
+  `--install-framework` with anything but `none`, `--framework-env`, `--vllm-venv-root` and `--deps-root` are
+  refused by name. 2.0 reads no `.env`: export what a run needs in the shell.
+
+Three flags do one more thing each, with 1.x's own installer, carried as it is in
+[`hyperloom/host_setup/`](../host_setup/) (`assets/install_baremetal.sh`, with its tests):
+
+| Flag | What it does |
+| --- | --- |
+| `--apply-hotfix` | after setup's own steps, runs the installer's host phases: its base preflight, then the ROCm profiler hotfix where its own rule applies it (a torch built for ROCm 7.2). The hotfix writes ROCm's library directory, so the account must be allowed to |
+| `--verify-hotfix` | only checks that the hotfix is in place; the command's exit code is that answer |
+| `--migrate-env FILE` | only brings a 1.x workspace's `.env` over (below) |
+
+- **The host file.** The installer remembers what it found and chose (the framework, the Python, ROCm's path) in
+  `<workspace>/runtime/host-setup/.env`. It is setup's own: nothing else reads it, and it never holds a credential.
+  In 1.x that memory was the workspace's `.env`, beside the credentials.
+- **The installer is given no credential.** It runs with `HYPERLOOM_SETUP_HOST_ONLY=1`, which leaves its
+  credentials phase out, and its environment has no variable that names one. A host file found to name one makes
+  setup say so and end not ready.
+- **Migrating from 1.x:** `hyperloom setup --migrate-env <the old .env>` moves the installer's settings into the
+  host file, says the `export USER_DATA_PATH=...` line, names what 2.0 has no use for, and for the credentials
+  prints one shell line that loads them from the old file into the shell that runs it. No credential is copied or
+  printed, and the old file is not changed.
 - **There is no `install.sh` to run before each launch.** Setup once, then `check`.
 
 **`hyperloom check MODEL_PATH`** is 1.x's gate before a launch, with its answer: one `name=value` line for each

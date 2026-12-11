@@ -117,6 +117,8 @@ exclude = [
 # The two skills, also beside the package, and the workflow's Snakemake rules and their script. The engine is not
 # listed here: setup.py carries it under hyperloom/_engine/ when the build is asked to (HYPERLOOM_WHEEL_ENGINE=1).
 hyperloom = ["skills/*/SKILL.md"]
+# Hyperloom 1.x's installer for a bare host, which `hyperloom setup` runs when asked.
+"hyperloom.host_setup" = ["assets/*.sh"]
 "hyperloom.workflow" = ["snakemake/Snakefile", "snakemake/flow.sh"]
 # install.sh <tool-cache-dir> stages the tools a round runs; the AgentX client's lock; the runner's locks.
 inference_suite = ["install.sh", "agentx-client.lock", "runner*.lock"]
@@ -130,7 +132,7 @@ hyperloom_kb = ["py.typed", "declarations/*.yaml", "mappings/*.yaml"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-testpaths = ["tests", "hyperloom_common", "inference_suite", "kernelforge", "hyperloom_kb"]
+testpaths = ["tests", "hyperloom/host_setup", "hyperloom_common", "inference_suite", "kernelforge", "hyperloom_kb"]
 pythonpath = ["."]
 markers = [
     "upstream_sources: runs a recipe source's own code at a pinned commit fetched over the network; skip with '-m \"not upstream_sources\"'.",

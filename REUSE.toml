@@ -12,6 +12,8 @@ path = [
     ".gitmodules",
     ".importlinter",
     "hyperloom/**/*.md",
+    # The installer carried from Hyperloom 1.x: its tests' fixtures.
+    "hyperloom/host_setup/tests/fixtures/**",
     # The two packages carried from Hyperloom 1.x: their files that are not source.
     "hyperloom_common/tests/fixtures/**",
     "inference_suite/*.lock",

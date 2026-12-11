@@ -177,10 +177,10 @@ def test_a_workspace_given_by_flag_is_made_and_the_export_is_said(host, tmp_path
 
 def test_1x_s_words_after_the_separator_are_taken_and_what_2_0_does_not_do_is_refused(host, capsys):
     assert setup.run(["--check-only", "--", "--install-framework", "none", "--yes"], {**host.environ, bench.ENV_BENCH: "engine"}) == 0
-    assert setup.run(["--", "--install-framework", "vllm", "--framework-env", "isolated", "--verify-hotfix"], host.environ) == 2
+    assert setup.run(["--", "--install-framework", "vllm", "--framework-env", "isolated", "--deps-root", "/d"], host.environ) == 2
     err = capsys.readouterr().err.splitlines()
     assert [line.split(" is refused")[0] for line in err] == [
-        "hyperloom setup: --framework-env", "hyperloom setup: --verify-hotfix", "hyperloom setup: --install-framework vllm",
+        "hyperloom setup: --framework-env", "hyperloom setup: --deps-root", "hyperloom setup: --install-framework vllm",
     ]  # fmt: skip
     assert host.commands == []
     with pytest.raises(SystemExit) as exit_:

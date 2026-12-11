@@ -134,6 +134,10 @@ def test_a_skill_names_itself_and_only_commands_2_0_has(skill):
 def test_the_package_s_data_files_are_files_of_the_tree():
     package_data = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     assert package_data["hyperloom"] == ["skills/*/SKILL.md"]
+    assert package_data["hyperloom.host_setup"] == ["assets/*.sh"]
+    assert sorted(path.name for path in (ROOT / "hyperloom" / "host_setup" / "assets").glob("*.sh")) == [
+        "install_baremetal.sh", "runtime_env.sh",
+    ]  # fmt: skip
     for name in package_data["hyperloom.workflow"]:
         assert (ROOT / "hyperloom" / "workflow" / name).is_file()
 
@@ -188,6 +192,9 @@ def test_an_install_into_an_empty_directory(tmp_path, build_script):
             assert (plain / folder / "skills" / skill / "SKILL.md").is_file()
     assert (plain / "hyperloom" / "workflow" / "snakemake" / "Snakefile").is_file()
     assert (plain / "inference_suite" / "install.sh").is_file() and (plain / "bin" / "hyperloom").is_file()
+    for name in ("install_baremetal.sh", "runtime_env.sh"):  # 1.x's installer, which setup runs when asked
+        assert (plain / "hyperloom" / "host_setup" / "assets" / name).is_file()
+    assert not (plain / "hyperloom" / "host_setup" / "tests").exists()
     assert not (plain / "hyperloom" / "_engine").exists(), "a build that was not asked carries no engine"
     assert not (plain / "hyperloom-1.0").exists() and not (plain / "tests").exists() and not (plain / "arbor").exists()
     assert _hyperloom(plain, "--version", cwd=elsewhere).stdout.startswith("hyperloom 2.")
