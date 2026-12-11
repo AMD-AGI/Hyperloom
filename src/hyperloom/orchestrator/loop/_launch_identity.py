@@ -17,31 +17,19 @@ from hyperloom_common.coerce import to_str_list
 from hyperloom.common.env_safety import is_allowed_external_env_key
 from hyperloom.common.launch_log_evidence import launch_argv_from_log, observed_server_identity_from_log
 from hyperloom.launch.server_args import merge_cumulative_extra_server_args
-from inference_suite.contracts.launch import Launch, LayerSource
+from inference_suite.contracts.launch import Launch
 from inference_suite.contracts.layout import RunLayout
 
 from hyperloom.frameworks.framework_registry import session_framework
-from hyperloom.rounds.round_folder import read_round_launch
 from ..kernel.geak_config import _geak_overlay_digest
+from ..state.measured_launch import ROUND_ENV_LAYERS, ROUND_LAYERS, measured_launch
 from ._keep_patch_column import _source_snapshot_layers
 
 log = logging.getLogger(__name__)
 
-#: The layers of a round's launch that describe that round's runtime (model path, address, GPU mask, profiler), not
-#: the configuration a consumer reproduces on its own server.
-_ROUND_LAYERS = frozenset({LayerSource.GUARD, LayerSource.PROFILE})
-#: The runner's environment (its overlay path, its reap mark) belongs to the process that ran the round as well.
-_ROUND_ENV_LAYERS = _ROUND_LAYERS | {LayerSource.RUNNER}
-
-
-def _measured_launch(measurement: Mapping[str, Any]) -> Launch | None:
-    """The launch the run_dir ``measurement`` was taken in records; ``None`` for a round that left no ``launch.json``."""
-    workspace = str(measurement.get("benchmark_workspace") or "").strip()
-    return read_round_launch(Path(workspace)) if workspace else None
-
 
 def _reproduced_flags(launch: Launch) -> str:
-    args = [arg for arg in launch.args if arg.source not in _ROUND_LAYERS]
+    args = [arg for arg in launch.args if arg.source not in ROUND_LAYERS]
     # GEAK re-renders structured values shell-quoted and its native launchers expand the args unquoted, so a JSON or
     # list value would reach the server with its quotes and fail to parse.
     structured = [arg for arg in args if any(value[:1] in ("[", "{") for value in arg.values)]
@@ -56,7 +44,7 @@ def _reproduced_env(launch: Launch) -> dict[str, str]:
     env = {
         entry.name: entry.value
         for entry in launch.env_sources
-        if entry.source not in _ROUND_ENV_LAYERS and isinstance(entry.value, str)
+        if entry.source not in ROUND_ENV_LAYERS and isinstance(entry.value, str)
     }
     refused = sorted(name for name in env if not is_allowed_external_env_key(name))
     if refused:
@@ -102,7 +90,7 @@ class LaunchIdentityMixin:
         existing = str(measurement.get("resolved_server_launch_flags") or "").strip()
         if existing:
             return existing
-        launch = _measured_launch(measurement)
+        launch = measured_launch(measurement)
         if launch is not None:
             return _reproduced_flags(launch)
         evidence = measurement.get("launch_evidence")
@@ -357,7 +345,7 @@ class LaunchIdentityMixin:
             measurement = self.shared_state.current_best_measurement
         if server_launch_flags is None:
             server_launch_flags = self._measurement_launch_flags(measurement)
-        launch = _measured_launch(measurement)
+        launch = measured_launch(measurement)
         env_spec = {
             "schema_version": 1,
             "config": {

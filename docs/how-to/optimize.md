@@ -150,8 +150,12 @@ fix every flag in its text. These exit 2:
 
 `--host`, `--port`, `--served-model-name` and `--result-*` are dropped and
 recorded under `stripped`, because the runner sets them every round.
-`$SESSION_DIR/current_setting.sh` re-feeds as a launch file unless it carries
-launch controls (an overlay, unset envs, removed args or replaced args).
+`$SESSION_DIR/current_setting.sh` holds the launch the current best was
+measured with, as its round's `launch.json` records it, less what the runner
+set for that round (model path, address, GPU mask, ready timeout, the
+runner's environment). It re-feeds as a launch file unless it carries launch
+controls (an overlay, unset envs, removed args or replaced args); on vLLM and
+ATOM the base it freezes keeps the measured `--max-model-len`.
 
 A session whose enablement repaired the combo writes the repaired launch as a
 base launch record, `$SESSION_DIR/reports/enablement/handover/base_launch.json`:

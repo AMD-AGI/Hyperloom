@@ -40,6 +40,7 @@ from hyperloom.launch.server_args import strip_benchmark_harness_flags
 from ._shared_state.budget import _BudgetStateMixin
 from ._shared_state.enablement_round import EnablementRound
 from ._shared_state.roofline import _RooflineStateMixin, first_positive_tput
+from .measured_launch import measured_launch, served_args, served_env
 
 log = logging.getLogger(__name__)
 
@@ -690,13 +691,28 @@ class SharedState(
     def current_best_launch_args(self) -> str | None:
         """The complete server args the current best was launched with, as a serving recipe.
 
-        Read from the promoted measurement's launch evidence: what the launch path composed from every layer --
-        session base, operator ``--server-args``, the optimizer's delta -- where ``extra_server_args`` holds the
-        delta alone. ``None`` when that launch was not recorded.
+        Read from the ``launch.json`` of the round the promoted measurement was taken in: every layer the launch path
+        composed -- session base, launcher, operator ``--server-args``, the optimizer's delta -- without the round's
+        own, where ``extra_server_args`` holds the delta alone. Where that round left no ``launch.json``: the args
+        its launch evidence records. ``None`` when neither is recorded.
+
+        Raises ``OSError``, ``ValueError`` for a ``launch.json`` that cannot be read or is off contract.
         """
-        evidence = ((self.current_best or {}).get("measurement") or {}).get("launch_evidence") or {}
-        launched = evidence.get("requested_server_args")
+        measurement = (self.current_best or {}).get("measurement") or {}
+        launch = measured_launch(measurement)
+        if launch is not None:
+            return served_args(launch)
+        launched = (measurement.get("launch_evidence") or {}).get("requested_server_args")
         return None if launched is None else strip_benchmark_harness_flags(launched)
+
+    @property
+    def current_best_launch_env(self) -> dict[str, str] | None:
+        """The server environment the current best was launched with, from the same ``launch.json``.
+
+        ``None`` when that round left no ``launch.json``. Raises as ``current_best_launch_args`` does.
+        """
+        launch = measured_launch((self.current_best or {}).get("measurement") or {})
+        return None if launch is None else served_env(launch)
 
     # Mutators (Coordinator only — LLM agents go via intents)
     def add_pruned_family(self, family: str) -> bool:

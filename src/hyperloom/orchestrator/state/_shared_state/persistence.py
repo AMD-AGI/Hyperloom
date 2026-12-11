@@ -10,11 +10,14 @@ import os
 from collections.abc import Mapping
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from hyperloom_common.coerce import to_str_list
 from ..retest_view import write_retest_view
 from ..state_file import write_state
 from .._shared_state.phase_state import _control_fields
+
+if TYPE_CHECKING:  # pragma: no cover
+    from hyperloom.inference_optimizer.reference_script import LaunchSettings
 
 log = logging.getLogger(__name__)
 
@@ -121,17 +124,9 @@ class _PersistenceMixin:
             if cb:
                 from hyperloom.inference_optimizer import reference_script
 
-                launched = self.current_best_launch_args
                 text = reference_script.render_reference_script(
                     framework=self.framework,
-                    launch=reference_script.LaunchSettings(
-                        server_args=str(cb.get("extra_server_args") or "") if launched is None else launched,
-                        envs=dict(cb.get("extra_envs") or {}),
-                        overlay_pythonpath=str(cb.get("final_overlay") or ""),
-                        unset_envs=to_str_list(cb.get("unset_envs")),
-                        remove_args=to_str_list(cb.get("remove_args")),
-                        args_mode=str(cb.get("args_mode") or "append"),
-                    ),
+                    launch=self._current_setting_launch(cb),
                     target=reference_script.ServingTarget(
                         model=os.environ.get("MODEL_PATH"),
                         tp=int(self.tp or 0) or None,
@@ -148,6 +143,27 @@ class _PersistenceMixin:
             except OSError:
                 log.warning("Could not remove stale current_setting.sh", exc_info=True)
             log.warning("current_setting.sh render failed", exc_info=True)
+
+    def _current_setting_launch(self, best: Mapping[str, Any]) -> LaunchSettings:
+        """The launch ``current_setting.sh`` replays for ``best``, the current best.
+
+        ``current_best_launch_args`` with ``current_best_launch_env``; where one is not recorded, the optimizer's
+        delta takes its place.
+
+        Raises ``OSError``, ``ValueError`` for a ``launch.json`` that cannot be read or is off contract.
+        """
+        from hyperloom.inference_optimizer.reference_script import LaunchSettings
+
+        launched = self.current_best_launch_args
+        env = self.current_best_launch_env
+        return LaunchSettings(
+            server_args=str(best.get("extra_server_args") or "") if launched is None else launched,
+            envs=dict(best.get("extra_envs") or {}) if env is None else env,
+            overlay_pythonpath=str(best.get("final_overlay") or ""),
+            unset_envs=to_str_list(best.get("unset_envs")),
+            remove_args=to_str_list(best.get("remove_args")),
+            args_mode=str(best.get("args_mode") or "append"),
+        )
 
     def _backfill_scriptable_latency(self) -> None:
         """Derive ``current_best.e2el_mean_ms`` from ``tput`` for scriptable runs."""
