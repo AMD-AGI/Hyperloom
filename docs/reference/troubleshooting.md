@@ -39,11 +39,11 @@ configured upstream gateway.
    ```bash
    test -n "${OPENAI_API_KEY:-}"
    ```
-2. Re-run preflight (idempotent — rewrites `~/.claude/config.json`
-   `customApiUrl` and `primaryApiKey` and re-derives all alias keys):
+2. Re-run the install. `--check-only` only reports and writes nothing; the
+   run without it rewrites `~/.claude/config.json` `customApiUrl` and
+   `primaryApiKey` from the environment:
    ```bash
    bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh" --check-only
-   # If check-only reports issues, re-run without --check-only:
    bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh"
    ```
 3. Inspect `~/.claude/config.json` — `customApiUrl` must point at the
