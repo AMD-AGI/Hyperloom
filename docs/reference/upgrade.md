@@ -252,15 +252,16 @@ Nothing else is compared, so these are not refused:
 ### Required: the modules only `hyperloom optimize` ran are removed
 
 With `hyperloom optimize` gone, so are the modules only it ran: the Coordinator
-loop with its phases, roles, policies, message bus and state
-(`hyperloom.orchestrator.loop`, `phases`, `roles`, `policy`, `bus`, `state`),
-its kernel, enablement, executor, knowledge and specialist modules, and the
-optimize session's breakdown exporter, workflow contract and SQLite store
-(`hyperloom.inference_optimizer.breakdown`,
-`hyperloom.inference_optimizer.session.coordinator_db`). Of
-`hyperloom.orchestrator` only `prompts` is left. No command, flag, environment
-variable or multi-branch artifact changes; out-of-tree Python that imports one
-of these modules fails with `ModuleNotFoundError`.
+loop with its phases, roles, policies, message bus, state and prompts
+(`hyperloom.orchestrator.loop`, `phases`, `roles`, `policy`, `bus`, `state`,
+`prompts`), its kernel, enablement, executor, knowledge and specialist modules,
+the optimize session's breakdown exporter, workflow contract, session layout and
+SQLite store, LLM-call ledger and action surfaces
+(`hyperloom.inference_optimizer.breakdown`, `session`, `trace`, `protocol`), and
+the host fingerprint probe (`hyperloom.common.platform_probe`), which was the
+last reader of `HYPERLOOM_GPU_POWER_SETTINGS`. No command, flag, operator
+setting or multi-branch artifact changes; out-of-tree Python that imports one of
+these modules fails with `ModuleNotFoundError`.
 
 * `hyperloom-kb-collect --mapping hyperloom-sbd-v6` exits 2 with
   `hyperloom-kb-collect: cannot read collection mapping hyperloom-sbd-v6: ...`:
@@ -274,8 +275,8 @@ of these modules fails with `ModuleNotFoundError`.
   `hyperloom_multibranch.blackboard.knowledge.breakdown`.
 * The wheel no longer ships the breakdown skill
   (`hyperloom/inference_optimizer/breakdown/SKILL.md`) and its JSON contracts,
-  or the host-side evidence probe
-  (`hyperloom/inference_optimizer/assets/host_probe/`).
+  the Coordinator's prompt fragments (`hyperloom/orchestrator/prompts/`), or the
+  host-side evidence probe (`hyperloom/inference_optimizer/assets/host_probe/`).
 
 ### Required: agents load the `hyperloom-run` skill; the optimize skill, the forge demo and optimize's variables are removed
 
