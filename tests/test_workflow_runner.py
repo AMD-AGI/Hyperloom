@@ -201,8 +201,11 @@ def test_a_job_that_does_not_end_on_sigterm_keeps_its_node_until_its_processes_a
     job stays running and holds its node, so the next job is not started beside it. Once a person has ended it,
     it is booked failed and the node is free."""
     monkeypatch.setattr(steps, "STOP_GRACE_S", 0.3)
+    # The launch line ignores SIGTERM before the job starts, and an ignored signal stays ignored in what it starts.
+    # The job's own handler comes only once its interpreter is up, which on a loaded machine is after the bound.
     spec = _spec(tmp_path, [{"id": "a", "block": "work", "points": ["p1", "p2"]}], sleep=30.0,
-                 extra=" --ignore-term", nodes=["n0"], measure={"job_hours": {"work": 0.00005}})
+                 extra=" --ignore-term", nodes=["n0"], measure={"job_hours": {"work": 0.00005}},
+                 launch="trap '' TERM; export FAKE_NODE={node}; {command}")
     flow, pids = _flow(spec), []
     try:
         assert driver.run(flow, 0.1, max_loops=8) == driver.EXIT_PASSES
@@ -211,9 +214,14 @@ def test_a_job_that_does_not_end_on_sigterm_keeps_its_node_until_its_processes_a
         pids.append(first["pid"])
         assert first["state"] == "running" and first["signalled"] and steps.alive(first)
         assert "SIGTERM to process group" in first["stopping"] and second["state"] == "pending"
+        deadline = time.time() + 10.0  # the job says it was launched once its interpreter is up
+        while not _launches(tmp_path) and time.time() < deadline:
+            time.sleep(0.05)
         assert sum("stays held" in x for x in live["log"]) == 1 and len(_launches(tmp_path)) == 1
         assert len(_claims(tmp_path)) == 1
         os.killpg(first["pid"], signal.SIGKILL)  # a person ends it: the test, not the runner
+        with contextlib.suppress(ChildProcessError):
+            os.waitpid(first["pid"], 0)  # the launch line's parent takes its end, as a driver or init does
         deadline = time.time() + 5.0
         while steps.alive(first) and time.time() < deadline:
             time.sleep(0.05)
@@ -223,6 +231,9 @@ def test_a_job_that_does_not_end_on_sigterm_keeps_its_node_until_its_processes_a
         pids.append(second.get("pid"))
         assert first["state"] == "failed" and first["result"]["rc"] == 124
         assert "SIGTERM to process group" in first["result"]["why"]
+        deadline = time.time() + 10.0
+        while len(_launches(tmp_path)) < 2 and time.time() < deadline:
+            time.sleep(0.05)
         assert second["state"] == "running" and len(_launches(tmp_path)) == 2  # the node went to the next job
     finally:
         for pid in pids:
