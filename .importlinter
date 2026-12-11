@@ -466,8 +466,6 @@ ignore_imports =
     hyperloom_multibranch.tests.** -> **
     hyperloom_multibranch.**.tests.** -> **
     kernelforge.tests.** -> **
-    hyperloom.cli -> hyperloom.inference_optimizer.session.paths
-    hyperloom.cli -> hyperloom.inference_optimizer.session.resume_guard
     hyperloom.measure.profile_traces -> hyperloom.orchestrator.trace_analysis
     hyperloom_multibranch.blackboard.knowledge.breakdown -> hyperloom.inference_optimizer.breakdown.session_facts
     hyperloom_multibranch.blackboard.knowledge.breakdown -> hyperloom.inference_optimizer.session.session_paths
