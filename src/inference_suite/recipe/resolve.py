@@ -19,13 +19,11 @@ golden layer, which takes the draft and simulation settings out of the launch's 
 from __future__ import annotations
 
 import dataclasses
-import hashlib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TypeVar
 
 from hyperloom_common.contract_fields import ContractFields
-from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from inference_suite.argv import (
     SPECULATIVE_CONFIG_FLAG,
@@ -51,6 +49,7 @@ from inference_suite.contracts.base_launch import (
     UpstreamRevision,
     UpstreamSource,
     Workload,
+    frozen_env,
 )
 from inference_suite.frameworks import Cookbook, framework_facts, framework_named
 from inference_suite.golden import GOLDEN_OWNED_ENV_PREFIXES, GOLDEN_OWNED_SPEC_CONFIG_KEYS, is_golden_owned_flag
@@ -324,12 +323,9 @@ def _without_runner_env(env: Mapping[str, str]) -> dict[str, str]:
 
 
 def _operator_env(env: Mapping[str, str]) -> dict[str, EnvValue]:
-    """An operator file's exports as the base records them: each credential as its sha256 alone, so the file's secret
-    stays on the host that holds it and a round takes the value from its own host."""
-    return {
-        name: Redacted(hashlib.sha256(value.encode()).hexdigest()) if is_credential_env_name(name) else value
-        for name, value in _without_runner_env(env).items()
-    }
+    """An operator file's exports as the base records them (:func:`~inference_suite.contracts.base_launch.frozen_env`),
+    without the ones the runner owns."""
+    return frozen_env(_without_runner_env(env))
 
 
 def _entrypoint(framework: str) -> tuple[str, ...]:
