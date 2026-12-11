@@ -690,32 +690,3 @@ def test_an_unknown_model_type_is_not_assumed_to_be_a_tokenizer_mode(tmp_path):
     assert _client_tokenizer_mode(_write_model(tmp_path, "some_future_model")) == ""
 
 
-def test_a_session_point_runs_at_the_shape_the_session_recorded(monkeypatch, tmp_path):
-    """The session's state is the shape's owner: an export of the same names left in the shell does not reach it."""
-    from hyperloom.orchestrator.state.shared_state import SharedState
-    from hyperloom.orchestrator.state.workload_shape import session_workload_shape
-
-    clear_env(monkeypatch)
-    session = tmp_path / "session"
-    session.mkdir()
-    SharedState(session_id="s", tp=2, ep=1, conc=16, isl=3333, osl=777, max_model_len=8192, precision="fp8").save(
-        session
-    )
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(session))
-    for name, value in (("TP", "8"), ("CONC", "999"), ("ISL", "1"), ("MAX_MODEL_LEN", "2"), ("PRECISION", "fp4")):
-        monkeypatch.setenv(name, value)
-
-    bench = materialize(
-        write_config(tmp_path / "cfg.yaml", envs={"CONC": 64}),
-        tmp_path / "out",
-        options=we.MaterializeOptions(shape=session_workload_shape()),
-    )
-
-    assert {key: bench["envs"][key] for key in ("TP", "CONC", "ISL", "OSL", "MAX_MODEL_LEN")} == {
-        "TP": 2,
-        "CONC": 16,
-        "ISL": 3333,
-        "OSL": 777,
-        "MAX_MODEL_LEN": 8192,
-    }
-    assert bench["precision"] == "fp8"

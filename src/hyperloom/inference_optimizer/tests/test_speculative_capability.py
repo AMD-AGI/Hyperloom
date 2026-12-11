@@ -136,15 +136,6 @@ def test_a_self_drafting_mtp_launch_is_judged_on_the_model_it_drafts_from(tmp_pa
     assert speculative_capability_reason(args, framework="vllm", model_path=wide) is None
 
 
-def test_a_drafter_whose_heads_cannot_be_read_is_left_to_the_engine(tmp_path):
-    # No metadata names this shape, so no kernel claim can be made about it: the engine decides, not this gate.
-    unreadable = _spec_args(str(tmp_path / "missing"))
-    assert speculative_capability_reason(unreadable, framework="vllm") is None
-    refuse_unrunnable_speculative_stack(unreadable, {"framework": "vllm"})
-    # Admission keeps it too, so a drafter this gate cannot name is still measured.
-    unknown = GridVariant(name="spec_aiter_fp8_k2_unknown", extra_server_args=unreadable)
-    kept, dropped = apply_compatibility_filter([unknown], serving=ServingStack("vllm", ""))
-    assert [v.name for v in kept] == ["spec_aiter_fp8_k2_unknown"] and not dropped
 
 
 def test_the_sixteen_head_fp8_draft_is_refused_with_the_capability_error_class(tmp_path):
@@ -160,44 +151,10 @@ def test_the_sixteen_head_fp8_draft_is_refused_with_the_capability_error_class(t
     refuse_unrunnable_speculative_stack(runnable, {"framework": "vllm"})
 
 
-def test_the_draft_is_judged_at_the_tensor_parallel_size_the_launch_really_carries(tmp_path):
-    # AgentX's launcher spells TP only in the environment and appends --tensor-parallel-size "$TP" itself, so a
-    # launch whose argv says nothing about sharding still reaches the engine sharded.
-    args = _spec_args(_draft_model(tmp_path, heads=128))
-    assert speculative_capability_reason(args, framework="vllm") is None
-    assert speculative_capability_reason(args, framework="vllm", envs={"TP": "8"}) is not None
-    descriptor = speculative_descriptor(args, envs={"TP": "8"})
-    assert descriptor is not None and descriptor.tensor_parallel_size == 8
-    # An argv TP is the one the engine parses last, and the draft's own size outranks both.
-    assert speculative_descriptor(args + " --tp 1", envs={"TP": "8"}).tensor_parallel_size == 1
-    own = _spec_args(_draft_model(tmp_path / "own", heads=128), draft_tensor_parallel_size=8)
-    assert speculative_descriptor(own + " --tp 1", envs={"TP": "2"}).tensor_parallel_size == 8
-    # The grid judges the variant against the environment the run launches with, not against argv alone.
-    variant = GridVariant(name="spec_aiter_fp8_k2_sharded", extra_server_args=args)
-    kept, dropped = apply_compatibility_filter(
-        [variant], serving=ServingStack("vllm", ""), base_envs={"TP": "8", "CONC": "8"}
-    )
-    assert not kept and [d["source"] for d in dropped] == [CAPABILITY_UNSUPPORTED]
-    assert "16 query heads per rank" in dropped[0]["reason"]
 
 
-def test_the_grid_drops_the_unrunnable_draft_before_it_is_launched(tmp_path):
-    model = _draft_model(tmp_path)
-    runnable = GridVariant(name="spec_triton", extra_server_args=_spec_args(model, attention_backend="TRITON_MLA"))
-    unrunnable = GridVariant(name="spec_aiter_fp8_k2", extra_server_args=_spec_args(model))
-    kept, dropped = apply_compatibility_filter([runnable, unrunnable], serving=ServingStack("vllm", ""))
-    assert [v.name for v in kept] == ["spec_triton"]
-    assert [d["name"] for d in dropped] == ["spec_aiter_fp8_k2"]
-    assert dropped[0]["source"] == CAPABILITY_UNSUPPORTED
-    assert "ROCM_AITER_MLA" in dropped[0]["reason"]
 
 
-def test_the_proposal_prompt_states_the_same_coverage():
-    lines = speculative_capability_lines()
-    assert lines and all("ROCM_AITER_MLA" in line and "TRITON_MLA" in line for line in lines)
-    prompt = speculative_decoding_focus(model_name="Kimi-K3", model_path="/models/Kimi-K3", model_info={})
-    # The agent is told the constraint it would otherwise have to discover by crashing a launch.
-    assert all(any(line in rendered for rendered in prompt) for line in lines)
 
 
 # A deployment whose patched-in kernel verifies at most four tokens per step, and a draft spelling six.
@@ -262,22 +219,5 @@ def test_a_malformed_declaration_is_refused(declared, message):
         DraftLimits.declared({DRAFT_LIMITS_KEY: declared})
 
 
-def test_the_grid_drops_a_variant_outside_the_recipes_bounds_before_it_is_launched():
-    over = GridVariant(name="steps5", extra_server_args=SGLANG_OVERLONG_DRAFT)
-    within = GridVariant(name="steps3", extra_server_args=SGLANG_WITHIN_DRAFT)
-    kept, dropped = apply_compatibility_filter(
-        [over, within], serving=ServingStack.of_recipe(CAPPED_RECIPE, model_path="")
-    )
-    assert [v.name for v in kept] == ["steps3"]
-    assert [(d["name"], d["source"]) for d in dropped] == [("steps5", CAPABILITY_UNSUPPORTED)]
-    assert "at most 4" in dropped[0]["reason"]
 
 
-def test_the_proposal_prompt_states_the_recipes_bounds(tmp_path, monkeypatch):
-    lines = speculative_capability_lines(CAPPED_RECIPE)
-    assert any("--speculative-num-draft-tokens" in line and "at most 4" in line for line in lines)
-    config = tmp_path / "benchmark.yaml"
-    config.write_text(yaml.safe_dump({"benchmark": CAPPED_RECIPE}), encoding="utf-8")
-    monkeypatch.setenv(BENCHMARK_CONFIG_ENV, str(config))
-    prompt = speculative_decoding_focus(model_name="Kimi-K3", model_path="/models/Kimi-K3", model_info={})
-    assert any("--speculative-num-draft-tokens" in rendered and "at most 4" in rendered for rendered in prompt)

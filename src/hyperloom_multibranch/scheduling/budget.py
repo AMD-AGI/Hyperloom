@@ -8,8 +8,7 @@ EXPLORE runs until one longest root test of the baseline
 before the deadline, the test for FINAL's validation, whose tests run concurrently. FINAL waits for the validation tests
 it started, past the deadline and the hard stop if need be, so its reserve is the time it is expected to take, not a
 bound on it. CLOSE keeps nothing before the deadline: the deadline plus the CLOSE grace is the hard stop, and a FINAL
-that ends later leaves CLOSE one CLOSE grace from its end. The constants are re-declared because their owners are
-modules this package must not import; each names its source. A GPU-hour budget keeps FINAL the main flow's share:
+that ends later leaves CLOSE one CLOSE grace from its end. A GPU-hour budget keeps FINAL the main flow's share:
 EXPLORE ends once the tests' GPU time plus the card time any lease holds has used the rest of it. A session that runs
 inside a limit of its own caller, such as a hosted run's grant, may be given a cap (:data:`ExploreCap`): EXPLORE then
 ends no later than the cap says, so that FINAL ends inside that limit too.
@@ -29,7 +28,6 @@ MB_DEFAULT_MAX_HOURS = 2.0
 MB_UNLIMITED_HOURS = 14 * 24
 MB_EXPLORE_SHARE = 85
 MB_FINAL_SHARE = 5
-# orchestrator/state/shared_state.py effective_closing_grace_sec: min(120, total * 0.02)
 MB_CLOSE_GRACE_CAP_SECONDS = 120.0
 MB_CLOSE_GRACE_FRACTION = 0.02
 

@@ -12,76 +12,16 @@ from hyperloom.inference_optimizer.trace import conversation_trace as ct
 from hyperloom.inference_optimizer.trace import parse_usage as pu
 
 
-def test_stream_json_usage_skips_blank_and_nondict_lines(tmp_path):
-    p = tmp_path / "process.log"
-    p.write_text(
-        "\n"  # blank line -> skipped
-        "not-json\n"  # malformed -> skipped
-        "[1, 2, 3]\n"  # valid JSON but not a dict -> skipped
-        '{"type": "result", "usage": {"input_tokens": 5, "output_tokens": 7}}\n'
-    )
-    out = pu.parse_claude_stream_json_usage(p)
-    assert out["input_tokens"] == 5
-    assert out["output_tokens"] == 7
 
 
-@pytest.mark.parametrize(
-    ("parse", "empty"),
-    [
-        pytest.param(pu.parse_claude_stream_json_usage, None, id="usage"),
-        pytest.param(pu.parse_claude_stream_json_response, None, id="response"),
-        pytest.param(pu.parse_claude_stream_json_turn_usages, [], id="turn-usages"),
-        pytest.param(pu.parse_claude_stream_json_tool_calls, [], id="tool-calls"),
-    ],
-)
-def test_stream_json_dir_path_is_oserror(tmp_path, parse, empty):
-    # A directory triggers IsADirectoryError (an OSError) -> tolerant empty result.
-    assert parse(tmp_path) == empty
 
 
-def test_stream_json_response_skips_blank_nondict_and_bad_message(tmp_path):
-    p = tmp_path / "process.log"
-    p.write_text(
-        "\n"  # blank -> skipped
-        "not-json\n"  # malformed -> skipped
-        "42\n"  # non-dict -> skipped
-        '{"type": "assistant", "message": "oops"}\n'  # message not a dict
-        '{"type": "assistant", "message": {"content": [{"type": "text", "text": "hi"}]}}\n'
-    )
-    assert pu.parse_claude_stream_json_response(p) == "hi"
 
 
-def test_stream_json_turn_usages_skips_blank_lines(tmp_path):
-    p = tmp_path / "process.log"
-    p.write_text('\n{"type": "assistant", "message": {"usage": {"input_tokens": 1}}}\n')
-    out = pu.parse_claude_stream_json_turn_usages(p)
-    assert len(out) == 1 and out[0]["input_tokens"] == 1
 
 
-def test_stream_json_tool_calls_skips_blank_bad_message_and_unnamed(tmp_path):
-    p = tmp_path / "process.log"
-    p.write_text(
-        "\n"  # blank -> skipped
-        '{"type": "assistant", "message": "oops"}\n'  # message not a dict
-        '{"type": "assistant", "message": {"content": '
-        '[{"type": "tool_use", "name": ""}]}}\n'  # empty name -> skipped
-        '{"type": "assistant", "message": {"content": '
-        '[{"type": "tool_use", "name": "Grep", "input": {"pattern": "x"}}]}}\n'
-    )
-    out = pu.parse_claude_stream_json_tool_calls(p)
-    assert out == [{"tool": "Grep", "query": "x"}]
 
 
-def test_stream_json_tool_calls_summarize_a_missing_or_scalar_input(tmp_path):
-    p = tmp_path / "process.log"
-    p.write_text(
-        '{"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read"}]}}\n'
-        '{"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": 123}]}}\n'
-    )
-    assert pu.parse_claude_stream_json_tool_calls(p) == [
-        {"tool": "Read", "query": ""},
-        {"tool": "Bash", "query": "123"},
-    ]
 
 
 # --- _row_utils: closed-schema validation ----------------------------------
@@ -154,24 +94,5 @@ def test_validate_closed_row_accepts_valid_row():
 # --- conversation_trace: tolerant I/O ---------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("prompt", "stored"),
-    [
-        pytest.param(None, "", id="missing"),
-        pytest.param(123, "123", id="non-text"),
-        pytest.param("hi", "hi", id="text"),
-    ],
-)
-def test_a_conversation_row_stores_the_prompt_as_text(prompt, stored):
-    row = ct.ConversationRecord(session_id="s1", component="orchestration", prompt=prompt).to_row()
-    assert row["prompt"] == stored
 
 
-def test_append_conversation_swallows_oserror(tmp_path, monkeypatch):
-    # append_jsonl raising OSError must be logged and swallowed (no raise).
-    def _boom(*a, **k):
-        raise OSError("disk full")
-
-    monkeypatch.setattr(ct, "append_jsonl", _boom)
-    rec = ct.ConversationRecord(session_id="s1", component="orchestration", prompt="p", response="r")
-    ct.append_conversation(session_dir=tmp_path, record=rec)

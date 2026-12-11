@@ -85,56 +85,7 @@ def git_repo_tracking(checkout: Path, *files: str) -> Path:
     return checkout
 
 
-def patch_integrate_patch_roots(monkeypatch: Any, tmp_path: Path) -> None:
-    """Register common tmp_path framework repos as integrate_patch search roots."""
-    from hyperloom.frameworks import framework_paths as fp
-    from hyperloom.orchestrator.actions.executors.patching import _patch_artifacts, _patch_sources
-
-    real = fp.resolve_kernel_search_roots
-
-    def _merged() -> tuple[str, ...]:
-        merged: list[str] = []
-        for name in ("fw", "repo", "framework"):
-            cand = tmp_path / name
-            if cand.is_dir():
-                merged.append(str(cand.resolve()))
-        for root in real():
-            if root not in merged:
-                merged.append(root)
-        return tuple(merged)
-
-    for module in (_patch_sources, _patch_artifacts):
-        monkeypatch.setattr(module, "resolve_kernel_search_roots", _merged)
 
 
-def integrate_extra(params: dict[str, Any]) -> dict[str, Any]:
-    """The ``ctx.extra`` an integrate_patch task gets from the coordinator, for ``params``.
-
-    An enablement round reads its stack from the SharedState the coordinator
-    always threads in.
-    """
-    from hyperloom.orchestrator.state.shared_state import SharedState
-
-    if not params.get("enablement"):
-        return {}
-    state = SharedState(phase="ENABLEMENT")
-    return {"shared_state": state}
 
 
-def variant_result(**overrides: Any) -> Any:
-    """A real ``VariantResult`` with plausible defaults."""
-    from hyperloom.rounds.grid.grid_base import VariantResult
-
-    fields: dict[str, Any] = {
-        "name": "v1",
-        "extra_server_args": "",
-        "extra_envs": {},
-        "status": "succeeded",
-        "output_throughput": 1000.0,
-        "ttft_mean_ms": 10.0,
-        "tpot_mean_ms": 2.0,
-        "error": "",
-        "nonfatal_warnings": [],
-    }
-    fields.update(overrides)
-    return VariantResult(**fields)

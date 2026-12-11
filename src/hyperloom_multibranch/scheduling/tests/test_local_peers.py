@@ -1981,7 +1981,7 @@ async def test_the_agents_servers_start_with_what_a_test_of_the_session_serves(
 def _agentx_base() -> BaseLaunch:
     """An AgentX base frozen at the workload's topology, its client env naming the corpus the replay reads."""
 
-    from hyperloom.orchestrator.actions.executors.tests.test_suite_accuracy_round import _agentx_base as agentx_base
+    from hyperloom.rounds.tests.test_suite_accuracy_round import _agentx_base as agentx_base
 
     base = agentx_base()
     return replace(

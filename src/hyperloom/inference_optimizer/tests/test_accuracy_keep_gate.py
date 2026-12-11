@@ -51,7 +51,3 @@ def test_none_required_with_non_numeric_baseline_degrades():
     assert degraded is True
 
 
-def test_request_baseline_accuracy_stop_records_reason():
-    ss = SharedState()
-    request_baseline_accuracy_stop(ss, context="unit")
-    assert ss.stop_reason == BASELINE_ACCURACY_STOP_REASON

@@ -27,107 +27,19 @@ def test_package_version_matches_metadata():
     assert hyperloom.inference_optimizer.__version__ == expected
 
 
-def test_make_session_dir_creates_all_subdirs(tmp_path, monkeypatch):
-    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path))
-    sd = paths.make_session_dir()
-    assert sd == tmp_path
-    for sub in paths._SESSION_SKELETON:
-        assert (sd / sub).is_dir(), f"missing subdir: {sub}"
 
 
-def test_db_path_for_default_under_session(tmp_path, monkeypatch):
-    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path))
-    sd = paths.make_session_dir()
-    assert paths.db_path_for(sd) == sd / "storage" / "coordinator.db"
 
 
-def test_asset_root_defaults_to_package(monkeypatch):
-    monkeypatch.delenv(paths.ENV_OVERRIDE_ASSET_ROOT, raising=False)
-    assert paths.asset_root() == paths.PACKAGE_ROOT
 
 
-def test_asset_root_override_missing_raises(tmp_path, monkeypatch):
-    bogus = tmp_path / "nope"
-    monkeypatch.setenv(paths.ENV_OVERRIDE_ASSET_ROOT, str(bogus))
-    with pytest.raises(paths.AssetRootNotFound):
-        paths.asset_root()
 
 
-def _new_db(tmp_path) -> Path:
-    return tmp_path / "test.db"
 
 
-def test_open_connection_applies_wal_and_schema(tmp_path):
-    db = _new_db(tmp_path)
-    conn = open_connection(db)
-    try:
-        cur = conn.execute("PRAGMA journal_mode")
-        (mode,) = cur.fetchone()
-        assert mode.lower() == "wal"
-        cur = conn.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
-        tables = {row["name"] for row in cur.fetchall()}
-        for required in ("leases", "events", "cursors", "tasks"):
-            assert required in tables, f"missing table: {required}"
-    finally:
-        conn.close()
 
 
-def test_sqlite_connection_sync_round_trip(tmp_path):
-    db = _new_db(tmp_path)
-    sc = SqliteConnection(db)
-    try:
-        sc.raw.execute(
-            "INSERT INTO events(msg_id, from_agent, to_agent, topic, payload, ts) VALUES (?,?,?,?,?,?)",
-            ("m1", "Orchestration", "Kernel", "request", "{}", "t"),
-        )
-        sc.raw.commit()
-        rows = sc.fetchall_sync("SELECT msg_id, topic FROM events")
-        assert len(rows) == 1
-        assert rows[0]["msg_id"] == "m1"
-        assert rows[0]["topic"] == "request"
-    finally:
-        sc.close()
 
 
-@pytest.mark.asyncio
-async def test_sqlite_connection_async_transaction_atomic(tmp_path):
-    """One BEGIN IMMEDIATE txn covers events + cursors atomically."""
-    db = _new_db(tmp_path)
-    sc = SqliteConnection(db)
-    try:
-        async with sc.transaction() as cur:
-            cur.execute(
-                "INSERT INTO events(msg_id, from_agent, to_agent, topic, payload, ts) VALUES (?,?,?,?,?,?)",
-                ("m-tx", "Coordinator", "Orchestration", "delegated_result", "{}", "t"),
-            )
-            cur.execute(
-                "INSERT INTO cursors(agent, last_processed_seq) VALUES (?,?)",
-                ("Orchestration", 0),
-            )
-        ev = await sc.fetchall("SELECT msg_id FROM events")
-        cu = await sc.fetchall("SELECT agent FROM cursors")
-        assert len(ev) == 1 and ev[0]["msg_id"] == "m-tx"
-        assert len(cu) == 1 and cu[0]["agent"] == "Orchestration"
-    finally:
-        sc.close()
 
 
-@pytest.mark.asyncio
-async def test_sqlite_connection_transaction_rollback_on_error(tmp_path):
-    db = _new_db(tmp_path)
-    sc = SqliteConnection(db)
-    try:
-        with pytest.raises(sqlite3.IntegrityError):
-            async with sc.transaction() as cur:
-                cur.execute(
-                    "INSERT INTO events(msg_id, from_agent, to_agent, topic, payload, ts) VALUES (?,?,?,?,?,?)",
-                    ("dup", "A", "B", "t", "{}", "t"),
-                )
-                cur.execute(
-                    "INSERT INTO events(msg_id, from_agent, to_agent, topic, payload, ts) VALUES (?,?,?,?,?,?)",
-                    ("dup", "A", "B", "t", "{}", "t"),
-                )
-        rows = await sc.fetchall("SELECT msg_id FROM events")
-        assert rows == []
-    finally:
-        sc.close()

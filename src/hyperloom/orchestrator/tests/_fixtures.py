@@ -24,26 +24,8 @@ MI355X_CARD = GpuCard("AMD Instinct MI355X", "75a3", "gfx950", 256, 294912, 8000
 MI325X_CARD = GpuCard("AMD Instinct MI325X", "74a5", "gfx942", 304, 262128, 6144.0, 2100)
 
 
-#: The file of the frame :func:`pin_a_crashing_tree`'s log ends in, relative to the tree it pins.
-PINNED_CRASH_FILE = "engine/model_runner.py"
 
 
-def pin_a_crashing_tree(session_dir: Path, failure: str = "could not allocate 4096 bytes") -> str:
-    """Pin one source tree in the session's bring-up records and return a crash log whose frame is inside it.
-
-    Only a reader given those records names the frame by :data:`PINNED_CRASH_FILE`.
-    """
-    from hyperloom.bringup.trees import TreeIdentity, path_slug, write_trees
-    from hyperloom.inference_optimizer.session.session_paths import bringup_dir
-
-    root = "/opt/venv/lib/python3.10/site-packages/vllm"
-    write_trees([TreeIdentity(tree_id=path_slug(root), root=root)], bringup_dir(session_dir))
-    return (
-        "Traceback (most recent call last):\n"
-        f'  File "{root}/{PINNED_CRASH_FILE}", line 884, in load_model\n'
-        "    self._load()\n"
-        f"RuntimeError: {failure}\n"
-    )
 
 
 def publish_card(monkeypatch, card: GpuCard) -> GpuCard:
@@ -88,15 +70,12 @@ def _isolate_session_layout_env(monkeypatch, tmp_path_factory):
 
 
 def _isolate_framework_trees(monkeypatch) -> None:
-    """Leave a test no host framework checkout to stash, reset or seal unless it names one itself, in an SGLang
-    session (``FRAMEWORK``) unless it names another.
+    """Leave a test no host framework checkout unless it names one itself, in an SGLang session (``FRAMEWORK``)
+    unless it names another.
 
     The CLI writes ``FRAMEWORK`` and ``FRAMEWORK_REPO_PATH`` into ``os.environ``, so one CLI test
     would otherwise point every later test at the host's live tree.
     """
-    from hyperloom.orchestrator.kernel import campaign_baseline
-
-    monkeypatch.setattr(campaign_baseline, "head_import_roots", lambda _framework: ())
     for name in ("FRAMEWORK_REPO_PATH", "INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("FRAMEWORK", "sglang")

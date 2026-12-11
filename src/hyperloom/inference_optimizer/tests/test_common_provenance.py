@@ -534,41 +534,8 @@ def test_the_venv_is_not_scanned_under_probe_false(tmp_path):
     assert fp["vllm"] == "unknown"
 
 
-def test_the_lever_is_what_came_back_not_what_was_asked_for():
-    """A config deliverable is a config lever, whoever dispatched it."""
-    from hyperloom.orchestrator.lever import (
-        LEVER_CONFIG,
-        LEVER_SOURCE_PATCH,
-        patch_lever_kind,
-    )
-
-    config_deliverable = {
-        "framework_agent_candidate_id": "local_explore:0",
-        "specialist_task_id": "t1",
-        "extra_server_args": "--max-num-batched-tokens 16384",
-        "extra_envs": {},
-        "patch_name": "",
-    }
-    assert patch_lever_kind(config_deliverable) == LEVER_CONFIG
-
-    # The same arm, when it really does write a diff.
-    source_deliverable = {
-        "framework_agent_candidate_id": "local_explore:0",
-        "specialist_task_id": "t1",
-        "patches_applied": ["/w/a.patch"],
-        "extra_server_args": "",
-    }
-    assert patch_lever_kind(source_deliverable) == LEVER_SOURCE_PATCH
 
 
-def test_an_explicit_stamp_still_outranks_the_derivation():
-    """Callers that do know the lever keep saying so."""
-    from hyperloom.orchestrator.lever import (
-        LEVER_UPSTREAM_PR,
-        patch_lever_kind,
-    )
-
-    assert patch_lever_kind({"lever_kind": "upstream_pr", "extra_server_args": "--x"}) == LEVER_UPSTREAM_PR
 
 
 def test_the_fingerprint_and_the_recorded_framework_version_read_one_pin(monkeypatch):

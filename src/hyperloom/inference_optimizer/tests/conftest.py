@@ -19,7 +19,6 @@ from unittest import mock
 import pytest
 import yaml
 
-from hyperloom.inference_optimizer.session.paths import make_session_dir
 from hyperloom.orchestrator.tests._helpers import git_commit_all, init_git_repo  # noqa: F401
 from hyperloom.orchestrator.tests._fixtures import (  # noqa: F401
     NoLaunchBackendInstalled,
@@ -80,30 +79,8 @@ def process_environ():
         yield
 
 
-def launches_by_round_slot(recorded: list[dict]) -> dict[str, dict]:
-    """Index recorded benchmark launches by the output slot each round ran in."""
-    return {launch["round_slot"]: launch for launch in recorded}
 
 
-def seed_integrate_verdict(
-    state,
-    kernel_id: str,
-    *,
-    decision: str = "REVERT",
-    source_file: str = "",
-    task_group_key: str = "",
-) -> dict[str, Any] | None:
-    """Settle one end-to-end integrate verdict on ``kernel_id`` through the real ledger writer."""
-    return state.record_kernel_integrate_result(
-        {
-            "kernel_id": kernel_id,
-            "patch_path": f"/tmp/{kernel_id}.patch",
-            "target_file": source_file,
-            "task_group_key": task_group_key,
-            "decision": decision,
-            "status": "ok",
-        }
-    )
 
 
 class SdkOptions:
@@ -144,199 +121,13 @@ def claude_sdk(monkeypatch) -> ModuleType:
 
 
 @pytest.fixture
-def session_dir(tmp_path, monkeypatch) -> Path:
-    """A fresh session dir under an isolated ``USER_DATA_PATH``."""
-    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
-    return make_session_dir()
+def session_dir(tmp_path) -> Path:
+    """A fresh, empty session dir."""
+    session = tmp_path / "session"
+    session.mkdir()
+    return session
 
 
-def make_fake_claude(
-    bin_dir: Path,
-    *,
-    behavior: str,
-    payload: dict[str, Any] | None = None,
-) -> Path:
-    """Write a fake ``claude`` executable simulating one of: done_only / done_with_patch / done_with_env / crash / no_done."""
-    bin_dir.mkdir(parents=True, exist_ok=True)
-    script_path = bin_dir / "claude"
-    payload_json = json.dumps(
-        payload
-        or {
-            "gap_canonical_id": "gap.test.example",
-            "domain": "serving_specialist",
-            "proposal_set": [
-                {
-                    "name": "fake_variant",
-                    "extra_args": "--fake",
-                    "extra_envs": {},
-                    "reason": "fake",
-                }
-            ],
-            "patches_written": [],
-            "summary": "fake claude subprocess output",
-            "confidence": 0.5,
-        }
-    )
-    body = """#!/usr/bin/env bash
-set -e
-# Parse --add-dir paths (first is worktree, second is workspace).
-ADD_DIRS=()
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --add-dir) ADD_DIRS+=("$2"); shift 2 ;;
-    *) shift ;;
-  esac
-done
-WORKTREE="${ADD_DIRS[0]:-}"
-WORKSPACE="${ADD_DIRS[1]:-}"
-if [[ -n "$WORKTREE" && -f "$WORKTREE/prompt.md" ]]; then
-  WORKSPACE="$WORKTREE"
-fi
-"""
-    if behavior == "done_only":
-        body += f"""
-cat > "$WORKSPACE/specialist_done.json" <<'EOF'
-{payload_json}
-EOF
-exit 0
-"""
-    elif behavior == "done_with_patch":
-        patch_payload = json.dumps(
-            {
-                **(payload or {}),
-                "gap_canonical_id": "gap.test.example",
-                "domain": "serving_specialist",
-                "proposal_set": [
-                    {
-                        "name": "patched_variant",
-                        "extra_args": "",
-                        "extra_envs": {},
-                        "reason": "see patch",
-                    }
-                ],
-                "patches_written": ["patches/001_test.patch"],
-                "summary": "fake patch-authoring specialist",
-                "confidence": 0.7,
-            }
-        )
-        body += f"""
-mkdir -p "$WORKTREE/patches"
-cat > "$WORKTREE/patches/001_test.patch" <<'EOF'
-diff --git a/dummy.txt b/dummy.txt
-new file mode 100644
---- /dev/null
-+++ b/dummy.txt
-@@ -0,0 +1 @@
-+pr-a2 patch
-EOF
-cat > "$WORKSPACE/specialist_done.json" <<'EOF'
-{patch_payload}
-EOF
-exit 0
-"""
-    elif behavior == "done_with_env":
-        body += """
-cat > "$WORKSPACE/specialist_done.json" <<EOF
-{
-  "gap_canonical_id": "gap.test.example",
-  "domain": "serving_specialist",
-  "proposal_set": [],
-  "patches_written": [],
-  "summary": "env echo",
-  "confidence": 0.0,
-  "hip_visible": "$HIP_VISIBLE_DEVICES",
-  "cuda_visible": "$CUDA_VISIBLE_DEVICES",
-  "rocr_visible": "$ROCR_VISIBLE_DEVICES"
-}
-EOF
-exit 0
-"""
-    elif behavior == "done_with_llm_env":
-        # Echo the LLM-transport stability env for the dispatcher assertion.
-        body += """
-cat > "$WORKSPACE/specialist_done.json" <<EOF
-{
-  "gap_canonical_id": "gap.test.example",
-  "domain": "serving_specialist",
-  "proposal_set": [],
-  "patches_written": [],
-  "summary": "llm env echo",
-  "confidence": 0.0,
-  "api_timeout_ms": "$API_TIMEOUT_MS",
-  "disable_autoupdater": "$DISABLE_AUTOUPDATER",
-  "disable_nonessential": "$CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
-}
-EOF
-exit 0
-"""
-    elif behavior == "done_with_stream_json":
-        # Zeroed per-message usage with the real counts only on the result row, as a GLM gateway streams it.
-        zeroed = {"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
-        stream = [
-            {"type": "system", "subtype": "init", "model": "glm-5-3"},
-            {
-                "type": "assistant",
-                "message": {
-                    "id": "m1",
-                    "model": "glm-5-3",
-                    "usage": zeroed,
-                    "content": [{"type": "tool_use", "id": "tu1", "name": "Bash", "input": {"command": "ls"}}],
-                },
-            },
-            {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "tu1", "content": "ok"}]}},
-            {"type": "assistant", "message": {"id": "m2", "model": "glm-5-3", "usage": zeroed, "content": []}},
-            {
-                "type": "result",
-                "usage": {
-                    "input_tokens": 50632,
-                    "cache_read_input_tokens": 291392,
-                    "cache_creation_input_tokens": 0,
-                    "output_tokens": 7542,
-                },
-            },
-        ]
-        stream_lines = "\n".join(json.dumps(row) for row in stream)
-        body += f"""
-cat <<'EOF'
-{stream_lines}
-EOF
-cat > "$WORKSPACE/specialist_done.json" <<'EOF'
-{payload_json}
-EOF
-exit 0
-"""
-    elif behavior == "crash":
-        body += "exit 3\n"
-    elif behavior == "no_done":
-        body += "exit 0\n"
-    elif behavior == "partial_then_crash":
-        # Write only the partial checkpoint, then die before the final done.json.
-        body += f"""
-cat > "$WORKSPACE/specialist_done.partial.json" <<'EOF'
-{payload_json}
-EOF
-exit 3
-"""
-    elif behavior == "partial_then_done":
-        # Checkpoint first, wait for the reaper to see it, then exit normally.
-        body += f"""
-cat > "$WORKSPACE/specialist_done.partial.json" <<'EOF'
-{payload_json}
-EOF
-sleep 1
-cat > "$WORKSPACE/specialist_done.json" <<'EOF'
-{payload_json}
-EOF
-exit 0
-"""
-    elif behavior == "hang":
-        # Sleep past any wall budget without writing done.json.
-        body += "sleep 600\n"
-    else:
-        raise ValueError(f"unknown behavior {behavior!r}")
-    script_path.write_text(body, encoding="utf-8")
-    script_path.chmod(script_path.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
-    return script_path
 
 
 # Progress cadence: how long a long-running path may go unreported
@@ -398,17 +189,6 @@ class ProgressCadence:
         return max(later - earlier for earlier, later in zip(marks, marks[1:]))
 
 
-@pytest.fixture
-def progress_cadence(monkeypatch) -> "ProgressCadence":
-    """A :class:`ProgressCadence` with the heartbeat tick on the same timescale."""
-    from hyperloom.rounds import task_progress
-
-    monkeypatch.setattr(
-        task_progress,
-        "_OUTPUT_HEARTBEAT_INTERVAL_S",
-        task_progress._OUTPUT_HEARTBEAT_INTERVAL_S / PROGRESS_TIME_SCALE,
-    )
-    return ProgressCadence()
 
 
 def chatty_child(cadence: ProgressCadence, inner, *, blocks_for_s: float, line_every_s: float):

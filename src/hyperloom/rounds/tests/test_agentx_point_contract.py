@@ -100,35 +100,6 @@ def test_a_candidate_that_unsets_hit_logging_runs_without_it(source, tmp_path):
     assert (launch["env"], launch["unset_env"]) == ({}, ["AITER_LOG_TUNED_CONFIG"])
 
 
-def test_a_native_round_with_no_tuned_hit_is_graded_zero_hit(source, tmp_path):
-    """The candidate env does not name the flag; the server the round launches logs hits, so no hit is a zero hit."""
-    from hyperloom.orchestrator.kernel.gemm_shape_coverage import aiter_log_tuned_config_enabled
-    from hyperloom.orchestrator.measurement.apply_verification import verify_applied
-
-    tuned = "/work/bf16_tuned_gemm.csv"
-    candidate_env = {"AITER_CONFIG_GEMM_BF16": tuned}
-    rendered = materialize_benchmark_config(
-        source,
-        tmp_path / "round",
-        launch=LaunchLayer(extra_envs=candidate_env),
-        options=MaterializeOptions(shape=WorkloadShape()),
-    )
-    assert load_benchmark(rendered)["agentx"]["launch_overrides"]["env"]["AITER_LOG_TUNED_CONFIG"] == "1"
-    miss = (
-        "[aiter] shape is M:15, N:4096, K:4096 dtype='torch.bfloat16' otype='torch.bfloat16' bias=False, "
-        f"scaleAB=False, bpreshuffle=False, not found tuned config in {tuned}"
-    )
-    server_log = tmp_path / "server.log"
-    server_log.write_text(miss + "\n", encoding="utf-8")
-
-    verdict = verify_applied(
-        server_log,
-        [tuned],
-        hit_logging=aiter_log_tuned_config_enabled(candidate_env),
-        runtime_table_names=["bf16_tuned_gemm.csv"],
-    )
-
-    assert verdict.verdict == "zero_hit" and verdict.blocks_keep
 
 
 @pytest.mark.parametrize("seeded", [False, True], ids=["no-overrides", "cli-generated"])

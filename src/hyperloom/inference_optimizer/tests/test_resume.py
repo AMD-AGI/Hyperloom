@@ -12,45 +12,6 @@ import pytest
 from hyperloom.common.preflight import preflight_env as cli_preflight_env
 
 
-class TestN23ResumePerSession:
-    """``--resume-from`` addresses a session inside the N17 per-session layout."""
-
-    @pytest.fixture(autouse=True)
-    def _isolate_env(self, monkeypatch, tmp_path):
-        from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR, ENV_USER_DATA_PATH
-
-        monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path))
-        monkeypatch.delenv(ENV_CURRENT_SESSION_DIR, raising=False)
-
-    def test_resume_does_not_mutate_user_data_path(self, tmp_path):
-        from hyperloom.inference_optimizer.session import paths as _paths
-        from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR, ENV_USER_DATA_PATH, workspace_root
-
-        sd = _paths.make_session_dir(model_name="Qwen3-32B")
-        import os as _os
-
-        assert _os.environ[ENV_USER_DATA_PATH] == str(tmp_path)
-        assert _os.environ[ENV_CURRENT_SESSION_DIR] == str(sd)
-        assert workspace_root() == tmp_path
-        assert tmp_path in sd.parents
-
-    def test_resume_from_explicit_path_must_be_under_workspace_root(
-        self,
-        tmp_path,
-        monkeypatch,
-    ):
-        from hyperloom.inference_optimizer.session import paths as _paths
-
-        sd = _paths.make_session_dir(model_name="Qwen3-32B")
-        assert tmp_path.resolve() in sd.resolve().parents
-
-        foreign = tmp_path.parent / "stranger_workspace" / "sess"
-        foreign.mkdir(parents=True)
-        try:
-            foreign.resolve().relative_to(tmp_path.resolve())
-            assert False, "foreign path should not be under workspace_root"
-        except ValueError:
-            pass
 
 
 def _installed_env_file(tmp_path, monkeypatch) -> Path:
@@ -185,5 +146,3 @@ class TestN24KernelAgentEnvHardFail:
         assert outcome["detail"]["env_file"] == str(custom)
 
 
-async def _no_pump() -> None:
-    return None

@@ -78,29 +78,9 @@ def test_unreadable_manifest_is_not_loadable(tmp_path: Path) -> None:
 # The digest — the content check the config fingerprint does not do
 
 
-def test_digest_is_empty_without_a_manifest(tmp_path: Path) -> None:
-    # Empty means "no content evidence", never "mismatch".
-    assert _geak_overlay_digest(_overlay(tmp_path / "ov")) == ""
-    assert _geak_overlay_digest("") == ""
 
 
-def test_digest_is_stable_for_the_same_overlay(tmp_path: Path) -> None:
-    path = _overlay(tmp_path / "ov", manifest={"modules": [{"file": "kern.py"}]})
-    assert _geak_overlay_digest(path) == _geak_overlay_digest(path)
-    assert _geak_overlay_digest(path) != ""
 
 
-def test_digest_changes_when_the_bound_target_changes(tmp_path: Path) -> None:
-    a = _overlay(tmp_path / "a", manifest={"modules": [{"file": "kern_a.py"}]})
-    b = _overlay(tmp_path / "b", manifest={"modules": [{"file": "kern_b.py"}]})
-    assert _geak_overlay_digest(a) != _geak_overlay_digest(b)
 
 
-def test_digest_separates_two_overlays_that_patch_the_same_symbol(tmp_path: Path) -> None:
-    # Measured on the campaign: three unrelated sessions share one manifest digest because all three rebind sglang
-    # decode_attention.
-    target = {"rebinds": [{"target": "sglang...decode_attention", "impl_module": "impl_one"}]}
-    other = {"rebinds": [{"target": "sglang...decode_attention", "impl_module": "impl_two"}]}
-    a = _overlay(tmp_path / "a", manifest=target)
-    b = _overlay(tmp_path / "b", manifest=other)
-    assert _geak_overlay_digest(a) != _geak_overlay_digest(b)

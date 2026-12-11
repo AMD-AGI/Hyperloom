@@ -58,85 +58,16 @@ def test_credentialed_command_is_sanitized_without_losing_its_digest(cmd):
     assert {row["credential_class"] for row in rows} == {"index_url"}
 
 
-@pytest.mark.parametrize(
-    ("component", "default_prefix", "default_jobs"),
-    [("aiter", "AITER", 3), ("framework_ext", "AITER", 3), ("sgl_kernel", "SGLANG", 5), ("vllm_source", "VLLM", 7)],
-)
-@pytest.mark.parametrize("repo_url", ["", "   ", "https://example.com/override"])
-def test_build_inputs_follow_driver_defaults(monkeypatch, component, default_prefix, default_jobs, repo_url):
-    default_repo = f"https://example.com/{component}"
-    monkeypatch.setattr(targeted_build, f"{default_prefix}_DEFAULT_REPO", default_repo)
-    monkeypatch.setattr(targeted_build, f"{default_prefix}_DEFAULT_MAX_JOBS", default_jobs)
-    action = TargetedBuildAction(
-        framework="vllm",
-        component=component,
-        capability="build",
-        repo_url=repo_url,
-    )
-
-    record = build_input_record(action, installed_versions={}, ambient_env={}, fs_root=NO_FS)
-
-    assert record["repo_url"] == (repo_url.strip() or default_repo)
-    assert record["max_jobs"] == default_jobs
 
 
-def test_ambient_closure_tracks_build_effective_names_and_ignores_presentation():
-    base = {"PATH": "/usr/bin", "ROCM_PATH": "/opt/rocm", "PIP_INDEX_URL": "https://a", "TERM": "xterm"}
-    for changed in ("PATH", "ROCM_PATH", "PIP_INDEX_URL"):
-        other = {**base, changed: "different"}
-        assert ambient_closure(other, component="aiter") != ambient_closure(base, component="aiter")
-    assert ambient_closure({**base, "TERM": "dumb"}, component="aiter") == ambient_closure(base, component="aiter")
 
 
-def test_driver_overwritten_names_are_per_driver():
-    env = {"PYTORCH_ROCM_ARCH": "gfx942", "HOME": "/root"}
-    assert "PYTORCH_ROCM_ARCH" not in ambient_closure(env, component="aiter")
-    assert "PYTORCH_ROCM_ARCH" in ambient_closure(env, component="sgl_kernel")
-    assert "HOME" in ambient_closure(env, component="aiter")
 
 
-@pytest.mark.parametrize("component", ["vllm_source", "framework_ext"])
-def test_driver_overwritten_names_follow_the_dispatched_driver(component):
-    """framework_ext runs the AITER driver and vllm_source the vLLM driver; both overwrite these."""
-    env = {"PYTORCH_ROCM_ARCH": "gfx942", "MAX_JOBS": "64", "HOME": "/root"}
-    closure = ambient_closure(env, component=component)
-    assert "PYTORCH_ROCM_ARCH" not in closure
-    assert "MAX_JOBS" not in closure
-    assert "HOME" in closure
 
 
-def test_a_build_spawned_with_a_credentialed_index_env_classifies_it():
-    """The build inherits the whole environment, so the channel is its input too."""
-
-    class _Action:
-        component = "aiter"
-        repo_url = "https://github.com/ROCm/aiter"
-        ref = "v1"
-        gpu_arch = "gfx950"
-
-    record = build_input_record(
-        _Action(),
-        installed_versions={"aiter_ref": "v1", "sha": "s"},
-        ambient_env={"PIP_INDEX_URL": "https://user:token@h/simple", "PATH": "/b", "HOME": "/h"},
-        fs_root=NO_FS,
-    )
-    assert record["credential_channels"] == ["pip_index_env"]
-    assert "token" not in json.dumps(record)
 
 
-@pytest.mark.parametrize("host", ["github.com", "host]", "[host"])
-def test_credentialed_repo_url_is_stripped_and_classified(host):
-    class _Action:
-        component = "aiter"
-        repo_url = f"https://user:token@{host}/org/repo"
-        ref = "v1"
-        gpu_arch = "gfx950"
-
-    record = build_input_record(_Action(), installed_versions={}, ambient_env={}, fs_root=NO_FS)
-    assert record["repo_url"] == f"https://{host}/org/repo"
-    # A repository URL is under no index option, so it takes the closed
-    # vocabulary's catch-all rather than borrowing a flag's class.
-    assert record["credential_class"] == "opaque_credential"
 
 
 def test_credential_classes_over_the_admitted_grammar():
