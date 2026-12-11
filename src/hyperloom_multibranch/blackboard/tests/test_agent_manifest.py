@@ -34,8 +34,8 @@ MANIFEST: dict[str, object] = {
         "model": "/models/Qwen3-8B",
         "tp": 8,
         "max_tokens": 512,
-        "server": {"api_key": "sk-1", "port": 30000},
-        "server_env": {"HIPDNN_TOKEN_MAJOR_GQA_WMMA": "1", "HF_TOKEN": "hf_abc", "PROBE": "sk-abcdefgh"},
+        "server": {"api_key": "sk-1", "port": 30000, "server_env": {"accessToken": "own"}},
+        "server_env": {"HIPDNN_TOKEN_MAJOR_GQA_WMMA": "1", "HF_TOKEN": {"sha256": "ab"}, "PROBE": "sk-abcdefgh"},
     },
     "launch": "HF_TOKEN=hf_abc OPENAI_API_KEY='sk-2' python run.py --tokenizer /models/tok --api-key sk-3",
     "resume": "",
@@ -61,7 +61,7 @@ def test_the_manifest_keeps_the_campaign_and_drops_every_credential() -> None:
         "model": "/models/Qwen3-8B",
         "tp": 8,
         "max_tokens": 512,
-        "server": {"api_key": REDACTED, "port": 30000},
+        "server": {"api_key": REDACTED, "port": 30000, "server_env": {"accessToken": REDACTED}},
         "server_env": {"HIPDNN_TOKEN_MAJOR_GQA_WMMA": "1", "HF_TOKEN": REDACTED, "PROBE": REDACTED},
     }
     assert kept["install"] == ["pip install -e .", f"huggingface-cli login --token {REDACTED}"]

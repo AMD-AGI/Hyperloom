@@ -15,8 +15,8 @@ command). Three shapes it does not read are replaced here as well: a name one of
 (``--name value``) in a command; and the user and password of a URL. The ``source`` URL loses its user and password
 altogether.
 
-The names are a guess, which suits an agent's own keys and commands. A config's :data:`SEEDED_ENV_FIELD` is not the
-agent's: the session seeds it with the env it serves, so an entry is masked only when
+The names are a guess, which suits an agent's own keys and commands. The ``config``'s own :data:`SEEDED_ENV_FIELD` is
+not the agent's: the session seeds it with the env it serves, so an entry is masked only when
 :func:`~hyperloom.common.env_safety.is_declared_credential` says so, and a knob named like a credential keeps its value.
 """
 
@@ -33,7 +33,8 @@ CREDENTIAL_WORDS = frozenset({"key", "apikey", "token", "secret", "password", "p
 REDACTED = "[REDACTED]"
 COMMAND_FIELDS = ("install", "launch", "resume")
 SOURCE_FIELD = "source"
-#: The config field a component agent's server env is seeded in (its launch's ``server_env``).
+CONFIG_FIELD = "config"
+#: The :data:`CONFIG_FIELD` entry a component agent's server env is seeded in (its launch's ``server_env``).
 SEEDED_ENV_FIELD = "server_env"
 _WORDS = re.compile(r"[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])")
 _VALUE = r"(?P<value>\"[^\"]*\"|'[^']*'|\S+)"
@@ -53,17 +54,8 @@ def _masked(text: str) -> str:
 
 
 def _redacted_mapping(value: Mapping[str, object]) -> dict[str, object]:
-    seeded = value.get(SEEDED_ENV_FIELD)
     screened = redact_secret_env_values({str(key): item for key, item in value.items()})
-    kept = {key: REDACTED if is_credential(key) else _redacted(item) for key, item in screened.items()}
-    if isinstance(seeded, Mapping):
-        kept[SEEDED_ENV_FIELD] = {
-            str(name): REDACTED
-            if isinstance(item, str) and is_declared_credential(str(name), item)
-            else _redacted(item)
-            for name, item in seeded.items()
-        }
-    return kept
+    return {key: REDACTED if is_credential(key) else _redacted(item) for key, item in screened.items()}
 
 
 def _redacted(value: object) -> object:
@@ -106,6 +98,16 @@ def sanitized_manifest(document: Mapping[str, object]) -> dict[str, object]:
     """``document`` with every credential dropped, as the blackboard keeps an agent's manifest."""
 
     kept = _redacted_mapping(document)
+    config = document.get(CONFIG_FIELD)
+    seeded = config.get(SEEDED_ENV_FIELD) if isinstance(config, Mapping) else None
+    if isinstance(seeded, Mapping):
+        kept[CONFIG_FIELD] = {
+            **_redacted_mapping(config),
+            SEEDED_ENV_FIELD: {
+                str(name): REDACTED if is_declared_credential(str(name), str(item)) else _redacted(item)
+                for name, item in seeded.items()
+            },
+        }
     for name in COMMAND_FIELDS:
         value = document.get(name)
         if isinstance(value, str):
