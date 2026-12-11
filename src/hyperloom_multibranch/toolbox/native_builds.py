@@ -25,6 +25,9 @@ reads. So it also needs:
 - ``HYPERLOOM_BUILD_CMAKE_ARGS`` (none when unset): arguments, shell-quoted, that llama.cpp's CMake configure step is
   given after the runner's own, so one that repeats a ``-D`` name overrides the runner's value (``build_setup
   --cmake-arg`` records them); they are part of the build's key;
+- ``HYPERLOOM_BUILD_DEP_PREFIX`` (none when unset): a directory outside the system roots that llama.cpp's build and
+  the measured server read (``build_setup --dep-prefix`` records it), read-only in the bubblewrap sandbox of the
+  compile and in a local test sandbox; its files are not part of the build's key;
 - ``HYPERLOOM_BUILD_CPUS`` (any when unset): the CPUs every compile is pinned to, kept apart from the ones the measured
   servers run on (:func:`~hyperloom.measure.runner.native.isolated.build_cpus`).
 
@@ -79,6 +82,7 @@ from hyperloom_multibranch.toolbox.toolbox import AcceptanceSetup
 
 __all__ = [
     "BUILD_CMAKE_ARGS_ENV",
+    "BUILD_DEP_PREFIX_ENV",
     "BUILD_GFX_ENV",
     "BUILD_IMAGE_ROOT_ENV",
     "BUILD_SIGNING_KEY_ENV",
@@ -99,17 +103,20 @@ BUILD_IMAGE_ROOT_ENV = "HYPERLOOM_BUILD_IMAGE_ROOT"
 BUILD_GFX_ENV = "HYPERLOOM_BUILD_GFX"
 BUILDER_IMAGE_ENV = "HYPERLOOM_BUILDER_IMAGE"
 BUILD_CMAKE_ARGS_ENV = "HYPERLOOM_BUILD_CMAKE_ARGS"
+BUILD_DEP_PREFIX_ENV = "HYPERLOOM_BUILD_DEP_PREFIX"
 _DEFAULT_PYTHON = "python3"
 
 
 @dataclass(frozen=True)
 class NativeBuilds:
     """A toolbox's native builds: the queue's driver, the session it builds through (whose planner and module plan
-    acceptance compiles with), and what its runners are told."""
+    acceptance compiles with), what its runners are told, and the operator's directories outside the system roots that
+    its builds read, which a server of one reads too."""
 
     driver: StoreBuildDriver
     session: NativeBuildSession
     runner_envs: Mapping[str, str]
+    reads: tuple[Path, ...] = ()
 
 
 def compiled_needs(request: TestRequest, environment: object) -> tuple[BuildInputs, ...]:
@@ -202,12 +209,14 @@ def native_builds(
     confinement.PRIVATE_PATHS.add(shared[1], "the native build store's trust file")
     preflight = PreflightSite(*shared, key, sources, image_root, machine.python, named_commits(environ))
     commits = {up.component: up.ref for up in build_preflight(preflight)}
-    recipes = native_recipes(_cmake_args(environ))
+    prefix = environ.get(BUILD_DEP_PREFIX_ENV, "").strip()
+    reads = (Path(prefix),) if prefix else ()
+    recipes = native_recipes(_cmake_args(environ), reads)
     site = NativeSite(machine, recipes, sources, image_root, commits, build_cpus(environ))
     session = open_session(store, signer, site, blobs, isolation)
     built = {**recipes, AITER_COMPONENT: aiter_module_recipe()}
     driver = StoreBuildDriver(store, signer, built, compiled_needs, session.runner)
-    return NativeBuilds(driver, session, runner_envs)
+    return NativeBuilds(driver, session, runner_envs, reads)
 
 
 def base_executables(session: NativeBuildSession, farms: Path) -> tuple[Path, ...]:

@@ -341,12 +341,14 @@ def test_a_pinned_checkout_is_set_up_as_a_worktree_at_its_head_the_toolbox_build
 ) -> None:
     """llama.cpp is no image's: its commit is the HEAD of the framework checkout the sessions name, and its checkout
     under the sources is a detached worktree of it, in the directory named by that full commit. The CMake arguments
-    given are the ones the toolbox's llama.cpp recipe configures with, word for word."""
+    given are the ones the toolbox's llama.cpp recipe configures with, word for word, and the dependency directory
+    given is the one its sandboxed compile reads and the toolbox is told."""
     head = git_repo(tmp_path / "llama.cpp", _LLAMA)
     _open_to_nobody(tmp_path, monkeypatch, tmp_path / "llama.cpp", bare_image)
     root = tmp_path / "root"
     argv = [str(root), "--image-root", str(bare_image), "--gfx", "gfx1100", "--python", "python3"]
     argv += ["--framework-repo", str(tmp_path / "llama.cpp"), "--cmake-arg=-DGGML_X=ON", "--cmake-arg=-DX_DIR=/opt/a b"]
+    argv += ["--dep-prefix", str(tmp_path / "dep")]
 
     assert (main(argv), capsys.readouterr().err) == (0, "")
 
@@ -362,6 +364,7 @@ def test_a_pinned_checkout_is_set_up_as_a_worktree_at_its_head_the_toolbox_build
     assert native is not None and native.session.planner.site.commits == {"llamacpp": head}
     recipe = native.session.planner.site.recipes["llamacpp"]
     assert recipe.configure_args == ("-DGGML_X=ON", "-DX_DIR=/opt/a b")
+    assert recipe.reads == native.reads == (tmp_path / "dep",)
     assert native.session.planner.base("llamacpp").inputs.recipe_version == recipe.build_version(head)
 
     assert main(argv) == 0

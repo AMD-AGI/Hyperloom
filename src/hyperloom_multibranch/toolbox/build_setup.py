@@ -7,7 +7,7 @@ Run it once on the host, as the user the toolbox runs as (root: the compile runs
 
     python -m hyperloom_multibranch.toolbox.build_setup ROOT --image-root /opt/venv/lib/python3.10/site-packages \\
         --gfx gfx950 [--builder-image sha256:...] [--sglang-ref COMMIT] [--sglang-repo DIR_OR_URL] \\
-        [--cmake-arg=-DNAME=VALUE ...]
+        [--cmake-arg=-DNAME=VALUE ...] [--dep-prefix DIR]
 
 Under ``ROOT`` (on storage the runners share) it makes the build store ``store/``, the service's signing key
 ``signing.pem`` (Ed25519, mode 0600, this user's; an existing one is kept, never replaced), the trust file
@@ -21,7 +21,10 @@ id the local checkout ``--sglang-repo`` (or the image's) resolves; anything else
 commit of an override is recorded in ``build.env`` (``HYPERLOOM_BUILD_SGLANG_REF``), where the toolbox's check reads it
 for an image that names no commit of its own. Each ``--cmake-arg=ARG`` is recorded there too
 (``HYPERLOOM_BUILD_CMAKE_ARGS``): llama.cpp's CMake configure step is given them after the runner's own arguments, so
-one that repeats a ``-D`` name overrides the runner's value. It then reports what the toolbox's check at start would refuse: a checkout
+one that repeats a ``-D`` name overrides the runner's value. ``--dep-prefix DIR``
+(``HYPERLOOM_BUILD_DEP_PREFIX``) names a directory outside the system roots that the build and the measured server read:
+the bubblewrap sandbox of the compile and a local test sandbox show it read-only.
+It then reports what the toolbox's check at start would refuse: a checkout
 of a commit other than the image's, every path user 65534 cannot reach and every one another user (such as the
 specialists') could change, and exits 1 if there is one (or the existing key, trust file or checkout is not usable).
 Running it again changes nothing that is in place.
@@ -72,6 +75,7 @@ from hyperloom_multibranch.toolbox.build_preflight import (
 )
 from hyperloom_multibranch.toolbox.native_builds import (
     BUILD_CMAKE_ARGS_ENV,
+    BUILD_DEP_PREFIX_ENV,
     BUILD_GFX_ENV,
     BUILD_IMAGE_ROOT_ENV,
     BUILD_SIGNING_KEY_ENV,
@@ -118,6 +122,8 @@ class BuildSetup:
     framework_repo: Path | None = None
     #: The operator's arguments of llama.cpp's CMake configure step, given after the runner's own.
     cmake_args: tuple[str, ...] = ()
+    #: The absolute directory outside the system roots that llama.cpp's build and the measured server read.
+    dep_prefix: str | None = None
 
 
 def _directory(path: Path) -> Path:
@@ -284,6 +290,8 @@ def _environment(setup: BuildSetup, clones: Sequence[_Clone]) -> dict[str, str]:
         variables[COMMIT_ENV] = overridden[0]
     if setup.cmake_args:
         variables[BUILD_CMAKE_ARGS_ENV] = shlex.join(setup.cmake_args)
+    if setup.dep_prefix:
+        variables[BUILD_DEP_PREFIX_ENV] = setup.dep_prefix
     return variables
 
 
@@ -375,6 +383,13 @@ def _parser() -> argparse.ArgumentParser:
         help="an argument llama.cpp's CMake configure step is given after the runner's own, which it overrides where "
         "it repeats a -D name; repeatable, and written --cmake-arg=-DNAME=VALUE (with '=', as ARG starts with '-')",
     )
+    parser.add_argument(
+        "--dep-prefix",
+        type=os.path.abspath,
+        metavar="DIR",
+        help="a directory outside the system roots (/usr, /opt, ...) that llama.cpp's build and the measured server "
+        "read, such as a dependency's install prefix: shown read-only in the compile's and a local test's sandbox",
+    )
     return parser
 
 
@@ -390,6 +405,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         sglang_repo=args.sglang_repo,
         framework_repo=args.framework_repo,
         cmake_args=tuple(args.cmake_arg),
+        dep_prefix=args.dep_prefix,
     )
     try:
         for line in set_up(setup):
