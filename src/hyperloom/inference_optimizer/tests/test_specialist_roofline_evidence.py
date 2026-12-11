@@ -217,14 +217,17 @@ def test_section_renders_none_when_evidence_empty():
     assert "(none" in text
 
 
-def test_section_promises_no_snapshot_of_a_framework_that_runs_under_no_torch_profiler():
+def test_section_promises_no_snapshot_of_a_framework_that_runs_under_no_torch_profiler(monkeypatch):
     """No roofline is ever enqueued for such a framework, so the section must not say one is in flight."""
-    text = " ".join(roofline_evidence_section(replace(_make_inp({}), framework="llamacpp")))
-    assert "no torch profiler" in text and "auto-enqueues" not in text
+    from hyperloom.frameworks import framework_registry
 
-    for profiled in ("sglang", ""):
+    for profiled in ("sglang", "llamacpp", ""):
         text = " ".join(roofline_evidence_section(replace(_make_inp({}), framework=profiled)))
-        assert "auto-enqueues" in text and "no torch profiler" not in text
+        assert "auto-enqueues" in text and "no supported profiler" not in text
+
+    monkeypatch.setattr(framework_registry, "is_profiled", lambda fw: fw != "unprofiled_fw")
+    text = " ".join(roofline_evidence_section(replace(_make_inp({}), framework="unprofiled_fw")))
+    assert "no supported profiler" in text and "auto-enqueues" not in text
 
 
 def test_section_names_the_digest_and_the_raw_trace_to_fall_back_to():

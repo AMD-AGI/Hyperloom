@@ -271,6 +271,7 @@ class ServerProfiler:
     timeout_env: str | None = None
     admin_key: AdminKey | None = None
     script_dir_env: str | None = None
+    wrapper: str | None = None
 
 
 @dataclass(frozen=True)
@@ -668,6 +669,7 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         server_command=ServerCommand(("llama-server",), None, cli=NativeCli(r"^version: (\S+)")),
         model_file=".gguf",
         request_slots=RequestSlotsFlag(("-np", "--parallel")),
+        profiler=ServerProfiler(wrapper="rocprofv3"),
         # No TP size: llama-server spreads one replica's layers over every card it sees, so every launch reads tp 1.
     ),
     # A Loom model package directory: ``model.json``, its ``.loom`` programs and the weights its card names, beside the

@@ -539,9 +539,34 @@ def _record_missing_traces(result: dict[str, Any], workspace: Path, workspace_st
         )
 
 
+def _record_rocprofv3_traces(result: dict[str, Any], workspace: Path, workspace_str: str) -> None:
+    from hyperloom.trace_analysis.rocprofv3_analysis import find_rocprof_trace_files
+
+    rocprof_dir = RunLayout(workspace).profile_rocprof_trace
+    trace_files = find_rocprof_trace_files(rocprof_dir) if rocprof_dir.is_dir() else find_rocprof_trace_files(workspace)
+    if not trace_files:
+        result["trace_dir"] = None
+        result["trace_files"] = []
+        result["status"] = "failed"
+        result["error_class"] = "no_trace_files"
+        result["error"] = f"no rocprofv3 *_kernel_trace.csv or *_results.json found under {workspace_str}"
+        return
+    selected_dir = rocprof_dir if rocprof_dir.is_dir() else trace_files[0].parent
+    result["trace_backend"] = "rocprofv3"
+    result["trace_dir"] = str(selected_dir)
+    result["trace_files"] = [str(p) for p in trace_files]
+    result["main_trace_path"] = str(selected_dir)
+    result["profile_trace_selection_reason"] = "rocprofv3_trace_dir"
+
+
 # Attaches the single-node trace dir this run produced, and certifies it.
 def _record_workspace_traces(result: dict[str, Any], workspace_str: str, framework: str) -> None:
+    from hyperloom.frameworks import framework_registry
+
     workspace = Path(workspace_str)
+    if framework_registry.profiler_backend(framework) is framework_registry.ProfilerBackend.ROCPROF_V3:
+        _record_rocprofv3_traces(result, workspace, workspace_str)
+        return
     trace_dir, trace_files = _first_trace_dir_with(workspace, _trace_files_for_dir)
     capture_only = False
     if trace_dir is None:
@@ -776,7 +801,15 @@ class ProfileExecutor(BenchmarkRunExecutor):
         workspace_str = result.get("workspace")
         if workspace_str:
             _record_workspace_traces(
-                result, workspace_str, str(getattr(ctx, "framework", "") or extra.get("framework") or "")
+                result,
+                workspace_str,
+                str(
+                    result.get("framework")
+                    or params.get("framework")
+                    or getattr(ctx, "framework", "")
+                    or extra.get("framework")
+                    or ""
+                ),
             )
         if result.get("main_trace_path"):
             result["trace_input_ready"] = True

@@ -89,14 +89,14 @@ def remember_roofline_failure(state: Any, params: Mapping[str, Any], result: Map
 
 def no_gpu_trace_reason(state: Any) -> str:
     """Why no analysis of the session can record a GPU trace: what a parsed trace showed, else that its framework
-    runs under no torch profiler (and so ships no profile configuration); empty while tracing is presumed usable."""
+    has no supported profiler (and so ships no profile configuration); empty while tracing is presumed usable."""
     if state.gpu_trace_unsupported_reason:
         return str(state.gpu_trace_unsupported_reason)
     from hyperloom.frameworks import framework_registry
 
     fw = str(state.framework or "")
-    if not framework_registry.torch_profiled(fw):
-        return f"framework {fw!r} runs under no torch profiler, so it ships no profile configuration"
+    if not framework_registry.is_profiled(fw):
+        return f"framework {fw!r} has no supported profiler, so it ships no profile configuration"
     return ""
 
 
