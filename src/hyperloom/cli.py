@@ -11,7 +11,7 @@ import sys
 _MULTIBRANCH = "hyperloom.multibranch_entry"
 
 # command -> (module whose ``main(argv)`` runs it, argv prefix, one-line help)
-_COMMANDS: dict[str, tuple[str, tuple[str, ...], str]] = {
+COMMANDS: dict[str, tuple[str, tuple[str, ...], str]] = {
     "setup": ("hyperloom.host_setup.setup", (), "Install and configure Hyperloom on this host"),
     "check": ("hyperloom.host_setup.check", (), "Check host readiness for a model before optimizing"),
     "run": (_MULTIBRANCH, ("run",), "Run a multi-branch session, one branch by default ('run --resume' continues one)"),
@@ -30,7 +30,7 @@ _COMMANDS: dict[str, tuple[str, tuple[str, ...], str]] = {
 
 def _usage() -> str:
     lines = ["usage: hyperloom <command> [args...]", "", "commands:"]
-    lines += [f"  {name:<12}{help_}" for name, (_, _, help_) in _COMMANDS.items()]
+    lines += [f"  {name:<12}{help_}" for name, (_, _, help_) in COMMANDS.items()]
     lines += ["", "Run 'hyperloom <command> --help' for the options of a command."]
     return "\n".join(lines)
 
@@ -40,8 +40,8 @@ def main(argv: list[str] | None = None) -> int:
     if args and args[0] in ("-h", "--help"):
         print(_usage())
         return 0
-    if not args or args[0] not in _COMMANDS:
+    if not args or args[0] not in COMMANDS:
         print(_usage(), file=sys.stderr)
         return 2
-    module, prefix, _ = _COMMANDS[args[0]]
+    module, prefix, _ = COMMANDS[args[0]]
     return importlib.import_module(module).main([*prefix, *args[1:]])

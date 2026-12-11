@@ -71,7 +71,7 @@ def _check_module(root: Path, module: str, command: str | None) -> str | None:
         return None if _external_module_ok(module) else f"module {module} is not a hyperloom/kernelforge module"
     if module != "hyperloom":
         return None if _module_runnable(root, module) else f"module {module} is not runnable with -m"
-    if command is None or command in hyperloom_cli._COMMANDS:
+    if command is None or command in hyperloom_cli.COMMANDS:
         return None
     return f"`hyperloom {command}` is not a hyperloom command"
 
