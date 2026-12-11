@@ -6,6 +6,7 @@ runner's recipes; llama.cpp built from its pinned checkout with a torch-free pre
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -166,14 +167,17 @@ def test_the_llamacpp_build_is_position_independent() -> None:
 
 def test_the_operators_cmake_arguments_end_the_llamacpp_configure_step_and_are_part_of_the_key() -> None:
     ref, given = "c" * 40, ("-DGGML_HIP_GRAPHS=OFF", "-Ddep_DIR=/opt/dep {gfx}")
-    plain, argued = native_recipes()["llamacpp"], native_recipes(given)["llamacpp"]
+    plain, made = native_recipes()["llamacpp"], native_recipes(given, (Path("/dep"),))
+    argued = made["llamacpp"]
 
     assert plain == llamacpp_recipe() and plain.build_version(ref) == f"llamacpp/3+{ref}"
     configure, compile_step = plain.commands("python3", "gfx1201", ref)
     assert argued.commands("python3", "gfx1201", ref) == [[*configure, *given], compile_step]
     others = ((), given[:1], given[::-1], (given[0], *given[1].split()))
     assert argued.build_version(ref) not in {native_recipes(other)["llamacpp"].build_version(ref) for other in others}
-    assert native_recipes(given)["vllm"] == vllm_recipe()
+    assert argued.build_version(ref).startswith(f"llamacpp/3+{ref} ")
+    assert argued.build_version(ref) == replace(argued, reads=()).build_version(ref)
+    assert made["vllm"] == vllm_recipe()
 
 
 def test_the_llamacpp_compile_is_given_the_rocm_root_and_its_clang(

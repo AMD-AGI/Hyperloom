@@ -400,7 +400,8 @@ class LocalOptions:
     :attr:`~hyperloom_multibranch.scheduling.hosted_run.GrantEnd.tests_end_by`): no infrastructure retry, FINAL's on
     the integration branch included, waits past the time a test of its kind can still end by it; ``None`` for no such
     time. ``operator_reads`` is what a scriptable workload's operator script reads on this host besides the model, each
-    path by what names it (:meth:`~hyperloom_multibranch.scheduling.settings.OperatorScript.host_reads`); a confined
+    path by what names it (:meth:`~hyperloom_multibranch.scheduling.settings.OperatorScript.host_reads`), to which
+    :func:`build_local_toolbox` adds the directories the native builds read; a confined
     runner reads each that exists, as :func:`runner_plan` allows; ``None`` for none. ``operator_checkout`` is that
     script's checkout, which no confined test sees (each runs on its own copy); ``None`` for none.
     """
@@ -490,7 +491,8 @@ def _at_or_below(path: Path, tree: Path) -> bool:
 
 
 class OperatorReadRefused(ValueError):
-    """A path the operator's own script reads lies where a confined runner's bind of it would show credentials."""
+    """A path the operator named for a confined runner to read (one the operator's own script reads, or the native
+    builds' dependency directory) lies where its bind would show credentials."""
 
 
 def _passwd_home() -> Path | None:

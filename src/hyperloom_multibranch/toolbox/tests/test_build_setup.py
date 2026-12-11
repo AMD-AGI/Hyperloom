@@ -348,7 +348,8 @@ def test_a_pinned_checkout_is_set_up_as_a_worktree_at_its_head_the_toolbox_build
     root = tmp_path / "root"
     argv = [str(root), "--image-root", str(bare_image), "--gfx", "gfx1100", "--python", "python3"]
     argv += ["--framework-repo", str(tmp_path / "llama.cpp"), "--cmake-arg=-DGGML_X=ON", "--cmake-arg=-DX_DIR=/opt/a b"]
-    argv += ["--dep-prefix", str(tmp_path / "dep")]
+    argv += ["--dep-prefix", "dep"]
+    monkeypatch.chdir(tmp_path)
 
     assert (main(argv), capsys.readouterr().err) == (0, "")
 
