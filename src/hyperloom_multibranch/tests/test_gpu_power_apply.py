@@ -575,14 +575,22 @@ class TestApplyForSession:
         with pytest.raises(GpuPowerSettingsError, match="needs root"):
             apply_for_session(DeclaredPowerSettings(power_cap_w=1000.0), owner="s")
 
+    @staticmethod
+    def _as_root_handed(monkeypatch, record) -> None:
+        """Answer :func:`apply_for_session`'s root check as root and hand it ``record``, which an apply made as the
+        account the tests run as. A real apply behind a patched ``os.geteuid`` would refuse its own records: it
+        trusts their directory by its owner, which is root only where the tests run as root."""
+        monkeypatch.setattr(os, "geteuid", lambda: 0)
+        monkeypatch.setattr(gpu_power_apply, "apply_declared_gpu_power_settings", lambda declared, *, owner: record)
+
     def test_the_way_back_by_hand_is_logged_and_nothing_is_printed(self, tmp_path, monkeypatch, guard, caplog, capsys):
         """A session killed outright restores nothing: its launch log is where the originals are written down."""
-        monkeypatch.setattr(os, "geteuid", lambda: 0)
-        _install(monkeypatch, tmp_path, mask={4, 5})
-        with caplog.at_level(logging.INFO, logger=gpu_power_apply.__name__):
-            record = apply_for_session(DeclaredPowerSettings(power_cap_w=1000.0, perf_level="high"), owner="s")
-            guard.run()
+        record, _ = _apply(monkeypatch, tmp_path, perf_level="high", mask={4, 5})
         assert record["gpus"] == [4, 5]
+        self._as_root_handed(monkeypatch, record)
+        with caplog.at_level(logging.INFO, logger=gpu_power_apply.__name__):
+            assert apply_for_session(DeclaredPowerSettings(power_cap_w=1000.0, perf_level="high"), owner="s") == record
+            guard.run()
         applied, restored = caplog.messages
         assert applied == (
             "GPU power settings applied to GPU(s) 4, 5; restored at exit, or by hand with: "
@@ -592,9 +600,9 @@ class TestApplyForSession:
         assert capsys.readouterr() == ("", ""), "stdout carries the session directory alone"
 
     def test_cards_already_at_the_declared_settings_are_said_to_be_left_alone(self, tmp_path, monkeypatch, caplog):
-        monkeypatch.setattr(os, "geteuid", lambda: 0)
         at_cap = _cards(cap=1000.0)
-        smi = _install(monkeypatch, tmp_path, mask={4}, observed=[at_cap, at_cap])
+        record, smi = _apply(monkeypatch, tmp_path, mask={4}, observed=[at_cap, at_cap])
+        self._as_root_handed(monkeypatch, record)
         with caplog.at_level(logging.INFO, logger=gpu_power_apply.__name__):
             apply_for_session(DeclaredPowerSettings(power_cap_w=1000.0), owner="s")
         assert caplog.messages == ["GPU(s) 4 were already at the declared power settings; nothing was set"]
