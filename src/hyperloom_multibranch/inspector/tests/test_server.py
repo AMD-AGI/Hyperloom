@@ -7,41 +7,55 @@ import http.client
 import json
 import logging
 import threading
+from pathlib import Path
 from urllib.parse import quote
 
 import pytest
 
-from hyperloom.inspector import server as server_mod
-from hyperloom.inspector.server import InspectorServer, ServeOptions
-from hyperloom.inspector.tests.conftest import FAKE_KEY, T0
-from hyperloom.inspector.watcher import Watcher, WatchOptions
+from hyperloom_multibranch.inspector import server as server_mod
+from hyperloom_multibranch.inspector.server import InspectorServer, ServeOptions
+from hyperloom_multibranch.inspector.tests.conftest import FAKE_KEY, copy_of
+from hyperloom_multibranch.inspector.watcher import Watcher, WatchOptions
+from hyperloom_multibranch.scheduling.layout import SessionLayout
+
+LOG = "MB-logs/branch.log"
+CONFIGS = ("MB-toolbox/a/launch.yaml", "MB-toolbox/b/launch.yaml")
+TRACE = "MB-toolbox/a/rank0.pt.trace.json.gz"
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+@pytest.fixture
+def session_dir(ran_session, tmp_path) -> Path:
+    """The run, with a secret in a decision's reason, a log and the ``.env`` beside it, and files to view and diff."""
+    session = copy_of(ran_session, tmp_path)
+    decisions = SessionLayout(session).decisions
+    last = json.loads(decisions.read_text(encoding="utf-8").splitlines()[-1])
+    with decisions.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps({**last, "reason": f"key {FAKE_KEY}"}) + "\n")
+    _write(session / LOG, f"Error: model refused\nANTHROPIC_API_KEY={FAKE_KEY}\n")
+    _write(session / ".env", f"ANTHROPIC_API_KEY={FAKE_KEY}\n")
+    _write(session / CONFIGS[0], "tp: 4\nenv:\n  A: '1'\n")
+    _write(session / CONFIGS[1], "tp: 4\nenv:\n  A: '2'\n")
+    _write(session / TRACE, "\x1f\x8b fake")
+    return session
+
+
+def _decision_times(session: Path) -> list[float]:
+    """The distinct times the session recorded decisions at, in order: several decisions can share one."""
+    rows = SessionLayout(session).decisions.read_text(encoding="utf-8").splitlines()
+    return sorted({json.loads(row)["at"] for row in rows})
 
 
 def _start(session_dir, replay=False, host="127.0.0.1"):
-    watcher = Watcher(session_dir, WatchOptions(replay=replay, poll_sec=0.05, sample_metrics=False))
+    watcher = Watcher(session_dir, WatchOptions(replay=replay, poll_sec=0.05))
     watcher.poll()
     httpd = InspectorServer((host, 0), watcher)
     threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
     return httpd
-
-
-@pytest.fixture(autouse=True)
-def modern_root(tmp_path, monkeypatch):
-    """Where the modern build lives for this test; empty unless a test writes one, whatever the dev tree holds."""
-    root = tmp_path / "modern"
-    monkeypatch.setattr(server_mod, "_modern_root", lambda: root)
-    return root
-
-
-def _build_modern(root):
-    (root / "assets").mkdir(parents=True)
-    (root / "index.html").write_text(
-        '<!doctype html><title>modern</title><script type="module" src="./assets/index-Ab_1.js">'
-    )
-    (root / "assets" / "index-Ab_1.js").write_text("console.log(1)")
-    (root / "assets" / "logo-x9.svg").write_text("<svg/>")
-    (root / "assets" / "index-Ab_1.js.map").write_text("{}")
-    (root / "secret.js").write_text("no")
 
 
 def _stop(httpd):
@@ -78,77 +92,11 @@ def test_snapshot_is_served_redacted(server):
     assert status == 200
     assert resp.getheader("X-Content-Type-Options") == "nosniff"
     snap = json.loads(body)
-    assert {t["task_id"] for t in snap["tasks"] if t["health"] == "crashed"} == {"t-scout", "t-recon"}
+    assert snap["tests"] and snap["streams"]["decision"] and snap["run"]["manifest"]["session_id"]
     assert FAKE_KEY.encode() not in body
 
 
-@pytest.mark.parametrize("route", ["/", "/index.html"])
-def test_the_build_is_served_at_root(server, modern_root, route):
-    _build_modern(modern_root)
-    status, body, resp = _get(server, route)
-    assert status == 200
-    assert resp.getheader("Content-Type").startswith("text/html")
-    assert b"<title>modern</title>" in body
-    # Scripts run only from files (the CSP has no 'unsafe-inline' for scripts).
-    assert "script-src 'self';" in resp.getheader("Content-Security-Policy")
-
-
-def test_without_a_build_root_says_how_to_build_it(server):
-    status, body, resp = _get(server, "/")
-    assert status == 503
-    assert resp.getheader("Content-Type").startswith("text/plain")
-    assert b"npm run build" in body
-    assert b'"In a pod"' in body
-    # An install pip built without Node has no frontend/ to build in, and neither has an sdist built that way: only
-    # a source checkout with Node, or the release, brings the UI back.
-    assert b"install it again from a source checkout" in body
-    assert b"sdist" in body
-    assert _get(server, "/assets/index-Ab_1.js")[0] == 404
-
-
-def test_build_assets_are_served_immutable(server, modern_root):
-    _build_modern(modern_root)
-    status, body, resp = _get(server, "/assets/index-Ab_1.js")
-    assert (status, body) == (200, b"console.log(1)")
-    assert resp.getheader("Content-Type").startswith("text/javascript")
-    assert "immutable" in resp.getheader("Cache-Control")
-    assert resp.getheader("X-Content-Type-Options") == "nosniff"
-    status, _, resp = _get(server, "/assets/logo-x9.svg")
-    assert (status, resp.getheader("Content-Type")) == (200, "image/svg+xml")
-
-
-@pytest.mark.parametrize(
-    "route",
-    [
-        "/assets/missing.js",
-        "/assets/index-Ab_1.js.map",
-        "/assets/../secret.js",
-        "/assets/%2e%2e/secret.js",
-        "/assets/sub/index-Ab_1.js",
-        "/assets/.hidden.js",
-        "/assets/index.html",
-        "/secret.js",
-        "/modern/index.html",
-        "/static/modern/assets/index-Ab_1.js",
-        "/classic",
-        "/app.js",
-        "/static/app.js",
-        "/index.py",
-        "/../server.py",
-    ],
-)
-def test_only_files_of_the_build_are_served(server, modern_root, route):
-    _build_modern(modern_root)
-    assert _get(server, route)[0] == 404
-
-
-def test_favicon_is_empty_not_missing(server):
-    status, body, _ = _get(server, "/favicon.ico")
-    assert status == 204
-    assert body == b""
-
-
-@pytest.mark.parametrize("path", ["../../etc/passwd", ".env", "/etc/passwd", "runs/../.env"])
+@pytest.mark.parametrize("path", ["../../etc/passwd", ".env", "/etc/passwd", "MB-logs/../.env"])
 def test_artifact_path_jail(server, path):
     status, body, _ = _get(server, "/api/artifact?path=" + quote(path))
     assert status in (403, 404)
@@ -168,7 +116,7 @@ def archived(session_dir):
 
 @pytest.mark.parametrize(
     "query",
-    ["/api/artifact?path=archive/package.zip", "/api/diff?a=archive/package.zip&b=runs/specialist/t-scout/process.log"],
+    ["/api/artifact?path=archive/package.zip", f"/api/diff?a=archive/package.zip&b={LOG}"],
 )
 def test_an_archive_is_listed_but_its_bytes_are_never_served(archived, query):
     httpd = _start(archived)
@@ -188,42 +136,42 @@ def test_foreign_host_header_is_refused(server):
 
 
 def test_log_artifact_is_redacted_and_followable(server):
-    status, body, _ = _get(server, "/api/artifact?path=runs/specialist/t-scout/process.log")
+    status, body, _ = _get(server, f"/api/artifact?path={LOG}")
     assert status == 200
     rec = json.loads(body)
     assert "model refused" in rec["text"] and FAKE_KEY not in rec["text"]
-    status, body, _ = _get(server, f"/api/artifact?path=runs/specialist/t-scout/process.log&offset={rec['end']}")
+    status, body, _ = _get(server, f"/api/artifact?path={LOG}&offset={rec['end']}")
     assert json.loads(body)["text"] == ""
 
 
 def test_trace_is_metadata_only(server):
-    rec = json.loads(_get(server, "/api/artifact?path=runs/roofline/t-roof/rank0.pt.trace.json.gz")[1])
+    rec = json.loads(_get(server, f"/api/artifact?path={TRACE}")[1])
     assert rec["mode"] == "meta" and "text" not in rec
 
 
 def test_config_diff(server):
-    a = "runs/baseline/t-base/baseline_config.with_envs.yaml"
-    b = "runs/roofline/t-roof/baseline_config.with_envs.yaml"
+    a, b = CONFIGS
     rec = json.loads(_get(server, f"/api/diff?a={quote(a)}&b={quote(b)}")[1])
     assert ["replace", 3, "  A: '1'", 3, "  A: '2'"] in rec["rows"]
 
 
 def test_artifact_index_and_conversation(server):
     paths = {a["path"] for a in json.loads(_get(server, "/api/artifacts")[1])["artifacts"]}
-    assert "state.json" in paths and ".env" not in paths
-    conv = json.loads(_get(server, "/api/conversation?call_id=c1")[1])
-    assert FAKE_KEY not in conv["prompt"]
-    assert _get(server, "/api/conversation?call_id=nope")[0] == 404
-    assert json.loads(_get(server, "/api/conversation?task_id=spec1&turn=1")[1])["response"] == "spec"
-    assert _get(server, "/api/conversation?call_id=")[0] == 404
+    assert "MB-manifest.json" in paths and ".env" not in paths
+    conv = json.loads(_get(server, "/api/conversation?call_id=0")[1])
+    assert conv["call_id"] == 0 and conv["prompt"]
+    assert _get(server, "/api/conversation?call_id=999")[0] == 404
+    assert _get(server, "/api/conversation?call_id=nope")[0] == 400
+    assert _get(server, "/api/conversation?call_id=")[0] == 400
 
 
-def test_replay_control_only_in_replay(server, replay_server):
+def test_replay_control_only_in_replay(server, replay_server, session_dir):
     assert _get(server, "/api/replay?t=1", method="POST")[0] == 409
-    status, body, _ = _get(replay_server, f"/api/replay?t={T0 + 305}&paused=1", method="POST")
-    assert status == 200 and json.loads(body)["now"] == T0 + 305
+    first = _decision_times(session_dir)[0]
+    status, body, _ = _get(replay_server, f"/api/replay?t={first}&paused=1", method="POST")
+    assert status == 200 and json.loads(body)["now"] == first
     snap = json.loads(_get(replay_server, "/api/snapshot")[1])
-    assert snap["summary"]["phase"] == "PRELUDE"
+    assert {d["at"] for d in snap["streams"]["decision"]} == {first}
 
 
 @pytest.mark.parametrize(
@@ -238,7 +186,7 @@ def test_replay_control_only_in_replay(server, replay_server):
 )
 def test_replay_control_refuses_a_page_of_another_origin(replay_server, origin, status):
     headers = {"Origin": origin} if origin else {}
-    assert _get(replay_server, f"/api/replay?t={T0 + 305}&paused=1", method="POST", headers=headers)[0] == status
+    assert _get(replay_server, "/api/replay?t=1&paused=1", method="POST", headers=headers)[0] == status
 
 
 @pytest.mark.parametrize(("host", "warned"), [("127.0.0.1", False), ("0.0.0.0", True)])
@@ -261,8 +209,9 @@ def test_a_wildcard_bind_serves_loopback_host_names_only(session_dir):
     assert statuses == {"localhost": 200, "192.0.2.10": 403, "0.0.0.0": 403}
 
 
-def test_sse_sends_hello_then_items_then_reset(replay_server):
-    _get(replay_server, f"/api/replay?t={T0 + 305}&paused=1", method="POST")
+def test_sse_sends_hello_then_items_then_reset(replay_server, session_dir):
+    times = _decision_times(session_dir)
+    _get(replay_server, f"/api/replay?t={times[0]}&paused=1", method="POST")
     conn = http.client.HTTPConnection("127.0.0.1", replay_server.server_address[1], timeout=5)
     conn.request("GET", "/api/stream", headers={"Host": "localhost"})
     resp = conn.getresponse()
@@ -278,13 +227,13 @@ def test_sse_sends_hello_then_items_then_reset(replay_server):
                 return name, json.loads(line[6:])
 
     assert next_event()[0] == "hello"
-    _get(replay_server, f"/api/replay?t={T0 + 700}", method="POST")
+    _get(replay_server, f"/api/replay?t={times[1]}", method="POST")
     seen = {}
     while "items" not in seen:
         name, data = next_event()
         seen[name] = data
-    assert [c["call_id"] for c in seen["items"]["items"]["llm_call"]] == ["c1", "c2"]
-    _get(replay_server, f"/api/replay?t={T0 + 10}", method="POST")
+    assert {d["at"] for d in seen["items"]["items"]["decision"]} == {times[1]}
+    _get(replay_server, f"/api/replay?t={times[0] - 1}", method="POST")
     while (event := next_event())[0] != "reset":
         pass
     conn.close()
@@ -293,6 +242,5 @@ def test_sse_sends_hello_then_items_then_reset(replay_server):
 def test_serve_never_puts_its_files_in_the_session(session_dir, monkeypatch):
     monkeypatch.setattr(InspectorServer, "serve_forever", lambda self, poll_interval=0.5: None)
     before = sorted(p for p in session_dir.rglob("*"))
-    inside = session_dir / "scratch"
-    server_mod.serve(session_dir, ServeOptions(port=0, history_dir=inside))
+    server_mod.serve(session_dir, ServeOptions(port=0))
     assert sorted(p for p in session_dir.rglob("*")) == before

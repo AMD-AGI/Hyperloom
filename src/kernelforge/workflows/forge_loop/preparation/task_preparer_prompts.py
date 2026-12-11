@@ -436,6 +436,12 @@ id is not one it declares. This is what makes "hold the code, vary one dispatch
 constant, time one shape" cost seconds instead of a full suite; a driver that
 ignores the flag still measures correctly, it just makes every such question cost
 the whole suite.
+Repeated rounds — `python driver.py --warmup <n> --iters <n> --bench-mode --repeat <r>`
+comes only from a campaign run with `--bench-repeat` above 1. The driver MUST
+then time its suite <r> times in-process, print each case's `case_ms` once, as
+the median of its <r> round times, and print `bench_repeat: <r>`. Without that
+line the measurement is refused, since a driver that ignored the flag timed one
+round.
 
 Rules:
 - Case definitions come from the task's real harness/config; do not invent
@@ -483,6 +489,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import statistics
 import sys
 from pathlib import Path
 
@@ -541,7 +548,7 @@ def _run_correctness(device):
     return 0
 
 
-def _run_bench(dims, case_id, warmup, iters, device):
+def _run_bench(dims, warmup, iters, device):
     x = _make_inputs(dims, "full", device)
     ref = _reference(x)
     out = torch.empty_like(x)
@@ -554,8 +561,7 @@ def _run_bench(dims, case_id, warmup, iters, device):
     for t in res["times_ms"]:
         print(f"wall_ms: {t:.6f}")
     times = sorted(res["times_ms"])
-    print(f"case_ms: {case_id} {times[len(times) // 2]:.6f}")
-    return 0
+    return times[len(times) // 2]
 
 
 def main():
@@ -564,6 +570,7 @@ def main():
     p.add_argument("--bench-case", default="")
     p.add_argument("--warmup", type=int, default=10)
     p.add_argument("--iters", type=int, default=30)
+    p.add_argument("--repeat", type=int, default=1)
     args, _ = p.parse_known_args()
 
     if not torch.cuda.is_available():
@@ -576,8 +583,15 @@ def main():
             if args.bench_case not in CASES:
                 print(f"error: unknown case {args.bench_case}"); return 1
             selected = {args.bench_case: CASES[args.bench_case]}
-        for case_id, case_dims in selected.items():
-            _run_bench(case_dims, case_id, args.warmup, args.iters, device)
+        rounds = max(1, args.repeat)
+        round_ms = {case_id: [] for case_id in selected}
+        # Each round times the whole selection, so a drift over the run reaches every case alike.
+        for _ in range(rounds):
+            for case_id, case_dims in selected.items():
+                round_ms[case_id].append(_run_bench(case_dims, args.warmup, args.iters, device))
+        for case_id, medians in round_ms.items():
+            print(f"case_ms: {case_id} {statistics.median(medians):.6f}")
+        print(f"bench_repeat: {rounds}")
         return 0
 
     return _run_correctness(device)

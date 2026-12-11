@@ -244,7 +244,6 @@ class FmoeCKTuner(BaseTuner):
             invocation,
             _tr.IsolationGuard(
                 outer_timeout_s=self.ctx.timeout_s,
-                gpu_ids=getattr(self.ctx, "gpu_ids", "") or "",
                 blocklist=self._fault_blocklist() if _tr.is_isolation_enabled() else None,
                 deadline_unix=time.time() + self.ctx.timeout_s,
             ),

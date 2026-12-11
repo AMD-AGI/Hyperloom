@@ -10,6 +10,8 @@ from pathlib import Path
 import pytest
 
 from hyperloom.contracts.recipe import LaunchConfig
+from hyperloom.measure.tests._user_trees import snapshot
+from hyperloom.measure.user_tree import USER_TREE_ENV
 from hyperloom_multibranch.scheduling.prelude_reader import (
     MB_FRAMEWORK_REPO_ENV,
     MB_FRAMEWORK_VERSION_ENV,
@@ -48,6 +50,27 @@ def test_the_root_pins_a_credentialed_remote_without_its_userinfo(tmp_path: Path
 
     assert framework_pin(framework) == UpstreamPin(REMOTE_URL, head_of(framework))
     assert recipe == root_recipe("sglang", UpstreamPin(REMOTE_URL, head_of(framework)), IMAGE)
+
+
+def test_a_session_of_the_operator_s_checkout_is_rooted_at_its_snapshot_whatever_the_checkout_holds_since(
+    tmp_path: Path,
+) -> None:
+    framework = framework_checkout(tmp_path)
+    taken = snapshot(framework, tmp_path / "user-tree")
+    pinned = head_of(framework)
+    framework_checkout(tmp_path / "later")
+    (framework / "f.py").write_text("changed")
+    env = {MB_FRAMEWORK_REPO_ENV: str(tmp_path / "later" / "framework"), USER_TREE_ENV: str(taken.directory)}
+
+    assert launched_root("custom", env, IMAGE) == root_recipe("custom", UpstreamPin(REMOTE_URL, pinned), IMAGE)
+    with pytest.raises(PreludeReadError, match="holds no snapshot"):
+        launched_root("custom", {USER_TREE_ENV: str(tmp_path)}, IMAGE)
+    with pytest.raises(PreludeReadError, match=f"{USER_TREE_ENV} names no snapshot"):
+        launched_root("custom", {MB_FRAMEWORK_REPO_ENV: str(framework)}, IMAGE)
+    later = head_of(tmp_path / "later" / "framework")
+    assert launched_root("sglang", env, IMAGE) == root_recipe("sglang", UpstreamPin(REMOTE_URL, later), IMAGE), (
+        "a snapshot named in another framework's session changes nothing of its root"
+    )
 
 
 def test_a_framework_without_remote_cannot_be_pinned(tmp_path: Path) -> None:

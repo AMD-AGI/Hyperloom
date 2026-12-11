@@ -10,6 +10,7 @@ import statistics
 from hyperloom.common.gain_math import ACCURACY_METRICS
 from hyperloom.common.perf_metric import (
     DECODE_SPEED_P50,
+    E2EL_MEAN_MS,
     GRADED_OUTPUT,
     GRADED_REQUESTS_TOTAL,
     GRADED_UNSERVED_REQUESTS,
@@ -17,6 +18,7 @@ from hyperloom.common.perf_metric import (
 )
 from hyperloom.contracts.measurement import RequestClasses, RoundValue, TestResult, Validity
 from hyperloom_multibranch.rulegate.inferencex import InferenceXReading
+from hyperloom_multibranch.rulegate.power import PowerReading
 
 _MEASURE = "measure"
 #: Requests answered with output tokens the client still counted failed, summed over the measured rounds.
@@ -37,6 +39,14 @@ def unscored_reading(result: TestResult, concurrency: int) -> InferenceXReading:
     return _inferencex(result, _graded_throughput(result, concurrency), None)
 
 
+def graded_latency_ms(result: TestResult, concurrency: int) -> float | None:
+    """The mean end-to-end latency of the measure-phase rounds at ``concurrency``; ``None`` when one reports none."""
+    rounds = _graded(result, concurrency)
+    if any(E2EL_MEAN_MS not in r.metrics for r in rounds):
+        return None
+    return statistics.fmean(r.metrics[E2EL_MEAN_MS] for r in rounds)
+
+
 def dropped_requests(result: TestResult, concurrency: int) -> int:
     """The requests the measure-phase rounds at ``concurrency`` sent but did not complete; a candidate whose round does
     not count them is not judged, since its throughput may be over fewer requests than were sent."""
@@ -48,6 +58,19 @@ def dropped_requests(result: TestResult, concurrency: int) -> int:
             f"{result.request_id} does not count the requests it dropped in {uncounted} of its rounds"
         )
     return sum(counts)
+
+
+def power_reading(result: TestResult, concurrency: int) -> PowerReading | None:
+    """What the test's serving cards drew over its measure-phase rounds at ``concurrency``, each figure the mean over
+    them; ``None`` when one of them reports no power, which a power budget reads as unmeasured."""
+    rounds = [PowerReading.of(r.metrics) for r in _graded(result, concurrency)]
+    measured = [reading for reading in rounds if reading is not None]
+    if len(measured) < len(rounds):
+        return None
+    return PowerReading(
+        statistics.fmean(reading.total_w for reading in measured),
+        statistics.fmean(reading.max_w for reading in measured),
+    )
 
 
 def eval_score(result: TestResult) -> float:
@@ -136,6 +159,8 @@ __all__ = [
     "agentx_reading",
     "dropped_requests",
     "eval_score",
+    "graded_latency_ms",
     "inferencex_reading",
+    "power_reading",
     "unscored_reading",
 ]

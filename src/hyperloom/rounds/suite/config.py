@@ -61,9 +61,9 @@ from hyperloom.common.outside_facts import (
     ENV_RUN_EVAL,
     ENV_TP,
 )
-from hyperloom.inference_optimizer.framework_paths import KERNEL_LIBRARY_PACKAGES
-from hyperloom.inference_optimizer.framework_registry import extra_args_env, shipped_config_name
-from hyperloom.inference_optimizer.session.paths import asset_root
+from hyperloom.frameworks.framework_paths import KERNEL_LIBRARY_PACKAGES
+from hyperloom.frameworks.framework_registry import extra_args_env
+from hyperloom.rounds.shipped_configs import shipped_config
 from inference_suite.argv import (
     argv_flag_occurrences,
     canonical_flag_name,
@@ -353,7 +353,7 @@ def _user_layer(point: _Point, base: BaseLaunch) -> LaunchDelta:
     """
     args_add = _user_args(point)
     ran = {name for name, _ in argv_flag_occurrences(args_add)}
-    dropped = tuple(f"--{name}" for name in _flag_groups(base.args) if name not in ran)
+    dropped = tuple(group[0] for name, group in _flag_groups(base.args).items() if name not in ran)
     unset = tuple(sorted(name for name, value in base.env.items() if isinstance(value, str) and name not in point.envs))
     return LaunchDelta(args_add=args_add, args_remove=dropped, env_set=_server_env(point), env_unset=unset)
 
@@ -368,7 +368,7 @@ def _server_env(point: _Point) -> dict[str, str]:
 def _shipped_profile_env(framework: Framework) -> dict[str, str]:
     """The server environment of ``framework``'s shipped profile configuration, which a fixed-sequence profile point is
     rendered from."""
-    path = asset_root() / "assets" / "configs" / shipped_config_name("profile", framework.value)
+    path = shipped_config("profile", framework.value)
     return _server_env(_point_of(_bench(yaml.safe_load(path.read_text(encoding=_UTF8))), 0.0, 0.0))
 
 
@@ -854,7 +854,7 @@ def _layer_over_base(launch: AgentxLaunch, base: BaseLaunch, point_env: Mapping[
     env = {**point_env, **{name: str(value) for name, value in launch.env.items()}}
     return LaunchDelta(
         args_add=tuple(token for name, group in ran.items() if below.get(name) != group for token in group),
-        args_remove=tuple(f"--{name}" for name in _flag_groups(base.args) if name not in ran),
+        args_remove=tuple(group[0] for name, group in _flag_groups(base.args).items() if name not in ran),
         env_set={
             name: value for name, value in env.items() if name not in launch.unset_env and below_env.get(name) != value
         },

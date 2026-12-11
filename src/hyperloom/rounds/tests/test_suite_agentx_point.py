@@ -27,7 +27,7 @@ from hyperloom.rounds.suite.rounds import (
 from hyperloom.rounds.agentx_point import LaunchChanges
 from hyperloom.orchestrator.actions.executors.tests.test_suite_accuracy_round import _agentx_base, _agentx_point
 from hyperloom.rounds.tests.test_suite_config import _settings
-from hyperloom.orchestrator.state.tests._session_base import freeze_base
+from hyperloom.launch.tests._session_base import freeze_base
 from inference_suite.compose import RoundFacts, compose
 from inference_suite.contracts import (
     AGENTX_DEFAULT_DURATION_SEC,
@@ -75,7 +75,7 @@ def _point(**changes) -> dict:
 
 
 def test_an_agentx_point_replays_on_its_launch_over_the_base_with_the_golden_layer_applied() -> None:
-    base = _base()
+    base = replace(_base(), args=(*_base().args, "-C", "ff"))
 
     config = suite_config(_point(), base, _settings())
 
@@ -84,7 +84,7 @@ def test_an_agentx_point_replays_on_its_launch_over_the_base_with_the_golden_lay
     assert config.server.model_path == "/models/glm"
     assert config.server.user == LaunchDelta(
         args_add=("--mem-fraction-static", "0.85", "--cuda-graph-max-bs", "64"),
-        args_remove=("--kv-cache-dtype",),
+        args_remove=("--kv-cache-dtype", "-C"),
         env_set={"AITER_LOG_TUNED_CONFIG": "1"},
         env_unset=("SGLANG_USE_AITER",),
     )

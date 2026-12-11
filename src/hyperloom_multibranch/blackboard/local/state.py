@@ -226,6 +226,12 @@ class BlackboardState:
             self.op_shares.pop(pointer.commit_id, None)
             self.op_shares[pointer.commit_id] = shares
 
+    @property
+    def undecodable(self) -> int:
+        """How many entries this build could not decode, which the replay skipped."""
+
+        return len(self.entries) - len(self.decoded)
+
     def latest_judgement(self, request_id: str) -> JudgementWrite | None:
         history = self.judgements.get(request_id)
         return history[-1] if history else None

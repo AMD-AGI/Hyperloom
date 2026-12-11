@@ -274,7 +274,7 @@ def _broken_pin_refusal(pin: tuple[str, ...], decision: PinDecision, composer: _
     pinned = shlex.join(pin)
     if decision.index is not None:
         return _set_pin_refusal(f"{pinned} is pinned", composer.args[decision.index])
-    # A removal names a flag or an environment variable, and MAX_MODEL_LEN reads as --max-model-len once canonical.
+    # A removal names a flag or an environment variable, and max_model_len reads as --max-model-len once canonical.
     flag_removals = (r for r in reversed(composer.removed) if is_flag(r.name))
     removal = next((r for r in flag_removals if canonical_flag_name(r.name) in decision.removed_under), None)
     if removal is not None:

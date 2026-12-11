@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from hyperloom.inference_optimizer import framework_registry
+from hyperloom.frameworks import framework_registry
 
 EXPLORE_VARIANT_EXAMPLE: dict[str, Any] = {
     "name": "<unique-in-round>",

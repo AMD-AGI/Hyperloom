@@ -5,15 +5,13 @@
 
 Endpoints (all GET unless noted):
 
-* ``/``: the UI (``static/modern/``, built from ``frontend/inspector``), or a 503 that says how to get it when
-  this install has none; ``/assets/<name>``: the build's hashed scripts, styles, icons and fonts.
 * ``/api/snapshot``: the full view at the current clock, streams included.
 * ``/api/stream``: SSE. ``hello`` first, then ``items`` (stream deltas), ``view`` (views without
   streams, when something changed) and ``reset`` (a replay scrub moved back; refetch the snapshot).
 * ``/api/artifacts``: the artifact index (replay: released by mtime).
 * ``/api/artifact?path=&mode=&offset=&limit=``: one artifact's typed payload.
 * ``/api/diff?a=&b=``: side-by-side diff of two text artifacts.
-* ``/api/conversation?call_id=``: prompt/response of one LLM call.
+* ``/api/conversation?call_id=``: prompt/reply of one judge call, by its number in the judge's log.
 * ``POST /api/replay?t=&speed=&paused=``: move the replay clock.
 
 The Host header must name a loopback address or the bound address (not a wildcard one, which no client names), so a
@@ -28,23 +26,16 @@ import contextlib
 import ipaddress
 import json
 import logging
-import re
-import sys
 import time
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from importlib import resources
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from hyperloom.inspector import artifacts
-from hyperloom.inspector.history import MetricsHistory, history_path
-from hyperloom.inspector.watcher import Watcher, WatchOptions
-
-if TYPE_CHECKING:
-    from importlib.resources.abc import Traversable
+from hyperloom_multibranch.inspector import artifacts
+from hyperloom_multibranch.inspector.watcher import Watcher, WatchOptions
 
 log = logging.getLogger(__name__)
 
@@ -58,47 +49,6 @@ _SECURITY_HEADERS = {
 }
 _HEARTBEAT_SEC = 15.0
 _ENCODING = "utf-8"
-
-
-_ASSET_TYPES = {
-    ".js": "text/javascript; charset=utf-8",
-    ".css": "text/css; charset=utf-8",
-    ".svg": "image/svg+xml",
-    ".woff2": "font/woff2",
-}
-_ASSET_NAME = re.compile(r"^/assets/([A-Za-z0-9][A-Za-z0-9_-]*)(\.js|\.css|\.svg|\.woff2)$")
-# Vite puts a content hash in every asset name, so a cached copy can never go stale.
-_IMMUTABLE = {"Cache-Control": "public, max-age=31536000, immutable"}
-_NO_BUILD = (
-    b"The Inspector UI is not in this install.\n\n"
-    b"In a source tree, build it with `npm ci && npm run build` in frontend/inspector.\n"
-    b"A package built from source without Node has no UI: install it again from a source checkout (a git clone)\n"
-    b"with Node 18.19 or later on PATH, or install the release from PyPI, which carries the UI. An sdist built\n"
-    b"without Node cannot be fixed this way: it has no frontend/inspector to build the UI from.\n"
-    b"To run the Inspector in a pod, build it on your machine and copy the tree in, as docs/inspector/README.md\n"
-    b'("In a pod") describes.\n'
-)
-
-
-def _modern_root() -> Traversable:
-    """Where ``npm run build`` in frontend/inspector writes the UI; absent in a tree where it never ran."""
-    return resources.files("hyperloom.inspector").joinpath("static", "modern")
-
-
-def _modern_page() -> bytes | None:
-    res = _modern_root().joinpath("index.html")
-    return res.read_bytes() if res.is_file() else None
-
-
-def _modern_asset(route: str) -> tuple[bytes, str] | None:
-    """A file of the build under ``assets/``, by bare name; nested paths and other suffixes are not assets."""
-    m = _ASSET_NAME.match(route)
-    if not m:
-        return None
-    res = _modern_root().joinpath("assets", m[1] + m[2])
-    if not res.is_file():
-        return None
-    return res.read_bytes(), _ASSET_TYPES[m[2]]
 
 
 class InspectorServer(ThreadingHTTPServer):
@@ -139,11 +89,11 @@ class Handler(BaseHTTPRequestHandler):
         parts = urlsplit(origin)
         return parts.scheme == "http" and self._names_allowed_host(parts.netloc)
 
-    def _send(self, status: int, body: bytes, ctype: str, extra: dict | None = None) -> None:
+    def _send(self, status: int, body: bytes, ctype: str) -> None:
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        for k, v in {"Cache-Control": "no-store", **_SECURITY_HEADERS, **(extra or {})}.items():
+        for k, v in {"Cache-Control": "no-store", **_SECURITY_HEADERS}.items():
             self.send_header(k, v)
         self.end_headers()
         if self.command != "HEAD":
@@ -167,14 +117,6 @@ class Handler(BaseHTTPRequestHandler):
         q = self._query()
         w = self.server.watcher
         try:
-            if route in ("/", "/index.html"):
-                if (page := _modern_page()) is None:
-                    return self._send(HTTPStatus.SERVICE_UNAVAILABLE, _NO_BUILD, "text/plain; charset=utf-8")
-                return self._send(HTTPStatus.OK, page, "text/html; charset=utf-8")
-            if (asset := _modern_asset(route)) is not None:
-                return self._send(HTTPStatus.OK, *asset, _IMMUTABLE)
-            if route == "/favicon.ico":
-                return self._send(HTTPStatus.NO_CONTENT, b"", "image/x-icon")
             if route == "/api/snapshot":
                 return self._json(w.snapshot())
             if route == "/api/stream":
@@ -186,7 +128,7 @@ class Handler(BaseHTTPRequestHandler):
             if route == "/api/diff":
                 return self._json(artifacts.diff(w.session_dir, q.get("a", ""), q.get("b", "")))
             if route == "/api/conversation":
-                rec = w.conversation(q.get("call_id", ""), q.get("task_id", ""), q.get("turn", ""))
+                rec = w.conversation(q.get("call_id", ""))
                 return (
                     self._json(rec)
                     if rec is not None
@@ -294,7 +236,8 @@ def _announce(host: str, port: int, session_dir: Path, mode: str) -> None:
     """Print where the Inspector listens; beyond loopback, warn that it has no authentication."""
     if _is_wildcard(host):
         listening = (
-            f"listening on all interfaces, port {port}; reach it through a port-forward at http://localhost:{port}/"
+            f"listening on all interfaces, port {port}; reach it through a port-forward at "
+            f"http://localhost:{port}/api/snapshot"
         )
         exposure = (
             f"The Inspector listens on all interfaces, port {port}, and has no authentication. It serves a request "
@@ -303,7 +246,7 @@ def _announce(host: str, port: int, session_dir: Path, mode: str) -> None:
             "guards against DNS rebinding and is not authentication."
         )
     else:
-        listening = f"http://{host}:{port}/"
+        listening = f"http://{host}:{port}/api/snapshot"
         exposure = (
             f"The Inspector is bound to {host}:{port} and has no authentication: anyone who can reach that address can "
             "read this session's prompts, logs and artifacts."
@@ -315,32 +258,20 @@ def _announce(host: str, port: int, session_dir: Path, mode: str) -> None:
 
 @dataclass(frozen=True)
 class ServeOptions:
-    """What :func:`serve` listens on (*host*, *port*), where it keeps resource samples (*history_dir*), and how the
-    watcher reads the session (*watch*). A directory left ``None`` is not written."""
+    """What :func:`serve` listens on (*host*, *port*), and how the watcher reads the session (*watch*)."""
 
     host: str = "127.0.0.1"
     port: int = 8765
-    history_dir: Path | None = None
     watch: WatchOptions = field(default_factory=WatchOptions)
 
 
 def serve(session_dir: Path, options: ServeOptions | None = None) -> None:
-    """Run the Inspector until interrupted; with *options.history_dir*, resource samples survive a restart."""
+    """Run the Inspector until interrupted."""
     options = options or ServeOptions()
-    history = None
-    if options.history_dir is not None:
-        try:
-            history = MetricsHistory(history_path(Path(session_dir), options.history_dir))
-        except ValueError as exc:
-            print(f"inspect: no resource history: {exc}", file=sys.stderr, flush=True)
-    watcher = Watcher(Path(session_dir), options.watch, history=history)
+    watcher = Watcher(Path(session_dir), options.watch)
     watcher.start()
     httpd = InspectorServer((options.host, options.port), watcher)
     _announce(options.host, httpd.server_address[1], session_dir, "replay" if options.watch.replay else "live")
-    if _modern_page() is None:
-        print("Inspector UI: not in this install; / says how to get it", file=sys.stderr, flush=True)
-    if history is not None:
-        print(f"Resource history: {history.path}", flush=True)
     try:
         with contextlib.suppress(KeyboardInterrupt):  # Ctrl-C is how the Inspector is stopped
             httpd.serve_forever(poll_interval=0.5)

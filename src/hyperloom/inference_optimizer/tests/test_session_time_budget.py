@@ -19,7 +19,7 @@ from hyperloom.common.deadline import Deadline
 
 from hyperloom.inference_optimizer.protocol.action_surfaces import ACTION_CATALOGUE
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
-from hyperloom.rounds.cancel_channel import (
+from hyperloom.common.deadline import (
     CancelScope,
     current_cancel_scope,
     stop_was_asked_for,

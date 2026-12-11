@@ -148,7 +148,7 @@ def test_mapping_form_args_render_as_flags_not_repr(value, expected):
 
 
 def test_mapping_form_args_pass_the_grid_argv_gate():
-    from hyperloom.inference_optimizer.grid_server_args import validate_server_args_shell_safe
+    from hyperloom.launch.server_args import validate_server_args_shell_safe
 
     args = normalize_proposal({"extra_args": {"--kv-cache-dtype": "fp8_e4m3"}})["extra_args"]
     assert validate_server_args_shell_safe(args) == args

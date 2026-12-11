@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.orchestrator.actions.executors import profile as pf
-from hyperloom.orchestrator.trace_analysis import is_capture_fragment
+from hyperloom.trace_analysis import is_capture_fragment
 from inference_suite.contracts import RunLayout
 from inference_suite.contracts.layout import CAPTURE_TRACE_DIRS
 

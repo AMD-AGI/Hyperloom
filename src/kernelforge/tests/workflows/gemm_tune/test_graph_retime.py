@@ -158,7 +158,7 @@ def test_a_candidate_that_cannot_be_timed_is_skipped_and_reported(tmp_path):
 
 
 def test_an_op_without_a_registered_retime_keeps_the_tuners_picks(tmp_path):
-    assert make_retime_fn(RetimeTarget("a8w8_blockscale", "", time.time() + 600), tmp_path) is None
+    assert make_retime_fn(RetimeTarget("a8w8_blockscale", time.time() + 600), tmp_path) is None
     art = _write(tmp_path / "tuned.csv", [_CK])
     prof = _write(tmp_path / "profile.csv", [_CK, _ASM_SK4])
     before = art.read_text()
@@ -227,7 +227,7 @@ def _worker(tmp_path, monkeypatch, *, rc: int = 0, results=None, seconds_left: f
         return rc, "", ""
 
     monkeypatch.setattr(retime, "run_subprocess", run)
-    return make_retime_fn(RetimeTarget(_OP, "", time.time() + seconds_left), tmp_path / "run"), seen
+    return make_retime_fn(RetimeTarget(_OP, time.time() + seconds_left), tmp_path / "run"), seen
 
 
 def test_the_worker_rebuilds_the_production_modules_from_the_candidates(tmp_path, monkeypatch):

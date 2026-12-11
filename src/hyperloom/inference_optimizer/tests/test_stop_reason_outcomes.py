@@ -9,7 +9,7 @@ import pytest
 
 from hyperloom.inference_optimizer.breakdown import stop_reasons as sr
 from hyperloom.inference_optimizer.breakdown.collectors.v6 import _outcome_status
-from hyperloom.orchestrator.bringup import ARGV_INVALID, ENV_FAULT
+from hyperloom.bringup import ARGV_INVALID, ENV_FAULT
 from hyperloom.orchestrator.state.shared_state import SharedState
 
 

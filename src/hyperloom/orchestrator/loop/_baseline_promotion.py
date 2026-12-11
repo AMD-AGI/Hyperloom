@@ -15,7 +15,7 @@ from hyperloom.common.benchmark_config import BenchmarkPointError, read_benchmar
 from hyperloom.common.gain_math import accuracy_meets_floor
 from hyperloom.common.perf_metric import constraint_fields, graded_axes_of, stamp_output_per_gpu
 from hyperloom.inference_optimizer.breakdown.recorder import enablement_event
-from hyperloom.inference_optimizer.framework_registry import server_args_env_name
+from hyperloom.frameworks.framework_registry import server_args_env_name
 from hyperloom.inference_optimizer.session.optimization_journal import Verdict
 import yaml
 

@@ -12,7 +12,7 @@ from typing import Any, NamedTuple
 from hyperloom_common.coerce import to_float
 from hyperloom.common.prompt_safety import flatten_for_prompt as _flatten_for_prompt
 from hyperloom.inference_optimizer.breakdown.recorder.kernel_records import GEAK_DROPPED_STATUSES
-from hyperloom.inference_optimizer.grid_server_args import dedupe_extra_server_args
+from hyperloom.launch.server_args import dedupe_extra_server_args
 from hyperloom.inference_optimizer.session.geak_rebench_verdict import (
     REBENCH_FAILED_STATUSES,
     REBENCH_UNMEASURED_GIVEN_UP,
@@ -26,36 +26,6 @@ _FAILURE_EXCERPT_CHARS = 600
 _WARM_START_MAX_LINES = 12
 _GAPS_MAX_ENTRIES = 10
 _UNTESTED_PROPOSALS_MAX_ENTRIES = 12
-
-# Ordered (key, label) projection for advisory ``model_arch``; empty/None keys dropped.
-_MODEL_ARCH_STRUCTURED_FIELDS: tuple[tuple[str, str], ...] = (
-    ("decoder_type", "decoder"),
-    ("attention", "attention"),
-    ("layer_mix", "layers"),
-    ("kv_cache_per_token", "kv/token"),
-    ("active_params", "params"),
-    ("num_experts", "experts"),
-    ("experts_per_tok", "experts/tok"),
-    ("mtp", "mtp"),
-    ("swa_window", "swa_window"),
-    ("norm", "norm"),
-)
-
-
-def render_model_arch_compact(arch: dict | None) -> str:
-    """Render the advisory ``model_arch`` profile as a single compact line (``\"\"`` when empty/not a dict)."""
-    if not isinstance(arch, dict) or not arch:
-        return ""
-    parts: list[str] = []
-    for key, label in _MODEL_ARCH_STRUCTURED_FIELDS:
-        val = arch.get(key)
-        if val is None or val == "":
-            continue
-        parts.append(f"{label}={val}")
-    notes = str(arch.get("notes") or "").strip()
-    if notes:
-        parts.append(f"notes={notes}")
-    return "; ".join(parts)
 
 
 # Numeric fields a ``trace_health_warnings[]`` entry may carry, as ``(key, label, suffix)`` in render order.
@@ -214,7 +184,7 @@ class _RenderMixin:
             )
         else:
             geak_pending_tag = ""
-        from hyperloom.inference_optimizer import framework_registry
+        from hyperloom.frameworks import framework_registry
         from ...kernel import kernel_decisions
 
         lines = [
@@ -235,7 +205,7 @@ class _RenderMixin:
         """Render the ``current_best`` one-liner for the mission summary."""
         if not self.current_best:
             return "(none)"
-        from hyperloom.inference_optimizer import framework_registry
+        from hyperloom.frameworks import framework_registry
 
         cb_tput = self.current_best.get("tput")
         perf = (
@@ -438,12 +408,6 @@ class _RenderMixin:
         lines = [
             f"session_id={self.session_id or '(unset)'}",
             f"model={self.model_name or '(unset)'}  class={self.model_class or '(unset)'}",
-        ]
-        # Advisory architecture profile; prompt-context only. Omitted when no profile.
-        _arch_line = render_model_arch_compact(self.model_arch)
-        if _arch_line:
-            lines.append(f"model_arch(advisory; subordinate to the trace digest)={_arch_line}")
-        lines += [
             f"baseline_tput={self.baseline_tput}  baseline_acc={self.baseline_accuracy}",
             f"baseline_failure_streak={self.baseline_failure_streak}",
             f"current_best={self._format_current_best()}",

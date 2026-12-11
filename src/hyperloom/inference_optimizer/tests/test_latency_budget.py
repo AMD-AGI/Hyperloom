@@ -12,8 +12,6 @@ fixture already shaped the way the gate wants.
 
 from __future__ import annotations
 
-import argparse
-
 import pytest
 
 from hyperloom.common.perf_metric import (
@@ -318,28 +316,13 @@ class TestBaselineFailsClosedAtTheBoundary:
         assert state.set_stop_reason("baseline_over_latency_budget") == "baseline_over_latency_budget"
         assert state.stop_reason == "baseline_over_latency_budget"
 
+    def test_its_explanation_names_the_field_a_workload_writes(self):
+        """A round reads ``mean_e2el_ms`` from the workload's result and files it as ``e2el_mean_ms``; an operator
+        told to write the second writes a field no round reads."""
+        from hyperloom.orchestrator.measurement.baseline_budget import BASELINE_BUDGET_STOP_EXPLANATIONS
 
-class TestCliValidation:
-    """The switch on a fail-closed gate must not itself fail open."""
-
-    def _parse(self, *argv: str) -> argparse.Namespace:
-        from hyperloom.inference_optimizer.cli.parser import _build_parser
-
-        return _build_parser().parse_args(["optimize", "--model", "/m", *argv])
-
-    def test_a_budget_is_parsed(self):
-        assert self._parse("--max-latency-ms", "250").max_latency_ms == 250.0
-
-    def test_omitting_it_leaves_the_gate_off(self):
-        assert self._parse().max_latency_ms is None
-
-    @pytest.mark.parametrize("bad", ["250ms", "abc", "0", "-5", "nan", "inf"])
-    def test_an_unusable_value_stops_the_launch_rather_than_disabling_the_sla(self, bad):
-        """The old failure: a bad value resolved to "no budget", so the operator
-        believed an SLA was enforced while every candidate passed."""
-        with pytest.raises(SystemExit) as exc:
-            self._parse("--max-latency-ms", bad)
-        assert exc.value.code == 2
+        explanation = BASELINE_BUDGET_STOP_EXPLANATIONS["baseline_over_latency_budget"]
+        assert "make the workload's entrypoint write mean_e2el_ms;" in explanation
 
 
 class TestSessionCarriesTheOnlyCopy:
@@ -358,48 +341,6 @@ class TestSessionCarriesTheOnlyCopy:
 
     def test_it_defaults_to_off(self):
         assert SharedState().latency_budget_ms == 0.0
-
-
-class TestResumeDoesNotSilentlyKeepTheOldBudget:
-    """A resume-time ``--max-latency-ms`` must not fail open."""
-
-    @pytest.mark.parametrize(
-        ("archived", "requested"),
-        [(0.0, 250.0), (500.0, 250.0), (250.0, 500.0)],
-    )
-    def test_a_different_value_is_refused(self, archived, requested):
-        from hyperloom.inference_optimizer.cli.bootstrap import latency_budget_resume_conflict
-
-        reason = latency_budget_resume_conflict(SharedState(latency_budget_ms=archived), requested)
-        assert "--max-latency-ms" in reason
-        assert f"{requested:g}" in reason
-
-    @pytest.mark.parametrize(("archived", "requested"), [(250.0, None), (0.0, None), (250.0, 250.0)])
-    def test_omitting_or_repeating_the_value_resumes(self, archived, requested):
-        from hyperloom.inference_optimizer.cli.bootstrap import latency_budget_resume_conflict
-
-        assert latency_budget_resume_conflict(SharedState(latency_budget_ms=archived), requested) == ""
-
-
-class TestScope:
-    """Only scriptable frameworks can carry a budget; everywhere else the flag is refused, not ignored."""
-
-    @pytest.mark.parametrize("framework", ["sglang", "vllm", "atom", "", None])
-    def test_a_serving_framework_is_refused(self, framework):
-        from hyperloom.inference_optimizer.cli.bootstrap import latency_budget_scope_error
-
-        assert "scriptable" in latency_budget_scope_error(framework, 250.0)
-
-    @pytest.mark.parametrize("framework", ["xdit", "custom"])
-    def test_a_scriptable_framework_is_accepted(self, framework):
-        from hyperloom.inference_optimizer.cli.bootstrap import latency_budget_scope_error
-
-        assert latency_budget_scope_error(framework, 250.0) == ""
-
-    def test_omitting_the_flag_is_never_an_error(self):
-        from hyperloom.inference_optimizer.cli.bootstrap import latency_budget_scope_error
-
-        assert latency_budget_scope_error("sglang", None) == ""
 
 
 class TestPromptBlock:

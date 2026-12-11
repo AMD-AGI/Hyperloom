@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from hyperloom.orchestrator.loop.coordinator import Coordinator
-from hyperloom.orchestrator.measurement.runtime_findings import persist_runtime_findings, scan_server_log
+from hyperloom.rounds.runtime_findings import persist_runtime_findings, scan_server_log
 from hyperloom.orchestrator.specialists.prompt_inputs import SpecialistPromptInputs
 from hyperloom.orchestrator.prompts.specialist_prompt_builder import build_specialist_prompts
 from hyperloom.orchestrator.prompts.specialist_context_sections import _section_runtime_findings
@@ -48,7 +48,7 @@ async def test_warm_specialist_params_injects_current_best_findings(tmp_path):
 
     assert params["runtime_findings"].splitlines()[:2] == [
         f"runtime findings for {log} [vllm]",
-        "- detected [correctness] vllm.unknown_env VLLM_FOO x1: Unknown vLLM environment variable detected: VLLM_FOO",
+        "- detected [correctness] vllm.unknown_env:VLLM_FOO x1: Unknown vLLM environment variable detected: VLLM_FOO",
     ]
 
 

@@ -97,7 +97,7 @@ def test_a_run_that_started_and_overran_is_still_a_failure(script: str, tmp_path
 
 def test_the_hyperloom_run_clock_covers_the_agent_setting_up(tmp_path: Path) -> None:
     """The run is seen running once its sandbox is ready, and the agent sets up before
-    the optimizer's MAX_HOURS starts counting."""
+    the session's MAX_HOURS starts counting."""
     args, _ = _run("ci-e2e", "run", tmp_path)
     run_timeout = float(args[args.index("--run-timeout") + 1])
     assert run_timeout >= 0.5 * 3600 + 3600

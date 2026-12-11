@@ -9,7 +9,7 @@ import subprocess
 import threading
 from pathlib import Path
 
-from hyperloom.inference_optimizer.session.session_paths import fs_safe_id
+from hyperloom.common.path_segment import fs_safe_id
 
 #: Build output and caches: the specialist edits source, and a worktree carrying
 #: a framework's shared objects would cost gigabytes on every dispatch.

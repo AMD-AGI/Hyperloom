@@ -304,8 +304,11 @@ def is_flag_value(flag: str, token: str) -> bool:
 
 
 def canonical_flag_name(flag: str) -> str:
-    """``flag`` with no leading dashes, lowercase and underscores as dashes: one key per argparse destination."""
-    return flag.lstrip("-").lower().replace("_", "-")
+    """``flag`` with no leading dashes and underscores as dashes: one key per option.
+
+    The case stays, as the engines read it: llama-server's ``-c`` sets the context size and ``-C`` the CPU mask.
+    """
+    return flag.lstrip("-").replace("_", "-")
 
 
 # SGLang 1.0 rejects ``--disable-cuda-graph`` at argument parsing; the two flags below switch the graphs off.
@@ -355,8 +358,8 @@ def negation_names(name: str) -> frozenset[str]:
 def flag_occurrences(server_args: str | None) -> list[tuple[str, str]]:
     """Every flag a composed launch spells, in order, as ``(name, value)``; ``""`` for a bare flag.
 
-    Names come back canonical -- no leading dashes, lowercase, underscores as dashes -- so the spellings the engines
-    accept for one argparse destination meet in one key.
+    Names come back canonical (:func:`canonical_flag_name`), so the spellings the engines accept for one argparse
+    destination meet in one key.
     """
     split = tokenize_server_args_preserving_json(server_args)
     return argv_flag_occurrences(split[1] if split is not None else str(server_args or "").split())
@@ -494,15 +497,8 @@ def normalize_argv(argv: Sequence[str]) -> tuple[str, ...]:
 FlagGroup = tuple[str, tuple[str, ...]]
 """A flag as spelled and the values that follow it, as :func:`flag_groups` gives them."""
 
-_ONE_LETTER_FLAG = re.compile(r"-[A-Za-z]")
 _ATTACHED_NUMBER = re.compile(r"(-[A-Za-z])(\d+)")
 _T = TypeVar("_T")
-
-
-def pin_key(flag: str) -> str:
-    """The name the pin rule reads ``flag`` by: its canonical name, but a one-letter flag as spelled, case included,
-    since the servers read the case (llama-server's ``-c`` sets the context size, ``-C`` a CPU mask)."""
-    return flag if _ONE_LETTER_FLAG.fullmatch(flag) else canonical_flag_name(flag)
 
 
 @dataclass(frozen=True)
@@ -510,8 +506,8 @@ class PinDecision:
     """How a sequence of flag groups decides one pinned group.
 
     ``index`` is the position of the group that decides it, ``None`` when no group spells it; ``keeps`` says whether
-    that group serves the pin as given. ``removed_under`` holds the canonical names a removal names, or a later group
-    is filed under, to drop a copy of the pinned flag from a launch the way ``compose`` drops one.
+    that group serves the pin as given. ``removed_under`` holds the canonical names of the pin's spellings, under which
+    a removal drops the pinned flag from a launch.
     """
 
     index: int | None
@@ -542,13 +538,12 @@ def decide_pin(pin: FlagGroup, groups: Sequence[FlagGroup], aliases: Collection[
     flag, values = pin
     names = _PinNames.of(flag, values, aliases)
     groups = [_attached_number(group, names.known) for group in groups]
-    removed_under = frozenset(map(canonical_flag_name, names.own))
     part = _last_index(groups, lambda group: names.part(group[0]))
     if part is not None:
-        return PinDecision(part, False, removed_under)
+        return PinDecision(part, False, names.own)
     last = _last_index(groups, lambda group: names.decides(group, values))
-    keeps = last is not None and pin_key(groups[last][0]) in names.own and groups[last][1] == values
-    return PinDecision(last, keeps, removed_under)
+    keeps = last is not None and canonical_flag_name(groups[last][0]) in names.own and groups[last][1] == values
+    return PinDecision(last, keeps, names.own)
 
 
 def unset_pin_setter(flag: str, groups: Sequence[FlagGroup], aliases: Collection[Collection[str]]) -> int | None:
@@ -566,10 +561,11 @@ def unset_pin_setter(flag: str, groups: Sequence[FlagGroup], aliases: Collection
 class _PinNames:
     """The names :func:`decide_pin` reads a pinned group under.
 
-    ``own`` holds the keys of the pin's spellings, ``negations`` those of the other switches that set it (none for a
-    pin with values), and ``known`` every spelling of the options the server is known to take, which is never an
-    abbreviation: a long one by its key, a short one as spelled, since ``--ep`` is no ``-ep``. ``options`` and ``negated_options`` hold the canonical names of the long, undotted spellings among
-    ``own`` and ``negations``, which an abbreviation may stand for.
+    ``own`` holds the canonical names of the pin's spellings, ``negations`` those of the other switches that set it
+    (none for a pin with values), and ``known`` every spelling of the options the server is known to take, which is
+    never an abbreviation: a long one by its canonical name, a short one as spelled, since ``--ep`` is no ``-ep``.
+    ``options`` and ``negated_options`` hold the canonical names of the long, undotted spellings among ``own`` and
+    ``negations``, which an abbreviation may stand for.
     """
 
     own: frozenset[str]
@@ -580,19 +576,21 @@ class _PinNames:
 
     @classmethod
     def of(cls, flag: str, values: tuple[str, ...], aliases: Collection[Collection[str]]) -> _PinNames:
-        spellings = {flag} | _spellings_of(frozenset({pin_key(flag)}), aliases)
-        own = frozenset(map(pin_key, spellings))
+        spellings = {flag} | _spellings_of(frozenset({canonical_flag_name(flag)}), aliases)
+        own = frozenset(map(canonical_flag_name, spellings))
         options = frozenset(canonical_flag_name(s) for s in spellings if s.startswith("--") and "." not in s)
-        known = frozenset(pin_key(s) if s.startswith("--") else s for spelled in aliases for s in spelled)
+        known = frozenset(canonical_flag_name(s) if s.startswith("--") else s for spelled in aliases for s in spelled)
         if values:
             return cls(own, frozenset(), options, frozenset(), known)
         negated = frozenset(name for option in options for name in negation_names(option))
         negations = frozenset(name for key in own for name in negation_names(key))
-        return cls(own, negations | set(map(pin_key, _spellings_of(negations, aliases))), options, negated, known)
+        return cls(
+            own, negations | set(map(canonical_flag_name, _spellings_of(negations, aliases))), options, negated, known
+        )
 
     def part(self, flag: str) -> bool:
         """Whether ``flag`` sets one key of the pinned flag's JSON object (``--<flag>.<key>``), abbreviated or not."""
-        key = pin_key(flag)
+        key = canonical_flag_name(flag)
         if key.startswith(tuple(f"{name}." for name in self.own)):
             return True
         head, dot, _ = key.partition(".")
@@ -602,7 +600,7 @@ class _PinNames:
         """Whether ``group`` decides a pin carrying ``values``: a spelling of it or of a negation, or an abbreviation
         of a negation, or an abbreviation of the pin carrying other values."""
         flag, given = group
-        key = pin_key(flag)
+        key = canonical_flag_name(flag)
         if key in self.own or key in self.negations or self._abbreviates(flag, key, self.negated_options):
             return True
         return given != values and self._abbreviates(flag, key, self.options)
@@ -610,7 +608,7 @@ class _PinNames:
     def names(self, flag: str) -> bool:
         """Whether ``flag`` may set the pinned flag, whatever it carries: a spelling of it or of a negation, one key of
         its JSON object, or an abbreviation of any of them."""
-        key = pin_key(flag)
+        key = canonical_flag_name(flag)
         if key in self.own or key in self.negations or self.part(flag):
             return True
         return self._abbreviates(flag, key, self.options | self.negated_options)
@@ -622,8 +620,10 @@ class _PinNames:
 
 
 def _spellings_of(keys: frozenset[str], aliases: Collection[Collection[str]]) -> set[str]:
-    """Every spelling of each option in ``aliases`` that one of ``keys`` spells, read by :func:`pin_key`."""
-    return {spelling for spelled in aliases if keys.intersection(map(pin_key, spelled)) for spelling in spelled}
+    """Every spelling of each option in ``aliases`` that one of the canonical names ``keys`` spells."""
+    return {
+        spelling for spelled in aliases if keys.intersection(map(canonical_flag_name, spelled)) for spelling in spelled
+    }
 
 
 def _attached_number(group: FlagGroup, known: frozenset[str]) -> FlagGroup:
@@ -669,9 +669,8 @@ def pin_touch(
     ``added`` is argv the change adds and ``removed`` its removal specs; each collection in ``aliases`` holds the
     spellings of one option. :func:`decide_pin` reads the added groups, so a change that restates a pin keeps it even
     when it also removes the flag. With no added group deciding it, the change breaks the pin when it removes the
-    flag, unscoped or scoped to the pinned values, or adds a group ``compose`` files under the same canonical name
-    (``-C`` beside a launch's ``-c``), which drops the launch's copy. :func:`unset_pin_setter` reads the added groups
-    for an unset pin, which a removal keeps.
+    flag, unscoped or scoped to the pinned values. :func:`unset_pin_setter` reads the added groups for an unset pin,
+    which a removal keeps.
 
     Raises:
         ValueError: When ``pinned`` or ``added`` starts with a value.
@@ -703,11 +702,8 @@ def _pin_break(
     flag, values = pin
     if decision.keeps:
         return None
-    index = decision.index
-    if index is None:
-        index = _last_index([canonical_flag_name(group[0]) for group in added], decision.removed_under.__contains__)
-    if index is not None:
-        return PinBreak((flag, *values), (added[index][0], *added[index][1]))
+    if decision.index is not None:
+        return PinBreak((flag, *values), (added[decision.index][0], *added[decision.index][1]))
     removes = any(name in decision.removed_under and scope in (None, values) for name, scope in removals)
     return PinBreak((flag, *values), None) if removes else None
 
@@ -735,7 +731,6 @@ __all__ = [
     "normalize_argv",
     "option_occurrences",
     "parse_removal_specs",
-    "pin_key",
     "pin_touch",
     "removal_option_names",
     "remove_server_args",

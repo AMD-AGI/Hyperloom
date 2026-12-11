@@ -13,9 +13,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from hyperloom.inspector.collectors import resolve_inside
-from hyperloom.inspector.graph import producer_for
-from hyperloom.inspector.redact import redact, redact_lines, redact_text
+from hyperloom_multibranch.inspector.redact import redact, redact_lines, redact_text
 
 _KIB = 1024
 _MIB = _KIB * _KIB
@@ -28,13 +26,17 @@ MAX_DIFF_BYTES = 2 * _MIB
 MAX_DIFF_LINES = 3000
 BULK_MIN_FILES = 200
 _UNPARSED_ROW_CHARS = 2000
-_SKIP_DIRS = {"__pycache__", ".git", "aiter_jit_backup", "node_modules"}
+_SKIP_DIRS = {"__pycache__", "aiter_jit_backup", "node_modules"}
+_GIT_DIR = ".git"
+# What makes a directory a git directory, as git itself tells one (``is_git_directory``): a bare repository is one.
+_GIT_DIR_FILES, _GIT_DIR_DIRS = {"HEAD"}, {"objects", "refs"}
 
 
 class Kind(str, Enum):
     """An artifact's ``type`` in the index and in a view payload."""
 
     TRACE = "trace"
+    REPOSITORY = "repository"
     BINARY = "binary"
     JSONL = "jsonl"
     JSON = "json"
@@ -85,17 +87,47 @@ def classify(name: str) -> Kind:
     return Kind.OTHER
 
 
+def resolve_inside(session_dir: Path, rel: str) -> Path | None:
+    """Resolve *rel* against the session dir; ``None`` if it escapes it or names a ``.env`` file. Links are followed
+    first, so none leads out of it."""
+    root = session_dir.resolve()
+    try:
+        target = (root / rel).resolve()
+    except (OSError, RuntimeError):
+        return None
+    if root != target and root not in target.parents:
+        return None
+    if target.name.startswith(".env"):
+        return None
+    return target
+
+
 class ArtifactIndex(list):
     """The index's entries; ``truncated`` says the walk stopped at ``MAX_FILES`` with more files left to list."""
 
     truncated = False
 
 
-def index(session_dir: Path, task_nodes: dict[str, str]) -> ArtifactIndex:
-    """Every file below the session dir, up to ``MAX_FILES``, with type and producer; ``.env*`` and links that lead
-    out of the session never listed."""
+def _is_repository(dirs: list[str], files: list[str]) -> bool:
+    """Whether a directory holding *dirs* and *files* is a git checkout (it holds ``.git``) or a bare repository."""
+    return _GIT_DIR in dirs or _GIT_DIR in files or (_GIT_DIR_FILES <= set(files) and _GIT_DIR_DIRS <= set(dirs))
+
+
+def _repository_entry(path: Path, rel: str) -> dict:
+    """A repository as one entry: its files are git's, and a checkout's can outnumber the rest of the session."""
+    return {"path": rel, "size": None, "mtime": path.stat().st_mtime, "type": Kind.REPOSITORY, "bulk": rel}
+
+
+def index(session_dir: Path) -> ArtifactIndex:
+    """Every file below the session dir, up to ``MAX_FILES``, with its type; a repository is one entry and is not walked
+    (:func:`_is_repository`); ``.env*`` and links that lead out of the session never listed."""
     out = ArtifactIndex()
     for dirpath, dirs, files in os.walk(session_dir):
+        here = Path(dirpath)
+        if here != session_dir and _is_repository(dirs, files):
+            dirs[:] = []
+            out.append(_repository_entry(here, here.relative_to(session_dir).as_posix()))
+            continue
         dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not d.startswith(".env"))
         for name in sorted(files):
             if name.startswith(".env"):
@@ -111,25 +143,15 @@ def index(session_dir: Path, task_nodes: dict[str, str]) -> ArtifactIndex:
             if len(out) >= MAX_FILES:
                 out.truncated = True
                 return _mark_bulk(out)
-            producer, task_id = producer_for(rel, task_nodes)
-            out.append(
-                {
-                    "path": rel,
-                    "size": st.st_size,
-                    "mtime": st.st_mtime,
-                    "type": classify(name),
-                    "producer": producer,
-                    "task_id": task_id,
-                }
-            )
+            out.append({"path": rel, "size": st.st_size, "mtime": st.st_mtime, "type": classify(name)})
     return _mark_bulk(out)
 
 
 def _mark_bulk(files: ArtifactIndex) -> ArtifactIndex:
-    """Tag files below a large subtree (a source-tree copy, say) with ``bulk``: that subtree's root.
+    """Tag files below a large subtree with ``bulk``: that subtree's root.
 
-    The root is the outermost directory below the task dir (or below the first path segment for files that belong
-    to no task) that holds more than ``BULK_MIN_FILES`` files, so the UI can show it as one collapsed entry.
+    The root is the outermost directory below the first path segment that holds more than ``BULK_MIN_FILES`` files, so
+    a client can show it as one collapsed entry.
     """
     counts: dict[str, int] = {}
     for a in files:
@@ -139,8 +161,7 @@ def _mark_bulk(files: ArtifactIndex) -> ArtifactIndex:
             counts[key] = counts.get(key, 0) + 1
     for a in files:
         parts = a["path"].split("/")[:-1]
-        first = 3 if a["task_id"] else 1  # runs/<kind>/<task>
-        for i in range(first + 1, len(parts) + 1):
+        for i in range(2, len(parts) + 1):
             key = "/".join(parts[:i])
             if counts[key] > BULK_MIN_FILES:
                 a["bulk"] = key

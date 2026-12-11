@@ -7,10 +7,9 @@ import asyncio
 import http.client
 import json
 import logging
-import sys
 from types import SimpleNamespace
 
-from hyperloom.inference_optimizer.experience_kb_service import mapping_schema_ref
+from hyperloom.experience_kb_service import declaration_schema_ref
 from hyperloom.inference_optimizer.experience_kb import (
     RENDER_BUDGET_CHARS,
     ExperienceKBEvidence,
@@ -220,7 +219,7 @@ def test_bootstrap_uses_only_service_url_and_token(tmp_path) -> None:
     # A read waits on the service no longer than the planner it waits behind is allowed to take.
     assert integration.client.config.timeout_seconds == 30.0
     # A run reads the schema its packaged mapping writes.
-    assert integration.schema_ref == mapping_schema_ref()
+    assert integration.schema_ref == declaration_schema_ref()
 
 
 def test_a_service_that_keeps_failing_reads_stops_being_read_for_the_session(tmp_path, caplog) -> None:
@@ -447,7 +446,7 @@ def test_a_service_that_drops_mid_response_never_stops_a_turn_or_a_dispatch(tmp_
         raise http.client.IncompleteRead(b"{", 100)
 
     client = RemoteClient(RemoteConfig("http://127.0.0.1:9", "service-token"), opener=cut_off)
-    integration = ExperienceKBIntegration(client, mapping_schema_ref())
+    integration = ExperienceKBIntegration(client, declaration_schema_ref())
     state = SharedState(tick=6, phase="FRAMEWORK_AGENT")
     coordinator = _kb_coordinator(tmp_path, state, integration)
     params = {"domain": "serving_specialist"}
@@ -575,45 +574,3 @@ def test_a_grid_keeps_only_citations_of_experiences_its_tick_showed() -> None:
     later = _grid_citing(shown)
     _stamp_kb_exposure(router, later, source="orchestration")
     assert later["params"]["grid"][0]["experience_citations"] == []
-
-
-def test_state_reader_prints_each_consumers_latest_injection(tmp_path, monkeypatch, capsys) -> None:
-    from hyperloom.inference_optimizer.tools import read_optimizer_state
-
-    state = SharedState(tick=5, phase="FRAMEWORK_AGENT")
-    state.record_experience_kb_injection(
-        KbInjection(
-            consumer="orchestration",
-            read_id="read-5",
-            experience_ids=[_FIRST, _SECOND],
-            experiences=[
-                {"experience_id": _SECOND, "decision": "revert", "change_summary": "compile", "source_run_id": "run-a"},
-                {"experience_id": _FIRST, "decision": "keep", "change_summary": "chunk-8192", "source_run_id": "run-a"},
-            ],
-            prompt_block=f"Experience {_FIRST}\n...\nExperience {_SECOND}\n...",
-        )
-    )
-    state.record_experience_kb_injection(
-        KbInjection(
-            consumer="specialist",
-            domain="kernel_switch_specialist",
-            gap_canonical_id="gap.x",
-            read_id="read-6",
-            experience_ids=[_SECOND],
-            experiences=[{"experience_id": _SECOND, "decision": "revert", "change_summary": "compile"}],
-            prompt_block=f"Experience {_SECOND}\n...",
-        )
-    )
-    state.save(tmp_path)
-    monkeypatch.setattr(sys, "argv", ["read_optimizer_state.py", str(tmp_path)])
-
-    assert read_optimizer_state.main() == 0
-
-    lines = capsys.readouterr().out.splitlines()
-    orchestration = next(index for index, line in enumerate(lines) if line.startswith("experience_kb_injection[orch"))
-    assert "latest tick=5 read_id=read-5" in lines[orchestration]
-    assert lines[orchestration + 1].startswith(f"  {_FIRST}: decision=keep change='chunk-8192'")
-    assert lines[orchestration + 2].startswith(f"  {_SECOND}: decision=revert change='compile'")
-    specialist = next(index for index, line in enumerate(lines) if line.startswith("experience_kb_injection[spec"))
-    assert "read_id=read-6 domain=kernel_switch_specialist gap=gap.x" in lines[specialist]
-    assert lines[specialist + 1].startswith(f"  {_SECOND}: decision=revert change='compile'")

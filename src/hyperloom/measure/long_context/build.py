@@ -20,7 +20,7 @@ import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from hyperloom.inference_optimizer.model_config_utils import load_model_max_position_embeddings
+from hyperloom.model_facts.model_config_utils import load_model_max_position_embeddings
 from hyperloom.measure.long_context.plan import LENGTH_BOUND, MIN_LENGTH, REPLY_HEADROOM
 from hyperloom.measure.long_context.prompts import PromptSetError
 from hyperloom.measure.long_context.staging import StagedEntry, stage_entry

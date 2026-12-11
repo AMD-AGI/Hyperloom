@@ -32,9 +32,9 @@ from hyperloom.measure.surface import SurfaceViolation
 from hyperloom.measure.runner.cache_layout import CACHE_ENV
 from hyperloom.measure.tests.bundle_factory import base_launch, lm_eval_at_its_pin, stage_into
 from hyperloom.measure.tests.gpu_free_host import IDLE_CARDS_PYTHON
-from hyperloom.orchestrator.state import base_launch as state_base_launch
-from hyperloom.orchestrator.state.base_launch import freeze_base
-from hyperloom.orchestrator.actions.executors.explore_prefilter.spec_decode_golden import GoldenLookup
+from hyperloom.launch import session_base as launch_session_base
+from hyperloom.launch.session_base import freeze_base
+from hyperloom.rounds.spec_decode_golden import GoldenLookup
 from hyperloom.contracts.recipe import ConfigDelta, Recipe, RecipeDelta, RecipeError
 from hyperloom_multibranch.contracts.gate import ResultUnverified
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
@@ -319,7 +319,7 @@ def freeze_base_at(session: Path, commit: str) -> None:
 def pin_inferencex_at(commit: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Pin this install's InferenceX client at ``commit``, the stand-in repository's, so a base frozen there is on the
     pin."""
-    monkeypatch.setattr(state_base_launch, "INFERENCEX_CLIENT_COMMIT", commit)
+    monkeypatch.setattr(launch_session_base, "INFERENCEX_CLIENT_COMMIT", commit)
 
 
 def pinned_runner_python(directory: Path, commit: str) -> str:
@@ -327,8 +327,8 @@ def pinned_runner_python(directory: Path, commit: str) -> str:
     InferenceX client at ``commit``: a runner reads its sheet's base through the same pin check as the application."""
     script = directory / "pinned-runner-python"
     code = (
-        "import runpy, sys; from hyperloom.orchestrator.state import base_launch; "
-        "base_launch.INFERENCEX_CLIENT_COMMIT = sys.argv.pop(1); "
+        "import runpy, sys; from hyperloom.launch import session_base; "
+        "session_base.INFERENCEX_CLIENT_COMMIT = sys.argv.pop(1); "
         f"runpy.run_module({IDLE_CARDS_PYTHON[2]!r}, run_name='__main__', alter_sys=True)"
     )
     script.write_text(f'#!/bin/sh\nexec {shlex.join((IDLE_CARDS_PYTHON[0], "-c", code, commit))} "$@"\n')

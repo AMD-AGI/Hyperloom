@@ -15,9 +15,12 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
 from hyperloom.common.perf_metric import (
+    BASELINE_OVER_LATENCY_BUDGET,
+    BASELINE_OVER_LATENCY_BUDGET_EXPLANATION,
     GRADED_DURATION,
     GRADED_ERROR_RATE,
     GRADED_OUTPUT,
+    latency_veto_reason,
 )
 from hyperloom.contracts.measurement import Purpose, TestResult
 from hyperloom_multibranch.contracts.judgement import ACCURACY_SCORE
@@ -26,7 +29,14 @@ from hyperloom_multibranch.contracts.blackboard.records import BaselineRecord, T
 from hyperloom_multibranch.rulegate.accuracy import baseline_accuracy
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
 from hyperloom_multibranch.rulegate.inferencex import DispersionThreshold, InferenceXBaseline
-from hyperloom_multibranch.rulegate.readings import UnreadableResult, agentx_reading, inferencex_reading
+from hyperloom_multibranch.rulegate.power import PowerBudget, PowerReading
+from hyperloom_multibranch.rulegate.readings import (
+    UnreadableResult,
+    agentx_reading,
+    graded_latency_ms,
+    inferencex_reading,
+    power_reading,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -35,13 +45,65 @@ logger = logging.getLogger(__name__)
 _AGENTX_COMPARABILITY = (GRADED_DURATION, GRADED_ERROR_RATE)
 
 
+class BaselineOverBudget(ValueError):
+    """The root's own baselines break a session budget, so no candidate measured against them could clear it."""
+
+
+def require_baseline_latency(
+    baselines: Sequence[TestRecord], root_commit: str, concurrency: int, budget_ms: float
+) -> None:
+    """Raise :class:`BaselineOverBudget` when the mean end-to-end latency of the root's ``baselines`` is over
+    ``budget_ms``, or one of them reports none."""
+    latencies = [graded_latency_ms(_root_result(record, root_commit), concurrency) for record in baselines]
+    measured = None if None in latencies else statistics.fmean(latencies)
+    veto = latency_veto_reason(measured, budget_ms)
+    if veto:
+        seen = "reported no end-to-end latency" if measured is None else f"measured {measured:.1f} ms"
+        raise BaselineOverBudget(
+            f"{BASELINE_OVER_LATENCY_BUDGET} ({veto}): the budget is {budget_ms:g} ms and the baseline {seen}. "
+            f"{BASELINE_OVER_LATENCY_BUDGET_EXPLANATION}"
+        )
+
+
+class BaselinePowerError(ValueError):
+    """A root test the baseline is read from breaks the session's power budget, or left its power unmeasured."""
+
+
+def _require_within_budget(budget: PowerBudget, request_id: str, reading: PowerReading | None) -> None:
+    """Raise :class:`BaselinePowerError` unless the root test ``request_id``, which drew ``reading``, keeps ``budget``:
+    every candidate is held to the budget as the root is, so a session whose root breaks it can commit nothing."""
+    defect = budget.defect(reading)
+    if not defect:
+        return
+    ceilings = " and ".join(
+        f"{watts:g} W {scope}"
+        for watts, scope in (
+            (budget.total_w, "in total (--max-power-w)"),
+            (budget.per_gpu_w, "per GPU (--max-per-gpu-power-w)"),
+        )
+        if watts is not None
+    )
+    if reading is None:
+        drew = "its measured rounds report no valid power (see reasons in the power section of their report.json)"
+    else:
+        drew = f"its serving cards drew {reading.total_w:.1f} W in total and {reading.max_w:.1f} W on the highest card"
+    raise BaselinePowerError(f"the root test {request_id} is {defect}: {drew}, under a power budget of {ceilings}")
+
+
 async def write_inferencex_baseline(
-    store: GateRecords, root_commit: str, baselines: Sequence[TestRecord], concurrency: int
+    store: GateRecords,
+    root_commit: str,
+    baselines: Sequence[TestRecord],
+    concurrency: int,
+    budget: PowerBudget = PowerBudget(),
 ) -> BaselineRecord:
-    """Fewer than two baselines, or a mean eval score below the floor, fails PRELUDE. The root's value and the bar are read
-    from the baselines :attr:`DispersionThreshold.kept` keeps, all but one far off the others."""
+    """Fewer than two baselines, or a mean eval score below the floor, fails PRELUDE, and so does any of the baselines
+    breaking ``budget`` (:class:`BaselinePowerError`), one the bar leaves out included. The root's value and the bar
+    are read from the baselines :attr:`DispersionThreshold.kept` keeps, all but one far off the others."""
     results = [_root_result(record, root_commit) for record in baselines]
     readings = [inferencex_reading(result, concurrency) for result in results]
+    for record, result in zip(baselines, results):
+        _require_within_budget(budget, record.request_id, power_reading(result, concurrency))
     throughputs = tuple(reading.throughput for reading in readings)
     threshold = DispersionThreshold(throughputs)
     if threshold.kept != throughputs:
@@ -69,10 +131,16 @@ async def read_inferencex_baseline(store: CommitQuery) -> InferenceXBaseline:
 
 
 async def write_agentx_baseline(
-    store: GateRecords, root_commit: str, baseline: TestRecord, objective: AgentXObjective
+    store: GateRecords,
+    root_commit: str,
+    baseline: TestRecord,
+    objective: AgentXObjective,
+    budget: PowerBudget = PowerBudget(),
 ) -> BaselineRecord:
-    """The baseline read from one root test, ``baseline``, its bar on ``objective``."""
+    """The baseline read from one root test, ``baseline``, its bar on ``objective``; a root test that breaks ``budget``
+    fails PRELUDE (:class:`BaselinePowerError`)."""
     reading = agentx_reading(_root_result(baseline, root_commit), objective.metric)
+    _require_within_budget(budget, baseline.request_id, PowerReading.of(reading))
     record = replace(_agentx_record(root_commit, reading, objective), request_ids=(baseline.request_id,))
     await store.write_baseline(record)
     return record
@@ -101,7 +169,10 @@ def _root_result(record: TestRecord, root_commit: str) -> TestResult:
 
 
 __all__ = [
+    "BaselineOverBudget",
+    "BaselinePowerError",
     "read_inferencex_baseline",
+    "require_baseline_latency",
     "write_agentx_baseline",
     "write_inferencex_baseline",
 ]

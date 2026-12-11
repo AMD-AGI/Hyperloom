@@ -92,7 +92,7 @@ def no_gpu_trace_reason(state: Any) -> str:
     runs under no torch profiler (and so ships no profile configuration); empty while tracing is presumed usable."""
     if state.gpu_trace_unsupported_reason:
         return str(state.gpu_trace_unsupported_reason)
-    from hyperloom.inference_optimizer import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     fw = str(state.framework or "")
     if not framework_registry.torch_profiled(fw):

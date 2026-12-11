@@ -311,7 +311,7 @@ def test_the_change_cannot_redraw_the_package_units_it_is_judged_by(repo: Repo) 
     (repo.path / ".importlinter").write_text("[importlinter]\nroot_packages =\n    hyperloom\n", encoding="utf-8")
     (repo.path / "src/hyperloom/orchestrator").mkdir(parents=True, exist_ok=True)
     (repo.path / "src/hyperloom/orchestrator/reach.py").write_text(
-        "from hyperloom.inference_optimizer.cli.preflight import _HIDDEN\n", encoding="utf-8"
+        "from hyperloom.inference_optimizer.session.paths import _HIDDEN\n", encoding="utf-8"
     )
     code, report = repo.gate("--base-ref", base)
     assert code == 1

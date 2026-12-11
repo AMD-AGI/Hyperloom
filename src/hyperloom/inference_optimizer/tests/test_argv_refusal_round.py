@@ -9,7 +9,8 @@ from pathlib import Path
 
 from hyperloom.common.bringup import LadderStage
 from hyperloom.orchestrator.actions.executors.tests.test_baseline_suite_round import _play, suite  # noqa: F401
-from hyperloom.orchestrator.bringup import ARGV_INVALID, load_boot_observation
+from hyperloom.bringup import ARGV_INVALID, load_boot_observation
+from hyperloom.inference_optimizer.session.session_paths import bringup_dir
 from hyperloom.orchestrator.rehearsal import STAGE_FAILED, LaunchAttempt
 
 _REFUSAL = "argument --attention-backend: invalid choice: 'fa4'"
@@ -29,6 +30,7 @@ def test_a_refused_argv_is_recorded_at_the_parse_rung(monkeypatch, suite):
     assert len(rounds.calls) == 1
     assert not Path(result["workspace"], "server.log").exists()
 
+    assert Path(result["boot_observation_path"]).parent == bringup_dir(suite.session)
     loaded = load_boot_observation(result["boot_observation_path"])
     assert loaded.observation is not None, loaded.degraded
     assert loaded.observation.stage_failed == LadderStage.ARGV_PARSE

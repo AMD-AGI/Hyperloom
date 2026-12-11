@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from hyperloom.inference_optimizer import roofline_ceiling
+from hyperloom.roofline import roofline_ceiling
 from hyperloom.orchestrator.kernel._forge_lane_budget import _fusion_attn_tp_size
 
 

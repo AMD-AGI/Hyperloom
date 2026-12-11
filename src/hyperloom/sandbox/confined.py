@@ -107,12 +107,14 @@ class RunnerPlan:
     snapshot); ``app_only`` paths no bind may show, nor anything above them (the provider's directory of sandboxes,
     which holds every sandbox's key, is added); ``devices``, bound for a template with cards. ``refused`` says why a
     tree its maker found it must read cannot be bound safely (one in a credential location, whose credentials no mask
-    would hide); a sandbox of a plan that says any runs as before, said at WARNING, and a hosted run refuses it."""
+    would hide); a sandbox of a plan that says any runs as before, said at WARNING, and a hosted run refuses it.
+    ``hidden`` directories are masked wherever a bind shows them (a system root, ``/opt``, may hold one)."""
 
     readable: tuple[Path, ...] = ()
     app_only: tuple[Path, ...] = ()
     devices: tuple[Path, ...] = GPU_DEVICES
     refused: tuple[str, ...] = ()
+    hidden: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -265,9 +267,9 @@ class SandboxConfiner:
         """The policy of every launch of the sandbox, or why bubblewrap must not launch it: ``fs/`` writable, and a
         sealed sandbox's ``private/``; the toolchain and the plan's trees read-only, but none in a tree it writes,
         which shows it already, none of the plan's that is a credential location, and none of a plan that refused a
-        tree (:attr:`RunnerPlan.refused`); the credential locations they show masked; the devices; the provider's
-        directory never bound. No launch dies with the thread that started it: the sandbox's kill and timeout end it,
-        with their grace."""
+        tree (:attr:`RunnerPlan.refused`); the credential locations they show masked, and the plan's hidden
+        directories; the devices; the provider's directory never bound. No launch dies with the thread that started
+        it: the sandbox's kill and timeout end it, with their grace."""
         directory, env = sandbox.directory, sandbox.env
         writable = (directory / "fs", *((directory / "private",) if sandbox.sealed else ()))
         trees = (*writable, Path(scratch.tmp), Path(scratch.shm))
@@ -284,7 +286,7 @@ class SandboxConfiner:
         confinement = Confinement(
             writable=writable,
             readable=readable,
-            masked=masked,
+            masked=(*masked, *self.plan.hidden),
             devices=self.plan.devices if sandbox.gpus else (),
             app_only=(*self.plan.app_only, self.base),
         )

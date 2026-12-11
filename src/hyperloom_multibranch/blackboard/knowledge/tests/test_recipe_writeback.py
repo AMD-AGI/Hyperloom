@@ -28,9 +28,9 @@ from hyperloom.contracts.recipe import (
 )
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.measure.pins import ImageSource
-from hyperloom.orchestrator.knowledge.remote_recipe import KBStoreError
-from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeClient
-from hyperloom.orchestrator.knowledge.remote_recipe.values import knowledge_to_warm_recipe
+from hyperloom_common.kb_store import KBStoreError
+from hyperloom.recipe_kb.client import RemoteRecipeClient
+from hyperloom.recipe_kb.document import knowledge_to_warm_recipe
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, publish_card
 from hyperloom_common.kb_store_local import LocalKBStore
 from hyperloom_multibranch.contracts.blackboard.records import BlackboardSnapshot
@@ -496,3 +496,16 @@ def test_the_identity_follows_the_profile_and_agentx_has_its_own_scheme() -> Non
     assert inference_id.startswith("inference:") and agentx_id.startswith("agentx:")
     assert scope.as_dict() == {"kernel_optimizer": "forge", "tp": 8, "conc": 64, "isl": 1024, "osl": 1024}
     assert agentx_scope.as_dict() == {"kernel_optimizer": "forge", "tp": 8, "conc": 64}
+
+
+def test_a_session_on_divided_cards_is_filed_under_the_gpu_type_with_their_mode_and_one_on_whole_cards_under_it_alone() -> (
+    None
+):
+    whole, _ = recipe_identity(profile())
+    filed = {mode: recipe_identity(profile(partition_mode=mode))[0] for mode in ("SPX", "DPX", "QPX", "CPX")}
+    agentx, _ = recipe_identity(profile(isl=None, osl=None, partition_mode="CPX"))
+
+    assert whole.split(":")[2] == "mi355x" and filed["SPX"] == whole
+    assert [filed[mode].split(":")[2] for mode in ("DPX", "QPX", "CPX")] == ["mi355x_dpx", "mi355x_qpx", "mi355x_cpx"]
+    assert filed["CPX"] == whole.replace(":mi355x:", ":mi355x_cpx:")
+    assert agentx.split(":")[:3] == ["agentx", "deepseek-r1", "mi355x_cpx"]

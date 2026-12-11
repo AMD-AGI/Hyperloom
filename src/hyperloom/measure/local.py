@@ -48,7 +48,7 @@ from hyperloom.common.outside_facts import (
 )
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.contracts.measurement import SandboxFacts
-from hyperloom.inference_optimizer.framework_registry import SESSION_FRAMEWORK_ENV
+from hyperloom.frameworks.framework_registry import SESSION_FRAMEWORK_ENV
 from hyperloom.measure.boot_watch import BootGuard, boot_limit_sec
 from hyperloom.measure.failures import (
     Disposition,
@@ -90,8 +90,8 @@ from hyperloom.rounds.grid.grid_runner import GridLaunch, GridRecipe, GridStop, 
 from hyperloom.rounds.grid.grid_base import GridVariant, VariantResult, grid_run_dirs
 from hyperloom.rounds.workload.workload_envs import LaunchLayer
 from hyperloom.rounds.serving.server_lifecycle import resolve_lifecycle_params
-from hyperloom.rounds.cancel_channel import CancelScope, current_cancel_scope, use_cancel_scope
-from hyperloom.orchestrator.state.base_launch import freeze_base
+from hyperloom.common.deadline import CancelScope, current_cancel_scope, use_cancel_scope
+from hyperloom.launch.session_base import freeze_base
 
 __all__ = ["LocalMeasurementBackend", "SUPPORTED_KINDS", "TestCallRefused"]
 

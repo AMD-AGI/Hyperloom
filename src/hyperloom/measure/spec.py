@@ -29,11 +29,13 @@ from hyperloom.common.benchmark_config import BenchmarkPoint, BenchmarkPointErro
 from hyperloom.common.launch_credentials import credentials_in_the_clear
 from hyperloom.contracts.measurement import Purpose
 from hyperloom.measure.checkpoint import CheckpointPlan
+from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.jit.native.needs import (
     BUILT_ROOT_KINDS,
     EXECUTABLE_ROOT,
     PACKAGE_ROOT,
     RUNTIME_ROOT,
+    TREE_ROOT,
     BuildRef,
 )
 from hyperloom.measure.long_context.plan import LongContextPlan
@@ -166,22 +168,22 @@ def _card(value: Any, path: str) -> GpuCard | None:
 
 @dataclass(frozen=True)
 class Hardware:
-    """The cards a test needs: ``gpu_type`` is the session's label, ``card`` what its cards reported."""
+    """The cards a test needs: ``gpu_type`` is the session's label, ``card`` what its cards reported and ``declared``
+    what the session says they run at."""
 
     gpu_type: str
     gpu_count: int
     card: GpuCard | None
+    declared: DeclaredHardware = DeclaredHardware()
 
     @classmethod
     def parse(cls, value: Any, path: str) -> "Hardware":
         r = Reader(value, path)
-        for key in ("power_cap_w", "partition_mode"):
-            if r.optional(key) is not None:
-                raise DocumentError(f"{path}.{key}: must be null; no runner checks it")
         hardware = cls(
             gpu_type=r.text("gpu_type") or "",
             gpu_count=r.integer("gpu_count", minimum=1) or 1,
             card=_card(r.optional(_CARD), r.at(_CARD)),
+            declared=DeclaredHardware.read(r),
         )
         r.done()
         return hardware
@@ -190,8 +192,7 @@ class Hardware:
         return {
             "gpu_type": self.gpu_type,
             "gpu_count": self.gpu_count,
-            "power_cap_w": None,
-            "partition_mode": None,
+            **self.declared.to_document(),
             _CARD: None if self.card is None else asdict(self.card),
         }
 
@@ -354,7 +355,7 @@ class EnvRoot:
         dist.done()
         root = cls(
             id=r.text("id", pattern=_ID_RE) or "",
-            kind=r.choice(_KIND, (PACKAGE_ROOT, RUNTIME_ROOT, EXECUTABLE_ROOT)) or "",
+            kind=r.choice(_KIND, (PACKAGE_ROOT, RUNTIME_ROOT, EXECUTABLE_ROOT, TREE_ROOT)) or "",
             import_name=r.text("import_name") or "",
             dist_name=dist_name,
             dist_version=dist_version,

@@ -15,7 +15,7 @@ from ..actions.executors.benchmark_run.warm_patches import RECIPE_WINDOW_KEY, wi
 from ..delivery.change import reopen_window
 from ..delivery.checkout import checkout_of
 from ..delivery.ledger import WrittenFile
-from ..enablement.runtime.adapters import get_adapter
+from hyperloom.build_runtime.adapters import get_adapter
 from ..source_snapshot import MANIFEST_NAME, SourceLayer, snapshot_source_layer
 
 log = logging.getLogger(__name__)

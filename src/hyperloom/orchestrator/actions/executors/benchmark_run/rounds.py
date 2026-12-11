@@ -20,8 +20,8 @@ from hyperloom.inference_optimizer.breakdown.recorder.baseline_event import (
     ROUND_WARMUP,
     BaselineRound,
 )
-from hyperloom.inference_optimizer.trace.task_progress import report_progress
-from hyperloom.inference_optimizer.framework_registry import session_framework
+from hyperloom.rounds.task_progress import report_progress
+from hyperloom.frameworks.framework_registry import session_framework
 from hyperloom.rounds.stop_attribution import SESSION_TIME_EXHAUSTED_CLASS, STOPPED_BY_THE_RUN
 from hyperloom.rounds.suite.held_test import HeldPass, HeldTest, RoundPurpose
 from .records import (
@@ -463,7 +463,7 @@ class _BenchmarkRoundsMixin:
         report: dict[str, Any] | None,
         warnings: list[str],
     ) -> None:
-        from hyperloom.inference_optimizer import framework_registry
+        from hyperloom.frameworks import framework_registry
 
         from hyperloom.rounds.accuracy_gate import eval_probe_summary, parse_eval_results, read_eval_probe
 

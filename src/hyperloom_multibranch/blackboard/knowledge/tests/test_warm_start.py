@@ -27,13 +27,13 @@ from hyperloom.contracts.recipe import (
 )
 from hyperloom.measure.compile import BlobError, LocalBlobStore
 from hyperloom.measure.pins import ImageSource
-from hyperloom.orchestrator.knowledge.remote_recipe.client import KBStoreError, RemoteRecipeClient
-from hyperloom.orchestrator.knowledge.remote_recipe.models import RecipeScope
-from hyperloom.orchestrator.knowledge.remote_recipe.values import (
+from hyperloom.recipe_kb.client import RemoteRecipeClient
+from hyperloom.recipe_kb.models import RecipeScope
+from hyperloom.recipe_kb.document import (
     CURRENT_KNOWLEDGE_SCHEMA_VERSION,
     RECORD_KIND_HYPERLOOM_RECIPE,
 )
-from hyperloom_common.kb_store import IDENTITY_LABELS, labels_of
+from hyperloom_common.kb_store import IDENTITY_LABELS, KBStoreError, labels_of
 from hyperloom_multibranch.contracts.blackboard.peers import IntentLayer
 from hyperloom_multibranch.contracts.blackboard.records import BlackboardSnapshot
 from hyperloom_multibranch.blackboard.knowledge.recipe_kb import overlay_ref
@@ -200,6 +200,16 @@ def test_the_search_matches_six_dimensions_page_by_page(
     assert store.searches[0]["match"] == {key: value for key, value in LABELS.items() if key != "framework_version"}
     monkeypatch.setattr(warm_start, "MAX_CANDIDATES", 1)
     assert len(warm_leads(RemoteRecipeClient(store), PROFILE)) == 1
+
+
+def test_a_session_on_divided_cards_searches_under_the_gpu_type_with_their_mode(store: FakeRecipeStore) -> None:
+    warm_leads(RemoteRecipeClient(store), profile(partition_mode="CPX"))
+    warm_leads(RemoteRecipeClient(store), profile(partition_mode="SPX"))
+
+    divided, whole = store.searches[0]["match"], store.searches[-1]["match"]
+    assert whole == {key: value for key, value in LABELS.items() if key != "framework_version"}
+    assert divided == {**whole, "hardware": "mi355x_cpx"}
+    assert identity_labels(profile(partition_mode="SPX")) == LABELS
 
 
 def test_a_scope_the_kb_cannot_file_reads_nothing(store: FakeRecipeStore) -> None:

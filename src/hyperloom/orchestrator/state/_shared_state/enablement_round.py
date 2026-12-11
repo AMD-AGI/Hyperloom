@@ -9,7 +9,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, fields
 from typing import Any
 
-from hyperloom.inference_optimizer.grid_server_args import dedupe_extra_server_args
+from hyperloom.launch.server_args import dedupe_extra_server_args
 
 #: Observations of this KEEP replace the previous KEEP's, including when a probe
 #: could not run.

@@ -141,11 +141,8 @@ class AgentRuntimeOptions:
     model: str | None
     agent_backend: str | None
     agent_cli: str | None
-    agent_timeout_sec: int | None
-    agent_reasoning_effort: str | None
     agent_sandbox_mode: str | None
     agent_fallback_provider: str | None
-    agent_precheck: bool | None
     agent_options: dict | None
 
 
@@ -155,11 +152,8 @@ def agent_runtime_overrides(options: AgentRuntimeOptions) -> dict:
         "agent_model": options.model,
         "agent_backend": options.agent_backend,
         "agent_cli": options.agent_cli,
-        "agent_timeout_sec": options.agent_timeout_sec,
-        "agent_reasoning_effort": options.agent_reasoning_effort,
         "agent_sandbox_mode": options.agent_sandbox_mode,
         "agent_fallback_provider": options.agent_fallback_provider,
-        "agent_precheck": options.agent_precheck,
         "agent_options": options.agent_options,
     }
     return {key: value for key, value in values.items() if value is not None}

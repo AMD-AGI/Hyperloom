@@ -19,8 +19,8 @@ from hyperloom_common.llm.llm_config import (
     CLAUDE_OAUTH_TOKEN_ENV,
 )
 from hyperloom.common.preflight import credentials as cr
+from hyperloom.host_setup import ASSETS_DIR
 from hyperloom.common.preflight import model_catalog
-from hyperloom.inference_optimizer.cli import preflight as pf
 from hyperloom.common.preflight import preflight_env as pf_env
 from hyperloom.common.env_safety import AGENT_CLI_SECRET_ENV_NAMES
 
@@ -126,12 +126,7 @@ def test_synthesizable_subset_is_a_reviewed_subset():
 
 
 def _install_scripts() -> list[Path]:
-    root = Path(pf.__file__).resolve().parents[1]
-    return [
-        root / "assets" / "install.sh",
-        root / "assets" / "install_baremetal.sh",
-        root / "assets" / "install_kernel_tools.sh",
-    ]
+    return [ASSETS_DIR / "install.sh", ASSETS_DIR / "install_baremetal.sh", ASSETS_DIR / "install_kernel_tools.sh"]
 
 
 _HEREDOC_START = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")

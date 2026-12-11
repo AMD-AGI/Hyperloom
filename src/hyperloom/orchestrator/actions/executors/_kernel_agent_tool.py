@@ -18,7 +18,7 @@ from typing import Any, Callable, Mapping
 
 from hyperloom_common.git_safety import safe_directory_args
 from hyperloom_common.unified_diff import PatchOp, repo_relative_manifest
-from hyperloom.inference_optimizer.trace.task_progress import heartbeat_while_output_flows
+from hyperloom.rounds.task_progress import heartbeat_while_output_flows
 from hyperloom.orchestrator.kernel import apply_kernel_patch
 
 log = logging.getLogger(__name__)
@@ -120,7 +120,8 @@ def _maybe_apply_kernel_patch(
             "status": "skipped",
             "reason": "missing patch_path or target_file/source_file",
         }
-    from hyperloom.inference_optimizer.session.session_paths import fs_safe_id, kernel_patch_backup_root
+    from hyperloom.inference_optimizer.session.session_paths import kernel_patch_backup_root
+    from hyperloom.common.path_segment import fs_safe_id
 
     kid = str(kernel_id or payload.get("kernel_id") or "")
     # Same fold as the integrate workspace: a fusion sibling keys this dir by its

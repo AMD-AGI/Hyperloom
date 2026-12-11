@@ -30,10 +30,10 @@ from hyperloom.common.agent_isolation import BwrapIsolation, session_isolation_l
 from hyperloom.common.deadline import Deadline
 from hyperloom_common.llm.llm_config import ANTHROPIC_CREDENTIAL_ENV_ORDER
 from hyperloom_common.proctree import REAP_MARK_ENV
-from hyperloom.orchestrator.specialists import agent_runner, launch_env
+from hyperloom.agent_runtime import agent_runner, launch_env
 from hyperloom.orchestrator.specialists import subprocess_ as ss
-from hyperloom.orchestrator.specialists.agent_runner import AgentConfigError, McpEndpoint
-from hyperloom.orchestrator.specialists.launch_env import (
+from hyperloom.agent_runtime.agent_runner import AgentConfigError, McpEndpoint
+from hyperloom.agent_runtime.launch_env import (
     CLAUDE_LOGIN_REFUSAL,
     CLAUDE_LOGIN_UNCONFINED,
     LaunchPlace,
@@ -44,7 +44,7 @@ from hyperloom.orchestrator.specialists.subprocess_ import (
     SpecialistSubprocessConfig,
     SpecialistSubprocessDispatcher,
 )
-from hyperloom.orchestrator.specialists.tests._agent_fixtures import (
+from hyperloom.agent_runtime.tests._agent_fixtures import (
     FORGES_ITS_GIT,
     TOKEN_ENV,
     make_runner,
@@ -498,8 +498,8 @@ def test_a_login_the_app_replaces_or_makes_while_a_specialist_runs_is_not_shown_
     assert json.loads(out) == {"token": "ENOENT", "login": "ENOENT", "model": "ok:weights", "doc": "ok:reference"}
 
 
-#: The stand-in CLI that calls its LLM gateways and MCP server, and tries what else listens on this host: a Ray
-#: head's port on loopback and at the host's address, directly and through the proxy the sandbox names.
+#: The stand-in CLI that calls its LLM gateways, and tries what else listens on this host: a Ray head's port on
+#: loopback and at the host's address, directly and through the proxy the sandbox names.
 _CALLS = """#!{python} -I
 import json, socket, sys, urllib.request
 sys.stdin.read()
@@ -517,7 +517,6 @@ def tcp(host, port):
 reach = {{
     "gateway": post("{gateway}/v1/messages"),
     "far_gateway": post("{far}/v1/responses"),
-    "mcp": post("{mcp}"),
     "head": tcp("127.0.0.1", {head}),
     "head_at_host": tcp("{host}", {head}),
     "head_jobs_api": post("http://{host}:{head}/api/jobs/"),
@@ -581,35 +580,24 @@ def http_servers() -> Iterator[Callable[[str, str], _RecordingServer]]:
         server.server_close()
 
 
-async def test_a_sandboxed_specialist_calls_its_llm_gateways_and_mcp_server_and_reaches_nothing_else_on_this_host(
+async def test_a_sandboxed_specialist_calls_its_llm_gateways_and_reaches_nothing_else_on_this_host(
     tmp_path: Path, sandboxed: BwrapIsolation, monkeypatch: pytest.MonkeyPatch, http_servers
 ) -> None:
-    """Its network is its own: the gateway and MCP server on loopback are relayed in at their ports, the gateway at
-    the host's address goes through the bridge's proxy, and a Ray head's port (bound to every address, as ``ray
-    start --head`` binds its GCS) is refused on loopback, unroutable at the host's address, and a 403 through the
-    proxy, which never connects to it."""
+    """Its network is its own: the gateway on loopback is relayed in at its port, the gateway at the host's address
+    goes through the bridge's proxy, and a Ray head's port (bound to every address, as ``ray start --head`` binds its
+    GCS) is refused on loopback, unroutable at the host's address, and a 403 through the proxy, which never connects
+    to it."""
     host = _host_address()
-    gateway, far, mcp = (
-        http_servers("gateway", "127.0.0.1"),
-        http_servers("far", host),
-        http_servers("mcp", "127.0.0.1"),
-    )
+    gateway, far = http_servers("gateway", "127.0.0.1"), http_servers("far", host)
     head = http_servers("head", "0.0.0.0")
     head_port = head.server_address[1]
     gateway_url, far_url = f"http://127.0.0.1:{gateway.server_address[1]}", f"http://{host}:{far.server_address[1]}"
-    mcp_url = f"http://localhost:{mcp.server_address[1]}/mcp"
     monkeypatch.setenv("ANTHROPIC_BASE_URL", gateway_url)
     monkeypatch.setenv("OPENAI_BASE_URL", far_url)
-    config = tmp_path / "mcp.json"
-    config.write_text(json.dumps({"mcpServers": {"tools": {"type": "http", "url": mcp_url}}}), encoding="utf-8")
-    calls = _CALLS.format(
-        python=sys.executable, gateway=gateway_url, far=far_url, mcp=mcp_url, head=head_port, host=host
-    )
+    calls = _CALLS.format(python=sys.executable, gateway=gateway_url, far=far_url, head=head_port, host=host)
     cli = _script(tmp_path / "cli" / "bin" / "claude", calls)
     dispatcher = SpecialistSubprocessDispatcher(
-        SpecialistSubprocessConfig(
-            agent_backend="claude", claude_executable=str(cli), poll_interval_seconds=0.1, mcp_config_path=str(config)
-        )
+        SpecialistSubprocessConfig(agent_backend="claude", claude_executable=str(cli), poll_interval_seconds=0.1)
     )
     workspace = tmp_path / "ws"
 
@@ -619,12 +607,11 @@ async def test_a_sandboxed_specialist_calls_its_llm_gateways_and_mcp_server_and_
     assert json.loads((workspace / "reach.json").read_text(encoding="utf-8")) == {
         "gateway": "gateway",
         "far_gateway": "far",
-        "mcp": "mcp",
         "head": "ConnectionRefusedError",
         "head_at_host": "OSError",
         "head_jobs_api": "HTTPError",
     }
-    assert (gateway.seen, mcp.seen, far.seen) == (["/v1/messages"], ["/mcp"], [f"{far_url}/v1/responses"])
+    assert (gateway.seen, far.seen) == (["/v1/messages"], [f"{far_url}/v1/responses"])
     assert head.seen == []
 
 

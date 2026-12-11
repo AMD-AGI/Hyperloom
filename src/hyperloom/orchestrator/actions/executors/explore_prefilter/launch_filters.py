@@ -23,7 +23,7 @@ from hyperloom.rounds.grid.grid_runner import GridRecipe, build_variant_yaml
 from hyperloom.rounds.serving.server_argv import ConfigUnreadable, config_server_argv
 from ..workload._launch_restatement import Launch, config_envs, launch_change, read_launch
 from ._remeasure import _is_config_replay_variant
-from .spec_decode_golden import GoldenLookup, synthetic_draft_refusal
+from hyperloom.rounds.spec_decode_golden import GoldenLookup, synthetic_draft_refusal
 
 log = logging.getLogger(__name__)
 
@@ -147,7 +147,7 @@ def filter_context_copy_drafts(
 def filter_synthetic_drafts(grid: list[GridVariant], *, recipe: GridRecipe, lookup: GoldenLookup) -> _DraftFilter:
     """Drop variants whose speculative decoding the synthetic benchmark refuses (synthetic sessions only): a
     context-copying draft they introduce or change, or a draft they turn on at another acceptance than InferenceX
-    records for it (:func:`~.spec_decode_golden.synthetic_draft_refusal`).
+    records for it (:func:`~hyperloom.rounds.spec_decode_golden.synthetic_draft_refusal`).
 
     Returns the variants still to run, plus ``(name, reason code, detail)`` for each drop.
     """

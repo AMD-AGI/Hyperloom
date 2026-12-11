@@ -9,13 +9,14 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.inference_optimizer.recipe_snapshot_constants import RecipeIdentity
+from hyperloom.recipe_kb.identity import DEFAULT_FRAMEWORK_VERSION_SLUG, RecipeIdentity
 from hyperloom.orchestrator.knowledge.recipe_kb import (
     RecipeUpsert,
     LocalRecipeStore,
     Recipe,
     RecipeKB,
     recipe_canonical_id,
+    recipe_framework_version,
 )
 
 
@@ -88,3 +89,20 @@ def test_mode_and_backend_are_fixed_local_labels(kb: RecipeKB) -> None:
     kb.search(label_match={"model": "m"})
     assert events[0]["backend"] == events[0]["provenance"]["backend"] == "local-json"
     assert events[0]["request"] == {"canonical_id": None, "label_match": {"model": "m"}}
+
+
+@pytest.mark.parametrize(
+    ("version", "release"),
+    [
+        ("0.30.0+rocm723", "0.30.0"),
+        ("v0.30.0", "0.30.0"),
+        ("0.30.0", "0.30.0"),
+        ("0.5.15.post1.dev20260724+g3d91a569ce", "0.5.15.post1"),
+        ("0.11.0rc1+rocm", "0.11.0rc1"),
+        ("abc123def", "abc123def"),
+        ("", ""),
+        (DEFAULT_FRAMEWORK_VERSION_SLUG, DEFAULT_FRAMEWORK_VERSION_SLUG),
+    ],
+)
+def test_recipe_framework_version_keys_on_the_release(version: str, release: str) -> None:
+    assert recipe_framework_version(version) == release

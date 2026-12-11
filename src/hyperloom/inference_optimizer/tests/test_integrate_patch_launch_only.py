@@ -12,7 +12,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
-from hyperloom.orchestrator.bringup import observe_bringup, write_boot_observation
+from hyperloom.bringup import observe_bringup, write_boot_observation
+from hyperloom.inference_optimizer.session.session_paths import bringup_dir
 from hyperloom.orchestrator.rehearsal import boot_log_for
 from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
 from hyperloom.orchestrator.state.shared_state import SharedState
@@ -59,7 +60,7 @@ def _booted_observation(session: Path) -> str:
     slot = session / "round"
     slot.mkdir(parents=True, exist_ok=True)
     verdict = observe_bringup(server_log=boot_log_for(None), session_dir=session)
-    return write_boot_observation(verdict.observation, session_dir=session, output_dir=slot, attempt=0)
+    return write_boot_observation(verdict.observation, records=bringup_dir(session), output_dir=slot, attempt=0)
 
 
 # ---------------------------------------------------------------------------
@@ -212,12 +213,12 @@ async def test_launch_only_boot_fail_returns_reverted_or_advanced(tmp_path):
 
 def _persist_observation(session: Path, slot: str, log_text: str) -> str:
     """Observe ``log_text`` as a server log and persist it the way a round does."""
-    from hyperloom.orchestrator.bringup import observe_bringup, write_boot_observation
+    from hyperloom.bringup import observe_bringup, write_boot_observation
 
     out = session / slot
     out.mkdir(parents=True, exist_ok=True)
     verdict = observe_bringup(server_log=log_text, session_dir=session)
-    return write_boot_observation(verdict.observation, session_dir=session, output_dir=out, attempt=0)
+    return write_boot_observation(verdict.observation, records=bringup_dir(session), output_dir=out, attempt=0)
 
 
 @pytest.mark.asyncio

@@ -142,3 +142,27 @@ async def test_a_csrc_line_both_sides_changed_stays_a_conflict_and_the_package_f
     stack = apply(await repo.read_recipe(head), merge.delta).component("aiter")
     assert stack is not None and stack.patches[-1] == rebased.patch
     assert _laid_out(tmp_path, stack) == {OPS: "".join(_lines(c="30", e="50")), KERNEL: "".join(_lines(c="30", h="80"))}
+
+
+async def test_a_patch_to_the_operator_s_tree_is_rebased_three_ways_at_its_paths_from_the_top(tmp_path):
+    """The operator's tree lies whole from its top (``.``): its files are named by their own paths."""
+    run = "model/run.py"
+    (tmp_path / "user-tree" / "model").mkdir(parents=True)
+    (tmp_path / "user-tree" / run).write_text("".join(_lines()))
+    snapshot = PackageBase("custom_tree", tmp_path / "user-tree", None, None)
+    repo = GitExperimentRepo(tmp_path / "experiments.git", LocalBlobStore(tmp_path / "blobs"), lambda _: snapshot)
+    base = Recipe(IMAGE, LaunchConfig(), components=(ComponentPatches("custom", "https://example.invalid/t.git", PIN),))
+    root = await repo.init_root(base)
+    commits = []
+    for branch, values in (("s1", {"c": "30"}), ("s2", {"e": "50"})):
+        await repo.create_branch(branch, root)
+        stored = await repo.store_patch("custom", _diff(run, _lines(), _lines(**values)))
+        change = RecipeDelta(components=(ComponentChange("custom", add_patches=(stored,)),))
+        commits.append(await repo.commit(branch, root, apply(base, change), branch))
+    head = await repo.commit_integration(root, (await repo.merge(commits[0], root)).delta, (commits[0],))
+
+    merge = await repo.merge(commits[1], head)
+
+    (rebased,) = merge.rebased_patches
+    assert merge.clean and rebased.component == "custom"
+    assert run in await repo.patch_text(head, rebased.patch.path)
