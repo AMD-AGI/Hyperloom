@@ -24,7 +24,6 @@ class SpecialistPromptInputs:
     gpu_type: str = ""
     allocated_gpu_ids: tuple[int, ...] = ()
     tp: int = 0
-    arch_notes: str = ""
     # Already-proven warm-recipe optimizations the research scout should skip.
     already_proven: list[dict[str, str]] = field(default_factory=list)
     # Advisory research-hint block.
@@ -90,8 +89,7 @@ class SpecialistPromptInputs:
     # Target model identity warmed from SharedState.model_name / model_path; "" => not recorded.
     model_name: str = ""
     model_path: str = ""
-    # Structured model architecture features mirrored from SharedState.model_info;
-    # machine-parseable companion to ``arch_notes``. Empty dict => not warmed.
+    # Structured model architecture features mirrored from SharedState.model_info. Empty dict => not warmed.
     model_info: dict[str, Any] = field(default_factory=dict)
     # Pre-rendered static-recon checklist block (Markdown); only populated for
     # the static_recon_specialist dispatch.

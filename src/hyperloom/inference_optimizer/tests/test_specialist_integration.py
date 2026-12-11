@@ -18,9 +18,6 @@ class _FakeKnowledgePlane:
     pr_monitor_enabled = True
     recipe_kb_enabled = True
 
-    def specialist_mcp_url(self) -> str:
-        return ""
-
 
 # 3. SpecialistDispatchCollaborator.warm_specialist_params populates task params
 @pytest.mark.asyncio

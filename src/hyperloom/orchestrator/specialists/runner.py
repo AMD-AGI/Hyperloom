@@ -181,7 +181,6 @@ def _workload_prompt_fields(params: dict[str, Any]) -> dict[str, Any]:
         },
         "gpu_type": _param(params, "gpu_type", str),
         "tp": _param(params, "tp", int),
-        "arch_notes": _param(params, "arch_notes", str),
         "already_proven": _param_dicts(params, "already_proven"),
         "research_hints": _param(params, "research_hints", str),
         # Workload context warmed from SharedState.

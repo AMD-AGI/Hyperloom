@@ -258,8 +258,6 @@ class SharedState(
     model_name: str = ""
     model_path: str = ""
     model_class: str = ""
-    # Advisory architecture profile; prompt-context only, no deterministic gating (those stay on ``model_class``).
-    model_arch: dict = field(default_factory=dict)
     # Advisory: True when knowingly running a multimodal checkpoint on the text-only path (--allow-mm-text-fallback).
     degraded_mode: bool = False
     # Structured degraded-mode / model-compat warnings (e.g. multimodal text fallback).

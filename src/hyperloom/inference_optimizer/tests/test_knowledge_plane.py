@@ -13,20 +13,10 @@ from hyperloom.orchestrator.knowledge.knowledge_plane import KnowledgePlane
 from hyperloom.orchestrator.phases.machine import Transition
 
 
-def test_plane_disabled_pr_returns_empty_mcp_url():
-    plane = KnowledgePlane.from_clients(pr_monitor_mcp_url="http://pr.test/mcp/")
-    assert plane.pr_monitor_enabled is False
-    assert plane.specialist_mcp_url() == ""
+def test_plane_pr_monitor_is_off_unless_enabled():
+    assert KnowledgePlane.from_clients().pr_monitor_enabled is False
     assert KnowledgePlane().pr_monitor_enabled is False
-
-
-def test_plane_enabled_pr_returns_mcp_url():
-    plane = KnowledgePlane.from_clients(
-        pr_monitor_enabled=True,
-        pr_monitor_mcp_url="http://pr.test/mcp/",
-    )
-    assert plane.pr_monitor_enabled is True
-    assert plane.specialist_mcp_url() == "http://pr.test/mcp/"
+    assert KnowledgePlane.from_clients(pr_monitor_enabled=True).pr_monitor_enabled is True
 
 
 @pytest.mark.asyncio
