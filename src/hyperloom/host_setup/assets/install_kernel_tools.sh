@@ -424,7 +424,7 @@ _tracelens_internal_enabled() {
 }
 
 # TraceLens runs only as an optional reference report beside the trace digest
-# (HYPERLOOM_TRACELENS_REPORT; orchestrator/trace_analysis/tracelens/report.py).
+# (HYPERLOOM_TRACELENS_REPORT; trace_analysis/tracelens/report.py).
 _tracelens_enabled() {
   case "$(printf '%s' "${HYPERLOOM_TRACELENS_REPORT:-}" | tr '[:upper:]' '[:lower:]')" in
     1|true|yes|on) return 0 ;;
@@ -619,7 +619,7 @@ write_env_file() {
     [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && _emit_credential_fallback CLAUDE_CODE_OAUTH_TOKEN "${CLAUDE_CODE_OAUTH_TOKEN}"
     # Pin TRACELENS_ROOT and TRACELENS_INTERNAL_ROOT to the (possibly
     # mirrored) values resolved by ensure_tracelens(). This is what lets a session's
-    # python -m hyperloom.orchestrator.trace_analysis.tracelens_analysis inherit the writable
+    # python -m hyperloom.trace_analysis.tracelens.tracelens_analysis inherit the writable
     # mirrors instead of falling back to the read-only /path defaults.
     [ -n "${TRACELENS_ROOT:-}" ] && echo "export TRACELENS_ROOT='${TRACELENS_ROOT}'"
     if [ -n "${TRACELENS_INTERNAL_ROOT:-}" ]; then
