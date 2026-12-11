@@ -92,6 +92,16 @@ Nothing else is compared, so these are not refused:
 * A `state.json` another tree wrote beside such a database loads with the keys
   this release does not know dropped.
 
+### Required: `hyperloom optimize`, `hyperloom recover` and `hyperloom session` are removed
+
+`hyperloom optimize`, `hyperloom recover` and `hyperloom session
+breakdown|events|state` are no longer commands: each prints the `hyperloom`
+usage and exits 2. Start a session with `hyperloom run` (see
+[Run a multi-branch session](../how-to/run-multibranch.md)). No command resumes,
+recovers or rebuilds the breakdown of an optimize session any more: finish it
+before upgrading, as
+[above](#required-finish-in-flight-sessions-before-upgrading).
+
 ### Required: the install scripts moved to `hyperloom/host_setup/assets/`
 
 `hyperloom setup`, `hyperloom check` and the install scripts no longer live in

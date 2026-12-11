@@ -36,8 +36,7 @@ def test_resolvable_references_pass(root: Path) -> None:
         )
     _skill(
         root,
-        "python3 -m hyperloom optimize --model m\n"
-        'python -m hyperloom session events "$S"\n'
+        "python3 -m hyperloom run --model m\n"
         '"$PYTHON" -m hyperloom check "$MODEL_PATH"\n'
         "python -m hyperloom.agents.example.runtime.cli prepare --request r\n"
         '"$PYTHON" -m pip install x\n'
@@ -57,7 +56,8 @@ def test_unresolvable_references_are_reported(root: Path) -> None:
         "python -m runtime.cli prepare\n"
         "python -m hyperloom.agents.example.cli prepare\n"
         "python -m hyperloom recover-session --session-dir s\n"
-        "python -m hyperloom session dump\n"
+        "python3 -m hyperloom optimize --model m\n"
+        'python -m hyperloom session events "$S"\n'
         "python3 src/hyperloom/tools/gone.py\n"
         "python -m hyperloom.tool\n",
     )
@@ -65,9 +65,10 @@ def test_unresolvable_references_are_reported(root: Path) -> None:
         "SKILL.md:1: module runtime.cli is not a hyperloom/kernelforge module",
         "SKILL.md:2: module hyperloom.agents.example.cli is not runnable with -m",
         "SKILL.md:3: `hyperloom recover-session` is not a hyperloom command",
-        "SKILL.md:4: `hyperloom session dump` is not a session command",
-        "SKILL.md:5: script src/hyperloom/tools/gone.py does not exist",
-        "SKILL.md:6: module hyperloom.tool is not runnable with -m",
+        "SKILL.md:4: `hyperloom optimize` is not a hyperloom command",
+        "SKILL.md:5: `hyperloom session` is not a hyperloom command",
+        "SKILL.md:6: script src/hyperloom/tools/gone.py does not exist",
+        "SKILL.md:7: module hyperloom.tool is not runnable with -m",
     ]
     assert main([str(root)]) == 1
 
