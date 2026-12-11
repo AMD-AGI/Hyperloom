@@ -601,7 +601,6 @@ ignorelist = ["aiter"]
 # Keyword names that mirror a stdlib signature callers already use:
 # ``subprocess.run(input=...)`` and ``BaseHTTPRequestHandler.log_message(format, ...)``.
 # Renaming them would break keyword callers / the override.
-"src/hyperloom/rounds/git.py" = ["A002"]
 "src/kernelforge/utils/git.py" = ["A002"]
 "src/hyperloom_kb/http_service.py" = ["A002"]
 # Naive local-time timestamps are part of these files' on-disk / directory-name

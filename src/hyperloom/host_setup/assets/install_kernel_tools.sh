@@ -249,9 +249,8 @@ ensure_python() {
 }
 
 # Pin `git` and `patch`: applying a kernel or recipe patch to a framework tree
-# runs `git apply`, and `patch` where the tree is not a git checkout
-# (hyperloom_common/patch_apply.py). Stripped upstream runtime images
-# sometimes ship without one or both.
+# runs `git apply`. Stripped upstream runtime images sometimes ship without one
+# or both.
 ensure_patch_tools() {
   log "ensuring git + patch (required to apply kernel and recipe patches)"
   local need_git=0 need_patch=0

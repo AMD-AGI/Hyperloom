@@ -257,11 +257,18 @@ loop with its phases, roles, policies, message bus, state and prompts
 `prompts`), its kernel, enablement, executor, knowledge and specialist modules,
 the optimize session's breakdown exporter, workflow contract, session layout and
 SQLite store, LLM-call ledger and action surfaces
-(`hyperloom.inference_optimizer.breakdown`, `session`, `trace`, `protocol`), and
-the host fingerprint probe (`hyperloom.common.platform_probe`), which was the
-last reader of `HYPERLOOM_GPU_POWER_SETTINGS`. No command, flag, operator
-setting or multi-branch artifact changes; out-of-tree Python that imports one of
-these modules fails with `ModuleNotFoundError`.
+(`hyperloom.inference_optimizer.breakdown`, `session`, `trace`, `protocol`), the
+host fingerprint probe (`hyperloom.common.platform_probe`), which was the last
+reader of `HYPERLOOM_GPU_POWER_SETTINGS`, and the helpers only those modules
+called (`hyperloom.common.framework_arm`, `profile_args`, `url_safety`,
+`hyperloom.rounds.git`, `hyperloom.trace_analysis.trace_selfcert`,
+`hyperloom_common.patch_apply`). No `hyperloom` command, flag, operator setting
+or multi-branch artifact changes; out-of-tree Python that imports one of these
+modules fails with `ModuleNotFoundError`.
+
+* `python -m hyperloom.measure.runner.native.knob_tune`, the knob sweep the
+  Coordinator's agents ran, is removed; a multi-branch specialist sweeps a
+  compile-time kernel knob through the `knob_tune` analysis tool.
 
 * `hyperloom-kb-collect --mapping hyperloom-sbd-v6` exits 2 with
   `hyperloom-kb-collect: cannot read collection mapping hyperloom-sbd-v6: ...`:
