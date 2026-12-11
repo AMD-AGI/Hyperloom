@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from hyperloom.common.bringup import BootObservation, Excerpt, LadderStage, redact
-from hyperloom.inference_optimizer.breakdown.stop_reasons import ARGV_INVALID
+from hyperloom.common.failure_signature import ARGV_INVALID
 
 #: Names the refusal's observations in downstream artifacts; archived observations carry the same value.
 PRODUCER = "preflight.argv"

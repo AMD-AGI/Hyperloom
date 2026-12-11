@@ -8,8 +8,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from hyperloom.common.bringup import LadderStage
-from hyperloom.orchestrator.actions.executors.benchmark_run.bringup import read_bringup_log
-from hyperloom.orchestrator.bringup import DEGRADED_UNREADABLE, observe_bringup
+from hyperloom.bringup.log_reader import read_bringup_log
+from hyperloom.bringup import DEGRADED_UNREADABLE, observe_bringup
 
 #: One line per kernel shape, which is what aiter emits on ROCm.
 _SHAPE_NOISE = "[aiter] shape is M:1, N:6144, K:4096, not found tuned config, will use default config!\n"

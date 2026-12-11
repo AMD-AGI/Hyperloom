@@ -438,6 +438,53 @@ round's patches are under `reports/enablement/<task_id>/patches`,
 configuration. The other keys the event drops are listed under Versioning in
 [`session_breakdown.json` integration in Hyperloom](session-breakdown.md).
 
+### Optional: repair a combo with `hyperloom enablement` before a multi-branch session
+
+`hyperloom enablement` is a new command that tries a combo's baseline and, when its server does not serve or its
+answers fail the accuracy floor, repairs it one round at a time, without a `hyperloom optimize` session. It leaves
+`<out>/handover/base_launch.json` for `hyperloom run --reference-script`, with `verdict.json` beside it, and exits 0
+only when the combo is enabled. See
+[Repairing a combo first](../how-to/run-multibranch.md#repairing-a-combo-first-hyperloom-enablement).
+
+What `hyperloom optimize --enablement` does that the command does not:
+
+| `hyperloom optimize --enablement` | `hyperloom enablement` |
+|---|---|
+| Installs another framework or dependency version for a round into a venv of the session (`needs_runtime`) | Tries it in a throwaway venv, then installs it into the interpreter the server runs; not undone |
+| Builds aiter, sgl-kernel or vLLM from source into a tree of the session (`needs_targeted_build`), on a specialist's request or by itself after a compiled-code failure | Builds it in an isolated venv on a specialist's request only, then installs the wheels of what it built into the interpreter the server runs; `HYPERLOOM_ENABLEMENT_DISABLE_TARGETED_BUILD` is not read |
+| `--enablement launch` or `eval` repairs boot failures only, or accuracy failures only | One behaviour: both are repaired |
+| Goes on to optimize in the same session once the combo serves | Ends; start `hyperloom run --reference-script <out>/handover/base_launch.json` |
+| `--resume-from` continues the lane | A stopped run starts over |
+| Records the lane as the `enablement` event of `session_breakdown.json` | Writes no session breakdown; read `handover/verdict.json` |
+| Writes the handover under `<session>/reports/enablement/handover/` when the lane ends on a combo that boots | Writes `<out>/handover/` on every run, a passing baseline and a failed repair included |
+
+### Required: `hyperloom enablement` installs another version or a compiled build into the environment
+
+A round of `hyperloom enablement` may ask for another version of the framework or of a dependency
+(`needs_runtime`) or for a compiled build of aiter, sgl-kernel or vLLM (`needs_targeted_build`). The request is
+tried in a throwaway venv first and, when it resolves, builds and imports there, installed into the interpreter the
+server runs, where nothing undoes it. `hyperloom optimize --enablement` kept such a runtime in a venv or a tree of
+its session and reached it through `PATH` and `PYTHONPATH`, which no base launch record carries, so a combo repaired
+that way could not be handed to a multi-branch session.
+
+What to do:
+
+- Run the command where nothing else measures: it replaces packages of the container it runs in.
+- When the run ends not enabled after an install (`environment_changed`, or any stop reason whose `detail` says
+  packages are still installed), restart the container before the next run.
+- After a container restart, run `<out>/handover/rebuild.sh` before `hyperloom run --reference-script
+  <out>/handover/base_launch.json`. It exits non-zero when the environment is not the recorded one.
+- A handover that made such an install names `environment_closure` in `base_launch.json`. Start the session with
+  `HYPERLOOM_ACTIVE_IMAGE_REF` and `HYPERLOOM_ACTIVE_IMAGE_DIGEST` unset: with either set, `hyperloom run` and
+  `hyperloom enablement` refuse the record, since the image they name is no longer what the environment holds. A
+  session started from it writes no recipe back to the Recipe KB (`incomplete_recipe`), as for any `unexpressed`
+  entry.
+
+The enablement mandate tells the specialist how to ask for either, and says nothing of where the result is put:
+`hyperloom optimize --enablement` shares it, and an optimize session still carries a request out in a venv or a tree
+of its session, and still escalates a compiled-code failure to a build by itself. That an install is made in place
+and is not undone is told to the command's specialist alone, in its own instructions.
+
 ### Required: TraceLens is no longer the trace analysis
 
 Hyperloom's own trace digest now reads the profile's trace in process, with no

@@ -15,13 +15,14 @@ from hyperloom_common.fs_utils import read_text_nofollow
 from hyperloom.orchestrator.lever import LEVER_ENABLEMENT
 
 from ..collaborator import CoordinatorCollaborator
-from ..bringup import recorded_verdict, session_root
+from hyperloom.bringup import recorded_verdict, session_root
+from hyperloom.inference_optimizer.session.session_paths import bringup_dir
 from .params import _enablement_carrier_params
 from .generation_scan import GenerationScan
 
 if TYPE_CHECKING:
-    from ..bringup.observe import BringupVerdict
-    from ..bringup.persist import LoadedObservation
+    from hyperloom.bringup.observe import BringupVerdict
+    from hyperloom.bringup.persist import LoadedObservation
     from ..state.task_registry import Task
     from hyperloom.build_runtime.build_actions import TargetedBuildAction
 
@@ -136,10 +137,12 @@ class EnablementBuild(CoordinatorCollaborator):
         state = self.shared_state
         # The round's own filed observation; wrapper text is the fallback,
         # named by ``degraded`` in the log line below.
+        root = session_root(self)
         verdict, loaded = recorded_verdict(
             state.enablement.launch_observation_path,
             wrapper_text=launch_log,
-            session_dir=session_root(self),
+            session_dir=root,
+            records=bringup_dir(root) if root is not None else None,
         )
         signature = verdict.signature
         framework = first_text(getattr(state, "framework", "")).lower()

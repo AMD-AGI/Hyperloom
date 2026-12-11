@@ -22,7 +22,7 @@ from hyperloom.orchestrator.actions.executors._setup_replay import (
     SetupLedger,
     run_setup_commands,
 )
-from hyperloom.orchestrator.enablement.recipe.setup_ledger import command_digest
+from hyperloom.bringup.setup_ledger import command_digest
 
 
 def _proposed(*commands: str) -> list[tuple[str, str]]:

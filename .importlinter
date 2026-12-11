@@ -310,7 +310,7 @@ type = layers
 # Each module implements the protocols contracts declares for its peers, so the contracts sit below all of them.
 # A parenthesised layer is optional: it is not on main yet.
 layers =
-    hyperloom_multibranch.cli : hyperloom_multibranch.scheduling : (hyperloom_multibranch.specialist) : (hyperloom_multibranch.blackboard) : (hyperloom_multibranch.rulegate) : (hyperloom_multibranch.repo) : (hyperloom_multibranch.toolbox)
+    hyperloom_multibranch.cli : hyperloom_multibranch.enablement : hyperloom_multibranch.scheduling : (hyperloom_multibranch.specialist) : (hyperloom_multibranch.blackboard) : (hyperloom_multibranch.rulegate) : (hyperloom_multibranch.repo) : (hyperloom_multibranch.toolbox)
     hyperloom_multibranch.frameworks
     hyperloom_multibranch.contracts
 
@@ -505,7 +505,6 @@ ignore_imports =
     hyperloom.orchestrator.phases.macro_cycle -> hyperloom.orchestrator.loop.maintenance
     hyperloom.orchestrator.phases.prelude -> hyperloom.orchestrator.loop.time_budget
     hyperloom.orchestrator.prompts.prompt_builder -> hyperloom.orchestrator.phases.machine_state
-    hyperloom.orchestrator.prompts.specialist_prompt_builder -> hyperloom.orchestrator.enablement.mandate
     hyperloom.orchestrator.prompts.specialist_prompt_builder -> hyperloom.orchestrator.policy.gate
     hyperloom.orchestrator.specialists.dispatch -> hyperloom.orchestrator.knowledge.static_recon_checklist
     hyperloom.orchestrator.specialists.dispatch -> hyperloom.orchestrator.phases.machine_state
@@ -540,6 +539,7 @@ type = forbidden
 source_modules =
     hyperloom.__main__
     hyperloom.agents
+    hyperloom.bringup
     hyperloom.build_runtime
     hyperloom.cli
     hyperloom.common

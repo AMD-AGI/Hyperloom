@@ -19,7 +19,7 @@ from hyperloom.common.bringup import (
     redact,
     render_excerpt,
 )
-from hyperloom.orchestrator.bringup import ladder, trees
+from hyperloom.bringup import ladder, trees
 from inference_suite.server_log import READY_MARKERS
 
 
@@ -89,7 +89,7 @@ def _engine_core_crash(root_error: str) -> str:
 
 
 def test_a_child_process_root_error_keys_the_failure_not_the_parent_reraise() -> None:
-    from hyperloom.orchestrator.bringup.observe import round_advanced, round_outcome_unchanged
+    from hyperloom.bringup.observe import round_advanced, round_outcome_unchanged
 
     before, after = (
         ladder.classify(ladder.BootStreams(_engine_core_crash(error)), trees=_trees("/opt/vllm"))
@@ -110,7 +110,7 @@ def test_only_two_observed_boots_at_one_wall_read_as_unchanged() -> None:
     A half that was never observed is not that outcome: without the boot before
     it, nothing says where this one would have stopped unpatched.
     """
-    from hyperloom.orchestrator.bringup.observe import round_outcome_unchanged
+    from hyperloom.bringup.observe import round_outcome_unchanged
 
     crash = _engine_core_crash("AttributeError: 'MambaSpec' object has no attribute 'x'")
     before, after = (ladder.classify(ladder.BootStreams(crash), trees=_trees("/opt/vllm")) for _boot in range(2))
@@ -176,7 +176,7 @@ def test_a_traceback_whose_header_was_cut_off_still_keys_the_failure() -> None:
 
 def test_a_rule_match_the_process_ran_past_does_not_name_the_failure() -> None:
     """An autotuner's rejected config precedes a later milestone; the native line before the traceback does not."""
-    from hyperloom.orchestrator.bringup import observe_bringup
+    from hyperloom.bringup import observe_bringup
 
     log = (
         "(Worker_TP3 pid=91) Autotuning failed with out of resource: shared memory, "
@@ -195,7 +195,7 @@ def test_a_rule_match_the_process_ran_past_does_not_name_the_failure() -> None:
 
 
 def test_a_milestone_another_rank_repeats_after_the_failing_line_keeps_it_in_the_region() -> None:
-    from hyperloom.orchestrator.bringup import observe_bringup
+    from hyperloom.bringup import observe_bringup
 
     log = (
         "(Worker_TP0 pid=90) INFO: GPU KV cache size: 1,048,576 tokens\n"
@@ -379,14 +379,14 @@ def test_resolve_trees_skips_absent_roots_and_groups_by_root(tmp_path: Path) -> 
     assert resolved[0].root == str(package)
 
 
-def test_trees_round_trip_through_the_session_artifact(tmp_path: Path) -> None:
+def test_trees_round_trip_through_the_records_artifact(tmp_path: Path) -> None:
     package = tmp_path / "sglang"
     package.mkdir()
     pinned = trees.resolve_trees([str(package)])
 
-    written = trees.write_trees(pinned, session_dir=tmp_path)
+    written = trees.write_trees(pinned, tmp_path)
 
-    assert written == tmp_path / "reports" / "bringup" / "trees.json"
+    assert written == tmp_path / "trees.json"
     assert trees.read_trees(tmp_path) == pinned
 
 

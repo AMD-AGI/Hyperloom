@@ -9,7 +9,7 @@ AGENTS.md 3
 CONTRIBUTING.md 5
 README.md 2
 docs/components/geak.md 1
-docs/conceptual/optimization-loop.md 2
+docs/conceptual/optimization-loop.md 1
 docs/contributing/style-guide.md 9
 docs/how-to/optimize.md 4
 docs/install/install.md 1
@@ -67,7 +67,7 @@ src/hyperloom_multibranch/scheduling/final.py 5
 src/hyperloom_multibranch/scheduling/hosted_run.py 1
 src/hyperloom_multibranch/scheduling/launch_isolation.py 2
 src/hyperloom_multibranch/scheduling/llm.py 1
-src/hyperloom_multibranch/scheduling/local_peers.py 9
+src/hyperloom_multibranch/scheduling/local_peers.py 8
 src/hyperloom_multibranch/scheduling/prelude.py 2
 src/hyperloom_multibranch/scheduling/prelude_reader.py 3
 src/hyperloom_multibranch/scheduling/session_base.py 8

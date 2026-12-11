@@ -11,14 +11,14 @@ import subprocess
 from dataclasses import dataclass, replace
 from typing import Any
 
-from ....bringup import (
+from hyperloom.bringup import (
     load_boot_observation,
     observation_summary,
     round_advanced,
     round_outcome_unchanged,
     verdict_of,
 )
-from ....bringup.persist import LoadedObservation
+from hyperloom.bringup.persist import LoadedObservation
 from ....delivery.checkout import checkout_of
 from ....enablement.recipe import keep_probe
 from ..framework_change import _framework_switch_manifest as _switch_manifest

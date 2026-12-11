@@ -158,6 +158,11 @@ def sbd_v6_write_warnings_path(session_dir: Path) -> Path:
     return sbd_v6_dir(session_dir) / "write_warnings.jsonl"
 
 
+def bringup_dir(session_dir: Path) -> Path:
+    """``<sd>/reports/bringup/`` -- the pinned trees and each attempt's boot observation."""
+    return reports_dir(session_dir) / BRINGUP_SEGMENT
+
+
 def enablement_dir(session_dir: Path) -> Path:
     """``<sd>/reports/enablement/`` — enablement round artifacts."""
     return reports_dir(session_dir) / ENABLEMENT_SEGMENT
@@ -316,6 +321,7 @@ __all__ = [
     "failure_evidence_path",
     "forge_cycle_dir",
     "BRINGUP_SEGMENT",
+    "bringup_dir",
     "ENABLEMENT_SEGMENT",
     "enablement_builds_dir",
     "enablement_dir",

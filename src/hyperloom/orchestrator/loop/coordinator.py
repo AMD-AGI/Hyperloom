@@ -514,9 +514,10 @@ class Coordinator:
         so the pin must not move once the first attempt has run. A host with no
         framework tree on disk pins an empty set.
         """
-        from ..bringup import resolve_trees, write_trees
+        from hyperloom.bringup import resolve_trees, write_trees
+        from hyperloom.inference_optimizer.session.session_paths import bringup_dir
 
-        write_trees(resolve_trees(), session_dir=self.session_dir)
+        write_trees(resolve_trees(), bringup_dir(self.session_dir))
 
     # Lifecycle
     async def stop(self) -> None:

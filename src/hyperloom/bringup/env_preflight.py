@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-from hyperloom.inference_optimizer.breakdown.stop_reasons import ENV_FAULT
+from hyperloom.common.bringup import ENV_FAULT
 
 OK = "ok"
 

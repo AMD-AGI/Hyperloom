@@ -37,7 +37,8 @@ _FIRST_LEG = textwrap.dedent(
     from hyperloom.inference_optimizer.session import optimization_journal, paths, sbd_v6
     from hyperloom.inference_optimizer.session.lock import SessionLock
     from hyperloom.inference_optimizer.session.manifest import write_manifest
-    from hyperloom.orchestrator.bringup.trees import write_trees
+    from hyperloom.bringup.trees import write_trees
+    from hyperloom.inference_optimizer.session.session_paths import bringup_dir
     from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
     from hyperloom.orchestrator.state.shared_state import SharedState
 
@@ -54,7 +55,7 @@ _FIRST_LEG = textwrap.dedent(
         session, optimization_journal.Journal(session_id="s", model="m", hardware="h", framework="f")
     )
     journal.finalize(final_throughput=1.0)
-    write_trees([], session_dir=session)
+    write_trees([], bringup_dir(session))
     print(session)
     """
 )

@@ -21,7 +21,7 @@ from hyperloom.common.bringup import (
     redact,
     render_excerpt,
 )
-from hyperloom.orchestrator.bringup.trees import TreeIdentity, tree_roots
+from hyperloom.bringup.trees import TreeIdentity, tree_roots
 from inference_suite.server_log import READY_MARKERS
 
 #: Identifies observations produced here in downstream artifacts.

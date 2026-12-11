@@ -75,6 +75,8 @@ from hyperloom.orchestrator.specialists.agent_runner import (
     Beat,
     HeartbeatSink,
     InteractiveAgentRunner,
+    Liveness,
+    LocalAgentRunner,
     McpEndpoint,
 )
 from hyperloom.orchestrator.specialists.reap_watch import PROCESS_LOG_NAME
@@ -170,6 +172,12 @@ PROMPT_FILE, ROLE_FILE, DONE_FILE, HEARTBEAT_FILE, CLI_SESSION_FILE = (
 _RUNNING = "running"
 #: The mode these files had when written with ``write_bytes`` under the default umask.
 _SHARED_MODE = 0o644
+
+
+def local_runner(logs: Path) -> LocalAgentRunner:
+    """The runner a local session's agent CLIs run under: their logs in ``logs``, and one silent for
+    :data:`SPECIALIST_LOST_AFTER_S` read as lost."""
+    return LocalAgentRunner(session_dir=logs, liveness=Liveness(lost_after_seconds=SPECIALIST_LOST_AFTER_S))
 
 
 def _keep_process_log(workspace: Path) -> None:
@@ -1003,11 +1011,14 @@ __all__ = [
     "SPECIALIST_SESSION_S",
     "MCP_SERVER",
     "MIN_SESSION_S",
+    "SPECIALIST_LOST_AFTER_S",
     "AgentCommand",
+    "AgentLaunchSpec",
     "AgentSession",
     "AgentSetup",
     "BranchPlace",
     "DevLeaseHolder",
     "Processes",
     "SessionBlackboard",
+    "local_runner",
 ]

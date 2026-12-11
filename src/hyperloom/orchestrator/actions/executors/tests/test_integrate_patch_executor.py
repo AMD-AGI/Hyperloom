@@ -36,7 +36,7 @@ from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
 from hyperloom.orchestrator.rehearsal import boot_log_for
 from hyperloom.orchestrator.state.shared_state import EnablementRound
 from hyperloom.orchestrator.state.task_registry import Task
-from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, publish_card
+from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, PINNED_CRASH_FILE, pin_a_crashing_tree, publish_card
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_bench as integrate_bench
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_resolve as integrate_resolve
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_apply as integrate_apply
@@ -1003,12 +1003,13 @@ async def test_executor_accepts_explicit_server_args_and_envs(tmp_path: Path, mo
 # bypassed for enablement-tagged integrations.
 def _persist_observation(session_dir: Path, slot: str, log_text: str) -> str:
     """Observe ``log_text`` as a server log and persist it the way a round does."""
-    from hyperloom.orchestrator.bringup import observe_bringup, write_boot_observation
+    from hyperloom.bringup import observe_bringup, write_boot_observation
+    from hyperloom.inference_optimizer.session.session_paths import bringup_dir
 
     out = session_dir / slot
     out.mkdir(parents=True, exist_ok=True)
     verdict = observe_bringup(server_log=log_text, session_dir=session_dir)
-    return write_boot_observation(verdict.observation, session_dir=session_dir, output_dir=out, attempt=0)
+    return write_boot_observation(verdict.observation, records=bringup_dir(session_dir), output_dir=out, attempt=0)
 
 
 async def _run_enablement_integrate(
@@ -1653,7 +1654,7 @@ async def _round_exiting_after_setup(tmp_path: Path, monkeypatch, *, arrange, pa
     """
     from types import SimpleNamespace
 
-    from hyperloom.orchestrator.enablement.recipe.setup_ledger import SetupExecution, build_execution_row
+    from hyperloom.bringup.setup_ledger import SetupExecution, build_execution_row
     from hyperloom.orchestrator.state._shared_state.enablement_round import EnablementRound
 
     session_dir = tmp_path / "session"
@@ -1838,6 +1839,21 @@ def test_derive_lane(params, lane):
     from hyperloom.orchestrator.actions.executors.integrate._integrate_refusals import _derive_lane
 
     assert _derive_lane(params) == lane
+
+
+def test_a_benchs_boot_is_filed_in_the_sessions_bringup_records_and_read_against_the_trees_pinned_there(tmp_path: Path):
+    from hyperloom.bringup import load_boot_observation
+    from hyperloom.inference_optimizer.session.session_paths import bringup_dir
+
+    session, workspace = tmp_path / "session", tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "server.log").write_text(pin_a_crashing_tree(session), encoding="utf-8")
+    bench = {"server_log_path": str(workspace / "server.log"), "workspace": str(workspace)}
+
+    filed = Path(IntegratePatchExecutor(session_dir=session)._observe_bench_boot(bench, tmp_path / "out"))
+
+    assert filed.parent == bringup_dir(session)
+    assert load_boot_observation(filed).observation.terminal_frame.file_rel == PINNED_CRASH_FILE
 
 
 @pytest.mark.asyncio

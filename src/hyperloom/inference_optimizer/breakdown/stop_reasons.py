@@ -8,10 +8,8 @@ from __future__ import annotations
 # ARGV_INVALID is the bring-up bad-args terminal. HOST_GPUS_UNAVAILABLE halts the run on its first occurrence, because
 # no retry or framework patch changes what else runs on the host; the operator frees the GPUs the failure names
 # before resuming.
+from hyperloom.common.bringup import ENV_FAULT
 from hyperloom.common.failure_signature import ARGV_INVALID, HOST_GPUS_UNAVAILABLE
-
-#: The host cannot run the combo (a bring-up environment-fault terminal).
-ENV_FAULT = "environment_fault"
 
 # Historical reports retain these terminal reasons after the producer is retired.
 DIED_STOP_REASON = "supervisor_coordinator_died"

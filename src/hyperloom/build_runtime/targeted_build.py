@@ -13,12 +13,21 @@ import sys
 
 from hyperloom_common.git_safety import safe_directory_args
 from hyperloom_common.rocm import rocm_root
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from .build_actions import BuildResult, FrameworkRuntime, TargetedBuildAction
-from .build_utils import ROCM_CONSTRAINTS_FILE, VLLM_ROCM_PROBE, sglang_rocm_install_target
+from .build_utils import (
+    ROCM_CONSTRAINTS_FILE,
+    VLLM_ROCM_PROBE,
+    WHEELS_DIR,
+    WheelBuild,
+    collect_wheels,
+    pip_wheel_argv,
+    sglang_rocm_install_target,
+    sglang_wheel,
+)
 
 log = logging.getLogger(__name__)
 
@@ -255,6 +264,8 @@ class _TargetedRecipe:
         self.attempt_py = ""
         self.repo_url = ""
         self.ref = ""
+        #: The environment the install step compiled in, which packaging its tree as wheels compiles in again.
+        self.build_env: dict[str, str] = {}
 
     def _run_argv(self, argv: Any, **kw: Any) -> Any:
         return self._run_argv_impl(argv, run=self._run, **kw)
@@ -381,6 +392,7 @@ class _AiterBuild(_TargetedRecipe):
         }
         if gpu_arch:
             env["PYTORCH_ROCM_ARCH"] = gpu_arch
+        self.build_env = env
         pip = [
             self.attempt_py,
             "-m",
@@ -396,6 +408,11 @@ class _AiterBuild(_TargetedRecipe):
         if self.ref:
             return self._pinned(pip, env)
         return self._autoselect(pip, env, sort_tags_desc)
+
+    def wheels(self, dest: Path) -> WheelBuild:
+        """Package what a successful :meth:`run` built as a wheel under ``dest``."""
+        argv = pip_wheel_argv(self.attempt_py, str(self.worktree_dir), dest)
+        return collect_wheels(argv, dest, cwd=self.worktree_dir, env=self.build_env, run=self._run)
 
     def _ok(self, selected_ref: str) -> BuildResult:
         return BuildResult(
@@ -503,6 +520,7 @@ class _SglKernelBuild(_TargetedRecipe):
             "AMDGPU_TARGET": self.gpu_arch,
             "MAX_JOBS": str(self.default_max_jobs),
         }
+        self.build_env = install_env
         kernel_build = self._run_argv(
             [self.attempt_py, "setup_rocm.py", "install"],
             cwd=str(self.worktree_dir / "sgl-kernel"),
@@ -557,6 +575,24 @@ class _SglKernelBuild(_TargetedRecipe):
             failure_class="ok",
         )
 
+    def wheels(self, dest: Path) -> WheelBuild:
+        """sgl-kernel's wheel from the tree :meth:`install` compiled, and SGLang's with its ROCm dependency set."""
+        kernel = collect_wheels(
+            [self.attempt_py, "setup_rocm.py", "bdist_wheel", "--dist-dir", str(dest)],
+            dest,
+            cwd=self.worktree_dir / "sgl-kernel",
+            env=self.build_env,
+            run=self._run,
+        )
+        if kernel.error:
+            return kernel
+        try:
+            with sglang_rocm_install_target(self.worktree_dir / "python", self.abi["torch_version"]) as target:
+                sglang = sglang_wheel(self.attempt_py, target, dest, cwd=self.root, run=self._run)
+        except (OSError, ValueError) as exc:
+            return WheelBuild(error=f"no ROCm wheel of the SGLang checkout: {exc}")
+        return sglang if sglang.error else WheelBuild(kernel.wheels + sglang.wheels, extras=sglang.extras)
+
 
 def run_sgl_kernel_build(
     action: TargetedBuildAction,
@@ -602,6 +638,7 @@ class _VllmBuild(_TargetedRecipe):
             "ROCM_PATH": root,
             "HIP_HOME": root,
         }
+        self.build_env = env
         # ``--no-build-isolation`` (below) means pip will NOT install the checkout's [build-system].requires — they must
         # already be in the attempt venv.
         try:
@@ -633,6 +670,11 @@ class _VllmBuild(_TargetedRecipe):
             self.build_log.write_text(pip_res.stderr_tail or pip_res.stdout_tail, encoding="utf-8")
             return self._fail("compile_error", f"vLLM source pip install failed (rc={pip_res.returncode})")
         return self._probed_success()
+
+    def wheels(self, dest: Path) -> WheelBuild:
+        """Package what a successful :meth:`run` built as a wheel under ``dest``, with the packages its venv has."""
+        argv = pip_wheel_argv(self.attempt_py, str(self.worktree_dir), dest, isolated=False)
+        return collect_wheels(argv, dest, cwd=self.worktree_dir, env=self.build_env, run=self._run)
 
     def _probed_success(self) -> BuildResult:
         gpu_arch = self.gpu_arch
@@ -697,6 +739,44 @@ def run_vllm_source_build(
     """Run an isolated vLLM-from-source targeted build."""
     build = _VllmBuild(action, attempt_root, run=run, git=git, disk_preflight_fn=disk_preflight_fn)
     return build.run()
+
+
+# A build with the wheels of what it built
+
+_RECIPES: dict[str, type[_AiterBuild] | type[_SglKernelBuild] | type[_VllmBuild]] = {
+    "aiter": _AiterBuild,
+    "framework_ext": _AiterBuild,
+    "sgl_kernel": _SglKernelBuild,
+    "vllm_source": _VllmBuild,
+}
+#: The components :func:`build_wheels` builds.
+BUILD_COMPONENTS: tuple[str, ...] = tuple(_RECIPES)
+
+
+@dataclass(frozen=True)
+class BuiltWheels:
+    """A build and, when it succeeded, the wheels that install what it built into another interpreter, each named
+    in ``extras`` with the extra its tree was installed with, when it was with one."""
+
+    build: BuildResult
+    wheels: tuple[str, ...] = ()
+    extras: Mapping[str, str] = field(default_factory=dict)
+
+
+def build_wheels(
+    action: TargetedBuildAction, attempt_root: str, *, run: Callable[..., Any] = subprocess.run
+) -> BuiltWheels:
+    """Run the isolated build of ``action.component``, one of :data:`BUILD_COMPONENTS`, and package what it built as
+    wheels under the :data:`WHEELS_DIR` of ``attempt_root``; a build whose tree cannot be packaged is a failed one.
+    Blocking."""
+    recipe = _RECIPES[action.component](action, attempt_root, run=run, git=None, disk_preflight_fn=None)
+    result = recipe.run()
+    if not result.ok:
+        return BuiltWheels(result)
+    packaged = recipe.wheels(Path(attempt_root) / WHEELS_DIR)
+    if packaged.error:
+        return BuiltWheels(recipe._fail("compile_error", packaged.error))
+    return BuiltWheels(result, packaged.wheels, packaged.extras)
 
 
 # Off-loop driver entrypoint
@@ -769,11 +849,14 @@ if __name__ == "__main__":
 
 
 __all__ = [
+    "BUILD_COMPONENTS",
     "AiterBuild",
     "BuildHandle",
+    "BuiltWheels",
     "SglKernelBuild",
     "VllmBuild",
     "_driver_main",
+    "build_wheels",
     "classify_build_exit",
     "default_budget_sec",
     "ensure_build_dead",

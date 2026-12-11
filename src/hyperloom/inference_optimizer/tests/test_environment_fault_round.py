@@ -14,7 +14,7 @@ from hyperloom.inference_optimizer.breakdown.stop_reasons import (
     INFRASTRUCTURE_STOP_REASONS,
     outcome_status,
 )
-from hyperloom.orchestrator.bringup import ENV_FAULT, env_preflight as ep
+from hyperloom.bringup import ENV_FAULT, env_preflight as ep
 from hyperloom.orchestrator.enablement.lane import EnablementLane
 from hyperloom.orchestrator.state._shared_state.enablement_round import EnablementRound
 

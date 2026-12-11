@@ -42,12 +42,18 @@ LAUNCH_WORKLOADS = {
 
 
 def freeze_session_base(
-    toolbox: Path, workload: Workload, reference_script: str, inferencex_commit: str = ""
+    toolbox: Path,
+    workload: Workload,
+    reference_script: str,
+    inferencex_commit: str = "",
+    *,
+    carried: BaseLaunch | None = None,
 ) -> FrozenBase:
-    """Freeze the base launch of a session of ``workload`` in ``toolbox`` unless it froze one, resolved from the
-    operator's ``reference_script`` when one is given (``""`` for none), else from InferenceX at ``inferencex_commit``
-    (``""`` for the head of its ``main``), and return the frozen one; raises :class:`PeersUnavailable` when the frozen
-    one is not what the session recorded, or none can be resolved."""
+    """Freeze the base launch of a session of ``workload`` in ``toolbox`` unless it froze one: ``carried``, the launch
+    an earlier session of the same run froze, when one is given, else the one resolved from the operator's
+    ``reference_script`` when one is given (``""`` for none), else from InferenceX at ``inferencex_commit`` (``""``
+    for the head of its ``main``). Returns the frozen one; raises :class:`PeersUnavailable` when the frozen one is not
+    what the session recorded, or none can be resolved."""
 
     from hyperloom.inference_optimizer.cli.base_launch import BaseLaunchUnresolved, resolve_server_base
     from hyperloom.orchestrator.state.base_launch import BaseLaunchMismatch, freeze_base, frozen_base
@@ -58,6 +64,8 @@ def freeze_session_base(
             return frozen
     except (BaseLaunchMismatch, BaseLaunchError) as exc:
         raise PeersUnavailable(f"the session's frozen base launch cannot be read: {exc}") from exc
+    if carried is not None:
+        return freeze_base(toolbox, carried)
     launch = _session_launch(workload, reference_script, inferencex_commit)
     try:
         base = _scriptable_base(launch, workload) if workload.scriptable else resolve_server_base(launch)
