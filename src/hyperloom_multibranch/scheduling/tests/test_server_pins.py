@@ -23,7 +23,7 @@ from hyperloom.measure.tests.test_points import agentx_source
 from hyperloom.launch.tests._session_base import session_base
 from hyperloom.rounds.suite.config import suite_config
 from hyperloom.rounds.tests.test_suite_config import _base, _point, _settings
-from hyperloom.rounds.workload.workload_envs import WorkloadShape
+from hyperloom.rounds.workload.workload_envs import WorkloadShape, default_baseline_config
 from hyperloom_multibranch.cli_pin_options import pin_names
 from hyperloom_multibranch.scheduling.peers import PeersUnavailable
 from hyperloom_multibranch.scheduling.session_base import PinRefused, freeze_server_pins, pins_from_base
@@ -126,20 +126,32 @@ def test_a_flag_every_test_s_launch_serves_at_the_base_value_is_pinned_at_it() -
     assert pins == ServerPins(("--gpu-memory-utilization", "0.95"), ("--max-num-seqs",))
 
 
-@pytest.mark.parametrize("name", ["context-length", "watchdog-timeout", "random-seed"])
+@pytest.mark.parametrize(
+    ("agentx", "name"),
+    [
+        (False, "context-length"),
+        (False, "watchdog-timeout"),
+        (False, "random-seed"),
+        (True, "context-length"),
+        (True, "random-seed"),
+    ],
+    ids=lambda value: {False: "inferencex", True: "agentx"}.get(value, value),
+)
 def test_a_flag_the_session_adds_to_every_sglang_test_stops_the_session_before_it_measures(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, agentx: bool, name: str
 ) -> None:
     clear_workload_env(monkeypatch, tmp_path)
     model = tmp_path / "model"
     model.mkdir()
     (model / "config.json").write_text(json.dumps({"max_position_embeddings": 32768}))
     base = session_base(("--kv-cache-dtype", "fp8_e4m3", "--mem-fraction-static", "0.8"), {"SGLANG_USE_AITER": "1"})
-    base = replace(base, query=replace(base.query, workload=Workload.AGENTX, isl=None, osl=None))
+    if agentx:
+        base = replace(base, query=replace(base.query, workload=Workload.AGENTX, isl=None, osl=None))
+    config = agentx_source(tmp_path / "bench" / "benchmark.yaml", 32) if agentx else default_baseline_config()
     canonical = default_canonical(
         tmp_path / "canonical",
         primary_concurrency=32,
-        config_path=agentx_source(tmp_path / "bench" / "benchmark.yaml", 32),
+        config_path=config,
         model_path=str(model),
         frozen_base=base,
         shape=WorkloadShape(),
