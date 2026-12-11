@@ -170,6 +170,33 @@ def test_a_prepared_session_takes_readings_before_any_campaign_and_a_campaign_af
     assert api.prepare(_argv(served, "--quantize", "int8")).exit_code == 2
 
 
+def test_a_prepared_session_resumed_where_the_tree_is_as_installed_gets_its_repository_there(tmp_path, served, environ, capfd):
+    """As in another container of the same image: the same path, the tree as installed, no repository."""
+    import shutil
+
+    made = api.prepare(_argv(served))
+    shutil.rmtree(served / ".git")
+    run = api.campaign(["--resume-from", str(made.session_dir)])
+    assert run.finished and (served / ".git").is_dir()
+    assert _git(served, "log", "--format=%s") == "The tree as it was before the campaign"
+    assert "was not a git repository" in capfd.readouterr().out
+
+
+def test_a_campaign_s_session_resumed_where_its_commits_are_not_is_refused(tmp_path, served, environ, monkeypatch):
+    import shutil
+
+    monkeypatch.setenv("STAND_IN_CODE", "1")
+    monkeypatch.setenv("STAND_IN_OUTCOME", "none")
+    first = api.campaign(_argv(served))
+    (first.session_dir / "engine" / "session.json").write_text('{"lessons": []}')  # its campaign has run
+    shutil.rmtree(served / ".git")
+    again = api.campaign(["--resume-from", str(first.session_dir)])
+    assert again.exit_code == 2 and "is not the tree this session's campaign changed" in again.refused[0]
+    assert not (served / ".git").exists()
+    shutil.rmtree(served)
+    assert "is not here" in api.campaign(["--resume-from", str(first.session_dir)]).refused[0]
+
+
 def test_the_suite_s_own_contract_takes_a_reading_s_config(session_dir, rounds):
     pytest.importorskip("yaml", reason="inference_suite needs PyYAML")
     from inference_suite.contracts import SuiteConfig

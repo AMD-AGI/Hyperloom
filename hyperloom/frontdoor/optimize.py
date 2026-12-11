@@ -108,6 +108,27 @@ def run(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> int:
     return start(argv, environ)[0]
 
 
+def _tree_of_a_resume(session_dir: Path, document: Mapping[str, object], environ: Mapping[str, str]) -> None:
+    """Hold a resumed session to the tree it is resumed on. A session may be resumed on another machine, or in another
+    container of the same image, where the served tree is as installed: no repository, and none of the commits a
+    campaign made. A session whose campaign never started gets its repository made there, as a new one would. One
+    whose campaign has changed the tree is refused: what it kept is not there."""
+    workspace = Path(str(document.get("workspace_root") or ""))
+    if not workspace.is_dir():
+        raise Refused(f"the session's served tree, {workspace}, is not here")
+    tree.writable(workspace)
+    if tree.is_repository(workspace):
+        return
+    if (session_dir / session.ENGINE_DIR / "session.json").is_file():
+        raise Refused(
+            f"{workspace} is not the tree this session's campaign changed: it is no git repository, so what the "
+            "campaign committed is not here",
+            "resume the session where its campaign ran, or start a new campaign",
+        )
+    if tree.make_repository(workspace, environ):
+        _say(f"{workspace} was not a git repository: made it one, with one commit of the tree as it stands")
+
+
 def prepare(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Path:
     """Make the session ``hyperloom optimize <argv>`` would make, and start no engine: the base launch resolved, the
     served tree taken, the manifest and the configs written. Readings can be made of it, and a campaign started on it
@@ -128,6 +149,7 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
     engine_root = engine.root(environ)
     if settings.resume_from:
         session_dir, document = session.resume(settings, argv)
+        _tree_of_a_resume(session_dir, document, environ)
         session.write_manifest(session_dir, document)
     else:
         session_dir, document = _new(settings, argv, environ, engine_root)

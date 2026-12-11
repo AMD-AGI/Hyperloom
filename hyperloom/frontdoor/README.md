@@ -96,6 +96,10 @@ with the suite's pinned client, and writes a report.
 `hyperloom optimize --resume-from <session>` starts the engine again on the same session. A campaign setting given
 differently from the session's is refused.
 
+A session is resumed on the tree its campaign changed. Where the served tree is as installed (another container of
+the same image, say), a session whose campaign never started gets its repository made there; one whose campaign has
+run is refused, since what it committed is not there.
+
 ## The deliverables
 
 They are projected from the engine's records, and nothing is measured again.
