@@ -23,6 +23,8 @@ GPU_POWER_MAX_W = "gpu_power_max_w"
 POWER_UNMEASURED = "power_unmeasured"
 GPU_POWER_BUDGET_EXCEEDED = "gpu_power_budget_exceeded"
 POWER_BUDGET_EXCEEDED = "power_budget_exceeded"
+#: Every reason a power budget refuses a test for.
+POWER_REFUSALS = frozenset({POWER_UNMEASURED, GPU_POWER_BUDGET_EXCEEDED, POWER_BUDGET_EXCEEDED})
 
 #: The field of a round's measurement that holds each serving card's mean power, by card.
 _BY_GPU = "gpu_power_by_gpu_w"
@@ -103,6 +105,7 @@ __all__ = [
     "GPU_POWER_MAX_W",
     "GPU_POWER_TOTAL_W",
     "POWER_BUDGET_EXCEEDED",
+    "POWER_REFUSALS",
     "POWER_UNMEASURED",
     "PowerBudget",
     "PowerReading",

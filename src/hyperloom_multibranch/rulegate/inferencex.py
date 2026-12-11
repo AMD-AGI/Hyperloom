@@ -150,8 +150,9 @@ def compare(
     """The first measurement against the parent's record: past the bar it waits for a retest whatever its accuracy and
     defects, since the retest settles both whether the gain holds and whether a defect is real. Below it, a
     measurement with a defect is regressed, so a correctness fix measured on it forks rather than landing, unless the
-    defect is a latency veto: the budget binds a fix as it binds any other candidate, so that one is recorded only. A
-    measurement that skipped its eval is judged on throughput alone, its accuracy ``NOT_MEASURED``."""
+    defect is a latency veto or a broken power budget: a budget binds a fix as it binds any other candidate, so that
+    one is recorded only. A measurement that skipped its eval is judged on throughput alone, its accuracy
+    ``NOT_MEASURED``."""
     gain = _gain(reading.throughput, parent)
     bar = baseline.bar_pct
     if reading.accuracy is None:

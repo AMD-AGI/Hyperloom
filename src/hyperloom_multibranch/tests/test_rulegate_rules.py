@@ -27,6 +27,7 @@ from hyperloom_multibranch.contracts.blackboard.records import BaselineRecord, T
 from hyperloom_multibranch.blackboard.tests.factories import intent, request, result
 from hyperloom_multibranch.rulegate.decision import Action, decide
 from hyperloom_multibranch.rulegate.agentx import P50_BELOW_THRESHOLD, AgentXObjective
+from hyperloom_multibranch.rulegate.fix_case import FIX_CASE_ID
 from hyperloom_multibranch.rulegate.inferencex import DROPPED_REQUESTS, GAIN_BELOW_THRESHOLD, LONG_CONTEXT_DROPPED
 from hyperloom_multibranch.rulegate.power import (
     GPU_POWER_BUDGET_EXCEEDED,
@@ -46,6 +47,7 @@ from hyperloom_multibranch.rulegate.rules import (
     retest_request,
     retracts,
 )
+from hyperloom_multibranch.specialist.fix_check import declares_fix
 
 
 def _measured(metrics: dict[str, float]) -> TestRecord:
@@ -295,6 +297,26 @@ async def test_an_inferencex_test_within_its_power_budget_is_judged_as_without_o
     held = await InferenceXRule(_Baseline(), 64, PowerBudget(3350.0, 850.0)).first(drawn, PARENT, {})
 
     assert held == await InferenceXRule(_Baseline(), 64).first(drawn, PARENT, {})
+
+
+@pytest.mark.parametrize(
+    ("total", "highest", "refusal"),
+    [
+        (3600.0, 950.0, GPU_POWER_BUDGET_EXCEEDED),
+        (3600.0, 900.0, POWER_BUDGET_EXCEEDED),
+        (None, None, POWER_UNMEASURED),
+    ],
+    ids=["card-over", "sum-over", "unmeasured"],
+)
+async def test_a_correctness_fix_the_power_budget_refuses_is_neither_committed_nor_forked(total, highest, refusal):
+    rule = InferenceXRule(_Baseline(), 64, PowerBudget(3500.0, 900.0))
+    case = (AttachmentRef(FIX_CASE_ID, "dir", "a" * 64),)
+    over, within = _drawing(1000.0, total, highest), _drawing(1000.0, 3500.0, 900.0)
+    over, within = (replace(record, request=replace(record.request, attachments=case)) for record in (over, within))
+    refused = await rule.first(over, PARENT, {})
+
+    assert refusal in refused.refused_by and not declares_fix(over.request, refused)
+    assert declares_fix(within.request, await rule.first(within, PARENT, {}))
 
 
 AGENTX_PARENT = {
