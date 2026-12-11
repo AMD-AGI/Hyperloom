@@ -369,6 +369,16 @@ def test_credentials_are_never_collected() -> None:
     assert all(reason.startswith("sensitive content in") for reason in skipped.values())
 
 
+def test_an_env_the_producer_declared_is_a_credential_by_a_known_name_not_a_guess() -> None:
+    knob = {"HIPDNN_TOKEN_MAJOR_GQA_WMMA": "1"}
+
+    assert find_sensitive({"change": {"content": {"extra_envs": knob}}}) is None
+    assert find_sensitive({"change": {"content": {"extra_envs": {**knob, "HF_TOKEN": "x"}}}}) == (
+        "change.content.extra_envs.HF_TOKEN: credential-shaped key"
+    )
+    assert find_sensitive({"change": {"content": {"settings": knob}}}) is not None
+
+
 def test_prose_is_not_mistaken_for_a_credential_assignment() -> None:
     reasoning = "Decode is launch bound; cost per token: dominated by kernel launch overhead."
     assert find_sensitive({"rationale": {"reasoning": reasoning}}) is None

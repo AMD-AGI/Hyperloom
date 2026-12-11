@@ -14,7 +14,7 @@ import re
 from collections.abc import Collection, Mapping
 from pathlib import Path
 
-from hyperloom_common.credential_names import is_credential_env_name
+from hyperloom_common.credential_names import KNOWN_CREDENTIAL_ENV_NAMES, is_credential_env_name, is_env_field
 from hyperloom_kb.schema import JsonValue
 
 _TOKEN_FORMATS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -109,16 +109,20 @@ def find_sensitive(
     """Return ``"<field path>: <finding>"`` for the first credential-shaped content.
 
     A string at or below a path in ``free_text`` is screened as prose. A key at a path in ``declared`` is a field a
-    declaration names, not data, so only its value is screened.
+    declaration names, not data, so only its value is screened. A key of an environment mapping (``extra_envs``,
+    ``env``) is a name the producer declared: it is a credential only as one of
+    :data:`~hyperloom_common.credential_names.KNOWN_CREDENTIAL_ENV_NAMES`, and its value is screened like any other.
     """
 
     if isinstance(value, str):
         finding = _text_finding(value, free_text=_is_free_text(path, free_text))
         return f"{path or '<root>'}: {finding}" if finding else None
     if isinstance(value, Mapping):
+        env = is_env_field(path.rpartition(".")[2])
         for key, item in value.items():
             child = f"{path}.{key}" if path else str(key)
-            if child not in declared and is_credential_env_name(str(key)):
+            named = key in KNOWN_CREDENTIAL_ENV_NAMES if env else is_credential_env_name(str(key))
+            if child not in declared and named:
                 return f"{child}: credential-shaped key"
             finding = find_sensitive(item, child, free_text=free_text, declared=declared)
             if finding:
