@@ -35,7 +35,7 @@ from hyperloom.orchestrator.lever import (
     patch_owner_phase,
 )
 from hyperloom_common.kb_store import KBStoreError
-from .models import (
+from hyperloom.recipe_kb.models import (
     CONFIG_SECTION,
     KERNEL_SECTION,
     MAX_FILE_BYTES,
@@ -49,7 +49,8 @@ from .models import (
     extract_knowledge_artifact_refs,
     validate_relative_path,
 )
-from .sanitize import (
+from hyperloom.recipe_kb.document import CURRENT_KNOWLEDGE_SCHEMA_VERSION, RECORD_KIND_HYPERLOOM_RECIPE
+from hyperloom.recipe_kb.sanitize import (
     HOST_ORIGIN_KEY,
     sanitize_publish_env_mapping,
     sanitize_publish_server_args,
@@ -61,9 +62,6 @@ if TYPE_CHECKING:
     from ..agent_kb import DraftArtifactSink
 
 log = logging.getLogger(__name__)
-
-CURRENT_KNOWLEDGE_SCHEMA_VERSION = 1
-RECORD_KIND_HYPERLOOM_RECIPE = "hyperloom_recipe"
 
 _PATH_KEYS = (
     "artifact_path",
@@ -124,14 +122,6 @@ def _kernel_host_origin(apply_root: str) -> dict[str, Any]:
     """Wrap a kernel apply root in the one subtree that may carry host paths."""
     root = str(apply_root or "").strip()
     return {HOST_ORIGIN_KEY: {"apply_root": root}} if root.startswith("/") else {}
-
-
-#: Every dimension either supported identity scheme may place in its scope.
-_SCOPE_SHAPE_KEYS: Final[tuple[str, ...]] = ("tp", "conc", "isl", "osl")
-
-#: Every key ``workload_shape`` can publish. :func:`knowledge_to_warm_recipe` projects exactly these onto the warm
-#: row, derived from the writer so the projection cannot quietly drop a dimension the writer started publishing.
-SHAPE_KEYS: Final[tuple[str, ...]] = (*_SCOPE_SHAPE_KEYS, "ep", "partitions")
 
 
 def workload_shape(state: Any, *, scope: RecipeScope) -> dict[str, int]:
@@ -1096,102 +1086,12 @@ def build_remote_knowledge(
     return bundle
 
 
-def has_replay_material(document: Mapping[str, Any]) -> bool:
-    """Report nonempty config, patch, or kernel material from a View."""
-    knowledge = _mapping(document.get("knowledge")) or dict(document)
-    value = _mapping(knowledge.get("value"))
-    if not value:
-        return False
-    config = _mapping(value.get(CONFIG_SECTION))
-    if str(config.get("extra_server_args") or "").strip() or _mapping(config.get("extra_envs")):
-        return True
-    # ``provenance`` is deliberately not consulted: it describes the overlays rather than being replayable itself.
-    patches = _mapping(value.get(PATCH_SECTION)).get("patches")
-    if isinstance(patches, list) and patches:
-        return True
-
-    def _nonempty(raw: Any) -> bool:
-        if isinstance(raw, Mapping):
-            return any(_nonempty(item) for item in raw.values())
-        if isinstance(raw, (list, tuple, set)):
-            return any(_nonempty(item) for item in raw)
-        return bool(raw)
-
-    return _nonempty(value.get(KERNEL_SECTION))
-
-
-def _validate_current_recipe(knowledge: Mapping[str, Any]) -> None:
-    """Refuse a record that is not the current Hyperloom Recipe contract."""
-    version = knowledge.get("knowledge_schema_version")
-    if not isinstance(version, int) or isinstance(version, bool) or version != CURRENT_KNOWLEDGE_SCHEMA_VERSION:
-        raise RemoteRecipeValidationError(
-            "record knowledge_schema_version does not match the current "
-            f"Hyperloom contract ({CURRENT_KNOWLEDGE_SCHEMA_VERSION})"
-        )
-    if knowledge.get("record_kind") != RECORD_KIND_HYPERLOOM_RECIPE:
-        raise RemoteRecipeValidationError(f"record_kind must be {RECORD_KIND_HYPERLOOM_RECIPE!r}")
-    raw_value = knowledge.get("value")
-    if not isinstance(raw_value, Mapping):
-        raise RemoteRecipeValidationError("current Recipe is missing value")
-    value = dict(raw_value)
-    for section in RECIPE_SECTIONS:
-        if not isinstance(value.get(section), Mapping):
-            raise RemoteRecipeValidationError(f"current Recipe is missing value.{section}")
-    raw_patches = _mapping(value.get(PATCH_SECTION)).get("patches") or []
-    if not isinstance(raw_patches, list) or not all(isinstance(ref, str) for ref in raw_patches):
-        raise RemoteRecipeValidationError(f"current Recipe value.{PATCH_SECTION}.patches must be a flat string list")
-    for ref in raw_patches:
-        validate_relative_path(ref)
-
-
-def knowledge_to_warm_recipe(document: Mapping[str, Any]) -> dict[str, Any]:
-    """Validate and project the current Hyperloom Recipe contract for PRELUDE."""
-    knowledge = _mapping(document.get("knowledge")) or dict(document)
-    _validate_current_recipe(knowledge)
-    session_id = str(document.get("session_id") or "")
-    validated_gain = to_float(knowledge.get("interactivity_gain_pct", knowledge.get("validated_e2e_gain")), 0.0)
-    view = _mapping(document.get("view"))
-    replayable = view.get("replayable") is not False
-    row = {
-        "canonical_id": str(document.get("canonical_id") or ""),
-        "best_throughput": to_float(knowledge.get("optimized_throughput"), 0.0),
-        "validated_gain_pct": validated_gain,
-        "what_worked": list(knowledge.get("what_worked") or []),
-        "what_failed": list(knowledge.get("what_failed") or []),
-        "remaining_gaps": list(knowledge.get("remaining_gaps") or []),
-        "lessons": list(knowledge.get("lessons") or []),
-        "pitfalls": list(knowledge.get("pitfalls") or []),
-        "sessions": ([{"session_id": session_id, "gain_pct": validated_gain}] if session_id else []),
-        "provenance": _mapping(knowledge.get("provenance")),
-        "gfx_arch": str(knowledge.get("gfx_arch") or ""),
-        "remote_session_id": session_id,
-        "remote_schema_version": int(document.get("schema_version") or 2),
-        "knowledge_schema_version": CURRENT_KNOWLEDGE_SCHEMA_VERSION,
-        "record_kind": RECORD_KIND_HYPERLOOM_RECIPE,
-        "view": view,
-        "view_source": str(view.get("source") or "current"),
-        "replayable": replayable,
-        "replay_material_available": (replayable and has_replay_material(document)),
-        "replay_disabled_reason": str(view.get("replay_disabled_reason") or ""),
-    }
-    for key, value in _mapping(knowledge.get("workload_shape")).items():
-        if key in SHAPE_KEYS:
-            resolved = optional_positive_int(value)
-            if resolved is not None:
-                row[key] = resolved
-    return row
-
-
 __all__ = [
-    "CURRENT_KNOWLEDGE_SCHEMA_VERSION",
-    "RECORD_KIND_HYPERLOOM_RECIPE",
     "build_kernel_fusion_value",
     "build_kernel_gemm_value",
     "build_kernel_rewrite_value",
     "build_publishable_recipe_config",
     "build_remote_knowledge",
-    "has_replay_material",
-    "knowledge_to_warm_recipe",
     "has_new_keep",
     "workload_shape",
 ]

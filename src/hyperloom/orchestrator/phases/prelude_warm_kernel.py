@@ -19,7 +19,7 @@ from hyperloom.inference_optimizer.breakdown.recorder.warm_replay_event import S
 from inference_suite.argv import tokenize_server_args_preserving_json
 
 from ..actions.executors.benchmark_run.warm_patches import revert_warm_kernel_patches
-from ..knowledge.remote_recipe.sanitize import HOST_ORIGIN_KEY
+from hyperloom.recipe_kb.sanitize import HOST_ORIGIN_KEY
 
 log = _logging.getLogger(__name__)
 

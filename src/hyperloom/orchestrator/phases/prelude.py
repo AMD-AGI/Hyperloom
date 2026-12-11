@@ -38,7 +38,7 @@ from ..loop.time_budget import (
     measured_baseline_runtime_sec,
 )
 from ..collaborator import CoordinatorCollaborator
-from ..knowledge.remote_recipe import KBStoreError
+from hyperloom_common.kb_store import KBStoreError
 from .prelude_warm_kernel import _WarmKernelPrepMixin, _merge_named_current_recipe_configs
 from .prelude_warm_launch import _WarmLaunchSkipMixin, suppress_recipe_config, warm_replay_task_spec
 from .prelude_warm_settle import _WarmReplaySettleMixin
@@ -179,7 +179,7 @@ class PreludePhase(_WarmReplaySettleMixin, _WarmKernelPrepMixin, _WarmLaunchSkip
 
     @staticmethod
     def _is_current_remote_recipe(warm: Any) -> bool:
-        from ..knowledge.remote_recipe import RECORD_KIND_HYPERLOOM_RECIPE
+        from hyperloom.recipe_kb.document import RECORD_KIND_HYPERLOOM_RECIPE
 
         recipe = warm.get("recipe") if isinstance(warm, Mapping) else None
         return bool(isinstance(recipe, Mapping) and recipe.get("record_kind") == RECORD_KIND_HYPERLOOM_RECIPE)

@@ -39,8 +39,8 @@ Run from the workspace, in the environment the optimizer runs in (inside the
 container in docker mode), with `.env` loaded:
 
 ```bash
-python -m hyperloom.inference_optimizer.experience_kb_service init-env  # write the local URL and a generated token into .env
-python -m hyperloom.inference_optimizer.experience_kb_service ensure    # start the local service unless it already serves
+python -m hyperloom.experience_kb_service init-env  # write the local URL and a generated token into .env
+python -m hyperloom.experience_kb_service ensure    # start the local service unless it already serves
 ```
 
 `init-env` only fills a key that is missing or `<PLEASE_FILL_IN>`, and prints

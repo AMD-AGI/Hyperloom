@@ -20,7 +20,7 @@ from hyperloom.orchestrator.lever import (
 )
 
 from ..knowledge.agent_kb import OverlayProvenance, PatchKB
-from ..knowledge.remote_recipe.sanitize import HOST_ORIGIN_KEY
+from hyperloom.recipe_kb.sanitize import HOST_ORIGIN_KEY
 
 log = logging.getLogger(__name__)
 

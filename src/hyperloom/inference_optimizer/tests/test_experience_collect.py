@@ -15,7 +15,8 @@ from typing import Any
 import pytest
 
 import hyperloom_kb.collect as kb_collect
-from hyperloom.inference_optimizer import experience_collect, experience_kb_service
+from hyperloom import experience_kb_service
+from hyperloom.inference_optimizer import experience_collect
 from hyperloom.inference_optimizer.breakdown import exporter
 from hyperloom.inference_optimizer.session.sbd_v6 import SCHEMA_VERSION_V6
 from hyperloom.inference_optimizer.session.optimization_journal import Verdict
@@ -100,7 +101,7 @@ def _unexpected_collect(*_args: Any, **_kwargs: Any) -> Any:
 
 
 def _configured_kb(monkeypatch, *, collect: Any, schema_ref: str | None = None) -> SimpleNamespace:
-    target = SimpleNamespace(schema_ref=schema_ref or experience_kb_service.mapping_schema_ref())
+    target = SimpleNamespace(schema_ref=schema_ref or experience_kb_service.declaration_schema_ref())
     monkeypatch.setattr(experience_collect, "collect", collect)
     monkeypatch.setattr(experience_collect, "experience_kb_from_env", lambda **_kwargs: target)
     monkeypatch.setenv("HYPERLOOM_KB_URL", "http://kb.invalid")
@@ -138,6 +139,12 @@ def test_startup_accepts_a_configured_kb_and_a_loadable_mapping(monkeypatch) -> 
     _configured_kb(monkeypatch, collect=_unexpected_collect)
 
     experience_collect.validate_config()
+
+
+def test_the_packaged_mapping_writes_the_schema_the_workspace_service_reads() -> None:
+    declaration = kb_collect.load_mapping(experience_collect.MAPPING).declaration
+
+    assert declaration.schema_ref == experience_kb_service.declaration_schema_ref()
 
 
 def test_startup_rejects_a_mapping_that_cannot_load(monkeypatch) -> None:
@@ -331,7 +338,7 @@ def test_a_later_run_reads_what_an_earlier_run_wrote_after_the_service_restarts(
 def test_recorded_framework_attempts_satisfy_the_packaged_mapping(session_dir: Path) -> None:
     breakdown = _breakdown(session_dir)
 
-    report = kb_collect.collect(experience_kb_service.MAPPING, breakdown, dry_run=True).to_dict()
+    report = kb_collect.collect(experience_collect.MAPPING, breakdown, dry_run=True).to_dict()
 
     assert report["skipped"] == []
     experiences = {row["unit_id"]: row["experience"] for row in report["collected"]}
@@ -400,7 +407,7 @@ def test_an_auto_benched_specialist_proposal_publishes_its_reasoning_citations_a
     coord.phase_framework.close_framework_timeline(_tr("optimize_no_more_leverage"))
     timeline = [event for event in read_timeline_events(session_dir) if event.get("type") == "framework_agent"]
 
-    report = kb_collect.collect(experience_kb_service.MAPPING, _document(timeline), dry_run=True).to_dict()
+    report = kb_collect.collect(experience_collect.MAPPING, _document(timeline), dry_run=True).to_dict()
 
     assert report["skipped"] == []
     [row] = report["collected"]
@@ -463,7 +470,7 @@ def test_a_source_attempt_that_delivered_only_configuration_is_published_as_a_co
     coord.phase_framework.close_framework_timeline(_tr("optimize_no_more_leverage"))
     timeline = [event for event in read_timeline_events(session_dir) if event.get("type") == "framework_agent"]
 
-    report = kb_collect.collect(experience_kb_service.MAPPING, _document(timeline), dry_run=True).to_dict()
+    report = kb_collect.collect(experience_collect.MAPPING, _document(timeline), dry_run=True).to_dict()
 
     [attempt] = timeline[0]["ext"]["attempts"]
     assert attempt["config_delta"]["extra_server_args"] == "--enable-fused-moe"

@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import json
-import math
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
@@ -84,26 +83,6 @@ class RecipeScope:
     isl: int | None = None
     osl: int | None = None
 
-    @classmethod
-    def from_state(cls, state: Any) -> "RecipeScope":
-        """Build the scope this session writes to and reads from."""
-        optimizer = str(getattr(state, "kernel_optimizer", "") or "").strip().lower()
-        # CLI bootstrap records an explicitly enabled Forge backend as "native"; KB Store uses the public backend name
-        # "forge".
-        backend = "forge" if optimizer in {"native", "forge", "kernel_agent_forge"} else optimizer
-        from hyperloom.common.perf_metric import agentx_active
-
-        is_agentx = agentx_active(benchmark_mode=getattr(state, "benchmark_mode", ""))
-        scope = cls(
-            kernel_optimizer=backend,
-            tp=int(getattr(state, "tp", 0) or 0),
-            conc=int(getattr(state, "conc", 0) or 0),
-            isl=None if is_agentx else int(getattr(state, "isl", 0) or 0),
-            osl=None if is_agentx else int(getattr(state, "osl", 0) or 0),
-        )
-        scope.validate()
-        return scope
-
     def validate(self) -> None:
         """Reject a scope the KB Store cannot partition on."""
         if self.kernel_optimizer not in {"forge", "geak"}:
@@ -162,90 +141,6 @@ class KBSelectionProfile:
     primary_value: float
     objective_schema: str
     metrics: dict[str, float]
-
-    @classmethod
-    def from_state(
-        cls,
-        state: Any,
-        *,
-        scope: RecipeScope,
-    ) -> "KBSelectionProfile":
-        from hyperloom.common.perf_metric import agentx_active, output_tput_of
-        from hyperloom.orchestrator.state.shared_state import resolve_graded_comparison
-
-        current = getattr(state, "current_best", {}) or {}
-        if not isinstance(current, dict):
-            raise RemoteRecipeValidationError(
-                "current_best must be a mapping",
-                reason="invalid_recipe_selection_profile",
-            )
-
-        def validated_gain() -> float:
-            try:
-                value = float(getattr(state, "cumulative_gain_validated", 0.0) or 0.0)
-            except (TypeError, ValueError) as exc:
-                raise RemoteRecipeValidationError(
-                    "cumulative_gain_validated must be numeric",
-                    reason="invalid_recipe_selection_profile",
-                ) from exc
-            if not math.isfinite(value):
-                raise RemoteRecipeValidationError(
-                    "cumulative_gain_validated must be finite",
-                    reason="invalid_recipe_selection_profile",
-                )
-            return value
-
-        if agentx_active(benchmark_mode=getattr(state, "benchmark_mode", "")):
-            graded = resolve_graded_comparison(state, current, against_baseline=True)
-            if (
-                not graded.comparable
-                or not graded.graded_on_intvty
-                or graded.tput_candidate <= 0
-                or graded.tput_reference <= 0
-            ):
-                detail = graded.degrade_reason or "interactivity grading did not apply"
-                raise RemoteRecipeValidationError(
-                    f"AgentX write needs comparable baseline/current interactivity and total-throughput axes ({detail})",
-                    reason="invalid_recipe_selection_profile",
-                )
-            gain = validated_gain()
-            return cls(
-                scope=scope,
-                primary_metric="interactivity_gain_pct",
-                primary_value=gain,
-                objective_schema="agentx_keep",
-                metrics={
-                    "interactivity_gain_pct": gain,
-                    "total_throughput": graded.tput_candidate,
-                    "baseline_interactivity": graded.reference,
-                    "candidate_interactivity": graded.candidate,
-                    "baseline_total_throughput": graded.tput_reference,
-                },
-            )
-        throughput = output_tput_of(current)
-        if not math.isfinite(throughput) or throughput <= 0:
-            raw_throughput = current.get("output_throughput")
-            if raw_throughput is None:
-                raw_throughput = current.get("tput")
-            try:
-                nonfinite = raw_throughput is not None and not math.isfinite(float(raw_throughput))
-            except (TypeError, ValueError):
-                nonfinite = False
-            reason = "nonfinite_optimized_throughput" if nonfinite else "missing_optimized_throughput"
-            raise RemoteRecipeValidationError(
-                "InferenceX write needs positive optimized_throughput",
-                reason=reason,
-            )
-        return cls(
-            scope=scope,
-            primary_metric="optimized_throughput",
-            primary_value=throughput,
-            objective_schema="single_throughput",
-            metrics={
-                "optimized_throughput": throughput,
-                "validated_e2e_gain": validated_gain(),
-            },
-        )
 
 
 def validate_relative_path(value: str) -> str:
