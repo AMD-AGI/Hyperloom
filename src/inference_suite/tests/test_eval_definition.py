@@ -180,6 +180,189 @@ def test_a_llamacpp_launch_serves_the_context_either_spelling_of_its_flag_sets(t
     assert served_context(launch, tmp_path) == 32768
 
 
+def _llamacpp_launch(tmp_path: Path, *extra: LaunchArg) -> Launch:
+    model_dir = tmp_path / "gguf"
+    model_dir.mkdir(exist_ok=True)
+    (model_dir / "m.gguf").write_text("")
+    launch = _llamacpp_compose(model_dir)
+    assert isinstance(launch, Launch), launch
+    return replace(launch, args=(*launch.args, *extra))
+
+
+@pytest.mark.parametrize("slot_flag", ["-np", "--parallel"])
+def test_a_llamacpp_launch_divides_served_context_across_its_request_slots(tmp_path, slot_flag):
+    launch = _llamacpp_launch(
+        tmp_path,
+        LaunchArg("-c", ("65536",), LayerSource.BASE),
+        LaunchArg(slot_flag, ("16",), LayerSource.BASE),
+    )
+
+    assert served_context(launch, tmp_path / "gguf") == 4096
+
+
+def test_the_last_request_slots_flag_wins_for_per_slot_context(tmp_path):
+    launch = _llamacpp_launch(
+        tmp_path,
+        LaunchArg("-c", ("65536",), LayerSource.BASE),
+        LaunchArg("-np", ("16",), LayerSource.BASE),
+        LaunchArg("--parallel", ("8",), LayerSource.CANDIDATE),
+    )
+
+    assert served_context(launch, tmp_path / "gguf") == 8192
+
+
+@pytest.mark.parametrize("raw_slots", ["0", "-1", "auto"])
+def test_a_non_positive_or_invalid_request_slots_value_leaves_the_full_context(tmp_path, raw_slots):
+    launch = _llamacpp_launch(
+        tmp_path,
+        LaunchArg("-c", ("32768",), LayerSource.BASE),
+        LaunchArg("-np", (raw_slots,), LayerSource.BASE),
+    )
+
+    assert served_context(launch, tmp_path / "gguf") == 32768
+
+
+def test_different_llamacpp_slot_counts_produce_distinct_eval_definitions_and_budgets(staged, tmp_path):
+    def _plan_llamacpp(ctx: str, slots: str, name: str) -> EvalPlan:
+        launch = _llamacpp_launch(
+            tmp_path,
+            LaunchArg("-c", (ctx,), LayerSource.BASE),
+            LaunchArg("-np", (slots,), LayerSource.CANDIDATE),
+        )
+        config = replace(_accuracy_round(), server=replace(_accuracy_round().server, model_path=str(tmp_path / "gguf")))
+        plan = plan_eval(config, launch, staged, RunLayout(tmp_path / name))
+        assert isinstance(plan, EvalPlan), plan
+        return plan
+
+    plan_8 = _plan_llamacpp("65536", "8", "run_8")
+    plan_16 = _plan_llamacpp("65536", "16", "run_16")
+    plan_32 = _plan_llamacpp("65536", "32", "run_32")
+    plan_131k_16 = _plan_llamacpp("131072", "16", "run_131k_16")
+
+    assert (plan_8.definition.max_length, plan_8.definition.max_tokens_cap, plan_8.request.max_tokens) == (
+        8192,
+        4096,
+        4096,
+    )
+    assert (plan_16.definition.max_length, plan_16.definition.max_tokens_cap, plan_16.request.max_tokens) == (
+        4096,
+        2048,
+        2048,
+    )
+    assert (plan_32.definition.max_length, plan_32.definition.max_tokens_cap, plan_32.request.max_tokens) == (
+        2048,
+        1024,
+        1024,
+    )
+    assert len({plan_8.digest, plan_16.digest, plan_32.digest}) == 3
+    assert plan_131k_16.digest == plan_8.digest
+
+    layout = RunLayout(tmp_path / "run_16")
+    plan_16.write(layout, tmp_path / "run_16" / "eval_request.json")
+    written = json.loads(layout.eval_definition.read_text(encoding="utf-8"))
+    assert (written["max_length"], written["max_tokens_cap"]) == (4096, 2048)
+
+
+@pytest.mark.parametrize(("ctx", "slots"), [("8", "16"), ("16", "16")])
+def test_a_per_slot_context_too_short_for_any_completion_budget_is_refused(staged, tmp_path, ctx, slots):
+    launch = _llamacpp_launch(
+        tmp_path,
+        LaunchArg("-c", (ctx,), LayerSource.BASE),
+        LaunchArg("-np", (slots,), LayerSource.CANDIDATE),
+    )
+    config = replace(_accuracy_round(), server=replace(_accuracy_round().server, model_path=str(tmp_path / "gguf")))
+
+    refusal = plan_eval(config, launch, staged, RunLayout(tmp_path / "run"))
+
+    assert isinstance(refusal, EvalRefusal)
+    assert refusal.step is FailedStep.EVAL_CONTEXT_TOO_SHORT
+    assert "too short" in refusal.detail
+
+
+@pytest.mark.parametrize(
+    ("extra_args", "expected_context"),
+    [
+        (
+            (
+                LaunchArg("-c", ("32768",), LayerSource.BASE),
+                LaunchArg("-np", ("8",), LayerSource.BASE),
+                LaunchArg("-kvu", (), LayerSource.BASE),
+            ),
+            32768,
+        ),
+        (
+            (
+                LaunchArg("-c", ("32768",), LayerSource.BASE),
+                LaunchArg("-np", ("8",), LayerSource.BASE),
+                LaunchArg("--kv-unified", (), LayerSource.BASE),
+            ),
+            32768,
+        ),
+        (
+            (
+                LaunchArg("-c", ("32768",), LayerSource.BASE),
+                LaunchArg("-np", ("8",), LayerSource.BASE),
+                LaunchArg("-kvu", (), LayerSource.BASE),
+                LaunchArg("-no-kvu", (), LayerSource.CANDIDATE),
+            ),
+            4096,
+        ),
+        (
+            (
+                LaunchArg("-c", ("32768",), LayerSource.BASE),
+                LaunchArg("-np", ("8",), LayerSource.BASE),
+                LaunchArg("--no-kv-unified", (), LayerSource.BASE),
+                LaunchArg("--kv-unified", (), LayerSource.CANDIDATE),
+            ),
+            32768,
+        ),
+        (
+            (
+                LaunchArg("-c", ("65536",), LayerSource.BASE),
+                LaunchArg("--kv-unified-per-slot", ("4096",), LayerSource.BASE),
+            ),
+            4096,
+        ),
+        (
+            (
+                LaunchArg("-c", ("32768",), LayerSource.BASE),
+                LaunchArg("-np", ("8",), LayerSource.BASE),
+                LaunchArg("-kvu", (), LayerSource.BASE),
+                LaunchArg("--kv-unified-per-slot", ("8192",), LayerSource.CANDIDATE),
+            ),
+            8192,
+        ),
+        (
+            (
+                LaunchArg("-c", ("32768",), LayerSource.BASE),
+                LaunchArg("-np", ("16",), LayerSource.BASE),
+                LaunchArg("--kv-unified-per-slot", ("8192",), LayerSource.CANDIDATE),
+            ),
+            2048,
+        ),
+    ],
+)
+def test_llamacpp_kv_unified_and_per_slot_cap_control_served_context(tmp_path, extra_args, expected_context):
+    launch = _llamacpp_launch(tmp_path, *extra_args)
+
+    assert served_context(launch, tmp_path / "gguf") == expected_context
+
+
+def test_llamacpp_kvu_preserves_full_context_budget_in_plan_eval(staged, tmp_path):
+    launch = _llamacpp_launch(
+        tmp_path,
+        LaunchArg("-c", ("32768",), LayerSource.BASE),
+        LaunchArg("-np", ("8",), LayerSource.BASE),
+        LaunchArg("-kvu", (), LayerSource.BASE),
+    )
+    config = replace(_accuracy_round(), server=replace(_accuracy_round().server, model_path=str(tmp_path / "gguf")))
+
+    plan = plan_eval(config, launch, staged, RunLayout(tmp_path / "run_kvu"))
+
+    assert isinstance(plan, EvalPlan), plan
+    assert (plan.definition.max_length, plan.definition.max_tokens_cap, plan.request.max_tokens) == (32768, 4096, 4096)
+
+
 @pytest.mark.parametrize(
     "framework, flag",
     [(Framework.SGLANG, "--context-length"), (Framework.VLLM, "--max-model-len"), (Framework.ATOM, "--max-model-len")],
