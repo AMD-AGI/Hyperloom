@@ -45,9 +45,19 @@ REQUIRED = (
     "render",  # status: the same, as text
 )
 
+#: What a planner may have beside them: a fixed list of steps, for a spec that names no blocks of its own.
+OPTIONAL = (
+    "steps",  # the names of the fixed steps; the last one is the end, and no step
+    "plan",  # plan: the jobs of a fixed step, as plan_block gives a block's
+    "check_steps",  # a run that began under one list of steps goes on under it
+    "ROUND",  # the round of each fixed step, by its name
+)
+
 #: The names a planner may give, and what the runner takes when it gives none.
 DEFAULTS = {
-    "ENDED": "ended",  # a job's state when it ended well
+    "PENDING": "pending",  # a job's state before it is started
+    "RUNNING": "running",  # while it runs
+    "ENDED": "ended",  # when it ended well
     "FAILED": "failed",  # and when it did not
     "JOB_HOURS": {},  # the bound of each kind of job, in hours
     "UNTIL": ("all_beaten_or_on_par", "none"),  # when a run ends early; the first is the default
@@ -92,4 +102,4 @@ def constant(module: ModuleType, name: str):
     return getattr(module, name, DEFAULTS[name])
 
 
-__all__ = ["DEFAULTS", "ENV", "REQUIRED", "NoPlanner", "constant", "load"]
+__all__ = ["DEFAULTS", "ENV", "OPTIONAL", "REQUIRED", "NoPlanner", "constant", "load"]

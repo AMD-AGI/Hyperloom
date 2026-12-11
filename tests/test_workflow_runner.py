@@ -14,6 +14,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -34,7 +35,8 @@ FAKE = HERE / "workflow_fake_job.py"
 POLL = 0.02
 
 
-def _spec(tmp_path: Path, flow: list[dict], sleep: float = 0.0, extra: str = "", **over) -> Path:
+def _spec(tmp_path: Path, flow: list[dict] | None, sleep: float = 0.0, extra: str = "", **over) -> Path:
+    """A spec for the stand-in planner. ``flow`` is its blocks; ``None`` leaves them out (the fixed steps)."""
     shared = tmp_path / "runs" / "fake"
     job = f"{sys.executable} {FAKE} --out {{out}} --point={{point}} --shared {shared} --sleep {sleep}{extra}"
     spec = {
@@ -43,7 +45,7 @@ def _spec(tmp_path: Path, flow: list[dict], sleep: float = 0.0, extra: str = "",
         "workdir": "runs",
         "launch": "export FAKE_NODE={node}; {command}",
         "commands": {kind: f"{job} --kind {kind}" for kind in ("work", "close", "prepare")},
-        "flow": flow,
+        **({} if flow is None else {"flow": flow}),
         **over,
     }
     path = tmp_path / "flow.json"
@@ -270,6 +272,72 @@ def test_a_second_driver_on_one_workdir_is_refused(tmp_path, capsys):
         assert _run(spec) == driver.EXIT_HELD
     assert "another driver holds" in capsys.readouterr().err and _launches(tmp_path) == []
     assert _run(spec) == 0
+
+
+class _Handle:
+    """A job that a test starts without a process: it runs for ``polls`` looks, then leaves its result and its rc."""
+
+    def __init__(self, out: Path, polls: int):
+        self.out, self.polls = out, polls
+
+    def poll(self):
+        self.polls -= 1
+        if self.polls >= 0:
+            return None
+        (self.out / "result.json").write_text(json.dumps({"value": 1.0}))
+        (self.out / "rc").write_text("0\n")
+        return 0
+
+
+def _starter(started: list, polls: int = 1):
+    """A ``spawn_fn`` that records each start and gives a ``_Handle``."""
+
+    def spawn_fn(spec, node, command):
+        out = Path(shlex.split(command)[2])  # "mkdir -p <the job's folder> && ..."
+        started.append((out.name, node))
+        return _Handle(out, polls)
+
+    return spawn_fn
+
+
+def test_the_driver_stops_after_the_passes_it_was_given_and_is_carried_on(tmp_path):
+    spec = _spec(tmp_path, WORK)
+    flow, started = _flow(spec), []
+    assert driver.run(flow, 0, _starter(started, polls=10_000), max_loops=3) == driver.EXIT_PASSES
+    live = steps.live_state(flow)
+    assert [j["state"] for j in live["jobs"]] == ["running"] * 3 + ["pending"] and live["step"] == 0
+    assert [j["ran_on"] for j in live["jobs"][:3]] == ["n0", "n1", "n2"]  # one job a node, in the plan's order
+    for j in live["jobs"][:3]:  # the first driver's jobs end by themselves; the second reads their files
+        out = flow.planner.job_dir(flow.spec, j)
+        (out / "result.json").write_text(json.dumps({"value": 1.0}))
+        (out / "rc").write_text("0\n")
+    assert steps.live_state(flow)["jobs"][0]["state"] == "ended"  # ended, and not booked yet: the view says so
+    assert driver.run(flow, 0, _starter(started), max_loops=500) == 0
+    assert len(started) == len({jid for jid, _ in started}) == 4  # each job once, over the two drivers
+    assert all(j["state"] == "ended" for j in _state(spec)["jobs"]) and steps.live_state(flow)["step"] == 1
+    assert not _claims(tmp_path)
+
+
+def test_a_spec_without_blocks_runs_the_planner_s_fixed_steps(tmp_path):
+    spec = _spec(tmp_path, None, fixed={"ONE": ["p1", "p2"], "TWO": ["p1"]})
+    flow, started = _flow(spec), []
+    assert flow.fixed and [b["id"] for b in flow.blocks] == ["ONE", "TWO"]
+    assert [b["round"] for b in flow.blocks] == [1, 2]
+    assert driver.run(flow, 0, _starter(started), max_loops=500) == 0
+    state = _state(spec)
+    assert [j["name"] for j in state["jobs"]] == ["ONE", "ONE", "TWO"] and state["learned"] == ["ONE", "TWO"]
+    assert [x.split()[1] for x in state["log"] if x.endswith("job(s)")] == ["ONE:", "TWO:"]
+    assert steps.live_state(flow)["step"] == 2
+
+
+def test_the_fixed_steps_end_when_every_point_is_done(tmp_path):
+    spec = _spec(tmp_path, None, fixed={"ONE": ["p1", "p2"], "TWO": ["p1"]}, target=1.0)
+    flow, started = _flow(spec), []
+    assert driver.run(flow, 0, _starter(started), max_loops=500) == 0
+    state = _state(spec)
+    assert state["ended_early"] == "ONE" and len(state["jobs"]) == 2 and len(started) == 2
+    assert [x.split()[1] for x in state["log"] if x.endswith("job(s)")] == ["ONE:"]  # the step after it adds nothing
+    assert steps.live_state(flow)["step"] == 2  # at its end
 
 
 def test_a_planner_is_named_and_checked(tmp_path, monkeypatch):

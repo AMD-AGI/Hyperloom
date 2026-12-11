@@ -23,12 +23,28 @@ def load_spec(path) -> dict:
     path = Path(path)
     spec = json.loads(path.read_text(encoding="utf-8"))
     spec["_workdir"] = str((path.parent / spec.get("workdir", "runs")).resolve())
+    if "flow" not in spec:  # no blocks of its own: the fixed steps, ``steps`` and ``plan``
+        return spec
     rnd, flow = 1, []
     for block in spec["flow"]:
         rnd = block.get("round", rnd)
         flow.append({**block, "round": rnd})
     spec["_flow"] = flow
     return spec
+
+
+#: The fixed steps' rounds. A spec without ``flow`` names the points of each fixed step: ``fixed: {ONE: [...]}``.
+ROUND = {"ONE": 1, "TWO": 2}
+
+
+def steps(spec: dict) -> tuple[str, ...]:
+    return (*spec["fixed"], "DONE")
+
+
+def plan(spec: dict, state: dict, k: int) -> list[dict]:
+    name = steps(spec)[k]
+    return [{"id": f"s{k}-{name.lower()}-{i:03d}-{point}", "kind": "work", "point": point, "name": name,
+             "round": ROUND.get(name, 0)} for i, point in enumerate(spec["fixed"][name])]
 
 
 def new_state(spec: dict) -> dict:
@@ -108,7 +124,7 @@ def accept_merge(spec: dict, state: dict, k: int) -> str:
 
 
 def learn(spec: dict, state: dict, k: int, name: str | None = None, kind: str | None = None) -> None:
-    state["learned"].append(name)
+    state["learned"].append(name or steps(spec)[k])  # a fixed step is known by its number
 
 
 def write_lists(spec: dict, state: dict) -> None:
@@ -120,7 +136,8 @@ def notes(spec: dict, state: dict, k: int, extra: str = "", name: str | None = N
 
 
 def status(spec: dict, state: dict) -> dict:
-    points = sorted({p for block in spec["_flow"] for p in block.get("points", [])})
+    lists = [b.get("points", []) for b in spec["_flow"]] if "_flow" in spec else list(spec["fixed"].values())
+    points = sorted({p for one in lists for p in one})
     done = {r["point"] for r in state["readings"] if r["value"] >= spec.get("target", 2.0)}
     return {"of": len(points), "beaten_or_on_par": len(done & set(points)), "points": points}
 

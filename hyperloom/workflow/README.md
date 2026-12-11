@@ -23,7 +23,7 @@ is in this package yet. The merge across campaigns is not built.
 | --- | --- |
 | `planner.py` | what a planner is, and how the runner finds one |
 | `steps.py` | the steps of a run: `init`, `gate`, `plan`, `job`, `book`, `status` |
-| `driver.py` | the built-in driver: it runs the steps in their order, in one process |
+| `driver.py` | the built-in driver: one process that goes through the blocks and, in passes, looks at every running job and starts every job that can start |
 | `__main__.py` | `python -m hyperloom.workflow run`, `status`, `go` |
 | `snakemake/` | the same steps as Snakemake rules: a second driver, for people who run Snakemake |
 
@@ -34,6 +34,8 @@ is in this package yet. The merge across campaigns is not built.
   runs, reads what a job left, books it, and says how far the whole run is. `planner.py` lists the functions.
 - **A planner is named** by `--planner` or by `HYPERLOOM_WORKFLOW_PLANNER`: a module name, or the path of a
   `.py` file.
+- **A spec without blocks of its own** runs the planner's fixed list of steps, when the planner has one (`steps`
+  and `plan`). Each fixed step is then a block.
 
 ## A run
 
