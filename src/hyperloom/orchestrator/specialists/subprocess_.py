@@ -62,7 +62,6 @@ from hyperloom.common.env_safety import RunAsError
 
 from hyperloom.agent_runtime.agent_cli_config import (
     SpecialistAgentUnavailableError,
-    codex_mcp_config,
     codex_provider_resolver_overlay,
     write_private_codex_config,
 )
@@ -78,7 +77,6 @@ from hyperloom.agent_runtime.launch_env import (
     compose_launch_env,
     prepare_launch,
     resolve_launch_isolation,
-    stage_mcp_config,
 )
 from hyperloom.agent_runtime.dsh_launch import (
     DshLaunchRequest,
@@ -140,9 +138,6 @@ class SpecialistSubprocessConfig:
     The first existing root becomes the worktree base; the rest are exposed
     to the CLI as additional ``--add-dir`` entries.
     """
-
-    mcp_config_path: str | None = None
-    """Optional path to a JSON file holding ``{"mcpServers": {...}}``."""
 
     poll_interval_seconds: float = 5.0
     """How often the reaper polls done.json / process exit / heartbeat."""
@@ -302,9 +297,13 @@ class SpecialistSubprocessDispatcher:
         env, reap_mark = compose_launch_env(request.task_id)
         backend = ""
         gpu = bool(request.gpu_ids)
-        private, mcp = (prompt_file, process_log), self.config.mcp_config_path
         place = LaunchPlace(
-            request.workspace, request.worktree, private, request.readable, gpu, mcp, request.worktree_admin
+            request.workspace,
+            request.worktree,
+            (prompt_file, process_log),
+            request.readable,
+            gpu,
+            git_admin=request.worktree_admin,
         )
         try:
             backend = self._agent_backend()
@@ -444,7 +443,6 @@ class SpecialistSubprocessDispatcher:
             dsh_request = DshLaunchRequest(
                 executable=resolve_dsh_executable(self.config.dsh_executable),
                 model=resolve_forge_llm_model(AGENT_BACKEND_DEEPSEEK, explicit=self.config.model),
-                mcp_config_path=self.config.mcp_config_path,
                 workspace=request.workspace,
                 system_prompt=request.system_prompt,
                 user_prompt=request.user_prompt,
@@ -468,15 +466,13 @@ class SpecialistSubprocessDispatcher:
             # binaries under /tmp and would run without its PATH aliases.
             env["CODEX_HOME"] = str(request.workspace / ".codex")
             return cmd
-        cmd = self._build_claude_cmd(
+        return self._build_claude_cmd(
             system_prompt_file=request.workspace / "system_prompt.md",
             system_prompt=request.system_prompt,
             workspace=request.workspace,
             worktree=request.worktree,
             disallowed_tools=frozenset(request.disallowed_tools),
         )
-        stage_mcp_config(isolation, request.workspace, cmd)
-        return cmd
 
     @staticmethod
     def _roots(request: SpecialistSpawn) -> tuple[Path, ...]:
@@ -583,8 +579,7 @@ class SpecialistSubprocessDispatcher:
         """Build secure Codex argv, private config, and child-only env values.
 
         Codex 0.144.4 accepts ``developer_instructions`` in ``config.toml`` as a
-        real developer-role message. The same schema declares MCP servers under
-        ``mcp_servers``. The user prompt is represented only by the positional
+        real developer-role message. The user prompt is represented only by the positional
         ``-`` marker and is supplied through file-backed stdin. ``sandbox_off``: Codex's own sandbox is off, whatever is
         configured, because the launch is confined already.
         """
@@ -603,26 +598,16 @@ class SpecialistSubprocessDispatcher:
             raise SpecialistAgentUnavailableError(f"codex gateway is not configured: {exc}") from exc
         sandbox_mode = _CODEX_BYPASS if sandbox_off else self._codex_sandbox_mode(base_env)
 
-        provider_env_additions = dict(provider_config.env_additions)
-        child_env_before_mcp = dict(base_env)
-        child_env_before_mcp.update(provider_env_additions)
+        env_additions = dict(provider_config.env_additions)
         effective_source = os.environ.copy()
         effective_source.update(resolver_env)
-        effective_source.update(provider_env_additions)
-        mcp_lines, mcp_env_additions = codex_mcp_config(
-            cfg.mcp_config_path,
-            source=effective_source,
-            child_env=child_env_before_mcp,
-            protected_env_names=frozenset(provider_env_additions),
-        )
-        env_additions = dict(provider_env_additions)
-        env_additions.update(mcp_env_additions)
+        effective_source.update(env_additions)
         codex_home = workspace / ".codex"
         try:
             write_private_codex_config(
                 codex_home=codex_home,
                 developer_instructions=system_prompt,
-                mcp_lines=mcp_lines,
+                mcp_lines=[],
             )
         except OSError as exc:
             raise SpecialistAgentUnavailableError(
@@ -732,8 +717,6 @@ class SpecialistSubprocessDispatcher:
         from .leaf import build_leaf_agents_json
 
         cmd.extend(["--agents", build_leaf_agents_json()])
-        if cfg.mcp_config_path:
-            cmd.extend(["--mcp-config", cfg.mcp_config_path])
         for d in self._writable_dirs(workspace, worktree):
             cmd.extend(["--add-dir", d])
         return cmd
