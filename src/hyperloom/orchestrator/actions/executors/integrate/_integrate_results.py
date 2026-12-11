@@ -20,7 +20,7 @@ from hyperloom_common.timeutil import now_iso
 
 from ..framework_change import _framework_switch_manifest as _switch_manifest
 from ..patching._apply_feedback import ApplyFeedback
-from ..framework_change._enablement_config import _parse_framework_switches
+from ..framework_change._enablement_config import _parse_framework_switches, _parse_tunable_settings
 from ..grid._grid_inputs import session_grid_bounds
 from .._integrate_attempt import IntegrateAttempt
 from ._integrate_refusals import _FIX_ACCURACY_UNAVAILABLE, _derive_lane, _preflight_missing_targets
@@ -114,6 +114,7 @@ class _Deliverable:
     launch_controls: dict[str, Any]
     dropped_env_overrides: list[str]
     switch_manifest: list[dict[str, Any]]
+    tunable_settings: list[dict[str, Any]]
     artifact_specs: list[_ArtifactSpec]
     artifact_resolve_errors: list[str]
     artifact_runtime_errors: list[str]
@@ -159,6 +160,7 @@ class _Deliverable:
             launch_controls=controls_of(normalize_proposal(params)),
             dropped_env_overrides=dropped,
             switch_manifest=switch_manifest,
+            tunable_settings=_parse_tunable_settings(params=params, done_payload=done_payload, patch_paths=patch_paths),
             artifact_specs=artifact_specs,
             artifact_resolve_errors=artifact_resolve_errors,
             artifact_runtime_errors=_validate_aiter_gemm_artifacts(artifact_specs, card=gpu_card.session_card()),
@@ -415,5 +417,6 @@ def _kept_patch(
         **measured.envelope(),
         "workspace": str(attempt.output_root),
         "framework_root": str(attempt.framework_root or ""),
+        "tunable_settings": attempt.tunable_settings,
         **fields,
     }

@@ -89,11 +89,30 @@ def _lever_row(entry: dict[str, Any], default_on: bool) -> dict[str, Any]:
         "category": str(entry.get("category") or ""),
         "depends_on": list(entry.get("depends_on") or []),
         "enables": list(entry.get("enables") or []),
+        # Set for a tunable setting: the values explore tries, instead of turning a switch on or off.
+        **({"values": list(entry["values"])} if entry.get("values") else {}),
         "default_on": default_on,
         # Filled in by the explore phase once the lever has been measured on its own; ``None`` means
         # "registered, not yet attributed".
         "attributed_gain_pct": None,
     }
+
+
+def _setting_gain(row: dict[str, Any]) -> float | None:
+    """A setting's best measured gain once every one of its values has a verdict; ``None`` while one is unmeasured."""
+    gains = row.get("value_gains") or {}
+    if any(value not in gains for value in row["values"]):
+        return None
+    return max(gains.values())
+
+
+def _measured_so_far(row: dict[str, Any], prior: dict[str, Any]) -> dict[str, Any]:
+    """What explore already measured for the lever ``row`` registers again, from its ``prior`` row."""
+    if not (row.get("values") and prior.get("value_gains")):
+        return {"attributed_gain_pct": prior.get("attributed_gain_pct")}
+    # A setting keeps the gains of the values it still lists; a value it adds is pending again.
+    gains = {value: gain for value, gain in prior["value_gains"].items() if value in row["values"]}
+    return {"value_gains": gains, "attributed_gain_pct": _setting_gain({**row, "value_gains": gains})}
 
 
 def gap_actionability_key(gap: dict[str, Any]) -> tuple[int, str]:
@@ -223,7 +242,7 @@ class _PhaseStateMixin:
             prior = rows[index] if isinstance(rows[index], dict) else {}
             # Preserve an attribution already measured for this lever; the measurement is more informative than this
             # registration.
-            row["attributed_gain_pct"] = prior.get("attributed_gain_pct")
+            row.update(_measured_so_far(row, prior))
             if not source_layer and prior.get("source_layer"):
                 row["source_layer"] = prior["source_layer"]
             if prior != row:
@@ -238,8 +257,13 @@ class _PhaseStateMixin:
         switch: str,
         *,
         gain_pct: float | None,
+        value: str = "",
     ) -> bool:
-        """Record a lever's individually measured contribution."""
+        """Record a lever's individually measured contribution.
+
+        ``value`` is the value a setting's arm measured. A setting is attributed its best gain only once every one
+        of its values has one, so a round stopped partway leaves the rest for the next.
+        """
         name = str(switch or "").strip().upper()
         if not name:
             return False
@@ -248,7 +272,11 @@ class _PhaseStateMixin:
             if not isinstance(row, dict) or str(row.get("switch") or "") != name:
                 continue
             updated = dict(row)
-            updated["attributed_gain_pct"] = float(gain_pct) if isinstance(gain_pct, (int, float)) else None
+            if not row.get("values"):
+                updated["attributed_gain_pct"] = float(gain_pct) if isinstance(gain_pct, (int, float)) else None
+            elif value in row["values"] and isinstance(gain_pct, (int, float)):
+                updated["value_gains"] = {**(row.get("value_gains") or {}), value: float(gain_pct)}
+                updated["attributed_gain_pct"] = _setting_gain(updated)
             if updated != row:
                 rows[index] = updated
                 self.authored_framework_levers = rows

@@ -73,10 +73,11 @@ def framework_lever_grid(shared_state: Any) -> list[dict[str, Any]]:
         return []
     rows = [row for row in getattr(shared_state, "authored_framework_levers", None) or [] if isinstance(row, dict)]
     # Arms are built over every registered lever, so attribution only picks which run, never which envs they set.
+    # A setting stays pending until every one of its values has a verdict; its measured values get no arm.
     pending = {row["switch"] for row in rows if row.get("attributed_gain_pct") is None}
-    payload: list[dict[str, Any]] = []
-    for variant in _switch_manifest.additive_variants([row for row in rows if not row.get("default_on")]):
-        payload.append({**variant, "framework_lever_source": "additive"})
+    payload = _switch_manifest.setting_variants(rows)
+    for v in _switch_manifest.additive_variants([r for r in rows if not r.get("default_on") and "values" not in r]):
+        payload.append({**v, "framework_lever_source": "additive"})
     for variant in _switch_manifest.leave_one_out_variants([row for row in rows if row.get("default_on")]):
         payload.append({**variant, "framework_lever_source": _LEAVE_ONE_OUT})
     return _switch_manifest.unattributed_arms(payload, pending)
@@ -111,6 +112,8 @@ def framework_lever_attributions(
         out.append(
             {
                 "switch": str(seed["framework_lever"]),
+                # Only a setting arm carries the value it measured: a setting gets one row per measured value.
+                **({"value": str(seed["framework_lever_value"])} if seed.get("framework_lever_value") else {}),
                 "gain_pct": round(gain, 4),
                 "source": source,
                 "variant_name": str(row.get("variant_name") or ""),
