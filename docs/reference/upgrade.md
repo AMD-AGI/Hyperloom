@@ -277,6 +277,53 @@ of these modules fails with `ModuleNotFoundError`.
   or the host-side evidence probe
   (`hyperloom/inference_optimizer/assets/host_probe/`).
 
+### Required: agents load the `hyperloom-run` skill; the optimize skill, the forge demo and optimize's variables are removed
+
+The agent instructions `hyperloom/inference_optimizer/SKILL.md` and that
+package's `README.md` are no longer shipped, and `HYPERLOOM_SKILL_PATH` is no
+longer written by `hyperloom setup` or read: delete the line from `.env`. A
+prompt or launcher that names the old file, or `@${HYPERLOOM_SKILL_PATH}`, loads
+the `hyperloom-run` skill by name instead. A wheel install puts it in
+`.agents/skills/`, `.claude/skills/` and `.cursor/skills/`; a source checkout
+loads `@src/hyperloom/skills/hyperloom-run/SKILL.md`. The demo skill
+`hyperloom-qwen3-14b-fp8-12h-forge` is removed; `hyperloom-qwen3-8b-3h`,
+`hyperloom-qwen3-14b-fp8-12h` and `hyperloom-custom-advanced` launch
+`hyperloom run` through `hyperloom-run`.
+
+These variables are no longer documented or listed in `.env.template`: only
+`hyperloom optimize` read them, and a `hyperloom run` session ignores them, so
+drop them:
+
+* the kernel phase's GEAK budget: `GEAK_E2E_TIMEOUT_S`, `GEAK_BUDGET_MARGIN_S`
+  and `GEAK_MIN_RUN_S`;
+* its GEMM tuning: `HYPERLOOM_GEMM_SHAPE_CAPTURE`,
+  `HYPERLOOM_GEMM_SHAPE_CAPTURE_TIMEOUT_SEC` and `HYPERLOOM_GEMM_PAIRED_PAIRS`;
+* its fusion lane: `HYPERLOOM_SKIP_FUSION`, `FORGE_FUSION_TIMEOUT`,
+  `FORGE_FUSION_MAX_TURNS` and `HYPERLOOM_FUSION_KEEP_PCT`;
+* the Coordinator's phases: `INFERENCE_OPTIMIZER_CYCLE_HOURS`,
+  `INFERENCE_OPTIMIZER_KERNEL_IDLE_MAX_TICKS`,
+  `INFERENCE_OPTIMIZER_KERNEL_IDLE_MIN_SECONDS` and
+  `HYPERLOOM_ENABLEMENT_DISABLE_TARGETED_BUILD` (`hyperloom enablement` does not
+  read it);
+* the `optimize` command itself: `HYPERLOOM_SKIP_FRAMEWORK_CHECK`,
+  `HYPERLOOM_CONTEXT_HEADROOM_TOKENS`, `HYPERLOOM_QUANTIZE_ENABLED` and
+  `SANDBOX_USER_ID`.
+
+### Required: the model architecture profile, `--benchmark-config` and `--specialist-mcp-config` are removed
+
+These went with `hyperloom optimize` and have no replacement. A
+`model_arch.json` in the workspace or session directory is no longer read, and
+no prompt carries a model architecture profile. Specialists are no longer
+launched with an operator-supplied MCP configuration. An AgentX session is started with
+`hyperloom run --workload agentx` and its `--agentx-*` options
+(`--agentx-duration-sec`, `--agentx-objective`), not from a workload YAML.
+
+Out-of-tree Python that imports one of these fails with `ImportError` or
+`ModuleNotFoundError`; none has a replacement: `validate_agentx_benchmark` from
+`hyperloom.launch.agentx_benchmark`, the module
+`hyperloom.agent_runtime.mcp_config` (`write_specialist_mcp_config`), and
+`pr_monitor_mcp_url` from `hyperloom_common.pr_monitor_urls`.
+
 ### Required: the install scripts moved to `hyperloom/host_setup/assets/`
 
 `hyperloom setup`, `hyperloom check` and the install scripts no longer live in
@@ -626,8 +673,9 @@ to `hyperloom.launch.resolve`, `resolve_run_max_model_len` from
 `hyperloom.inference_optimizer.cli.launch_shape` to
 `hyperloom.launch.context_length`, and `AgentXWorkload` and
 `write_agentx_benchmark` from `hyperloom.inference_optimizer.cli.benchmark_config`
-to `hyperloom.launch.agentx_benchmark`, where `_validate_agentx_benchmark` is
-now `validate_agentx_benchmark`. The old paths fail with `ImportError`.
+to `hyperloom.launch.agentx_benchmark`; `_validate_agentx_benchmark` is
+removed, since only an operator's `--benchmark-config` file needed it. The old
+paths fail with `ImportError`.
 `write_base_launch` and `shared_state_fields` are removed: `freeze_base` is the
 one writer of a session's base.
 
@@ -1064,7 +1112,8 @@ message changes.
 
   | 1.2.1 module | Now |
   |---|---|
-  | `hyperloom.orchestrator.specialists.agent_backend`, `agent_cli_config`, `agent_runner`, `dsh_launch`, `launch_env`, `mcp_config`, `model_dirs`, `reap_watch`, `resources`, `sandbox_network` | the same names under `hyperloom.agent_runtime` |
+  | `hyperloom.orchestrator.specialists.agent_backend`, `agent_cli_config`, `agent_runner`, `dsh_launch`, `launch_env`, `model_dirs`, `reap_watch`, `resources`, `sandbox_network` | the same names under `hyperloom.agent_runtime` |
+  | `hyperloom.orchestrator.specialists.mcp_config` | removed: `write_specialist_mcp_config` has no replacement; `SPECIALIST_MCP_CONFIG_FILENAME` is in `hyperloom.agent_runtime.launch_env` |
   | `hyperloom.orchestrator.prompts.native_discovery` | `hyperloom.specialist_prompts.native_discovery` |
   | `BASH_KILL_SAFETY_PREAMBLE` in `hyperloom.orchestrator.prompts.specialist_prompt_builder` | `hyperloom.specialist_prompts.prompt_rules` |
   | `ReapKillUnconfirmed` in `hyperloom.orchestrator.specialists.subprocess_`, `ExecutionCleanupUnconfirmed` in `hyperloom.orchestrator.loop.sub_agent_runner`, `UNBOUNDED_REAP_CAP_SEC` in `hyperloom.orchestrator.specialists.subprocess_types` | `hyperloom.agent_runtime.reap` |

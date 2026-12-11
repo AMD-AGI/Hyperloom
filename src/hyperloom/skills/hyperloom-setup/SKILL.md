@@ -414,8 +414,8 @@ PYTHONPATH="$REPO_ROOT" python3 -m hyperloom setup -- --install-framework atom -
 framework is importable, report the missing prerequisite. For ATOM, select an
 existing compatible ATOM environment or install it with `--install-framework atom`
 after approval; do not bypass the check or install a different framework as a substitute.
-`BENCHMARK_BASE_URL` and `HYPERLOOM_SKIP_FRAMEWORK_CHECK` remain available for
-other existing remote/special workflows, not to bypass checks in this local ATOM example.
+`BENCHMARK_BASE_URL` remains available for other existing remote/special
+workflows, not to bypass checks in this local ATOM example.
 
 ### `docker`
 

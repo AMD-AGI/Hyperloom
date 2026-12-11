@@ -249,9 +249,6 @@ hyperloom = [
     "assets/*.sh",
     "assets/*.example",
 ]
-"hyperloom.inference_optimizer" = [
-    "README.md",
-]
 "hyperloom.agents.quantization" = [
     "SKILL.md",
     "README.md",

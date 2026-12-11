@@ -10,7 +10,6 @@ import pytest
 import yaml
 
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
-from hyperloom.launch.agentx_benchmark import validate_agentx_benchmark
 from hyperloom.rounds.grid.grid_runner import GridVariant, build_variant_yaml, GridRecipe
 from hyperloom.rounds.workload.workload_envs import (
     BenchmarkTarget,
@@ -458,14 +457,6 @@ def test_a_native_variant_outside_the_recipes_draft_bounds_is_refused_before_it_
         GridRecipe(base_yaml_path=base), GridVariant("spec_steps3", within, {}), output_subdir=tmp_path / "within"
     )
     assert load_benchmark(candidate)["agentx"]["launch_overrides"]["append_args"] == within.split(" ")
-
-
-def test_a_malformed_draft_bound_stops_the_session_before_it_starts(source):
-    config = yaml.safe_load(source.read_text())
-    config["benchmark"]["speculative_draft_limits"] = {"draft_tokens": {"max": 0}}
-    source.write_text(yaml.safe_dump(config))
-    with pytest.raises(ValueError, match="draft_tokens.max must be a positive integer"):
-        validate_agentx_benchmark(load_benchmark(source))
 
 
 def test_a_native_variant_is_judged_at_the_tensor_parallel_size_its_launch_carries(vllm_source, tmp_path):

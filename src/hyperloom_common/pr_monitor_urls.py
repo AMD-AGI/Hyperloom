@@ -38,22 +38,10 @@ def pr_monitor_base_url(
     return f"{base}/{PR_MONITOR_MOUNT}" if base else ""
 
 
-def pr_monitor_mcp_url(
-    value: str | None = None,
-    *,
-    env: Mapping[str, str] | None = None,
-) -> str:
-    """Return ``<KB_STORE_URL>/pr-monitor/mcp/`` with the required slash."""
-
-    base = pr_monitor_base_url(value, env=env)
-    return f"{base}/mcp/" if base else ""
-
-
 __all__ = [
     "DEFAULT_KB_STORE_URL",
     "KB_STORE_URL_ENV",
     "PR_MONITOR_MOUNT",
     "kb_store_url",
     "pr_monitor_base_url",
-    "pr_monitor_mcp_url",
 ]
