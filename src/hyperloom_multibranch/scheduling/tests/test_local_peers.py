@@ -12,6 +12,7 @@ import inspect
 import json
 import logging
 import os
+import shutil
 import sys
 import subprocess
 import sys
@@ -43,6 +44,7 @@ from hyperloom_common.gpu_card import GpuCard, session_card
 from hyperloom_common.env import forge_explicitly_enabled
 from hyperloom_common.llm import llm_config
 from hyperloom_common.llm.llm_config import DEFAULT_DEEPSEEK_HARNESS_MODEL
+from hyperloom.common.gpu_power_settings import GPU_POWER_SAMPLING_ENV, DeclaredPowerSettings
 from hyperloom.common.perf_metric import agentx_enabled
 from hyperloom_common import visible_devices
 from hyperloom_common.visible_devices import VISIBLE_DEVICE_VARS
@@ -54,8 +56,10 @@ from hyperloom.measure.compile import (
     PackageBase,
     UnsupportedComponentError,
 )
+from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.hosted_spec import SpecContext
 from hyperloom.measure.pins import ActiveImage
+from hyperloom.measure.runner.tests.test_hardware import NPM_ON, answering, node_amd_smi
 from hyperloom.rounds.suite.rounds import TOOL_CACHE_ENV
 from hyperloom.rounds.workload.workload_envs import WorkloadShape
 from hyperloom_multibranch.contracts.gate import RegressionOutcome
@@ -92,6 +96,7 @@ from hyperloom_multibranch.rulegate.fix_case import FIX_CASE_ID, FixCase, read_c
 from hyperloom_multibranch.rulegate.gate import RuleGate
 from hyperloom_multibranch.rulegate.regression import RegressionSet
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
+from hyperloom_multibranch.rulegate.power import PowerBudget
 from hyperloom_multibranch.rulegate.rules import AgentXRule, InferenceXRule, ScriptableRule
 from hyperloom_multibranch.rulegate.inferencex import BASELINE_TESTS
 from hyperloom_multibranch.rulegate.service import GateService
@@ -135,7 +140,13 @@ from hyperloom_multibranch.scheduling.local_peers import (
     _specialist_role,
     specialist_readable,
 )
-from hyperloom_multibranch.scheduling.peers import Peers, PeerSetup, PeersUnavailable
+from hyperloom_multibranch.scheduling.peers import (
+    Peers,
+    PeerSetup,
+    PeersUnavailable,
+    require_declared_settings,
+    require_power_sampling,
+)
 from hyperloom_multibranch.scheduling.processes import ProcessRegistry
 from hyperloom_multibranch.scheduling.roster import Roster, RosterCaps
 from hyperloom_multibranch.scheduling.settings import (
@@ -343,6 +354,18 @@ def test_the_rule_follows_the_workload(tmp_path: Path) -> None:
     assert workload_rule(AGENTX, blackboard) == AgentXRule(AgentXObjective.P50_INTERACTIVITY)
     assert workload_rule(TOTAL_AGENTX, blackboard) == AgentXRule(AgentXObjective.TOTAL_TOKEN_THROUGHPUT)
     assert workload_rule(XDIT, blackboard) == ScriptableRule(blackboard, 1)
+
+
+def test_the_rule_holds_a_session_s_tests_to_its_workload_s_power_budget(tmp_path: Path) -> None:
+    blackboard = LocalBlackboard(tmp_path, Writer(Role.GATE, "rule-gate"))
+    budget = PowerBudget(2800.0, 750.0)
+
+    held = workload_rule(replace(WORKLOAD, power_budget=budget), blackboard)
+    replayed = workload_rule(replace(AGENTX, power_budget=budget), blackboard)
+
+    assert held == InferenceXRule(blackboard, WORKLOAD.conc, budget)
+    assert replayed == AgentXRule(AgentXObjective.P50_INTERACTIVITY, budget)
+    assert not workload_rule(WORKLOAD, blackboard).power_budget and not workload_rule(AGENTX, blackboard).power_budget
 
 
 def test_a_scriptable_workload_reaches_its_script_with_the_model_name_and_without_sequence_lengths(
@@ -919,6 +942,112 @@ def test_cards_amd_smi_cannot_read_refuse_the_peers_saying_why(monkeypatch: pyte
 
     with pytest.raises(PeersUnavailable, match="cannot be described: amd-smi static --json exited 1"):
         LOCAL.card()
+
+
+DECLARED = DeclaredHardware(
+    DeclaredPowerSettings(power_cap_w=1400.0, perf_level="auto", sclk_max_mhz=2400, npm="disabled"),
+    partition_mode="SPX",
+)
+AS_DECLARED = replace(WORKLOAD, declared=DECLARED)
+
+
+def _node(monkeypatch: pytest.MonkeyPatch, **node: Any) -> None:
+    """This machine's ``amd-smi`` answers for a node of four cards as ``test_hardware`` describes it, ``node`` its
+    cards' power caps and partition modes and its power management where they are not that node's."""
+    monkeypatch.setattr(subprocess, "run", answering(node_amd_smi(**node)))
+
+
+def test_cards_at_the_settings_the_session_declares_start_it_and_so_do_any_cards_of_one_that_declares_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _node(monkeypatch)
+
+    require_declared_settings(AS_DECLARED, (0, 1, 2, 3))
+    _node(monkeypatch, caps=[1000, 750, 600, 500])
+    require_declared_settings(WORKLOAD, (0, 1, 2, 3))
+
+
+def test_cards_that_are_not_at_the_settings_the_session_declares_refuse_the_peers_naming_each_and_the_options(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _node(monkeypatch, caps=[1400, 1400, 1000, 1400])
+
+    with pytest.raises(PeersUnavailable) as refused:
+        require_declared_settings(AS_DECLARED, (0, 1, 2, 3))
+
+    said = str(refused.value)
+    assert said.startswith("this machine's GPUs are not at the settings the session declares (--gpu-power-cap-w, ")
+    assert said.endswith("which a session asserts and never sets: GPU 2 power cap is 1000.0 W, declared 1400 W")
+    require_declared_settings(AS_DECLARED, (0, 1))  # the session's cards are held to it, not the node's others
+
+
+def test_cards_split_into_compute_partitions_refuse_the_peers_of_a_session_that_does_not_declare_their_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _node(monkeypatch, modes=["CPX"] * 4)
+
+    with pytest.raises(PeersUnavailable, match=r"--compute-partition-mode.*GPU\(s\) 0, 1 are split into .* \(CPX\)"):
+        require_declared_settings(WORKLOAD, (0, 1))
+    require_declared_settings(replace(WORKLOAD, declared=DeclaredHardware(partition_mode="CPX")), (0, 1))
+
+
+def test_settings_amd_smi_cannot_read_refuse_the_peers_only_of_a_session_that_declares_them() -> None:
+    require_declared_settings(WORKLOAD, (0, 1))
+
+    with pytest.raises(PeersUnavailable, match="the declared settings of the test's cards cannot be checked: amd-smi"):
+        require_declared_settings(AS_DECLARED, (0, 1))
+
+
+def test_a_node_with_power_management_enabled_refuses_the_peers_of_tests_on_part_of_it_unless_the_session_allows_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The node has four cards and the workload's tests hold two."""
+    _node(monkeypatch, npm=NPM_ON)
+    allowed = replace(WORKLOAD, declared=DeclaredHardware(allow_shared_npm_node=True))
+
+    with pytest.raises(PeersUnavailable, match="a test holds 2 of the session's 4 cards.*--allow-shared-npm-node"):
+        require_declared_settings(WORKLOAD, (0, 1, 2, 3))
+    with pytest.raises(PeersUnavailable) as part:
+        require_declared_settings(WORKLOAD, (0, 1, 2))
+    assert "GPU(s) 3 are outside the test" in str(part.value) and "a test holds" not in str(part.value)
+    require_declared_settings(replace(WORKLOAD, tp=4), (0, 1, 2, 3))
+    require_declared_settings(allowed, (0, 1, 2, 3))
+    require_declared_settings(allowed, (0, 1))
+
+
+UNDER_BUDGET = replace(WORKLOAD, power_budget=PowerBudget(total_w=2800.0))
+
+
+def test_a_power_budget_refuses_the_peers_where_gpu_power_cannot_be_sampled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(GPU_POWER_SAMPLING_ENV, "0")
+
+    with pytest.raises(PeersUnavailable) as refused:
+        require_power_sampling(UNDER_BUDGET)
+
+    assert str(refused.value) == (
+        "the session sets a power budget (--max-power-w, --max-per-gpu-power-w) and this machine cannot sample GPU "
+        f"power, so no test could be shown to keep it: {GPU_POWER_SAMPLING_ENV}=0 turns the GPU power sampler off"
+    )
+    monkeypatch.delenv(GPU_POWER_SAMPLING_ENV)
+    monkeypatch.setattr(shutil, "which", lambda command: None)
+    with pytest.raises(PeersUnavailable, match="amd-smi is not on PATH"):
+        require_power_sampling(replace(WORKLOAD, power_budget=PowerBudget(per_gpu_w=750.0)))
+
+
+def test_a_session_with_no_power_budget_is_not_asked_whether_gpu_power_can_be_sampled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(GPU_POWER_SAMPLING_ENV, "0")
+    monkeypatch.setattr(shutil, "which", lambda command: None)
+
+    require_power_sampling(WORKLOAD)
+
+
+def test_a_power_budget_starts_the_peers_where_gpu_power_can_be_sampled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(GPU_POWER_SAMPLING_ENV, raising=False)
+    monkeypatch.setattr(shutil, "which", lambda command: f"/usr/bin/{command}")
+
+    require_power_sampling(UNDER_BUDGET)
 
 
 @dataclass(frozen=True)
@@ -1650,6 +1779,24 @@ async def test_the_session_publishes_the_card_its_tests_run_on_and_every_instruc
     assert "call themselves" not in caplog.text, "the GPU type is the card's own label"
 
 
+@pytest.mark.parametrize("declared", [DECLARED, DeclaredHardware()], ids=["declared", "nothing declared"])
+async def test_every_instruction_sheet_carries_the_gpu_settings_the_session_declares(
+    declared: DeclaredHardware, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    specs: list[SpecContext] = []
+    build = local_hosted.build_local_toolbox
+
+    def signed(*args: object, **options: object) -> LocalHostedToolbox:
+        specs.append(args[-1])
+        return build(*args, **options)
+
+    monkeypatch.setattr(local_hosted, "build_local_toolbox", signed)
+    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
+
+    async with _peers(tmp_path, monkeypatch, replace(WORKLOAD, declared=declared)):
+        assert [spec.declared for spec in specs] == [declared]
+
+
 async def test_a_gpu_type_other_than_the_cards_own_label_stays_the_sessions_and_both_are_said(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -1949,6 +2096,18 @@ async def test_an_agentx_session_s_specialists_are_told_its_objective(
         server=RoleServer(BASE),
     )
     assert objective.description in " ".join(setup.role.split())
+
+
+async def test_the_specialists_of_a_session_under_a_power_budget_are_told_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    budget = PowerBudget(2800.0, 750.0)
+    setup = _specialist_setup(tmp_path, monkeypatch, replace(WORKLOAD, power_budget=budget))
+
+    assert setup.role == role_prompt(
+        RoleWorkload(_specialist_role(WORKLOAD), power_budget=budget), references={}, server=RoleServer(BASE)
+    )
+    assert "at most 2800 W for its serving GPUs together and at most 750 W for each of them" in setup.role
 
 
 @pytest.mark.parametrize(("workload", "ttl"), [(WORKLOAD, "1h"), (AGENTX, None)])

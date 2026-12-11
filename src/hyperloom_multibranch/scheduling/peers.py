@@ -17,7 +17,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
+from hyperloom.common.gpu_power_settings import gpu_power_sampling_unavailable
+from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 from hyperloom.measure.compile import BlobStore
+from hyperloom_common.amd_smi import NPM_ENABLED
 from hyperloom_multibranch.contracts.fork import ForkAdmissionService, ReservedBranches
 from hyperloom_multibranch.contracts.gate import RegressionCheck, SessionGate
 from hyperloom_multibranch.contracts.lifecycle import SpecialistLifecycle
@@ -165,10 +168,60 @@ class PeersUnavailable(RuntimeError):
     """A peer a session needs cannot be built on this machine; the message says what is missing."""
 
 
+def require_declared_settings(workload: Workload, cards: tuple[int, ...]) -> None:
+    """Hold this machine's ``cards`` to the GPU settings ``workload`` declares, as the runner of each test holds the
+    test's (:func:`~hyperloom.measure.runner.hardware.check_settings`), so that a session whose every test would be
+    refused starts none; raises :class:`PeersUnavailable` naming what differs. A test that holds fewer cards than the
+    session shares a node whose power management is enabled, though the session holds every card of it."""
+
+    from hyperloom.measure.runner.hardware import check_settings
+
+    declared = workload.declared
+    check = check_settings(declared, {ROCR_VISIBLE_DEVICES_ENV: ",".join(map(str, cards))})
+    problems, read = list(check.problems), check.settings
+    whole_node = read is not None and read.npm == NPM_ENABLED and not read.shared_npm_node
+    if whole_node and workload.tp < len(cards) and not declared.allow_shared_npm_node:
+        problems.append(
+            f"node power management is enabled and a test holds {workload.tp} of the session's {len(cards)} cards, "
+            "which share the node's power budget: pass --allow-shared-npm-node to measure on part of the node"
+        )
+    if problems:
+        raise PeersUnavailable(
+            "this machine's GPUs are not at the settings the session declares (--gpu-power-cap-w, --gpu-perf-level, "
+            "--gpu-sclk-max-mhz, --compute-partition-mode, --node-power-management, --node-power-limit-w), which a "
+            f"session asserts and never sets: {'; '.join(problems)}"
+        )
+
+
+def require_power_sampling(workload: Workload) -> None:
+    """Refuse a session whose ``workload`` sets a power budget on a machine that cannot sample GPU power
+    (:func:`~hyperloom.common.gpu_power_settings.gpu_power_sampling_unavailable`): no test could be shown to keep the
+    budget, so the root's baseline tests would break it and the session end in PRELUDE. Raises
+    :class:`PeersUnavailable` saying why; a session with no budget is asked nothing."""
+
+    reason = gpu_power_sampling_unavailable() if workload.power_budget else ""
+    if reason:
+        raise PeersUnavailable(
+            "the session sets a power budget (--max-power-w, --max-per-gpu-power-w) and this machine cannot sample "
+            f"GPU power, so no test could be shown to keep it: {reason}"
+        )
+
+
+def require_ready_cards(workload: Workload, cards: tuple[int, ...]) -> None:
+    """What a session of ``workload`` measured on this machine checks of its ``cards`` before it starts, so that it
+    creates nothing it could not measure on; raises :class:`PeersUnavailable` naming what is not ready."""
+
+    require_declared_settings(workload, cards)
+    require_power_sampling(workload)
+
+
 __all__ = [
     "MeasuredSetup",
     "PeerFactory",
     "PeerSetup",
     "Peers",
     "PeersUnavailable",
+    "require_declared_settings",
+    "require_power_sampling",
+    "require_ready_cards",
 ]

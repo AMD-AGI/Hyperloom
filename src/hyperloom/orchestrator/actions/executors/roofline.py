@@ -20,7 +20,7 @@ from ...phases.machine_state import LifecycleMark, record_lifecycle_event
 from ...loop.sub_agent_runner import RunnerContext
 from ...state.analysis_failures import remember_roofline_failure
 from hyperloom.rounds.task_progress import report_progress
-from hyperloom.orchestrator.trace_analysis.hl_trace.digest import DEGRADING_WARNINGS
+from hyperloom.trace_analysis.hl_trace.digest import DEGRADING_WARNINGS
 from .profile import profile_trace_path
 from .serving._profile_evidence import (
     marker_hit_context,

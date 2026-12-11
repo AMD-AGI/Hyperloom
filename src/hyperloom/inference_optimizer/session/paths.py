@@ -13,7 +13,6 @@ import stat
 from pathlib import Path
 from uuid import uuid4
 
-from hyperloom.common.dep_checkouts import resolve_dep_dir
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR, workspace_root
 from hyperloom_common.shared_storage import SHARED_DIR_MODE, make_shared_dirs, ownership
 from hyperloom_common.timeutil import utc_now_compact
@@ -236,16 +235,6 @@ def asset_prompt_references_dir() -> Path:
     return asset_system_prompts_dir() / "references"
 
 
-def tracelens_root() -> Path:
-    """TraceLens checkout root, via :func:`resolve_dep_dir` (``$TRACELENS_ROOT`` else newest ``TraceLens@<sha>`` else bare)."""
-    return resolve_dep_dir("TraceLens", "TRACELENS_ROOT")
-
-
-def tracelens_arch_json(tracelens_root: Path, platform: str) -> Path:
-    """The arch JSON a TraceLens checkout keeps for ``platform``, named by the upper-case GPU label."""
-    return tracelens_root / "TraceLens" / "Agent" / "Analysis" / "utils" / "arch" / f"{platform.strip().upper()}.json"
-
-
 def is_path_within(path: Path, root: Path) -> bool:
     """Whether ``path`` provably resolves to ``root`` or a location below it."""
     try:
@@ -275,5 +264,4 @@ __all__ = [
     "private_db_path_for",
     "session_ledger_key",
     "shared_db_path_for",
-    "tracelens_arch_json",
 ]

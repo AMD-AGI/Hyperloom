@@ -633,6 +633,27 @@ was not refused before, now is, before any point is measured:
 
 Sweep such a session under the release that wrote it.
 
+### Required: the trace analysis package is `hyperloom.trace_analysis`
+
+`hyperloom.orchestrator.trace_analysis` (the trace readers, the `hl_trace`
+digest and the optional TraceLens report) moved to `hyperloom.trace_analysis`,
+with the same modules beneath it. No flag, environment variable or artifact
+changes.
+
+* Run TraceLens's analysis by hand with
+  `python -m hyperloom.trace_analysis.tracelens.tracelens_analysis`; the old
+  `python -m hyperloom.orchestrator.trace_analysis.tracelens.tracelens_analysis`
+  fails with `No module named`. The `command` a report records in
+  `tracelens/status.json` names the new module.
+* A log line of these modules names the logger
+  `hyperloom.trace_analysis.<module>` instead of
+  `hyperloom.orchestrator.trace_analysis.<module>`: change a log filter that
+  matches the old names.
+* Out-of-tree Python that imports the old path fails with
+  `ModuleNotFoundError`. `tracelens_arch_json` and `tracelens_root` moved from
+  `hyperloom.inference_optimizer.session.paths` to
+  `hyperloom.common.dep_checkouts`.
+
 ### Required: an enablement no longer writes replay scripts, a replay recipe or a byte snapshot
 
 A session that enabled a combo no longer writes
@@ -714,8 +735,8 @@ installs or runs it unless asked to.
   [Optional TraceLens report](environment-variables/env-vars-tracelens-report.md).
 * **Moved modules.** TraceLens's analysis moved from
   `hyperloom.orchestrator.trace_analysis.<module>` to
-  `hyperloom.orchestrator.trace_analysis.tracelens.<module>`
-  (`python -m hyperloom.orchestrator.trace_analysis.tracelens.tracelens_analysis`),
+  `hyperloom.trace_analysis.tracelens.<module>`
+  (`python -m hyperloom.trace_analysis.tracelens.tracelens_analysis`),
   and `hyperloom.common.kernel_source_contract` and
   `hyperloom.common.tracelens_report` moved into that package too.
 * **Environment variables read only by that report.** `TRACELENS_ROOT`,
@@ -1778,6 +1799,123 @@ fact, and no longer writes the trajectory ledger that only Langfuse read.
   `hyperloom.orchestrator.knowledge.remote_publish.record_remote_recipe_audit`
   and `RemoteRecipeAudit`, `hyperloom.orchestrator.knowledge.remote_recipe.audit`
   and `hyperloom_common.timeutil.elapsed_ms` are gone, with no replacement.
+
+### Required: a multi-branch session on partitioned cards declares their mode
+
+A multi-branch session whose cards are divided into compute partitions (DPX,
+QPX or CPX) no longer measures unless it declares their mode. Until now it ran
+and filed its results as a whole card's. Pass `--compute-partition-mode` with
+the mode the cards are in (hosted: `multibranch.compute_partition_mode`):
+
+* Without it, a session measured on its own machine exits 1 before anything is
+  created, naming the cards, and in a hosted run every test on such cards fails
+  with `preflight_mismatch` (`GPU(s) 0, 1 are split into compute partitions
+  (CPX) and the sheet declares no compute-partition mode`). Cards whose mode
+  `amd-smi` cannot report are not refused.
+* With it, the session reads and writes the Recipe KB under the GPU type with
+  the mode (`mi355x_cpx`), so recipes an earlier session on the same cards
+  filed under the bare GPU type are no longer among its warm-start leads, and
+  its Experiences and learnings carry `compute_partition_mode` and
+  `partitions`.
+
+`hyperloom enablement` measures through the same runners: on partitioned cards
+its tests fail with the same `preflight_mismatch` until it is given
+`--compute-partition-mode`, which it takes as `run` does.
+
+Sessions on whole cards need no option. For them one thing changes in what
+they recall from the Experience KB: an Experience or a learning recorded on
+partitioned cards is marked `compute_partition_mode differ`, the Experience as
+a lead to re-verify, where both read as recorded under the session's
+conditions before. Whole cards are one mode, whether a record names SPX or no
+mode.
+
+### Required: a multi-branch test on part of a node with Node Power Management enabled needs `--allow-shared-npm-node`
+
+Where `amd-smi` reports Node Power Management enabled (MI350 series), a
+multi-branch test whose visible-device mask leaves out any of the node's cards
+no longer measures, whether or not the session declares anything: firmware
+moves power between all of the node's cards, those of the session's other
+tests among them. Until now such a test ran. Pass `--allow-shared-npm-node`
+(hosted: `multibranch.allow_shared_npm_node: true`) to measure anyway; each
+result manifest then lists the cards outside the test as `shared_npm_node`,
+and the session keeps the permission, so a resume needs no option.
+
+* Without it, a session measured on its own machine exits 1 before anything is
+  created when it holds only some of the node's cards, or runs tests of fewer
+  cards than it holds (`--tp` below its card count).
+* In a hosted run every such test fails with `preflight_mismatch` (`node power
+  management is enabled and GPU(s) 4, 5, 6, 7 are outside the test`).
+* The tests of `hyperloom enablement` fail the same way until it is given
+  `--allow-shared-npm-node`, which it takes as `run` does.
+
+A node with Node Power Management disabled, or one `amd-smi` reports no state
+for, is not checked, and neither is a test that holds every card of its node.
+
+### Optional: declare the GPU settings a multi-branch session's cards run at
+
+`hyperloom-multibranch run` takes `--gpu-power-cap-w`, `--gpu-perf-level`,
+`--gpu-sclk-max-mhz`, `--compute-partition-mode`, `--node-power-management`,
+`--node-power-limit-w` and `--allow-shared-npm-node`, and a hosted campaign
+spec the `multibranch` fields of those names. Every test is held to what is
+declared and nothing sets a card; see
+[Declared GPU settings](../how-to/run-multibranch.md#declared-gpu-settings).
+A session that declares nothing measures as before, but for the two refusals
+above. Its command line must spell `--gpu-type` out, or no shorter than
+`--gpu-t`: `--gpu`, `--gp` and `--g` now also begin the three `--gpu-`
+options above, so `hyperloom-multibranch run` and `hyperloom run` refuse them
+as ambiguous (exit 2). What changes in its records, and for tools outside
+Hyperloom:
+
+* `measurement_spec.v2` keeps its version, and `hardware.power_cap_w` (a
+  positive number) and `hardware.partition_mode` (`SPX`, `DPX`, `QPX` or
+  `CPX`) may carry a value again, where 1.2.1 required `null`, beside the
+  optional keys `perf_level`, `sclk_max_mhz`, `npm`, `node_power_limit_w` and
+  `allow_shared_npm_node`. A value is an assertion: the runner compares the
+  test's cards with it and refuses the test with `preflight_mismatch` when
+  they differ or cannot be read. A sheet that declares nothing is byte for
+  byte what it was, so spec fingerprints and JIT cache keys do not change. A
+  tool that writes sheets may keep writing `null`.
+* `measurement_result.v2` keeps its version and gains the optional
+  `runner.power_settings`: under `observed`, by `amd-smi` index, each of the
+  test's cards with its `power_cap_w`, `perf_level`, `sclk_max_mhz` and
+  `partition_mode` (`null` for one that cannot be read); `node` with `npm` and
+  `node_power_limit_w` where `amd-smi` reports them; and `shared_npm_node`,
+  the cards outside the test on a node the session may share. A manifest
+  without the key still reads. A tool that validates manifests against a copy
+  of the schema must take the new one.
+* A test's record carries the same readings as `sandbox.power_settings` of its
+  result (`null` when there are none), on the blackboard and in
+  `session_breakdown.json`, and a session profile carries `partition_mode`
+  (empty when none is declared). Records written before read as before.
+* `MB-manifest.json` keeps the declaration under `settings.workload.declared`;
+  a manifest without it declares nothing.
+* Where a setting is not declared and cannot be read, the test's result
+  carries one more warning, `undeclared settings that could not be read: ...`,
+  on every test of a machine without `amd-smi`.
+
+### Optional: hold a multi-branch session to a GPU power budget
+
+`hyperloom-multibranch run` takes `--max-power-w W` and `--max-per-gpu-power-w W`, and a hosted campaign spec
+`multibranch.max_power_w` and `multibranch.max_per_gpu_power_w`: ceilings on the mean power a test's serving GPUs
+draw over its measured rounds, summed and for each card. A candidate whose test breaks one is never committed, and
+nothing sets a card; see [Power budget](../how-to/run-multibranch.md#power-budget). A session that sets neither is
+judged as before. What changes for it, and for tools outside Hyperloom:
+
+* Its command line must spell `--max-parallel-tests` out, or no shorter than `--max-pa`: `--max-p` now also begins
+  the two options above, so `hyperloom-multibranch run` and `hyperloom run` refuse it as ambiguous (exit 2).
+* Each round of a test's record whose power recording is valid carries two more metrics: `gpu_power_total_w`, the
+  sum of its serving cards' mean power over the round's measured window, and `gpu_power_max_w`, the highest card's.
+  They appear beside the round's other metrics on the blackboard and in `session_breakdown.json`, among the values
+  of an AgentX baseline record, and in the points of `conc_sweep_summary.json`; `conc_sweep_raw.csv` keeps its
+  columns.
+* `MB-manifest.json` keeps the budget under `settings.workload.power_budget` (`total_w` and `per_gpu_w`, `null` for
+  a ceiling not set); a manifest without it sets none.
+
+Moving a command line from `hyperloom optimize`: `--max-power-w` reads the same, for the serving cards of one test
+rather than of the session. `--max-per-gpu-power-w GPU_ID W`, given once per card there, becomes one
+`--max-per-gpu-power-w W` that holds for every serving card of every test; the two-value form is a usage error
+(exit 2). Unlike there, the per-card ceiling is not checked against the total, and resuming takes neither option:
+`run --resume` keeps the budget the session started with.
 
 ## Upgrading from 1.2.0
 

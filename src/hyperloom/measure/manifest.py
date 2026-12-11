@@ -26,6 +26,7 @@ from hyperloom.contracts.measurement import (
     MeasurementError,
     PhaseTiming,
 )
+from hyperloom.contracts.power_settings import ObservedSettings
 from hyperloom.measure.jit_kinds import STATES as JIT_STATES
 from hyperloom.measure.docs import (
     PREFIXED_SHA256_RE,
@@ -85,10 +86,18 @@ class CardOccupancyFacts:
         return facts
 
 
+def _power_settings(value: Any, path: str) -> ObservedSettings:
+    """What the runner's cards and their node read as before the test."""
+    try:
+        return ObservedSettings.from_document(value)
+    except MeasurementError as exc:
+        raise DocumentError(f"{path}: {exc}") from None
+
+
 @dataclass(frozen=True)
 class RunnerFacts:
     """What the runner states about itself. ``card_occupancy`` is absent from a manifest a runner without a card
-    signed."""
+    signed, and ``power_settings`` from one whose runner could read none of its cards' settings."""
 
     sandbox_id: str
     signing_key_fingerprint: str
@@ -103,6 +112,7 @@ class RunnerFacts:
     gpu_ids: tuple[int, ...]
     rule_pack: RulePackFacts
     card_occupancy: CardOccupancyFacts | None = None
+    power_settings: ObservedSettings | None = None
 
     @classmethod
     def parse(cls, value: Any, path: str) -> "RunnerFacts":
@@ -122,6 +132,7 @@ class RunnerFacts:
             gpu_ids=r.sequence("gpu_ids", _gpu_id),
             rule_pack=r.section("rule_pack", RulePackFacts.parse),
             card_occupancy=None if occupancy is None else CardOccupancyFacts.parse(occupancy, r.at("card_occupancy")),
+            power_settings=_optional(r, "power_settings", _power_settings),
         )
         r.done()
         return facts

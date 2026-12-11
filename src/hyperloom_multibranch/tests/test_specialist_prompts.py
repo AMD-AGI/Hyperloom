@@ -25,6 +25,7 @@ from hyperloom_multibranch.contracts.lifecycle import BranchTask
 from hyperloom_multibranch.contracts.blackboard.records import BranchLogRecord, InboxItem
 from hyperloom_multibranch.contracts.blackboard.vocab import InboxKind
 from hyperloom_multibranch.rulegate.agentx import DECODE_SPEED_BELOW_ROOT, DECODE_SPEED_FLOOR_PCT, AgentXObjective
+from hyperloom_multibranch.rulegate.power import PowerBudget
 from hyperloom_multibranch.specialist import prompts
 from hyperloom_multibranch.contracts.blackboard.exhausted import EXHAUSTED_PREFIX, ExhaustedWhy
 from hyperloom_multibranch.contracts.sources import NativeTree, SourceRoot
@@ -267,6 +268,54 @@ def test_a_p50_interactivity_role_names_the_decode_speed_guard():
     ) in role
 
 
+@pytest.mark.parametrize(
+    "workload",
+    [
+        RoleWorkload(NAMED, power_budget=PowerBudget(2800.0, 750.5)),
+        RoleWorkload(
+            NAMED, WorkloadKind.AGENTX, AgentXObjective.P50_INTERACTIVITY, power_budget=PowerBudget(2800.0, 750.5)
+        ),
+    ],
+    ids=["inferencex", "agentx"],
+)
+def test_a_role_under_a_power_budget_tells_its_ceilings_where_power_is_read_and_how_breaking_it_is_named(workload):
+    role = " ".join(role_prompt(workload).split())
+    judged = role[role.index("How a candidate is judged") : role.index("A gain lands on your branch")]
+    blocked = role[role.index("A blocked candidate held its gain") : role.index("It waits for your diagnosis")]
+
+    assert (
+        "its test must also keep the session's power budget, at most 2800 W for its serving GPUs together and at most "
+        "750.5 W for each of them, as their mean power over its measured rounds (gpu_power_total_w and "
+        "gpu_power_max_w among each round's metrics in test_result), and a test that reports no such power does not "
+        "keep it; every commit must also pass the accuracy gate."
+    ) in judged
+    assert (
+        "or the session's power budget: its serving GPUs together over it (power_budget_exceeded), one of them over "
+        "its own ceiling (gpu_power_budget_exceeded), or their power not measured (power_unmeasured)."
+    ) in blocked
+
+
+@pytest.mark.parametrize(
+    ("budget", "ceilings"),
+    [
+        (PowerBudget(total_w=2800.0), "at most 2800 W for its serving GPUs together, as their mean power"),
+        (PowerBudget(per_gpu_w=750.5), "at most 750.5 W for each of them, as their mean power"),
+    ],
+    ids=["total", "per-gpu"],
+)
+def test_a_role_names_only_the_ceilings_its_power_budget_sets(budget, ceilings):
+    role = " ".join(role_prompt(RoleWorkload(NAMED, power_budget=budget)).split())
+
+    assert f"must also keep the session's power budget, {ceilings}" in role
+
+
+def test_a_role_with_no_power_budget_reads_as_it_did():
+    assert role_prompt(RoleWorkload(NAMED, power_budget=PowerBudget())) == role_prompt(WORKLOAD)
+    assert "power budget" not in role_prompt(WORKLOAD) and "power_unmeasured" not in role_prompt(WORKLOAD)
+    agentx = RoleWorkload(NAMED, WorkloadKind.AGENTX, AgentXObjective.TOTAL_TOKEN_THROUGHPUT)
+    assert "power budget" not in role_prompt(agentx)
+
+
 def test_a_total_token_throughput_role_holds_nothing_to_the_root():
     role = " ".join(
         role_prompt(RoleWorkload(NAMED, WorkloadKind.AGENTX, AgentXObjective.TOTAL_TOKEN_THROUGHPUT)).split()
@@ -400,6 +449,8 @@ def test_each_prompt_is_versioned_by_its_own_text(monkeypatch):
         ("_SCRIPTABLE_LEVERS", lambda text: text + " One more rule.", "specialist_role"),
         ("_OPERATOR_SCRIPT_BAR", lambda text: text + " One more rule.", "specialist_role"),
         ("_OPERATOR_SCRIPT_GATE", lambda text: text + " One more rule.", "specialist_role"),
+        ("_POWER_BAR", lambda text: text + " One more rule.", "specialist_role"),
+        ("_POWER_BLOCKED", lambda text: text + " One more rule.", "specialist_role"),
         ("_LEASE_WAKE", lambda text: text + " One more rule.", "specialist_launch"),
         ("_UNPROFILED", lambda text: text + " One more rule.", "specialist_role"),
         ("_CHECKOUT_REVIEW", lambda text: text + " One more rule.", "specialist_role"),

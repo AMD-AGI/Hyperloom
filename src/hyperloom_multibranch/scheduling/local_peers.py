@@ -80,6 +80,7 @@ from hyperloom_multibranch.rulegate.service import GateService
 from hyperloom_multibranch.scheduling.experience_kb import experience_readers
 from hyperloom_multibranch.scheduling.launch_isolation import announce_launch_isolation, launch_isolation
 from hyperloom_multibranch.scheduling.peers import MeasuredSetup, PeerFactory, Peers, PeerSetup, PeersUnavailable
+from hyperloom_multibranch.scheduling.peers import require_ready_cards
 from hyperloom_multibranch.scheduling.session_base import freeze_session_base, served_launch
 from hyperloom_multibranch.scheduling.session_image import export_operator, require_image_names_environment
 from hyperloom_multibranch.scheduling.settings import AGENT_PORT, Workload
@@ -393,13 +394,13 @@ def _export_workload(workload: Workload, toolbox_dir: Path, image: ActiveImage) 
 
 def workload_rule(workload: Workload, blackboard: CommitQuery) -> Rule:
     """The rule a session of ``workload`` is judged on: InferenceX throughput at the workload's conc against the
-    PRELUDE bar ``blackboard`` holds, or the AgentX objective with its guards."""
+    PRELUDE bar ``blackboard`` holds, or the AgentX objective with its guards; either within its power budget."""
 
     if workload.agentx:
-        return AgentXRule(workload.agentx_objective)
+        return AgentXRule(workload.agentx_objective, workload.power_budget)
     if workload.scriptable is not None:
         return ScriptableRule(blackboard, workload.conc, workload.latency_budget_ms)
-    return InferenceXRule(blackboard, workload.conc)
+    return InferenceXRule(blackboard, workload.conc, workload.power_budget)
 
 
 def _canonical(out_dir: Path, workload: Workload, host: MeasurementHost, frozen: BaseLaunch) -> CanonicalMeasurement:
@@ -618,6 +619,7 @@ def _toolbox(
         blob_root=str(setup.blobs.root),
         card=card,
         operator_scripts=host.backend.on_this_machine,
+        declared=workload.declared,
     )
     quality = session_quality_reference(layout.toolbox, workload)
     planner = HostedPlanner(compiler, canonical, layout.toolbox / POINTS_DIR, quality)
@@ -905,11 +907,11 @@ def model_backed_sessions(command: AgentCommand) -> SpecialistSessions:
         layout, workload = wiring.setup.layout, wiring.setup.workload
         profiled = torch_profiled(workload.framework)
         objective = workload.agentx_objective if workload.agentx else None
-        own = workload.operator is not None
+        named, own = _specialist_role(workload), workload.operator is not None
         agent = AgentSetup(
             command=command,
             role=role_prompt(
-                RoleWorkload(_specialist_role(workload), workload.kind, objective, workload.latency_budget_ms, own),
+                RoleWorkload(named, workload.kind, objective, workload.latency_budget_ms, own, workload.power_budget),
                 references=wiring.setup.references,
                 server=RoleServer(wiring.base, (workload.framework,), layout.toolbox, profiled),
                 dev_leases=wiring.dev_leases.limits.cap if wiring.dev_leases else 0,
@@ -1095,7 +1097,8 @@ def load_peers(workload: Workload, *, tests_end_by: float | None = None) -> Peer
     """
 
     require_local_model(workload)
-    return peers_on(measurement_host(os.environ, LocalCards(machine_cards(), tests_end_by)), workload)
+    require_ready_cards(workload, cards := machine_cards())
+    return peers_on(measurement_host(os.environ, LocalCards(cards, tests_end_by)), workload)
 
 
 def require_local_model(workload: Workload) -> None:

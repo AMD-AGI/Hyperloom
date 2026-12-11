@@ -43,6 +43,13 @@ def _nobody_holds_the_cards(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_settings_of_this_machine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The runner tests do not read the power settings of the machine they run on: a test that needs a reading says
+    what its cards read as."""
+    monkeypatch.setattr(hardware, "check_settings", lambda declared, environ: hardware.SettingsCheck())
+
+
+@pytest.fixture(autouse=True)
 def _no_serving_preflight_of_this_machine(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """The runner tests never run the launch preflight on an aiter of the machine they run on, which it may move modules
     of aside and build into: a test that asks for :func:`serving_aiter` runs it on that stand-in."""

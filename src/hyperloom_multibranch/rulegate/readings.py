@@ -18,6 +18,7 @@ from hyperloom.common.perf_metric import (
 )
 from hyperloom.contracts.measurement import RequestClasses, RoundValue, TestResult, Validity
 from hyperloom_multibranch.rulegate.inferencex import InferenceXReading
+from hyperloom_multibranch.rulegate.power import PowerReading
 
 _MEASURE = "measure"
 #: Requests answered with output tokens the client still counted failed, summed over the measured rounds.
@@ -57,6 +58,19 @@ def dropped_requests(result: TestResult, concurrency: int) -> int:
             f"{result.request_id} does not count the requests it dropped in {uncounted} of its rounds"
         )
     return sum(counts)
+
+
+def power_reading(result: TestResult, concurrency: int) -> PowerReading | None:
+    """What the test's serving cards drew over its measure-phase rounds at ``concurrency``, each figure the mean over
+    them; ``None`` when one of them reports no power, which a power budget reads as unmeasured."""
+    rounds = [PowerReading.of(r.metrics) for r in _graded(result, concurrency)]
+    measured = [reading for reading in rounds if reading is not None]
+    if len(measured) < len(rounds):
+        return None
+    return PowerReading(
+        statistics.fmean(reading.total_w for reading in measured),
+        statistics.fmean(reading.max_w for reading in measured),
+    )
 
 
 def eval_score(result: TestResult) -> float:
@@ -147,5 +161,6 @@ __all__ = [
     "eval_score",
     "graded_latency_ms",
     "inferencex_reading",
+    "power_reading",
     "unscored_reading",
 ]

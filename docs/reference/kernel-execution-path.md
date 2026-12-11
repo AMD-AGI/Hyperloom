@@ -225,8 +225,8 @@ across ranks before reporting.
 The `roofline` action profiles the server and hands the trace to
 `trace_analyze_handler` (`orchestrator/actions/executors/trace_analyze.py`),
 which digests it in process with no LLM
-(`orchestrator/trace_analysis/hl_trace/digest.py`). The multi-branch `trace` tool runs
-the same digest. `orchestrator/trace_analysis/` holds the trace-file reading
+(`trace_analysis/hl_trace/digest.py`). The multi-branch `trace` tool runs
+the same digest. `trace_analysis/` holds the trace-file reading
 both analyses share, with `hl_trace/` (the digest) and `tracelens/` (the
 optional TraceLens report) beneath it.
 
@@ -276,7 +276,7 @@ optional TraceLens report) beneath it.
 Shell paths in this section follow the recommended `pip install --target .` layout.
 In a source checkout, replace the `hyperloom/` prefix with `src/hyperloom/`.
 
-The kernel tools are modules of the `hyperloom.orchestrator.trace_analysis` and
+The kernel tools are modules of the `hyperloom.trace_analysis` and
 `hyperloom.orchestrator.kernel` packages; the ones that run as subprocesses are
 started with `python -m <module>`. Install everything using:
 

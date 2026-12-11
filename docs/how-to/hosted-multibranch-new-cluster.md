@@ -113,6 +113,73 @@ wrong type, the run ends for good (exit code 2), naming the field. A `boot_budge
 session sets, and the server's own start timeout follows it: a round sets that timeout to the budget plus 3600 s when
 that is above its usual 10800 s.
 
+### Declared GPU settings
+
+The `multibranch` block also carries what the session's cards and their node run at, as the options of `run` do (see
+[Declared GPU settings](run-multibranch.md#declared-gpu-settings)). Nothing sets them: every test is held to them.
+
+```json
+"multibranch": {
+  "workload": "inferencex",
+  "gpu_power_cap_w": 1400,
+  "gpu_perf_level": "auto",
+  "gpu_sclk_max_mhz": 2400,
+  "node_power_management": "disabled",
+  "compute_partition_mode": "SPX"
+}
+```
+
+- `gpu_power_cap_w` (`--gpu-power-cap-w`) and `node_power_limit_w` (`--node-power-limit-w`), positive numbers of
+  watts, and `gpu_sclk_max_mhz` (`--gpu-sclk-max-mhz`), a positive whole number of MHz.
+- `gpu_perf_level` (`--gpu-perf-level`), `node_power_management` (`--node-power-management`) and
+  `compute_partition_mode` (`--compute-partition-mode`), strings, each one of the values its option takes.
+- `allow_shared_npm_node` (`--allow-shared-npm-node`), `true` or `false`.
+
+A field of the wrong type, or a value its option refuses, ends the run for good (exit code 2), naming the field or
+the option. The app container holds none of the runners' cards, so nothing is checked when the run starts: the
+runner of each test holds the cards of its own sandbox to the declaration before it measures. For that the
+`measurement` template's image needs `amd-smi`, and the sandbox the visible-device mask (`ROCR_VISIBLE_DEVICES`) of
+the cards it was given; a runner with no mask is held to every card `amd-smi` lists in its sandbox. A test whose
+cards differ, or whose runner cannot read a declared setting, fails with `preflight_mismatch`, its node is reported
+and the next attempt avoids it. A run measured on the app container's own cards (`placement.measurement: local`)
+also checks them before the session starts, as `run` does, and ends for good (exit code 1) where they differ.
+
+Two refusals hold for a spec that declares nothing, and every test they apply to fails the same way. Cards divided
+into compute partitions (DPX, QPX, CPX) need `compute_partition_mode`. And on a node whose Node Power Management
+`amd-smi` reports enabled, a test whose visible-device mask leaves out any of the cards `amd-smi` lists needs
+`allow_shared_npm_node: true`: with one sandbox per test of the session's TP, that is every test on such a node
+unless the TP takes all of its cards.
+
+### Power budget
+
+The `multibranch` block carries the session's power budget too, as the options of `run` do (see
+[Power budget](run-multibranch.md#power-budget)): ceilings on the mean power a test's serving cards draw over its
+measured rounds.
+
+```json
+"multibranch": {
+  "workload": "inferencex",
+  "max_power_w": 2800,
+  "max_per_gpu_power_w": 750
+}
+```
+
+- `max_power_w` (`--max-power-w`), a positive number of watts: the ceiling on the serving cards' sum.
+- `max_per_gpu_power_w` (`--max-per-gpu-power-w`), a positive number of watts: the ceiling on each serving card. One
+  number, not one per card.
+
+Either may be given without the other. A field that is not a number, a value that is not positive, or either field
+with `multibranch.workload: scriptable` ends the run for good (exit code 2), naming the field or the option. The app
+container holds none of the runners' cards, so nothing is checked when the run starts. Each round's power is
+sampled where the round runs, in its test's sandbox: the `measurement` template's image needs `amd-smi` on its
+`PATH`, and `HYPERLOOM_GPU_POWER_SAMPLING` must not be turned off there. Where the sandboxes cannot sample GPU power,
+or a root test's recording is not valid, the root tests report no power and the session ends in PRELUDE
+(`stop_reason` `prelude_baseline_failed`), naming the test. On a new cluster, read a test's round report before
+setting a budget: `power_valid` in the `power` section of its `report.json` is 1 when the round's power can be
+trusted, and `reasons` says why when it is not. A run measured on the app container's own cards
+(`placement.measurement: local`) also checks that this container can sample before the session starts, as `run`
+does, and ends for good (exit code 1) where it cannot.
+
 ### Starting the runner from the cache
 
 Start the runner with the step that `hyperloom.measure.runner.bootstrap.runner_template_step(...)` returns. It needs

@@ -81,6 +81,7 @@ from hyperloom.rounds.benchmark_result import extract_benchmark_measurement
 from hyperloom.launch.session_base import BaseLaunchMismatch, frozen_base
 from hyperloom_multibranch.contracts.gate import ResultUnverified
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
+from hyperloom_multibranch.rulegate.power import round_power_metrics
 from hyperloom_multibranch.toolbox.acceptance import backend_kind
 from hyperloom_multibranch.toolbox.attempts import (
     UNMEASURED_KINDS,
@@ -891,7 +892,8 @@ def _round_measurement(round_dir: Path) -> dict[str, Any] | None:
 
 
 def _round_value(phase: str, round_dir: Path, concurrency: int | None) -> RoundValue | None:
-    """The value of the round that landed in ``round_dir``; ``None`` when its report is missing or invalid."""
+    """The value of the round that landed in ``round_dir``, its metrics the measurement's finite numbers and the two a
+    power budget reads (:func:`round_power_metrics`); ``None`` when its report is missing or invalid."""
     measurement = _round_measurement(round_dir)
     if measurement is None or not measurement.get("valid_measurement"):
         return None
@@ -901,7 +903,7 @@ def _round_value(phase: str, round_dir: Path, concurrency: int | None) -> RoundV
     return RoundValue(
         phase,
         concurrency,
-        _metrics_of(measurement),
+        {**_metrics_of(measurement), **round_power_metrics(measurement)},
         completed_requests=completed if isinstance(completed, int) else None,
         failed_requests=max(0, failed) if failed is not None else None,
     )

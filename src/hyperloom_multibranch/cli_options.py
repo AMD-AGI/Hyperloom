@@ -11,6 +11,7 @@ import logging
 import math
 import os
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import NamedTuple
 
@@ -22,11 +23,13 @@ from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_EP, DEFAULT_ISL, DEFAULT_OSL
 from hyperloom.common.concurrencies import parse_concurrencies
 from hyperloom.launch.context_length import resolve_run_max_model_len
+from hyperloom_multibranch import cli_power_options
 from hyperloom_multibranch.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.enablement.settings import EnablementSettings
 from hyperloom_multibranch.operator_options import OPERATOR_OPTIONS, operator_script
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
+from hyperloom_multibranch.rulegate.power import PowerBudget
 from hyperloom_multibranch.run_defaults import (
     SCRIPTABLE_CONC,
     THIS_MACHINE,
@@ -150,6 +153,9 @@ def _add_run_options(run: argparse.ArgumentParser) -> None:
         help="Beside --resume: move the session's deadline N hours later, on top of the time it was down.",
     )
     _add_workload_options(run)
+    cli_power_options.add_gpu_settings_options(run)
+    cli_power_options.add_node_power_options(run)
+    cli_power_options.add_power_budget_options(run)
     _add_budget_options(run)
     _add_specialist_input_options(run)
     _add_concurrency_options(run)
@@ -158,9 +164,12 @@ def _add_run_options(run: argparse.ArgumentParser) -> None:
 
 
 def _add_enablement_options(enablement: argparse.ArgumentParser) -> None:
-    """The workload and base launch as ``run`` takes them, how long the repair may take and where it is left."""
+    """The workload and base launch as ``run`` takes them, the GPU settings the cards are declared to run at, how long
+    the repair may take and where it is left."""
 
     _add_workload_options(enablement)
+    cli_power_options.add_gpu_settings_options(enablement)
+    cli_power_options.add_node_power_options(enablement)
     _add_max_hours_option(enablement, "the baseline and every round included")
     enablement.add_argument(
         "--out",
@@ -955,30 +964,39 @@ def _asked_workload(
 
 
 def enablement_settings(args: argparse.Namespace) -> EnablementSettings:
-    """The settings of ``enablement``, its workload as :func:`settings_from` makes ``run``'s; raises ValueError naming
-    the invalid options, a workload that launches no server and a TP this machine's cards do not fit among them."""
+    """The settings of ``enablement``, its workload as :func:`settings_from` makes ``run``'s, the GPU settings it
+    declares included, so that its tests' runners hold their cards to them; raises ValueError naming the invalid
+    options, a workload that launches no server and a TP this machine's cards do not fit among them."""
 
     asked = _asked_workload(args, THIS_MACHINE, _enablement_errors)
     _tests_fitting(args, machine_parallel_tests)
-    return EnablementSettings(asked.workload, args.max_hours, args.out, asked.reference_script, asked.inferencex_commit)
+    workload = replace(asked.workload, declared=cli_power_options.declared_hardware(args))
+    return EnablementSettings(workload, args.max_hours, args.out, asked.reference_script, asked.inferencex_commit)
 
 
 def _enablement_errors(args: argparse.Namespace) -> list[str]:
     serves = WorkloadKind(args.workload) is not WorkloadKind.SCRIPTABLE
     refused = [] if serves else ["a scriptable workload launches no server, so there is no launch to enable"]
-    return [*refused, *_max_hours_errors(args.max_hours), *_boot_budget_errors(args.boot_budget_sec)]
+    limits = [*_max_hours_errors(args.max_hours), *_boot_budget_errors(args.boot_budget_sec)]
+    return [*refused, *limits, *cli_power_options.declared_errors(args)]
 
 
 def _run_errors(args: argparse.Namespace) -> list[str]:
     """What is wrong with the options only ``run`` takes: those a scriptable workload, which launches no server,
-    refuses, and the session's limits."""
+    refuses, the session's limits, the GPU settings it declares and its power budget."""
 
     checks = (
         (not args.conc_sweep_concs, "--conc-sweep-concs are a server's; a scriptable workload serves none"),
         (not args.agents, "--autonomous-agent is served the session's server; a scriptable workload launches none"),
     )
     scriptable = WorkloadKind(args.workload) is WorkloadKind.SCRIPTABLE
-    return [*(message for holds, message in checks if scriptable and not holds), *_limit_errors(args)]
+    refused = [message for holds, message in checks if scriptable and not holds]
+    return [
+        *refused,
+        *_limit_errors(args),
+        *cli_power_options.declared_errors(args),
+        *cli_power_options.power_budget_errors(args),
+    ]
 
 
 def settings_from(
@@ -997,6 +1015,11 @@ def settings_from(
     if args.extend_hours is not None:
         raise ValueError("--extend-hours extends the session --resume continues; it is given beside --resume only")
     workload, reference_script, inferencex_commit = _asked_workload(args, machine, _run_errors)
+    workload = replace(
+        workload,
+        declared=cli_power_options.declared_hardware(args),
+        power_budget=PowerBudget(args.max_power_w, args.max_per_gpu_power_w),
+    )
     parallel = _parallel_tests(args, tests_that_fit)
     caps = RosterCaps(args.max_branches, parallel if args.max_k_per_branch is None else args.max_k_per_branch, parallel)
     prompts, agents = args.specialist_prompts or [], args.agents or []

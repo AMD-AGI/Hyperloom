@@ -124,7 +124,7 @@ def build_roofline_snapshot(
     framework: str = "",
 ) -> dict[str, Any]:
     """Materialise one side (baseline or latest) of the comparison; ``workload`` is the trace digest's workload summary
-    (``hyperloom.orchestrator.trace_analysis.hl_trace.digest.workload_summary``), ``None`` without a digest."""
+    (``hyperloom.trace_analysis.hl_trace.digest.workload_summary``), ``None`` without a digest."""
     ceiling = reading.ceiling
     peak, achieved = ceiling.peak_tok_per_sec, reading.achieved_tok_per_sec
     within_raw = within_roofline_pct(peak=peak, achieved=achieved)
