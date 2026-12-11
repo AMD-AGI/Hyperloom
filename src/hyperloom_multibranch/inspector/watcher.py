@@ -10,7 +10,7 @@ Two kinds of data come out of here:
   In replay a decision is released once the virtual clock passes its time, so a backward scrub shrinks the released
   prefix and the client gets a reset.
 * **Views** are recomputed at the clock on every request (run facts, tests with their state and health, the branch
-  graph, the timeline's bars and phase bands, judge calls, badges).
+  graph, the timeline's bars and phase bands, measured rounds, graded gains, LLM spend, judge calls, badges).
   The blackboard behind them is read only by the watcher thread, on each poll: live as it stands, in replay as it stood
   at the clock. A replay seek only moves the clock; until the next poll has read the blackboard at it, a view of the
   past shows no blackboard rather than one later than the clock.
@@ -36,6 +36,7 @@ from hyperloom_multibranch.inspector.session import (
     WRITERS,
     AgentResources,
     BoardView,
+    GradedGain,
     PhaseBand,
     RunSession,
     TestBar,
@@ -320,6 +321,14 @@ class Watcher:
             "held_card_hours": board.held_card_hours if shown else None,
         }
 
+    def _gain(self, board: BoardView | None) -> dict | None:
+        """Each commit's graded gain in the session's metric; ``None`` while the blackboard or the manifest is not
+        shown."""
+        manifest = self.files.manifest
+        if board is None or manifest is None:
+            return None
+        return encode(GradedGain.of(board, manifest.metric))
+
     def run_info(self, clock: float) -> dict:
         return {
             "session_dir": str(self.session_dir),
@@ -362,6 +371,9 @@ class Watcher:
                 "claims": encode(board.claims) if board is not None else None,
                 "graph": self._graph(board),
                 "timeline": self._timeline(board, decisions, clock),
+                "points": encode(board.points) if board is not None else [],
+                "gain": self._gain(board),
+                "usage": encode(board.usage) if board is not None else [],
                 "agent_resources": encode(
                     self.agent_resources.at(clock) if self.clock.replay else self.agent_resources
                 ),

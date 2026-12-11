@@ -6,7 +6,8 @@
 Every path comes from :class:`~hyperloom_multibranch.scheduling.layout.SessionLayout`; the run's facts from
 :func:`~hyperloom_multibranch.scheduling.manifest.read_manifest`; the blackboard from an observer handle on it, which can
 write nothing; the scheduler's decisions and the judge's calls from their JSONL logs, tailed. What the page shows of the
-blackboard is projected onto the small view models here. Nothing here writes into the session directory.
+blackboard is projected onto the small view models here: tests, branches, measured rounds, commits' graded gains and
+LLM spend. Nothing here writes into the session directory.
 """
 
 from __future__ import annotations
@@ -36,8 +37,13 @@ from hyperloom_multibranch.contracts.blackboard.records import (
     Claim,
     CommittedCommit,
     LineageView,
+    LlmUsage,
+    LlmUsageRecord,
     TestRecord,
+    priced_usd,
 )
+from hyperloom_multibranch.contracts.blackboard.vocab import UsageSource
+from hyperloom_multibranch.contracts.llm_prices import TokenCounts
 from hyperloom_multibranch.scheduling.decisions import DecisionKind, stopped_at
 from hyperloom_multibranch.scheduling.layout import SessionLayout
 from hyperloom_multibranch.scheduling.manifest import SessionManifest, read_manifest
@@ -270,6 +276,106 @@ def branch_edges(lineage: LineageView, committed: Sequence[CommittedCommit]) -> 
 
 
 @dataclass(frozen=True)
+class RoundPoint:
+    """One measured round of a test that succeeded: the concurrency it ran at and its report's metrics, under the
+    report's own names (:class:`~hyperloom.contracts.measurement.RoundValue`)."""
+
+    request_id: str
+    branch: str
+    concurrency: int | None
+    metrics: Mapping[str, float]
+
+    @classmethod
+    def all_of(cls, records: Sequence[TestRecord]) -> tuple[RoundPoint, ...]:
+        return tuple(
+            cls(record.request_id, record.request.branch_id, measured.concurrency, dict(measured.metrics))
+            for record in records
+            if record.result is not None and record.result.validity is Validity.SUCCEEDED
+            for measured in record.result.rounds
+            if measured.phase == "measure"
+        )
+
+
+@dataclass(frozen=True)
+class CommitGain:
+    """A commit and the gain over its parent commit, in percent, the gate graded its test with at ``at``."""
+
+    commit_id: str
+    branch: str
+    parent_commit: str
+    request_id: str
+    gain_pct: float
+    merged_into: str | None
+    at: float
+
+    @classmethod
+    def all_of(cls, committed: Sequence[CommittedCommit], records: Sequence[TestRecord]) -> tuple[CommitGain, ...]:
+        judged = {record.request_id: record.judged_at for record in records}
+        gains = []
+        for commit in committed:
+            at = judged[commit.request_id]
+            assert at is not None  # nosec B101 - a commit is recorded by the judgement of its test
+            gains.append(
+                cls(
+                    commit.commit_id,
+                    commit.branch,
+                    commit.parent_commit,
+                    commit.request_id,
+                    commit.gain_pct,
+                    commit.merged_into,
+                    at,
+                )
+            )
+        return tuple(sorted(gains, key=lambda gain: gain.at))
+
+
+@dataclass(frozen=True)
+class GradedGain:
+    """What the gate grades on: the session's metric, the root's baseline in it (``None`` until PRELUDE measured it)
+    and each commit's graded gain."""
+
+    metric: str
+    baseline: float | None
+    commits: tuple[CommitGain, ...]
+
+    @classmethod
+    def of(cls, board: BoardView, metric: str) -> GradedGain:
+        """The manifest's metric is the key the gate writes the baseline under."""
+        baseline = None if board.baseline is None else board.baseline.values[metric]
+        return cls(metric, baseline, board.gains)
+
+
+@dataclass(frozen=True)
+class UsageTotal:
+    """What the LLM of one source spent for one branch (``""`` for the scheduler's own): the tokens of every row, the
+    dollars of the priced ones and how many rows were of a model the price sheet does not list, which add no dollars."""
+
+    branch: str
+    source: UsageSource
+    rows: int
+    unpriced_rows: int
+    cost_usd: float
+    tokens: TokenCounts
+
+    @classmethod
+    def all_of(cls, usage: Sequence[LlmUsageRecord]) -> tuple[UsageTotal, ...]:
+        groups: dict[tuple[str, UsageSource], list[LlmUsage]] = {}
+        for record in usage:
+            groups.setdefault((record.usage.branch, record.usage.source), []).append(record.usage)
+        return tuple(
+            cls(
+                branch,
+                source,
+                len(rows),
+                sum(row.cost_usd is None for row in rows),
+                priced_usd(rows),
+                sum((row.tokens for row in rows), TokenCounts()),
+            )
+            for (branch, source), rows in sorted(groups.items(), key=lambda item: (item[0][0], item[0][1].value))
+        )
+
+
+@dataclass(frozen=True)
 class BoardView:
     """What the page shows of the blackboard as it stood at ``at``. ``claims`` is ``None`` for a view of the past: the
     claim files keep only each claim's current generation. Two views of the same facts are equal whenever they were
@@ -282,6 +388,9 @@ class BoardView:
     edges: tuple[BranchEdge, ...]
     baseline: BaselineRecord | None
     commits: tuple[CommittedCommit, ...]
+    points: tuple[RoundPoint, ...]
+    gains: tuple[CommitGain, ...]
+    usage: tuple[UsageTotal, ...]
     llm_usd: float
     gpu_hours: float
     held_card_hours: float
@@ -306,6 +415,9 @@ class BoardView:
             edges=branch_edges(snapshot.lineage, snapshot.committed),
             baseline=snapshot.baseline,
             commits=snapshot.committed,
+            points=RoundPoint.all_of(snapshot.records),
+            gains=CommitGain.all_of(snapshot.committed, snapshot.records),
+            usage=UsageTotal.all_of(snapshot.llm_usage),
             llm_usd=snapshot.llm_usd,
             gpu_hours=snapshot.gpu_hours,
             held_card_hours=snapshot.held_card_hours,
@@ -506,14 +618,18 @@ __all__ = [
     "BranchEdge",
     "BranchEntry",
     "ClaimEntry",
+    "CommitGain",
     "EdgeKind",
+    "GradedGain",
     "JsonlTail",
     "PhaseBand",
     "RequestState",
+    "RoundPoint",
     "RunSession",
     "TestBar",
     "TestEntry",
     "TestHealth",
+    "UsageTotal",
     "branch_edges",
     "run_ended_at",
 ]
