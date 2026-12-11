@@ -73,15 +73,6 @@ def _validate_id_component(value: str, *, field: str) -> str:
     return v
 
 
-VARIANT_SLUG_MAX_CHARS: int = 60
-
-
-def variant_slug(name: str) -> str:
-    """The part of a grid variant's slot directory name that comes from the variant's *name*: every character but a
-    letter, digit, ``-``, ``_`` or ``.`` replaced by ``_``, cut to :data:`VARIANT_SLUG_MAX_CHARS`."""
-    return "".join(c if c.isalnum() or c in "-_." else "_" for c in name)[:VARIANT_SLUG_MAX_CHARS]
-
-
 def runs_root(session_dir: Path) -> Path:
     """Compute ``<sd>/runs/``, the parent of all per-action subtrees."""
     return Path(session_dir) / "runs"

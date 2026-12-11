@@ -41,7 +41,7 @@ from hyperloom.common.perf_metric import (
 )
 from hyperloom_common.timeutil import now_iso
 from hyperloom.inference_optimizer.grading import resolved_grading
-from hyperloom.inference_optimizer.session.session_paths import runs_dir, variant_slug
+from hyperloom.inference_optimizer.session.session_paths import runs_dir
 from ...state.explore_ledger import land_verdict, ledger_view
 from hyperloom.rounds.failure_evidence import (
     FAILURE_STAGE_DECISION,
@@ -67,7 +67,7 @@ from ._proposal_identity import (
 from .explore_prefilter.dead_changes import KNOWN_DEAD_CHANGE, carried_dead_change, dead_changes
 from .explore_prefilter.measured_variants import GAIN_BELOW_THRESHOLD, MeasuredOn, measured_verdict, stack_of_measured
 from hyperloom.rounds.grid.grid_base import DEFAULT_KEEP_THRESHOLD_PCT, TS_FAILED, TS_SKIPPED_DEDUP
-from hyperloom.rounds.grid.grid_base import variant_config_of
+from hyperloom.rounds.grid.grid_base import safe, variant_config_of
 from hyperloom.rounds.grid.grid_base import apply_base_env
 from hyperloom.rounds.workload.agentx_checkpoint import round_checkpoint
 from hyperloom.rounds.subprocess_kill import AGENTX_EARLY_STOP_ERROR_CLASS
@@ -304,7 +304,7 @@ class _ExploreRound:
                 if self.run_stop is not None:
                     break
                 continue
-            slot = self.output_root / f"v{idx:02d}_{variant_slug(gv.name)}"
+            slot = self.output_root / f"v{idx:02d}_{safe(gv.name)}"
             slot.mkdir(parents=True, exist_ok=True)
             run_gv = staged_variant(gv, self.envs, self.unset_envs)
             with contextlib.ExitStack() as server:
