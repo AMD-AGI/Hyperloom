@@ -136,7 +136,6 @@ from hyperloom_multibranch.scheduling.local_peers import (
     _agent_spec,
     _export_workload,
     _lease_area,
-    _specialist_role,
     specialist_readable,
 )
 from hyperloom_multibranch.scheduling.peers import (
@@ -490,14 +489,14 @@ def test_the_agents_are_handed_the_trace_window_an_agentx_test_replays_and_an_in
 
 
 def test_the_specialists_are_told_an_agentx_workload_and_no_sequence_lengths() -> None:
-    assert _specialist_role(WORKLOAD) == "Llama-3-8B on sglang, bf16, TP 2, ISL 1024, OSL 512, concurrency 16, mi355x"
-    assert _specialist_role(AGENTX) == (
+    assert WORKLOAD.in_words == "Llama-3-8B on sglang, bf16, TP 2, ISL 1024, OSL 512, concurrency 16, mi355x"
+    assert AGENTX.in_words == (
         "Llama-3-8B on sglang, bf16, TP 2, AgentX trace replay graded on P50 interactivity (e2e_norm_intvty_p50), "
         "concurrency 16, mi355x"
     )
-    assert "graded on total token throughput (total_token_throughput)," in _specialist_role(TOTAL_AGENTX)
-    assert "the operator's own server-less script graded on its reported throughput" in _specialist_role(CUSTOM)
-    assert "images per second" in _specialist_role(XDIT) and "image" not in _specialist_role(CUSTOM)
+    assert "graded on total token throughput (total_token_throughput)," in TOTAL_AGENTX.in_words
+    assert "the operator's own server-less script graded on its reported throughput" in CUSTOM.in_words
+    assert "images per second" in XDIT.in_words and "image" not in CUSTOM.in_words
 
 
 def test_a_workload_s_latency_budget_is_its_scriptable_shape_s_and_none_elsewhere() -> None:
@@ -2078,7 +2077,7 @@ async def test_an_agentx_session_s_specialists_are_told_its_objective(
 
     objective = AgentXObjective.TOTAL_TOKEN_THROUGHPUT
     assert setup.role == role_prompt(
-        RoleWorkload(_specialist_role(TOTAL_AGENTX), WorkloadKind.AGENTX, objective),
+        RoleWorkload(TOTAL_AGENTX.in_words, WorkloadKind.AGENTX, objective),
         references={},
         server=RoleServer(BASE),
     )
@@ -2092,7 +2091,7 @@ async def test_the_specialists_of_a_session_under_a_power_budget_are_told_it(
     setup = _specialist_setup(tmp_path, monkeypatch, replace(WORKLOAD, power_budget=budget))
 
     assert setup.role == role_prompt(
-        RoleWorkload(_specialist_role(WORKLOAD), power_budget=budget), references={}, server=RoleServer(BASE)
+        RoleWorkload(WORKLOAD.in_words, power_budget=budget), references={}, server=RoleServer(BASE)
     )
     assert "at most 2800 W for its serving GPUs together and at most 750 W for each of them" in setup.role
 
@@ -2212,10 +2211,10 @@ async def test_the_specialists_are_told_of_and_give_back_the_dev_sandboxes_the_s
 
     without, lending = built
     assert (without.dev_leases, lending.dev_leases) == (None, leases)
-    assert without.role == role_prompt(RoleWorkload(_specialist_role(WORKLOAD)), references={}, server=RoleServer(BASE))
+    assert without.role == role_prompt(RoleWorkload(WORKLOAD.in_words), references={}, server=RoleServer(BASE))
     assert (
         lending.role
-        == role_prompt(RoleWorkload(_specialist_role(WORKLOAD)), references={}, server=RoleServer(BASE), dev_leases=1)
+        == role_prompt(RoleWorkload(WORKLOAD.in_words), references={}, server=RoleServer(BASE), dev_leases=1)
         != without.role
     )
     # A hosted lease's sandbox roots in the branch's directory: the branch's specialist is shown that area alone.
@@ -2491,7 +2490,7 @@ def test_a_session_on_a_host_that_builds_native_code_lays_out_the_native_tree_an
     assert laid["without"] == ["python/sglang/__init__.py"]
     with_native, without = roles[0], roles[-1]
     assert "python/sglang/kernels/aot" in with_native and "pending_build" in with_native
-    assert without == role_prompt(RoleWorkload(_specialist_role(WORKLOAD)), references={}, server=RoleServer(BASE))
+    assert without == role_prompt(RoleWorkload(WORKLOAD.in_words), references={}, server=RoleServer(BASE))
 
 
 def base_build(root: Path, *, code: int = 0) -> dict[str, str]:

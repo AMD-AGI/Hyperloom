@@ -94,6 +94,7 @@ if TYPE_CHECKING:
     from hyperloom.rounds.spec_decode_golden import GoldenLookup
     from hyperloom_multibranch.specialist.agent_onboarding import AgentSpec
     from hyperloom_multibranch.specialist.gate_client import GateClient
+    from hyperloom_multibranch.specialist.prompts import RoleWorkload
     from pathlib import Path
 
     from hyperloom.hosted.mcp_server import McpServer
@@ -518,7 +519,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     register_blocked_tools(mcp, blocked=BlockedCandidates(gate_blackboard, gate), home=asyncio.get_running_loop())
     register_fix_tools(mcp, attachments=toolbox)
     runner = ReproRunner(toolbox, gate_blackboard, toolbox)
-    fixes = FixChecking(runner, setup.critic, setup.blobs, _specialist_role(workload))
+    fixes = FixChecking(runner, setup.critic, setup.blobs, workload.in_words)
     judging = Judging(gate, toolbox, rule, setup.blobs, fixes)
     runtime = SpecialistRuntime(runtime_blackboard, judging, built.factory, pacing=_RUNTIME_PACING)
     mcp.start()
@@ -818,22 +819,17 @@ def require_framework_package(framework: str) -> None:
         )
 
 
-def _specialist_role(workload: Workload) -> str:
-    """The workload as the specialists' role prompt names it."""
+def _role_workload(workload: Workload) -> RoleWorkload:
+    """What the specialists' role is written from for a session of ``workload``."""
+    from hyperloom_multibranch.specialist.prompts import RoleWorkload
 
-    shape = workload.inferencex
-    requests = (
-        f"AgentX trace replay graded on {workload.agentx_objective.title} ({workload.metric})"
-        if shape is None
-        else f"ISL {shape.isl}, OSL {shape.osl}"
-    )
-    if workload.operator is not None:
-        requests = f"the operator's own server-less script graded on its reported throughput ({workload.metric})"
-    elif workload.scriptable is not None:
-        requests = f"a server-less script graded on images per second ({workload.metric}) and image quality"
-    return (
-        f"{workload.model_basename} on {workload.framework}, {workload.precision}, TP {workload.tp}, "
-        f"{requests}, concurrency {workload.conc}, {workload.gpu_type}"
+    return RoleWorkload(
+        workload.in_words,
+        workload.kind,
+        workload.agentx_objective if workload.agentx else None,
+        workload.latency_budget_ms,
+        workload.operator is not None,
+        workload.power_budget,
     )
 
 
@@ -877,17 +873,15 @@ def model_backed_sessions(command: AgentCommand) -> SpecialistSessions:
         from hyperloom_multibranch.specialist.agent_sessions import AgentSessions, with_agents
         from hyperloom_multibranch.specialist.component_agent import served_on
         from hyperloom_multibranch.specialist.model_sessions import model_sessions
-        from hyperloom_multibranch.specialist.prompts import RoleServer, RoleWorkload, role_prompt
+        from hyperloom_multibranch.specialist.prompts import RoleServer, role_prompt
         from hyperloom_multibranch.specialist.worktree import SourceBase, with_optional_aiter
 
         layout, workload = wiring.setup.layout, wiring.setup.workload
         profiled = torch_profiled(workload.framework)
-        objective = workload.agentx_objective if workload.agentx else None
-        named, own = _specialist_role(workload), workload.operator is not None
         agent = AgentSetup(
             command=command,
             role=role_prompt(
-                RoleWorkload(named, workload.kind, objective, workload.latency_budget_ms, own, workload.power_budget),
+                _role_workload(workload),
                 references=wiring.setup.references,
                 server=RoleServer(wiring.base, (workload.framework,), layout.toolbox, profiled),
                 dev_leases=wiring.dev_leases.limits.cap if wiring.dev_leases else 0,
