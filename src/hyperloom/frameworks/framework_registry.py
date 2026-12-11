@@ -209,12 +209,6 @@ def source_root(framework: str) -> str | None:
     return _registered_spec(framework).source_root
 
 
-def loads_model_file(framework: str | None) -> bool:
-    """Return whether ``framework`` loads a model file itself (llama.cpp's GGUF) rather than a checkpoint an HF loader
-    reads."""
-    return _facts(_spec_or_default(framework)).model_file is not None
-
-
 def reads_hf_checkpoint(framework: str | None) -> bool:
     """Return whether ``framework``'s server reads its checkpoint through an HF loader, so the loader's flags (such as
     ``--trust-remote-code``) apply: not when it loads a model file itself (llama.cpp's GGUF) or a model card (a Loom
