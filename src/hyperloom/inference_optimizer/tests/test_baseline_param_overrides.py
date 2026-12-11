@@ -9,7 +9,6 @@ import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
 
 import pytest
 import yaml
@@ -24,13 +23,6 @@ from hyperloom.rounds.workload.workload_envs import (
     WorkloadShape,
 )
 from inference_suite import ClientPass, ClientTarget, ClientTool, client_argv
-
-
-_CLI_STUB = SimpleNamespace(
-    load_model_max_position_embeddings=lambda _model: 32768,
-    model_has_dual_chunk_attention=lambda _model: False,
-    model_moe_runner_requires_aiter=lambda _model: False,
-)
 
 
 # Sanitization
@@ -157,13 +149,12 @@ def test_kimi_materialize_enables_remote_client_trust(tmp_path):
     out = tmp_path / "out"
     out.mkdir()
 
-    with patch.dict("sys.modules", {"hyperloom.inference_optimizer.cli.model_gate": _CLI_STUB}):
-        materialized = materialize_config_with_envs(
-            base,
-            out,
-            target=BenchmarkTarget(model_path="/path/models/moonshotai-Kimi-K2.6", gpu_type="mi300x"),
-            options=MaterializeOptions(shape=WorkloadShape()),
-        )
+    materialized = materialize_config_with_envs(
+        base,
+        out,
+        target=BenchmarkTarget(model_path="/path/models/moonshotai-Kimi-K2.6", gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
     envs = yaml.safe_load(materialized.read_text())["benchmark"]["envs"]
 
     assert envs["SGLANG_ROCM_FUSED_DECODE_MLA"] == "0"
@@ -189,13 +180,12 @@ def test_custom_tokenizer_auto_map_enables_client_and_server_trust(tmp_path):
     out = tmp_path / "out"
     out.mkdir()
 
-    with patch.dict("sys.modules", {"hyperloom.inference_optimizer.cli.model_gate": _CLI_STUB}):
-        materialized = materialize_config_with_envs(
-            base,
-            out,
-            target=BenchmarkTarget(model_path=str(model), gpu_type="mi300x"),
-            options=MaterializeOptions(shape=WorkloadShape()),
-        )
+    materialized = materialize_config_with_envs(
+        base,
+        out,
+        target=BenchmarkTarget(model_path=str(model), gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
     envs = yaml.safe_load(materialized.read_text())["benchmark"]["envs"]
 
     assert envs["BENCH_TRUST_REMOTE_CODE"] == "1"
@@ -214,13 +204,12 @@ def test_qwen36_materialize_enables_client_and_server_trust(tmp_path):
     out = tmp_path / "out"
     out.mkdir()
 
-    with patch.dict("sys.modules", {"hyperloom.inference_optimizer.cli.model_gate": _CLI_STUB}):
-        materialized = materialize_config_with_envs(
-            base,
-            out,
-            target=BenchmarkTarget(model_path="/path/models/Qwen-Qwen3.6-35B-A3B", gpu_type="mi300x"),
-            options=MaterializeOptions(shape=WorkloadShape()),
-        )
+    materialized = materialize_config_with_envs(
+        base,
+        out,
+        target=BenchmarkTarget(model_path="/path/models/Qwen-Qwen3.6-35B-A3B", gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
     envs = yaml.safe_load(materialized.read_text())["benchmark"]["envs"]
 
     assert envs["BENCH_TRUST_REMOTE_CODE"] == "1"
@@ -439,14 +428,13 @@ def _materialize_custom_tokenizer_model(tmp_path, monkeypatch, server_args: str,
     out = tmp_path / "out"
     out.mkdir()
 
-    with patch.dict("sys.modules", {"hyperloom.inference_optimizer.cli.model_gate": _CLI_STUB}):
-        return materialize_config_with_envs(
-            base,
-            out,
-            launch=LaunchLayer(**launch),
-            target=BenchmarkTarget(model_path=str(model), gpu_type="mi300x"),
-            options=MaterializeOptions(shape=WorkloadShape()),
-        )
+    return materialize_config_with_envs(
+        base,
+        out,
+        launch=LaunchLayer(**launch),
+        target=BenchmarkTarget(model_path=str(model), gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
 
 
 @pytest.mark.parametrize("opt_out", ["--no-trust-remote-code", "--no-trust_remote_code", "--no_trust_remote_code"])

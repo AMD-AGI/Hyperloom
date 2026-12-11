@@ -1,4 +1,4 @@
-.claude/skills/review-pr/references/tiers.md 9
+.claude/skills/review-pr/references/tiers.md 8
 .claude/skills/review-pr/rules.md 31
 .github/CODEOWNERS 40
 .github/pre-release/run-leg.sh 1
@@ -19,9 +19,8 @@ docs/reference/kernel-execution-path.md 9
 docs/reference/operations.md 1
 docs/reference/operator-scripts.md 1
 docs/reference/session-breakdown.md 18
-pyproject.toml 31
+pyproject.toml 25
 scripts/check_cli_references.py 2
-src/hyperloom/cli.py 3
 src/hyperloom/common/outside_facts/packs/default.yaml 2
 src/hyperloom/common/workload_defaults.py 1
 src/hyperloom/host_setup/assets/install.sh 7
@@ -37,14 +36,14 @@ src/hyperloom_multibranch/blackboard/knowledge/warm_start.py 4
 src/hyperloom_multibranch/blackboard/rsi/decisions.py 1
 src/hyperloom_multibranch/blackboard/rsi/similarity.py 1
 src/hyperloom_multibranch/cli.py 1
-src/hyperloom_multibranch/scheduling/budget.py 4
+src/hyperloom_multibranch/scheduling/budget.py 3
 src/hyperloom_multibranch/scheduling/experience_kb.py 3
 src/hyperloom_multibranch/scheduling/exports.py 3
 src/hyperloom_multibranch/scheduling/launch_isolation.py 2
 src/hyperloom_multibranch/scheduling/llm.py 1
 src/hyperloom_multibranch/scheduling/local_peers.py 5
 src/hyperloom_multibranch/scheduling/prelude.py 1
-src/hyperloom_multibranch/scheduling/prelude_reader.py 3
+src/hyperloom_multibranch/scheduling/prelude_reader.py 1
 src/hyperloom_multibranch/scheduling/session_environment.py 1
 src/hyperloom_multibranch/scheduling/session_types.py 1
 src/hyperloom_multibranch/scheduling/specialist_reach.py 2

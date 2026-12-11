@@ -7,7 +7,6 @@ import asyncio
 import http.client
 import json
 import logging
-import sys
 from types import SimpleNamespace
 
 from hyperloom.inference_optimizer.experience_kb_service import mapping_schema_ref
@@ -575,45 +574,3 @@ def test_a_grid_keeps_only_citations_of_experiences_its_tick_showed() -> None:
     later = _grid_citing(shown)
     _stamp_kb_exposure(router, later, source="orchestration")
     assert later["params"]["grid"][0]["experience_citations"] == []
-
-
-def test_state_reader_prints_each_consumers_latest_injection(tmp_path, monkeypatch, capsys) -> None:
-    from hyperloom.inference_optimizer.tools import read_optimizer_state
-
-    state = SharedState(tick=5, phase="FRAMEWORK_AGENT")
-    state.record_experience_kb_injection(
-        KbInjection(
-            consumer="orchestration",
-            read_id="read-5",
-            experience_ids=[_FIRST, _SECOND],
-            experiences=[
-                {"experience_id": _SECOND, "decision": "revert", "change_summary": "compile", "source_run_id": "run-a"},
-                {"experience_id": _FIRST, "decision": "keep", "change_summary": "chunk-8192", "source_run_id": "run-a"},
-            ],
-            prompt_block=f"Experience {_FIRST}\n...\nExperience {_SECOND}\n...",
-        )
-    )
-    state.record_experience_kb_injection(
-        KbInjection(
-            consumer="specialist",
-            domain="kernel_switch_specialist",
-            gap_canonical_id="gap.x",
-            read_id="read-6",
-            experience_ids=[_SECOND],
-            experiences=[{"experience_id": _SECOND, "decision": "revert", "change_summary": "compile"}],
-            prompt_block=f"Experience {_SECOND}\n...",
-        )
-    )
-    state.save(tmp_path)
-    monkeypatch.setattr(sys, "argv", ["read_optimizer_state.py", str(tmp_path)])
-
-    assert read_optimizer_state.main() == 0
-
-    lines = capsys.readouterr().out.splitlines()
-    orchestration = next(index for index, line in enumerate(lines) if line.startswith("experience_kb_injection[orch"))
-    assert "latest tick=5 read_id=read-5" in lines[orchestration]
-    assert lines[orchestration + 1].startswith(f"  {_FIRST}: decision=keep change='chunk-8192'")
-    assert lines[orchestration + 2].startswith(f"  {_SECOND}: decision=revert change='compile'")
-    specialist = next(index for index, line in enumerate(lines) if line.startswith("experience_kb_injection[spec"))
-    assert "read_id=read-6 domain=kernel_switch_specialist gap=gap.x" in lines[specialist]
-    assert lines[specialist + 1].startswith(f"  {_SECOND}: decision=revert change='compile'")

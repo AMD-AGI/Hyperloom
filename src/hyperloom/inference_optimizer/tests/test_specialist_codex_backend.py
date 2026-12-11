@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 import stat
 import subprocess
@@ -583,25 +582,6 @@ async def test_unconfigured_codex_gateway_fails_the_task(
     )
     assert result.done_payload is None
     assert "not configured" in result.error
-
-
-def test_cli_refuses_to_boot_an_openai_only_run_without_a_codex_runtime(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The CLI has no usable fallback in this shape, so it must not start."""
-    from hyperloom.inference_optimizer.cli import executors
-
-    _pin_provider_env(monkeypatch, _OPENAI_ONLY_ENV)
-    monkeypatch.setattr(agent_cli, "resolve_codex_executable", lambda explicit="": "")
-    args = argparse.Namespace(
-        claude_model="claude-opus-5",
-        codex_model="gpt-5.5",
-        specialist_model="",
-        specialist_mcp_config="",
-    )
-    with pytest.raises(RuntimeError, match="codex"):
-        executors._build_specialist_executor(args, session_dir=tmp_path, knowledge_plane=None)
 
 
 # Codex JSONL parsers
@@ -1291,85 +1271,6 @@ async def test_codex_structured_failure_is_propagated_and_redacted(
     assert "provider rejected" in result.error
     assert raw_secret not in result.error
     assert "[REDACTED]" in result.error
-
-
-def _specialist_args(**overrides: Any) -> argparse.Namespace:
-    values = {
-        "claude_model": "claude-selected-model",
-        "codex_model": "gpt-selected-model",
-        "specialist_model": None,
-        "specialist_mcp_config": None,
-    }
-    values.update(overrides)
-    return argparse.Namespace(**values)
-
-
-def _runner_from_executor(executor: Any) -> Any:
-    """Recover the SpecialistRunner captured by the CLI adapter closure."""
-    from hyperloom.orchestrator.specialists.runner import SpecialistRunner
-
-    for cell in executor.__closure__ or ():
-        if isinstance(cell.cell_contents, SpecialistRunner):
-            return cell.cell_contents
-    raise AssertionError("specialist executor did not capture a SpecialistRunner")
-
-
-@pytest.mark.parametrize(
-    ("shape", "expected_backend", "expected_model"),
-    [
-        (_OPENAI_ONLY_ENV, AGENT_BACKEND_CODEX, "gpt-selected-model"),
-        (_ANTHROPIC_ONLY_ENV, AGENT_BACKEND_CLAUDE, "claude-selected-model"),
-    ],
-)
-def test_selected_backend_uses_its_own_model_without_specialist_override(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    shape: dict[str, str],
-    expected_backend: str,
-    expected_model: str,
-) -> None:
-    """Codex must not inherit a preflight-mutated Claude model."""
-    import shutil
-
-    from hyperloom.inference_optimizer.cli import executors
-
-    _pin_provider_env(monkeypatch, shape)
-    monkeypatch.setattr(sp, "resolve_codex_executable", lambda explicit="": "/usr/bin/codex")
-    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
-    runner = _runner_from_executor(
-        executors._build_specialist_executor(
-            _specialist_args(),
-            session_dir=tmp_path,
-            knowledge_plane=None,
-        )
-    )
-
-    assert runner.subprocess_config.agent_backend == expected_backend
-    assert runner.subprocess_config.model == expected_model
-
-
-@pytest.mark.parametrize("shape", [_OPENAI_ONLY_ENV, _ANTHROPIC_ONLY_ENV])
-def test_explicit_specialist_model_overrides_the_selected_backend_model(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    shape: dict[str, str],
-) -> None:
-    """The generic override remains authoritative for either selected backend."""
-    import shutil
-
-    from hyperloom.inference_optimizer.cli import executors
-
-    _pin_provider_env(monkeypatch, shape)
-    monkeypatch.setattr(sp, "resolve_codex_executable", lambda explicit="": "/usr/bin/codex")
-    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
-    runner = _runner_from_executor(
-        executors._build_specialist_executor(
-            _specialist_args(specialist_model="specialist-override"),
-            session_dir=tmp_path,
-            knowledge_plane=None,
-        )
-    )
-    assert runner.subprocess_config.model == "specialist-override"
 
 
 def _write_mcp_config(tmp_path: Path, servers: dict[str, Any]) -> str:

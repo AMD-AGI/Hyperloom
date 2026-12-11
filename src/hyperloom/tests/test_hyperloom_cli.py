@@ -37,16 +37,8 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[str]]]:
     [
         (["setup", "--check-only"], ("hyperloom.host_setup.setup", ["--check-only"])),
         (["check", "/models/x"], ("hyperloom.host_setup.check", ["/models/x"])),
-        (["optimize", "--model", "m"], ("hyperloom.inference_optimizer.cli", ["optimize", "--model", "m"])),
-        (["recover", "--session-dir", "s"], ("hyperloom.inference_optimizer.cli", ["recover", "--session-dir", "s"])),
         (["quantize", "--workspace", "w"], ("hyperloom.agents.quantization.cli", ["--workspace", "w"])),
         (["hosted", "run"], ("hyperloom.hosted.entry", ["run"])),
-        (
-            ["session", "breakdown", "--session-dir", "s"],
-            ("hyperloom.inference_optimizer.tools.dump_session_breakdown", ["--session-dir", "s"]),
-        ),
-        (["session", "events", "s"], ("hyperloom.inference_optimizer.tools.event_counts", ["s"])),
-        (["session", "state", "s"], ("hyperloom.inference_optimizer.tools.read_optimizer_state", ["s"])),
     ],
 )
 def test_forwards_remaining_argv(
@@ -56,7 +48,18 @@ def test_forwards_remaining_argv(
     assert calls == [expected]
 
 
-@pytest.mark.parametrize("argv", [[], ["--check-only"], ["nope"], ["session"], ["session", "nope"]])
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [],
+        ["--check-only"],
+        ["nope"],
+        ["optimize", "--model", "m"],
+        ["recover", "--session-dir", "s"],
+        ["session"],
+        ["session", "events", "s"],
+    ],
+)
 def test_unknown_or_missing_subcommand_prints_usage(
     calls: list[tuple[str, list[str]]], argv: list[str], capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -67,11 +70,8 @@ def test_unknown_or_missing_subcommand_prints_usage(
 
 def test_help_lists_commands(calls: list[tuple[str, list[str]]], capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["--help"]) == 0
-    out = capsys.readouterr().out
-    for (
-        name
-    ) in "setup check optimize run final-only review enablement recover conc-sweep quantize session hosted".split():
-        assert f"  {name}" in out
+    listed = {line.split()[0] for line in capsys.readouterr().out.splitlines() if line.startswith("  ")}
+    assert listed == set("setup check run final-only review enablement conc-sweep quantize hosted".split())
 
 
 @pytest.fixture
@@ -129,18 +129,3 @@ def test_python_dash_m_hyperloom_runs_the_dispatcher() -> None:
     )
     assert proc.returncode == 0
     assert proc.stdout.startswith("usage: hyperloom <command>")
-
-
-def test_inference_optimizer_cli_package_is_not_runnable_with_dash_m() -> None:
-    src = Path(cli.__file__).resolve().parents[1]
-    cli_pkg = src / "hyperloom" / "inference_optimizer" / "cli"
-    assert not (cli_pkg / "__main__.py").is_file()
-    proc = subprocess.run(
-        [sys.executable, "-m", "hyperloom.inference_optimizer.cli", "--help"],
-        capture_output=True,
-        text=True,
-        env={**os.environ, "PYTHONPATH": str(src)},
-        check=False,
-    )
-    assert proc.returncode != 0
-    assert "__main__" in proc.stderr.lower()

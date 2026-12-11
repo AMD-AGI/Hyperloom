@@ -201,7 +201,6 @@ MAIN_FLOW_RUNTIME = (
     "hyperloom.orchestrator.specialists.subprocess_",
     "hyperloom.orchestrator.specialists.runner",
     "hyperloom.orchestrator.kernel.patch_conflict_merge",
-    "hyperloom.inference_optimizer.cli",
 )
 #: The round library is main-flow runtime too, but for the modules that say how a round is stopped and why and the
 #: server-log readers a specialist prompt takes its rule names from; none of them holds process state.

@@ -303,34 +303,6 @@ def test_prompt_snapshot_path_is_phase_suffixed(tmp_path):
     )
 
 
-def test_boot_snapshot_records_the_phase_it_was_scoped_to(tmp_path):
-    """The boot prompt is already phase-scoped, so it needs its own suffixed copy."""
-    from hyperloom.inference_optimizer.cli.bootstrap import _snapshot_system_prompts
-
-    _snapshot_system_prompts(
-        tmp_path,
-        prompts={"orchestration": "BOOT PROMPT"},
-        orchestration_phase="PRELUDE",
-        macro_cycle=0,
-    )
-
-    agents = tmp_path / "agents"
-    assert (agents / "orchestration" / "system_prompt.c0.snapshot.md").read_text(encoding="utf-8") == "BOOT PROMPT"
-    assert (agents / "orchestration" / "system_prompt.c0.PRELUDE.snapshot.md").read_text(
-        encoding="utf-8",
-    ) == "BOOT PROMPT"
-
-
-def test_boot_snapshot_without_a_phase_keeps_the_legacy_layout(tmp_path):
-    from hyperloom.inference_optimizer.cli.bootstrap import _snapshot_system_prompts
-
-    _snapshot_system_prompts(tmp_path, prompts={"orchestration": "BOOT"}, macro_cycle=0)
-
-    orch = tmp_path / "agents" / "orchestration"
-    assert (orch / "system_prompt.c0.snapshot.md").read_text(encoding="utf-8") == "BOOT"
-    assert list(orch.glob("system_prompt.c0.*.snapshot.md")) == []
-
-
 # Reloop feasibility must reach the phases where the defer/advance call is made.
 
 

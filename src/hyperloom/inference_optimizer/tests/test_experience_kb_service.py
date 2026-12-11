@@ -14,7 +14,7 @@ from typing import Any, cast
 import pytest
 
 import hyperloom
-from hyperloom.inference_optimizer import cli, experience_collect, experience_kb_service
+from hyperloom.inference_optimizer import experience_kb_service
 from hyperloom_kb import (
     ExperienceDeclaration,
     LocalService,
@@ -178,45 +178,6 @@ def test_ensure_without_restart_leaves_a_stale_service_serving_and_says_so(monke
     assert asked == [False]
     assert "Experience KB service already running at http://127.0.0.1:8787: 14 Experiences" in captured.out
     assert "left serving with other settings: it was started with other settings" in captured.err
-
-
-def test_a_launch_continues_when_the_service_cannot_serve(monkeypatch, caplog) -> None:
-    validated: list[bool] = []
-
-    def refuse() -> Any:
-        raise LocalServiceError("Experience service exited with status 1")
-
-    monkeypatch.setattr(experience_kb_service, "ensure_service", refuse)
-    monkeypatch.setattr(experience_collect, "validate_config", lambda: validated.append(True))
-
-    with caplog.at_level(logging.WARNING):
-        cli._start_experience_kb()
-
-    assert validated == [True]
-    assert "Experience writes are spooled" in caplog.text
-
-
-def test_a_launch_continues_when_the_workspace_names_a_service_without_its_token(monkeypatch, caplog) -> None:
-    monkeypatch.setenv("HYPERLOOM_KB_URL", f"http://127.0.0.1:{_free_port()}")
-    monkeypatch.delenv("HYPERLOOM_KB_TOKEN", raising=False)
-
-    with caplog.at_level(logging.WARNING):
-        cli._start_experience_kb()
-
-    assert "HYPERLOOM_KB_TOKEN must be configured" in caplog.text
-    assert "the run continues without them" in caplog.text
-
-
-def test_a_launch_continues_when_the_packaged_mapping_cannot_load(monkeypatch, caplog) -> None:
-    monkeypatch.setenv("HYPERLOOM_KB_URL", f"http://127.0.0.1:{_free_port()}")
-    monkeypatch.setenv("HYPERLOOM_KB_TOKEN", "local-token")
-    monkeypatch.setattr(experience_kb_service, "ensure_service", lambda: None)
-    monkeypatch.setattr(experience_collect, "MAPPING", "no-such-mapping")
-
-    with caplog.at_level(logging.WARNING):
-        cli._start_experience_kb()
-
-    assert "the run continues without them" in caplog.text
 
 
 def _set_up_workspace(monkeypatch: pytest.MonkeyPatch, workspace: Path) -> None:

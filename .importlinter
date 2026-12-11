@@ -10,9 +10,9 @@
 #     pip install "import-linter==2.15"
 #     PYTHONPATH=src lint-imports --no-cache
 #
-# Three contracts carry a baseline of existing violations as exact
-# `importer -> imported` lines under ignore_imports (hl-top-layers, acyclic
-# and optimizer-not-imported). Each sets unmatched_ignore_imports_alerting =
+# Two contracts carry a baseline of existing violations as exact
+# `importer -> imported` lines under ignore_imports (acyclic and
+# optimizer-not-imported). Each sets unmatched_ignore_imports_alerting =
 # error: an import that is removed must also be deleted from its list here, or
 # the check fails with "No matches for ignored import".
 # Never add a line to a baseline to get a new import through; fix the
@@ -50,53 +50,9 @@ layers =
     hyperloom.launch
     hyperloom.frameworks | hyperloom.model_facts
     hyperloom.common
-# Baseline: hyperloom.inference_optimizer.cli is an entry point that lives
-# inside the inference_optimizer layer, so its imports of orchestrator/agents
-# point upward. These are its exact current upward imports; the list may only
-# shrink (moving inference_optimizer.cli up to an entry package removes it).
 ignore_imports =
     hyperloom.**.tests.** -> **
     kernelforge.tests.** -> **
-    hyperloom.inference_optimizer.cli -> hyperloom.rounds.aiter_jit
-    hyperloom.inference_optimizer.cli -> hyperloom.rounds.subprocess_kill
-    hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.collaborator
-    hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.loop.coordinator
-    hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.phases.machine_state
-    hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.prompts.prompt_builder
-    hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.state.objective
-    hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.state.shared_state
-    hyperloom.inference_optimizer.cli.backends -> hyperloom.orchestrator.roles
-    hyperloom.inference_optimizer.cli.bootstrap -> hyperloom.orchestrator.actions.executors.report
-    hyperloom.inference_optimizer.cli.bootstrap -> hyperloom.orchestrator.phases.machine_state
-    hyperloom.inference_optimizer.cli.bootstrap -> hyperloom.orchestrator.policy.gate
-    hyperloom.inference_optimizer.cli.bootstrap -> hyperloom.orchestrator.prompts
-    hyperloom.inference_optimizer.cli.bootstrap -> hyperloom.orchestrator.state.shared_state
-    hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.actions.executors
-    hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.actions.executors.integrate_patch
-    hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.actions.executors.profile
-    hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.actions.executors.roofline
-    hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.actions.executors.targeted_build_executor
-    hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.specialists.mcp_config
-    hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.specialists.runner
-    hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.specialists.subprocess_
-    hyperloom.inference_optimizer.cli.kb -> hyperloom.orchestrator.knowledge.knowledge_plane
-    hyperloom.inference_optimizer.cli.kb -> hyperloom.orchestrator.knowledge.recipe_kb
-    hyperloom.inference_optimizer.cli.kb -> hyperloom.orchestrator.knowledge.recipe_kb_t0
-    hyperloom.inference_optimizer.cli.kb -> hyperloom.orchestrator.knowledge.remote_recipe
-    hyperloom.inference_optimizer.cli.kb -> hyperloom.orchestrator.state.shared_state
-    hyperloom.inference_optimizer.cli.model_gate -> hyperloom.orchestrator.actions.executors.report
-    hyperloom.inference_optimizer.cli.model_gate -> hyperloom.orchestrator.state.shared_state
-    hyperloom.inference_optimizer.cli.parser -> hyperloom.orchestrator.phases.quantization_schemes
-    hyperloom.inference_optimizer.cli.parser -> hyperloom.orchestrator.policy.gate
-    hyperloom.inference_optimizer.cli.preflight -> hyperloom.rounds.aiter_jit
-    hyperloom.inference_optimizer.cli.preflight -> hyperloom.rounds.benchmark_interpreter
-    hyperloom.inference_optimizer.cli.preflight -> hyperloom.rounds.subprocess_kill
-    hyperloom.inference_optimizer.cli.quantization -> hyperloom.orchestrator.phases.quantization_request_handlers
-    hyperloom.inference_optimizer.cli.quantization -> hyperloom.orchestrator.phases.quantization_schemes
-    hyperloom.inference_optimizer.cli.session_resume -> hyperloom.orchestrator.bus.resource_lock
-    hyperloom.inference_optimizer.cli.session_setup -> hyperloom.orchestrator.actions.executors.gpu._partition_shape
-    hyperloom.inference_optimizer.cli.session_setup -> hyperloom.rounds.workload.framework_runtime
-    hyperloom.inference_optimizer.cli.session_setup -> hyperloom.orchestrator.actions.executors.explore_prefilter.declared_levers
 unmatched_ignore_imports_alerting = error
 
 
@@ -423,48 +379,6 @@ ignore_imports =
     kernelforge.tests.** -> **
     hyperloom_multibranch.**.tests.** -> **
     hyperloom_common.llm.llm_config -> hyperloom_common.llm.claude_oneshot
-    hyperloom.inference_optimizer.cli -> hyperloom.rounds.aiter_jit
-    hyperloom.inference_optimizer.cli -> hyperloom.rounds.subprocess_kill
-    hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.collaborator
-    hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.loop.coordinator
-    hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.phases.machine_state
-    hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.prompts.prompt_builder
-    hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.state.objective
-    hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.state.shared_state
-    hyperloom.inference_optimizer.cli.backends -> hyperloom.orchestrator.roles
-    hyperloom.inference_optimizer.cli.bootstrap -> hyperloom.orchestrator.actions.executors.report
-    hyperloom.inference_optimizer.cli.bootstrap -> hyperloom.orchestrator.phases.machine_state
-    hyperloom.inference_optimizer.cli.bootstrap -> hyperloom.orchestrator.policy.gate
-    hyperloom.inference_optimizer.cli.bootstrap -> hyperloom.orchestrator.prompts
-    hyperloom.inference_optimizer.cli.bootstrap -> hyperloom.orchestrator.state.shared_state
-    hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.actions.executors
-    hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.actions.executors.integrate_patch
-    hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.actions.executors.profile
-    hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.actions.executors.roofline
-    hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.actions.executors.targeted_build_executor
-    hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.specialists.mcp_config
-    hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.specialists.runner
-    hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.specialists.subprocess_
-    hyperloom.inference_optimizer.cli.kb -> hyperloom.orchestrator.knowledge.knowledge_plane
-    hyperloom.inference_optimizer.cli.kb -> hyperloom.orchestrator.knowledge.recipe_kb
-    hyperloom.inference_optimizer.cli.kb -> hyperloom.orchestrator.knowledge.recipe_kb_t0
-    hyperloom.inference_optimizer.cli.kb -> hyperloom.orchestrator.knowledge.remote_recipe
-    hyperloom.inference_optimizer.cli.kb -> hyperloom.orchestrator.state.shared_state
-    hyperloom.inference_optimizer.cli.model_gate -> hyperloom.orchestrator.actions.executors.report
-    hyperloom.inference_optimizer.cli.model_gate -> hyperloom.orchestrator.state.shared_state
-    hyperloom.inference_optimizer.cli.parser -> hyperloom.orchestrator.phases.quantization_schemes
-    hyperloom.inference_optimizer.cli.parser -> hyperloom.orchestrator.policy.gate
-    hyperloom.inference_optimizer.cli.preflight -> hyperloom.rounds.aiter_jit
-    hyperloom.inference_optimizer.cli.preflight -> hyperloom.rounds.benchmark_interpreter
-    hyperloom.inference_optimizer.cli.preflight -> hyperloom.rounds.subprocess_kill
-    hyperloom.inference_optimizer.cli.quantization -> hyperloom.orchestrator.phases.quantization_request_handlers
-    hyperloom.inference_optimizer.cli.quantization -> hyperloom.orchestrator.phases.quantization_schemes
-    hyperloom.inference_optimizer.cli.session_resume -> hyperloom.orchestrator.bus.resource_lock
-    hyperloom.inference_optimizer.cli.session_setup -> hyperloom.orchestrator.actions.executors.gpu._partition_shape
-    hyperloom.inference_optimizer.cli.session_setup -> hyperloom.rounds.workload.framework_runtime
-    hyperloom.inference_optimizer.cli.session_setup -> hyperloom.orchestrator.actions.executors.explore_prefilter.declared_levers
-    hyperloom.inference_optimizer.session.manifest -> hyperloom.inference_optimizer.breakdown.recorder
-    hyperloom.inference_optimizer.session.manifest -> hyperloom.inference_optimizer.breakdown.workflow_contract
     hyperloom.inference_optimizer.trace.decision_trace -> hyperloom.inference_optimizer.breakdown.collectors._common
     hyperloom.inference_optimizer.trace.decision_trace -> hyperloom.inference_optimizer.breakdown.recorder.phase_event
     hyperloom.orchestrator.actions.executors._kernel_agent_tool -> hyperloom.orchestrator.kernel.apply_kernel_patch
@@ -552,8 +466,6 @@ ignore_imports =
     hyperloom_multibranch.tests.** -> **
     hyperloom_multibranch.**.tests.** -> **
     kernelforge.tests.** -> **
-    hyperloom.cli -> hyperloom.inference_optimizer.session.paths
-    hyperloom.cli -> hyperloom.inference_optimizer.session.resume_guard
     hyperloom.measure.profile_traces -> hyperloom.orchestrator.trace_analysis
     hyperloom_multibranch.blackboard.knowledge.breakdown -> hyperloom.inference_optimizer.breakdown.session_facts
     hyperloom_multibranch.blackboard.knowledge.breakdown -> hyperloom.inference_optimizer.session.session_paths
