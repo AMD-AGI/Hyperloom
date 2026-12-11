@@ -234,15 +234,16 @@ inputs are `cycle_end_result` (`settled`, `reloop`) rather than
 session that reached the phase reports `outcome.stage_reached` `cycle_end`
 where it reported `conc_sweep`.
 
-The concurrency sweep that runs after CLOSE (`--enable-conc-sweep`) adds its
-report to the breakdown as the top-level
-`conc_sweep_summary`: the `reports/conc_sweep_summary.json` it writes,
-verbatim, rewritten after every point. A breakdown of a session that ran no
+A single-lineage breakdown has no `conc_sweep_summary`: `hyperloom optimize`
+runs no concurrency sweep. The multi-branch sweep that runs after CLOSE adds its
+report to `MB-reports/session_breakdown.json` as the top-level
+`conc_sweep_summary`: the `MB-reports/conc_sweep_summary.json` it writes,
+verbatim, rewritten after every test. A breakdown of a session that ran no
 sweep has no such key. The copy is best effort: a breakdown the sweep cannot
-read or replace keeps its earlier content, and the report stays in `reports/`.
-Because the sweep runs after CLOSE, the breakdown CLOSE writes never carries
-it, and a consumer that read the breakdown at CLOSE has to read it again for the
-sweep.
+read or replace keeps its earlier content, and the report stays in
+`MB-reports/`. Because the sweep runs after CLOSE, the breakdown CLOSE writes
+never carries it, and a consumer that read the breakdown at CLOSE has to read it
+again for the sweep.
 
 The section is the schema `2.1` report, under the key breakdowns carried the
 sweep under before #1455. Its point rows, `comparison` and `summary` keep the
@@ -260,15 +261,9 @@ InferenceX base frozen before it recorded a launch per concurrency) and
 `no_sweep_points` (any other base, swept without `--conc-sweep-concs`). A frozen
 base that cannot be read writes no summary: the sweep ends with a usage error.
 
-A multi-branch breakdown carries it the same way, from
-`MB-reports/conc_sweep_summary.json`, and its arms differ in shape: a
-single-lineage arm holds the launch settings it ran (`extra_server_args`,
-`extra_envs`, `overlay`) and fixed point fields, a multi-branch arm holds the
-`commit` it measured and points that name the test they came from in
-`request_id`: an AgentX arm runs one test per point, an InferenceX arm one test
-over all its points, which then share one `request_id`. The breakdown's own
-`schema_version` (`hyperloom.session_breakdown.v6.1` or `multibranch-2`) tells
-them apart. A later multi-branch CLOSE (a resume, a `final-only`) rebuilds the
+Each arm holds the `commit` it measured and points that name the test they came
+from in `request_id`: an AgentX arm runs one test per point, an InferenceX arm
+one test over all its points, which then share one `request_id`. A later multi-branch CLOSE (a resume, a `final-only`) rebuilds the
 breakdown without the section; the sweep that runs after that CLOSE writes it
 again.
 
@@ -308,8 +303,7 @@ Compatibility rules:
 * **Missing data** is represented as `null`, `[]`, or `{}`, or by
   leaving the key out — never as a default / fabricated value. Consumers
   MUST treat missing data as "not available". The tables below name the
-  keys a section leaves out rather than writes empty, and the optional
-  top-level `conc_sweep_summary` is absent until a concurrency sweep has run.
+  keys a section leaves out rather than writes empty.
 * All values are JSON-serializable (no dataclasses, enums, or
   Python-specific types in the wire shape).
 
@@ -332,16 +326,12 @@ The following JSON structure shows all top-level fields in `session_breakdown.js
   "metadata":           { /* §3  Session identity, launch config, versions, warnings */ },
   "outcome":            { /* terminal result — SaFE contract core */ },
   "timeline":           [ /* the run itself: one event per stage, in order */ ],
-  "close":              { /* what the session settled at close */ },
-
-  "conc_sweep_summary": { /* optional: the concurrency sweep run after CLOSE */ }
+  "close":              { /* what the session settled at close */ }
 }
 ```
 
-The first seven keys are always present; a section the run produced nothing for
-is `{}` or `[]` rather than absent. `conc_sweep_summary` is the exception: it
-is absent until a concurrency sweep has run after CLOSE, and then holds that
-sweep's report.
+All seven keys are always present; a section the run produced nothing for
+is `{}` or `[]` rather than absent.
 
 A reader of an older export will look for the flat per-topic sections
 (`baseline`, `final`, `phase_timeline`, `capability_summary`,

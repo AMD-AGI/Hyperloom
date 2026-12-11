@@ -9,6 +9,7 @@ sweeps the root alone; a session that closed with no FINAL is not swept."""
 from __future__ import annotations
 
 import asyncio
+import csv
 import json
 import logging
 from dataclasses import replace
@@ -23,7 +24,12 @@ from hyperloom.launch import session_base
 from hyperloom_multibranch import cli
 from hyperloom_multibranch.blackboard.codec import encode
 from hyperloom_multibranch.contracts.toolbox import TestWithdrawn
-from hyperloom.orchestrator.conc_sweep.points import SweepPoints
+from hyperloom_multibranch.scheduling.conc_sweep.points import (
+    LAUNCHES_SESSION,
+    NO_SOURCE_LAUNCHES,
+    SCHEMA_VERSION,
+    SweepPoints,
+)
 from hyperloom_multibranch.scheduling import final
 from hyperloom_multibranch.scheduling.final import CandidateCheck, FinalCandidate, FinalChoice
 from hyperloom_multibranch.scheduling.layout import SessionLayout
@@ -183,6 +189,21 @@ def test_the_operators_points_replace_the_recipes(tmp_path: Path, inferencex_bas
     assert plan == final.SweepPlan("c0ffee", SweepPoints((2, 16), "operator"))
 
 
+def test_a_base_no_inferencex_arm_gave_sweeps_the_operators_points_or_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    source = SimpleNamespace(kind=SourceKind.USER_FILE, repo="", commit="", entry="", locator="")
+    point = SimpleNamespace(source_concs=(), source_launches=())
+    launch = SimpleNamespace(source=source, point=point, args=(), env={}, golden_al=None, cards=2)
+    monkeypatch.setattr(session_base, "frozen_base", lambda _toolbox: SimpleNamespace(launch=launch))
+    layout = _layout(tmp_path)
+
+    assert final.sweep_plan(layout, _settings(concs=(64, 4))) == final.SweepPlan(
+        "c0ffee", SweepPoints((4, 16, 64), "operator")
+    )
+    assert final.sweep_plan(layout, _settings()) == final.NO_SWEEP_POINTS
+
+
 def test_an_inferencex_arm_is_one_sweep_test_and_both_arms_run_at_once(tmp_path: Path, inferencex_base: None):
     layout, tests = _layout(tmp_path), _Tests()
 
@@ -241,6 +262,55 @@ def test_a_skipped_sweep_is_carried_in_the_session_breakdown(tmp_path: Path):
     assert json.loads(breakdown.read_text())["conc_sweep_summary"]["skip_reason"] == final.NO_OPTIMIZATION
 
 
+@pytest.mark.parametrize("content", ["{truncated", "[]"], ids=["unparseable", "not_an_object"])
+def test_a_breakdown_the_sweep_cannot_carry_its_report_in_does_not_stop_the_sweep(
+    tmp_path: Path, inferencex_base: None, content: str
+):
+    layout = _layout(tmp_path)
+    breakdown = layout.reports / "session_breakdown.json"
+    breakdown.write_text(content)
+
+    payload = asyncio.run(_sweep(layout, _settings(), _Tests()).run(_never()))
+
+    assert payload["status"] == "succeeded" and _summary(layout)["status"] == "succeeded"
+    assert breakdown.read_text() == content
+
+
+def test_a_breakdown_that_cannot_be_replaced_does_not_stop_the_sweep(
+    tmp_path: Path, inferencex_base: None, monkeypatch: pytest.MonkeyPatch
+):
+    from hyperloom_multibranch.blackboard.knowledge import breakdown as breakdown_module
+
+    layout = _layout(tmp_path)
+    breakdown = layout.reports / "session_breakdown.json"
+    breakdown.write_text(json.dumps({"schema_version": "multibranch-2"}))
+
+    def refuse(path: Path, _document: object) -> None:
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(breakdown_module, "atomic_write_json", refuse)
+
+    payload = asyncio.run(_sweep(layout, _settings(), _Tests()).run(_never()))
+
+    assert payload["status"] == "succeeded" and _summary(layout)["status"] == "succeeded"
+    assert json.loads(breakdown.read_text()) == {"schema_version": "multibranch-2"}
+
+
+def test_a_session_without_a_breakdown_still_gets_its_report(
+    tmp_path: Path, inferencex_base: None, caplog: pytest.LogCaptureFixture
+):
+    layout = _layout(tmp_path)
+    logger = "hyperloom_multibranch.scheduling.conc_sweep.report"
+
+    with caplog.at_level(logging.WARNING, logger=logger):
+        asyncio.run(_sweep(layout, _settings(), _Tests()).run(_never()))
+
+    assert _summary(layout)["status"] == "succeeded"
+    assert not (layout.reports / "session_breakdown.json").exists()
+    missing = [record for record in caplog.records if record.name == logger]
+    assert missing and all("no breakdown at" in r.getMessage() and r.exc_info is None for r in missing)
+
+
 def test_an_agentx_point_is_a_test_of_its_own(tmp_path: Path, inferencex_base: None):
     tests = _Tests()
 
@@ -273,6 +343,70 @@ def test_a_later_run_measures_again_the_arm_whose_commit_changed(tmp_path: Path,
 
     assert [r.parent_commit for r in tests.requests] == ["beef"]
     assert (payload["status"], payload["optimized"]["commit"]) == ("succeeded", "beef")
+
+
+def test_a_later_run_measures_again_a_report_an_earlier_schema_wrote(tmp_path: Path, inferencex_base: None):
+    layout = _layout(tmp_path)
+    asyncio.run(_sweep(layout, _settings(), _Tests()).run(_never()))
+    summary = layout.reports / "conc_sweep_summary.json"
+    summary.write_text(json.dumps({**json.loads(summary.read_text()), "schema_version": "2.0"}))
+    tests = _Tests()
+
+    asyncio.run(_sweep(layout, _settings(), tests).run(_never()))
+
+    assert sorted(r.parent_commit for r in tests.requests) == ["c0ffee", "root"]
+    kept = json.loads((layout.reports / "conc_sweep_summary.2.0.json").read_text())
+    assert kept["schema_version"] == "2.0", "the earlier schema's report is set aside, not written over"
+
+
+def test_a_skip_sets_aside_an_earlier_report_that_measured_points(
+    tmp_path: Path, inferencex_base: None, monkeypatch: pytest.MonkeyPatch
+):
+    layout = _layout(tmp_path)
+    asyncio.run(_sweep(layout, _settings(), _Tests()).run(_never()))
+    unfilled = SimpleNamespace(source_concs=(4, 32), source_launches=())
+    source = SimpleNamespace(kind=SourceKind.INFERENCEX, repo="InferenceX", commit="c22b4b2", entry="e", locator="l")
+    image = SimpleNamespace(run="sglang:v0.5", recipe=None)
+    launch = SimpleNamespace(source=source, point=unfilled, image=image, args=(), env={}, golden_al=None, cards=2)
+    monkeypatch.setattr(session_base, "frozen_base", lambda _toolbox: SimpleNamespace(launch=launch))
+
+    reason = final.sweep_plan(layout, _settings())
+    payload = final.write_skipped(layout, WORKLOAD, reason)
+
+    kept = json.loads((layout.reports / f"conc_sweep_summary.{SCHEMA_VERSION}.json").read_text())
+    assert kept["status"] == "succeeded" and len(kept["baseline"]["points"]) == 3
+    assert (payload["skip_reason"], payload["point_launches"]) == (NO_SOURCE_LAUNCHES, LAUNCHES_SESSION)
+    assert _summary(layout) == payload
+
+
+def test_the_raw_csv_has_a_row_per_point_with_the_columns_its_readers_pivot_on(tmp_path: Path, inferencex_base: None):
+    layout = _layout(tmp_path)
+
+    asyncio.run(_sweep(layout, _settings(), _Tests()).run(_never()))
+
+    with (layout.reports / "conc_sweep_raw.csv").open(newline="") as fp:
+        rows = list(csv.DictReader(fp))
+    assert list(rows[0]) == [
+        "arm",
+        "conc",
+        "status",
+        "output_throughput",
+        "request_throughput",
+        "total_token_throughput",
+        "input_throughput",
+        "e2e_norm_intvty_p90",
+        "tpot_p90_ms",
+        "ttft_mean_ms",
+        "e2el_mean_ms",
+        "duration_seconds",
+        "completed_requests",
+        "error_class",
+        "error",
+        "e2e_norm_intvty_p50",
+    ]
+    assert sorted((row["arm"], int(row["conc"])) for row in rows) == [
+        (arm, conc) for arm in ("baseline", "optimized") for conc in (4, 16, 32)
+    ]
 
 
 def test_a_stop_signal_takes_the_tests_back_and_keeps_what_landed(tmp_path: Path, inferencex_base: None):
@@ -466,8 +600,6 @@ def test_under_a_deadline_a_test_of_several_points_runs_those_that_fit_and_skips
 def test_an_inferencex_base_frozen_before_it_recorded_its_launches_is_not_swept(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    from hyperloom.orchestrator.conc_sweep.points import NO_SOURCE_LAUNCHES
-
     point = SimpleNamespace(source_concs=(4, 32), source_launches=())
     source = SimpleNamespace(kind=SourceKind.INFERENCEX, repo="InferenceX", commit="c22b4b2", entry="e", locator="l")
     launch = SimpleNamespace(source=source, point=point, args=(), env={}, golden_al=None, cards=2)
@@ -486,6 +618,20 @@ def test_a_frozen_base_that_no_longer_loads_refuses_the_sweep(tmp_path: Path, mo
 
     with pytest.raises(final.FrozenBaseUnusable, match="digest differs"):
         final.sweep_plan(_layout(tmp_path), _settings())
+
+
+def test_a_report_header_names_no_base_where_the_frozen_base_fails_its_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    def mismatch(_toolbox: Path) -> None:
+        raise session_base.BaseLaunchMismatch("digest differs")
+
+    monkeypatch.setattr(session_base, "frozen_base", mismatch)
+
+    header = final._header(_layout(tmp_path), WORKLOAD)
+
+    assert header["gpu_count"] == WORKLOAD.tp, "the workload's, not a base's cards"
+    assert (header["base_image"], header["recipe"], header["point_launches"]) == (None, None, LAUNCHES_SESSION)
 
 
 BASELINE_ONLY_ARM = {"commit": None, "points": [], "skip_reason": final.NO_OPTIMIZATION}

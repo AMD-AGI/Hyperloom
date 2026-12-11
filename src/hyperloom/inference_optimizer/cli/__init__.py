@@ -96,7 +96,7 @@ from hyperloom.orchestrator.prompts.prompt_builder import (
     PromptCycle,
     SessionContext,
 )
-from hyperloom.inference_optimizer.breakdown.stop_reasons import ABORTED_STOP_REASONS, SUPERVISOR_RESTART_REASON
+from hyperloom.inference_optimizer.breakdown.stop_reasons import SUPERVISOR_RESTART_REASON
 
 from ..session.lock import SessionAlreadyRunning, SessionLock, SessionLockPathError
 from ..session.paths import asset_system_prompts_dir, make_session_dir
@@ -904,20 +904,8 @@ async def _run_optimize(args: argparse.Namespace) -> int:
         await _close_optimize_run(coordinator, session_lock, session_dir, stop_reason)
 
     _reconcile_crash_count(coordinator.shared_state, session_dir)
-    if sweeps_after_close(coordinator.shared_state, stop_reason):
-        from hyperloom.orchestrator.conc_sweep.cli import sweep_session
-
-        await sweep_session(session_dir)
-
     _print_final_summary(coordinator.shared_state, stop_reason, session_dir)
     return _exit_code_for_stop_reason(stop_reason, coordinator.shared_state.baseline_tput)
-
-
-def sweeps_after_close(state: Any, stop_reason: str | None) -> bool:
-    """Whether the session's conc sweep runs once it closed: asked for, CLOSE ran, and neither a signal nor a
-    supervisor restart, which ends a leg and not the session, stopped it."""
-    ended = stop_reason not in ABORTED_STOP_REASONS and stop_reason != SUPERVISOR_RESTART_REASON
-    return state.conc_sweep_enabled and state.close_sequence_done and ended
 
 
 async def _close_optimize_run(coordinator: Any, session_lock: Any, session_dir: Path, stop_reason: str | None) -> None:

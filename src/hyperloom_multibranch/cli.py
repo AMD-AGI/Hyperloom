@@ -188,7 +188,7 @@ from hyperloom_multibranch.cli_options import (
 from hyperloom_multibranch.scheduling.close import SessionBusy
 from hyperloom_multibranch.rulegate.critic import CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS, LlmCritic
 from hyperloom_multibranch.scheduling.clock import Clock
-from hyperloom.orchestrator.conc_sweep.report import SETTLED
+from hyperloom_multibranch.scheduling.conc_sweep.report import SETTLED
 from hyperloom_multibranch.scheduling.final import FrozenBaseUnusable, sweep_plan, write_skipped
 from hyperloom_multibranch.scheduling.hosted_peers import PinnedToolboxInputs, load_hosted_peers, local_grant_peers
 from hyperloom_multibranch.scheduling.hosted_run import (

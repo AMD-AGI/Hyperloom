@@ -47,8 +47,6 @@ def _args(**overrides):
         research_scout=False,
         research_scout_interval=0,
         recipe_sediment=False,
-        enable_conc_sweep=True,
-        conc_sweep_concs=(1, 4, 8),
         reference_script="",
     )
     base.update(overrides)
@@ -129,9 +127,7 @@ def test_seed_shared_state_populates_geak_and_cli_overrides(
     assert state.plateau_overrides["explore_keep_gain_pct"] == 1.5
     # One switch for the one phase.
     assert state.framework_agent_phase_enabled is False
-    assert state.conc_sweep_concs == [1, 4, 8]
     assert state.base_launch_digest == "d" * 64
-    # The base is resolved for the graded concurrency alone: the sweep's points never pick the recipe.
     assert resolved == {
         "session_dir": tmp_path,
         "framework": "vllm",

@@ -22,6 +22,10 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **`hyperloom optimize` runs no concurrency sweep; `hyperloom run` does.** **Breaking:** `--enable-conc-sweep`,
+  `--no-enable-conc-sweep` and `--conc-sweep-concs` are unrecognized by `optimize`, and an optimize session writes no
+  `reports/conc_sweep_*` files, no `conc_sweep_summary` in its breakdown and no sweep keys in `final.json`. The
+  multi-branch sweep, its flags and its `MB-reports/` files are unchanged. See [Upgrade](reference/upgrade.md).
 - **A multi-branch breakdown says how the session ended, in the
   single-lineage shape.** `MB-reports/session_breakdown.json` gains
   `outcome`: `stop_reason`, `status`, `stage_reached` (the furthest of

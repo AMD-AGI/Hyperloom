@@ -14,7 +14,6 @@ from .gpu_power_args import add_gpu_power_arguments
 from .optimize_args import (
     add_base_launch_arguments,
     add_cluster_arguments,
-    add_conc_sweep_arguments,
     add_framework_agent_arguments,
     add_framework_arguments,
     add_gpu_partition_arguments,
@@ -219,8 +218,7 @@ def _add_parallelism_arguments(opt: argparse.ArgumentParser) -> None:
         type=_positive_int_arg,
         default=None,
         help="Benchmark client concurrency cap (max in-flight requests). "
-        "Pass `--conc N` directly from the prompt. Use "
-        f"--conc-sweep-concs for a concurrency ladder. Default: {DEFAULT_CONC}.",
+        f"Pass `--conc N` directly from the prompt. Default: {DEFAULT_CONC}.",
     )
     opt.add_argument(
         "--max-model-len",
@@ -427,7 +425,6 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_specialist_arguments(opt)
     add_research_arguments(opt)
     add_recon_arguments(opt)
-    add_conc_sweep_arguments(opt)
     add_plateau_arguments(opt)
     add_phase_budget_arguments(opt)
 
