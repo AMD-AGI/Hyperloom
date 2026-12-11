@@ -46,6 +46,7 @@ from pathlib import Path
 from hyperloom_common.bwrap import SYSTEM_ROOTS, BwrapPolicy, BwrapPolicyError, Scratch, interpreter_roots
 
 from hyperloom_common.credential_names import is_credential_env_name
+from hyperloom_common.fs_utils import VENV_MARKER
 
 __all__ = [
     "PRIVATE_PATHS",
@@ -591,10 +592,10 @@ _SEARCH_PATH = r"""
 import json, os, site, sys
 bin_dir = os.path.dirname(os.path.abspath(sys.executable))
 prefixes = [sys.prefix, sys.exec_prefix]
-if any(os.path.isfile(os.path.join(d, "pyvenv.cfg")) for d in (bin_dir, os.path.dirname(bin_dir))):
+if any(os.path.isfile(os.path.join(d, %r)) for d in (bin_dir, os.path.dirname(bin_dir))):
     prefixes.insert(0, os.path.dirname(bin_dir))
 print(json.dumps({"path": sys.path, "site": site.getsitepackages(prefixes)}))
-"""
+""" % (VENV_MARKER,)
 #: The module a setuptools editable install's ``.pth`` file imports, whose ``MAPPING`` names the source trees.
 _EDITABLE_FINDERS = "__editable___*_finder.py"
 

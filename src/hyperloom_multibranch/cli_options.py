@@ -25,6 +25,7 @@ from hyperloom.launch.context_length import resolve_run_max_model_len
 from hyperloom_multibranch.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.enablement.settings import EnablementSettings
+from hyperloom_multibranch.operator_options import OPERATOR_OPTIONS, operator_script
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
 from hyperloom_multibranch.run_defaults import (
     SCRIPTABLE_CONC,
@@ -66,6 +67,7 @@ DEFAULT_MAX_BRANCHES = 4
 DEFAULT_JUDGE_INTERVAL_SECONDS = 600.0
 ENCODING = "utf-8"
 FILE_METAVAR = "FILE"
+DIR_METAVAR = "DIR"
 #: The options ``run`` requires unless it is given ``--resume``, by their argparse names; the others of the workload
 #: have defaults (:mod:`~hyperloom_multibranch.run_defaults`).
 RUN_REQUIRED = ("model",)
@@ -163,7 +165,7 @@ def _add_enablement_options(enablement: argparse.ArgumentParser) -> None:
     enablement.add_argument(
         "--out",
         type=Path,
-        metavar="DIR",
+        metavar=DIR_METAVAR,
         help=(
             "Where the run is left: DIR/handover holds verdict.json and, for an enabled combo, base_launch.json and"
             " patches/; the rest of DIR is the run's working files. Default a new directory under the workspace's"
@@ -215,7 +217,38 @@ def _add_scriptable_options(run: argparse.ArgumentParser) -> None:
             " other."
         ),
     )
-    add_latency_budget_argument(run, filter(_ships_script, framework_names()))
+    run.add_argument(
+        "--framework-path",
+        type=Path,
+        default=None,
+        metavar=DIR_METAVAR,
+        help=(
+            "The checkout a scriptable workload of --framework custom runs, as for hyperloom optimize; required for"
+            " it, refused for any other. Only a session measured on this machine's cards takes it."
+        ),
+    )
+    run.add_argument(
+        "--benchmark-scripts-dir",
+        type=Path,
+        default=None,
+        metavar=DIR_METAVAR,
+        help=(
+            "The directory of the operator's script a scriptable workload of --framework custom runs as its base:"
+            " custom_<gpu-type>.sh, else its only .sh; required for --framework custom, refused for any other."
+        ),
+    )
+    run.add_argument(
+        "--extra-env",
+        action=REPEATABLE,
+        default=None,
+        metavar="NAME=VALUE",
+        help=(
+            "A variable every test of --framework custom gives the operator's script, as for hyperloom optimize;"
+            " repeatable. Refused for any other framework, and for a name the round, the measurement or the"
+            " options above set, or one that reads as an acceptance threshold."
+        ),
+    )
+    add_latency_budget_argument(run, filter(is_scriptable, framework_names()))
 
 
 def _add_agentx_options(run: argparse.ArgumentParser) -> None:
@@ -604,7 +637,7 @@ def _add_agent_review_options(run: argparse.ArgumentParser) -> None:
         dest="agent_dossier",
         type=Path,
         default=None,
-        metavar="DIR",
+        metavar=DIR_METAVAR,
         help=(
             "The dossier the reviewed --agent-directions map was made with, a directory with the component agent's"
             " dossier index: every component agent's branch gets it in its checkout, as it would a dossier pass's"
@@ -656,22 +689,59 @@ def _scriptable_errors(args: argparse.Namespace) -> list[str]:
     """What a scriptable workload's options say wrong, or any other's that only a scriptable one takes: its script
     makes one image at a time and launches no server, so it takes no launch file."""
 
+    operator_given = [f"--{name.replace('_', '-')}" for name in OPERATOR_OPTIONS if getattr(args, name) is not None]
     if WorkloadKind(args.workload) is not WorkloadKind.SCRIPTABLE:
         runs_script = f"--framework {args.framework} runs a script: give --workload scriptable"
         checks = (
             (not is_scriptable(args.framework), runs_script),
             (not args.xdit_model_name, "--xdit-model-name is taken by a scriptable workload only"),
             (args.max_latency_ms is None, "--max-latency-ms is taken by a scriptable workload only"),
+            *((False, f"{option} is taken by a scriptable workload only") for option in operator_given),
         )
     else:
-        ships = _ships_script(args.framework)
         checks = (
-            (ships, f"--framework {args.framework} ships no script a scriptable workload runs; xdit does"),
-            (bool(args.xdit_model_name), "--xdit-model-name is required for a scriptable workload"),
+            *_script_errors(args, operator_given),
             (args.conc == SCRIPTABLE_CONC, f"--conc must be {SCRIPTABLE_CONC} for a scriptable workload"),
             (not args.reference_script, "--reference-script is a server launch; a scriptable workload launches none"),
         )
     return [message for holds, message in checks if not holds]
+
+
+def _script_errors(args: argparse.Namespace, operator_given: list[str]) -> tuple[tuple[bool, str], ...]:
+    """Whether a scriptable workload names its script as its framework takes it: the script a framework ships by the
+    model's registry name, the operator's own (``custom``, which ships none) by its checkout and directory."""
+
+    framework = args.framework
+    ships = _ships_script(framework)
+    if ships or not is_scriptable(framework):
+        return (
+            (ships, f"--framework {framework} ships no script a scriptable workload runs; xdit does"),
+            (bool(args.xdit_model_name), "--xdit-model-name is required for a scriptable workload"),
+            *((False, f"{option} is taken by --framework custom only") for option in operator_given),
+        )
+    return (
+        (not args.xdit_model_name, f"--xdit-model-name is not taken by --framework {framework}, which ships no script"),
+        (args.framework_path is not None, f"--framework-path is required for --framework {framework}"),
+        (args.benchmark_scripts_dir is not None, f"--benchmark-scripts-dir is required for --framework {framework}"),
+    )
+
+
+def _scriptable_shape(args: argparse.Namespace, machine: ThisMachine | None) -> ScriptableShape | None:
+    """What a scriptable workload's script is asked for, ``None`` for any other workload; raises ValueError for the
+    operator's own script (:func:`~hyperloom_multibranch.operator_options.operator_script`) where the session does
+    not measure on this machine's cards (``machine`` ``None``), which alone read the operator's files."""
+
+    if WorkloadKind(args.workload) is not WorkloadKind.SCRIPTABLE:
+        return None
+    operator = operator_script(args)
+    if operator is not None and machine is None:
+        raise ValueError(
+            f"--framework {args.framework} runs the operator's script and checkout, which only a session measured on"
+            " this machine's cards reads"
+        )
+    return ScriptableShape(
+        model_name=args.xdit_model_name or "", latency_budget_ms=args.max_latency_ms or 0.0, operator=operator
+    )
 
 
 def _workload_shape(args: argparse.Namespace) -> InferenceXShape | None:
@@ -681,12 +751,6 @@ def _workload_shape(args: argparse.Namespace) -> InferenceXShape | None:
     served = resolve_serving_model_path(args.model)
     max_model_len, _ = resolve_run_max_model_len(served, args.isl, args.osl, lengths_from_data=bool(dataset))
     return InferenceXShape(args.isl, args.osl, dataset, max_model_len)
-
-
-def _scriptable_shape(args: argparse.Namespace) -> ScriptableShape | None:
-    if WorkloadKind(args.workload) is not WorkloadKind.SCRIPTABLE:
-        return None
-    return ScriptableShape(args.xdit_model_name, args.max_latency_ms or 0.0)
 
 
 def _workload_model(args: argparse.Namespace) -> str:
@@ -886,7 +950,7 @@ def _asked_workload(
         args.agentx_duration_sec,
         AgentXObjective(args.agentx_objective or DEFAULT_AGENTX_OBJECTIVE),
         args.boot_budget_sec,
-        _scriptable_shape(args),
+        _scriptable_shape(args, machine),
     )
     commit = parse_inferencex_commit(args.inferencex_commit) if args.inferencex_commit else ""
     return AskedWorkload(workload, reference_script, commit)

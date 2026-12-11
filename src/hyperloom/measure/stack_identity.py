@@ -8,10 +8,13 @@ a sha256 over a canonical JSON document of facts probed on this machine, never r
 The facts are the Python version, the version of the ROCm whose root the ``hipconfig`` on ``PATH`` prints, that of the
 ``hipcc`` on ``PATH``, and for each of torch, Triton, aiter and the session's framework, every installed distribution
 that provides its import name: its version and the hash of its ``RECORD``, which lists the hash of every file a
-non-editable install wrote. An editable install (PEP 610 ``direct_url.json``) is its source tree: the tree's git
-``HEAD``, the hash of ``git diff HEAD`` and that of its untracked files git does not ignore. The same stack gives the
-same identity on any machine and at every start; a change to any of these facts gives another. A fact that cannot be
-probed refuses the identity: no fact is recorded as unknown, which would let two different stacks share one.
+non-editable install wrote. A framework the operator runs from a checkout of their own installs none: its version is
+the base it lies over (``tree``), and its fact the hash of the session's snapshot of that checkout
+(:mod:`~hyperloom.measure.user_tree`), so two checkouts on one image are two stacks. An editable install (PEP 610
+``direct_url.json``) is its source tree: the tree's git ``HEAD``, the hash of ``git diff HEAD`` and that of its
+untracked files git does not ignore. The same stack gives the same identity on any machine and at every start; a
+change to any of these facts gives another. A fact that cannot be probed refuses the identity: no fact is recorded as
+unknown, which would let two different stacks share one.
 """
 
 from __future__ import annotations
@@ -27,7 +30,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from hyperloom.common.outside_facts.component_layout import TREE_BASE
 from hyperloom.measure.compile import COMPONENT_LAYOUTS, editable_source_dir
+from hyperloom.measure.user_tree import UserTreeError, session_tree
 from hyperloom_common.git_safety import git_argv, git_env
 
 __all__ = [
@@ -81,7 +86,15 @@ def stack_identity(framework: str) -> StackIdentity:
     providers = importlib.metadata.packages_distributions()
     facts = {"python": platform.python_version(), **_rocm()}
     versions: dict[str, str] = {}
-    for component in (*BASE_COMPONENTS, framework):
+    components = (*BASE_COMPONENTS, framework)
+    layout = COMPONENT_LAYOUTS.get(framework)
+    if layout is not None and layout.spec.source_base == TREE_BASE:
+        try:
+            facts[f"{framework}.{TREE_BASE}"] = session_tree(os.environ).sha256
+        except UserTreeError as exc:
+            raise StackProbeError(str(exc)) from exc
+        versions[framework], components = TREE_BASE, BASE_COMPONENTS
+    for component in components:
         for dist in _distributions(component, providers):
             facts.update(_distribution_facts(dist))
             versions.setdefault(component, dist.version)

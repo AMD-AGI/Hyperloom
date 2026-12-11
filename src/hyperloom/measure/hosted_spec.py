@@ -79,7 +79,8 @@ class SpecContext:
     """What the application knows about the session that a single call does not carry.
 
     ``blobs`` is the session's content-addressed blob store (``put``/``get``); attachments are read from it. A runner
-    holds its cards to ``card``.
+    holds its cards to ``card``. ``operator_scripts`` says whether the runner reads this host's files, so that a
+    scriptable base may run the operator's own script; a hosted sandbox reads none.
     """
 
     image_ref: str
@@ -92,6 +93,7 @@ class SpecContext:
     platform_env: Mapping[str, str] | None = None
     process_environ: Mapping[str, str] | None = None
     blob_root: str = ""
+    operator_scripts: bool = False
 
 
 # -- reading the call ------------------------------------------------------------------------------------------------
@@ -273,25 +275,26 @@ def _hardware_section(ctx: SpecContext, gpus: int) -> dict[str, Any]:
     }
 
 
-def _tools_section(call: TestCall) -> dict[str, Any]:
+def _tools_section(call: TestCall, ctx: SpecContext) -> dict[str, Any]:
     """The application's staging as its normalised manifest and that manifest's sha256, which the runner compares with
     its own, and the InferenceX commit the carried base's client, or else the staging, is pinned at."""
     staging = call.session_facts.staging if call.session_facts else None
     if staging is None:
         raise SpecRefused("tools_unknown", "the test carries no inference_suite staging")
-    client = _frozen_base(call).client
+    client = _frozen_base(call, ctx).client
     return {
         "inference_suite": {"staging": staging.sha256(), "normalised": staging.to_document()},
         "inferencex": {"commit": staging.inferencex if client is None else client.commit},
     }
 
 
-def _frozen_base(call: TestCall) -> BaseLaunch:
-    """The session's frozen base; a scriptable one runs a script the staging ships, not a file of the host's."""
+def _frozen_base(call: TestCall, ctx: SpecContext) -> BaseLaunch:
+    """The session's frozen base; a scriptable one runs a script the staging ships, or a file of the host's where
+    the runner reads them (``ctx.operator_scripts``)."""
     base = call.session_facts.base_launch if call.session_facts else None
     if base is None:
         raise SpecRefused("base_launch_missing", f"a {SPEC_SCHEMA} sheet carries the session's frozen base launch")
-    if base.scriptable and base.source.kind is not SourceKind.DEFAULT_TABLE:
+    if base.scriptable and base.source.kind is not SourceKind.DEFAULT_TABLE and not ctx.operator_scripts:
         raise SpecRefused(
             "base_launch_operator_script",
             f"a {SPEC_SCHEMA} sheet runs a script the staging ships; {base.script} is the operator's own",
@@ -299,10 +302,10 @@ def _frozen_base(call: TestCall) -> BaseLaunch:
     return base
 
 
-def _procedure_section(call: TestCall, first: BenchmarkPoint, deadline_unix: float) -> dict[str, Any]:
+def _procedure_section(call: TestCall, ctx: SpecContext, first: BenchmarkPoint, deadline_unix: float) -> dict[str, Any]:
     section: dict[str, Any] = {
         "prep": call.prep,
-        "base_launch": _frozen_base(call).to_document(),
+        "base_launch": _frozen_base(call, ctx).to_document(),
         "rounds": {"warmup": _warmup_rounds(call, first), "measure": int(call.rounds.measure_rounds)},
         "accuracy": bool(call.accuracy),
         "timeout_sec": float(call.timeout_sec),
@@ -345,9 +348,9 @@ def build_spec(call: TestCall, *, request_id: str, ctx: SpecContext, deadline_un
         "process_env": _process_env(call, ctx),
         "platform_env": _platform_env(ctx),
         "unset_envs": list(_unset_envs(call)),
-        "tools": _tools_section(call),
+        "tools": _tools_section(call, ctx),
         "environment": _environment_document(call.environment, ctx),
-        "procedure": _procedure_section(call, first, deadline_unix),
+        "procedure": _procedure_section(call, ctx, first, deadline_unix),
         "outputs": {"result_dir": _SHEET_RESULT_DIR, **_max_bytes(ctx)},
     }
     try:

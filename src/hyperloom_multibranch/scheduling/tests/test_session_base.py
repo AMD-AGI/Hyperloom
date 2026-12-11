@@ -21,9 +21,16 @@ from hyperloom.frameworks.framework_paths import OPERATOR_SCRIPTS_DIR_ENV
 from hyperloom.launch.session_base import BASE_LAUNCH_FILE, FrozenBase, freeze_base, frozen_base
 from hyperloom_multibranch.scheduling.peers import PeersUnavailable
 from hyperloom_multibranch.scheduling.session_base import freeze_session_base, served_launch
-from hyperloom_multibranch.scheduling.settings import InferenceXShape, KernelOptimizer, ScriptableShape, Workload
+from hyperloom_multibranch.scheduling.settings import (
+    InferenceXShape,
+    KernelOptimizer,
+    OperatorScript,
+    ScriptableShape,
+    Workload,
+)
 from hyperloom_multibranch.specialist.component_agent import read_launch
 from hyperloom_multibranch.tests.base_records import MODEL_ID, base_record, write_record
+from hyperloom_common.fs_utils import file_sha256
 from inference_suite import InferencexCommitRefused, SourceSnapshot
 from inference_suite.contracts import BaseLaunch, LaunchModel, SourceKind
 from inference_suite.contracts import Workload as LaunchWorkload
@@ -296,4 +303,39 @@ def test_a_scriptable_session_runs_no_operators_script_in_place_of_the_shipped_o
 
     with pytest.raises(PeersUnavailable, match=f"runs the script xdit ships; unset {OPERATOR_SCRIPTS_DIR_ENV}"):
         freeze_session_base(tmp_path / "toolbox", SCRIPTABLE, "")
+    assert frozen_base(tmp_path / "toolbox") is None
+
+
+def _custom(tmp_path: Path) -> Workload:
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "custom_mi355x.sh").write_text("#!/bin/bash\n", encoding="utf-8")
+    (scripts / "custom_mi300x.sh").write_text("#!/bin/bash\nexit 1\n", encoding="utf-8")
+    operator = OperatorScript(str(tmp_path / "tree"), str(scripts), (("STEPS", "4"),))
+    return replace(SCRIPTABLE, framework="custom", scriptable=ScriptableShape(operator=operator))
+
+
+def test_a_custom_session_freezes_the_operators_script_for_its_gpu_type_with_its_content_and_reads_no_source(
+    tmp_path: Path, asked: list, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workload = _custom(tmp_path)
+    monkeypatch.setenv(OPERATOR_SCRIPTS_DIR_ENV, str(tmp_path / "scripts"))
+
+    freeze_session_base(tmp_path / "toolbox", workload, "")
+
+    frozen = frozen_base(tmp_path / "toolbox")
+    script = str(tmp_path / "scripts" / "custom_mi355x.sh")
+    assert asked == [] and frozen is not None and frozen.launch.scriptable
+    assert (frozen.launch.script, frozen.launch.source.kind) == (script, SourceKind.USER_FILE)
+    assert frozen.launch.source.files == {script: file_sha256(Path(script))}
+
+
+def test_a_custom_session_whose_scripts_directory_names_no_script_is_refused_and_freezes_nothing(
+    tmp_path: Path, asked: list
+) -> None:
+    workload = _custom(tmp_path)
+    workload = replace(workload, gpu_type="mi325x")
+
+    with pytest.raises(PeersUnavailable, match="custom ships no script"):
+        freeze_session_base(tmp_path / "toolbox", workload, "")
     assert frozen_base(tmp_path / "toolbox") is None

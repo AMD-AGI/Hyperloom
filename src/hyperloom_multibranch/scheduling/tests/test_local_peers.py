@@ -31,7 +31,8 @@ from inference_suite.staging import INFERENCEX_REQUIRED
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV, benchmark_config_path, is_agentx
 from hyperloom.common import agent_isolation, codex_session
 from hyperloom.common.agent_isolation import BWRAP, NONE
-from hyperloom.common.env_safety import SPECIALIST_USER_ENV
+from hyperloom.common.env_safety import SPECIALIST_USER_ENV, operator_extra_env
+from hyperloom_common.child_env import OPERATOR_EXTRA_ENV_VAR
 from hyperloom.contracts.measurement import AttachmentRef, Purpose, TestKind, TestRequest
 from hyperloom.contracts.recipe import LaunchConfig, Recipe, RecipeDelta
 from hyperloom_common import bwrap as bwrap_module
@@ -142,6 +143,7 @@ from hyperloom_multibranch.scheduling.settings import (
     SHARE_MINUTES,
     InferenceXShape,
     KernelOptimizer,
+    OperatorScript,
     ScriptableShape,
     Workload,
 )
@@ -159,12 +161,16 @@ from hyperloom_multibranch.tests.fakes import RefusingCritic
 from hyperloom_multibranch.tests.staging_rig import verified_tool_cache
 from hyperloom.launch import resolve as launch_resolve
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR, ENV_USER_DATA_PATH
+from hyperloom.frameworks.framework_paths import OPERATOR_SCRIPTS_DIR_ENV
 from hyperloom.measure.farm import BASE_BINS_ENV
 from hyperloom.measure.runner import suite_publish
 from hyperloom.measure.runner.native.server_options import SERVER_OPTIONS_FILE, read_inventory
 from hyperloom.measure.runner.native.server_options import OptionInventory, ServerOption, write_inventory
 from hyperloom.measure.runner.suite_publish import SuitePublishError
 from hyperloom.measure.tests.bundle_factory import base_launch
+from hyperloom.measure.tests._user_trees import snapshot
+from hyperloom.measure.user_tree import USER_TREE_ENV, load_snapshot
+from hyperloom_multibranch.scheduling.tests.framework_checkout import framework_checkout
 from hyperloom.orchestrator.specialists.launch_env import LaunchPlace, specialist_confinement
 from hyperloom.orchestrator.specialists.tests.test_model_dirs import shown
 from hyperloom.launch.session_base import ServerBase, freeze_base, frozen_base, server_base
@@ -202,6 +208,11 @@ ON_A_DATASET = replace(WORKLOAD, inferencex=InferenceXShape(1024, 512, DATASET))
 TOTAL_AGENTX = replace(AGENTX, agentx_objective=AgentXObjective.TOTAL_TOKEN_THROUGHPUT)
 XDIT = replace(
     WORKLOAD, framework="xdit", conc=1, inferencex=None, scriptable=ScriptableShape("black-forest-labs/FLUX.2-dev")
+)
+CUSTOM = replace(
+    XDIT,
+    framework="custom",
+    scriptable=ScriptableShape(operator=OperatorScript("/work/tree", "/work/scripts", (("STEPS", "4"), ("SEED", "1")))),
 )
 BASE = ServerBase(args="--tp-size 2 --enable-hierarchical-cache --hicache-size 180", env={"SGLANG_X": "true"})
 IMAGE = ActiveImage("registry.example/sglang:v1", "sha256:" + "2" * 64)
@@ -344,6 +355,104 @@ def test_a_scriptable_workload_reaches_its_script_with_the_model_name_and_withou
     assert not {"ISL", "OSL", AGENTX_ENV} & set(environment)
 
 
+#: What a custom workload exports besides its pins.
+CUSTOM_EXPORTS = ("CUSTOM_REPO_PATH", "CUSTOM_DIR", "FRAMEWORK_REPO_PATH", OPERATOR_SCRIPTS_DIR_ENV, USER_TREE_ENV)
+
+
+def _custom_at(tree: Path, monkeypatch: pytest.MonkeyPatch) -> Workload:
+    """:data:`CUSTOM` of the checkout ``tree``, with what exporting it sets restored after the test."""
+    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
+    for name in (*CUSTOM_EXPORTS, OPERATOR_EXTRA_ENV_VAR, "STEPS", "SEED"):
+        # A variable that is not set registers no undo with delenv alone.
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
+    assert CUSTOM.operator is not None
+    return replace(CUSTOM, scriptable=ScriptableShape(operator=replace(CUSTOM.operator, framework_path=str(tree))))
+
+
+def test_a_custom_workload_names_its_snapshot_checkout_and_scripts_directory_and_its_pins_only_in_their_blob(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    tree = framework_checkout(tmp_path)
+    custom = _custom_at(tree, monkeypatch)
+    taken = snapshot(tree, tmp_path / "user-tree")
+    monkeypatch.setenv(OPERATOR_EXTRA_ENV_VAR, json.dumps({"STALE": "x"}))
+    for name in workload_environment(custom):
+        monkeypatch.setenv(name, "")
+
+    _export_workload(custom, tmp_path, IMAGE)
+
+    assert "XDIT_MODEL_NAME" not in workload_environment(custom) and os.environ["FRAMEWORK"] == "custom"
+    assert {name: os.environ[name] for name in CUSTOM_EXPORTS} == {
+        "CUSTOM_REPO_PATH": str(tree),
+        "CUSTOM_DIR": str(tree),
+        "FRAMEWORK_REPO_PATH": str(tree),
+        OPERATOR_SCRIPTS_DIR_ENV: "/work/scripts",
+        USER_TREE_ENV: str(taken.directory),
+    }
+    assert operator_extra_env() == {"STEPS": "4", "SEED": "1"}
+    assert not {"STEPS", "SEED"} & set(os.environ), "a pin under its own name would reach every process started here"
+    (tree / "f.py").write_text("changed since")
+    _export_workload(custom, tmp_path, IMAGE)
+    assert load_snapshot(taken.directory) == taken, "a session taken up again loads the snapshot it took"
+
+
+def test_a_custom_workload_runs_only_on_the_snapshot_its_session_took_and_pins_that_hold_their_paths(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    tree = framework_checkout(tmp_path)
+    custom = _custom_at(tree, monkeypatch)
+
+    with pytest.raises(
+        PeersUnavailable, match="has no snapshot of its --framework-path checkout .*start a new session"
+    ):
+        _export_workload(custom, tmp_path, IMAGE)
+    assert not (tmp_path / "user-tree").exists(), "only a new session takes its snapshot"
+    snapshot(tree, tmp_path / "user-tree")
+    assert custom.operator is not None
+    venv = replace(custom.operator, extra_env=(("PYTHONPATH", f"{tree}/.venv/lib"),))
+    with pytest.raises(
+        PeersUnavailable, match=r"names PYTHONPATH=.*\.venv/lib in the --framework-path checkout, which"
+    ):
+        _export_workload(replace(custom, scriptable=ScriptableShape(operator=venv)), tmp_path, IMAGE)
+
+
+def test_the_operators_script_reads_its_directory_and_the_absolute_paths_its_pins_name_outside_its_checkout() -> None:
+    operator = OperatorScript(
+        "/work/tree",
+        "/work/scripts",
+        (("PYTHONPATH", "/work/tree/src:/opt/lib:rel"), ("VENV", "/opt/venv/"), ("STEPS", "4"), ("LIB", "/opt/lib")),
+    )
+
+    assert operator.host_reads() == {
+        "/work/scripts": "--benchmark-scripts-dir",
+        "/opt/lib": "--extra-env PYTHONPATH",
+        "/opt/venv": "--extra-env VENV",
+    }
+
+
+def test_the_operators_script_reads_no_path_that_reaches_its_checkout_through_a_link_and_reads_a_link_by_its_name(
+    tmp_path: Path,
+) -> None:
+    """A test reads a pin into the checkout on its copy, whatever link names it; a link outside it is read as named."""
+    tree = (tmp_path / "tree").resolve()
+    (tree / "src").mkdir(parents=True)
+    (tmp_path / "home").symlink_to(tmp_path, target_is_directory=True)
+    (tmp_path / "blob").write_text("w")
+    (tmp_path / "model.safetensors").symlink_to(tmp_path / "blob")
+    linked = str(tmp_path / "model.safetensors")
+    pins = (("PYTHONPATH", f"{tmp_path / 'home' / 'tree' / 'src'}"), ("WEIGHTS", linked))
+
+    reads = OperatorScript(str(tree), str(tmp_path / "scripts"), pins).host_reads()
+
+    assert reads == {str(tmp_path / "scripts"): "--benchmark-scripts-dir", linked: "--extra-env WEIGHTS"}
+
+
+def test_a_custom_workload_pins_its_pins_and_checkout_for_every_point_and_any_other_nothing() -> None:
+    assert CUSTOM.pinned_envs == {"STEPS", "SEED", "CUSTOM_REPO_PATH", "CUSTOM_DIR", "FRAMEWORK_REPO_PATH"}
+    assert XDIT.pinned_envs == WORKLOAD.pinned_envs == frozenset()
+
+
 def test_the_agents_are_asked_for_the_metric_the_session_is_graded_on() -> None:
     assert (_agent_spec(AGENTX).metric, _agent_spec(TOTAL_AGENTX).metric) == (
         "e2e_norm_intvty_p50",
@@ -364,6 +473,8 @@ def test_the_specialists_are_told_an_agentx_workload_and_no_sequence_lengths() -
         "concurrency 16, mi355x"
     )
     assert "graded on total token throughput (total_token_throughput)," in _specialist_role(TOTAL_AGENTX)
+    assert "the operator's own server-less script graded on its reported throughput" in _specialist_role(CUSTOM)
+    assert "images per second" in _specialist_role(XDIT) and "image" not in _specialist_role(CUSTOM)
 
 
 def test_a_workload_s_latency_budget_is_its_scriptable_shape_s_and_none_elsewhere() -> None:
