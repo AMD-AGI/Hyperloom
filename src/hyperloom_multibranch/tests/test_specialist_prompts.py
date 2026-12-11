@@ -215,6 +215,17 @@ def test_a_scriptable_role_names_what_its_script_makes_fixed_and_its_image_quali
     assert prompts._SCRIPTABLE_LEVERS in told
 
 
+def test_a_scriptable_role_tells_its_latency_cap_only_when_the_session_has_one():
+    uncapped = role_prompt(RoleWorkload(NAMED, WorkloadKind.SCRIPTABLE))
+    capped = role_prompt(RoleWorkload(NAMED, WorkloadKind.SCRIPTABLE, latency_budget_ms=1200.5))
+    role = " ".join(capped.split())
+
+    assert "over the session's cap of 1200.5 ms (latency_budget_exceeded)" in role
+    assert "none reported (latency_unmeasured): either refuses a change, whatever it gains. It waits" in role
+    assert role_prompt(RoleWorkload(NAMED, WorkloadKind.SCRIPTABLE, latency_budget_ms=0.0)) == uncapped
+    assert "latency_budget_exceeded" not in uncapped and "latency_unmeasured" not in uncapped
+
+
 @pytest.mark.parametrize("objective", list(AgentXObjective))
 def test_an_agentx_role_tells_its_objective_bar_and_guards(monkeypatch, objective):
     monkeypatch.setenv("HYPERLOOM_PERF_NOISE_PCT", "4")
@@ -369,7 +380,8 @@ def test_each_prompt_is_versioned_by_its_own_text(monkeypatch):
         ("_BASE", lambda text: text + " One more rule.", "specialist_role"),
         ("_HOLDS", lambda holds: {**holds, "geak": holds["geak"] + " more"}, "specialist_role"),
         ("_INFERENCEX_GRADING", lambda grading: replace(grading, trade_off=", more"), "specialist_role"),
-        ("_scriptable_grading", lambda grading: lambda: replace(grading(), trade_off=", more"), "specialist_role"),
+        ("_scriptable_grading", lambda grade: lambda cap: replace(grade(cap), trade_off=", more"), "specialist_role"),
+        ("_LATENCY_CAP", lambda text: text + " One more rule.", "specialist_role"),
         ("_SCRIPTABLE_LEVERS", lambda text: text + " One more rule.", "specialist_role"),
         ("_LEASE_WAKE", lambda text: text + " One more rule.", "specialist_launch"),
         ("_UNPROFILED", lambda text: text + " One more rule.", "specialist_role"),

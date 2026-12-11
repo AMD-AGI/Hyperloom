@@ -291,6 +291,11 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   its image-quality gate against the BF16 reference image the baseline makes as the accuracy check; it needs
   `--framework xdit` given, takes `--conc 1` and refuses `--isl`/`--osl`, `--reference-script`, `--conc-sweep-concs`
   and `--autonomous-agent`;
+  `--max-latency-ms N` for `scriptable` only, the same constraint as `hyperloom optimize --max-latency-ms`: a test
+  whose mean end-to-end latency (the `mean_e2el_ms` its script writes) is over N ms, or that reports none, is refused
+  (`latency_budget_exceeded`, `latency_unmeasured`) whatever it gains, and root tests over it fail PRELUDE with
+  `baseline_over_latency_budget`. Each measurement is held to the cap, so set it with headroom above the baseline's
+  run-to-run spread: a cap hugging the baseline can refuse the root's own re-measurement;
   `--boot-budget-sec` (see **Boot budget** below);
   `--inferencex-commit SHA` to resolve the session's base launch from InferenceX at that commit instead of `main`
   (see [Base launch](../reference/inference-suite.md#base-launch)).
