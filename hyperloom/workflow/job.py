@@ -44,7 +44,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from hyperloom.frontdoor import api, session
+from hyperloom.frontdoor import api
 
 #: Which figures of a reading are a point's two numbers, when the config names none.
 METRICS = {"total": "output_throughput", "intvty": "p90_interactivity"}
@@ -76,7 +76,7 @@ def campaign(config: dict[str, Any], out: Path, objective: str | None = None, en
     """Run the config's campaign, or carry it on when its session is there; leave its result and what it learned."""
     argv = [str(x) for x in config.get("argv") or []]
     session_dir = Path(config["session_dir"]) if config.get("session_dir") else None
-    if session_dir is not None and (session_dir / session.MANIFEST).is_file():
+    if session_dir is not None and api.has_session(session_dir):
         argv = ["--resume-from", str(session_dir)]
     elif session_dir is not None:
         argv = [*argv, "--session-dir", str(session_dir)]
