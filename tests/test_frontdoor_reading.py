@@ -93,6 +93,21 @@ def test_a_reading_of_the_start_launch_has_no_candidate_and_another_point_is_tak
     assert got.output_throughput == 1000.0 and got.of["conc"] == 64
 
 
+def test_a_variant_of_the_caller_s_own_goes_on_top_of_the_launch(session_dir, rounds):
+    got = api.reading(session_dir, launch="start", server_args="--max-num-seqs 16 --new-flag", extra_env={"A": "9", "V": "1"})
+    assert rounds[0]["server"]["candidate"] == {
+        "args": {"add": ["--max-num-seqs", "16", "--new-flag"], "remove": ["--max-num-seqs"]},
+        "env": {"set": {"A": "9", "V": "1"}, "unset": []},
+    }
+    assert got.of["server_args"] == "--max-num-seqs 16 --new-flag" and got.of["extra_env"] == ["A", "V"]
+    api.reading(session_dir, server_args="--kv-cache-dtype auto")  # on top of the kept launch: the variant's value wins
+    assert rounds[1]["server"]["candidate"]["args"] == {
+        "add": ["--max-num-seqs", "128", "--kv-cache-dtype", "auto"], "remove": ["--max-num-seqs"],
+    }  # fmt: skip
+    assert "CUDA_VISIBLE_DEVICES" in api.reading(session_dir, extra_env={"CUDA_VISIBLE_DEVICES": "1"}).refused[0]
+    assert "server_args" not in api.reading(session_dir).of
+
+
 def test_a_reading_of_another_commit_checks_it_out_and_puts_the_tree_back(session_dir, served, monkeypatch):
     head, first = _git(served, "rev-parse", "HEAD"), _git(served, "rev-list", "--max-parents=0", "HEAD")
     during = []

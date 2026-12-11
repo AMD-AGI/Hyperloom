@@ -10,7 +10,8 @@ compare with a campaign's.
 
 What a reading is of:
 
-- **the launch**: ``kept``, the launch the campaign ended on, or ``start``, the one it began with;
+- **the launch**: ``kept``, the launch the campaign ended on, or ``start``, the one it began with, and on top of
+  either, flags and environment of the caller's own (a variant to read against a control);
 - **the tree**: as it stands, or a commit of the served tree (``first``, the tree before the campaign, or any commit
   the campaign made), checked out for the reading and put back after;
 - **the point**: the campaign's concurrency and sequence lengths, or others given.
@@ -114,9 +115,17 @@ def _launch_env(env: object) -> dict[str, str]:
     return {str(name): str(value) for name, value in held.items() if name not in _BENCH_KNOBS}
 
 
-def layers(records: Mapping[str, Any], which: str, environ: Mapping[str, str]) -> tuple[dict[str, Any], dict[str, Any]]:
+def layers(
+    records: Mapping[str, Any],
+    which: str,
+    environ: Mapping[str, str],
+    *,
+    server_args: str = "",
+    extra_env: Mapping[str, str] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """The session's launch ``which`` as the two layers a round takes over the base launch: the operator's (``user``:
-    what the command line added to the base) and the campaign's (``candidate``: what it kept; empty for ``start``)."""
+    what the command line added to the base) and the one under reading (``candidate``: what the campaign kept, for
+    ``kept``, and then ``server_args`` and ``extra_env``, the caller's own, which win over both)."""
     base, started, kept = records["base_launch"], records["engine_config"], records["kept"]
     framework = str(started.get("framework") or base.get("framework") or "")
     base_words, _ = launches._record_words(base, framework)  # noqa: SLF001 - the same reading of a base launch
@@ -124,13 +133,15 @@ def layers(records: Mapping[str, Any], which: str, environ: Mapping[str, str]) -
     start_words = launches.split_words(str(started.get("server_flags") or ""))
     start_env = _launch_env(started.get("server_env"))
     user = {"args": delta(base_words, start_words), "env": env_delta(base_env, start_env)}
-    candidate: dict[str, Any] = {"args": {"add": [], "remove": []}, "env": {"set": {}, "unset": []}}
+    read_words, read_env = start_words, start_env
     if which == KEPT and kept:
-        kept_words = launches.split_words(str(kept.get("server_flags") or ""))
-        candidate = {
-            "args": delta(start_words, kept_words),
-            "env": env_delta(start_env, _launch_env(kept.get("server_env"))),
-        }
+        read_words = launches.split_words(str(kept.get("server_flags") or ""))
+        read_env = _launch_env(kept.get("server_env"))
+    read_words = [*read_words, *launches.split_words(server_args)]
+    read_env = {**read_env, **{str(name): str(value) for name, value in (extra_env or {}).items()}}
+    for mask in launches.GPU_MASKS & set(extra_env or {}):
+        raise Refused(f"a reading's environment sets {mask}; the cards a reading sees are the ones its process sees")
+    candidate = {"args": delta(start_words, read_words), "env": env_delta(start_env, read_env)}
     return user, candidate
 
 
@@ -209,14 +220,16 @@ class _Tree:
 
 def round_config(
     held: Mapping[str, Any], which: str, *, session_dir: Path, cache: Path, manifest_sha256: str, digest: str,
-    port: int, point: Mapping[str, int], environ: Mapping[str, str],
+    port: int, point: Mapping[str, int], environ: Mapping[str, str], server_args: str = "",
+    extra_env: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:  # fmt: skip
     """The config of a reading's round: the campaign's round config with a server of its own and the launch as layers."""
     campaign = held["campaign"]
-    user, candidate = layers(held, which, environ)
+    user, candidate = layers(held, which, environ, server_args=server_args, extra_env=extra_env)
     cards = int(campaign.get("tp") or 1)
     conc, isl, osl = point["conc"], point["isl"], point["osl"]
     flags = str((held["kept"] if which == KEPT and held["kept"] else held["engine_config"]).get("server_flags") or "")
+    flags = f"{flags} {server_args}"
     return {
         "schema": "inference-suite-config/1",
         "server": {
@@ -270,13 +283,17 @@ def reading(
     conc: int | None = None,
     isl: int | None = None,
     osl: int | None = None,
+    server_args: str = "",
+    extra_env: Mapping[str, str] | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> Reading:
     """Measure one round of the session's tree with one of its launches. Never raises for a reading that was refused.
 
-    ``launch`` is ``kept`` (what the campaign ended on) or ``start`` (what it began with). ``tree`` is ``None`` for
-    the served tree as it stands, ``first`` for the tree before the campaign, or a commit of it. The point is the
-    campaign's unless ``conc``, ``isl`` or ``osl`` is given.
+    ``launch`` is ``kept`` (what the campaign ended on) or ``start`` (what it began with). ``server_args`` and
+    ``extra_env`` are added on top of it, as ``hyperloom optimize``'s ``--server-args`` and ``--extra-env`` are
+    added to a base launch: a flag given again wins. ``tree`` is ``None`` for the served tree as it stands, ``first``
+    for the tree before the campaign, or a commit of it. The point is the campaign's unless ``conc``, ``isl`` or
+    ``osl`` is given.
     """
     environ = os.environ if environ is None else environ
     session_dir = Path(session_dir)
@@ -305,6 +322,7 @@ def reading(
                     round_config(
                         held, launch, session_dir=session_dir, cache=cache, manifest_sha256=manifest_sha256,
                         digest=digest, port=config.port(environ), point=point, environ=environ,
+                        server_args=server_args, extra_env=extra_env,
                     ),  # fmt: skip
                     indent=2,
                 )
@@ -313,6 +331,8 @@ def reading(
             )
             figures = bench.measure(written, config.port(environ), out, environ)
         of = {"launch": launch, "tree": commit, **point}
+        if server_args.strip() or extra_env:
+            of["server_args"], of["extra_env"] = server_args.strip(), sorted(extra_env or {})
         (out / "reading.json").write_text(json.dumps({"of": of, "figures": figures}, indent=2) + "\n", encoding="utf-8")
         return Reading(
             exit_code=COMPLETED if figures.get("status") == "ok" else NOT_MEASURED, run_dir=out, of=of, figures=figures

@@ -137,12 +137,15 @@ round boots and stops itself. It is the bench that measures a campaign, so its f
 kept = api.reading(run.session_dir)                              # the kept launch, the tree as it stands
 start = api.reading(run.session_dir, launch="start", tree="first")   # what the campaign began with, on the first tree
 at_c8 = api.reading(run.session_dir, conc=8)                     # the kept launch at another point
+variant = api.reading(run.session_dir, launch="start", server_args="--max-num-seqs 16", extra_env={"X": "1"})
 kept.measured, kept.output_throughput, kept.figures, kept.run_dir, kept.refused
 both = api.pair(run.session_dir)                                 # start then kept, one after the other
 both.base, both.candidate, both.gain_pct
 ```
 
-`tree` may be any commit of the served tree: it is checked out for the reading and put back after. A reading needs
+`server_args` and `extra_env` put a variant of the caller's own on top of the launch, as `--server-args` and
+`--extra-env` do for a campaign; read a control and its variants one after the other on one machine to compare
+them. `tree` may be any commit of the served tree: it is checked out for the reading and put back after. A reading needs
 the suite's tools staged, as a campaign's bench does, and the served tree on this machine. Its files are in
 `<session>/readings/`.
 
