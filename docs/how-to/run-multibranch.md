@@ -571,10 +571,10 @@ restart the container before the next run.
 ## Declared GPU settings
 
 A session can be told what its cards and their node run at (see
-[GPU power: measured and asserted](../conceptual/optimization-loop.md#gpu-power-measured-and-asserted) and
-[Compute partitioning](../reference/environment-variables/env-vars-compute-partitioning.md)). Each option is an
-assertion: a session sets none of them and takes no `--apply-gpu-power-settings`. Set the cards with `amd-smi set`,
-and Node Power Management on the BMC, before the run.
+[Compute partitioning](../reference/environment-variables/env-vars-compute-partitioning.md)); what each round records
+of its cards' power is in [Power](../reference/inference-suite.md#power). Each option is an assertion: a session
+sets none of them and takes no `--apply-gpu-power-settings`. Set the cards with `amd-smi set`, and Node Power
+Management on the BMC, before the run.
 
 | Option | What it declares |
 | --- | --- |

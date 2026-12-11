@@ -231,8 +231,8 @@ def _add_scriptable_options(run: argparse.ArgumentParser) -> None:
         default=None,
         metavar=DIR_METAVAR,
         help=(
-            "The checkout a scriptable workload of --framework custom runs, as for hyperloom optimize; required for"
-            " it, refused for any other. Only a session measured on this machine's cards takes it."
+            "The checkout a scriptable workload of --framework custom runs; required for it, refused for any other."
+            " Only a session measured on this machine's cards takes it."
         ),
     )
     run.add_argument(
@@ -251,8 +251,8 @@ def _add_scriptable_options(run: argparse.ArgumentParser) -> None:
         default=None,
         metavar="NAME=VALUE",
         help=(
-            "A variable every test of --framework custom gives the operator's script, as for hyperloom optimize;"
-            " repeatable. Refused for any other framework, and for a name the round, the measurement or the"
+            "A variable every test of --framework custom gives the operator's script; repeatable."
+            " Refused for any other framework, and for a name the round, the measurement or the"
             " options above set, or one that reads as an acceptance threshold."
         ),
     )
