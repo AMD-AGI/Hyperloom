@@ -1,0 +1,256 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""The deliverables: a finished session in, the files Hyperloom 1.x's readers look for out.
+
+The session here is made by hand in the shape the engine leaves one: its rows hold every value as text, its benches
+write the throughput for each GPU and for the whole server, and the launch it ended on is in
+``workspace_config.json``. The figures are invented.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from hyperloom import cli
+from hyperloom.frontdoor import deliver, session
+
+ROOT = Path(__file__).resolve().parent.parent
+ONE_X_SCHEMA = ROOT / "hyperloom-1.0" / "src" / "hyperloom" / "inference_optimizer" / "breakdown" / "schema.py"
+
+
+def _bench(per_gpu: float, gpus: int) -> dict:
+    return {
+        "output_throughput": per_gpu, "output_throughput_total": per_gpu * gpus, "median_ttft_s": 0.4,
+        "p90_ttft_s": 0.6, "median_tpot_ms": 9.5, "p90_tpot_ms": 9.8, "p90_interactivity": 100.0,
+        "num_requests_successful": 40, "duration_s": 50.0, "status": "ok",
+    }  # fmt: skip
+
+
+def _row(iteration: int, decision: str, metric: float, change: str) -> dict:
+    """A row as the engine writes one: every value is text."""
+    return {
+        "iteration": str(iteration), "decision": decision, "metric": str(metric), "change": change, "tier": "config",
+        "ts": str(1800000000.0 + 600 * iteration), "started": str(1800000000.0 + 600 * iteration - 300), "wall_s": "300.0",
+    }  # fmt: skip
+
+
+@pytest.fixture
+def finished(tmp_path) -> Path:
+    """A session of a campaign at TP2 that kept two changes of five benched, and ended at its deadline."""
+    session_dir = tmp_path / "workspace" / "my-model" / "20270115T000000Z-abcd1234"
+    engine = session_dir / "engine"
+    for folder in ("root_baseline", "iter_2", "iter_5", "iter_5/accuracy"):
+        (engine / folder).mkdir(parents=True)
+    manifest = {
+        "schema": session.MANIFEST_SCHEMA, "session_id": session_dir.name, "created_utc": "20270115T000000Z",
+        "hyperloom_version": "2.0.0.dev0", "model": "/models/my-model", "framework": "vllm", "gpu_type": "mi355x",
+        "campaign": {"model": "/models/my-model", "framework": "vllm", "tp": 2, "conc": 8, "isl": 1024, "osl": 512,
+                     "max_hours": 1.5, "target_tput": None, "max_model_len": 8192},
+        "recorded": {"precision": "fp8", "framework_version": "0.9"}, "noted": [],
+        "user_data_path": str(tmp_path / "workspace"),
+        "engine": {"root": "/engine", "commit": "0123abcd"}, "starts": [{"utc": "20270115T000000Z", "pid": 4242, "argv": []}],
+    }  # fmt: skip
+    config = {
+        "model_name": "my-model", "server_flags": "--max-num-seqs 256 --block-size 16",
+        "server_env": {"A": "1", "HF_TOKEN": "secret-value", "ISL": "1024"},
+    }  # fmt: skip
+    rows = [
+        _row(0, "BASELINE", 1000.0, "baseline measurement"),
+        _row(1, "PROBE", 0.0, "m-map — wrote the dossier"),
+        {"iteration": "1", "decision": "MAP_ROUND", "change": "map round 1"},
+        _row(2, "KEEP", 1100.0, "m-kv — added --kv-cache-dtype fp8"),
+        _row(3, "REVERT", 1090.0, "m-attn — another backend"),
+        _row(4, "REVERT", 0.0, "m-norm — the server did not start"),
+        _row(5, "KEEP", 1200.0, "m-block — set --block-size 32"),
+        _row(6, "INVALID", 0.0, "m-other — broke the gate"),
+        {"iteration": "6", "decision": "ESCALATE", "change": "forced escalation"},
+    ]
+    files = {
+        session_dir / "manifest.json": manifest,
+        session_dir / "engine_config.json": config,
+        engine / "exit.json": {"schema": "arbor.exit/1", "reason": "deadline", "outcome": "finished", "iteration": 6,
+                               "keeps": 2, "ts": "2027-01-15T01:30:00Z", "arbor": {"version": "0.11.0", "commit": "0123abcd"}},
+        engine / "session.json": {"baseline": 1000.0, "best_metric": 1200.0, "metric_name": "output_throughput",
+                                  "metric_direction": "max", "iteration": 6, "start_epoch": 1799971200.0, "lessons": rows},
+        engine / "root_baseline" / "bench_output.json": _bench(1000.0, 2),
+        engine / "iter_2" / "bench_output.json": _bench(1100.0, 2),
+        engine / "iter_5" / "bench_output.json": _bench(1200.0, 2),
+        engine / "baseline_accuracy.json": {"score": 0.88, "n": 1319},
+        engine / "iter_5" / "accuracy" / "accuracy.json": {"score": 0.87, "golden": 0.88},
+        engine / "workspace_config.json": {"workspace_config": {
+            "server_flags": "--max-num-seqs 256 --block-size 32 --kv-cache-dtype fp8",
+            "server_env": {"A": "2", "HF_TOKEN": "secret-value", "ISL": "1024", "NEW": "x y"}}},
+    }  # fmt: skip
+    for path, document in files.items():
+        path.write_text(json.dumps(document))
+    (engine / "landed.patch").write_text("diff --git a/x b/x\n")
+    return session_dir
+
+
+def _one_x_keys(name: str) -> set[str]:
+    """The fields 1.x's schema declares for one of its typed blocks, read from its source."""
+    import ast
+
+    for node in ast.parse(ONE_X_SCHEMA.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.ClassDef) and node.name == name:
+            return {item.target.id for item in node.body if isinstance(item, ast.AnnAssign)}
+    raise AssertionError(f"1.x's schema has no {name}")
+
+
+def test_the_breakdown_has_1x_s_envelope_and_only_fields_1x_s_schema_declares(finished):
+    deliver.write(finished)
+    document = json.loads((finished / "session_breakdown.json").read_text())
+    assert document["schema_version"] == "hyperloom.session_breakdown.v6.1"
+    assert set(document) <= _one_x_keys("SessionBreakdown")
+    for block, name in (
+        (document["metadata"], "V6Metadata"), (document["metadata"]["session"], "V6MetadataSession"),
+        (document["metadata"]["task_config"], "V6TaskConfig"), (document["metadata"]["versions"], "V6MetadataVersions"),
+        (document["outcome"], "V6Outcome"), (document["outcome"]["variants"], "V6OutcomeVariants"),
+        (document["outcome"]["validation"], "V6OutcomeValidation"), (document["close"], "V6Close"),
+        (document["close"]["final_recipe"], "V6FinalRecipe"), *((event, "V6TimelineEvent") for event in document["timeline"]),
+    ):  # fmt: skip
+        assert set(block) <= _one_x_keys(name), f"{name}: {sorted(set(block) - _one_x_keys(name))}"
+    assert document["outcome"]["status"] in ("completed", "failed", "aborted")
+    assert document["close"]["status"] in ("running", "succeeded", "failed", "degraded")
+
+
+def test_the_outcome_is_the_whole_server_s_throughput_and_the_last_kept_change_s_reading(finished):
+    deliver.write(finished)
+    outcome = json.loads((finished / "session_breakdown.json").read_text())["outcome"]
+    assert (outcome["stop_reason"], outcome["status"], outcome["stage_reached"]) == ("deadline", "completed", "optimize")
+    assert outcome["baseline"]["output_throughput"] == 2000.0 and outcome["baseline"]["accuracy"] == 0.88
+    assert outcome["baseline"]["measured"]["output_throughput_per_gpu"] == 1000.0
+    final = outcome["final"]
+    assert (final["output_throughput"], final["accuracy"], final["gain_pct"]) == (2400.0, 0.87, 20.0)
+    assert final["action_path"] == ["m-kv", "m-block"]
+    # What the mean latencies would be was not measured: null, never 0.
+    assert final["ttft_mean_ms"] is None and final["e2el_mean_ms"] is None
+    assert outcome["validation"]["validated_total_gain_pct"] is None and outcome["validation"]["chain_total_gain_pct"] == 20.0
+    assert outcome["variants"] == {"bench_runs": 5, "distinct": 5, "kept": 2, "reverted": 1, "failed": 2, "keep_rate_pct": 40.0}
+
+
+def test_the_kept_launch_is_told_apart_from_the_one_the_campaign_started_from(finished):
+    deliver.write(finished)
+    document = json.loads((finished / "session_breakdown.json").read_text())
+    final = document["outcome"]["final"]
+    assert final["extra_server_args"] == "--block-size 32 --kv-cache-dtype fp8"
+    assert final["extra_envs"] == {"A": "2", "NEW": "x y"}
+    assert document["close"]["final_recipe"]["throughput"] == 2400.0
+    task = document["metadata"]["task_config"]
+    assert task["launch_server_args"] == "--max-num-seqs 256 --block-size 16"
+    assert (task["model_name"], task["framework_name"], task["tp"], task["conc"], task["precision"]) == ("my-model", "vllm", 2, 8, "fp8")
+
+
+def test_the_timeline_has_the_baseline_and_one_event_for_each_iteration(finished):
+    deliver.write(finished)
+    timeline = json.loads((finished / "session_breakdown.json").read_text())["timeline"]
+    assert [(event["id"], event["kind"], event["status"]) for event in timeline] == [
+        ("baseline", "baseline", "succeeded"), ("iter-1", "probe", "succeeded"), ("iter-2", "keep", "succeeded"),
+        ("iter-3", "revert", "succeeded"), ("iter-4", "revert", "succeeded"), ("iter-5", "keep", "succeeded"),
+        ("iter-6", "invalid", "failed"),
+    ]  # fmt: skip
+    assert timeline[2]["ext"]["output_throughput_per_gpu"] == 1100.0 and timeline[4]["ext"]["output_throughput_per_gpu"] is None
+    assert timeline[2]["start_time"] == "2027-01-15T08:15:00Z" and timeline[2]["end_time"] == "2027-01-15T08:20:00Z"
+
+
+def test_the_session_s_identity_and_times(finished):
+    deliver.write(finished)
+    held = json.loads((finished / "session_breakdown.json").read_text())["metadata"]
+    assert held["session"]["session_id"] == finished.name and held["session"]["session_dir"] == str(finished)
+    assert held["session"]["user_data_path"] == str(finished.parent.parent)
+    assert (held["session"]["created_at_utc"], held["session"]["ended_at_utc"]) == ("2027-01-15T00:00:00Z", "2027-01-15T01:30:00Z")
+    assert (held["session"]["max_minutes"], held["session"]["elapsed_minutes"], held["session"]["pid"]) == (90, 90.0, 4242)
+    assert held["versions"]["tools"]["engine"]["commit"] == "0123abcd" and held["warnings"] == []
+
+
+def test_no_secret_is_written_anywhere(finished):
+    written = deliver.write(finished)
+    for path in written:
+        assert "secret-value" not in path.read_text(), path
+    assert "# export HF_TOKEN=<redacted; supply manually>" in (finished / "current_setting.sh").read_text()
+
+
+def test_current_setting_is_the_kept_launch_in_1x_s_form(finished):
+    deliver.write(finished)
+    assert (finished / "current_setting.sh").read_text() == (
+        "#!/usr/bin/env bash\n"
+        "# Auto-generated by hyperloom — current best launch recipe.\n"
+        "export MODEL=/models/my-model\n"
+        "export TP=2\n"
+        "export GPU_TYPE=mi355x\n"
+        "export A=2\n"
+        "# export HF_TOKEN=<redacted; supply manually>\n"
+        "export ISL=1024\n"
+        "export NEW='x y'\n"
+        "\n"
+        "vllm serve $MODEL --max-num-seqs 256 --block-size 32 --kv-cache-dtype fp8\n"
+    )
+
+
+def test_final_json_and_the_report_for_a_person(finished):
+    deliver.write(finished)
+    final = json.loads((finished / "reports" / "final.json").read_text())
+    assert (final["baseline_tput"], final["current_best"]["throughput"], final["current_best"]["gain_pct"]) == (2000.0, 2400.0, 20.0)
+    assert (final["stop_reason"], final["status"], final["optimization_stack_len"], final["iterations"]) == ("deadline", "completed", 2, 6)
+    assert final["report_complete"] is True and final["cumulative_gain_validated"] is None
+    report = (finished / "reports" / "final.md").read_text()
+    assert report.startswith("# my-model on vllm: +20.0%\n")
+    assert "It benched 5 changes and kept 2." in report
+    assert "| Baseline | 2,000.0 | 0.8800 |" in report and "| The kept launch | 2,400.0 | 0.8700 |" in report
+    assert "- Iteration 5: m-block — set --block-size 32" in report
+    assert (finished / "patches" / "landed.patch").read_text() == "diff --git a/x b/x\n"
+
+
+def test_a_campaign_that_kept_nothing_ends_on_its_baseline(finished):
+    record = json.loads((finished / "engine" / "session.json").read_text())
+    record["lessons"] = [row for row in record["lessons"] if row["decision"] != "KEEP"]
+    (finished / "engine" / "session.json").write_text(json.dumps(record))
+    (finished / "engine" / "workspace_config.json").unlink()
+    deliver.write(finished)
+    outcome = json.loads((finished / "session_breakdown.json").read_text())["outcome"]
+    assert outcome["final"]["output_throughput"] == 2000.0 and outcome["final"]["gain_pct"] == 0.0
+    assert outcome["final"]["extra_server_args"] == "" and outcome["final"]["action_path"] == []
+    assert "Nothing: the launch is the one the campaign started from." in (finished / "reports" / "final.md").read_text()
+    assert "vllm serve $MODEL --max-num-seqs 256 --block-size 16\n" in (finished / "current_setting.sh").read_text()
+
+
+def test_a_campaign_that_left_nothing_still_gets_its_files_with_nulls_and_a_word_on_what_is_missing(finished):
+    for name in ("exit.json", "session.json", "workspace_config.json", "baseline_accuracy.json", "landed.patch"):
+        (finished / "engine" / name).unlink()
+    for folder in ("root_baseline", "iter_2", "iter_5"):
+        (finished / "engine" / folder / "bench_output.json").unlink()
+    written = deliver.write(finished)
+    assert len(written) == 4
+    document = json.loads((finished / "session_breakdown.json").read_text())
+    outcome = document["outcome"]
+    assert (outcome["status"], outcome["stop_reason"], outcome["stage_reached"]) == ("aborted", "no_exit_record", "start")
+    assert outcome["baseline"]["output_throughput"] is None and outcome["final"]["output_throughput"] is None
+    assert outcome["final"]["gain_pct"] is None and outcome["variants"]["keep_rate_pct"] is None
+    assert len(document["metadata"]["warnings"]) == 2 and document["close"]["status"] == "failed"
+    final = json.loads((finished / "reports" / "final.json").read_text())
+    assert final["report_complete"] is False and final["baseline_tput"] is None
+    assert "not measured" in (finished / "reports" / "final.md").read_text()
+
+
+@pytest.mark.parametrize("outcome,status", [("refused", "failed"), ("broken", "failed"), ("paused", "aborted"), ("resumable", "aborted")])
+def test_the_engine_s_outcome_becomes_1x_s_status(finished, outcome, status):
+    record = json.loads((finished / "engine" / "exit.json").read_text())
+    record["outcome"] = outcome
+    (finished / "engine" / "exit.json").write_text(json.dumps(record))
+    deliver.write(finished)
+    document = json.loads((finished / "session_breakdown.json").read_text())
+    assert document["outcome"]["status"] == status and document["close"]["status"] == "failed"
+
+
+def test_hyperloom_session_breakdown_writes_them_again(finished, capsys):
+    assert cli.main(["session", "breakdown", str(finished)]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        str(finished / name)
+        for name in ("session_breakdown.json", "reports/final.json", "reports/final.md", "current_setting.sh", "patches/landed.patch")
+    ]
+    assert cli.main(["session", "breakdown", str(finished / "nowhere")]) == 2
+    assert "holds no session" in capsys.readouterr().err

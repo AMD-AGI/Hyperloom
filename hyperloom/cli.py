@@ -30,7 +30,9 @@ _LATER: dict[str, str] = {
 _NOT_CARRIED: tuple[str, ...] = ("recover", "run", "final-only", "review", "conc-sweep", "quantize", "hosted")
 
 # ``hyperloom session <command>``: the same three cases.
-_SESSION_LATER: dict[str, str] = {"breakdown": "Write session_breakdown.json for a session"}
+_SESSION_COMMANDS: dict[str, tuple[str, str]] = {
+    "breakdown": ("hyperloom.frontdoor.deliver", "Write session_breakdown.json and the reports of a session"),
+}
 _SESSION_NOT_CARRIED: tuple[str, ...] = ("events", "state")
 
 
@@ -38,7 +40,7 @@ def _usage() -> str:
     lines = ["usage: hyperloom <command> [args...]", "", "commands:"]
     lines += [f"  {name:<12}{help_}" for name, (_, help_) in _COMMANDS.items()]
     lines += [f"  {name:<12}{help_} (not in 2.0 yet)" for name, help_ in _LATER.items()]
-    lines.append(f"  {'session':<12}Inspect a session: {', '.join(_SESSION_LATER)} (not in 2.0 yet)")
+    lines.append(f"  {'session':<12}Inspect a session: {', '.join(_SESSION_COMMANDS)}")
     lines += ["", "Run 'hyperloom <command> --help' for the options of a command."]
     lines += ["", f"Commands of Hyperloom 1.x that 2.0 does not have: {', '.join(_NOT_CARRIED)}."]
     return "\n".join(lines)
@@ -48,8 +50,8 @@ def _session(rest: list[str]) -> int:
     if rest and rest[0] in ("-h", "--help"):
         print(_usage())
         return 0
-    if rest and rest[0] in _SESSION_LATER:
-        return not_carried.answer(f"hyperloom session {rest[0]}", yet=True)
+    if rest and rest[0] in _SESSION_COMMANDS:
+        return importlib.import_module(_SESSION_COMMANDS[rest[0]][0]).main(rest[1:])
     if rest and rest[0] in _SESSION_NOT_CARRIED:
         return not_carried.answer(f"hyperloom session {rest[0]}")
     print(_usage(), file=sys.stderr)

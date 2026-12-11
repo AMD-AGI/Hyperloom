@@ -1,0 +1,535 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""The deliverables: the files a finished campaign leaves in its session, where Hyperloom 1.x's readers look.
+
+- ``session_breakdown.json`` (``hyperloom.session_breakdown.v6.1``): the session, its task, its outcome and a
+  timeline of one event for each iteration;
+- ``reports/final.json`` and ``reports/final.md``: the result in short, for a program and for a person;
+- ``current_setting.sh``: the launch the campaign ended on, in 1.x's form;
+- ``patches/landed.patch``: the source changes it kept.
+
+Everything is projected from what the engine recorded in its session, and nothing is measured again. A figure the
+campaign did not measure is ``null``, never 0: the engine's bench gives medians and percentiles of latency, not the
+means 1.x published, so those two are null. The throughput is the whole server's, as in 1.x; the engine's own metric
+is for each GPU and is kept beside it.
+
+The files are written also when the campaign ended badly, from whatever it left, and ``metadata.warnings`` says what
+was missing.
+"""
+
+from __future__ import annotations
+
+import json
+import shlex
+import shutil
+import socket
+from collections.abc import Mapping
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from hyperloom import __version__
+from hyperloom.frontdoor import launch as launch_module
+from hyperloom.frontdoor.flags import masked
+from hyperloom.frontdoor.session import ENGINE_CONFIG, ENGINE_DIR, MANIFEST
+
+SCHEMA_VERSION = "hyperloom.session_breakdown.v6.1"
+EXPORTER_VERSION = f"hyperloom-frontdoor-{__version__}"
+PRODUCER = "hyperloom-frontdoor"
+BREAKDOWN = "session_breakdown.json"
+CURRENT_SETTING = "current_setting.sh"
+FINAL_JSON = "reports/final.json"
+FINAL_MD = "reports/final.md"
+LANDED_PATCH = "patches/landed.patch"
+#: The engine's row decisions that are one benched change each.
+KEEP, REVERT, INVALID, PROBE, BASELINE = "KEEP", "REVERT", "INVALID", "PROBE", "BASELINE"
+_ITERATION_DECISIONS = (KEEP, REVERT, INVALID, PROBE)
+#: The engine's outcome -> 1.x's status. Anything else, and no record at all, is ``aborted``.
+_STATUS = {"finished": "completed", "refused": "failed", "broken": "failed"}
+
+
+def _read(path: Path) -> dict[str, Any]:
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return document if isinstance(document, dict) else {}
+
+
+def _number(value: object) -> float | None:
+    try:
+        return float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+
+
+def _iso(value: object) -> str | None:
+    """A time as ``YYYY-MM-DDTHH:MM:SSZ``: from seconds since the epoch, a compact UTC stamp, or an ISO string."""
+    seconds = _number(value)
+    if seconds is not None and seconds > 0:
+        return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    text = str(value or "").strip()
+    try:
+        return datetime.strptime(text, "%Y%m%dT%H%M%SZ").strftime("%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return text or None
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _atomic(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    scratch = path.with_name(path.name + ".tmp")
+    scratch.write_text(text, encoding="utf-8")
+    scratch.replace(path)
+    return path
+
+
+class Records:
+    """What a session holds at its end: the front door's own files and the engine's."""
+
+    def __init__(self, session_dir: Path) -> None:
+        self.session_dir = session_dir
+        self.engine = session_dir / ENGINE_DIR
+        self.manifest = _read(session_dir / MANIFEST)
+        self.config = _read(session_dir / ENGINE_CONFIG)
+        self.exit = _read(self.engine / "exit.json")
+        self.session = _read(self.engine / "session.json")
+        self.rows = [row for row in self.session.get("lessons") or [] if isinstance(row, dict)]
+        self.campaign: dict[str, Any] = dict(self.manifest.get("campaign") or {})
+        self.warnings: list[str] = []
+        if not self.exit:
+            self.warnings.append("the engine left no record of its end (exit.json)")
+        if not self.session:
+            self.warnings.append("the engine left no session record (session.json)")
+
+    # -- the measurements ---------------------------------------------------------------------------------------
+
+    def bench(self, folder: str) -> dict[str, Any]:
+        """The bench's own output in one of the engine session's folders, when it measured."""
+        document = _read(self.engine / folder / "bench_output.json")
+        return document if document.get("status", "ok") == "ok" else {}
+
+    def reading(self, folder: str, per_gpu: object) -> dict[str, Any]:
+        """One measurement, under 1.x's names: the whole server's throughput, with the engine's own figures beside
+        it. ``per_gpu`` is the engine's metric for the same measurement, used when the bench's file is gone."""
+        bench = self.bench(folder)
+        each = _number(bench.get("output_throughput")) or _number(per_gpu) or None
+        total = _number(bench.get("output_throughput_total"))
+        if total is None and each is not None:
+            total = each * int(self.campaign.get("tp") or 1)
+        return {
+            "output_throughput": total,
+            "ttft_mean_ms": None,  # the bench reports the median and the 90th percentile, not the mean
+            "e2el_mean_ms": None,
+            "measured": {
+                "output_throughput_per_gpu": each,
+                **{key: bench.get(key) for key in ("median_ttft_s", "p90_ttft_s", "median_tpot_ms", "p90_tpot_ms",
+                                                   "p90_interactivity", "num_requests_successful", "duration_s")
+                   if key in bench},
+            },  # fmt: skip
+        }
+
+    def baseline(self) -> dict[str, Any]:
+        out = self.reading("root_baseline", self.session.get("baseline"))
+        out["accuracy"] = _number(_read(self.engine / "baseline_accuracy.json").get("score"))
+        return out
+
+    def keeps(self) -> list[dict[str, Any]]:
+        return [row for row in self.rows if row.get("decision") == KEEP]
+
+    def final(self) -> dict[str, Any]:
+        """The reading of the tree the campaign ended on: its last kept change's own bench, which ran with every
+        earlier kept change in place. With nothing kept, the tree is the baseline's."""
+        kept = self.keeps()
+        if not kept:
+            return self.baseline()
+        last = kept[-1]
+        out = self.reading(f"iter_{last.get('iteration')}", last.get("metric"))
+        accuracy = _read(self.engine / f"iter_{last.get('iteration')}" / "accuracy" / "accuracy.json")
+        out["accuracy"] = _number(accuracy.get("score"))
+        return out
+
+    def gain_pct(self) -> float | None:
+        base, final = self.baseline()["output_throughput"], self.final()["output_throughput"]
+        if not base or final is None:
+            return None
+        return round((final / base - 1.0) * 100.0, 3)
+
+    # -- the launch ---------------------------------------------------------------------------------------------
+
+    def kept_launch(self) -> tuple[str, dict[str, str]]:
+        """The server flags and environment the campaign ended on; the ones it started from when it kept none."""
+        kept = _read(self.engine / "workspace_config.json").get("workspace_config")
+        source = kept if isinstance(kept, dict) else self.config
+        env = source.get("server_env") if isinstance(source.get("server_env"), dict) else {}
+        return str(source.get("server_flags") or ""), {str(k): str(v) for k, v in env.items()}
+
+    def added(self) -> tuple[str, dict[str, str]]:
+        """What the kept launch adds to the one the campaign started from: flags, and environment."""
+        flags, env = self.kept_launch()
+        before = launch_module.groups(launch_module.split_words(str(self.config.get("server_flags") or "")))
+        extra = [group for group in launch_module.groups(launch_module.split_words(flags)) if group not in before]
+        first = self.config.get("server_env") if isinstance(self.config.get("server_env"), dict) else {}
+        return (
+            " ".join(launch_module.join_words(words) for _, words in extra),
+            {name: value for name, value in env.items() if str(first.get(name)) != value},
+        )
+
+
+# -- session_breakdown.json ----------------------------------------------------------------------------------------
+
+
+def _metadata(records: Records, exported: str) -> dict[str, Any]:
+    manifest, campaign, session = records.manifest, records.campaign, records.session
+    recorded = manifest.get("recorded") or {}
+    started = _number(session.get("start_epoch"))
+    ended = records.exit.get("ts")
+    elapsed = None
+    if started and ended:
+        try:
+            end = datetime.strptime(str(ended), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+            elapsed = round((end - started) / 60.0, 2)
+        except ValueError:
+            elapsed = None
+    starts = manifest.get("starts") or [{}]
+    engine = manifest.get("engine") or {}
+    flags, env = str(records.config.get("server_flags") or ""), records.config.get("server_env") or {}
+    return {
+        "exported_at_utc": exported,
+        "versions": {
+            "framework": campaign.get("framework"),
+            "framework_version": recorded.get("framework_version"),
+            "tools": {
+                "engine": {
+                    "tool": "arbor",
+                    "root_dir": str(engine.get("root") or ""),
+                    "commit": str((records.exit.get("arbor") or {}).get("commit") or engine.get("commit") or ""),
+                    "version": str((records.exit.get("arbor") or {}).get("version") or ""),
+                }
+            },
+        },
+        "session": {
+            "session_id": manifest.get("session_id"),
+            "created_at_utc": _iso(manifest.get("created_utc")),
+            "start_ts": _iso(started) or _iso(manifest.get("created_utc")),
+            "ended_at_utc": ended,
+            "host": socket.gethostname(),
+            "session_dir": str(records.session_dir),
+            "user_data_path": str(manifest.get("user_data_path") or records.session_dir.parent.parent),
+            "code_revision": str(manifest.get("hyperloom_version") or __version__),
+            "pid": starts[-1].get("pid"),
+            "max_minutes": int(round(float(campaign.get("max_hours") or 0) * 60)),
+            "elapsed_minutes": elapsed,
+            "total_elapsed_minutes": elapsed,
+        },
+        "task_config": {
+            "model_name": records.config.get("model_name"),
+            "model_path": campaign.get("model"),
+            "framework_name": campaign.get("framework"),
+            "framework_version": recorded.get("framework_version"),
+            "gpu_type": manifest.get("gpu_type") or "",
+            "tp": campaign.get("tp"),
+            "ep": recorded.get("ep"),
+            "conc": campaign.get("conc"),
+            "isl": campaign.get("isl"),
+            "osl": campaign.get("osl"),
+            "precision": recorded.get("precision"),
+            "max_model_len": campaign.get("max_model_len"),
+            "objective": {
+                "metric": session.get("metric_name") or "output_throughput",
+                "direction": session.get("metric_direction") or "max",
+                "target_tput": campaign.get("target_tput"),
+            },
+            "launch_env": {str(name): masked(str(name), str(value)) for name, value in env.items()},
+            "launch_server_args": flags,
+        },
+        "warnings": list(records.warnings),
+    }
+
+
+def _variants(records: Records) -> dict[str, Any]:
+    kept = len(records.keeps())
+    measured = [row for row in records.rows if row.get("decision") == REVERT and (_number(row.get("metric")) or 0) > 0]
+    failed = [
+        row
+        for row in records.rows
+        if row.get("decision") == INVALID or (row.get("decision") == REVERT and not (_number(row.get("metric")) or 0) > 0)
+    ]
+    runs = kept + len(measured) + len(failed)
+    changes = {str(row.get("change") or "").split(" ", 1)[0] for row in records.rows if row.get("decision") in (KEEP, REVERT, INVALID)}
+    return {
+        "bench_runs": runs,
+        "distinct": len(changes - {""}),
+        "kept": kept,
+        "reverted": len(measured),
+        "failed": len(failed),
+        "keep_rate_pct": round(100.0 * kept / runs, 1) if runs else None,
+    }
+
+
+def _outcome(records: Records) -> dict[str, Any]:
+    final = records.final()
+    added_flags, added_env = records.added()
+    gain = records.gain_pct()
+    kept = records.keeps()
+    return {
+        "stop_reason": str(records.exit.get("reason") or "no_exit_record"),
+        "status": _STATUS.get(str(records.exit.get("outcome") or ""), "aborted"),
+        "stage_reached": "optimize" if any(r.get("decision") in _ITERATION_DECISIONS for r in records.rows) else (
+            "baseline" if records.session.get("baseline") else "start"
+        ),
+        "derived_from_event_ids": {"baseline": ["baseline"] if records.session.get("baseline") else [], "validation": []},
+        "baseline": records.baseline(),
+        "anchoring_eval": None,
+        "final": {
+            **final,
+            "gain_pct": gain,
+            "graded_on": "output_throughput",
+            "action_path": [str(row.get("change") or "").split(" ", 1)[0] for row in kept],
+            "extra_envs": {name: masked(name, value) for name, value in added_env.items()},
+            "extra_server_args": added_flags,
+        },
+        "validation": {
+            "graded_on": "output_throughput",
+            "chain_total_gain_pct": gain,
+            # No separate run measures the whole stack again: the figure is the last kept change's own reading.
+            "validated_total_gain_pct": None,
+            "adoption_count": len(kept),
+            "measurement_basis": "the last kept change's bench against the root baseline, one replay each",
+            "notes": [],
+        },
+        "variants": _variants(records),
+    }
+
+
+def _timeline(records: Records) -> list[dict[str, Any]]:
+    events: list[dict[str, Any]] = []
+    for row in records.rows:
+        decision = str(row.get("decision") or "")
+        if decision == BASELINE:
+            events.append(
+                {
+                    "type": "baseline",
+                    "kind": "baseline",
+                    "status": "succeeded",
+                    "end_time": _iso(row.get("ts")),
+                    "id": "baseline",
+                    "ext": {"measurement": records.baseline()},
+                }
+            )
+        elif decision in _ITERATION_DECISIONS:
+            metric = _number(row.get("metric"))
+            events.append(
+                {
+                    "type": "iteration",
+                    "kind": decision.lower(),
+                    "status": "failed" if decision == INVALID else "succeeded",
+                    "business_outcome": {KEEP: "kept", REVERT: "reverted", PROBE: "learned"}.get(decision, "invalid"),
+                    "start_time": _iso(row.get("started")),
+                    "end_time": _iso(row.get("ts")),
+                    "id": f"iter-{row.get('iteration')}",
+                    "ext": {
+                        "iteration": int(_number(row.get("iteration")) or 0),
+                        "change": str(row.get("change") or ""),
+                        "tier": row.get("tier"),
+                        "output_throughput_per_gpu": metric if metric else None,
+                        "wall_s": _number(row.get("wall_s")),
+                    },
+                }
+            )
+    return events
+
+
+def breakdown(records: Records) -> dict[str, Any]:
+    """The session's breakdown document."""
+    exported = _now()
+    final = records.final()
+    added_flags, added_env = records.added()
+    finished = records.exit.get("outcome") == "finished"
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "exported_at_utc": exported,
+        "exporter_version": EXPORTER_VERSION,
+        "metadata": _metadata(records, exported),
+        "outcome": _outcome(records),
+        "timeline": _timeline(records),
+        "close": {
+            "status": "succeeded" if finished else "failed",
+            "source": "normal_close",
+            "end_time": records.exit.get("ts") or exported,
+            "close_sequence_done": True,
+            "artifacts": {
+                "breakdown": BREAKDOWN,
+                "final_json": FINAL_JSON,
+                "final_report": FINAL_MD,
+                "current_setting": CURRENT_SETTING,
+                **({"landed_patch": LANDED_PATCH} if (records.engine / "landed.patch").is_file() else {}),
+            },
+            "final_recipe": {
+                "throughput": final["output_throughput"],
+                "ttft_mean_ms": None,
+                "e2el_mean_ms": None,
+                "action_path": [str(row.get("change") or "").split(" ", 1)[0] for row in records.keeps()],
+                "extra_server_args": added_flags,
+                "extra_envs": {name: masked(name, value) for name, value in added_env.items()},
+            },
+        },
+    }
+
+
+# -- current_setting.sh ----------------------------------------------------------------------------------------------
+
+
+def current_setting(records: Records) -> str:
+    """The launch the campaign ended on, as a script in 1.x's form. A variable whose name says it holds a secret is
+    named and not written out."""
+    campaign = records.campaign
+    framework = str(campaign.get("framework") or "")
+    flags, env = records.kept_launch()
+    lines = ["#!/usr/bin/env bash", "# Auto-generated by hyperloom — current best launch recipe."]
+    if campaign.get("model"):
+        lines.append(f"export MODEL={shlex.quote(str(campaign['model']))}")
+    if campaign.get("tp"):
+        lines.append(f"export TP={int(campaign['tp'])}")
+    if records.manifest.get("gpu_type"):
+        lines.append(f"export GPU_TYPE={shlex.quote(str(records.manifest['gpu_type']))}")
+    for name, value in env.items():
+        if isinstance(masked(name, value), dict):
+            lines.append(f"# export {name}=<redacted; supply manually>")
+        else:
+            lines.append(f"export {name}={shlex.quote(value)}")
+    command = "vllm serve $MODEL" if framework == "vllm" else "python3 -m sglang.launch_server --model-path=$MODEL"
+    lines += ["", f"{command} {flags}".rstrip()]
+    return "\n".join(lines) + "\n"
+
+
+# -- reports/final.json and final.md ---------------------------------------------------------------------------------
+
+
+def final_json(records: Records, document: Mapping[str, Any]) -> dict[str, Any]:
+    """The result in short, under the keys 1.x's ``reports/final.json`` always has."""
+    outcome, final = document["outcome"], document["outcome"]["final"]
+    return {
+        "report_complete": bool(records.exit) and bool(records.session),
+        "producer": PRODUCER,
+        "session_id": records.manifest.get("session_id"),
+        "model_name": records.config.get("model_name"),
+        "model_path": records.campaign.get("model"),
+        "framework": records.campaign.get("framework"),
+        "gpu_type": records.manifest.get("gpu_type") or "",
+        "phase": "CLOSED",
+        "stop_reason": outcome["stop_reason"],
+        "status": outcome["status"],
+        "baseline_tput": outcome["baseline"]["output_throughput"],
+        "baseline_accuracy": outcome["baseline"]["accuracy"],
+        "current_best": {
+            "throughput": final["output_throughput"],
+            "accuracy": final["accuracy"],
+            "gain_pct": final["gain_pct"],
+            "extra_server_args": final["extra_server_args"],
+            "extra_envs": final["extra_envs"],
+        },
+        # No separate validation run measured the whole stack again.
+        "cumulative_gain_validated": None,
+        "optimization_stack_len": len(records.keeps()),
+        "iterations": int(_number(records.exit.get("iteration") or records.session.get("iteration")) or 0),
+        "max_minutes": document["metadata"]["session"]["max_minutes"],
+        "report_generated_at": document["exported_at_utc"],
+    }
+
+
+def _figure(value: object, digits: int = 1) -> str:
+    number = _number(value)
+    return "not measured" if number is None else f"{number:,.{digits}f}"
+
+
+def final_md(records: Records, document: Mapping[str, Any]) -> str:
+    """The result for a person: what was run, where it started and ended, and what was kept."""
+    outcome = document["outcome"]
+    task = document["metadata"]["task_config"]
+    base, final, variants = outcome["baseline"], outcome["final"], outcome["variants"]
+    gain = "not measured" if final["gain_pct"] is None else f"{final['gain_pct']:+.1f}%"
+    lines = [
+        f"# {task['model_name']} on {task['framework_name']}: {gain}",
+        "",
+        f"The campaign {outcome['status']} ({outcome['stop_reason']}). "
+        f"It benched {variants['bench_runs']} changes and kept {variants['kept']}.",
+        "",
+        "| | Output throughput, tok/s | Accuracy |",
+        "| --- | --- | --- |",
+        f"| Baseline | {_figure(base['output_throughput'])} | {_figure(base['accuracy'], 4)} |",
+        f"| The kept launch | {_figure(final['output_throughput'])} | {_figure(final['accuracy'], 4)} |",
+        "",
+        f"The workload: concurrency {task['conc']}, {task['isl']} tokens in, {task['osl']} out, "
+        f"tensor-parallel size {task['tp']}. Each figure is one replay, for the whole server.",
+        "",
+        "## What was kept",
+        "",
+    ]
+    kept = records.keeps()
+    if not kept:
+        lines.append("Nothing: the launch is the one the campaign started from.")
+    for row in kept:
+        lines.append(f"- Iteration {row.get('iteration')}: {str(row.get('change') or '').strip()}")
+    lines += [
+        "",
+        "## Files",
+        "",
+        f"- `{CURRENT_SETTING}`: the kept launch, as a script.",
+        f"- `{BREAKDOWN}`: the session in full, for a program.",
+    ]
+    if (records.engine / "landed.patch").is_file():
+        lines.append(f"- `{LANDED_PATCH}`: the source changes that were kept.")
+    lines.append(f"- `{ENGINE_DIR}/`: the engine's own records of every iteration.")
+    if records.warnings:
+        lines += ["", "## Missing", ""] + [f"- {warning}" for warning in records.warnings]
+    return "\n".join(lines) + "\n"
+
+
+# -- the whole set ---------------------------------------------------------------------------------------------------
+
+
+def write(session_dir: Path) -> list[Path]:
+    """Write the deliverables of the session in ``session_dir``, and return their paths."""
+    records = Records(Path(session_dir))
+    document = breakdown(records)
+    written = [
+        _atomic(records.session_dir / BREAKDOWN, json.dumps(document, indent=2) + "\n"),
+        _atomic(records.session_dir / FINAL_JSON, json.dumps(final_json(records, document), indent=2) + "\n"),
+        _atomic(records.session_dir / FINAL_MD, final_md(records, document)),
+        _atomic(records.session_dir / CURRENT_SETTING, current_setting(records)),
+    ]
+    landed = records.engine / "landed.patch"
+    if landed.is_file():
+        target = records.session_dir / LANDED_PATCH
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(landed, target)
+        written.append(target)
+    return written
+
+
+def main(argv: list[str] | None = None) -> int:
+    """``hyperloom session breakdown <session>``: write the deliverables of a session again from its records."""
+    import argparse
+    import sys
+
+    parser = argparse.ArgumentParser(
+        prog="hyperloom session breakdown",
+        description="Write session_breakdown.json and the other deliverables of a session from its records.",
+    )
+    parser.add_argument("session_dir", help="The session directory")
+    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    session_dir = Path(args.session_dir).expanduser()
+    if not (session_dir / MANIFEST).is_file():
+        print(f"hyperloom session breakdown: {session_dir} holds no session (no {MANIFEST})", file=sys.stderr)
+        return 2
+    for path in write(session_dir):
+        print(path)
+    return 0
+
+
+__all__ = ["BREAKDOWN", "CURRENT_SETTING", "FINAL_JSON", "FINAL_MD", "LANDED_PATCH", "Records", "breakdown", "write"]

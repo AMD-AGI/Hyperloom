@@ -16,6 +16,7 @@ The modules, in the order a run goes through them:
 - ``config``: the engine's config;
 - ``launch_info``: the line a launcher reads to find the process and its session;
 - ``engine``: where the engine is, how it is started, and what its exit means;
+- ``deliver``: the files a finished campaign leaves for Hyperloom 1.x's readers;
 - ``optimize``: the command, which is the modules above in order;
 - ``not_carried``: the answer of a command 2.0 does not have.
 """

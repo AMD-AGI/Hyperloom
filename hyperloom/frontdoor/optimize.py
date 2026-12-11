@@ -9,7 +9,8 @@ The order of a new run. Everything that can refuse comes before anything is made
 2. the base launch (``launch``) and the served tree (``tree``);
 3. the tree as a git repository, then the session directory and its manifest;
 4. the engine's config (``config``), and the launch line (``launch_info``);
-5. the engine, as a child process, until it ends.
+5. the engine, as a child process, until it ends;
+6. the deliverables (``deliver``), from what the engine left, also when it ended badly.
 
 A resume skips 2 to 4: the session has its config, and the engine carries on from its own records.
 """
@@ -21,7 +22,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from hyperloom.frontdoor import Refused, config, engine, flags, launch, launch_info, session, tree
+from hyperloom.frontdoor import Refused, config, deliver, engine, flags, launch, launch_info, session, tree
 
 
 def _say(text: str) -> None:
@@ -48,6 +49,7 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
         workspace=workspace,
         engine={"root": str(engine_root), "commit": engine.commit(engine_root)},
         argv=argv,
+        environ=environ,
     )
     session.write_manifest(session_dir, document)
     for flag in settings.noted:
@@ -99,6 +101,12 @@ def run(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> int:
     outcome = (end or {}).get("outcome") or "no record of its end"
     reason = (end or {}).get("reason")
     _say(f"the campaign ended: {outcome}{f' ({reason})' if reason else ''}; the engine exited {code}")
+    try:
+        for path in deliver.write(session_dir):
+            _say(f"wrote {path}")
+    except Exception as error:  # noqa: BLE001 - the campaign's result stands whatever the report's writing does
+        _say(f"the session's reports were not written ({type(error).__name__}: {error}); "
+             f"write them with: hyperloom session breakdown {session_dir}")  # fmt: skip
     _say(f"session: {session_dir}")
     if result == engine.FAILED:
         _say(f"to carry it on: hyperloom optimize --resume-from {session_dir}")

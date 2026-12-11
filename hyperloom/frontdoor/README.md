@@ -19,6 +19,7 @@ hyperloom optimize --model /models/my-model --framework vllm --tp 1 --conc 64 \
 5. Makes the session directory and writes `manifest.json` and `engine_config.json`.
 6. Prints the `HYPERLOOM_LAUNCH` line, in 1.x's format.
 7. Runs the engine on the config until it ends, with its output on the terminal and in `optimizer_runs/`.
+8. Writes the deliverables from what the engine left, also when it ended badly.
 
 Everything that can refuse a run comes before anything is made.
 
@@ -56,9 +57,28 @@ A run that gives neither is refused: resolving a launch from a recipe is not in 
 | `engine_config.json` | the config the engine runs on |
 | `engine/` | the engine's own session |
 | `optimizer_runs/` | the engine's output, one log for each start |
+| `session_breakdown.json` | the session, its task, its outcome and one timeline event for each iteration (`hyperloom.session_breakdown.v6.1`) |
+| `reports/final.json`, `reports/final.md` | the result in short, for a program and for a person |
+| `current_setting.sh` | the launch the campaign ended on, as a script |
+| `patches/landed.patch` | the source changes it kept |
 
 `hyperloom optimize --resume-from <session>` starts the engine again on the same session. A campaign setting given
 differently from the session's is refused.
+
+## The deliverables
+
+They are projected from the engine's records, and nothing is measured again.
+`hyperloom session breakdown <session>` writes them again.
+
+- **The throughput is the whole server's,** as in 1.x. The engine's own metric is for each GPU and is kept beside
+  it, under `measured`.
+- **The final figure is the last kept change's own reading,** which ran with every earlier kept change in place.
+  No separate run measures the whole stack again, so `validated_total_gain_pct` is null and the gain is
+  `chain_total_gain_pct`. Each reading is one replay.
+- **What was not measured is null, never 0.** The engine's bench reports the median and the 90th percentile of
+  latency, not the means 1.x published, so `ttft_mean_ms` and `e2el_mean_ms` are null.
+- **No secret is written:** a variable whose name says it holds one is kept as a hash in the breakdown and left
+  out of `current_setting.sh`, with a line that names it.
 
 ## Exit codes
 
@@ -71,5 +91,4 @@ differently from the session's is refused.
 
 ## Not here yet
 
-The files a finished campaign leaves for 1.x's readers (`session_breakdown.json`, `reports/final.*`,
-`current_setting.sh`), a launch resolved from a recipe, an AgentX workload, and `hyperloom check` and `setup`.
+A launch resolved from a recipe, an AgentX workload, a target given as a gain, and `hyperloom check` and `setup`.

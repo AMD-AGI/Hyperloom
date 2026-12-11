@@ -128,6 +128,14 @@ def test_a_run_makes_the_session_starts_the_engine_on_its_config_and_exits_0(tmp
     assert "stand-in engine: started" in out and "the campaign ended: finished" in out
     assert "--no-research-scout: taken" in out
 
+    # The deliverables are written from what the engine left: here, only the record of its end.
+    for name in ("session_breakdown.json", "reports/final.json", "reports/final.md", "current_setting.sh"):
+        assert (session_dir / name).is_file() and f"wrote {session_dir / name}" in out
+    breakdown = json.loads((session_dir / "session_breakdown.json").read_text())
+    assert breakdown["outcome"]["status"] == "completed" and breakdown["outcome"]["baseline"]["output_throughput"] is None
+    assert breakdown["metadata"]["session"]["user_data_path"] == environ[session.ENV_WORKSPACE]
+    assert (session_dir / "current_setting.sh").read_text().endswith("vllm serve $MODEL --max-num-seqs 256\n")
+
 
 def test_the_launch_line_is_1x_s_and_the_file_has_the_same_keys(tmp_path, served, environ, capfd):
     info = tmp_path / "out" / "launch.json"

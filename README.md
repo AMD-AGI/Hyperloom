@@ -27,11 +27,12 @@ use the `main` branch (1.x).
 In development.
 
 - **The front door runs a campaign:** `hyperloom optimize` reads 1.x's command line, writes the engine's config,
-  runs the engine and keeps 1.x's exit codes and launch line. It is tested on a stand-in engine, and the engine's own
-  start check accepts the config it writes. It has not run a campaign on a GPU yet.
-- **Not there yet:** the files a finished campaign leaves for 1.x's readers, a launch resolved from a recipe, an
-  AgentX workload, `hyperloom check` and `setup`, and the other five commands of 1.x, which answer with one line
-  that says so. [`hyperloom/frontdoor/`](hyperloom/frontdoor/) has the list.
+  runs the engine, keeps 1.x's exit codes and launch line, and leaves the files 1.x's readers look for
+  (`session_breakdown.json`, `reports/final.*`, `current_setting.sh`). It is tested on a stand-in engine, and the
+  engine's own start check accepts the config it writes.
+- **Not there yet:** a launch resolved from a recipe, an AgentX workload, `hyperloom check` and `setup`, and the
+  other five commands of 1.x, which answer with one line that says so.
+  [`hyperloom/frontdoor/`](hyperloom/frontdoor/) has the list.
 - **The three parts** are empty packages, each with a page that says what belongs in it.
 
 ## Working here

@@ -71,7 +71,7 @@ def test_a_command_2_0_leaves_out_says_so_and_exits_2(command, capsys):
     assert "yet" not in err
 
 
-@pytest.mark.parametrize("argv", [["check"], ["setup", "--yes"], ["session", "breakdown", "/x"]])
+@pytest.mark.parametrize("argv", [["check"], ["setup", "--yes"]])
 def test_a_command_2_0_will_carry_says_not_yet_and_exits_2(argv, capsys):
     assert cli.main(argv) == 2
     err = capsys.readouterr().err

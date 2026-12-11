@@ -99,6 +99,7 @@ def manifest(
     workspace: Path,
     engine: Mapping[str, Any],
     argv: Sequence[str],
+    environ: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """The manifest of a new session."""
     return {
@@ -114,6 +115,7 @@ def manifest(
         "noted": list(settings.noted),
         "launch": {"from": BASE_LAUNCH if launch.record is not None else "--server-args", "tp": launch.tp},
         "workspace_root": str(workspace),
+        "user_data_path": str(workspace_root(environ)),
         "engine": dict(engine),
         "starts": [start(argv)],
     }
