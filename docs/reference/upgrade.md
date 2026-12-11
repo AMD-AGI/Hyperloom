@@ -65,7 +65,7 @@ environment are in [Run a Hyperloom session](../how-to/run-multibranch.md).
 | Before | Now |
 |---|---|
 | `hyperloom optimize --model M ...` | `hyperloom run --model M ...`. It opens one branch; `hyperloom-multibranch run` is the same command with four (`--max-branches`). |
-| `hyperloom optimize --resume-from DIR` | `hyperloom run --resume DIR`, for a session that stopped before FINAL. Beside `--resume` it takes only `--extend-hours`, `-v`, `--launch-info-file` and `--degraded-kb`; the session keeps the settings its manifest holds. |
+| `hyperloom optimize --resume-from DIR` | `hyperloom run --resume DIR`, for a session that stopped before FINAL. Beside `--resume` it takes only `--extend-hours`, `-v`, `--launch-info-file`, `--degraded-kb` and `--apply-gpu-power-settings`; the session keeps the settings its manifest holds. |
 | `hyperloom recover --session-dir DIR` | Removed. `hyperloom final-only DIR` runs FINAL and CLOSE over a session that ended before FINAL, a killed one included, and writes its report and breakdown. |
 | `hyperloom recover --confirm-scope-gone`, `--confirm-stopped` | Removed. A run over a session that another process holds exits 3 and names the lock file `MB-final-only.lock` or the processes; a lock file whose pid is gone is deleted by hand. |
 | `hyperloom session breakdown` | Removed. CLOSE writes `MB-reports/session_breakdown.json`, and `final-only` writes it again. |
@@ -80,7 +80,7 @@ Each of the 87 flags `hyperloom optimize` took is in exactly one of the three
 tables below. Given to `hyperloom run`, a flag of the last table, or one of the
 second in its old form, is a usage error (exit 2).
 
-**Kept under the same name (31).** Only `--model` is required: every other
+**Kept under the same name (32).** Only `--model` is required: every other
 workload option `run` is not given takes its default or is detected from the
 checkpoint and the machine's cards, and the session logs each value with where it
 came from.
@@ -110,7 +110,8 @@ came from.
 | `--benchmark-scripts-dir` | `--framework custom` only, which requires it: the directory of the operator's script, `custom_<gpu-type>.sh`, else its only `.sh`. Refused for any other framework. |
 | `--extra-env` | `--framework custom` only: a variable every test gives the operator's script, repeatable. Refused for any other framework, where the server's environment is fixed in a launch script given as `--reference-script`. |
 | `--max-power-w` | The serving cards' mean power, summed over the GPUs one test serves on, not the machine: a test over it, or that reports no power, is refused. Not taken by a `scriptable` workload. See [Power budget](../how-to/run-multibranch.md#power-budget). |
-| `--gpu-power-cap-w`, `--gpu-perf-level`, `--gpu-sclk-max-mhz`, `--compute-partition-mode`, `--node-power-management`, `--node-power-limit-w`, `--allow-shared-npm-node` | Declarations only: a session sets none of them, and every test's runner refuses to measure on cards that differ. Set the cards with `amd-smi set`, and Node Power Management on the BMC, before the run. See [Declared GPU settings](../how-to/run-multibranch.md#declared-gpu-settings). |
+| `--gpu-power-cap-w`, `--gpu-perf-level`, `--gpu-sclk-max-mhz`, `--compute-partition-mode`, `--node-power-management`, `--node-power-limit-w`, `--allow-shared-npm-node` | Declarations: every test's runner refuses to measure on cards that differ, and a session sets none of them but the power cap and the performance level under `--apply-gpu-power-settings`. Set the cards with `amd-smi set`, and Node Power Management on the BMC, before the run. See [Declared GPU settings](../how-to/run-multibranch.md#declared-gpu-settings). |
+| `--apply-gpu-power-settings` | Sets the declared power cap and performance level on the cards of the command's integer visible-device mask, and puts back what they were at when the command ends. It is the command's, not the session's: `run --resume`, `final-only` and `conc-sweep` each take it again. Not taken with `--measurement hosted` or by `hyperloom enablement`. See [Letting the command set the cards](../how-to/run-multibranch.md#letting-the-command-set-the-cards). |
 
 **Renamed, or given another way (9).**
 
@@ -126,7 +127,7 @@ came from.
 | `--custom-specialist-prompt-file FILE` | `--specialist-prompt FILE`, repeatable. Each file is the direction of one branch, which opens where EXPLORE starts, within `--max-branches`; the judge does not stop it before its first judged tests. It registers no specialist type and takes no `--custom-specialist-description`. |
 | `--enablement {off,launch,eval,all}` | `hyperloom enablement` before the session (see the table above). It repairs boot and accuracy failures alike; `off` is what a session does by itself. |
 
-**Removed (47).** Nothing in `hyperloom run` takes their place unless the table
+**Removed (46).** Nothing in `hyperloom run` takes their place unless the table
 says so.
 
 | Flag | What to do instead |
@@ -155,7 +156,6 @@ says so.
 | `--benchmark-config` | `--workload agentx` with `--agentx-duration-sec` and `--agentx-objective`. |
 | `--docker-image` | Name the image the session runs on in `HYPERLOOM_ACTIVE_IMAGE_REF` and `HYPERLOOM_ACTIVE_IMAGE_DIGEST`. |
 | `--no-agentx-accuracy` | Nothing. |
-| `--apply-gpu-power-settings` | Nothing: a session sets no GPU setting. Set the cards with `amd-smi set` before the run and declare what they run at (see the table above). |
 | `--streams-per-partition` | Nothing. |
 
 #### Quantization

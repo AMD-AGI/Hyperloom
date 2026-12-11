@@ -330,8 +330,9 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   AMD Instinct MI355X) is kept and logged as a warning that names both.
 - **Declared GPU settings:** `--gpu-power-cap-w`, `--gpu-perf-level`, `--gpu-sclk-max-mhz`,
   `--compute-partition-mode`, `--node-power-management`, `--node-power-limit-w` and `--allow-shared-npm-node` say
-  what the session's cards run at; every test is held to them and nothing sets them (see
-  [Declared GPU settings](#declared-gpu-settings)).
+  what the session's cards run at; every test is held to them, and nothing sets them but
+  `--apply-gpu-power-settings`, which lets the command set the power cap and the performance level and put them
+  back when it ends (see [Declared GPU settings](#declared-gpu-settings)).
 - **Power budget:** `--max-power-w W` and `--max-per-gpu-power-w W` are ceilings on the mean power a test's serving
   GPUs draw, together and each; a candidate whose test breaks one is never committed, and nothing sets a card (see
   [Power budget](#power-budget)).
@@ -572,9 +573,10 @@ restart the container before the next run.
 
 A session can be told what its cards and their node run at (see
 [Compute partitioning](../reference/environment-variables/env-vars-compute-partitioning.md)); what each round records
-of its cards' power is in [Power](../reference/inference-suite.md#power). Each option is an assertion: a session
-sets none of them and takes no `--apply-gpu-power-settings`. Set the cards with `amd-smi set`, and Node Power
-Management on the BMC, before the run.
+of its cards' power is in [Power](../reference/inference-suite.md#power). Each option is an assertion. Set the cards
+with `amd-smi set`, and Node Power Management on the BMC, before the run; or let the command set the power cap and
+the performance level itself, which is all it ever sets (see
+[Letting the command set the cards](#letting-the-command-set-the-cards)).
 
 | Option | What it declares |
 | --- | --- |
@@ -634,12 +636,54 @@ A level, a state or a mode is taken in any case. A value the table does not allo
   never a prior, and such a learning was not learnt under the session's conditions. Whole cards are one mode,
   whether a record names SPX or no mode at all. With SPX or no mode declared, everything is filed as before.
 
+### Letting the command set the cards
+
+With `--apply-gpu-power-settings`, `run`, `run --resume`, `final-only` and `conc-sweep` set the declared power cap
+and performance level themselves, once, before they hold the cards to the declaration, and put back what the cards
+were at when they end. Nothing else is set: the clock limit, the partition mode and Node Power Management stay
+assertions.
+
+- **Which cards:** the ones the command's own visible-device mask names (`ROCR_VISIBLE_DEVICES`, and
+  `HIP_VISIBLE_DEVICES` or `CUDA_VISIBLE_DEVICES` within it), which are the cards the session measures on. The mask
+  must be a plain list of card numbers. With no mask the command is refused, since it would set every card it can
+  see: a privileged container sees every card of its node, whatever it was allocated, so name only its own.
+- **What it needs:** root, as `amd-smi set` does. In a container root is not enough: the cards' power attributes
+  are read-only unless the container is privileged.
+- **Refusals (exit 1, nothing set):** the command is not root or has no such mask; or one of its cards is
+  partitioned (a cap is per socket, and would cap the sibling partitions), holds a resident model (more than 2 GB
+  of VRAM in use before the command started anything: a cap is card-wide), is at the `manual` or `determinism`
+  performance level when the level is to change (a restore could not bring its clock limits back), cannot be read,
+  or has its settings held by another running command. Where a set fails, what was set before it is put back.
+- **Nothing to set:** the option sets a power cap that is a whole number of watts, which is all `amd-smi set`
+  takes, and a performance level. `run` given it with neither `--gpu-power-cap-w` nor `--gpu-perf-level`, or with
+  a fractional cap, is a usage error (exit 2); a command over a session that declared so is refused (exit 1).
+- **Not taken:** with `--measurement hosted`, whose tests run on cards the command does not hold (a usage error,
+  exit 2), and by `hyperloom enablement`.
+- **A setting a card is already at** is neither set nor put back.
+- **When the command ends**, the cards are put back however it ends short of SIGKILL: a session that ran its
+  course, a refusal, an error, SIGINT, SIGTERM or SIGHUP. Its log says `GPU power settings restored to the values
+  the session found`, or warns of each card that does not read back as recorded; its exit code is the session's
+  either way.
+- **Each command takes the option again:** it is not kept with the session. A command that set its cards put them
+  back when it ended, so a `run --resume`, a `final-only` or a `conc-sweep` over that session needs the option, or
+  cards set by hand: without either it is refused like any command whose cards differ from the declaration.
+- **A command killed outright** (SIGKILL, or a container deleted under it) puts nothing back. Before it sets
+  anything it records what each card is at under `/var/tmp/hyperloom/gpu_power_settings/` and logs the `amd-smi
+  set` commands that put the cards back by hand. The next command given the option with those cards in its mask
+  puts back first what still reads as the killed one set it; a command without the option logs a warning naming
+  each such card. The records are the host's and do not outlive a reboot, which resets the cards. In a container
+  mount that directory from the host: otherwise the records go with the container, and only its launch log says
+  what the cards were at.
+- **What is recorded:** what a session without the option records, each test's runner's reading of its cards. The
+  command's log says what it set and put back; the session's records do not say who set the cards.
+
 ## Power budget
 
 A session can be held to a power budget: ceilings on the mean power the GPUs a test serves on draw over its measured
 rounds, as each round's power recording gives it (see [Power](../reference/inference-suite.md#power)). A budget is
 held to what was measured and sets no card. To measure at a lower hardware cap instead, set the cap with `amd-smi
-set` and declare it with `--gpu-power-cap-w` (see [Declared GPU settings](#declared-gpu-settings)).
+set`, or let the command set it with `--apply-gpu-power-settings`, and declare it with `--gpu-power-cap-w` (see
+[Declared GPU settings](#declared-gpu-settings)).
 
 | Option | What it bounds |
 | --- | --- |
@@ -767,7 +811,7 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL;
   `--extend-hours` is given to a session started with `--max-hours 0`, which has no time limit to extend, is not a
   positive number, or is given without `--resume`; or any `run` option other than `--extend-hours`, `-v`,
-  `--launch-info-file` and `--degraded-kb` is given beside `--resume`.
+  `--launch-info-file`, `--degraded-kb` and `--apply-gpu-power-settings` is given beside `--resume`.
 - **Busy (exit 3, nothing changed):** the session is still running, or another run over it holds its lock; see
   [Launcher contract](#launcher-contract).
 

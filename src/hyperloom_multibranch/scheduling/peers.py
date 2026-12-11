@@ -189,7 +189,7 @@ def require_declared_settings(workload: Workload, cards: tuple[int, ...]) -> Non
         raise PeersUnavailable(
             "this machine's GPUs are not at the settings the session declares (--gpu-power-cap-w, --gpu-perf-level, "
             "--gpu-sclk-max-mhz, --compute-partition-mode, --node-power-management, --node-power-limit-w), which a "
-            f"session asserts and never sets: {'; '.join(problems)}"
+            f"session asserts and sets only as --apply-gpu-power-settings permits: {'; '.join(problems)}"
         )
 
 
