@@ -108,6 +108,18 @@ def run(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> int:
     return start(argv, environ)[0]
 
 
+def prepare(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Path:
+    """Make the session ``hyperloom optimize <argv>`` would make, and start no engine: the base launch resolved, the
+    served tree taken, the manifest and the configs written. Readings can be made of it, and a campaign started on it
+    later with ``--resume-from``. Raises ``Refused`` as a run would."""
+    environ = os.environ if environ is None else environ
+    settings = flags.parse(argv, environ)
+    if settings.resume_from:
+        raise Refused("a session is prepared once: --resume-from names one that is made already")
+    session_dir, _ = _new(settings, argv, environ, engine.root(environ))
+    return session_dir
+
+
 def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tuple[int, Path]:
     """Run ``hyperloom optimize`` with ``argv``: its exit code, and the session it ran in. Raises ``Refused`` for a
     run that cannot start."""

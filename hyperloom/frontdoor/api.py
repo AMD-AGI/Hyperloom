@@ -87,6 +87,23 @@ def has_session(directory: Path | str) -> bool:
     return isinstance(document, dict) and document.get("schema") == session.MANIFEST_SCHEMA
 
 
+def prepare(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Run:
+    """Make the session a campaign from ``argv`` would run in, and run no campaign: its base launch resolved, its
+    served tree taken, its configs written. For readings before any campaign (a control and its variants of the start
+    launch), and for a campaign started on it later with ``--resume-from``.
+
+    The result is as ``campaign``'s: ``exit_code`` 0 and the session when it was made, 2 and the lines when it was
+    refused. Nothing was measured, so ``result()`` is ``None`` and ``lessons()`` is empty.
+    """
+    try:
+        return Run(exit_code=engine.COMPLETED, session_dir=optimize.prepare(list(argv), environ))
+    except Refused as refused:
+        return Run(exit_code=engine.INVALID, refused=tuple(refused.lines))
+    except SystemExit as stopped:
+        code = stopped.code if isinstance(stopped.code, int) else engine.INVALID
+        return Run(exit_code=code, refused=("the command line was not understood",) if code else ())
+
+
 def campaign(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Run:
     """Run one campaign from ``argv``, the arguments of ``hyperloom optimize``, and return how it ended.
 
@@ -102,4 +119,4 @@ def campaign(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> R
     return Run(exit_code=exit_code, session_dir=session_dir)
 
 
-__all__ = ["Pair", "Reading", "Run", "campaign", "has_session", "pair", "reading"]
+__all__ = ["Pair", "Reading", "Run", "campaign", "has_session", "pair", "prepare", "reading"]

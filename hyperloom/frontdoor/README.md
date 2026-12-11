@@ -144,7 +144,12 @@ both.base, both.candidate, both.gain_pct
 
 `server_args` and `extra_env` put a variant of the caller's own on top of the launch, as `--server-args` and
 `--extra-env` do for a campaign; read a control and its variants one after the other on one machine to compare
-them. `tree` may be any commit of the served tree: it is checked out for the reading and put back after. A reading needs
+them. `tree` may be any commit of the served tree: it is checked out for the reading and put back after.
+
+A reading reads a session. Before any campaign, `api.prepare(argv)` makes the session a campaign would run in and
+runs none: the base launch resolved, the served tree taken. Readings of its start launch and of variants of it
+follow, and `api.campaign(["--resume-from", session])` starts a campaign on it later. A reading of `kept` on a
+session that kept nothing is a reading of its start launch. A reading needs
 the suite's tools staged, as a campaign's bench does, and the served tree on this machine. Its files are in
 `<session>/readings/`.
 

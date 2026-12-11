@@ -147,6 +147,29 @@ def test_a_reading_that_cannot_be_made_is_refused_with_its_lines(session_dir, se
     assert rounds == [] and api.pair(session_dir).gain_pct is None
 
 
+def test_a_prepared_session_takes_readings_before_any_campaign_and_a_campaign_after(tmp_path, served, environ, rounds):
+    cache = tmp_path / "workspace" / "runtime" / "tool-cache"
+    cache.mkdir(parents=True)
+    (cache / "staging_manifest.json").write_text("{}")
+    made = api.prepare(_argv(served, "--conc", "8"))
+    assert (made.exit_code, made.refused) == (0, ()) and api.has_session(made.session_dir)
+    assert not (made.session_dir / "engine").exists() and made.result() is None and made.lessons() == []
+    assert (made.session_dir / "base_launch.json").is_file() and (made.session_dir / "engine_config.json").is_file()
+
+    control = api.reading(made.session_dir, launch="start")
+    variant = api.reading(made.session_dir, launch="start", server_args="--max-num-seqs 16")
+    kept = api.reading(made.session_dir)  # nothing was kept: the start launch
+    assert control.measured and variant.measured and kept.measured
+    assert [config["server"]["candidate"]["args"]["add"] for config in rounds] == [[], ["--max-num-seqs", "16"], []]
+
+    run = api.campaign(["--resume-from", str(made.session_dir)])
+    assert run.finished and run.session_dir == made.session_dir and (made.session_dir / "engine" / "exit.json").is_file()
+    assert api.prepare(["--resume-from", str(made.session_dir)]).refused == (
+        "a session is prepared once: --resume-from names one that is made already",
+    )
+    assert api.prepare(_argv(served, "--quantize", "int8")).exit_code == 2
+
+
 def test_the_suite_s_own_contract_takes_a_reading_s_config(session_dir, rounds):
     pytest.importorskip("yaml", reason="inference_suite needs PyYAML")
     from inference_suite.contracts import SuiteConfig
