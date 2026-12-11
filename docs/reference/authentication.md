@@ -8,7 +8,7 @@ myst:
 
 This is the single authoritative reference for credentials and
 environment configuration in Hyperloom. If any other document
-(`README.md`, `src/hyperloom/inference_optimizer/SKILL.md`,
+(`README.md`, `src/hyperloom/skills/hyperloom-run/SKILL.md`,
 `docs/reference/kernel-execution-path.md`) appears to contradict this
 page, this page wins. Open an issue against the contradicting file.
 

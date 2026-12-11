@@ -54,7 +54,6 @@ REPO_ROOT="$(runtime_env_repo_root)"
 scrub_stale_workspace_env_for_setup_dotenv() {
   setup_dotenv_is_authoritative || return 0
   runtime_env_forget_stale_workspace
-  unset HYPERLOOM_SKILL_PATH
   unset PYTHONPATH
 }
 
@@ -1750,6 +1749,5 @@ fi
 log "install complete"
 log "kernel-agent env file written: ${KERNEL_AGENT_ENV}"
 log ""
-log "next step: launch python3 -m hyperloom optimize in this container. Its preflight"
-log "  loads \$KERNEL_AGENT_ENV (the file above) and stops before the optimisation loop"
-log "  if that file is missing or stale."
+log "next step: launch python3 -m hyperloom run in this container; it reads"
+log "  \$KERNEL_AGENT_ENV (the file above) for what its environment leaves unset."

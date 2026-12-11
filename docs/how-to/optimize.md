@@ -14,20 +14,16 @@ Open the Hyperloom workspace in Claude Code or Codex, then paste the following
 prompt into the agent chat, filling in your workload details:
 
 ```{note}
-- The prompt includes `install.sh`. This is intentional: the agent runs in its own
-  shell process, which does not inherit the environment you sourced during
-  installation. The agent must re-source the env files and re-run `install.sh` in
-  its own context before launching the optimizer. Because `install.sh` is
-  idempotent, the second run is fast and safe.
+- The `hyperloom-run` skill runs `install.sh` in the agent's own shell before every
+  launch: that shell does not inherit the environment you sourced during
+  installation. Because `install.sh` is idempotent, the second run is fast and safe.
 - Paths in the prompts on this page follow the recommended `pip install --target .`
-  layout. In a source checkout, replace the `hyperloom/` prefix with
-  `src/hyperloom/`.
+  layout. In a source checkout, load `@src/hyperloom/skills/hyperloom-run/SKILL.md`
+  instead.
 ```
 
 ```text
-@hyperloom/inference_optimizer/SKILL.md
-
-Optimize inference for this workload:
+Use the hyperloom-run skill (@.cursor/skills/hyperloom-run/SKILL.md) to run this workload:
 - Model: /path/to/your/model
 - Framework: sglang
 - GPU: MI300X
@@ -35,18 +31,11 @@ Optimize inference for this workload:
 - CONC: 64
 - ISL: 1024
 - OSL: 1024
-- Goal: improve throughput by at least 10%
 - Budget: 24 hours
 
-Before launch, run exactly:
-export REPO_ROOT="$(pwd -P)"
-export USER_DATA_PATH='/path/to/hyperloom-run'
-bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh"
-# The optimizer preflight loads the generated runtime environment in process.
-
 Requirements:
-1. Report the session ID, log path, PID, and initial health check result.
-2. Read persisted state on requested status checks; report completion or failure. Do not start a watchdog or automatic resume loop.
+1. Report the session directory, log path, PID, and initial health check result.
+2. When the session ends, report its stop reason and final selection.
 ```
 
 | Field | Meaning | How to choose |
@@ -64,10 +53,9 @@ affect what is measured — the server's context window comes from the session's
 base launch.
 ```
 
-See [`src/hyperloom/inference_optimizer/SKILL.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/inference_optimizer/SKILL.md)
-for the full prompt field reference (every field maps to a CLI flag defined in
-`cli/parser.py`, in `cli/constraint_args.py` for the latency and power budgets,
-or in `cli/gpu_power_args.py` for the GPU power settings).
+See the Workload flags table of the `hyperloom-run` skill
+([`src/hyperloom/skills/hyperloom-run/SKILL.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/skills/hyperloom-run/SKILL.md))
+for the flag each prompt field becomes.
 
 ## Monitor the run
 
@@ -86,17 +74,12 @@ for the independent benchmark and session limits.
 Paste this prompt into the agent chat to resume an existing session:
 
 ```text
-@hyperloom/inference_optimizer/SKILL.md
-
-Resume the existing Hyperloom optimization session.
+Use the hyperloom-run skill (@.cursor/skills/hyperloom-run/SKILL.md) to resume the existing Hyperloom session.
 
 Requirements:
-1. Launch `python -m hyperloom optimize --resume-from "$SESSION_DIR"`; do not start a new session.
-2. Do not pass `--model`; read the model and workload from the saved manifest.
-3. Resolve `$SESSION_DIR` from the launch-info JSON or the `HYPERLOOM_LAUNCH` line, never from the newest timestamp dir.
-4. Before launching, verify `manifest.json` and `state.json` exist.
-5. Report the log path, PID, health check, current phase, cumulative gain, and best config.
-6. Read persisted state on requested status checks; report completion or failure. Do not start a watchdog or automatic resume loop.
+1. Resume it with `hyperloom run --resume "$SESSION_DIR"`; do not start a new session.
+2. Resolve `$SESSION_DIR` from the session's launch-info JSON or the `HYPERLOOM_LAUNCH` line, never from the newest session directory.
+3. Report the log path, PID, and initial health check result; when the session ends, report its stop reason and final selection.
 ```
 
 ## Choose the base launch

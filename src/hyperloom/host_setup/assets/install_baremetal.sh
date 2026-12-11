@@ -33,7 +33,6 @@ DOTENV="${REPO_ROOT}/.env"
 DOTENV_NOT_PRIVATE=""
 DOTENV_CREDENTIALS_ELSEWHERE=""
 KERNEL_AGENT_ENV_FILE=""
-HYPERLOOM_SKILL_PATH="${HYPERLOOM_SKILL_PATH:-${REPO_ROOT}/src/hyperloom/inference_optimizer/SKILL.md}"
 
 HYPERLOOM_WHEEL_REPO="${HYPERLOOM_WHEEL_REPO:-AMD-AGI/Hyperloom}"
 HYPERLOOM_WHEEL_TAG="${HYPERLOOM_WHEEL_TAG:-v1.2.1}"
@@ -2647,8 +2646,6 @@ write_runtime_dotenv() {
   [ -n "${SGLANG_ROCM_EXTRA:-}" ] && upsert_dotenv_var SGLANG_ROCM_EXTRA "$SGLANG_ROCM_EXTRA"
   [ -n "${SGLANG_ROCM_PYPI_VERSION:-}" ] && upsert_dotenv_var SGLANG_ROCM_PYPI_VERSION "$SGLANG_ROCM_PYPI_VERSION"
   [ -n "${AITER_REF:-}" ] && upsert_dotenv_var AITER_REF "$AITER_REF"
-  [ -n "${KERNEL_OPT_BACKEND_ORDER:-}" ] && upsert_dotenv_var KERNEL_OPT_BACKEND_ORDER "$KERNEL_OPT_BACKEND_ORDER"
-  [ -n "${HYPERLOOM_SKILL_PATH:-}" ] && upsert_dotenv_var HYPERLOOM_SKILL_PATH "$HYPERLOOM_SKILL_PATH"
   [ -n "${SGLANG_USE_AITER:-}" ] && upsert_dotenv_var SGLANG_USE_AITER "$SGLANG_USE_AITER"
   enable_vllm_aiter_when_available "$detected_framework"
   upsert_dotenv_var HYPERLOOM_FRAMEWORK_ENV "$FRAMEWORK_ENV"
@@ -2665,7 +2662,10 @@ write_runtime_dotenv() {
 }
 
 print_next_steps() {
-  local framework_hint
+  local framework_hint run_skill
+  # A wheel installs the skill into the agents' skill dirs; a source checkout keeps it in src/.
+  run_skill=".cursor/skills/hyperloom-run/SKILL.md"
+  [ -f "${REPO_ROOT}/src/hyperloom/skills/hyperloom-run/SKILL.md" ] && run_skill="src/hyperloom/skills/hyperloom-run/SKILL.md"
   framework_hint="$INSTALL_FRAMEWORK"
   if [ "$framework_hint" = "none" ]; then
     # Nothing was installed, so the prompt must name the engine this host
@@ -2683,9 +2683,7 @@ Open this folder in Cursor as the workspace:
 
 Then paste this into Cursor Chat and fill in your workload:
 
-@${HYPERLOOM_SKILL_PATH}
-
-Optimize inference for this workload:
+Use the hyperloom-run skill (@${run_skill}) to run this workload:
 - Model: /path/to/your/model
 - Framework: ${framework_hint}
 - GPU: ${DETECTED_GPU}
@@ -2693,12 +2691,11 @@ Optimize inference for this workload:
 - CONC: 64
 - ISL: 1024
 - OSL: 1024
-- Goal: improve throughput by at least 10%
 - Budget: 24 hours
 
 Requirements:
-1. Report the session ID, log path, PID, and initial health check result.
-2. Monitor the process every 300s until the optimization is complete or failed.
+1. Report the session directory, log path, PID, and initial health check result.
+2. When the session ends, report its stop reason and final selection.
 EOF
 }
 
@@ -2742,9 +2739,6 @@ main() {
     # nothing else here changes.
     KERNEL_AGENT_ENV_FILE="$(runtime_env_derive_runtime_paths && printf '%s' "$KERNEL_AGENT_ENV")"
   fi
-  # Preserve explicit choices with env > .env precedence; leave an omitted backend
-  # empty so the CLI can apply its framework-specific default at launch.
-  export KERNEL_OPT_BACKEND_ORDER="${KERNEL_OPT_BACKEND_ORDER:-$(read_dotenv_var KERNEL_OPT_BACKEND_ORDER)}"
 
   if [ -n "$DEPS_ROOT_ARG" ]; then
     export HYPERLOOM_CACHE_DIR="$DEPS_ROOT_ARG"

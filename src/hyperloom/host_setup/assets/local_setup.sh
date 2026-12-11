@@ -116,9 +116,7 @@ Open this folder in Cursor as the workspace:
 
 Paste this into Cursor Chat and fill in your workload:
 
-@src/hyperloom/inference_optimizer/SKILL.md
-
-Optimize inference for this workload:
+Use the hyperloom-run skill (@src/hyperloom/skills/hyperloom-run/SKILL.md) to run this workload:
 - Model: /path/to/your/model
 - Framework: sglang
 - GPU: MI300X
@@ -126,7 +124,6 @@ Optimize inference for this workload:
 - CONC: 64
 - ISL: 1024
 - OSL: 1024
-- Goal: improve throughput by at least 10%
 - Budget: 24 hours
 
 Before launch, run exactly:
@@ -136,8 +133,8 @@ export USER_DATA_PATH=${quoted_user_data}
 \`\`\`
 
 Requirements:
-1. Report the session ID, log path, PID, and initial health check result.
-2. Monitor the process every 300s until the optimization is complete or failed.
+1. Report the session directory, log path, PID, and initial health check result.
+2. When the session ends, report its stop reason and final selection.
 EOF
 }
 

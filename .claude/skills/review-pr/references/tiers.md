@@ -86,7 +86,7 @@ whose glob matches it (`*` crosses `/`); a path no row matches is `medium`.
 | high | `*install*.sh`, `*local_setup.sh` | install and launch scripts: they run only on GPU hosts, and pr-hygiene sizes them at zero |
 | high | `*rounds/configs/baseline_*` | the baseline benchmark configs every gain is measured against |
 | medium | `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `docs/contributing/*` | the authoring contract agents load |
-| medium | `docs/reference/*` | pages the runtime agent is told to read (`inference_optimizer/SKILL.md`) |
+| medium | `docs/reference/*` | the flag, variable and artifact references operators and agents look up while running a session |
 | medium | `.env.template`, `examples/skills/*`, `examples/*/SKILL.md` | copied to `.env` at install; agent skills amd/skills federates or the wheel installs (`pyproject.toml`) |
 | medium | `src/*` | runtime code, and the prompts and skills agents load at runtime |
 | low | `docs/*`, `examples/*`, `*.md`, `LICENSE*`, `LICENSES/*`, `REUSE.toml`, `.gitignore`, `.editorconfig` | prose and metadata nothing executes |
