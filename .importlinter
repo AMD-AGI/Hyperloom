@@ -449,6 +449,5 @@ ignore_imports =
     hyperloom_multibranch.tests.** -> **
     hyperloom_multibranch.**.tests.** -> **
     kernelforge.tests.** -> **
-    hyperloom_multibranch.blackboard.knowledge.breakdown -> hyperloom.inference_optimizer.breakdown.session_facts
     hyperloom_multibranch.scheduling.local_peers -> hyperloom.orchestrator.state.golden_lookup
 unmatched_ignore_imports_alerting = error
