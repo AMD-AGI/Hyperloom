@@ -9,8 +9,7 @@ myst:
 A session reads its GPUs once per process start, fresh launch and resume
 alike: the cards of this host the first set visible-device mask names (all of
 them without one), or, for `--nodes >= 2`, the cards of a remote node through
-the cluster hand-off. The first probe in this order that describes a card
-supplies its hardware measurements:
+the cluster hand-off. It asks, in turn, until one describes a card:
 
 1. `amd-smi static --json`: every fact.
 2. `rocm-smi --showproductname --showmeminfo vram --json`: name, arch and
@@ -18,12 +17,6 @@ supplies its hardware measurements:
    peak or AITER CSV check.
 3. torch's device properties (`gcnArchName`): name, arch and memory, as
    `rocm-smi`.
-
-If either SMI tool describes the cards but leaves a product name missing or
-unusable (for example, `N/A` or a PCI device ID), the session asks PyTorch on
-the same host for the missing name only. It keeps the SMI measurements. If
-PyTorch is unavailable or the possible matches do not agree on a usable name,
-the session keeps the original SMI record.
 
 When the visible cards are not one kind (same arch, compute units and memory
 size) the launch warns, listing each kind, and takes the first card. A device
@@ -35,16 +28,14 @@ vendor peak. Nothing in Hyperloom keeps a list of boards; every hardware fact
 comes from the card.
 
 The GPU type is only the label results, recipes and scripts are filed under.
-It is the card's market name reduced to its model designation. The card's own
-name, including one recovered from PyTorch, takes precedence over a supplied
-GPU type. For example, if PyTorch identifies an unnamed SMI card as
-`AMD Instinct MI300A`, a launch with `--gpu-type mi300x` warns about the
-mismatch and uses `mi300a` for results, recipes, KB rows and custom script
-lookup. If the probes yield no model name, or no card was read,
-the session uses the first supplied value from `--gpu-type`, `TARGET_GPU_TYPE`
-and `GPU_TYPE` (any name is accepted). With none of these set, an unnamed card
-is filed under its arch (`gfx1201`). A multi-branch session is filed under the
-`--gpu-type` it is given, and warns when the card names itself otherwise.
+It is the card's market name reduced to its model designation (`AMD Instinct
+MI355X` becomes `mi355x`); the card's own name wins over a given one, with a
+warning naming both, so that recipes and KB rows match the hardware. When the
+driver gives the card no model name, or no card was read, `--gpu-type`, then
+`TARGET_GPU_TYPE`, then `GPU_TYPE`, name it (any name is accepted); with none
+of them an unnamed card is filed under its arch (`gfx1201`). A multi-branch
+session is filed under the `--gpu-type` it is given, and warns when the card
+names itself otherwise.
 
 | Variable | Set by | Description |
 |----------|--------|-------------|

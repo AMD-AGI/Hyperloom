@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 
 import pytest
@@ -44,30 +43,6 @@ class TestConfigResolution:
 class TestEntrypointAndCheckout:
     def _bench(self) -> dict:
         return {"framework": "custom"}
-
-    def test_an_unnamed_mi300a_selects_its_own_custom_script(self, tmp_path, monkeypatch):
-        from hyperloom_common import gpu_card
-
-        from hyperloom.orchestrator.actions.executors.workload import _framework_runtime as fr
-
-        asic = {"market_name": "N/A", "target_graphics_version": "gfx942", "num_compute_units": 228}
-        row = {"gpu": 0, "asic": asic, "vram": {"size": 131072}}
-        smi_output = json.dumps({"gpu_data": [row]})
-        torch_card = {"name": "AMD Instinct MI300A", "gcnArchName": "gfx942", "total_memory": 128 << 30}
-        torch_output = json.dumps({"torch": [torch_card]})
-        for script in ("custom_mi300a.sh", "custom_mi300x.sh"):
-            (tmp_path / script).write_text("#!/bin/sh\n")
-        monkeypatch.setenv("HYPERLOOM_BYPASS_SCRIPTS_DIR", str(tmp_path))
-        monkeypatch.delenv("GPU_TYPE", raising=False)
-        monkeypatch.delenv("RUNNER_TYPE", raising=False)
-
-        (card,) = gpu_card.probed_cards(smi_output, torch_output=lambda: torch_output)
-        bench = self._bench()
-        fr.apply_scriptable_runtime_defaults(
-            bench, {}, gpu_type=gpu_card.board_label(card.name), explicit_benchmark_script=False
-        )
-
-        assert bench["benchmark_script"] == str(tmp_path / "custom_mi300a.sh")
 
     def test_the_lone_script_in_the_directory_is_the_entrypoint(self, tmp_path, monkeypatch):
         """What an operator with one script for one machine actually has."""

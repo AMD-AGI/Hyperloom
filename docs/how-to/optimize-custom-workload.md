@@ -273,9 +273,6 @@ Graphics` (Strix Halo) for `custom_radeon8060s.sh`. `--gpu-type` accepts any nam
 card reports no model name or cannot be read; a name the card contradicts is overridden with a `WARN`. With neither a
 card nor a name the launch exits 2.
 
-If SMI reports an unnamed `gfx942` card and PyTorch identifies it as `AMD Instinct MI300A`,
-Hyperloom looks for `custom_mi300a.sh`. The CU count still comes from SMI.
-
 **Pin GPUs with `ROCR_VISIBLE_DEVICES`, not `HIP_VISIBLE_DEVICES`.** On the known
 ROCm stack the latter can make `torch.cuda.is_available()` return false.
 
