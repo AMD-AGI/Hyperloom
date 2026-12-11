@@ -131,8 +131,13 @@ def test_an_abbreviated_flag_is_refused_naming_the_option_and_its_layer(env):
     assert "--por abbreviates --port" in refusal.detail
 
 
+def _accepted_launch():
+    return _launch(candidate=LaunchDelta(args_add=("--chunked-prefill-size", "8192")))
+
+
 def test_a_flag_pinned_unset_the_parser_has_no_option_for_is_refused_as_a_pin_that_holds_nothing(env):
-    refusal = check(_launch(), sys.executable, env, cwd=_NEUTRAL, unset=("--watchdog-timeout", "--max-num-sqs"))
+    unset = ("--watchdog-timeout", "--max-num-sqs")
+    refusal = check(_accepted_launch(), sys.executable, env, cwd=_NEUTRAL, unset=unset)
 
     assert refusal is not None
     assert refusal.step is FailedStep.PINNED_ARG_CHANGED
@@ -141,7 +146,8 @@ def test_a_flag_pinned_unset_the_parser_has_no_option_for_is_refused_as_a_pin_th
 
 
 def test_flags_pinned_unset_the_parser_has_options_for_pass(env):
-    assert check(_launch(), sys.executable, env, cwd=_NEUTRAL, unset=("--watchdog-timeout", "--enable-metrics")) is None
+    unset = ("--watchdog-timeout", "--enable-metrics")
+    assert check(_accepted_launch(), sys.executable, env, cwd=_NEUTRAL, unset=unset) is None
 
 
 def test_an_interpreter_without_the_framework_is_a_probe_error(tmp_path):
