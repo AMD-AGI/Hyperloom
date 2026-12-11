@@ -11,7 +11,9 @@ use the `main` branch (1.x).
 | `arbor/` | the engine, a git submodule |
 | [`hyperloom-1.0/`](hyperloom-1.0/) | Hyperloom 1.x as it was on `main` at `fb59120e6`, kept as a reference to read and to copy from |
 
-- **`hyperloom/`** has three parts, each a Python package with a page of its own:
+- **`hyperloom/`** has the front door and three parts, each a Python package with a page of its own:
+  - [`hyperloom/frontdoor/`](hyperloom/frontdoor/): the `hyperloom` command, which runs a campaign on the engine from
+    the command line Hyperloom 1.x took;
   - [`hyperloom/workflow/`](hyperloom/workflow/): arranges campaigns into a workflow;
   - [`hyperloom/plugins/`](hyperloom/plugins/): code that plugs in to a campaign at the engine's named places;
   - [`hyperloom/orchestration/`](hyperloom/orchestration/): keeps work that needs a GPU apart from work that does not.
@@ -22,7 +24,15 @@ use the `main` branch (1.x).
 
 ## Status
 
-A scaffold: the layout, an empty package for each part, and one test that the packages import. Nothing is built yet.
+In development.
+
+- **The front door runs a campaign:** `hyperloom optimize` reads 1.x's command line, writes the engine's config,
+  runs the engine and keeps 1.x's exit codes and launch line. It is tested on a stand-in engine, and the engine's own
+  start check accepts the config it writes. It has not run a campaign on a GPU yet.
+- **Not there yet:** the files a finished campaign leaves for 1.x's readers, a launch resolved from a recipe, an
+  AgentX workload, `hyperloom check` and `setup`, and the other five commands of 1.x, which answer with one line
+  that says so. [`hyperloom/frontdoor/`](hyperloom/frontdoor/) has the list.
+- **The three parts** are empty packages, each with a page that says what belongs in it.
 
 ## Working here
 

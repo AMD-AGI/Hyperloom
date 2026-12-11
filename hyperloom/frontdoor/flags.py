@@ -1,0 +1,440 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""``hyperloom optimize``'s command line: every flag of Hyperloom 1.x, each in one of four classes.
+
+- **mapped**: the flag goes into the engine's config or the session (``Settings``);
+- **recorded**: kept in the session's manifest and changing nothing else yet;
+- **accepted**: a switch that turns off something 2.0 does not run, taken and noted in one line;
+- **refused**: 2.0 cannot do what the flag asks, so the command stops with one line that says why, and exit code 2.
+
+A flag 1.x never had is the parser's error, exit code 2, as in 1.x. Refusing by name, and not ignoring, means a
+1.x script never runs a campaign that differs from the one it asked for without a word.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+from hyperloom.frontdoor import Refused
+
+DEFAULT_FRAMEWORK = "sglang"
+FRAMEWORKS = ("sglang", "vllm")
+DEFAULT_CONC = 64
+DEFAULT_ISL = 1024
+DEFAULT_OSL = 1024
+DEFAULT_MAX_HOURS = 2.0
+
+ENV_MODEL = "MODEL_PATH"
+ENV_FRAMEWORK = "FRAMEWORK"
+ENV_GPU_TYPE = "GPU_TYPE"
+ENV_BACKEND = "INFERENCE_OPTIMIZER_AGENT_BACKEND"
+
+_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+#: An environment variable whose name says it holds a secret: the manifest keeps its value's SHA-256, never the value.
+_SECRET = re.compile(r"(?:^|_)(?:TOKEN|KEY|SECRET|PASSWORD|PASSWD|CREDENTIALS?)(?:$|_)", re.IGNORECASE)
+
+# flag -> the manifest's key for it.
+RECORDED: dict[str, str] = {
+    "--gpu-type": "gpu_type",
+    "--precision": "precision",
+    "--ep": "ep",
+    "--gpus-per-node": "gpus_per_node",
+    "--framework-version": "framework_version",
+    "--inferencex-commit": "inferencex_commit",
+}
+
+#: Switches that turn off a part of 1.x's own loop. 2.0 runs none of those parts, so there is nothing to turn off.
+ACCEPTED: tuple[str, ...] = (
+    "--no-framework-agent",
+    "--no-framework-local-explore",
+    "--no-research-scout",
+    "--no-static-recon",
+    "--no-recipe-sediment",
+    "--no-enable-conc-sweep",
+    "--no-enable-roofline",
+    "--no-warm-replay",
+    "--degraded-kb",
+    "--degraded-pr",
+)
+
+_LOOP = "it tunes Hyperloom 1.x's own loop, which 2.0 does not run"
+_POWER = "2.0 has no power or partition settings"
+
+# (why, ((flag, number of values), ...)). A flag is refused only when the command line gives it.
+REFUSED: tuple[tuple[str, tuple[tuple[str, int], ...]], ...] = (
+    ("an AgentX workload is not in 2.0 yet", (("--benchmark-config", 1),)),
+    ("a target given as a gain is not in 2.0 yet; give the throughput itself with --target-tput", (("--target-gain", 1),)),
+    ("a campaign that keeps to settings alone is not in 2.0 yet", (("--no-source-changes", 0),)),
+    ("2.0 does not quantize; quantize the model first, then pass it as --model", (("--quantize", 1), ("--quantize-scheme", 1))),
+    ("2.0's only target is a throughput (--target-tput)", (("--target-baseline-dir", 1), ("--target-roofline", 1))),
+    ("2.0 has no concurrency sweep", (("--enable-conc-sweep", 0), ("--conc-sweep-concs", 1))),
+    (
+        _POWER,
+        (
+            ("--compute-partition-mode", 1),
+            ("--streams-per-partition", 1),
+            ("--max-power-w", 1),
+            ("--max-per-gpu-power-w", 2),
+            ("--max-latency-ms", 1),
+            ("--gpu-power-cap-w", 1),
+            ("--gpu-perf-level", 1),
+            ("--gpu-sclk-max-mhz", 1),
+            ("--apply-gpu-power-settings", 0),
+            ("--node-power-management", 1),
+            ("--node-power-limit-w", 1),
+            ("--allow-shared-npm-node", 0),
+        ),
+    ),
+    (
+        "2.0 runs a served text model on its own client and the Claude backend only",
+        (
+            ("--benchmark-scripts-dir", 1),
+            ("--xdit-model-name", 1),
+            ("--docker-image", 1),
+            ("--no-agentx-accuracy", 0),
+            ("--allow-mm-text-fallback", 0),
+            ("--no-allow-mm-text-fallback", 0),
+            ("--codex-model", 1),
+        ),
+    ),
+    (
+        _LOOP,
+        (
+            ("--skip-variants", 1),
+            ("--extend-hours", 1),
+            ("--closing-grace-sec", 1),
+            ("--profile-osl", 1),
+            ("--force-resume", 0),
+            ("--model-class", 1),
+            ("--max-ticks", 1),
+            ("--tick-interval-sec", 1),
+            ("--enablement", 1),
+            ("--orch-prompt", 1),
+            ("--custom-specialist-prompt-file", 1),
+            ("--custom-specialist-description", 1),
+            ("--warm-replay-min-confidence", 1),
+            ("--research-lane-capacity", 1),
+            ("--gpu-specialist-capacity", 1),
+            ("--specialist-model", 1),
+            ("--specialist-mcp-config", 1),
+            ("--enable-roofline", 0),
+            ("--research-scout", 0),
+            ("--research-scout-interval", 1),
+            ("--static-recon", 0),
+            ("--recipe-sediment", 0),
+            ("--reset-state", 0),
+            ("--plateau-explore-keep-gain", 1),
+            ("--plateau-explore-empty-streak", 1),
+            ("--plateau-explore-lookback", 1),
+            ("--phase-budget-prelude-pct", 1),
+            ("--phase-budget-framework-pct", 1),
+            ("--phase-budget-kernel-pct", 1),
+            ("--phase-budget-close-pct", 1),
+        ),
+    ),
+)
+
+#: The settings that say which campaign a session is: a resume that gives one of them differently is refused.
+CAMPAIGN_FIELDS: tuple[str, ...] = (
+    "model",
+    "framework",
+    "framework_path",
+    "tp",
+    "conc",
+    "isl",
+    "osl",
+    "max_hours",
+    "target_tput",
+    "reference_script",
+    "server_args",
+    "extra_env",
+    "max_model_len",
+    "no_kernel",
+    "claude_model",
+)
+
+
+@dataclass(frozen=True)
+class Settings:
+    """What the command line asked for. ``None`` means the flag was not given."""
+
+    model: str | None = None
+    framework: str | None = None
+    framework_path: str | None = None
+    tp: int | None = None
+    conc: int | None = None
+    isl: int | None = None
+    osl: int | None = None
+    max_hours: float | None = None
+    target_tput: float | None = None
+    reference_script: str | None = None
+    server_args: str | None = None
+    extra_env: dict[str, str] | None = None
+    max_model_len: int | None = None
+    no_kernel: bool | None = None
+    claude_model: str | None = None
+    session_dir: str | None = None
+    resume_from: str | None = None
+    launch_info_file: str | None = None
+    verbose: int = 0
+    #: The recorded flags the command line gave, under the manifest's keys.
+    recorded: dict[str, Any] = field(default_factory=dict)
+    #: The accepted switches the command line gave.
+    noted: tuple[str, ...] = ()
+
+    def campaign(self) -> dict[str, Any]:
+        """The settings that say which campaign this is, as the manifest keeps them: only those given, and a
+        secret's value as its SHA-256."""
+        out: dict[str, Any] = {}
+        for name in CAMPAIGN_FIELDS:
+            value = getattr(self, name)
+            if value is None:
+                continue
+            out[name] = {k: masked(k, v) for k, v in value.items()} if name == "extra_env" else value
+        return out
+
+
+def masked(name: str, value: str) -> Any:
+    """``value`` as the manifest keeps it: itself, or ``{"sha256": ...}`` when ``name`` says it is a secret."""
+    if _SECRET.search(name):
+        return {"sha256": hashlib.sha256(value.encode()).hexdigest()}
+    return value
+
+
+def _dest(flag: str) -> str:
+    return "x_" + flag.lstrip("-").replace("-", "_")
+
+
+def _positive_int(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"{text!r} is not 1 or more")
+    return value
+
+
+def _positive_float(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
+    if not value > 0 or value == float("inf"):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number above 0")
+    return value
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """The parser of ``hyperloom optimize``. A refused or accepted flag is known to it, so that it takes the flag's
+    values with it; ``parse`` then answers for the flag."""
+    parser = argparse.ArgumentParser(
+        prog="hyperloom optimize",
+        description="Run an optimization campaign on the engine, from the command line Hyperloom 1.x took.",
+        epilog="A flag of Hyperloom 1.x that is not listed is refused by name, with the reason.",
+    )
+    add = parser.add_argument
+    add("--model", "-m", default=None, help=f"The model's path (or ${ENV_MODEL}). Required for a new run.")
+    add("--framework", type=str.lower, default=None, help=f"sglang or vllm (default: ${ENV_FRAMEWORK}, else sglang)")
+    add("--framework-path", default=None, help="The served framework's source tree (default: the installed package)")
+    add("--tp", type=_positive_int, default=None, help="Tensor-parallel size (default: the launch's, else 1)")
+    add("--conc", type=_positive_int, default=None, help=f"Concurrency (default {DEFAULT_CONC})")
+    add("--isl", type=_positive_int, default=None, help=f"Input sequence length (default {DEFAULT_ISL})")
+    add("--osl", type=_positive_int, default=None, help=f"Output sequence length (default {DEFAULT_OSL})")
+    add("--max-hours", type=_positive_float, default=None, help=f"The campaign's time (default {DEFAULT_MAX_HOURS})")
+    add("--target-tput", type=_positive_float, default=None, help="Stop at this output throughput, the server's total")
+    add("--reference-script", default=None, help="The launch to start from: a frozen base_launch.json")
+    add("--server-args", default=None, help="Server flags, added after the launch's")
+    add("--extra-env", action="append", default=None, metavar="NAME=VALUE", help="Server environment; repeatable")
+    add("--max-model-len", type=_positive_int, default=None, help="vLLM's context length, when the launch names none")
+    add("--no-kernel", action="store_true", default=None, help="Leave kernels alone")
+    add("--claude-model", default=None, help="The agent's model")
+    add("--session-dir", default=None, metavar="DIR", help="Use DIR as the session directory")
+    add("--resume-from", default=None, metavar="DIR", help="Carry on the session in DIR")
+    add("--launch-info-file", default=None, help="Also write the launch line's keys as JSON to this file")
+    add("--verbose", "-v", action="count", default=0, help="Say more")
+    recorded = parser.add_argument_group("recorded in the session, with no effect yet")
+    recorded.add_argument("--gpu-type", type=str.lower, default=None, help=f"The GPU's label (or ${ENV_GPU_TYPE})")
+    recorded.add_argument("--precision", default=None)
+    recorded.add_argument("--ep", type=int, default=None)
+    recorded.add_argument("--gpus-per-node", type=int, default=None)
+    recorded.add_argument("--framework-version", default=None)
+    recorded.add_argument("--inferencex-commit", default=None)
+    accepted = parser.add_argument_group("accepted: each turns off a part of Hyperloom 1.x that 2.0 does not run")
+    for flag in ACCEPTED:
+        accepted.add_argument(flag, dest=_dest(flag), action="store_true", default=argparse.SUPPRESS)
+    for _, group in REFUSED:
+        for flag, values in group:
+            kwargs: dict[str, Any] = {"action": "store_true"} if values == 0 else {"nargs": values if values > 1 else None}
+            parser.add_argument(flag, dest=_dest(flag), default=argparse.SUPPRESS, help=argparse.SUPPRESS, **kwargs)
+    return parser
+
+
+def _extra_env(pairs: Sequence[str] | None) -> dict[str, str] | None:
+    if pairs is None:
+        return None
+    out: dict[str, str] = {}
+    bad = []
+    for pair in pairs:
+        name, eq, value = pair.partition("=")
+        if not eq or not _ENV_NAME.fullmatch(name):
+            bad.append(f"--extra-env takes NAME=VALUE, got {pair!r}")
+        out[name] = value
+    if bad:
+        raise Refused(*bad)
+    return out
+
+
+def refusals(namespace: argparse.Namespace, environ: Mapping[str, str]) -> list[str]:
+    """One line for each thing the command line (or the environment) asks that 2.0 cannot do."""
+    lines = [
+        f"{flag} is refused: {why}"
+        for why, group in REFUSED
+        for flag, _ in group
+        if hasattr(namespace, _dest(flag))
+    ]
+    backend = environ.get(ENV_BACKEND, "").strip().lower()
+    if backend and backend != "claude":
+        lines.append(f"${ENV_BACKEND}={backend} is refused: 2.0's agents run on the Claude backend only")
+    return lines
+
+
+def parse(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Settings:
+    """The settings of ``argv``. Raises ``Refused`` for what 2.0 cannot do; the parser itself exits 2 for a flag
+    1.x never had."""
+    environ = os.environ if environ is None else environ
+    namespace = build_parser().parse_args(list(argv))
+    lines = refusals(namespace, environ)
+    if namespace.session_dir and namespace.resume_from:
+        lines.append("--session-dir cannot be combined with --resume-from, which names the directory it resumes")
+    framework = namespace.framework
+    if framework is not None and framework not in FRAMEWORKS:
+        lines.append(f"--framework {framework} is refused: 2.0 serves {' and '.join(FRAMEWORKS)} only")
+    if lines:
+        raise Refused(*lines)
+    recorded = {key: getattr(namespace, key) for key in RECORDED.values()}
+    return Settings(
+        model=namespace.model,
+        framework=framework,
+        framework_path=namespace.framework_path,
+        tp=namespace.tp,
+        conc=namespace.conc,
+        isl=namespace.isl,
+        osl=namespace.osl,
+        max_hours=namespace.max_hours,
+        target_tput=namespace.target_tput,
+        reference_script=namespace.reference_script,
+        server_args=namespace.server_args,
+        extra_env=_extra_env(namespace.extra_env),
+        max_model_len=namespace.max_model_len,
+        no_kernel=namespace.no_kernel,
+        claude_model=namespace.claude_model,
+        session_dir=namespace.session_dir,
+        resume_from=namespace.resume_from,
+        launch_info_file=namespace.launch_info_file,
+        verbose=namespace.verbose,
+        recorded={key: value for key, value in recorded.items() if value is not None},
+        noted=tuple(flag for flag in ACCEPTED if hasattr(namespace, _dest(flag))),
+    )
+
+
+@dataclass(frozen=True)
+class Campaign:
+    """The settings of a new campaign, with every default applied but the tensor-parallel size, which the launch may
+    name (``hyperloom.frontdoor.launch``)."""
+
+    model: str
+    framework: str
+    framework_path: str | None
+    tp: int | None
+    conc: int
+    isl: int
+    osl: int
+    max_hours: float
+    target_tput: float | None
+    reference_script: str | None
+    server_args: str
+    extra_env: dict[str, str]
+    max_model_len: int | None
+    no_kernel: bool
+    claude_model: str | None
+    gpu_type: str
+
+    @property
+    def model_name(self) -> str:
+        """The model's name: the last part of its path."""
+        return self.model.rstrip("/").rsplit("/", 1)[-1]
+
+    def document(self, tp: int) -> dict[str, Any]:
+        """The campaign as the manifest keeps it, at the tensor-parallel size it runs at: a secret's value as its
+        SHA-256."""
+        out = asdict(self)
+        out["tp"] = tp
+        out["extra_env"] = {name: masked(name, value) for name, value in self.extra_env.items()}
+        return out
+
+
+def campaign(settings: Settings, environ: Mapping[str, str] | None = None) -> Campaign:
+    """``settings`` as a new campaign: the environment and the defaults fill what the command line left out."""
+    environ = os.environ if environ is None else environ
+    model = settings.model or environ.get(ENV_MODEL, "").strip()
+    if not model:
+        raise Refused(f"a new run needs the model: give --model, or set ${ENV_MODEL}")
+    framework = settings.framework or environ.get(ENV_FRAMEWORK, "").strip().lower() or DEFAULT_FRAMEWORK
+    if framework not in FRAMEWORKS:
+        raise Refused(f"${ENV_FRAMEWORK}={framework} is refused: 2.0 serves {' and '.join(FRAMEWORKS)} only")
+    return Campaign(
+        model=str(model),
+        framework=framework,
+        framework_path=settings.framework_path,
+        tp=settings.tp,
+        conc=settings.conc or DEFAULT_CONC,
+        isl=settings.isl or DEFAULT_ISL,
+        osl=settings.osl or DEFAULT_OSL,
+        max_hours=settings.max_hours or DEFAULT_MAX_HOURS,
+        target_tput=settings.target_tput,
+        reference_script=settings.reference_script,
+        server_args=(settings.server_args or "").strip(),
+        extra_env=dict(settings.extra_env or {}),
+        max_model_len=settings.max_model_len,
+        no_kernel=bool(settings.no_kernel),
+        claude_model=settings.claude_model,
+        gpu_type=str(settings.recorded.get("gpu_type") or environ.get(ENV_GPU_TYPE, "")).strip().lower(),
+    )
+
+
+def differences(given: Settings, first: Mapping[str, Any]) -> list[str]:
+    """For a resume: one line for each campaign setting the command line gives that differs from what the session
+    runs (``first``, the manifest's ``campaign``: ``Campaign.document``)."""
+    lines = []
+    now = given.campaign()
+    if "server_args" in now:
+        now["server_args"] = now["server_args"].strip()
+    for name in CAMPAIGN_FIELDS:
+        if name in now and now[name] != first.get(name):
+            flag = "--" + name.replace("_", "-")
+            lines.append(f"{flag} differs from the session's ({first.get(name)!r}); a resume carries on the same campaign")
+    return lines
+
+
+__all__ = [
+    "ACCEPTED",
+    "CAMPAIGN_FIELDS",
+    "Campaign",
+    "RECORDED",
+    "REFUSED",
+    "Settings",
+    "build_parser",
+    "campaign",
+    "differences",
+    "masked",
+    "parse",
+    "refusals",
+]

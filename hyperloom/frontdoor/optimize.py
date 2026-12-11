@@ -1,0 +1,115 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""``hyperloom optimize``: one campaign on the engine, from the command line Hyperloom 1.x took.
+
+The order of a new run. Everything that can refuse comes before anything is made:
+
+1. the command line (``flags``), and the engine's checkout (``engine``);
+2. the base launch (``launch``) and the served tree (``tree``);
+3. the session directory, its manifest, and the tree as a git repository;
+4. the engine's config (``config``), and the launch line (``launch_info``);
+5. the engine, as a child process, until it ends.
+
+A resume skips 2 to 4: the session has its config, and the engine carries on from its own records.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+from hyperloom.frontdoor import Refused, config, engine, flags, launch, launch_info, session, tree
+
+
+def _say(text: str) -> None:
+    print(f"[hyperloom] {text}", flush=True)
+
+
+def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, str], engine_root: Path) -> tuple[Path, dict]:
+    """Make a new session and its config. Returns the session directory and its manifest."""
+    campaign = flags.campaign(settings, environ)
+    base = launch.resolve(campaign, environ)
+    workspace = tree.find(campaign.framework, campaign.framework_path)
+    session_dir = session.place(settings, campaign, environ)
+
+    session.create(session_dir, base)
+    session_dir = session_dir.resolve()
+    document = session.manifest(
+        session_dir,
+        settings,
+        campaign,
+        base,
+        workspace=workspace,
+        engine={"root": str(engine_root), "commit": engine.commit(engine_root)},
+        argv=argv,
+    )
+    session.write_manifest(session_dir, document)
+    for flag in settings.noted:
+        _say(f"{flag}: taken; Hyperloom 2.0 does not run what it turns off")
+    if tree.make_repository(workspace, environ):
+        _say(f"{workspace} was not a git repository: made it one, with one commit of the tree as it stands")
+    config.write(
+        config.build(campaign, base, session_dir=session_dir, engine_root=engine_root, workspace=workspace, environ=environ),
+        session_dir,
+    )
+    return session_dir, document
+
+
+def run(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> int:
+    """Run ``hyperloom optimize`` with ``argv``. Raises ``Refused`` for a run that cannot start."""
+    environ = os.environ if environ is None else environ
+    settings = flags.parse(argv, environ)
+    engine_root = engine.root(environ)
+    if settings.resume_from:
+        session_dir, document = session.resume(settings, argv)
+        session.write_manifest(session_dir, document)
+    else:
+        session_dir, document = _new(settings, argv, environ, engine_root)
+
+    starts = len(document["starts"])
+    log = session_dir / session.RUNS_DIR / f"engine-{starts:03d}.log"
+    config_path = session_dir / session.ENGINE_CONFIG
+    launch_info.emit(
+        launch_info.LaunchInfo(
+            pid=os.getpid(),
+            session_dir=session_dir,
+            session_id=str(document["session_id"]),
+            run_log=str(log),
+            manifest=session_dir / session.MANIFEST,
+            gpu_type=str(document.get("gpu_type") or ""),
+            framework=str(document["framework"]),
+            model=str(document["model"]),
+        ),
+        launch_info_file=settings.launch_info_file,
+    )
+    command = engine.command(config_path)
+    workspace = Path(str(document["workspace_root"]))
+    env = engine.environment(engine_root, environ, tree.identity(workspace, environ))
+    if settings.verbose:
+        _say(f"engine: {' '.join(command)}")
+    code = engine.run(command, env, log)
+    end = engine.ended(session_dir / session.ENGINE_DIR)
+    result = engine.exit_code(code, end)
+    outcome = (end or {}).get("outcome") or "no record of its end"
+    reason = (end or {}).get("reason")
+    _say(f"the campaign ended: {outcome}{f' ({reason})' if reason else ''}; the engine exited {code}")
+    _say(f"session: {session_dir}")
+    if result == engine.FAILED:
+        _say(f"to carry it on: hyperloom optimize --resume-from {session_dir}")
+    return result
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    try:
+        return run(list(sys.argv[1:] if argv is None else argv))
+    except Refused as refused:
+        for line in refused.lines:
+            print(f"hyperloom optimize: {line}", file=sys.stderr)
+        return engine.INVALID
+
+
+if __name__ == "__main__":
+    sys.exit(main())

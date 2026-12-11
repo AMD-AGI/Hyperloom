@@ -1,0 +1,96 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""The served framework's tree: the source the campaign changes.
+
+The engine commits each change it keeps, in the tree it is given, and makes no repository itself. So the tree is
+found (``--framework-path``, else the directory of the framework's installed package) and, when it is no git
+repository, made one: ``git init`` and one commit of the tree as it stands, without what a build makes.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import subprocess
+from collections.abc import Mapping
+from pathlib import Path
+
+from hyperloom.frontdoor import Refused
+
+#: Left out of the first commit: what an import or a build writes into an installed package.
+EXCLUDES = ("__pycache__/", "*.pyc", "*.so")
+FIRST_COMMIT = "The tree as it was before the campaign"
+#: The identity of the commits in a tree whose git has none.
+IDENTITY = {
+    "GIT_AUTHOR_NAME": "Hyperloom",
+    "GIT_AUTHOR_EMAIL": "hyperloom@localhost",
+    "GIT_COMMITTER_NAME": "Hyperloom",
+    "GIT_COMMITTER_EMAIL": "hyperloom@localhost",
+}
+
+
+def find(framework: str, framework_path: str | None) -> Path:
+    """The tree to serve from: ``framework_path``, else the directory of the installed ``framework`` package."""
+    if framework_path:
+        tree = Path(framework_path).expanduser()
+        if not tree.is_dir():
+            raise Refused(f"--framework-path {tree} is not a directory")
+        return tree.resolve()
+    try:
+        spec = importlib.util.find_spec(framework)
+    except (ImportError, ValueError):
+        spec = None
+    places = list(spec.submodule_search_locations or []) if spec is not None else []
+    if not places:
+        raise Refused(f"{framework} is not installed in this Python; give its source tree with --framework-path")
+    return Path(places[0]).resolve()
+
+
+def _git(tree: Path, *args: str, env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", "-C", str(tree), *args], capture_output=True, text=True, env=env, check=False)
+
+
+def identity(tree: Path, environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The variables to add to a git command's environment so its commits in ``tree`` have an author: empty when git
+    is configured with one, or the environment already names one."""
+    environ = os.environ if environ is None else environ
+    out = {}
+    for who in ("AUTHOR", "COMMITTER"):
+        for what, key in (("NAME", "user.name"), ("EMAIL", "user.email")):
+            variable = f"GIT_{who}_{what}"
+            if environ.get(variable) or _git(tree, "config", "--get", key).stdout.strip():
+                continue
+            out[variable] = IDENTITY[variable]
+    return out
+
+
+def is_repository(tree: Path) -> bool:
+    """Whether ``tree`` is inside a git work tree."""
+    done = _git(tree, "rev-parse", "--is-inside-work-tree")
+    return done.returncode == 0 and done.stdout.strip() == "true"
+
+
+def make_repository(tree: Path, environ: Mapping[str, str] | None = None) -> bool:
+    """Make ``tree`` a git repository with one commit of what it holds, when it is in none. Returns whether it did."""
+    environ = os.environ if environ is None else environ
+    if is_repository(tree):
+        return False
+    steps: list[tuple[str, ...]] = [("init", "-q")]
+    for step in steps:
+        done = _git(tree, *step)
+        if done.returncode != 0:
+            raise Refused(f"cannot make {tree} a git repository: {done.stderr.strip() or done.stdout.strip()}")
+    exclude = tree / ".git" / "info" / "exclude"
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    with exclude.open("a", encoding="utf-8") as handle:
+        handle.write("\n".join(EXCLUDES) + "\n")
+    env = {**environ, **identity(tree, environ)}
+    for step in (("add", "-A"), ("commit", "-q", "--allow-empty", "-m", FIRST_COMMIT)):
+        done = _git(tree, *step, env=env)
+        if done.returncode != 0:
+            raise Refused(f"cannot commit {tree} as it stands: {done.stderr.strip() or done.stdout.strip()}")
+    return True
+
+
+__all__ = ["EXCLUDES", "FIRST_COMMIT", "IDENTITY", "find", "identity", "is_repository", "make_repository"]

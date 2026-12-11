@@ -1,0 +1,150 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""The engine: where it is, how it is started, and what its exit means.
+
+The engine is a checkout, found as ``$HYPERLOOM_ENGINE_ROOT`` or as ``arbor/`` beside this package in the tree. It
+is run as a child process, ``python -m arbor launch --config <file>``, with its root in the environment; nothing of
+it is imported here. Its output goes to the terminal and to a log in the session.
+
+The exit code of ``hyperloom optimize`` keeps Hyperloom 1.x's meanings: 0 completed, 1 failed or aborted, 2 invalid
+arguments or a refused start, 3 another process holds the session.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+import sys
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from hyperloom.frontdoor import Refused
+
+ENV_ROOT = "HYPERLOOM_ENGINE_ROOT"
+#: The engine's own exit codes that the front door tells apart.
+ENGINE_REFUSED = 2
+ENGINE_LEASE_HELD = 73
+#: ``hyperloom optimize``'s exit codes.
+COMPLETED, FAILED, INVALID, HELD = 0, 1, 2, 3
+EXIT_FILE = "exit.json"
+FINISHED = "finished"
+
+
+def _is_engine(root: Path) -> bool:
+    return (root / "arbor" / "__main__.py").is_file()
+
+
+def root(environ: Mapping[str, str] | None = None) -> Path:
+    """The engine's checkout. Refuses when there is none."""
+    environ = os.environ if environ is None else environ
+    given = environ.get(ENV_ROOT, "").strip()
+    if given:
+        named = Path(given).expanduser()
+        if not _is_engine(named):
+            raise Refused(f"${ENV_ROOT}={given} is not the engine's checkout")
+        return named.resolve()
+    beside = Path(__file__).resolve().parents[2] / "arbor"
+    if _is_engine(beside):
+        return beside
+    raise Refused(
+        f"the engine is not found: set ${ENV_ROOT} to its checkout, "
+        "or in a clone of Hyperloom run `git submodule update --init arbor`"
+    )
+
+
+def commit(engine_root: Path) -> str:
+    """The engine checkout's commit, or "" when git cannot say."""
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(engine_root), "rev-parse", "HEAD"], capture_output=True, text=True, check=False
+        )
+    except OSError:
+        return ""
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def command(config: Path, *, check: bool = False) -> list[str]:
+    """The engine's command on ``config``; ``check`` asks only whether it would start."""
+    return [sys.executable, "-m", "arbor", "launch", "--config", str(config), *(["--check"] if check else [])]
+
+
+def environment(engine_root: Path, environ: Mapping[str, str], extra: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The child's environment: this process's, with the engine's root first on the module path."""
+    env = dict(environ)
+    env["ARBOR_ROOT"] = str(engine_root)
+    env["PYTHONPATH"] = os.pathsep.join(part for part in (str(engine_root), environ.get("PYTHONPATH", "")) if part)
+    env.update(extra or {})
+    return env
+
+
+def run(argv: list[str], env: Mapping[str, str], log: Path) -> int:
+    """Run the engine, copying its output to the terminal and to ``log``. A SIGTERM sent to this process is passed
+    on to the engine, which ends in its own way; the engine's exit code is returned."""
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("ab") as record:
+        child = subprocess.Popen(argv, env=dict(env), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+        def pass_on(signum: int, frame: Any) -> None:
+            child.terminate()
+
+        before = signal.signal(signal.SIGTERM, pass_on)
+        try:
+            assert child.stdout is not None
+            while True:
+                try:
+                    chunk = child.stdout.readline()
+                except KeyboardInterrupt:  # the terminal sent it to the engine as well
+                    continue
+                if not chunk:
+                    break
+                record.write(chunk)
+                record.flush()
+                sys.stdout.buffer.write(chunk)
+                sys.stdout.buffer.flush()
+            while True:
+                try:
+                    return child.wait()
+                except KeyboardInterrupt:
+                    continue
+        finally:
+            signal.signal(signal.SIGTERM, before)
+
+
+def ended(engine_session: Path) -> dict[str, Any] | None:
+    """What the engine wrote of its end (``exit.json``), or ``None`` when it wrote nothing readable."""
+    try:
+        document = json.loads((engine_session / EXIT_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return document if isinstance(document, dict) else None
+
+
+def exit_code(engine_code: int, end: Mapping[str, Any] | None) -> int:
+    """``hyperloom optimize``'s exit code for the engine's ``engine_code`` and what it wrote of its end."""
+    if engine_code == 0 and end is not None and end.get("outcome") == FINISHED:
+        return COMPLETED
+    if engine_code == ENGINE_REFUSED:
+        return INVALID
+    if engine_code == ENGINE_LEASE_HELD:
+        return HELD
+    return FAILED
+
+
+__all__ = [
+    "COMPLETED",
+    "ENV_ROOT",
+    "FAILED",
+    "HELD",
+    "INVALID",
+    "command",
+    "commit",
+    "ended",
+    "environment",
+    "exit_code",
+    "root",
+    "run",
+]

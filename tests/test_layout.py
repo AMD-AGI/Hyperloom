@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The scaffold holds: the three parts import, and the tree has the three places its README names."""
+"""The scaffold holds: each part imports and has a page, and the tree has the three places its README names."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-PARTS = ("workflow", "plugins", "orchestration")
+PARTS = ("workflow", "plugins", "orchestration", "frontdoor")
 
 
 @pytest.mark.parametrize("part", PARTS)
