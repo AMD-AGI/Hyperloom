@@ -26,6 +26,7 @@ from hyperloom.common.benchmark_config import BenchmarkPoint, BenchmarkPointErro
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.contracts.measurement import AttachmentRef, FailureClass
+from hyperloom.contracts.power_settings import ObservedSettings
 from hyperloom.measure import signing
 from hyperloom.measure.docs import DocumentError
 from hyperloom.measure.failures import (
@@ -59,6 +60,7 @@ from hyperloom.measure.jit.session import JitCacheSession
 from hyperloom.measure.runner import hardware
 from hyperloom.measure.runner.card_watch import BEFORE_TEST, CardWatch
 from hyperloom.measure.attachments import AttachmentError, place_attachments
+from hyperloom.measure.accuracy import QUALITY_REFERENCE_FILE
 from hyperloom.measure.farm import (
     Farm,
     FarmError,
@@ -66,6 +68,7 @@ from hyperloom.measure.farm import (
     build_farm,
     built_roots,
     inherited_environment,
+    lay_tree,
     patched_configs,
     patched_sources,
     prepend_base_bins,
@@ -90,7 +93,7 @@ from hyperloom.measure.runner.rebuild_watchdog import raise_rebuild_watchdog
 from hyperloom.measure.runner.aiperf_gzip import gzip_aiperf_diagnostics
 from hyperloom.measure.runner.trace_fit import fit_failed_output, fit_traces
 from hyperloom.measure.runner.own_tmp import own_tmpdir
-from hyperloom.measure.runner.inventory import OutputRejected, drop_agentx_runtime, inventory, write_farm_inventory
+from hyperloom.measure.runner.inventory import OutputRejected, drop_agentx_runtime, inventory
 from hyperloom.measure.runner.platform_env import align_platform_env, take_topology
 from hyperloom.measure.runner.rewrite import Placement, rewrite_config
 from hyperloom.measure.runner.rounds import write_rounds
@@ -107,12 +110,13 @@ from hyperloom.measure.runner.tools import (
 from hyperloom.measure.socket import RoundPlan, SessionFacts, TestCall
 from hyperloom.measure.spec import SPEC_SCHEMA, MeasurementSpec, fingerprint, spec_sha256
 from hyperloom.measure.surface import extract_surface
-from hyperloom.orchestrator.actions.cancel_channel import CancelScope
-from hyperloom.orchestrator.actions.executors import TOOL_CACHE_ENV
-from hyperloom.orchestrator.actions.executors._aiter_serving_once import build_image_own_once
+from hyperloom.measure.user_tree import UserTreeError
+from hyperloom.common.deadline import CancelScope
+from hyperloom.rounds.suite.rounds import TOOL_CACHE_ENV
+from hyperloom.rounds.aiter_serving_once import build_image_own_once
 from hyperloom.sandbox.card_occupancy import card_guard, own_sandbox_processes
 from inference_suite.contracts import NormalisedManifest
-from inference_suite.frameworks import Framework, FrameworkKind, framework_facts
+from inference_suite.frameworks import Framework
 from inference_suite import inferencex_root
 
 __all__ = ["run"]
@@ -153,6 +157,8 @@ class _Context:
     compile: Path | None = None
     #: The normalised manifest of the published inference_suite staging this runner ran a v2 sheet on (:func:`_prepare`).
     staging: NormalisedManifest | None = None
+    #: What the test's cards and their node read as before the test (:func:`_preflight`); the signed result states it.
+    settings: ObservedSettings | None = None
 
     @property
     def files(self) -> Path:
@@ -204,28 +210,31 @@ def _parse(raw: bytes) -> MeasurementSpec:
         raise RunnerFailure(_SPEC_REJECTED, str(exc)) from exc
 
 
-_SERVING = frozenset(item.value for item in Framework if framework_facts(item).kind is FrameworkKind.SERVING)
+_MEASURED = frozenset(item.value for item in Framework)
 
 
 def _check_runs_on_inference_suite(spec: MeasurementSpec) -> None:
-    """A sheet measures a server on inference_suite: a scriptable session writes no sheet, so a point that serves
-    nothing is refused here rather than handed to the benchmark backend."""
+    """A sheet's points are rounds of inference_suite: a point of a framework it does not run is refused here rather
+    than handed to the benchmark backend."""
     for index, point in enumerate(spec.config):
         try:
             framework = BenchmarkPoint.from_document(yaml.safe_load(point.yaml), source=f"point {index}").framework
         except BenchmarkPointError as exc:
             raise RunnerFailure(_SPEC_REJECTED, str(exc)) from exc
-        if framework.strip().lower() not in _SERVING:
+        if framework.strip().lower() not in _MEASURED:
             raise RunnerFailure(
-                _SPEC_REJECTED, f"point {index}: {framework!r} serves nothing; a {SPEC_SCHEMA} sheet measures a server"
+                _SPEC_REJECTED, f"point {index}: {framework!r} is no framework a {SPEC_SCHEMA} sheet's rounds run"
             )
 
 
 def _check_cards_free(ctx: _Context, visible: list[int]) -> None:
-    """No process holds a visible card yet, and the card's memory is free.
+    """No process holds a visible card yet.
 
-    The process list says who holds a card, so it goes first: a card that is held fails as ``foreign_process_on_card``,
-    naming the process, and only a card whose memory is taken by something it does not list fails as a start failure.
+    The card watch's process list says who holds a card, so it goes first: a card that is held fails as
+    ``foreign_process_on_card``, naming the process. :func:`_check_vram_free` then applies the shared busy rule
+    (:func:`hyperloom.common.kfd_topology.vram_busy`): a card the kernel lists a process with more than 1 GiB resident
+    on fails as a start failure. VRAM that no listed process holds does not fail a card while the kernel's list can be
+    read: that list is host-wide, so such memory is the driver's own reservation, not another test's.
     """
     if not visible:
         ctx.notes.append(f"{ROCR_VISIBLE_DEVICES_ENV} names no card; the cards were not checked for other processes")
@@ -235,8 +244,9 @@ def _check_cards_free(ctx: _Context, visible: list[int]) -> None:
 
 
 def _check_vram_free(ctx: _Context, visible: list[int]) -> None:
-    """A visible GPU that still holds memory once the last test's server had time to release it is not free for the
-    test."""
+    """A visible GPU that is still busy by :func:`hyperloom.common.kfd_topology.vram_busy` once the last test's server
+    had time to release it is not free for the test: the kernel lists a process with more than 1 GiB resident on it,
+    or, where that list cannot be read, its used VRAM is above 1% of the card and 1 GiB."""
     busy = hardware.released_gpus(visible)
     if busy is None:
         ctx.notes.append("GPU memory use could not be read; the visible GPUs were not checked for free memory")
@@ -262,6 +272,10 @@ def _preflight(ctx: _Context, spec: MeasurementSpec, visible: list[int]):
         ctx.notes.append("the GPUs' card could not be read; it was not compared")
     else:
         problems += hardware.check_hardware(facts, card=spec.hardware.card, gpu_count=spec.hardware.gpu_count)
+    check = hardware.check_settings(spec.hardware.declared, ctx.environ)
+    ctx.settings = check.settings
+    ctx.notes.extend(check.notes)
+    problems += check.problems
     if problems:
         raise RunnerFailure("preflight_mismatch", "; ".join(problems))
     return facts
@@ -293,13 +307,15 @@ def _prepare(ctx: _Context, spec: MeasurementSpec) -> tuple[list[Path], Path, Fa
         placed = place_attachments(spec.attachments, ctx.work / "attach", ctx.read_blob)
         python = server_python(yaml.safe_load(spec.config[0].yaml) or {}, default="python3")
         inherited = inherited_environment(ctx.environ, spec.process_env, spec.unset_envs)
+        farm_dir = ctx.work / "farm"
         farm = build_farm(
             built_roots(spec.environment.roots, _sheet_builds(spec, ctx.environ)),
-            ctx.work / "farm",
+            farm_dir,
             python=python,
             read_blob=ctx.read_blob,
             inherited=inherited,
         )
+        farm = lay_tree(farm, spec.environment.roots, farm_dir, ctx.environ, ctx.read_blob)
         if farm is not None:
             install_import_watch(farm)
         placement = Placement(
@@ -310,6 +326,7 @@ def _prepare(ctx: _Context, spec: MeasurementSpec) -> tuple[list[Path], Path, Fa
             farm=farm,
             path=ctx.environ.get("PATH"),
             inherited=inherited,
+            quality_reference=ctx.files / QUALITY_REFERENCE_FILE,
         )
         points = [
             rewrite_config(point.yaml, ctx.work / f"point_{index}.yaml", placement)
@@ -321,7 +338,7 @@ def _prepare(ctx: _Context, spec: MeasurementSpec) -> tuple[list[Path], Path, Fa
     except FrameworkVersionMismatch as exc:
         # Before the generic refusal: the sheet is sound, the image this sandbox runs is not the one it was compiled on.
         raise RunnerFailure(FRAMEWORK_VERSION_MISMATCH, str(exc)) from exc
-    except (AttachmentError, FarmError, NativeLayError, ValueError) as exc:
+    except (AttachmentError, FarmError, NativeLayError, UserTreeError, ValueError) as exc:
         raise RunnerFailure(_SPEC_REJECTED, str(exc)) from exc
     return points, inferencex, farm
 
@@ -517,6 +534,7 @@ def _write_bundle(ctx: _Context, signed: _Signed, outcome: dict, found: _Finding
                 "gpu_ids": visible,
                 "rule_pack": rule_pack_identity(),
                 "card_occupancy": None if statement is None else statement.to_document(),
+                **({} if ctx.settings is None else {"power_settings": ctx.settings.to_document()}),
             },
             "platform_env_changed": list(changed),
             "timing": timing,
@@ -550,7 +568,7 @@ def _drop_compile_dir(ctx: _Context) -> None:
 def _build_image_own_once() -> None:
     """Check aiter's serving modules against the image's own tables for this card before the test's servers are given
     their JIT directories, and build what that moves aside once for this container
-    (:func:`~hyperloom.orchestrator.actions.executors._aiter_serving_once.build_image_own_once` with
+    (:func:`~hyperloom.rounds.aiter_serving_once.build_image_own_once` with
     :func:`~hyperloom.measure.runner.native.prewarm.preflight_build`): each test's servers build into a directory of
     their own, so a module only they built would be built again by every later test. The test's directories, made after
     this, link what was built. The test's own tables and build variables are not what is checked: the test is not given
@@ -657,7 +675,6 @@ def _run_sheet(ctx: _Context, spec_path: Path, key, progress: Progress) -> None:
     progress.phase("collecting")
     drop_agentx_runtime(ctx.files)
     _check_node(ctx, before, hardware.ecc_counts(visible), visible, facts)
-    write_farm_inventory(ctx.files, farm)
     write_rounds(ctx.files, outcome)
     document = _outcome_document(outcome, timed_out)
     files = _inventory(ctx, spec, document)

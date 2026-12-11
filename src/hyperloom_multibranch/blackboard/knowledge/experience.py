@@ -35,6 +35,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 
+from hyperloom.common.gpu_partition import MODE_PARTITION_COUNTS
 from hyperloom.common.perf_metric import TOTAL_TOKEN_THROUGHPUT
 from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom_common.timeutil import epoch_iso
@@ -51,6 +52,8 @@ from hyperloom_multibranch.contracts.blackboard.records import (
 )
 from hyperloom_multibranch.contracts.blackboard.vocab import COMMITTING, Conclusion
 from hyperloom_multibranch.blackboard.knowledge.lessons import direction, later_retractions
+from hyperloom_multibranch.blackboard.knowledge.workload import session_workload
+from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.rulegate.agentx import partial_window
 
 MAPPING_PATH = Path(__file__).with_name("mappings") / "multibranch-notebook-v1.yaml"
@@ -61,14 +64,26 @@ AGENTX_INTERACTIVITY_OBJECTIVE = "agentx_interactivity"
 AGENTX_TOTAL_OBJECTIVE = "agentx_total_throughput"
 SUMMARY_CHARS = 160
 DATASET_KEY = "dataset"
+#: The condition that names the compute-partition mode of divided cards.
+PARTITION_KEY = "compute_partition_mode"
 _PENDING = frozenset({Conclusion.SPLIT_REQUESTED, Conclusion.SPLIT_PENDING, Conclusion.DIAGNOSIS_PENDING})
 _REASONS = frozenset({BranchLogType.HYPOTHESIS, BranchLogType.ATTEMPT})
 _SETTLED = frozenset({HypothesisStatus.CONFIRMED, HypothesisStatus.FALSIFIED})
 
 
+def _partition_conditions(mode: str) -> dict[str, object]:
+    """The compute-partition mode of cards divided into partitions and how many each holds, keyed as the
+    ``inference-recipe-v1`` declaration names them; nothing for whole cards, in SPX or in no declared mode, whose
+    conditions stay what they were before a session declared one."""
+
+    partitions = MODE_PARTITION_COUNTS.get(mode, 1)
+    return {PARTITION_KEY: mode, "partitions": partitions} if partitions > 1 else {}
+
+
 def experience_identity(profile: SessionProfile) -> dict[str, object]:
-    """The session's conditions, keyed as the ``inference-recipe-v1`` declaration names them, and the prompt dataset
-    its fixed rounds send under :data:`DATASET_KEY`, which no declaration names and an identity keeps."""
+    """The session's conditions, keyed as the ``inference-recipe-v1`` declaration names them, the partitions of
+    divided cards among them (:func:`_partition_conditions`), and the prompt dataset its fixed rounds send under
+    :data:`DATASET_KEY`, which no declaration names and an identity keeps."""
 
     identity: dict[str, object | None] = {
         "model": profile.model,
@@ -82,6 +97,7 @@ def experience_identity(profile: SessionProfile) -> dict[str, object]:
         "conc": profile.conc,
         "isl": profile.isl,
         "osl": profile.osl,
+        **_partition_conditions(profile.partition_mode),
         DATASET_KEY: profile.dataset,
     }
     return {key: value for key, value in identity.items() if value not in (None, "")}
@@ -276,7 +292,7 @@ def export_document(snapshot: BlackboardSnapshot, metric: str) -> dict[str, obje
         "format": EXPORT_FORMAT,
         "metadata": {
             "session_id": profile.session_id,
-            "objective": THROUGHPUT_OBJECTIVE if profile.isl is not None else agentx,
+            "objective": agentx if session_workload(profile) is WorkloadKind.AGENTX else THROUGHPUT_OBJECTIVE,
             "metric": metric,
         },
         "candidates": [row for row in rows if row is not None],
@@ -321,6 +337,7 @@ __all__ = [
     "change_document",
     "cited_learning",
     "DATASET_KEY",
+    "PARTITION_KEY",
     "experience_identity",
     "export_document",
     "intent_conditions",

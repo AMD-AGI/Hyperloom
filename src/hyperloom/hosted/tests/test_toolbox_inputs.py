@@ -18,6 +18,7 @@ _MEASUREMENT = "sentinel-measurement-key-7731"
 _DEV = "sentinel-dev-key-9042"
 _TEMPLATES = {"measurement": {"1": "ar-runner-g1", "8": "ar-runner-g8"}, "dev": "ar-dev-g1"}
 _LIMITS = {"max_sandboxes": 4, "max_gpus": 16, "gpu_hours": 2.5, "max_runtime_sec": 3600}
+_METADATA = {"agent-sandbox.io/workspace": "my-gpu-workspace"}
 
 
 @pytest.fixture
@@ -37,6 +38,7 @@ def env(tmp_path):
         Var.GRANT_LIMITS: json.dumps(_LIMITS),
         Var.SOURCE_REPO: "AMD-AGI/Hyperloom",
         Var.SOURCE_SHA: _SHA,
+        Var.SANDBOX_METADATA: json.dumps(_METADATA),
     }
 
 
@@ -58,6 +60,7 @@ def test_every_value_is_mapped_from_its_host_input(env, tmp_path):
         "tp": 8,
         "dev_key": _DEV,
         "grant_limits": _LIMITS,
+        "sandbox_metadata": _METADATA,
     }
     assert isinstance(got["session_dir"], Path)
     assert isinstance(got["measurement_key"], str)
@@ -70,6 +73,12 @@ def test_dev_key_and_grant_limits_are_none_when_absent(env, tmp_path):
 
     assert got["dev_key"] is None
     assert got["grant_limits"] is None
+
+
+def test_no_sandbox_metadata_is_an_empty_mapping(env, tmp_path):
+    del env[Var.SANDBOX_METADATA]
+
+    assert _inputs(env, tmp_path)["sandbox_metadata"] == {}
 
 
 def test_grant_limits_carry_all_four_keys(env, tmp_path):

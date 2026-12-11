@@ -334,11 +334,11 @@ async def try_flydsl_kb_warmstart(
     plan = _read_top_candidates(
         spec,
         target.config,
-        top_k=warmstart_policy.top_k(),
+        top_k=warmstart_policy.TOP_K,
     )
     result = RewriteKbReadResult(read_reason=plan.read_reason)
     original = Path(spec.flydsl_kernel).read_bytes() if Path(spec.flydsl_kernel).is_file() else None
-    trials = _Trials(target, source_case_ms, stop_at_unix, time.monotonic() + warmstart_policy.budget_sec())
+    trials = _Trials(target, source_case_ms, stop_at_unix, time.monotonic() + warmstart_policy.BUDGET_SEC)
 
     for index, candidate in enumerate(plan.candidates):
         remaining = stop_at_unix - time.time()

@@ -25,7 +25,7 @@ from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom.measure import local
 from hyperloom.measure.local import LocalMeasurementBackend
 from hyperloom.measure.socket import RoundPlan, TestCall
-from hyperloom.orchestrator.actions.executors import VariantResult
+from hyperloom.rounds.grid.grid_base import VariantResult
 from hyperloom_multibranch.toolbox.hosted_executor import _measured_values
 from hyperloom_multibranch.toolbox.tests.helpers import req
 from hyperloom.measure.tests.run_dirs import write_run_dir

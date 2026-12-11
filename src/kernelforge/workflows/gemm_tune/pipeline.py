@@ -15,9 +15,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
+from hyperloom_common import kfd
+from hyperloom_common.env import is_truthy
 from hyperloom_common.timeutil import now_iso
 
-from . import __version__
 from .dense_shapes import MGrid
 from .router import RoutingEvidence, RoutingTarget
 
@@ -82,7 +83,7 @@ def _demand_from_serving_log(server_log: str, output_dir: Path) -> str:
 
     # Hyperloom sets this for serving runs, making zero hits conclusive.
     # Operator logs without it remain inconclusive.
-    hit_logging = os.environ.get("AITER_LOG_TUNED_CONFIG", "").strip() not in ("", "0")
+    hit_logging = is_truthy(os.environ.get("AITER_LOG_TUNED_CONFIG"))
     report = parse_log_file(server_log, hit_logging=hit_logging or None)
 
     demands = report.get("demands") or []
@@ -368,19 +369,18 @@ def _route(
 
 
 def _write_gpu_check(output_dir: Path) -> None:
-    """Record what the GPUs are doing before tuning starts, and warn when they are busy."""
-    from .utils import check_gpu_status
-
-    gpus = check_gpu_status()
-    if not gpus:
+    """Record which processes the kernel lists holding each GPU before tuning starts, and warn when one is held."""
+    try:
+        gpu_ids = kfd.gpu_ids()
+        resident = kfd.resident_pids(gpu_ids)
+    except kfd.KfdUnreadable as exc:
+        log.warning("GPU check skipped: %s", exc)
         return
-    (output_dir / "gpu_check.json").write_text(
-        json.dumps([{"gpu_id": g.gpu_id, "utilization": g.utilization, "busy": g.busy} for g in gpus], indent=2),
-        encoding="utf-8",
-    )
-    busy = [g for g in gpus if g.busy]
-    if busy:
-        log.warning("GPUs appear busy: %s. Tuning may conflict with running workloads.", [g.gpu_id for g in busy])
+    holders = [resident[gpu_id] for gpu_id in gpu_ids]
+    cards = [{"card": card, "busy": bool(pids), "pids": pids} for card, pids in enumerate(holders)]
+    (output_dir / "gpu_check.json").write_text(json.dumps(cards, indent=2), encoding="utf-8")
+    if busy := [card["card"] for card in cards if card["busy"]]:
+        log.warning("GPUs appear busy: %s. Tuning may conflict with running workloads.", busy)
 
 
 def _aiter_preflight_problems(output_dir: Path) -> list[str]:
@@ -556,19 +556,6 @@ def _execute_tuners(tuner_specs: list, ctx: Any, global_deadline: float) -> tupl
     return results, skipped
 
 
-def _write_artifact_manifest(report: Any, results: list, output_dir: Path, **provenance: Any) -> None:
-    """Ship a TuningArtifactManifest beside the tuned CSV, so a consumer can decide reuse-vs-stale."""
-    try:
-        from .artifact_manifest import write_artifact_manifest
-
-        manifest_path = write_artifact_manifest(report, results, output_dir, **provenance)
-    except (OSError, TypeError, ValueError) as exc:
-        log.warning("artifact manifest write failed (non-fatal): %s", exc)
-        return
-    report.artifacts["tuning_artifact_manifest"] = str(manifest_path)
-    log.info("Tuning artifact manifest written to %s", manifest_path)
-
-
 @dataclass(frozen=True)
 class ServingWorkload:
     """The serving deployment the token coverage is computed for."""
@@ -618,14 +605,6 @@ class ShapeSources:
 
 
 @dataclass(frozen=True)
-class GpuSelection:
-    """The GPUs tuning uses, and whether the busy-GPU preflight is skipped."""
-
-    gpu_ids: str
-    skip_gpu_check: bool
-
-
-@dataclass(frozen=True)
 class TuneRequest:
     """Every option of one ``gemm-tune run`` invocation, grouped by concern."""
 
@@ -639,8 +618,7 @@ class TuneRequest:
     thorough: bool
     choice: TunerChoice
     sources: ShapeSources
-    gpus: GpuSelection
-    kb_current_lib: str
+    skip_gpu_check: bool
     verbose: bool
 
     def tune_context(
@@ -657,19 +635,18 @@ class TuneRequest:
             conc=self.workload.conc,
             m_grid=MGrid(self.workload.m_grid),
             tokens=tokens,
-            mp=self.mp if self.mp > 0 else visible_gpu_count(self.gpus.gpu_ids),
+            mp=self.mp if self.mp > 0 else visible_gpu_count(),
             output_dir=Path(self.output_dir),
             **dataclasses.asdict(self.bench),
             timeout_s=self.timeouts.timeout,
             thorough=self.thorough,
             **{name: Path(value) for name, value in dataclasses.asdict(sources).items() if value},
-            gpu_ids=self.gpus.gpu_ids,
         )
 
 
 def _preflight(request: TuneRequest, output_path: Path) -> None:
     """Refuse the run before any tuning when aiter cannot serve it; record the GPU check unless told not to."""
-    if not request.gpus.skip_gpu_check:
+    if not request.skip_gpu_check:
         _write_gpu_check(output_path)
 
     preflight_hard = _aiter_preflight_problems(output_path)
@@ -721,7 +698,7 @@ def run_tuning(request: TuneRequest) -> TuneReport:
         raise TuneError(str(exc)) from exc
     sources = _with_serving_log_demand(_usable_sources(request.sources, output_path), output_path)
 
-    log.info("kernelforge gemm-tune starting (artifact layout v%s)", __version__)
+    log.info("kernelforge gemm-tune starting")
     log.info("Model: %s, Framework: %s, Precision: %s", request.model_path, target.framework, target.precision)
 
     _preflight(request, output_path)
@@ -752,17 +729,6 @@ def run_tuning(request: TuneRequest) -> TuneReport:
 
     report = build_report(results, skipped, ctx, started_at, time.time() - start_time)
     log.info("Report written to %s", write_report(report, output_path))
-
-    # Only when a candidate was produced: the manifest carries provenance + trace linkage + weighted coverage + the
-    # CSV hash, none of which mean anything without a tuned CSV to describe.
-    if report.recommended_env:
-        _write_artifact_manifest(
-            report,
-            results,
-            output_path,
-            shape_manifest_path=sources.shapes_manifest or None,
-            tuner_lib_version=request.kb_current_lib,
-        )
     return report
 
 

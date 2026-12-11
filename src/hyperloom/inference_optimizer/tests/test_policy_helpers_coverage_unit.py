@@ -7,10 +7,9 @@ lane ceilings and path allowlists.
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
-from hyperloom.common.visible_devices import detect_gpu_count
+from hyperloom_common.visible_devices import detect_gpu_count
 from hyperloom.orchestrator.policy import gate as pol
 from hyperloom.orchestrator.policy.gate import (
     PolicyGate,
@@ -30,32 +29,6 @@ def test_detect_gpu_count_empty_mask_returns_zero(monkeypatch) -> None:
     monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
     monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
     monkeypatch.setenv("HIP_VISIBLE_DEVICES", "")
-    assert detect_gpu_count() == 0
-
-
-def test_detect_gpu_count_rocm_smi_fallback(monkeypatch) -> None:
-    monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
-    monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
-    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
-
-    class _CP:
-        returncode = 0
-        stdout = "GPU[0]\t: foo\nGPU[1]\t: bar\nother line\n"
-        stderr = ""
-
-    monkeypatch.setattr(subprocess, "run", lambda *a, **k: _CP())
-    assert detect_gpu_count() == 2
-
-
-def test_detect_gpu_count_rocm_smi_missing(monkeypatch) -> None:
-    monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
-    monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
-    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
-
-    def _boom(*a, **k):
-        raise FileNotFoundError("rocm-smi")
-
-    monkeypatch.setattr(subprocess, "run", _boom)
     assert detect_gpu_count() == 0
 
 
@@ -91,12 +64,3 @@ def test_path_under_session_inside_and_escape(tmp_path: Path) -> None:
     assert g._path_under_session(str(tmp_path / "a" / "b.txt")) is True
     assert g._path_under_session(str(tmp_path)) is True
     assert g._path_under_session("/etc/passwd") is False
-
-
-def test_path_in_trace_allowlist(monkeypatch) -> None:
-    g = _gate(None)
-    monkeypatch.setattr(pol, "_trace_path_allowlist", lambda: ("/shared/profile/",))
-    assert g._path_in_trace_allowlist("/shared/profile/run.json.gz") is True
-    assert g._path_in_trace_allowlist("/elsewhere/run.json.gz") is False
-    assert g._path_in_trace_allowlist("/shared/profile/../secret") is False
-    assert g._path_in_trace_allowlist("/shared/profileX/run.json.gz") is False

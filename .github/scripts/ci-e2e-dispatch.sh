@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-end CI smoke test: submit ONE single-GPU inference-optimizer run built from
+# End-to-end CI smoke test: submit ONE single-GPU Hyperloom session built from
 # *this PR's* branch, follow it to a verdict, and report it on the PR --
 # Succeeded -> green / Failed|cancelled|timeout -> red.
 #
@@ -24,22 +24,22 @@
 #   DISPATRON_BASE_URL  Dispatron's compat facade                     (required)
 #   DISPATCH_TOKEN      bearer token, when the deployment wants one   (optional)
 #   MODEL               HF repo id                       (default Qwen/Qwen3-0.6B)
-#   MODEL_CLASS         dense|moe_mla|moe_swa|moe_mla_nsa|"" (default dense)
 #   GPUS / TP           resources                        (default 1 / 1)
-#   MAX_HOURS           optimizer time budget (hours)    (default 0.5)
+#   MAX_HOURS           session time budget (hours)      (default 0.5)
 #   PR_NUMBER           PR number (for the job name and the report comment)
 #   HEAD_REF / HEAD_SHA the branch and the exact commit to run
-#   HEAD_REPO_URL       PR head repo clone url (forks); token in userinfo is fine,
-#                       the CLI lifts it out rather than putting it in `params`
-#   BASE_REPO_URL       base repo clone url
+#   HEAD_REPO_URL       PR head repo clone url (forks), without credentials
+#   BASE_REPO_URL       base repo clone url, without credentials
+#   HYPERLOOM_SOURCE_TOKEN  clone credential as userinfo (`x-access-token:<token>`);
+#                       read by `dispatron-ci` itself as its --source-token default
 #   MODEL_BASE          local model base dir (optional)
-#   POLL_INTERVAL_S     seconds between polls             (default 30)
+#   POLL_INTERVAL_S     seconds between polls             (default 30; ci-e2e.yml passes 60)
 #   QUEUE_TIMEOUT_S     seconds to wait for a GPU before giving up (default 14400).
 #                       Counted until the run starts, so a busy cluster cannot spend
 #                       the run's own time.
 #   RUN_TIMEOUT_S       seconds to watch the run once its sandbox is ready (default
 #                       MAX_HOURS plus an hour: the agent sets up before the
-#                       optimizer's clock starts, and closes out after it stops)
+#                       session's clock starts, and closes out after it stops)
 #   KNOWLEDGE_STORE_MODE  local|remote                    (default local)
 #   KB_STORE_URL / KB_STORE_TOKEN  required together when mode=remote
 #   CI_E2E_PR_CHECK_BASE  base dir for per-PR checkouts   (default /tmp/ci-e2e)
@@ -57,7 +57,6 @@
 set -euo pipefail
 
 MODEL="${MODEL:-Qwen/Qwen3-0.6B}"
-MODEL_CLASS="${MODEL_CLASS:-dense}"
 GPUS="${GPUS:-1}"
 TP="${TP:-1}"
 MAX_HOURS="${MAX_HOURS:-0.5}"
@@ -179,7 +178,7 @@ $(printf '%s' "$OUT_reason" | head -c 4000)
 | item | value |
 |---|---|
 | result | ${result} |
-| model | \`${MODEL}\` (${MODEL_CLASS:-dense}) |
+| model | \`${MODEL}\` |
 | resources | ${GPUS}× GPU, TP=${TP} |
 | PR branch | \`${HEAD_REF}\` |
 | commit | \`${HEAD_SHA}\` |
@@ -237,7 +236,6 @@ dispatron-ci \
   --name "ci-e2e-pr${PR_NUMBER:-manual}-${HEAD_SHA:0:12}" \
   --source hyperloom-e2e \
   --model "$MODEL" \
-  --model-class "$MODEL_CLASS" \
   --model-base "${MODEL_BASE:-}" \
   --gpus "$GPUS" \
   --tp "$TP" \

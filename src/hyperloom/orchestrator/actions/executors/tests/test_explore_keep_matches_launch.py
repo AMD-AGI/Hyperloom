@@ -11,14 +11,15 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from hyperloom.inference_optimizer.grid_server_args import server_arg_groups
-from hyperloom.orchestrator.actions.executors.agentx_point import LaunchChanges, apply_launch_changes
+from hyperloom.launch.server_args import server_arg_groups
+from hyperloom.rounds.agentx_point import LaunchChanges, apply_launch_changes
 from hyperloom.orchestrator.actions.executors.explore import _ExploreRound
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridRecipe, GridVariant, _build_variant_yaml
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import LaunchLayer
+from hyperloom.rounds.grid.grid_runner import GridRecipe, GridVariant, build_variant_yaml
+from hyperloom.rounds.shipped_configs import shipped_config
+from hyperloom.rounds.workload.workload_envs import LaunchLayer
 
 _INHERITED_ARGS = "--tensor-parallel-size 1"
-_BASELINE_VLLM = Path(__file__).parents[4] / "inference_optimizer" / "assets" / "configs" / "baseline_vllm.yaml"
+_BASELINE_VLLM = shipped_config("baseline", "vllm")
 _MTP2 = '--speculative-config {"method":"mtp","num_speculative_tokens":2}'
 _MTP3 = '--speculative-config {"method":"mtp","num_speculative_tokens":3}'
 
@@ -45,7 +46,7 @@ def _launched(tmp_path: Path, rnd: _ExploreRound, variant: GridVariant) -> str:
         base_yaml_path=_baseline_config(tmp_path),
         base=LaunchLayer(extra_server_args=rnd.args, remove_args=list(rnd.remove_args), args_mode=rnd.args_mode),
     )
-    path = _build_variant_yaml(recipe, variant, output_subdir=tmp_path / variant.name)
+    path = build_variant_yaml(recipe, variant, output_subdir=tmp_path / variant.name)
     return yaml.safe_load(path.read_text(encoding="utf-8"))["benchmark"]["envs"].get("EXTRA_VLLM_ARGS", "")
 
 

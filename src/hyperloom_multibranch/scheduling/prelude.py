@@ -3,7 +3,8 @@
 
 """PRELUDE: root the session and measure its baseline, every test of it through the toolbox.
 
-The root recipe is the framework checkout the session runs on, at its ``HEAD``, on the toolbox's image
+The root recipe is the framework checkout the session runs on, at its ``HEAD``, on the toolbox's image, naming as
+unexpressed what the session's frozen base launch names
 (:func:`~hyperloom_multibranch.scheduling.prelude_reader.launched_root`): the experiment repository stores it as the
 root commit, the integration branch is opened on it with its K at once, and the session profile is written, with the decode ceiling the
 main flow's roofline models for the workload (:func:`roofline_ceiling`). Three
@@ -22,8 +23,8 @@ integrator as the session's champion, which replays it beside the root tests and
 baseline is anchored, and EXPLORE opens on it when it beats the baseline. Their files are in the session's blob store;
 no Recipe KB, or none of its champions in this session's scope, gives none, and a KB that cannot be read is recorded
 and gives none either. Each replay is checked against the toolbox's acceptance on the root, queueing nothing: one it
-refuses stays a lead with the refusal named in place of the replay, unless the champion was built on another image,
-whose launch config alone is checked in its place, and one acceptance has not answered for when
+refuses stays a lead with the refusal named in place of the replay, unless the champion was built on another image and
+its launch config alone changes the root, which is checked in its place, and one acceptance has not answered for when
 :data:`PREFLIGHT_SECONDS` run out stays offered, its lead saying it was not checked.
 
 A resumed session runs no PRELUDE: :meth:`Prelude.landed` reads back what its first one recorded.
@@ -35,19 +36,20 @@ import asyncio
 import os
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from hyperloom_common.io import SHARED, atomic_write_json
 from hyperloom_common.jsonio import read_jsonl
+from hyperloom_common.kb_store import KBStoreError
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.common.perf_metric import GRADED_OUTPUT
 from hyperloom.contracts.measurement import Purpose, TestKind, TestResult
 from hyperloom.contracts.recipe import Recipe
-from hyperloom.inference_optimizer.model_config_utils import summarize_model_config
-from hyperloom.inference_optimizer.roofline_ceiling import compute_roofline_breakdown_from_state
+from hyperloom.model_facts.model_config_utils import summarize_model_config
+from hyperloom.roofline.roofline_ceiling import compute_roofline_breakdown_from_state
 from hyperloom.measure.compile import BlobStore
-from hyperloom.orchestrator.knowledge.remote_recipe.client import KBStoreError
 from hyperloom_multibranch.contracts.gate import NotMeasured, SessionGate
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom_multibranch.contracts.blackboard.records import LineageEvent, SessionProfile
@@ -76,6 +78,7 @@ from hyperloom_multibranch.scheduling.prelude_reader import (
 )
 from hyperloom_multibranch.scheduling.requests import SessionTests, integration_test_request, together
 from hyperloom_multibranch.scheduling.settings import Workload
+from hyperloom_multibranch.toolbox.quality_reference import QualityReference, QualityReferenceMissing
 
 if TYPE_CHECKING:
     from hyperloom_multibranch.toolbox.toolbox import RealToolbox
@@ -154,6 +157,7 @@ class PreludeServices:
     open_integration: OpenIntegration
     replay_champion: ReplayChampion
     profile_root: ProfileRoot
+    quality: QualityReference | None = None
 
 
 class Prelude:
@@ -172,6 +176,7 @@ class Prelude:
         self._open_integration = services.open_integration
         self._replay_champion = services.replay_champion
         self._profile_root = services.profile_root
+        self._quality = services.quality
         self._decisions = context.decisions
         self._clock = context.clock
 
@@ -188,7 +193,7 @@ class Prelude:
         )
         baseline = asyncio.ensure_future(self._measure_baseline(opened.commit))
         # An AgentX point names no prompt and output length: its analysis waits for the lengths the baseline measures.
-        lengths = baseline if workload.inferencex is None else None
+        lengths = baseline if workload.agentx else None
         profiled = asyncio.ensure_future(self._profile_root_commit(opened.commit, lengths))
         replayed = asyncio.ensure_future(self._replay(opened, baseline))
         await together(baseline, profiled, replayed)
@@ -219,9 +224,16 @@ class Prelude:
 
     async def _launched_root(self, framework: str, base_image_digest: str) -> Recipe:
         try:
-            return await asyncio.to_thread(launched_root, framework, os.environ, base_image_digest)
+            return await asyncio.to_thread(self._read_root, framework, base_image_digest)
         except PreludeReadError as exc:
             raise PreludeFailed(f"cannot root the session on the framework checkout it runs on: {exc}") from exc
+
+    def _read_root(self, framework: str, base_image_digest: str) -> Recipe:
+        from hyperloom.launch.session_base import frozen_base
+
+        frozen = frozen_base(self._layout.toolbox)
+        unexpressed = () if frozen is None else frozen.launch.unexpressed
+        return launched_root(framework, os.environ, base_image_digest, unexpressed)
 
     async def _open_root(self, recipe: Recipe, workload: Workload) -> _OpenedRoot:
         atomic_write_json(self._layout.root_recipe, recipe.to_document(), options=SHARED)
@@ -241,6 +253,8 @@ class Prelude:
         has ended; with none, EXPLORE opens on the root. A champion not kept says why in its lead instead of its
         replay."""
 
+        if self._quality is not None:  # acceptance holds every later test to the reference the baseline makes
+            await anchored
         leads = await self._warm_start(opened.profile, opened.recipe, opened.commit)
         champion = next((lead.replay for lead in leads if lead.replay is not None), None)
         if champion is None:
@@ -277,8 +291,8 @@ class Prelude:
     async def _checked(self, lead: WarmLead, root: Recipe, root_commit: str, deadline: float) -> WarmLead:
         """``lead`` as acceptance takes its replay on ``root_commit`` by ``deadline``. A refusal goes on the lead in
         place of the replay, except that a champion built on another image falls back to its launch config
-        (:meth:`PreparedReplay.launch_only`), checked in turn. A replay acceptance has not answered for by then stays
-        offered, the lead saying it was not checked."""
+        (:meth:`PreparedReplay.launch_only`), checked in turn, where that changes ``root``. A replay acceptance has not
+        answered for by then stays offered, the lead saying it was not checked."""
 
         replay = lead.replay.on(root, root_commit) if lead.replay is not None else None
         if lead.replay is None or replay is None:
@@ -289,7 +303,8 @@ class Prelude:
         except RequestRejected as refused:
             if lead.replay.source_image and lead.replay.recipe is not None:
                 launch_only = lead.replay.launch_only(f"{LAUNCH_ONLY_REASON}: {refused.code}")
-                return await self._checked(replace(lead, replay=launch_only), root, root_commit, deadline)
+                if launch_only.on(root, root_commit) is not None:
+                    return await self._checked(replace(lead, replay=launch_only), root, root_commit, deadline)
             refusal = ReplayRefusal(refused.code, refused.reason, rule_pack_identity()["version"])
             return replace(lead, replay=None, refusal=refusal)
         except asyncio.TimeoutError:
@@ -318,7 +333,10 @@ class Prelude:
             await asyncio.shield(self._withdraw(request_ids))
             raise
         records = [await self._blackboard.record(request_id) for request_id in baseline.request_ids]
-        longest = _longest_wall_seconds(record.result for record in records if record.result is not None)
+        results = [record.result for record in records if record.result is not None]
+        if self._quality is not None:
+            await asyncio.to_thread(self._keep_quality_reference, self._quality, results)
+        longest = _longest_wall_seconds(results)
         self._decisions.record(
             Decision(
                 DecisionKind.PRELUDE,
@@ -328,6 +346,17 @@ class Prelude:
             )
         )
         return longest
+
+    def _keep_quality_reference(self, quality: QualityReference, results: Iterable[TestResult]) -> None:
+        """Keep the quality reference the first of the baseline's ``results`` made, in the session's blob store."""
+        root = self._toolbox.trace_root
+        landed = [Path(root or "", result.output_dir) for result in results if result.output_dir]
+        try:
+            quality.establish(landed, self._toolbox.blobs)
+        except QualityReferenceMissing as exc:
+            raise PreludeFailed(f"the baseline made no quality reference: {exc}") from exc
+        except RequestRejected as exc:
+            raise PreludeFailed(f"the baseline's quality reference cannot be kept: {exc}") from exc
 
     async def _withdraw(self, request_ids: list[str]) -> None:
         await asyncio.gather(*(self._tests.withdraw(request_id) for request_id in request_ids))
@@ -348,9 +377,10 @@ def _longest_wall_seconds(results: Iterable[TestResult]) -> float:
 
 def roofline_ceiling(workload: Workload) -> dict[str, float]:
     """The decode ceiling the main flow's roofline snapshot records for ``workload``
-    (:func:`~hyperloom.inference_optimizer.roofline_ceiling.compute_roofline_breakdown_from_state`), keyed by the output
-    throughput it bounds. Empty for an AgentX workload, which is graded on interactivity, and when the model's
-    checkpoint cannot be read on this host or the session published no card."""
+    (:func:`~hyperloom.roofline.roofline_ceiling.compute_roofline_breakdown_from_state`), keyed by the output
+    throughput it bounds. Empty for an AgentX workload, which is graded on interactivity, for a scriptable one, which
+    is graded on its script's images per second, and when the model's checkpoint cannot be read on this host or the
+    session published no card."""
 
     shape = workload.inferencex
     if shape is None:
@@ -395,6 +425,7 @@ def _session_profile(
         kernel_optimizer=workload.kernel_optimizer.value,
         agentx_objective=workload.agentx_objective,
         dataset="" if shape is None else shape.dataset,
+        partition_mode=workload.declared.partition_mode,
     )
 
 

@@ -5,13 +5,10 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from ..protocol.action_surfaces import ACTION_CATALOGUE
 
-# Named because session_package.py needs them as glob strings, where a Path helper
-# does not fit.
 BRINGUP_SEGMENT: str = "bringup"
 ENABLEMENT_SEGMENT: str = "enablement"
 
@@ -76,12 +73,6 @@ def _validate_id_component(value: str, *, field: str) -> str:
     return v
 
 
-def fs_safe_id(value: str, *, fallback: str = "anon") -> str:
-    """Fold an identifier into a single path segment every filesystem accepts."""
-    folded = re.sub(r"[^A-Za-z0-9._-]+", "-", str(value or "")).strip("-._")
-    return folded or fallback
-
-
 def runs_root(session_dir: Path) -> Path:
     """Compute ``<sd>/runs/``, the parent of all per-action subtrees."""
     return Path(session_dir) / "runs"
@@ -125,9 +116,10 @@ def kernel_patch_backup_root(session_dir: Path, kernel_id: str) -> Path:
     return patches_dir(session_dir, kernel_id) / _KERNEL_PATCH_BACKUPS
 
 
-def kernel_patch_backup_roots(session_dir: Path) -> list[Path]:
-    """Every :func:`kernel_patch_backup_root` in the session."""
-    return sorted((Path(session_dir) / "patches").glob(f"*/{_KERNEL_PATCH_BACKUPS}"))
+def change_windows_dir(session_dir: Path) -> Path:
+    """``<sd>/runtime/change_windows/`` — one directory per change applied to a live tree: its record, its ledger and
+    the files as they were before it."""
+    return Path(session_dir) / "runtime" / "change_windows"
 
 
 # Session-breakdown record fragments (recorder write-side spool).
@@ -140,10 +132,6 @@ def breakdown_parts_dir(session_dir: Path) -> Path:
 def reports_dir(session_dir: Path) -> Path:
     """Compute ``<sd>/reports/``, the host dir for generated report files."""
     return Path(session_dir) / "reports"
-
-
-#: The report the concurrency sweep writes into a session's reports directory once the session has closed.
-CONC_SWEEP_SUMMARY_FILENAME: str = "conc_sweep_summary.json"
 
 
 def sbd_v6_dir(session_dir: Path) -> Path:
@@ -164,6 +152,11 @@ def sbd_v6_timeline_event_path(session_dir: Path, sequence: int, event_type: str
 def sbd_v6_write_warnings_path(session_dir: Path) -> Path:
     """Compute the durable V6 write-warning ledger path."""
     return sbd_v6_dir(session_dir) / "write_warnings.jsonl"
+
+
+def bringup_dir(session_dir: Path) -> Path:
+    """``<sd>/reports/bringup/`` -- the pinned trees and each attempt's boot observation."""
+    return reports_dir(session_dir) / BRINGUP_SEGMENT
 
 
 def enablement_dir(session_dir: Path) -> Path:
@@ -199,11 +192,6 @@ def llm_calls_path(session_dir: Path) -> Path:
     return trace_dir(session_dir) / "llm_calls.jsonl"
 
 
-def trajectory_dir(session_dir: Path) -> Path:
-    """``<sd>/reports/trace/trajectory/`` — one ``<writer>.jsonl`` event shard per writing process; the append-only source of truth for the session trajectory (Langfuse spans are a projection of it)."""
-    return trace_dir(session_dir) / "trajectory"
-
-
 def decision_trace_path(session_dir: Path) -> Path:
     """``<sd>/reports/trace/decision_trace.jsonl`` — collector output joining every decision to its LLM token spend along the phase→tick timeline."""
     return trace_dir(session_dir) / "decision_trace.jsonl"
@@ -230,7 +218,7 @@ def research_hints_md(session_dir: Path) -> Path:
 
 
 def research_hints_json(session_dir: Path) -> Path:
-    """``<sd>/research_hints.json`` — structured mirror of the research hints (machine-readable; advisory gap-scoring reads this)."""
+    """``<sd>/research_hints.json`` — structured mirror of the research hints (machine-readable)."""
     return Path(session_dir) / "research_hints.json"
 
 
@@ -260,23 +248,10 @@ def next_forge_attempt_dir(session_dir: Path, macro_cycle: int) -> Path:
     return forge_attempt_dir(session_dir, macro_cycle, highest + 1)
 
 
-def competitor_target_json(session_dir: Path) -> Path:
-    """``<sd>/competitor_target.json`` — LLM-authored competitor target numbers (each per-concurrency entry carries its own source)."""
-    return Path(session_dir) / "competitor_target.json"
-
-
 # Per-agent artefacts
 def agent_dir(session_dir: Path, role: str) -> Path:
     """Compute ``<sd>/agents/<role>/``, the per-agent artefact root."""
     return Path(session_dir) / "agents" / role
-
-
-#: ``<sd>/agents/resources.jsonl``, relative to the session directory: the agent runner's resource readings of each
-#: specialist's run and of the container, one JSON object a line.
-RESOURCES_RELATIVE_PATH = Path("agents") / "resources.jsonl"
-#: The ``kind`` of each line in :data:`RESOURCES_RELATIVE_PATH`: one specialist's run, and one reading of the container.
-SPECIALIST_RECORD_KIND = "specialist_resources"
-CONTAINER_RECORD_KIND = "container_resources"
 
 
 def agent_prompt_snapshot(session_dir: Path, role: str, *, macro_cycle: int, phase: str = "") -> Path:
@@ -299,31 +274,10 @@ def agent_mcp_setup_path(session_dir: Path, role: str) -> Path:
     return agent_dir(session_dir, role) / "mcp_setup.json"
 
 
-# External baseline comparison artefacts.
-def target_analysis_dir(session_dir: Path) -> Path:
-    """``<sd>/target_analysis/`` — external baseline artefacts."""
-    return Path(session_dir) / "target_analysis"
-
-
-def target_baseline_json(session_dir: Path) -> Path:
-    """Compute the path to the machine-readable target ``BaselineSummary``."""
-    return target_analysis_dir(session_dir) / "target_baseline.json"
-
-
-def target_analysis_report_md(session_dir: Path) -> Path:
-    """Compute the path to the short human-readable target-analysis note."""
-    return target_analysis_dir(session_dir) / "target_analysis_report.md"
-
-
 # recipe-snapshot per-session bookkeeping.
 def recipe_snapshot_dir(session_dir: Path) -> Path:
     """Compute ``<sd>/runtime/recipe_snapshot/``, the dispatcher bookkeeping root."""
     return Path(session_dir) / "runtime" / "recipe_snapshot"
-
-
-def recipe_snapshot_audit_jsonl(session_dir: Path) -> Path:
-    """``<sd>/runtime/recipe_snapshot/.audit.jsonl`` — append-only audit of local Recipe operations and remote KB Store publish attempts."""
-    return recipe_snapshot_dir(session_dir) / ".audit.jsonl"
 
 
 def session_failures_dir(session_dir: Path) -> Path:
@@ -338,15 +292,10 @@ def failure_evidence_path(session_dir: Path, failure_id: str) -> Path:
 
 __all__ = [
     "BREAKDOWN_FILENAME",
-    "CONC_SWEEP_SUMMARY_FILENAME",
-    "CONTAINER_RECORD_KIND",
-    "RESOURCES_RELATIVE_PATH",
-    "SPECIALIST_RECORD_KIND",
     "agent_dir",
     "agent_mcp_setup_path",
     "agent_prompt_snapshot",
     "breakdown_parts_dir",
-    "competitor_target_json",
     "conversations_path",
     "decision_trace_path",
     "gemm_tuning_steps_path",
@@ -356,6 +305,7 @@ __all__ = [
     "failure_evidence_path",
     "forge_cycle_dir",
     "BRINGUP_SEGMENT",
+    "bringup_dir",
     "ENABLEMENT_SEGMENT",
     "enablement_builds_dir",
     "enablement_dir",
@@ -372,9 +322,5 @@ __all__ = [
     "sbd_v6_timeline_event_path",
     "sbd_v6_write_warnings_path",
     "state_path",
-    "target_analysis_dir",
-    "target_analysis_report_md",
-    "target_baseline_json",
     "trace_dir",
-    "trajectory_dir",
 ]

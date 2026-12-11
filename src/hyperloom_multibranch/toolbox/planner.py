@@ -21,6 +21,7 @@ from hyperloom.contracts.recipe import Recipe, RecipeDelta, RecipeError
 from hyperloom.measure.compile import BlobStore, CompiledEnvironment, EnvironmentCompiler
 from hyperloom.measure.jit.native.needs import ModulePlan, NativePlan
 from hyperloom.measure.points import AcceptedMeasurement, CanonicalMeasurement, accept_measurement
+from hyperloom_multibranch.toolbox.quality_reference import QualityReference
 
 #: What every measured point sets ``AITER_LOG_TUNED_CONFIG`` to. aiter reads the variable as an integer and logs the hits
 #: of its tuned tables for any value but 0; one value is what makes two points comparable.
@@ -63,10 +64,17 @@ class HostedPlanner:
     """Compiles with ``compiler`` and renders each request's points under ``points_root``, one directory per request,
     held to ``canonical``. The returned :class:`AcceptedMeasurement` travels with the queued test to the executor."""
 
-    def __init__(self, compiler: EnvironmentCompiler, canonical: CanonicalMeasurement, points_root: Path) -> None:
+    def __init__(
+        self,
+        compiler: EnvironmentCompiler,
+        canonical: CanonicalMeasurement,
+        points_root: Path,
+        quality: QualityReference | None = None,
+    ) -> None:
         self._compiler = _HitLogging(compiler)
         self._canonical = canonical
         self._root = points_root
+        self._quality = quality
 
     @property
     def blobs(self) -> BlobStore:
@@ -78,7 +86,7 @@ class HostedPlanner:
         refused, and with ``modules``, so aiter's touched modules are built on CPU before the test; the compile cache
         starts empty, since a native stack compiles differently."""
         compiler = replace(self._compiler.compiler, native=plan, modules=modules)
-        return HostedPlanner(compiler, self._canonical, self._root)
+        return HostedPlanner(compiler, self._canonical, self._root, self._quality)
 
     def plan(self, request: TestRequest, parent: Recipe) -> AcceptedMeasurement:
         """``request`` accepted on the canonical measurement; a concurrency sweep's test seeds each level with the
@@ -86,5 +94,7 @@ class HostedPlanner:
         out_dir = self._root / uuid.uuid4().hex
         canonical = self._canonical
         if not (request.kind is TestKind.SWEEP and request.purpose is Purpose.HEALTH):
-            canonical = replace(canonical, frozen_base=None)
+            canonical = canonical.seeded_by_session()
+        if self._quality is not None:
+            canonical = replace(canonical, quality=self._quality.gate(request))
         return accept_measurement(request, parent, self._compiler, canonical, out_dir)  # type: ignore[arg-type]

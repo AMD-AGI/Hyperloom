@@ -19,7 +19,7 @@ from hyperloom.inference_optimizer.tests.test_aiter_serving_once import (
 from hyperloom.measure.runner import card_watch, hardware
 from hyperloom.measure.runner import run as run_module
 from hyperloom.measure.runner.tests.bootstrap_rig import CacheRef, Rig, copy_cache, make_rig
-from hyperloom.orchestrator.actions.executors._aiter_serving_once import ServingPreflight
+from hyperloom.rounds.aiter_serving_once import ServingPreflight
 from hyperloom.sandbox import card_occupancy
 from hyperloom.sandbox.card_occupancy import CardReading
 
@@ -40,6 +40,13 @@ def cache(rig: Rig, tmp_path: Path) -> CacheRef:
 def _nobody_holds_the_cards(monkeypatch: pytest.MonkeyPatch) -> None:
     """The runner tests do not read the kernel's list of the machine they run on: a test that needs one says what it holds."""
     monkeypatch.setattr(card_occupancy, "read_holders", lambda cards: CardReading())
+
+
+@pytest.fixture(autouse=True)
+def _no_settings_of_this_machine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The runner tests do not read the power settings of the machine they run on: a test that needs a reading says
+    what its cards read as."""
+    monkeypatch.setattr(hardware, "check_settings", lambda declared, environ: hardware.SettingsCheck())
 
 
 @pytest.fixture(autouse=True)

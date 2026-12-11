@@ -36,7 +36,7 @@ def knowledge_root(tmp_path):
 
 
 def _config(workspace, knowledge_root, gpu_type="mi355x"):
-    knowledge = KnowledgeConfig.from_env({}, mode="local", local_root=knowledge_root)
+    knowledge = KnowledgeConfig.from_env({"KNOWLEDGE_LOCAL_ROOT": str(knowledge_root)}, mode="local")
     return Config.from_env(
         workspace=str(workspace),
         gpu_target="gfx950",

@@ -18,7 +18,7 @@ import pytest
 import hyperloom.orchestrator.kernel.request_handlers as krh_mod
 import hyperloom.orchestrator.phases.kernel_gemm_tuning as kernel_gemm_tuning_mod
 from hyperloom_common.env import EnvValueError
-from hyperloom.orchestrator.actions.executors import _aiter_serving_once as serving_once
+from hyperloom.rounds import aiter_serving_once as serving_once
 from hyperloom.orchestrator.knowledge.knowledge_plane import KnowledgePlane
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 from hyperloom.inference_optimizer.session.paths import make_session_dir
@@ -47,7 +47,7 @@ def _make_integrate(responses):
     """Return an async ``integrate_handler`` double yielding queued responses."""
     calls: list[dict] = []
 
-    async def _fake(payload, *, session_dir):
+    async def _fake(payload, *, session_dir, native=None):
         calls.append(payload)
         idx = len(calls) - 1
         return responses[idx] if idx < len(responses) else responses[-1]
@@ -547,10 +547,12 @@ class TestForgeGemmRuntimeConfigMerge:
             + "gfx950,256,64,512,7168,asm,4,1,8.0,new_kernel\n",
             encoding="utf-8",
         )
-        monkeypatch.setenv("AITER_ROOT_DIR", str(aiter_root))
-        monkeypatch.setenv(
-            "INFERENCE_OPTIMIZER_AITER_CONFIG_CACHE_DIR",
-            str(tmp_path / "missing-runtime-cache"),
+        monkeypatch.setattr(
+            "importlib.util.find_spec", lambda _name: SimpleNamespace(origin=str(aiter_root / "aiter" / "__init__.py"))
+        )
+        monkeypatch.setattr(
+            "hyperloom.orchestrator.phases.kernel_gemm_tuning._AITER_RUNTIME_CONFIG_DIR",
+            tmp_path / "missing-runtime-cache",
         )
 
         merged_path = phase._merge_gemm_candidate_with_runtime(
@@ -589,10 +591,12 @@ class TestForgeGemmRuntimeConfigMerge:
             tuned_header + "gfx950,256,64,7168,2048,128,8,Silu,bf16,fp8,fp8,per_token,1,0,3,7.0,tuned_per_token\n",
             encoding="utf-8",
         )
-        monkeypatch.setenv("AITER_ROOT_DIR", str(aiter_root))
-        monkeypatch.setenv(
-            "INFERENCE_OPTIMIZER_AITER_CONFIG_CACHE_DIR",
-            str(tmp_path / "missing-runtime-cache"),
+        monkeypatch.setattr(
+            "importlib.util.find_spec", lambda _name: SimpleNamespace(origin=str(aiter_root / "aiter" / "__init__.py"))
+        )
+        monkeypatch.setattr(
+            "hyperloom.orchestrator.phases.kernel_gemm_tuning._AITER_RUNTIME_CONFIG_DIR",
+            tmp_path / "missing-runtime-cache",
         )
 
         merged_path = phase._merge_gemm_candidate_with_runtime("AITER_CONFIG_FMOE", str(candidate))
@@ -622,16 +626,15 @@ class TestForgeGemmRuntimeConfigMerge:
         fake = _make_integrate([{"decision": "KEEP", "new_tput": 110.0, "gain_pct": 10.0}])
         monkeypatch.setattr(krh_mod, "integrate_handler", fake)
         monkeypatch.setattr("importlib.util.find_spec", lambda _name: None)
-        monkeypatch.delenv("AITER_ROOT_DIR", raising=False)
         # The merge also probes the baked-in container config dir, which really exists on an aiter image.
         monkeypatch.setattr(
             kernel_gemm_tuning_mod,
             "_CONTAINER_AITER_CONFIG_DIR",
             tmp_path / "missing-container-configs",
         )
-        monkeypatch.setenv(
-            "INFERENCE_OPTIMIZER_AITER_CONFIG_CACHE_DIR",
-            str(tmp_path / "missing-runtime-cache"),
+        monkeypatch.setattr(
+            "hyperloom.orchestrator.phases.kernel_gemm_tuning._AITER_RUNTIME_CONFIG_DIR",
+            tmp_path / "missing-runtime-cache",
         )
         # Point the last-resort container config dir at a non-existent path so the "no complete aiter config anywhere"
         # branch is exercised even on a dev box that has the real /sgl-workspace/aiter checkout mounted.
@@ -691,7 +694,7 @@ class TestForgeGemmRuntimeConfigMerge:
         dense_candidate.write_text("M,N,K\n1,2,3\n", encoding="utf-8")
         calls: list[dict] = []
 
-        async def _fake_integrate(payload, *, session_dir):
+        async def _fake_integrate(payload, *, session_dir, native=None):
             calls.append(payload)
             if payload["kernel_id"] == "gemm_tune_fmoe_ck":
                 return {
@@ -734,7 +737,7 @@ class TestForgeGemmRuntimeConfigMerge:
         dense_candidate.write_text("M,N,K\n1,2,3\n", encoding="utf-8")
         calls: list[dict] = []
 
-        async def _fake_integrate(payload, *, session_dir):
+        async def _fake_integrate(payload, *, session_dir, native=None):
             calls.append(payload)
             if len(calls) == 1:
                 return {
@@ -774,7 +777,7 @@ class TestForgeGemmRuntimeConfigMerge:
         second.write_text("M,N,K\n1,2,3\n", encoding="utf-8")
         calls: list[dict] = []
 
-        async def _fake_integrate(payload, *, session_dir):
+        async def _fake_integrate(payload, *, session_dir, native=None):
             calls.append(payload)
             return {
                 "status": "failed",
@@ -849,7 +852,7 @@ class TestForgeGemmRuntimeConfigMerge:
             {"decision": "REVERT", "new_tput": 125.0, "gain_pct": -3.8},
         ]
 
-        async def _fake_integrate(payload, *, session_dir):
+        async def _fake_integrate(payload, *, session_dir, native=None):
             assert session_dir == tmp_path
             calls.append(payload)
             return responses[len(calls) - 1]
@@ -982,7 +985,7 @@ class TestBf16DenseFallbackIsInternalToForge:
 
         calls: list[dict] = []
 
-        async def _fake_run_gemm(payload, *, session_dir):
+        async def _fake_run_gemm(payload, *, session_dir, native=None):
             assert session_dir == tmp_path
             calls.append(payload)
             # An fp8 dense tuning that came back empty.
@@ -1179,67 +1182,6 @@ _AGENTX_EVIDENCE = {"valid_measurement": True, "diagnostic_only": False, "worklo
 
 
 class TestKernelE2EMeasurementPromotion:
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("inherited_pythonpath", ["", "/base/one:/base/two"])
-    async def test_tunableop_hook_survives_integration_keep_and_paired_replay(
-        self, coord, tmp_path, monkeypatch, inherited_pythonpath
-    ):
-        from kernelforge.workflows.gemm_tune.tuners.vllm_dense_tunableop import _candidate_pythonpath
-
-        state = coord.shared_state
-        state.framework = "vllm"
-        state.model_path = "/models/e2e"
-        hook = tmp_path / "runtime_sitecustomize"
-        hook.mkdir()
-        (hook / "sitecustomize.py").write_text("HOOK_LOADED = True\n")
-        tuned = tmp_path / "tunableop.csv"
-        tuned.write_text("GemmTunableOp_BFloat16_TN,shape,solution,1.0\n")
-        monkeypatch.setenv("PYTHONPATH", inherited_pythonpath)
-        pythonpath = _candidate_pythonpath(hook)
-        assert pythonpath.split(":") == [str(hook), *filter(None, inherited_pythonpath.split(":"))]
-        env = {
-            "PYTHONPATH": pythonpath,
-            "HL_TUNABLEOP_MODE": "candidate",
-            "HL_TUNABLEOP_FILE": str(tuned),
-            "PYTORCH_TUNABLEOP_FILENAME": str(tuned),
-        }
-        monkeypatch.setenv("HYPERLOOM_GEMM_PAIRED_PAIRS", "1")
-        payloads = []
-        native_params = []
-        bench = self._bench(110.0, 1200.0, intvty=120.0)
-
-        async def measure(payload, *, session_dir):
-            payloads.append(deepcopy(payload))
-            attempt = integrate_rebaseline._integrate_rebaseline(
-                payload,
-                state,
-                session_dir=session_dir,
-                performance_policy={"base_tput": 100.0, "keep_threshold_pct": 1.0},
-            )
-            native_params.append(attempt.ctx.task.params)
-            return {"status": "ok", "decision": "KEEP", "new_tput": 110.0, "gain_pct": 10.0, "bench_result": bench}
-
-        monkeypatch.setattr(krh_mod, "integrate_handler", measure)
-        result = {"backend": "forge", "candidates": [{"tuner": "vllm_dense_tunableop", "env": env}]}
-
-        await KernelPhase(coord)._validate_gemm_tuning_e2e(result)
-
-        assert len(payloads) == 3
-        assert payloads[0]["mode"] == "env_only"
-        assert payloads[0]["runtime_override"] == {"pythonpath_prefix": str(hook)}
-        assert native_params[0]["runtime_override"] == payloads[0]["runtime_override"]
-        assert payloads[1]["runtime_override"] == native_params[1]["runtime_override"] == {}
-        assert (
-            payloads[2]["runtime_override"] == native_params[2]["runtime_override"] == payloads[0]["runtime_override"]
-        )
-        assert state.current_best["final_overlay"] == str(hook)
-        assert state.optimization_stack[-1]["final_overlay"] == str(hook)
-        state.save(tmp_path)
-        restored = SharedState.load_or_init(tmp_path)
-        assert restored.current_best["final_overlay"] == str(hook)
-        assert restored.optimization_stack[-1]["final_overlay"] == str(hook)
-        assert restored.current_best["extra_envs"]["HL_TUNABLEOP_FILE"] == str(tuned)
-
     @pytest.fixture
     def coord(self, tmp_path, monkeypatch):
         monkeypatch.delenv("HYPERLOOM_PERF_METRIC", raising=False)
@@ -1457,7 +1399,7 @@ class TestKernelE2EMeasurementPromotion:
         )
         anchors = []
 
-        async def integrate(payload, *, session_dir):
+        async def integrate(payload, *, session_dir, native=None):
             persisted = SharedState.load_or_init(session_dir)
             response = await fake(payload, session_dir=session_dir)
             graded = resolve_graded_comparison(persisted, response["bench_result"])
@@ -1499,7 +1441,6 @@ class TestKernelE2EMeasurementPromotion:
 
     @pytest.fixture
     def paired_handler(self, monkeypatch):
-        from hyperloom.orchestrator.actions.executors import _multi_node_env
 
         def unexpected(*args, **kwargs):
             raise AssertionError("Paired measurements must not resolve, apply, or grade a patch")
@@ -1513,7 +1454,6 @@ class TestKernelE2EMeasurementPromotion:
         monkeypatch.setattr(integrate_accuracy, "grade_integrate_accuracy", unexpected)
         monkeypatch.setattr(integrate_outcomes, "_maybe_finalize_kernel_patch", unexpected)
         monkeypatch.setattr(integrate_rebaseline, "_sweep_integrate_aiter_locks", lambda **kwargs: {})
-        monkeypatch.setattr(_multi_node_env, "is_multi_node", lambda: False)
         return krh_mod.integrate_handler
 
     @pytest.fixture
@@ -1589,7 +1529,7 @@ class TestKernelE2EMeasurementPromotion:
         live_during_pairs = []
         paired_state_changes = []
 
-        async def integrate(payload, *, session_dir):
+        async def integrate(payload, *, session_dir, native=None):
             calls.append(payload["kernel_id"])
             if payload["source"] != "forge_gemm_paired":
                 resolved = integrate_payload._fill_integrate_defaults_from_state(payload, session_dir=session_dir)
@@ -1697,7 +1637,7 @@ class TestKernelE2EMeasurementPromotion:
         assert params["extra_server_args"] == ""
         assert params["extra_envs"] == {}
         assert "disable_run_eval" not in params
-        assert params["defer_accuracy_until_after_measure"] is True
+        assert not [name for name in params if "accuracy" in name]
         assert params["quality_ref_exempt"] is True
         assert anchor == coord.shared_state.current_best
         assert result["status"] == "ok"
@@ -1933,10 +1873,9 @@ class TestValidateForgeGemmTuningE2E:
         result = {
             "workspace": str(tmp_path),
             "recommended_env": {
-                "PYTHONPATH": "/candidate/site",
-                "HL_TUNABLEOP_MODE": "candidate",
-                "HL_TUNABLEOP_FILE": "/tunableop.csv",
                 "PYTORCH_TUNABLEOP_FILENAME": "/tunableop.csv",
+                "PYTORCH_TUNABLEOP_ENABLED": "1",
+                "PYTORCH_TUNABLEOP_TUNING": "0",
             },
             "extra_envs": {},
             "requires_e2e_validation": True,
@@ -1944,10 +1883,9 @@ class TestValidateForgeGemmTuningE2E:
                 {
                     "tuner": "vllm_dense_tunableop",
                     "env": {
-                        "PYTHONPATH": "/candidate/site",
-                        "HL_TUNABLEOP_MODE": "candidate",
-                        "HL_TUNABLEOP_FILE": "/tunableop.csv",
                         "PYTORCH_TUNABLEOP_FILENAME": "/tunableop.csv",
+                        "PYTORCH_TUNABLEOP_ENABLED": "1",
+                        "PYTORCH_TUNABLEOP_TUNING": "0",
                     },
                 }
             ],
@@ -1957,10 +1895,9 @@ class TestValidateForgeGemmTuningE2E:
 
         assert len(fake.calls) == 1
         assert fake.calls[0]["extra_envs"] == {
-            "PYTHONPATH": "/candidate/site",
-            "HL_TUNABLEOP_MODE": "candidate",
-            "HL_TUNABLEOP_FILE": "/tunableop.csv",
             "PYTORCH_TUNABLEOP_FILENAME": "/tunableop.csv",
+            "PYTORCH_TUNABLEOP_ENABLED": "1",
+            "PYTORCH_TUNABLEOP_TUNING": "0",
         }
         assert result["decision"] == "KEEP"
         assert result["e2e_gain_pct"] == pytest.approx(12.0)
@@ -2139,7 +2076,7 @@ class TestValidateForgeGemmTuningE2E:
     async def test_integrate_exception_records_fault_not_revert(self, tmp_path, monkeypatch):
         coord = _coord(tmp_path, baseline_tput=100.0, framework="sglang")
 
-        async def _boom(payload, *, session_dir):
+        async def _boom(payload, *, session_dir, native=None):
             raise RuntimeError("integrate crashed")
 
         monkeypatch.setattr(krh_mod, "integrate_handler", _boom)
@@ -2186,11 +2123,11 @@ class TestValidateForgeGemmTuningE2E:
             return {"action": "invalidate"}
 
         monkeypatch.setattr(
-            "hyperloom.orchestrator.actions.executors._aiter_jit.prepare_serving_so_for_csvs",
+            "hyperloom.rounds.aiter_jit.prepare_serving_so_for_csvs",
             _prepare,
         )
         monkeypatch.setattr(
-            "hyperloom.orchestrator.actions.executors._aiter_jit.drop_serving_so_for_envs",
+            "hyperloom.rounds.aiter_jit.drop_serving_so_for_envs",
             _drop,
         )
         monkeypatch.setattr(

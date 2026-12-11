@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from hyperloom.inference_optimizer.session.session_paths import fs_safe_id
+from hyperloom.common.path_segment import fs_safe_id
 from hyperloom_common.shared_storage import SHARED_DIR_MODE, make_shared_dirs, share_new_directory
 from hyperloom_multibranch.scheduling.clock import Clock
 
@@ -57,6 +57,8 @@ MERGES_FILE = "MB-merges.jsonl"
 REPORT_FILE = "MB-report.json"
 REPORT_MARKDOWN_FILE = "MB-report.md"
 SCHEDULER_LOG_FILE = "MB-scheduler.log"
+#: The facts of the software stack a session whose launcher named no image runs on, in its toolbox directory.
+STACK_IDENTITY_FILE = "stack-identity.json"
 
 SESSION_SUBDIRS: tuple[str, ...] = (
     SCHEDULING_DIR,
@@ -147,6 +149,10 @@ class SessionLayout:
     @property
     def toolbox(self) -> Path:
         return self.root / TOOLBOX_DIR
+
+    @property
+    def stack_identity(self) -> Path:
+        return self.toolbox / STACK_IDENTITY_FILE
 
     @property
     def integration(self) -> Path:

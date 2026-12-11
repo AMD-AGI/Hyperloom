@@ -42,6 +42,7 @@ _NOT_SCANNED = frozenset(
         "KFD_QUEUE_GPU_ID",
         "KFD_VRAM_PREFIX",
         "PID_NAMESPACE_LINK",
+        "DRM_DEVICE_DIR",
         "DRM_FD_DIR",
         "DRM_FDINFO_DIR",
         "AIPERF_ERROR_CLASS_KEY",
@@ -59,7 +60,7 @@ _ROOTS = (
     Path(hyperloom.__file__).parent / "sandbox",
     Path(hyperloom_multibranch.__file__).parent / "toolbox",
 )
-_PROFILES = Path(hyperloom.__file__).parent / "inference_optimizer" / "assets" / "configs"
+_PROFILES = Path(hyperloom.__file__).parent / "rounds" / "configs"
 #: The facts that are sentences or regular-expression source: found inside longer strings, not only as a whole string.
 #: (``ImportError`` and the ``hipError`` prefix are left out: Python code and other HIP tokens contain them.)
 _FRAGMENTS = frozenset(
@@ -133,7 +134,7 @@ _PROBE = textwrap.dedent(
         elif isinstance(value, tuple):
             setattr(o, name, tuple(f"{name}_{i}" for i in range(len(value))))
 
-    from hyperloom.common import aiter_layout, env_safety, failure_signature, visible_devices
+    from hyperloom.common import aiter_layout, env_safety, failure_signature, kfd_topology
     from hyperloom.common.benchmark_config import BenchmarkPoint
     from hyperloom.measure import compile as compiled
     from hyperloom.measure import agentx_requests, eval_context, farm, hosted_spec, local, log_causes, points, surface
@@ -158,16 +159,15 @@ _PROBE = textwrap.dedent(
         "hints": [trace.WORKLOAD_HINTS],
         "blocked": sorted(env_safety.BLOCKED_EXTERNAL_ENV_NAMES),
         "reserved": sorted(templates.RESERVED_ENV_NAMES),
-        "rocr": visible_devices.ROCR_LEVEL_VARS[0],
         "gpus": hosted_spec.gpu_count_of(BenchmarkPoint.from_document({"benchmark": {"envs": {"ENV_TP": "4"}}})),
         "concurrency": hosted_executor._concurrency_in("benchmark: {envs: {ENV_CONC: 7}}"),
         "visible": run._visible({"ROCR_VISIBLE_DEVICES_ENV": "0,2"}),
         "export": list(agentx_requests._EXPORT_PATTERNS),
         "kfd": [
-            str(card_occupancy.KFD_PATH),
+            str(kfd_topology.KFD_PATH),
             card_occupancy.KFD_PROCESSES,
-            card_occupancy.KFD_NODES,
-            card_occupancy.KFD_NODE_GPU_ID,
+            kfd_topology.KFD_NODES,
+            kfd_topology.KFD_NODE_GPU_ID,
             card_occupancy.KFD_QUEUES,
             card_occupancy.KFD_QUEUE_GPU_ID,
             card_occupancy.KFD_VRAM_PREFIX,
@@ -270,8 +270,7 @@ _READ = {
     "local": [["ENV_NUM_PROMPTS", "ENV_RUN_EVAL"], ["ENV_RUN_EVAL"], ["ENV_EVAL_ONLY", "ENV_RUN_EVAL"]],
     "gpus": 4,
     "concurrency": 7,
-    # The ROCR mask's name in the mask chain and the runner's reader.
-    "rocr": "ROCR_VISIBLE_DEVICES_ENV",
+    # The ROCR mask's name in the runner's reader.
     "visible": [0, 2],
     # The card-occupancy probe finds the GPU processes by the owner's names and tells its namespace by the owner's link.
     "kfd": [

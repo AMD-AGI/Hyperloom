@@ -12,10 +12,8 @@ deployments.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV` | Unset (`1`) | Specialist subprocesses inherit the limited provider credential set by default: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `OPENAI_CUSTOM_HEADERS`, and AWS Bedrock credential/config vars. Set to `0` only when the `claude` CLI is authenticated through its own config and env credentials must be suppressed; a specialist in a bubblewrap sandbox cannot read that config, so where bubblewrap would sandbox it the launch runs unconfined, or is refused where it must be isolated (see [Agent isolation](#agent-isolation)). Unrelated secrets such as GitHub and KB tokens remain blocked. |
-| `HYPERLOOM_SPECIALIST_USER` | Unset (no change) | Account name to run specialist subprocesses as (the `claude`, `codex` and `dsh` CLIs), so they cannot read the app's files, `/proc/<pid>/environ` or key files. Needs a Hyperloom process that can start a child as another user and later stop it: root, or all of `CAP_SETUID`, `CAP_SETGID` and `CAP_KILL` (`CAP_KILL` is what lets the deadline, stale-heartbeat, done-file and cancel reaps signal the child; without it none of them could be confirmed). The launch fails with a clear error, and no specialist runs, if one of those is missing, the account does not exist, is uid 0, is the app's own user, or belongs to group 0, or its uid, its group or a supplementary group is not mapped in the app's user namespace (`/proc/self/uid_map`, `/proc/self/gid_map`: in a container that maps only its root, a switch to any other id fails with `EINVAL`, or under a fakeroot `LD_PRELOAD` appears to succeed while the child stays root). The child gets that account's `HOME`, `USER` and `LOGNAME`, supplementary groups, and `umask 007` (group full access, others none); the Hyperloom process's own umask is left alone, and each launch re-shares the workspace and worktree, so files the app rebuilt in between become group-writable again. The child starts through `setpriv` (util-linux, required), which clears its inheritable and ambient capabilities and sets `no_new_privs`, so a non-root app that holds `CAP_SETUID` as an ambient capability does not hand it to the child. Each task's workspace and worktree stay owned by the app but get the account's group with group read-write (setgid directories); the app must be root or a member of that group to do so, and the account must be able to traverse every parent directory of the session directory (the app never changes the modes of those parents), read the checkout the worktree is branched from, and execute the agent CLI. The worktree's `.git` file and its admin directory under the repository's `.git/worktrees` are shared read-only (git inside the worktree works for status, diff and log, not for writes), and a copy of the `--mcp-config` file is staged in the workspace. The app reads and writes the paths the child can rewrite (`specialist_done.json`, `patches/`, the harvested patch, the Codex config, `prompt.md`, `process.log` and its redaction copy, the `dsh` home and session logs) without following symlinks. The agent runner (`LocalAgentRunner`, `orchestrator/specialists/agent_runner.py`) demotes the same way, sharing the session's working directory as the worktree; there an unusable account fails the launch with `AgentConfigError`. For the isolation chooser below, setting the variable also makes a specialist's isolation required (see [Agent isolation](#agent-isolation)). |
-| `HL_ALLOW_DANGEROUS_AGENT_PERMISSIONS` | Unset (`0`) | Slurm carrier only. Set to `1` only in dedicated internal containers to re-enable legacy Claude/Codex approval and sandbox bypass flags. |
-
+| `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV` | Unset (`1`) | Specialist subprocesses inherit the limited provider credential set by default: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `OPENAI_CUSTOM_HEADERS`, and AWS Bedrock credential/config vars. Set to `0` only when the `claude` CLI is authenticated through its own config and env credentials must be suppressed; a specialist in a bubblewrap sandbox cannot read that config, so where bubblewrap would sandbox it the launch runs unconfined, or is refused where it must be isolated (see [Agent isolation](#agent-isolation)). Unrelated secrets such as GitHub and KB tokens remain blocked. It governs a multi-branch session's confined and remote agent sandboxes the same way; one that runs without bubblewrap inherits the app's whole environment (see [Agent isolation](#agent-isolation)). |
+| `HYPERLOOM_SPECIALIST_USER` | Unset (no change) | Account name to run specialist subprocesses as (the `claude`, `codex` and `dsh` CLIs), so they cannot read the app's files, `/proc/<pid>/environ` or key files. Needs a Hyperloom process that can start a child as another user and later stop it: root, or all of `CAP_SETUID`, `CAP_SETGID` and `CAP_KILL` (`CAP_KILL` is what lets the deadline, stale-heartbeat, done-file and cancel reaps signal the child; without it none of them could be confirmed). The launch fails with a clear error, and no specialist runs, if one of those is missing, the account does not exist, is uid 0, is the app's own user, or belongs to group 0, or its uid, its group or a supplementary group is not mapped in the app's user namespace (`/proc/self/uid_map`, `/proc/self/gid_map`: in a container that maps only its root, a switch to any other id fails with `EINVAL`, or under a fakeroot `LD_PRELOAD` appears to succeed while the child stays root). The child gets that account's `HOME`, `USER` and `LOGNAME`, supplementary groups, and `umask 007` (group full access, others none); the Hyperloom process's own umask is left alone, and each launch re-shares the workspace and worktree, so files the app rebuilt in between become group-writable again. The child starts through `setpriv` (util-linux, required), which clears its inheritable and ambient capabilities and sets `no_new_privs`, so a non-root app that holds `CAP_SETUID` as an ambient capability does not hand it to the child. Each task's workspace and worktree stay owned by the app but get the account's group with group read-write (setgid directories); the app must be root or a member of that group to do so, and the account must be able to traverse every parent directory of the session directory (the app never changes the modes of those parents), read the checkout the worktree is branched from, and execute the agent CLI. The worktree's `.git` file and its admin directory under the repository's `.git/worktrees` are shared read-only (git inside the worktree works for status, diff and log, not for writes), and a copy of the `--mcp-config` file is staged in the workspace. The app reads and writes the paths the child can rewrite (`specialist_done.json`, `patches/`, the harvested patch, the Codex config, `prompt.md`, `process.log` and its redaction copy, the `dsh` home and session logs) without following symlinks. The agent runner (`LocalAgentRunner`, `agent_runtime/agent_runner.py`) demotes the same way, sharing the session's working directory as the worktree; there an unusable account fails the launch with `AgentConfigError`. For the isolation chooser below, setting the variable also makes a specialist's isolation required (see [Agent isolation](#agent-isolation)). |
 ## Agent isolation
 
 `hyperloom.common.agent_isolation` decides how an agent is launched; there is no variable that turns it on or off.
@@ -54,20 +52,20 @@ agent runner). Agents started elsewhere run as the app and can read what it can,
   has no shell, but its `Read` (`orchestrator/mcp_tool_names.py`, `ORCHESTRATION_BUILTIN_TOOL_NAMES`) is limited to
   no tree;
 - the TraceLens skill runner's agent, run only by the `agent` route of the optional TraceLens report
-  (`orchestrator/trace_analysis/tracelens/tracelens_skill_runner.py`): Claude with `Bash`
+  (`trace_analysis/tracelens/tracelens_skill_runner.py`): Claude with `Bash`
   (`DEFAULT_ALLOWED_TOOLS`), Codex (`_run_tracelens_skill_codex`) or the DeepSeek Harness;
 - GEAK's agents (`orchestrator/kernel/geak_runner.py`, which starts GEAK's `run_e2e`);
 - kernelforge's agents, each in a `python -m kernelforge.cli` child: `kernel-rewrite-controller`'s forge loops
   (`orchestrator/kernel/controller_submit.py`), `forge-fuse`'s kernel author (`orchestrator/kernel/forge_fusion.py`)
   and `gemm-tune`'s generated-tuner author (`orchestrator/kernel/forge_gemm_tuning.py`; `kernelforge/workflows/gemm_tune/tier3`);
 - the quantization agent (`agents/quantization/driver/runner.py`: Claude with `Bash`, or the DeepSeek Harness), which
-  runs only with `--quantize` and `HYPERLOOM_QUANTIZE_ENABLED` set; no hosted spec field sets `--quantize`.
+  runs only under `hyperloom quantize`, which a hosted run does not start.
 
 The one-shot Claude calls start no agent with tools. `hyperloom hosted run` hands every run to
 `hyperloom-multibranch hosted run`, which makes the isolation check (below) at its start, with the layer bubblewrap, and
 also ends the run, naming which and why, when the agent runner would start its specialists unconfined or refuse them.
 
-**Specialists in a bubblewrap sandbox** (`orchestrator/specialists/launch_env.py`; the dispatcher and the agent
+**Specialists in a bubblewrap sandbox** (`agent_runtime/launch_env.py`; the dispatcher and the agent
 runner) write their workspace and worktree, and a private `/tmp` and `/dev/shm` (directories of
 mode 0700 on the host's `/tmp` and `/dev/shm`; with a bubblewrap older than 0.12, a fresh tmpfs where the workspace
 lies below `/tmp`). `HOME`, and `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_CACHE_HOME` and the compiler caches
@@ -109,7 +107,7 @@ its `--json-status-fd`; an agent killed by signal `n` exits `128 + n`.
 
 A specialist's sandbox has a network of its own (`--unshare-net`): nothing that listens on this host or beyond is
 reachable from it. What it needs is relayed in over Unix sockets in its scratch `/tmp` by the app
-(`orchestrator/specialists/sandbox_network.py`): each loopback endpoint its launch names (an HTTP MCP server, an LLM
+(`agent_runtime/sandbox_network.py`): each loopback endpoint its launch names (an HTTP MCP server, an LLM
 gateway on this host) at the same port on the sandbox's own loopback, and an HTTP proxy, which the sandbox's
 `HTTPS_PROXY` and `HTTP_PROXY` name (loopback exempt), that connects only to the other LLM endpoints and MCP
 servers its launch names: `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL` and any other `*_BASE_URL` variable, the value
@@ -120,8 +118,9 @@ each region named by `AWS_REGION`, `AWS_DEFAULT_REGION`, `ANTHROPIC_SMALL_FAST_M
 and `sso_region` keys of `AWS_CONFIG_FILE`, `us-east-1` where none of the first two is set, and the global
 `sts.amazonaws.com`), and the HTTP servers of the MCP config (for an agent runner launch, the one it writes from
 `AgentLaunchSpec.mcp_servers`, for codex as for claude). A `CONNECT` reaches any of those; a plain `http` request only
-one named with `http://`. Through the app's own `HTTPS_PROXY`/`HTTP_PROXY` (with any login in its URL), unless
-`NO_PROXY` exempts the host, the bridge opens its own `CONNECT` to the checked host and port and carries the
+one named with `http://`. Through the app's own `HTTPS_PROXY`/`HTTP_PROXY` (with any login in its URL; the
+lower-case `https_proxy`/`http_proxy` where the upper-case one is unset), unless `NO_PROXY` (or `no_proxy`) exempts
+the host, the bridge opens its own `CONNECT` to the checked host and port and carries the
 specialist's bytes only inside that tunnel, so nothing it sends later on the connection reaches that proxy as a
 request; the app's proxy settings are not shown inside. Anything else gets a 403:
 a sandboxed specialist downloads no model or package; what it reads must be on the host already (a Hugging Face
@@ -157,9 +156,16 @@ share the sandbox's private `/tmp` and full-size `/dev/shm`, each command has it
 not outlive a command; POSIX shared memory in `/dev/shm` does), and the network is the app's. A command writes the
 lease's root and, for an agent, its directory and worktree (a dev lease's worktree and what its links point at are
 read-only); the image's installed frameworks are read-only but aiter, which writes its JIT modules and tuning files
-beside itself. Its environment is not the app's: the search paths, locale, models, the image's own settings and the
-LLM gateway with its credentials (`ANTHROPIC_*`, `OPENAI_*`, `CLAUDE_CODE_OAUTH_TOKEN`, the proxies and CA bundle),
-with `HOME`, `CLAUDE_CONFIG_DIR` and `TRITON_CACHE_DIR` of the sandbox's own (an agent's home is `sandbox/home` in its
+beside itself. Its environment is not the app's but its lease's, the one a test's runner starts from (every variable
+the image, the Pod or the operator's shell set at launch, credentials but `HF_TOKEN` and GPU masks out, and the
+workload's `MODEL_PATH`, whose tree is bound read-only), without the Pod's job
+topology (`MASTER_ADDR`, `MASTER_PORT`, `WORLD_SIZE`, `RANK`, `LOCAL_RANK`, `LOCAL_WORLD_SIZE`, `NODE_RANK`, `GROUP_RANK`,
+`ROLE_RANK`, `PET_*`, `OMPI_*`, `PMIX_*`, `PMI_*`, `SLURM_*`, `TORCHELASTIC_*`), `XDG_*` or `GIT_*`; with the
+app's `PATH`, `PYTHONPATH`, `LANG` and `LC_ALL` and the LLM gateway with its credentials (`ANTHROPIC_*`, `OPENAI_*`,
+`CLAUDE_CODE_OAUTH_TOKEN`, Bedrock's AWS variables, the session id, the prompt-cache TTL, the proxies and CA bundle;
+the same names a single-branch specialist gets, credentials withheld under
+`HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0`); and with `HOME`, `CLAUDE_CONFIG_DIR` and `TRITON_CACHE_DIR` of
+the sandbox's own (an agent's home is `sandbox/home` in its
 branch's session directory, where its Claude CLI's transcripts are read from). A Claude CLI there logs in only through
 those variables, never the app's `~/.claude`. pip installs to `PIP_TARGET`, `site-packages` in that home, which is on
 no interpreter's import path, so no server a command starts imports what was installed, nor the dependencies an install

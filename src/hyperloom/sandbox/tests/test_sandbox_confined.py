@@ -14,7 +14,6 @@ import json
 import logging
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Iterator
@@ -22,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.common import agent_isolation
+from hyperloom.common import agent_isolation, confinement
 from hyperloom.common.agent_isolation import (
     BWRAP,
     NONE,
@@ -33,7 +32,7 @@ from hyperloom.common.agent_isolation import (
     NoIsolation,
     choose_test_isolation,
 )
-from hyperloom.sandbox import confined, local_sandbox
+from hyperloom.sandbox import confined
 from hyperloom.sandbox.card_occupancy import SANDBOX_TAG_ENV
 from hyperloom.sandbox.confined import UNCONFINED_TESTS, local_test_isolation
 from hyperloom.sandbox.launcher import LAUNCHER_SOURCE
@@ -296,36 +295,6 @@ def test_a_template_with_no_card_gets_no_card_device(
     assert not [arg for arg in launch["argv"] if arg in ("/dev/kfd", "/dev/dri")]  # type: ignore[union-attr]
 
 
-def test_a_kind_with_an_account_runs_as_that_account_and_never_in_bubblewrap(
-    area: Path, providers: list[LocalSandboxProvider], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fake = FakeBwrap(area)
-    monkeypatch.setattr(confined, "choose_test_isolation", _given(fake.isolation()))
-    monkeypatch.setattr(os, "geteuid", lambda: 0)
-    started: list[tuple[list[str], dict[str, object]]] = []
-    real = subprocess.Popen
-
-    def popen(argv: list[str], **kwargs: object) -> subprocess.Popen[bytes]:
-        started.append((list(argv), dict(kwargs)))
-        kept = {name: value for name, value in kwargs.items() if name not in ("user", "group", "extra_groups")}
-        return real(argv, **kept)  # type: ignore[call-overload,no-any-return]
-
-    monkeypatch.setattr(local_sandbox.subprocess, "Popen", popen)
-    users = ProcessUsers(sealed_user=(os.getuid(), os.getgid()), plan=RunnerPlan())
-    provider = LocalSandboxProvider(
-        [_runner(), LocalTemplate("dev", "dev")], gpus=(0,), base_dir=area / "sandboxes", users=users
-    )
-    providers.append(provider)
-    runner = provider.create("runner", role="measurement", timeout_sec=60, metadata={})
-    dev = provider.create("dev", role="dev", timeout_sec=60, metadata={})
-
-    # Only the launchers: deriving a confinement runs the interpreter once to ask where it imports from.
-    [(argv, kwargs)] = [(argv, kwargs) for argv, kwargs in started if LAUNCHER_SOURCE in argv]
-    assert argv[:4] == [sys.executable, "-I", "-c", LAUNCHER_SOURCE] and kwargs["user"] == os.getuid()
-    assert runner._confined is None and fake.launches() == [], "the account tier runs it, no bubblewrap"
-    assert dev._confined is not None, "the kind no account is named for is confined"
-
-
 def test_without_a_plan_nothing_is_confined_or_chosen(
     area: Path, providers: list[LocalSandboxProvider], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -524,6 +493,32 @@ def test_a_plan_that_refused_a_tree_runs_the_sandbox_as_before_locally_and_is_re
         provider.create("runner", role="measurement", timeout_sec=60, metadata={})
     assert fake.launches() == []
     assert provider.pool.free_cards() == (0,), "the refused create gave its card back"
+
+
+def test_a_plan_s_hidden_checkout_is_masked_below_a_system_root_beside_the_scripts_and_venv_it_reads(
+    area: Path, providers: list[LocalSandboxProvider], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A custom session laid out as on a host's ``/opt``: the scripts directory, the checkout and the pinned venv are
+    siblings below one parent that a system root shows whole. The checkout is masked there; what is beside it stays."""
+    fake = FakeBwrap(area)
+    monkeypatch.setattr(confined, "choose_test_isolation", _given(fake.isolation()))
+    opt = area / "opt"
+    scripts, checkout, venv = opt / "wp" / "scripts", opt / "wp" / "src" / "checkout", opt / "wp" / "venv-wp"
+    for path in (scripts, checkout / "pkg", venv / "bin"):
+        path.mkdir(parents=True)
+    monkeypatch.setattr(confinement, "SYSTEM_ROOTS", (*confinement.SYSTEM_ROOTS, str(opt)))
+    plan = RunnerPlan(readable=(scripts, venv), hidden=(checkout,))
+    provider = LocalSandboxProvider([_runner()], gpus=(0,), base_dir=area / "sandboxes", users=ProcessUsers(plan=plan))
+    providers.append(provider)
+    sandbox = provider.create("runner", role="measurement", timeout_sec=60, metadata={})
+    wait_until(lambda: _log_says(sandbox, "runner started"))
+
+    [launch] = fake.launches()
+    pairs = _flag_pairs(launch["argv"])  # type: ignore[arg-type]
+    assert sandbox._confined is not None
+    assert ("--ro-bind-try", str(opt), str(opt)) in pairs, "the system root shows the checkout's parent"
+    assert ("--tmpfs", str(checkout)) in pairs, "the checkout is masked where the system root shows it"
+    assert not [pair for pair in pairs if pair[0] == "--tmpfs" and pair[1] in (str(scripts), str(venv))]
 
 
 def test_an_older_bubblewrap_gives_a_sealed_runner_below_tmp_a_fresh_tmp_and_runs_any_other_sandbox_as_before(

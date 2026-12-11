@@ -1,27 +1,22 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Read-only resume admission and explicit operator confirmation of cleanup the ledger cannot prove."""
+"""Read-only resume admission."""
 
 from __future__ import annotations
 
 import json
-import os
 from dataclasses import dataclass, field
 import sqlite3
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from contextlib import closing
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from hyperloom.common.owner_scope import same_environment
 from hyperloom.common.session_files import pins_hold_credentials
-from hyperloom_common.shared_storage import open_shared_append, ownership
-from hyperloom_common.timeutil import now_iso
+from hyperloom_common.shared_storage import ownership
 
-from . import lock as session_lock
-from . import session_paths
 from .coordinator_db import DatabaseFromAnotherRelease, refuse_other_layout
 from .optimization_journal import journal_path
 from .paths import ENV_LEDGER_DIR, SESSION_FILES, db_path_for, ledger_mark_path, private_db_exists, shared_db_path_for
@@ -29,13 +24,6 @@ from .paths import ENV_LEDGER_DIR, SESSION_FILES, db_path_for, ledger_mark_path,
 
 class ResumeBlocked(RuntimeError):
     """Persisted ownership cannot be reconciled in this execution scope."""
-
-
-class CleanupConfirmationError(RuntimeError):
-    """An operator confirmation cannot safely update the retained ownership ledger."""
-
-
-_CONFIRMED = "confirmed"
 
 
 def _tables(db: sqlite3.Connection) -> set[str]:
@@ -204,7 +192,7 @@ def require_own_ledger(session_dir: Path, state: Mapping[str, Any]) -> None:
     """Refuse the resume of a credential session that has run before when there is no coordinator database for this
     account to inspect: not its own ledger (it is below the container's ``TMPDIR`` unless ``HYPERLOOM_LEDGER_DIR`` keeps
     it, so a new container has none, and another account's is its own). The earlier legs' leases and tasks cannot be
-    read, so work they left running (remote workers, servers on other nodes) would go unseen, which the guard exists to
+    read, so work they left running (remote workers or orphan servers) would go unseen, which the guard exists to
     prevent.
 
     A session is a credential session when the pins hold a credential now, or an earlier leg held one and ran on a ledger
@@ -274,166 +262,12 @@ def ensure_resume_safe(session_dir: Path, *, owner_scope: str) -> None:
             "resume blocked: prior execution exit cannot be established in this environment.\n  "
             + "\n  ".join(diagnostics)
             + "\nNo ownership was cleared. Inspect and finish cleanup in the original execution environment "
-            "before retrying; do not start replacement work on the same resources. "
-            "If the environment of another owner scope is gone, record that with hyperloom recover "
-            "--session-dir <session> --confirm-scope-gone <owner-scope> --confirmation-reason <reason>. "
-            "For a listed task that names no owner scope (such as a lane-less CLOSE-phase step), after "
-            "verifying its entire process tree and any remote workers have stopped, record that "
-            "confirmation with hyperloom recover --session-dir <session> --confirm-stopped <task-id> "
-            "--confirmation-reason <reason>; it refuses, changing nothing, a task recorded under an owner scope."
+            "before retrying; do not start replacement work on the same resources."
         )
-
-
-def _task_leases(db: sqlite3.Connection, task_id: str, owner_scope: str) -> list[dict]:
-    """Return the execution leases a confirmation releases; every one must carry ``owner_scope``.
-
-    The empty scope is the legacy unattributed ownership confirmed task by task.
-    """
-    rows = list(db.execute("SELECT lane, holder_id, owner_scope FROM leases WHERE task_id=?", (task_id,)))
-    if any(row["owner_scope"] != owner_scope for row in rows):
-        raise CleanupConfirmationError(
-            "confirmation is limited to strictly empty owner scope on every target lease"
-            if not owner_scope
-            else f"task={_label(task_id)} holds a lease outside the confirmed owner scope"
-        )
-    return [{"lane": row["lane"], "holder_id": row["holder_id"]} for row in rows]
-
-
-# The states a task cannot leave. A confirmation acts on one of these, or on a
-# task still in flight -- never on anything else.
-TERMINAL_TASK_STATES = frozenset({"succeeded", "failed", "cancelled"})
-IN_FLIGHT_TASK_STATES = frozenset({"queued", "running"})
-
-
-def _confirmable_history(task: sqlite3.Row) -> list:
-    """The task's history, once its state and shape allow a confirmation at all."""
-    state = task["state"]
-    if state not in TERMINAL_TASK_STATES | IN_FLIGHT_TASK_STATES:
-        raise CleanupConfirmationError("task has an unsupported state")
-    try:
-        history = json.loads(task["history"])
-    except (TypeError, ValueError) as exc:
-        raise CleanupConfirmationError("task history is unreadable") from exc
-    if not isinstance(history, list):
-        raise CleanupConfirmationError("task history must be a list")
-    return history
-
-
-def _prior_confirmation_index(history: list) -> int | None:
-    """Where an earlier operator confirmation sits in this history, if one does."""
-    return next(
-        (
-            index
-            for index, entry in enumerate(history)
-            if isinstance(entry, dict)
-            and isinstance(entry.get("evidence"), dict)
-            and entry["evidence"].get("reason") == "operator_confirmed_stopped"
-        ),
-        None,
-    )
-
-
-def _entry_contradicts_confirmation(entry: object, *, index: int, manual_index: int) -> str:
-    """Why this history entry outlives the prior confirmation, or \"\".
-
-    Anything recorded after the confirmation that reports an outcome, denies
-    cleanup, or moves the task back into flight means the confirmation no
-    longer describes the task.
-    """
-    if not isinstance(entry, dict):
-        return ""
-    evidence = entry.get("evidence")
-    if isinstance(evidence, dict) and (
-        (index > manual_index and "outcome" in evidence)
-        or evidence.get("cleanup_confirmed") is False
-        or evidence.get("reason") == "cancelled_in_flight"
-    ):
-        return "later evidence contradicts the prior operator confirmation"
-    transition = entry.get("to")
-    if transition is not None and not isinstance(transition, str):
-        return "task history contains an invalid transition"
-    if transition in IN_FLIGHT_TASK_STATES:
-        return "later execution contradicts the prior operator confirmation"
-    return ""
-
-
-@dataclass(frozen=True)
-class _Confirmation:
-    """Who confirms cleanup, why and when, and the owner scope vouched gone (\"\" for one task's own confirmation)."""
-
-    reason: str
-    operator: str
-    confirmed_at: str
-    owner_scope: str = ""
-
-
-@dataclass(frozen=True)
-class _ConfirmTarget:
-    """The task a confirmation acts on as read in its transaction: row, parsed history and the leases it holds."""
-
-    task_id: str
-    row: sqlite3.Row
-    history: list
-    leases: list
-    gpu_leases: list
-
-    @property
-    def state(self) -> str:
-        return self.row["state"]
-
-    @property
-    def terminal(self) -> bool:
-        return self.state in TERMINAL_TASK_STATES
-
-
-def _check_prior_confirmation_still_holds(target: _ConfirmTarget, *, manual_index: int) -> None:
-    """Refuse when anything since the prior confirmation outlived it."""
-    if not target.terminal or target.leases or target.gpu_leases:
-        raise CleanupConfirmationError("new execution or resources exist after the prior operator confirmation")
-    for index, entry in enumerate(target.history[manual_index:], start=manual_index):
-        complaint = _entry_contradicts_confirmation(entry, index=index, manual_index=manual_index)
-        if complaint:
-            raise CleanupConfirmationError(complaint)
-    if _terminal_uncertainty(target.state, target.row["history"]):
-        raise CleanupConfirmationError("prior operator confirmation no longer establishes cleanup")
-
-
-def _round_is_uncertain(db: sqlite3.Connection, task: sqlite3.Row, task_id: str, terminal: bool) -> bool:
-    """Whether a still-open bring-up round leaves this terminal task's cleanup unproven."""
-    if not terminal:
-        return False
-    open_round = db.execute(
-        "SELECT 1 FROM bringup_rounds WHERE state='open' AND holder_task_id=? LIMIT 1", (task_id,)
-    ).fetchone()
-    return open_round is not None and bool(_terminal_uncertainty(task["state"], task["history"]))
-
-
-def _confirmation_entry(target: _ConfirmTarget, confirmation: _Confirmation) -> dict:
-    """The history entry this confirmation records, and the transition it carries."""
-    evidence = {
-        "reason": "operator_confirmed_stopped",
-        "cleanup_confirmed": True,
-        "operator": confirmation.operator,
-        "confirmation_reason": confirmation.reason,
-        "released_leases": target.leases,
-        "released_gpu_leases": target.gpu_leases,
-        **({"confirmed_scope_gone": confirmation.owner_scope} if confirmation.owner_scope else {}),
-        "outcome": {
-            "task_id": target.task_id,
-            "state": "cancelled",
-            "result": {},
-            "error": "Operator confirmed the entire task process tree and remote workers stopped.",
-            "error_class": "operator_confirmed_stopped",
-        },
-    }
-    entry = {"ts": confirmation.confirmed_at, "evidence": evidence}
-    if not target.terminal:
-        entry.update({"from": target.state, "to": "cancelled"})
-    return entry
 
 
 def confirmed_stopped_scope(history: object) -> str | None:
-    """Read back the confirmation :func:`_confirmation_entry` wrote, when it is the task's last outcome.
+    """Read back the operator confirmation recorded in a task's history, when it is the task's last outcome.
 
     Returns:
         ``None`` unless the latest recorded outcome is an operator confirmation
@@ -449,191 +283,3 @@ def confirmed_stopped_scope(history: object) -> str | None:
             return None
         return str(evidence.get("confirmed_scope_gone") or "")
     return None
-
-
-def _write_confirmation(db: sqlite3.Connection, target: _ConfirmTarget, *, confirmed_at: str) -> None:
-    """Persist the confirmed history, the cancellation it implies, and release what it freed."""
-    task_id, history = target.task_id, target.history
-    if target.terminal:
-        db.execute("UPDATE tasks SET history=? WHERE task_id=?", (json.dumps(history), task_id))
-    else:
-        db.execute(
-            "UPDATE tasks SET state='cancelled', history=?, updated_at=? WHERE task_id=?",
-            (json.dumps(history), confirmed_at, task_id),
-        )
-    if target.leases:
-        db.execute("DELETE FROM leases WHERE task_id=?", (task_id,))
-    if target.gpu_leases:
-        db.execute("DELETE FROM gpu_leases WHERE task_id=?", (task_id,))
-
-
-def _confirm_task_stopped_in_transaction(db: sqlite3.Connection, task_id: str, confirmation: _Confirmation) -> dict:
-    """Update one task using the caller's existing IMMEDIATE transaction and Row factory."""
-    if "tasks" not in _tables(db):
-        raise CleanupConfirmationError("confirmation requires an existing tasks table")
-    task = db.execute("SELECT state, history FROM tasks WHERE task_id=?", (task_id,)).fetchone()
-    if task is None:
-        raise CleanupConfirmationError(f"task={_label(task_id)} does not exist")
-    history = _confirmable_history(task)
-
-    leases = _task_leases(db, task_id, confirmation.owner_scope)
-    gpu_leases = [
-        dict(row) for row in db.execute("SELECT gpu_id, holder_id FROM gpu_leases WHERE task_id=?", (task_id,))
-    ]
-    target = _ConfirmTarget(task_id=task_id, row=task, history=history, leases=leases, gpu_leases=gpu_leases)
-
-    result = {"status": "nothing_to_confirm", "task_id": task_id, "released_leases": 0, "released_gpu_leases": 0}
-    manual_index = _prior_confirmation_index(history)
-    if manual_index is not None:
-        _check_prior_confirmation_still_holds(target, manual_index=manual_index)
-        result["status"] = "already_confirmed"
-        return result
-
-    uncertain_round = _round_is_uncertain(db, task, task_id, target.terminal)
-    if target.state != "running" and not leases and not gpu_leases and not uncertain_round:
-        return result
-
-    history.append(_confirmation_entry(target, confirmation))
-    _write_confirmation(db, target, confirmed_at=confirmation.confirmed_at)
-    result.update(status=_CONFIRMED, released_leases=len(leases), released_gpu_leases=len(gpu_leases))
-    return result
-
-
-def _lease_is_live(expires_at: object, now: datetime) -> bool:
-    """A lease counts as live until its recorded expiry; an unreadable expiry counts as live."""
-    try:
-        expires = datetime.fromisoformat(str(expires_at))
-    except ValueError:
-        return True
-    if expires.tzinfo is None:
-        return True
-    return expires > now
-
-
-def _confirm_scope_gone_in_transaction(db: sqlite3.Connection, confirmation: _Confirmation) -> dict:
-    """Cancel and release every execution recorded under one vanished owner scope.
-
-    Uses the caller's IMMEDIATE transaction. Refuses while any lease outside that
-    scope is unexpired: another execution environment may still be writing.
-    """
-    owner_scope = confirmation.owner_scope
-    now = datetime.fromisoformat(confirmation.confirmed_at)
-    target_tasks: set[str] = set()
-    for row in db.execute("SELECT lane, holder_id, task_id, owner_scope, expires_at FROM leases"):
-        if row["owner_scope"] == owner_scope:
-            target_tasks.add(row["task_id"])
-        elif _lease_is_live(row["expires_at"], now):
-            raise CleanupConfirmationError(
-                f"lane={_label(row['lane'])} holder={_label(row['holder_id'])} is held by live owner scope "
-                f"{_label(row['owner_scope'])} until {_label(row['expires_at'])}; another execution may be "
-                "writing this session"
-            )
-    tasks = [_confirm_task_stopped_in_transaction(db, task_id, confirmation) for task_id in sorted(target_tasks)]
-    cancelled = [task["task_id"] for task in tasks if task["status"] == _CONFIRMED]
-    return {
-        "status": _CONFIRMED if cancelled else "nothing_to_confirm",
-        "owner_scope": owner_scope,
-        "tasks": tasks,
-        "cancelled_tasks": cancelled,
-        "released_leases": sum(task["released_leases"] for task in tasks),
-        "released_gpu_leases": sum(task["released_gpu_leases"] for task in tasks),
-    }
-
-
-def _in_locked_ledger(session_dir: Path, update: Callable[[sqlite3.Connection, str, str], dict]) -> dict:
-    """Run ``update(db, operator, confirmed_at)`` in one IMMEDIATE transaction under the session lock.
-
-    The session lock writes its own metadata; the ownership DB changes atomically
-    or not at all.
-    """
-    try:
-        if not session_dir.is_dir():
-            raise CleanupConfirmationError("confirmation requires an existing session directory")
-        lock = session_lock.SessionLock(session_dir)
-        try:
-            lock.acquire()
-            path = db_path_for(session_dir)
-            with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True)) as db, db:
-                import pwd
-
-                db.row_factory = sqlite3.Row
-                refuse_other_layout(db)
-                db.execute("BEGIN IMMEDIATE")
-                return update(db, pwd.getpwuid(os.getuid()).pw_name, now_iso())
-        finally:
-            lock.release()
-    except (session_lock.SessionAlreadyRunning, session_lock.SessionLockPathError) as exc:
-        raise CleanupConfirmationError("cannot confirm cleanup while the session lock is unavailable") from exc
-    except DatabaseFromAnotherRelease as exc:
-        raise CleanupConfirmationError(str(exc)) from exc
-    except (OSError, sqlite3.Error, KeyError) as exc:
-        raise CleanupConfirmationError(
-            "cannot confirm cleanup in the existing ownership database; no changes committed"
-        ) from exc
-
-
-def confirm_task_stopped(session_dir: Path, *, task_id: str, reason: str) -> dict:
-    """Record an operator's explicit physical-cleanup confirmation for one task that names no owner scope.
-
-    This does not stop or inspect processes or remote workers. The operator must first
-    verify their exit. Only empty-scope execution ownership is eligible.
-    """
-    if not isinstance(task_id, str) or not task_id.strip() or task_id != task_id.strip():
-        raise CleanupConfirmationError("confirmation requires one exact nonempty task ID")
-    if not isinstance(reason, str) or not reason.strip():
-        raise CleanupConfirmationError("confirmation requires a nonempty reason")
-    return _in_locked_ledger(
-        session_dir,
-        lambda db, operator, confirmed_at: _confirm_task_stopped_in_transaction(
-            db, task_id, _Confirmation(reason=reason, operator=operator, confirmed_at=confirmed_at)
-        ),
-    )
-
-
-def confirm_scope_gone(session_dir: Path, *, owner_scope: str, reason: str, current_scope: str) -> dict:
-    """Record a caller's assertion that a whole execution environment no longer exists.
-
-    Cancels the unfinished tasks recorded under ``owner_scope`` so their work is
-    redone rather than counted, and releases their leases and GPU leases. Nothing
-    is stopped or inspected: the caller vouches that the machine or container that
-    owned the scope is gone. Refuses the current scope, and refuses while another
-    scope holds an unexpired lease. The confirmation is appended to the session's
-    owner ledger once the database change has committed.
-    """
-    if not isinstance(owner_scope, str) or not owner_scope.strip() or owner_scope != owner_scope.strip():
-        raise CleanupConfirmationError("confirmation requires one exact nonempty owner scope")
-    if not isinstance(reason, str) or not reason.strip():
-        raise CleanupConfirmationError("confirmation requires a nonempty reason")
-    if not current_scope:
-        raise CleanupConfirmationError("the current execution scope is unobservable; cannot tell it from the named one")
-    if owner_scope == current_scope:
-        raise CleanupConfirmationError("the named owner scope is the current execution environment")
-    result = _in_locked_ledger(
-        session_dir,
-        lambda db, operator, confirmed_at: {
-            **_confirm_scope_gone_in_transaction(
-                db, _Confirmation(reason=reason, operator=operator, confirmed_at=confirmed_at, owner_scope=owner_scope)
-            ),
-            "operator": operator,
-            "confirmed_at": confirmed_at,
-        },
-    )
-    record = {
-        "event": "owner_scope_gone_confirmed",
-        "owner_scope": owner_scope,
-        "confirmed_by_scope": current_scope,
-        "operator": result["operator"],
-        "confirmed_at": result["confirmed_at"],
-        "confirmation_reason": reason,
-        "cancelled_tasks": result["cancelled_tasks"],
-        "released_leases": result["released_leases"],
-        "released_gpu_leases": result["released_gpu_leases"],
-    }
-    try:
-        with os.fdopen(open_shared_append(session_paths.pod_history_path(session_dir)), "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(record, sort_keys=True) + "\n")
-    except OSError:
-        result["ledger_recorded"] = False
-    else:
-        result["ledger_recorded"] = True
-    return result

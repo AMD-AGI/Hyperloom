@@ -10,7 +10,7 @@ from pathlib import Path
 
 from hyperloom_common.llm.llm_config import AGENT_BACKEND_CODEX, AGENT_BACKEND_DEEPSEEK
 from hyperloom.inference_optimizer.trace.agent_trace import AgentTrace
-from hyperloom.inference_optimizer.trace.context_events import record_stream_json_compactions
+from hyperloom.inference_optimizer.trace.parse_dsh_session import parse_dsh_session_trace
 from hyperloom.inference_optimizer.trace.parse_usage import (
     parse_claude_stream_json_response,
     parse_claude_stream_json_tool_calls,
@@ -23,10 +23,8 @@ from hyperloom.inference_optimizer.trace.parse_usage import (
     parse_codex_jsonl_usage,
     recover_claude_session_usage,
 )
-from hyperloom.inference_optimizer.trace.request_events import record_stream_json_requests
-from hyperloom.inference_optimizer.trace.tool_events import record_stream_json_tools
 
-from .dsh_launch import harvest_dsh_trace
+from hyperloom.agent_runtime.dsh_launch import dsh_home
 
 
 def harvest_agent_trace(backend: str, workspace: Path, process_log: Path, env: Mapping[str, str]) -> AgentTrace:
@@ -49,9 +47,6 @@ def harvest_agent_trace(backend: str, workspace: Path, process_log: Path, env: M
             turn_usages=parse_codex_jsonl_turn_usages(process_log),
             error=f"codex: {structured_error}" if structured_error else "",
         )
-    record_stream_json_requests(process_log)
-    record_stream_json_tools(process_log)
-    record_stream_json_compactions(process_log)
     usage = parse_claude_stream_json_usage(process_log)
     turn_usages = parse_claude_stream_json_turn_usages(process_log)
     recovered = recover_claude_session_usage(process_log, usage, _claude_config_dirs(env))
@@ -63,6 +58,14 @@ def harvest_agent_trace(backend: str, workspace: Path, process_log: Path, env: M
         tool_calls=parse_claude_stream_json_tool_calls(process_log),
         turn_usages=turn_usages,
     )
+
+
+def harvest_dsh_trace(workspace: Path) -> AgentTrace:
+    """What a finished ``dsh`` run left under its ``DSH_HOME``.
+
+    dsh prints only its final message and reasoning, so the session logs are the record.
+    """
+    return parse_dsh_session_trace(dsh_home(workspace))
 
 
 def _claude_config_dirs(env: Mapping[str, str]) -> list[Path]:

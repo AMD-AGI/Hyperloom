@@ -36,12 +36,17 @@ site-packages lie at :data:`CLIENT_SITE_PACKAGES` below a staged root, and the e
 below the staged InferenceX.
 
 A caller measuring a server outside a round as a fixed round does builds each pass with :func:`client_argv` under
-:func:`fixed_client_env`, the discarded :func:`warmup_pass` before the measured one. :func:`read_prompts` is the prompts
+:func:`fixed_client_env`, the discarded :func:`warmup_pass` before the measured one, and reads a figure of the measured
+pass's saved result under :func:`result_key`. :func:`read_prompts` is the prompts
 a fixed round's dataset client sends from a ``DATASET_PATH`` file, read as that client reads them.
 
 A host reads what a native server takes from the program itself: :func:`native_help` is the ``--help`` of the one a
 launch environment resolves, :func:`native_executable` the file that runs, and :func:`help_options` that text as one
 :class:`HelpOption` per entry; :class:`FrameworkProbeError` is raised when the program is not there or prints none.
+
+A caller composing a candidate that turns speculative decoding on asks :func:`candidate_golden` for the golden
+acceptance InferenceX records for its draft, a :class:`SourceGolden` read from the staged InferenceX; a tool cache it
+cannot ask raises :class:`GoldenLookupError`.
 """
 
 from __future__ import annotations
@@ -55,7 +60,18 @@ from inference_suite.contracts.layout import RunDirError
 from inference_suite.framework_probe import FrameworkProbeError, native_executable, native_help
 from inference_suite.parser_check import HelpOption, help_options
 from inference_suite.load.dataset_client import read_prompts
-from inference_suite.load.fixed import ClientPass, ClientTarget, ClientTool, client_argv, fixed_client_env, warmup_pass
+from inference_suite.golden_lookup import GoldenLookupError, candidate_golden
+from inference_suite.load.fixed import (
+    ClientPass,
+    ClientTarget,
+    ClientTool,
+    client_argv,
+    fixed_client_env,
+    result_key,
+    warmup_pass,
+)
+from inference_suite.recipe.inferencex import AGENTX_TRACE_ENV, INFERENCEX_REPO
+from inference_suite.recipe.model import SourceGolden
 from inference_suite.recipe.resolve import Miss, SourceSnapshot, resolve_base
 from inference_suite.recipe.sources import (
     InferencexCommitRefused,
@@ -87,6 +103,7 @@ from inference_suite.staging import (
 )
 
 __all__ = [
+    "AGENTX_TRACE_ENV",
     "CLIENT_FILE",
     "CLIENT_ROOT_ENV",
     "CLIENT_SCRIPT",
@@ -100,7 +117,9 @@ __all__ = [
     "GPU_MASK_ENV",
     "GSM8K_TASK",
     "HelpOption",
+    "GoldenLookupError",
     "INFERENCEX_CLIENT_COMMIT",
+    "INFERENCEX_REPO",
     "InferencexCommitRefused",
     "LaunchQuery",
     "Miss",
@@ -110,11 +129,13 @@ __all__ = [
     "RunDirError",
     "SGLANG_PROFILER_DIR_ENV",
     "SourceFetchError",
+    "SourceGolden",
     "SourceSnapshot",
     "StagingError",
     "UserFile",
     "UserFileError",
     "WARMUP_ERROR_PREFIX",
+    "candidate_golden",
     "client_argv",
     "fixed_client_env",
     "fetch_response",
@@ -129,6 +150,7 @@ __all__ = [
     "parse_user_file",
     "read_prompts",
     "resolve_base",
+    "result_key",
     "run_round",
     "runner_owned",
     "scriptable_base",

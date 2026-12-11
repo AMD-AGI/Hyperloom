@@ -17,7 +17,6 @@ from kernelforge.workflows.gemm_tune.pipeline import (
     OPT_SHAPES_MANIFEST,
     OPT_UNTUNED_CSV,
     BenchSettings,
-    GpuSelection,
     RoutingInputs,
     ServingWorkload,
     ShapeSources,
@@ -137,13 +136,7 @@ def gemm_tune():
         click.option("--tunableop-input", default="", help="PyTorch TunableOp shape file"),
         click.option("--kernel-signature-log", default="", help="Server log for 1-stage ASM detection"),
     ),
-    option_group(
-        "gpus",
-        GpuSelection,
-        click.option("--gpu-ids", default="", help="Comma-separated GPU IDs to use"),
-        click.option("--skip-gpu-check", is_flag=True, help="Skip rocm-smi preflight check"),
-    ),
-    click.option("--kb-current-lib", default="", help="Current backend lib_version recorded as artifact provenance"),
+    click.option("--skip-gpu-check", is_flag=True, help="Skip the GPU-busy preflight check"),
     click.option("--verbose", "-v", is_flag=True, help="Verbose logging"),
 )
 def run(request: TuneRequest):

@@ -7,13 +7,16 @@ One read per branch, with the context the single-lineage Framework phase sends (
 baseline, observations), so one planner serves both flows. A recalled Experience measured under every condition this
 session queried with (model, GPU, framework, TP, concurrency, bottleneck, sequence lengths, prompt dataset) is a prior;
 one measured under another condition is only a lead to re-verify, and the briefing names the conditions that differ.
-Sending no dataset is a condition too: an Experience measured on one is a lead to a session on random prompts. The
-mapping refuses Experiences without evidence, so nothing recalled lacks one.
+Sending no dataset is a condition too: an Experience measured on one is a lead to a session on random prompts. So is
+the compute-partition mode of the cards: an Experience measured on cards divided into partitions is a lead to a session
+on whole ones, as one measured on whole cards is to a session on divided ones. SPX, one partition, is the whole card,
+and so are the cards of an Experience that records no mode. The mapping refuses Experiences without evidence, so
+nothing recalled lacks one.
 
 Sorting reads each summary's ``identity``. The service's read summaries carry none yet, so an :class:`IdentityIndex`
 looks the identity up by id in the service's export. An Experience whose identity is found nowhere matches no
-condition, so it is one to re-verify, never a prior. The summaries carry no change family either; the index keeps
-it from the same export, so a recalled Experience names the layer it changed.
+condition an identity names, so it is one to re-verify, never a prior. The summaries carry no change family either;
+the index keeps it from the same export, so a recalled Experience names the layer it changed.
 
 An AgentX session asks for the objective it is graded on, interactivity or total throughput, an InferenceX session for
 output throughput, and a read may return any of a schema's Experiences. What one kind of session learnt may hold for
@@ -39,14 +42,20 @@ from hyperloom.common.perf_metric import TOTAL_TOKEN_THROUGHPUT
 from hyperloom_kb import ReadStatus, RemoteClientError, RemoteReadResult
 from hyperloom_multibranch.contracts.blackboard.peers import IntentLayer
 from hyperloom_multibranch.contracts.blackboard.records import SessionProfile
+from hyperloom_multibranch.contracts.toolbox import WorkloadKind
+from hyperloom_multibranch.blackboard.knowledge.workload import session_workload
 from hyperloom_multibranch.blackboard.knowledge.experience import (
     DATASET_KEY,
+    PARTITION_KEY,
     experience_identity,
 )
 
 log = logging.getLogger(__name__)
 
-CONDITION_KEYS = ("model", "gpu", "framework", "tp", "conc", "bottleneck", "isl", "osl", DATASET_KEY)
+CONDITION_KEYS = ("model", "gpu", "framework", "tp", "conc", "bottleneck", "isl", "osl", PARTITION_KEY, DATASET_KEY)
+#: The compute-partition mode of a whole card: what a session that declares no divided cards runs on, and what an
+#: Experience that records no mode was measured on.
+WHOLE_CARD = "SPX"
 #: The layer each recorded change family changes; ``inference-recipe-v1`` declares the first two.
 LAYER_OF_FAMILY = {
     "config_variant": IntentLayer.CONFIG,
@@ -278,10 +287,18 @@ class Recall:
         return lines if len(lines) > 1 else [*lines, "- nothing matched"]
 
 
-def recall_conditions(profile: SessionProfile, bottleneck: str) -> dict[str, object]:
-    """The conditions a recalled Experience must share with this session to count as a prior."""
+def on_its_cards(conditions: Mapping[str, Any]) -> dict[str, Any]:
+    """``conditions`` with the compute-partition mode of the cards they were recorded on: conditions that name none,
+    a session's or an Experience's, were recorded on whole cards."""
 
-    merged = {**experience_identity(profile), "bottleneck": bottleneck}
+    return {**conditions, PARTITION_KEY: conditions.get(PARTITION_KEY) or WHOLE_CARD}
+
+
+def recall_conditions(profile: SessionProfile, bottleneck: str) -> dict[str, object]:
+    """The conditions a recalled Experience must share with this session to count as a prior, the compute-partition
+    mode of its cards among them (:func:`on_its_cards`)."""
+
+    merged = {**on_its_cards(experience_identity(profile)), "bottleneck": bottleneck}
     return {key: merged[key] for key in CONDITION_KEYS if merged.get(key) not in (None, "")}
 
 
@@ -293,7 +310,7 @@ def recall_context(
 
     identity = experience_identity(profile)
     observations = {name: text for name, text in (("bottleneck", bottleneck), ("branch", branch)) if text}
-    if profile.isl is not None:
+    if session_workload(profile) is not WorkloadKind.AGENTX:
         objective, baseline_key = THROUGHPUT_OBJECTIVE, "throughput"
     elif metric == TOTAL_TOKEN_THROUGHPUT:
         objective, baseline_key = TOTAL_THROUGHPUT_OBJECTIVE, "total_throughput"
@@ -322,13 +339,14 @@ def classify(
     item: Mapping[str, Any], query: Mapping[str, Any], identities: IdentityIndex | None = None
 ) -> RecalledExperience:
     """Sort one read summary by whether its identity, or the one ``identities`` holds for it, matches every queried
-    condition, and names no prompt dataset the query does not; its change family comes from the summary, else from
-    ``identities``."""
+    condition on the cards it was recorded on (:func:`on_its_cards`), and names no prompt dataset the query does not;
+    its change family comes from the summary, else from ``identities``."""
 
     experience_id = str(item["experience_id"])
     identity = item.get("identity") or (identities.identity(experience_id) if identities else {})
     family = item.get("change_family") or (identities.change_family(experience_id) if identities else "")
-    differing = tuple(key for key, value in query.items() if key not in identity or not _same(identity[key], value))
+    measured = on_its_cards(identity)
+    differing = tuple(key for key, value in query.items() if key not in measured or not _same(measured[key], value))
     if identity.get(DATASET_KEY) and DATASET_KEY not in query:
         differing += (DATASET_KEY,)
     return RecalledExperience(
@@ -410,6 +428,7 @@ __all__ = [
     "RecalledExperience",
     "SchemaReaders",
     "classify",
+    "on_its_cards",
     "recall_conditions",
     "recall_context",
     "recall_experiences",

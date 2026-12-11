@@ -28,7 +28,10 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import secrets
+import shutil
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Mapping, Sequence
@@ -66,6 +69,74 @@ def _config_args(prefix: str, profile: ProfileConfig, trace_dir: str) -> tuple[s
     return tuple(token for name, value in settings for token in (prefix + name, str(value)))
 
 
+_ROCPROFV3 = "rocprofv3"
+
+
+def is_wrapper_profiler(framework: Framework) -> bool:
+    """Whether ``framework`` is profiled by wrapping its server command (e.g. ``rocprofv3``) rather than HTTP controls."""
+    profiler = _profiler(framework)
+    return profiler is not None and profiler.wrapper is not None
+
+
+def boottime_ns() -> int | None:
+    """Return the current ``CLOCK_BOOTTIME`` reading in nanoseconds (matching rocprofiler-sdk on Linux), or ``None``."""
+    clock = getattr(time, "CLOCK_BOOTTIME", None)
+    return time.clock_gettime_ns(clock) if clock is not None else None
+
+
+def _resolve_rocprofv3(rocprof_bin: str | None = None, env: Mapping[str, str] | None = None) -> str | None:
+    """Locate ``rocprofv3``: explicit path, ``$ROCM_PATH/bin``, ``PATH``, then ``/opt/rocm/bin``."""
+    if rocprof_bin:
+        return rocprof_bin
+    lookup_env = os.environ if env is None else env
+    rocm_path = str(lookup_env.get("ROCM_PATH") or "").strip()
+    if rocm_path:
+        candidate = Path(rocm_path) / "bin" / _ROCPROFV3
+        if candidate.is_file():
+            return str(candidate)
+    found = shutil.which(_ROCPROFV3, path=lookup_env.get("PATH"))
+    if found:
+        return found
+    fallback = Path("/opt/rocm/bin/rocprofv3")
+    return str(fallback) if fallback.is_file() else None
+
+
+def wrap_server_argv(
+    argv: Sequence[str],
+    framework: Framework,
+    layout: RunLayout,
+    *,
+    rocprof_bin: str | None = None,
+    env: Mapping[str, str] | None = None,
+) -> tuple[str, ...]:
+    """Wrap ``argv`` with ``framework``'s external profiler binary when configured; returns ``argv`` unchanged otherwise.
+
+    Raises:
+        LaunchError: When the configured wrapper binary cannot be resolved.
+    """
+    profiler = _profiler(framework)
+    if profiler is None or profiler.wrapper is None:
+        return tuple(argv)
+    if profiler.wrapper != _ROCPROFV3:
+        raise LaunchError(f"unsupported profiler wrapper {profiler.wrapper!r} for {framework.value}")
+    binary = _resolve_rocprofv3(rocprof_bin, env=env)
+    if not binary:
+        raise LaunchError("rocprofv3 not found in $ROCM_PATH/bin, PATH, or /opt/rocm/bin; cannot profile native server")
+    trace_dir = layout.profile_rocprof_trace
+    trace_dir.mkdir(parents=True, exist_ok=True)
+    return (
+        binary,
+        "--kernel-trace",
+        "--output-format",
+        "csv",
+        "json",
+        "--output-directory",
+        str(trace_dir),
+        "--",
+        *argv,
+    )
+
+
 def profiler_layer(config: SuiteConfig, framework: Framework) -> LaunchDelta | None:
     """The layer that turns the profiler on in ``framework``'s server; ``None`` when the round profiles nothing.
 
@@ -74,10 +145,12 @@ def profiler_layer(config: SuiteConfig, framework: Framework) -> LaunchDelta | N
     """
     if not config.profile.enabled:
         return None
-    trace_dir = str(RunLayout(Path(config.paths.run_dir)).profile_torch_trace)
     profiler = _profiler(framework)
     if profiler is None:
         raise LaunchError(f"{framework.value} runs no server to profile")
+    if profiler.wrapper is not None:
+        return LaunchDelta()
+    trace_dir = str(RunLayout(Path(config.paths.run_dir)).profile_torch_trace)
     args = (profiler.dir_flag, trace_dir) if profiler.dir_flag is not None else ()
     if profiler.config_flag is not None:
         args = (*args, *_config_args(profiler.config_flag, config.profile, trace_dir))
@@ -142,10 +215,11 @@ class WindowCapture:
     """
 
     profiling_start_unix: float | None
-    window_open_unix: float | None
     window_close_unix: float | None
-    running_requests_in_window: int | None
     error: str | None
+    window_open_unix: float | None = None
+    window_open_boottime_ns: int | None = None
+    window_close_boottime_ns: int | None = None
 
     def to_document(self) -> dict[str, object]:
         return asdict(self)
@@ -173,8 +247,8 @@ def settle_traces(layout: RunLayout) -> tuple[str, ...]:
             nested.rename(layout.profile_dir / name)
     return tuple(
         directory.relative_to(layout.root).as_posix()
-        for directory in layout.profile_trace_dirs()
-        if any(path.is_file() for path in directory.rglob("*"))
+        for directory in (*layout.profile_trace_dirs(), layout.profile_rocprof_trace)
+        if directory.is_dir() and any(path.is_file() for path in directory.rglob("*"))
     )
 
 
@@ -184,10 +258,13 @@ __all__ = [
     "STOP_PROFILE_PATH",
     "WindowCapture",
     "admin_key",
+    "boottime_ns",
+    "is_wrapper_profiler",
     "make_trace_dirs",
     "profiler_layer",
     "server_request",
     "settle_traces",
     "start_body",
     "start_refusal",
+    "wrap_server_argv",
 ]

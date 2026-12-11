@@ -25,10 +25,6 @@ class TestResolveAiterRoot:
             assert root.is_dir()
             assert (root / "csrc").is_dir() or (root / "aiter").is_dir()
 
-    def test_env_override(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("AITER_ROOT_DIR", str(tmp_path))
-        assert resolve_aiter_root() == tmp_path
-
     def test_resolves_aiter_meta_sibling_package(self, tmp_path, monkeypatch):
         dist_packages = tmp_path / "site-packages"
         aiter_package = dist_packages / "aiter"
@@ -37,7 +33,6 @@ class TestResolveAiterRoot:
         aiter_init.write_text("", encoding="utf-8")
         aiter_meta = dist_packages / "aiter_meta"
         (aiter_meta / "csrc").mkdir(parents=True)
-        monkeypatch.delenv("AITER_ROOT_DIR", raising=False)
         monkeypatch.setitem(
             sys.modules,
             "aiter",

@@ -11,7 +11,12 @@ from pathlib import Path
 
 from hyperloom_kb import ReadStatus, RemoteReadResult
 
-from hyperloom_multibranch.contracts.blackboard.records import Learning, LearningRecord, BlackboardSnapshot
+from hyperloom_multibranch.contracts.blackboard.records import (
+    Learning,
+    LearningRecord,
+    BlackboardSnapshot,
+    SessionProfile,
+)
 from hyperloom_multibranch.contracts.blackboard.vocab import LearningKind
 from hyperloom_multibranch.blackboard.knowledge.learning_recall import (
     AGENTX_SESSION,
@@ -81,6 +86,30 @@ def test_a_learning_from_random_prompts_differs_in_the_dataset_for_a_session_tha
     (item,) = read_past_learnings(reader, profile(dataset="/data/prompts.jsonl"), "kv cache", limit=5).items
 
     assert "dataset differ" in item.render()
+
+
+def test_a_learning_from_cards_in_another_partition_mode_differs_in_it_and_whole_cards_are_one_mode_named_or_not() -> (
+    None
+):
+    reader = FakeExperienceReader(
+        completed_read(
+            _past("exp-no-mode", SAME),
+            _past("exp-spx", {**SAME, "compute_partition_mode": "SPX"}),
+            _past("exp-cpx", {**SAME, "compute_partition_mode": "CPX", "partitions": 8}),
+        )
+    )
+
+    def differing(session: SessionProfile) -> list[tuple[str, ...]]:
+        return [item.differing for item in read_past_learnings(reader, session, "kv cache", limit=5).items]
+
+    mode = ("compute_partition_mode",)
+    assert differing(profile()) == differing(profile(partition_mode="SPX")) == [(), (), mode]
+    assert differing(profile(partition_mode="CPX")) == [mode, mode, ()]
+    assert differing(profile(partition_mode="DPX")) == [mode, mode, mode]
+    divided = read_past_learnings(reader, profile(), "kv cache", limit=5).items[-1]
+    assert divided.render() == (
+        "- [sess-0, compute_partition_mode differ, measured] what exp-cpx learnt about the kv cache [exp-cpx]"
+    )
 
 
 def test_the_read_context_holds_the_declared_identity_under_identity_and_the_workload_under_workload() -> None:

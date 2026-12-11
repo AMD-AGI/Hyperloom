@@ -13,6 +13,7 @@ from hyperloom_multibranch.contracts.judgement import AccuracyVerdict
 from hyperloom_multibranch.contracts.blackboard import peers, records
 from hyperloom_multibranch.contracts.blackboard.vocab import ClaimStatus, Conclusion, LineageKind, MergeOutcome
 from hyperloom_multibranch.blackboard import codec
+from hyperloom_multibranch.blackboard.tests.factories import profile
 
 
 def _record() -> records.TestRecord:
@@ -58,26 +59,6 @@ def test_a_test_record_survives_json_with_its_recipe_delta_enums_and_mappings() 
     assert stored["result"]["rounds"][0]["phase"] == "measure"
 
 
-@pytest.mark.parametrize(("accuracy_ok", "accuracy"), [(True, AccuracyVerdict.PASSED), (False, AccuracyVerdict.FAILED)])
-def test_a_judgement_stored_with_its_accuracy_flag_reads_as_passed_or_failed(accuracy_ok, accuracy) -> None:
-    stored = json.loads(json.dumps(codec.encode(_record())))
-    del stored["judgement"]["accuracy"]
-    stored["judgement"]["accuracy_ok"] = accuracy_ok
-
-    decoded = codec.decode(records.TestRecord, stored)
-
-    assert decoded.judgement is not None and decoded.judgement.accuracy is accuracy
-
-
-def test_a_judgement_whose_accuracy_flag_is_not_a_bool_is_refused() -> None:
-    stored = json.loads(json.dumps(codec.encode(_record())))
-    del stored["judgement"]["accuracy"]
-    stored["judgement"]["accuracy_ok"] = "yes"
-
-    with pytest.raises(TypeError):
-        codec.decode(records.TestRecord, stored)
-
-
 def test_a_judgement_on_throughput_alone_survives_json_as_not_measured() -> None:
     record = _record()
     judgement = dataclasses.replace(record.judgement, accuracy=AccuracyVerdict.NOT_MEASURED)
@@ -114,6 +95,15 @@ def test_a_field_an_older_row_lacks_takes_its_default() -> None:
     assert codec.decode(records.LineageEvent, stored) == records.LineageEvent(LineageKind.OPEN, "s1", from_commit="c0")
 
 
+def test_a_session_profile_keeps_the_partition_mode_it_declares_and_one_written_before_it_declares_none() -> None:
+    divided = profile(partition_mode="CPX")
+    stored = json.loads(json.dumps(codec.encode(divided)))
+
+    assert stored["partition_mode"] == "CPX" and codec.decode(records.SessionProfile, stored) == divided
+    del stored["partition_mode"]
+    assert codec.decode(records.SessionProfile, stored) == profile()
+
+
 def test_a_skipped_merge_written_before_its_outcome_was_recorded_reads_as_a_conflict() -> None:
     stored = codec.encode(records.MergeAttempt(("c1",), "c0", skipped_reason="patch conflict"))
     del stored["skipped_outcome"]
@@ -121,17 +111,12 @@ def test_a_skipped_merge_written_before_its_outcome_was_recorded_reads_as_a_conf
     assert codec.decode(records.MergeAttempt, stored).skipped_outcome is MergeOutcome.CONFLICT_SKIPPED
 
 
-def test_claims_and_lineage_views_round_trip() -> None:
-    intent = peers.Intent("s1", "c0", "moe gemm", "tuned kernel", peers.IntentLayer.KERNEL)
-    claim = records.Claim(
-        records.ClaimKey("c0", intent.fingerprint), "s1", intent, "a" * 64, 60.0, 1.0, 2.0, 62.0, ClaimStatus.HELD
-    )
+def test_a_lineage_view_round_trips() -> None:
     view = records.LineageView(
         commits=(records.CommitNode("c1", "c0", "s1", records.CommitOrigin.COMMIT, "r1"),),
         branches=(records.BranchNode("s1", LineageKind.OPEN, "c0", "c1"),),
     )
 
-    assert codec.decode(records.Claim, codec.encode(claim)) == claim
     assert codec.decode(records.LineageView, codec.encode(view)) == view
 
 

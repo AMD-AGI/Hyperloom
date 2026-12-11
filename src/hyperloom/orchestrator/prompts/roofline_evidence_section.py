@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from hyperloom.inference_optimizer import framework_registry
+from hyperloom.frameworks import framework_registry
 
 from ..specialists.prompt_inputs import SpecialistPromptInputs
 
@@ -110,10 +110,10 @@ def _hot_kernel_table(hot: list[dict[str, Any]]) -> list[str]:
 
 def _no_snapshot(framework: str) -> str:
     """What the section says while it has no evidence: that a snapshot is on its way, or that none will come for a
-    framework that runs under no torch profiler, of which no roofline is enqueued."""
-    if not framework_registry.torch_profiled(framework):
+    framework with no supported profiler, of which no roofline is enqueued."""
+    if not framework_registry.is_profiled(framework):
         return (
-            f"(none — {framework} runs under no torch profiler, so this session records no roofline snapshot of it "
+            f"(none — {framework} has no supported profiler, so this session records no roofline snapshot of it "
             "and none is in flight: do not wait for one.)"
         )
     return (

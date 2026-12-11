@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple
 
+from kernelforge.evaluation.benchmark.runner import bench_timeout_for
 from kernelforge.evaluation.scoring import DEFAULT_SNR_THRESHOLD_DB, CaseAggregate
 from kernelforge.workflows.forge_loop.campaign.decision_labels import DecisionLabel
 from kernelforge.utils.new_path_allowlist import normalize_commit_new_paths
@@ -60,12 +61,11 @@ class IterationConfig:
     # Held back for finalization: the loop will not START another Agent session once what remains falls below it
     # (``_is_budget_exhausted``).
     budget_reserve_sec: int = 1800
-    # Per-step timeouts (seconds): FIXED, sensible ceilings — like bench's 300s — and independent of the campaign
-    # budget.
+    # Per-step timeouts (seconds): FIXED, sensible ceilings independent of the campaign budget. A bench's is
+    # ``bench_timeout_sec``, which grows with ``bench_repeat``.
     build_timeout_sec: int = 900  # 15 min compile ceiling
     # Ceiling for the driver-owned complete correctness suite.
     validate_stage_timeout_sec: int = 1800
-    bench_timeout_sec: int = 300
 
     # Git settings
     git_branch: str = "kernel-agent-optimize"
@@ -136,6 +136,11 @@ class IterationConfig:
         # Validated here rather than at the CLI boundary alone, so a pattern can never reach the commit/delete sites
         # unvalidated -- including via ``dataclasses.replace``.
         self.commit_new_paths = normalize_commit_new_paths(self.commit_new_paths)
+
+    @property
+    def bench_timeout_sec(self) -> int:
+        """How long one bench of the loop may run, rounds and all."""
+        return bench_timeout_for(self.bench_repeat)
 
 
 @dataclass(frozen=True)

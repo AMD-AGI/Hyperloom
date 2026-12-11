@@ -121,7 +121,7 @@ def _t0_warm_started(tmp_path, **put_kwargs) -> SharedState:
     Driving ``run_t0_anchor`` means the context under assertion is the one a
     session actually builds, for whichever shape the KB and T0 agree on.
     """
-    from hyperloom.inference_optimizer.recipe_snapshot_constants import RecipeIdentity
+    from hyperloom.recipe_kb.identity import RecipeIdentity
     from hyperloom.orchestrator.knowledge.recipe_kb import (
         RecipeUpsert,
         LocalRecipeStore,
@@ -994,7 +994,7 @@ async def test_prune_branch_on_a_catalogue_family_cancels_every_member_action(co
 
         await c.router.handle_intent(
             "orchestration",
-            Intent(type=IntentType.DELEGATE, payload={"action_name": "target_analysis"}),
+            Intent(type=IntentType.DELEGATE, payload={"action_name": "baseline"}),
         )
         obs = await c.bus.tail(topic="observation")
         assert any(m.payload.get("kind") == "delegate_pruned_advisory" for m in obs)

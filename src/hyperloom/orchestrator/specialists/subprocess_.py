@@ -31,18 +31,19 @@ import subprocess
 import time
 from concurrent.futures import CancelledError
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Awaitable, Callable, Mapping
 
 from hyperloom.common.agent_cli import resolve_codex_executable
 from hyperloom.common.codex_session import (
     CODEX_BASE_OVERRIDES,
     CodexSessionError,
     probe_codex_sandbox_capability,
+    reasoning_effort_overrides,
     resolve_codex_provider_config,
     resolve_codex_sandbox_mode,
 )
-from hyperloom.common.deadline import Deadline
 from hyperloom_common.llm.llm_config import (
     AGENT_BACKEND_CLAUDE,
     AGENT_BACKEND_CODEX,
@@ -58,38 +59,39 @@ from hyperloom_common.fs_utils import (
     write_text_nofollow,
 )
 from hyperloom.common.env_safety import RunAsError
-from hyperloom_common.proctree import STOP_GATE_POLL_SECONDS, collect_tree, kill_tree
 
-from .agent_cli_config import (
+from hyperloom.agent_runtime.agent_cli_config import (
     SpecialistAgentUnavailableError,
-    _codex_mcp_config,
-    _codex_provider_resolver_overlay,
-    _write_private_codex_config,
+    codex_provider_resolver_overlay,
+    write_private_codex_config,
 )
 from hyperloom.common.agent_isolation import AgentIsolation
-from .launch_env import (
+from hyperloom.agent_runtime.launch_env import (
     LaunchPlace,
     PreparedLaunch,
     SandboxedProcess,
     SpecialistLaunch,
-    agent_pid,
     apply_gpu_env,
     claude_login_isolation,
     codex_sandbox_off,
     compose_launch_env,
     prepare_launch,
     resolve_launch_isolation,
-    stage_mcp_config,
 )
-from .dsh_launch import DshLaunchRequest, build_dsh_launch, remove_dsh_profiles, resolve_dsh_executable
-from .reap_watch import PROCESS_LOG_NAME, ReapWatch, cli_alive
+from hyperloom.agent_runtime.dsh_launch import (
+    DshLaunchRequest,
+    build_dsh_launch,
+    remove_dsh_profiles,
+    resolve_dsh_executable,
+)
+from hyperloom.agent_runtime.reap import ExecutionCleanupUnconfirmed, ReapPolicy, kill_tree_of, raise_if_cancelled, reap
+from hyperloom.agent_runtime.reap_watch import PROCESS_LOG_NAME, ReapWatch
 from .trace_harvest import harvest_agent_trace
-from ..actions.cancel_channel import CancelScope, cancel_scope_listener, current_cancel_scope
+from hyperloom.common.deadline import cancel_scope_listener, current_cancel_scope
 from .worktrees import HeldWorktree
 from .subprocess_harvest import collect_patches, read_done
-from .subprocess_types import UNBOUNDED_REAP_CAP_SEC, SpecialistSpawn, SpecialistSubprocessResult
+from .subprocess_types import SpecialistSpawn, SpecialistSubprocessResult
 from ..delivery.deliverable import declared_targets
-from ..loop.sub_agent_runner import ExecutionCleanupUnconfirmed
 from .wall_budget import clear_wall_budget_extension, wall_budget_extension
 
 
@@ -137,14 +139,11 @@ class SpecialistSubprocessConfig:
     to the CLI as additional ``--add-dir`` entries.
     """
 
-    mcp_config_path: str | None = None
-    """Optional path to a JSON file holding ``{"mcpServers": {...}}``."""
-
     poll_interval_seconds: float = 5.0
     """How often the reaper polls done.json / process exit / heartbeat."""
 
     heartbeat_stale_seconds: float = 900.0
-    """Liveness window for the CLI's output, as :func:`~hyperloom.orchestrator.specialists.reap_watch.cli_alive` reads it.
+    """Liveness window for the CLI's output, as :func:`~hyperloom.agent_runtime.reap_watch.cli_alive` reads it.
 
     Longer than the agent CLI's own API request timeout (600 s for Claude Code), after which it logs a retry, so a CLI
     waiting on its model still writes within it; a CLI waiting on a tool it started is alive however long it is quiet.
@@ -158,24 +157,6 @@ def _add_error(outcome: dict[str, Any], error: str) -> None:
     """Append ``error`` to the reaped outcome's error, ``; ``-separated."""
     prior = str(outcome.get("error") or "").strip()
     outcome["error"] = f"{prior}; {error}" if prior else error
-
-
-def _raise_if_cancelled(scope: CancelScope | None) -> None:
-    """Raise ``CancelledError`` with the scope's reason once the action's cancel scope is cancelled."""
-    if scope is not None and scope.cancelled:
-        raise CancelledError(scope.reason)
-
-
-async def _sleep_unless_cancelled(scope: CancelScope | None, seconds: float) -> None:
-    """Sleep ``seconds``, raising within :data:`STOP_GATE_POLL_SECONDS` of ``scope`` being cancelled.
-
-    The dispatcher's cancel grace budgets that one poll for noticing a cancel, whatever interval the caller waits on.
-    """
-    until = time.monotonic() + seconds
-    while (left := until - time.monotonic()) > 0:
-        _raise_if_cancelled(scope)
-        await asyncio.sleep(min(left, STOP_GATE_POLL_SECONDS))
-    _raise_if_cancelled(scope)
 
 
 def _local_tree_pgid(proc: Any) -> int | None:
@@ -217,14 +198,6 @@ def _launch_failure(process_log: Path, error: str) -> SpecialistSubprocessResult
     )
 
 
-class ReapKillUnconfirmed(ExecutionCleanupUnconfirmed):
-    """The reap loop's stale or deadline kill went unconfirmed; ``outcome`` is the result the loop decided on."""
-
-    def __init__(self, message: str, *, outcome: dict[str, Any], tree_pgid: int | None) -> None:
-        super().__init__(message, tree_pgid=tree_pgid)
-        self.outcome = outcome
-
-
 # Dispatcher
 class SpecialistSubprocessDispatcher:
     """Spawn + reap one agent-CLI subprocess for a specialist task.
@@ -259,7 +232,7 @@ class SpecialistSubprocessDispatcher:
                 process log path, and discovered patches.
         """
         scope = current_cancel_scope()
-        _raise_if_cancelled(scope)
+        raise_if_cancelled(scope)
         # Drop any extension left over from a prior run of this task id.
         clear_wall_budget_extension(request.task_id)
         # The worktree's directory and the pre-image the harvest diffs against, both recorded before the specialist
@@ -281,7 +254,7 @@ class SpecialistSubprocessDispatcher:
             proc: Any = None
             proc_started: float
             try:
-                _raise_if_cancelled(scope)
+                raise_if_cancelled(scope)
                 proc_started = time.monotonic()
                 # Created fresh, never through a name the previous run's account planted; owner-only.
                 log_fh = create_nofollow(request.workspace, (process_log.name,))
@@ -291,7 +264,8 @@ class SpecialistSubprocessDispatcher:
                 proc = spawned
 
                 # Reap loop — poll done-file / exit / heartbeat staleness / deadline.
-                outcome = await self._reap_loop(proc, watch, deadline=request.deadline, started=proc_started, held=held)
+                policy = self._reap_policy(request, held)
+                outcome = await reap(proc, watch, policy, deadline=request.deadline, started=proc_started)
                 unset = proc.setup_failure(process_log) if isinstance(proc, SandboxedProcess) else ""
                 if unset:
                     return _launch_failure(process_log, f"specialist sandbox could not be set up: {unset}")
@@ -323,9 +297,13 @@ class SpecialistSubprocessDispatcher:
         env, reap_mark = compose_launch_env(request.task_id)
         backend = ""
         gpu = bool(request.gpu_ids)
-        private, mcp = (prompt_file, process_log), self.config.mcp_config_path
         place = LaunchPlace(
-            request.workspace, request.worktree, private, request.readable, gpu, mcp, request.worktree_admin
+            request.workspace,
+            request.worktree,
+            (prompt_file, process_log),
+            request.readable,
+            gpu,
+            git_admin=request.worktree_admin,
         )
         try:
             backend = self._agent_backend()
@@ -401,7 +379,7 @@ class SpecialistSubprocessDispatcher:
         # No final done.json — fall back to the most recent incremental partial
         # so a killed-but-productive specialist still surfaces its findings.
         if done_payload is None:
-            for cand in watch.partial_files:
+            for cand in self._partial_files(request):
                 partial = read_done(cand)
                 if partial is not None:
                     partial["_recovered_from_partial"] = True
@@ -446,7 +424,7 @@ class SpecialistSubprocessDispatcher:
     def _confirm_cancel_teardown(self, request: SpecialistSpawn, proc: Any) -> None:
         """Tear a cancelled specialist down, raising ``ExecutionCleanupUnconfirmed`` unless teardown is confirmed."""
         try:
-            confirmed = self._kill(proc) if proc is not None else True
+            confirmed = kill_tree_of(proc) if proc is not None else True
         except (OSError, subprocess.SubprocessError) as exc:
             raise ExecutionCleanupUnconfirmed(
                 f"task={request.task_id}: specialist cleanup failed: {exc}", tree_pgid=_local_tree_pgid(proc)
@@ -465,7 +443,6 @@ class SpecialistSubprocessDispatcher:
             dsh_request = DshLaunchRequest(
                 executable=resolve_dsh_executable(self.config.dsh_executable),
                 model=resolve_forge_llm_model(AGENT_BACKEND_DEEPSEEK, explicit=self.config.model),
-                mcp_config_path=self.config.mcp_config_path,
                 workspace=request.workspace,
                 system_prompt=request.system_prompt,
                 user_prompt=request.user_prompt,
@@ -489,28 +466,57 @@ class SpecialistSubprocessDispatcher:
             # binaries under /tmp and would run without its PATH aliases.
             env["CODEX_HOME"] = str(request.workspace / ".codex")
             return cmd
-        cmd = self._build_claude_cmd(
+        return self._build_claude_cmd(
             system_prompt_file=request.workspace / "system_prompt.md",
             system_prompt=request.system_prompt,
             workspace=request.workspace,
             worktree=request.worktree,
             disallowed_tools=frozenset(request.disallowed_tools),
         )
-        stage_mcp_config(isolation, request.workspace, cmd)
-        return cmd
 
     @staticmethod
-    def _reap_watch(request: SpecialistSpawn) -> ReapWatch:
-        """What the reaper polls for ``request``: each file in the worktree first (the prompt-advertised path)."""
-        roots = (request.worktree, request.workspace) if request.worktree is not None else (request.workspace,)
-        return ReapWatch(
-            workspace=request.workspace,
-            done_files=tuple(root / "specialist_done.json" for root in roots),
-            # Recovered as best-so-far on a budget kill; never a reap signal.
-            partial_files=tuple(root / "specialist_done.partial.json" for root in roots),
-            progress_cb=request.progress_cb,
-            task_id=request.task_id,
+    def _roots(request: SpecialistSpawn) -> tuple[Path, ...]:
+        """Where ``request``'s specialist writes its done file and checkpoints: the worktree first (the path the
+        prompt advertises), then the workspace."""
+        return (request.worktree, request.workspace) if request.worktree is not None else (request.workspace,)
+
+    def _reap_watch(self, request: SpecialistSpawn) -> ReapWatch:
+        """What the reaper polls for ``request``: each done file in the worktree first."""
+        done_files = tuple(root / "specialist_done.json" for root in self._roots(request))
+        return ReapWatch(workspace=request.workspace, done_files=done_files)
+
+    def _partial_files(self, request: SpecialistSpawn) -> tuple[Path, ...]:
+        """``request``'s partial checkpoints, worktree first: published while it runs and recovered as best-so-far on a
+        budget kill; never a reap signal."""
+        return tuple(root / "specialist_done.partial.json" for root in self._roots(request))
+
+    def _reap_policy(self, request: SpecialistSpawn, held: HeldWorktree | None) -> ReapPolicy:
+        """How ``request``'s specialist is reaped: the configured cadence, the ``extend_lease`` extension of its task
+        re-read every poll, and its partial checkpoints forwarded to its progress callback while it runs."""
+        return ReapPolicy(
+            poll_interval_seconds=self.config.poll_interval_seconds,
+            quiet_window_seconds=self.config.heartbeat_stale_seconds,
+            extension_seconds=partial(wall_budget_extension, request.task_id),
+            while_running=self._partial_publisher(request, held),
         )
+
+    def _partial_publisher(
+        self, request: SpecialistSpawn, held: HeldWorktree | None
+    ) -> Callable[[float], Awaitable[None]] | None:
+        """What republishes ``request``'s checkpoints written since the last poll; None without a progress callback."""
+        progress_cb = request.progress_cb
+        if progress_cb is None:
+            return None
+        partial_files = self._partial_files(request)
+        newest = 0.0
+
+        async def publish(elapsed: float) -> None:
+            nonlocal newest
+            newest = await self._publish_partial_progress(
+                partial_files=partial_files, since_mtime=newest, elapsed=elapsed, progress_cb=progress_cb, held=held
+            )
+
+        return publish
 
     @staticmethod
     def _release_task(backend: str, request: SpecialistSpawn) -> None:
@@ -573,8 +579,7 @@ class SpecialistSubprocessDispatcher:
         """Build secure Codex argv, private config, and child-only env values.
 
         Codex 0.144.4 accepts ``developer_instructions`` in ``config.toml`` as a
-        real developer-role message. The same schema declares MCP servers under
-        ``mcp_servers``. The user prompt is represented only by the positional
+        real developer-role message. The user prompt is represented only by the positional
         ``-`` marker and is supplied through file-backed stdin. ``sandbox_off``: Codex's own sandbox is off, whatever is
         configured, because the launch is confined already.
         """
@@ -586,40 +591,31 @@ class SpecialistSubprocessDispatcher:
                 "install `codex` on $PATH, or install the Codex SDK runtime "
                 "(pip install 'hyperloom-inference_optimizer[llm]')"
             )
-        resolver_env = _codex_provider_resolver_overlay(base_env)
+        resolver_env = codex_provider_resolver_overlay(base_env)
         try:
             provider_config = resolve_codex_provider_config(env=resolver_env)
         except CodexSessionError as exc:
             raise SpecialistAgentUnavailableError(f"codex gateway is not configured: {exc}") from exc
         sandbox_mode = _CODEX_BYPASS if sandbox_off else self._codex_sandbox_mode(base_env)
 
-        provider_env_additions = dict(provider_config.env_additions)
-        child_env_before_mcp = dict(base_env)
-        child_env_before_mcp.update(provider_env_additions)
+        env_additions = dict(provider_config.env_additions)
         effective_source = os.environ.copy()
         effective_source.update(resolver_env)
-        effective_source.update(provider_env_additions)
-        mcp_lines, mcp_env_additions = _codex_mcp_config(
-            cfg.mcp_config_path,
-            source=effective_source,
-            child_env=child_env_before_mcp,
-            protected_env_names=frozenset(provider_env_additions),
-        )
-        env_additions = dict(provider_env_additions)
-        env_additions.update(mcp_env_additions)
+        effective_source.update(env_additions)
         codex_home = workspace / ".codex"
         try:
-            _write_private_codex_config(
+            write_private_codex_config(
                 codex_home=codex_home,
                 developer_instructions=system_prompt,
-                mcp_lines=mcp_lines,
+                mcp_lines=[],
             )
         except OSError as exc:
             raise SpecialistAgentUnavailableError(
                 f"cannot prepare private Codex config under {codex_home}: {exc}"
             ) from exc
 
-        cmd = self._codex_argv(executable, sandbox_mode, workspace, worktree, provider_config.overrides)
+        overrides = (*provider_config.overrides, *reasoning_effort_overrides(effective_source))
+        cmd = self._codex_argv(executable, sandbox_mode, workspace, worktree, overrides)
         return cmd, env_additions
 
     @staticmethod
@@ -721,8 +717,6 @@ class SpecialistSubprocessDispatcher:
         from .leaf import build_leaf_agents_json
 
         cmd.extend(["--agents", build_leaf_agents_json()])
-        if cfg.mcp_config_path:
-            cmd.extend(["--mcp-config", cfg.mcp_config_path])
         for d in self._writable_dirs(workspace, worktree):
             cmd.extend(["--add-dir", d])
         return cmd
@@ -771,150 +765,6 @@ class SpecialistSubprocessDispatcher:
                 log.exception("specialist progress callback raised")
             break
         return newest
-
-    async def _reap_loop(
-        self,
-        proc: Any,
-        watch: ReapWatch,
-        *,
-        deadline: Deadline | None,
-        started: float,
-        held: HeldWorktree | None = None,
-    ) -> dict[str, Any]:
-        """Poll the subprocess until it finishes, stalls, or times out.
-
-        Each tick checks (in order): a done-file at any candidate path (graceful exit with a short grace window),
-        natural process exit, activity staleness (process.log or the dsh session log, unless the CLI waits on a tool it
-        started; see :func:`~hyperloom.orchestrator.specialists.reap_watch.cli_alive`), and the hard wall-clock cap.
-        A stale or timed-out run is killed via :meth:`_kill` once the loop ends; an unconfirmed kill raises
-        :class:`ReapKillUnconfirmed`. Partial checkpoints written along the way are forwarded to ``progress_cb``.
-
-        Args:
-            proc (Any): The running agent subprocess — a ``subprocess.Popen``. Only ``poll`` / ``returncode`` / ``pid``
-                are used.
-            watch (ReapWatch): The task workspace, done and partial-checkpoint
-                candidates, heartbeat file, progress callback and task id.
-            deadline (Deadline | None): Absolute instant to kill at; ``None``
-                falls back to :data:`UNBOUNDED_REAP_CAP_SEC` from spawn.
-            started (float): ``time.monotonic()`` value at spawn time.
-            held (HeldWorktree | None): The worktree as recorded before the run, through which alone a partial
-                checkpoint in it is read.
-
-        Returns:
-            dict[str, Any]: Outcome with ``exit_code``, ``elapsed``, ``timed_out``, ``stale_heartbeat``, ``error``.
-        """
-        cfg = self.config
-        outcome: dict[str, Any] = {
-            "exit_code": None,
-            "elapsed": 0.0,
-            "timed_out": False,
-            "stale_heartbeat": False,
-            "error": "",
-        }
-        # An unbounded caller still gets a finite instant.
-        hard_stop = deadline if deadline is not None else Deadline.after(UNBOUNDED_REAP_CAP_SEC, now=started)
-        last_heartbeat_seen: float = started
-        last_partial_mtime: float = 0.0
-        scope = current_cancel_scope()
-
-        while True:
-            await _sleep_unless_cancelled(scope, cfg.poll_interval_seconds)
-            now = time.monotonic()
-            elapsed = now - started
-            outcome["elapsed"] = elapsed
-
-            # done.json appeared — graceful exit with up to 30s grace.
-            if any(p.exists() for p in watch.done_files):
-                await self._reap_after_done_file(proc, now, scope)
-                outcome["elapsed"] = time.monotonic() - started
-                break
-
-            # Process exited on its own.
-            if proc.poll() is not None:
-                break
-
-            # Still running: republish any checkpoint written since the last tick.
-            if watch.progress_cb is not None:
-                last_partial_mtime = await self._publish_partial_progress(
-                    partial_files=watch.partial_files,
-                    since_mtime=last_partial_mtime,
-                    elapsed=elapsed,
-                    progress_cb=watch.progress_cb,
-                    held=held,
-                )
-
-            # Liveness check, the rule ``poll`` applies too: alive while the CLI's output changed within the window, or
-            # while it waits on a tool it started after that output. The hard wall-clock cap below still bounds a
-            # hung subprocess, a tool in flight included.
-            window = cfg.heartbeat_stale_seconds
-            if await asyncio.to_thread(
-                cli_alive, watch.workspace, agent_pid(proc), window_sec=window, now_unix=time.time()
-            ):
-                last_heartbeat_seen = now
-
-            if (now - last_heartbeat_seen) > cfg.heartbeat_stale_seconds:
-                outcome["stale_heartbeat"] = True
-                outcome["error"] = (
-                    f"heartbeat stale for {now - last_heartbeat_seen:.0f}s "
-                    f"(> {cfg.heartbeat_stale_seconds:.0f}s threshold)"
-                )
-                break
-
-            # Hard stop — the extension is re-read every poll so an
-            # ``extend_lease`` granted mid-run actually moves the kill instant.
-            kill_at = hard_stop.at + wall_budget_extension(watch.task_id)
-            if now >= kill_at:
-                outcome["timed_out"] = True
-                outcome["error"] = f"specialist subprocess killed {elapsed:.0f}s in, at its deadline"
-                break
-
-        if outcome["stale_heartbeat"] or outcome["timed_out"]:
-            try:
-                self._kill(proc)
-            except ExecutionCleanupUnconfirmed as exc:
-                raise ReapKillUnconfirmed(str(exc), outcome=outcome, tree_pgid=exc.tree_pgid) from exc
-            outcome["elapsed"] = time.monotonic() - started
-        outcome["exit_code"] = proc.returncode
-        return outcome
-
-    async def _reap_after_done_file(self, proc: Any, now: float, scope: CancelScope | None) -> None:
-        """Give a process that wrote its done-file up to 30s from ``now`` to exit, then kill it."""
-        grace_until = now + 30.0
-        while time.monotonic() < grace_until and proc.poll() is None:
-            await _sleep_unless_cancelled(scope, 2.0)
-        _raise_if_cancelled(scope)
-        # Still alive after grace — reap it so no orphaned subprocess leaks.
-        if proc.poll() is None:
-            self._kill(proc)
-
-    @staticmethod
-    def _kill(proc: Any) -> bool:
-        """Confirm teardown of the live specialist tree before releasing ownership.
-
-        A sandbox's agent is asked first (:meth:`SandboxedProcess.stop_agent`): a SIGTERM to bubblewrap would end it
-        without its own stop.
-        """
-        if isinstance(proc, SandboxedProcess):
-            stopped, proc = proc.stop_agent(), proc.process
-            if stopped:
-                return True
-        if proc.poll() is not None:
-            # A re-parented descendant can outlive its root and old process group.
-            raise ExecutionCleanupUnconfirmed(
-                f"specialist pid={proc.pid}: exited root has no verifiable tree", tree_pgid=proc.pid
-            )
-        try:
-            tree = collect_tree([proc.pid])
-            if not any(pid == proc.pid for pid, _ in tree.members) or not kill_tree(tree):
-                raise ExecutionCleanupUnconfirmed(
-                    f"specialist pid={proc.pid}: tree cleanup unconfirmed", tree_pgid=proc.pid
-                )
-            proc.wait(timeout=1.0)
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise ExecutionCleanupUnconfirmed(
-                f"specialist pid={proc.pid}: tree cleanup failed: {exc}", tree_pgid=proc.pid
-            ) from exc
-        return True
 
 
 __all__ = [

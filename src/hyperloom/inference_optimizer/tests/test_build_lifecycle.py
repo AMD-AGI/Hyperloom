@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.orchestrator.enablement.runtime.build_actions import TargetedBuildAction
+from hyperloom.build_runtime.build_actions import TargetedBuildAction
 from hyperloom.orchestrator.loop.build_lifecycle import _driver_command
 from hyperloom.orchestrator.state.task_registry import TaskSpec
 from ._lease_helpers import lane_holders
@@ -272,7 +272,7 @@ async def test_scope_cancelled_build_does_not_spawn(monkeypatch, tmp_path):
     from types import SimpleNamespace
     from unittest.mock import Mock
 
-    from hyperloom.orchestrator.actions.cancel_channel import CancelScope, use_cancel_scope
+    from hyperloom.common.deadline import CancelScope, use_cancel_scope
     from hyperloom.orchestrator.actions.executors import targeted_build_executor as tbe
     from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
 
@@ -303,10 +303,11 @@ async def test_scope_cancellation_reaps_build_and_preserves_cleanup_evidence(
     from types import SimpleNamespace
     from unittest.mock import Mock
 
-    from hyperloom.orchestrator.actions.cancel_channel import CancelScope, use_cancel_scope
+    from hyperloom.common.deadline import CancelScope, use_cancel_scope
     from hyperloom.orchestrator.actions.executors import targeted_build_executor as tbe
-    from hyperloom.orchestrator.enablement.runtime.targeted_build import BuildHandle
-    from hyperloom.orchestrator.loop.sub_agent_runner import ExecutionCleanupUnconfirmed, RunnerContext
+    from hyperloom.build_runtime.targeted_build import BuildHandle
+    from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
+    from hyperloom.agent_runtime.reap import ExecutionCleanupUnconfirmed
 
     entered = asyncio.Event()
     action = _action(attempt_root=str(tmp_path))
@@ -577,12 +578,12 @@ async def test_resume_kills_orphan_and_clears_sentinel(resume_coord):
 
 
 def _jit_sweep_bug(coord, monkeypatch, tmp_path):
-    from hyperloom.orchestrator.actions.executors import _aiter_jit
+    from hyperloom.rounds import aiter_jit
 
     def _bug(**_kwargs):
         raise KeyError("lock table")
 
-    monkeypatch.setattr(_aiter_jit, "sweep_stale_aiter_locks_if_dead", _bug)
+    monkeypatch.setattr(aiter_jit, "sweep_stale_aiter_locks_if_dead", _bug)
     coord.shared_state.pending_targeted_build = {"task_id": "", "aiter_jit_dir": str(tmp_path / "aiter_jit")}
     return coord.writeback._resume_recover_pending_targeted_build, KeyError, "lock table"
 
@@ -643,8 +644,9 @@ async def test_an_unconfirmed_build_records_the_group_not_the_dead_root(tmp_path
     from unittest.mock import Mock
 
     from hyperloom.orchestrator.actions.executors import targeted_build_executor as tbe
-    from hyperloom.orchestrator.enablement.runtime.targeted_build import BuildHandle
-    from hyperloom.orchestrator.loop.sub_agent_runner import ExecutionCleanupUnconfirmed, RunnerContext
+    from hyperloom.build_runtime.targeted_build import BuildHandle
+    from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
+    from hyperloom.agent_runtime.reap import ExecutionCleanupUnconfirmed
 
     action = _action(attempt_root=str(tmp_path))
     handle = BuildHandle(

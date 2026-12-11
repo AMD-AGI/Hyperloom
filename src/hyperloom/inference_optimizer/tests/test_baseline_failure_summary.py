@@ -16,7 +16,7 @@ from hyperloom.orchestrator.actions.executors.report import (
     _is_benign_failure_text,
     _partition_benign_lines,
 )
-from hyperloom.orchestrator.state.failure_evidence import classify_root_cause_type
+from hyperloom.rounds.failure_evidence import classify_root_cause_type
 from hyperloom.orchestrator.state.shared_state import BaselineAttempt, SharedState
 
 _BENIGN_WARN = (

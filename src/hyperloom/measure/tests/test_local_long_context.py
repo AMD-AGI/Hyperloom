@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 
 from hyperloom.contracts.long_context import PROMPT_NOT_RUN, PROMPT_OK
-from hyperloom.inference_optimizer import framework_registry
+from hyperloom.frameworks import framework_registry
 from hyperloom.measure import local
 from hyperloom.measure.local import LocalMeasurementBackend, TestCallRefused
 from hyperloom.measure.long_context.outputs import read_outputs

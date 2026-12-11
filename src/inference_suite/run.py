@@ -47,8 +47,8 @@ from inference_suite import framework_version, parser_check, staging
 from inference_suite.compose import Refusal, RoundFacts, compose
 from inference_suite.contracts.base_launch import DIGEST_PREFIX, BaseLaunch, CredentialNotHeld, EnvValue, held_env
 from inference_suite.contracts.config import ConfigError, LifecycleMode, SuiteConfig, WorkloadKind
-from inference_suite.contracts.launch import ClientInvocation, Launch, VersionCheck
-from inference_suite.contracts.layout import POWER, RunLayout
+from inference_suite.contracts.launch import ClientInvocation, Launch, LaunchError, VersionCheck
+from inference_suite.contracts.layout import RunLayout
 from inference_suite.contracts.report import (
     AgentxResult,
     EvalResult,
@@ -87,9 +87,11 @@ from inference_suite.profile.fixed_window import FixedWindow
 from inference_suite.profile.inject import (
     WindowCapture,
     admin_key,
+    is_wrapper_profiler,
     make_trace_dirs,
     profiler_layer,
     settle_traces,
+    wrap_server_argv,
 )
 from inference_suite.pins import LM_EVAL_DISTRIBUTION
 from inference_suite.runtime.gpus import amd_smi_cards
@@ -227,7 +229,7 @@ def _finish_power(recorder: PowerRecorder | None, round_: _Round) -> _PowerSecti
         return _PowerSections()
     recording, document = recorder.finish(_token_counts(round_.sections), aborted=round_.stop is not None)
     blocks = tuple(GpuMonitorBlock.from_document(block.as_dict()) for block in gpu_monitor(recording))
-    return _PowerSections(blocks, PowerSummary.of(POWER, document))
+    return _PowerSections(blocks, PowerSummary.of(document))
 
 
 def _load_base(config: SuiteConfig) -> BaseLaunch | Stop:
@@ -345,8 +347,6 @@ class _Round:
         self.gate = RoundGate(config.deadlines, cancel, time.monotonic())
         self.stop: Stop | None = None
         self.load_measured = False
-        self.base_digest: str | None = None
-        self.launch_digest: str | None = None
         self.server: ServerFacts | None = None
         self.codes = ExitCodes()
         self.sections: dict[str, object] = {}
@@ -375,14 +375,12 @@ class _Round:
         base = _load_base(self.config)
         if isinstance(base, Stop):
             return base
-        self.base_digest = base.digest()
         if self.config.workload is WorkloadKind.SCRIPTABLE:
             self._run_scriptable(base)
             return None
         prepared = self._prepare(base, RoundFacts(config_sha256, UNVERSIONED, _provisional_check(base), staged.pins))
         if isinstance(prepared, Stop):
             return prepared
-        self.launch_digest = prepared.launch.digest()
         atomic_write_json(self.layout.launch, prepared.launch.to_document())
         self._serve(prepared)
         return None
@@ -391,11 +389,9 @@ class _Round:
         profile = self.config.profile.enabled
         if profile:
             make_trace_dirs(self.layout)
-        opened = time.time()
         outcome = run_scriptable(self.config, base, self.gate, self.clock)
         if profile and outcome.invocation is not None:
-            capture = WindowCapture(None, opened, time.time(), None, None)
-            self.sections["profile"] = _profile_result(self.layout, capture)
+            self.sections["profile"] = _profile_result(self.layout)
         self.codes = replace(self.codes, client=outcome.returncode)
         if outcome.result is not None:
             self.sections[WorkloadKind.SCRIPTABLE.value] = outcome.result
@@ -433,6 +429,12 @@ class _Round:
         if facts.profiler is None:
             return _Prepared(launch, server_env, client, eval_plan, None)
         make_trace_dirs(self.layout)
+        if is_wrapper_profiler(framework):
+            try:
+                wrapped_entry = wrap_server_argv(launch.entrypoint, framework, self.layout, env=server_env)
+            except LaunchError as exc:
+                return Stop(FailedStep.PROFILE_REFUSED, str(exc))
+            launch = replace(launch, entrypoint=wrapped_entry)
         key = admin_key(framework, launch.argv, server_env)
         if key is not None:
             server_env = {**server_env, framework_facts(framework).profiler.admin_key.env: key}
@@ -524,7 +526,7 @@ class _Round:
             if released.teardown is not None:
                 self.fail(released.teardown)
             if self.capture is not None:
-                self.sections["profile"] = _profile_result(self.layout, self.capture)
+                self.sections["profile"] = _profile_result(self.layout)
 
     def _acquire(self, lifecycle: ServerLifecycle, client: ClientTool | AgentxTool) -> Server | Stop:
         """The round's server; an AgentX round that boots one builds its replay's dataset while it does."""
@@ -643,8 +645,6 @@ class _Round:
             codes=self.codes,
             failed_step=None if stop is None else stop.step,
             failure_detail=None if stop is None else stop.detail,
-            base_digest=self.base_digest,
-            launch_digest=self.launch_digest,
             workload_digest=None if workload is None else _digest(workload.to_document()),
             concurrency=getattr(workload, "concurrency", None),
             server=self.server,
@@ -665,16 +665,9 @@ def _load_refusal(config: SuiteConfig) -> Stop | None:
     return None
 
 
-def _profile_result(layout: RunLayout, capture: WindowCapture) -> ProfileResult:
+def _profile_result(layout: RunLayout) -> ProfileResult:
     """The report's profile section once the server or the script has stopped writing its traces."""
-    trace_dirs = settle_traces(layout)
-    return ProfileResult(
-        trace_dirs=trace_dirs,
-        has_step_traces=layout.profile_torch_trace.relative_to(layout.root).as_posix() in trace_dirs,
-        window_open_unix=capture.window_open_unix,
-        window_close_unix=capture.window_close_unix,
-        running_requests_in_window=capture.running_requests_in_window,
-    )
+    return ProfileResult(settle_traces(layout))
 
 
 @dataclass(frozen=True)

@@ -6,8 +6,8 @@
 from __future__ import annotations
 import logging as _logging
 import time
-from ..actions.executors.workload._agentx_prefix_cache import PREFIX_CACHE_OFF_ERROR_CLASS
-from ..actions.executors.benchmark_result import is_valid_measurement
+from hyperloom.rounds.workload.agentx_prefix_cache import PREFIX_CACHE_OFF_ERROR_CLASS
+from hyperloom.rounds.benchmark_result import is_valid_measurement
 from ..phases.machine_state import LifecycleMark, record_lifecycle_event
 from ..state.task_registry import Task
 from ._baseline_failures import BaselineFailureMixin
@@ -202,6 +202,13 @@ class WritebackCollaborator(
             self.shared_state.save(self.session_dir)
             self._drain_agent_keep_outbox()
         return outcome
+
+    async def settle_covered_result(self, task: "Task", result: dict[str, Any]) -> None:
+        """Settle a step run through ``execute_covered`` as the dispatcher settles a queued task of its kind."""
+        if self.is_promotable_result(task.kind, result):
+            await self.promote_to_shared_state(task.kind, result, task=task)
+        else:
+            await self.handle_unpromotable_result(task, result)
 
     _PROMOTE_HANDLERS: dict[str, str] = {
         "baseline": "_promote_baseline",

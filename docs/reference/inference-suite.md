@@ -15,17 +15,24 @@ and validity stay in Hyperloom.
 
 A fresh session resolves its base launch once, at launch, and freezes it as
 `<session>/base_launch.json` (schema `hyperloom-base-launch/1`). A resume reads
-that file and resolves nothing. An InferenceX base also records, under `point`,
+that file and resolves nothing. The freeze writes the base's digest beside it,
+in `<session>/base_launch.digest`, and a session whose `base_launch.json` is not
+the base that digest names, or is gone, is refused. An InferenceX base also records, under `point`,
 the concurrencies its arm publishes (`source_concs`) and the launch the arm binds
 at each (`source_launches`: `conc`, `args`, `env`, laid out as the base's own),
-which the concurrency sweep seeds each point with; neither enters the digest. Sources are tried in this order, and the first that
+which the concurrency sweep seeds each point with; neither enters the digest. A base
+measured in an environment that holds what no launch carries lists it under
+`unexpressed` (an enablement that left patches, installed files or setup commands
+in place writes `patch`, `kept_artifacts`, `setup_commands`); the field is absent
+otherwise and does not enter the digest. Sources are tried in this order, and the first that
 holds a launch for the session's model, board, workload, concurrency, TP and EP
 gives the base:
 
 1. the operator's `--reference-script`: a shell launch script, or a
    `base_launch.json` frozen by an earlier session; a script's credential exports
    (`HF_TOKEN`, `*_API_KEY`, ...) are recorded as their sha256 only, and a round
-   takes each value from its host, which must hold the value the script set; a
+   takes `HF_TOKEN` from its host, which must hold the value the script set, and
+   no other credential (a measured child inherits none but `HF_TOKEN`); a
    script that passes a value to a launch flag named like a credential
    (`--hf-token`, `--api-key`, ...) is refused, to be exported instead;
 2. InferenceX's AMD single-node master entries;
@@ -59,7 +66,7 @@ site publishes no commit and its renderings carry no ETag, the URL and body sha2
 of each response it gave. `upstream` is not part of the digest.
 
 To match a run made at an older InferenceX, pin it with `--inferencex-commit
-<sha>` (`resolve`, `hyperloom optimize` and `hyperloom-multibranch run` all take
+<sha>` (`resolve` and `hyperloom run` take
 it, and a hosted multibranch run takes it from its campaign spec's
 `multibranch.inferencex_commit`): a full sha, or a prefix of 7 or more hex digits of a commit on one of
 InferenceX's branches or at the head of one of its refs, a pull request's
@@ -74,8 +81,7 @@ when the commit lacks a function the resolver runs from InferenceX's own code
 (for example, a commit without `acceptance_length`, `generation_role` and
 `verifier` in `infx.srt_slurm.synthetic_acceptance`); the message names what it
 lacks. To run on such a commit, resolve the base where its code was run and hand
-the session the frozen `base_launch.json` as `--reference-script`
-(`hyperloom-multibranch run` takes it the same way).
+the session the frozen `base_launch.json` as `--reference-script`.
 
 A launch script is read, never run. It must start one server of the session's
 framework, on a line that is not a comment, and fix every flag in its own text: a
@@ -126,8 +132,11 @@ the installed framework:
   assumed_not_held`.
 - **Flags.** The composed launch is parsed by the installed framework's own argument
   parser, after every patch on the server's path has taken effect. A flag the parser
-  does not know is refused, never dropped (`flag_unknown`). A candidate's flag fails
-  the candidate; a flag from the base or the operator stops the session.
+  does not know is refused, never dropped (`flag_unknown`). A flag the parser would
+  take only as a prefix of an option (`--por` for `--port`) is refused the same way,
+  naming the option to spell in full; SGLang's `--tp` is the one prefix that passes.
+  A candidate's flag fails the candidate; a flag from the base or the operator stops
+  the session.
 - **Import roots.** The same probe records, under `framework.import_roots` in
   `launch.json`, the directory the interpreter imports the framework package from,
   and each package the server config names in `import_packages` that it can import.
@@ -169,7 +178,9 @@ that set each flag and environment variable and what it overrode:
 3. the candidate's layer: removals, then additions;
 4. the golden layer, when the round applies it;
 5. the guard: the model path, address and GPU masks of the round
-   (`ROCR_VISIBLE_DEVICES` the round's cards, `HIP_VISIBLE_DEVICES` `0..n-1`),
+   (`ROCR_VISIBLE_DEVICES` the round's cards, `HIP_VISIBLE_DEVICES` `0..n-1`;
+   no other layer may set these, `HSA_VISIBLE_DEVICES`, `CUDA_VISIBLE_DEVICES`
+   or `GPU_DEVICE_ORDINAL`, and a recipe's own are stripped),
    and the framework's own ready timeout (`VLLM_ENGINE_READY_TIMEOUT_S`,
    `SGLANG_WARMUP_TIMEOUT`) at 10800 s, the largest value an InferenceX recipe
    sets and above Hyperloom's default boot limit, so a slow start ends at the
@@ -193,11 +204,59 @@ for a slow start and a round's operator layer re-states its base's environment,
 so whatever a layer sets, the guard's value replaces it and `launch.json`
 records whose value it replaced.
 
+A server config may pin flags: `server.pinned_args` lists `--flag [value...]`
+groups (long flags only, each pinned once; `--flag=value` reads as `--flag
+value`) that the composed launch must end with exactly as given. The check reads
+the last copy of each flag after every layer, the runner's and the profiler's
+included. A launch that serves another value, or no longer carries the flag, is
+refused before the server starts (`pinned_arg_changed`), and the refusal names
+the layer that set the other value or removed the flag, or says that no layer
+sets it. A pin compares the values as written: `128k` and `131072` are different
+values to it, and a pinned switch is broken by a copy that carries a value. A
+pinned switch is also broken by its negation (`--no-x` for a pinned `--x`, and
+the reverse, and, as vLLM pairs them, `--disable-x` for a pinned `--enable-x`
+and the reverse, with or without `--no-`): the last of the two decides. A `--x.<key>` flag, which vLLM merges
+into the JSON object of `--x`, breaks a pin on `--x` wherever it stands. The
+spellings of the framework's context flag (llama.cpp's `--ctx-size` and `-c`)
+are one flag to a pin: the last copy under any of them holds or breaks it. So
+are the spellings of every other option a framework records more than one of:
+the TP, expert- and data-parallel sizes (`-tp`, SGLang's `--tp-size`), llama.cpp's
+`-np` and `--parallel`, and each short spelling vLLM 0.33.0 registers (`-q`,
+`-pp`, `-cc` and more) and its `-O`, read with a number attached (`-O3`) as
+`--optimization-level 3`. A flag is read with its case, so
+llama.cpp's `-C` (a CPU mask) is not the context flag. SGLang, vLLM and ATOM
+parse their flags with argparse, which takes an unambiguous prefix of a long
+option as that option (`--context-len` for `--context-length`), so a long flag whose name is a strict prefix of a
+pinned long flag (or, for a switch, of its negation; `--x.<key>` included) is
+read as that flag: with another value it breaks the pin, and it never holds one
+by itself. The check cannot tell such a prefix from another option of the
+server that shares it, so a launch that sets vLLM's `--tokenizer` beside a
+pinned `--tokenizer-mode` is refused; the flags the runner owns (the guard's,
+its metrics flag and those a launcher allocates, such as SGLang's
+`--nccl-port`) and the spellings above are known options and never read as
+prefixes. A config with no
+pins writes no `pinned_args` key.
+
+`server.pinned_unset` lists long flags (`--max-num-seqs`, each a whole option
+without a value or a `.<key>`, pinned once and not also in `pinned_args`) that
+no layer of the composed launch may set, so the server keeps choosing them
+itself. Any group that may set one refuses the launch (`pinned_arg_changed`),
+whatever it carries: the flag under any of its spellings, a negation of it as a
+switch, a `--x.<key>` flag, an abbreviation of any of them and a one-letter
+spelling with a number attached, read as for a pin above. The refusal names the
+layer and the group (`--max-num-seqs is pinned unset; the candidate layer sets
+--max-num-seqs 64`); a layer that removes the flag keeps it unset. As for a
+pin, a long flag whose name is a strict prefix of the unset flag's is read as
+its abbreviation, so another option of the server that shares the prefix
+refuses the launch too (SGLang's `--disable-cuda-graph` beside an unset
+`--disable-cuda-graph-padding`); the flags the runner owns and the spellings
+above are known options, never read as prefixes. A config
+with none writes no `pinned_unset` key.
+
 The golden layer carries a base's golden acceptance length (speculative decoding
 draft and simulation settings) as its own record. An AgentX session runs a GSM8K
 accuracy round, on its own server and without the golden layer, at the baseline and
-at each candidate that passes the KEEP threshold. `hyperloom optimize
---no-agentx-accuracy` turns it off for the session.
+at each candidate that passes the KEEP threshold.
 
 An AgentX round replays the trace corpus for a fixed profiling duration, as
 InferenceX does: the point's `DURATION` in seconds, 3600 when it sets none, passed
@@ -239,12 +298,12 @@ longer `ISL` + `OSL`. The count is written
 into the point as `NUM_PROMPTS` when the point is rendered, on the host that renders
 it: a file that host cannot read, or a line that holds no prompt, fails the render
 naming the file. `NUM_PROMPTS` is not read from the environment; a point's own
-`envs.NUM_PROMPTS` and `hyperloom optimize --extra-env NUM_PROMPTS=<n>` override the
+`envs.NUM_PROMPTS` overrides the
 count in the baseline round and the candidate rounds, which are rendered from the
 session's baseline config. A concurrency sweep sets its own count per rung, for a
 dataset session the file's prompt count whatever is pinned. A boot round sends one
-request. A profile round keeps its own count over a point's `envs.NUM_PROMPTS`, but
-an `--extra-env NUM_PROMPTS=<n>` reaches it too. Pass a shorter file to send fewer.
+request. A profile round keeps its own count over a point's `envs.NUM_PROMPTS`.
+Pass a shorter file to send fewer.
 A round whose concurrency is above the file's prompt count never has
 that many requests in flight, and the client's stderr says so; at concurrency 1 the
 whole file is sent one request at a time, inside the same
@@ -258,13 +317,7 @@ and status, and `benchmark_outcome.refused` of the result lists them. Any other 
 request fails the pass above a 5 % failed share. Token counts are the server's `usage`;
 a request without one fails. The client saves the keys a fixed round reads in
 `client/inferencex_result.json`.
-A `hyperloom optimize` session records the dataset it was seeded with, the path as
-given, in `prompt_dataset` of its `state.json`. A resume whose `DATASET_PATH` is
-another file, or none where the session recorded one, is refused, as a resume in
-another benchmark mode is. `ISL` and `OSL` do not describe such a session's requests,
-so the stores keyed on them leave it out: it publishes and reads no Experience, and
-the Recipe KB neither warm-starts it nor takes its recipe (CLOSE records
-`prompt_dataset_identity_unsupported`). A `hyperloom-multibranch run` session records
+A session records
 the `DATASET_PATH` exported when it starts in its workload, beside `ISL` and `OSL`
 (`settings.workload.inferencex.dataset` of its manifest), and in its session profile.
 Every leg exports the recorded value and removes one the session did not record, so a
@@ -276,11 +329,11 @@ in either direction, is recalled less alike, with `dataset` among the conditions
 differ; a playbook trial pairs only sessions on the same prompts; the session's Recipe
 KB warm start and write-back are skipped. Tree statistics (stall odds, pace, menu
 families) pool sessions across prompt sources, as they do across `ISL` and `OSL`.
-Exported in the environment of `hyperloom optimize` or
-`hyperloom-multibranch run`, the name reaches every rendered point. The file is read
+Exported in the environment of `hyperloom run`, the name reaches every rendered
+point. The file is read
 where the round runs, first by the round before it starts its server: a file it
 cannot read, or a line that holds no prompt, fails the round as
-`config_invalid`. A confined runner of a `hyperloom-multibranch run` test reads it
+`config_invalid`. A confined runner of a session's test reads it
 only in a tree its sandbox shows, such as the model directory or the Hugging Face
 hub cache.
 
@@ -293,7 +346,12 @@ A round holds its server in one of four modes:
 | `own` | Starts the server, logs to the run directory and tears it down when the round ends. |
 | `boot` | Starts the server with its live log and `server.pid` in a separate `pid_dir`, and leaves it running for later rounds. |
 | `reuse` | Runs against the server `pid_dir` records, once it has shown it owns that server (`reuse_not_owned` otherwise). |
-| `external` | Runs the client only, against a server something else starts and stops. Multi-node rounds and rounds given a `BENCHMARK_BASE_URL` use it. |
+| `external` | Runs the client only, against a server something else starts and stops. Rounds given a `BENCHMARK_BASE_URL` use it. |
+
+A round runs its load and then, when its config enables it, the accuracy eval.
+A single-node fixed workload is tested in a `boot` round whose load is discarded
+and which runs no eval, then a `reuse` round whose load is the measurement and
+which the eval follows.
 
 Before `own` or `boot` starts a server, the round refuses a port something already
 listens on (`port_in_use`) and GPUs that `amd-smi` does not list or that another
@@ -329,7 +387,11 @@ never from a checkout's working tree: a `--source` checkout's local edits, untra
 not staged, and a checkout that lacks the pinned commit is refused. Staging patches the harness's aiperf so a reply it found no content in exports the
 server's output token count as `error_osl`, and so the warmup abort it logs carries the failed request's error; a
 harness the patch does not apply to fails the staging, and a cache
-staged before the patch is staged again. Two hosts compare stagings by their normalised
+staged before the patch is staged again. The staged InferenceX also holds its recorded acceptance lengths
+(`infx/golden_al_distribution/`, with the `infx` modules that package imports) and `configs/amd-master.yaml`: a
+candidate that turns speculative decoding on asks them for the golden acceptance of its own draft, which InferenceX's
+`golden_length` and `curve_name` select, run in the staged client's interpreter, and a cache staged without them is
+staged again. Two hosts compare stagings by their normalised
 manifest: each installed package's name, version and wheel sha256, the
 interpreter's version and build sha256, the InferenceX pin and lm-eval, with no
 path. A session's frozen base launch pins its client at that same InferenceX
@@ -357,7 +419,7 @@ python -m inference_suite.staging check --tool-cache <dir>
 
 ## Command line
 
-`python -m inference_suite` has six commands:
+`python -m inference_suite` has five commands:
 
 | Command | Behavior |
 |---|---|
@@ -366,15 +428,14 @@ python -m inference_suite.staging check --tool-cache <dir>
 | `resolve --query <query.json> --gpus <n> --out <base_launch.json> [--user-file <file>] [--inferencex-commit <sha>]` | Reads the sources once and writes the base they give, printing its digest. With `--inferencex-commit`, InferenceX is read at that commit instead of the head of its `main`. |
 | `stage --tool-cache <dir> [--source <InferenceX repository>]` | Stages the pinned tools into the tool cache unless it holds them intact, fetching InferenceX at its pin without `--source`, and prints the manifest's sha256. |
 | `publish --stagings <dir> [--source <InferenceX repository>]` | Publishes the staging of the pins in force as `<dir>/<staging key>`, staging it there when absent, and prints its path. |
-| `multinode resolve`, `start`, `restart`, `stop` | Resolves the PD launch of the node list's cluster (`HYPERLOOM_MN_NODE_LIST`) and writes `pd_launch.json`; `start`, `restart` and `stop` act on that frozen launch on the node list's hosts. `restart` takes per-role `--<role>-args` overrides. |
 
 Exit codes: `0` when the round completed (or nothing survived `stop`, a base was
 written, or a staging is in place); `1` when the round did not complete, a
-process outlived `stop`, or a `multinode` cluster did not come up; `2` when the config, query or pidfile breaks its contract,
+process outlived `stop`; `2` when the config, query or pidfile breaks its contract,
 the run directory is not empty, no source holds a base, in which case each
 source's reason is printed to stderr, `--inferencex-commit` is refused, a source
 answers in a form resolve cannot read (an HTML page where JSON was asked), or a staging cannot be built or verified,
-printed as `staging_missing: <reason>`, or a `multinode` input is refused.
+printed as `staging_missing: <reason>`.
 
 ## Run directory
 
@@ -384,7 +445,7 @@ One round writes one run directory and leaves it unchanged once the round ends.
 |---|---|
 | `config.yaml` | The round's config (`inference-suite-config/1`), stored verbatim. |
 | `launch.json` | The exact launch (`inference-suite-launch/1`), with the base it was composed on. |
-| `report.json` | What the round measured, or the step it failed at (`inference-suite-report/3`). Written last. |
+| `report.json` | What the round measured, or the step it failed at (`inference-suite-report/4`). Written last. |
 | `server.log` | The server's log. A `boot` or `reuse` round copies the bytes logged during the round and records their range. |
 | `server_ready_at` | `<ready unix time> <boot seconds>`; `0` boot seconds for a reused server. |
 | `server_boot_active_at` | `<unix time>`: the last time the booting server was seen working without a log line: its processes used at least a quarter of a CPU, or grew their resident memory (`VmRSS`) or the bytes they read (`rchar` + `read_bytes`) by at least 64 MiB per 10 s. The round rewrites it on each such sighting, so a watcher of the run directory sees the boot write. Memory or read growth is progress: it restarts the silence like a log line, and only the boot budget bounds it (memory is read because pre-faulting a file mapped from a network filesystem grows neither IO counter). A boot that neither logs, grows nor uses a quarter of a CPU for `pre_ready_silence_sec` ends as `server_silent_before_ready`; so does one that neither logs nor grows for 3600 s however busy its processes are, as a spinning collective is busy too. A reading that cannot be taken never counts. |
@@ -395,7 +456,7 @@ One round writes one run directory and leaves it unchanged once the round ends.
 | `weight_prefetch.json` | What the checkpoint prefetch did while the server booted, only when `HYPERLOOM_WEIGHT_PREFETCH=1` turned it on: the chosen files, the skip reason, the totals, the bytes read and the unreadable file count; one entry per pass (`pass_log`: why it was read, `first`, `collapse` or `level` with the wait before it (`settle_sec`, `settle_capped`), or `gap` with `gap_bytes`, what it read, whether a drop ended it), one per drop found (`drops`: the rule, `collapse` or `level`, and the sampled cache before and after), the most the sampled cache held (`cache_peak_bytes`, `cache_peak_at`), while no drop was found, its recent samples (`cache_samples_gib`), and the gap rule's last look between passes (`gap`: `fired`, `last_check_at`, `last_reason` one of `already_used`, `no_cgroup_limit`, `gap_below_threshold`, `cache_falling` or `headroom_low`, `gap_bytes`, `headroom_bytes`, and `counts` per reason), and why and when the reads were stopped (`stopped_by`: `weights_loaded` when the log said every rank had ended all the weight loads the launch runs, a speculative server's draft loads included where the launch says how many (which launches do, and which read until ready, is under [Checkpoint prefetch](environment-variables/env-vars-checkpoint-prefetch.md)), `ready`, or `boot_stopped` when the boot ended without ready; `stopped_at`). See [Checkpoint prefetch](environment-variables/env-vars-checkpoint-prefetch.md). |
 | `client/` | `stdout.log`, `stderr.log`, `agentx_client.log`, `agentx_prep.log` (and, only while the round runs, `agentx_prep/` and `aiperf_dataset_cache/`), `inferencex_result.json`, `aiperf_artifacts/` (`profile_export.jsonl`, `profile_export_aiperf.json`, `logs/aiperf.log`, and aiperf's diagnostic exports `server_metrics_export.json` and `profile_export_aiperf_timeslices.csv` / `.json`, which a hosted test's result carries gzipped as `<name>.gz`) and, on an MLPerf round, `mlperf_artifacts/` (the harness's `result_summary.json` and `scores.json`). |
 | `eval/` | `stdout.log`, `stderr.log`, lm-eval's `results_<time>.json`, `hyperloom_eval_probe.json` and `definition.json`. |
-| `profile/` | `torch_trace/`, `capture_traces/`, `graph_capture_profile/` and `capture.json`. |
+| `profile/` | `torch_trace/`, `rocprof_trace/`, `capture_traces/`, `graph_capture_profile/` and `capture.json`. |
 
 Hyperloom writes `gpu_metrics.json` from `report.json` into its own round
 directory, never into the run directory.
@@ -410,12 +471,12 @@ more than 3 s apart invalidate the window's energy.
 
 | Source | Read | Recorded |
 |---|---|---|
-| sysfs, each second | every card's `hwmon` power, junction and memory temperature, sclk, mclk, board voltage; `gpu_busy_percent`, `mem_busy_percent`, VRAM and GTT use | `samples.fast` |
+| sysfs, each second | every card's `hwmon` power (`power1_input`, or `power1_average` on a card that publishes only that), junction and memory temperature, sclk, mclk, board voltage; `gpu_busy_percent`, `mem_busy_percent`, VRAM and GTT use | `samples.fast` |
 | `amd-smi metric -E`, at each phase mark and both ends | each card's energy accumulator (J) | `samples.energy` |
 | `amd-smi metric`, every 10 s and at each phase mark | every field, flattened to dotted key paths, with units | `samples.full` |
 | NPM `board/node_power`, `cur_node_power_limit`, each second | the node's power and its enforced limit | `samples.node` |
 | RAPL powercap zones, else `amd_energy` hwmon, each second | CPU energy counters (µJ) | `samples.cpu` |
-| `amd-smi static` and sysfs, at both ends | caps (`power1_cap*`), performance level, `pp_dpm_*` tables, the NPM board files | `static.start`, `static.end` |
+| `amd-smi static` and sysfs, at both ends | the power file read (`power_channel`), caps (`power1_cap*`), performance level, `pp_dpm_*` tables, the NPM board files | `static.start`, `static.end` |
 
 Power is read from sysfs because a card can read `N/A` in `amd-smi` while its
 `hwmon` reads. A source the node does not have is `null`, with its reason under
@@ -482,7 +543,7 @@ A round that did not complete names one `failed_step`:
 
 | Stage | `failed_step` |
 |---|---|
-| Before start | `config_invalid`, `base_digest_mismatch`, `framework_version_too_old`, `framework_version_unknown`, `reuse_not_owned`, `eval_context_too_short`, `staging_missing`, `source_files_changed`, `flag_unknown`, `golden_owned_touched`, `port_in_use`, `gpus_unavailable` |
+| Before start | `config_invalid`, `base_digest_mismatch`, `framework_version_too_old`, `framework_version_unknown`, `reuse_not_owned`, `eval_context_too_short`, `staging_missing`, `source_files_changed`, `flag_unknown`, `golden_owned_touched`, `pinned_arg_changed`, `port_in_use`, `gpus_unavailable` |
 | Server | `server_exited_before_ready`, `server_silent_before_ready`, `server_boot_timeout`, `server_stalled`, `server_died` |
 | Client | `client_failed`, `client_output_missing` |
 | Eval | `eval_failed` |

@@ -20,9 +20,11 @@ import yaml
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.common.perf_metric import GRADED_OUTPUT
 from hyperloom.contracts.measurement import Purpose, TestKind, TestResult
-from hyperloom.inference_optimizer.roofline_ceiling import compute_roofline_breakdown_from_state
+from hyperloom.roofline.roofline_ceiling import compute_roofline_breakdown_from_state
 from hyperloom.contracts.recipe import PATCH_ROOT, LaunchConfig, PatchRef, RecipeDelta
 from hyperloom.measure.compile import LocalBlobStore
+from hyperloom.launch.tests._session_base import freeze_base, session_base
+from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, publish_card
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom_multibranch.contracts.blackboard.interfaces import NotRecorded
@@ -51,6 +53,7 @@ from hyperloom_multibranch.rulegate.agentx import AgentXObjective
 from hyperloom_multibranch.rulegate.rules import AgentXRule, Rule
 from hyperloom_multibranch.rulegate.service import GateService
 from hyperloom_multibranch.scheduling import prelude as prelude_module
+from hyperloom_multibranch.toolbox.quality_reference import QualityReferenceMissing
 from hyperloom_multibranch.scheduling.prelude import (
     BASELINE_ESTABLISHED,
     PREFLIGHT_OUT_OF_TIME,
@@ -199,6 +202,7 @@ def _prelude(
     recipe_kb: RecipeDownloader | None = None,
     replay: ReplayChampion | None = None,
     processes: ProcessRegistry | None = None,
+    quality: Any = None,
 ) -> Prelude:
     """``replay`` replays the champion in place of the integrator; by default it only notes the replay in
     ``peers.replays`` and waits for the baseline's anchoring."""
@@ -232,6 +236,7 @@ def _prelude(
         open_integration,
         replay or replay_champion,
         profiler.profile_root,
+        quality,
     )
     return Prelude(context, services, warm_start=warm_start)
 
@@ -246,6 +251,20 @@ async def _run(prelude: Prelude, workload: Workload = WORKLOAD) -> PreludeResult
 
 def _by_purpose(toolbox: RecordingToolbox, purpose: Purpose) -> list[str]:
     return [request_id for request_id, request in toolbox.requests.items() if request.purpose is purpose]
+
+
+async def test_a_base_launch_that_names_something_unexpressed_roots_the_session_on_an_incomplete_recipe(
+    tmp_path: Path, framework: Path
+) -> None:
+    layout = _layout(tmp_path)
+    layout.toolbox.mkdir(parents=True, exist_ok=True)
+    freeze_base(layout.toolbox, replace(session_base(), unexpressed=("patch",)))
+    peers = _peers(layout)
+
+    result = await _run(_prelude(layout, peers))
+
+    root = await peers.repo.read_recipe(result.root_commit)
+    assert root.unexpressed == ("patch",) and not root.complete
 
 
 async def test_prelude_starts_no_process_and_roots_on_the_checkout_with_root_tests_a_root_profile_and_the_champion(
@@ -264,7 +283,7 @@ async def test_prelude_starts_no_process_and_roots_on_the_checkout_with_root_tes
     assert (component.upstream_ref, component.patches) == (head_of(framework), ())
     assert (recipe.launch, recipe.base_image_digest) == (LaunchConfig(), IMAGE)
     assert json.loads(layout.root_recipe.read_text()) == recipe.to_document()
-    lineage_root = (await _blackboard(layout).lineage()).commit(root)
+    lineage_root = (await _blackboard(layout).snapshot()).lineage.commit(root)
     assert lineage_root is not None
     assert (lineage_root.branch, lineage_root.recipe_digest) == (INTEGRATION_BRANCH, recipe.digest())
     baseline_tests, [profile] = (
@@ -301,6 +320,63 @@ async def test_prelude_starts_no_process_and_roots_on_the_checkout_with_root_tes
     )
 
 
+@dataclass
+class _Quality:
+    """Stands in for a scriptable session's quality reference: notes what PRELUDE keeps it from, or refuses."""
+
+    refusal: Exception | None = None
+    kept: list[tuple[tuple[Path, ...], object]] = field(default_factory=list)
+
+    def establish(self, landed: Sequence[Path], blobs: object) -> None:
+        if self.refusal is not None:
+            raise self.refusal
+        self.kept.append((tuple(landed), blobs))
+
+
+async def test_a_scriptable_prelude_keeps_the_quality_reference_its_anchored_baseline_tests_made(
+    tmp_path: Path, framework: Path
+) -> None:
+    layout, quality = _layout(tmp_path), _Quality()
+    peers = _peers(layout)
+    peers.toolbox.trace_root = tmp_path / "landed"
+
+    await _run(_prelude(layout, peers, quality=quality))
+
+    baseline = await _blackboard(layout).baseline()
+    landed = tuple(tmp_path / "landed" / "tests" / request_id for request_id in baseline.request_ids)
+    assert quality.kept == [(landed, peers.toolbox.blobs)] and _established(layout)
+
+
+@pytest.mark.parametrize(
+    ("refusal", "why"),
+    [
+        (QualityReferenceMissing("the script saved no image"), "the baseline made no quality reference"),
+        (RequestRejected("attachment is 70000000 bytes"), "the baseline's quality reference cannot be kept"),
+    ],
+)
+async def test_a_scriptable_baseline_whose_quality_reference_cannot_be_kept_fails_prelude(
+    tmp_path: Path, framework: Path, refusal: Exception, why: str
+) -> None:
+    layout = _layout(tmp_path)
+    peers = _peers(layout)
+
+    with pytest.raises(PreludeFailed, match=f"{why}: {refusal}"):
+        await _run(_prelude(layout, peers, quality=_Quality(refusal=refusal)))
+    assert not _established(layout)
+
+
+async def test_a_scriptable_sessions_champion_is_checked_and_replayed_once_the_baseline_kept_its_reference(
+    tmp_path: Path, framework: Path
+) -> None:
+    layout, quality = _layout(tmp_path), _Quality()
+    peers = _peers(layout)
+
+    result = await _run(_prelude(layout, peers, recipe_kb=OneChampionKB(), quality=quality))
+
+    [lead] = result.warm_leads
+    assert lead.refusal is None and peers.replays == [(lead.canonical_id, True)] and quality.kept
+
+
 class _BaselineAfterProfile:
     """The rule gate, anchoring the baseline only once the root's profile test ended, as on a toolbox that runs the
     profile beside the baseline's test and finishes it first."""
@@ -330,7 +406,7 @@ async def test_an_agentx_prelude_anchors_its_baseline_on_one_root_test_and_has_n
 
     [root_test], [profile] = _by_purpose(peers.toolbox, Purpose.BASELINE), _by_purpose(peers.toolbox, Purpose.PROFILE)
     baseline = await _blackboard(layout).baseline()
-    assert (baseline.root_commit, baseline.request_ids, baseline.source) == (result.root_commit, (root_test,), "")
+    assert (baseline.root_commit, baseline.request_ids) == (result.root_commit, (root_test,))
     assert result.longest_root_test == FakeToolboxConfig().attempt_seconds
     assert peers.toolbox.analysed == [profile]
     # Its point names no prompt and output length, which the analysis takes from the baseline: it waited for it.
@@ -416,6 +492,28 @@ async def test_the_session_profile_records_the_prompt_dataset_of_the_workload_no
     result = await _run(_prelude(layout, _peers(layout)), workload)
 
     assert result.profile.dataset == recorded
+    assert await _blackboard(layout).session_profile() == result.profile
+
+
+@pytest.mark.parametrize(
+    ("declared", "recorded", "searched"),
+    [
+        (DeclaredHardware(partition_mode="CPX"), "CPX", "mi355x_cpx"),
+        (DeclaredHardware(partition_mode="SPX"), "SPX", "mi355x"),
+        (DeclaredHardware(), "", "mi355x"),
+    ],
+    ids=["divided cards", "whole cards", "nothing declared"],
+)
+async def test_the_session_profile_records_the_partition_mode_the_workload_declares_and_the_recipe_kb_is_read_under_it(
+    tmp_path: Path, declared: DeclaredHardware, recorded: str, searched: str
+) -> None:
+    layout = _layout(tmp_path)
+    kb = OneChampionKB()
+
+    result = await _run(_prelude(layout, _peers(layout), recipe_kb=kb), replace(WORKLOAD, declared=declared))
+
+    assert result.profile.partition_mode == recorded
+    assert kb.searched[0]["match"]["hardware"] == searched
     assert await _blackboard(layout).session_profile() == result.profile
 
 
@@ -515,15 +613,17 @@ GATE_PATCH = "0099-gate.patch"
 STACK_REFUSED = RequestRejected(f"{GATE_PATCH} does not apply", "delta_not_applicable")
 
 
-def _patched_replays(source_image: str) -> Callable[..., tuple[WarmLead, ...]]:
-    """``replay_leads`` preparing each lead's champion as the root plus a patch whose variable its launch sets, built
-    on ``source_image`` (the session's own when empty)."""
+def _patched_replays(
+    source_image: str, server_args: str = "--enable-expert-parallel"
+) -> Callable[..., tuple[WarmLead, ...]]:
+    """``replay_leads`` preparing each lead's champion as the root plus a patch whose variable its launch sets, and
+    ``server_args``, built on ``source_image`` (the session's own when empty)."""
 
     def prepared(kb: object, profile: object, found: Sequence[WarmLead], target: ReplayTarget) -> tuple[WarmLead, ...]:
         root = target.root
         gate = PatchRef(f"{PATCH_ROOT}/{root.components[0].component}/{GATE_PATCH}", "f" * 64)
         components = (replace(root.components[0], patches=(*root.components[0].patches, gate)), *root.components[1:])
-        champion = replace(root, launch=LaunchConfig("--enable-expert-parallel", {"GATE": "1"}), components=components)
+        champion = replace(root, launch=LaunchConfig(server_args, {"GATE": "1"}), components=components)
         launch = champion.launch
         return tuple(
             replace(lead, replay=PreparedReplay(lead.canonical_id, champion, launch, "", (), source_image, ("GATE",)))
@@ -566,6 +666,39 @@ async def test_a_champion_from_this_image_whose_patches_acceptance_refuses_is_na
 
     version = rule_pack_identity()["version"]
     assert (lead.replay, lead.refusal) == (None, ReplayRefusal("delta_not_applicable", STACK_REFUSED.reason, version))
+
+
+def _patch_alone_then_with_arguments(source_image: str) -> Callable[..., tuple[WarmLead, ...]]:
+    """``replay_leads`` preparing two leads from the one found, both built on ``source_image``: the best a champion
+    whose patch is its only change to the root, the one after it a champion that sets a launch argument as well."""
+
+    patch_alone, with_arguments = _patched_replays(source_image, server_args=""), _patched_replays(source_image)
+
+    def prepared(kb: object, profile: object, found: Sequence[WarmLead], target: ReplayTarget) -> tuple[WarmLead, ...]:
+        [best] = found
+        after = replace(best, canonical_id=f"{best.canonical_id}-after")
+        return (*patch_alone(kb, profile, [best], target), *with_arguments(kb, profile, [after], target))
+
+    return prepared
+
+
+async def test_a_champion_from_another_image_left_with_the_roots_launch_config_is_named_not_replayable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its patch refused, the champion's launch config is the root's already: the lead names the refusal, and PRELUDE
+    replays the lead after it rather than recording a champion that changes nothing as kept."""
+    layout = _layout(tmp_path)
+    peers = _peers(layout)
+    peers.toolbox.reject_if(lambda request: STACK_REFUSED if request.delta.components else None)
+    monkeypatch.setattr(prelude_module, "replay_leads", _patch_alone_then_with_arguments(OTHER_IMAGE))
+
+    best, after = (await _run(_prelude(layout, peers, recipe_kb=OneChampionKB()))).warm_leads
+
+    version = rule_pack_identity()["version"]
+    assert (best.replay, best.refusal) == (None, ReplayRefusal("delta_not_applicable", STACK_REFUSED.reason, version))
+    assert after.replay is not None and after.replay.reason == f"{LAUNCH_ONLY_REASON}: delta_not_applicable"
+    assert [canonical_id for canonical_id, _ in peers.replays] == [after.canonical_id]
+    assert _warm_start_decision(layout) == {"leads": [best.describe(), after.describe()], "unread": ""}
 
 
 async def test_a_replay_acceptance_has_not_answered_for_in_preludes_time_stays_offered_marked_not_checked(

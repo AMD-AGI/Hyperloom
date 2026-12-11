@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Awaitable, Callable, Mapping
+from functools import partial
 from dataclasses import asdict, replace, dataclass, field
 from pathlib import Path
 
@@ -21,6 +22,7 @@ import pytest
 from hyperloom.common.agent_isolation import BwrapIsolation
 from hyperloom.contracts.measurement import Attempt, Purpose, TestKind, TestRequest, Validity
 from hyperloom.contracts.recipe import (
+    KernelArtifact,
     ConfigDelta,
     KernelKind,
     LaunchConfig,
@@ -48,6 +50,7 @@ from hyperloom_multibranch.specialist import (
     worktree as worktree_module,
 )
 from hyperloom_multibranch.specialist.agent_onboarding import SHIM_DIR, AgentSandbox, CommandResult, OnboardingSetup
+from hyperloom_multibranch.specialist.component_agent import ResolvedLaunch
 from hyperloom_multibranch.specialist.agent_sandbox import LocalAgentSandbox
 from hyperloom_multibranch.specialist.agent_sessions import AgentSandboxes, LocalAgentSandboxes
 from hyperloom_multibranch.specialist.agent_spec import AgentSpec
@@ -78,7 +81,7 @@ from hyperloom_multibranch.specialist.worktree import Upstream
 from hyperloom_common.tests._bwrap_host import usable_bwrap
 from hyperloom_common.tests.shared_accounts import Accounts, other_accounts
 from hyperloom_multibranch.tests.base_records import TOKEN, frozen_credential_base
-from hyperloom_multibranch.tests.branch_rig import branch_rig
+from hyperloom_multibranch.tests.branch_rig import AITER_UPSTREAM, branch_rig
 from hyperloom_multibranch.tests.agent_rig import (
     BRANCH,
     CHAMPION_ROWS,
@@ -191,12 +194,12 @@ def _given(agent: Agent | Component, prompt: str) -> Agent | Component:
     agent's own config is derived from that spec."""
 
     spec = json.loads(prompt[prompt.index("{\n") : prompt.index("\n}\n") + 2])
-    given = {name: value.format_map(spec["envs"]) for name, value in agent.envs.items()}
+    given = {name: value.format_map(spec["served_envs"]) for name, value in agent.envs.items()}
     if not isinstance(agent, Component) or agent.started is None:
         return replace(agent, envs=given)
     started = {
         **agent.started,
-        "server_env": {k: v.format_map(spec["envs"]) for k, v in agent.started["server_env"].items()},
+        "server_env": {k: v.format_map(spec["served_envs"]) for k, v in agent.started["server_env"].items()},
     }
     return replace(agent, envs=given, started=started)
 
@@ -286,6 +289,14 @@ class Rig:
         return self.blobs.get(change.add_patches[0].sha256).decode()
 
 
+def _on_base(base: ResolvedLaunch, launch: LaunchConfig) -> ResolvedLaunch:
+    """What a test of a session whose frozen base serves ``base`` starts its server with for a recipe of ``launch``,
+    standing in for the rendered point."""
+
+    args = " ".join(part for part in (base.server_flags, launch.server_args) if part)
+    return ResolvedLaunch(args, {**base.server_env, **launch.envs})
+
+
 async def _rig(
     tmp_path: Path,
     agent: Agent | Component = Agent(),
@@ -293,20 +304,23 @@ async def _rig(
     clock=time.time,
     sleep=asyncio.sleep,
     start: Recipe | None = None,
-    deadline: float = 0.0,
+    deadline: float | None = None,
     spend: type[AgentSpend] = AgentSpend,
     start_seconds: float = 5.0,
     aiter: Path | None = None,
     source: Path | None = None,
     least_run: float = 0.0,
     spec_fields: Mapping[str, object] | None = None,
+    base: ResolvedLaunch = ResolvedLaunch(),
     sandboxes: AgentSandboxes | None = None,
+    laid_aiter: bool = False,
 ) -> Rig:
     """A session of the agent on :data:`BRANCH`, opened at the root, or at ``start`` committed onto it the way PRELUDE
     replays a Recipe KB champion; the agent's source is ``source``, or a repository holding :data:`AGENT` and
-    :data:`COMPONENT_AGENT`, and its spec has ``spec_fields``. Its sandbox is the rig's, or one of ``sandboxes``."""
+    :data:`COMPONENT_AGENT`, and its spec has ``spec_fields``. Its sandbox is the rig's, or one of ``sandboxes``. With
+    ``laid_aiter`` the source base lays out aiter beside vLLM."""
 
-    rig = await branch_rig(tmp_path, ROOT, BRANCH)
+    rig = await branch_rig(tmp_path, ROOT, BRANCH, aiter=laid_aiter)
     start_commit = rig.root if start is None else await rig.repo.commit(BRANCH, rig.root, start, "champion")
     toolbox_blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
     worktree = rig.base.worktree(BRANCH, tmp_path / BRANCH / "agent-workspace")
@@ -342,6 +356,7 @@ async def _rig(
         rig.repo,
         "vllm",
         spend_of,
+        partial(_on_base, base),
         sleep=sleep,
         clock=clock,
         least_run_seconds=least_run,
@@ -350,6 +365,7 @@ async def _rig(
         setup = replace(setup, aiter_configs=aiter)
     place = BranchPlace(worktree, rig.blackboard, session)
     agent_source = str(source or _agent_repo(tmp_path))
+    deadline = clock() + 24 * 3600.0 if deadline is None else deadline
     start = SessionStart(BRANCH, start_commit, 1, BranchTask(agent=agent_source, deadline=deadline))
 
     def restart() -> AutonomousSession:
@@ -385,6 +401,141 @@ async def test_an_agent_s_keeps_are_imported_one_at_a_time_against_the_branch_he
     notices = await rig.notices()
     assert any(note.startswith(f"{NOTICE} keep 2") and "seqs 512" in note for note in notices)
     assert notices[-1] == f"{NOTICE} the agent finished its run"
+
+
+@pytest.mark.parametrize("keep_file", ["run/workflow_return.json", "run/result.json"])
+async def test_an_agent_that_ends_on_its_time_budget_without_its_result_has_the_tables_it_left_imported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, keep_file: str
+) -> None:
+    """GEAK cut by its own time budget writes result.json with status timeout and no workflow_return.json, which its
+    manifest reads the accepted launch from, and may count keeps in; the tables it accepted stay where it put them."""
+
+    monkeypatch.setattr(autonomous_session, "component_upstream", lambda _component: AITER_UPSTREAM)
+    table = tmp_path / BRANCH / "agent-workspace" / "aiter" / "configs" / "tuned_gemm.csv"
+    returned = {"path": "run/workflow_return.json", "root": "checkout", "server_args": "accepted_config.flags",
+                "envs": "accepted_config.env", "adds": True}  # fmt: skip
+    keep = {"path": keep_file, "field": ""}
+    agent = Agent(
+        keeps=(256,), keep=keep, config_source=returned, table="M,N,K\n1,8,8\n{seqs},8,8\n", table_at=str(table)
+    )
+    rig = await _rig(tmp_path, agent, start_seconds=1.0, laid_aiter=True)
+
+    request = await _imported(rig)
+
+    [_, aiter] = request.delta.components
+    assert "+256,8,8" in rig.blobs.get(aiter.add_patches[0].sha256).decode()
+    assert request.delta.config == ConfigDelta()
+    notices = await rig.notices()
+    assert any("run/workflow_return.json" in note and "trees are its last keep" in note for note in notices)
+    assert notices[-1] == f"{NOTICE} the agent finished its run"
+
+
+async def test_a_keep_that_tunes_the_worktree_s_aiter_goes_in_with_aiter_s_patch_beside_the_framework_s(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(autonomous_session, "component_upstream", lambda _component: AITER_UPSTREAM)
+    table = tmp_path / BRANCH / "agent-workspace" / "aiter" / "configs" / "tuned_gemm.csv"
+    rig = await _rig(
+        tmp_path, Agent(keeps=(256,), table="M,N,K\n1,8,8\n{seqs},8,8\n", table_at=str(table)), laid_aiter=True
+    )
+
+    await rig.session.preflight()
+    running = asyncio.create_task(rig.session.run())
+    await _until(lambda: rig.toolbox.requests, "the import")
+    await rig.toolbox_blackboard.write_result(result("r1"))
+    with pytest.raises(SessionFinished):
+        await asyncio.wait_for(running, 10)
+
+    [request] = rig.toolbox.requests
+    framework, aiter = request.delta.components
+    assert (framework.component, aiter.component) == ("vllm", "aiter")
+    assert (aiter.upstream_repo, aiter.upstream_ref) == (AITER_UPSTREAM.repo, AITER_UPSTREAM.commit)
+    assert "+256,8,8" in rig.blobs.get(aiter.add_patches[0].sha256).decode()
+    assert "+max_num_seqs = 256" in rig.blobs.get(framework.add_patches[0].sha256).decode()
+
+
+#: The image aiter's one table variable, whose default is the table :func:`branch_rig` lays out.
+GEMM_CORE = """
+import os
+
+AITER_ROOT_DIR = "/unused"
+AITER_CONFIG_GEMM = os.getenv("AITER_CONFIG_GEMM", f"{AITER_ROOT_DIR}/aiter/configs/tuned_gemm.csv")
+
+
+class AITER_CONFIG:
+    @property
+    def AITER_CONFIG_GEMM_FILE(self):
+        return self.get_config_file("AITER_CONFIG_GEMM", AITER_CONFIG_GEMM, "tuned_gemm")
+"""
+
+
+#: Where GEAK's result reports the launch it accepted, beside the one it was started with.
+ACCEPTED = {"path": "run/result.json", "root": "checkout", "server_args": "accepted_config.flags",
+            "envs": "accepted_config.env", "adds": True}  # fmt: skip
+
+
+@pytest.mark.parametrize("config_source", [None, ACCEPTED], ids=["started", "accepted"])
+async def test_rows_the_agent_tunes_into_the_image_s_aiter_go_in_as_a_table_of_their_own(
+    tmp_path: Path, config_source: dict[str, object] | None
+) -> None:
+    """On an SGLang image the agent's servers import the image's aiter, not the worktree's, and the agent tunes its
+    tables there in place."""
+
+    image = tmp_path / "site-packages" / "aiter"
+    table = str(image / "configs" / "tuned_gemm.csv")
+    agent = Agent(keeps=(256,), table="M,N,K\n1,8,8\n{seqs},8,8\n", table_at=table, config_source=config_source)
+    rig = await _rig(tmp_path, agent, laid_aiter=True, aiter=image / "configs")
+    (image / "jit").mkdir()
+    (image / "jit" / "core.py").write_text(GEMM_CORE, encoding="utf-8")
+
+    request = await _imported(rig)
+
+    [artifact] = request.delta.add_kernels
+    assert kernel_rows_only(artifact) and rig.toolbox.tables[artifact.sha256] == b"M,N,K\n256,8,8\n"
+    assert [change.component for change in request.delta.components] == ["vllm"]
+    assert "AITER_CONFIG_GEMM" not in request.delta.config.envs
+
+
+async def test_rows_tuned_into_the_image_s_aiter_for_a_table_the_agent_was_started_with_are_not_imported(
+    tmp_path: Path,
+) -> None:
+    """The start commit's table sets the variable, so the agent's servers never read the image's tables for it."""
+
+    blobs, image = LocalBlobStore(tmp_path / "blobs"), tmp_path / "site-packages" / "aiter"
+    sha256 = blobs.put(b"M,N,K\n2,8,8\n")
+    load = {"load": {"via": "env_file", "env": "AITER_CONFIG_GEMM", "rows_only": True}}
+    start = replace(
+        ROOT, kernels=(KernelArtifact(KernelKind.GEMM, "gemm", f"kernel/gemm/gemm/{sha256}.csv", sha256, load),)
+    )
+    agent = Agent(keeps=(256,), table="M,N,K\n1,8,8\n{seqs},8,8\n", table_at=str(image / "configs" / "tuned_gemm.csv"))
+    rig = await _rig(tmp_path, agent, start=start, laid_aiter=True, aiter=image / "configs")
+    (image / "jit").mkdir()
+    (image / "jit" / "core.py").write_text(GEMM_CORE, encoding="utf-8")
+
+    request = await _imported(rig)
+
+    assert (request.delta.add_kernels, request.delta.remove_kernels) == ((), ())
+
+
+@pytest.mark.parametrize("config_source", [None, ACCEPTED], ids=["started", "accepted"])
+async def test_rows_tuned_into_the_image_s_aiter_for_a_table_the_base_launch_sets_are_not_imported(
+    tmp_path: Path, config_source: dict[str, object] | None
+) -> None:
+    """The session's base launch sets the variable though the start commit does not, so the agent's servers read the
+    base's table, never the image's."""
+
+    image = tmp_path / "site-packages" / "aiter"
+    table = str(image / "configs" / "tuned_gemm.csv")
+    agent = Agent(keeps=(256,), table="M,N,K\n1,8,8\n{seqs},8,8\n", table_at=table, config_source=config_source)
+    base = ResolvedLaunch("", {"AITER_CONFIG_GEMM": "/base/tuned_gemm.csv"})
+    rig = await _rig(tmp_path, agent, laid_aiter=True, aiter=image / "configs", base=base)
+    (image / "jit").mkdir()
+    (image / "jit" / "core.py").write_text(GEMM_CORE, encoding="utf-8")
+
+    request = await _imported(rig)
+
+    assert request.delta.add_kernels == ()
+    assert "AITER_CONFIG_GEMM" not in request.delta.config.envs
 
 
 #: vLLM as the image installs it from a wheel: its version names an abbreviated commit, and no checkout holds it.
@@ -810,23 +961,29 @@ async def test_a_keep_file_with_no_counter_is_one_keep_at_each_change(tmp_path: 
 
 
 @pytest.mark.parametrize(
-    ("args", "source", "why"),
+    ("args", "source", "why", "taken"),
     [
-        ("--max-num-seqs {seqs}", {**CONFIG_SOURCE, "server_args": "envs"}, "cannot be read"),
-        ("--max-num-seqs {seqs} /models/m", CONFIG_SOURCE, "is no recipe change"),
+        ("--max-num-seqs {seqs}", {**CONFIG_SOURCE, "server_args": "envs"}, "cannot be read and is skipped", 1),
+        ("--max-num-seqs {seqs} /models/m", CONFIG_SOURCE, "is no recipe change", 0),
     ],
     ids=["unreadable", "positional"],
 )
 async def test_a_keep_that_cannot_be_imported_is_noted_once_and_the_run_goes_on(
-    tmp_path: Path, args: str, source: dict[str, str], why: str
+    tmp_path: Path, args: str, source: dict[str, str], why: str, taken: int
 ) -> None:
+    """A keep that cannot be read leaves the agent's trees to be taken, on its starting launch, when it exits."""
+
     rig = await _rig(tmp_path, Agent(keeps=(256,), args=args, config_source=source, tail=0.6))
 
     await rig.session.preflight()
+    running = asyncio.create_task(rig.session.run())
+    if taken:
+        await _until(lambda: rig.toolbox.requests, "the trees taken at the exit")
+        await rig.toolbox_blackboard.write_result(result("r1"))
     with pytest.raises(SessionFinished):
-        await asyncio.wait_for(rig.session.run(), 10)
+        await asyncio.wait_for(running, 10)
 
-    assert not rig.toolbox.requests
+    assert len(rig.toolbox.requests) == taken
     assert len([note for note in await rig.notices() if f"keep 1 {why}" in note]) == 1
 
 
@@ -876,18 +1033,42 @@ async def test_an_agent_runs_on_a_lease_taken_once_for_its_branch_and_given_back
     assert rig.toolbox.released == ["L1", "L1"]
 
 
-async def test_an_agent_opened_on_a_recipe_kb_champion_starts_from_its_launch(tmp_path: Path) -> None:
+async def test_an_agent_opened_on_a_recipe_kb_champion_starts_from_its_launch_over_the_session_s_base(
+    tmp_path: Path,
+) -> None:
+    """The agent is served what a test serves the champion with: the session's base under the champion's launch."""
+
     champion = replace(
         ROOT, launch=LaunchConfig("--max-num-seqs 256 --kv-cache-dtype fp8_e4m3", {"SGLANG_USE_AITER": "1"})
     )
-    rig = await _rig(tmp_path, start=champion)
+    base = ResolvedLaunch("""--compilation-config '{"cudagraph_mode":"FULL"}'""", {"VLLM_ROCM_USE_AITER": "1"})
+    rig = await _rig(tmp_path, start=champion, base=base)
 
     await rig.session.preflight()
     await rig.session.stop()
 
     [prompt] = rig.sandbox.prompts
-    assert '"server_args": "--max-num-seqs 256 --kv-cache-dtype fp8_e4m3"' in prompt
-    assert '"SGLANG_USE_AITER": "1"' in prompt
+    spec = json.loads(prompt[prompt.index("{\n") : prompt.index("\n}\n") + 2])
+    assert spec["served_args"] == (
+        """--compilation-config '{"cudagraph_mode":"FULL"}' --max-num-seqs 256 --kv-cache-dtype fp8_e4m3"""
+    )
+    assert spec["served_envs"] == {"VLLM_ROCM_USE_AITER": "1", "SGLANG_USE_AITER": "1"}
+
+
+async def test_an_agent_s_whole_config_goes_in_as_what_it_changes_of_the_launch_it_was_served(tmp_path: Path) -> None:
+    """The agent runs the session's base and the root's launch as one config: the base's flags and variable it kept
+    as given stay out of the import, the flag it dropped is removed and the root's flag it changed goes in."""
+
+    base = ResolvedLaunch("--block-size 16 --enforce-eager", {"VLLM_ROCM_USE_AITER": "1"})
+    agent = Agent(
+        keeps=(256,), args="--block-size 16 --max-num-seqs {seqs}", envs={"VLLM_ROCM_USE_AITER": "1"},
+        config_source=CONFIG_SOURCE,
+    )  # fmt: skip
+    rig = await _rig(tmp_path, agent, base=base)
+
+    config = (await _imported(rig)).delta.config
+
+    assert (config.server_args, config.remove_args, config.envs) == ("--max-num-seqs 256", ("--enforce-eager",), {})
 
 
 def _spent(transcript: Path, message_id: str, output: int) -> None:
@@ -1044,11 +1225,14 @@ async def test_a_keep_file_whose_counter_never_resolves_is_noted_once(tmp_path: 
     rig = await _rig(tmp_path, Agent(keep={"path": "run/state.json", "field": "lessons"}, tail=0.6))
 
     await rig.session.preflight()
+    running = asyncio.create_task(rig.session.run())
+    await _until(lambda: rig.toolbox.requests, "the workspace taken at the exit")
+    await rig.toolbox_blackboard.write_result(result("r1"))
     with pytest.raises(SessionFinished):
-        await asyncio.wait_for(rig.session.run(), 10)
+        await asyncio.wait_for(running, 10)
 
-    unread = [note for note in await rig.notices() if "run/state.json" in note and "lessons" in note]
-    assert len(unread) == 1 and not rig.toolbox.requests
+    unread = [note for note in await rig.notices() if "lessons" in note and "no keep is counted" in note]
+    assert len(unread) == 1 and len(rig.toolbox.requests) == 1
 
 
 async def test_a_refused_variable_is_left_out_of_later_keeps_while_their_other_launch_changes_go_in(
@@ -1121,24 +1305,22 @@ async def test_a_kernel_table_the_agent_keeps_in_its_workspace_is_imported_as_th
     assert env not in request.delta.config.envs
 
 
-async def test_a_table_an_agent_reports_in_its_result_file_is_imported_as_rows_over_the_image_s(
-    tmp_path: Path,
-) -> None:
-    """The agent keeps its tuned table in its own checkout and reports the variable it
-    accepted in a result file; the keep is that table alone."""
+#: The checkout of the branch's agent below a test's ``tmp_path``.
+CHECKOUT_DIR = Path(BRANCH) / "session" / AGENT_DIR / "src"
+TUNED_ENV = "AITER_CONFIG_GEMM_A8W8_BLOCKSCALE_BPRESHUFFLE"
 
-    env = "AITER_CONFIG_GEMM_A8W8_BLOCKSCALE_BPRESHUFFLE"
-    table = tmp_path / BRANCH / "session" / AGENT_DIR / "src" / "run" / "tuned.csv"
-    source = {
-        "path": "run/result.json",
-        "root": "checkout",
-        "server_args": "accepted_config.flags",
-        "envs": "accepted_config.env",
-        "adds": True,
-    }
-    envs = {env: f"/sgl-workspace/aiter/aiter/configs/a8w8_blockscale_bpreshuffle_tuned_gemm.csv:{table}"}
+
+async def _result_file_import(tmp_path: Path, table: str, **envs: str) -> tuple[Rig, TestRequest]:
+    """The import of the one keep of an agent that tunes its checkout's run/tuned.csv and reports ``TUNED_ENV`` set to
+    ``table`` and ``envs`` as the environment it accepted in its result file, as GEAK does."""
+
+    source = {"path": "run/result.json", "root": "checkout", "server_args": "accepted_config.flags",
+              "envs": "accepted_config.env", "adds": True}  # fmt: skip
     table_text = "M,N,K\n{seqs},5120,5120\n"
-    agent = Agent(keeps=(256,), args="", envs=envs, table=table_text, table_at="run/tuned.csv", config_source=source)
+    accepted = {TUNED_ENV: table, **envs}
+    agent = Agent(
+        keeps=(256,), args="", envs=accepted, table=table_text, table_at="run/tuned.csv", config_source=source
+    )
     rig = await _rig(tmp_path, agent)
 
     await rig.session.preflight()
@@ -1147,11 +1329,39 @@ async def test_a_table_an_agent_reports_in_its_result_file_is_imported_as_rows_o
     await rig.toolbox_blackboard.write_result(result("r1"))
     with pytest.raises(SessionFinished):
         await asyncio.wait_for(running, 10)
-
     [request] = rig.toolbox.requests
     [artifact] = request.delta.add_kernels
     assert kernel_rows_only(artifact) and rig.toolbox.tables[artifact.sha256] == b"M,N,K\n256,5120,5120\n"
+    return rig, request
+
+
+async def test_a_table_an_agent_reports_in_its_result_file_is_imported_as_rows_over_the_image_s(
+    tmp_path: Path,
+) -> None:
+    """The agent keeps its tuned table in its own checkout and reports the variable it
+    accepted in a result file; the keep is that table alone."""
+
+    table = tmp_path / CHECKOUT_DIR / "run" / "tuned.csv"
+    _, request = await _result_file_import(
+        tmp_path, f"/sgl-workspace/aiter/aiter/configs/a8w8_blockscale_bpreshuffle_tuned_gemm.csv:{table}"
+    )
+
     assert request.delta.config == ConfigDelta()
+
+
+async def test_a_variable_naming_a_file_in_the_agent_s_checkout_is_not_imported_and_the_branch_log_says_why(
+    tmp_path: Path,
+) -> None:
+    """GEAK accepts a variable only its own code reads, naming a file in its checkout, beside the table it tuned."""
+
+    tuned = str(tmp_path / CHECKOUT_DIR / "run" / "tuned.json")
+    rig, request = await _result_file_import(
+        tmp_path, str(tmp_path / CHECKOUT_DIR / "run" / "tuned.csv"), GEAK_A8W8_BS_TUNED_JSON=tuned, TMPDIR="/tmp"
+    )
+
+    assert request.delta.config.envs == {"TMPDIR": "/tmp"}
+    said = f"keep 1 is imported without GEAK_A8W8_BS_TUNED_JSON={tuned}: it names a file in the agent's own"
+    assert any(notice.endswith(said + " directories, which a recipe does not carry") for notice in await rig.notices())
 
 
 def _entry(entry_id: str, kind: str, claim: str) -> dict[str, str]:
@@ -1175,7 +1385,7 @@ async def test_the_agent_s_ledger_facts_and_dead_ends_become_the_branch_s_learni
     await rig.session.preflight()
     running = asyncio.create_task(rig.session.run())
     await _until(lambda: rig.toolbox.requests, "the first import")
-    learnt = await rig.blackboard.learnings(branch=BRANCH)
+    learnt = (await rig.blackboard.snapshot()).learnings
     assert [(record.learning.kind.value, record.learning.content) for record in learnt] == [
         ("insight", f"FACT gemm-untuned: {first[0]['claim']}"),
         ("pitfall", f"DEAD_END triton-slower: {first[1]['claim']}"),
@@ -1186,11 +1396,11 @@ async def test_the_agent_s_ledger_facts_and_dead_ends_become_the_branch_s_learni
     with pytest.raises(SessionFinished):
         await asyncio.wait_for(running, 10)
 
-    revised, long = (await rig.blackboard.learnings(branch=BRANCH))[2:]
+    revised, long = (await rig.blackboard.snapshot()).learnings[2:]
     assert revised.learning.content == f"FACT gemm-untuned: {second[0]['claim']}"
     assert revised.learning.supersedes == learnt[0].entry_id
     assert long.learning.content.startswith("FACT long: xxx") and len(long.learning.content) == LEARNING_MAX_CHARS
-    assert len(await rig.blackboard.learnings(branch=BRANCH)) == 4
+    assert len((await rig.blackboard.snapshot()).learnings) == 4
 
 
 KEPT = "the decode GEMMs miss the tuned CSV"
@@ -1212,7 +1422,7 @@ async def test_ledger_findings_written_after_the_last_keep_are_learnt_when_the_b
     await asyncio.gather(running, return_exceptions=True)
     await rig.session.stop()
 
-    learnt = [record.learning.content for record in await rig.blackboard.learnings(branch=BRANCH)]
+    learnt = [record.learning.content for record in (await rig.blackboard.snapshot()).learnings]
     assert learnt == [f"FACT a: {KEPT}", f"DEAD_END b: {AFTER}"]
 
 
@@ -1245,7 +1455,7 @@ async def test_a_finding_learnt_as_the_agent_finished_is_not_learnt_again_when_t
         await asyncio.wait_for(running, 10)
     await rig.session.stop()
 
-    learnt = [record.learning.content for record in await rig.blackboard.learnings(branch=BRANCH)]
+    learnt = [record.learning.content for record in (await rig.blackboard.snapshot()).learnings]
     assert learnt == [f"FACT a: {KEPT}", f"DEAD_END b: {AFTER}"]
 
 
@@ -1398,19 +1608,6 @@ async def test_an_agent_in_component_mode_without_a_root_profile_gets_no_profile
     checkout = tmp_path / BRANCH / "session" / AGENT_DIR / "src"
     assert "profile" not in json.loads((checkout / "campaign.json").read_text())["component"]
     assert not (checkout / SNAPSHOTS["session"] / "op_shares.json").exists()
-
-
-async def test_an_agent_in_component_mode_with_no_explore_end_has_a_deadline_mb_s_stop_comes_before(
-    tmp_path: Path,
-) -> None:
-    now = time.time()
-    rig = await _rig(tmp_path, Component(keeps=(), tail=30.0), clock=lambda: now, start_seconds=0.2)
-
-    await rig.session.preflight()
-    await rig.session.stop()
-
-    config = json.loads((tmp_path / BRANCH / "session" / AGENT_DIR / "src" / "campaign.json").read_text())
-    assert config["component"]["deadline"] >= now + 30 * 24 * 3600.0
 
 
 async def test_the_latest_snapshot_is_imported_with_every_keep_it_is_chained_from_and_its_table(
@@ -1676,6 +1873,20 @@ async def test_an_agent_in_component_mode_stopped_by_mb_records_its_sigterm_exit
     assert (await rig.notices())[-1] == f"{NOTICE} the agent stopped: sigterm"
 
 
+async def test_killing_a_process_whose_group_is_gone_before_its_returncode_is_set_returns(tmp_path: Path) -> None:
+    gone = subprocess.Popen(["true"], start_new_session=True)
+    gone.wait()
+    waited: list[bool] = []
+
+    async def wait() -> int:
+        waited.append(True)
+        return 0
+
+    await LocalProcess(SimpleNamespace(pid=gone.pid, returncode=None, wait=wait), tmp_path / "log").kill()
+
+    assert waited == [True]
+
+
 async def test_a_stop_whose_kill_times_out_is_noted_and_the_lease_still_goes_back(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1843,7 +2054,7 @@ def test_another_account_of_the_group_resumes_a_branch_whose_files_a_first_leg_w
 
 def _spec_envs(rig: Rig) -> dict[str, str]:
     prompt = rig.sandbox.prompts[0]
-    return json.loads(prompt[prompt.index("{\n") : prompt.index("\n}\n") + 2])["envs"]
+    return json.loads(prompt[prompt.index("{\n") : prompt.index("\n}\n") + 2])["served_envs"]
 
 
 async def test_an_agent_opened_on_a_recipe_kb_champion_runs_with_its_tuned_rows_as_a_test_loads_them(

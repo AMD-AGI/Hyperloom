@@ -111,6 +111,11 @@ repos:
         language: system
         pass_filenames: false
         files: (SKILL\.md|/actions/[^/]+\.md|/prompts/.+|/references/.+\.md|^src/hyperloom/cli\.py)$
+      - id: check-optimizer-references
+        name: check references to the optimizer packages
+        entry: python scripts/check_optimizer_references.py
+        language: system
+        pass_filenames: false
 
   # --- Architecture contracts in .importlinter (mirrors lint.yml) ---
   - repo: local
@@ -122,14 +127,3 @@ repos:
         additional_dependencies: ["import-linter==2.15"]
         pass_filenames: false
         files: ^(src/.*\.py|\.importlinter)$
-
-  # Enable once the mypy backlog is manageable (config in pyproject.toml):
-  # - repo: local
-  #   hooks:
-  #     - id: mypy
-  #       name: mypy (src/hyperloom)
-  #       entry: mypy src/hyperloom
-  #       language: system
-  #       types: [python]
-  #       pass_filenames: false
-  #       require_serial: true

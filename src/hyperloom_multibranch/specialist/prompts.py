@@ -9,8 +9,8 @@ server built from its checkout or run under no profiler, how it
 declares a correctness fix with its repro case, and which gains the toolbox refuses as fake (main's ``FAKE_GAINS``
 catalog, so a new row reaches the role). The
 launch prompt opens, on a branch log longer than it shows, with a summary of what was tried, its results and the
-latest plan; then the repair a repair branch was opened for, the branch's direction (one the user wrote, or the
-session's) and the startup brief; then the branch, its head, K and the branch's latest memory, so a new session goes
+latest plan; then the repair a repair branch was opened for, the direction the user wrote for the
+branch and the startup brief; then the branch, its head, K and the branch's latest memory, so a new session goes
 on where the last one stopped, and what the integration head holds against the branch head. A
 session whose turn ended is woken by :func:`wake_message`, with what its inbox and the runtime's notices brought, or
 by :func:`nudge_message` when nothing came and it has nothing running, in the words of the evidence its server
@@ -26,39 +26,43 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, astuple, dataclass
+from dataclasses import asdict, astuple, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from hyperloom.common.outside_facts import UPSTREAM_PR_REPO_OF, kernel_knobs
+from hyperloom.common.outside_facts.component_layout import CHECKOUT_BASE, TREE_BASE
 from hyperloom.measure.compile import COMPONENT_LAYOUTS
 from hyperloom.measure.runner.native.recipes import NATIVE_BUILD_REFUSE
 from hyperloom.measure.runner.native.server_options import inventory_path, read_inventory
-from hyperloom.orchestrator.prompts.native_discovery import (
+from hyperloom.specialist_prompts.native_discovery import (
     DISCOVERY_TEXTS,
     OptionList,
     gpu_kernel_dirs,
     native_discovery,
 )
-from hyperloom.orchestrator.prompts.specialist_prompt_builder import BASH_KILL_SAFETY_PREAMBLE
+from hyperloom.specialist_prompts.prompt_rules import BASH_KILL_SAFETY_PREAMBLE
 from hyperloom_multibranch.contracts.branch_log import BranchLogType
 from hyperloom_multibranch.contracts.fork import RepairRequest
 from hyperloom_multibranch.contracts.blackboard.records import BranchLogRecord, InboxItem
 from hyperloom_multibranch.contracts.sources import NativeTree
+from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.rulegate.agentx import DECODE_SPEED_BELOW_ROOT, DECODE_SPEED_FLOOR_PCT, AgentXObjective
 from hyperloom_multibranch.rulegate.fix_case import CASE_SCRIPT
-from hyperloom_multibranch.specialist.directions import (
-    CHECKOUT_DIRECTIONS,
-    DIRECTIONS,
-    direction_name,
-    session_directions,
+from hyperloom_multibranch.rulegate.power import (
+    GPU_POWER_BUDGET_EXCEEDED,
+    GPU_POWER_MAX_W,
+    GPU_POWER_TOTAL_W,
+    POWER_BUDGET_EXCEEDED,
+    POWER_UNMEASURED,
+    PowerBudget,
 )
 from hyperloom_multibranch.specialist.following import REROOT
 from hyperloom_multibranch.specialist.judging import NOTICE
 from hyperloom_multibranch.specialist.runtime import SessionStart, restart_notice
 
 if TYPE_CHECKING:
-    from hyperloom.orchestrator.state.base_launch import ServerBase
+    from hyperloom.launch.session_base import ServerBase
 
 #: Branch-log entries a launch prompt shows; the specialist reads further back with blackboard_branch_log.
 RECENT_ENTRIES = 20
@@ -113,7 +117,7 @@ _NUDGE = """\
 Your turn ended with no test of yours running and nothing new for your branch. Nothing arrives on its own: a brief \
 comes only when the integration head moves, and no one hands your branch a new direction, so read blackboard_brief for \
 your head and act now. {act} If your \
-direction is done on this head, take another of the session's directions. If no candidate clears the bar, buy the \
+direction is done on this head, choose another. If no candidate clears the bar, buy the \
 number first: {measure} Turns that end with nothing to test stop your branch."""
 
 
@@ -157,7 +161,7 @@ Your last session ended idle ({reason}); your branch goes on in this same conver
 {integration}
 {arrived}
 Act on what changed. If nothing did, read blackboard_brief for your head and test the next source change in your \
-direction, or take another of the session's directions: sessions that end with nothing to test stop your branch."""
+direction, or choose another: sessions that end with nothing to test stop your branch."""
 _INTEGRATION_MOVED = "The integration head moved from {seen} to {now}; read blackboard_brief for what it took in."
 _INTEGRATION_STILL = "The integration head is still {now}."
 _IDLE_ARRIVED = "Since your last turn ended, this arrived for your branch:\n{items}"
@@ -196,8 +200,6 @@ _LAUNCH = (
     str(ENTRY_CHARS),
     str(SUMMARY_ENTRIES),
     str(SUMMARY_ENTRY_CHARS),
-    *DIRECTIONS,
-    *CHECKOUT_DIRECTIONS,
 )
 
 _ROLE = f"""\
@@ -325,7 +327,7 @@ measured not stackable on the new head is done. Keep your head instead while you
 commit of yours not merged yet, or while your head's recorded value is above the integration head's.
 
 Your launch prompt names your branch's direction, if it has one: work on it first. When the brief names a "Focus", \
-start from that operator, within your direction if you have one: the scheduler opened your branch on it. When the brief \
+start from that operator: the scheduler opened your branch on it. When the brief \
 lists earlier branches on it, start from where they ended rather than verify what they found again. \
 {{first_idea}} That every setting near your direction was tried never means your direction is done. Never \
 end a turn to wait for a brief: one comes only when the session moves, and a branch that keeps finding nothing to \
@@ -334,15 +336,12 @@ profile analysis already failed on its execution path, add a \
 one-time log line on the top operator's dispatch path, or break a flat result down, and write the hypothesis it \
 tests to your branch log with the cheapest test that would prove it wrong. Once it is done, with nothing promising left in it (a tuning pass \
 can be done within the hour), record that before you move on: one branch-log entry that starts with "EXHAUSTED " \
-and goes on with one JSON object with the keys direction (the name of the session's direction exactly as listed \
-below), head (your head commit), tried (the request ids of its \
+and goes on with one JSON object with the keys head (your head commit), tried (the request ids of its \
 tests, at least one: a direction you have not tested is not done), why (no_ceiling_above_bar, \
 all_tested_or_claimed, blocked_by_tool or needs_capability), detail (one sentence; for blocked_by_tool or \
 needs_capability, the path you tried: the file, the call and the error it gave, or the record is refused) and \
 reopen_if (what would make it worth trying again). It is kept for the record and for later sessions and does not stop your branch. A kernel \
-inside aiter or the framework is not blocked_by_tool: fork it into your worktree. Then take another of the \
-session's directions, preferring one no running branch covers: \
-{{directions}}.
+inside aiter or the framework is not blocked_by_tool: fork it into your worktree.
 
 What has found gains on ROCm before, in any direction:
 - server.log first: a backend that fell back (hipBLASLt, an eager or plain torch path, CUDA graphs off) or JIT \
@@ -488,13 +487,13 @@ name every change in its mechanism and give as target_share_pct the summed share
 #: its checkout, where an unset option and a model file are code paths every branch may test.
 _FIRST_IDEA_INSTALLED = (
     "When the first idea fails, profile and dig deeper in it rather than switching to settings. Settings are a small "
-    "space the settings branch sweeps; the larger ceilings are in source: a patch, a fused or tuned kernel, or a port "
+    "space; the larger ceilings are in source: a patch, a fused or tuned kernel, or a port "
     "of an aiter or framework PR, on the operators the profile ranks highest."
 )
 _FIRST_IDEA_CHECKOUT = (
     "When the first idea fails, break its result down from the timing lines and the source rather than leave the "
     "direction. On this server an option the launch does not set and a choice among the model files already there "
-    "are code paths, not a settings sweep left to another branch: any branch tests one its evidence points at."
+    "are code paths, not a settings sweep: any branch tests one its evidence points at."
 )
 _UNPROFILED = """
 This server runs under no profiler here: a profile test is refused, so submit none; wherever the steps above say \
@@ -548,6 +547,82 @@ _INFERENCEX_GRADING = _Grading(
 )
 
 
+#: What blocks a scriptable gain beside its image-quality gate when the session caps the latency (``--max-latency-ms``).
+_LATENCY_CAP = (
+    "; or a mean end-to-end latency over the session's cap of {cap:g} ms (latency_budget_exceeded), or none reported "
+    "(latency_unmeasured): either refuses a change, whatever it gains"
+)
+
+
+def _scriptable_grading(latency_budget_ms: float) -> _Grading:
+    """How a scriptable session is graded, ``latency_budget_ms`` its latency cap (0 for none); the main flow's
+    executors are imported here, not by the session's command."""
+
+    from hyperloom.rounds.accuracy_gate import SCRIPTABLE_QUALITY_LIMITS
+
+    limits = ", ".join(
+        f"{key.rsplit('_', 1)[0].upper()} {'at least' if key.endswith('_min') else 'at most'} {limit:g}"
+        for key, limit in SCRIPTABLE_QUALITY_LIMITS.items()
+    )
+    return _Grading(
+        bar="The session's script makes one image at a time and is graded on the images it makes per second. What it "
+        "makes is fixed: the model, the prompt and input image, the seed, the image size, the denoising steps, the "
+        "guidance, and the warmup calls and timed runs it measures over, as its variables and as its CLI's options "
+        "alike, and so is the BF16 precision of the weights; a change of any of them is refused. Your server arguments "
+        "are options of the xDiT CLI, given after the script's own. A gain must clear the session's bar, set from the "
+        "spread of the baseline measurements, and hold when it is measured again on another node;",
+        blocked_by="the image-quality gate: the last image the run makes must stay within xDiT's tolerance of the "
+        f"session's reference image, the one the baseline made ({limits})"
+        + (_LATENCY_CAP.format(cap=latency_budget_ms) if latency_budget_ms else ""),
+        trade_off="",
+    )
+
+
+#: How a session of the operator's own script (``--framework custom``) is graded: the script and what it reports are
+#: the operator's, so nothing here names a framework, a model or a quality metric of its own.
+_OPERATOR_SCRIPT_BAR = (
+    "The session runs the operator's own script once per test, with no arguments, on the test's own copy of the "
+    "operator's checkout, which your worktree holds as the component custom; it is graded on the output_throughput "
+    "its report gives, in the unit the report declares. Only Python changes to the checkout apply: a change to a "
+    "native source or a build file is refused, and so is a change of the variables the session pins for the script. "
+    "A gain must clear the session's bar, set from the spread of the baseline measurements, and hold when it is "
+    "measured again on another node;"
+)
+_OPERATOR_SCRIPT_GATE = "the script's own quality gate: the quality_gate its report gives must pass"
+
+
+def _operator_script_grading(latency_budget_ms: float) -> _Grading:
+    """How a session of the operator's own script is graded, ``latency_budget_ms`` its latency cap (0 for none)."""
+    cap = _LATENCY_CAP.format(cap=latency_budget_ms) if latency_budget_ms else ""
+    return _Grading(bar=_OPERATOR_SCRIPT_BAR, blocked_by=_OPERATOR_SCRIPT_GATE + cap, trade_off="")
+
+
+#: How the levers of a diffusion script are worked: a method and the evidence it asks for, never an option, a file or
+#: a constant, since which one pays is what the branch finds.
+_SCRIPTABLE_LEVERS = """
+Compilation: the denoising transformer runs every step of every image, so a step it runs eagerly pays for each \
+operator's launch. Measure torch.compile on it and the modes and options of xDiT's compile path, then read the run's \
+log for graph breaks and recompiles: a break inside a block leaves its eager region on every step, so fix its cause \
+with a source patch to xfuser rather than settle for a mode that hides it. Graph capture of the step, where xDiT \
+offers it, removes the launches the compiled graph still makes.
+Attention: at this image size the attention of each block holds a large share of a step. Read the attention kernels' \
+share of the run in the profile's trace digest (start_analysis trace), then measure the attention backends xDiT takes \
+for this model at full precision; a backend that computes attention at lower precision changes the image, and is \
+kept only when the image-quality gate passes it on its retest as well.
+Parallel split: the session's cards share each step by splitting its sequence (Ulysses and ring attention) or its \
+guidance branches, and every split adds all-to-all or all-gather traffic. Read the profile for the collectives' share \
+and whether they overlap with compute, then measure the splits the same cards allow, and the overlap of the \
+communication with the GEMMs, not one split alone: the best split moves with the image size and the model.
+GEMMs and fusion: the linear layers of the blocks (QKV, output projection, MLP, modulation) take most of the rest of \
+a step. Check in the profile which kernel each GEMM shape runs and whether a tuned table covers it, then fuse the \
+elementwise work around the GEMMs and the attention (norms, modulation, activation, RoPE) with a source patch or a \
+kernel, starting from the operators the profile ranks highest.
+Work around the steps: the text encoder, the scheduler's update and the VAE decode run once per image but count in \
+its time, and host work between kernel launches leaves the GPU idle. Read the profile for idle gaps and for the share \
+of the encoder and the VAE, put one-time timing log lines around the script's stages in a test, and remove or overlap \
+the largest with an option xDiT already has for it, else a source change."""
+
+
 def _agentx_grading(objective: AgentXObjective) -> _Grading:
     guards = objective.guards
     held = " and ".join(f"{guard.name} ({guard.metric})" for guard in guards)
@@ -572,6 +647,32 @@ def _agentx_grading(objective: AgentXObjective) -> _Grading:
     )
 
 
+#: What a session's power budget adds to the role: to the bar, the ceilings its tests are held to and where a test's
+#: power is read, and, to what blocks a gain, the three ways a test breaks the budget.
+_POWER_BAR = (
+    " its test must also keep the session's power budget, {ceilings}, as their mean power over its measured rounds"
+    f" ({GPU_POWER_TOTAL_W} and {GPU_POWER_MAX_W} among each round's metrics in test_result), and a test that reports"
+    " no such power does not keep it;"
+)
+_POWER_BLOCKED = (
+    f", or the session's power budget: its serving GPUs together over it ({POWER_BUDGET_EXCEEDED}), one of them over"
+    f" its own ceiling ({GPU_POWER_BUDGET_EXCEEDED}), or their power not measured ({POWER_UNMEASURED})"
+)
+
+
+def _held_to(grading: _Grading, budget: PowerBudget) -> _Grading:
+    """``grading`` with what the session's power ``budget`` adds to it; as it is when the budget sets no ceiling."""
+    ceilings = []
+    if budget.total_w is not None:
+        ceilings.append(f"at most {budget.total_w:g} W for its serving GPUs together")
+    if budget.per_gpu_w is not None:
+        ceilings.append(f"at most {budget.per_gpu_w:g} W for each of them")
+    if not ceilings:
+        return grading
+    bar = grading.bar + _POWER_BAR.format(ceilings=" and ".join(ceilings))
+    return replace(grading, bar=bar, blocked_by=grading.blocked_by + _POWER_BLOCKED)
+
+
 #: What an AgentX session's wait_test adds to the role: its replies tell the branch's free slots.
 _AGENTX_WAIT_SLOTS = (
     " Every wait_test reply gives your K (branch_k), the slots of it your running tests leave free "
@@ -583,31 +684,49 @@ _AGENTX_WAIT_SLOTS = (
 
 @dataclass(frozen=True)
 class RoleWorkload:
-    """What a session optimizes, as its specialists' role tells it: the workload in words, and the objective of an
-    AgentX session (none: an InferenceX one)."""
+    """What a session optimizes, as its specialists' role tells it: the workload in words, its kind, the objective
+    an AgentX session is graded on (given for an AgentX session alone), a scriptable session's latency cap in ms
+    (0 for none), whether its script is the operator's own (``--framework custom``) rather than one a framework
+    ships, whose grading and levers name that framework's, and the power budget its tests are held to."""
 
     named: str
-    agentx: AgentXObjective | None = None
+    kind: WorkloadKind = WorkloadKind.INFERENCEX
+    objective: AgentXObjective | None = None
+    latency_budget_ms: float = 0.0
+    operator_script: bool = False
+    power_budget: PowerBudget = PowerBudget()
 
     @property
     def grading(self) -> _Grading:
-        return _INFERENCEX_GRADING if self.agentx is None else _agentx_grading(self.agentx)
+        if self.operator_script:
+            return _operator_script_grading(self.latency_budget_ms)
+        if self.kind is WorkloadKind.SCRIPTABLE:
+            return _scriptable_grading(self.latency_budget_ms)
+        if self.kind is WorkloadKind.AGENTX:
+            assert self.objective is not None, "an AgentX session is graded on its objective"
+            return _agentx_grading(self.objective)
+        return _INFERENCEX_GRADING
 
     @property
     def wait_slots(self) -> str:
-        return "" if self.agentx is None else _AGENTX_WAIT_SLOTS
+        return _AGENTX_WAIT_SLOTS if self.kind is WorkloadKind.AGENTX else ""
+
+    @property
+    def levers(self) -> str:
+        return _SCRIPTABLE_LEVERS if self.kind is WorkloadKind.SCRIPTABLE and not self.operator_script else ""
 
 
 @dataclass(frozen=True)
 class RoleServer:
     """What a role is told of the server a session's tests run: ``base`` the server half of the session's frozen base
-    launch, which every recipe changes (none: not shown), ``checkouts`` the components its worktrees hold as the
-    checkout each is built from, whose session deals the directions of such a server, ``test_outputs`` the directory a
-    test result's ``output_dir`` is relative to, which a role with ``checkouts`` names, ``profiled`` whether the
-    server runs under a profiler: one that does not is told that its profile steps read the step budget instead."""
+    launch, which every recipe changes (none: not shown), ``components`` the framework components its worktrees hold
+    (each one built from its checkout, or laid out from the operator's own checkout, has a section of its own),
+    ``test_outputs`` the directory a test result's ``output_dir`` is relative to, which a role with a component built
+    from its checkout names, ``profiled`` whether the server runs under a profiler: one that does not is told that its
+    profile steps read the step budget instead."""
 
     base: ServerBase | None = None
-    checkouts: Sequence[str] = ()
+    components: Sequence[str] = ()
     test_outputs: Path | None = None
     profiled: bool = True
 
@@ -624,33 +743,44 @@ def role_prompt(
     ``references`` the reference material the session was given, each source's name and the directory it was copied
     to, ``server`` what it is told of the server its tests run, ``dev_leases`` how many dev sandboxes the session
     lends at once (none: the specialist has no GPU), and ``native`` the native trees its worktrees hold, by component
-    (none: native code is not built); a role with ``checkouts`` hands over the file the session wrote the options of
-    its server to in ``test_outputs``, when it wrote one, with the review it asks for.
+    (none: native code is not built); a role with a component built from its checkout hands over the file the session
+    wrote the options of its server to in ``test_outputs``, when it wrote one, with the review it asks for.
 
     Raises:
-        ValueError: ``workload`` names nothing, or ``checkouts`` come without ``test_outputs``.
+        ValueError: ``workload`` names nothing, or a component built from its checkout comes without ``test_outputs``.
     """
     named = " ".join(workload.named.split())
     if not named:
         raise ValueError("a specialist's role names the workload its session optimizes")
     gpu_rule = _DEV_SANDBOX if dev_leases > 0 else _NO_GPU
+    checkouts = _laid_over(server.components, CHECKOUT_BASE)
     role = _ROLE.format(
         workload=named,
         fake_gains=_fake_gains(),
-        directions=_direction_names(session_directions(server.checkouts)),
-        first_idea=_FIRST_IDEA_CHECKOUT if server.checkouts else _FIRST_IDEA_INSTALLED,
+        first_idea=_FIRST_IDEA_CHECKOUT if checkouts else _FIRST_IDEA_INSTALLED,
         gpu_rule=gpu_rule,
-        **asdict(workload.grading),
+        **asdict(_held_to(workload.grading, workload.power_budget)),
         wait_slots=workload.wait_slots,
     )
     sections = (
         _native(native or {}),
-        _checkouts(server.checkouts, server.test_outputs),
+        _checkouts(checkouts, server.test_outputs),
+        "".join(_TREE.format(component=component) for component in _laid_over(server.components, TREE_BASE)),
+        workload.levers,
         "" if server.profiled else _UNPROFILED,
         _references(references or {}),
         _base(server.base),
     )
     return role + "".join(sections)
+
+
+def _laid_over(components: Sequence[str], base: str) -> tuple[str, ...]:
+    """Those of ``components`` whose source lies over ``base``."""
+    return tuple(name for name in components if COMPONENT_LAYOUTS[name].spec.source_base == base)
+
+
+_TREE = """
+{component}'s source: your worktree's root holds the operator's own checkout of the framework, at the commit the session took its snapshot of, as the component named {component}: every file there outside another component's tree is {component}'s, so pass component "{component}" to worktree_check and worktree_patch. Each test runs a copy of that snapshot with your change laid over it, and no build of the checkout exists, so only Python takes effect: a change to a compiled file, a C, C++, CUDA, HIP or Cython source or a build definition is refused."""
 
 
 _NATIVE = """
@@ -681,10 +811,22 @@ this session expects of you, not only server settings{kernels}.{knobs}{upstream}
 _CHECKOUT_KERNELS = ": {component}'s GPU kernels are in {dirs}"
 _CHECKOUT_KNOBS = """ When start_analysis lists knob_tune, it sweeps a compile-time launch parameter of those kernels \
 over builds of the commit, and analysis_result with its job id returns the patch forcing the values that won (a \
-request that names no knob is refused with the knobs it takes): commit it on your branch and test it."""
+request that names no knob is refused with the knobs it takes): commit it on your branch and test it. Aim it at the \
+kernels that hold the most time of a step: the time its default build gives a weight type and column count at one \
+weight shape of your model, divided by the copies a case multiplies and multiplied by the weights of that type and \
+shape the step's passes of that column count read, is that kernel's time per step. Measure the alternatives of a \
+launch parameter with it before you write them as a source change."""
 _CHECKOUT_UPSTREAM = """ When start_analysis lists upstream_pr_search, search {component}'s pull requests with it \
 (repo_url https://github.com/{repo}) before you write a change: a PR that already does it is the change to start \
-from, and the search shows you its number and title, not its diff."""
+from, and the search shows you its number and title, not its diff. \
+Search once for each large line of your step budget, in the words of the mechanism (the operation, the model \
+feature, the backend), and for a kernel change also in the words this session's evidence uses for the GPU backend the \
+server runs and for this card's architecture (the server's log, the per-architecture branches of the kernels). When a \
+result says its list is cut, search again with fewer, more specific words. Judge a pull request by its diff, not its \
+title, which can name another architecture than the code gates. For each hit whose change is on a path this launch \
+runs, check that your worktree lacks the change, write it as a source change with any setting that enables it, and \
+test it. Record each pull request's verdict with blackboard_learn (already in the checkout, ported, or not on this \
+launch's path) so no branch reads it twice."""
 _CHECKOUT_CARRIED = """the result of every finished test of your branch carries them as timing_lines (test_result, \
 wait_test), each led by its log's path, and so does the result of every baseline test of the session, which measured \
 the session's root and which any branch reads (blackboard_search for baseline lists each as "test <request id> on \
@@ -915,7 +1057,6 @@ def prompt_versions() -> dict[str, str]:
     role = _ROLE.format(
         workload="{workload}",
         fake_gains=_fake_gains(),
-        directions=_direction_names(DIRECTIONS),
         first_idea=_FIRST_IDEA_INSTALLED,
         gpu_rule=_NO_GPU,
         **asdict(_INFERENCEX_GRADING),
@@ -925,17 +1066,15 @@ def prompt_versions() -> dict[str, str]:
     agentx = (*agentx, _AGENTX_WAIT_SLOTS)
     checkout = (_CHECKOUT, _CHECKOUT_KERNELS, _CHECKOUT_KNOBS, _CHECKOUT_UPSTREAM, _CHECKOUT_REVIEW)
     checkout = (*checkout, _FIRST_IDEA_CHECKOUT, _UNPROFILED)
-    discovery = (_CHECKOUT_CARRIED, _CHECKOUT_LOGS, *DISCOVERY_TEXTS, _direction_names(CHECKOUT_DIRECTIONS))
+    discovery = (_CHECKOUT_CARRIED, _CHECKOUT_LOGS, *DISCOVERY_TEXTS)
     settings = (_DEV_SANDBOX, _NATIVE, *checkout, *discovery, _REFERENCES, _BASE, *_HOLDS.values(), *agentx)
+    settings += (*astuple(_scriptable_grading(0.0)), _LATENCY_CAP, _SCRIPTABLE_LEVERS, _POWER_BAR, _POWER_BLOCKED)
+    settings += astuple(_operator_script_grading(0.0))
     texts = {
         "specialist_role": "\n".join((role, *settings)),
         "specialist_launch": "\n".join((*_LAUNCH, _LEASE_WAKE, _WAIT_WAKE)),
     }
     return {name: hashlib.sha256(text.encode()).hexdigest()[:VERSION_HEX] for name, text in texts.items()}
-
-
-def _direction_names(directions: Sequence[str]) -> str:
-    return "; ".join(direction_name(direction) for direction in directions)
 
 
 def _fake_gains() -> str:

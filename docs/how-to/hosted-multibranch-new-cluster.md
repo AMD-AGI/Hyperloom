@@ -31,11 +31,12 @@ These are set in the app container's environment.
 | `USER_DATA_PATH` | yes | Absolute, writable directory. Session directories are created below `<model basename>/` here; put it on persistent storage so a restarted run finds its session again. When the legs of a run may be different host accounts of one group, make it, and the `HYPERLOOM_STATE_DIR` the host gives the run, a directory of that group with the setgid bit (`chmod 2775`): what a leg makes below them then takes the group, and the next leg's account can write there; the entry warns, naming each, when one is not setgid, and refuses one this account cannot write. Below a directory that other accounts can write (that group's, `/tmp`), what a leg writes there never goes through a link, since any account of the group could have put one there: give these two paths, and everything below them, without links in such a directory. |
 | `HYPERLOOM_USER_DATA_PATH` | no | A shared data root that replaces `USER_DATA_PATH` for the run, for a host that reserves `USER_DATA_PATH` to itself and points it at the submitting user's directory. The host bootstrap exports it as `USER_DATA_PATH` before its checks, so everything said about `USER_DATA_PATH` here applies to it: sessions go to `<root>/<model basename>/MB-<time>-<id>`, every account of the run must be able to write it, make it `chmod 2775` for the deployment's group, and the dev template must mount its storage at the same path. A restarted run finds its session through `session.json` in the state directory, so changing it moves only new sessions. |
 | `HYPERLOOM_RUNNER_CACHE` | yes, for the hosted multi-branch entry | Absolute, writable directory on shared storage that the measurement sandboxes also mount. The hosted multi-branch entry builds the runner cache entry of the commit it runs here (`<cache>/<commit>/`) before the first test. When the legs of a run may be different host accounts of one group, make it a directory of that group with the setgid bit (`chmod 2775`): every builder then takes the `.<commit>.flock` lock (mode `0664`). An entry is built in a new temporary directory of the builder's own (`$TMPDIR`, which needs room for one entry and its build environment), never in this directory, and copied in writable by its builder alone; a `.<commit>.tmp-*` directory that a builder killed while copying leaves is removed only by a later builder of the same account, and others build beside it. This is the path *on the app host*; the sandboxes may mount the same storage elsewhere (see the template's `HYPERLOOM_RUNNER_CACHE` below). |
+| `HYPERLOOM_SANDBOX_METADATA` | no | Metadata added to every sandbox create of the run, test and `dev` sandboxes alike, as a JSON object of strings, for a sandbox service that routes a create by a metadata pair: for example `{"agent-sandbox.io/workspace": "my-gpu-workspace"}` for a session started by hand on an API key that must name its workspace. Leave it unset for a run on a Claw grant: the grant's key names its own workspace and the service ignores that key for it. Keys Hyperloom writes are refused at start-up; see [Hosted run inputs](../reference/environment-variables/env-vars-hosted-inputs.md). |
 | `HYPERLOOM_RUNNER_WHEEL_TARGET` | yes, for the hosted multi-branch entry | The measurement image's interpreter and platform, for example `cp310-manylinux_2_28_x86_64`, or `cp314-manylinux_2_28_x86_64` for the Python 3.14 `rocm/vllm` images. The hosted multi-branch entry reads it and builds the runner cache's wheels for it, not for the app container, from the lock of that Python: `requirements/runner-cp314.lock` for `cp314`, `requirements/runner.lock` for the others. An entry holds the wheels of one Python, so deployments whose images run different Pythons need different `HYPERLOOM_RUNNER_CACHE` directories; a sandbox whose interpreter is not the entry's fails its start with `runner_start_failed`. A build by hand passes the tag as `--wheel-target` (see the example at the end). |
 | `HYPERLOOM_RUNNER_GPU_CARD` | yes, when the tests run in the grant's sandboxes | Path, on the app host, to a recording of `amd-smi static --json` taken on a node the measurement sandboxes run on: run `amd-smi static --json > runner-gpu-card.json` there once, inside a sandbox or on the node itself, and put the file anywhere the app host reads, for example beside the runner cache on shared storage. The app container holds none of the runners' cards, so the session takes its card from this file: the base launch is chosen for the card's arch, the vendor peaks the roofline uses come from its compute units, clock and bandwidth, and every measurement sheet carries it. Every card it describes must be one kind (arch, compute units, memory, top engine clock). When the variable is unset, the file is missing or unreadable, or it describes no card or more than one kind, the session does not start and the error names the variable. A runner whose own cards are another kind than the file's fails every test at preflight (`preflight_mismatch`, `GPU 0 is <its card>, not <the file's card>`), so record the file again when the grant moves to other cards. A run measured on the app container's own cards (below) reads those and ignores this variable. |
 | `HYPERLOOM_SOURCE_REPO` | yes | Where the run's Hyperloom source is fetched from: `OWNER/NAME` on GitHub, any git URL, or a local path (for example a mirror on shared storage when the app host has no GitHub egress). |
 | `HYPERLOOM_SOURCE_SHA` | yes | The full 40-hex commit the run executes. |
-| `HYPERLOOM_RSI_ARCHIVE` | yes, for the hosted multi-branch entry | Writable directory where sessions archive their search trees for later sessions to learn from. Point every session of a deployment at the same directory to share what they learn; a private directory keeps a session's tree out of the shared archive. There is no default. When the sessions may be different host accounts of one group, make it a directory of that group with the setgid bit (`chmod 2775`). |
+| `HYPERLOOM_RSI_ARCHIVE` | yes, for the hosted multi-branch entry | Writable directory where sessions archive their search trees for later sessions to learn from. Point every session of a deployment at the same directory to share what they learn; a private directory keeps a session's tree out of the shared archive. There is no default: the workspace's own archive a session on a host's own cards takes when this is unset does not apply to a hosted session. When the sessions may be different host accounts of one group, make it a directory of that group with the setgid bit (`chmod 2775`). |
 | `HYPERLOOM_JIT_STORE` | no | Absolute directory of the shared compiled-code cache, on the app host's own disk (for example a `0700` directory below its temporary directory). Where tests run in the grant's measurement sandboxes, no sandbox reads or mounts it: before a test's server starts, its runner asks the app for the cache keys it needs (`/out/jit-want.json`), and the app proves the stored snapshots and writes one tar per kind into the sandbox (`/in/jit-cache/`), in parts of at most 30 MiB (the sandbox file API refuses a single write over 32 MB), each kind on its own so that one that fails does not stop the others, where the runner checks every file again before it is used. After a test that succeeded has its signed result verified, the app publishes into the store what that test compiled, so the store grows from hosted tests: under the kind's shared key, or, for a test that carries patched code the kind's key does not cover, under a key of that test's own patch tree, which the runner asks for before the shared key and which only a test carrying the same patched files reads (a test carrying a directory attachment publishes nothing). A candidate that patches aiter's `csrc` or `hsa` is measured with a JIT directory of its own when the app offered the cache, even when it had nothing to serve for that key, unless the sheet keeps the aiter cache from being used (it sets `AITER_JIT_DIR` itself, say), which is refused; a runner that was not offered the cache (a session without a store) refuses it as `preflight_mismatch`, because the image's prebuilt modules would be what runs. Unset, no store is made or pruned for those sessions. Each session says in the app's log which it does, once, as it starts: `jit cache: serving runners from <store>` at INFO when it serves a store, `jit cache: off (HYPERLOOM_JIT_STORE not set)` at INFO when none is named, or the warning below when the store is refused; and every test's `sent` line in the session's `hosted/measurements.jsonl` records whether its runner was offered the cache (`jit_offered`; `null` when a resend after the app restarted offered none and the earlier send may have), so a runner that was served nothing can be told apart from one that was never offered it. **With `placement.measurement: local`** (see "One node" below) the session uses the store as `hyperloom-multibranch run` does: its runners, in the app container, read it, the app publishes into it what each accepted test compiled, and it is checked and pruned as a session starts. Unset, the store is `hyperloom-jit-store-<uid>` below the app container's temporary directory, with the same fixed bounds. **Do not put the store on storage any sandbox can write** (such as the shared tree the `dev` and `measurement` templates mount): code a candidate runs there, as root, could put snapshots into it that later tests load, and no check on the app can tell them apart. The cache lives as long as the app's disk does; the first tests of a session on a new app host build cold. As a session starts it prunes keys no test has used for 14 days, or the least recently used ones while what the live keys list comes to more than 200 GiB; a pruned key's files are removed two days later, so a running test never loses what it is reading. The bound is on the live keys only: pruned keys and blobs no key lists wait out their two days uncounted, so the directory can hold more than 200 GiB meanwhile. A prune takes at most 60 s of a session's start: it first removes pruned keys past their two days, and where it stopped is kept in the store (`prune-cursor.json`), so later starts go on from there and cover the whole store. The size bound needs every key read within one start; a store whose keys take longer than 60 s to read is never bounded by size, and each such start logs a warning saying so. These bounds (14 days unused, 200 GiB of live keys, two days before removal, 60 s per start) are fixed, not set by the deployment: put the store, or with `placement.measurement: local` and the variable unset the temporary directory, on a disk with room for more than 200 GiB. It must be a directory of the account the app runs as that only it can write (made `0700` when missing), with no directory above it that another account can change unless it is sticky. A store the app refuses, or cannot make or check, is not used: the session logs one warning naming the store and why, and the run goes on without it. Where tests run in the grant's sandboxes, a session whose store is refused offers its runners no cache, serves and publishes nothing, and every test builds cold (a candidate that patches aiter's `csrc` or `hsa` is refused by its runner); with `placement.measurement: local` its runners are told no cache, nothing is published, every test builds cold, and candidates that patch aiter's `csrc` or `hsa` are refused for the whole session. |
 | `INFERENCE_SUITE_TOOL_CACHE` | no | The tool cache `install.sh` staged the pinned InferenceX client in. Default `inference-suite-tools` under the dependency cache. Without a staging there that verifies, the session refuses to start, naming `python -m inference_suite stage --tool-cache <dir>`. |
 | `HYPERLOOM_HOST_LAYER` | yes, unless `HYPERLOOM_SPECIALIST_USER` names an account the app can run agents as | The hosting layer's directory. A hosted run launches an agent under bubblewrap only with the layer's `bin/bwrap`, never one on `PATH` (the framework image may carry its own). Where the container's root mount is unbindable (apptainer), bubblewrap runs only under the layer's `bin/unshare`, never one on `PATH`; the layer image does not build it, so a deployment there adds a static util-linux `unshare` whose `--help` lists `--user`, `--map-current-user`, `--mount` and `--propagation` (2.37.2 does) to the layer directory. |
@@ -82,8 +83,7 @@ that same path.
 
 Every test runs in a measurement sandbox of its own, closed when the test ends, and the session runs as many tests at
 once as the grant fits at the session's TP: `min(max_gpus // tp, max_sandboxes)`. On a cluster that queues sandboxes,
-each test's sandbox therefore queues for a node. `multibranch.make_before_break` in a campaign spec is accepted and
-ignored, with a warning in the log.
+each test's sandbox therefore queues for a node.
 
 ### AgentX window and boot budget
 
@@ -105,11 +105,80 @@ The `multibranch` block of the campaign spec carries the options of `run` that s
   the session is graded on.
 - `boot_budget_sec` (`--boot-budget-sec`), a positive whole number of seconds, at most 21600: how long, at least, the
   server of a test may take to be ready; see [Boot budget](run-multibranch.md#options-of-run).
+- `xdit_model_name` (`--xdit-model-name`), the model's Hugging Face id: required with `multibranch.workload:
+  scriptable` (an xDiT session) and refused with any other.
 
 The two AgentX fields are taken with `multibranch.workload: agentx` only; with another workload, or a value of the
 wrong type, the run ends for good (exit code 2), naming the field. A `boot_budget_sec` only raises the limits the
 session sets, and the server's own start timeout follows it: a round sets that timeout to the budget plus 3600 s when
 that is above its usual 10800 s.
+
+### Declared GPU settings
+
+The `multibranch` block also carries what the session's cards and their node run at, as the options of `run` do (see
+[Declared GPU settings](run-multibranch.md#declared-gpu-settings)). Nothing sets them: every test is held to them.
+
+```json
+"multibranch": {
+  "workload": "inferencex",
+  "gpu_power_cap_w": 1400,
+  "gpu_perf_level": "auto",
+  "gpu_sclk_max_mhz": 2400,
+  "node_power_management": "disabled",
+  "compute_partition_mode": "SPX"
+}
+```
+
+- `gpu_power_cap_w` (`--gpu-power-cap-w`) and `node_power_limit_w` (`--node-power-limit-w`), positive numbers of
+  watts, and `gpu_sclk_max_mhz` (`--gpu-sclk-max-mhz`), a positive whole number of MHz.
+- `gpu_perf_level` (`--gpu-perf-level`), `node_power_management` (`--node-power-management`) and
+  `compute_partition_mode` (`--compute-partition-mode`), strings, each one of the values its option takes.
+- `allow_shared_npm_node` (`--allow-shared-npm-node`), `true` or `false`.
+
+A field of the wrong type, or a value its option refuses, ends the run for good (exit code 2), naming the field or
+the option. The app container holds none of the runners' cards, so nothing is checked when the run starts: the
+runner of each test holds the cards of its own sandbox to the declaration before it measures. For that the
+`measurement` template's image needs `amd-smi`, and the sandbox the visible-device mask (`ROCR_VISIBLE_DEVICES`) of
+the cards it was given; a runner with no mask is held to every card `amd-smi` lists in its sandbox. A test whose
+cards differ, or whose runner cannot read a declared setting, fails with `preflight_mismatch`, its node is reported
+and the next attempt avoids it. A run measured on the app container's own cards (`placement.measurement: local`)
+also checks them before the session starts, as `run` does, and ends for good (exit code 1) where they differ.
+
+Two refusals hold for a spec that declares nothing, and every test they apply to fails the same way. Cards divided
+into compute partitions (DPX, QPX, CPX) need `compute_partition_mode`. And on a node whose Node Power Management
+`amd-smi` reports enabled, a test whose visible-device mask leaves out any of the cards `amd-smi` lists needs
+`allow_shared_npm_node: true`: with one sandbox per test of the session's TP, that is every test on such a node
+unless the TP takes all of its cards.
+
+### Power budget
+
+The `multibranch` block carries the session's power budget too, as the options of `run` do (see
+[Power budget](run-multibranch.md#power-budget)): ceilings on the mean power a test's serving cards draw over its
+measured rounds.
+
+```json
+"multibranch": {
+  "workload": "inferencex",
+  "max_power_w": 2800,
+  "max_per_gpu_power_w": 750
+}
+```
+
+- `max_power_w` (`--max-power-w`), a positive number of watts: the ceiling on the serving cards' sum.
+- `max_per_gpu_power_w` (`--max-per-gpu-power-w`), a positive number of watts: the ceiling on each serving card. One
+  number, not one per card.
+
+Either may be given without the other. A field that is not a number, a value that is not positive, or either field
+with `multibranch.workload: scriptable` ends the run for good (exit code 2), naming the field or the option. The app
+container holds none of the runners' cards, so nothing is checked when the run starts. Each round's power is
+sampled where the round runs, in its test's sandbox: the `measurement` template's image needs `amd-smi` on its
+`PATH`, and `HYPERLOOM_GPU_POWER_SAMPLING` must not be turned off there. Where the sandboxes cannot sample GPU power,
+or a root test's recording is not valid, the root tests report no power and the session ends in PRELUDE
+(`stop_reason` `prelude_baseline_failed`), naming the test. On a new cluster, read a test's round report before
+setting a budget: `power_valid` in the `power` section of its `report.json` is 1 when the round's power can be
+trusted, and `reasons` says why when it is not. A run measured on the app container's own cards
+(`placement.measurement: local`) also checks that this container can sample before the session starts, as `run`
+does, and ends for good (exit code 1) where it cannot.
 
 ### Starting the runner from the cache
 
@@ -182,7 +251,7 @@ template and starts whether or not the host gives it a `dev` key. A session that
 instead of being restarted. The session runs only processes in a `dev` sandbox: their
 files stay in the session directory, so the template must mount the storage `USER_DATA_PATH` is on at the same path, read
 and write, and the model at the path the campaign spec names. The sandbox's commands run as root and are given the app
-host's LLM gateway variables (`ANTHROPIC_*`, `OPENAI_*`) and its CA bundle variables (`SSL_CERT_FILE` and the like), whose
+host's LLM gateway variables (`ANTHROPIC_*`, `OPENAI_*`, Bedrock's AWS variables) and its CA bundle variables (`SSL_CERT_FILE` and the like), whose
 paths must exist in the sandbox too. The gateway variables include its credentials, which any command in the sandbox can
 read, so give the app host a gateway key that agents' commands may see. A lease lives as long as its holder needs it,
 bounded by the grant's `max_runtime_sec`.
@@ -216,9 +285,9 @@ run in the app container, so the run needs no measurement or `dev` template, no 
   holder's namespaces, which bubblewrap cannot do under the `unshare --user` tier (an app that is not root on a node
   whose root mount is unbindable): there the run is refused at start even though the specialists are confined
   (`a launch cannot join another sandbox's namespaces here: ...`); measure such a deployment in the grant's sandboxes.
-- Without a visible-device mask, the cards are as many as `rocm-smi` shows, and a container that holds fewer render
-  nodes (`/dev/dri/renderD*`) than that is refused, naming both counts: set `ROCR_VISIBLE_DEVICES` to the cards it was
-  given.
+- Without a visible-device mask, the cards are the GPUs the kernel lists to this container (the nodes of
+  `/sys/class/kfd/kfd/topology` it can read), numbered from 0 as the ROCm runtime numbers them: a container given some
+  of a node's cards uses those alone.
 - The session's card is read on this container (`amd-smi`, else `rocm-smi`, else torch), not from
   `HYPERLOOM_RUNNER_GPU_CARD`: the cards it uses must be one kind, or the run does not start.
 
@@ -280,8 +349,8 @@ files alone, and patches its aiperf to export `error_osl` (a client the patch do
     .staging-<staging key>-<uuid>/                         a build in progress; no reader looks inside
 ```
 
-The staging key is the sha256 of the InferenceX pin, the interpreter build, the client lock and the client's patch, so a
-change to any of them publishes a new directory beside the old one. Builders share the directory without a lock: each builds in its own
+The staging key is the sha256 of the InferenceX pin, the InferenceX files staged and required, the interpreter build, the
+client lock and the client's patch, so a change to any of them publishes a new directory beside the old one. Builders share the directory without a lock: each builds in its own
 `.staging-*` directory, syncs it and renames it to the key. A builder that loses the rename removes its own directory
 and uses the winner once the winner's normalised manifest (each package's name, version and wheel sha256, the
 interpreter and the InferenceX pin) is the one it built; one that differs is refused, naming the packages. A

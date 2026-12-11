@@ -9,15 +9,15 @@ import json
 
 import pytest
 
-from hyperloom.inference_optimizer import framework_registry as fr
-from hyperloom.inference_optimizer.roofline_ceiling import RooflineBreakdown
+from hyperloom.frameworks import framework_registry as fr
+from hyperloom.roofline.roofline_ceiling import RooflineBreakdown
 from hyperloom.measure.tests.run_dirs import write_scriptable_run_dir
-from hyperloom.orchestrator.actions.executors import _accuracy_gate as ag
-from hyperloom.orchestrator.actions.executors import benchmark_result as br
-from hyperloom.orchestrator.actions.executors.grid import _grid_runner as gr
+from hyperloom.rounds import accuracy_gate as ag
+from hyperloom.rounds import benchmark_result as br
+from hyperloom.rounds.grid import grid_runner as gr
 from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import ServingStack
 from hyperloom.orchestrator.actions.executors.grid import _grid_variant_filter as vf
-from hyperloom.orchestrator.actions.executors.grid import _grid_base as ex
+from hyperloom.rounds.grid import grid_base as ex
 
 
 class TestFrameworkRegistry:
@@ -135,22 +135,22 @@ class TestQualityGate:
     def test_quality_gate_passed_skipped_reference_established(self, monkeypatch):
         # The baseline establishing the reference (skipped) must pass even when required and a reference is
         # configured.
-        monkeypatch.setenv("XDIT_QUALITY_REF", "/tmp/ref.png")
+        monkeypatch.setenv("HYPERLOOM_QUALITY_REF", "/tmp/ref.png")
         gate = {"passed": True, "skipped": True, "reason": "reference_established"}
         assert ag.quality_gate_passed(gate, require=True) is True
 
     def test_quality_gate_passed_skipped_fails_closed_when_ref_configured(self, monkeypatch):
         # A variant that SKIPPED the gate while a reference was configured did not actually compare -> fail closed
         # (scriptable require=True).
-        monkeypatch.setenv("XDIT_QUALITY_REF", "/tmp/ref.png")
+        monkeypatch.setenv("HYPERLOOM_QUALITY_REF", "/tmp/ref.png")
         for reason in ("no_reference_or_image", "reference_missing", "image_libs_unavailable"):
             gate = {"passed": True, "skipped": True, "reason": reason}
             assert ag.quality_gate_passed(gate, require=True) is False, reason
 
     def test_quality_gate_passed_skipped_fails_closed_regardless_of_env(self, monkeypatch):
         # A comparison is always expected, so a non-established skip is unverifiable and fails closed even when the
-        # process env carries no XDIT_QUALITY_REF.
-        monkeypatch.delenv("XDIT_QUALITY_REF", raising=False)
+        # process env carries no HYPERLOOM_QUALITY_REF.
+        monkeypatch.delenv("HYPERLOOM_QUALITY_REF", raising=False)
         gate = {"passed": True, "skipped": True, "reason": "no_reference_or_image"}
         assert ag.quality_gate_passed(gate, require=True) is False
         # Serving (require=False) never fails closed on a skip.
@@ -247,7 +247,7 @@ class TestExploreGrid:
             ("xdit_no_compile", {"XDIT_USE_TORCH_COMPILE": "0"}),
             ("xdit_attn_aiter", {"XDIT_ATTENTION_BACKEND": "aiter"}),
         ]
-        grid = ex._default_grid_for_framework(framework, model_class=model_class, **hints)
+        grid = ex.default_grid_for_framework(framework, model_class=model_class, **hints)
         assert [(v.name, v.extra_envs) for v in grid] == expected
         for v in grid:
             assert v.extra_server_args == ""
@@ -258,7 +258,7 @@ class TestExploreGrid:
 
     @pytest.mark.parametrize("framework", ["sglang", "vllm", "custom", "unknown", ""])
     def test_other_frameworks_have_no_default_grid(self, framework):
-        assert ex._default_grid_for_framework(framework, model_class="moe_mla", conc=32) == []
+        assert ex.default_grid_for_framework(framework, model_class="moe_mla", conc=32) == []
 
     @pytest.mark.parametrize(
         "model_class,conc,model_variants",
@@ -281,7 +281,7 @@ class TestExploreGrid:
         expected = [("atom_level_2", "--level 2"), ("atom_prefix_cache", "--enable_prefix_caching"), *model_variants]
         if conc:
             expected.append(("atom_cudagraph_bracket", "--cudagraph-capture-sizes [1,2,4,8,16,32]"))
-        grid = ex._default_grid_for_framework(" ATOM ", model_class=model_class, conc=conc)
+        grid = ex.default_grid_for_framework(" ATOM ", model_class=model_class, conc=conc)
         assert [(v.name, v.extra_server_args) for v in grid] == expected
         for v in grid:
             assert v.extra_envs == {}
@@ -289,15 +289,14 @@ class TestExploreGrid:
 
 
 def _default_config(kind: str):
-    from hyperloom.orchestrator.actions.executors.workload import _workload_envs as we
+    from hyperloom.rounds.workload import workload_envs as we
     from hyperloom.orchestrator.actions.executors import profile as pf
 
     return {"baseline": we.default_baseline_config, "profile": pf._default_profile_config}[kind]()
 
 
 def _per_framework_tables() -> dict[str, dict]:
-    from hyperloom.orchestrator.actions.executors.benchmark_run import bringup
-    from hyperloom.orchestrator.enablement.runtime import adapters
+    from hyperloom.build_runtime import adapters
     from inference_suite.frameworks import Framework, framework_facts
 
     return {
@@ -309,7 +308,6 @@ def _per_framework_tables() -> dict[str, dict]:
             if framework_facts(item).parser_source is not None
             or (framework_facts(item).server_command is not None and framework_facts(item).server_command.native)
         },
-        "_DISABLE_CUDA_GRAPH_FLAGS": bringup._DISABLE_CUDA_GRAPH_FLAGS,
     }
 
 
@@ -323,12 +321,13 @@ class TestRegistryOwnsPerFrameworkAssets:
         monkeypatch.setenv("FRAMEWORK", framework)
         config = _default_config(kind)
         assert config.name == f"{kind}_{framework}.yaml"
-        assert config.is_file() is (kind == "baseline" or fr.torch_profiled(framework))
+        assert config.is_file() is (kind == "baseline" or fr.is_profiled(framework))
 
     @pytest.mark.parametrize("kind", ["baseline", "profile"])
-    def test_unset_framework_resolves_the_default_config(self, monkeypatch, kind):
+    def test_unset_framework_has_no_config(self, monkeypatch, kind):
         monkeypatch.delenv("FRAMEWORK", raising=False)
-        assert _default_config(kind).name == f"{kind}_{fr.DEFAULT_FRAMEWORK}.yaml"
+        with pytest.raises(RuntimeError, match="FRAMEWORK is not set"):
+            _default_config(kind)
 
     @pytest.mark.parametrize("kind", ["baseline", "profile"])
     def test_unregistered_framework_has_no_config(self, monkeypatch, kind):
@@ -368,7 +367,7 @@ class TestLifecycleScriptableSkip:
         }
         cfg_file = tmp_path / "config.yaml"
         cfg_file.write_text(yaml.safe_dump(cfg), encoding="utf-8")
-        from hyperloom.orchestrator.actions.executors.serving._server_lifecycle import (
+        from hyperloom.rounds.serving.server_lifecycle import (
             resolve_lifecycle_params,
         )
 
@@ -387,7 +386,7 @@ class TestLifecycleScriptableSkip:
         }
         cfg_file = tmp_path / "config.yaml"
         cfg_file.write_text(yaml.safe_dump(cfg), encoding="utf-8")
-        from hyperloom.orchestrator.actions.executors.serving._server_lifecycle import (
+        from hyperloom.rounds.serving.server_lifecycle import (
             resolve_lifecycle_params,
         )
 

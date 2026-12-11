@@ -12,7 +12,7 @@ outcomes next to the chosen commit's recipe and how FINAL chose it; once the sea
 LLM proposes one change to the scheduling playbook into the pool beside the archive (:func:`author_playbook`) and
 curates the RSI lesson pool the knowledge steps published the session's learnings to (:func:`curate_lessons`), steps
 that never stop CLOSE; a CLOSE whose knowledge steps archived no tree asks neither. A later CLOSE of a session whose
-earlier CLOSE archived its tree (:func:`archived_before`), a resumed session's or a ``final-only``'s, runs none of these steps and reports each as :data:`ARCHIVED_BEFORE`; ``session_breakdown.json``, which also counts how the merges went and how each met a
+earlier CLOSE archived its tree (:func:`archived_before`), a resumed session's or a ``final-only``'s, runs none of these steps and reports each as :data:`ARCHIVED_BEFORE`; ``session_breakdown.json``, which also records how the session ended and counts how the merges went and how each met a
 conflicting patch from the integrator's merge log, and the knowledge steps' receipts land in ``MB-reports/``.
 """
 
@@ -21,16 +21,16 @@ from __future__ import annotations
 import asyncio
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
 from typing import Any
 
 from hyperloom_common.jsonio import read_jsonl
 from hyperloom.contracts.recipe import RecipeError
 from hyperloom.measure.compile import BlobError, BlobStore
-from hyperloom.orchestrator.knowledge.remote_recipe import KBStoreError
-from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeClient
-from hyperloom.orchestrator.knowledge.remote_recipe.models import RemoteRecipeValidationError, RemoteWriteResult
+from hyperloom_common.kb_store import KBStoreError
+from hyperloom.recipe_kb.client import RemoteRecipeClient
+from hyperloom.recipe_kb.models import RemoteRecipeValidationError, RemoteWriteResult
 from hyperloom_multibranch.contracts.blackboard.interfaces import Blackboard
 from hyperloom_multibranch.contracts.blackboard.records import BlackboardSnapshot
 from hyperloom_multibranch.contracts.blackboard.vocab import MergeOutcome
@@ -38,6 +38,7 @@ from hyperloom_multibranch.contracts.repo import ExperimentRepo
 from hyperloom_multibranch.blackboard.codec import encode
 from hyperloom_multibranch.blackboard.knowledge.breakdown import (
     CloseOutcome,
+    SessionEnding,
     SessionPlace,
     build_breakdown,
     write_breakdown,
@@ -49,13 +50,16 @@ from hyperloom_multibranch.blackboard.rsi.lesson_curation import curate_lessons
 from hyperloom_multibranch.blackboard.rsi.archive import ARCHIVED, TreeArchive
 from hyperloom_multibranch.blackboard.rsi.archive import SKIPPED as STEP_SKIPPED
 from hyperloom_multibranch.blackboard.rsi.session import CloseStep, KnowledgeClose, close_knowledge
+from hyperloom_multibranch.scheduling.decisions import stage_reached, stopped_at
 from hyperloom_multibranch.scheduling.experience_kb import close_targets
 from hyperloom_multibranch.scheduling.final import FinalChoice
 from hyperloom_multibranch.scheduling.integrator import ConflictLoss
 from hyperloom_multibranch.scheduling.layout import SessionLayout
+from hyperloom_multibranch.scheduling.session_image import image_source
 from hyperloom_multibranch.contracts.llm import Completion
 from hyperloom_multibranch.scheduling.checkpoint_tally import CheckpointScope, CheckpointTally, checkpoint_tally
 from hyperloom_multibranch.scheduling.manifest import read_manifest
+from hyperloom_multibranch.scheduling.stops import SessionStatus, SessionStopReason
 
 #: The single-lineage CLOSE's status when no Recipe KB is configured.
 KB_DISABLED = "disabled"
@@ -221,8 +225,10 @@ class SessionExports:
         self._metric = metric
         self._budget_seconds = budget_seconds
 
-    async def export(self, final: FinalChoice | None) -> CloseExports:
-        """Write the exports."""
+    async def export(
+        self, final: FinalChoice | None, stop_reason: SessionStopReason, status: SessionStatus
+    ) -> CloseExports:
+        """Write the exports of the session that stopped for ``stop_reason`` and ended ``status``."""
 
         snapshot = await self._blackboard.snapshot()
         chosen = await self._final_recipe(final)
@@ -255,6 +261,8 @@ class SessionExports:
                 knowledge=stepped,
                 merges=merges,
                 metric=self._metric,
+                ending=self._ending(final, stop_reason, status),
+                benchmark_mode=manifest.settings.workload.benchmark_mode,
             ),
             SessionPlace(
                 session_dir=self._layout.root,
@@ -262,11 +270,23 @@ class SessionExports:
                 code_revision=manifest.code_version.git_sha or None,
                 claw_session_id=manifest.claw_session_id,
                 toolbox_dir=self._layout.toolbox,
+                started_at=manifest.started_at,
             ),
         )
         breakdown = write_breakdown(self._layout.reports, document)
         checkpoint = None if self._checkpoint is None else checkpoint_tally(snapshot, self._checkpoint)
         return CloseExports(kb_write_back, knowledge, playbook, breakdown, curation, checkpoint)
+
+    def _ending(
+        self, final: FinalChoice | None, stop_reason: SessionStopReason, status: SessionStatus
+    ) -> SessionEnding:
+        """How the session ended, by the scheduler's decision log and FINAL's check of the commit it chose."""
+
+        rows = read_jsonl(self._layout.decisions)
+        ending = SessionEnding(stop_reason.value, status.value, stage_reached(rows), stopped_at(rows))
+        if final is None or (check := final.chosen_check) is None:
+            return ending
+        return replace(ending, final_value=check.curve.get(final.primary_conc), final_gain_pct=check.gain_pct)
 
     async def _ask_author(self, system: str, user: str) -> str:
         return (await self._author.completion(system, user)).text
@@ -287,7 +307,8 @@ class SessionExports:
         if chosen is None:
             return None
         recipe = await self._repo.read_recipe(chosen.commit)
-        return FinalRecipe(chosen.commit, recipe, self._layout.final, self._metric, self._blobs)
+        source = await asyncio.to_thread(image_source, self._layout)
+        return FinalRecipe(chosen.commit, recipe, self._layout.final, self._metric, source, self._blobs)
 
     async def _publish(self, snapshot: BlackboardSnapshot, final_recipe: FinalRecipe | None) -> RemoteWriteResult:
         if self._kb_client is None:

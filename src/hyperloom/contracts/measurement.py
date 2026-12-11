@@ -50,6 +50,7 @@ from hyperloom.contracts.long_context import (
     LongContextResult,
     LongContextTask,
 )
+from hyperloom.contracts.power_settings import ObservedSettings
 from hyperloom.contracts.recipe import RecipeDelta, RecipeError
 
 PRIORITY_HIGHEST = 0
@@ -178,8 +179,7 @@ class TestRequest:
 
     ``request_id`` is empty until the toolbox accepts the request; :meth:`accepted` returns the accepted copy.
     ``priority`` of ``None`` lets the toolbox pick the default of ``purpose``. ``concurrency`` empty means the active
-    main operating point. ``diff_ref`` points at the stored diff the blackboard shows for the request. A document written
-    while the short-prompt consistency check existed may carry ``consistency_check``; ``from_document`` leaves it out.
+    main operating point. ``diff_ref`` points at the stored diff the blackboard shows for the request.
     """
 
     __test__ = False
@@ -323,7 +323,8 @@ class SandboxFacts:
     that completed), ``unknown`` (with its reason) when it could not look,
     ``unobservable`` (with its reason) when its view of the machine refused it the look, and empty when the attempt did not say (an attempt that failed before a result, a sandbox with no card, a runner that
     predates it). It is never ``clean`` for a result nobody looked at. ``card_occupancy_method`` says how the runner told a
-    process outside the test from the test's own (empty when it did not say).
+    process outside the test from the test's own (empty when it did not say). ``power_settings`` is what the runner read
+    of its cards' and their node's power settings before the test; ``None`` when its signed result states none.
     """
 
     sandbox_id: str
@@ -339,6 +340,7 @@ class SandboxFacts:
     card_occupancy: str = ""
     card_occupancy_reason: str = ""
     card_occupancy_method: str = ""
+    power_settings: ObservedSettings | None = None
 
     def __post_init__(self) -> None:
         _text(self.sandbox_id, "a sandbox id")
@@ -353,6 +355,8 @@ class SandboxFacts:
             _int(gpu, "a gpu id", minimum=0)
         if not isinstance(self.backend, str):
             raise MeasurementError(f"backend must be a string, got {self.backend!r}")
+        if not isinstance(self.power_settings, (ObservedSettings, type(None))):
+            raise MeasurementError(f"power_settings must be ObservedSettings, got {self.power_settings!r}")
         self._check_card_occupancy()
 
     def _check_card_occupancy(self) -> None:
@@ -388,11 +392,13 @@ class SandboxFacts:
             "card_occupancy": self.card_occupancy,
             "card_occupancy_reason": self.card_occupancy_reason,
             "card_occupancy_method": self.card_occupancy_method,
+            "power_settings": None if self.power_settings is None else self.power_settings.to_document(),
         }
 
     @classmethod
     def from_document(cls, document: object) -> SandboxFacts:
         f = _mapping(document, "sandbox facts")
+        read = f.get("power_settings")
         return cls(
             sandbox_id=f.get("sandbox_id"),
             node_name=f.get("node_name"),
@@ -407,6 +413,7 @@ class SandboxFacts:
             card_occupancy=f.get("card_occupancy", ""),
             card_occupancy_reason=f.get("card_occupancy_reason", ""),
             card_occupancy_method=f.get("card_occupancy_method", ""),
+            power_settings=None if read is None else ObservedSettings.from_document(read),
         )
 
 

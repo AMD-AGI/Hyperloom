@@ -18,7 +18,7 @@ from pathlib import PurePosixPath
 
 from hyperloom_common.contract_fields import ContractFields, field_names
 from hyperloom_common.gpu_telemetry import fast_interval
-from inference_suite.argv import normalize_argv, parse_removal_specs
+from inference_suite.argv import canonical_flag_name, is_flag, normalize_argv, parse_removal_specs
 from inference_suite.contracts.base_launch import _ENV_NAME, _OPTION, BaseLaunch, Workload
 
 CONFIG_SCHEMA = "inference-suite-config/1"
@@ -70,7 +70,7 @@ class LifecycleMode(str, Enum):
     OWN = "own"
     BOOT = "boot"
     REUSE = "reuse"
-    #: A client-only round against a server something else runs and tears down (multi-node).
+    #: A client-only round against a server something else runs and tears down.
     EXTERNAL = "external"
 
     @property
@@ -158,8 +158,8 @@ class LaunchDelta:
     def __post_init__(self) -> None:
         object.__setattr__(self, "args_add", normalize_argv(_FIELDS.string_tuple(self.args_add, "the added args")))
         for spec in _FIELDS.string_tuple(self.args_remove, "the removed args"):
-            if not spec.startswith("--") or not parse_removal_specs([spec]):
-                raise ConfigError(f"a removed arg must name a long flag, got {spec!r}")
+            if not spec.startswith("-") or not parse_removal_specs([spec]):
+                raise ConfigError(f"a removed arg must name a flag, got {spec!r}")
         object.__setattr__(self, "env_set", _env_map(self.env_set, "the set env"))
         both = sorted(set(self.env_set) & set(_env_names(self.env_unset, "the unset env")))
         if both:
@@ -217,6 +217,40 @@ class RunnerLayer:
         return cls(fields.get("env_prepend", {}), fields.get("env_set", {}), fields.get("args_floor", {}))
 
 
+def _pinned_args(value: object) -> tuple[str, ...]:
+    """``value`` as normalized pinned groups: each a long flag and its values, no flag pinned twice."""
+    pinned = normalize_argv(_FIELDS.string_tuple(value, "the pinned args"))
+    flags = [token for token in pinned if is_flag(token)]
+    if pinned and not is_flag(pinned[0]):
+        raise ConfigError(f"the pinned args must start with a flag, got {pinned[0]!r}")
+    short = [flag for flag in flags if not flag.startswith("--")]
+    if short:
+        raise ConfigError(f"a pinned arg must name a long flag, got {short[0]!r}")
+    names = [canonical_flag_name(flag) for flag in flags]
+    twice = sorted({f"--{name}" for name in names if names.count(name) > 1})
+    if twice:
+        raise ConfigError(f"the pinned args pin {', '.join(twice)} more than once")
+    return pinned
+
+
+_UNSET_PIN = re.compile(r"--[A-Za-z0-9][A-Za-z0-9_-]*")
+
+
+def _pinned_unset(value: object, pinned_args: tuple[str, ...]) -> tuple[str, ...]:
+    """``value`` as flags pinned unset: each a whole long option without a value, pinned once, and not pinned at a
+    value by ``pinned_args`` too."""
+    unset = _FIELDS.string_tuple(value, "the pinned-unset flags")
+    malformed = [flag for flag in unset if not _UNSET_PIN.fullmatch(flag)]
+    if malformed:
+        raise ConfigError(f"a flag pinned unset is one long option without a value or a key, got {malformed[0]!r}")
+    at_a_value = {canonical_flag_name(token) for token in pinned_args if is_flag(token)}
+    names = [canonical_flag_name(flag) for flag in unset]
+    twice = sorted({f"--{name}" for name in names if names.count(name) > 1 or name in at_a_value})
+    if twice:
+        raise ConfigError(f"the server pins {', '.join(twice)} more than once")
+    return unset
+
+
 _SERVER_KEYS = (
     "base",
     "user",
@@ -234,6 +268,8 @@ _SERVER_KEYS = (
     "import_packages",
     "env",
     "cpus",
+    "pinned_args",
+    "pinned_unset",
 )
 
 
@@ -246,7 +282,9 @@ class ServerConfig:
     ``env_inherit`` names the host environment the server may see. ``framework_python`` is the one interpreter the
     server runs in and the version probe and parser check read. ``import_packages`` are packages beside the
     framework's own whose import roots the probe records. ``cpus`` are the CPUs the server is pinned to; empty, it runs
-    on the round's own. Nothing else is kept off them.
+    on the round's own. Nothing else is kept off them. ``pinned_args`` are ``--flag [value...]`` groups the composed
+    launch must end with as given, whichever layer would change or drop them; ``pinned_unset`` are long flags no layer
+    of it may set.
     """
 
     base: BaseRef
@@ -265,6 +303,8 @@ class ServerConfig:
     import_packages: tuple[str, ...] = ()
     env_inherit: tuple[str, ...] = ()
     cpus: tuple[int, ...] = ()
+    pinned_args: tuple[str, ...] = ()
+    pinned_unset: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         for name in ("model_path", "served_model_name", "host", "framework_python"):
@@ -291,9 +331,12 @@ class ServerConfig:
         for cpu in self.cpus:
             _FIELDS.integer(cpu, "a server cpu", minimum=0)
         _FIELDS.unique(self.cpus, "server cpus")
+        object.__setattr__(self, "pinned_args", _pinned_args(self.pinned_args))
+        object.__setattr__(self, "pinned_unset", _pinned_unset(self.pinned_unset, self.pinned_args))
 
     def to_document(self) -> dict[str, object]:
-        """The server's document; an unpinned server's has no ``cpus`` key, as configs written before it had."""
+        """The server's document; one with no ``cpus``, ``pinned_args`` or ``pinned_unset`` has no such key, as
+        configs written before them had."""
         document = {
             "base": self.base.to_document(),
             "user": self.user.to_document(),
@@ -313,6 +356,10 @@ class ServerConfig:
         }
         if self.cpus:
             document["cpus"] = list(self.cpus)
+        if self.pinned_args:
+            document["pinned_args"] = list(self.pinned_args)
+        if self.pinned_unset:
+            document["pinned_unset"] = list(self.pinned_unset)
         return document
 
     @classmethod
@@ -336,6 +383,8 @@ class ServerConfig:
             import_packages=_FIELDS.strings(fields.get("import_packages", ()), "the import packages"),
             env_inherit=_FIELDS.strings(env.get("inherit", ()), "the inherited env"),
             cpus=_FIELDS.items(fields.get("cpus", ()), "the server's cpus"),
+            pinned_args=_FIELDS.strings(fields.get("pinned_args", ()), "the pinned args"),
+            pinned_unset=_FIELDS.strings(fields.get("pinned_unset", ()), "the pinned-unset flags"),
         )
 
 
@@ -457,6 +506,9 @@ _AGENTX_KEYS = field_names(AgentxWorkload)
 class ScriptableRunEnv(str, Enum):
     """The env names the round sets for a scriptable script; a param naming one is refused.
 
+    The GPUs are masked as a served round's are: ``ROCR_VISIBLE_DEVICES`` names the cards, ``HIP_VISIBLE_DEVICES`` all
+    of them in that order (``0..N-1``), since Ray refuses a ROCr mask without it.
+
     A profile round sets ``PROFILE=1`` and names its torch trace directory under both framework spellings, the
     contract scriptable scripts were written against.
     """
@@ -466,6 +518,7 @@ class ScriptableRunEnv(str, Enum):
     MODEL = "MODEL"
     TP = "TP"
     ROCR_VISIBLE_DEVICES = "ROCR_VISIBLE_DEVICES"
+    HIP_VISIBLE_DEVICES = "HIP_VISIBLE_DEVICES"
     QUALITY_REFERENCE = "QUALITY_REFERENCE"
     PROFILE = "PROFILE"
     VLLM_TORCH_PROFILER_DIR = "VLLM_TORCH_PROFILER_DIR"
@@ -538,7 +591,7 @@ class MlperfWorkload:
 _MLPERF_KEYS = field_names(MlperfWorkload)
 
 
-#: The window fields each workload's capture needs; the caller computes them (``_profile_setup``).
+#: The window fields each workload's capture needs; the caller computes them (``profile_setup``).
 _PROFILE_WINDOW = {
     WorkloadKind.FIXED: ("num_prompts", "delay_iters", "max_iters"),
     WorkloadKind.AGENTX: ("agentx_open_after_sec", "agentx_duration_sec"),

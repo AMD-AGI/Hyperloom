@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import os
 import hashlib
 import re
@@ -14,26 +13,15 @@ import stat
 from pathlib import Path
 from uuid import uuid4
 
+from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR, workspace_root
 from hyperloom_common.shared_storage import SHARED_DIR_MODE, make_shared_dirs, ownership
 from hyperloom_common.timeutil import utc_now_compact
 
-log = logging.getLogger(__name__)
-
-DEFAULT_SESSION_DIR = Path("/workspace/hyperloom")
-ENV_USER_DATA_PATH = "USER_DATA_PATH"
-POD_LOCAL_WORKSPACE = Path("/workspace")
 ENV_OVERRIDE_ASSET_ROOT = "INFERENCE_OPTIMIZER_ASSET_ROOT"
-ENV_CURRENT_SESSION_DIR = "INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR"
-ENV_CACHE_DIR = "HYPERLOOM_CACHE_DIR"
-ENV_REPO_ROOT = "REPO_ROOT"
 
 # Shipped read-only asset dirs live directly under ``inference_optimizer/``, one level up from this ``session/``
 # module — hence ``.parent.parent``.
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent
-
-# One-shot guard so the "USER_DATA_PATH unset" fallback warning fires at most once per process (workspace_root() is on
-# a hot path).
-_WARNED_NO_USER_DATA = False
 
 # Per-session directory skeleton mkdir-ed by make_session_dir().
 _SESSION_SKELETON: tuple[str, ...] = (
@@ -52,14 +40,6 @@ _SESSION_SKELETON: tuple[str, ...] = (
 #: Files whose presence means a directory holds a session that was started: a fresh session is never created there.
 SESSION_FILES: tuple[str, ...] = ("manifest.json", "state.json")
 
-#: The application-private result archive beside the skeleton above (not part of it): the session package goes here
-#: unless ``HYPERLOOM_SESSION_PACKAGE_DEST`` names another place.
-ARCHIVE_DIRNAME = "archive"
-
-#: Top-level session subdirectories that belong to the application alone: never copied into a sandbox, packaged or
-#: shown to a specialist.  Whatever copies a session directory elsewhere must leave these out.
-PRIVATE_SESSION_SUBDIRS: tuple[str, ...] = (ARCHIVE_DIRNAME,)
-
 #: Where an account keeps the coordinator database of a session that holds a credential, below ``${TMPDIR:-/tmp}``:
 #: ``hyperloom-ledger-<uid>/<session id>-<hash of the id>/``, keyed by the session's id, not by the path it is mounted at. Not in the session directory, which the
 #: group can write: SQLite reaches a database, and makes its journal files, by path, so any directory on that path that
@@ -70,16 +50,16 @@ PRIVATE_DB_DIR_PREFIX = "hyperloom-ledger-"
 #: own disk, so a run resumed in a new container (after a preemption, say) finds no database there.
 ENV_LEDGER_DIR = "HYPERLOOM_LEDGER_DIR"
 
-#: The workspace root and its ``runtime/``, where the installer puts what later steps source or run (GEAK litellm config,
-#: source mirrors): the group may enter and read them, only their owner may change them, so no other account can swap
-#: what a run uses. The session directory below the root, with its own ``runtime/`` (lock, ledger, breakdown), is
+#: The workspace root and its ``runtime/`` (the default ``HYPERLOOM_RUNTIME_DIR``, where the installer puts what later
+#: steps source or run): the group may enter and read them, only their owner may change them, so no other account can
+#: swap what a run uses. The session directory below the root, with its own ``runtime/`` (lock, ledger, breakdown), is
 #: ``2775`` instead.
 _INSTALL_OWNED_MODE = 0o2755
 
 # Workspace-shared layout (one copy per $USER_DATA_PATH), with each entry's mode. mkdir-ed by install.sh + reused for
 # every session_dir launched from this workspace.
 _WORKSPACE_SKELETON: dict[str, int] = {
-    "runtime": _INSTALL_OWNED_MODE,  # install-generated runtime state (GEAK litellm config, source mirrors)
+    "runtime": _INSTALL_OWNED_MODE,  # the default HYPERLOOM_RUNTIME_DIR: what the installer writes for later steps
     # Workspace-level KB root. What the accounts of a run write there is a marker nothing sources.
     "runtime/recipe_kb": SHARED_DIR_MODE,
     "logs": SHARED_DIR_MODE,  # launcher stdout (workspace-shared)
@@ -93,38 +73,6 @@ class AssetRootNotFound(RuntimeError):
     """Raised when an explicit asset root override points at a missing dir."""
 
 
-def default_workspace_root() -> Path:
-    """The workspace to use when ``$USER_DATA_PATH`` is unset."""
-    # The nearest *existing* ancestor decides: os.access is False for a path that does not exist yet, which would
-    # divert root off a /workspace it can create.
-    probe = POD_LOCAL_WORKSPACE
-    while not probe.exists() and probe != probe.parent:
-        probe = probe.parent
-    if os.access(probe, os.W_OK):
-        return DEFAULT_SESSION_DIR
-    return Path.cwd() / "session"
-
-
-def workspace_root() -> Path:
-    """Operator-facing workspace root: ``$USER_DATA_PATH`` (else ``DEFAULT_SESSION_DIR``), regardless of layout mode."""
-    global _WARNED_NO_USER_DATA
-    user_data = (os.environ.get(ENV_USER_DATA_PATH) or "").strip()
-    if user_data:
-        return Path(user_data).expanduser()
-    if not _WARNED_NO_USER_DATA:
-        _WARNED_NO_USER_DATA = True
-        log.warning(
-            "%s is not set; falling back to %s. All session/run artefacts "
-            "will be written there, NOT to an operator-chosen location. "
-            "Export %s to the intended workspace root before launching to "
-            "avoid silently writing to the default.",
-            ENV_USER_DATA_PATH,
-            default_workspace_root(),
-            ENV_USER_DATA_PATH,
-        )
-    return default_workspace_root()
-
-
 def _sanitize_model_basename(model_name: str | os.PathLike[str]) -> str:
     """Reduce ``model_name`` (path, HF id, or Path) to a filename-safe basename (trailing path component)."""
     stem = ("" if model_name is None else str(model_name)).strip()
@@ -135,19 +83,6 @@ def _sanitize_model_basename(model_name: str | os.PathLike[str]) -> str:
         stem = stem.rsplit("/", 1)[1]
     stem = _MODEL_BASENAME_SANITIZE.sub("_", stem).strip("_.-")
     return stem or "session"
-
-
-def session_dir() -> Path:
-    """Absolute session directory for the current run."""
-    pinned = os.environ.get(ENV_CURRENT_SESSION_DIR)
-    if pinned:
-        return Path(pinned)
-    return workspace_root()
-
-
-def archive_root(session_dir: Path) -> Path:
-    """Where a session's results are archived: ``<session_dir>/archive``."""
-    return Path(session_dir) / ARCHIVE_DIRNAME
 
 
 def _make_dirs(path: Path, mode: int = SHARED_DIR_MODE) -> None:
@@ -300,64 +235,6 @@ def asset_prompt_references_dir() -> Path:
     return asset_system_prompts_dir() / "references"
 
 
-# Workspace-/session-scoped artefact helpers.
-def runtime_dir() -> Path:
-    """``<workspace_root>/runtime/`` — workspace-shared writable runtime (GEAK litellm config, source mirrors)."""
-    return workspace_root() / "runtime"
-
-
-def _installed_repo_root() -> Path:
-    """The root install.sh's ``resolve_repo_root`` picks when ``$REPO_ROOT`` is unset.
-
-    A source checkout is the directory holding ``pyproject.toml`` above ``src/``; a packaged install (the wheel in
-    site-packages) is the directory holding the ``hyperloom`` package. Deriving it from this file, not the working
-    directory, makes a process started elsewhere (a hosted run's MB entry) find the checkouts install.sh made.
-    """
-    package_parent = Path(__file__).resolve().parents[3]
-    source_root = package_parent.parent
-    return source_root if (source_root / "pyproject.toml").is_file() else package_parent
-
-
-def deps_cache_root() -> Path:
-    """Writable cache root for open-source dependency checkouts: install.sh's ``$REPO_ROOT/.cache``."""
-    override = os.environ.get(ENV_CACHE_DIR)
-    if override:
-        return Path(override)
-    repo_root = os.environ.get(ENV_REPO_ROOT)
-    return (Path(repo_root) if repo_root else _installed_repo_root()) / ".cache"
-
-
-def _dir_mtime(p: Path) -> float:
-    """``p``'s mtime, or ``0.0`` if it vanished mid-resolution (race-safe)."""
-    try:
-        return p.stat().st_mtime
-    except OSError:
-        return 0.0
-
-
-def resolve_dep_dir(name: str, env_var: str | None = None) -> Path:
-    """Resolve a dependency checkout, bridging install.sh's per-revision ``<name>@<sha>`` layout to runtime callers."""
-    if env_var:
-        override = os.environ.get(env_var)
-        if override:
-            return Path(override)
-    root = deps_cache_root()
-    pinned = [p for p in root.glob(f"{name}@*") if p.is_dir()]
-    if pinned:
-        return max(pinned, key=_dir_mtime)
-    return root / name
-
-
-def tracelens_root() -> Path:
-    """TraceLens checkout root, via :func:`resolve_dep_dir` (``$TRACELENS_ROOT`` else newest ``TraceLens@<sha>`` else bare)."""
-    return resolve_dep_dir("TraceLens", "TRACELENS_ROOT")
-
-
-def tracelens_arch_json(tracelens_root: Path, platform: str) -> Path:
-    """The arch JSON a TraceLens checkout keeps for ``platform``, named by the upper-case GPU label."""
-    return tracelens_root / "TraceLens" / "Agent" / "Analysis" / "utils" / "arch" / f"{platform.strip().upper()}.json"
-
-
 def is_path_within(path: Path, root: Path) -> bool:
     """Whether ``path`` provably resolves to ``root`` or a location below it."""
     try:
@@ -367,51 +244,24 @@ def is_path_within(path: Path, root: Path) -> bool:
         return False
 
 
-def mn_profile_trace_root() -> Path:
-    """``<workspace_root>/profile-traces/`` — multi-node torch profile shared root.
-
-    A profile run without ``$HYPERLOOM_MN_PROFILE_TRACE_DIR`` writes its traces to ``default-<pid>/torch_trace/`` below it.
-    """
-    return workspace_root() / "profile-traces"
-
-
-def mn_provisioned_trace_dir() -> str:
-    """``$HYPERLOOM_MN_PROFILE_TRACE_DIR`` with environment variables expanded, or ``""`` when it is unset."""
-    return os.path.expandvars(os.environ.get("HYPERLOOM_MN_PROFILE_TRACE_DIR", "").strip())
-
-
 __all__ = [
-    "ARCHIVE_DIRNAME",
     "AssetRootNotFound",
-    "DEFAULT_SESSION_DIR",
-    "ENV_CURRENT_SESSION_DIR",
     "ENV_LEDGER_DIR",
     "ENV_OVERRIDE_ASSET_ROOT",
-    "ENV_USER_DATA_PATH",
     "PACKAGE_ROOT",
     "PRIVATE_DB_DIR_PREFIX",
-    "PRIVATE_SESSION_SUBDIRS",
     "SESSION_FILES",
     "asset_prompt_references_dir",
     "asset_root",
-    "archive_root",
     "asset_system_prompts_dir",
     "db_path_for",
     "ensure_session_skeleton",
     "is_path_within",
     "make_session_dir",
-    "mn_profile_trace_root",
-    "mn_provisioned_trace_dir",
-    "deps_cache_root",
     "ledger_mark_path",
     "named_ledger_dir",
     "private_db_exists",
     "private_db_path_for",
-    "resolve_dep_dir",
-    "runtime_dir",
-    "session_dir",
     "session_ledger_key",
     "shared_db_path_for",
-    "tracelens_arch_json",
-    "workspace_root",
 ]

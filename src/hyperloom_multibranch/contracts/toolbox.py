@@ -88,6 +88,7 @@ REJECTION_CODES = (
     "branch_stopped",  # the queue policy lists the branches that may submit and this one is not among them
     "speculative_context_copy_on_synthetic",  # an InferenceX candidate introduces or changes a context-copy draft
     "speculative_decoding_pinned",  # a candidate simulates the acceptance of a draft its parent verifies, or an AgentX one changes the draft or simulated acceptance its parent pins
+    "speculative_acceptance_not_golden_on_synthetic",  # an InferenceX candidate turns a model-based draft on without forcing the acceptance InferenceX records for it
     "unsupported_kind",  # the toolbox's backend does not run this kind of test (a local backend: profile, repro), or has no cards to lease
     "profile_exists",  # a PROFILE of this commit and recipe is already queued, running or measured: ``existing_request_id``
     "empty_delta",  # an explore test whose delta changes nothing
@@ -95,6 +96,8 @@ REJECTION_CODES = (
     "upstream_label_unsupported",  # a delta moves the upstream_ref or upstream_repo of a component the parent has
     "online_tuning_unsupported",  # the candidate runs TunableOp with tuning on: its test never ends in a bounded time
     "context_below_eval",  # an accuracy test whose launch serves less context than its evaluation runs in (every request answers 400)
+    "quality_reference_missing",  # a scriptable test that compares with the quality reference before PRELUDE established it
+    "ranks_not_cards",  # the launch would start its framework on more or fewer ranks than the cards its test holds
     "attachment_too_large",  # ``put_attachment``: the data, or what a directory archive expands to, passes the cap
     "attachment_unreadable",  # ``put_attachment``: a ``dir`` attachment is not a tar archive
     "attachment_unsafe",  # ``put_attachment``: a ``dir`` archive has a path that escapes, a link, or too many entries
@@ -116,6 +119,7 @@ class WorkloadKind(str, Enum):
 
     INFERENCEX = "inferencex"  # fixed workload: the rule gate refuses a result without an accuracy score
     AGENTX = "agentx"  # accuracy is a separate ``accuracy`` test after a positive result
+    SCRIPTABLE = "scriptable"  # a server-less script (xDiT): its accuracy is its image-quality gate, read as a pass
 
 
 class CancelOutcome(str, Enum):

@@ -19,7 +19,7 @@ from hyperloom.common import gain_math
 from hyperloom.common.perf_metric import axis_of, graded_axes_of
 from hyperloom.orchestrator.lever import LEVER_CONFIG, LEVER_KERNEL
 from hyperloom.inference_optimizer.breakdown.recorder import tool_versions
-from ..actions.executors.workload._agentx_switch import GEAK_METRIC_OUTPUT
+from hyperloom.rounds.workload.agentx_switch import GEAK_METRIC_OUTPUT
 from hyperloom.inference_optimizer.breakdown.recorder.kernel_event import kernel_event_id
 from hyperloom.inference_optimizer.breakdown.recorder.kernel_event_rows import (
     record_geak_attempts,
@@ -30,7 +30,7 @@ from hyperloom.inference_optimizer.breakdown.recorder.kernel_records import (
     GeakProduct,
     IntegrateVerdict,
 )
-from ..state.base_launch import session_runner_owned
+from hyperloom.launch.session_base import session_runner_owned
 from ..state.task_registry import Task
 from ..kernel.geak_config import (
     _geak_accepted_kernel_specs,
@@ -169,10 +169,7 @@ class _GeakPromotionMixin:
             }
             state.save(self.session_dir)
             raise
-        if self._coord.writeback.is_promotable_result("explore", result):
-            await self._coord.writeback.promote_to_shared_state("explore", result, task=task)
-        else:
-            await self._coord.writeback.handle_unpromotable_result(task, result)
+        await self._coord.writeback.settle_covered_result(task, result)
 
     def _geak_win_already_recorded(self) -> bool:
         """Whether a GEAK e2e win is already in this session's state."""

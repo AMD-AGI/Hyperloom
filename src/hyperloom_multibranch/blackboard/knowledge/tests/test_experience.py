@@ -50,6 +50,7 @@ from hyperloom_multibranch.blackboard.knowledge.experience import (
     THROUGHPUT_OBJECTIVE,
     candidate_row,
     change_document,
+    experience_identity,
     export_document,
     publish_experiences,
 )
@@ -176,10 +177,6 @@ def test_a_learning_citing_the_test_is_its_reflection_unless_a_later_one_superse
     assert _rows(snapshot)["r1"]["learn_source"] == "specialist_branch_log"
     assert kept.reflection["text"].startswith("the MoE GEMM tuning pays at every concurrency tried (measured +4.00%")
     assert kept.provenance.extra["reflection_source"] == "specialist_learning"
-
-
-def test_publishing_again_yields_the_same_experiences(snapshot: BlackboardSnapshot) -> None:
-    assert _collected(snapshot) == _collected(snapshot)
 
 
 def test_a_config_change_gets_the_same_fingerprint_from_either_flow(snapshot: BlackboardSnapshot) -> None:
@@ -311,6 +308,41 @@ def test_an_agentx_session_graded_on_total_throughput_records_every_change_on_th
     ] == [AGENTX_INTERACTIVITY_OBJECTIVE, AGENTX_TOTAL_OBJECTIVE, THROUGHPUT_OBJECTIVE]
     assert sorted(own) == ["r1", "r2"]
     assert {experience.objective for experience in own.values()} == {"e2e_total_throughput@v1"}
+
+
+def test_a_scriptable_session_naming_no_input_length_records_its_changes_on_throughput(
+    snapshot: BlackboardSnapshot,
+) -> None:
+    scriptable = dataclasses.replace(snapshot, profile=profile(framework="xdit", isl=None, osl=None))
+
+    assert _objective(scriptable, METRIC) == THROUGHPUT_OBJECTIVE
+
+
+def test_the_identity_names_the_partitions_of_divided_cards_and_says_of_whole_cards_what_it_always_did() -> None:
+    whole = experience_identity(profile())
+
+    assert experience_identity(profile(partition_mode="SPX")) == whole
+    assert not {"compute_partition_mode", "partitions"} & set(whole)
+    for mode, partitions in (("DPX", 2), ("QPX", 4), ("CPX", 8)):
+        divided = experience_identity(profile(partition_mode=mode))
+        assert divided == {**whole, "compute_partition_mode": mode, "partitions": partitions}
+
+
+def test_a_session_on_divided_cards_records_their_partitions_in_the_experiences_of_either_declaration(
+    snapshot: BlackboardSnapshot,
+) -> None:
+    artifact = KernelArtifact(KernelKind.GEMM, "moe", "kernel/gemm/moe.json", "d" * 64)
+    divided = dataclasses.replace(snapshot, profile=profile(partition_mode="CPX"))
+    kernel = _with_delta(divided, "r1", RecipeDelta(add_kernels=(artifact,)))
+
+    recorded = [item.experience for report in (_shared(divided), _own(kernel)) for item in report.collected]
+
+    assert {experience.schema_ref for experience in recorded} == {
+        load_mapping(MAPPING_PATH).declaration.schema_ref,
+        load_mapping(MULTIBRANCH_MAPPING_PATH).declaration.schema_ref,
+    }
+    for experience in recorded:
+        assert (experience.identity["compute_partition_mode"], experience.identity["partitions"]) == ("CPX", 8)
 
 
 def test_a_judgement_waiting_on_its_split_or_its_diagnosis_waits_to_be_published(snapshot: BlackboardSnapshot) -> None:
@@ -456,12 +488,9 @@ def test_a_commit_whose_explore_skipped_its_eval_exports_the_accuracy_its_confir
 
 
 def test_a_blocked_gain_sent_for_repair_exports_the_accuracy_it_failed() -> None:
-    import dataclasses
-
-    from hyperloom_multibranch.contracts.blackboard.peers import AccuracyValue, Verdict
-    from hyperloom_multibranch.contracts.blackboard.vocab import Conclusion
+    from hyperloom_multibranch.contracts.blackboard.peers import Verdict
     from hyperloom_multibranch.blackboard.knowledge import experience
-    from hyperloom_multibranch.blackboard.tests.factories import intent, judgement, request, result
+    from hyperloom_multibranch.blackboard.tests.factories import intent, judgement, request
 
     blocked = dataclasses.replace(
         judgement(5.0, ("r9", "r9b"), verdict=Verdict.BLOCKED), accuracy=AccuracyVerdict.FAILED

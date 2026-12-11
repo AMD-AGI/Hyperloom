@@ -34,10 +34,7 @@ from kernelforge.agent_backends.base import (
 )
 from kernelforge.agent_backends.workspace_guard import WorkspaceGuard
 from hyperloom_common.llm.llm_headers import format_custom_headers
-from kernelforge.agent_backends.gateway import (
-    normalize_anthropic_base_url,
-    resolve_anthropic_gateway,
-)
+from hyperloom_common.llm.llm_config import gateway_headers, normalize_anthropic_base_url
 from kernelforge.agent_backends.structured_output import output_json_schema
 from kernelforge.utils.process_reaping import (
     ReapReport,
@@ -74,7 +71,7 @@ class _DeadlineBackport:
             self._handle = loop.call_at(loop.time() + self._delay, self._on_timeout)
         return self
 
-    async def __aexit__(self, exc_type, exc, tb) -> bool:
+    async def __aexit__(self, exc_type, exc, _tb) -> bool:
         if self._handle is not None:
             self._handle.cancel()
         # Our cancellation surfaces as CancelledError; convert it to the same TimeoutError asyncio.timeout raises so
@@ -337,10 +334,9 @@ def _prepare_claude_environment() -> None:
     """Apply Claude CLI environment compatibility only when selected."""
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         os.environ.setdefault("IS_SANDBOX", "1")
-    gateway = resolve_anthropic_gateway()
-    if gateway.has_endpoint:
-        configured = os.environ.get("ANTHROPIC_BASE_URL", "").strip()
-        normalized = normalize_anthropic_base_url(gateway.base_url)
+    configured = os.environ.get("ANTHROPIC_BASE_URL", "").strip()
+    if configured:
+        normalized = normalize_anthropic_base_url(configured)
         if normalized != configured:
             # Say so: this edits a process-wide variable the operator set, and a silent rewrite is the thing that
             # makes an endpoint problem hard to trace in the first place.
@@ -350,8 +346,9 @@ def _prepare_claude_environment() -> None:
                 normalized,
             )
             os.environ["ANTHROPIC_BASE_URL"] = normalized
-    if gateway.headers:
-        os.environ["ANTHROPIC_CUSTOM_HEADERS"] = format_custom_headers(gateway.headers)
+    headers = gateway_headers("ANTHROPIC_CUSTOM_HEADERS")
+    if headers:
+        os.environ["ANTHROPIC_CUSTOM_HEADERS"] = format_custom_headers(headers)
 
 
 def _session_env_defaults() -> dict[str, str]:
@@ -365,7 +362,7 @@ def _session_env_defaults() -> dict[str, str]:
     return {key: value for key, value in defaults.items() if key not in os.environ}
 
 
-async def _refuse_described_only_tool(input_data: dict, tool_use_id: str | None, context: Any) -> dict:
+async def _refuse_described_only_tool(input_data: dict, _tool_use_id: str | None, context: Any) -> dict:
     """Deny a tool the session describes only because the conversation it continues used it."""
     return {
         "hookSpecificOutput": {
@@ -689,7 +686,7 @@ class ClaudeBackend:
             # MCP tools are not part of the built-in set and are carried by
             # ``allowed_tools`` alone.
             "tools": _builtin_tools(declared_tools),
-            "permission_mode": (policy.permission_mode or os.environ.get("FORGE_PERMISSION_MODE", "acceptEdits")),
+            "permission_mode": policy.permission_mode or "acceptEdits",
         }
         if policy.max_turns is not None:
             options["max_turns"] = policy.max_turns

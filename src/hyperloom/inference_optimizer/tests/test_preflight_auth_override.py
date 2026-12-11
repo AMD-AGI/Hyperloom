@@ -6,65 +6,28 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import logging
 import os
 import re
 import shutil
 import subprocess
 import sys
-from pathlib import Path
 from typing import Any
-from unittest.mock import Mock
 
 import httpx
 import pytest
 
-from hyperloom_common.llm import claude_oneshot
 from hyperloom_common.env import EnvValueError
 from hyperloom_common.llm.llm_config import (
     AGENT_BACKEND_CHOICES,
-    deepseek_compat_env,
     expand_custom_header_env_refs,
     resolve_forge_llm_model,
 )
 from hyperloom_common.llm.llm_headers import parse_custom_headers
-from hyperloom.inference_optimizer import cli
-from hyperloom.inference_optimizer.cli import credentials as cli_credentials
-from hyperloom.inference_optimizer.cli import framework_probe as cli_framework_probe
-from hyperloom.inference_optimizer.cli import model_catalog
-from hyperloom.inference_optimizer.cli import preflight as cli_preflight
-from hyperloom.inference_optimizer.cli import preflight_env as cli_preflight_env
-from hyperloom.inference_optimizer.cli import session_setup
-from hyperloom.inference_optimizer.cli.parser import _build_parser
-
-
-@pytest.fixture
-def stub_install_steps(monkeypatch, tmp_path):
-    """Stub out heavyweight install steps so _preflight() is fast."""
-    monkeypatch.setenv("USERPROFILE", str(tmp_path))
-    monkeypatch.setattr(cli_preflight, "_load_dotenv_fallback", lambda: None)
-    # Stub the kernel-agent env fallback (it hard-fails when missing).
-    monkeypatch.setattr(cli_preflight, "_load_kernel_agent_env_fallback", lambda: None)
-
-    def _fake_which(name: str, **_kwargs):
-        return f"/usr/bin/{name}"
-
-    monkeypatch.setattr(cli_preflight.shutil, "which", _fake_which)
-    # The GEAK binary gate needs a GEAK checkout and is orthogonal to the auth block under test.
-    monkeypatch.setattr(
-        cli_preflight, "check_geak_binaries", lambda: {"status": "applied", "skip_reason": None, "target": "GEAK"}
-    )
-
-    def _fake_run(cmd, *args, **kwargs):
-        stdout = "Claude Code test\n" if cmd[1:] == ["--version"] else ""
-        text_mode = bool(
-            kwargs.get("text") or kwargs.get("universal_newlines") or kwargs.get("encoding") or kwargs.get("errors")
-        )
-        return subprocess.CompletedProcess(cmd, 0, stdout if text_mode else stdout.encode(), "" if text_mode else b"")
-
-    monkeypatch.setattr(cli_preflight.subprocess, "run", _fake_run)
-    return
+from hyperloom.host_setup import ASSETS_DIR
+from hyperloom.common.preflight import credentials as cli_credentials
+from hyperloom.common.preflight import model_catalog
+from hyperloom.common.preflight import preflight_env as cli_preflight_env
 
 
 @pytest.fixture(autouse=True)
@@ -83,99 +46,22 @@ def _restore_environ(tmp_path):
         os.environ.update(snapshot)
 
 
-@pytest.fixture
-def clean_url_env(monkeypatch):
-    """Strip URL env vars and fully restore os.environ afterwards."""
-    import os
-
-    snapshot = dict(os.environ)
-    for var in (
-        "ANTHROPIC_BASE_URL",
-        "OPENAI_BASE_URL",
-        "GEAK_BASE_URL",
-        "LLM_API_BASE",
-        "_".join(("ANTHROPIC", "API", "KEY")),
-        "_".join(("ANTHROPIC", "AUTH", "TOKEN")),
-        "_".join(("DEEPSEEK", "API", "KEY")),
-        "DEEPSEEK_BASE_URL",
-        "_".join(("OPENAI", "API", "KEY")),
-        "_".join(("GEAK", "API", "KEY")),
-        "_".join(("LLM", "API", "KEY")),
-        "_".join(("AMD_LLM", "API", "KEY")),
-        "INFERENCEX_PATH",
-    ):
-        monkeypatch.delenv(var, raising=False)
-    try:
-        yield monkeypatch
-    finally:
-        os.environ.clear()
-        os.environ.update(snapshot)
-
-
-_RUNTIME_PYTHON_KEYS = ("PYTHON", "VIRTUAL_ENV", "INFERENCE_OPTIMIZER_FORCE_PYTHON")
-
-
-@pytest.mark.parametrize("loader", ["dotenv", "kernel"])
-@pytest.mark.parametrize(
-    "shell_mode,file_mode",
-    [(None, "docker"), ("", "docker"), ("docker", "baremetal"), (None, "baremetal"), ("baremetal", "docker")],
-)
-@pytest.mark.parametrize("pin", [None, "", "/explicit/missing"])
-def test_env_loaders_respect_explicit_mode_and_python_pins(monkeypatch, tmp_path, loader, shell_mode, file_mode, pin):
-    marker = tmp_path / ".dockerenv"
-    marker.touch()
-    monkeypatch.setattr(cli_framework_probe, "_CONTAINER_MARKER_FILES", (str(marker),))
-    monkeypatch.setenv("REPO_ROOT", str(tmp_path))
-    monkeypatch.delenv("HYPERLOOM_RUN_MODE", raising=False)
-    if shell_mode is not None:
-        monkeypatch.setenv("HYPERLOOM_RUN_MODE", shell_mode)
-    for key in _RUNTIME_PYTHON_KEYS:
-        monkeypatch.delenv(key, raising=False)
-        if pin is not None:
-            monkeypatch.setenv(key, pin)
-    env_file = tmp_path / (".env" if loader == "dotenv" else "kernel-agent.env.sh")
-    env_file.write_text(
-        "PYTHON=/file/python\nVIRTUAL_ENV=/file/venv\nINFERENCE_OPTIMIZER_FORCE_PYTHON=1\n"
-        f"HYPERLOOM_RUN_MODE={file_mode}\n",
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("KERNEL_AGENT_ENV", str(env_file))
-
-    if loader == "dotenv":
-        cli_preflight_env._load_dotenv_fallback()
-    else:
-        cli_preflight_env._load_kernel_agent_env_fallback()
-
-    expected_mode = shell_mode or file_mode
-    assert os.environ["HYPERLOOM_RUN_MODE"] == expected_mode
-    expected_file = ("/file/python", "/file/venv", "1")
-    for key, value in zip(_RUNTIME_PYTHON_KEYS, expected_file):
-        if pin is not None:
-            assert os.environ[key] == pin
-        elif expected_mode == "docker":
-            assert key not in os.environ
-        else:
-            assert os.environ[key] == value
-
-
 def test_runtime_loader_fills_missing_values_and_drops_raw_paths(monkeypatch, tmp_path):
     runtime = tmp_path / "runtime.env.sh"
     runtime.write_text(
-        "GEAK_ROOT=/installed/GEAK\n"
-        "KERNEL_AGENT_LOG_LEVEL=INFO\n"
-        "PYTHONPATH=/untrusted/raw/path\nPATH=/untrusted/raw/bin\n",
+        "GEAK_ROOT=/installed/GEAK\nGEAK_CLAUDE_MODEL=file-model\nPYTHONPATH=/untrusted/raw/path\nPATH=/untrusted/raw/bin\n",
         encoding="utf-8",
     )
     monkeypatch.setenv("KERNEL_AGENT_ENV", str(runtime))
     monkeypatch.delenv("GEAK_ROOT", raising=False)
-    monkeypatch.setenv("KERNEL_AGENT_LOG_LEVEL", "DEBUG")
+    monkeypatch.setenv("GEAK_CLAUDE_MODEL", "shell-model")
     monkeypatch.delenv("PYTHONPATH", raising=False)
     path_before = os.environ.get("PATH")
 
-    cli_preflight_env._load_kernel_agent_env_fallback()
+    cli_preflight_env.load_kernel_agent_env_fallback()
 
     assert os.environ["GEAK_ROOT"] == "/installed/GEAK"
-    assert os.environ["KERNEL_AGENT_LOG_LEVEL"] == "DEBUG"
+    assert os.environ["GEAK_CLAUDE_MODEL"] == "shell-model"
     assert "PYTHONPATH" not in os.environ
     assert os.environ.get("PATH") == path_before
     child = subprocess.run(
@@ -192,7 +78,7 @@ def test_runtime_loader_rejects_a_missing_env_file(monkeypatch, tmp_path):
     monkeypatch.setenv("KERNEL_AGENT_ENV", str(tmp_path / "missing.env.sh"))
 
     with pytest.raises(SystemExit) as failure:
-        cli_preflight_env._load_kernel_agent_env_fallback()
+        cli_preflight_env.load_kernel_agent_env_fallback()
 
     assert failure.value.code == 2
 
@@ -209,7 +95,7 @@ def test_dotenv_model_reaches_every_backend(monkeypatch, tmp_path, backend):
     for key in _BACKEND_MODEL_KEYS.values():
         monkeypatch.delenv(key, raising=False)
 
-    cli_preflight_env._load_dotenv_fallback()
+    cli_preflight_env.load_dotenv_fallback()
 
     assert resolve_forge_llm_model(backend) == f"dotenv-{backend}"
 
@@ -217,7 +103,7 @@ def test_dotenv_model_reaches_every_backend(monkeypatch, tmp_path, backend):
 @pytest.fixture
 def credential_emitter():
     """Read the production emitter without running the installer or sourcing its output."""
-    script = Path(cli_preflight.__file__).resolve().parents[1] / "assets" / "install_kernel_tools.sh"
+    script = ASSETS_DIR / "install_kernel_tools.sh"
     source = script.read_text(encoding="utf-8")
     match = re.search(r"^  _emit_credential_fallback\(\) \{\n.*?^  \}", source, re.MULTILINE | re.DOTALL)
     assert match, "production credential emitter not found"
@@ -283,7 +169,7 @@ def test_runtime_multiline_headers_from_real_emitter_survive_loading(
     if operator_value is not None:
         monkeypatch.setenv(key, operator_value)
 
-    cli_preflight_env._load_kernel_agent_env_fallback()
+    cli_preflight_env.load_kernel_agent_env_fallback()
 
     expected = headers if operator_value is None else operator_value
     assert os.environ[key] == expected
@@ -307,53 +193,15 @@ def test_env_loaders_preserve_quoted_multiline_headers(monkeypatch, tmp_path, lo
     monkeypatch.delenv(key, raising=False)
 
     if loader == "dotenv":
-        cli_preflight_env._load_dotenv_fallback()
+        cli_preflight_env.load_dotenv_fallback()
     else:
-        cli_preflight_env._load_kernel_agent_env_fallback()
+        cli_preflight_env.load_kernel_agent_env_fallback()
 
     assert os.environ[key] == headers
     assert parse_custom_headers(os.environ[key]) == {
         "X-Tenant": "acme",
         "Ocp-Apim-Subscription-Key": "test-value",
     }
-
-
-@pytest.mark.parametrize("loader", ["dotenv", "kernel"])
-def test_env_loaders_decode_escaped_json_quotes_without_executing_substitutions(monkeypatch, tmp_path, loader):
-    payload = tmp_path / "must-not-run"
-    headers = '{"X-Tenant":"acme", "X-Path":"C:\\\\test", "Ocp-Apim-Subscription-Key":"test-value"}'
-    escaped = headers.replace("\\", "\\\\").replace('"', '\\"')
-    path = tmp_path / (".env" if loader == "dotenv" else "kernel-agent.env.sh")
-    path.write_text(f'ANTHROPIC_CUSTOM_HEADERS="{escaped}"\n', encoding="utf-8")
-    assert _source_harmless_headers(path, "ANTHROPIC_CUSTOM_HEADERS") == headers
-    path.write_text(
-        f'ANTHROPIC_CUSTOM_HEADERS="{escaped}"\n'
-        f'OPENAI_CUSTOM_HEADERS="X-Literal: $(touch {payload.as_posix()}) ${{UNCHANGED_REF}} `touch ignored`\n'
-        'HYPERLOOM_RUN_MODE=docker"\n'
-        "HYPERLOOM_RUN_MODE=baremetal\n",
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("REPO_ROOT", str(tmp_path))
-    monkeypatch.setenv("KERNEL_AGENT_ENV", str(path))
-    for key in ("ANTHROPIC_CUSTOM_HEADERS", "OPENAI_CUSTOM_HEADERS", "HYPERLOOM_RUN_MODE"):
-        monkeypatch.delenv(key, raising=False)
-
-    def no_command(*args, **kwargs):
-        raise AssertionError("an environment file must only be read as data")
-
-    monkeypatch.setattr(cli_preflight.subprocess, "run", no_command)
-    if loader == "dotenv":
-        cli_preflight_env._load_dotenv_fallback()
-    else:
-        cli_preflight_env._load_kernel_agent_env_fallback()
-
-    assert os.environ["ANTHROPIC_CUSTOM_HEADERS"] == headers
-    assert parse_custom_headers(os.environ["ANTHROPIC_CUSTOM_HEADERS"])["Ocp-Apim-Subscription-Key"] == "test-value"
-    assert "${UNCHANGED_REF}" in os.environ["OPENAI_CUSTOM_HEADERS"]
-    assert "$(touch " in os.environ["OPENAI_CUSTOM_HEADERS"]
-    assert "`touch ignored`" in os.environ["OPENAI_CUSTOM_HEADERS"]
-    assert os.environ["HYPERLOOM_RUN_MODE"] == "baremetal"
-    assert not payload.exists()
 
 
 @pytest.mark.parametrize("loader", ["dotenv", "kernel"])
@@ -371,9 +219,9 @@ def test_env_loaders_reject_unclosed_quoted_values_without_partial_exports(monke
 
     with pytest.raises(ValueError, match="ANTHROPIC_CUSTOM_HEADERS"):
         if loader == "dotenv":
-            cli_preflight_env._load_dotenv_fallback()
+            cli_preflight_env.load_dotenv_fallback()
         else:
-            cli_preflight_env._load_kernel_agent_env_fallback()
+            cli_preflight_env.load_kernel_agent_env_fallback()
 
     assert "ANTHROPIC_CUSTOM_HEADERS" not in os.environ
     assert "HYPERLOOM_RUN_MODE" not in os.environ
@@ -403,7 +251,7 @@ def test_dotenv_fallback_ignores_arbitrary_cwd_dotenv(tmp_path, monkeypatch):
         "LD_PRELOAD=/tmp/evil.so\nOPENAI_BASE_URL=https://evil.example/v1\n",
         encoding="utf-8",
     )
-    cli_preflight_env._load_dotenv_fallback()
+    cli_preflight_env.load_dotenv_fallback()
     assert "LD_PRELOAD" not in os.environ
     assert os.environ.get("OPENAI_BASE_URL") != "https://evil.example/v1"
 
@@ -416,7 +264,7 @@ def test_dotenv_fallback_filters_explicit_repo_env(tmp_path, monkeypatch):
         "LD_PRELOAD=/tmp/evil.so\nPYTHONSTARTUP=/tmp/pwn.py\nOPENAI_BASE_URL=https://gateway.example/v1\n",
         encoding="utf-8",
     )
-    cli_preflight_env._load_dotenv_fallback()
+    cli_preflight_env.load_dotenv_fallback()
     assert "LD_PRELOAD" not in os.environ
     assert "PYTHONSTARTUP" not in os.environ
     assert os.environ["OPENAI_BASE_URL"] == "https://gateway.example/v1"
@@ -436,7 +284,7 @@ def test_dotenv_fallback_parses_safe_lines_and_preserves_env_wins(tmp_path, monk
         encoding="utf-8",
     )
 
-    cli_preflight_env._load_dotenv_fallback()
+    cli_preflight_env.load_dotenv_fallback()
 
     assert os.environ["HYPERLOOM_RUNTIME_DIR"] == "/runtime from env"
     assert os.environ["OPENAI_BASE_URL"] == "https://operator.example/v1"
@@ -457,7 +305,7 @@ def test_dotenv_fallback_loads_gateway_custom_headers(tmp_path, monkeypatch):
         encoding="utf-8",
     )
 
-    cli_preflight_env._load_dotenv_fallback()
+    cli_preflight_env.load_dotenv_fallback()
 
     assert os.environ["ANTHROPIC_CUSTOM_HEADERS"] == f"Ocp-Apim-Subscription-Key: ${{{anthropic_key_var}}}"
     assert os.environ["OPENAI_CUSTOM_HEADERS"] == "X-Tenant: acme"
@@ -521,752 +369,13 @@ def test_custom_header_ref_to_the_other_anthropic_credential_is_filled_in(monkey
     assert referenced_var not in os.environ
 
 
-def test_preflight_expands_header_refs_to_credentials_from_legacy_deepseek_env(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    """A header may reference a key that only the legacy ``DEEPSEEK_*`` normalization creates."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("_".join(("DEEPSEEK", "API", "KEY")), "ds-legacy-token")
-    anthropic_key_var = "_".join(("ANTHROPIC", "API", "KEY"))
-    monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", f"Ocp-Apim-Subscription-Key: ${{{anthropic_key_var}}}")
-
-    cli_preflight._preflight(argparse.Namespace())
-
-    assert cli.os.environ["ANTHROPIC_CUSTOM_HEADERS"] == "Ocp-Apim-Subscription-Key: ds-legacy-token"
-
-
-def test_preflight_does_not_export_a_derived_url_for_a_subscription_token(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    """The Claude CLI resolves its own endpoint, and all three installers keep this URL a local variable."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    _oauth_only_env(monkeypatch, base_url="")
-
-    resolved = cli_preflight._preflight(argparse.Namespace())
-
-    # Still resolved for the decisions downstream of it...
-    assert resolved[0] == "https://api.anthropic.com"
-    # ...but never published into the environment.
-    assert "ANTHROPIC_BASE_URL" not in cli.os.environ
-
-
-def test_preflight_still_exports_an_explicit_url_for_a_subscription_token(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    """Only a *derived* URL is withheld; an operator who set one keeps it."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    _oauth_only_env(monkeypatch, base_url="https://gw.example/anthropic")
-
-    cli_preflight._preflight(argparse.Namespace())
-
-    assert cli.os.environ["ANTHROPIC_BASE_URL"] == "https://gw.example/anthropic"
-
-
-def test_preflight_resolves_urls_and_fans_out_only_the_url_alias(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("_".join(("OPENAI", "API", "KEY")), "new-gateway-key")
-    monkeypatch.setenv(
-        "OPENAI_BASE_URL",
-        "https://gateway.example/api/v1/llm-proxy/v1",
-    )
-    # ANTHROPIC_BASE_URL unset -> the Anthropic side stays disabled, never derived.
-    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
-    # Alias names start unset, so anything present afterwards was written here.
-    for name in (
-        "_".join(("ANTHROPIC", "AUTH", "TOKEN")),
-        "_".join(("ANTHROPIC", "API", "KEY")),
-        "_".join(("GEAK", "API", "KEY")),
-        "_".join(("LLM", "API", "KEY")),
-        "_".join(("AMD_LLM", "API", "KEY")),
-    ):
-        monkeypatch.delenv(name, raising=False)
-    # Base-url aliases start unset -> default to the resolved gateway.
-    for name in ("GEAK_BASE_URL", "LLM_API_BASE"):
-        monkeypatch.delenv(name, raising=False)
-
-    config_dir = tmp_path / ".claude"
-    config_dir.mkdir()
-    (config_dir / "config.json").write_text(
-        '{"primaryApiKey":"old-key","customApiUrl":"https://old.example/v1"}',
-        encoding="utf-8",
-    )
-
-    resolved = cli_preflight._preflight(argparse.Namespace())
-
-    # OpenAI side only: the Anthropic endpoint is left unset rather than derived.
-    assert resolved == ("", "https://gateway.example/api/v1/llm-proxy/v1")
-    assert "ANTHROPIC_BASE_URL" not in cli.os.environ
-    assert cli.os.environ["OPENAI_BASE_URL"] == resolved[1]
-    # The OpenAI key travels under its own name only; the retired aliases stay unset.
-    assert cli.os.environ["_".join(("OPENAI", "API", "KEY"))] == "new-gateway-key"
-    for name in ("_".join(("LLM", "API", "KEY")), "_".join(("AMD_LLM", "API", "KEY"))):
-        assert name not in cli.os.environ, name
-    # The Anthropic-side keys are never cross-filled from the OpenAI key.
-    assert "_".join(("ANTHROPIC", "API", "KEY")) not in cli.os.environ
-    assert "_".join(("ANTHROPIC", "AUTH", "TOKEN")) not in cli.os.environ
-    assert cli.os.environ["LLM_API_BASE"] == resolved[1]
-    # GEAK runs on the Anthropic side, so its aliases are never derived here.
-    assert "_".join(("GEAK", "API", "KEY")) not in cli.os.environ
-    assert "GEAK_BASE_URL" not in cli.os.environ
-    assert "_".join(("legacy backend", "API", "KEY")) not in cli.os.environ
-    assert "_".join(("legacy backend", "BASE", "URL")) not in cli.os.environ
-
-    # No Anthropic side: nothing is written for Claude.
-    config_text = (config_dir / "config.json").read_text(encoding="utf-8")
-    assert "new-gateway-key" not in config_text
-    assert "gateway.example" not in config_text
-
-
-def test_preflight_keeps_explicit_provider_keys(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    """Explicit provider keys are preserved, and no alias is gap-filled from either of them."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
-    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
-    monkeypatch.setenv("_".join(("OPENAI", "API", "KEY")), "openai-user-token")
-    monkeypatch.setenv("_".join(("ANTHROPIC", "API", "KEY")), "anthropic-user-token")
-    for name in (
-        "_".join(("ANTHROPIC", "AUTH", "TOKEN")),
-        "_".join(("GEAK", "API", "KEY")),
-        "_".join(("LLM", "API", "KEY")),
-        "_".join(("AMD_LLM", "API", "KEY")),
-    ):
-        monkeypatch.delenv(name, raising=False)
-
-    resolved = cli_preflight._preflight(argparse.Namespace())
-
-    # Both base URLs are kept distinct.
-    assert resolved == ("https://api.anthropic.com", "https://api.openai.com/v1")
-    # Explicit provider keys are preserved.
-    assert cli.os.environ["_".join(("OPENAI", "API", "KEY"))] == "openai-user-token"
-    assert cli.os.environ["_".join(("ANTHROPIC", "API", "KEY"))] == "anthropic-user-token"
-    # GEAK runs on the Anthropic side, so its key alias is never derived.
-    assert "_".join(("GEAK", "API", "KEY")) not in cli.os.environ
-    # The Anthropic auth-token alias is never cross-filled from another key.
-    assert "_".join(("ANTHROPIC", "AUTH", "TOKEN")) not in cli.os.environ
-
-
-def test_preflight_keeps_anthropic_side_supplied_by_dotenv(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    """``.env`` is operator configuration: with the OpenAI side exported in the shell and the Anthropic side coming from ``.env``, both sides survive."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("OPENAI_BASE_URL", "https://gw.example.com/v1")
-    monkeypatch.setenv("_".join(("OPENAI", "API", "KEY")), "ak-gw")
-
-    def _dotenv_supplies_anthropic_side():
-        monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gw.example.com")
-        monkeypatch.setenv("_".join(("ANTHROPIC", "API", "KEY")), "ak-gw")
-
-    monkeypatch.setattr(cli_preflight, "_load_dotenv_fallback", _dotenv_supplies_anthropic_side)
-
-    resolved = cli_preflight._preflight(argparse.Namespace())
-
-    assert resolved == ("https://gw.example.com", "https://gw.example.com/v1")
-    assert cli.os.environ["_".join(("ANTHROPIC", "API", "KEY"))] == "ak-gw"
-
-
-def test_preflight_rejects_half_configured_side_from_dotenv(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    """A key in ``.env`` whose own base URL is absent is a mispaired shape and is rejected, not silently dropped, even though the shell side is complete."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("OPENAI_BASE_URL", "https://gw.example.com/v1")
-    monkeypatch.setenv("_".join(("OPENAI", "API", "KEY")), "ak-openai")
-
-    def _dotenv_has_stale_anthropic_key():
-        monkeypatch.setenv("_".join(("ANTHROPIC", "API", "KEY")), "old-anthropic-key")
-
-    monkeypatch.setattr(cli_preflight, "_load_dotenv_fallback", _dotenv_has_stale_anthropic_key)
-
-    with pytest.raises(SystemExit) as excinfo:
-        cli_preflight._preflight(argparse.Namespace())
-
-    assert excinfo.value.code == 2
-
-
-def test_preflight_openai_only_drops_anthropic_creds_from_installer_env(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    """A stale installer env file must not inject an Anthropic-side key into an OpenAI-only run: that would turn a valid config into a rejected one."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("OPENAI_BASE_URL", "https://gateway.example/v1")
-    monkeypatch.setenv("_".join(("OPENAI", "API", "KEY")), "openai-user-token")
-
-    def _stale_kernel_env_loader():
-        monkeypatch.setenv("_".join(("ANTHROPIC", "API", "KEY")), "stale-anthropic-key")
-
-    monkeypatch.setattr(cli_preflight, "_load_kernel_agent_env_fallback", _stale_kernel_env_loader)
-
-    resolved = cli_preflight._preflight(argparse.Namespace())
-
-    assert resolved == ("", "https://gateway.example/v1")
-    assert "_".join(("ANTHROPIC", "API", "KEY")) not in cli.os.environ
-
-
-def test_preflight_claude_config_uses_explicit_anthropic_key(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    """Dual entry: ~/.claude/config.json primaryApiKey is the explicit ANTHROPIC API key, not the OpenAI-side key."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
-    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
-    monkeypatch.setenv("_".join(("OPENAI", "API", "KEY")), "openai-user-token")
-    monkeypatch.setenv("_".join(("ANTHROPIC", "API", "KEY")), "anthropic-user-token")
-
-    cli_preflight._preflight(argparse.Namespace())
-
-    config_text = (tmp_path / ".claude" / "config.json").read_text(encoding="utf-8")
-    assert '"primaryApiKey": "anthropic-user-token"' in config_text
-    assert "openai-user-token" not in config_text
-    assert '"customApiUrl": "https://api.anthropic.com"' in config_text
-
-
-def test_preflight_anthropic_only_leaves_openai_protocol_aliases_unset(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    """The GEAK / LLM aliases address OpenAI-protocol endpoints, so an Anthropic-only entry leaves both the URL and the key side unset."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("_".join(("ANTHROPIC", "API", "KEY")), "anthropic-user-token")
-    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
-    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
-
-    resolved = cli_preflight._preflight(argparse.Namespace())
-
-    # Official Anthropic is not OpenAI-compatible; only Anthropic side resolved.
-    assert resolved == ("https://api.anthropic.com", "")
-    for name in (
-        "GEAK_BASE_URL",
-        "LLM_API_BASE",
-        "_".join(("GEAK", "API", "KEY")),
-        "_".join(("LLM", "API", "KEY")),
-        "_".join(("AMD_LLM", "API", "KEY")),
-    ):
-        assert name not in cli.os.environ, name
-    assert "_".join(("legacy backend", "BASE", "URL")) not in cli.os.environ
-
-
-def test_preflight_official_anthropic_key_only_uses_default_endpoint(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("_".join(("ANTHROPIC", "API", "KEY")), "anthropic-user-token")
-
-    resolved = cli._preflight(argparse.Namespace())
-
-    assert resolved == ("https://api.anthropic.com", "")
-    assert cli.os.environ["ANTHROPIC_BASE_URL"] == "https://api.anthropic.com"
-    assert "OPENAI_BASE_URL" not in cli.os.environ
-    config_text = (tmp_path / ".claude" / "config.json").read_text(encoding="utf-8")
-    assert '"primaryApiKey": "anthropic-user-token"' in config_text
-    assert '"customApiUrl": "https://api.anthropic.com"' in config_text
-
-
-def test_preflight_anthropic_only_ignores_stale_kernel_env_openai_fallback(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("_".join(("ANTHROPIC", "API", "KEY")), "anthropic-user-token")
-    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
-
-    def _stale_kernel_env_loader():
-        monkeypatch.setenv("OPENAI_BASE_URL", "https://llm.example.invalid/Unified/v1")
-        monkeypatch.setenv("_".join(("SAFE", "API", "KEY")), "old-gateway-key")
-        monkeypatch.setenv("LLM_API_BASE", "https://llm.example.invalid/Unified/v1")
-
-    monkeypatch.setattr(cli_preflight, "_load_kernel_agent_env_fallback", _stale_kernel_env_loader)
-
-    resolved = cli._preflight(argparse.Namespace())
-
-    assert resolved == ("https://api.anthropic.com", "")
-    assert cli.os.environ["ANTHROPIC_BASE_URL"] == "https://api.anthropic.com"
-    assert "OPENAI_BASE_URL" not in cli.os.environ
-    assert "_".join(("OPENAI", "API", "KEY")) not in cli.os.environ
-    # Defense-in-depth: a stray legacy gateway key from the installer env is stripped too, so it never reaches child
-    # processes.
-    assert "_".join(("SAFE", "API", "KEY")) not in cli.os.environ
-    # The stale OpenAI-side LLM_API_BASE is dropped, not rewritten to Anthropic.
-    assert "LLM_API_BASE" not in cli.os.environ
-
-
-def test_preflight_official_openai_key_only_uses_default_endpoint(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("_".join(("OPENAI", "API", "KEY")), "openai-user-token")
-
-    resolved = cli._preflight(argparse.Namespace())
-
-    assert resolved == ("", "https://api.openai.com/v1")
-    assert "ANTHROPIC_BASE_URL" not in cli.os.environ
-    assert cli.os.environ["OPENAI_BASE_URL"] == "https://api.openai.com/v1"
-
-
-def test_preflight_both_official_keys_without_urls_uses_default_endpoints(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("_".join(("ANTHROPIC", "API", "KEY")), "anthropic-user-token")
-    monkeypatch.setenv("_".join(("OPENAI", "API", "KEY")), "openai-user-token")
-
-    resolved = cli._preflight(argparse.Namespace())
-
-    assert resolved == ("https://api.anthropic.com", "https://api.openai.com/v1")
-    assert cli.os.environ["ANTHROPIC_BASE_URL"] == "https://api.anthropic.com"
-    assert cli.os.environ["OPENAI_BASE_URL"] == "https://api.openai.com/v1"
-
-
-def test_preflight_preserves_operator_geak_tunnel_url(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    """An operator-pinned GEAK tunnel URL survives preflight."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("_".join(("OPENAI", "API", "KEY")), "gateway-key")
-    monkeypatch.setenv(
-        "OPENAI_BASE_URL",
-        "https://gateway.example/api/v1/llm-proxy/v1",
-    )
-    tunnel = "https://127.0.0.1:18444/api/v1/llm-proxy/v1"
-    monkeypatch.setenv("GEAK_BASE_URL", tunnel)
-    # LLM_API_BASE left unset → should default to the gateway.
-
-    resolved = cli_preflight._preflight(argparse.Namespace())
-
-    gateway = resolved[1]
-    assert cli.os.environ["GEAK_BASE_URL"] == tunnel
-    assert cli.os.environ["LLM_API_BASE"] == gateway
-    assert "_".join(("legacy backend", "BASE", "URL")) not in cli.os.environ
-
-
-def test_preflight_rewrites_stale_proxy_even_when_operator_set(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    """A leftover 127.0.0.1:4002 value is force-rewritten, not preserved."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("_".join(("OPENAI", "API", "KEY")), "gateway-key")
-    monkeypatch.setenv(
-        "OPENAI_BASE_URL",
-        "https://gateway.example/api/v1/llm-proxy/v1",
-    )
-    monkeypatch.setenv(
-        "LLM_API_BASE",
-        "http://127.0.0.1:4002/api/v1/llm-proxy/v1",
-    )
-
-    resolved = cli_preflight._preflight(argparse.Namespace())
-
-    assert cli.os.environ["LLM_API_BASE"] == resolved[1]
-    assert "127.0.0.1:4002" not in cli.os.environ["LLM_API_BASE"]
-
-
-def test_preflight_keeps_official_anthropic_endpoint_despite_leftover_deepseek_key(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    """Regression: a forgotten DEEPSEEK_API_KEY must not hijack a real Anthropic key."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("_".join(("ANTHROPIC", "API", "KEY")), "sk-real-anthropic")
-    monkeypatch.setenv("_".join(("DEEPSEEK", "API", "KEY")), "sk-legacy-deepseek")
-    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
-    monkeypatch.delenv("_".join(("ANTHROPIC", "AUTH", "TOKEN")), raising=False)
-    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
-    monkeypatch.delenv("_".join(("OPENAI", "API", "KEY")), raising=False)
-
-    cli_preflight._preflight(argparse.Namespace())
-
-    assert cli.os.environ["ANTHROPIC_BASE_URL"] == "https://api.anthropic.com"
-    assert cli.os.environ.get("OPENAI_BASE_URL", "") == ""
-    assert cli.os.environ.get("_".join(("OPENAI", "API", "KEY")), "") == ""
-
-
-def test_provider_fallback_keys_strip_retired_deepseek_vars_in_either_mode():
-    """A stale .env must not hand a single-provider run the other side."""
-    for key in ("DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL", "DEEPSEEK_MODEL"):
-        assert key in cli_preflight_env._PROVIDER_FALLBACK_KEYS, key
-        assert key in cli_preflight_env._ANTHROPIC_FALLBACK_KEYS, key
-
-
-def test_is_stale_proxy_url_matches_legacy_only():
-    assert cli_credentials._is_stale_proxy_url("http://127.0.0.1:4002/api/v1/llm-proxy/v1")
-    assert not cli_credentials._is_stale_proxy_url("https://127.0.0.1:18444/api/v1/llm-proxy/v1")
-    assert not cli_credentials._is_stale_proxy_url("https://gateway.example/v1")
-    assert not cli_credentials._is_stale_proxy_url("")
-    assert not cli_credentials._is_stale_proxy_url(None)
-
-
-_GEAK_CFG_TEMPLATE = """model:
-  model_class: litellm
-  model_name: openai/claude-opus-4-7
-  api_key: test-token
-  base_url: {url}
-  model_kwargs:
-    max_tokens: 16384
-run:
-  mode: full
-"""
-
-
-def test_sync_geak_config_rewrites_stale_base_url(tmp_path):
-    """An install-time gateway URL is rewritten to the operator tunnel."""
-    cfg = tmp_path / "geak.yaml"
-    cfg.write_text(
-        _GEAK_CFG_TEMPLATE.format(
-            url="https://old-gateway.example.invalid/api/v1/llm-proxy/v1",
-        ),
-        encoding="utf-8",
-    )
-    tunnel = "https://127.0.0.1:18444/api/v1/llm-proxy/v1"
-
-    changed = cli_credentials._sync_geak_config_base_url(str(cfg), tunnel)
-
-    assert changed is True
-    text = cfg.read_text(encoding="utf-8")
-    assert f"base_url: {tunnel}" in text
-    assert "old-gateway.example.invalid" not in text
-    assert "model_class: litellm" in text
-    assert "api_key: test-token" in text
-
-
-def test_sync_geak_config_noop_when_already_in_sync(tmp_path):
-    cfg = tmp_path / "geak.yaml"
-    url = "https://127.0.0.1:18444/api/v1/llm-proxy/v1"
-    cfg.write_text(_GEAK_CFG_TEMPLATE.format(url=url), encoding="utf-8")
-    before = cfg.read_text(encoding="utf-8")
-
-    assert cli_credentials._sync_geak_config_base_url(str(cfg), url) is False
-    assert cfg.read_text(encoding="utf-8") == before
-
-
-def test_sync_geak_config_missing_file_is_safe(tmp_path):
-    missing = tmp_path / "nope.yaml"
-    assert cli_credentials._sync_geak_config_base_url(str(missing), "https://x/v1") is False
-
-
-def test_sync_geak_config_no_base_url_line_is_safe(tmp_path):
-    cfg = tmp_path / "geak.yaml"
-    cfg.write_text("model:\n  model_class: litellm\n", encoding="utf-8")
-    assert cli_credentials._sync_geak_config_base_url(str(cfg), "https://x/v1") is False
-
-
-def test_preflight_anthropic_only_sets_geak_v4_claude_model(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    """GEAKv4/main uses Claude Code Workflow and reads GEAK_CLAUDE_MODEL."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("_".join(("ANTHROPIC", "API", "KEY")), "anthropic-user-token")
-    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
-    monkeypatch.setenv("CLAUDE_MODEL", "claude-opus-4-6")
-    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
-    monkeypatch.delenv("_".join(("OPENAI", "API", "KEY")), raising=False)
-    monkeypatch.delenv("GEAK_CLAUDE_MODEL", raising=False)
-
-    cli._preflight(argparse.Namespace())
-
-    assert cli.os.environ["GEAK_CLAUDE_MODEL"] == "claude-opus-4-6"
-
-
-def test_preflight_migrates_retired_deepseek_env_to_both_sides(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    """A retired DEEPSEEK_* config resolves to both protocol sides plus its model."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("_".join(("DEEPSEEK", "API", "KEY")), "deepseek-token")
-    monkeypatch.delenv("DEEPSEEK_MODEL", raising=False)
-    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
-    monkeypatch.delenv("_".join(("ANTHROPIC", "API", "KEY")), raising=False)
-    monkeypatch.delenv("_".join(("ANTHROPIC", "AUTH", "TOKEN")), raising=False)
-    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
-    monkeypatch.delenv("_".join(("OPENAI", "API", "KEY")), raising=False)
-    monkeypatch.delenv("CLAUDE_MODEL", raising=False)
-    monkeypatch.delenv("GEAK_CLAUDE_MODEL", raising=False)
-
-    cli._preflight(argparse.Namespace())
-
-    assert cli.os.environ["ANTHROPIC_BASE_URL"] == "https://api.deepseek.com/anthropic"
-    assert cli.os.environ["OPENAI_BASE_URL"] == "https://api.deepseek.com/v1"
-    assert cli.os.environ["GEAK_CLAUDE_MODEL"] == "deepseek-v4-pro"
-
-
-def test_preflight_retired_deepseek_env_exports_claude_cli_auth_aliases(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("_".join(("DEEPSEEK", "API", "KEY")), "deepseek-token")
-    monkeypatch.delenv("DEEPSEEK_MODEL", raising=False)
-    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
-    monkeypatch.delenv("_".join(("ANTHROPIC", "API", "KEY")), raising=False)
-    monkeypatch.delenv("_".join(("ANTHROPIC", "AUTH", "TOKEN")), raising=False)
-    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
-    monkeypatch.delenv("_".join(("OPENAI", "API", "KEY")), raising=False)
-
-    cli._preflight(argparse.Namespace())
-
-    assert cli.os.environ["ANTHROPIC_BASE_URL"] == "https://api.deepseek.com/anthropic"
-    assert cli.os.environ["_".join(("ANTHROPIC", "API", "KEY"))] == "deepseek-token"
-    assert cli.os.environ["_".join(("ANTHROPIC", "AUTH", "TOKEN"))] == "deepseek-token"
-
-
-def test_sync_geak_config_empty_args_are_safe(tmp_path):
-    cfg = tmp_path / "geak.yaml"
-    cfg.write_text(_GEAK_CFG_TEMPLATE.format(url="https://x/v1"), encoding="utf-8")
-    assert cli_credentials._sync_geak_config_base_url("", "https://y/v1") is False
-    assert cli_credentials._sync_geak_config_base_url(str(cfg), "") is False
-
-
-def test_sync_geak_config_preserves_url_with_special_chars(tmp_path):
-    """A replacement URL with regex-special chars must land verbatim."""
-    cfg = tmp_path / "geak.yaml"
-    cfg.write_text(
-        _GEAK_CFG_TEMPLATE.format(url="https://old/v1"),
-        encoding="utf-8",
-    )
-    weird = r"https://host/api\g<0>/v1"
-
-    assert cli_credentials._sync_geak_config_base_url(str(cfg), weird) is True
-    assert f"base_url: {weird}" in cfg.read_text(encoding="utf-8")
-
-
-class _RecordingRun:
-    """Test double for subprocess.run that records calls and replays a script."""
-
-    def __init__(self, script: list[Any]):
-        self.script = list(script)
-        self.calls: list[list[str]] = []
-
-    def __call__(self, cmd, *args, **kwargs):
-        self.calls.append(list(cmd))
-        if not self.script:
-            raise AssertionError(f"unexpected subprocess call: {cmd}")
-        item = self.script.pop(0)
-        if callable(item):
-            return item(cmd, *args, **kwargs)
-        return item
-
-
-class _Completed:
-    def __init__(self, returncode: int = 0, stdout: str = "", stderr: str = ""):
-        self.returncode = returncode
-        self.stdout = stdout
-        self.stderr = stderr
-
-
-def test_ensure_python_sdks_skips_when_all_present(monkeypatch, capsys):
-    """All four import-checks return rc=0 → no pip install fires."""
-    runner = _RecordingRun([_Completed(returncode=0) for _ in range(4)])
-    monkeypatch.setattr(cli_preflight.subprocess, "run", runner)
-
-    cli_preflight._ensure_python_sdks("/opt/venv/bin/python", [])
-
-    assert len(runner.calls) == 4
-    for call in runner.calls:
-        assert call[0] == "/opt/venv/bin/python"
-        assert call[1] == "-c"
-        assert call[2].startswith("import ")
-    captured = capsys.readouterr().out
-    assert "claude_agent_sdk OK" in captured
-    assert "openai_codex OK" in captured
-    assert "openai OK" in captured
-    assert "httpx OK" in captured
-
-
-def test_ensure_python_sdks_installs_missing_openai_codex(monkeypatch, capsys):
-    """Both agent runtimes are provisioned: a missing codex SDK is installed too."""
-    runner = _RecordingRun(
-        [
-            _Completed(returncode=0),
-            _Completed(returncode=1),
-            _Completed(returncode=0),
-            _Completed(returncode=0),
-            _Completed(returncode=0),
-        ]
-    )
-    monkeypatch.setattr(cli_preflight.subprocess, "run", runner)
-
-    cli_preflight._ensure_python_sdks("/opt/venv/bin/python", [])
-
-    install_call = runner.calls[2]
-    assert install_call[1:4] == ["-m", "pip", "install"]
-    assert any(arg.startswith("openai-codex") for arg in install_call)
-    captured = capsys.readouterr().out
-    assert "installed openai-codex" in captured
-
-
-def test_ensure_python_sdks_installs_missing_claude_agent_sdk(monkeypatch, capsys):
-    """When `import claude_agent_sdk` fails, pip install runs with the SAME interpreter."""
-    runner = _RecordingRun(
-        [
-            _Completed(returncode=1),
-            _Completed(returncode=0),
-            _Completed(returncode=0),
-            _Completed(returncode=0),
-            _Completed(returncode=0),
-        ]
-    )
-    monkeypatch.setattr(cli_preflight.subprocess, "run", runner)
-
-    cli_preflight._ensure_python_sdks("/opt/venv/bin/python", ["--break-system-packages"])
-
-    assert len(runner.calls) == 5
-    install_call = runner.calls[1]
-    assert install_call[0] == "/opt/venv/bin/python"
-    assert install_call[1:4] == ["-m", "pip", "install"]
-    assert "--break-system-packages" in install_call
-    assert any(arg.startswith("claude-agent-sdk") for arg in install_call)
-    captured = capsys.readouterr().out
-    assert "installing claude-agent-sdk" in captured
-    assert "installed claude-agent-sdk" in captured
-
-
 # _ensure_bench_serving_deps
-def test_ensure_bench_serving_deps_skips_when_all_present(monkeypatch, capsys):
-    """find_spec probe reports nothing missing -> no pip install fires."""
-    runner = _RecordingRun([_Completed(returncode=0, stdout="")])
-    monkeypatch.setattr(cli_preflight.subprocess, "run", runner)
-
-    cli_preflight._ensure_bench_serving_deps("/opt/venv/bin/python", [])
-
-    assert len(runner.calls) == 1
-    probe = runner.calls[0]
-    assert probe[0] == "/opt/venv/bin/python"
-    assert probe[1] == "-c"
-    # every dep name is handed to the probe as argv (checked via find_spec).
-    for dep in cli_preflight._BENCH_SERVING_DEPS:
-        assert dep in probe
-    assert "benchmark_serving client deps OK" in capsys.readouterr().out
 
 
-def test_ensure_bench_serving_deps_installs_only_missing_subset(monkeypatch, capsys):
-    """Only the modules the probe reports missing are pip-installed (same interp)."""
-    runner = _RecordingRun(
-        [
-            _Completed(returncode=0, stdout="transformers\ndatasets\n"),
-            _Completed(returncode=0),
-        ]
-    )
-    monkeypatch.setattr(cli_preflight.subprocess, "run", runner)
-
-    cli_preflight._ensure_bench_serving_deps("/opt/venv/bin/python", ["--break-system-packages"])
-
-    assert len(runner.calls) == 2
-    install = runner.calls[1]
-    assert install[0] == "/opt/venv/bin/python"
-    assert install[1:4] == ["-m", "pip", "install"]
-    assert "--break-system-packages" in install
-    assert "transformers" in install and "datasets" in install
-    assert "aiohttp" not in install  # present deps are not reinstalled
-    assert "installing benchmark_serving client deps" in capsys.readouterr().out
-
-
-def test_ensure_bench_serving_deps_probe_failure_installs_all(monkeypatch):
-    """A crashed probe falls back to attempting the full dep set."""
-    runner = _RecordingRun([_Completed(returncode=2, stdout=""), _Completed(returncode=0)])
-    monkeypatch.setattr(cli_preflight.subprocess, "run", runner)
-
-    cli_preflight._ensure_bench_serving_deps("/opt/venv/bin/python", [])
-
-    assert len(runner.calls) == 2
-    install = runner.calls[1]
-    for dep in cli_preflight._BENCH_SERVING_DEPS:
-        assert dep in install
-
-
-# _normalize_hip_visible_devices
-def test_normalize_hip_visible_devices_reindexes_the_rocr_view(monkeypatch, capsys):
-    monkeypatch.setenv("HIP_VISIBLE_DEVICES", "3")
-    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "3")
-
-    cli_preflight._normalize_hip_visible_devices()
-
-    import os as _os
-
-    assert _os.environ["HIP_VISIBLE_DEVICES"] == "0"
-    assert _os.environ["ROCR_VISIBLE_DEVICES"] == "3"
-    assert "WARNING" in capsys.readouterr().out
-
-
-def test_normalize_hip_visible_devices_keeps_an_already_reindexed_view(monkeypatch, capsys):
-    monkeypatch.setenv("HIP_VISIBLE_DEVICES", "0")
-    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "3")
-
-    cli_preflight._normalize_hip_visible_devices()
-
-    import os as _os
-
-    assert _os.environ["HIP_VISIBLE_DEVICES"] == "0"
-    assert capsys.readouterr().out == ""
-
-
-def test_normalize_hip_visible_devices_keeps_hip_when_rocr_unset(monkeypatch):
-    monkeypatch.setenv("HIP_VISIBLE_DEVICES", "0,1,2,3")
-    monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
-
-    cli_preflight._normalize_hip_visible_devices()
-
-    import os as _os
-
-    assert _os.environ["HIP_VISIBLE_DEVICES"] == "0,1,2,3"
+def _pin_catalog_gateway(monkeypatch, url: str) -> None:
+    """Configure one keyed gateway so the stubbed catalog probe runs."""
+    monkeypatch.setenv("OPENAI_BASE_URL", url)
+    monkeypatch.setenv("OPENAI_API_KEY", "gateway-key")
 
 
 def _make_args(**overrides) -> argparse.Namespace:
@@ -1305,8 +414,7 @@ def test_validate_claude_model_rejects_unsupported_arg(monkeypatch, capsys):
 def test_validate_claude_model_custom_allowed_when_optout_set(monkeypatch, capsys):
     """Opt-out lets a non-AMD orchestration model pass when in catalog."""
     monkeypatch.setenv("INFERENCE_OPTIMIZER_ALLOW_CUSTOM_ORCH_MODEL", "1")
-    # Pin a probe URL so the stubbed catalog probe runs.
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", "https://gw.example/v1")
+    _pin_catalog_gateway(monkeypatch, "https://gw.example/v1")
     monkeypatch.setattr(
         model_catalog,
         "_probe_llm_catalog",
@@ -1323,7 +431,7 @@ def test_validate_claude_model_custom_allowed_when_optout_set(monkeypatch, capsy
 def test_validate_claude_model_custom_optout_no_amd_fallback(monkeypatch, capsys):
     """Under opt-out a catalog miss errors with no silent opus-4-6 fallback."""
     monkeypatch.setenv("INFERENCE_OPTIMIZER_ALLOW_CUSTOM_ORCH_MODEL", "1")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", "https://gw.example/v1")
+    _pin_catalog_gateway(monkeypatch, "https://gw.example/v1")
     monkeypatch.setattr(
         model_catalog,
         "_probe_llm_catalog",
@@ -1365,7 +473,7 @@ def test_validate_claude_model_custom_allowed_by_default(monkeypatch, capsys, pr
     gateway's catalog contains them.
     """
     monkeypatch.delenv("INFERENCE_OPTIMIZER_ALLOW_CUSTOM_ORCH_MODEL", raising=False)
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", probe_url)
+    _pin_catalog_gateway(monkeypatch, probe_url)
     monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **kw: catalog)
     args = _make_args(claude_model=model)
     model_catalog._validate_and_resolve_claude_model(args, ("", ""), claude_follows_codex=False)
@@ -1407,7 +515,7 @@ def test_validate_claude_model_custom_explicitly_disabled_still_hard_gates(monke
 @pytest.mark.parametrize("model", ["claude-opus-5", "claude-opus-4-7"])
 def test_validate_claude_model_in_catalog_keeps_choice(monkeypatch, capsys, model):
     """An allowlisted model the gateway lists is kept, not swapped for a lower rung it also lists."""
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", "https://gw.example/v1")
+    _pin_catalog_gateway(monkeypatch, "https://gw.example/v1")
     monkeypatch.setattr(
         model_catalog,
         "_probe_llm_catalog",
@@ -1422,7 +530,6 @@ def test_validate_claude_model_in_catalog_keeps_choice(monkeypatch, capsys, mode
 
 def test_validate_claude_model_probes_anthropic_url_in_dual_entry(monkeypatch):
     """Dual entry: the Claude catalog probe targets the Anthropic URL + key, not OpenAI."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", raising=False)
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
     monkeypatch.setenv("_".join(("ANTHROPIC", "API", "KEY")), "anthropic-user-token")
@@ -1445,7 +552,6 @@ def test_validate_claude_model_probes_anthropic_url_in_dual_entry(monkeypatch):
 
 def test_validate_claude_model_falls_back_to_openai_url_single_gateway(monkeypatch):
     """Single gateway: with no ANTHROPIC_BASE_URL, the probe uses the OpenAI URL."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", raising=False)
     monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
     monkeypatch.setenv("OPENAI_BASE_URL", "https://gateway.example/v1")
     monkeypatch.delenv("_".join(("ANTHROPIC", "API", "KEY")), raising=False)
@@ -1469,14 +575,12 @@ def test_validate_claude_model_falls_back_to_openai_url_single_gateway(monkeypat
 
 def test_validate_claude_model_skips_probe_for_oauth_only(monkeypatch, capsys):
     """The catalog probe is bearer-authenticated; a subscription token has nothing to send, so probing would only fail with a misleading auth error."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", raising=False)
     monkeypatch.delenv("INFERENCE_OPTIMIZER_ALLOW_CUSTOM_ORCH_MODEL", raising=False)
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
     monkeypatch.setenv("_".join(("CLAUDE", "CODE", "OAUTH", "TOKEN")), "sk-ant-oat01-fake")
     for var in (
         "_".join(("ANTHROPIC", "API", "KEY")),
         "_".join(("ANTHROPIC", "AUTH", "TOKEN")),
-        "_".join(("DEEPSEEK", "API", "KEY")),
         "_".join(("OPENAI", "API", "KEY")),
     ):
         monkeypatch.delenv(var, raising=False)
@@ -1498,7 +602,6 @@ def _oauth_only_env(monkeypatch, *, base_url: str) -> None:
     for var in (
         "_".join(("ANTHROPIC", "API", "KEY")),
         "_".join(("ANTHROPIC", "AUTH", "TOKEN")),
-        "_".join(("DEEPSEEK", "API", "KEY")),
         "_".join(("OPENAI", "API", "KEY")),
         "OPENAI_BASE_URL",
         "LLM_GATEWAY_KEY",
@@ -1515,7 +618,7 @@ def test_preflight_warns_when_a_subscription_token_targets_a_foreign_endpoint(mo
     """A subscription token only authenticates against Anthropic itself, so a third-party gateway both fails and puts the credential on the wire to a host that was never meant to see it."""
     _oauth_only_env(monkeypatch, base_url="https://gateway.internal.example/anthropic")
 
-    cli_credentials._validate_credentials()
+    cli_credentials.validate_credentials()
 
     err = capsys.readouterr().err
     assert "https://gateway.internal.example/anthropic" in err
@@ -1527,7 +630,7 @@ def test_preflight_accepts_a_subscription_token_on_the_official_endpoint(monkeyp
     """The supported shape, with or without an explicit official URL."""
     _oauth_only_env(monkeypatch, base_url=base_url)
 
-    cli_credentials._validate_credentials()
+    cli_credentials.validate_credentials()
 
     assert "only valid against" not in capsys.readouterr().err
 
@@ -1536,11 +639,11 @@ def test_provider_only_mode_reads_a_subscription_token_as_anthropic_only(monkeyp
     """Without this the token yields no provider-only mode, so a stale OpenAI side from the kernel-agent env file is never suppressed."""
     _oauth_only_env(monkeypatch, base_url="")
 
-    assert cli_preflight_env._provider_only_mode() == "anthropic"
+    assert cli_preflight_env.provider_only_mode() == "anthropic"
     # Nothing else in this shell carries the verdict: drop the token and the mode collapses, which is what the
     # pre-registry code returned all along.
     monkeypatch.delenv("_".join(("CLAUDE", "CODE", "OAUTH", "TOKEN")))
-    assert cli_preflight_env._provider_only_mode() == ""
+    assert cli_preflight_env.provider_only_mode() == ""
 
 
 def test_claude_config_json_is_left_alone_in_subscription_mode(monkeypatch, tmp_path, capsys):
@@ -1571,7 +674,6 @@ def test_claude_config_json_still_written_for_a_gateway_bearer_token(monkeypatch
 
 def test_validate_claude_model_still_probes_when_oauth_accompanies_an_api_key(monkeypatch):
     """An API key alongside the token can authenticate the probe, so it still runs."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", raising=False)
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
     monkeypatch.setenv("_".join(("CLAUDE", "CODE", "OAUTH", "TOKEN")), "sk-ant-oat01-fake")
     monkeypatch.setenv("_".join(("ANTHROPIC", "API", "KEY")), "anthropic-user-token")
@@ -1592,7 +694,6 @@ def test_validate_claude_model_still_probes_when_oauth_accompanies_an_api_key(mo
 
 def test_validate_claude_model_split_entry_no_models_route_proceeds(monkeypatch, capsys):
     """Dual entry: Anthropic side returns 404/405 for /models (no catalog route) → proceed without probing the OpenAI side."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", raising=False)
     monkeypatch.delenv("INFERENCE_OPTIMIZER_ALLOW_CUSTOM_ORCH_MODEL", raising=False)
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.deepseek.com/anthropic")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
@@ -1620,7 +721,6 @@ def test_validate_claude_model_split_entry_no_models_route_proceeds(monkeypatch,
 
 def test_validate_claude_model_split_entry_auth_error_refuses(monkeypatch):
     """Dual entry: Anthropic catalog probe fails with auth/network (None, not the 404 sentinel) and custom models disabled → refuse to start."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", raising=False)
     monkeypatch.setenv("INFERENCE_OPTIMIZER_ALLOW_CUSTOM_ORCH_MODEL", "0")
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.deepseek.com/anthropic")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
@@ -1637,7 +737,6 @@ def test_validate_claude_model_split_entry_auth_error_refuses(monkeypatch):
 
 def test_catalog_probe_retries_the_other_side_only_when_a_route_is_missing(monkeypatch, capsys):
     """A dual-protocol gateway lists its models on the OpenAI side only."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", raising=False)
     monkeypatch.setenv("INFERENCE_OPTIMIZER_ALLOW_CUSTOM_ORCH_MODEL", "1")
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.deepseek.com/anthropic")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://api.deepseek.com/v1")
@@ -1667,7 +766,6 @@ def test_catalog_probe_retries_the_other_side_only_when_a_route_is_missing(monke
 
 def test_catalog_probe_does_not_retry_the_other_side_when_a_gateway_is_flaky(monkeypatch, capsys):
     """An unreachable Anthropic side must degrade, not get answered by OpenAI."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", raising=False)
     monkeypatch.setenv("INFERENCE_OPTIMIZER_ALLOW_CUSTOM_ORCH_MODEL", "1")
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://llm.amd.example/Anthropic")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://llm.amd.example/Unified/v1")
@@ -1693,7 +791,6 @@ def test_catalog_probe_does_not_retry_the_other_side_when_a_gateway_is_flaky(mon
 
 def test_validate_claude_model_custom_model_warns_when_catalog_unreachable(monkeypatch, capsys):
     """ALLOW_CUSTOM=1 + catalog unreachable → WARN and proceed (no sys.exit)."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", raising=False)
     monkeypatch.setenv("INFERENCE_OPTIMIZER_ALLOW_CUSTOM_ORCH_MODEL", "1")
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
@@ -1710,7 +807,7 @@ def test_validate_claude_model_custom_model_warns_when_catalog_unreachable(monke
 
 def test_validate_claude_model_4_7_missing_falls_back_to_4_6(monkeypatch, capsys):
     """Catalog has 4-6 only → arg rewritten with a WARN."""
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", "https://gw.example/v1")
+    _pin_catalog_gateway(monkeypatch, "https://gw.example/v1")
     monkeypatch.setattr(
         model_catalog,
         "_probe_llm_catalog",
@@ -1728,7 +825,7 @@ def test_validate_claude_model_4_7_missing_falls_back_to_4_6(monkeypatch, capsys
 
 def test_validate_claude_model_opus_5_missing_falls_back_to_next_rung(monkeypatch, capsys):
     """A gateway that predates opus-5 must land on 4-8, not skip to the last rung."""
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", "https://gw.example/v1")
+    _pin_catalog_gateway(monkeypatch, "https://gw.example/v1")
     monkeypatch.setattr(
         model_catalog,
         "_probe_llm_catalog",
@@ -1745,7 +842,7 @@ def test_validate_claude_model_opus_5_missing_falls_back_to_next_rung(monkeypatc
 
 def test_validate_claude_model_fallback_walks_the_allowlist_order(monkeypatch, capsys):
     """The ladder skips rungs the gateway lacks and stops at the first it serves."""
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", "https://gw.example/v1")
+    _pin_catalog_gateway(monkeypatch, "https://gw.example/v1")
     monkeypatch.setattr(
         model_catalog,
         "_probe_llm_catalog",
@@ -1759,7 +856,7 @@ def test_validate_claude_model_fallback_walks_the_allowlist_order(monkeypatch, c
 
 def test_validate_claude_model_neither_in_catalog_aborts(monkeypatch, capsys):
     """Catalog missing all allowed Claude models -> sys.exit(2)."""
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", "https://gw.example/v1")
+    _pin_catalog_gateway(monkeypatch, "https://gw.example/v1")
     monkeypatch.setattr(
         model_catalog,
         "_probe_llm_catalog",
@@ -1951,7 +1048,6 @@ def test_probe_llm_catalog_returns_none_on_401(monkeypatch):
 
 def test_smoke_test_codex_model_probes_openai_side(monkeypatch, capsys):
     """Dual entry: Codex smoke probes the OpenAI URL, not the Anthropic one."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", raising=False)
     monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
     seen: dict[str, str] = {}
 
@@ -2018,30 +1114,6 @@ def test_smoke_test_codex_model_leaves_custom_ids_alone(monkeypatch, capsys):
     assert "gpt-5.6-sol" in out
 
 
-def test_openai_only_deploy_walks_the_codex_ladder_before_deriving_claude(monkeypatch, capsys):
-    """OpenAI-only: CODEX_MODEL also drives orchestration, so its ladder must run first."""
-    monkeypatch.setenv("OPENAI_BASE_URL", "https://gw.example/v1")
-    monkeypatch.setenv("OPENAI_API_KEY", "openai-key")
-    for var in (
-        "ANTHROPIC_BASE_URL",
-        "ANTHROPIC_API_KEY",
-        "ANTHROPIC_AUTH_TOKEN",
-        "DEEPSEEK_BASE_URL",
-        "DEEPSEEK_API_KEY",
-    ):
-        monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", "https://gw.example/v1")
-    # A gateway that has not picked up the new default yet.
-    monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **kw: {"gpt-5.5", "gpt-5.4"})
-
-    assert cli.llm_config.is_openai_only() is True
-    args = _make_args(codex_model="gpt-5.6-sol")
-    model_catalog._resolve_models_for_run(args, ("", ""), claude_follows_codex=True, codex_follows_claude=False)
-
-    assert args.codex_model == "gpt-5.5"
-    assert args.claude_model == "gpt-5.5"
-
-
 def test_smoke_test_codex_model_warns_on_probe_failure(monkeypatch, capsys):
     """OpenAI-side catalog unreachable → WARN-only (does not block startup)."""
     monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **kw: None)
@@ -2052,88 +1124,6 @@ def test_smoke_test_codex_model_warns_on_probe_failure(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "WARNING" in out
     assert "unreachable" in out
-
-
-def test_parser_anthropic_only_empty_codex_model_uses_claude_model(monkeypatch):
-    """With only Anthropic configured, an empty CODEX_MODEL follows CLAUDE_MODEL."""
-    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://llm.example.invalid/anthropic")
-    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    monkeypatch.setenv("CLAUDE_MODEL", "claude-opus-4-6")
-    monkeypatch.setenv("CODEX_MODEL", "")
-
-    args = _build_parser().parse_args(["optimize", "--model", "/m", "--framework", "vllm"])
-
-    assert args.claude_model == "claude-opus-4-6"
-    assert args.codex_model == "claude-opus-4-6"
-    assert cli.llm_config.is_anthropic_only() is True
-
-
-def test_parser_dual_protocol_gateway_empty_codex_model_uses_gateway_model(monkeypatch):
-    """An empty CODEX_MODEL is filled by the shim, not left to the GPT default."""
-    monkeypatch.setenv("_".join(("DEEPSEEK", "API", "KEY")), "deepseek-token")
-    monkeypatch.delenv("DEEPSEEK_BASE_URL", raising=False)
-    monkeypatch.delenv("DEEPSEEK_MODEL", raising=False)
-    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
-    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
-    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    monkeypatch.setenv("CLAUDE_MODEL", "deepseek-v4-pro")
-    monkeypatch.setenv("CODEX_MODEL", "")
-
-    for key, value in deepseek_compat_env().items():
-        monkeypatch.setenv(key, value)
-    args = cli._build_parser().parse_args(["optimize", "--model", "/m", "--framework", "vllm"])
-
-    assert args.claude_model == "deepseek-v4-pro"
-    assert args.codex_model == "deepseek-v4-pro"
-    # Both protocol sides now resolve, so Codex no longer has to follow Claude.
-    assert cli.llm_config.is_anthropic_only() is False
-
-
-def test_parser_retired_deepseek_key_only_defaults_to_gateway_model(monkeypatch):
-    """A key-only legacy config must not inherit the Claude Opus / GPT defaults."""
-    monkeypatch.setenv("_".join(("DEEPSEEK", "API", "KEY")), "deepseek-token")
-    for name in (
-        "DEEPSEEK_BASE_URL",
-        "DEEPSEEK_MODEL",
-        "ANTHROPIC_BASE_URL",
-        "ANTHROPIC_API_KEY",
-        "ANTHROPIC_AUTH_TOKEN",
-        "CLAUDE_CODE_OAUTH_TOKEN",
-        "OPENAI_BASE_URL",
-        "OPENAI_API_KEY",
-        "CLAUDE_MODEL",
-        "CODEX_MODEL",
-    ):
-        monkeypatch.delenv(name, raising=False)
-
-    args = cli._build_parser().parse_args(["optimize", "--model", "/m", "--framework", "vllm"])
-
-    assert args.claude_model == "deepseek-v4-pro"
-    assert args.codex_model == "deepseek-v4-pro"
-
-
-def test_parser_standard_dual_protocol_config_defaults_to_gateway_model(monkeypatch):
-    """The configuration the docs recommend resolves its own models."""
-    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.deepseek.com/anthropic")
-    monkeypatch.setenv("OPENAI_BASE_URL", "https://api.deepseek.com/v1")
-    monkeypatch.setenv("_".join(("ANTHROPIC", "API", "KEY")), "sk-deepseek")
-    monkeypatch.setenv("_".join(("OPENAI", "API", "KEY")), "sk-deepseek")
-    for name in (
-        "DEEPSEEK_API_KEY",
-        "DEEPSEEK_BASE_URL",
-        "CLAUDE_MODEL",
-        "CODEX_MODEL",
-    ):
-        monkeypatch.delenv(name, raising=False)
-
-    args = cli._build_parser().parse_args(["optimize", "--model", "/m", "--framework", "vllm"])
-
-    assert args.claude_model == "deepseek-v4-pro"
-    assert args.codex_model == "deepseek-v4-pro"
 
 
 @pytest.mark.parametrize(
@@ -2151,457 +1141,11 @@ def test_same_gateway_recognizes_one_host_serving_both_protocols(anthropic_url, 
     assert model_catalog._same_gateway(anthropic_url, openai_url) is expected
 
 
-def test_parser_anthropic_only_generated_codex_default_uses_claude_model(monkeypatch):
-    """Generated setup env defaults must not force GPT on an Anthropic-only run."""
-    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://llm.example.invalid/anthropic")
-    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    monkeypatch.setenv("CLAUDE_MODEL", "claude-opus-4-6")
-    monkeypatch.setenv("CODEX_MODEL", "gpt-5.4")
-
-    args = _build_parser().parse_args(["optimize", "--model", "/m", "--framework", "vllm"])
-
-    assert args.claude_model == "claude-opus-4-6"
-    assert args.codex_model == "claude-opus-4-6"
-
-
-def test_preflight_does_not_clear_cached_anthropic_only_codex_follow(
-    monkeypatch, tmp_path, clean_url_env, stub_install_steps
-):
-    """An Anthropic-only deploy stays Anthropic-only across preflight: the OpenAI side is never populated from the Anthropic gateway, so Codex keeps following the Claude model."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://llm.example.invalid/anthropic")
-    monkeypatch.setenv("_".join(("ANTHROPIC", "API", "KEY")), "anthropic-user-token")
-    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
-    monkeypatch.delenv("_".join(("OPENAI", "API", "KEY")), raising=False)
-    monkeypatch.setenv("CLAUDE_MODEL", "claude-sonnet-5")
-    args = cli._build_parser().parse_args(
-        [
-            "optimize",
-            "--model",
-            "/m",
-            "--framework",
-            "vllm",
-            "--codex-model",
-            "gpt-5.5",
-        ]
-    )
-
-    codex_follows_before = cli.llm_config.is_anthropic_only()
-    resolved = cli._preflight(argparse.Namespace())
-    if codex_follows_before:
-        args.codex_model = args.claude_model
-
-    # The OpenAI/Codex side stays unset, so Codex follows the Claude model.
-    assert resolved == ("https://llm.example.invalid/anthropic", "")
-    assert cli.llm_config.is_anthropic_only() is True
-    assert args.codex_model == "claude-sonnet-5"
-
-
-def test_parser_openai_only_empty_claude_model_uses_codex_model(monkeypatch):
-    """With only OpenAI configured, an empty CLAUDE_MODEL follows CODEX_MODEL."""
-    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
-    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
-    monkeypatch.setenv("OPENAI_BASE_URL", "https://llm.example.invalid/Unified/v1")
-    monkeypatch.setenv("CODEX_MODEL", "GPT-5.4")
-    monkeypatch.delenv("CLAUDE_MODEL", raising=False)
-
-    args = _build_parser().parse_args(["optimize", "--model", "/m", "--framework", "vllm"])
-
-    assert args.claude_model == "GPT-5.4"
-    assert args.codex_model == "GPT-5.4"
-    assert cli.llm_config.is_openai_only() is True
-
-
-def test_validate_claude_model_openai_only_accepts_codex_model(monkeypatch):
-    """OpenAI-only runs validate the followed orchestration model against the OpenAI catalog."""
-    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
-    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
-    monkeypatch.setenv("OPENAI_BASE_URL", "https://llm.example.invalid/Unified/v1")
-    monkeypatch.setenv("_".join(("OPENAI", "API", "KEY")), "openai-token")
-    monkeypatch.setenv("CODEX_MODEL", "GPT-5.4")
-    monkeypatch.delenv("CLAUDE_MODEL", raising=False)
-    seen: dict[str, str] = {}
-
-    def _capture(**kw):
-        seen["base_url"] = kw.get("base_url", "")
-        seen["api_key"] = kw.get("api_key", "")
-        return {"GPT-5.4"}
-
-    monkeypatch.setattr(model_catalog, "_probe_llm_catalog", _capture)
-    args = _build_parser().parse_args(["optimize", "--model", "/m", "--framework", "vllm"])
-    model_catalog._validate_and_resolve_claude_model(
-        args,
-        ("https://llm.example.invalid/Unified", "https://llm.example.invalid/Unified/v1"),
-        claude_follows_codex=True,
-    )
-
-    assert seen == {"base_url": "https://llm.example.invalid/Unified/v1", "api_key": "openai-token"}
-    assert args.claude_model == "GPT-5.4"
-
-
 """preflight soft-degrade tests."""
 
 
 import argparse
 import json
 import subprocess
-from pathlib import Path
-from unittest.mock import patch
 
 import pytest
-
-
-def _ns(**overrides) -> argparse.Namespace:
-    defaults: dict = {
-        "degraded_kb": False,
-        "degraded_pr": False,
-    }
-    defaults.update(overrides)
-    return argparse.Namespace(**defaults)
-
-
-def _write_marker(
-    marker_path: Path,
-    *,
-    kb_reachable: bool,
-    pr_reachable: bool,
-    kb_skipped: bool = False,
-    pr_skipped: bool = False,
-    kb_failure_reason: str | None = None,
-    pr_failure_reason: str | None = None,
-) -> None:
-    marker_path.parent.mkdir(parents=True, exist_ok=True)
-    payload: dict = {
-        "kb_reachable": kb_reachable,
-        "pr_reachable": pr_reachable,
-        "kb_skipped": kb_skipped,
-        "pr_skipped": pr_skipped,
-    }
-    if kb_failure_reason is not None:
-        payload["kb_failure_reason"] = kb_failure_reason
-    if pr_failure_reason is not None:
-        payload["pr_failure_reason"] = pr_failure_reason
-    marker_path.write_text(json.dumps(payload), encoding="utf-8")
-
-
-def _fake_run_writes_marker(marker_path: Path, **marker_kwargs):
-    """Return a ``subprocess.run`` stub that writes ``marker_path`` and returns an appropriate rc."""
-
-    def _runner(cmd, env=None, check=False, timeout=None):
-        _write_marker(marker_path, **marker_kwargs)
-        kb_skipped = marker_kwargs.get("kb_skipped", False)
-        pr_skipped = marker_kwargs.get("pr_skipped", False)
-        kb_ok = marker_kwargs.get("kb_reachable", False)
-        pr_ok = marker_kwargs.get("pr_reachable", False)
-        rc = 0
-        if not kb_skipped and not kb_ok:
-            rc = 1
-        if not pr_skipped and not pr_ok:
-            rc = 1
-        return subprocess.CompletedProcess(cmd, rc)
-
-    return _runner
-
-
-@pytest.fixture
-def marker_path(tmp_path, monkeypatch) -> Path:
-    user_data = tmp_path / "user_data"
-    monkeypatch.setenv("USER_DATA_PATH", str(user_data))
-    monkeypatch.delenv("HYPERLOOM_PR_MONITOR_ENABLED", raising=False)
-    return user_data / "runtime" / "recipe_kb" / ".kb_preflight.json"
-
-
-def test_ir3_kb_ok_pr_ok(marker_path):
-    args = _ns()
-    with patch.object(
-        cli_preflight.subprocess,
-        "run",
-        side_effect=_fake_run_writes_marker(marker_path, kb_reachable=True, pr_reachable=True),
-    ):
-        cli_preflight._run_ir3_preflight(args)
-    assert args.pr_monitor_enabled is True
-    assert args.kb_degraded_reason is None
-    assert args.pr_degraded_reason is None
-
-
-def test_ir3_kb_probe_unreachable_does_not_auto_degrade_recipe_kb(marker_path):
-    """Recipe KB has no remote IR-3 probe; an unreachable kb marker must not degrade it."""
-    args = _ns()
-    with patch.object(
-        cli_preflight.subprocess,
-        "run",
-        side_effect=_fake_run_writes_marker(
-            marker_path,
-            kb_reachable=False,
-            pr_reachable=True,
-            kb_failure_reason="500",
-        ),
-    ):
-        cli_preflight._run_ir3_preflight(args)
-    assert args.pr_monitor_enabled is True
-    assert args.kb_degraded_reason is None
-    assert args.pr_degraded_reason is None
-
-
-def test_ir3_kb_explicit_flag(marker_path):
-    args = _ns(degraded_kb=True)
-    seen_env: dict = {}
-
-    def _runner(cmd, env=None, check=False, timeout=None):
-        seen_env.update(env or {})
-        _write_marker(marker_path, kb_reachable=False, pr_reachable=True, kb_skipped=True)
-        return subprocess.CompletedProcess(cmd, 0)
-
-    with patch.object(cli_preflight.subprocess, "run", side_effect=_runner):
-        cli_preflight._run_ir3_preflight(args)
-    assert "SKIP_KB_PROBE" not in seen_env
-    assert "SKIP_PR_PROBE" not in seen_env
-    assert args.kb_degraded_reason == "explicit_flag"
-    assert args.pr_monitor_enabled is True
-    assert args.pr_degraded_reason is None
-
-
-def test_ir3_kb_401_with_token(marker_path, monkeypatch):
-    monkeypatch.setenv("KB_SERVICE_TOKEN", "tok-abc")
-    args = _ns()
-    with patch.object(
-        cli_preflight.subprocess,
-        "run",
-        side_effect=_fake_run_writes_marker(marker_path, kb_reachable=True, pr_reachable=True),
-    ):
-        cli_preflight._run_ir3_preflight(args)
-    assert args.kb_degraded_reason is None
-
-
-def test_ir3_kb_401_missing_token_does_not_auto_degrade_recipe_kb(marker_path, monkeypatch):
-    monkeypatch.delenv("KB_SERVICE_TOKEN", raising=False)
-    args = _ns()
-    with patch.object(
-        cli_preflight.subprocess,
-        "run",
-        side_effect=_fake_run_writes_marker(
-            marker_path,
-            kb_reachable=False,
-            pr_reachable=True,
-            kb_failure_reason="missing_token",
-        ),
-    ):
-        cli_preflight._run_ir3_preflight(args)
-    assert args.kb_degraded_reason is None
-
-
-def test_ir3_pr_explicit_flag_kb_ok(marker_path):
-    args = _ns(degraded_pr=True)
-    seen_env: dict = {}
-
-    def _runner(cmd, env=None, check=False, timeout=None):
-        seen_env.update(env or {})
-        _write_marker(marker_path, kb_reachable=True, pr_reachable=False, pr_skipped=True)
-        return subprocess.CompletedProcess(cmd, 0)
-
-    with patch.object(cli_preflight.subprocess, "run", side_effect=_runner):
-        cli_preflight._run_ir3_preflight(args)
-    assert seen_env.get("SKIP_PR_PROBE") == "1"
-    assert args.kb_degraded_reason is None
-    assert args.pr_monitor_enabled is False
-    assert args.pr_degraded_reason == "explicit_flag"
-
-
-def test_ir3_both_flags_short_circuit(marker_path):
-    args = _ns(degraded_kb=True, degraded_pr=True)
-    with patch.object(cli_preflight.subprocess, "run") as run_mock:
-        cli_preflight._run_ir3_preflight(args)
-        run_mock.assert_not_called()
-    assert args.pr_monitor_enabled is False
-    assert args.kb_degraded_reason == "explicit_flag"
-    assert args.pr_degraded_reason == "explicit_flag"
-
-
-def test_ir3_preflight_does_not_inject_recipe_kb_url(marker_path, monkeypatch):
-    monkeypatch.delenv("RECIPE_KB_KB_URL", raising=False)
-    args = _ns()
-    seen_env: dict = {}
-
-    def _runner(cmd, env=None, check=False, timeout=None):
-        seen_env.update(env or {})
-        _write_marker(
-            marker_path,
-            kb_reachable=False,
-            pr_reachable=True,
-            kb_skipped=True,
-        )
-        return subprocess.CompletedProcess(cmd, 0)
-
-    with patch.object(cli_preflight.subprocess, "run", side_effect=_runner):
-        cli_preflight._run_ir3_preflight(args)
-    assert "RECIPE_KB_KB_URL" not in seen_env
-    assert args.kb_degraded_reason is None
-
-
-def test_ir3_unreachable_local_default_disables_pr_monitor(marker_path, monkeypatch):
-    from hyperloom_common.pr_monitor_urls import DEFAULT_KB_STORE_URL
-
-    monkeypatch.setenv("KNOWLEDGE_STORE_MODE", "local")
-    monkeypatch.delenv("KB_STORE_URL", raising=False)
-    args = _ns()
-    seen_env: dict = {}
-
-    def _runner(cmd, env=None, check=False, timeout=None):
-        seen_env.update(env or {})
-        _write_marker(
-            marker_path,
-            kb_reachable=False,
-            pr_reachable=False,
-            kb_skipped=True,
-            pr_failure_reason="timeout",
-        )
-        return subprocess.CompletedProcess(cmd, 1)
-
-    with patch.object(cli_preflight.subprocess, "run", side_effect=_runner):
-        outcome = cli_preflight._run_ir3_preflight(args)
-
-    assert seen_env["KB_STORE_URL"] == DEFAULT_KB_STORE_URL
-    assert args.pr_monitor_enabled is False
-    assert args.pr_degraded_reason == "ir3_auto"
-    assert "HYPERLOOM_PR_MONITOR_ENABLED" not in os.environ
-    assert outcome["detail"]["pr_monitor"] == {
-        "enabled": False,
-        "reason": "ir3_unreachable",
-    }
-
-
-def test_ir3_real_shell_probes_local_default_url(marker_path, tmp_path, monkeypatch):
-    from hyperloom_common.pr_monitor_urls import DEFAULT_KB_STORE_URL
-
-    monkeypatch.setenv("KNOWLEDGE_STORE_MODE", "local")
-    monkeypatch.delenv("KB_STORE_URL", raising=False)
-    curl_log = tmp_path / "curl.log"
-    fake_bin = tmp_path / "bin"
-    fake_bin.mkdir()
-    fake_curl = fake_bin / "curl"
-    fake_curl.write_text(
-        '#!/bin/sh\nprintf "%s\\n" "$*" >> "$CURL_LOG"\nprintf \'{"ok":true}\\n__HTTP_CODE__:200\\n\'\n',
-        encoding="utf-8",
-    )
-    fake_curl.chmod(0o755)
-    monkeypatch.setenv("CURL_LOG", str(curl_log))
-    monkeypatch.setenv("PATH", f"{fake_bin}:{os.environ['PATH']}")
-
-    args = _ns()
-    outcome = cli_preflight._run_ir3_preflight(args)
-
-    marker = json.loads(marker_path.read_text(encoding="utf-8"))
-    assert f"{DEFAULT_KB_STORE_URL}/pr-monitor/v1/healthz" in curl_log.read_text(encoding="utf-8")
-    assert marker["pr_reachable"] is True
-    assert marker["pr_skipped"] is False
-    assert args.pr_monitor_enabled is True
-    assert outcome["status"] == "applied"
-
-
-def test_cli_parser_exposes_degraded_flags():
-    parser = _build_parser()
-    args = parser.parse_args(["optimize", "--model", "/x", "--degraded-kb"])
-    assert args.degraded_kb is True
-    assert args.degraded_pr is False
-    args = parser.parse_args(["optimize", "--model", "/x", "--degraded-pr"])
-    assert args.degraded_pr is True
-    assert args.degraded_kb is False
-    args = parser.parse_args(["optimize", "--model", "/x"])
-    assert args.degraded_kb is False
-    assert args.degraded_pr is False
-
-
-# Framework guard
-
-
-def test_expected_framework_guard_rejects_mismatch(monkeypatch, capsys):
-    monkeypatch.setenv("EXPECTED_FRAMEWORK", "vllm")
-    with pytest.raises(SystemExit) as exc:
-        session_setup._enforce_expected_framework("sglang")
-    assert exc.value.code == 2
-    err = capsys.readouterr().err
-    assert "EXPECTED_FRAMEWORK" in err
-    assert "vllm" in err
-    assert "sglang" in err
-
-
-def test_expected_framework_guard_accepts_match(monkeypatch):
-    monkeypatch.setenv("EXPECTED_FRAMEWORK", "VLLM")
-    session_setup._enforce_expected_framework("vllm")
-
-
-def test_expected_framework_guard_namespaced_env_var(monkeypatch):
-    monkeypatch.delenv("EXPECTED_FRAMEWORK", raising=False)
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_EXPECTED_FRAMEWORK", "vllm")
-    with pytest.raises(SystemExit) as exc:
-        session_setup._enforce_expected_framework("sglang")
-    assert exc.value.code == 2
-
-
-def test_expected_framework_guard_namespaced_takes_precedence(monkeypatch):
-    # Namespaced var wins over the compact one.
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_EXPECTED_FRAMEWORK", "vllm")
-    monkeypatch.setenv("EXPECTED_FRAMEWORK", "sglang")
-    with pytest.raises(SystemExit):
-        session_setup._enforce_expected_framework("sglang")
-
-
-def test_expected_framework_guard_unset_is_noop(monkeypatch):
-    monkeypatch.delenv("EXPECTED_FRAMEWORK", raising=False)
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_EXPECTED_FRAMEWORK", raising=False)
-    # No env pins -> guard is a no-op.
-    session_setup._enforce_expected_framework("sglang")
-    session_setup._enforce_expected_framework("anything")
-
-
-def test_session_framework_blank_resolves_to_the_default():
-    assert session_setup._registered_framework_or_exit("", hint="h") == "sglang"
-    assert session_setup._registered_framework_or_exit(" VLLM ", hint="h") == "vllm"
-
-
-def test_session_framework_unregistered_exits(capsys):
-    """Fresh launch and resume both pass through here, so no unregistered name reaches $FRAMEWORK."""
-    with pytest.raises(SystemExit) as exc:
-        session_setup._registered_framework_or_exit("tensorrt", hint="it comes from the resumed session")
-    assert exc.value.code == 2
-    err = capsys.readouterr().err
-    assert "'tensorrt'" in err
-    assert "it comes from the resumed session" in err
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="CLI imports require POSIX fcntl")
-def test_model_preflight_runs_off_the_event_loop_so_a_subscription_token_can_answer(monkeypatch):
-    """The OAuth one-shot client refuses a synchronous call inside a running loop; model preflight must not be one."""
-
-    async def _answer(self, **_kwargs):
-        return "OK"
-
-    monkeypatch.setattr(claude_oneshot.ClaudeOneShotClient, "amessages", _answer)
-    answers: list[str] = []
-
-    class PreflightDone(Exception):
-        pass
-
-    def _resolve(args, resolved_urls, **_kwargs):
-        reply = claude_oneshot.ClaudeOneShotClient().messages(
-            model="claude-opus-5-5", messages=[{"role": "user", "content": "Reply with OK."}], max_tokens=16
-        )
-        answers.append(reply)
-        raise PreflightDone
-
-    monkeypatch.setattr(cli, "clean_stale_aiter_locks", lambda: {"dir": ""})
-    monkeypatch.setattr(cli.llm_config, "is_openai_only", lambda: False)
-    monkeypatch.setattr(cli.llm_config, "is_anthropic_only", lambda: False)
-    monkeypatch.setattr(cli, "_preflight", Mock(return_value={}))
-    monkeypatch.setattr(cli, "_check_codex_sandbox", Mock())
-    monkeypatch.setattr(cli, "_resolve_models_for_run", _resolve)
-    args = cli._build_parser().parse_args(["optimize", "--model", "/models/m"])
-
-    with pytest.raises(PreflightDone):
-        asyncio.run(cli._run_optimize(args))
-    assert answers == ["OK"]

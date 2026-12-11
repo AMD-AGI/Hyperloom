@@ -17,8 +17,8 @@ import pytest
 from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest
 from hyperloom.hosted.mcp_server import McpPrincipal, ReplyCall
 from hyperloom.contracts.recipe import ComponentPatches, ConfigDelta, LaunchConfig, Recipe, RecipeDelta, apply
-from hyperloom.orchestrator.specialists.agent_runner import AgentEnded, AgentHandle, AgentStatus, LocalAgentRunner
-from hyperloom.orchestrator.specialists.launch_env import CODEX_BYPASS_FLAG, without_codex_sandbox
+from hyperloom.agent_runtime.agent_runner import AgentEnded, AgentHandle, AgentStatus, LocalAgentRunner
+from hyperloom.agent_runtime.launch_env import CODEX_BYPASS_FLAG, without_codex_sandbox
 from hyperloom_multibranch.contracts.branch_log import BranchLogEntry, BranchLogType
 from hyperloom_multibranch.contracts.judgement import Verdict
 from hyperloom_multibranch.contracts.lifecycle import BranchTask
@@ -351,7 +351,7 @@ async def test_a_runtime_notice_written_while_the_turn_is_over_reaches_the_cli(r
 
 
 def _exhausted(why: str, detail: str) -> BranchLogEntry:
-    record = {"direction": "Fusion", "head": "a" * 40, "tried": ["r0"], "why": why, "detail": detail, "reopen_if": "-"}
+    record = {"head": "a" * 40, "tried": ["r0"], "why": why, "detail": detail, "reopen_if": "-"}
     return BranchLogEntry(BRANCH, BranchLogType.PLAN, f"Fusion is done. EXHAUSTED {json.dumps(record)}")
 
 
@@ -367,7 +367,7 @@ async def test_an_exhausted_record_its_turn_wrote_with_no_tried_path_is_refused_
     await session.stop()
     await asyncio.wait_for(running, 1)
 
-    assert "EXHAUSTED record of 'Fusion' was refused" in rig.runner.sent[0]
+    assert "EXHAUSTED record was refused" in rig.runner.sent[0]
     assert "names no file or call you tried and no error it gave" in rig.runner.sent[0]
     logged = [record.entry.content for record in await rig.blackboard.branch_log(BRANCH)]
     assert sum(content.startswith(NOTICE) and "was refused" in content for content in logged) == 1

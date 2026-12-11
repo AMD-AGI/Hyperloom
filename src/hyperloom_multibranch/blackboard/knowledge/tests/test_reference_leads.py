@@ -168,7 +168,7 @@ def test_a_lead_names_its_script_what_it_was_written_for_and_that_it_was_not_mea
         "not measured here"
     )
     assert ", gpu mi300x (here mi355x), framework sglang (here vllm)," in other.describe()
-    assert other.render().startswith("- InferenceX dsr1-fp8-mi300x-sglang-mtp")
+    assert other.describe().startswith("InferenceX dsr1-fp8-mi300x-sglang-mtp")
 
 
 def test_no_lead_without_an_entry_for_the_model_and_an_unreadable_matrix_is_left_out(
@@ -191,6 +191,14 @@ def test_an_agentx_session_reads_the_agentic_scenario_and_a_lead_says_when_its_s
 
     assert (lead.script, lead.gpu, lead.workload, lead.differing) == ("", "mi355x", "agentic at TP 2, 4, conc 1-48", {})
     assert "no launch script in the copy, written for sglang fp8 on mi355x" in lead.describe()
+
+
+def test_a_scriptable_session_is_not_read_as_an_agentx_one(checkout: Path) -> None:
+    scriptable = profile(isl=None, osl=None, framework="xdit")
+
+    exact = next(lead for lead in reference_leads(checkout, scriptable) if lead.config == "dsr1-fp8-mi355x-vllm")
+
+    assert exact.differing["workload"] == ("ISL 1024/OSL 1024, ISL 8192/OSL 1024", "scriptable")
 
 
 ATOM = """\

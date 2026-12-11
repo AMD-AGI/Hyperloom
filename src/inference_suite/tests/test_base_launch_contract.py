@@ -307,6 +307,7 @@ def test_digest_leaves_out_provenance_and_covers_what_runs():
     ("args", "env", "named"),
     [
         (("--speculative-num-steps", "3"), {}, "--speculative-num-steps"),
+        (("--speculative-algo", "EAGLE"), {}, "--speculative-algorithm"),
         (("--speculative-config", '{"method":"eagle"}'), {}, "--speculative-config.method"),
         (("--speculative-config.num_speculative_tokens", "3"), {}, "--speculative-config.num_speculative_tokens"),
         ((), {"SGLANG_SIMULATE_ACC_LEN": "3"}, "SGLANG_SIMULATE_ACC_LEN"),
@@ -327,7 +328,7 @@ def test_a_base_without_golden_may_carry_its_own_draft():
     ("changes", "named"),
     [
         ({"args": ("--tp", "8", "--port", "30000")}, "--port"),
-        ({"args": ("--tp", "8", "--Port=30000")}, "--port"),
+        ({"args": ("--tp", "8", "--port=30000")}, "--port"),
         ({"env": {"HIP_VISIBLE_DEVICES": "0"}}, "HIP_VISIBLE_DEVICES"),
         ({"golden_al": _golden(args=("--speculative-num-steps", "3", "--host", "0.0.0.0"))}, "--host"),
     ],
@@ -522,6 +523,16 @@ def test_upstream_revisions_round_trip_and_stay_out_of_the_digest():
     }
     assert BaseLaunch.from_document(document).upstream == _UPSTREAM
     assert _base(upstream=()).digest() == _base().digest()
+
+
+def test_unexpressed_entries_round_trip_stay_out_of_the_digest_and_out_of_a_document_that_names_none():
+    named = _base(unexpressed=("patch", "setup_commands"))
+    document = json.loads(json.dumps(named.to_document()))
+
+    assert document["unexpressed"] == ["patch", "setup_commands"]
+    assert BaseLaunch.from_document(document) == named
+    assert named.digest() == _base().digest()
+    assert "unexpressed" not in _base().to_document()
 
 
 def test_a_base_document_without_upstream_revisions_is_refused():

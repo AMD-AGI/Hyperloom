@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Tests for ``_subprocess_kill.kill_my_spawned_server`` and the BaselineExecutor integration.
+"""Tests for ``subprocess_kill.kill_my_spawned_server`` and the BaselineExecutor integration.
 
 Covers the no-op / already-exited cases, the same-session-group refusal guard,
 SIGTERM→grace→SIGKILL ordering, and grandchild reaping.
@@ -19,9 +19,9 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.orchestrator.actions.cancel_channel import CancelScope, use_cancel_scope
-from hyperloom.orchestrator.actions.executors import _subprocess_kill
-from hyperloom.orchestrator.actions.executors._subprocess_kill import (
+from hyperloom.common.deadline import CancelScope, use_cancel_scope
+from hyperloom.rounds import subprocess_kill
+from hyperloom.rounds.subprocess_kill import (
     ORCHESTRATOR_CANCELLED_RETURNCODE,
     SESSION_TIME_EXHAUSTED_RETURNCODE,
     RoundWatch,
@@ -50,16 +50,16 @@ def test_exited_process_wins_over_expired_gates():
         def poll(self):
             return 7
 
-    out = _subprocess_kill._communicate_with_watchdog(
+    out = subprocess_kill._communicate_with_watchdog(
         Proc(),
-        _subprocess_kill._WatchedRound(RoundWatch(timeout=0, session_deadline_sec=-1)),
+        subprocess_kill._WatchedRound(RoundWatch(timeout=0, session_deadline_sec=-1)),
         capture=_FakeCapture("finished"),
     )
     assert out == ("finished", "")
 
 
 def test_capture_partial_utf8_records_bytes_before_newline():
-    from hyperloom.orchestrator.actions.executors import _subprocess_kill as sk
+    from hyperloom.rounds import subprocess_kill as sk
 
     proc = subprocess.Popen(
         [
@@ -91,14 +91,14 @@ def test_capture_partial_utf8_records_bytes_before_newline():
 )
 @pytest.mark.parametrize("value", ["0", "-1", "nan", "inf", "-inf", "bad", ""])
 def test_benchmark_timeouts_reject_invalid_overrides(name, value):
-    from hyperloom.orchestrator.actions.executors import _subprocess_kill as sk
+    from hyperloom.rounds import subprocess_kill as sk
 
     with pytest.raises(ValueError, match=name):
         sk.resolve_benchmark_timeouts({name: value})
 
 
 def test_benchmark_timeouts_have_one_finite_positive_policy():
-    from hyperloom.orchestrator.actions.executors import _subprocess_kill as sk
+    from hyperloom.rounds import subprocess_kill as sk
 
     assert sk.resolve_benchmark_timeouts({}) == (600.0, 7800.0)
     assert sk.resolve_benchmark_timeouts({"INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC": "42.5"}) == (600.0, 42.5)
@@ -511,15 +511,15 @@ class TestSessionDeadlineCrossesAProcessBoundary:
 
 def _sentinel_returncodes() -> dict[int, set[str]]:
     """Map every sentinel returncode to the qualified names that claim it."""
-    from hyperloom.orchestrator.actions.executors import _subprocess_kill
+    from hyperloom.rounds import subprocess_kill
 
     assigned: dict[int, set[str]] = {}
-    for name, value in vars(_subprocess_kill).items():
+    for name, value in vars(subprocess_kill).items():
         if not isinstance(value, int) or isinstance(value, bool):
             continue
         if not (name.endswith(("_RETURNCODE", "_RC"))):
             continue
-        assigned.setdefault(value, set()).add(f"_subprocess_kill.{name}")
+        assigned.setdefault(value, set()).add(f"subprocess_kill.{name}")
     return assigned
 
 

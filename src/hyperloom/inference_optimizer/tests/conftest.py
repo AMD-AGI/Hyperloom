@@ -99,39 +99,9 @@ def process_environ():
         yield
 
 
-def enable_multi_node(monkeypatch, nodes: int = 2) -> None:
-    """Put the executors in multi-node mode with a no-op per-round server restart."""
-    from hyperloom.orchestrator.actions.executors.serving import _multi_node_server_lifecycle as mnl
-
-    async def _no_restart(*_args, **_kwargs) -> None:
-        return None
-
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_NODES", str(nodes))
-    monkeypatch.setattr(mnl, "restart_server_for_round", _no_restart)
-
-
 def launches_by_round_slot(recorded: list[dict]) -> dict[str, dict]:
     """Index recorded benchmark launches by the output slot each round ran in."""
     return {launch["round_slot"]: launch for launch in recorded}
-
-
-def seed_target_analysis_marker(session_dir: Path) -> Path:
-    """Write a ``no_target_gpu_configured`` marker JSON at the session dir."""
-    from hyperloom.inference_optimizer.session.session_paths import target_baseline_json
-
-    path = target_baseline_json(session_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(
-            {
-                "status": "skipped",
-                "reason": "no_target_gpu_configured",
-                "warning": "compare_against_gpu is empty",
-            }
-        ),
-        encoding="utf-8",
-    )
-    return path
 
 
 def seed_kernel_keep(
@@ -294,11 +264,9 @@ def claude_sdk(monkeypatch) -> ModuleType:
 
 @pytest.fixture
 def session_dir(tmp_path, monkeypatch) -> Path:
-    """A fresh session dir under an isolated ``USER_DATA_PATH``, seeded with the ``no_target_gpu_configured`` target-analysis marker."""
+    """A fresh session dir under an isolated ``USER_DATA_PATH``."""
     monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
-    sd = make_session_dir()
-    seed_target_analysis_marker(sd)
-    return sd
+    return make_session_dir()
 
 
 def make_fake_claude(
@@ -490,21 +458,6 @@ exit 0
     return script_path
 
 
-def use_fake_specialist_cli(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, behavior: str, payload: dict[str, Any] | None = None
-) -> Path:
-    """Point the executor at a fake ``claude`` CLI and a git framework checkout under ``tmp_path``."""
-    import hyperloom.inference_optimizer.cli.executors as cli_mod
-
-    repo = tmp_path / "framework"
-    init_git_repo(repo)
-    monkeypatch.setenv("FRAMEWORK_REPO_PATH", str(repo))
-    monkeypatch.setattr(cli_mod, "resolve_kernel_search_roots", lambda: (str(repo),))
-    fake = make_fake_claude(tmp_path / "bin", behavior=behavior, payload=payload)
-    monkeypatch.setenv("HYPERLOOM_CLAUDE_CLI_PATH", str(fake))
-    return fake
-
-
 @pytest.fixture
 def build_coord(tmp_path):
     """Real Coordinator for targeted-build lifecycle tests."""
@@ -513,7 +466,7 @@ def build_coord(tmp_path):
 
 def patch_integrate_patch_roots(monkeypatch, tmp_path: Path) -> None:
     """Register common tmp_path framework repos as integrate_patch search roots."""
-    from hyperloom.inference_optimizer import framework_paths as fp
+    from hyperloom.frameworks import framework_paths as fp
     from hyperloom.orchestrator.actions.executors.patching import _patch_artifacts, _patch_sources
 
     real = fp.resolve_kernel_search_roots
@@ -598,7 +551,7 @@ class ProgressCadence:
 @pytest.fixture
 def progress_cadence(monkeypatch) -> "ProgressCadence":
     """A :class:`ProgressCadence` with the heartbeat tick on the same timescale."""
-    from hyperloom.inference_optimizer.trace import task_progress
+    from hyperloom.rounds import task_progress
 
     monkeypatch.setattr(
         task_progress,
@@ -619,52 +572,6 @@ def chatty_child(cadence: ProgressCadence, inner, *, blocks_for_s: float, line_e
         return inner(cmd, *args, **kwargs)
 
     return _run
-
-
-def cli_call_sequence(entry: str) -> list[str]:
-    """Every call ``entry`` makes, in source order, descending into the CLI package's own functions.
-
-    The optimize driver's phases live in sibling functions rather than in one
-    body, so an ordering contract that once read off a single function now spans
-    several. Flattening the path restores the only thing those contracts were
-    ever about -- what happens before what -- and keeps them readable from the
-    source, which is the point of asserting on it at all.
-
-    Recursion stops at a function already on the path, so a cycle cannot hang
-    the test.
-    """
-    import ast
-    import pathlib
-
-    from hyperloom.inference_optimizer import cli
-    from hyperloom.inference_optimizer.cli import launch_shape, model_catalog, session_resume, session_setup
-
-    functions = {}
-    for module in (cli, model_catalog, launch_shape, session_resume, session_setup):
-        tree = ast.parse(pathlib.Path(module.__file__).read_text(encoding="utf-8"))
-        functions.update(
-            {node.name: node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
-        )
-
-    def own_calls(node: ast.AST) -> list[str]:
-        found = [
-            (call.lineno, call.col_offset, call.func.id)
-            for call in ast.walk(node)
-            if isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
-        ]
-        return [name for _lineno, _col, name in sorted(found)]
-
-    def walk(name: str, path: tuple[str, ...]) -> list[str]:
-        if name in path or name not in functions:
-            return []
-        sequence: list[str] = []
-        for called in own_calls(functions[name]):
-            sequence.append(called)
-            sequence.extend(walk(called, path + (name,)))
-        return sequence
-
-    assert entry in functions, f"{entry} is not a module-level function of the CLI any more"
-    return walk(entry, ())
 
 
 def write_benchmark_yaml(

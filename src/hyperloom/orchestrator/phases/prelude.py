@@ -28,8 +28,8 @@ from hyperloom.inference_optimizer.breakdown.recorder.warm_replay_event import (
 )
 
 from . import machine_state as _phase_state
-from hyperloom.inference_optimizer.grid_server_args import compose_server_args, merge_cumulative_extra_server_args
-from hyperloom.inference_optimizer.roofline_ceiling import read_baseline_server_args
+from hyperloom.launch.server_args import compose_server_args, merge_cumulative_extra_server_args
+from hyperloom.roofline.roofline_ceiling import read_baseline_server_args
 from ..state.analysis_failures import RECIPE_PARAM, no_gpu_trace_reason, repeated_roofline_failure, roofline_recipe
 from ..state.shared_state import inject_stack_base_params
 from ..state.task_registry import Task, TaskSpec, create_on_free_key
@@ -38,7 +38,7 @@ from ..loop.time_budget import (
     measured_baseline_runtime_sec,
 )
 from ..collaborator import CoordinatorCollaborator
-from ..knowledge.remote_recipe import KBStoreError
+from hyperloom_common.kb_store import KBStoreError
 from .prelude_warm_kernel import _WarmKernelPrepMixin, _merge_named_current_recipe_configs
 from .prelude_warm_launch import _WarmLaunchSkipMixin, suppress_recipe_config, warm_replay_task_spec
 from .prelude_warm_settle import _WarmReplaySettleMixin
@@ -124,7 +124,7 @@ def _warm_donor_metadata(replay: Mapping[str, Any]) -> dict[str, Any]:
 
 
 class PreludePhase(_WarmReplaySettleMixin, _WarmKernelPrepMixin, _WarmLaunchSkipMixin, CoordinatorCollaborator):
-    """PRELUDE phase handler: session boot, target analysis, and phase seeding."""
+    """PRELUDE phase handler: session boot and phase seeding."""
 
     def internal_analysis_kind(self) -> str:
         """Pick the kind for the next Coordinator-internal analysis task: roofline when enable_roofline else profile."""
@@ -179,7 +179,7 @@ class PreludePhase(_WarmReplaySettleMixin, _WarmKernelPrepMixin, _WarmLaunchSkip
 
     @staticmethod
     def _is_current_remote_recipe(warm: Any) -> bool:
-        from ..knowledge.remote_recipe import RECORD_KIND_HYPERLOOM_RECIPE
+        from hyperloom.recipe_kb.document import RECORD_KIND_HYPERLOOM_RECIPE
 
         recipe = warm.get("recipe") if isinstance(warm, Mapping) else None
         return bool(isinstance(recipe, Mapping) and recipe.get("record_kind") == RECORD_KIND_HYPERLOOM_RECIPE)
@@ -521,7 +521,7 @@ class PreludePhase(_WarmReplaySettleMixin, _WarmKernelPrepMixin, _WarmLaunchSkip
     def _workload_compatible_launch(self, combined_args: str, overlay: dict[str, Any]) -> dict[str, Any] | None:
         state = self.shared_state
         try:
-            from hyperloom.inference_optimizer.grid_server_args import validate_warm_replay_context_length
+            from hyperloom.launch.server_args import validate_warm_replay_context_length
 
             workload_compatibility = validate_warm_replay_context_length(
                 combined_args, state.framework, int(state.isl or 0), int(state.osl or 0), state.max_model_len or None

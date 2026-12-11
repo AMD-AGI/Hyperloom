@@ -19,7 +19,7 @@ from hyperloom.common.perf_metric import (
 from hyperloom.contracts.measurement import AccuracyValue, Purpose, RoundValue, TestKind, TestRequest
 from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom_multibranch.contracts.judgement import ACCURACY_SCORE
-from hyperloom_multibranch.contracts.blackboard import Role, Writer
+from hyperloom_multibranch.contracts.blackboard import NotRecorded, Role, Writer
 from hyperloom_multibranch.contracts.blackboard.vocab import INTEGRATION_BRANCH
 from hyperloom_multibranch.contracts.blackboard.records import BaselineRecord
 from hyperloom_multibranch.blackboard import LocalBlackboard, codec
@@ -27,9 +27,18 @@ from hyperloom_multibranch.blackboard.tests.factories import delta, result
 from hyperloom_multibranch.rulegate.accuracy import BaselineAccuracyError
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
 from hyperloom_multibranch.rulegate.baseline import (
+    BaselinePowerError,
     write_agentx_baseline,
     read_inferencex_baseline,
     write_inferencex_baseline,
+)
+from hyperloom_multibranch.rulegate.power import (
+    GPU_POWER_BUDGET_EXCEEDED,
+    GPU_POWER_MAX_W,
+    GPU_POWER_TOTAL_W,
+    POWER_BUDGET_EXCEEDED,
+    POWER_UNMEASURED,
+    PowerBudget,
 )
 from hyperloom_multibranch.rulegate.readings import UnreadableResult
 
@@ -131,7 +140,6 @@ async def test_an_agentx_baseline_is_its_one_root_test(session):
 
     assert (record.values, record.request_ids, record.dispersion_pct) == (AGENTX_READING, ("b0",), {})
     assert record.threshold_pct == {GRADED_INTVTY_P50: 2.0}
-    assert (record.source, record.wall_seconds) == ("", None)
     assert await session.gate.baseline() == record
 
 
@@ -184,11 +192,109 @@ async def test_a_total_throughput_agentx_baseline_sets_its_bar_on_total_token_th
     assert record.values[TOTAL_TOKEN_THROUGHPUT] == 5000.0
 
 
-def test_a_baseline_written_before_it_named_a_source_reads_back_with_none():
-    """An older record: no source or wall time, and the short-prompt floor the gate no longer writes."""
+def _powered(throughput: float, total: float | None, highest: float | None) -> dict[str, float]:
+    """A round's metrics: its throughput and, where given, the two figures a power budget reads."""
+    power = {GPU_POWER_TOTAL_W: total, GPU_POWER_MAX_W: highest}
+    return {GRADED_OUTPUT: throughput, **{key: value for key, value in power.items() if value is not None}}
 
+
+async def _powered_baselines(session, third=(3400.0, 860.0)):
+    """Three root tests, the third drawing ``third`` in total and on its highest card (``None``: not measured)."""
+    drawn = ((3300.0, 840.0), (3350.0, 850.0), third)
+    return [
+        await session.measured(f"b{i}", metrics=_powered(1000.0 + 10.0 * i, *power), score=0.90)
+        for i, power in enumerate(drawn)
+    ]
+
+
+@pytest.mark.parametrize(
+    "budget",
+    [PowerBudget(total_w=3400.0), PowerBudget(per_gpu_w=860.0), PowerBudget(3400.0, 860.0)],
+    ids=["total", "per-gpu", "both"],
+)
+async def test_baselines_that_all_keep_the_power_budget_anchor_the_session_as_without_one(session, budget):
+    record = await write_inferencex_baseline(session.gate, ROOT, await _powered_baselines(session), CONC, budget)
+
+    assert record.values == {GRADED_OUTPUT: 1010.0, ACCURACY_SCORE: pytest.approx(0.90)}
+    assert record.request_ids == ("b0", "b1", "b2")
+    assert await session.gate.baseline() == record
+
+
+@pytest.mark.parametrize(
+    ("budget", "defect", "ceilings"),
+    [
+        (PowerBudget(total_w=3399.0), POWER_BUDGET_EXCEEDED, "3399 W in total (--max-power-w)"),
+        (PowerBudget(per_gpu_w=859.5), GPU_POWER_BUDGET_EXCEEDED, "859.5 W per GPU (--max-per-gpu-power-w)"),
+        (
+            PowerBudget(3399.0, 859.5),
+            GPU_POWER_BUDGET_EXCEEDED,
+            "3399 W in total (--max-power-w) and 859.5 W per GPU (--max-per-gpu-power-w)",
+        ),
+    ],
+    ids=["total", "per-gpu", "both"],
+)
+async def test_one_baseline_over_the_power_budget_fails_prelude_naming_it_what_it_drew_and_the_budget(
+    session, budget, defect, ceilings
+):
+    with pytest.raises(BaselinePowerError) as refusal:
+        await write_inferencex_baseline(session.gate, ROOT, await _powered_baselines(session), CONC, budget)
+
+    assert str(refusal.value) == (
+        f"the root test b2 is {defect}: its serving cards drew 3400.0 W in total and 860.0 W on the highest card, "
+        f"under a power budget of {ceilings}"
+    )
+    with pytest.raises(NotRecorded):
+        await session.gate.baseline()
+
+
+async def test_one_baseline_whose_power_was_not_measured_fails_prelude_under_a_budget_and_not_without_one(session):
+    baselines = await _powered_baselines(session, third=(None, None))
+
+    with pytest.raises(BaselinePowerError) as refusal:
+        await write_inferencex_baseline(session.gate, ROOT, baselines, CONC, PowerBudget(total_w=4000.0))
+
+    assert str(refusal.value) == (
+        f"the root test b2 is {POWER_UNMEASURED}: its measured rounds report no valid power (see reasons in the power "
+        "section of their report.json), under a power budget of 4000 W in total (--max-power-w)"
+    )
+    record = await write_inferencex_baseline(session.gate, ROOT, baselines, CONC)
+    assert record.request_ids == ("b0", "b1", "b2")
+
+
+async def test_a_baseline_the_bar_leaves_out_is_held_to_the_power_budget_too(session):
+    """The third root test is far off the others, so the bar is read from the first two; it is still a root test."""
+    baselines = [
+        await session.measured("b0", metrics=_powered(6224.0, 3300.0, 840.0), score=0.90),
+        await session.measured("b1", metrics=_powered(6217.0, 3350.0, 850.0), score=0.90),
+        await session.measured("b2", metrics=_powered(5113.0, 3500.0, 900.0), score=0.90),
+    ]
+    with pytest.raises(BaselinePowerError, match="the root test b2 is gpu_power_budget_exceeded"):
+        await write_inferencex_baseline(session.gate, ROOT, baselines, CONC, PowerBudget(per_gpu_w=860.0))
+
+
+async def test_an_agentx_baseline_keeps_the_power_its_root_test_drew_and_is_held_to_the_budget(session):
+    drawn = {GPU_POWER_TOTAL_W: 3350.0, GPU_POWER_MAX_W: 850.0}
+    root_test = await session.measured("b0", metrics={**AGENTX, **drawn})
+    objective = AgentXObjective.P50_INTERACTIVITY
+
+    record = await write_agentx_baseline(session.gate, ROOT, root_test, objective, PowerBudget(3350.0, 850.0))
+
+    assert record.values == {**AGENTX_READING, **drawn}
+    with pytest.raises(BaselinePowerError, match="the root test b0 is power_budget_exceeded: .* 3350.0 W in total"):
+        await write_agentx_baseline(session.gate, ROOT, root_test, objective, PowerBudget(total_w=3349.0))
+
+
+async def test_an_agentx_root_test_whose_power_was_not_measured_fails_prelude_only_under_a_budget(session):
+    root_test = await session.measured("b0", metrics=AGENTX)
+    objective = AgentXObjective.P50_INTERACTIVITY
+
+    with pytest.raises(BaselinePowerError, match="the root test b0 is power_unmeasured"):
+        await write_agentx_baseline(session.gate, ROOT, root_test, objective, PowerBudget(per_gpu_w=900.0))
+    assert (await write_agentx_baseline(session.gate, ROOT, root_test, objective)).values == AGENTX_READING
+
+
+def test_a_baseline_written_with_the_short_prompt_floor_reads_back_without_it():
     stored = codec.encode(BaselineRecord(ROOT, AGENTX, {}, {GRADED_INTVTY_P50: 1.0}, ("b0",)))
-    del stored["source"], stored["wall_seconds"]
     stored["short_prompt_floor"] = 3
 
     decoded = codec.decode(BaselineRecord, stored)

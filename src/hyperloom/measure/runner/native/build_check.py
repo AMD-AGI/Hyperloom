@@ -17,10 +17,10 @@ import json
 import sys
 from pathlib import Path
 
-from hyperloom.inference_optimizer.session.paths import session_dir
-from hyperloom.inference_optimizer.native_builds import NativeBuildsRefused
+from hyperloom.common.workspace import session_dir
+from hyperloom.frameworks.native_builds import NativeBuildsRefused
 from hyperloom.measure.runner.native.session_builds import check_native_tree
-from hyperloom.orchestrator.actions.executors.candidate_builds import TreeBuildStatus
+from hyperloom.rounds.candidate_builds import TreeBuildStatus
 
 _EXIT = {TreeBuildStatus.BUILT: 0, TreeBuildStatus.COMPILE_ERROR: 1, TreeBuildStatus.INFRA: 2}
 

@@ -9,7 +9,7 @@ import pytest
 
 from hyperloom.inference_optimizer.breakdown import stop_reasons as sr
 from hyperloom.inference_optimizer.breakdown.collectors.v6 import _outcome_status
-from hyperloom.orchestrator.bringup import ARGV_INVALID, ENV_FAULT
+from hyperloom.bringup import ARGV_INVALID, ENV_FAULT
 from hyperloom.orchestrator.state.shared_state import SharedState
 
 
@@ -22,6 +22,8 @@ from hyperloom.orchestrator.state.shared_state import SharedState
         ("", "aborted"),
         ("baseline_failed", "failed"),
         ("enablement_attempts_exhausted", "failed"),
+        # The flag decided it, not the host: the combo needs a change the session refuses.
+        (sr.SOURCE_CHANGE_REFUSED_STOP_REASON, "failed"),
         # A verdict about the model reached before the loop started is still a
         # verdict, so it stays on the failure side.
         ("unsupported_model_arch", "failed"),

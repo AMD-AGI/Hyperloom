@@ -6,6 +6,7 @@ hard limits."""
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
@@ -14,10 +15,15 @@ from pathlib import Path
 from hyperloom.common.agentx_early_stop import EarlyStopMode, early_stop_mode
 from hyperloom.common.perf_metric import GRADED_OUTPUT
 from hyperloom.common.workload_defaults import DEFAULT_EP
+from hyperloom.frameworks.framework_paths import framework_root_env_names
+from hyperloom.measure.declared_hardware import DeclaredHardware
+from hyperloom_common.fs_utils import lies_within
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
+from hyperloom_multibranch.rulegate.power import PowerBudget
 from hyperloom_multibranch.scheduling.reference import ReferenceSource
 from hyperloom_multibranch.scheduling.roster import RosterCaps
+from inference_suite.contracts import AGENTX_DEFAULT_DURATION_SEC
 
 #: FINAL's sweep concs as multiples of an InferenceX workload's conc; the primary operating point is not one of them.
 SWEEP_FACTORS = (0.5, 2.0)
@@ -71,7 +77,7 @@ class InferenceXShape:
     ``dataset`` names one, the prompts of that ``DATASET_PATH`` file, as given when the session started, answered to at
     most ``osl``. ``max_model_len`` is the context its servers are given and its accuracy evaluation runs in, settled
     when the session started as ``hyperloom optimize`` settles it
-    (:func:`~hyperloom.inference_optimizer.cli.launch_shape.resolve_run_max_model_len`); ``None`` in a manifest an
+    (:func:`~hyperloom.launch.context_length.resolve_run_max_model_len`); ``None`` in a manifest an
     earlier build wrote, whose servers took the benchmark configuration's."""
 
     isl: int
@@ -81,16 +87,55 @@ class InferenceXShape:
 
 
 @dataclass(frozen=True)
+class OperatorScript:
+    """The operator's own script a ``custom`` scriptable workload runs: ``framework_path`` is the checkout it runs
+    from, ``scripts_dir`` the directory its entrypoint is found in
+    (:func:`~hyperloom.frameworks.framework_paths.benchmark_script_in`), and ``extra_env`` the pins, by name,
+    every test's script is given (``--extra-env``)."""
+
+    framework_path: str
+    scripts_dir: str
+    extra_env: tuple[tuple[str, str], ...] = ()
+
+    def host_reads(self) -> dict[str, str]:
+        """What the script reads on this host besides the model, each path by what names it: the scripts directory, and
+        each absolute path a pin names, an element of a path list too, outside ``framework_path`` by its name and by
+        the path it resolves to (a test reads one inside on its copy of the checkout)."""
+
+        reads = {self.scripts_dir: "--benchmark-scripts-dir"}
+        for name, value in self.extra_env:
+            for element in value.split(os.pathsep):
+                if os.path.isabs(element) and not lies_within(element, self.framework_path):
+                    reads.setdefault(os.path.normpath(element), f"--extra-env {name}")
+        return reads
+
+
+@dataclass(frozen=True)
+class ScriptableShape:
+    """What a scriptable workload's script is asked for beside the model directory: for the script a framework ships
+    (xDiT's), ``model_name``, the name the framework's own registry knows the model by (``XDIT_MODEL_NAME``); for the
+    operator's own, ``operator``; and ``latency_budget_ms``, the ceiling ``--max-latency-ms`` puts on the mean end-to-end
+    latency of every test it is judged on, 0 for none."""
+
+    model_name: str = ""
+    latency_budget_ms: float = 0.0
+    operator: OperatorScript | None = None
+
+
+@dataclass(frozen=True)
 class Workload:
     """The fixed workload, spelled as the single-lineage command line spells it, and the kernel optimizer its recipes
     are scoped to. ``inferencex`` is the request shape of an InferenceX workload and ``None`` for an AgentX trace
     replay, whose shape the trace fixes; ``conc`` is the primary operating point of either. ``ep`` is the
-    expert-parallel size either is served at.
+    expert-parallel size either is served at. ``scriptable`` is what a scriptable workload's script is asked for.
     ``agentx_duration_sec`` is an AgentX workload's trace window, ``None`` for the measuring harness's default.
     ``agentx_objective`` is the axis an AgentX workload is graded on; an InferenceX one is graded on output throughput.
     ``boot_budget_sec`` is at least how long the server of a test may take to be ready, which may also lengthen how
     long an attempt of the test may run (:func:`~hyperloom_multibranch.scheduling.local_peers.attempt_timeout_sec`); it
-    never shortens either; ``None`` for the defaults of both.
+    never shortens either; ``None`` for the defaults of both. ``declared`` is what the operator says the session's cards
+    run at, their power settings and compute-partition mode: every test's runner holds its cards to it, and nothing sets
+    any of it. ``power_budget`` is the ceilings on what a test's serving cards may draw: the rule gate commits no
+    candidate whose test breaks it, and a scriptable workload takes none.
 
     ``gpu_type`` is named, not detected: the toolbox writes it into every measurement spec, built before PRELUDE runs.
     """
@@ -107,6 +152,30 @@ class Workload:
     agentx_duration_sec: int | None = None
     agentx_objective: AgentXObjective = DEFAULT_AGENTX_OBJECTIVE
     boot_budget_sec: int | None = None
+    scriptable: ScriptableShape | None = None
+    declared: DeclaredHardware = DeclaredHardware()
+    power_budget: PowerBudget = PowerBudget()
+
+    def __post_init__(self) -> None:
+        if self.inferencex is not None and self.scriptable is not None:
+            raise ValueError("a workload is an InferenceX one or a scriptable one, not both")
+        if self.scriptable is not None and self.power_budget:
+            raise ValueError("a scriptable workload takes no power budget: its power is recorded over its whole script")
+
+    @property
+    def operator(self) -> OperatorScript | None:
+        """The operator's own script the workload runs; ``None`` for the script a framework ships and for a server."""
+        return None if self.scriptable is None else self.scriptable.operator
+
+    @property
+    def pinned_envs(self) -> frozenset[str]:
+        """What the renderer pins in every point of a workload of the operator's own script: its ``--extra-env`` pins,
+        and its checkout under every name a resolver reads it by; nothing for any other workload."""
+
+        if self.operator is None:
+            return frozenset()
+        pins = (name for name, _ in self.operator.extra_env)
+        return frozenset({*pins, *framework_root_env_names(self.framework)})
 
     @property
     def model_basename(self) -> str:
@@ -114,14 +183,39 @@ class Workload:
 
     @property
     def kind(self) -> WorkloadKind:
+        if self.scriptable is not None:
+            return WorkloadKind.SCRIPTABLE
         return WorkloadKind.AGENTX if self.inferencex is None else WorkloadKind.INFERENCEX
+
+    @property
+    def agentx(self) -> bool:
+        return self.kind is WorkloadKind.AGENTX
+
+    @property
+    def trace_window_sec(self) -> int:
+        """The trace window each test of an AgentX workload replays: its own, else the measuring harness's default."""
+
+        return self.agentx_duration_sec or AGENTX_DEFAULT_DURATION_SEC
+
+    @property
+    def benchmark_mode(self) -> str:
+        """The single-lineage benchmark mode the workload is measured in: ``agentx``, or ``synthetic`` for an
+        InferenceX or a scriptable workload."""
+
+        return "agentx" if self.agentx else "synthetic"
+
+    @property
+    def latency_budget_ms(self) -> float:
+        """The ceiling ``--max-latency-ms`` puts on a scriptable workload's mean end-to-end latency, 0 for none."""
+
+        return self.scriptable.latency_budget_ms if self.scriptable is not None else 0.0
 
     @property
     def metric(self) -> str:
         """The metric the session's values are read in: the frontier policy, final selection and the final recipe's
         metric. AgentX is graded on its objective's metric, the key its rule gate's baseline is written under."""
 
-        return self.agentx_objective.metric if self.inferencex is None else GRADED_OUTPUT
+        return self.agentx_objective.metric if self.agentx else GRADED_OUTPUT
 
     @property
     def profiles_moved_head_on_merge(self) -> bool:
@@ -129,14 +223,14 @@ class Workload:
         An AgentX profile replays the trace window, as long as a test, on one of the integration branch's slots, where
         it would hold up the merge tests offered on the moved head."""
 
-        return self.inferencex is not None
+        return not self.agentx
 
     @property
     def integration_k(self) -> int:
         """The K the integration branch opens at: 2 for InferenceX, whose merge tests and profiles are short; 1 for
         AgentX, whose merge test holds one of a few large slots for its whole trace window."""
 
-        return 1 if self.inferencex is None else 2
+        return 1 if self.agentx else 2
 
     @property
     def bundles_merges(self) -> bool:
@@ -144,14 +238,14 @@ class Workload:
         by one. An AgentX merge test holds one of a few large slots for its whole trace window, so one test per commit
         is the integration branch's bottleneck; an InferenceX one is short, and attributes its gain to one commit."""
 
-        return self.inferencex is None
+        return self.agentx
 
     @property
     def final_sweep_concs(self) -> tuple[int, ...]:
         """The concs FINAL sweeps a candidate at beside ``conc``, which its reproduction measures: the sweep around
         ``conc`` for InferenceX, none for AgentX, which defines no other operating point."""
 
-        return () if self.inferencex is None else sweep_concs(self.conc)
+        return sweep_concs(self.conc) if self.kind is WorkloadKind.INFERENCEX else ()
 
 
 @dataclass(frozen=True)
@@ -235,8 +329,10 @@ __all__ = [
     "SWEEP_FACTORS",
     "InferenceXShape",
     "KernelOptimizer",
+    "OperatorScript",
     "PlaybookMode",
     "RunSettings",
+    "ScriptableShape",
     "Workload",
     "sweep_concs",
     "session_early_stop",

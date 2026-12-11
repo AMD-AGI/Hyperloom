@@ -211,3 +211,27 @@ def test_a_checkout_layout_that_lets_a_file_in_by_another_way_is_refused(change,
     refused, never laid as a package file would be."""
     with pytest.raises(LayoutSpecError, match=message):
         parse_layout("entry x", _checkout_body(**change))
+
+
+def test_the_operator_s_tree_lies_whole_from_its_top_and_refuses_what_no_build_of_it_measures():
+    """No build of the operator's checkout exists: its native sources are refused in every session, its Python is
+    placed at its own path, wherever it lies."""
+    custom = component_layouts()["custom"]
+
+    assert (custom.source_base, custom.place("a/b/c.py")) == ("tree", (LayoutSection(".", "tree"), "a/b/c.py"))
+    assert (custom.native_by("csrc/k.cu"), custom.refused_by("ext/_C.so"), custom.native_by("ext/ops.py")) == (
+        "*.cu",
+        "*.so",
+        None,
+    )
+    with pytest.raises(LayoutSpecError, match="over the operator's tree in every section or in none"):
+        parse_layout(
+            "entry x",
+            {
+                "import_name": "custom_tree",
+                "sections": [{"prefix": ".", "base": "tree"}, {"prefix": "lib", "base": "package"}],
+                "refuse": [],
+                "native": [],
+                "generated": [],
+            },
+        )

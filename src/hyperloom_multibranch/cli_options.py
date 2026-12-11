@@ -7,19 +7,37 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import math
 import os
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
+from typing import NamedTuple
 
 from hyperloom.common.model_paths import resolve_serving_model_path
-from hyperloom.common.perf_metric import DATASET_PATH_ENV
+from hyperloom.frameworks.framework_registry import is_scriptable, is_supported, model_name_env
+from hyperloom.frameworks.framework_registry import names as framework_names
+from hyperloom.common.perf_metric import DATASET_PATH_ENV, add_latency_budget_argument
 from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
-from hyperloom.common.workload_defaults import DEFAULT_EP
+from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_EP, DEFAULT_ISL, DEFAULT_OSL
 from hyperloom.common.concurrencies import parse_concurrencies
+from hyperloom.launch.context_length import resolve_run_max_model_len
+from hyperloom_multibranch import cli_power_options
 from hyperloom_multibranch.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
+from hyperloom_multibranch.enablement.settings import EnablementSettings
+from hyperloom_multibranch.operator_options import OPERATOR_OPTIONS, operator_script
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
+from hyperloom_multibranch.rulegate.power import PowerBudget
+from hyperloom_multibranch.run_defaults import (
+    SCRIPTABLE_CONC,
+    THIS_MACHINE,
+    ThisMachine,
+    fill_run_defaults,
+    settle_topology,
+    workload_line,
+)
 from hyperloom_multibranch.scheduling import review
 from hyperloom_multibranch.scheduling.budget import MB_DEFAULT_MAX_HOURS
 from hyperloom_multibranch.scheduling.local_peers import machine_parallel_tests
@@ -36,6 +54,7 @@ from hyperloom_multibranch.scheduling.settings import (
     KernelOptimizer,
     PlaybookMode,
     RunSettings,
+    ScriptableShape,
     Workload,
     session_early_stop,
 )
@@ -43,15 +62,19 @@ from hyperloom_multibranch.specialist.component_agent import AgentRefused, dossi
 from inference_suite import UserFileError, parse_inferencex_commit, parse_user_file
 from inference_suite.contracts import BaseLaunchError
 
+log = logging.getLogger(__name__)
+
 PROG = "hyperloom-multibranch"
 MAX_PORT = 65535
 DEFAULT_MAX_BRANCHES = 4
 DEFAULT_JUDGE_INTERVAL_SECONDS = 600.0
 ENCODING = "utf-8"
 FILE_METAVAR = "FILE"
-#: The options ``run`` requires unless it is given ``--resume``, by their argparse names.
-RUN_REQUIRED = ("model", "framework", "gpu_type", "workload", "tp", "conc", "precision")
-#: The options an inferencex workload requires and an agentx one refuses.
+DIR_METAVAR = "DIR"
+#: The options ``run`` requires unless it is given ``--resume``, by their argparse names; the others of the workload
+#: have defaults (:mod:`~hyperloom_multibranch.run_defaults`).
+RUN_REQUIRED = ("model",)
+#: The options an inferencex workload takes and an agentx or scriptable one refuses.
 SEQUENCE_LENGTHS = ("isl", "osl")
 #: The argparse action of an option the user may give more than once, each giving one more value.
 REPEATABLE = "append"
@@ -65,12 +88,25 @@ FINAL_ONLY_COMMAND = "final-only"
 CONC_SWEEP_COMMAND = "conc-sweep"
 #: The command a host runs a session under, with the campaign spec it injects.
 HOSTED_COMMAND = "hosted"
+#: The command that tries a combo's baseline and repairs it until it serves.
+ENABLEMENT_COMMAND = "enablement"
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog=PROG, description="Run a multi-branch optimization session.")
     commands = parser.add_subparsers(dest="command", required=True)
     _add_run_options(commands.add_parser("run", help="Run one session: PRELUDE, EXPLORE, FINAL and CLOSE."))
+    _add_enablement_options(
+        commands.add_parser(
+            ENABLEMENT_COMMAND,
+            help=(
+                "Try a combo's baseline on this machine's cards and, when its server does not serve or its answers"
+                " fail the accuracy floor, repair it one round at a time; leaves a base launch record for run's"
+                " --reference-script in DIR/handover. Exits 0 when the combo is enabled, 1 when it is not, 2 for a"
+                " usage error and 3 when another run holds DIR."
+            ),
+        )
+    )
     review.add_parser(commands)
     final_only = commands.add_parser(
         FINAL_ONLY_COMMAND,
@@ -83,17 +119,18 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     final_only.add_argument("session_dir", type=Path, help="The session directory of the run to finish.")
-    _add_verbose_option(final_only)
+    _add_leg_options(final_only)
     conc_sweep = commands.add_parser(
         CONC_SWEEP_COMMAND,
         help=(
-            "Sweep a closed session's root and the commit FINAL chose over the concurrencies of the base's InferenceX"
-            " recipe, measured on this machine; the points already measured are kept."
+            "Sweep a closed session's root, and the commit FINAL chose when it gained over the root, over the"
+            " concurrencies of the base's InferenceX recipe, measured on this machine; the points already measured are"
+            " kept."
         ),
     )
     conc_sweep.add_argument("session_dir", type=Path, help="The session directory of a closed run.")
     _add_conc_sweep_options(conc_sweep, concs=None, parallel=None)
-    _add_verbose_option(conc_sweep)
+    _add_leg_options(conc_sweep)
     hosted = commands.add_parser(HOSTED_COMMAND, help="Run under a host that injects the campaign spec and its inputs.")
     hosted_commands = hosted.add_subparsers(dest="hosted_command", required=True)
     hosted_commands.add_parser(
@@ -104,18 +141,122 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _add_run_options(run: argparse.ArgumentParser) -> None:
-    resume = "Continue the session in SESSION_DIR, which ended before FINAL, on its own settings; no other option."
+    resume = (
+        "Continue the session in SESSION_DIR, which ended before FINAL, on its own settings; no other option but"
+        " --extend-hours, -v, --launch-info-file and --degraded-kb."
+    )
     run.add_argument("--resume", type=Path, metavar="SESSION_DIR", help=resume)
+    run.add_argument(
+        "--extend-hours",
+        type=_positive_hours,
+        metavar="N",
+        help="Beside --resume: move the session's deadline N hours later, on top of the time it was down.",
+    )
     _add_workload_options(run)
+    cli_power_options.add_gpu_settings_options(run)
+    cli_power_options.add_node_power_options(run)
+    cli_power_options.add_power_budget_options(run)
     _add_budget_options(run)
     _add_specialist_input_options(run)
     _add_concurrency_options(run)
     _add_playbook_option(run)
-    _add_verbose_option(run)
+    _add_leg_options(run)
 
 
-def _add_verbose_option(parser: argparse.ArgumentParser) -> None:
+def _add_enablement_options(enablement: argparse.ArgumentParser) -> None:
+    """The workload and base launch as ``run`` takes them, the GPU settings the cards are declared to run at, how long
+    the repair may take and where it is left."""
+
+    _add_workload_options(enablement)
+    cli_power_options.add_gpu_settings_options(enablement)
+    cli_power_options.add_node_power_options(enablement)
+    _add_max_hours_option(enablement, "the baseline and every round included")
+    enablement.add_argument(
+        "--out",
+        type=Path,
+        metavar=DIR_METAVAR,
+        help=(
+            "Where the run is left: DIR/handover holds verdict.json and, for an enabled combo, base_launch.json and"
+            " patches/; the rest of DIR is the run's working files. Default a new directory under the workspace's"
+            " directory of the model."
+        ),
+    )
+    _add_launcher_options(enablement)
+
+
+#: The options of this process, not of its session: each run over a session takes its own, beside ``--resume`` too.
+LEG_OPTIONS = ("verbose", "launch_info_file", "degraded_kb")
+
+
+def _add_leg_options(parser: argparse.ArgumentParser) -> None:
+    _add_launcher_options(parser)
+    parser.add_argument(
+        "--degraded-kb",
+        action=SWITCH,
+        help=(
+            "Run with no Recipe KB: PRELUDE reads no warm-start leads and CLOSE"
+            " writes nothing back (final-only runs CLOSE only; conc-sweep reads no Recipe KB with or without it)."
+            " KB_STORE_URL, KB_STORE_TOKEN and KNOWLEDGE_LOCAL_ROOT are not read."
+        ),
+    )
+
+
+def _add_launcher_options(parser: argparse.ArgumentParser) -> None:
+    """What the launcher of a command that measures gives it: how much it logs and where its launch line is kept."""
+
     parser.add_argument("-v", "--verbose", action=SWITCH, help="Log at debug level.")
+    parser.add_argument(
+        "--launch-info-file",
+        type=Path,
+        metavar="PATH",
+        help="Write the keys of the HYPERLOOM_LAUNCH stdout line to PATH as JSON, creating its parent directory.",
+    )
+
+
+def _add_scriptable_options(run: argparse.ArgumentParser) -> None:
+    """The options only a scriptable workload takes."""
+
+    run.add_argument(
+        "--xdit-model-name",
+        dest="xdit_model_name",
+        default=None,
+        help=(
+            "The name xDiT's model registry knows --model by, its Hugging Face id (e.g. black-forest-labs/FLUX.2-dev);"
+            " required for a scriptable workload of --framework xdit, refused for any other."
+        ),
+    )
+    run.add_argument(
+        "--framework-path",
+        type=Path,
+        default=None,
+        metavar=DIR_METAVAR,
+        help=(
+            "The checkout a scriptable workload of --framework custom runs; required for it, refused for any other."
+            " Only a session measured on this machine's cards takes it."
+        ),
+    )
+    run.add_argument(
+        "--benchmark-scripts-dir",
+        type=Path,
+        default=None,
+        metavar=DIR_METAVAR,
+        help=(
+            "The directory of the operator's script a scriptable workload of --framework custom runs as its base:"
+            " custom_<gpu-type>.sh, else its only .sh; required for --framework custom, refused for any other."
+        ),
+    )
+    run.add_argument(
+        "--extra-env",
+        action=REPEATABLE,
+        default=None,
+        metavar="NAME=VALUE",
+        help=(
+            "A variable every test of --framework custom gives the operator's script; repeatable."
+            " Refused for any other framework, and for a name the round, the measurement or the"
+            " options above set, or one that reads as an acceptance threshold."
+        ),
+    )
+    add_latency_budget_argument(run, filter(is_scriptable, framework_names()))
 
 
 def _add_agentx_options(run: argparse.ArgumentParser) -> None:
@@ -139,23 +280,82 @@ def _add_agentx_options(run: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_topology_options(run: argparse.ArgumentParser) -> None:
+    run.add_argument(
+        "--tp",
+        type=int,
+        help=(
+            "Tensor-parallel size; must fit the machine's cards. Default the one the session's base launch resolves"
+            " to on this machine's cards: --reference-script's, else the recipe's. Required with --measurement hosted."
+        ),
+    )
+    run.add_argument(
+        "--ep",
+        type=int,
+        default=None,
+        help=(
+            "Expert-parallel size the server runs at; default the base launch's when --tp is not given or"
+            f" --reference-script is, else {DEFAULT_EP}."
+        ),
+    )
+
+
+def _add_workload_shape_options(run: argparse.ArgumentParser) -> None:
+    """The workload's options besides the model, each with the default it takes when not given
+    (:mod:`~hyperloom_multibranch.run_defaults`)."""
+
+    record = "the base launch record --reference-script names"
+    run.add_argument(
+        "--framework",
+        help=(
+            f"Inference framework, e.g. vllm or sglang; default the one {record} was resolved for, else the one whose"
+            " package this machine holds. Required with --measurement hosted."
+        ),
+    )
+    run.add_argument(
+        "--gpu-type",
+        type=str.lower,
+        help=(
+            "The label results are filed under, e.g. mi355x, in any case; default the label of this machine's cards."
+            " Required with --measurement hosted."
+        ),
+    )
+    run.add_argument(
+        "--workload",
+        choices=[kind.value for kind in WorkloadKind],
+        help=f"Workload kind; default the one {record} was resolved for, else inferencex, or agentx when"
+        " HYPERLOOM_AGENTX is on.",
+    )
+    _add_topology_options(run)
+    run.add_argument(
+        "--conc",
+        type=int,
+        help=(
+            f"Concurrency of the primary operating point; default {DEFAULT_CONC} for inferencex and"
+            f" {SCRIPTABLE_CONC}, the only one it takes, for scriptable; required for agentx."
+        ),
+    )
+    for name, default in zip(SEQUENCE_LENGTHS, (DEFAULT_ISL, DEFAULT_OSL)):
+        run.add_argument(
+            f"--{name}", type=int, default=None, help=f"Default {default} for inferencex; refused otherwise."
+        )
+    _add_agentx_options(run)
+    _add_scriptable_options(run)
+    run.add_argument(
+        "--precision",
+        help=(
+            "Model precision, e.g. bf16, fp8 or fp4; default the one the checkpoint's config.json names,"
+            " required when it cannot be read or names none. A given one the checkpoint contradicts is kept, with a"
+            " warning."
+        ),
+    )
+
+
 def _add_workload_options(run: argparse.ArgumentParser) -> None:
-    """The fixed workload, spelled as ``hyperloom optimize`` spells it, and the kernel optimizer its recipes are scoped
-    to."""
+    """The fixed workload, and the kernel optimizer its recipes are scoped to."""
 
     run.add_argument("--model", help="Model path, or an id found under HL_MODEL_BASE or in the Hugging Face cache.")
-    run.add_argument("--framework", help="Inference framework, e.g. vllm or sglang.")
-    run.add_argument("--gpu-type", type=str.lower, help="The label results are filed under, e.g. mi355x, in any case.")
-    run.add_argument("--workload", choices=[kind.value for kind in WorkloadKind], help="Workload kind.")
-    run.add_argument("--tp", type=int, help="Tensor-parallel size; must fit the machine's cards.")
-    run.add_argument(
-        "--ep", type=int, default=None, help=f"Expert-parallel size the server runs at, default {DEFAULT_EP}."
-    )
-    run.add_argument("--conc", type=int, help="Concurrency of the primary operating point.")
-    for name in SEQUENCE_LENGTHS:
-        run.add_argument(f"--{name}", type=int, default=None, help="Required for inferencex; refused for agentx.")
-    _add_agentx_options(run)
-    run.add_argument("--precision", help="Model precision, as hyperloom optimize spells it.")
+    _add_workload_shape_options(run)
     run.add_argument(
         "--boot-budget-sec",
         type=int,
@@ -182,7 +382,7 @@ def _add_workload_options(run: argparse.ArgumentParser) -> None:
         default=None,
         metavar=FILE_METAVAR,
         help=(
-            "The session's base launch, as for hyperloom optimize: a shell launch script, or a base launch record"
+            "The session's base launch, a local file: a shell launch script, or a base launch record"
             " (hyperloom-base-launch/1) frozen by another session, which is frozen without reading any recipe source"
             " (examples/multibranch-agent-launch). It wins over every recipe source; omitted, the base comes from"
             " InferenceX, then the framework's cookbook, then the default table. Every component agent is"
@@ -203,12 +403,16 @@ def _add_workload_options(run: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_max_hours_option(parser: argparse.ArgumentParser, covers: str) -> None:
+    parser.add_argument(
+        "--max-hours", type=float, default=MB_DEFAULT_MAX_HOURS, help=f"Wall-clock budget, {covers}; 0 = none."
+    )
+
+
 def _add_budget_options(run: argparse.ArgumentParser) -> None:
     """What the session may spend: wall-clock time, GPU hours, LLM dollars and live branches."""
 
-    run.add_argument(
-        "--max-hours", type=float, default=MB_DEFAULT_MAX_HOURS, help="Wall-clock budget, PRELUDE included; 0 = none."
-    )
+    _add_max_hours_option(run, "PRELUDE included")
     run.add_argument(
         "--max-gpu-hours",
         type=float,
@@ -258,7 +462,10 @@ def _add_concurrency_options(run: argparse.ArgumentParser) -> None:
         "--enable-conc-sweep",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="After CLOSE, sweep the root and the commit FINAL chose over the base's InferenceX recipe concurrencies.",
+        help=(
+            "After CLOSE, sweep the root, and the commit FINAL chose when it gained over the root, over the base's"
+            " InferenceX recipe concurrencies."
+        ),
     )
     _add_conc_sweep_options(run, concs=(), parallel=DEFAULT_CONC_SWEEP_PARALLEL)
     run.add_argument(
@@ -437,7 +644,7 @@ def _add_agent_review_options(run: argparse.ArgumentParser) -> None:
         dest="agent_dossier",
         type=Path,
         default=None,
-        metavar="DIR",
+        metavar=DIR_METAVAR,
         help=(
             "The dossier the reviewed --agent-directions map was made with, a directory with the component agent's"
             " dossier index: every component agent's branch gets it in its checkout, as it would a dossier pass's"
@@ -450,7 +657,7 @@ def _add_agent_review_options(run: argparse.ArgumentParser) -> None:
         action="store_false",
         help=(
             "Open the component agents' branches without a person's review: by default they wait once their map"
-            " is made, holding no cards, until `hyperloom-multibranch review --session DIR approve` (or reject); the"
+            " is made, holding no cards, until `hyperloom review --session DIR approve` (or reject); the"
             " other branches go on, and a --agent-directions map is reviewed before EXPLORE. With this flag nothing"
             " waits, and the component agents are started with their own review gate off. For unattended runs, and for"
             " the second stage of a reviewed run."
@@ -466,22 +673,87 @@ def _shape_errors(args: argparse.Namespace) -> list[str]:
     given = [name for name in SEQUENCE_LENGTHS if getattr(args, name) is not None]
     if WorkloadKind(args.workload) is WorkloadKind.AGENTX:
         return [f"--{name} is not taken by an agentx workload, whose trace fixes its requests" for name in given]
-    missing = [f"--{name} is required for an inferencex workload" for name in SEQUENCE_LENGTHS if name not in given]
-    return missing or _positive(args, SEQUENCE_LENGTHS)
+    if WorkloadKind(args.workload) is WorkloadKind.SCRIPTABLE:
+        return [f"--{name} is not taken by a scriptable workload, whose script fixes what it makes" for name in given]
+    return _positive(args, SEQUENCE_LENGTHS)
 
 
 def _agentx_only_errors(args: argparse.Namespace) -> list[str]:
     given = [name for name in ("agentx_duration_sec", "agentx_objective") if getattr(args, name) is not None]
     if WorkloadKind(args.workload) is WorkloadKind.INFERENCEX:
         return [f"--{name.replace('_', '-')} is not taken by an inferencex workload" for name in given]
+    if WorkloadKind(args.workload) is WorkloadKind.SCRIPTABLE:
+        return [f"--{name.replace('_', '-')} is not taken by a scriptable workload" for name in given]
     return _positive(args, tuple(name for name in given if name != "agentx_objective"))
 
 
-def _workload_shape(args: argparse.Namespace) -> InferenceXShape | None:
-    if WorkloadKind(args.workload) is WorkloadKind.AGENTX:
-        return None
-    from hyperloom.inference_optimizer.cli.launch_shape import resolve_run_max_model_len
+def _ships_script(framework: str) -> bool:
+    """Whether a scriptable workload runs *framework*: it ships the script one runs."""
+    return is_supported(framework) and model_name_env(framework) is not None
 
+
+def _scriptable_errors(args: argparse.Namespace) -> list[str]:
+    """What a scriptable workload's options say wrong, or any other's that only a scriptable one takes: its script
+    makes one image at a time and launches no server, so it takes no launch file."""
+
+    operator_given = [f"--{name.replace('_', '-')}" for name in OPERATOR_OPTIONS if getattr(args, name) is not None]
+    if WorkloadKind(args.workload) is not WorkloadKind.SCRIPTABLE:
+        runs_script = f"--framework {args.framework} runs a script: give --workload scriptable"
+        checks = (
+            (not is_scriptable(args.framework), runs_script),
+            (not args.xdit_model_name, "--xdit-model-name is taken by a scriptable workload only"),
+            (args.max_latency_ms is None, "--max-latency-ms is taken by a scriptable workload only"),
+            *((False, f"{option} is taken by a scriptable workload only") for option in operator_given),
+        )
+    else:
+        checks = (
+            *_script_errors(args, operator_given),
+            (args.conc == SCRIPTABLE_CONC, f"--conc must be {SCRIPTABLE_CONC} for a scriptable workload"),
+            (not args.reference_script, "--reference-script is a server launch; a scriptable workload launches none"),
+        )
+    return [message for holds, message in checks if not holds]
+
+
+def _script_errors(args: argparse.Namespace, operator_given: list[str]) -> tuple[tuple[bool, str], ...]:
+    """Whether a scriptable workload names its script as its framework takes it: the script a framework ships by the
+    model's registry name, the operator's own (``custom``, which ships none) by its checkout and directory."""
+
+    framework = args.framework
+    ships = _ships_script(framework)
+    if ships or not is_scriptable(framework):
+        return (
+            (ships, f"--framework {framework} ships no script a scriptable workload runs; xdit does"),
+            (bool(args.xdit_model_name), "--xdit-model-name is required for a scriptable workload"),
+            *((False, f"{option} is taken by --framework custom only") for option in operator_given),
+        )
+    return (
+        (not args.xdit_model_name, f"--xdit-model-name is not taken by --framework {framework}, which ships no script"),
+        (args.framework_path is not None, f"--framework-path is required for --framework {framework}"),
+        (args.benchmark_scripts_dir is not None, f"--benchmark-scripts-dir is required for --framework {framework}"),
+    )
+
+
+def _scriptable_shape(args: argparse.Namespace, machine: ThisMachine | None) -> ScriptableShape | None:
+    """What a scriptable workload's script is asked for, ``None`` for any other workload; raises ValueError for the
+    operator's own script (:func:`~hyperloom_multibranch.operator_options.operator_script`) where the session does
+    not measure on this machine's cards (``machine`` ``None``), which alone read the operator's files."""
+
+    if WorkloadKind(args.workload) is not WorkloadKind.SCRIPTABLE:
+        return None
+    operator = operator_script(args)
+    if operator is not None and machine is None:
+        raise ValueError(
+            f"--framework {args.framework} runs the operator's script and checkout, which only a session measured on"
+            " this machine's cards reads"
+        )
+    return ScriptableShape(
+        model_name=args.xdit_model_name or "", latency_budget_ms=args.max_latency_ms or 0.0, operator=operator
+    )
+
+
+def _workload_shape(args: argparse.Namespace) -> InferenceXShape | None:
+    if WorkloadKind(args.workload) is not WorkloadKind.INFERENCEX:
+        return None
     dataset = os.environ.get(DATASET_PATH_ENV, "").strip()
     served = resolve_serving_model_path(args.model)
     max_model_len, _ = resolve_run_max_model_len(served, args.isl, args.osl, lengths_from_data=bool(dataset))
@@ -644,23 +916,34 @@ def _references(specs: list[str]) -> tuple[ReferenceSource, ...]:
     return sources
 
 
-def settings_from(
-    args: argparse.Namespace, tests_that_fit: Callable[[int], int] = machine_parallel_tests
-) -> RunSettings:
-    """The run's settings; raises ValueError naming the invalid options. :class:`RosterCaps` checks the caps.
+class AskedWorkload(NamedTuple):
+    """The workload a command line names, and where its session's base launch comes from: the absolute path of
+    ``--reference-script`` (``""`` for none) and the full sha of ``--inferencex-commit`` (``""`` for none)."""
 
-    ``tests_that_fit`` says how many tests of a TP run at once where the session measures, raising ValueError when one
-    does not fit: this machine's cards for ``run``, the grant for ``hosted run``."""
+    workload: Workload
+    reference_script: str
+    inferencex_commit: str
+
+
+def _asked_workload(
+    args: argparse.Namespace, machine: ThisMachine | None, own_errors: Callable[[argparse.Namespace], list[str]]
+) -> AskedWorkload:
+    """The workload the options of ``args`` name, those not given filled with their defaults and logged with where
+    each came from (:func:`~hyperloom_multibranch.run_defaults.fill_run_defaults`); raises ValueError naming the
+    invalid options, those ``own_errors`` finds among the command's other options included."""
 
     missing = [f"--{name.replace('_', '-')}" for name in RUN_REQUIRED if getattr(args, name) is None]
     if missing:
         raise ValueError(f"the following arguments are required: {', '.join(missing)}")
+    sources = fill_run_defaults(args, machine)
     sizes = tuple(name for name in ("tp", "ep", "conc") if getattr(args, name) is not None)
-    errors = _shape_errors(args) + _agentx_only_errors(args) + _positive(args, sizes)
-    errors += _limit_errors(args)
+    errors = _shape_errors(args) + _agentx_only_errors(args) + _scriptable_errors(args) + _positive(args, sizes)
+    errors += own_errors(args)
     if errors:
         raise ValueError("; ".join(errors))
-    parallel = _parallel_tests(args, tests_that_fit)
+    reference_script = _reference_script(args.reference_script, args.framework)
+    settle_topology(args, sources, machine)
+    log.info("%s", workload_line(args, sources))
     workload = Workload(
         _workload_model(args),
         args.framework,
@@ -670,11 +953,74 @@ def settings_from(
         args.gpu_type,
         KernelOptimizer(args.kernel_optimizer),
         _workload_shape(args),
-        DEFAULT_EP if args.ep is None else args.ep,
+        args.ep,
         args.agentx_duration_sec,
         AgentXObjective(args.agentx_objective or DEFAULT_AGENTX_OBJECTIVE),
         args.boot_budget_sec,
+        _scriptable_shape(args, machine),
     )
+    commit = parse_inferencex_commit(args.inferencex_commit) if args.inferencex_commit else ""
+    return AskedWorkload(workload, reference_script, commit)
+
+
+def enablement_settings(args: argparse.Namespace) -> EnablementSettings:
+    """The settings of ``enablement``, its workload as :func:`settings_from` makes ``run``'s, the GPU settings it
+    declares included, so that its tests' runners hold their cards to them; raises ValueError naming the invalid
+    options, a workload that launches no server and a TP this machine's cards do not fit among them."""
+
+    asked = _asked_workload(args, THIS_MACHINE, _enablement_errors)
+    _tests_fitting(args, machine_parallel_tests)
+    workload = replace(asked.workload, declared=cli_power_options.declared_hardware(args))
+    return EnablementSettings(workload, args.max_hours, args.out, asked.reference_script, asked.inferencex_commit)
+
+
+def _enablement_errors(args: argparse.Namespace) -> list[str]:
+    serves = WorkloadKind(args.workload) is not WorkloadKind.SCRIPTABLE
+    refused = [] if serves else ["a scriptable workload launches no server, so there is no launch to enable"]
+    limits = [*_max_hours_errors(args.max_hours), *_boot_budget_errors(args.boot_budget_sec)]
+    return [*refused, *limits, *cli_power_options.declared_errors(args)]
+
+
+def _run_errors(args: argparse.Namespace) -> list[str]:
+    """What is wrong with the options only ``run`` takes: those a scriptable workload, which launches no server,
+    refuses, the session's limits, the GPU settings it declares and its power budget."""
+
+    checks = (
+        (not args.conc_sweep_concs, "--conc-sweep-concs are a server's; a scriptable workload serves none"),
+        (not args.agents, "--autonomous-agent is served the session's server; a scriptable workload launches none"),
+    )
+    scriptable = WorkloadKind(args.workload) is WorkloadKind.SCRIPTABLE
+    refused = [message for holds, message in checks if scriptable and not holds]
+    return [
+        *refused,
+        *_limit_errors(args),
+        *cli_power_options.declared_errors(args),
+        *cli_power_options.power_budget_errors(args),
+    ]
+
+
+def settings_from(
+    args: argparse.Namespace,
+    tests_that_fit: Callable[[int], int] = machine_parallel_tests,
+    machine: ThisMachine | None = THIS_MACHINE,
+) -> RunSettings:
+    """The run's settings, the workload options not given filled with their defaults and logged with where each came
+    from (:func:`~hyperloom_multibranch.run_defaults.fill_run_defaults`); raises ValueError naming the invalid options.
+    :class:`RosterCaps` checks the caps.
+
+    ``tests_that_fit`` says how many tests of a TP run at once where the session measures, raising ValueError when one
+    does not fit: this machine's cards for ``run``, the grant for ``hosted run``. ``machine`` tells what defaults only
+    this machine's cards tell, ``None`` where the session does not measure on them."""
+
+    if args.extend_hours is not None:
+        raise ValueError("--extend-hours extends the session --resume continues; it is given beside --resume only")
+    workload, reference_script, inferencex_commit = _asked_workload(args, machine, _run_errors)
+    workload = replace(
+        workload,
+        declared=cli_power_options.declared_hardware(args),
+        power_budget=PowerBudget(args.max_power_w, args.max_per_gpu_power_w),
+    )
+    parallel = _parallel_tests(args, tests_that_fit)
     caps = RosterCaps(args.max_branches, parallel if args.max_k_per_branch is None else args.max_k_per_branch, parallel)
     prompts, agents = args.specialist_prompts or [], args.agents or []
     return RunSettings(
@@ -687,7 +1033,7 @@ def settings_from(
         user_directions=_user_directions(prompts, caps.max_branches),
         agents=_agents(agents, caps.max_branches - len(prompts)),
         references=_references(args.references or []),
-        reference_script=_reference_script(args.reference_script, args.framework),
+        reference_script=reference_script,
         dev_leases=args.dev_leases,
         playbook=PlaybookMode(args.playbook),
         agent_directions=_agent_directions(args.agent_directions, agents),
@@ -699,7 +1045,7 @@ def settings_from(
         stop_after_map=_stop_after_map(args.stop_after_map, agents, args.agent_directions),
         agent_dossier=_agent_dossier(args.agent_dossier, args.agent_directions),
         review_gate=args.review_gate,
-        inferencex_commit=parse_inferencex_commit(args.inferencex_commit) if args.inferencex_commit else "",
+        inferencex_commit=inferencex_commit,
         agentx_early_stop=session_early_stop(os.environ),
         conc_sweep=args.enable_conc_sweep,
         conc_sweep_concs=args.conc_sweep_concs,
@@ -737,6 +1083,13 @@ def _positive_int(value: str) -> int:
     return number
 
 
+def _positive_hours(value: str) -> float:
+    hours = float(value)
+    if not (hours > 0 and math.isfinite(hours)):
+        raise argparse.ArgumentTypeError(f"expected a positive number of hours, got {value}")
+    return hours
+
+
 def _limit_errors(args: argparse.Namespace) -> list[str]:
     """What is wrong with the session's limits: its hours, GPU hours, LLM dollars, judge interval, agent minutes, dev
     sandboxes and boot budget."""
@@ -744,8 +1097,8 @@ def _limit_errors(args: argparse.Namespace) -> list[str]:
     hours, gpu_hours, usd = args.max_hours, args.max_gpu_hours, args.max_llm_usd
     judge, dossier, share = args.judge_interval_sec, args.agent_dossier_minutes, args.agent_share_minutes
     return [
-        *_limit_error("--max-hours", hours, hours >= 0, "0 (no limit) or a positive number of hours"),
-        *_limit_error("--max-gpu-hours", gpu_hours, gpu_hours >= 0, "0 (no limit) or a positive number of hours"),
+        *_max_hours_errors(hours),
+        *_limit_error("--max-gpu-hours", gpu_hours, gpu_hours >= 0, _HOURS_RULE),
         *_limit_error("--max-llm-usd", usd, usd >= 0, "0 (no limit) or a positive number of dollars"),
         *_limit_error("--judge-interval-sec", judge, judge > 0, "a positive number of seconds"),
         *_limit_error("--agent-dossier-minutes", dossier, dossier >= 0, "0 (runs no dossier pass) or positive"),
@@ -753,6 +1106,13 @@ def _limit_errors(args: argparse.Namespace) -> list[str]:
         *_limit_error("--dev-leases", args.dev_leases, args.dev_leases >= 0, "0 (none) or a positive number"),
         *_boot_budget_errors(args.boot_budget_sec),
     ]
+
+
+_HOURS_RULE = "0 (no limit) or a positive number of hours"
+
+
+def _max_hours_errors(hours: float) -> list[str]:
+    return _limit_error("--max-hours", hours, hours >= 0, _HOURS_RULE)
 
 
 def _boot_budget_errors(budget: int | None) -> list[str]:
@@ -772,29 +1132,39 @@ def _parallel_tests(args: argparse.Namespace, tests_that_fit: Callable[[int], in
     """How many tests run at once: ``--max-parallel-tests``, at most the tests of the TP that fit where the session
     measures (``tests_that_fit``); raises ValueError when the TP does not fit, or more are asked for."""
 
-    try:
-        fitting = tests_that_fit(args.tp)
-    except ValueError as exc:
-        raise ValueError(f"--tp does not fit where the session measures: {exc}") from exc
+    fitting = _tests_fitting(args, tests_that_fit)
     parallel = fitting if args.max_parallel_tests is None else args.max_parallel_tests
     if parallel > fitting:
         raise ValueError(f"--max-parallel-tests must be at most {fitting}, the tests that run at once at TP")
     return parallel
 
 
+def _tests_fitting(args: argparse.Namespace, tests_that_fit: Callable[[int], int]) -> int:
+    """How many tests of ``--tp`` run at once where the command measures; raises ValueError when one does not fit."""
+
+    try:
+        return tests_that_fit(args.tp)
+    except ValueError as exc:
+        raise ValueError(f"--tp does not fit where the session measures: {exc}") from exc
+
+
 def refuse_options_beside_resume(args: argparse.Namespace) -> None:
-    """Raise ValueError naming the options of ``run`` given beside ``--resume``, whose session's manifest sets them."""
+    """Raise ValueError naming the options of ``run`` given beside ``--resume``, whose session's manifest sets them;
+    ``--extend-hours`` and the launcher's options are the ones that may be."""
 
     defaults = argparse.ArgumentParser()
     _add_run_options(defaults)
     unset = vars(defaults.parse_args([]))
-    if given := [
-        name for name, value in unset.items() if name not in ("resume", "verbose") and getattr(args, name) != value
-    ]:
-        raise ValueError(f"--resume takes the session's own settings and no other option; given: {', '.join(given)}")
+    beside = ("resume", "extend_hours", *LEG_OPTIONS)
+    if given := [name for name, value in unset.items() if name not in beside and getattr(args, name) != value]:
+        raise ValueError(
+            "--resume takes the session's own settings and no other option but --extend-hours, -v,"
+            f" --launch-info-file and --degraded-kb; given: {', '.join(given)}"
+        )
 
 
 __all__ = [
+    "ENABLEMENT_COMMAND",
     "ENCODING",
     "FINAL_ONLY_COMMAND",
     "HOSTED_COMMAND",
@@ -802,6 +1172,7 @@ __all__ = [
     "PROG",
     "SEQUENCE_LENGTHS",
     "build_parser",
+    "enablement_settings",
     "refuse_options_beside_resume",
     "settings_from",
 ]

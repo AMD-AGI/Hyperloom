@@ -204,7 +204,7 @@ class AttemptVerdictMixin:
             callbacks.on_best_ready(result)
 
         if self.experiment:
-            self._track_iteration(result, frame)
+            self.tracker.count_iteration(self.experiment.experiment_id)
 
         self.results.append(result)
 
@@ -261,19 +261,6 @@ class AttemptVerdictMixin:
         # A KEEP makes the prior evidence stale but does not discard its paths.
         if result.kept:
             self._analysis_bundle = None
-
-    def _track_iteration(self, result: IterationResult, frame: _IterationFrame) -> None:
-        """Log this iteration's measurements and verdict to the experiment tracker."""
-        self.tracker.log_iteration(
-            self.experiment.experiment_id,
-            config={"iteration": frame.iteration, "kept": result.kept},
-            snr_db=result.snr_db,
-            wall_ms=result.wall_ms,
-            mean_case_speedup=result.mean_case_speedup,
-            vgpr=result.vgpr,
-            decision="KEEP" if result.kept else "REVERT",
-            notes=frame.session_sink.get("plan", ""),
-        )
 
     async def _decide_iteration_keep(
         self,

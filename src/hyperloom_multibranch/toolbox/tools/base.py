@@ -37,8 +37,8 @@ from urllib.parse import quote
 from hyperloom.common.session_files import shared_options
 from hyperloom_common.io import atomic_write_json
 from hyperloom_common.shared_storage import make_shared_dirs
-from hyperloom.orchestrator.actions.cancel_channel import CancelScope, use_cancel_scope
-from hyperloom.orchestrator.actions.executors import COOPERATIVE_REAP_BUDGET_SEC
+from hyperloom.common.deadline import CancelScope, use_cancel_scope
+from hyperloom.rounds.subprocess_kill import COOPERATIVE_REAP_BUDGET_SEC
 from hyperloom_multibranch.contracts.blackboard.interfaces import BlackboardError
 from hyperloom_multibranch.contracts.blackboard.records import BuildNotice, ToolResultPointer
 from hyperloom_multibranch.toolbox.tools.shared_jobs import SHARED_JOBS_FILE, SharedEntry, SharedJobLedger

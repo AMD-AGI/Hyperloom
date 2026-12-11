@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import logging
-import os
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -28,11 +27,12 @@ from hyperloom.orchestrator.knowledge.recipe_kb import (
 )
 from hyperloom.orchestrator.knowledge.workload_tags import workload_shape_tags
 from hyperloom.inference_optimizer.breakdown.recorder import warm_start_event as _warm_start_event
-from hyperloom.inference_optimizer.recipe_snapshot_constants import (
+from hyperloom.recipe_kb.identity import (
     RecipeIdentity,
     detect_framework_version,
     kb_hardware_slug,
 )
+from hyperloom.frameworks.framework_registry import session_framework
 
 
 log = logging.getLogger(__name__)
@@ -212,12 +212,12 @@ def _donor_is_trustworthy(donor: Mapping[str, Any], identity: Mapping[str, Any],
     if _max_session_gain(donor) <= 0:
         return False
     # Require a concrete architecture matching the target.
-    from hyperloom.inference_optimizer.recipe_snapshot_constants import _architectures_slug
+    from hyperloom.recipe_kb.identity import architectures_slug
 
     donor_arch_value = donor.get("architectures")
     if donor_arch_value in (None, "", []):
         donor_arch_value = _candidate_dimension(donor, "architectures")
-    donor_arch = _architectures_slug(donor_arch_value)
+    donor_arch = architectures_slug(donor_arch_value)
     donor_mt = _candidate_dimension(donor, "model_type")
     _unknown = {"", "unknown", "unknown_arch", "unknown_model_type"}
     if donor_arch in _unknown or donor_mt in _unknown:
@@ -250,7 +250,7 @@ def _select_remote_candidate(kb: Any, row: Mapping[str, Any]) -> bool:
     select = getattr(kb, "select_candidate", None)
     if not callable(select):
         return True
-    from .remote_recipe import KBStoreError
+    from hyperloom_common.kb_store import KBStoreError
 
     try:
         return bool(select(row))
@@ -312,7 +312,7 @@ def _build_warm_start_context(
     config_donor: WarmMatch | None = None,
 ) -> dict[str, Any]:
     """Build the model-facing WarmStartContext from a KB recipe row."""
-    from .remote_recipe import RECORD_KIND_HYPERLOOM_RECIPE
+    from hyperloom.recipe_kb.document import RECORD_KIND_HYPERLOOM_RECIPE
 
     recipe, tier, confidence = match
     # Priors ride the identity match independent of replay config, and come from the exact identity when the
@@ -412,7 +412,7 @@ def _build_t0_trace_extras(
     return _extras
 
 
-#: ``ep`` and the partition mode suffix at any node count, so they appear both inside a cluster suffix and on their
+#: ``ep`` and the partition mode suffix, so they appear both inside a cluster suffix and on their
 #: own. Kept as a named fragment rather than repeated, so the two forms cannot drift.
 _SHAPE_SUFFIX = r"(?:_ep[1-9]\d*)?(?:_(?:dpx|qpx|cpx))?"
 #: The topology ``kb_hardware_slug`` appends to a GPU label; everything before it is the label. The alternation keeps
@@ -664,7 +664,7 @@ def _warm_replay_donor(
     shape: Mapping[str, Any],
 ) -> WarmMatch:
     """Pick the row whose champion config T0 recommends replaying."""
-    from .remote_recipe import RECORD_KIND_HYPERLOOM_RECIPE
+    from hyperloom.recipe_kb.document import RECORD_KIND_HYPERLOOM_RECIPE
 
     recipe, tier, confidence = match
     if not recipe or recipe.get("record_kind") == RECORD_KIND_HYPERLOOM_RECIPE:
@@ -685,18 +685,18 @@ def _resolve_t0_identity(
     fingerprint: Mapping[str, Any],
 ) -> dict[str, Any]:
     """Resolve the seven-tuple a T0 anchor is written and searched under."""
-    from hyperloom.inference_optimizer.recipe_snapshot_constants import _architectures_slug
-    from hyperloom.orchestrator.actions.executors._multi_node_env import resolve_kb_topology
+    from hyperloom.recipe_kb.identity import architectures_slug, resolve_kb_topology
 
     model = _text(workload) or "unknown_model"
-    # Topology-aware hardware slug (multi-node appends ``_ws{world_size}``), resolved once so the cid, the stored
-    # ``hardware`` field, and every warm-start tier share an identical, isolated key.
-    hardware = kb_hardware_slug(_text(hw) or "unknown_gpu", resolve_kb_topology())
+    # Topology-aware hardware slug, resolved once so the cid, the stored ``hardware`` field, and every warm-start tier
+    # share an identical, isolated key.
+    topology = resolve_kb_topology(session_ep=shared_state.ep)
+    hardware = kb_hardware_slug(_text(hw) or "unknown_gpu", topology)
     framework = _text(
         extra.get("framework_name")
         or extra.get("framework")
         or getattr(shared_state, "framework", "")
-        or os.environ.get("FRAMEWORK", "")
+        or session_framework()
     )
     # framework_version: SharedState > stack_fingerprint > importlib auto-detect.
     version = _text(getattr(shared_state, "framework_version", ""))
@@ -712,7 +712,7 @@ def _resolve_t0_identity(
         "hardware": hardware,
         "framework_name": framework,
         "model_type": _text(getattr(shared_state, "model_type", "")),
-        "architectures": _architectures_slug(architectures),
+        "architectures": architectures_slug(architectures),
         "framework_version": recipe_framework_version(version),
         "precision": _text(getattr(shared_state, "precision", "")),
         # The resolved version with its build suffix, which the session state keeps.

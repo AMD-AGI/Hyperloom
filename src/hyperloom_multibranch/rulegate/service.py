@@ -21,6 +21,7 @@ from hyperloom_multibranch.contracts.blackboard.interfaces import BlackboardErro
 from hyperloom_multibranch.contracts.blackboard.records import BaselineRecord, RecordedValue, TestRecord
 from hyperloom_multibranch.contracts.toolbox import Toolbox
 from hyperloom_multibranch.rulegate.accuracy import BaselineAccuracyError
+from hyperloom_multibranch.rulegate.baseline import BaselineOverBudget, BaselinePowerError
 from hyperloom_multibranch.rulegate.cache_states import with_cache_states
 from hyperloom_multibranch.rulegate.readings import UnreadableResult
 from hyperloom_multibranch.rulegate.regression import ended
@@ -126,11 +127,11 @@ class GateService:
 
 @contextmanager
 def _judgeable() -> Iterator[None]:
-    """A result without what the rule reads, or root tests scoring below the floor, give the gate no more to judge by
-    than a test that never measured."""
+    """A result without what the rule reads, or root tests scoring below the floor, over a budget or breaking the
+    session's power budget, give the gate no more to judge by than a test that never measured."""
     try:
         yield
-    except (UnreadableResult, BaselineAccuracyError) as error:
+    except (UnreadableResult, BaselineAccuracyError, BaselineOverBudget, BaselinePowerError) as error:
         raise NotMeasured(str(error)) from error
 
 

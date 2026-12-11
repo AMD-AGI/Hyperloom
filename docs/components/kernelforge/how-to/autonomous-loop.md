@@ -164,10 +164,18 @@ search in one command and a `kill` of the PIDs it printed in the next is not
 seen. The denial names what to run instead: `python -m kernelforge.utils.session_kill
 '<pattern>'` signals the processes carrying the calling session's mark whose
 command line matches, and never the shell or the agent CLI that ran it; a
-`kill` of a named PID is left alone. The Implementer's prompt states the same
-rule only on a provider that both marks its sessions and runs the hooks, which
-today is Claude: a Codex session carries no mark and no hook, is told nothing
-about either, and its kills are not checked. The Claude CLI is also handed its
+`kill` of a named PID is left alone. A Codex session runs none of those hooks,
+so its backend has Codex itself start the same check before every command and
+starts no session until Codex reports that check as trusted; a check that fails
+to run refuses the command it was shown. A Codex session also runs without
+terminal sessions: an interactive shell takes its commands as keystrokes, which
+no check is shown, so a command's input is closed and a program that waits for
+typed input ends at once. Every Codex session carries a mark as a Claude one
+does, and what it left running ends with it. The Implementer's prompt states
+the rule only on a provider that both marks its sessions and refuses such a
+kill, which is Claude and Codex: a DeepSeek Harness session carries no mark, is
+told nothing, and its kills are not checked, which `--lanes` above 1 warns
+about at startup. The Claude CLI is also handed its
 system prompt in a private file rather than as an argument, so the driver and
 tool names in the prompt are not on a command line for another session's
 pattern to match.
@@ -277,8 +285,7 @@ members and the primary. Each session resolves every
 member's model: the primary takes `--model`; every member without one takes its
 provider's `CLAUDE_MODEL` / `CODEX_MODEL` / `DSH_MODEL`, else the provider's
 default model.
-`--model`, `--agent-reasoning-effort` and the model variables therefore apply on
-`--resume` as well. An `--agent-backend` (or `FORGE_AGENT_BACKEND`) that differs
+`--model` and the model variables therefore apply on `--resume` as well. An `--agent-backend` (or `FORGE_AGENT_BACKEND`) that differs
 from the campaign's primary is refused on resume; leave it unset to keep the
 campaign's primary.
 
@@ -315,11 +322,9 @@ When a profile's API retries run out, its startup check runs again at the next
 iteration boundary: the search keeps the profile if the check passes and
 switches to an available one if it fails.
 
-A profile without a gateway of its own borrows the other configured one: Codex
-uses the `ANTHROPIC_*` line with `/v1` appended, and Claude uses the `OPENAI_*`
-line without its trailing `/v1`. This works only on a gateway that serves both
-protocols, and the startup check decides. Set the provider's own variables when
-your gateway routes them differently.
+Each profile reaches only its own provider's gateway: Codex the `OPENAI_*`
+line and Claude the `ANTHROPIC_*` one. A profile whose line is not configured
+fails its startup check and is unavailable.
 
 The result's `agent_relay` field and the `relay_*` events in
 `forge_experiments/events.jsonl` record the active profile, the availability of

@@ -10,17 +10,19 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from hyperloom.common.env_safety import is_credential_name, redact_secret_values
+from hyperloom.common.env_safety import redact_secret_values
+from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom_common.io import WriteOptions, atomic_write_text
 from hyperloom.orchestrator.kernel.campaign_baseline import RepoBaseline
-from hyperloom.orchestrator.kernel.gemm_shape_coverage import parse_aiter_shape_lookups, traced_gemm_shapes
-from hyperloom.orchestrator.measurement.runtime_findings import (
+from hyperloom.orchestrator.kernel.gemm_shape_coverage import traced_gemm_shapes
+from hyperloom.rounds.aiter_shape_lookups import parse_aiter_shape_lookups
+from hyperloom.rounds.runtime_findings import (
     AITER_TUNED_MISS,
     load_runtime_findings,
     render_runtime_findings,
 )
 from hyperloom.orchestrator.prompts.agentx_context import corpus_lines
-from hyperloom.orchestrator.trace_analysis.hl_trace.digest import DIGEST_JSON, OPS_CSV, workload_summary
+from hyperloom.trace_analysis.hl_trace.digest import DIGEST_JSON, OPS_CSV, workload_summary
 from kernelforge.workflows.rewrite_controller import (
     REPOSITORIES_FILENAME,
     SERVING_CONTEXT_FILENAME,
@@ -93,7 +95,7 @@ def _environment_overrides(
             continue
         for key, value in source.items():
             name = str(key or "").strip()
-            if not name or is_credential_name(name):
+            if not name or is_credential_env_name(name):
                 continue
             merged[name] = redact_secret_values(str(value))
     return dict(sorted(merged.items()))

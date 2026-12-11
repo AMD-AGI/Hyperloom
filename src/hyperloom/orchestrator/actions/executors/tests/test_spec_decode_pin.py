@@ -12,18 +12,20 @@ import pytest
 import yaml
 
 from hyperloom.orchestrator.actions.executors.tests.test_native_launch_replay import native_receipt
-from hyperloom.orchestrator.actions.executors.grid import _grid_runner as gr
-from hyperloom.orchestrator.actions.executors.grid._grid_base import GridVariant
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridRecipe, _build_variant_yaml, run_grid
+from hyperloom.rounds.grid import grid_runner as gr
+from hyperloom.rounds.grid.grid_base import GridVariant
+from hyperloom.rounds.grid.grid_runner import GridRecipe, build_variant_yaml, run_grid
 from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import ServingStack, apply_compatibility_filter
-from hyperloom.orchestrator.actions.executors.workload._launch_evidence import persist_launch_evidence
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
+from hyperloom.rounds.workload.launch_evidence import persist_launch_evidence
+from hyperloom.rounds.workload.workload_envs import (
     BenchmarkTarget,
     LaunchLayer,
     materialize_benchmark_config,
+    MaterializeOptions,
+    WorkloadShape,
 )
 from hyperloom.common.failure_signature import SERVE_FLAG
-from hyperloom.orchestrator.actions.executors.framework_change._spec_decode_pin import (
+from hyperloom.rounds.spec_decode_pin import (
     SpeculativeDecodingPinnedError,
     refuse_unpinned_speculative_change,
     speculative_pin_reason,
@@ -450,7 +452,7 @@ def _no_launcher_checkout(monkeypatch):
 
 
 def _build(tmp_path: Path, base: Path, variant: GridVariant, stack: LaunchLayer = LaunchLayer()) -> dict:
-    out = _build_variant_yaml(GridRecipe(base_yaml_path=base, base=stack), variant, output_subdir=tmp_path / "v")
+    out = build_variant_yaml(GridRecipe(base_yaml_path=base, base=stack), variant, output_subdir=tmp_path / "v")
     return yaml.safe_load(out.read_text(encoding="utf-8"))["benchmark"]["envs"]
 
 
@@ -563,14 +565,16 @@ def _native_recipe(
         ),
         encoding="utf-8",
     )
-    config = materialize_benchmark_config(source, tmp_path / "recipe")
+    config = materialize_benchmark_config(
+        source, tmp_path / "recipe", options=MaterializeOptions(shape=WorkloadShape())
+    )
     argv = NATIVE_PREFIX + list(recipe_args or [])
     persist_launch_evidence(native_receipt(config, argv, dict(recipe_envs or {})), slot=config.parent)
     return config
 
 
 def _build_native(tmp_path: Path, config: Path, variant: GridVariant, stack: LaunchLayer = LaunchLayer()) -> dict:
-    out = _build_variant_yaml(
+    out = build_variant_yaml(
         GridRecipe(base_yaml_path=config, base=stack), variant, output_subdir=tmp_path / variant.name
     )
     return yaml.safe_load(out.read_text(encoding="utf-8"))["benchmark"]["agentx"]["launch_overrides"]
@@ -603,7 +607,10 @@ def test_resolving_the_session_launch_may_restate_the_recipes_draft(tmp_path):
     """Materializing the accepted launch admits it as it is; only a candidate composed on top is measured."""
     config = _native_recipe(tmp_path, DSPARK_RECIPE_ARGS, SGLANG_SYNTHETIC_ENV)
     resolved = materialize_benchmark_config(
-        config, tmp_path / "accepted", launch=LaunchLayer(extra_server_args="--speculative-num-draft-tokens 6")
+        config,
+        tmp_path / "accepted",
+        launch=LaunchLayer(extra_server_args="--speculative-num-draft-tokens 6"),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     launch = yaml.safe_load(resolved.read_text(encoding="utf-8"))["benchmark"]["agentx"]["launch_overrides"]
     assert launch["append_args"] == ["--speculative-num-draft-tokens", "6"]

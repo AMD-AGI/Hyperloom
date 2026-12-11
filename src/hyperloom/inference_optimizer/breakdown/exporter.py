@@ -19,22 +19,17 @@ from hyperloom_common.jsonio import read_json, read_json_strict
 from . import collectors
 from .recorder.event_finalize import finalize_events
 from .recorder.recorder_warnings import RECORDING_ERRORS
-from ..session.base_launch import base_launch_metadata
+from hyperloom.launch.session_base import base_launch_metadata
 from ..session.sbd_v6 import SCHEMA_VERSION_V6
 from ..session.session_paths import (
     BREAKDOWN_FILENAME,
-    CONC_SWEEP_SUMMARY_FILENAME,
     manifest_path,
-    reports_dir,
     state_path,
 )
 
 log = logging.getLogger(__name__)
 
 EXPORTER_VERSION = "session-breakdown-1.0.0"
-#: The top-level key the concurrency sweep's report is carried under, verbatim. The sweep runs after the session has
-#: closed, so the breakdown CLOSE wrote has no such key until the sweep adds it.
-CONC_SWEEP_SECTION = "conc_sweep_summary"
 
 
 def _recorded_session_value(value: Any) -> bool:
@@ -187,18 +182,6 @@ def build(session_dir: Path | str) -> dict[str, Any]:
     # Model basics -- verbatim mirror of ``state.model_info``. Empty {} on
     # non-transformers models.
     model_info = _safe_collect("model_info", lambda: collectors.collect_model_info(state), warnings)
-    # Live-Langfuse push receipt (opt-in second sink). Prefers the post-flush
-    # ``langfuse_receipt.json``; falls back to a live emitter read. Authored by
-    # the emitter, so it is read here rather than derived.
-    langfuse = _safe_collect(
-        "langfuse",
-        lambda: collectors.collect_langfuse(
-            sd,
-            manifest,
-            warnings,
-        ),
-        warnings,
-    )
     sections = _collect_run_sections(sd, assembled, session_section=session_section, state=state, warnings=warnings)
     metadata = _safe_collect(
         "metadata",
@@ -207,7 +190,6 @@ def build(session_dir: Path | str) -> dict[str, Any]:
                 session=session_section,
                 workload=workload,
                 model_info=model_info,
-                langfuse=langfuse,
                 state=state,
                 recorded=assembled.get("metadata"),
             ),
@@ -218,13 +200,12 @@ def build(session_dir: Path | str) -> dict[str, Any]:
     base_launch = _base_launch(sd, warnings)
     # Snapshot last: every collector above feeds this one list, and this is the
     # single place a collection failure surfaces.
-    conc_sweep = _conc_sweep_report(sd, warnings)
     if isinstance(metadata, dict):
         if base_launch is not None:
             metadata["base_launch"] = base_launch
         metadata["warnings"] = list(warnings)
 
-    breakdown = {
+    return {
         "schema_version": schema_version,
         "exported_at_utc": exported_at,
         "exporter_version": EXPORTER_VERSION,
@@ -233,9 +214,6 @@ def build(session_dir: Path | str) -> dict[str, Any]:
         "timeline": sections.timeline,
         "close": sections.close,
     }
-    if conc_sweep is not None:
-        breakdown[CONC_SWEEP_SECTION] = conc_sweep
-    return breakdown
 
 
 def _base_launch(session_dir: Path, warnings: list[str]) -> dict[str, Any] | None:
@@ -245,15 +223,6 @@ def _base_launch(session_dir: Path, warnings: list[str]) -> dict[str, Any] | Non
     except (OSError, ValueError) as exc:
         warnings.append(f"base_launch: {exc}")
         return None
-
-
-def _conc_sweep_report(session_dir: Path, warnings: list[str]) -> dict[str, Any] | None:
-    """The report a concurrency sweep of this session left, so a rebuilt breakdown keeps it; ``None`` when none ran."""
-    path = reports_dir(session_dir) / CONC_SWEEP_SUMMARY_FILENAME
-    if not path.is_file():
-        return None
-    report = _load_session_json(path, CONC_SWEEP_SUMMARY_FILENAME, warnings)
-    return report or None
 
 
 def _load_assembled(
@@ -307,8 +276,8 @@ def write_breakdown_json(
     Also triggers ``reports/trace/decision_trace.jsonl``, which is not part of
     the breakdown (see
     :func:`hyperloom.inference_optimizer.trace.decision_trace.write_session_decision_trace`)
-    but is produced from here because every caller that flushes Langfuse goes
-    through this function.
+    but is produced from here because every path that writes a session's
+    artifacts goes through this function.
 
     ``output_path`` defaults to ``<session_dir>/session_breakdown.json``.
 
@@ -324,11 +293,9 @@ def write_breakdown_json(
     target = Path(output_path).resolve() if output_path else sd / BREAKDOWN_FILENAME
     target.parent.mkdir(parents=True, exist_ok=True)
 
-    # The decision trace is not part of the breakdown -- nothing here reads it,
-    # and it lives with the Langfuse emitter and the backfill tool that score a
-    # session from it. Only the trigger is here, because every path that writes
-    # a session's artifacts goes through this function and the file has to land
-    # before any flush reads it.
+    # The decision trace is not part of the breakdown -- nothing here reads it.
+    # Only the trigger is here, because every path that writes a session's
+    # artifacts goes through this function.
     trace_failure = ""
     try:
         from ..trace.decision_trace import write_session_decision_trace
@@ -337,7 +304,7 @@ def write_breakdown_json(
             log.debug("decision_trace: %s", warning)
     except (OSError, ValueError, TypeError) as exc:
         # The trace is a side artifact; losing it must not fail the breakdown
-        # write, but it is scored downstream so a silent loss has to be visible.
+        # write, but it ships in the artifact package so a silent loss has to be visible.
         log.warning("decision_trace write failed for %s; trace artifacts will be missing", sd, exc_info=True)
         trace_failure = f"decision_trace failed: {type(exc).__name__}: {exc}"
 
@@ -378,73 +345,6 @@ def _patch_breakdown_file(target: Path, section: str, revise: Callable[[dict[str
     return True
 
 
-def patch_breakdown_conc_sweep(breakdown_path: Path | str, report: dict[str, Any]) -> bool:
-    """Carry the concurrency sweep's ``report`` in the already-written breakdown at ``breakdown_path``.
-
-    The sweep runs after the session has closed, so CLOSE's breakdown cannot hold it. The sweep calls this each time it
-    rewrites its report, so a consumer that reads only the breakdown sees each point as it lands. The path is the
-    caller's because a multi-branch session keeps its breakdown in ``MB-reports/`` rather than the session root.
-
-    Self-skipping, like :func:`patch_breakdown_langfuse`: returns False on a missing breakdown or an unchanged report.
-
-    Args:
-        breakdown_path: The ``session_breakdown.json`` to update.
-        report: The sweep's report, as written to ``conc_sweep_summary.json``.
-
-    Returns:
-        ``True`` when the breakdown was rewritten, ``False`` otherwise.
-    """
-    # Round-tripped the way ``conc_sweep_summary.json`` is written, so the section equals that file value for value and
-    # the comparison sees what JSON keeps rather than a tuple or a Path the report holds.
-    carried = json.loads(json.dumps(report, default=str))
-
-    def _revise(breakdown: dict[str, Any]) -> bool:
-        if breakdown.get(CONC_SWEEP_SECTION) == carried:
-            return False
-        breakdown[CONC_SWEEP_SECTION] = carried
-        return True
-
-    return _patch_breakdown_file(Path(breakdown_path), CONC_SWEEP_SECTION, _revise)
-
-
-def patch_breakdown_langfuse(session_dir: Path | str) -> bool:
-    """Refresh only ``metadata.langfuse`` in an already-written breakdown.
-
-    ``session_breakdown.json`` is written *before* the session-end
-    ``flush_session`` (the flush depends on ``decision_trace.jsonl``, which the
-    breakdown produces). So the breakdown's first Langfuse block carries the
-    pre-flush, in-process counts. Call this right after ``flush_session`` to
-    splice in the post-flush ``langfuse_receipt.json`` (final counts) without
-    rebuilding the whole file.
-
-    Self-skipping: returns False (no-op) when no breakdown or no receipt exists
-    yet, or when live push was disabled. A failure to read, revise or write the
-    breakdown raises to the caller.
-
-    Args:
-        session_dir: The hyperloom session directory holding the breakdown.
-
-    Returns:
-        ``True`` when the langfuse block was refreshed, ``False`` otherwise.
-    """
-    from ..trace.langfuse_emitter import read_receipt
-
-    def _revise(sd: Path, breakdown: dict[str, Any]) -> bool:
-        receipt = read_receipt(sd)
-        if receipt is None:
-            return False
-        metadata = breakdown.get("metadata")
-        if not isinstance(metadata, dict):
-            return False
-        block = collectors.langfuse_block(receipt)
-        if metadata.get("langfuse") == block:
-            return False  # already current
-        metadata["langfuse"] = block
-        return True
-
-    return _patch_breakdown(session_dir, "langfuse", _revise)
-
-
 def patch_breakdown_close(session_dir: Path | str) -> bool:
     """Refresh only the ``close`` section of an already-written breakdown.
 
@@ -459,8 +359,8 @@ def patch_breakdown_close(session_dir: Path | str) -> bool:
     then the full sequence, the artifact paths and the verdict are all on disk
     and the re-read key is the real one.
 
-    Self-skipping, exactly like :func:`patch_breakdown_langfuse`: returns False
-    on a missing breakdown or an unchanged section. A failure to read, revise or
+    Self-skipping: returns False on a missing breakdown or an unchanged
+    section. A failure to read, revise or
     write the breakdown raises to the caller.
 
     Args:
@@ -492,8 +392,8 @@ def patch_breakdown_close(session_dir: Path | str) -> bool:
                 outcome["stage_reached"] = recorded_stage
                 changed = True
 
-        # This pass is the only one that ever sees the steps recorded *after* the breakdown was written —
-        # ``artifact_package``, ``done`` — so drift among them is reported here or nowhere.
+        # This pass is the only one that ever sees the step recorded *after* the breakdown was written —
+        # ``done`` — so drift in it is reported here or nowhere.
         metadata = breakdown.get("metadata")
         if isinstance(metadata, dict) and fresh_warnings:
             existing = [str(row) for row in metadata.get("warnings") or []]
@@ -540,7 +440,7 @@ def write_minimal_final_report(session_dir: Path | str) -> Path:
         )[:600]
         return f"- **{label}** (`{ts}`): `{body}`"
 
-    from .. import framework_registry
+    from hyperloom.frameworks import framework_registry
 
     framework = str(state.get("framework") or "")
     baseline_tput = state.get("baseline_tput") or 0.0
@@ -659,11 +559,9 @@ def write_minimal_final_json(session_dir: Path | str) -> Path:
 
 
 __all__ = [
-    "CONC_SWEEP_SECTION",
     "EXPORTER_VERSION",
     "FINAL_PRODUCER_COORDINATOR",
     "build",
-    "patch_breakdown_conc_sweep",
     "write_breakdown_json",
     "write_minimal_final_json",
     "write_minimal_final_report",

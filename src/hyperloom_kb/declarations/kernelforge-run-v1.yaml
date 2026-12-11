@@ -14,12 +14,8 @@
 # delta_vs_best_pct, session_end_reason, turns, agent_profile_id, agent_provider, agent_model, blockage_epoch), not
 # its plan, rationale, bench, profile, pmc_diagnosis, or shape; kb_record, the record KernelForge's own experience KB
 # filed a kept candidate under; and candidate_origin, which is always session.
-# Every Experience has a raw_logs field, and it is intentionally empty for now: it links one 0-byte file,
-# raw-logs-not-collected.log, which kernelforge export-runs writes beside its document. The global KB refuses a
-# complete Experience without raw logs, and KernelForge's run logs are not collected yet. raw_logs is a top-level
-# Experience field, not a field of a category, so it is not declared here and takes no part in the schema_ref. Beyond
-# it an Experience carries none of the profiler's output and none of the Analysis Agent's: the only run files it
-# links are the measured kernel and the archived diff of every file the commit touched
+# An Experience carries no raw logs, since KernelForge's run logs are not collected yet, and none of the profiler's
+# output and none of the Analysis Agent's: the only run files it links are the measured kernel and the archived diff of every file the commit touched
 # (candidates/iter_NNN/change.diff). The diff and the kernel file are different records: the diff has every file the
 # commit touched and not the kernel's unchanged lines, and the kernel file has none of the other files. The
 # kernelforge-v1 mapping names both as code, so collection screens them with the token formats only. The lesson is

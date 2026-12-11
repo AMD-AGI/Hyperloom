@@ -16,7 +16,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from hyperloom.inference_optimizer.native_builds import OptionCoverage
+from hyperloom.frameworks.native_builds import OptionCoverage
 from hyperloom.measure.runner.native.server_options import (
     OptionInventory,
     inventory_path,
@@ -24,7 +24,7 @@ from hyperloom.measure.runner.native.server_options import (
     server_inventory,
     write_inventory,
 )
-from hyperloom.orchestrator.state.base_launch import ServerBase, frozen_base, server_base
+from hyperloom.launch.session_base import ServerBase, frozen_base, server_base
 from inference_suite import runner_owned
 
 __all__ = ["SessionServerOptions", "record_session_options", "session_options"]
@@ -33,7 +33,7 @@ __all__ = ["SessionServerOptions", "record_session_options", "session_options"]
 @dataclass(frozen=True)
 class SessionServerOptions:
     """The option list a session keeps, in ``file``; the entry point's
-    :class:`~hyperloom.inference_optimizer.native_builds.ServerOptions`."""
+    :class:`~hyperloom.frameworks.native_builds.ServerOptions`."""
 
     file: Path
     inventory: OptionInventory
@@ -60,7 +60,7 @@ def record_session_options(session_dir: Path, framework: str, environ: Mapping[s
 
     Raises:
         FrameworkProbeError: The program is not on ``environ``'s ``PATH``, or cannot print its ``--help``.
-        BaseLaunchMismatch: As :func:`~hyperloom.orchestrator.state.base_launch.frozen_base`.
+        BaseLaunchMismatch: As :func:`~hyperloom.launch.session_base.frozen_base`.
     """
     kept = inventory_path(session_dir)
     if kept is not None:

@@ -35,7 +35,7 @@ from hyperloom.common.perf_metric import (
 from hyperloom_common.timeutil import now_iso
 from hyperloom_common.jsonio import read_json_strict
 from hyperloom.inference_optimizer.grading import resolved_grading
-from hyperloom.inference_optimizer.grid_server_args import strip_benchmark_harness_flags
+from hyperloom.launch.server_args import strip_benchmark_harness_flags
 
 from ._shared_state.budget import _BudgetStateMixin
 from ._shared_state.enablement_round import EnablementRound
@@ -258,8 +258,6 @@ class SharedState(
     model_name: str = ""
     model_path: str = ""
     model_class: str = ""
-    # Advisory architecture profile; prompt-context only, no deterministic gating (those stay on ``model_class``).
-    model_arch: dict = field(default_factory=dict)
     # Advisory: True when knowingly running a multimodal checkpoint on the text-only path (--allow-mm-text-fallback).
     degraded_mode: bool = False
     # Structured degraded-mode / model-compat warnings (e.g. multimodal text fallback).
@@ -291,8 +289,6 @@ class SharedState(
     geak_result: dict[str, Any] = field(default_factory=dict)
     # Terminal result of the phase-level KernelForge rewrite controller.
     kernel_rewrite_controller_result: dict[str, Any] = field(default_factory=dict)
-    # Whether the session runs its concurrency sweep once it closes (``--enable-conc-sweep``, ``hyperloom.orchestrator.conc_sweep``).
-    conc_sweep_enabled: bool = False
     # Which benchmark workload this session measures: "agentx" (agentic trace replay) or "synthetic" (ISL/OSL).
     benchmark_mode: str = ""
     # The DATASET_PATH file the session's fixed rounds send in place of random prompts, as given; empty when none.
@@ -312,8 +308,6 @@ class SharedState(
     grading: dict[str, Any] = field(default_factory=dict)
     # Stamped once when the run objective is first met.
     target_reached_at: str = ""
-    # The operator's conc-sweep points (``--conc-sweep-concs``), read only for a base no InferenceX recipe gave.
-    conc_sweep_concs: list[int] = field(default_factory=list)
     baseline_tput: float = 0.0
     # Ceiling on mean end-to-end latency (ms) from ``--max-latency-ms``; 0.0 leaves KEEP behaviour unchanged. The
     # only copy of the budget: it is written once at launch and archived with the session, so a resume restores it.
@@ -386,7 +380,8 @@ class SharedState(
     current_best: dict[str, Any] = field(default_factory=dict)
     # Immutable measurement evidence captured with the current-best promotion.
     current_best_measurement: dict[str, Any] = field(default_factory=dict)
-    # Digest of the session's frozen ``base_launch.json``; empty when the session froze none.
+    # Digest of the session's frozen ``base_launch.json``, a copy of ``base_launch.digest`` for the launch identity;
+    # empty when the session froze none.
     base_launch_digest: str = ""
     # Operator launch shape, persisted so a bare --resume serves the same contract.
     operator_server_args: str = ""
@@ -405,8 +400,6 @@ class SharedState(
     # The card's compute-partition shape this session was measured in, as observed at launch: mode, partition count,
     # CU and memory per partition, streams per partition.
     compute_partition: dict[str, Any] = field(default_factory=dict)
-    # ``--nodes``, feeding the IR-8 check.
-    nodes: int = 1
     # Warm-recipe replay gates (``--no-warm-replay`` / ``--warm-replay-min-confidence``).
     warm_replay_enabled: bool = True
     warm_replay_min_confidence: float = 0.7
@@ -484,8 +477,6 @@ class SharedState(
     # Roofline-v2 trace-analyze cache written by record_trace_analyze. roofline_snapshot_id is a property derived from
     # this dict.
     last_trace_analyze: dict[str, Any] = field(default_factory=dict)
-    # PD cluster only: compact trace digest summary per role ("prefill" / "decode") from the latest roofline.
-    last_trace_analyze_by_role: dict[str, Any] = field(default_factory=dict)
     # Append-only compact roofline snapshots for report.py; capped at ``_ROOFLINE_SNAPSHOTS_CAP`` (snapshot #1 always retained as the report's baseline anchor).
     roofline_snapshots: list[dict[str, Any]] = field(default_factory=list)
     # Outer roofline failure counter; bumped on fail, reset on success.
@@ -522,6 +513,7 @@ class SharedState(
     # candidate-free authoring specialist that authors a throughput patch from the live source + profile evidence
     # instead of skipping the phase.
     framework_local_explore_enabled: bool = True
+    no_source_changes: bool = False  # --no-source-changes: only launch config is kept; a resume turns it on, never off
     # Maps an authoring specialist task_id -> originating FRAMEWORK candidate id (PR URL), so the authored-outcome
     # bridge can key the progress row on the PR-URL that ``_select_next_framework_agent_candidate`` checks.
     framework_agent_specialist_candidate_map: dict[str, str] = field(
@@ -565,8 +557,6 @@ class SharedState(
     # Research scout bookkeeping; master switch ``--no-research-scout``.
     research_scout_enabled: bool = True
     research_scout_interval: int = 3
-    # Master switch for advisory "External target gap" prompt block (``--no-target-advisory``); never gates Objective.
-    target_advisory_enabled: bool = True
     # Master switch for sedimenting KEEP/REVERT provenance into the persistent recipe; off => recipe stays ephemeral.
     recipe_sediment_enabled: bool = True
     # Round id of last scout dispatch so K-round re-dispatch fires once per qualifying round.
@@ -629,8 +619,6 @@ class SharedState(
     # no-gain cycle streak.
     gain_at_cycle_start: float = 0.0
     no_gain_cycle_streak: int = 0
-    # Decision points the PrimaTune predictor has been asked about (``predictor/pump.py``); each is asked once.
-    predictor_asked_keys: list[str] = field(default_factory=list)
     # Cyclic bottleneck re-direction: set when a cyclic config plateau winds the cycle down; the next macro-cycle's
     # prompt surfaces a redirect advisory off ``last_cycle_bottleneck``.
     pending_bottleneck_switch: bool = False

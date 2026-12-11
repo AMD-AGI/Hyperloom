@@ -31,7 +31,7 @@ from hyperloom_multibranch.scheduling.final import FinalChoice
 from hyperloom_multibranch.scheduling.launch_isolation import LaunchIsolation
 from hyperloom_multibranch.scheduling.layout import SessionLayout
 from hyperloom_multibranch.scheduling.processes import live_processes
-from hyperloom_multibranch.scheduling.stops import SessionStopper, SessionStopReason, StopReport
+from hyperloom_multibranch.scheduling.stops import SessionStopper, SessionStopReason, StopReport, session_status
 
 logger = logging.getLogger(__name__)
 
@@ -85,9 +85,13 @@ def report_document(
     }
 
 
+class SessionBusy(ValueError):
+    """A process the session recorded still runs here, so nothing else may run over its directory until it ends."""
+
+
 def ended_before_final(layout: SessionLayout) -> SessionStopReason:
     """How the session in ``layout`` ended, for FINAL and CLOSE to carry forward; raises ValueError naming what keeps
-    FINAL from running over it.
+    FINAL from running over it, :class:`SessionBusy` when that is a process of it that still runs.
 
     Nothing the session recorded may still run, whatever its report says: a process of it that is alive would race
     the FINAL run, and a report says how CLOSE went, not that the kill it ordered reached everything.
@@ -99,7 +103,7 @@ def ended_before_final(layout: SessionLayout) -> SessionStopReason:
 
     alive = live_processes(layout.pids)
     if alive:
-        raise ValueError(
+        raise SessionBusy(
             f"the session in {layout.root} is still running as {[record.pid for record in alive]}; "
             "stop it before finishing it"
         )
@@ -227,12 +231,15 @@ class Closer:
     async def close(
         self, stop_reason: SessionStopReason, final: FinalChoice | None, error: str, hard_stop_at: float
     ) -> CloseReport:
-        """Stop everything, then export by ``hard_stop_at``; the report is written whatever became of the exports."""
+        """Stop everything, then export by ``hard_stop_at`` how the session ended once the stop settled it; the report
+        is written whatever became of the exports."""
 
         stop = await self._stopper.stop_everything(stop_reason, hard_stop_at)
+        status = session_status(stop_reason, final is not None and final.chosen is not None, error, stop.clean)
         exports = None
         try:
-            exports = await self._clock.wait_for(self._exports.export(final), hard_stop_at - self._clock.now())
+            export = self._exports.export(final, stop_reason, status)
+            exports = await self._clock.wait_for(export, hard_stop_at - self._clock.now())
         except EXPORT_FAILURES:
             logger.exception("the CLOSE exports did not finish")
         finally:
@@ -249,4 +256,12 @@ class Closer:
         atomic_write_text(self._layout.report_markdown, report_markdown(report, session_id, isolation), options=SHARED)
 
 
-__all__ = ["EXPORT_FAILURES", "CloseReport", "Closer", "ended_before_final", "report_document", "report_markdown"]
+__all__ = [
+    "EXPORT_FAILURES",
+    "CloseReport",
+    "Closer",
+    "SessionBusy",
+    "ended_before_final",
+    "report_document",
+    "report_markdown",
+]

@@ -23,6 +23,7 @@ from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.blackboard.tests.factories import delta
 from hyperloom_multibranch.rulegate import regression
 from hyperloom_multibranch.rulegate.agentx import DECODE_SPEED_BELOW_ROOT, AgentXObjective
+from hyperloom_multibranch.rulegate.power import PowerBudget
 from hyperloom_multibranch.rulegate.rules import AgentXRule, InferenceXRule, root_values
 from hyperloom_multibranch.rulegate.service import GateService
 from hyperloom_multibranch.tests.fakes import RecordingVerifier, quick_polls  # noqa: F401
@@ -152,6 +153,26 @@ async def test_prelude_on_root_tests_scoring_below_the_floor_sets_no_bar(tmp_pat
     await session.toolbox.close()
 
 
+@pytest.mark.parametrize("agentx", [False, True], ids=["inferencex", "agentx"])
+async def test_prelude_on_root_tests_that_do_not_keep_the_power_budget_sets_no_bar(tmp_path, agentx):
+    """The fake toolbox's rounds report no power, so under a budget every root test is unmeasured."""
+    session = _Session(tmp_path / "blackboard", agentx=agentx)
+    budget = PowerBudget(total_w=4000.0)
+    held = (
+        AgentXRule(AgentXObjective.P50_INTERACTIVITY, budget)
+        if agentx
+        else InferenceXRule(session.blackboard, CONC, budget)
+    )
+    session.gate = GateService(session.blackboard, session.toolbox, held, session.verifier)
+    ids = await session.root_tests()
+
+    with pytest.raises(NotMeasured, match=f"the root test {ids[0]} is power_unmeasured"):
+        await session.gate.establish_baseline(ROOT, ids)
+    with pytest.raises(NotRecorded):
+        await session.blackboard.baseline()
+    await session.toolbox.close()
+
+
 async def test_prelude_with_one_root_test_measured_sets_no_bar(tmp_path):
     session = _Session(tmp_path / "blackboard")
     ids = await session.root_tests(failing=2)
@@ -214,7 +235,7 @@ async def test_an_agentx_baseline_is_one_root_test_and_names_it(tmp_path):
     record = await session.gate.establish_baseline(ROOT, [request_id])
 
     measured = (await session.blackboard.record(request_id)).result
-    assert record.request_ids == (request_id,) and (record.source, record.wall_seconds) == ("", None)
+    assert record.request_ids == (request_id,)
     metrics = measured.rounds[-1].metrics
     assert record.values == {**metrics, DECODE_SPEED_P50: pytest.approx(1000.0 / metrics[TPOT_P50_MS])}
     assert record.threshold_pct == {GRADED_INTVTY_P50: 2.0}
@@ -373,16 +394,3 @@ async def test_a_candidate_that_met_the_cache_cold_while_its_parents_tests_met_i
 
     assert judgement.verdict is Verdict.FLAT, "the flag changes no verdict"
     assert judgement.cache_states_differ == ("aiter_jit: miss vs hit",)
-
-
-async def test_a_candidate_that_met_the_cache_as_its_parents_tests_did_is_not_flagged(session):
-    merge = await session.toolbox.submit_test(_request(Purpose.INTEGRATION, FLAT))
-    _with_cache_states(session, {})
-
-    assert (await session.gate.compare(merge)).cache_states_differ == ()
-
-
-async def test_results_that_state_no_cache_are_not_called_different(session):
-    merge = await session.toolbox.submit_test(_request(Purpose.INTEGRATION, FLAT))
-
-    assert (await session.gate.compare(merge)).cache_states_differ == ()

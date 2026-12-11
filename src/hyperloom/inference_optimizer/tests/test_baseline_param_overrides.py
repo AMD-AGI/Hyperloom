@@ -9,28 +9,20 @@ import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
 
 import pytest
 import yaml
 
-from hyperloom.orchestrator.actions.executors._suite.config import fixed_workload
+from hyperloom.rounds.suite.config import fixed_workload
 from hyperloom.orchestrator.actions.executors.grid._grid_inputs import sanitize_script_name
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
-    materialize_config_with_envs,
+from hyperloom.rounds.workload.workload_envs import (
     BenchmarkTarget,
     LaunchLayer,
+    materialize_config_with_envs,
     MaterializeOptions,
+    WorkloadShape,
 )
-from hyperloom.orchestrator.actions.executors.benchmark_run.bringup import _with_cuda_graph_disabled
 from inference_suite import ClientPass, ClientTarget, ClientTool, client_argv
-
-
-_CLI_STUB = SimpleNamespace(
-    _load_model_max_position_embeddings=lambda _model: 32768,
-    _model_has_dual_chunk_attention=lambda _model: False,
-    _model_moe_runner_requires_aiter=lambda _model: False,
-)
 
 
 # Sanitization
@@ -108,6 +100,7 @@ def test_materialize_config_with_envs_pins_the_explicit_benchmark_script(
         target=BenchmarkTarget(
             model_path="/path/models/DeepSeek-R1", gpu_type="mi300x", benchmark_script="sglang_mi300x.sh"
         ),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     cfg = yaml.safe_load(materialized.read_text())
     assert cfg["benchmark"]["benchmark_script"] == "sglang_mi300x.sh"
@@ -125,6 +118,7 @@ def test_materialize_config_with_envs_keeps_the_point_script_without_override(tm
         base,
         out,
         target=BenchmarkTarget(gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     cfg = yaml.safe_load(materialized.read_text())
     assert cfg["benchmark"]["benchmark_script"] == "dsr1_fp8_mi300x.sh"
@@ -141,7 +135,9 @@ def test_materialize_writes_operator_extra_env_but_not_its_credentials_into_vllm
     out = tmp_path / "out"
     out.mkdir()
     envs = yaml.safe_load(
-        materialize_config_with_envs(base, out, target=BenchmarkTarget(gpu_type="mi355x")).read_text()
+        materialize_config_with_envs(
+            base, out, target=BenchmarkTarget(gpu_type="mi355x"), options=MaterializeOptions(shape=WorkloadShape())
+        ).read_text()
     )["benchmark"]["envs"]
     assert envs["VLLM_USE_BREAKABLE_CUDAGRAPH"] == "0"
     assert "KB_STORE_TOKEN" not in envs
@@ -153,12 +149,12 @@ def test_kimi_materialize_enables_remote_client_trust(tmp_path):
     out = tmp_path / "out"
     out.mkdir()
 
-    with patch.dict("sys.modules", {"hyperloom.inference_optimizer.cli.model_gate": _CLI_STUB}):
-        materialized = materialize_config_with_envs(
-            base,
-            out,
-            target=BenchmarkTarget(model_path="/path/models/moonshotai-Kimi-K2.6", gpu_type="mi300x"),
-        )
+    materialized = materialize_config_with_envs(
+        base,
+        out,
+        target=BenchmarkTarget(model_path="/path/models/moonshotai-Kimi-K2.6", gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
     envs = yaml.safe_load(materialized.read_text())["benchmark"]["envs"]
 
     assert envs["SGLANG_ROCM_FUSED_DECODE_MLA"] == "0"
@@ -184,12 +180,12 @@ def test_custom_tokenizer_auto_map_enables_client_and_server_trust(tmp_path):
     out = tmp_path / "out"
     out.mkdir()
 
-    with patch.dict("sys.modules", {"hyperloom.inference_optimizer.cli.model_gate": _CLI_STUB}):
-        materialized = materialize_config_with_envs(
-            base,
-            out,
-            target=BenchmarkTarget(model_path=str(model), gpu_type="mi300x"),
-        )
+    materialized = materialize_config_with_envs(
+        base,
+        out,
+        target=BenchmarkTarget(model_path=str(model), gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
     envs = yaml.safe_load(materialized.read_text())["benchmark"]["envs"]
 
     assert envs["BENCH_TRUST_REMOTE_CODE"] == "1"
@@ -208,12 +204,12 @@ def test_qwen36_materialize_enables_client_and_server_trust(tmp_path):
     out = tmp_path / "out"
     out.mkdir()
 
-    with patch.dict("sys.modules", {"hyperloom.inference_optimizer.cli.model_gate": _CLI_STUB}):
-        materialized = materialize_config_with_envs(
-            base,
-            out,
-            target=BenchmarkTarget(model_path="/path/models/Qwen-Qwen3.6-35B-A3B", gpu_type="mi300x"),
-        )
+    materialized = materialize_config_with_envs(
+        base,
+        out,
+        target=BenchmarkTarget(model_path="/path/models/Qwen-Qwen3.6-35B-A3B", gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
     envs = yaml.safe_load(materialized.read_text())["benchmark"]["envs"]
 
     assert envs["BENCH_TRUST_REMOTE_CODE"] == "1"
@@ -270,6 +266,7 @@ def test_materialize_dedups_duplicate_vllm_attention_backend(tmp_path):
         out,
         launch=LaunchLayer(extra_server_args="--attention-backend ROCM_FLASH"),
         target=BenchmarkTarget(model_path="/path/models/Qwen-Qwen3-8B", gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     vllm_args = yaml.safe_load(materialized.read_text())["benchmark"]["envs"]["EXTRA_VLLM_ARGS"]
 
@@ -296,6 +293,7 @@ def test_materialize_keeps_sglang_repeated_attention_backend(tmp_path):
         out,
         launch=LaunchLayer(extra_server_args="--attention-backend triton"),
         target=BenchmarkTarget(model_path="/path/models/Qwen-Qwen3-8B", gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     sglang_args = yaml.safe_load(materialized.read_text())["benchmark"]["envs"]["EXTRA_SGLANG_ARGS"]
 
@@ -322,7 +320,7 @@ def _fw_args(materialized: Path, env_name: str = "EXTRA_VLLM_ARGS") -> str:
 
 def _seed_reference(tmp_path, monkeypatch, *, server_args: str = "", envs: dict | None = None) -> None:
     """Pin a session whose frozen base launch carries the reference recipe."""
-    from hyperloom.orchestrator.state.tests._session_base import freeze_session_base
+    from hyperloom.launch.tests._session_base import freeze_session_base
 
     sd = tmp_path / "session"
     sd.mkdir(parents=True, exist_ok=True)
@@ -341,6 +339,7 @@ def test_reference_base_seeds_lowest_priority(tmp_path, monkeypatch):
         base,
         out,
         target=BenchmarkTarget(model_path="/path/models/X", gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     args = _fw_args(materialized)
     assert "--block-size 128" in args
@@ -364,7 +363,7 @@ def test_reference_base_reaches_a_caller_that_renders_its_own_yaml(tmp_path, mon
         base,
         out,
         target=BenchmarkTarget(model_path="/path/models/X", gpu_type="mi300x"),
-        options=MaterializeOptions(out_name="explore_base.with_envs.yaml"),
+        options=MaterializeOptions(shape=WorkloadShape(), out_name="explore_base.with_envs.yaml"),
     )
 
     assert "--enable-prefix-caching" in _fw_args(materialized)
@@ -385,6 +384,7 @@ def test_reference_base_extra_args_override_wins(tmp_path, monkeypatch):
         out,
         launch=LaunchLayer(extra_server_args="--attention-backend ROCM_FLASH"),
         target=BenchmarkTarget(model_path="/path/models/X", gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     args = _fw_args(materialized)
     # reference-only flag survives
@@ -408,6 +408,7 @@ def test_reference_and_extra_single_value_flag_deduped_recipe_wins(tmp_path, mon
         out,
         launch=LaunchLayer(extra_server_args="--kv-cache-dtype fp8 --gpu-memory-utilization 0.97"),
         target=BenchmarkTarget(model_path="/path/models/X", gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     args = _fw_args(materialized)
     assert args.count("--gpu-memory-utilization") == 1
@@ -427,13 +428,13 @@ def _materialize_custom_tokenizer_model(tmp_path, monkeypatch, server_args: str,
     out = tmp_path / "out"
     out.mkdir()
 
-    with patch.dict("sys.modules", {"hyperloom.inference_optimizer.cli.model_gate": _CLI_STUB}):
-        return materialize_config_with_envs(
-            base,
-            out,
-            launch=LaunchLayer(**launch),
-            target=BenchmarkTarget(model_path=str(model), gpu_type="mi300x"),
-        )
+    return materialize_config_with_envs(
+        base,
+        out,
+        launch=LaunchLayer(**launch),
+        target=BenchmarkTarget(model_path=str(model), gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape()),
+    )
 
 
 @pytest.mark.parametrize("opt_out", ["--no-trust-remote-code", "--no-trust_remote_code", "--no_trust_remote_code"])
@@ -502,6 +503,7 @@ def test_reference_envs_do_not_clobber_existing(tmp_path, monkeypatch):
         out,
         launch=LaunchLayer(extra_envs={"VLLM_ROCM_USE_AITER": "1"}),
         target=BenchmarkTarget(model_path="/path/models/X", gpu_type="mi300x"),
+        options=MaterializeOptions(shape=WorkloadShape()),
     )
     envs = yaml.safe_load(materialized.read_text())["benchmark"]["envs"]
     # extra_envs (CLI) wins over reference; the new reference key still lands.
@@ -521,89 +523,7 @@ def test_no_reference_recipe_is_a_no_op(tmp_path, monkeypatch):
         base,
         out,
         target=BenchmarkTarget(model_path="/path/models/X", gpu_type="mi300x"),
-        options=MaterializeOptions(out_name="x.yaml"),
+        options=MaterializeOptions(shape=WorkloadShape(), out_name="x.yaml"),
     )
 
     assert _fw_args(materialized) == ""
-
-
-class TestWithCudaGraphDisabled:
-    """Turning capture off must not cost the operator the rest of their compilation config.
-
-    vLLM merges every dotted ``--compilation-config.<field>`` into one dict and appends it to
-    argv last, so a dotted arg replaces a JSON-form ``--compilation-config`` outright.
-    """
-
-    @pytest.mark.parametrize(
-        "args,expected",
-        [
-            ("", "--compilation-config.cudagraph_mode NONE"),
-            (
-                "--max-model-len 4096",
-                "--max-model-len 4096 --compilation-config.cudagraph_mode NONE",
-            ),
-            # The capture modes grid variants and KEEP candidates actually carry.
-            (
-                '--compilation-config {"cudagraph_mode":"FULL"}',
-                '--compilation-config {"cudagraph_mode":"NONE"}',
-            ),
-            (
-                '--compilation-config={"cudagraph_mode":"PIECEWISE"}',
-                '--compilation-config={"cudagraph_mode":"NONE"}',
-            ),
-            # Every sibling field survives the merge.
-            (
-                '--compilation-config {"level":3,"cudagraph_mode":"FULL","cudagraph_capture_sizes":[1,2]}',
-                '--compilation-config {"level":3,"cudagraph_mode":"NONE","cudagraph_capture_sizes":[1,2]}',
-            ),
-            (
-                '--compilation-config {"cudagraph_capture_sizes":[17,34]} --port 8888',
-                '--compilation-config {"cudagraph_capture_sizes":[17,34],"cudagraph_mode":"NONE"} --port 8888',
-            ),
-            # Dotted args merge with each other, so appending is safe there.
-            (
-                "--compilation-config.level 3",
-                "--compilation-config.level 3 --compilation-config.cudagraph_mode NONE",
-            ),
-            ("--compilation-config.cudagraph_mode FULL", "--compilation-config.cudagraph_mode NONE"),
-            ("--compilation-config.cudagraph_mode=FULL", "--compilation-config.cudagraph_mode=NONE"),
-        ],
-    )
-    def test_vllm_capture_is_disabled_without_dropping_fields(self, args, expected):
-        assert _with_cuda_graph_disabled(args, "vllm") == expected
-
-    @pytest.mark.parametrize(
-        "args",
-        [
-            '--compilation-config {"cudagraph_mode":"NONE"}',
-            "--compilation-config.cudagraph_mode NONE",
-            # --enforce-eager forces cudagraph_mode=NONE in vLLM, so capture is already off.
-            '--enforce-eager --compilation-config {"level":3}',
-        ],
-    )
-    def test_vllm_leaves_already_captureless_args_alone(self, args):
-        assert _with_cuda_graph_disabled(args, "vllm") == args
-
-    @pytest.mark.parametrize(
-        "args",
-        [
-            "",
-            "--max-model-len 4096",
-            '--compilation-config {"cudagraph_mode":"FULL"}',
-            "--compilation-config.level 3",
-            '--compilation-config {"level":3} --compilation-config.cudagraph_mode FULL',
-        ],
-    )
-    def test_is_idempotent(self, args):
-        once = _with_cuda_graph_disabled(args, "vllm")
-        assert _with_cuda_graph_disabled(once, "vllm") == once
-
-    def test_sglang_flag_is_appended_once(self):
-        assert _with_cuda_graph_disabled("", "sglang") == "--disable-cuda-graph"
-        assert _with_cuda_graph_disabled("--disable-cuda-graph", "sglang") == "--disable-cuda-graph"
-
-    def test_sglang_longer_flag_is_not_mistaken_for_the_flag(self):
-        assert (
-            _with_cuda_graph_disabled("--disable-cuda-graph-extra", "sglang")
-            == "--disable-cuda-graph-extra --disable-cuda-graph"
-        )

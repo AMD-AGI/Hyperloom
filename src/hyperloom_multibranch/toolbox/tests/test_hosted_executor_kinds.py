@@ -5,6 +5,9 @@
 
 from __future__ import annotations
 
+import dataclasses
+import json
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -16,11 +19,14 @@ from hyperloom.measure.tests.fake_runner import REPORT_PATH
 from hyperloom.measure.tests.run_dirs import write_run_dir
 from hyperloom.measure.tests.hosted_fixtures import Rig, point_yaml
 from hyperloom_multibranch.contracts.blackboard.records import TestRecord
+from hyperloom_multibranch.rulegate.power import GPU_POWER_MAX_W, GPU_POWER_TOTAL_W
 from hyperloom_multibranch.toolbox.attempts import MeasurementRefused, TestJob
 from hyperloom_multibranch.toolbox.hosted_executor import HostedExecutor, _round_values
 from hyperloom_multibranch.toolbox.queue import QueuePolicy
 from hyperloom_multibranch.toolbox.tests.helpers import build, req, settled_result
 from hyperloom_multibranch.toolbox.tests.test_hosted_executor import PointPlanner
+from inference_suite.contracts import PowerSummary, Report, RunLayout
+from inference_suite.tests.test_report_contract import _POWER_JSON
 
 FLEX = "exact_match,flexible-extract"
 
@@ -145,3 +151,31 @@ def test_a_sweep_yields_one_measured_value_per_level_with_its_concurrency(tmp_pa
         ("measure", 16, 2000.0),
         ("measure", 4, 1000.0),
     ]
+    assert not {GPU_POWER_TOTAL_W, GPU_POWER_MAX_W} & {name for v in values for name in v.metrics}, "no round sampled"
+
+
+def _sampled_round(tmp_path: Path, name: str, energy: Mapping[str, object]) -> Path:
+    """A measured round whose report holds the power section of the contract test's ``power.json`` with ``energy``
+    over its own: two serving cards that drew 700 W and 600 W on average."""
+    directory = _round(tmp_path, name, 1000.0)
+    report = Report.from_document(json.loads(RunLayout(directory).report.read_text(encoding="utf-8")))
+    power = PowerSummary.of({**_POWER_JSON, "energy": {**_POWER_JSON["energy"], **energy}})
+    document = dataclasses.replace(report, power=power).to_document()
+    RunLayout(directory).report.write_text(json.dumps(document), encoding="utf-8")
+    return directory
+
+
+def test_a_round_whose_power_was_measured_reports_its_cards_sum_and_its_highest_card(tmp_path: Path) -> None:
+    sampled = RoundOutcome(0, "measure", _sampled_round(tmp_path, "sampled", {}), 0)
+    (value,) = _round_values((sampled,), _points(tmp_path, 64))
+    assert (value.metrics[GPU_POWER_TOTAL_W], value.metrics[GPU_POWER_MAX_W]) == (1300.0, 700.0)
+    assert (value.metrics["gpu_power_avg_w"], value.metrics["power_valid"]) == (650.0, 1.0)
+
+
+def test_a_round_whose_power_recording_is_invalid_reports_neither_figure(tmp_path: Path) -> None:
+    figures = dict.fromkeys(key for key in _POWER_JSON["energy"] if key.endswith(("_w", "_j", "_token")))
+    energy = {**figures, "power_valid": 0, "reasons": ["sampling_gap_exceeded"]}
+    invalid = RoundOutcome(0, "measure", _sampled_round(tmp_path, "invalid", energy), 0)
+    (value,) = _round_values((invalid,), _points(tmp_path, 64))
+    assert value.metrics["power_valid"] == 0.0 and value.metrics["output_throughput"] == 1000.0
+    assert not {GPU_POWER_TOTAL_W, GPU_POWER_MAX_W} & set(value.metrics)

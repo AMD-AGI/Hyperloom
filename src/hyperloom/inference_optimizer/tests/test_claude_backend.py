@@ -317,12 +317,7 @@ def test_claude_backend_raises_without_the_sdk(monkeypatch):
 
 
 def _clear_effort_env(monkeypatch):
-    for k in (
-        "INFERENCE_OPTIMIZER_CLAUDE_EFFORT",
-        "INFERENCE_OPTIMIZER_CLAUDE_ORCHESTRATION_EFFORT",
-        "INFERENCE_OPTIMIZER_CLAUDE_THINKING",
-    ):
-        monkeypatch.delenv(k, raising=False)
+    monkeypatch.delenv("HYPERLOOM_REASONING_EFFORT", raising=False)
 
 
 def test_build_options_effort_defaults_to_medium(claude_sdk, monkeypatch):
@@ -346,14 +341,12 @@ def test_build_options_runs_the_cli_the_subprocess_specialists_spawn(claude_sdk,
     )
 
 
-def test_build_options_effort_env_override_and_thinking_off(claude_sdk, monkeypatch):
-    _clear_effort_env(monkeypatch)
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CLAUDE_ORCHESTRATION_EFFORT", "high")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CLAUDE_THINKING", "off")
+def test_build_options_effort_follows_hyperloom_reasoning_effort(claude_sdk, monkeypatch):
+    """The documented ``HYPERLOOM_REASONING_EFFORT`` sets the orchestrator's effort."""
+    monkeypatch.setenv("HYPERLOOM_REASONING_EFFORT", " XHigh ")
     b = ClaudeBackend(model="m")
     o = b._build_options(b._option_kwargs(tools=[], system_prompt="sp"), [])
-    assert o.kwargs["effort"] == "high"
-    assert "thinking" not in o.kwargs
+    assert o.kwargs["effort"] == "xhigh"
 
 
 def test_real_sdk_options_accept_hyperloom_kwargs(monkeypatch):
@@ -737,6 +730,7 @@ async def test_options_include_the_system_prompt_and_the_backend_turn_cap(claude
     await backend.run("the prompt", system_prompt="sys", tools=["Read"])
     # Claude Code counts the model's own messages as turns, so the cap leaves room for a tool loop.
     assert captured["options_kwargs"]["max_turns"] == backend.max_turns_default == 32
+    assert captured["options_kwargs"]["include_partial_messages"] is True
     assert captured["options_kwargs"]["system_prompt"]["type"] == "file"
     assert captured["system_prompt_text"] == "sys"
     assert "Read" in captured["options_kwargs"]["allowed_tools"]

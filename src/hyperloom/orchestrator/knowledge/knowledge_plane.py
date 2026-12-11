@@ -9,7 +9,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
-from .config import KnowledgeConfig
+from kernelforge.config import KnowledgeConfig, KnowledgeStoreMode
 
 
 log = logging.getLogger(__name__)
@@ -20,7 +20,6 @@ class KnowledgePlane:
     """Single facade for the knowledge sources."""
 
     pr_monitor_enabled: bool = False
-    pr_monitor_mcp_url: str = ""
     recipe_kb: Any = None
     config: KnowledgeConfig | None = None
     kb_disabled: bool = False
@@ -30,7 +29,6 @@ class KnowledgePlane:
         cls,
         *,
         pr_monitor_enabled: bool = False,
-        pr_monitor_mcp_url: str = "",
         recipe_kb: Any = None,
         config: KnowledgeConfig | None = None,
         kb_disabled: bool = False,
@@ -38,20 +36,14 @@ class KnowledgePlane:
         """Construct a plane from injected clients and config."""
         return cls(
             pr_monitor_enabled=pr_monitor_enabled,
-            pr_monitor_mcp_url=(pr_monitor_mcp_url or "").strip(),
             recipe_kb=recipe_kb,
             config=config or KnowledgeConfig.from_env(),
             kb_disabled=kb_disabled,
         )
 
-    def specialist_mcp_url(self) -> str:
-        """MCP URL to advertise in the specialist tool whitelist."""
-        if not self.pr_monitor_enabled:
-            return ""
-        return self.pr_monitor_mcp_url
-
 
 __all__ = [
     "KnowledgeConfig",
     "KnowledgePlane",
+    "KnowledgeStoreMode",
 ]

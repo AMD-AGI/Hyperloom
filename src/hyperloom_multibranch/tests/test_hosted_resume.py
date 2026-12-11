@@ -27,7 +27,7 @@ from typing import Any
 import pytest
 
 from hyperloom.measure.tests.bundle_factory import base_launch
-from hyperloom.orchestrator.state.base_launch import freeze_base
+from hyperloom.launch.session_base import freeze_base
 from hyperloom_common.tests.shared_accounts import Accounts, other_accounts
 from hyperloom_multibranch import cli
 from hyperloom.common.agent_isolation import AccountIsolation
@@ -273,7 +273,7 @@ def restart_leg(state_dir: str, image: list[str]) -> dict[str, object]:
     if leg is cli.final_only:
         return {"leg": "final_only", "deadline": None}
     assert isinstance(leg, partial) and leg.func is cli.resume
-    return {"leg": "resume", "deadline": leg.keywords["until"]}
+    return {"leg": "resume", "deadline": leg.keywords["until"].until}
 
 
 def _as_account(accounts: Accounts, uid: int, call: str) -> dict[str, object]:

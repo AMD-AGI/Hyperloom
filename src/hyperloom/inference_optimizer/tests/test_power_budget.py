@@ -5,8 +5,6 @@
 
 from __future__ import annotations
 
-import argparse
-
 import pytest
 
 from hyperloom.common.perf_metric import (
@@ -16,7 +14,7 @@ from hyperloom.common.perf_metric import (
     constraint_veto_reason,
     power_veto_reason,
 )
-from hyperloom.orchestrator.actions.executors.grid._grid_base import VariantResult
+from hyperloom.rounds.grid.grid_base import VariantResult
 from hyperloom.orchestrator.state.shared_state import SharedState, resolve_graded_comparison
 
 
@@ -187,136 +185,6 @@ class TestIntegrateDecision:
         assert performance.stack_positive_keep is True
         assert performance.graded.veto_reason == ""
         assert performance.decision == decision
-
-
-class TestCli:
-    def _parse(self, *argv: str) -> argparse.Namespace:
-        from hyperloom.inference_optimizer.cli.parser import _build_parser
-
-        return _build_parser().parse_args(["optimize", "--model", "/m", *argv])
-
-    def test_the_flags_parse(self):
-        args = self._parse("--max-power-w", "700", "--gpu-power-cap-w", "1000", "--gpu-perf-level", "determinism")
-        assert (args.max_power_w, args.gpu_power_cap_w, args.gpu_perf_level) == (700.0, 1000.0, "determinism")
-
-    @pytest.mark.parametrize("bad", ["700W", "0", "-5", "nan"])
-    def test_an_unusable_ceiling_stops_the_launch(self, bad):
-        with pytest.raises(SystemExit) as exc:
-            self._parse("--max-power-w", bad)
-        assert exc.value.code == 2
-
-    def test_a_changed_budget_on_resume_is_refused(self):
-        from hyperloom.inference_optimizer.cli.bootstrap import power_budget_resume_conflict
-
-        assert "--max-power-w 600" in power_budget_resume_conflict(SharedState(power_budget_w=700.0), 600.0)
-        assert power_budget_resume_conflict(SharedState(power_budget_w=700.0), None) == ""
-
-    def test_per_gpu_limits_parse_into_a_map(self):
-        args = self._parse(
-            "--max-power-w", "2800", "--max-per-gpu-power-w", "4", "700", "--max-per-gpu-power-w", "5", "650"
-        )
-        assert args.max_per_gpu_power_w == {"4": 700.0, "5": 650.0}
-        assert self._parse().max_per_gpu_power_w is None
-
-    @pytest.mark.parametrize(
-        "bad",
-        [("x", "700"), ("-1", "700"), ("4", "0"), ("4", "700W"), ("4", "nan")],
-        ids=["non-integer-id", "negative-id", "zero-watts", "unit-suffix", "nan"],
-    )
-    def test_an_unusable_per_gpu_limit_stops_the_launch(self, bad):
-        with pytest.raises(SystemExit) as exc:
-            self._parse("--max-per-gpu-power-w", *bad)
-        assert exc.value.code == 2
-
-    def test_a_repeated_gpu_stops_the_launch(self):
-        with pytest.raises(SystemExit) as exc:
-            self._parse("--max-per-gpu-power-w", "4", "700", "--max-per-gpu-power-w", "4", "650")
-        assert exc.value.code == 2
-
-    def test_changed_per_gpu_limits_on_resume_are_refused(self):
-        from hyperloom.inference_optimizer.cli.bootstrap import per_gpu_power_budget_resume_conflict
-
-        state = SharedState(power_budget_per_gpu_w={"4": 700.0})
-        assert "GPU 4 700 W" in per_gpu_power_budget_resume_conflict(state, {"4": 650.0})
-        assert "no per-GPU limits" in per_gpu_power_budget_resume_conflict(SharedState(), {"4": 650.0})
-        assert per_gpu_power_budget_resume_conflict(state, {"4": 700.0}) == ""
-        assert per_gpu_power_budget_resume_conflict(state, None) == ""
-
-
-class TestPerGpuLaunchCheck:
-    @staticmethod
-    def _error(per_gpu, *, total_w=2800.0, available_gpus=frozenset({4, 5, 6, 7})):
-        from hyperloom.inference_optimizer.cli.bootstrap import per_gpu_power_budget_error
-
-        available = set(available_gpus) if available_gpus is not None else None
-        return per_gpu_power_budget_error(per_gpu, total_w=total_w, available_gpus=available)
-
-    def test_limits_inside_the_total_on_visible_cards_pass(self):
-        assert self._error({"4": 700.0, "5": 700.0, "6": 700.0, "7": 700.0}) == ""
-        assert self._error({"4": 900.0}, total_w=None) == "", "per-GPU limits alone need no total"
-        assert self._error(None) == ""
-
-    def test_limits_that_add_up_past_the_total_refuse(self):
-        assert "add up to 2900 W, more than --max-power-w 2800 W" in self._error(
-            {"4": 800.0, "5": 700.0, "6": 700.0, "7": 700.0}
-        )
-
-    def test_a_gpu_the_session_cannot_use_refuses(self):
-        assert "GPU(s) 0, 1" in self._error({"0": 300.0, "1": 300.0, "4": 300.0})
-
-    def test_an_unknown_gpu_set_refuses(self):
-        assert "cannot be checked" in self._error({"4": 700.0}, available_gpus=None)
-
-
-class TestUnmeasurableBudget:
-    """A budget that no round could measure is refused up front instead of costing a baseline."""
-
-    @staticmethod
-    def _error(*, total_w=2800.0, per_gpu_w=None, nodes=1, framework="vllm"):
-        from hyperloom.inference_optimizer.cli.bootstrap import power_budget_unmeasurable_error
-
-        return power_budget_unmeasurable_error(total_w=total_w, per_gpu_w=per_gpu_w, nodes=nodes, framework=framework)
-
-    @pytest.fixture
-    def sampler_available(self, monkeypatch):
-        from hyperloom.common import gpu_power_settings
-
-        monkeypatch.delenv(gpu_power_settings.GPU_POWER_SAMPLING_ENV, raising=False)
-        monkeypatch.setattr(gpu_power_settings.shutil, "which", lambda name: "/usr/bin/amd-smi")
-
-    def test_a_measurable_budget_passes(self, sampler_available):
-        assert self._error() == ""
-        assert self._error(total_w=None, per_gpu_w={"4": 700.0}) == ""
-
-    @pytest.mark.parametrize(("total_w", "per_gpu_w"), [(2800.0, None), (None, {"4": 700.0})])
-    def test_a_multi_node_session_refuses_either_budget(self, sampler_available, total_w, per_gpu_w):
-        assert "multi-node" in self._error(total_w=total_w, per_gpu_w=per_gpu_w, nodes=2)
-
-    @pytest.mark.parametrize("framework", ["xdit", "custom"])
-    @pytest.mark.parametrize(("total_w", "per_gpu_w"), [(2800.0, None), (None, {"4": 700.0})])
-    def test_a_scriptable_framework_refuses_either_budget(self, sampler_available, framework, total_w, per_gpu_w):
-        """A scriptable round runs no server, so the sampler never starts and every round would be unmeasured."""
-        error = self._error(total_w=total_w, per_gpu_w=per_gpu_w, framework=framework)
-        assert "scriptable framework" in error and framework in error
-
-    def test_a_scriptable_framework_without_a_budget_passes(self, sampler_available):
-        assert self._error(total_w=None, per_gpu_w=None, framework="xdit") == ""
-
-    def test_sampling_turned_off_refuses(self, sampler_available, monkeypatch):
-        monkeypatch.setenv("HYPERLOOM_GPU_POWER_SAMPLING", "0")
-        assert "HYPERLOOM_GPU_POWER_SAMPLING=0" in self._error()
-
-    def test_no_amd_smi_refuses(self, monkeypatch):
-        from hyperloom.common import gpu_power_settings
-
-        monkeypatch.delenv(gpu_power_settings.GPU_POWER_SAMPLING_ENV, raising=False)
-        monkeypatch.setattr(gpu_power_settings.shutil, "which", lambda name: None)
-        assert "amd-smi is not on PATH" in self._error(total_w=None, per_gpu_w={"4": 700.0})
-
-    @pytest.mark.parametrize("off", [None, 0.0])
-    def test_no_budget_needs_no_sampler(self, monkeypatch, off):
-        monkeypatch.setenv("HYPERLOOM_GPU_POWER_SAMPLING", "0")
-        assert self._error(total_w=off, per_gpu_w={}, nodes=2) == ""
 
 
 def test_the_prompt_states_the_budget_and_the_cap():

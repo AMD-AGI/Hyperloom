@@ -28,8 +28,11 @@ other operating point, so its candidates are not swept, and the choice's reason 
 
 After CLOSE, :class:`ConcSweep` sweeps the root and the commit FINAL chose over the concurrencies the InferenceX arm
 of the session's frozen base publishes, or the operator's ``--conc-sweep-concs`` for a base no InferenceX arm gave,
-with the workload's CONC among them. It runs only when that commit is not the root and its reproduction gained over
-the baseline. Both arms are submitted at once, so they run side by side where the session runs two tests at once. An
+with the workload's CONC among them. The commit FINAL chose is swept only when it is not the root and its
+reproduction gained over the baseline; otherwise, when FINAL chose the root, chose nothing or chose a commit that did
+not gain, the root alone is swept, and the report's optimized arm says ``no_optimization``. A session that closed
+with no FINAL has no baseline to sweep and is not swept. Both arms are submitted at once, so they run side by side
+where the session runs two tests at once. An
 AgentX point is a test of its own, booted cold as every AgentX level is; an InferenceX arm is one sweep test over all
 its points, on one server whose attempt timeout scales with them (:meth:`SweepPlan.test_points`), or, for a prompt
 dataset, on a server per point, which the executor scales the attempt timeout by. The report
@@ -52,18 +55,7 @@ from typing import TYPE_CHECKING, Any
 
 from hyperloom.common.gain_math import conc_pair_comparison, gain_pct
 from hyperloom.contracts.measurement import Purpose, TestKind, TestResult, Validity
-from hyperloom.orchestrator.conc_sweep.plot import ConcCurveOptions
 from hyperloom.measure.pins import ImagePinError, active_image
-from hyperloom.orchestrator.conc_sweep.points import SCHEMA_VERSION, SweepPoints, ladder, launches_missing, sweep_points
-from hyperloom.orchestrator.conc_sweep.report import (
-    SETTLED,
-    keep_measured_summary,
-    read_summary,
-    run_facts,
-    take_earlier_summary,
-    write_curve,
-    write_report,
-)
 from hyperloom_common.jsonio import read_json_strict
 from hyperloom_multibranch.contracts.gate import NotMeasured
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Blackboard
@@ -72,8 +64,24 @@ from hyperloom_multibranch.contracts.repo import ExperimentRepo
 from hyperloom_multibranch.contracts.toolbox import RequestRejected, TestWithdrawn
 from hyperloom_multibranch.blackboard.changes import same_recipe
 from hyperloom_multibranch.blackboard.codec import decode
-from hyperloom_multibranch.blackboard.knowledge.breakdown import FILENAME as BREAKDOWN_FILENAME
 from hyperloom_multibranch.scheduling.budget import FinalWork
+from hyperloom_multibranch.scheduling.conc_sweep.plot import ConcCurveOptions
+from hyperloom_multibranch.scheduling.conc_sweep.points import (
+    SCHEMA_VERSION,
+    SweepPoints,
+    ladder,
+    launches_missing,
+    sweep_points,
+)
+from hyperloom_multibranch.scheduling.conc_sweep.report import (
+    SETTLED,
+    keep_measured_summary,
+    read_summary,
+    run_facts,
+    take_earlier_summary,
+    write_curve,
+    write_report,
+)
 from hyperloom_multibranch.scheduling.explore import integration_row
 from hyperloom_multibranch.scheduling.integrator import defects_beyond_gain
 from hyperloom_multibranch.scheduling.layout import SessionLayout
@@ -266,6 +274,14 @@ class FinalChoice:
     metric: str
     primary_conc: int
     degradation_pct: float = MB_SWEEP_DEGRADATION_PCT
+
+    @property
+    def chosen_check(self) -> CandidateCheck | None:
+        """The check of the candidate FINAL chose, ``None`` when it chose none."""
+
+        if self.chosen is None:
+            return None
+        return next(check for check in self.checks if check.candidate == self.chosen)
 
 
 def _degraded(mine: Mapping[int, float], other: Mapping[int, float], primary_conc: int) -> set[int]:
@@ -474,10 +490,11 @@ _SUCCEEDED = "succeeded"
 
 @dataclass(frozen=True)
 class SweepPlan:
-    """The commit FINAL chose and the points both arms run. ``groups`` partitions the points by the source launch they
+    """The commit FINAL chose and the points every arm runs; ``chosen`` is ``None`` when FINAL chose no commit beside
+    the root that gained, so only the baseline arm runs. ``groups`` partitions the points by the source launch they
     are seeded with, ascending; empty when every point launches alike."""
 
-    chosen: str
+    chosen: str | None
     points: SweepPoints
     groups: tuple[tuple[int, ...], ...] = ()
 
@@ -496,17 +513,22 @@ class FrozenBaseUnusable(ValueError):
     """The closed session's frozen base no longer loads; a sweep started again would meet the same file."""
 
 
+def _gaining_commit(choice: FinalChoice) -> str | None:
+    """The commit ``choice`` chose when it is not the root and its reproduction gained over the baseline."""
+    check = choice.chosen_check
+    if check is None or check.candidate.root:
+        return None
+    return check.candidate.commit if (check.gain_pct or 0.0) > 0 else None
+
+
 def sweep_plan(layout: SessionLayout, settings: RunSettings) -> SweepPlan | str:
-    """What the sweep of the closed session in ``layout`` measures, or why it measures nothing."""
+    """What the sweep of the closed session in ``layout`` measures, or why it measures nothing: a session that closed
+    with no FINAL has no baseline to sweep, and one whose FINAL chose no commit that gained sweeps its root alone."""
     document = read_json_strict(layout.report, require_dict=True)
-    choice = None if document["final"] is None else decode(FinalChoice, document["final"])
-    chosen = None if choice is None else choice.chosen
-    if chosen is None or chosen.root:
+    if document["final"] is None:
         return NO_OPTIMIZATION
-    check = next(check for check in choice.checks if check.candidate == chosen)
-    if not (check.gain_pct or 0.0) > 0:
-        return NO_OPTIMIZATION
-    from hyperloom.orchestrator.state.base_launch import BaseLaunchMismatch, frozen_base
+    chosen = _gaining_commit(decode(FinalChoice, document["final"]))
+    from hyperloom.launch.session_base import BaseLaunchMismatch, frozen_base
     from inference_suite.contracts import BaseLaunchError
 
     try:
@@ -521,13 +543,13 @@ def sweep_plan(layout: SessionLayout, settings: RunSettings) -> SweepPlan | str:
     if points is None:
         return NO_SWEEP_POINTS
     if frozen is None:
-        return SweepPlan(chosen.commit, points)
-    return _seeded_plan(chosen.commit, points, frozen.launch)
+        return SweepPlan(chosen, points)
+    return _seeded_plan(chosen, points, frozen.launch)
 
 
-def _seeded_plan(chosen: str, points: SweepPoints, base: BaseLaunch) -> SweepPlan:
+def _seeded_plan(chosen: str | None, points: SweepPoints, base: BaseLaunch) -> SweepPlan:
     """``points`` grouped by the source launch each is seeded with."""
-    from hyperloom.orchestrator.state.base_launch import server_base_at
+    from hyperloom.launch.session_base import server_base_at
 
     by_launch: dict[tuple[str, tuple[tuple[str, str], ...]], list[int]] = {}
     for conc in points.concs:
@@ -543,11 +565,11 @@ def sweep_tests_at_once(settings: RunSettings) -> int:
 
 
 def sweep_unfinished(layout: SessionLayout, settings: RunSettings) -> bool:
-    """Whether the session in ``layout`` closed after a FINAL that chose, asked for a conc sweep, and that sweep has
-    not run its course; a session that ended before FINAL chose is finished first."""
+    """Whether the session in ``layout`` closed after FINAL, asked for a conc sweep, and that sweep has not run its
+    course; a session that ended before FINAL is finished first."""
     if not (settings.conc_sweep and layout.report.is_file()):
         return False
-    if not (read_json_strict(layout.report, require_dict=True).get("final") or {}).get("chosen"):
+    if not read_json_strict(layout.report, require_dict=True).get("final"):
         return False
     summary = read_summary(layout.reports)
     return summary is None or summary["status"] not in SETTLED
@@ -558,7 +580,7 @@ def _header(layout: SessionLayout, workload: Workload) -> dict[str, Any]:
     return {
         "schema_version": SCHEMA_VERSION,
         "session_id": layout.session_id,
-        "benchmark_mode": "agentx" if shape is None else "synthetic",
+        "benchmark_mode": workload.benchmark_mode,
         "framework": workload.framework,
         "precision": workload.precision,
         "gpu_type": workload.gpu_type,
@@ -567,9 +589,20 @@ def _header(layout: SessionLayout, workload: Workload) -> dict[str, Any]:
         "osl": None if shape is None else shape.osl,
         "tp": workload.tp,
         "ep": workload.ep,
-        **run_facts(layout.toolbox),
+        **run_facts(_checked_base(layout)),
         "run_image": _run_image(),
     }
+
+
+def _checked_base(layout: SessionLayout) -> BaseLaunch | None:
+    """The base the session in ``layout`` froze; ``None`` where it froze none or the base fails its checks."""
+    from hyperloom.launch.session_base import BaseLaunchMismatch, frozen_base
+
+    try:
+        frozen = frozen_base(layout.toolbox)
+    except BaseLaunchMismatch:
+        return None
+    return None if frozen is None else frozen.launch
 
 
 def _run_image() -> str | None:
@@ -579,11 +612,6 @@ def _run_image() -> str | None:
     except ImagePinError:
         return None
     return f"{image.ref}@{image.digest}"
-
-
-def _write(layout: SessionLayout, payload: dict[str, Any]) -> None:
-    """Write the report into ``MB-reports/`` and carry it in the session breakdown beside it."""
-    write_report(payload, layout.reports, breakdown=layout.reports / BREAKDOWN_FILENAME)
 
 
 def write_skipped(layout: SessionLayout, workload: Workload, reason: str) -> dict[str, Any]:
@@ -597,7 +625,7 @@ def write_skipped(layout: SessionLayout, workload: Workload, reason: str) -> dic
         "summary": {},
     }
     keep_measured_summary(layout.reports)
-    _write(layout, payload)
+    write_report(payload, layout.reports)
     logger.info("conc_sweep: skipped (%s)", reason)
     return payload
 
@@ -622,7 +650,7 @@ def points_of(arm: str, concs: Sequence[int], result: TestResult) -> list[dict[s
 
 @dataclass
 class ConcSweep:
-    """One sweep's inputs and the points both arms have measured so far, by arm and concurrency."""
+    """One sweep's inputs and the points its arms have measured so far, by arm and concurrency."""
 
     plan: SweepPlan
     root: str
@@ -637,13 +665,24 @@ class ConcSweep:
     measured: dict[str, dict[int, dict[str, Any]]] = field(default_factory=lambda: {BASELINE: {}, OPTIMIZED: {}})
     cancel_reason: str = ""
 
+    @property
+    def arms(self) -> tuple[tuple[str, str], ...]:
+        """``(arm, commit)`` of each arm swept: the baseline on the root, then the optimized arm on the commit FINAL
+        chose, absent when the plan names none."""
+        if self.plan.chosen is None:
+            return ((BASELINE, self.root),)
+        return ((BASELINE, self.root), (OPTIMIZED, self.plan.chosen))
+
     def pending(self, arm: str) -> list[int]:
+        """The points ``arm`` has still to measure, in ladder order; none for an arm the sweep does not run."""
+        if arm not in dict(self.arms):
+            return []
         done = self.measured[arm]
         order = ladder(self.plan.points.concs, self.workload.conc)
         return [conc for conc in order if done.get(conc, {}).get("status") != _SUCCEEDED]
 
     async def run(self, stop: Awaitable[int]) -> dict[str, Any]:
-        """Run both arms' tests, ``parallel`` at a time, until they end or ``stop`` returns a signal, which takes their
+        """Run the arms' tests, ``parallel`` at a time, until they end or ``stop`` returns a signal, which takes their
         tests back."""
         self._resume()
         tests = self._tests()
@@ -661,7 +700,7 @@ class ConcSweep:
         else:
             stopped.cancel()
         payload = self.payload(final=True)
-        _write(self.layout, payload)
+        write_report(payload, self.layout.reports)
         shape = self.workload.inferencex
         options = ConcCurveOptions(
             self.workload.model_basename,
@@ -672,15 +711,18 @@ class ConcSweep:
         )
         write_curve(payload, self.layout.reports, options)
         logger.info(
-            "conc_sweep: done status=%s successful_pairs=%s", payload["status"], payload["summary"]["successful_pairs"]
+            "conc_sweep: done status=%s arms=%s successful_pairs=%s",
+            payload["status"],
+            self._arm_names(),
+            payload["summary"]["successful_pairs"],
         )
         return payload
 
     def _tests(self) -> list[tuple[str, str, tuple[int, ...]]]:
-        """The tests left to run as ``(arm, commit, concs)``: one per AgentX point, the two arms' interleaved in ladder
+        """The tests left to run as ``(arm, commit, concs)``: one per AgentX point, the arms' interleaved in ladder
         order so a concurrency's pair runs together; for an InferenceX workload one per arm and launch group, whose
         points share a server, the group holding the session's CONC first."""
-        arms = ((BASELINE, self.root), (OPTIMIZED, self.plan.chosen))
+        arms = self.arms
         order = ladder(self.plan.points.concs, self.workload.conc)
         if self.workload.inferencex is not None:
             groups = sorted(self.plan.launch_groups(), key=lambda group: min(map(order.index, group)))
@@ -725,29 +767,36 @@ class ConcSweep:
     def _record(self, rows: list[dict[str, Any]]) -> None:
         for row in rows:
             self.measured[row["arm"]][row["conc"]] = row
-        _write(self.layout, self.payload())
+        write_report(self.payload(), self.layout.reports)
 
     def _resume(self) -> None:
-        """Keep the points an earlier run of the same sweep measured on the same commit of each arm, so only the rest
-        are run."""
+        """Keep the points an earlier run of the same sweep measured on the same commit of each arm it runs, so only
+        the rest are run."""
         earlier = take_earlier_summary(self.layout.reports)
         if not earlier:
             return
-        for arm, commit in ((BASELINE, self.root), (OPTIMIZED, self.plan.chosen)):
+        for arm, commit in self.arms:
             if earlier[arm].get("commit") != commit:
                 continue
             for point in earlier[arm]["points"]:
                 if point["status"] == _SUCCEEDED and point["conc"] in self.plan.points.concs:
                     self.measured[arm][point["conc"]] = point
 
+    def _arm_names(self) -> str:
+        return ",".join(arm for arm, _ in self.arms)
+
+    def _pending_points(self) -> int:
+        return sum(len(self.pending(arm)) for arm, _ in self.arms)
+
     def _log_plan(self) -> None:
         logger.info(
-            "conc_sweep: plan source=%s concs=%s arms=baseline,optimized tests_at_once=%d pending_points=%d "
+            "conc_sweep: plan source=%s concs=%s arms=%s tests_at_once=%d pending_points=%d "
             "estimated=%.1fh (each point priced as the session's longest root test of %.0fs)",
             self.plan.points.source,
             list(self.plan.points.concs),
+            self._arm_names(),
             self.parallel,
-            len(self.pending(BASELINE)) + len(self.pending(OPTIMIZED)),
+            self._pending_points(),
             self.estimated_sec / 3600.0,
             self.per_point_sec,
         )
@@ -761,13 +810,16 @@ class ConcSweep:
             )
 
     def payload(self, *, final: bool = False) -> dict[str, Any]:
-        sections = {
-            arm: {"commit": commit, "points": [self.measured[arm][conc] for conc in sorted(self.measured[arm])]}
-            for arm, commit in ((BASELINE, self.root), (OPTIMIZED, self.plan.chosen))
-        }
-        comparison, summary = conc_pair_comparison(
-            sections[BASELINE]["points"], sections[OPTIMIZED]["points"], metric_key=self.workload.metric
-        )
+        """The report: each arm's points by concurrency and, when both arms run, their pairs compared; an optimized
+        arm the plan names no commit for is reported empty with its ``skip_reason``, and pairs nothing."""
+        sections = {arm: self._section(arm, commit) for arm, commit in self.arms}
+        metric = self.workload.metric
+        if OPTIMIZED in sections:
+            pairs = conc_pair_comparison(sections[BASELINE]["points"], sections[OPTIMIZED]["points"], metric_key=metric)
+        else:
+            sections[OPTIMIZED] = {"commit": None, "points": [], "skip_reason": NO_OPTIMIZATION}
+            pairs = conc_pair_comparison([], [], metric_key=metric)
+        comparison, summary = pairs
         return {
             **_header(self.layout, self.workload),
             "status": self._status(summary) if final else "in_progress",
@@ -782,12 +834,21 @@ class ConcSweep:
             "cancel_reason": self.cancel_reason,
         }
 
+    def _section(self, arm: str, commit: str) -> dict[str, Any]:
+        return {"commit": commit, "points": [self.measured[arm][conc] for conc in sorted(self.measured[arm])]}
+
     def _status(self, summary: dict[str, Any]) -> str:
+        """``succeeded`` once every arm measured every point, else ``partial`` when something was measured: a pair
+        of both arms, or a baseline point where the baseline runs alone."""
         if self.cancel_reason:
             return "cancelled"
-        if not (self.pending(BASELINE) or self.pending(OPTIMIZED)):
+        if not self._pending_points():
             return _SUCCEEDED
-        return "partial" if summary["successful_pairs"] else "failed"
+        if self.plan.chosen is None:
+            measured = any(point.get("status") == _SUCCEEDED for point in self.measured[BASELINE].values())
+        else:
+            measured = bool(summary["successful_pairs"])
+        return "partial" if measured else "failed"
 
 
 __all__ = [

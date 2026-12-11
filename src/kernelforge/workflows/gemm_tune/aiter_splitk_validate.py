@@ -20,31 +20,10 @@ from __future__ import annotations
 
 import functools
 import logging
-import os
 
 log = logging.getLogger(__name__)
 
 _BLOCK_N = _BLOCK_K = 128
-
-
-def _resolve_device(gpu_ids: str = "") -> str:
-    """Torch device for the trial, honoring the tuner's assigned ``gpu_ids``."""
-    first = next((g.strip() for g in gpu_ids.split(",") if g.strip()), "")
-    if not first:
-        return "cuda"
-    visible = (
-        os.environ.get("HIP_VISIBLE_DEVICES")
-        or os.environ.get("CUDA_VISIBLE_DEVICES")
-        or os.environ.get("ROCR_VISIBLE_DEVICES")
-    )
-    if visible:
-        ids = [v.strip() for v in visible.split(",") if v.strip()]
-        if first in ids:
-            return f"cuda:{ids.index(first)}"
-        # Assigned card is not among the visible set: cannot target it here, so fall back to the default device rather
-        # than raising on an invalid index.
-        return "cuda"
-    return f"cuda:{first}"
 
 
 def _operands(m: int, n: int, k: int, device: str):
@@ -136,7 +115,7 @@ def max_supported_splitk(
     return best
 
 
-def make_support_fn(ceiling: int | None = None, gpu_ids: str = "", op: str = "a8w8_blockscale"):
+def make_support_fn(ceiling: int | None = None, op: str = "a8w8_blockscale"):
     """Return an (m,n,k)->int|None callable memoized per shape for reuse as the ``support_fn`` of ``_cap_splitk_to_serve_safe``.
 
     ``op`` selects the production kernel to trial; an unregistered op answers
@@ -150,12 +129,11 @@ def make_support_fn(ceiling: int | None = None, gpu_ids: str = "", op: str = "a8
         ceiling = _SCAN_CEILING.get(op, _DEFAULT_SCAN_CEILING)
 
     cache: dict[tuple[int, int, int], int | None] = {}
-    device = _resolve_device(gpu_ids)
 
     def _fn(m: int, n: int, k: int):
         key = (m, n, k)
         if key not in cache:
-            cache[key] = max_supported_splitk(key, ceiling=ceiling, device=device, op=op)
+            cache[key] = max_supported_splitk(key, ceiling=ceiling, op=op)
         return cache[key]
 
     return _fn
@@ -196,7 +174,7 @@ def _bpreshuffle_asm_rel_norm_err(
 _REL_NORM_OPS = {"a8w8_blockscale_bpreshuffle": _bpreshuffle_asm_rel_norm_err}
 
 
-def make_rel_norm_fn(gpu_ids: str = "", op: str = "a8w8_blockscale_bpreshuffle"):
+def make_rel_norm_fn(op: str = "a8w8_blockscale_bpreshuffle"):
     """Return an (m, n, k, split_k, kernel_name) -> float | None callable memoized per row.
 
     ``None`` when ``op`` has no registered check or the dispatch fails, so the
@@ -205,12 +183,11 @@ def make_rel_norm_fn(gpu_ids: str = "", op: str = "a8w8_blockscale_bpreshuffle")
     measure = _REL_NORM_OPS.get(op)
     if measure is None:
         return lambda m, n, k, split_k, kernel_name: None
-    device = _resolve_device(gpu_ids)
 
     @functools.cache
     def _fn(m: int, n: int, k: int, split_k: int, kernel_name: str) -> float | None:
         try:
-            return measure((m, n, k), split_k, kernel_name, device=device)
+            return measure((m, n, k), split_k, kernel_name)
         except (ImportError, OSError, RuntimeError) as exc:
             log.warning("relative-norm check of %s M=%d N=%d K=%d splitK=%d failed: %s", op, m, n, k, split_k, exc)
             return None

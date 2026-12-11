@@ -26,6 +26,7 @@ from hyperloom.contracts.measurement import (
     MeasurementError,
     PhaseTiming,
 )
+from hyperloom.contracts.power_settings import ObservedSettings
 from hyperloom.measure.jit_kinds import STATES as JIT_STATES
 from hyperloom.measure.docs import (
     PREFIXED_SHA256_RE,
@@ -44,16 +45,6 @@ RESERVED_NAMES = ("manifest.json", "manifest.sig")
 _FINGERPRINT_RE = re.compile(r"[0-9a-f]{16}")
 #: How many of the runner's notes a manifest carries, and how long each may be.
 MAX_NOTES, MAX_NOTE_CHARS = 64, 2000
-#: Keys an older runner wrote that nothing reads: a manifest that carries them still loads, and they are passed over.
-_RETIRED_RUNNER_KEYS = ("ecc_delta",)
-_RETIRED_TIMING_KEYS = (
-    "runner_started_unix",
-    "spec_received_unix",
-    "server_ready_unix",
-    "finished_unix",
-    "jit_compile_sec",
-    "model_load_sec",
-)
 
 
 @dataclass(frozen=True)
@@ -95,10 +86,18 @@ class CardOccupancyFacts:
         return facts
 
 
+def _power_settings(value: Any, path: str) -> ObservedSettings:
+    """What the runner's cards and their node read as before the test."""
+    try:
+        return ObservedSettings.from_document(value)
+    except MeasurementError as exc:
+        raise DocumentError(f"{path}: {exc}") from None
+
+
 @dataclass(frozen=True)
 class RunnerFacts:
     """What the runner states about itself. ``card_occupancy`` is absent from a manifest a runner without a card
-    signed."""
+    signed, and ``power_settings`` from one whose runner could read none of its cards' settings."""
 
     sandbox_id: str
     signing_key_fingerprint: str
@@ -113,11 +112,11 @@ class RunnerFacts:
     gpu_ids: tuple[int, ...]
     rule_pack: RulePackFacts
     card_occupancy: CardOccupancyFacts | None = None
+    power_settings: ObservedSettings | None = None
 
     @classmethod
     def parse(cls, value: Any, path: str) -> "RunnerFacts":
         r = Reader(value, path)
-        _pass_over(r, _RETIRED_RUNNER_KEYS)
         occupancy = r.optional("card_occupancy")
         facts = cls(
             sandbox_id=r.text("sandbox_id") or "",
@@ -133,6 +132,7 @@ class RunnerFacts:
             gpu_ids=r.sequence("gpu_ids", _gpu_id),
             rule_pack=r.section("rule_pack", RulePackFacts.parse),
             card_occupancy=None if occupancy is None else CardOccupancyFacts.parse(occupancy, r.at("card_occupancy")),
+            power_settings=_optional(r, "power_settings", _power_settings),
         )
         r.done()
         return facts
@@ -213,16 +213,9 @@ class Timing:
     @classmethod
     def parse(cls, value: Any, path: str) -> "Timing":
         r = Reader(value, path)
-        _pass_over(r, _RETIRED_TIMING_KEYS)
         timing = cls(phases=_phases(r.raw("phases"), r.at("phases")))
         r.done()
         return timing
-
-
-def _pass_over(reader: Reader, keys: Sequence[str]) -> None:
-    """Accept ``keys`` an older runner wrote without reading their values."""
-    for key in keys:
-        reader.optional(key)
 
 
 @dataclass(frozen=True)

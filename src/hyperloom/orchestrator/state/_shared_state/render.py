@@ -12,7 +12,7 @@ from typing import Any, NamedTuple
 from hyperloom_common.coerce import to_float
 from hyperloom.common.prompt_safety import flatten_for_prompt as _flatten_for_prompt
 from hyperloom.inference_optimizer.breakdown.recorder.kernel_records import GEAK_DROPPED_STATUSES
-from hyperloom.inference_optimizer.grid_server_args import dedupe_extra_server_args
+from hyperloom.launch.server_args import dedupe_extra_server_args
 from hyperloom.inference_optimizer.session.geak_rebench_verdict import (
     REBENCH_FAILED_STATUSES,
     REBENCH_UNMEASURED_GIVEN_UP,
@@ -26,36 +26,6 @@ _FAILURE_EXCERPT_CHARS = 600
 _WARM_START_MAX_LINES = 12
 _GAPS_MAX_ENTRIES = 10
 _UNTESTED_PROPOSALS_MAX_ENTRIES = 12
-
-# Ordered (key, label) projection for advisory ``model_arch``; empty/None keys dropped.
-_MODEL_ARCH_STRUCTURED_FIELDS: tuple[tuple[str, str], ...] = (
-    ("decoder_type", "decoder"),
-    ("attention", "attention"),
-    ("layer_mix", "layers"),
-    ("kv_cache_per_token", "kv/token"),
-    ("active_params", "params"),
-    ("num_experts", "experts"),
-    ("experts_per_tok", "experts/tok"),
-    ("mtp", "mtp"),
-    ("swa_window", "swa_window"),
-    ("norm", "norm"),
-)
-
-
-def render_model_arch_compact(arch: dict | None) -> str:
-    """Render the advisory ``model_arch`` profile as a single compact line (``\"\"`` when empty/not a dict)."""
-    if not isinstance(arch, dict) or not arch:
-        return ""
-    parts: list[str] = []
-    for key, label in _MODEL_ARCH_STRUCTURED_FIELDS:
-        val = arch.get(key)
-        if val is None or val == "":
-            continue
-        parts.append(f"{label}={val}")
-    notes = str(arch.get("notes") or "").strip()
-    if notes:
-        parts.append(f"notes={notes}")
-    return "; ".join(parts)
 
 
 # Numeric fields a ``trace_health_warnings[]`` entry may carry, as ``(key, label, suffix)`` in render order.
@@ -72,23 +42,16 @@ class _ProposalRound(NamedTuple):
     """The attribution a specialist round stamps onto every proposal it produced."""
 
     domain: str
-    priority: int
     task_id: str
-    provenance: str
     kb_read_id: str
     kb_rendered_refs: list[str]
 
 
 def _round_attribution(entry: dict[str, Any]) -> _ProposalRound:
-    """Read one specialist round's attribution. ``provenance`` defaults to its domain: a proposal cannot choose it."""
-    from hyperloom_common.coerce import to_int
-
-    domain = str(entry.get("domain") or "?").removesuffix("_specialist")
+    """Read one specialist round's attribution."""
     return _ProposalRound(
-        domain=domain,
-        priority=to_int(entry.get("priority"), default=0),
+        domain=str(entry.get("domain") or "?").removesuffix("_specialist"),
         task_id=str(entry.get("task_id") or "")[:8],
-        provenance=str(entry.get("provenance") or f"specialist:{domain}"),
         kb_read_id=str(entry.get("kb_read_id") or ""),
         kb_rendered_refs=list(entry.get("kb_rendered_refs") or []),
     )
@@ -103,7 +66,7 @@ def _stamp_round_attribution(
     """Stamp a normalized proposal with the identity its round gives it, naming it when it named itself nothing."""
     row["name"] = row["name"] or f"{attribution.domain or 'specialist'}-{attribution.task_id}-{index}"
     row["domain"] = attribution.domain
-    row["provenance"] = attribution.provenance
+    row["provenance"] = f"specialist:{attribution.domain}"
     # Already checked against the read this round's dispatch was shown, which travels with them.
     row["experience_citations"] = list(proposal.get("experience_citations") or [])
     row["kb_read_id"] = attribution.kb_read_id
@@ -125,11 +88,8 @@ def _trace_health_warnings_suffix(blob: dict[str, Any]) -> str:
     return f" warnings=[{'; '.join(rendered)}]"
 
 
-def untested_proposal_line(row: dict[str, Any], *, why_chars: int | None = 80) -> str:
-    """Render one ``untested_proposal_rows`` row, marking each field it carries.
-
-    ``why_chars`` bounds the reason; ``None`` shows a reason its producer has already bounded in full.
-    """
+def untested_proposal_line(row: dict[str, Any]) -> str:
+    """Render one ``untested_proposal_rows`` row, marking each field it carries."""
     parts = [f"• {row['name']} [{row['domain']}]"]
     if row["atomic"]:
         parts.append("ATOMIC")
@@ -143,7 +103,7 @@ def untested_proposal_line(row: dict[str, Any], *, why_chars: int | None = 80) -
         parts.append("-envs=" + ",".join(row["unset_envs"]))
     if row["args_mode"] == "replace":
         parts.append("mode=replace")
-    reason = row["reason"].replace("\n", " ").strip()[:why_chars].rstrip()
+    reason = row["reason"].replace("\n", " ").strip()[:80].rstrip()
     if reason:
         parts.append(f"why={reason}")
     return _flatten_for_prompt(" ".join(parts))
@@ -224,7 +184,7 @@ class _RenderMixin:
             )
         else:
             geak_pending_tag = ""
-        from hyperloom.inference_optimizer import framework_registry
+        from hyperloom.frameworks import framework_registry
         from ...kernel import kernel_decisions
 
         lines = [
@@ -245,7 +205,7 @@ class _RenderMixin:
         """Render the ``current_best`` one-liner for the mission summary."""
         if not self.current_best:
             return "(none)"
-        from hyperloom.inference_optimizer import framework_registry
+        from hyperloom.frameworks import framework_registry
 
         cb_tput = self.current_best.get("tput")
         perf = (
@@ -363,10 +323,9 @@ class _RenderMixin:
     def untested_proposal_rows(self) -> list[dict[str, Any]]:
         """Executable proposals from this cycle that no explore round has benched.
 
-        Ordered by round ``priority`` (predictor rounds set one, specialist rounds
-        do not), then most recent. A row's ``provenance`` is its
-        round's, ``specialist:<domain>`` unless the round's recorder set one; a
-        proposal cannot choose it, since a specialist writes its own proposals.
+        Most recent round first. A row's ``provenance`` is its round's,
+        ``specialist:<domain>``; a proposal cannot choose it, since a specialist
+        writes its own proposals.
         """
         from hyperloom_common.coerce import to_int
 
@@ -374,7 +333,7 @@ class _RenderMixin:
 
         cycle = to_int(self.macro_cycle, default=0)
         benched = self.benched_fingerprints()
-        ranked: list[tuple[int, int, dict[str, Any]]] = []
+        ranked: list[tuple[int, dict[str, Any]]] = []
         seen: set[str] = set()
         for order, entry in enumerate(self.specialist_rounds or []):
             if not isinstance(entry, dict) or to_int(entry.get("cycle"), default=0) != cycle:
@@ -392,25 +351,20 @@ class _RenderMixin:
                 seen.add(fingerprint)
                 row["fingerprint"] = fingerprint
                 _stamp_round_attribution(row, proposal, index, attribution)
-                ranked.append((attribution.priority, order, row))
-        ranked.sort(key=lambda r: (-r[0], -r[1]))
-        return [row for _, _, row in ranked]
+                ranked.append((order, row))
+        ranked.sort(key=lambda r: -r[0])
+        return [row for _, row in ranked]
 
-    def to_untested_proposals_summary(
-        self, *, skip_provenance: str = "", in_grids: Collection[str] = (), carried: Collection[str] = ()
-    ) -> str:
+    def to_untested_proposals_summary(self, *, in_grids: Collection[str] = (), carried: Collection[str] = ()) -> str:
         """Render the specialist proposals still waiting for a benchmark slot.
 
         Args:
-            skip_provenance: Leave out the rows a producer with its own section renders.
             in_grids: Content fingerprints of the variants in queued or running explore grids. Such a row is
                 already on its way to a bench, so it is named rather than listed as waiting.
             carried: Content fingerprints of the variants finished automatic explore grids carried. Such a row
                 ended without a verdict and is not benched again, so it is named rather than listed as waiting.
         """
-        rows = [
-            row for row in self.untested_proposal_rows() if not skip_provenance or row["provenance"] != skip_provenance
-        ]
+        rows = self.untested_proposal_rows()
         waiting = [row for row in rows if row["fingerprint"] not in in_grids and row["fingerprint"] not in carried]
         held = [row["name"] for row in rows if row["fingerprint"] in in_grids]
         ended = [row["name"] for row in rows if row["fingerprint"] in carried and row["fingerprint"] not in in_grids]
@@ -454,12 +408,6 @@ class _RenderMixin:
         lines = [
             f"session_id={self.session_id or '(unset)'}",
             f"model={self.model_name or '(unset)'}  class={self.model_class or '(unset)'}",
-        ]
-        # Advisory architecture profile; prompt-context only. Omitted when no profile.
-        _arch_line = render_model_arch_compact(self.model_arch)
-        if _arch_line:
-            lines.append(f"model_arch(advisory; subordinate to the trace digest)={_arch_line}")
-        lines += [
             f"baseline_tput={self.baseline_tput}  baseline_acc={self.baseline_accuracy}",
             f"baseline_failure_streak={self.baseline_failure_streak}",
             f"current_best={self._format_current_best()}",
@@ -476,14 +424,6 @@ class _RenderMixin:
             f"last_profile_status={self.last_profile_status or '(none)'}",
             f"last_profile_args='{self.last_profile_args}'",
             f"last_trace_analyze={self._format_trace_analyze_blob(self.last_trace_analyze)}",
-            *(
-                [
-                    "last_trace_analyze_by_role(PD prefill/decode engines)="
-                    f"{variant_line.role_trace_text(self.last_trace_analyze_by_role)}"
-                ]
-                if self.last_trace_analyze_by_role
-                else []
-            ),
             f"profiler_digest={self._format_profiler_digest()}",
             f"analysis_md={self._format_analysis_md_pointer()}",
             f"explore_search={self._format_search_state(self.explore_search)}",

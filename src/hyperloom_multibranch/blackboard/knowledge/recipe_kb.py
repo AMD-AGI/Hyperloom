@@ -32,7 +32,7 @@ from hyperloom.contracts.recipe import (
     Recipe,
     RecipeError,
 )
-from hyperloom.orchestrator.knowledge.remote_recipe.models import CONFIG_SECTION, KERNEL_SECTION, PATCH_SECTION
+from hyperloom.recipe_kb.models import CONFIG_SECTION, KERNEL_SECTION, PATCH_SECTION
 
 #: The list each kernel sub-column keeps its rows under.
 KERNEL_ROWS: dict[KernelKind, str] = {

@@ -17,13 +17,18 @@ from typing import Any
 
 from hyperloom_common import amd_smi
 from hyperloom_common.amd_smi import AmdSmiError
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 
 __all__ = [
+    "GFX_ARCH_ENV",
+    "GFX_TARGET_RE",
+    "GPU_TYPE_BY_ARCH",
     "PEAK_PRECISIONS",
     "PROBES",
     "SESSION_CARD_ENV",
     "GpuCard",
     "board_label",
+    "canon_arch",
     "cards_of",
     "one_kind",
     "peak_rate",
@@ -37,6 +42,20 @@ __all__ = [
 
 #: The session's card as JSON; children of the session inherit it.
 SESSION_CARD_ENV = "HYPERLOOM_GPU_CARD"
+#: The operator's gfx target, standing in for the card's arch when the card's is wrong or was not read.
+GFX_ARCH_ENV = "HYPERLOOM_GFX_ARCH"
+
+#: The labels KB records are stored under, by the gfx target each stands for; changing one strands the records filed
+#: under it. gfx1201 stays an ISA because it names more than one board.
+GPU_TYPE_BY_ARCH = {
+    "gfx942": "mi300x",
+    "gfx950": "mi355x",
+    "gfx1100": "w7900",
+    "gfx1151": "radeon8060s",
+}
+_ARCH_BY_GPU_TYPE = {gpu_type: arch for arch, gpu_type in GPU_TYPE_BY_ARCH.items()}
+#: A concrete gfx target only: rocminfo also lists generic ISAs such as ``gfx12-generic`` beside the chip's own.
+GFX_TARGET_RE = re.compile(r"\bgfx[0-9a-f]+\b(?!-)", re.IGNORECASE)
 
 PEAK_PRECISIONS = ("fp32", "fp16", "bf16", "fp8", "fp4")
 
@@ -53,7 +72,7 @@ _PEAK_RATES: dict[str, dict[str, int]] = {
 #: Unmasked, so torch numbers the cards as ROCm does.
 _TORCH_PROBE = (
     "import json, os; "
-    "[os.environ.pop(v, None) for v in ('ROCR_VISIBLE_DEVICES', 'HIP_VISIBLE_DEVICES', 'CUDA_VISIBLE_DEVICES')]; "
+    f"[os.environ.pop(v, None) for v in {GPU_MASK_ENV_NAMES!r}]; "
     "import torch; "
     "facts = ('name', 'gcnArchName', 'total_memory'); "
     "cards = map(torch.cuda.get_device_properties, range(torch.cuda.device_count())); "
@@ -111,6 +130,20 @@ class GpuCard:
 def peak_rate(gfx: str, precision: str) -> int | None:
     """Dense matrix FLOPs per compute unit per engine-clock cycle; ``None`` when unknown."""
     return _PEAK_RATES.get(gfx, {}).get("fp16" if precision == "bf16" else precision)
+
+
+def canon_arch(value: str) -> str:
+    """The canonical lowercase gfx target ``value`` names; ``""`` when it names none.
+
+    A spelling that contains a gfx target names it (``gfx942:sramecc+`` is ``gfx942``), and a stored label
+    (:data:`GPU_TYPE_BY_ARCH`) names its target; any other value names none. Use it to pick a target, not to key
+    stored records.
+    """
+    raw = str(value or "").strip().lower()
+    match = GFX_TARGET_RE.search(raw)
+    if match:
+        return match.group(0)
+    return _ARCH_BY_GPU_TYPE.get(raw, "")
 
 
 def board_label(name: str) -> str:
@@ -224,7 +257,11 @@ def session_card(environ: Mapping[str, str] = os.environ) -> GpuCard | None:
 
 
 def session_gfx(environ: Mapping[str, str] = os.environ) -> str:
-    """The arch of the card the session published; empty when it read none."""
+    """The session's gfx target: the operator's :data:`GFX_ARCH_ENV`, else the arch of the card the session
+    published; empty for neither."""
+    override = canon_arch(environ.get(GFX_ARCH_ENV, ""))
+    if override:
+        return override
     card = session_card(environ)
     return card.gfx if card else ""
 

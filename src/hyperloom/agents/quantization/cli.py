@@ -67,11 +67,6 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Upper bound on Python-driven retries for Ask-class outcomes (#3/#6/#16/#26) and #30. Default 1.",
     )
     p.add_argument(
-        "--model-id",
-        default=None,
-        help="Override the Claude model id used by the SDK (default: the SDK's own default).",
-    )
-    p.add_argument(
         "--verbose",
         action="store_true",
         help="Stream SDK output lines to stderr.",
@@ -95,7 +90,6 @@ async def _run(args: argparse.Namespace) -> int:
             interactive=args.interactive,
             acceptable_eval_gap=args.acceptable_eval_gap,
             max_requantize_attempts=args.max_requantize_attempts,
-            model=args.model_id,
         ),
         log=log,
     )

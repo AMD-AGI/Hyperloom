@@ -28,6 +28,13 @@ such a component runs its base build, which the toolbox laid where the runner re
 ``HYPERLOOM_BASE_BINS``: the runner puts those directories ahead of its own ``PATH`` (:func:`prepend_base_bins`), the
 one its image keeps.
 
+A ``tree`` root (the operator's own checkout of a ``--framework custom`` session) is laid as a private copy of the
+session's snapshot (:mod:`~hyperloom.measure.user_tree`) at ``<farm>/<import name>``, its entries laid over it: every
+file is copied, so a script may write into its tree, except the ones the snapshot links, which are links into it. It goes
+on no import path (only the farm's ``site``, which holds the runner's watch of what the server reads, does); every server
+variable that names the checkout or the snapshot, or a path below either, names the copy instead (:func:`place_farm`),
+the baseline's too.
+
 Which copy each process of the server really imported is checked by the runner
 (:mod:`~hyperloom.measure.runner.import_outcome`), which watches the imports from the farm's ``site`` directory.
 """
@@ -39,7 +46,7 @@ import os
 import shutil
 import subprocess
 from collections.abc import Callable, Iterable, Mapping, MutableMapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -50,10 +57,11 @@ from hyperloom.common.benchmark_config import BenchmarkPoint, is_agentx
 from hyperloom.common.outside_facts import AITER_META_DIR_ENV, AITER_META_MARKER_DIR, AITER_META_WHEEL_DIR
 from hyperloom.measure.jit.key import AITER_PACKAGE
 from hyperloom.measure.jit.native.laying import NativeLayError, SheetBuilds
-from hyperloom.measure.jit.native.needs import EXECUTABLE_ROOT, RUNTIME_ROOT
+from hyperloom.measure.jit.native.needs import EXECUTABLE_ROOT, RUNTIME_ROOT, TREE_ROOT
 from hyperloom.measure.jit.native.record import BuildRecord
 from hyperloom.measure.spec import EnvEntry, EnvRoot
-from hyperloom.orchestrator.actions.executors.agentx_point import apply_native_runtime
+from hyperloom.measure.user_tree import UserTree, relocate, session_tree
+from hyperloom.rounds.agentx_point import apply_native_runtime
 
 __all__ = [
     "BASE_BINS_ENV",
@@ -62,10 +70,12 @@ __all__ = [
     "FarmError",
     "FrameworkVersionMismatch",
     "NativeModule",
+    "TreeCopy",
     "build_farm",
     "built_roots",
     "check_framework_versions",
     "inherited_environment",
+    "lay_tree",
     "locate_package",
     "patched_configs",
     "patches_aiter_sources",
@@ -107,6 +117,8 @@ BASE_BINS_ENV = "HYPERLOOM_BASE_BINS"
 _LINKED, _EMPTY, _LINKED_TREE, _COPIED = "linked", "empty", "linked_tree", "copied"
 _WHOLE_TREE = frozenset({_LINKED_TREE, _COPIED})
 _LOCK_SUFFIX = ".lock"
+#: The roots :func:`build_farm` lays no package of: an executable root's outputs, and a tree (:func:`lay_tree`).
+_LAID_ELSEWHERE = (EXECUTABLE_ROOT, TREE_ROOT)
 #: The directories each package writes into while the server runs, by import name. aiter installs a module it built by
 #: writing a temporary file in its JIT directory and renaming it over ``<module>.so`` (``atomic_copy`` of
 #: ``aiter/jit/utils/jit_cache.py``), builds below ``jit/build``, keeps FlyDSL's kernel cache in ``jit/flydsl_cache``
@@ -141,6 +153,18 @@ class NativeModule:
 
 
 @dataclass(frozen=True)
+class TreeCopy:
+    """A test's private copy, at ``path``, of the session's ``snapshot`` of the operator's checkout, the test's entries
+    laid over it; ``patched`` when it has any. ``upserted`` are the paths, in the checkout, of the files an entry
+    writes."""
+
+    path: Path
+    snapshot: UserTree
+    patched: bool
+    upserted: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class Farm:
     """The directory to put first on ``PYTHONPATH``, the packages rebuilt in it and, when aiter is one of them and the
     server inherits no meta directory of its own, the image's, which the server is told to read aiter's sources from.
@@ -150,7 +174,8 @@ class Farm:
     (each package's, and the meta directory's where the farm lays one): its untouched files are links into them.
 
     ``executables`` are the executables the farm laid from the builds of its executable roots, and ``bin`` the
-    directories that hold them, which go first on the server's ``PATH``."""
+    directories that hold them, which go first on the server's ``PATH``. ``tree`` is the copy of the operator's
+    checkout a ``tree`` root lays, which the server's variables are pointed at."""
 
     site: Path
     packages: tuple[str, ...]
@@ -161,6 +186,7 @@ class Farm:
     mirrored: tuple[Path, ...] = ()
     executables: tuple[Path, ...] = ()
     bin: tuple[Path, ...] = ()
+    tree: TreeCopy | None = None
 
     @property
     def imports(self) -> bool:
@@ -210,14 +236,16 @@ def check_framework_versions(roots: Iterable[EnvRoot], *, python: str, cwd: Path
 
     A root lays files when it has entries or is a ``runtime`` root (which lays its build's outputs even with no entries).
     A root that lays nothing, or that names no version, or whose distribution ``python`` has no metadata for, is not
-    compared: there is nothing to lay, or nothing to compare against.
+    compared: there is nothing to lay, or nothing to compare against. A ``tree`` root is no installed distribution; its
+    version names the snapshot it was compiled on (:func:`build_farm` compares that).
 
     Raises:
         FrameworkVersionMismatch: The versions differ; the message names both.
     """
     seen: dict[str, str] = {}
     for root in roots:
-        if not ((root.entries or root.kind == RUNTIME_ROOT) and root.dist_name and root.dist_version):
+        lays = root.entries or root.kind == RUNTIME_ROOT
+        if root.kind == TREE_ROOT or not (lays and root.dist_name and root.dist_version):
             continue
         if root.dist_name not in seen:
             seen[root.dist_name] = installed_version(root.dist_name, python, cwd)
@@ -373,7 +401,7 @@ def build_farm(
     inherited: Mapping[str, str] | None = None,
 ) -> Farm | None:
     """Build ``farm_dir/site/<import_name>`` for every package root and ``farm_dir/<id>`` for every executable root;
-    ``None`` when the sheet changes no framework.
+    ``None`` when the sheet changes no framework. A ``tree`` root is :func:`lay_tree`'s.
 
     ``read_blob`` returns the bytes of a ``sha256:<hex>`` address and raises when it is not there. ``inherited`` is what the
     server's process inherits (:func:`inherited_environment`), this process's environment when not given: a rebuilt aiter
@@ -390,7 +418,7 @@ def build_farm(
     check_framework_versions((_plain(root) for root in roots), python=python, cwd=farm_dir.parent)
     meta_root = next((root for root in roots if root.import_name == AITER_META_WHEEL_DIR), None)
     executable = [root for root in roots if _plain(root).kind == EXECUTABLE_ROOT]
-    packages = [root for root in roots if root is not meta_root and _plain(root).kind != EXECUTABLE_ROOT]
+    packages = [root for root in roots if root is not meta_root and _plain(root).kind not in _LAID_ELSEWHERE]
     native: list[NativeModule] = []
     mirrored: list[Path] = []
     for root in packages:
@@ -412,6 +440,58 @@ def build_farm(
     bins = tuple(dict.fromkeys(path.parent for path in executables))
     mirror = tuple(dict.fromkeys(mirrored))
     return Farm(site, names, rebuilt, meta, patched, tuple(native), mirror, tuple(executables), bins)
+
+
+def lay_tree(
+    farm: Farm | None,
+    roots: Iterable[EnvRoot],
+    farm_dir: Path,
+    environ: Mapping[str, str],
+    read_blob: Callable[[str], bytes],
+) -> Farm | None:
+    """``farm``, what :func:`build_farm` laid below ``farm_dir``, with ``farm_dir/<import_name>`` for the ``tree`` root
+    of ``roots``: a copy of the session's snapshot of the operator's checkout ``environ`` names
+    (:func:`~hyperloom.measure.user_tree.session_tree`), with the root's entries laid over it (see the module). ``farm``
+    as it is when ``roots`` have no ``tree`` root.
+
+    Raises:
+        UserTreeError: ``environ`` names no snapshot.
+        FrameworkVersionMismatch: The root was compiled on another snapshot than that one; nothing more is laid.
+    """
+    root = next((root for root in roots if root.kind == TREE_ROOT), None)
+    if root is None:
+        return farm
+    tree = _lay_tree(root, session_tree(environ), farm_dir, read_blob)
+    laid = farm or Farm(farm_dir / "site", ())
+    return replace(laid, roots=(*laid.roots, root), tree=tree)
+
+
+def _lay_tree(root: EnvRoot, snapshot: UserTree, farm_dir: Path, read_blob: Callable[[str], bytes]) -> TreeCopy:
+    """Lay ``root`` as a copy of ``snapshot`` below ``farm_dir`` (see the module)."""
+    if root.dist_version != snapshot.sha256:
+        raise FrameworkVersionMismatch(
+            f"{root.id}: its files were compiled on the snapshot {root.dist_version}, but this runner reads the snapshot "
+            f"{snapshot.sha256} at {snapshot.directory}; laying them over it would mix two checkouts, so the test is not "
+            "measured"
+        )
+    files = {*snapshot.copied, *snapshot.linked}
+    deletes = {entry.path for entry in root.entries if entry.op == _DELETE}
+    missing = sorted(deletes - files)
+    if missing:
+        raise FarmError(f"{root.id}: {missing[0]} is to be deleted but the snapshot has no such file")
+    target, linked = farm_dir / root.import_name, frozenset(snapshot.linked)
+    for path in sorted(files - {entry.path for entry in root.entries}):
+        destination = target / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if path in linked:
+            destination.symlink_to(snapshot.path / path)
+        else:
+            snapshot.copy_file(path, destination)
+    for entry in root.entries:
+        if entry.op != _DELETE:
+            _write_upsert(entry, target / entry.path, read_blob)
+    upserted = tuple(entry.path for entry in root.entries if entry.op != _DELETE)
+    return TreeCopy(target, snapshot, bool(root.entries), upserted)
 
 
 def _build_package_root(
@@ -626,7 +706,9 @@ def place_farm(config_path: Path, farm: Farm, inherited: Mapping[str, str]) -> M
     evidence, and an interpreter the YAML names becomes the launch executable.
 
     A farm that pins the image's aiter meta directory sets ``AITER_META_DIR`` to it, unless the YAML already names one:
-    the rebuilt aiter sits in the farm, where it finds no ``csrc`` around it.
+    the rebuilt aiter sits in the farm, where it finds no ``csrc`` around it. A farm with a copy of the operator's
+    checkout moves every variable, and every element of a path list, that names the checkout or its snapshot, or a path
+    below either, to the same place in the copy.
     """
     config = _loaded(config_path)
     agentx = BenchmarkPoint.from_document(config, source=str(config_path)).agentx
@@ -636,7 +718,9 @@ def place_farm(config_path: Path, farm: Farm, inherited: Mapping[str, str]) -> M
         apply_native_runtime(config_path, {"runtime_python_exe": python} if python else {}, overlay)
         config = _loaded(config_path)
     envs = launch_environment(config)
-    if not agentx and farm.imports:
+    if farm.tree is not None:
+        envs.update(relocate(_texts(envs), farm.tree.snapshot.moves_to(farm.tree.path)))
+    if not agentx and (farm.imports or farm.tree is not None):
         prepend_pythonpath(envs, farm.site)
     if farm.aiter_meta is not None:
         envs.setdefault(AITER_META_DIR_ENV, str(farm.aiter_meta))
@@ -670,6 +754,10 @@ def verify_farm(farm: Farm, envs: Mapping[str, Any], *, python: str, cwd: Path) 
         _verify_aiter_meta(farm, envs)
     for executable in farm.executables:
         _verify_executable(executable, envs)
+
+
+def _texts(envs: Mapping[str, Any]) -> dict[str, str]:
+    return {name: value for name, value in envs.items() if isinstance(value, str)}
 
 
 def _verify_executable(executable: Path, envs: Mapping[str, Any]) -> None:

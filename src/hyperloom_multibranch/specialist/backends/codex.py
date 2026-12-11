@@ -15,8 +15,9 @@ from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from hyperloom.orchestrator.specialists.launch_env import CODEX_BYPASS_FLAG
-from hyperloom_common.llm.llm_config import AGENT_BACKEND_CODEX, provider_model_defaults, resolve_forge_llm_model
+from hyperloom.agent_runtime.launch_env import CODEX_BYPASS_FLAG
+from hyperloom_common.llm.llm_config import AGENT_BACKEND_CODEX, resolve_forge_llm_model
+from hyperloom_common.llm.reasoning_effort import REASONING_EFFORT_ENV
 from hyperloom_multibranch.specialist.backends.base import (
     CHAT_COMPLETIONS,
     AgentBackend,
@@ -26,7 +27,7 @@ from hyperloom_multibranch.specialist.backends.base import (
 from hyperloom_multibranch.specialist.backends.dsh import bridge_env
 
 if TYPE_CHECKING:
-    from hyperloom.orchestrator.specialists.agent_backend import Wiring
+    from hyperloom.agent_runtime.agent_backend import Wiring
     from hyperloom_multibranch.specialist.agent_session import AgentCommand
 
 #: The module a session runs as its CLI: ``python -m`` this.
@@ -39,6 +40,8 @@ HOME_DIRNAME = ".codex"
 
 class Codex(AgentBackend):
     name = AGENT_BACKEND_CODEX
+    #: The effort the bridge runs the thread at.
+    operator_env = (REASONING_EFFORT_ENV,)
 
     def executable(self, env: Mapping[str, str]) -> str:
         """The Python the specialists run the bridge on: this one, whose Codex SDK ships the app-server. Raises
@@ -88,14 +91,14 @@ class Codex(AgentBackend):
             resolve_codex_provider_config(env=dict(env))
         except CodexSessionUnavailableError as exc:
             raise BackendUnavailable(f"the Codex the specialists run cannot reach a model: {exc}") from exc
-        model = resolve_forge_llm_model(self.name, env={**env, **provider_model_defaults(env)})
+        model = resolve_forge_llm_model(self.name, env=env)
         return SingleCall(model, protocol=CHAT_COMPLETIONS)
 
     def wire(self, wiring: Wiring) -> None:
         """Give the CLI a home private to the task, as the dispatcher does, with the MCP servers as tables of its
         config, and turn its own sandbox off where the launch's isolation is one."""
-        from hyperloom.orchestrator.specialists.agent_runner import wire_codex_mcp
-        from hyperloom.orchestrator.specialists.launch_env import codex_sandbox_off, without_codex_sandbox
+        from hyperloom.agent_runtime.agent_runner import wire_codex_mcp
+        from hyperloom.agent_runtime.launch_env import codex_sandbox_off, without_codex_sandbox
 
         wiring.env[HOME_ENV] = str(wiring.spec.workspace / HOME_DIRNAME)
         if wiring.mcp_json is not None:

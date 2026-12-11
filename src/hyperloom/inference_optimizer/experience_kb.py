@@ -13,9 +13,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from hyperloom.common.perf_metric import agentx_active
-from hyperloom.inference_optimizer.experience_kb_service import REQUEST_TIMEOUT_SECONDS, mapping_schema_ref
+from hyperloom.experience_kb_service import REQUEST_TIMEOUT_SECONDS, declaration_schema_ref
 from hyperloom_kb import ConfigurationError, ReadQuery, RemoteClient, RemoteClientError, RemoteConfig
-from hyperloom_kb.collect import MappingError
 
 log = logging.getLogger(__name__)
 
@@ -74,8 +73,8 @@ class ExperienceKBIntegration:
             config = RemoteConfig.from_env(values, timeout_seconds=REQUEST_TIMEOUT_SECONDS)
             if config is None:
                 return None
-            schema_ref = mapping_schema_ref()
-        except (RemoteClientError, ConfigurationError, MappingError):
+            schema_ref = declaration_schema_ref()
+        except (RemoteClientError, ConfigurationError):
             log.exception("Experience service configuration is invalid; reads are disabled")
             return None
         return cls(RemoteClient(config), schema_ref)

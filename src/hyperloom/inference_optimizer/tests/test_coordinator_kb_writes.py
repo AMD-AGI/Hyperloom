@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
@@ -13,7 +12,7 @@ import pytest
 from hyperloom.orchestrator.knowledge.knowledge_plane import KnowledgePlane
 from hyperloom.orchestrator.tests.mock_backend import MockBackend, MockTurn, ScriptedPlan
 from hyperloom.orchestrator.loop.coordinator import AdvisoryServices, Coordinator
-from hyperloom.inference_optimizer.recipe_snapshot_constants import RecipeIdentity
+from hyperloom.recipe_kb.identity import RecipeIdentity
 from hyperloom.orchestrator.knowledge.recipe_kb import (
     RecipeUpsert,
     LocalRecipeStore,
@@ -21,7 +20,7 @@ from hyperloom.orchestrator.knowledge.recipe_kb import (
     RecipeKB,
     recipe_canonical_id,
 )
-from hyperloom.orchestrator.knowledge.config import KnowledgeConfig
+from kernelforge.config import KnowledgeConfig
 from hyperloom.orchestrator.knowledge.recipe_amend import kb_best_config_overrides_for_keep
 from hyperloom.orchestrator.knowledge.recipe_journal import (
     recipe_attrs_from_state,
@@ -872,7 +871,7 @@ def test_finalize_recipe_is_skipped_under_agentx(native_benchmark, tmp_path, mon
         raise AssertionError("AgentX finalize reached a Recipe KB sink")
 
     monkeypatch.setattr(
-        "hyperloom.orchestrator.knowledge.remote_recipe.RemoteRecipeClient.from_env",
+        "hyperloom.recipe_kb.client.RemoteRecipeClient.from_env",
         _must_not_run,
     )
     out = coord.recipe_journal.finalize_recipe_and_journal(source="close")
@@ -928,19 +927,11 @@ def test_finalize_recipe_reaches_agentx_remote_kb(native_benchmark, tmp_path, mo
             primary_value=20.0,
         )
 
-    monkeypatch.setattr("hyperloom.orchestrator.knowledge.remote_recipe.RemoteRecipeClient.from_env", lambda: object())
+    monkeypatch.setattr("hyperloom.recipe_kb.client.RemoteRecipeClient.from_env", lambda: object())
     monkeypatch.setattr("hyperloom.orchestrator.knowledge.remote_recipe.write_final_remote_recipe", _write)
     out = coord.recipe_journal.finalize_recipe_and_journal(source="close")
     assert out["status"] == "written"
     assert calls and calls[0][0].startswith("agentx:")
-    from hyperloom.inference_optimizer.session.session_paths import (
-        recipe_snapshot_audit_jsonl,
-    )
-
-    audit = json.loads(recipe_snapshot_audit_jsonl(coord.session_dir).read_text(encoding="utf-8"))
-    assert audit["result"]["primary_metric"] == "interactivity_gain_pct"
-    assert audit["result"]["primary_value"] == 20.0
-    assert "best_throughput" not in audit["result"]
 
 
 def test_agentx_remote_kb_never_receives_a_gain_measured_for_an_older_recipe(
@@ -973,7 +964,7 @@ def test_agentx_remote_kb_never_receives_a_gain_measured_for_an_older_recipe(
         raise AssertionError("an unvalidated AgentX stack reached the remote KB")
 
     monkeypatch.setattr(
-        "hyperloom.orchestrator.knowledge.remote_recipe.RemoteRecipeClient.from_env",
+        "hyperloom.recipe_kb.client.RemoteRecipeClient.from_env",
         _must_not_write,
     )
 
@@ -1009,19 +1000,10 @@ def test_agentx_remote_skip_audit_does_not_invent_throughput_metric(native_bench
             primary_value=0.0,
         )
 
-    monkeypatch.setattr("hyperloom.orchestrator.knowledge.remote_recipe.RemoteRecipeClient.from_env", lambda: object())
+    monkeypatch.setattr("hyperloom.recipe_kb.client.RemoteRecipeClient.from_env", lambda: object())
     monkeypatch.setattr("hyperloom.orchestrator.knowledge.remote_recipe.write_final_remote_recipe", _write)
     out = coord.recipe_journal.finalize_recipe_and_journal(source="close")
     assert out["status"] == "skipped"
-
-    from hyperloom.inference_optimizer.session.session_paths import (
-        recipe_snapshot_audit_jsonl,
-    )
-
-    audit = json.loads(recipe_snapshot_audit_jsonl(coord.session_dir).read_text(encoding="utf-8"))
-    assert "primary_metric" not in audit["result"]
-    assert "primary_value" not in audit["result"]
-    assert "best_throughput" not in audit["result"]
 
 
 def test_finalize_gate_honours_persisted_mode_without_the_env_var(tmp_path, monkeypatch) -> None:

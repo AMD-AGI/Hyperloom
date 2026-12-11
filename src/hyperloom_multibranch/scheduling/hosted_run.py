@@ -12,10 +12,14 @@ the legacy entry validated, a multi-branch session needs ``multibranch.workload`
 ``--autonomous-agent``, ``multibranch.conc_sweep`` (``true`` by default) ``--no-enable-conc-sweep`` when ``false``,
 ``multibranch.conc_sweep_concs`` ``--conc-sweep-concs``, ``multibranch.conc_sweep_parallel``
 ``--conc-sweep-parallel``, ``multibranch.agentx_duration_sec`` ``--agentx-duration-sec`` and
-``multibranch.agentx_objective`` ``--agentx-objective`` (an ``agentx`` workload only), ``multibranch.boot_budget_sec``
-``--boot-budget-sec``, and ``placement.max_parallel_tests`` is ``--max-parallel-tests``, at most what runs at once
-where the session measures. ``multibranch.make_before_break`` is accepted and ignored with a warning, so a spec
-written for a build that read it still starts. The fields ``run`` has no option for --
+``multibranch.agentx_objective`` ``--agentx-objective`` (an ``agentx`` workload only), ``multibranch.xdit_model_name``
+``--xdit-model-name`` (a ``scriptable`` workload only), ``multibranch.boot_budget_sec``
+``--boot-budget-sec``, what the spec declares the cards run at (``multibranch.gpu_power_cap_w``, ``gpu_perf_level``,
+``gpu_sclk_max_mhz``, ``node_power_management``, ``node_power_limit_w`` and ``compute_partition_mode``) the options of
+those names, ``multibranch.allow_shared_npm_node`` ``--allow-shared-npm-node`` when ``true``, the session's power
+budget (``multibranch.max_power_w`` and ``max_per_gpu_power_w``) the options of those names, and
+``placement.max_parallel_tests`` is ``--max-parallel-tests``, at most what runs at once where the session measures.
+The fields ``run`` has no option for --
 ``objective``, ``options``, ``placement.profile`` and ``placement.specialist_capacity`` -- are not read. A spec that
 sets ``launch.server_args`` or ``launch.extra_env`` is refused rather than run without them: a multi-branch session's
 base launch, its flags and its environment, is the shell script ``multibranch.reference_script`` names.
@@ -83,7 +87,7 @@ from hyperloom.hosted.host_info import GrantLimits as HostGrantLimits
 from hyperloom.hosted.host_info import HostInfo, Var
 from hyperloom.measure.pins import ImagePinError, active_image
 from hyperloom.measure.long_context.staging import CACHE_ENV as RUNNER_CACHE_ENV
-from hyperloom.inference_optimizer.session.paths import ENV_USER_DATA_PATH, workspace_root
+from hyperloom.common.workspace import ENV_USER_DATA_PATH, workspace_root
 from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.contracts.blackboard import Role, Writer
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
@@ -94,13 +98,14 @@ from hyperloom_multibranch.scheduling.budget import (
     FinalWork,
 )
 from hyperloom_multibranch.scheduling.final import sweep_unfinished
-from hyperloom.orchestrator.conc_sweep.report import read_summary
+from hyperloom_multibranch.scheduling.conc_sweep.report import read_summary
 from hyperloom_multibranch.scheduling.launch_isolation import launch_isolation
 from hyperloom_multibranch.scheduling.layout import SessionLayout
 from hyperloom_multibranch.scheduling.manifest import read_manifest
 from hyperloom_multibranch.scheduling.peers import PeersUnavailable
 from hyperloom_multibranch.scheduling.resumption import (
     PersistedRun,
+    ResumeDeadline,
     ResumeRefused,
     persisted_run,
     recorded_baseline,
@@ -177,8 +182,6 @@ def run_argv(spec: CampaignSpec, max_hours: float, parallel_tests: int) -> list[
 
     section = _multibranch_section(spec.multibranch)
     _refuse_launch_fields(spec)
-    if "make_before_break" in section:
-        log.warning("multibranch.make_before_break is ignored: a test's sandbox is closed when the test ends")
     values: dict[str, Any] = {
         "model": spec.model_path,
         "framework": spec.framework_name,
@@ -189,12 +192,14 @@ def run_argv(spec: CampaignSpec, max_hours: float, parallel_tests: int) -> list[
         "precision": spec.precision,
     }
     required = {"workload": "multibranch.workload", "conc": "workload.conc", "precision": "workload.precision"}
+    values |= {"isl": spec.isl, "osl": spec.osl}
+    if values["workload"] == WorkloadKind.INFERENCEX.value:
+        # run defaults them; a spec states the shape its results are filed under.
+        required |= {"isl": "workload.isl", "osl": "workload.osl"}
     missing = [field for option, field in required.items() if values[option] is None]
     if missing:
         raise HostedRefused(f"a multibranch run needs {', '.join(missing)}")
     values |= {
-        "isl": spec.isl,
-        "osl": spec.osl,
         "ep": spec.ep,
         "inferencex-commit": _inferencex_commit(section.get("inferencex_commit")),
         "reference-script": _reference_script(section.get("reference_script")),
@@ -205,6 +210,9 @@ def run_argv(spec: CampaignSpec, max_hours: float, parallel_tests: int) -> list[
         "dev-leases": section.get("dev_leases"),
         "max-parallel-tests": min(spec.max_parallel_tests, parallel_tests),
         **_agentx_values(section),
+        **_declared_values(section),
+        **_power_budget_values(section),
+        "xdit-model-name": _text(section, "xdit_model_name"),
         "boot-budget-sec": _whole_seconds(section, "boot_budget_sec"),
         "conc-sweep-concs": _conc_sweep_concs(section.get("conc_sweep_concs")),
         "conc-sweep-parallel": section.get("conc_sweep_parallel"),
@@ -239,6 +247,44 @@ def _agentx_values(section: Mapping[str, Any]) -> dict[str, Any]:
     return {"agentx-duration-sec": duration, "agentx-objective": objective}
 
 
+def _declared_values(section: Mapping[str, Any]) -> dict[str, Any]:
+    """What the spec declares the session's cards run at, as ``run``'s options of the same names: the numbers of
+    ``multibranch.gpu_power_cap_w``, ``gpu_sclk_max_mhz`` and ``node_power_limit_w`` and the names of
+    ``gpu_perf_level``, ``node_power_management`` and ``compute_partition_mode``; ``run`` checks each value."""
+
+    numbers = ("gpu_power_cap_w", "gpu_sclk_max_mhz", "node_power_limit_w")
+    names = ("gpu_perf_level", "node_power_management", "compute_partition_mode")
+    return {
+        **{field.replace("_", "-"): _number(section, field) for field in numbers},
+        **{field.replace("_", "-"): _text(section, field) for field in names},
+    }
+
+
+def _power_budget_values(section: Mapping[str, Any]) -> dict[str, Any]:
+    """The session's power budget, ``multibranch.max_power_w`` and ``multibranch.max_per_gpu_power_w``, as ``run``'s
+    options of the same names; ``run`` checks each value and the workload it is given for."""
+
+    return {field.replace("_", "-"): _number(section, field) for field in ("max_power_w", "max_per_gpu_power_w")}
+
+
+def _number(section: Mapping[str, Any], field: str) -> float | None:
+    """``multibranch.<field>``, a number when given; ``run`` checks its range."""
+
+    value = section.get(field)
+    if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
+        raise HostedRefused(f"multibranch.{field} must be a number")
+    return value
+
+
+def _text(section: Mapping[str, Any], field: str) -> str | None:
+    """``multibranch.<field>``, a non-empty string when given; ``run`` checks the workload takes it."""
+
+    value = section.get(field)
+    if value is not None and (not isinstance(value, str) or not value.strip()):
+        raise HostedRefused(f"multibranch.{field} must be a non-empty string")
+    return value
+
+
 def _whole_seconds(section: Mapping[str, Any], field: str) -> int | None:
     """``multibranch.<field>``, a positive whole number of seconds when given; ``run`` checks its range."""
 
@@ -260,12 +306,15 @@ def _conc_sweep_concs(concs: object) -> str | None:
 
 def _switches(section: Mapping[str, Any]) -> list[str]:
     """The on/off options of ``section``: ``multibranch.conc_sweep`` as ``--[no-]enable-conc-sweep``, nothing when the
-    spec leaves it to ``run``'s default (on)."""
+    spec leaves it to ``run``'s default (on), and ``multibranch.allow_shared_npm_node`` as ``--allow-shared-npm-node``
+    when ``true``."""
 
-    sweep = section.get("conc_sweep")
-    if sweep is not None and not isinstance(sweep, bool):
-        raise HostedRefused("multibranch.conc_sweep must be true or false")
-    return [] if sweep is None else ["--enable-conc-sweep" if sweep else "--no-enable-conc-sweep"]
+    sweep, shared = section.get("conc_sweep"), section.get("allow_shared_npm_node")
+    for field, value in (("conc_sweep", sweep), ("allow_shared_npm_node", shared)):
+        if value is not None and not isinstance(value, bool):
+            raise HostedRefused(f"multibranch.{field} must be true or false")
+    sweeps = [] if sweep is None else ["--enable-conc-sweep" if sweep else "--no-enable-conc-sweep"]
+    return [*sweeps, *(["--allow-shared-npm-node"] if shared else [])]
 
 
 def _inferencex_commit(commit: object) -> str | None:
@@ -595,10 +644,9 @@ def share_with_the_group(root: Path) -> None:
 
 def started_session(state_dir: Path, root: Path) -> None:
     """Take the session just created in ``root`` as the run's, before anything is built in it: shared with the group
-    (:func:`share_with_the_group`), printed on one stdout line and named in ``session.json`` (:func:`record_session`)."""
+    (:func:`share_with_the_group`) and named in ``session.json`` (:func:`record_session`)."""
 
     share_with_the_group(root)
-    print(root, flush=True)
     record_session(state_dir, root)
 
 
@@ -731,7 +779,7 @@ def hosted_restart_leg(
         log.warning("hosted run: finishing %s instead of resuming it: %s", root, exc)
         return finish
     log.info("hosted run: resuming %s up to the deadline its first start set", root)
-    return partial(resume, until=deadline, grant=grant)
+    return partial(resume, until=ResumeDeadline(deadline), grant=grant)
 
 
 #: What reading back an earlier session fails with when this account cannot read what it left: a file an earlier leg of
@@ -813,7 +861,7 @@ def swept_session(spec: CampaignSpec) -> SessionLayout:
 
     Raises:
         HostedRefused: When it resolves to no directory below the resolved workspace root sessions are made in
-            (``USER_DATA_PATH``, :func:`~hyperloom.inference_optimizer.session.paths.workspace_root`), or holds no
+            (``USER_DATA_PATH``, :func:`~hyperloom.common.workspace.workspace_root`), or holds no
             closed multi-branch session.
     """
 

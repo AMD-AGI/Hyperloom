@@ -19,8 +19,8 @@ from hyperloom.contracts.measurement import Purpose, TestKind
 from hyperloom.measure.round_marks import ROLE_WARMUP
 from hyperloom.measure.runner.rounds import ROUNDS_FILE, WARMUP_DIR, write_rounds
 from hyperloom.measure.socket import RoundOutcome, SandboxFacts, TestOutcome
-from hyperloom.orchestrator.actions.executors import variant_slot
-from hyperloom.orchestrator.actions.executors._suite.rounds import _next_run_dir
+from hyperloom.rounds.grid.grid_base import variant_slot
+from hyperloom.rounds.suite.rounds import _next_run_dir
 from hyperloom.hosted.mcp_server import McpServer, McpServerConfig
 from hyperloom_multibranch.contracts.blackboard import Role, Writer
 from hyperloom_multibranch.contracts.blackboard.vocab import INTEGRATION_BRANCH
@@ -43,8 +43,8 @@ from hyperloom_multibranch.toolbox.tools.baseline_lengths import measuring_run_d
 from hyperloom_multibranch.scheduling.clock import Clock
 from hyperloom_multibranch.scheduling.events import PROFILE_NOT_ANALYSED, PROFILED, IntegrationProfiler
 from hyperloom_multibranch.scheduling.requests import SessionTests
-from hyperloom.orchestrator.trace_analysis.hl_trace.kernel_shares import KERNEL_SHARES_FILE, GpuEvent, kernel_window
-from hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix import (
+from hyperloom.trace_analysis.hl_trace.kernel_shares import KERNEL_SHARES_FILE, GpuEvent, kernel_window
+from hyperloom.trace_analysis.hl_trace.phase_mix import (
     DECODE,
     MEASURED_LENGTH_KEYS,
     OWN_DEGRADED_KEY,

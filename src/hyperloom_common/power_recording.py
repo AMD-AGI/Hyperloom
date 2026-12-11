@@ -66,8 +66,6 @@ class RecorderScope:
 
     gpus: tuple[int, ...] | None
     external_server: bool = False
-    nnodes: int = 1
-    node_rank: int = 0
 
 
 @dataclass(frozen=True)
@@ -211,8 +209,6 @@ class PowerRecording:
             "energy_gpus": list(self.energy_scope()),
             "unread_gpus": self.unread_gpus(),
             "external_server": self.scope.external_server,
-            "nnodes": self.scope.nnodes,
-            "node_rank": self.scope.node_rank,
         }
 
     def _phase(self, phase: str) -> dict[str, Any]:

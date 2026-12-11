@@ -14,7 +14,9 @@ import yaml
 
 from hyperloom_common.gpu_card import GpuCard
 from hyperloom.common.agentx_early_stop import EarlyStopMode
+from hyperloom.common.gpu_power_settings import DeclaredPowerSettings
 from hyperloom.measure.checkpoint import CheckpointPlan
+from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.hosted_spec import SpecRefused, build_spec
 from hyperloom.measure.socket import SessionFacts
 from hyperloom.measure.tests.bundle_factory import STAGING, base_launch
@@ -55,14 +57,40 @@ def test_a_call_whose_facts_carry_no_frozen_base_is_refused_naming_the_sheet_ver
         _tools(tmp_path, session_facts=SessionFacts(staging=STAGING))
 
 
-def test_a_scriptable_session_has_no_hosted_sheet(tmp_path):
+def _scriptable_base(script: str | None):
     from inference_suite import scriptable_base
     from inference_suite.contracts import LaunchModel, LaunchQuery, Topology, Workload
 
     query = LaunchQuery("FLUX.1-dev", "xdit", "mi355x", Workload.SCRIPTABLE, (1,))
-    base = scriptable_base(query, None, LaunchModel("FLUX.1-dev"), Topology(tp=1))
-    with pytest.raises(SpecRefused, match="base_launch_scriptable: .* xdit runs a script"):
+    return scriptable_base(query, script, LaunchModel("FLUX.1-dev"), Topology(tp=1))
+
+
+def test_a_scriptable_session_sheet_runs_its_shipped_script_on_the_staging_inferencex_pin(tmp_path):
+    base = _scriptable_base(None)
+    _, tools = _tools(tmp_path, session_facts=SessionFacts(staging=STAGING, base_launch=base))
+
+    assert tools.inferencex == STAGING.inferencex
+    assert _procedure(tmp_path, session_facts=SessionFacts(staging=STAGING, base_launch=base)).base_launch == base
+
+
+def test_a_sheet_of_the_operators_own_script_is_refused_naming_it(tmp_path):
+    own = tmp_path / "custom_mi355x.sh"
+    own.write_text("exit 0\n")
+    base = _scriptable_base(str(own))
+
+    with pytest.raises(SpecRefused, match=f"base_launch_operator_script: .* {own} is the operator's own"):
         _tools(tmp_path, session_facts=SessionFacts(staging=STAGING, base_launch=base))
+
+
+def test_a_sheet_of_the_operators_own_script_is_written_for_a_runner_that_reads_this_hosts_files(tmp_path):
+    own = tmp_path / "custom_mi355x.sh"
+    own.write_text("exit 0\n")
+    base = _scriptable_base(str(own))
+    call = replace(make_call(tmp_path), session_facts=SessionFacts(staging=STAGING, base_launch=base))
+
+    sheet = build_spec(call, request_id="r", ctx=spec_context(tmp_path, operator_scripts=True), deadline_unix=1.0)
+
+    assert sheet.procedure.base_launch == base and sheet.tools.inferencex == STAGING.inferencex
 
 
 def test_the_sheet_carries_the_frozen_base_whole(tmp_path):
@@ -178,6 +206,17 @@ def test_the_sheet_carries_the_session_s_card_and_says_so_when_the_session_read_
     assert without.hardware.card is None and without.to_document()["hardware"]["card"] is None
 
 
+def test_the_sheet_carries_what_the_session_declares_its_cards_run_at_and_declares_nothing_otherwise(tmp_path):
+    declared = DeclaredHardware(DeclaredPowerSettings(power_cap_w=1000.0, perf_level="auto"), partition_mode="CPX")
+    call = make_call(tmp_path)
+
+    carried = build_spec(call, request_id="req-1", ctx=spec_context(tmp_path, declared=declared), deadline_unix=1234.0)
+    without = build_spec(call, request_id="req-1", ctx=spec_context(tmp_path), deadline_unix=1234.0)
+
+    assert carried.hardware.declared == declared
+    assert without.hardware.declared == DeclaredHardware()
+
+
 @pytest.mark.parametrize("text", ["other: {}\n", "benchmark:\n  envs: [TP]\n", "benchmark:\n  envs:\n    TP: x\n"])
 def test_a_first_point_the_sheet_cannot_read_its_gpus_from_is_refused(tmp_path, text):
     point = tmp_path / "point.yaml"
@@ -190,10 +229,7 @@ def test_a_first_point_the_sheet_cannot_read_its_gpus_from_is_refused(tmp_path, 
 
 
 @pytest.mark.parametrize(("agentx", "warmup"), [(False, 1), (True, 0)], ids=["inferencex", "agentx"])
-def test_the_sheet_plans_a_warmup_round_for_a_fixed_shape_point_and_none_for_an_agentx_one(
-    tmp_path, monkeypatch, agentx, warmup
-):
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_RUN_GRID_WARMUP", "1")
+def test_the_sheet_plans_a_warmup_round_for_a_fixed_shape_point_and_none_for_an_agentx_one(tmp_path, agentx, warmup):
     point = tmp_path / "point.yaml"
     bench = {"agentx": {"enabled": agentx}, "envs": {"TP": "1", "RUN_EVAL": "false"}}
     point.write_text(yaml.safe_dump({"benchmark": bench}), encoding="utf-8")

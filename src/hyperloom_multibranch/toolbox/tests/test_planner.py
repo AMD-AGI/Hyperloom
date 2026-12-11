@@ -21,12 +21,15 @@ from hyperloom.contracts.measurement import (
     TestKind,
 )
 from hyperloom.contracts.recipe import ComponentChange, ConfigDelta, LaunchConfig, RecipeDelta
-from hyperloom.inference_optimizer.cli.benchmark_config import AgentXWorkload, write_agentx_benchmark
+from hyperloom.launch.agentx_benchmark import AgentXWorkload, write_agentx_benchmark
 from hyperloom.measure.compile import EnvironmentCompiler, LocalBlobStore, PackageBase
 from hyperloom.measure.farm import server_environment
 from hyperloom.measure.points import AcceptedMeasurement, default_canonical
 from hyperloom.measure.tests._recipes import IMAGE, clear_workload_env, recipe_with
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import default_baseline_config
+from hyperloom.rounds.workload.workload_envs import (
+    default_baseline_config,
+    WorkloadShape,
+)
 from hyperloom_multibranch.contracts.toolbox import RequestRejected, WorkloadKind
 from hyperloom_multibranch.toolbox.planner import HIT_LOGGING_ON, HostedPlanner
 from hyperloom_multibranch.toolbox.table_hits import read_table_hits
@@ -45,7 +48,11 @@ def _planner(tmp_path: Path) -> HostedPlanner:
     model.mkdir()
     (model / "config.json").write_text("{}")
     canonical = default_canonical(
-        tmp_path / "canonical", primary_concurrency=32, config_path=default_baseline_config(), model_path=str(model)
+        tmp_path / "canonical",
+        primary_concurrency=32,
+        config_path=default_baseline_config(),
+        model_path=str(model),
+        shape=WorkloadShape(),
     )
     base = PackageBase("sglang", tmp_path, None, None)
     compiler = EnvironmentCompiler(LocalBlobStore(tmp_path / "blobs"), IMAGE, lambda _layout: base)
@@ -137,7 +144,7 @@ def _agentx_planner(tmp_path: Path) -> HostedPlanner:
         source, AgentXWorkload(framework="sglang", model="Qwen/Qwen3-8B", precision="fp8", tp=2, ep=1, conc=32)
     )
     canonical = default_canonical(
-        tmp_path / "canonical", primary_concurrency=32, config_path=source, model_path=str(model)
+        tmp_path / "canonical", primary_concurrency=32, config_path=source, model_path=str(model), shape=WorkloadShape()
     )
     base = PackageBase("sglang", tmp_path, None, None)
     compiler = EnvironmentCompiler(LocalBlobStore(tmp_path / "blobs"), IMAGE, lambda _layout: base)
@@ -282,3 +289,28 @@ def test_only_a_concurrency_sweep_seeds_each_level_with_the_recipes_launch_there
     HostedPlanner(SimpleNamespace(), canonical, tmp_path / "points").plan(request, None)  # type: ignore[arg-type]
 
     assert (taken[0].frozen_base is frozen) is seeded
+
+
+def test_a_scriptable_sessions_points_run_the_quality_gate_its_reference_gives_the_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from hyperloom.measure.points import CanonicalMeasurement
+    from hyperloom.measure.surface import MeasurementSurface
+    from hyperloom_multibranch.toolbox import planner
+
+    canonical = CanonicalMeasurement(tmp_path / "c.yaml", MeasurementSurface({}), 1)
+    taken: list[CanonicalMeasurement] = []
+    monkeypatch.setattr(
+        planner, "accept_measurement", lambda request, parent, compiler, canon, out: taken.append(canon)
+    )
+    gate, asked = object(), []
+    quality = SimpleNamespace(gate=lambda request: asked.append(request) or gate)
+    request = req()
+
+    HostedPlanner(SimpleNamespace(), canonical, tmp_path / "points", quality).plan(request, None)  # type: ignore[arg-type]
+
+    assert asked == [request] and taken[0].quality is gate
+    HostedPlanner(SimpleNamespace(), canonical, tmp_path / "points").plan(request, None)  # type: ignore[arg-type]
+    assert taken[1].quality is None

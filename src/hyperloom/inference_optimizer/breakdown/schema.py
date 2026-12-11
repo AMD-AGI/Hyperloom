@@ -118,17 +118,9 @@ class V6TaskConfig(TypedDict, total=False):
     launch_env: dict[str, str]
     launch_server_args: str
     architecture: V6ModelArchitecture
-
-
-class V6MetadataLangfuse(TypedDict, total=False):
-    """Live-Langfuse trace entrypoint and push receipt."""
-
-    enabled: bool
-    disabled_reason: str | None
-    trace_id: str | None
-    session_id: str | None
-    trace_url: str | None
-    counts: dict[str, int]
+    #: Digest of the benchmark mode and ``conc``, ``isl``, ``osl``, ``precision``
+    #: and ``tp``; absent when none of those five is known.
+    workload_signature: str
 
 
 class V6GradedAxes(TypedDict, total=False):
@@ -202,7 +194,7 @@ class V6WorkflowMetadata(TypedDict, total=False):
 
 
 class V6Metadata(TypedDict, total=False):
-    """V6 task identity, configuration, versions, and trace entrypoint.
+    """V6 task identity, configuration, and versions.
 
     ``base_launch`` is the ``source``, ``image`` and ``topology`` of the session's frozen ``base_launch.json``, with
     the locations in ``source`` stripped of credentials; absent for a session that froze none.
@@ -213,7 +205,6 @@ class V6Metadata(TypedDict, total=False):
     session: V6MetadataSession
     task_config: V6TaskConfig
     grading: V6Grading
-    langfuse: V6MetadataLangfuse
     workflow: V6WorkflowMetadata
     base_launch: dict[str, Any]
     warnings: list[str]
@@ -342,6 +333,12 @@ class V6Outcome(TypedDict, total=False):
     stop_reason: str
     status: Literal["completed", "failed", "aborted"]
     stage_reached: str
+    #: The milestone the run recorded itself, which ``stage_reached`` reports;
+    #: absent when it recorded none and ``stage_reached`` is derived.
+    stage_reached_recorded: str
+    #: The ids of the timeline events ``baseline`` and ``validation`` were read
+    #: from, under those two keys; an empty list when no event supplied one.
+    derived_from_event_ids: dict[str, list[str]]
     baseline: dict[str, Any]
     anchoring_eval: dict[str, Any] | None
     final: dict[str, Any]
@@ -680,6 +677,10 @@ class V6Close(TypedDict, total=False):
     """
 
     status: Literal["running", "succeeded", "failed", "degraded"]
+    # The close sequence's contract version and which writer recorded the
+    # close-out; both absent when nothing recorded one.
+    sequence_schema_version: str
+    source: Literal["normal_close", "safety_net"]
     start_time: str
     end_time: str
     close_sequence_done: bool
@@ -715,9 +716,6 @@ class SessionBreakdown(TypedDict, total=False):
     outcome: V6Outcome
     timeline: list[V6TimelineEvent]
     close: V6Close
-    # The concurrency sweep's ``reports/conc_sweep_summary.json``, verbatim. Absent until a sweep runs, which is after
-    # CLOSE (``--enable-conc-sweep`` or ``hyperloom conc-sweep``); the sweep adds it each time it rewrites its report.
-    conc_sweep_summary: dict[str, Any]
 
 
 __all__ = [
@@ -732,7 +730,6 @@ __all__ = [
     "V6GradingTputGuard",
     "V6KBWriteBackExt",
     "V6Metadata",
-    "V6MetadataLangfuse",
     "V6MetadataRecovery",
     "V6MetadataSession",
     "V6MetadataVersions",

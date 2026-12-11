@@ -120,33 +120,6 @@
             "minimum": 0
           }
         },
-        "ecc_delta": {
-          "deprecated": true,
-          "description": "Written by older runners and read by nothing; a manifest may still carry it, and readers ignore it.",
-          "oneOf": [
-            {
-              "type": "null"
-            },
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "correctable",
-                "uncorrectable"
-              ],
-              "properties": {
-                "correctable": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "uncorrectable": {
-                  "type": "integer",
-                  "minimum": 0
-                }
-              }
-            }
-          ]
-        },
         "rule_pack": {
           "type": "object",
           "additionalProperties": false,
@@ -211,6 +184,103 @@
                       "minLength": 1
                     }
                   ]
+                }
+              }
+            }
+          ]
+        },
+        "power_settings": {
+          "description": "What the runner read with amd-smi before the test; absent when it could read none of it. Nothing is set from it.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "observed"
+              ],
+              "properties": {
+                "observed": {
+                  "type": "object",
+                  "description": "The settings of each of the test's cards, keyed by the card's amd-smi index, which is not its number in gpu_ids; null for a setting that could not be read.",
+                  "propertyNames": {
+                    "pattern": "^(0|[1-9][0-9]{0,3})$"
+                  },
+                  "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "power_cap_w": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0
+                      },
+                      "perf_level": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "pattern": "^\\S([\\s\\S]*\\S)?$"
+                      },
+                      "sclk_max_mhz": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0
+                      },
+                      "partition_mode": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "pattern": "^\\S([\\s\\S]*\\S)?$",
+                        "description": "The compute-partition mode alone, such as SPX."
+                      }
+                    }
+                  }
+                },
+                "node": {
+                  "description": "The node's power management, where amd-smi reports it.",
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "npm": {
+                          "enum": [
+                            "enabled",
+                            "disabled",
+                            null
+                          ]
+                        },
+                        "node_power_limit_w": {
+                          "type": [
+                            "number",
+                            "null"
+                          ],
+                          "minimum": 0,
+                          "description": "The limit the node's firmware enforces."
+                        }
+                      }
+                    }
+                  ]
+                },
+                "shared_npm_node": {
+                  "type": "array",
+                  "description": "The amd-smi indices of the cards a node with power management enabled has outside the test.",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
                 }
               }
             }
@@ -281,51 +351,6 @@
         "phases"
       ],
       "properties": {
-        "runner_started_unix": {
-          "deprecated": true,
-          "description": "Written by older runners and read by nothing; a manifest may still carry it, and readers ignore it.",
-          "type": "number",
-          "minimum": 0
-        },
-        "spec_received_unix": {
-          "deprecated": true,
-          "description": "Written by older runners and read by nothing; a manifest may still carry it, and readers ignore it.",
-          "type": "number",
-          "minimum": 0
-        },
-        "server_ready_unix": {
-          "deprecated": true,
-          "description": "Written by older runners and read by nothing; a manifest may still carry it, and readers ignore it.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0
-        },
-        "finished_unix": {
-          "deprecated": true,
-          "description": "Written by older runners and read by nothing; a manifest may still carry it, and readers ignore it.",
-          "type": "number",
-          "minimum": 0
-        },
-        "jit_compile_sec": {
-          "deprecated": true,
-          "description": "Written by older runners and read by nothing; a manifest may still carry it, and readers ignore it.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0
-        },
-        "model_load_sec": {
-          "deprecated": true,
-          "description": "Written by older runners and read by nothing; a manifest may still carry it, and readers ignore it.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0
-        },
         "phases": {
           "type": "array",
           "maxItems": 4096,

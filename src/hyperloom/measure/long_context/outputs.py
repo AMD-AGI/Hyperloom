@@ -13,7 +13,7 @@
 Every prompt of the set is listed, answered or not, with the references its answer is graded against, so the file alone is
 enough to grade the check again. ``stopped`` says why the whole check ended early (a launch that serves too little context,
 a server that did not come up, the phase cap). The toolbox reads the file from the landed bundle, so every field is read
-strictly; a ``server`` key that older files carry (always ``"held"``) is read and ignored.
+strictly.
 """
 
 from __future__ import annotations
@@ -45,9 +45,6 @@ _UTF8 = "utf-8"
 _REASON_CHARS = 300
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 _MAX_BYTES = 8 << 20
-#: A key files written before it was dropped carry, always with this value; read and ignored.
-_LEGACY_SERVER_KEY = "server"
-_LEGACY_SERVER = "held"
 _TOP_KEYS = frozenset(
     (
         "schema prompt_set prompts_sha256 length max_new_tokens concurrency needed_context served_context stopped "
@@ -164,8 +161,7 @@ def _prompt(value: Any, path: str) -> PromptEntry:
 
 
 def parse_outputs(document: Mapping[str, Any]) -> OutputsFile:
-    keys = set(document) - {_LEGACY_SERVER_KEY} if document.get(_LEGACY_SERVER_KEY) == _LEGACY_SERVER else set(document)
-    if keys != _TOP_KEYS or document["schema"] != _SCHEMA or not isinstance(document["prompts"], list):
+    if set(document) != _TOP_KEYS or document["schema"] != _SCHEMA or not isinstance(document["prompts"], list):
         raise OutputsError(
             f"the outputs file holds the keys {sorted(document)}, not {sorted(_TOP_KEYS)} of schema {_SCHEMA}"
         )

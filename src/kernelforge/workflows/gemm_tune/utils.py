@@ -12,9 +12,9 @@ import logging
 import os
 import subprocess
 import time
-from dataclasses import dataclass
 from pathlib import Path
 
+from hyperloom_common.visible_devices import effective_devices
 from kernelforge.workflows.gemm_tune.profiler_env import without_inherited_profiler
 from typing import Any
 
@@ -58,53 +58,11 @@ TUNER_ENV_VARS = {
 }
 
 
-@dataclass
-class GpuInfo:
-    """GPU status from rocm-smi."""
-
-    gpu_id: int
-    utilization: str
-    busy: bool
-
-
 def find_tuner_script(tuner_name: str) -> Path | None:
     """Locate a specific aiter tuner script by name."""
     from .script_discovery import discover_tuner_script
 
     return discover_tuner_script(tuner_name)
-
-
-def check_gpu_status() -> list[GpuInfo]:
-    """Run rocm-smi and return GPU status list. Returns empty if rocm-smi is unavailable."""
-    try:
-        proc = subprocess.run(
-            ["rocm-smi", "--showuse", "--json"],
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-        if proc.returncode != 0:
-            log.warning("rocm-smi returned %d", proc.returncode)
-            return []
-        data = json.loads(proc.stdout)
-        gpus = []
-        for key, info in data.items():
-            if not key.startswith("card"):
-                continue
-            gpu_id = int(key.replace("card", ""))
-            util_str = str(info.get("GPU use (%)", info.get("GPU Utilization (%)", "0")))
-            util_val = float(util_str.replace("%", "").strip() or "0")
-            gpus.append(
-                GpuInfo(
-                    gpu_id=gpu_id,
-                    utilization=util_str,
-                    busy=util_val > 50.0,
-                )
-            )
-        return gpus
-    except (subprocess.TimeoutExpired, FileNotFoundError, json.JSONDecodeError) as exc:
-        log.warning("GPU check failed: %s", exc)
-        return []
 
 
 #: MI355X/ROCm 7.2 measured 1.64 GiB peak per hipcc job; round up to cover
@@ -176,19 +134,6 @@ def cap_build_parallelism(env: dict[str, str]) -> dict[str, str]:
     return env
 
 
-def with_one_device_mask(env: dict[str, str]) -> dict[str, str]:
-    """Give ``HIP_VISIBLE_DEVICES`` and ``CUDA_VISIBLE_DEVICES`` one value when either is set.
-
-    The HIP runtime aborts a process whose two masks disagree, and a tuner script that defaults each one separately
-    pairs an inherited mask with its own. HIP's mask wins a disagreement, as it does in the runtime.
-    """
-    mask = env.get("HIP_VISIBLE_DEVICES", "").strip() or env.get("CUDA_VISIBLE_DEVICES", "").strip()
-    if mask:
-        env["HIP_VISIBLE_DEVICES"] = mask
-        env["CUDA_VISIBLE_DEVICES"] = mask
-    return env
-
-
 def run_subprocess(
     cmd: list[str],
     *,
@@ -206,7 +151,6 @@ def run_subprocess(
     # Every tuner here shells out to something that ends in an aiter JIT build.
     cap_build_parallelism(env)
     without_inherited_profiler(env)
-    with_one_device_mask(env)
 
     log.info("Running: %s", " ".join(cmd))
     started = time.time()
@@ -262,15 +206,11 @@ def _drain(proc: subprocess.Popen) -> tuple[str, str]:
     return stdout or "", stderr or ""
 
 
-def visible_gpu_count(gpu_ids: str = "") -> int:
-    """The cards a tuner here can spread over: ``gpu_ids`` when given, else the device mask, else what torch counts."""
-    listed = [gpu for gpu in gpu_ids.split(",") if gpu.strip()]
-    if listed:
-        return len(listed)
-    for variable in ("ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"):
-        masked = [gpu for gpu in os.environ.get(variable, "").split(",") if gpu.strip()]
-        if masked:
-            return len(masked)
+def visible_gpu_count() -> int:
+    """The cards a tuner here can spread over: what the device masks leave this process, else what torch counts."""
+    devices = effective_devices(os.environ)
+    if devices is not None:
+        return len(devices)
     try:
         import torch
 

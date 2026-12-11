@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import socket
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -58,11 +57,8 @@ def _experience(seq: int, run_id: str = "cli-run") -> Experience:
 
 
 @contextmanager
-def _serving(home: Path, global_url: str | None = None) -> Iterator[RemoteClient]:
-    global_kb = None if global_url is None else RemoteClient(RemoteConfig(global_url, TOKEN))
-    app = ExperienceHTTPService(
-        HTTPServiceConfig(home, TOKEN), SCHEMA, None, database=fresh_database(), global_kb=global_kb
-    )
+def _serving(home: Path) -> Iterator[RemoteClient]:
+    app = ExperienceHTTPService(HTTPServiceConfig(home, TOKEN), SCHEMA, None, database=fresh_database())
     server = create_http_server(app, "127.0.0.1", 0)
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
     thread.start()
@@ -86,12 +82,6 @@ def kb(monkeypatch, capsys) -> Any:
         return status, json.loads(out) if out else err
 
     return run
-
-
-def _closed_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
 
 
 def test_label_exclude_and_restore_a_state_from_the_command_line(tmp_path: Path, kb) -> None:
@@ -124,46 +114,24 @@ def test_label_exclude_and_restore_a_state_from_the_command_line(tmp_path: Path,
     assert health["experience_count"] == 3
 
 
-def test_pull_names_its_schema_and_reports_the_label_that_undoes_it(tmp_path: Path, kb) -> None:
-    with _serving(tmp_path / "global") as global_client:
-        for seq in range(2):
-            global_client.write(_experience(seq, run_id="teammate-run"), declaration=SCHEMA)
-        with _serving(tmp_path / "local", global_client.config.base_url) as local:
-            local.write(_experience(0), declaration=SCHEMA)
-            status, pulled = kb(local, "pull", "--schema", SCHEMA.schema_ref)
-            _, exported = kb(local, "export", "--schema", SCHEMA.schema_ref)
+def test_a_refused_request_exits_1(tmp_path: Path, kb) -> None:
+    with _serving(tmp_path / "kb") as client:
+        status, error = kb(client, "restore", "label-unknown")
 
-    assert status == 0
-    assert (pulled["status"], pulled["created"], pulled["saved"]["reason"]) == ("completed", 2, "before_pull")
-    # Export names what was written here, never what was pulled.
-    assert [item["experience"]["id"] for item in exported["items"]] == [_experience(0).id]
-    assert exported["declaration"] == SCHEMA.to_dict()
-
-
-def test_a_sync_that_did_not_finish_and_a_refused_request_exit_1(tmp_path: Path, kb) -> None:
-    with _serving(tmp_path / "local", f"http://127.0.0.1:{_closed_port()}") as local:
-        pull_status, pulled = kb(local, "pull", "--schema", SCHEMA.schema_ref)
-        restore_status, restore_error = kb(local, "restore", "label-unknown")
-    with _serving(tmp_path / "alone") as alone:
-        push_status, push_error = kb(alone, "push")
-
-    assert (pull_status, pulled["status"]) == (1, "incomplete")
-    assert restore_status == 1 and "Experience KB restore failed" in restore_error and "404" in restore_error
-    assert push_status == 1 and "started without a global Experience KB" in push_error
+    assert status == 1 and "Experience KB restore failed" in error and "404" in error
 
 
 def test_a_tool_embeds_every_command_with_its_own_schema_and_its_own_versions(tmp_path: Path, capsys) -> None:
     parser = argparse.ArgumentParser(prog="tool")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("push").set_defaults(own=True)
+    commands.add_parser("health").set_defaults(own=True)
     add_commands(commands, schema_ref=SCHEMA.schema_ref)
 
     assert set(commands.choices) == {
-        *("health", "push", "pull", "rebind", "labels", "label", "restore", "exclude", "include", "exclusions"),
-        *("list", "export"),
+        *("health", "labels", "label", "restore", "exclude", "include", "exclusions", "list", "export"),
     }
-    assert parser.parse_args(["push"]).own and not hasattr(parser.parse_args(["push"]), "run")
-    for name in ("pull", "labels", "label", "exclusions", "list", "export"):
+    assert parser.parse_args(["health"]).own and not hasattr(parser.parse_args(["health"]), "run")
+    for name in ("labels", "label", "exclusions", "list", "export"):
         assert parser.parse_args([name]).schema_ref == SCHEMA.schema_ref
     with _serving(tmp_path / "kb") as client:
         client.write(_experience(0), declaration=SCHEMA)
@@ -172,11 +140,7 @@ def test_a_tool_embeds_every_command_with_its_own_schema_and_its_own_versions(tm
 
     assert status == 0
     assert exported["declaration"] == SCHEMA.to_dict()
-    assert exported["state"]
     assert [item["experience"]["id"] for item in exported["items"]] == [_experience(0).id]
-    # Without a tool's schema, a pull has none to fall back on.
-    with pytest.raises(SystemExit):
-        main(["pull"])
 
 
 def test_the_skill_describes_every_command_by_how_it_is_run() -> None:
@@ -184,11 +148,7 @@ def test_the_skill_describes_every_command_by_how_it_is_run() -> None:
     commands = argparse.ArgumentParser().add_subparsers(dest="command")
     add_commands(commands)
 
-    # The docs name a global KB only by its settings, so the skill leaves out the commands that need one.
-    needs_a_global_kb = {"push", "pull", "rebind"}
-    assert [
-        name for name in commands.choices if name not in needs_a_global_kb and f"hyperloom-kb {name}" not in skill
-    ] == []
+    assert [name for name in commands.choices if f"hyperloom-kb {name}" not in skill] == []
     for text in ("HYPERLOOM_KB_URL", "HYPERLOOM_KB_TOKEN", "python3 -m hyperloom_kb.cli", "add_commands"):
         assert text in skill
 

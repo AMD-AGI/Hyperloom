@@ -4,7 +4,8 @@
 """The code a specialist edits: the installed packages, with the source beside them they build from (aiter's csrc) and,
 where the host builds native code, the tree that build compiles (sgl-kernel's C++), as a git repository, one worktree
 per branch. A component built from the checkout the session pins (llama.cpp) is laid out from that checkout's tracked
-files instead of a package.
+files instead of a package, and a framework run from the operator's own checkout from the session's snapshot of it, at
+the repository's top.
 
 The toolbox applies a recipe's patches to the packages installed in the image, so a specialist writes its change
 against those same files. The session's source base commits them laid out as their upstream repositories lay them out,
@@ -16,6 +17,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import functools
 import http.client
 import importlib.metadata
 import logging
@@ -30,9 +32,10 @@ import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import TypeVar
 
 from hyperloom.contracts.recipe import Recipe
-from hyperloom.common.outside_facts.component_layout import CHECKOUT_BASE
+from hyperloom.common.outside_facts.component_layout import CHECKOUT_BASE, TREE_BASE
 from hyperloom.measure.compile import (
     COMPONENT_LAYOUTS,
     ComponentLayout,
@@ -41,12 +44,16 @@ from hyperloom.measure.compile import (
     locate_source,
 )
 from hyperloom.measure.pins import ImagePinError, active_image
+from hyperloom.measure.user_tree import UserTree, session_tree
 from hyperloom_multibranch.contracts.sources import NativeTree, SourceRoot, laid_sections, meta_sections, source_roots
 from hyperloom_common.git_safety import (
+    NO_EXCLUDES_FILE,
     app_git,
     check_session_repository,
     check_shared_repository,
+    git_argv,
     git_dir_umask,
+    git_env,
     share_objects_and_refs,
     trusted_admin_dir,
 )
@@ -60,18 +67,23 @@ from hyperloom_common.shared_storage import (
 from hyperloom_multibranch.repo.isolated_git import (
     SESSION_IDENTITY,
     INIT,
-    NO_EXCLUDES_FILE,
     blank_driver_programs,
-    git_argv,
-    git_env,
     leading_options,
     trusting,
 )
 
 logger = logging.getLogger(__name__)
 
+_Built = TypeVar("_Built")
+#: The component every session's source base lays out beside the framework when the image has a develop install of it.
+AITER = "aiter"
+
 #: The file in a base's git directory that names the paths each worktree links rather than holds.
 LINKED_PATHS = "hyperloom-third-party"
+#: The file in a base's git directory that names the components the base laid out.
+LAID_COMPONENTS = "hyperloom-components"
+#: The upstream prefix of a tree laid out from the repository's top, which holds every path.
+_TOP = "."
 #: A Python extension module (``_C.abi3.so``, ``ops.cpython-312-x86_64-linux-gnu.so``): what importing the package
 #: from a worktree needs of its build. Other libraries (aiter's JIT modules) stay out, so a patched source is rebuilt.
 _EXTENSION = re.compile(r"\.(abi3|cpython-[^.]+)\.so$")
@@ -147,9 +159,13 @@ def installed_upstream(package: PackageBase) -> Upstream | None:
 
 def source_upstream(layout: ComponentLayout, source: PackageBase) -> Upstream | None:
     """Where the component of ``layout`` found at ``source`` (:func:`~hyperloom.measure.compile.locate_source`) came
-    from: the pinned checkout's ``HEAD`` and origin for a component built from one, else :func:`installed_upstream`."""
+    from: the pinned checkout's ``HEAD`` and origin for a component built from one, the remote and commit the session's
+    snapshot of the operator's checkout is pinned to, else :func:`installed_upstream`."""
     if layout.spec.source_base == CHECKOUT_BASE:
         return _checkout_upstream(source.path, _HEAD)
+    if layout.spec.source_base == TREE_BASE:
+        tree = session_tree()
+        return Upstream(tree.repo_url, tree.ref)
     return installed_upstream(source)
 
 
@@ -442,7 +458,9 @@ class SourceBase:
         Built files stay out of the base and, through ``info/exclude``, out of every worktree's stage.
 
         A component built from the checkout the session pins is laid out from that checkout alone
-        (:meth:`_lay_checkout`): its trees are its native sources, so no native tree is laid over them.
+        (:meth:`_lay_checkout`): its trees are its native sources, so no native tree is laid over them. A framework run
+        from the operator's own checkout is laid out from the session's snapshot of it (:meth:`_lay_tree`). The base
+        records the components it laid out (:data:`LAID_COMPONENTS`).
 
         Raises:
             UnsupportedComponentError: For a component with meta trees whose upstream commit
@@ -463,6 +481,11 @@ class SourceBase:
         links: list[tuple[str, str]] = []
         for component in components:
             layout = self._layout(component)
+            if layout.spec.source_base == TREE_BASE:
+                linked = self._lay_tree(session_tree())
+                links += linked
+                excluded += [f"/{path}" for path, _target in linked]
+                continue
             source = locate_source(layout)
             if layout.spec.source_base == CHECKOUT_BASE:
                 self._lay_checkout(source_roots(layout, source.path), source.path)
@@ -492,6 +515,7 @@ class SourceBase:
         (git_dir / _INFO_DIR).mkdir(_OWNER_DIR, exist_ok=True)
         _write_owner_file(git_dir / _INFO_DIR / "exclude", "".join(f"{line}\n" for line in excluded), umask)
         _write_owner_file(git_dir / LINKED_PATHS, "".join(f"{prefix}\t{target}\n" for prefix, target in links), umask)
+        _write_owner_file(git_dir / LAID_COMPONENTS, "".join(f"{component}\n" for component in components), umask)
         if shared:
             share_objects_and_refs(git_dir)
         _commit_all(self.path, BASE_BRANCH)
@@ -547,6 +571,15 @@ class SourceBase:
                 target = self.path / root.prefix / PurePosixPath(name).relative_to(inside)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, target, follow_symlinks=False)
+
+    def _lay_tree(self, tree: UserTree) -> list[tuple[str, str]]:
+        """Copy the files the snapshot ``tree`` copies to their paths, and name those it links, ``(path, file in the
+        snapshot)``: compiled files and build outputs no branch edits, which each worktree links as a test lays them."""
+        for path in tree.copied:
+            target = self.path / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tree.copy_file(path, target)
+        return [(path, str(tree.path / path)) for path in tree.linked]
 
     def _lay_native(self, native: SourceRoot, laid: Sequence[SourceRoot]) -> None:
         """Copy ``native`` to its upstream path, but for what ``laid`` already put there: the package a test loads is
@@ -654,7 +687,7 @@ def _file_sections(patch: str) -> list[tuple[tuple[str, ...], str]]:
 
 
 def _within(path: str, trees: Sequence[str]) -> bool:
-    return any(path == tree or path.startswith(f"{tree}/") for tree in trees)
+    return any(tree == _TOP or path == tree or path.startswith(f"{tree}/") for tree in trees)
 
 
 def linked_paths(common: Path) -> list[tuple[str, str]]:
@@ -712,6 +745,22 @@ def _with_checkout(component: str, package: PackageBase, layout: ComponentLayout
     return package.path
 
 
+def with_optional_aiter(
+    build: Callable[[tuple[str, ...]], _Built], source: Path, framework: str, native: Sequence[str]
+) -> _Built:
+    """What ``build`` makes over a source base laid out at ``source`` from ``framework``, aiter and the ``native``
+    components, or without aiter when the base refuses it: not installed in the image, or installed with an upstream
+    commit :func:`installed_upstream` cannot resolve. The session's start checked the framework, and the toolbox's
+    build preflight the native checkouts, so a refusal is aiter's. The native components come last: one may lie
+    inside the framework's tree."""
+    try:
+        return build((framework, AITER, *native))
+    except UnsupportedComponentError as refused:
+        logger.warning("the specialists' source base leaves aiter out, so they cannot change it: %s", refused)
+        shutil.rmtree(source)
+        return build((framework, *native))
+
+
 @dataclass(frozen=True)
 class Changes:
     """The files a worktree's change writes and deletes, relative to the worktree's root."""
@@ -756,9 +805,48 @@ class BranchWorktree:
         return _git(self.path, *args, index=index, common=self._common)
 
     def holds(self, component: str) -> bool:
-        """Whether the source base laid out ``component``; a recipe's patches to any other component are not here."""
+        """Whether the source base laid out ``component``; a recipe's patches to any other component are not here. A
+        tree lies at the worktree's top and holds every path there, a directory named as another component's too, so
+        the base's record answers for a tree and, in a worktree that holds one, for every component."""
         layout = COMPONENT_LAYOUTS.get(component)
-        return layout is not None and (self.path / layout.upstream_prefix).is_dir()
+        if layout is None:
+            return False
+        if layout.spec.source_base == TREE_BASE or self._holds_tree:
+            return component in self._laid
+        return (self.path / layout.upstream_prefix).is_dir()
+
+    @functools.cached_property
+    def _holds_tree(self) -> bool:
+        return any(COMPONENT_LAYOUTS[name].spec.source_base == TREE_BASE for name in self._laid)
+
+    @functools.cached_property
+    def _laid(self) -> frozenset[str]:
+        """The components the source base recorded it laid out (:data:`LAID_COMPONENTS`), which it wrote once, before
+        any worktree."""
+        record = self._common / LAID_COMPONENTS
+        return frozenset(record.read_text().split()) if record.exists() else frozenset()
+
+    def laid_otherwise(self, component: str, package: Path, paths: Sequence[str]) -> dict[str, str]:
+        """Each of ``paths``, files below ``package``, an install of ``component``, that differs from the file the
+        source base laid out at that path from the image as the session found it, with the text the base holds there,
+        ``""`` where it laid out none; a path with no file below ``package`` is left out."""
+        prefix = f"{COMPONENT_LAYOUTS[component].upstream_prefix}/"
+        present = [path for path in paths if (package / path).is_file()]
+        if not present:
+            return {}
+        listed = self._git(
+            "--literal-pathspecs", "ls-tree", "-r", "-z", BASE_BRANCH, "--", *(prefix + p for p in present)
+        )
+        laid = {
+            name.removeprefix(prefix): meta.split()[2]
+            for meta, name in (entry.split("\t", 1) for entry in listed.split("\0") if entry)
+        }
+        now = self._git("hash-object", "--no-filters", "--", *(str(package / path) for path in present)).split()
+        return {
+            path: self._git("cat-file", "blob", laid[path]) if path in laid else ""
+            for path, blob in zip(present, now, strict=True)
+            if laid.get(path) != blob
+        }
 
     def native_upstream(self, component: str) -> Upstream | None:
         """The commit ``component``'s native tree was laid out from, which a change to it is a diff against; ``None``
@@ -912,8 +1000,12 @@ class BranchWorktree:
         return (*own, *(f"{_EXCLUDE}{tree}" for tree in self._nested(component, own)))
 
     def _nested(self, component: str, own: Sequence[str]) -> list[str]:
-        """The trees of the other components that lie inside ``own``: a change there is theirs."""
-        others = [other.upstream_prefix for name, other in COMPONENT_LAYOUTS.items() if name != component]
+        """The trees of the other components that lie inside ``own``: a change there is theirs. A tree holds every
+        path, so only the components the base laid out lie inside one."""
+        names = [name for name in COMPONENT_LAYOUTS if name != component]
+        if COMPONENT_LAYOUTS[component].spec.source_base == TREE_BASE:
+            names = [name for name in names if name in self._laid]
+        others = [COMPONENT_LAYOUTS[name].upstream_prefix for name in names]
         others += [tree.root.prefix for name, tree in self._native.items() if name != component]
         inside = [PurePosixPath(path) for path in own]
         return [tree for tree in others if any(root in PurePosixPath(tree).parents for root in inside)]
@@ -925,6 +1017,7 @@ __all__ = [
     "SKIPPED",
     "THIRD_PARTY_COPY",
     "LINKED_PATHS",
+    "LAID_COMPONENTS",
     "OWN_GIT_ENTRIES",
     "BranchWorktree",
     "Changes",
@@ -936,4 +1029,5 @@ __all__ = [
     "keep_git_files_own",
     "source_unkept",
     "linked_paths",
+    "with_optional_aiter",
 ]

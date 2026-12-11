@@ -33,20 +33,16 @@ _CASES = [
     *(_case(("--speculative-algorithm", name), 1, f"no-draft-runner-{name}") for name in ("NGRAM", "ngram", "UNO")),
     _case(("--speculative-algorithm", "EAGLE", *_TOPK), 2, "spelling-algorithm"),
     _case(("--speculative_algorithm=NEXTN", *_TOPK), 2, "spelling-underscores-and-equals"),
-    _case(("--speculative-algo", "EAGLE", *_TOPK), 2, "spelling-prefix"),
-    _case(("--speculative-algo=eagle3", *_TOPK), 2, "spelling-prefix-and-equals"),
-    _case(("--speculative-al", "STANDALONE", *_TOPK), 2, "spelling-shorter-prefix"),
-    _case(("--speculative-algorithm", "NONE", "--speculative-algo", "EAGLE", *_TOPK), 2, "spelling-the-last-counts"),
+    _case(("--speculative-algorithm", "NONE", *_EAGLE, *_TOPK), 2, "spelling-the-last-counts"),
     _case((*_EAGLE, *_TOPK, "--speculative-num-steps", "3"), 2, "measured-dsv4-mtp-target-then-one-draft"),
     _case((*_MULTI, "--speculative-num-steps", "3"), 4, "multi-layer-one-draft-load-per-step"),
     _case(
-        ("--speculative-algo", "NEXTN", "--enable-multi", "--speculative-num-steps=3"),
-        4,
-        "multi-layer-argparse-takes-any-unambiguous-prefix",
+        ("--speculative-algorithm", "EAGLE3", "--enable-multi-layer-eagle", "--speculative-num-steps", "2"),
+        3,
+        "multi-layer-eagle3",
     ),
-    _case(("--speculative-algo", "EAGLE3", "--enable-m", "--speculative-num-s", "2"), 3, "multi-layer-eagle3"),
     _case(_MULTI, None, "multi-layer-no-step-count"),
-    _case((*_MULTI, "--speculative-num-steps", "3", "--speculative-ad"), None, "multi-layer-adaptive-steps"),
+    _case((*_MULTI, "--speculative-num-steps", "3", "--speculative-adaptive"), None, "multi-layer-adaptive-steps"),
     *(
         _case(
             ("--speculative-algorithm", algorithm),
@@ -64,7 +60,6 @@ _CASES = [
     _case((*_EAGLE, "--speculative-draft-model-path", "{nextn}"), 2, "draft-nextn"),
     _case(("--speculative-algorithm", "DSPARK"), 2, "dspark"),
     _case(("--speculative-algorithm=dspark",), 2, "dspark-lower-case-equals"),
-    _case(("--speculative-algo", "DSPARK", "--speculative-dspark-block-size", "5"), 2, "dspark-block-size"),
     _case(
         ("--speculative_algorithm", "DSPARK", "--speculative_dspark_block_size=8", "--speculative-num-steps", "4"),
         2,

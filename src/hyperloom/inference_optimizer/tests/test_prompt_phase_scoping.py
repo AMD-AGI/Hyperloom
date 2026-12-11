@@ -303,34 +303,6 @@ def test_prompt_snapshot_path_is_phase_suffixed(tmp_path):
     )
 
 
-def test_boot_snapshot_records_the_phase_it_was_scoped_to(tmp_path):
-    """The boot prompt is already phase-scoped, so it needs its own suffixed copy."""
-    from hyperloom.inference_optimizer.cli.bootstrap import _snapshot_system_prompts
-
-    _snapshot_system_prompts(
-        tmp_path,
-        prompts={"orchestration": "BOOT PROMPT"},
-        orchestration_phase="PRELUDE",
-        macro_cycle=0,
-    )
-
-    agents = tmp_path / "agents"
-    assert (agents / "orchestration" / "system_prompt.c0.snapshot.md").read_text(encoding="utf-8") == "BOOT PROMPT"
-    assert (agents / "orchestration" / "system_prompt.c0.PRELUDE.snapshot.md").read_text(
-        encoding="utf-8",
-    ) == "BOOT PROMPT"
-
-
-def test_boot_snapshot_without_a_phase_keeps_the_legacy_layout(tmp_path):
-    from hyperloom.inference_optimizer.cli.bootstrap import _snapshot_system_prompts
-
-    _snapshot_system_prompts(tmp_path, prompts={"orchestration": "BOOT"}, macro_cycle=0)
-
-    orch = tmp_path / "agents" / "orchestration"
-    assert (orch / "system_prompt.c0.snapshot.md").read_text(encoding="utf-8") == "BOOT"
-    assert list(orch.glob("system_prompt.c0.*.snapshot.md")) == []
-
-
 # Reloop feasibility must reach the phases where the defer/advance call is made.
 
 
@@ -467,3 +439,16 @@ def test_every_declared_transport_still_renders(registry, transport):
     )
 
     assert "Output protocol" in prompt
+
+
+@pytest.mark.parametrize("no_source_changes", [True, False])
+def test_the_phase_contract_states_launch_configuration_only_exactly_under_the_flag(registry, no_source_changes):
+    prompt = build_orchestration_prompt(
+        action_registry=registry,
+        enabled_actions=default_enabled_actions(no_kernel=True),
+        session=SessionContext(framework="vllm", no_source_changes=no_source_changes, max_minutes=480),
+        cycle=PromptCycle(phase="FRAMEWORK_AGENT"),
+        assets=PromptAssets(rules_fragment_path=asset_system_prompts_dir() / "orchestration.md"),
+    )
+    assert ("LAUNCH CONFIGURATION ONLY (--no-source-changes)" in prompt) is no_source_changes
+    assert ("This overrides the **Config vs" in prompt) is no_source_changes

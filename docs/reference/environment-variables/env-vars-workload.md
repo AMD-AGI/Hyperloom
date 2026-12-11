@@ -1,31 +1,28 @@
 ---
 myst:
     html_meta:
-        "description": "Workload parameter environment variables for Hyperloom: model shape, budget goals, GPU power settings, cluster topology, PD disaggregation, and phase toggles."
+        "description": "Workload parameter environment variables for Hyperloom: model shape, budget goals, GPU power settings, and phase toggles."
         "keywords": "Hyperloom, environment variables, workload, ISL, OSL, CONC, TP, EP, GPU power, phase toggles, quantization"
 ---
 # Hyperloom Workload configuration
 
-Set with CLI flags. `ISL` / `OSL` / `CONC` / `TP` / `EP` resolve on a ladder,
-and the ladder differs by branch. A fresh launch takes an explicit flag, then
-the environment (where an `--extra-env NAME=VALUE` pin lands), then the
-default. A resume takes an explicit flag, then the pins in effect for this
-resume — its own `--extra-env`, or the launch's persisted pins when it passes
-none — then the session's recorded value, then the shell environment, then the
-default — so a value left over in the shell cannot displace the shape the
-session was measured at. `PRECISION` is not on that ladder: on both branches it
-is `--precision`, then `$PRECISION`, then the session's recorded value, then
-the checkpoint's own dtype, then the default, so on a resume a `$PRECISION`
-left in the shell still outranks the recorded value. The GPU type is the
+Set with CLI flags. On a fresh launch `ISL` / `OSL` / `CONC` / `TP` / `EP`
+take an explicit flag, then the environment (where an `--extra-env NAME=VALUE`
+pin lands), then the default; `PRECISION` takes `--precision`, then
+`$PRECISION`, then the checkpoint's own dtype, then the default. A resume runs
+the workload the session recorded (`TP`, `EP`, `CONC`, `ISL`, `OSL`,
+`MAX_MODEL_LEN`, `PRECISION`) and does not read the shell for it: a flag or an
+`--extra-env` pin on the resume that names another value is refused with
+exit 2, naming the recorded and the passed value. The GPU type is the
 label of the card the session reads when the card names its model; otherwise
-`--gpu-type`, then `TARGET_GPU_TYPE`, then `GPU_TYPE`, name it (see
+`--gpu-type`, then `GPU_TYPE`, name it (see
 [GPU card](env-vars-gpu-card.md)).
 
 - **Model / workload shape:** `--model`, `--model-class`, `--framework`,
   `--framework-version`, `--precision`, `--tp`, `--ep`, `--isl`, `--osl`,
   `--conc`, `--max-model-len`, `--profile-osl`.
 - **Goal / budget:** `--target-gain`, `--target-roofline`, `--max-hours`,
-  `--target-tput`, `--compare-against-gpu`. The roofline target composes with
+  `--target-tput`. The roofline target composes with
   the others: whichever is met first ends the run.
   `--max-latency-ms` is a constraint on KEEP rather than a target, and applies
   to scriptable frameworks (`xdit`, `custom`) only; the CLI refuses it for a
@@ -58,19 +55,10 @@ label of the card the session reads when the card names its model; otherwise
   enabled, a session whose visible-device mask leaves any of the node's GPUs
   out is refused; `--allow-shared-npm-node` (on every launch and resume)
   measures anyway and records the cards left out.
-- **Cluster topology & multi-node backend:** `--nodes`, `--gpus-per-node`,
-  `--gpu-type`, `--mn-backend` (`rayjob` / `infera` / `atomesh` / `sglangrouter`), `--server-args` (rayjob).
-  Per-pod sizing, the pod image and pod-side env are the provisioning
-  platform's inputs, not `optimize` flags — the cluster already exists by the
-  time the optimizer runs.
-- **PD disaggregation (infera):** `--pd-mode disaggregated`,
-  `--pd-prefill-nodes` / `--pd-prefill-tp` / `--pd-prefill-ep` /
-  `--pd-prefill-extra-args`, `--pd-decode-nodes` / `--pd-decode-tp` /
-  `--pd-decode-ep` / `--pd-decode-extra-args`, `--pd-transfer-backend`,
-  `--pd-ib-device`.
+- **GPU topology:** `--gpus-per-node`, `--gpu-type`, `--server-args`.
 - **Phase toggles:** `--enable-roofline` / `--no-enable-roofline`,
-  `--enable-conc-sweep` / `--no-enable-conc-sweep`, `--conc-sweep-concs`,
-  `--no-framework-agent`, `--no-framework-local-explore`, `--no-kernel`.
+  `--no-framework-agent`, `--no-framework-local-explore`, `--no-kernel`,
+  `--no-source-changes`.
 - **Agent models:** `--claude-model`, `--codex-model`.
 - **Session / resume:** `--resume-from`, `--force-resume`, `--reset-state`,
   `--extend-hours`.
@@ -87,6 +75,12 @@ label of the card the session reads when the card names its model; otherwise
   `--resume-from` only to replace the definition, or pass `--reset-state`
   alone to clear it. `--reset-state` discards the whole state: patches it had
   kept stay on the framework tree unrecorded, so put the tree back first.
+
+One variable bounds the shape a launch takes:
+
+| Variable | Default | Description |
+|---|---|---|
+| `HYPERLOOM_PROFILE_MAX_STEPS_CAP` | `128` | Most steps a profile round captures; the profile OSL is lowered until its steady state fits. The warning for an explicit `--profile-osl` that does not fit names it. |
 
 Run `hyperloom optimize --help` for the exhaustive flag list.
 

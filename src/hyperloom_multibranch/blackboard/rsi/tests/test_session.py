@@ -20,6 +20,7 @@ from hyperloom.measure.pins import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
 from hyperloom_multibranch.contracts.blackboard.peers import IntentLayer
 from hyperloom_multibranch.contracts.blackboard.records import Learning, LearningRecord, BlackboardSnapshot
 from hyperloom_multibranch.contracts.blackboard.vocab import LearningKind
+from hyperloom_multibranch.blackboard.codec import encode
 from hyperloom_multibranch.blackboard.knowledge import experience, learnings
 from hyperloom_multibranch.blackboard.knowledge.breakdown import CloseOutcome, build_breakdown
 from hyperloom_multibranch.blackboard.knowledge.tests.kb_service import TOKEN, experience_service
@@ -64,7 +65,6 @@ from hyperloom_multibranch.blackboard.rsi.session import (
     DISABLED,
     EXPERIENCE_RECEIPT,
     FAILED,
-    FRONTIER_LOG,
     LEARNING_RECEIPT,
     MULTIBRANCH_RECEIPT,
     NO_CASE,
@@ -449,13 +449,8 @@ def test_close_writes_the_registered_cases_beside_the_archive(
     done = close_knowledge(_registered(snapshot, blobs, "p1"), METRIC, targets=targets)
     without = close_knowledge(snapshot, METRIC, targets=targets)
 
-    assert (done.regression_cases.status, done.regression_cases.counts) == (WRITTEN, {"written": 1, "skipped": 0})
+    assert done.regression_cases == CloseStep(WRITTEN, "", {"written": 1, "skipped": 0})
     assert len(CasePool.beside(TreeArchive(tmp_path / "archive")).entries()) == 1
-    assert done.document()["regression_cases"] == {
-        "status": WRITTEN,
-        "reason": "",
-        "counts": {"written": 1, "skipped": 0},
-    }
     assert without.regression_cases.reason == NO_CASE
 
 
@@ -575,7 +570,9 @@ def test_the_breakdown_records_the_knowledge_steps_only_when_given(snapshot: Bla
     counts = {"created": 2, "skipped": 0, "errors": 0}
     done = KnowledgeClose(CloseStep(WRITTEN, counts=counts), CloseStep(DISABLED, NO_KB), CloseStep(ARCHIVED))
 
-    close = build_breakdown(snapshot, CloseOutcome(knowledge=done.document()))["close"]
+    stepped = {name: encode(step) for name, step in done.steps().items()}
+
+    close = build_breakdown(snapshot, CloseOutcome(knowledge=stepped))["close"]
 
     assert close["knowledge"] == {
         "experiences": {"status": WRITTEN, "reason": "", "counts": counts},
@@ -595,22 +592,20 @@ def test_the_breakdown_records_the_knowledge_steps_only_when_given(snapshot: Bla
     assert "knowledge" not in build_breakdown(snapshot)["close"]
 
 
-async def test_frontier_scoring_sizes_its_windows_to_the_budget_reads_the_archive_and_logs(
+async def test_frontier_scoring_sizes_its_windows_to_the_budget_and_reads_the_archive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     blackboard = await scripted_session(tmp_path / "blackboard", FakeClock())
     TreeArchive(tmp_path / "archive").put(PAST)
     monkeypatch.setenv(ARCHIVE_ENV, str(tmp_path / "archive"))
-    path = tmp_path / "reports" / FRONTIER_LOG
     history = session.archived_history()
     policy = FrontierPolicy.for_budget(METRIC, BUDGET)
 
-    scoring = FrontierScoring(blackboard, policy, history, log=path)
+    scoring = FrontierScoring(blackboard, policy, history)
     await scoring.progress()
 
     assert scoring.policy == policy
     assert [item.session_id for item in scoring.history] == ["past"]
-    assert len(path.read_text(encoding="utf-8").splitlines()) == 1
 
 
 @pytest.mark.usefixtures("unconfigured")
@@ -627,19 +622,6 @@ def test_a_write_only_session_reads_no_history_menu_lesson_or_playbook_and_close
     assert LessonPool.from_env() is None and PlaybookPool.from_env() is None
     assert done.lessons.status == WRITTEN
     assert LessonPool.beside(TreeArchive(tmp_path / "archive")).lessons()
-
-
-@pytest.mark.usefixtures("unconfigured")
-async def test_without_a_budget_or_an_archive_the_defaults_stand(tmp_path: Path) -> None:
-    blackboard = await scripted_session(tmp_path / "blackboard", FakeClock())
-    chosen = dataclasses.replace(FrontierPolicy(METRIC), window_seconds=3600.0)
-
-    plain = FrontierScoring(blackboard, FrontierPolicy(METRIC))
-    given = FrontierScoring(blackboard, FrontierPolicy(METRIC), (PAST,))
-
-    assert (plain.policy, plain.history, plain.log) == (FrontierPolicy(METRIC), (), None)
-    assert given.history == (PAST,)
-    assert FrontierScoring(blackboard, chosen).policy == chosen
 
 
 def test_the_judge_reads_the_stall_odds_of_the_archive_and_of_the_session_itself(

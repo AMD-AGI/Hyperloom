@@ -167,7 +167,7 @@ def test_a_session_plays_the_champion_or_in_a_challenger_session_the_oldest_play
     assert pool.on_trial() == (LONGER, later)
     trial = session_playbook(pool, challenger=True)
     assert (trial.playbook, trial.champion, trial.challenger) == (LONGER, H0, True)
-    assert trial.render().startswith("Scheduling playbook longer-probation, on trial")
+    assert PlaybookPlay(trial).render().startswith("Scheduling playbook longer-probation, on trial")
 
     pool.crown(Crowned(LONGER.label, 30.0, "won 3 of 3 sessions"))
     pool.retire(Retired(later.label, 31.0, "behind the champion"))

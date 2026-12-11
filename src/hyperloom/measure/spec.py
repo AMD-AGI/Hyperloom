@@ -29,11 +29,13 @@ from hyperloom.common.benchmark_config import BenchmarkPoint, BenchmarkPointErro
 from hyperloom.common.launch_credentials import credentials_in_the_clear
 from hyperloom.contracts.measurement import Purpose
 from hyperloom.measure.checkpoint import CheckpointPlan
+from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.jit.native.needs import (
     BUILT_ROOT_KINDS,
     EXECUTABLE_ROOT,
     PACKAGE_ROOT,
     RUNTIME_ROOT,
+    TREE_ROOT,
     BuildRef,
 )
 from hyperloom.measure.long_context.plan import LongContextPlan
@@ -65,8 +67,6 @@ _RUNTIME = "runtime"
 _BUILDS = "builds"
 _MANIFEST_SHA256 = "manifest_sha256"
 _ACCURACY = "accuracy"
-#: The short-prompt check a sheet written before it was removed may carry; read and left out.
-_FORMER_SHORT_PROMPTS = "short_prompts"
 _LONG_CONTEXT = "long_context"
 _CHECKPOINT = "checkpoint"
 _BOOT_BUDGET = "boot_budget_sec"
@@ -85,7 +85,7 @@ _TOO_DEEP = f"spec.config.yaml: nests more than {_MAX_YAML_DEPTH} levels deep"
 #: ``NCCL_MIN_NCHANNELS`` changes how every RCCL collective is split, so a sandbox without the Pod's value measures
 #: under other conditions than the local run. The interface-selection variables (``NCCL_SOCKET_IFNAME``,
 #: ``NCCL_IB_HCA``, ``NCCL_IB_GID_INDEX``, ``GLOO_SOCKET_IFNAME``) are not listed: on one node they do not touch the
-#: data path, and a sheet without them would delete them where a multi-node job needs them.
+#: data path, and omitting them from this allow-list keeps a sheet from clearing host-chosen interface selection.
 PLATFORM_ENV_NAMES = (
     "HSA_ENABLE_SDMA",
     "NCCL_CHECKS_DISABLE",
@@ -168,22 +168,22 @@ def _card(value: Any, path: str) -> GpuCard | None:
 
 @dataclass(frozen=True)
 class Hardware:
-    """The cards a test needs: ``gpu_type`` is the session's label, ``card`` what its cards reported."""
+    """The cards a test needs: ``gpu_type`` is the session's label, ``card`` what its cards reported and ``declared``
+    what the session says they run at."""
 
     gpu_type: str
     gpu_count: int
     card: GpuCard | None
+    declared: DeclaredHardware = DeclaredHardware()
 
     @classmethod
     def parse(cls, value: Any, path: str) -> "Hardware":
         r = Reader(value, path)
-        for key in ("power_cap_w", "partition_mode"):
-            if r.optional(key) is not None:
-                raise DocumentError(f"{path}.{key}: must be null; no runner checks it")
         hardware = cls(
             gpu_type=r.text("gpu_type") or "",
             gpu_count=r.integer("gpu_count", minimum=1) or 1,
             card=_card(r.optional(_CARD), r.at(_CARD)),
+            declared=DeclaredHardware.read(r),
         )
         r.done()
         return hardware
@@ -192,8 +192,7 @@ class Hardware:
         return {
             "gpu_type": self.gpu_type,
             "gpu_count": self.gpu_count,
-            "power_cap_w": None,
-            "partition_mode": None,
+            **self.declared.to_document(),
             _CARD: None if self.card is None else asdict(self.card),
         }
 
@@ -356,7 +355,7 @@ class EnvRoot:
         dist.done()
         root = cls(
             id=r.text("id", pattern=_ID_RE) or "",
-            kind=r.choice(_KIND, (PACKAGE_ROOT, RUNTIME_ROOT, EXECUTABLE_ROOT)) or "",
+            kind=r.choice(_KIND, (PACKAGE_ROOT, RUNTIME_ROOT, EXECUTABLE_ROOT, TREE_ROOT)) or "",
             import_name=r.text("import_name") or "",
             dist_name=dist_name,
             dist_version=dist_version,
@@ -506,7 +505,6 @@ class Procedure:
             checkpoint=_checkpoint(r.optional(_CHECKPOINT), r.at(_CHECKPOINT)),
             boot_budget_sec=r.number(_BOOT_BUDGET, minimum=1, optional=True),
         )
-        r.optional(_FORMER_SHORT_PROMPTS)
         r.done()
         return procedure
 
@@ -709,7 +707,7 @@ def _load_yaml(text: str) -> Any:
         import yaml
     except ModuleNotFoundError as exc:
         raise DocumentError(
-            "the spec fingerprint needs PyYAML: install hyperloom[runtime] or hyperloom[runner]"
+            "the spec fingerprint needs PyYAML: install hyperloom-inference_optimizer[forge] or [runner]"
         ) from exc
     try:
         value = yaml.safe_load(text)

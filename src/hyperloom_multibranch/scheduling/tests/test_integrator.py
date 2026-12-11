@@ -88,6 +88,12 @@ from hyperloom_multibranch.scheduling.integrator import (
 from hyperloom_multibranch.contracts.llm import STOPPED_AT_MAX_TOKENS, CompletionFailed, CompletionReply
 from hyperloom_multibranch.rulegate import agentx
 from hyperloom_multibranch.rulegate.inferencex import BASELINE_TESTS
+from hyperloom_multibranch.rulegate.power import (
+    GPU_POWER_BUDGET_EXCEEDED,
+    GPU_POWER_MAX_W,
+    GPU_POWER_TOTAL_W,
+    PowerBudget,
+)
 from hyperloom_multibranch.scheduling.requests import SessionChecks, SessionTests, integration_test_request
 from hyperloom_multibranch.scheduling.settings import InferenceXShape, KernelOptimizer, Workload
 from hyperloom_multibranch.scheduling.tests.peer_fakes import (
@@ -359,7 +365,7 @@ async def test_a_champion_that_improves_on_the_root_is_where_explore_opens(bench
     record = await bench.handle(Role.OBSERVER).record(request_id)
     assert (record.conclusion, record.commit_id) == (Conclusion.MERGED, head)
     assert record.judgement is not None and record.judgement.gain_pct == pytest.approx(3.0)
-    lineage = await bench.handle(Role.OBSERVER).lineage()
+    lineage = (await bench.handle(Role.OBSERVER).snapshot()).lineage
     assert lineage.commit(head).recipe_digest == replayed.digest()
     [logged] = bench.logged()
     assert logged["detail"] == {
@@ -505,7 +511,7 @@ async def test_an_improving_merge_is_tested_and_confirmed_from_the_head_then_wri
     assert (record.conclusion, record.commit_id) == (Conclusion.MERGED, head)
     assert record.judgement is not None and record.judgement.gain_pct == pytest.approx(3.0)
     assert (report.gain_pct, report.threshold_pct) == (record.judgement.gain_pct, record.judgement.threshold_pct)
-    lineage = await bench.handle(Role.OBSERVER).lineage()
+    lineage = (await bench.handle(Role.OBSERVER).snapshot()).lineage
     assert lineage.commit(head).recipe_digest == merged.digest()
     [logged] = bench.logged()
     assert (logged["kind"], logged["branch"]) == (DecisionKind.MERGE.value, INTEGRATION_BRANCH)
@@ -690,7 +696,10 @@ AGENTX_PARENT = {
 
 def test_an_agentx_foundation_fix_whose_p50_falls_with_its_guards_intact_may_be_merged() -> None:
     judged = agentx.compare(
-        {**AGENTX_PARENT, GRADED_INTVTY_P50: 50.0}, AGENTX_PARENT, "r1", agentx.AgentXObjective.P50_INTERACTIVITY
+        {**AGENTX_PARENT, GRADED_INTVTY_P50: 50.0},
+        agentx.Against(AGENTX_PARENT),
+        "r1",
+        agentx.AgentXObjective.P50_INTERACTIVITY,
     )
 
     assert judged.verdict is Verdict.REGRESSED and judged.accuracy is AccuracyVerdict.PASSED
@@ -699,12 +708,29 @@ def test_an_agentx_foundation_fix_whose_p50_falls_with_its_guards_intact_may_be_
 
 def test_an_agentx_foundation_fix_that_breaks_a_guard_is_not_stackable() -> None:
     judged = agentx.compare(
-        {**AGENTX_PARENT, TOTAL_TOKEN_THROUGHPUT: 2500.0}, AGENTX_PARENT, "r1", agentx.AgentXObjective.P50_INTERACTIVITY
+        {**AGENTX_PARENT, TOTAL_TOKEN_THROUGHPUT: 2500.0},
+        agentx.Against(AGENTX_PARENT),
+        "r1",
+        agentx.AgentXObjective.P50_INTERACTIVITY,
     )
 
     assert judged.verdict is Verdict.REGRESSED and judged.accuracy is AccuracyVerdict.PASSED
     reason = not_stackable_reason(judged, foundation_fix=True)
     assert reason == "a foundation fix, regressed on the integration head, refused by total_regressed"
+
+
+def test_an_agentx_foundation_fix_that_breaks_the_power_budget_is_not_stackable() -> None:
+    drawn = {GPU_POWER_TOTAL_W: 3350.0, GPU_POWER_MAX_W: 850.0}
+    judged = agentx.compare(
+        {**AGENTX_PARENT, GRADED_INTVTY_P50: 50.0, **drawn},
+        agentx.Against(AGENTX_PARENT, budget=PowerBudget(per_gpu_w=800.0)),
+        "r1",
+        agentx.AgentXObjective.P50_INTERACTIVITY,
+    )
+
+    assert judged.verdict is Verdict.REGRESSED and judged.accuracy is AccuracyVerdict.PASSED
+    reason = not_stackable_reason(judged, foundation_fix=True)
+    assert reason == f"a foundation fix, regressed on the integration head, refused by {GPU_POWER_BUDGET_EXCEEDED}"
 
 
 async def test_a_merge_measuring_no_throughput_stays_pending_and_merging_goes_on(
@@ -787,7 +813,7 @@ async def test_a_merge_carries_the_commits_its_candidate_builds_on_that_were_nev
         c1: carrying.merged_commit,
         c2: carrying.merged_commit,
     }
-    assert (await observer.lineage()).commit(str(carrying.merged_commit)).merged_from == (c1, c2)
+    assert (await observer.snapshot()).lineage.commit(str(carrying.merged_commit)).merged_from == (c1, c2)
     assert await _one(bench) is None
 
 

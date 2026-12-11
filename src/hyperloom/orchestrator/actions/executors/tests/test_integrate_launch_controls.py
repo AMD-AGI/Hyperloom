@@ -13,14 +13,15 @@ import pytest
 import yaml
 
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_bench as integrate_bench
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import (
+from hyperloom.rounds.grid.grid_runner import (
     GridRecipe,
     GridVariant,
     VariantResult,
-    _build_variant_yaml,
+    build_variant_yaml,
 )
-from hyperloom.orchestrator.actions.executors.workload._launch_evidence import RequestedLaunch, build_launch_evidence
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import LaunchLayer
+from hyperloom.rounds.shipped_configs import shipped_config
+from hyperloom.rounds.workload.launch_evidence import RequestedLaunch, build_launch_evidence
+from hyperloom.rounds.workload.workload_envs import LaunchLayer
 from hyperloom.orchestrator.actions.executors.integrate._integrate_results import _PatchBench
 from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
 from hyperloom.orchestrator.loop._integrate_promotion import _integrate_keep_variant
@@ -32,7 +33,7 @@ from hyperloom.orchestrator.tests._helpers import integrate_extra
 
 
 _INHERITED_ARGS = "--tensor-parallel-size 8"
-_BASELINE_VLLM = Path(__file__).parents[4] / "inference_optimizer" / "assets" / "configs" / "baseline_vllm.yaml"
+_BASELINE_VLLM = shipped_config("baseline", "vllm")
 
 
 def _baseline_config(tmp_path: Path) -> Path:
@@ -45,7 +46,7 @@ def _baseline_config(tmp_path: Path) -> Path:
 
 
 def _launched_args(recipe: GridRecipe, variant: GridVariant, slot: Path) -> tuple[Path, str]:
-    path = _build_variant_yaml(recipe, variant, output_subdir=slot)
+    path = build_variant_yaml(recipe, variant, output_subdir=slot)
     return path, yaml.safe_load(path.read_text(encoding="utf-8"))["benchmark"]["envs"].get("EXTRA_VLLM_ARGS", "")
 
 

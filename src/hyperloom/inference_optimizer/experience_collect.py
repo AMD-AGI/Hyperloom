@@ -17,18 +17,15 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from hyperloom.inference_optimizer.experience_kb_service import (
-    MAPPING,
-    REQUEST_TIMEOUT_SECONDS,
-    auto_push,
-    check_auto_push,
-    spool_root,
-)
+from hyperloom.experience_kb_service import REQUEST_TIMEOUT_SECONDS, spool_root
 from hyperloom_kb import ConfigurationError, RemoteClientError, experience_kb_from_env
 from hyperloom_kb.collect import MappingError, SourceDocumentError, collect, load_mapping
 
 log = logging.getLogger(__name__)
 
+# The packaged mapping a session's Experiences are collected through; its declaration is the schema the workspace
+# service writes and reads.
+MAPPING = "hyperloom-sbd-v6"
 URL_ENV = "HYPERLOOM_KB_URL"
 RECEIPT = Path("reports") / "experience_collect.json"
 
@@ -45,8 +42,6 @@ def validate_config() -> None:
         return
     load_mapping(MAPPING)
     experience_kb_from_env(spool_root=spool_root(), timeout_seconds=REQUEST_TIMEOUT_SECONDS)
-    # Surfaces an unusable auto-push setting at launch rather than three hours later; it never stops the run.
-    check_auto_push()
 
 
 def collect_session(session_dir: Path, breakdown: Mapping[str, Any]) -> None:
@@ -65,7 +60,6 @@ def collect_session(session_dir: Path, breakdown: Mapping[str, Any]) -> None:
         )
         return
     log.info("Experience collection for %s: %s", session_dir, report.to_dict()["counts"])
-    auto_push()
 
 
 __all__ = ["RECEIPT", "URL_ENV", "collect_session", "enabled", "validate_config"]

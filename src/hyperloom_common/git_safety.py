@@ -23,6 +23,9 @@ A repository nested in the tree is another config, which no pin here reaches: gi
 running git in it. So a ``diff`` or ``status`` passes ``--ignore-submodules=dirty`` (a ``.gitmodules`` in the tree
 outranks the pin), and an ``add`` names only untracked paths, since ``add`` checks every nested repository the index
 already tracks and no option turns that off; ``app_git_diff`` does both.
+
+``checkout_git`` runs git the same way in a checkout an operator named, whose repository is believed as it stands,
+and ``scratch_git`` in a directory that is no repository. Both raise ``GitUnavailable`` when git gave no answer.
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ import os
 import stat
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 from hyperloom_common.fs_utils import read_text_nofollow
@@ -45,7 +49,10 @@ from hyperloom_common.shared_storage import (
 )
 
 
+_GIT = "git"
 _GITFILE = ".git"
+_GITDIR_POINTER = "gitdir:"
+_COMMONDIR = "commondir"
 _DEFAULT_TIMEOUT_SEC = 120.0
 #: Options that keep git from starting a program a repository's config names: command-line scope outranks every
 #: config file, and git hands these on to the git it runs in a submodule.
@@ -98,6 +105,13 @@ NO_PROGRAMS = (
 )
 #: The environment that allows git no transport, so a fetch (a promisor remote's lazy one too) starts nothing.
 NO_TRANSPORT = MappingProxyType({"GIT_ALLOW_PROTOCOL": ""})
+#: The operator's excludes file kept out: command-line scope outranks every config file, and the excludes file
+#: defaults to ``$XDG_CONFIG_HOME/git/ignore`` even when no global config is read. The attributes file and the hooks
+#: are pinned by :data:`NO_PROGRAMS`.
+NO_EXCLUDES_FILE = ("-c", f"core.excludesFile={os.devnull}")
+#: No object is fetched behind a command's back: a config can make a repository a partial clone whose promisor
+#: remote's transport (an ssh command, a local ``uploadpack`` program) runs when an object is missing.
+NO_LAZY_FETCH = {"GIT_NO_LAZY_FETCH": "1"}
 # A driver has a free-form name that any in-tree .gitattributes can apply to any path, and a hook defined in config
 # (git 2.54 on) a free-form name that core.hooksPath does not reach, so no fixed pin covers either: each such key the
 # repository's config defines is blanked by name. Git runs no filter whose program is empty; for an empty diff, merge
@@ -108,6 +122,26 @@ _DRIVER_PROGRAMS = (
 )
 _NO_SUCH_KEY = 1  # git config's exit status when no key matches
 _ADD_BATCH = 256  # paths per add: at PATH_MAX each, 1 MiB, inside the kernel's 2 MiB for arguments
+
+
+def git_argv(*args: str) -> list[str]:
+    """The command line of ``git <args>``."""
+    return ["git", *NO_EXCLUDES_FILE, *NO_PROGRAMS, *args]
+
+
+def git_env(**pinned: str) -> dict[str, str]:
+    """The environment of a git command: the process's without any ``GIT_*``, allowing no transport, then ``pinned``."""
+    inherited = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
+    return {
+        **inherited,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_ATTR_NOSYSTEM": "1",
+        "LC_ALL": "C",
+        **NO_LAZY_FETCH,
+        **NO_TRANSPORT,
+        **pinned,
+    }
 
 
 #: What the next account of the group writes when it commits in a repository another account made: the objects and
@@ -121,7 +155,7 @@ _CONFIG = "config"
 _PROGRAM_STATE = ("hooks", "info")
 #: Names git reads from a git directory that the app's repositories never hold there: a ``commondir`` would hand git
 #: another repository's config, and a ``config.worktree`` another config.
-_NEVER_IN_COMMON = ("commondir", "config.worktree")
+_NEVER_IN_COMMON = (_COMMONDIR, "config.worktree")
 _OPEN_TO_OTHERS = stat.S_IWGRP | stat.S_IWOTH
 _DIR_NOFOLLOW = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
@@ -343,7 +377,7 @@ def _names_its_repository(admin: Path, common: Path) -> None:
     """Refuse the admin directory ``admin`` unless its ``commondir`` names ``common``: git takes the config and the
     objects from ``GIT_COMMON_DIR``, but its ref store still follows the file, which the group writes in a shared
     repository."""
-    named = read_text_nofollow(admin / "commondir").strip()
+    named = read_text_nofollow(admin / _COMMONDIR).strip()
     if os.path.realpath(admin / named) != os.path.realpath(common):
         raise OSError(errno.EPERM, f"the admin dir's commondir names another repository than {common}", str(admin))
 
@@ -357,6 +391,24 @@ def _app_owned_dir(path: Path, group: int | None = None) -> None:
     info = path.lstat()
     if not stat.S_ISDIR(info.st_mode) or not _app_owned(info, group):
         raise OSError(errno.EPERM, "not a directory owned by the app", str(path))
+
+
+def _named_git_dir(gitfile: Path, pointer: str) -> Path:
+    """The git directory ``pointer``, the text of ``gitfile``, names, with every link on the way resolved.
+
+    Raises:
+        OSError: ``pointer`` is no gitdir pointer.
+    """
+    first = pointer.strip()
+    if not first.startswith(_GITDIR_POINTER):
+        raise OSError(errno.EINVAL, "not a gitdir pointer", str(gitfile))
+    named = Path(first.removeprefix(_GITDIR_POINTER).strip())
+    return Path(os.path.realpath(named if named.is_absolute() else gitfile.parent / named))
+
+
+def _environment_without_git() -> dict[str, str]:
+    """This process's environment without the variables that point git at a repository or configure it."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
 
 def trusted_admin_dir(worktree: Path, common: Path | None = None) -> Path:
@@ -381,13 +433,9 @@ def trusted_admin_dir(worktree: Path, common: Path | None = None) -> Path:
             points back at this gitfile, or of ``common`` when given.
     """
     gitfile = worktree / _GITFILE
-    first = read_text_nofollow(gitfile).strip()
-    if not first.startswith("gitdir:"):
-        raise OSError(errno.EINVAL, "not a gitdir pointer", str(gitfile))
-    named = Path(first.removeprefix("gitdir:").strip())
     # Resolved once, here, and only the resolved path is checked and handed to git: a symlink on the way (one the
     # worktree's writer owns) could be pointed elsewhere between this check and each git run that resolves it again.
-    admin = Path(os.path.realpath(named if named.is_absolute() else worktree / named))
+    admin = _named_git_dir(gitfile, read_text_nofollow(gitfile))
     if admin.is_relative_to(os.path.realpath(worktree)):
         raise OSError(errno.EPERM, "the admin dir lies in the worktree, which its writer writes", str(admin))
     group = None if common is None else shared_group(common)
@@ -417,8 +465,8 @@ def recorded_admin_dir(repo: Path, worktree: Path, *, timeout: float = _DEFAULT_
         subprocess.SubprocessError: git did not answer within ``timeout``.
     """
     done = subprocess.run(
-        ["git", *NO_PROGRAMS, "-C", str(repo), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-        env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+        [_GIT, *NO_PROGRAMS, "-C", str(repo), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        env=_environment_without_git(),
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -524,7 +572,43 @@ def app_git(
     common = admin.parent.parent
     group = check_shared_repository(common)
     _names_its_repository(admin, common)
-    env = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, **(env or {})}
+    pinned = _pinned(worktree, admin, common, env)
+    return pinned.run(args, timeout, umask=-1 if group is None else SHARED_CHILD_UMASK)
+
+
+@dataclass(frozen=True)
+class _PinnedGit:
+    """Git held to one work tree and one git directory: its command line up to the subcommand, and its environment."""
+
+    worktree: Path
+    git: tuple[str, ...]
+    env: Mapping[str, str]
+
+    def run(
+        self, args: Sequence[str], timeout: float, *, umask: int, stdin: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        """``git <args>`` with every driver program the config defines blanked, under ``umask`` (-1: this process's),
+        reading ``stdin`` when the command takes its input there."""
+        blanked = blank_driver_programs(list(self.git), self.worktree, dict(self.env), timeout)
+        # Decoded as file names are, so a path git prints goes back to git unchanged.
+        return subprocess.run(
+            [*self.git, *blanked, *args],
+            cwd=self.worktree,
+            env=self.env,
+            umask=umask,
+            input=stdin,
+            capture_output=True,
+            encoding="utf-8",
+            errors="surrogateescape",
+            timeout=timeout,
+            check=False,
+        )
+
+
+def _pinned(worktree: Path, git_dir: Path, common: Path, env: Mapping[str, str] | None) -> _PinnedGit:
+    """Git for ``worktree`` against ``git_dir`` of the repository ``common``, with the pins of this module: no system
+    or global config, no transport, ``NO_PROGRAMS``, and ``env`` under the variables that keep this so."""
+    env = {**_environment_without_git(), **(env or {})}
     env.update(
         GIT_CONFIG_NOSYSTEM="1",
         GIT_CONFIG_GLOBAL="/dev/null",
@@ -533,31 +617,118 @@ def app_git(
         GIT_COMMON_DIR=str(common),
         **NO_TRANSPORT,
     )
-    git = [
-        "git",
+    git = (
+        _GIT,
         "--git-dir",
-        str(admin),
+        str(git_dir),
         "--work-tree",
         str(worktree),
         "-c",
         f"safe.directory={worktree}",
         "-c",
-        f"safe.directory={admin}",
+        f"safe.directory={git_dir}",
         *NO_PROGRAMS,
-    ]
-    argv = [*git, *blank_driver_programs(git, worktree, env, timeout), *args]
-    # Decoded as file names are, so a path git prints goes back to git unchanged.
-    return subprocess.run(
-        argv,
-        cwd=worktree,
-        env=env,
-        umask=-1 if group is None else SHARED_CHILD_UMASK,
-        capture_output=True,
-        encoding="utf-8",
-        errors="surrogateescape",
-        timeout=timeout,
-        check=False,
     )
+    return _PinnedGit(worktree, git, env)
+
+
+#: What starting a program raises when there is none to start or it may not be started, and what a late one raises.
+_NO_ANSWER = (FileNotFoundError, PermissionError, NotADirectoryError, subprocess.TimeoutExpired)
+
+
+class GitUnavailable(OSError):
+    """Git gave no answer: it could not be started, or did not finish in time. An exit status, zero or not, is an
+    answer and is returned instead."""
+
+    @classmethod
+    def after(cls, failure: OSError | subprocess.TimeoutExpired, where: Path) -> GitUnavailable:
+        if isinstance(failure, subprocess.TimeoutExpired):
+            return cls(errno.ETIMEDOUT, f"git timed out after {failure.timeout:g} s", str(where))
+        return cls(failure.errno, f"git could not be started: {failure.strerror}", str(where))
+
+
+def _checkout_git_dirs(top: Path) -> tuple[Path, Path]:
+    """The git directory the checkout ``top`` holds as ``.git`` or names in it, and its repository's own (the one a
+    linked worktree's ``commondir`` names).
+
+    Raises:
+        OSError: ``top`` has no ``.git``, or its ``.git`` is a file naming no git directory that is there.
+    """
+    entry = top / _GITFILE
+    if entry.is_dir():
+        git_dir = Path(os.path.realpath(entry))
+    else:
+        git_dir = _named_git_dir(entry, os.fsdecode(entry.read_bytes()))
+        if not git_dir.is_dir():
+            raise OSError(errno.ENOENT, "the git directory this checkout names is not there", str(git_dir))
+    try:
+        common = os.fsdecode((git_dir / _COMMONDIR).read_bytes()).strip()
+    except FileNotFoundError:
+        return git_dir, git_dir
+    return git_dir, Path(os.path.realpath(git_dir / common))
+
+
+def checkout_git(
+    top: Path,
+    *args: str,
+    timeout: float = _DEFAULT_TIMEOUT_SEC,
+    env: Mapping[str, str] | None = None,
+    stdin: str | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run ``git <args>`` in the checkout ``top``, a tree an operator named, against the git directory its ``.git`` is
+    or names.
+
+    The repository is believed as plain git believes it: whoever owns it (``safe.directory`` names the tree and its
+    git directory), under this process's umask. What it configures is not: git runs as :func:`app_git` runs it, so no
+    hook, filter, signing program, pager or transport starts, and neither the system's nor the account's config is
+    read. A repository nested in the tree is the caller's to keep out (see the module docstring). ``env`` adds
+    variables of the caller's (an index file, an identity) under the ones that keep this so; ``stdin`` is what a
+    command that reads its input there is given.
+
+    Returns for every exit status: whether ``top`` holds what the command asked about is the caller's question.
+
+    Raises:
+        GitUnavailable: Git could not be started, or did not answer within ``timeout``.
+        OSError: ``top`` is no checkout, or its config cannot be neutralized (nothing was run).
+    """
+    pinned = _pinned(top, *_checkout_git_dirs(top), env)
+    try:
+        return pinned.run(args, timeout, umask=-1, stdin=stdin)
+    except _NO_ANSWER as failure:
+        raise GitUnavailable.after(failure, top) from failure
+
+
+def scratch_git(directory: Path, *args: str, timeout: float = _DEFAULT_TIMEOUT_SEC) -> subprocess.CompletedProcess[str]:
+    """Run ``git <args>`` in ``directory``, which holds no ``.git``, as outside any repository: git looks for none
+    above it and reads no config file, so a command has the one behaviour git gives it there, whatever encloses the
+    directory and whoever runs it. Output is decoded as file names are and messages are untranslated.
+
+    Raises:
+        GitUnavailable: Git could not be started, or did not answer within ``timeout``.
+    """
+    env = _environment_without_git()
+    env.update(
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_CONFIG_GLOBAL="/dev/null",
+        GIT_ATTR_NOSYSTEM="1",
+        GIT_TERMINAL_PROMPT="0",
+        GIT_CEILING_DIRECTORIES=os.path.dirname(os.path.realpath(directory)),
+        LC_ALL="C",
+    )
+    try:
+        return subprocess.run(
+            [_GIT, "--no-pager", *args],
+            cwd=directory,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            encoding="utf-8",
+            errors="surrogateescape",
+            timeout=timeout,
+            check=False,
+        )
+    except _NO_ANSWER as failure:
+        raise GitUnavailable.after(failure, directory) from failure
 
 
 def app_git_diff(
@@ -593,17 +764,24 @@ def app_git_diff(
 
 
 __all__ = [
+    "NO_EXCLUDES_FILE",
+    "NO_LAZY_FETCH",
     "NO_PROGRAMS",
     "NO_TRANSPORT",
+    "GitUnavailable",
     "app_git",
     "app_git_diff",
     "blank_driver_programs",
     "check_session_repository",
     "check_shared_repository",
+    "checkout_git",
+    "git_argv",
     "git_dir_umask",
+    "git_env",
     "recorded_admin_dir",
     "repo_root",
     "safe_directory_args",
+    "scratch_git",
     "share_objects_and_refs",
     "shared_group",
     "trusted_admin_dir",

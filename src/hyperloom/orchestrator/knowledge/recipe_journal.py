@@ -16,7 +16,7 @@ from hyperloom.inference_optimizer.breakdown.recorder import close_out as _close
 from hyperloom.inference_optimizer.breakdown.recorder.framework_event import (
     ARM_CONFIG,
 )
-from hyperloom.inference_optimizer.recipe_snapshot_constants import RecipeIdentity, detect_framework_version
+from hyperloom.recipe_kb.identity import RecipeIdentity, detect_framework_version
 from hyperloom.inference_optimizer.session.optimization_journal import (
     OUTCOME_KEEP,
     OUTCOME_REVERT,
@@ -33,7 +33,7 @@ from hyperloom.orchestrator.lever import LEVER_CONFIG, lever_kind_for_task
 
 from ..collaborator import CoordinatorCollaborator
 from ..state.attempt_ledger import AttemptRow, record_attempt_row
-from .config import KnowledgeStoreMode
+from kernelforge.config import KnowledgeStoreMode
 from ._config_timeline import _NON_ATTEMPT_OUTCOMES, _record_config_attempts
 from ._recipe_attrs import attempt_provenance, recipe_attrs_from_state, session_best_config, workload_kb_tags
 from .recipe_amend import (
@@ -43,7 +43,7 @@ from .recipe_amend import (
     kb_best_config_overrides_for_keep,
     rows_not_superseded,
 )
-from .remote_publish import REMOTE_VALIDATION_ERROR, RemoteRecipeAudit, record_remote_recipe_audit, remote_result_type
+from .remote_publish import REMOTE_VALIDATION_ERROR, remote_result_type
 
 if TYPE_CHECKING:
     from ..loop.coordinator import Coordinator
@@ -772,7 +772,7 @@ class RecipeJournalCollaborator(CoordinatorCollaborator):
                 backend="none",
                 result_type=_close_out.RESULT_DATASET_BLOCKED,
             )
-        from ..knowledge.config import KnowledgeConfig
+        from kernelforge.config import KnowledgeConfig
 
         try:
             config = getattr(knowledge_plane, "config", None) or KnowledgeConfig.from_env()
@@ -804,17 +804,15 @@ class RecipeJournalCollaborator(CoordinatorCollaborator):
         state = self.shared_state
         session_id = str(state.recipe_kb_session_id or state.session_id or self.session_dir.name)
         canonical_id = ""
-        from ..knowledge.remote_recipe import KBStoreError, RemoteRecipeClient, write_final_remote_recipe
+        from hyperloom.recipe_kb.client import RemoteRecipeClient
+        from hyperloom_common.kb_store import KBStoreError
+
+        from ..knowledge.remote_recipe import write_final_remote_recipe
 
         try:
             canonical_id = self.workload_canonical_id()
             written = write_final_remote_recipe(state, canonical_id, session_id, client=RemoteRecipeClient.from_env())
         except (KBStoreError, OSError, ValueError) as exc:
-            record_remote_recipe_audit(
-                self.session_dir,
-                source,
-                RemoteRecipeAudit(status="error", canonical_id=canonical_id, session_id=session_id, error=exc),
-            )
             log.exception("Remote Recipe KB finalize failed (non-fatal)")
             return {
                 **_finalize_error(
@@ -836,18 +834,6 @@ class RecipeJournalCollaborator(CoordinatorCollaborator):
             written.reason,
             canonical_id,
             written.session_id,
-        )
-        record_remote_recipe_audit(
-            self.session_dir,
-            source,
-            RemoteRecipeAudit(
-                status=written.status,
-                canonical_id=canonical_id,
-                session_id=written.session_id,
-                primary_metric=written.primary_metric,
-                primary_value=written.primary_value,
-                reason=written.reason,
-            ),
         )
         return {
             **_finalize_outcome(
@@ -927,11 +913,10 @@ class RecipeJournalCollaborator(CoordinatorCollaborator):
 
     def _kb_hardware_slug(self) -> str:
         """Topology-aware hardware dimension for the recipe ``canonical_id``."""
-        from hyperloom.orchestrator.actions.executors._multi_node_env import resolve_kb_topology
-        from hyperloom.inference_optimizer.recipe_snapshot_constants import kb_hardware_slug
+        from hyperloom.recipe_kb.identity import kb_hardware_slug, resolve_kb_topology
 
         ss = self.shared_state
-        return kb_hardware_slug(ss.gpu_type or "unknown_gpu", resolve_kb_topology())
+        return kb_hardware_slug(ss.gpu_type or "unknown_gpu", resolve_kb_topology(session_ep=ss.ep))
 
     def workload_canonical_id(self) -> str:
         """Return the workload's canonical seven-dimension Recipe identity."""

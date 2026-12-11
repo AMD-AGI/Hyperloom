@@ -18,8 +18,6 @@ subtrees:
   entries:
   - file: install/install.md
     title: Install on Docker or bare metal
-  - file: install/slurm.md
-    title: Install on a Slurm cluster
 
 - caption: Overview
   entries:
@@ -72,16 +70,14 @@ subtrees:
 
 - caption: How to
   entries:
-  - file: how-to/optimize.md
-    title: Run a Hyperloom optimization
+  - file: how-to/run-multibranch.md
+    title: Run a Hyperloom session
   - file: how-to/optimize-custom-workload.md
     title: Optimize your own workload
   - file: how-to/quantization-quark.md
-    title: Enable quantization with AMD Quark
+    title: Quantize a model with AMD Quark before a session
   - file: how-to/hosted-multibranch-new-cluster.md
     title: Run hosted multi-branch on a new cluster
-  - file: how-to/run-multibranch.md
-    title: Run a multi-branch session
   - file: how-to/multibranch-review-gate.md
     title: Review the agent map before the agent branches open
   - file: how-to/framework-from-checkout.md
@@ -109,8 +105,6 @@ subtrees:
         title: Multi-branch RSI archive
       - file: reference/environment-variables/env-vars-prompt-cache-ttl.md
         title: Multi-branch prompt-cache TTL
-      - file: reference/environment-variables/env-vars-primatune.md
-        title: PrimaTune predictor
       - file: reference/environment-variables/env-vars-kernel-backend.md
         title: Kernel-opt backend selection
       - file: reference/environment-variables/env-vars-fusion-lane.md
@@ -121,10 +115,8 @@ subtrees:
         title: Codex (OpenAI) agent sandbox
       - file: reference/environment-variables/env-vars-compute-partitioning.md
         title: Compute partitioning
-      - file: reference/environment-variables/env-vars-multinode-pd.md
-        title: Multi-node / prefill-decode
       - file: reference/environment-variables/env-vars-quantization.md
-        title: Quantization prelude
+        title: Quantization
       - file: reference/environment-variables/env-vars-enablement.md
         title: Enablement admission
       - file: reference/environment-variables/env-vars-benchmark-deadlines.md
@@ -135,8 +127,6 @@ subtrees:
         title: CPU placement on a shared host
       - file: reference/environment-variables/env-vars-checkpoint-prefetch.md
         title: Checkpoint prefetch
-      - file: reference/environment-variables/env-vars-explore-prefilters.md
-        title: EXPLORE pre-filters
       - file: reference/environment-variables/env-vars-reactor-budgets.md
         title: Reactor budgets
       - file: reference/environment-variables/env-vars-tracelens-report.md
@@ -187,12 +177,6 @@ subtrees:
     title: Experience collection
   - file: reference/experience-kb-schema.md
     title: Experience schema
-  - file: reference/operator-scripts.md
-    title: Operator scripts
-  - file: reference/multi-node.md
-    title: Multi-node inference optimization
-  - file: reference/primatune-predictor.md
-    title: PrimaTune predictor
   - file: reference/troubleshooting.md
     title: Troubleshooting
 

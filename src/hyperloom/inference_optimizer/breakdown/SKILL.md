@@ -32,9 +32,9 @@ authoritative.
 | `schema_version`    | The wire contract. Gate features on the **major** version, not the exact string.                         |
 | `exported_at_utc`   | When this export was built.                                                                              |
 | `exporter_version`  | Which exporter built it.                                                                                 |
-| `metadata`          | Session identity, launch configuration, `grading` -- the mode marker the session started in, not the axis promotions were decided on (`outcome.validation.graded_on`) -- component versions, Langfuse receipt, and `warnings`, how the export itself went, reported once and only here. |
+| `metadata`          | Session identity, launch configuration, `grading` -- the mode marker the session started in, not the axis promotions were decided on (`outcome.validation.graded_on`) -- component versions, and `warnings`, how the export itself went, reported once and only here. |
 | `outcome`           | Terminal status, stage reached, stop reason, the `baseline` and `final` measured results with the graded axes each reported, the `validation` that reconciles the stack's parts against its total on one axis, named by `graded_on`, and `variants`, the framework phase's bench runs counted by how each ended. |
-| `timeline`          | The run itself: one event per stage, oldest first, each carrying its span, status, and an `ext` block of what that kind of stage records. Startup source events live under `reports/sbd_v6/timeline/`. |
+| `timeline`          | The run itself: one event per stage, oldest first, each carrying its span, status, and an `ext` block of what that kind of stage records. The timeline's source events live under `reports/sbd_v6/timeline/`. |
 | `close`             | What the session settled at close: the steps the sequencer ran and the artifacts it published. |
 
 ## Who reads it
@@ -83,31 +83,6 @@ breakdown = build("/workspace/hyperloom")
 out_path = write_breakdown_json("/workspace/hyperloom")
 ```
 
-### CLI / offline (`hyperloom session breakdown`)
-
-```bash
-# Live session in this sandbox
-python -m hyperloom session breakdown
-
-# Historical session on a shared filesystem
-python -m hyperloom session breakdown \
-    --session-dir /shared/hyperloom-sessions/<user>/<sid>
-
-# Override output path (e.g. write to a staging area)
-python -m hyperloom session breakdown \
-    --session-dir <SD> --output /tmp/breakdown.json
-```
-
-### Bulk historical (operator)
-
-```bash
-for d in /shared/hyperloom-sessions/*/*; do
-    [ -d "$d" ] || continue
-    python -m hyperloom session breakdown \
-        --session-dir "$d" > /dev/null
-done
-```
-
 ## Field reference (what comes from where)
 
 The collector for each section reads only from the listed sources. All
@@ -118,7 +93,7 @@ this reference is partial — `breakdown/exporter.py` is authoritative.
 | Section     | Read from                                                                                                       |
 |-------------|-----------------------------------------------------------------------------------------------------------------|
 | `metadata`  | `manifest.json` + `state.json`, overlaid by the recorder's own `session` / `task_config` / `grading` / `versions` fragments. `grading` is recorded only: the axis is resolved at seed, where the run can still see its own configuration, and re-deriving it here would read the exporting subprocess's environment |
-| `outcome`   | The recorder's `close` and stack fragments, plus `state.{current_best, cumulative_gain_validated, optimization_stack}` for the sessions that predate them |
+| `outcome`   | The session's stop reason, the timeline's `baseline` and stack events (the baseline and the validation), the close-out's `final_recipe`, and the stage the recorder recorded, derived from `state.json` and the timeline when it recorded none |
 | `timeline`  | The event fragments in the spool, closed and assembled per event; orphans left open by a killed phase are closed on first build |
 | `close`     | The CLOSE sequencer's own `close` / `close_step` fragments                                                        |
 
@@ -129,8 +104,8 @@ this reference is partial — `breakdown/exporter.py` is authoritative.
   rule-based. Attribution is `delta_pct` math, not natural language.
 - **Schema migration** — consumers MUST check `schema_version` and gate
   features on it, comparing the **major** version (`vN`) rather than the
-  exact string: the producer emits both `…v2` and `…v3.0` today (see
-  Versioning policy) and they are wire-compatible.
+  exact string: the producer emits `…v6.1` today (see Versioning policy),
+  and a later v6 minor revision is still a v6 document.
 - **Cross-session aggregation** — one file per session. Use a Jupyter
   notebook or downstream analytics job for fleet views.
 
@@ -138,12 +113,8 @@ this reference is partial — `breakdown/exporter.py` is authoritative.
 
 | Symptom                                            | Cause                                                                                            | Mitigation                                                                                |
 |----------------------------------------------------|--------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------|
-| `warnings: ["state.json missing"]`                 | Session was created (manifest written) but `Coordinator.save()` never ran                        | Sections fall back to manifest-only data.                                                  |
-| `warnings: ["manifest.json missing"]`              | Session was created without the standard cli.py path (rare)                                      | `session.session_id` falls back to `state.session_id`.                                     |
-| `optimizations.available = false`                   | No operations were recorded, or the projection failed                                            | Read `unavailable_reason`. The empty arrays mean unknown, not none; a `warnings` entry says whether `state.json` knew of adopted work the recorder missed. |
-| `optimizations.validation.unclaimed_integration_count > 0` | A change recorded as integrated has no adoption crediting it                              | The adoption write was lost. `unattributed_gain_pct` is overstated by whatever those steps earned. |
-| `optimizations.entries[].gain_method = local_gain_projected` | The step recorded no finishing throughput                                              | Its gain is projected from the executor's own percentage, not measured against the chain. |
-| Large `warnings[]`                                   | Multiple JSON parse failures on `optimization_attempts.jsonl`                                    | Inspect `kernel-agent-workspace/.../logs/` for the corresponding kernel-agent CLI logs.    |
+| `warnings: ["state.json missing at <path>"]`       | Session was created (manifest written) but `Coordinator.save()` never ran                        | Sections fall back to manifest-only data.                                                  |
+| `warnings: ["manifest.json missing at <path>"]`    | Session was created without the standard cli.py path (rare)                                      | `session.session_id` falls back to `state.session_id`.                                     |
 
 ## Versioning policy
 
@@ -169,20 +140,17 @@ this reference is partial — `breakdown/exporter.py` is authoritative.
   so an event's `start_time` is when the work began rather than when its
   artefacts were written, and the KERNEL and BASELINE projections are gone.
   Consumers that sorted around the old collapsed windows need to be rechecked.
-- Inside v6, `enablement` gained the round ledger: `rounds[]` and its
-  counters are added to the block, and the three state-sourced fields they
-  replace (`stall_streak`, `inflight_task_id`, `dispatch_tick`) are no longer
-  emitted. The block is runtime observability that is already `{}` on a
-  session that ran no enablement, so it carries no field a consumer can gate
-  a version on; the disposition of each replaced field is in
-  `docs/reference/session-breakdown.md`.
+- Enablement is reported by its own `timeline` event, with one row per
+  authoring round and one per revalidation window; early 6.0 exports carried
+  a top-level `enablement` block with `rounds[]` in its place, which no later
+  export writes. The event is runtime observability that a session which ran
+  no enablement does not have, so it carries no field a consumer can gate a
+  version on; `docs/reference/session-breakdown.md` documents it.
 - V5 was the preceding cutover, for optimization results: `optimizations` is
   reshaped, and the `optimization_stack`, `attribution`, `geak_invocations`,
   `forge_invocations`, and `gemm_tuning` projections are gone. Consumers
   MUST match on the `vN` major prefix, never on exact-string equality, and
   archived V2/V3/V4/V5 documents need a migration before a V6 reader sees them.
-- `optimizations` carries its own `schema_version` (currently `5`),
-  independent of the envelope's.
 - Adding optional fields is **never** a breaking change.
 - `exporter_version` tracks the exporter implementation independently;
   consumers can ignore it.

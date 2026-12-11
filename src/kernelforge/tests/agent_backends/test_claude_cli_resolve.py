@@ -449,17 +449,20 @@ def test_prepare_claude_environment_drops_a_duplicated_version_suffix(monkeypatc
     assert os.environ["ANTHROPIC_BASE_URL"] == "https://gateway.example/llm-proxy"
 
 
-def test_prepare_claude_environment_expands_header_env_refs(monkeypatch):
-    """The CLI reads this variable itself, so ${VAR} must be resolved first."""
-    monkeypatch.setenv("MY_SUB_KEY", "expanded-secret")
+def test_prepare_claude_environment_expands_only_the_credential_header_refs(monkeypatch):
+    """The CLI reads this variable itself, so a credential ${VAR} is resolved first; any other name would hand the
+    CLI a secret its environment does not carry, so it is sent as written."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "expanded-secret")
+    monkeypatch.setenv("GITHUB_TOKEN", "github-secret")
     monkeypatch.setenv(
         "ANTHROPIC_CUSTOM_HEADERS",
-        "Ocp-Apim-Subscription-Key: ${MY_SUB_KEY}\nuser: alice",
+        "Ocp-Apim-Subscription-Key: ${ANTHROPIC_API_KEY}\nX-Token: ${GITHUB_TOKEN}",
     )
 
     _prepare_claude_environment()
 
-    assert os.environ["ANTHROPIC_CUSTOM_HEADERS"] == ("Ocp-Apim-Subscription-Key: expanded-secret\nuser: alice")
+    expected = "Ocp-Apim-Subscription-Key: expanded-secret\nX-Token: ${GITHUB_TOKEN}"
+    assert os.environ["ANTHROPIC_CUSTOM_HEADERS"] == expected
 
 
 def test_prepare_claude_environment_leaves_plain_headers_alone(monkeypatch):

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import logging
 import math
-import re
 import tempfile
 import traceback
 from dataclasses import dataclass
@@ -30,134 +29,8 @@ from kernelforge.knowledge.kb_store.identity.run import (
     LoopKernel,
     resolve_loop_identity,
 )
-from kernelforge.knowledge.kb_store.identity.source_resolution import (
-    find_defining_source,
-)
 
 log = logging.getLogger(__name__)
-
-_UNKNOWN = "unknown"
-
-
-_C_LIKE_LANGS = {"hip", "cuda", "cpp", "c"}
-
-
-# --------------------------------------------------------------------------- # deterministic signature -> input
-# dtypes --------------------------------------------------------------------------- #
-def _balanced_parens(source: str, open_idx: int) -> tuple[str, int]:
-    """Return (inner, close_idx) for the parens opened at ``open_idx``."""
-    depth = 0
-    for i in range(open_idx, len(source)):
-        c = source[i]
-        if c == "(":
-            depth += 1
-        elif c == ")":
-            depth -= 1
-            if depth == 0:
-                return source[open_idx + 1 : i], i
-    return "", -1
-
-
-def _signature_params(source: str, func: str) -> str | None:
-    """Return the raw parameter-list string of ``func``'s definition, or None."""
-    m = re.search(r"\bdef\s+" + re.escape(func) + r"\s*\(", source)
-    if m:
-        inner, _ = _balanced_parens(source, m.end() - 1)
-        return inner
-    for m in re.finditer(r"\b" + re.escape(func) + r"\s*\(", source):
-        inner, close = _balanced_parens(source, m.end() - 1)
-        if close < 0:
-            continue
-        # A definition has a body after the (optional trailing return type).
-        if re.match(r"\s*(?:->[^\{;]*)?\{", source[close + 1 : close + 60]):
-            return inner
-    return None
-
-
-def _split_top_level(params: str) -> list[str]:
-    """Split a parameter list on top-level commas (respecting brackets)."""
-    parts: list[str] = []
-    depth = 0
-    cur: list[str] = []
-    for c in params:
-        if c in "([{<":
-            depth += 1
-        elif c in ")]}>":
-            depth = max(0, depth - 1)
-        if c == "," and depth == 0:
-            parts.append("".join(cur))
-            cur = []
-        else:
-            cur.append(c)
-    if "".join(cur).strip():
-        parts.append("".join(cur))
-    return [p.strip() for p in parts if p.strip()]
-
-
-def _parse_param_py(p: str) -> tuple[str, str]:
-    """Parse a Python parameter ``name: type = default`` -> (name, type)."""
-    p = p.strip()
-    if p in ("self", "cls") or p.startswith("*") or p == "/":
-        return "", ""
-    typ = ""
-    if ":" in p:
-        name_part, ann = p.split(":", 1)
-        typ = ann.split("=")[0].strip()
-    else:
-        name_part = p.split("=")[0]
-    return name_part.strip(), typ
-
-
-def _parse_param_c(p: str) -> tuple[str, str]:
-    """Parse a C/C++ parameter ``const float* a`` -> (name, type)."""
-    p = p.split("=")[0].strip()
-    if not p or p == "void":
-        return "", ""
-    # Peel trailing array subscripts, then the last identifier is the parameter name and whatever precedes it is the
-    # type.
-    body = p
-    arr = ""
-    m_arr = re.search(r"((?:\[\s*(?:\d+\s*)?\])+)\s*$", body)
-    if m_arr:
-        arr = m_arr.group(1)
-        body = body[: m_arr.start()].rstrip()
-    m_name = re.search(r"([A-Za-z_]\w*)\s*$", body)
-    if not m_name:
-        return "", ""
-    typ = body[: m_name.start()].strip()
-    name = m_name.group(1).strip()
-    # Pointer/reference markers may attach to the name side ("float *a"); fold them back into the type so the recorded
-    # dtype is faithful.
-    for mark in ("*", "&"):
-        n = p.count(mark)
-        if n and mark not in typ:
-            typ = (typ + " " + mark * n).strip()
-    return name, (typ + arr).strip()
-
-
-def _strip_param_comments(params: str, is_c: bool) -> str:
-    """Remove comments from a raw parameter-list string."""
-    if is_c:
-        params = re.sub(r"/\*.*?\*/", "", params, flags=re.DOTALL)
-        return "\n".join(re.sub(r"//.*$", "", ln) for ln in params.splitlines())
-    return "\n".join(re.sub(r"#.*$", "", ln) for ln in params.splitlines())
-
-
-def extract_input_dtypes(kernel_source: str, func: str, lang: str) -> dict[str, str]:
-    """Parse ``func``'s signature into ``{param_name: declared_type}``."""
-    if not kernel_source or not func:
-        return {}
-    params = _signature_params(kernel_source, func)
-    if params is None:
-        return {}
-    is_c = lang in _C_LIKE_LANGS
-    params = _strip_param_comments(params, is_c)
-    out: dict[str, str] = {}
-    for p in _split_top_level(params):
-        name, typ = _parse_param_c(p) if is_c else _parse_param_py(p)
-        if name:
-            out[name] = typ or _UNKNOWN
-    return out
 
 
 # --------------------------------------------------------------------------- # page rendering
@@ -187,7 +60,6 @@ def _experience_markdown(
     snr = metric.get("snr_db")
     changed = knowledge.get("changed_files") or []
     sources = knowledge.get("source_files") or []
-    dtypes = knowledge.get("dtypes") or []
 
     head = [f"# {canonical_id}\n\n", f"- Task: `{kernel}`\n"]
     head.append(_measurement_line(metric))
@@ -211,8 +83,6 @@ def _experience_markdown(
     body.append(f"- Signature: `{knowledge.get('implementation_signature') or ''}`\n")
     if sources:
         body.append(f"- Source files: {', '.join(str(p) for p in sources)}\n")
-    if dtypes:
-        body.append(f"- Input dtypes: {', '.join(str(d) for d in dtypes)}\n")
     return "".join(head + body)
 
 
@@ -290,8 +160,6 @@ def _write_run_experience_impl(
 
     # Deterministic identity (never LLM-inferred, so the address is stable).
     identity, concrete_op, framework = resolve_loop_identity(kernel, gpu_type=gpu_type, producer=config.producer)
-    op_source = find_defining_source(concrete_op, kernel.kernel_path, kernel.kernel_source, kernel.source_files)
-    dtypes = extract_input_dtypes(op_source, concrete_op, identity.backend)
     impl_signature, impl_identity = _implementation_identity(kernel, outcome, framework)
     log.info(
         "experience identity: op=%s concrete=%s framework=%s backend=%s implementation=%s",
@@ -339,7 +207,6 @@ def _write_run_experience_impl(
             "gpu_arch": outcome.gpu_target,
         },
         "changed_files": touched_paths(outcome.cumulative_diff),
-        "dtypes": dtypes,
         "source_files": list(impl_identity["source_paths"]),
         "implementation_signature": impl_signature,
         "implementation_identity": impl_identity,

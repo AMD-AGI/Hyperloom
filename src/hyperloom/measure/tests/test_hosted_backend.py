@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.contracts.measurement import AccuracyValue, AttachmentRef
+from hyperloom.contracts.power_settings import CardSettings, ObservedSettings
 from hyperloom.measure import hosted_copy, signing
 from hyperloom.measure.bundle import RejectReason, ResultRejected
 from hyperloom.measure.failures import RESULT_DOWNLOAD_INCOMPLETE, SANDBOX_ACQUIRE_TIMEOUT
@@ -223,6 +224,18 @@ def test_a_rejected_sheet_is_not_a_candidate_failure(tmp_path, r) -> None:
     assert outcome.stderr.startswith("spec_rejected")
     assert outcome.stderr.endswith("(the sheet is hyperloom.measurement-spec/v2)"), "an older runner names only its own"
     assert (call.output_dir / "hosted-server.log").read_bytes() == b"partial log\n", "the runner's log is kept"
+
+
+def test_the_outcome_states_the_power_settings_the_runner_read_and_none_when_its_result_states_none(
+    tmp_path, r
+) -> None:
+    read = ObservedSettings((CardSettings(0, 1400.0, "auto", 2400.0, "SPX"),), npm="disabled", node_power_limit_w=0.0)
+
+    _, stated = _run(r, tmp_path, fake_power_settings=json.dumps(read.to_document()))
+    _, silent = _run(r, tmp_path, "req-2")
+
+    assert stated.sandbox.power_settings == read
+    assert silent.returncode == 0 and silent.sandbox.power_settings is None
 
 
 def test_a_node_fault_is_an_infrastructure_failure(tmp_path, r) -> None:
@@ -847,16 +860,18 @@ def test_a_resumed_landing_that_already_happened_is_not_a_conflict(tmp_path, r) 
 
 
 def test_the_sheet_carries_only_whitelisted_variables_and_never_a_credential(rig, tmp_path) -> None:
-    environ = {"HF_TOKEN": "secret", "HYPERLOOM_AGENTX": "1", "PATH": "/x", "INFERENCE_OPTIMIZER_SERVER_ARGS": "--a"}
+    environ = {
+        "HF_TOKEN": "secret",
+        "HYPERLOOM_AGENTX": "1",
+        "PATH": "/x",
+        "INFERENCE_OPTIMIZER_SERVER_ARGS": "--a",
+        "INFERENCE_OPTIMIZER_EXTRA_ENV": '{"HF_TOKEN": "secret"}',
+    }
     r = rig(spec={"process_environ": environ, "platform_env": {"NCCL_IB_SL": "3", "MASTER_ADDR": "m", "HOME": "/h"}})
     call = make_call(tmp_path, env_overrides={"AITER_LOG_LEVEL": "WARNING"}, unset_envs=("FOO",))
     assert r.backend.run_test(call).returncode == 0
     spec = _spec_of(r, "req-1")
-    assert dict(spec.process_env) == {
-        "HYPERLOOM_AGENTX": "1",
-        "INFERENCE_OPTIMIZER_SERVER_ARGS": "--a",
-        "AITER_LOG_LEVEL": "WARNING",
-    }
+    assert dict(spec.process_env) == {"HYPERLOOM_AGENTX": "1", "AITER_LOG_LEVEL": "WARNING"}
     assert dict(spec.platform_env) == {"NCCL_IB_SL": "3"}
     assert spec.unset_envs == ("FOO",)
     assert "secret" not in r.backend.journal.load_spec("req-1", 1).decode()

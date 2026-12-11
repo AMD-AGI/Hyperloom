@@ -41,13 +41,14 @@ from hyperloom_multibranch.scheduling.layout import SessionLayout
 log = logging.getLogger(__name__)
 
 KB_URL_ENV = "HYPERLOOM_KB_URL"
-ENSURE_COMMAND = ("-m", "hyperloom.inference_optimizer.experience_kb_service", "ensure", "--no-restart")
+ENSURE_COMMAND = ("-m", "hyperloom.experience_kb_service", "ensure", "--no-restart")
 #: Past the local service's start (60 s) plus one health check (30 s), so a start fails there first and says why.
 ENSURE_TIMEOUT_SECONDS = 120.0
 #: The mappings each kind of session publishes its tests through, the schema of each one read.
 TEST_MAPPINGS: dict[WorkloadKind, tuple[Path, ...]] = {
     WorkloadKind.AGENTX: (experience.MULTIBRANCH_MAPPING_PATH,),
     WorkloadKind.INFERENCEX: (experience.MAPPING_PATH, experience.MULTIBRANCH_MAPPING_PATH),
+    WorkloadKind.SCRIPTABLE: (experience.MULTIBRANCH_MAPPING_PATH,),
 }
 
 
@@ -90,7 +91,7 @@ def experience_readers(kind: WorkloadKind) -> ExperienceReaders:
     """The readers of the Experience KB the environment names for a session of ``kind``; none when it names none, or
     names one without its token, which is logged."""
 
-    from hyperloom.inference_optimizer.experience_kb_service import REQUEST_TIMEOUT_SECONDS
+    from hyperloom.experience_kb_service import REQUEST_TIMEOUT_SECONDS
 
     try:
         config = RemoteConfig.from_env(timeout_seconds=REQUEST_TIMEOUT_SECONDS)
@@ -111,7 +112,7 @@ def close_targets(layout: SessionLayout) -> CloseTargets:
     """Where CLOSE writes ``layout``'s session: the environment's KB, which writes nothing when none is configured
     and fails each step when it is misconfigured, else one client of it for every schema."""
 
-    from hyperloom.inference_optimizer.experience_kb_service import REQUEST_TIMEOUT_SECONDS, spool_root
+    from hyperloom.experience_kb_service import REQUEST_TIMEOUT_SECONDS, spool_root
 
     reports, judge, blobs = layout.reports, layout.judge, layout.blobs
     try:

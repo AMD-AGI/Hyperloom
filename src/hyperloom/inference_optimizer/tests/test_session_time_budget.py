@@ -19,13 +19,13 @@ from hyperloom.common.deadline import Deadline
 
 from hyperloom.inference_optimizer.protocol.action_surfaces import ACTION_CATALOGUE
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
-from hyperloom.orchestrator.actions.cancel_channel import (
+from hyperloom.common.deadline import (
     CancelScope,
     current_cancel_scope,
     stop_was_asked_for,
     use_cancel_scope,
 )
-from hyperloom.orchestrator.actions.executors._subprocess_kill import (
+from hyperloom.rounds.subprocess_kill import (
     COOPERATIVE_REAP_BUDGET_SEC,
     ORCHESTRATOR_CANCELLED_RETURNCODE,
     STOP_GATE_POLL_SECONDS,
@@ -167,6 +167,27 @@ class TestTheCostIsAnchoredOnWhatThisSessionMeasured:
         assert measured_baseline_runtime_sec(SharedState(baseline_runtime_sec=_MEASURED_BASELINE_SEC)) == (
             pytest.approx(_MEASURED_BASELINE_SEC)
         )
+
+
+class TestABenchingSpecialistIsAdmittedWithRoomForOneTestOfThePoint:
+    """Its rebench runs the point's test: for a point that warms up, a discarded bench and a measured round."""
+
+    _BENCHES = {"mode": "patch", "bench": True}
+
+    def test_a_point_that_warms_up_reserves_both_rounds_of_its_test(self):
+        state = SharedState(baseline_runtime_sec=1500.0, baseline_warm_runtime_sec=3000.0)
+
+        assert time_budget.specialist_admission_minutes(state, self._BENCHES) == pytest.approx(75.0 + 10.0)
+
+    def test_a_point_measured_in_one_round_reserves_that_round(self):
+        state = SharedState(baseline_runtime_sec=4200.0, baseline_post_ready_runtime_sec=3600.0)
+
+        assert time_budget.specialist_admission_minutes(state, self._BENCHES) == pytest.approx(70.0 + 10.0)
+
+    def test_a_specialist_that_does_not_bench_reserves_no_round(self):
+        state = SharedState(baseline_runtime_sec=1500.0, baseline_warm_runtime_sec=3000.0)
+
+        assert time_budget.specialist_admission_minutes(state, {"mode": "patch"}) == 60.0
 
 
 class TestFitDecision:
@@ -355,7 +376,7 @@ class TestTheLeaseCoversTheExpectedCost:
     def test_a_session_with_no_baseline_yet_reads_the_catalogue_lease(self, coord: Coordinator, kind: str):
         assert coord.dispatcher.registry_lanes_ttl(kind)[1] == ACTION_CATALOGUE[kind].lease_ttl_sec
 
-    @pytest.mark.parametrize("kind", ["report", "specialist", "target_analysis"])
+    @pytest.mark.parametrize("kind", ["report", "specialist", "session_breakdown"])
     def test_an_action_that_never_benches_keeps_its_catalogue_lease(self, coord: Coordinator, kind: str):
         coord.shared_state.baseline_runtime_sec = _SLOW_BASELINE_SEC
         assert coord.dispatcher.registry_lanes_ttl(kind)[1] == ACTION_CATALOGUE[kind].lease_ttl_sec

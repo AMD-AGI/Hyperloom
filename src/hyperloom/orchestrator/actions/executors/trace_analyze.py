@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The trace_analyze handler: the digest of a profile's trace (:mod:`hyperloom.orchestrator.trace_analysis.hl_trace.digest`) and
+"""The trace_analyze handler: the digest of a profile's trace (:mod:`hyperloom.trace_analysis.hl_trace.digest`) and
 the kernel candidates and roofline the kernel lane reads from it.
 
 Beside the digest's files it writes ``kernel_candidates.json``, one row per op row of every phase ranked by its share of
@@ -25,16 +25,16 @@ from typing import Any
 import yaml
 
 from hyperloom.common.benchmark_config import read_benchmark_point
-from hyperloom.orchestrator.trace_analysis.hl_trace.digest import (
+from hyperloom.trace_analysis.hl_trace.digest import (
     DigestFiles,
     TraceDigest,
     TraceInputError,
     analyse,
     write_digest,
 )
-from hyperloom.orchestrator.trace_analysis.hl_trace.ops import OpRow
-from hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix import CONC_KEY, ISL_KEY, OSL_KEY, Workload
-from hyperloom.orchestrator.trace_analysis.tracelens.report import (
+from hyperloom.trace_analysis.hl_trace.ops import OpRow
+from hyperloom.trace_analysis.hl_trace.phase_mix import CONC_KEY, ISL_KEY, OSL_KEY, Workload
+from hyperloom.trace_analysis.tracelens.report import (
     ReportRequest,
     report_enabled,
     session_route,
@@ -45,6 +45,8 @@ from hyperloom_common.io import JsonFormat, atomic_write_json
 from hyperloom_common.timeutil import now_iso
 
 from ._kernel_agent_tool import HandlerResult
+
+_ROUND_DIGITS = 3
 
 log = logging.getLogger(__name__)
 
@@ -99,7 +101,7 @@ def candidate_row(kernel_id: str, phase: str, row: OpRow, total_ms: float) -> di
         "gpu_pct": round(100.0 * row.time_ms / total_ms, 4) if total_ms > 0 else 0.0,
         "phase_pct": round(row.percent, 4),
         "call_count": row.count,
-        "duration_us": round(row.time_ms * 1000.0, 3),
+        "duration_us": round(row.time_ms * 1000.0, _ROUND_DIGITS),
         "input_shapes": [{"inputs": list(inputs), "call_num": calls} for inputs, calls in row.shapes],
         "input_dtypes": [tensor.partition(" ")[2] for tensor in tensors],
         **_roofline_fields(row),
@@ -183,7 +185,7 @@ def _analyse(payload: dict, session_dir: Path, session: _Session) -> HandlerResu
         "analysis_meta": {
             "tool": TOOL,
             "trace_input": str(trace_input),
-            "duration_sec": round(time.monotonic() - started, 3),
+            "duration_sec": round(time.monotonic() - started, _ROUND_DIGITS),
         },
     }
 
@@ -198,8 +200,26 @@ async def trace_analyze_handler(payload: dict, *, session_dir: Path) -> HandlerR
     if not payload.get("trace_input"):
         return {"status": "failed", "error_class": "trace_input_missing", "error": "missing 'trace_input' in payload"}
     from ...state.shared_state import SharedState
+    from hyperloom.frameworks.framework_registry import ProfilerBackend, profiler_backend
+    from hyperloom.trace_analysis.rocprofv3_analysis import (
+        analyze_rocprofv3_trace,
+        is_rocprof_trace_input,
+    )
 
     state = SharedState.load_or_init(session_dir)
+    trace_input = str(payload["trace_input"])
+    framework = str(payload.get("framework") or state.framework or "")
+    if profiler_backend(framework) is ProfilerBackend.ROCPROF_V3 or is_rocprof_trace_input(trace_input):
+        workspace_path = payload.get("workspace_path") or str(session_dir)
+        out_dir = Path(workspace_path) / "kernel-agent" / "runs" / "rocprofv3_analysis"
+        started = time.monotonic()
+        result = await asyncio.to_thread(analyze_rocprofv3_trace, trace_input, out_dir)
+        result["analysis_meta"] = {
+            "tool": "rocprofv3",
+            "trace_input": trace_input,
+            "duration_sec": round(time.monotonic() - started, _ROUND_DIGITS),
+        }
+        return result
     session = _Session(
         baseline_workload(state.baseline_config_path), state.framework, state.model_name or state.model_path
     )

@@ -23,8 +23,12 @@ from hyperloom.measure.tests.bundle_factory import (
 )
 from jsonschema import Draft202012Validator
 
+from hyperloom_common.amd_smi import NPM_STATES
 from hyperloom_common.gpu_card import GpuCard
+from hyperloom.common.gpu_partition import MODE_PARTITION_COUNTS
+from hyperloom.common.gpu_power_settings import PERF_LEVELS, DeclaredPowerSettings
 from hyperloom.measure import spec as spec_module
+from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.docs import DocumentError
 from hyperloom.measure.long_context.plan import LongContextPlan
 from hyperloom.measure.spec import (
@@ -89,6 +93,15 @@ NEGATIVES: dict[str, Callable[[dict[str, Any]], None]] = {
     "unknown kind": lambda d: d.update(kind="bench"),
     "bool as gpu_count": lambda d: d["hardware"].update(gpu_count=True),
     "zero gpus": lambda d: d["hardware"].update(gpu_count=0),
+    "zero power cap": lambda d: d["hardware"].update(power_cap_w=0),
+    "power cap as text": lambda d: d["hardware"].update(power_cap_w="1400"),
+    "partition mode with its memory mode": lambda d: d["hardware"].update(partition_mode="CPX/NPS4"),
+    "unknown perf level": lambda d: d["hardware"].update(perf_level="turbo"),
+    "zero sclk maximum": lambda d: d["hardware"].update(sclk_max_mhz=0),
+    "fractional sclk maximum": lambda d: d["hardware"].update(sclk_max_mhz=2400.5),
+    "unknown power management state": lambda d: d["hardware"].update(npm="on"),
+    "zero node power limit": lambda d: d["hardware"].update(node_power_limit_w=0),
+    "shared node permission as text": lambda d: d["hardware"].update(allow_shared_npm_node="yes"),
     "priority out of range": lambda d: d["meta"].update(priority=5),
     "confirm without retest_of": lambda d: d["meta"].update(purpose="confirm"),
     "bad image digest": lambda d: d["image"].update(digest="sha256:xyz"),
@@ -276,30 +289,64 @@ def test_a_sheet_naming_a_runtime_snapshot_is_refused_and_the_fingerprint_keeps_
     assert "runtime" in canonical["environment"] and canonical["environment"]["runtime"] is None
 
 
-@pytest.mark.parametrize(
-    ("change", "refusal"),
-    [
-        (lambda d: d["hardware"].update(power_cap_w=750), "power_cap_w: must be null"),
-        (lambda d: d["hardware"].update(partition_mode="CPX/NPS4"), "partition_mode: must be null"),
-        (lambda d: d["model_hashes"].update({"config.json": "bb" * 32}), "model_hashes: must be empty"),
-    ],
-    ids=["power cap", "partition mode", "model hashes"],
-)
-def test_a_sheet_asking_for_a_power_cap_partition_or_model_hashes_is_refused(change, refusal) -> None:
-    document = _edit(change)
-    assert list(VALIDATOR.iter_errors(document)), "the schema allows only null and an empty object"
-    with pytest.raises(DocumentError, match=refusal):
+def test_a_sheet_naming_model_hashes_is_refused() -> None:
+    document = _edit(lambda d: d["model_hashes"].update({"config.json": "bb" * 32}))
+    assert list(VALIDATOR.iter_errors(document)), "the schema allows only an empty object"
+    with pytest.raises(DocumentError, match="model_hashes: must be empty"):
         MeasurementSpec.from_document(document)
 
-    written = MeasurementSpec.from_document(spec_document()).to_document()
-    assert (written["hardware"]["power_cap_w"], written["hardware"]["partition_mode"]) == (None, None)
-    assert written["model_hashes"] == {}
+    assert MeasurementSpec.from_document(spec_document()).to_document()["model_hashes"] == {}
+
+
+DECLARED = {
+    "power_cap_w": 1400,
+    "partition_mode": "SPX",
+    "perf_level": "auto",
+    "sclk_max_mhz": 2400,
+    "npm": "enabled",
+    "node_power_limit_w": 9000,
+    "allow_shared_npm_node": True,
+}
+
+
+def test_a_sheet_carries_what_the_session_declares_its_cards_run_at() -> None:
+    document = _edit(lambda d: d["hardware"].update(DECLARED))
+    assert list(VALIDATOR.iter_errors(document)) == []
+
+    spec = MeasurementSpec.from_document(document)
+
+    power = DeclaredPowerSettings(
+        power_cap_w=1400.0, perf_level="auto", sclk_max_mhz=2400, npm="enabled", node_power_limit_w=9000.0
+    )
+    assert spec.hardware.declared == DeclaredHardware(power, partition_mode="SPX", allow_shared_npm_node=True)
+    written = spec.to_document()["hardware"]
+    assert {key: written[key] for key in DECLARED} == DECLARED
+    assert MeasurementSpec.from_bytes(spec.to_bytes()) == spec
+
+
+def test_a_sheet_that_declares_nothing_writes_a_null_cap_and_mode_and_no_other_declaration() -> None:
+    spec = MeasurementSpec.from_document(spec_document())
+
+    assert spec.hardware.declared == DeclaredHardware()
+    written = spec.to_document()["hardware"]
+    assert set(written) == {"gpu_type", "gpu_count", "power_cap_w", "partition_mode", "card"}
+    assert (written["power_cap_w"], written["partition_mode"]) == (None, None)
+
+
+def test_the_schema_lists_the_levels_states_and_modes_the_reader_takes() -> None:
+    hardware = VALIDATOR.schema["properties"]["hardware"]["properties"]
+
+    assert tuple(hardware["perf_level"]["enum"]) == PERF_LEVELS
+    assert tuple(hardware["npm"]["enum"]) == NPM_STATES
+    assert tuple(hardware["partition_mode"]["enum"]) == (*MODE_PARTITION_COUNTS, None)
 
 
 @pytest.mark.parametrize(
     "change",
     [
         lambda d: d["hardware"].update(gpu_count=2),
+        lambda d: d["hardware"].update(power_cap_w=750),
+        lambda d: d["hardware"].update(partition_mode="CPX"),
         lambda d: d["image"].update(digest="sha256:" + "99" * 32),
         _other_staging,
         lambda d: d["process_env"].update(AITER_LOG_LEVEL="DEBUG"),
@@ -313,6 +360,8 @@ def test_a_sheet_asking_for_a_power_cap_partition_or_model_hashes_is_refused(cha
     ],
     ids=[
         "gpu_count",
+        "declared power cap",
+        "declared partition mode",
         "image",
         "staging",
         "process_env",
@@ -584,30 +633,6 @@ def test_the_fingerprint_takes_the_base_by_its_digest() -> None:
     assert _fp(carrying(other_args)) != _fp(spec_document())
     canonical = canonical_for_fingerprint(MeasurementSpec.from_document(spec_document()))
     assert canonical["procedure"]["base_launch"] == base_launch().digest()
-
-
-def _short_prompts(**changes: Any) -> dict[str, Any]:
-    plan = {
-        "prompt_set": "short-prompts-0123456789abcdef",
-        "prompts_sha256": "a" * 64,
-        "max_new_tokens": 32,
-        "phase_cap_sec": 1200.0,
-        "trigger": ["purpose final", "arg --attention-backend aiter"],
-        "recipe": "sha256:" + "1" * 64,
-        "parent_recipe": "sha256:" + "2" * 64,
-    }
-    return {**plan, **changes}
-
-
-def test_a_sheet_written_while_the_short_prompt_check_existed_still_reads_and_its_plan_is_left_out() -> None:
-    document = _edit(lambda d: d["procedure"].update(short_prompts=_short_prompts()))
-
-    spec = MeasurementSpec.from_document(document)
-
-    assert spec == MeasurementSpec.from_document(spec_document())
-    assert "short_prompts" not in spec.to_document()["procedure"]
-    assert list(VALIDATOR.iter_errors(document)) == []
-    assert _fp(document) == _fp(spec_document()), "the plan it carried is no part of the measurement"
 
 
 def test_a_sheet_that_gives_the_boot_a_budget_carries_it_and_the_schema_allows_it() -> None:

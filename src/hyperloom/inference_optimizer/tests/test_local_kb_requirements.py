@@ -10,30 +10,13 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.inference_optimizer.cli.kb import _build_recipe_kb_dispatcher
-from hyperloom.inference_optimizer.recipe_snapshot_constants import RecipeIdentity
+from hyperloom.recipe_kb.identity import RecipeIdentity
 from hyperloom.orchestrator.knowledge.recipe_kb import (
     RecipeUpsert,
     LocalRecipeStore,
     cid_to_path_components,
     recipe_canonical_id,
 )
-
-
-@pytest.fixture
-def env_clean(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Clear the env vars the resolver consults so each test owns its own precedence tier."""
-    for key in (
-        "KNOWLEDGE_LOCAL_ROOT",
-        "KNOWLEDGE_STORE_MODE",
-        "USER_DATA_PATH",
-        "KB_SERVICE_TOKEN",
-        "GBRAIN_BASE_URL",
-        "GBRAIN_TOKEN",
-        "KB_STORE_URL",
-        "KB_STORE_TOKEN",
-    ):
-        monkeypatch.delenv(key, raising=False)
 
 
 def test_item1_canonical_id_is_5tuple_with_inference_prefix() -> None:
@@ -56,107 +39,6 @@ def test_item1_canonical_id_keyword_only_no_positional_drift() -> None:
     bad_positional_args = ["m", "h", "fw", "v", "p"]
     with pytest.raises(TypeError):
         RecipeIdentity(*bad_positional_args)  # type: ignore[misc]
-
-
-def test_item2_default_local_kb_root_is_user_data_path_knowledge(
-    env_clean: None,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """Default resolution lands at ``${USER_DATA_PATH}/knowledge``."""
-    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
-    kb = _build_recipe_kb_dispatcher()
-    assert kb.local.root == tmp_path / "knowledge"
-
-
-def test_item2_explicit_root_wins_over_user_data_path(
-    env_clean: None,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """``KNOWLEDGE_LOCAL_ROOT`` is the highest-priority tier."""
-    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
-    monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", str(tmp_path / "alt-root"))
-    kb = _build_recipe_kb_dispatcher()
-    assert kb.local.root == tmp_path / "alt-root"
-
-
-def test_item3_no_central_url_reads_and_writes_go_local(
-    env_clean: None,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", str(tmp_path))
-    kb = _build_recipe_kb_dispatcher()
-    assert kb.mode == "local"
-
-    cid = recipe_canonical_id(
-        RecipeIdentity(
-            model="m",
-            hardware="mi300x",
-            framework_name="sglang",
-            framework_version="0.4.5",
-            precision="fp8",
-        )
-    )
-    out = kb.put_recipe(
-        RecipeUpsert(
-            canonical_id=cid,
-            model="m",
-            hardware="mi300x",
-            framework_name="sglang",
-            framework_version="0.4.5",
-            precision="fp8",
-            best_throughput=12345.0,
-        )
-    )
-    assert out["created"] is True
-    row = kb.get_recipe(canonical_id=cid)
-    assert row is not None
-    assert row["best_throughput"] == 12345.0
-
-
-def test_item4_local_mode_ignores_central_credentials(
-    env_clean: None,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """Local mode keeps both reads and writes local despite ambient credentials."""
-    cid = recipe_canonical_id(
-        RecipeIdentity(
-            model="m",
-            hardware="mi300x",
-            framework_name="sglang",
-            framework_version="0.4.5",
-            precision="fp8",
-        )
-    )
-
-    monkeypatch.setenv("KNOWLEDGE_STORE_MODE", "local")
-    monkeypatch.setenv("KNOWLEDGE_LOCAL_ROOT", str(tmp_path))
-    monkeypatch.setenv("KB_STORE_URL", "https://ambient.invalid")
-    monkeypatch.setenv("KB_STORE_TOKEN", "ambient-secret")
-    kb = _build_recipe_kb_dispatcher()
-    assert kb.mode == "local"
-
-    kb.put_recipe(
-        RecipeUpsert(
-            canonical_id=cid,
-            model="m",
-            hardware="mi300x",
-            framework_name="sglang",
-            framework_version="0.4.5",
-            precision="fp8",
-            best_throughput=11111.0,
-        )
-    )
-    local_row = kb.local.get_recipe(canonical_id=cid)
-    assert local_row is not None
-    assert local_row["best_throughput"] == 11111.0
-
-    out = kb.get_recipe(canonical_id=cid)
-    assert out is not None
-    assert out["best_throughput"] == 11111.0
 
 
 def test_item6_local_path_distinguishes_5tuple(tmp_path: Path) -> None:

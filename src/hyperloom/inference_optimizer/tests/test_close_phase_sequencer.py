@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,7 +23,7 @@ from hyperloom.inference_optimizer.breakdown.recorder.assembler import assemble_
 from hyperloom.inference_optimizer.breakdown.recorder.sections import PHASE_EVENT_SECTIONS
 from hyperloom.inference_optimizer.protocol.action_surfaces import ACTION_CATALOGUE
 from hyperloom.inference_optimizer.session.sbd_v6 import read_timeline_events
-from hyperloom.orchestrator.knowledge.config import KnowledgeConfig, KnowledgeStoreMode
+from kernelforge.config import KnowledgeConfig, KnowledgeStoreMode
 from hyperloom.orchestrator.tests.mock_backend import MockBackend, MockTurn, ScriptedPlan
 from hyperloom.orchestrator.loop.coordinator import AdvisoryServices, Coordinator, RunOptions
 from hyperloom.orchestrator.phases import machine_state
@@ -499,9 +498,8 @@ async def test_the_sequencer_records_the_state_a_running_report_ended_in(coord):
 
 
 @pytest.mark.asyncio
-async def test_a_resumed_leg_writes_its_own_report_and_breakdown(coord, tmp_path, monkeypatch):
+async def test_a_resumed_leg_writes_its_own_report_and_breakdown(coord):
     """An earlier leg's signal close already ran both steps; the resumed leg must not keep their stale artifacts."""
-    monkeypatch.setenv("HYPERLOOM_SESSION_PACKAGE_DEST", str(tmp_path / "session-packages"))
     coord.shared_state.phase_history = [_close_phase_history_row()]
     for kind in ("report", "session_breakdown"):
         key = f"internal-{kind}-close_phase_entry"
@@ -522,15 +520,7 @@ async def test_a_resumed_leg_writes_its_own_report_and_breakdown(coord, tmp_path
 
 
 @pytest.mark.asyncio
-async def test_close_sequencer_runs_all_steps_in_order_happy_path(
-    coord,
-    tmp_path,
-    monkeypatch,
-):
-    monkeypatch.setenv(
-        "HYPERLOOM_SESSION_PACKAGE_DEST",
-        str(tmp_path / "session-packages"),
-    )
+async def test_close_sequencer_runs_all_steps_in_order_happy_path(coord):
     coord.shared_state.phase_history = [_close_phase_history_row()]
     coord.knowledge_plane = KnowledgePlane(recipe_kb=_StubRecipeKB())
     coord.shared_state.recipe_kb_session_id = "sid-test"
@@ -551,21 +541,15 @@ async def test_close_sequencer_runs_all_steps_in_order_happy_path(
         "fact_finalize",
         "report",
         "session_breakdown",
-        "langfuse_flush",
-        "artifact_package",
         "done",
     ]
     by_step = {r["step"]: r for r in rows}
     assert by_step["stack_revalidation"]["status"] == "done"
     assert by_step["report"]["status"] == "done"
     assert by_step["session_breakdown"]["status"] == "done"
-    # fact_finalize now runs first and writes optimization_journal.json, so the artifact package has a curated file to
-    # include.
-    assert by_step["artifact_package"]["status"] == "done"
     assert by_step["fact_finalize"]["status"] == "done"
     assert "status=written" in by_step["fact_finalize"]["detail"]
     assert "backend=local" in by_step["fact_finalize"]["detail"]
-    assert by_step["langfuse_flush"]["status"] == "done"
     assert by_step["done"]["status"] == "done"
     assert coord.shared_state.close_sequence_done is True
     # A normal CYCLE_END completion's cycle_end_done reason must be preserved.
@@ -573,20 +557,14 @@ async def test_close_sequencer_runs_all_steps_in_order_happy_path(
 
 
 @pytest.mark.asyncio
-async def test_close_sequencer_records_its_own_verdict_and_artifacts(
-    coord,
-    tmp_path,
-    monkeypatch,
-):
+async def test_close_sequencer_records_its_own_verdict(coord, tmp_path):
     """The sequencer states the close-out rather than leaving it to be inferred.
 
     The projection this replaces had to guess a verdict from which steps were
     present, and it ran while the sequence was still going, so it labelled a
     healthy session ``degraded``. Here the same happy path is asserted to
-    settle at ``succeeded``, with the artifact paths named by the steps that
-    produced them instead of recovered by probing the session tree.
+    settle at ``succeeded``.
     """
-    monkeypatch.setenv("HYPERLOOM_SESSION_PACKAGE_DEST", str(tmp_path / "session-packages"))
     coord.shared_state.phase_history = [_close_phase_history_row()]
     coord.knowledge_plane = KnowledgePlane(recipe_kb=_StubRecipeKB())
     coord.shared_state.recipe_kb_session_id = "sid-test"
@@ -608,13 +586,8 @@ async def test_close_sequencer_records_its_own_verdict_and_artifacts(
         "fact_finalize",
         "report",
         "session_breakdown",
-        "langfuse_flush",
-        "artifact_package",
         "done",
     ]
-    # Named by the artifact_package step from the path it was handed, not
-    # parsed back out of that step's free-text detail.
-    assert recorded["artifacts"]["artifact_package_path"].endswith(".zip")
     warnings: list[str] = []
     collect_v6_close(warnings, recorded=recorded)
     assert warnings == []
@@ -661,8 +634,7 @@ async def test_close_sequencer_records_its_own_verdict_and_artifacts(
         ),
     ],
 )
-async def test_close_sequencer_records_the_unsettled_geak_candidate(coord, tmp_path, monkeypatch, pending, expected):
-    monkeypatch.setenv("HYPERLOOM_SESSION_PACKAGE_DEST", str(tmp_path / "session-packages"))
+async def test_close_sequencer_records_the_unsettled_geak_candidate(coord, tmp_path, pending, expected):
     coord.shared_state.phase_history = [_close_phase_history_row()]
     coord.shared_state.stop_reason = "cycle_end_done"
     coord.shared_state.geak_pending = dict(pending)
@@ -676,8 +648,7 @@ async def test_close_sequencer_records_the_unsettled_geak_candidate(coord, tmp_p
 
 
 @pytest.mark.asyncio
-async def test_a_resumed_close_replaces_the_candidate_the_first_close_recorded(coord, tmp_path, monkeypatch):
-    monkeypatch.setenv("HYPERLOOM_SESSION_PACKAGE_DEST", str(tmp_path / "session-packages"))
+async def test_a_resumed_close_replaces_the_candidate_the_first_close_recorded(coord, tmp_path):
     coord.shared_state.phase_history = [_close_phase_history_row()]
     coord.shared_state.stop_reason = "cycle_end_done"
     transition = Transition(from_phase="CYCLE_END", to_phase="CLOSE", reason="test", evidence={})
@@ -695,8 +666,7 @@ async def test_a_resumed_close_replaces_the_candidate_the_first_close_recorded(c
 
 
 @pytest.mark.asyncio
-async def test_close_sequencer_records_no_geak_candidate_when_none_is_pending(coord, tmp_path, monkeypatch):
-    monkeypatch.setenv("HYPERLOOM_SESSION_PACKAGE_DEST", str(tmp_path / "session-packages"))
+async def test_close_sequencer_records_no_geak_candidate_when_none_is_pending(coord, tmp_path):
     coord.shared_state.phase_history = [_close_phase_history_row()]
     coord.shared_state.stop_reason = "cycle_end_done"
     coord.shared_state.geak_pending = {}
@@ -709,18 +679,13 @@ async def test_close_sequencer_records_no_geak_candidate_when_none_is_pending(co
 
 
 @pytest.mark.asyncio
-async def test_close_sequencer_records_the_recipe_publication_under_close(
-    coord,
-    tmp_path,
-    monkeypatch,
-):
+async def test_close_sequencer_records_the_recipe_publication_under_close(coord, tmp_path):
     """The publication lands in ``close.kb_write_back``, not the timeline.
 
     It is what the session does unconditionally on its way out, so whether it
     happened is always worth answering -- and a timeline event that did not
     happen is simply absent, leaving nowhere to answer it.
     """
-    monkeypatch.setenv("HYPERLOOM_SESSION_PACKAGE_DEST", str(tmp_path / "session-packages"))
     coord.shared_state.phase_history = [_close_phase_history_row()]
     coord.knowledge_plane = KnowledgePlane(recipe_kb=_StubRecipeKB())
     coord.shared_state.recipe_kb_session_id = "sid-test"
@@ -744,13 +709,8 @@ async def test_close_sequencer_records_the_recipe_publication_under_close(
 
 
 @pytest.mark.asyncio
-async def test_close_sequencer_records_degraded_when_a_step_fails(
-    coord,
-    tmp_path,
-    monkeypatch,
-):
+async def test_close_sequencer_records_degraded_when_a_step_fails(coord, tmp_path):
     """``degraded`` now means a step failed, which is what it always read as."""
-    monkeypatch.setenv("HYPERLOOM_SESSION_PACKAGE_DEST", str(tmp_path / "session-packages"))
     coord.shared_state.phase_history = [_close_phase_history_row()]
     coord.knowledge_plane = KnowledgePlane(recipe_kb=_StubRecipeKB())
     coord.shared_state.recipe_kb_session_id = "sid-test"
@@ -797,9 +757,8 @@ _CLOSE_SAVE_SITES = {
 
 
 @pytest.fixture
-def fail_close_save(coord, tmp_path, monkeypatch):
+def fail_close_save(coord, monkeypatch):
     """Return an async runner that makes the first matching ``state.save`` inside a close site raise ``exc``."""
-    monkeypatch.setenv("HYPERLOOM_SESSION_PACKAGE_DEST", str(tmp_path / "session-packages"))
     coord.shared_state.phase_history = [_close_phase_history_row()]
     state = coord.shared_state
 
@@ -850,8 +809,7 @@ _CLOSE_RECORD_STEPS = [
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("step", "target"), _CLOSE_RECORD_STEPS)
-async def test_close_sequencer_records_a_failed_record_step_and_carries_on(coord, tmp_path, monkeypatch, step, target):
-    monkeypatch.setenv("HYPERLOOM_SESSION_PACKAGE_DEST", str(tmp_path / "session-packages"))
+async def test_close_sequencer_records_a_failed_record_step_and_carries_on(coord, monkeypatch, step, target):
     coord.shared_state.phase_history = [_close_phase_history_row()]
     boom = RuntimeError(f"{target} boom")
 
@@ -871,7 +829,6 @@ async def test_close_sequencer_records_a_failed_record_step_and_carries_on(coord
 
 @pytest.mark.asyncio
 async def test_a_failed_baseline_record_does_not_skip_the_geak_candidate(coord, tmp_path, monkeypatch):
-    monkeypatch.setenv("HYPERLOOM_SESSION_PACKAGE_DEST", str(tmp_path / "session-packages"))
     coord.shared_state.phase_history = [_close_phase_history_row()]
     coord.shared_state.geak_pending = {"status": "rebench_cancelled", "self_reported_gain_pct": 12.5}
 
@@ -1221,13 +1178,7 @@ class TestEveryTerminalReachesAWrittenReport:
 
 
 @pytest.mark.asyncio
-async def test_the_sequencer_delivers_the_finished_close_section_in_the_package(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    """The package, not the session dir, is what external sync ships."""
-    dest_root = tmp_path / "dest"
-    monkeypatch.setenv("HYPERLOOM_SESSION_PACKAGE_DEST", str(dest_root))
+async def test_the_sequencer_refreshes_the_close_section_of_the_breakdown(tmp_path: Path):
     session_dir = tmp_path / "session"
     session_dir.mkdir()
     # Stand in for the step-2 breakdown task, which does not run under the mock backends: a payload whose ``close``
@@ -1254,23 +1205,15 @@ async def test_the_sequencer_delivers_the_finished_close_section_in_the_package(
 
     await coord.phase_machine._on_phase_entered(from_phase="CYCLE_END", to_phase="CLOSE")
 
-    zips = sorted((dest_root / "hyperloom-session-packages").glob("*.zip"))
-    assert len(zips) == 1
-    with zipfile.ZipFile(zips[0]) as bundle:
-        zipped = json.loads(bundle.read("session_breakdown.json"))
-    loose = json.loads((dest_root / "session_breakdown.json").read_text(encoding="utf-8"))
-
-    for delivered in (zipped["close"], loose["close"]):
-        # The steps recorded after step 2 are the whole point: they are what
-        # the bundled copy was missing before the rebuild.
-        assert delivered["close_sequence_done"] is True
-        assert {"artifact_package", "done"} <= {step["step"] for step in delivered["steps"]}
-        # Both copies carry a settled verdict. Which one it is depends on the
-        # internal tasks, which do not run under mock backends, but it is
-        # never ``running``: that would mean the patch never delivered the
-        # verdict the sequencer recorded, which is the failure this rebuild
-        # exists to prevent.
-        assert delivered["status"] in {"succeeded", "degraded"}
+    close = json.loads((session_dir / "session_breakdown.json").read_text(encoding="utf-8"))["close"]
+    # The steps recorded after step 2 are the whole point: they are what
+    # the step-2 copy was missing before the refresh.
+    assert close["close_sequence_done"] is True
+    assert "done" in {step["step"] for step in close["steps"]}
+    # A settled verdict. Which one it is depends on the internal tasks, which
+    # do not run under mock backends, but it is never ``running``: that would
+    # mean the patch never delivered the verdict the sequencer recorded.
+    assert close["status"] in {"succeeded", "degraded"}
 
 
 @pytest.mark.asyncio
@@ -1418,7 +1361,7 @@ def _remote_knowledge_plane_coordinator(tmp_path: Path) -> Coordinator:
     backends = {"orchestration": MockBackend(idle_plan)}
     config = KnowledgeConfig(
         mode=KnowledgeStoreMode.REMOTE,
-        local_root=str(tmp_path / "knowledge"),
+        local_root=tmp_path / "knowledge",
     )
     return Coordinator(
         session_dir=session_dir,
@@ -1488,7 +1431,7 @@ async def test_recipe_kb_t4_hook_local_skips_without_recipe_kb(
     backends = {"orchestration": MockBackend(idle_plan)}
     config = KnowledgeConfig(
         mode=KnowledgeStoreMode.LOCAL,
-        local_root=str(tmp_path / "knowledge"),
+        local_root=tmp_path / "knowledge",
     )
     coord = Coordinator(
         session_dir=session_dir,

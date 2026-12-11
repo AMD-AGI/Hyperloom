@@ -9,7 +9,6 @@ import argparse
 import hashlib
 import json
 import logging
-import os
 import shlex
 from pathlib import Path
 from typing import Any, Mapping
@@ -17,11 +16,12 @@ from typing import Any, Mapping
 from hyperloom_common.coerce import to_str_list
 from hyperloom.common.env_safety import is_allowed_external_env_key
 from hyperloom.common.launch_log_evidence import launch_argv_from_log, observed_server_identity_from_log
-from hyperloom.inference_optimizer.grid_server_args import merge_cumulative_extra_server_args
+from hyperloom.launch.server_args import merge_cumulative_extra_server_args
 from inference_suite.contracts.launch import Launch, LayerSource
 from inference_suite.contracts.layout import RunLayout
 
-from ..actions.executors import read_round_launch
+from hyperloom.frameworks.framework_registry import session_framework
+from hyperloom.rounds.round_folder import read_round_launch
 from ..kernel.geak_config import _geak_overlay_digest
 from ._keep_patch_column import _source_snapshot_layers
 
@@ -111,11 +111,7 @@ class LaunchIdentityMixin:
             if observed:
                 return observed
         framework = (
-            str(
-                (evidence.get("framework") if isinstance(evidence, Mapping) else "")
-                or os.environ.get("FRAMEWORK", "")
-                or "sglang"
-            )
+            str((evidence.get("framework") if isinstance(evidence, Mapping) else "") or session_framework())
             .strip()
             .lower()
         )
@@ -163,6 +159,7 @@ class LaunchIdentityMixin:
             "port",
             "tp_size",
             "dp_size",
+            "attn_dp_size",
             "pp_size",
             "mem_fraction_static",
             "context_length",

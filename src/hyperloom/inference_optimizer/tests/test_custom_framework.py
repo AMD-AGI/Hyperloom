@@ -11,22 +11,13 @@ import pytest
 import yaml
 
 
-class TestRegistryEntry:
-    def test_custom_is_offered_by_the_cli(self):
-        from hyperloom.inference_optimizer.cli import parser as cli_parser
-
-        p = cli_parser._build_parser()
-        ns = p.parse_args(["optimize", "--framework", "custom", "--model", "/m"])
-        assert ns.framework == "custom"
-
-
 class TestConfigResolution:
     @pytest.mark.parametrize("stem", ["baseline", "profile"])
     def test_the_custom_configs_declare_the_scriptable_contract(self, stem):
         """A serving default here would boot a server for a server-less run."""
-        from hyperloom.inference_optimizer.session.paths import asset_root
+        from hyperloom.rounds.shipped_configs import SHIPPED_CONFIGS_DIR
 
-        cfg = yaml.safe_load((asset_root() / "assets" / "configs" / f"{stem}_custom.yaml").read_text())
+        cfg = yaml.safe_load((SHIPPED_CONFIGS_DIR / f"{stem}_custom.yaml").read_text())
         bench = cfg["benchmark"]
         assert bench["framework"] == "custom"
         assert bench["workload_kind"] == "scriptable"
@@ -34,9 +25,9 @@ class TestConfigResolution:
 
     def test_the_custom_configs_pin_no_workload_of_their_own(self):
         """Hyperloom cannot know the operator's knobs, so it must invent none."""
-        from hyperloom.inference_optimizer.session.paths import asset_root
+        from hyperloom.rounds.shipped_configs import SHIPPED_CONFIGS_DIR
 
-        cfg = yaml.safe_load((asset_root() / "assets" / "configs" / "baseline_custom.yaml").read_text())
+        cfg = yaml.safe_load((SHIPPED_CONFIGS_DIR / "baseline_custom.yaml").read_text())
         assert set(cfg["benchmark"]["envs"]) == {"TP", "PATH"}
 
 
@@ -46,7 +37,7 @@ class TestEntrypointAndCheckout:
 
     def test_the_lone_script_in_the_directory_is_the_entrypoint(self, tmp_path, monkeypatch):
         """What an operator with one script for one machine actually has."""
-        from hyperloom.orchestrator.actions.executors.workload import _framework_runtime as fr
+        from hyperloom.rounds.workload import framework_runtime as fr
 
         scripts = tmp_path / "scripts"
         scripts.mkdir()
@@ -58,7 +49,7 @@ class TestEntrypointAndCheckout:
         assert bench["benchmark_script"] == str(scripts / "run_whatever.sh")
 
     def test_the_runner_suffixed_script_wins_over_a_sibling(self, tmp_path, monkeypatch):
-        from hyperloom.orchestrator.actions.executors.workload import _framework_runtime as fr
+        from hyperloom.rounds.workload import framework_runtime as fr
 
         scripts = tmp_path / "scripts"
         scripts.mkdir()
@@ -72,7 +63,7 @@ class TestEntrypointAndCheckout:
 
     def test_a_family_board_resolves_its_own_name_not_the_family_one(self, tmp_path, monkeypatch):
         """The suffix is the board itself: mi325x is not folded into mi300x."""
-        from hyperloom.orchestrator.actions.executors.workload import _framework_runtime as fr
+        from hyperloom.rounds.workload import framework_runtime as fr
 
         scripts = tmp_path / "scripts"
         scripts.mkdir()
@@ -86,7 +77,7 @@ class TestEntrypointAndCheckout:
 
     def test_an_ambiguous_directory_picks_nothing(self, tmp_path, monkeypatch):
         """Two unnamed scripts is a question, not a default; let it surface."""
-        from hyperloom.orchestrator.actions.executors.workload import _framework_runtime as fr
+        from hyperloom.rounds.workload import framework_runtime as fr
 
         scripts = tmp_path / "scripts"
         scripts.mkdir()
@@ -99,7 +90,7 @@ class TestEntrypointAndCheckout:
         assert "benchmark_script" not in bench
 
     def test_a_machine_nothing_names_picks_no_board_suffixed_script(self, tmp_path, monkeypatch):
-        from hyperloom.orchestrator.actions.executors.workload import _framework_runtime as fr
+        from hyperloom.rounds.workload import framework_runtime as fr
 
         scripts = tmp_path / "scripts"
         scripts.mkdir()
@@ -114,7 +105,7 @@ class TestEntrypointAndCheckout:
         assert "benchmark_script" not in bench
 
     def test_an_explicit_script_is_never_overwritten(self, tmp_path, monkeypatch):
-        from hyperloom.orchestrator.actions.executors.workload import _framework_runtime as fr
+        from hyperloom.rounds.workload import framework_runtime as fr
 
         scripts = tmp_path / "scripts"
         scripts.mkdir()
@@ -127,7 +118,7 @@ class TestEntrypointAndCheckout:
 
     def test_the_checkout_reaches_the_orchestrator_env(self, tmp_path, monkeypatch):
         """PolicyGate reads os.environ; a path only in the YAML is invisible."""
-        from hyperloom.orchestrator.actions.executors.workload import _framework_runtime as fr
+        from hyperloom.rounds.workload import framework_runtime as fr
 
         repo = tmp_path / "my-framework"
         repo.mkdir()
@@ -143,13 +134,13 @@ class TestEntrypointAndCheckout:
         assert envs["CUSTOM_REPO_PATH"] == str(repo)
         assert envs["CUSTOM_DIR"] == str(repo)
         assert os.environ.get("CUSTOM_REPO_PATH") == str(repo)
-        # The generic name has to travel in the config, not just os.environ: a Ray worker inherits the raylet's
-        # environment from whenever it booted, and a stale checkout there wins over anything published afterwards.
+        # The generic name has to travel in the config, not just os.environ: a child process that inherits a stale
+        # checkout from its parent would otherwise keep that path over anything published afterwards.
         assert envs["FRAMEWORK_REPO_PATH"] == str(repo)
 
     def test_extra_env_pins_reach_the_benchmark_config(self, monkeypatch):
         """The operator's only channel for their own knobs has to land in envs."""
-        from hyperloom.orchestrator.actions.executors.workload import _framework_runtime as fr
+        from hyperloom.rounds.workload import framework_runtime as fr
 
         monkeypatch.setenv("INFERENCE_OPTIMIZER_EXTRA_ENV", '{"MYFW_STEPS": "50", "MYFW_CKPT": "/w/x.pt"}')
         bench, envs = self._bench(), {}
@@ -159,7 +150,7 @@ class TestEntrypointAndCheckout:
 
     def test_a_config_value_outranks_an_extra_env_pin(self, monkeypatch):
         """setdefault, not overwrite: a variant's override still has to win."""
-        from hyperloom.orchestrator.actions.executors.workload import _framework_runtime as fr
+        from hyperloom.rounds.workload import framework_runtime as fr
 
         monkeypatch.setenv("INFERENCE_OPTIMIZER_EXTRA_ENV", '{"MYFW_STEPS": "50"}')
         bench, envs = self._bench(), {"MYFW_STEPS": "4"}
@@ -167,7 +158,7 @@ class TestEntrypointAndCheckout:
         assert envs["MYFW_STEPS"] == "4"
 
     def test_an_unparseable_pin_does_not_take_the_run_down(self, monkeypatch):
-        from hyperloom.orchestrator.actions.executors.workload import _framework_runtime as fr
+        from hyperloom.rounds.workload import framework_runtime as fr
 
         monkeypatch.setenv("INFERENCE_OPTIMIZER_EXTRA_ENV", "{not json")
         bench, envs = self._bench(), {}
@@ -175,7 +166,7 @@ class TestEntrypointAndCheckout:
         assert envs == {}
 
     def test_extra_env_pins_stay_out_of_other_frameworks(self, monkeypatch):
-        from hyperloom.orchestrator.actions.executors.workload import _framework_runtime as fr
+        from hyperloom.rounds.workload import framework_runtime as fr
 
         monkeypatch.setenv("INFERENCE_OPTIMIZER_EXTRA_ENV", '{"MYFW_STEPS": "50"}')
         envs: dict = {}
@@ -185,7 +176,7 @@ class TestEntrypointAndCheckout:
         assert "MYFW_STEPS" not in envs
 
     def test_the_helpers_stay_inert_for_other_frameworks(self, tmp_path, monkeypatch):
-        from hyperloom.orchestrator.actions.executors.workload import _framework_runtime as fr
+        from hyperloom.rounds.workload import framework_runtime as fr
 
         scripts = tmp_path / "scripts"
         scripts.mkdir()
@@ -293,235 +284,3 @@ class TestMeasurementContract:
         rnd.args_mode = "append"
         rnd._resolve_grid()
         assert [gv.name for gv in rnd.grid] == expected
-
-
-class TestLaunchValidation:
-    def _args(self, **kw):
-        from argparse import Namespace
-
-        return Namespace(framework_path=None, benchmark_scripts_dir=None, **kw)
-
-    def test_custom_without_its_paths_exits_instead_of_running(self, monkeypatch):
-        """Failing here beats failing at the first benchmark, half an hour in."""
-        from hyperloom.inference_optimizer.cli.session_setup import _apply_operator_supplied_paths
-
-        monkeypatch.setenv("FRAMEWORK_REPO_PATH", "")
-        monkeypatch.setenv("HYPERLOOM_BYPASS_SCRIPTS_DIR", "")
-        with pytest.raises(SystemExit) as exc:
-            _apply_operator_supplied_paths(self._args(), "custom")
-        assert exc.value.code == 2
-
-    def test_a_path_that_is_not_a_directory_exits(self, monkeypatch, tmp_path):
-        from hyperloom.inference_optimizer.cli.session_setup import _apply_operator_supplied_paths
-
-        monkeypatch.setenv("FRAMEWORK_REPO_PATH", "")
-        monkeypatch.setenv("HYPERLOOM_BYPASS_SCRIPTS_DIR", "")
-        args = self._args()
-        args.framework_path = str(tmp_path / "does-not-exist")
-        with pytest.raises(SystemExit) as exc:
-            _apply_operator_supplied_paths(args, "custom")
-        assert exc.value.code == 2
-
-    def test_the_flags_publish_the_env_the_executors_read(self, monkeypatch, tmp_path):
-        from hyperloom.inference_optimizer.cli.session_setup import _apply_operator_supplied_paths
-
-        repo, scripts = tmp_path / "fw", tmp_path / "sc"
-        repo.mkdir()
-        scripts.mkdir()
-        monkeypatch.setenv("FRAMEWORK_REPO_PATH", "")
-        monkeypatch.setenv("HYPERLOOM_BYPASS_SCRIPTS_DIR", "")
-        args = self._args()
-        args.framework_path = str(repo)
-        args.benchmark_scripts_dir = str(scripts)
-
-        _apply_operator_supplied_paths(args, "custom")
-        assert os.environ["FRAMEWORK_REPO_PATH"] == str(repo.resolve())
-        assert os.environ["HYPERLOOM_BYPASS_SCRIPTS_DIR"] == str(scripts.resolve())
-
-    def test_a_shipped_framework_keeps_its_backend_freedom(self, monkeypatch):
-        """The gate is scoped to custom; xdit/sglang launches are untouched."""
-        from hyperloom.inference_optimizer.cli.session_setup import _apply_operator_supplied_paths
-
-        for framework in ("sglang", "vllm", "xdit"):
-            args = self._args()
-            if framework == "xdit":
-                args.xdit_model_name = "FLUX.2-dev"
-            _apply_operator_supplied_paths(args, framework)
-
-    def test_xdit_resume_accepts_env_without_flag(self, monkeypatch):
-        """On resume, _restore exports XDIT_MODEL_NAME; apply must accept it."""
-        from hyperloom.inference_optimizer.cli.session_setup import _apply_operator_supplied_paths
-
-        monkeypatch.setenv("XDIT_MODEL_NAME", "FLUX.2-dev")
-        args = self._args()
-        _apply_operator_supplied_paths(args, "xdit")
-        assert os.environ["XDIT_MODEL_NAME"] == "FLUX.2-dev"
-
-    def test_xdit_without_flag_or_env_exits(self, monkeypatch):
-        """Neither flag nor env → exit 2."""
-        from hyperloom.inference_optimizer.cli.session_setup import _apply_operator_supplied_paths
-
-        monkeypatch.delenv("XDIT_MODEL_NAME", raising=False)
-        args = self._args()
-        with pytest.raises(SystemExit) as exc:
-            _apply_operator_supplied_paths(args, "xdit")
-        assert exc.value.code == 2
-
-    def test_an_exported_env_outranks_the_flag(self, monkeypatch, tmp_path):
-        """Matches every other path override in the loop."""
-        from hyperloom.inference_optimizer.cli.session_setup import _apply_operator_supplied_paths
-
-        repo = tmp_path / "fw"
-        repo.mkdir()
-        monkeypatch.setenv("FRAMEWORK_REPO_PATH", "/already/exported")
-        monkeypatch.setenv("HYPERLOOM_BYPASS_SCRIPTS_DIR", "/already/exported")
-        args = self._args()
-        args.framework_path = str(repo)
-
-        _apply_operator_supplied_paths(args, "custom")
-        assert os.environ["FRAMEWORK_REPO_PATH"] == "/already/exported"
-
-    def test_an_exported_xdit_model_name_outranks_the_flag(self, monkeypatch):
-        """XDIT_MODEL_NAME follows the same env-wins rule as the path overrides."""
-        from hyperloom.inference_optimizer.cli.session_setup import _apply_operator_supplied_paths
-
-        monkeypatch.setenv("XDIT_MODEL_NAME", "black-forest-labs/FLUX.2-dev")
-        _apply_operator_supplied_paths(self._args(xdit_model_name="stale/override"), "xdit")
-        assert os.environ["XDIT_MODEL_NAME"] == "black-forest-labs/FLUX.2-dev"
-
-
-class TestEntrypointFailFast:
-    def _args(self, **kw):
-        from argparse import Namespace
-
-        return Namespace(framework_path=None, benchmark_scripts_dir=None, **kw)
-
-    @pytest.fixture(autouse=True)
-    def _no_custom_checkout(self, monkeypatch):
-        monkeypatch.setenv("CUSTOM_REPO_PATH", "")
-        monkeypatch.setenv("CUSTOM_DIR", "")
-
-    def test_an_empty_scripts_dir_exits_listing_candidates(self, monkeypatch, tmp_path, capsys):
-        """Failing here beats looping round_nonzero_invalid_measurement for hours."""
-        from hyperloom.inference_optimizer.cli.session_setup import _require_custom_entrypoint
-
-        repo, scripts = tmp_path / "fw", tmp_path / "sc"
-        repo.mkdir()
-        scripts.mkdir()
-        monkeypatch.setenv("FRAMEWORK_REPO_PATH", str(repo))
-        monkeypatch.setenv("HYPERLOOM_BYPASS_SCRIPTS_DIR", str(scripts))
-        monkeypatch.delenv("INFERENCEX_PATH", raising=False)
-
-        with pytest.raises(SystemExit) as exc:
-            _require_custom_entrypoint("custom", gpu_type="mi355x")
-        assert exc.value.code == 2
-        err = capsys.readouterr().err
-        assert "custom_mi355x.sh" in err
-        assert str(scripts / "custom_mi355x.sh") in err
-
-    @pytest.mark.parametrize(
-        "script",
-        [
-            pytest.param("custom_mi355x.sh", id="runner_suffixed_script"),
-            pytest.param("run_whatever.sh", id="lone_operator_script"),
-        ],
-    )
-    def test_a_resolved_script_passes(self, monkeypatch, tmp_path, script):
-        from hyperloom.inference_optimizer.cli.session_setup import _require_custom_entrypoint
-
-        repo, scripts = tmp_path / "fw", tmp_path / "sc"
-        repo.mkdir()
-        scripts.mkdir()
-        (scripts / script).write_text("#!/bin/sh\n")
-        monkeypatch.setenv("FRAMEWORK_REPO_PATH", str(repo))
-        monkeypatch.setenv("HYPERLOOM_BYPASS_SCRIPTS_DIR", str(scripts))
-
-        _require_custom_entrypoint("custom", gpu_type="mi355x")
-
-    def test_shipped_frameworks_are_not_gated(self):
-        from hyperloom.inference_optimizer.cli.session_setup import _require_custom_entrypoint
-
-        _require_custom_entrypoint("sglang", gpu_type="mi300x")
-        _require_custom_entrypoint("xdit", gpu_type="mi300x")
-
-
-class TestResumeReappliesOperatorPaths:
-    def _args(self, **kw):
-        from argparse import Namespace
-
-        return Namespace(framework_path=None, benchmark_scripts_dir=None, **kw)
-
-    def test_repassing_the_flags_publishes_them(self, monkeypatch, tmp_path):
-        from hyperloom.inference_optimizer.cli.session_setup import _apply_operator_supplied_paths
-
-        repo, scripts = tmp_path / "fw", tmp_path / "sc"
-        repo.mkdir()
-        scripts.mkdir()
-        (scripts / "custom_mi355x.sh").write_text("#!/bin/sh\n")
-        monkeypatch.setenv("FRAMEWORK_REPO_PATH", "")
-        monkeypatch.setenv("HYPERLOOM_BYPASS_SCRIPTS_DIR", "")
-        args = self._args()
-        args.framework_path = str(repo)
-        args.benchmark_scripts_dir = str(scripts)
-
-        _apply_operator_supplied_paths(args, "custom")
-        assert os.environ["FRAMEWORK_REPO_PATH"] == str(repo.resolve())
-        assert os.environ["HYPERLOOM_BYPASS_SCRIPTS_DIR"] == str(scripts.resolve())
-
-    def test_archived_paths_fill_in_when_flags_are_omitted(self, monkeypatch, tmp_path):
-        from hyperloom.inference_optimizer.cli.session_setup import (
-            _apply_operator_supplied_paths,
-            _restore_operator_supplied_paths_from_state,
-        )
-        from hyperloom.orchestrator.state.shared_state import SharedState
-
-        repo, scripts = tmp_path / "fw", tmp_path / "sc"
-        repo.mkdir()
-        scripts.mkdir()
-        (scripts / "custom_mi355x.sh").write_text("#!/bin/sh\n")
-        monkeypatch.setenv("FRAMEWORK_REPO_PATH", "")
-        monkeypatch.setenv("HYPERLOOM_BYPASS_SCRIPTS_DIR", "")
-        monkeypatch.setenv("CUSTOM_REPO_PATH", "")
-        monkeypatch.setenv("CUSTOM_DIR", "")
-        state = SharedState(
-            session_id="s",
-            framework="custom",
-            framework_repo_path=str(repo),
-            bypass_scripts_dir=str(scripts),
-        )
-
-        _restore_operator_supplied_paths_from_state(self._args(), state)
-        _apply_operator_supplied_paths(self._args(), "custom")
-        assert os.environ["FRAMEWORK_REPO_PATH"] == str(repo)
-        assert os.environ["HYPERLOOM_BYPASS_SCRIPTS_DIR"] == str(scripts)
-
-    def test_a_repassed_flag_outranks_the_archive(self, monkeypatch, tmp_path):
-        from hyperloom.inference_optimizer.cli.session_setup import (
-            _apply_operator_supplied_paths,
-            _restore_operator_supplied_paths_from_state,
-        )
-        from hyperloom.orchestrator.state.shared_state import SharedState
-
-        archived_scripts = tmp_path / "old"
-        archived_scripts.mkdir()
-        (archived_scripts / "custom_mi355x.sh").write_text("#!/bin/sh\n")
-        new_repo, new_scripts = tmp_path / "fw", tmp_path / "sc"
-        new_repo.mkdir()
-        new_scripts.mkdir()
-        (new_scripts / "custom_mi355x.sh").write_text("#!/bin/sh\n")
-        monkeypatch.setenv("FRAMEWORK_REPO_PATH", "")
-        monkeypatch.setenv("HYPERLOOM_BYPASS_SCRIPTS_DIR", "")
-        state = SharedState(
-            session_id="s",
-            framework="custom",
-            framework_repo_path=str(tmp_path / "old-fw"),
-            bypass_scripts_dir=str(archived_scripts),
-        )
-        args = self._args()
-        args.framework_path = str(new_repo)
-        args.benchmark_scripts_dir = str(new_scripts)
-
-        _restore_operator_supplied_paths_from_state(args, state)
-        _apply_operator_supplied_paths(args, "custom")
-        assert os.environ["HYPERLOOM_BYPASS_SCRIPTS_DIR"] == str(new_scripts.resolve())
-        assert os.environ["FRAMEWORK_REPO_PATH"] == str(new_repo.resolve())

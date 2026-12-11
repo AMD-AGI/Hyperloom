@@ -21,7 +21,8 @@ from typing import Any, Awaitable, Callable
 import logging
 
 from hyperloom.inference_optimizer.session.session_paths import _RUNS_ACTIONS, runs_dir
-from ..actions.cancel_channel import current_cancel_scope
+from hyperloom.common.deadline import current_cancel_scope
+from hyperloom.agent_runtime.reap import ExecutionCleanupUnconfirmed
 from ..bus.resource_lock import (
     CLEANUP_CONFIRMED_KEY,
     CLEANUP_TREE_PGID_KEY,
@@ -31,7 +32,7 @@ from ..bus.resource_lock import (
 from ..policy.bringup_round import bringup_round_denial
 from ..state.round_store import RoundStore
 from ..state.task_registry import IllegalTransition, Task, TaskRegistry
-from hyperloom.inference_optimizer.trace.task_progress import ProgressReporter, progress_scope
+from hyperloom.rounds.task_progress import ProgressReporter, progress_scope
 
 log = logging.getLogger(__name__)
 
@@ -97,36 +98,6 @@ class SubAgentResult:
     result: dict
     error: str | None = None
     error_class: str = ""
-
-
-class ExecutionCleanupUnconfirmed(RuntimeError):
-    """Physical cleanup did not acknowledge release of an execution's resources.
-    Recorded on the terminal row as a LEAD FOR AN OPERATOR, and raised so the
-    caller can act on it; it is not expressed as retained admission capacity.
-    Nothing probes it: a served process is setsid'd by design, so it leaves the
-    group its spawn created, and three attempts to prove a lane free from
-    identities like this one were refuted in review. What it is still good for
-    is telling a human where to start looking when a process is suspected alive
-    -- see :func:`~hyperloom.orchestrator.bus.resource_lock._report_unverifiable`,
-    which prints it with exactly that caveat.
-
-    Attributes:
-        result: The executor's own outcome, for the terminal row.
-        tree_pgid: Process group whose teardown went unconfirmed, or None when
-            the raise site has no local group to name -- a cleanup that failed
-            before any process existed.
-    """
-
-    def __init__(
-        self,
-        message: str,
-        *,
-        result: SubAgentResult | None = None,
-        tree_pgid: int | None = None,
-    ) -> None:
-        super().__init__(message)
-        self.result = result
-        self.tree_pgid = tree_pgid
 
 
 def _cancel_ambient_scope(reason: str) -> None:
@@ -460,7 +431,7 @@ class SubAgentRunner:
     def _progress_reporter(self, task_id: str) -> ProgressReporter:
         """Build the ambient progress sink for one task's executor.
 
-        Composite actions call :func:`~...trace.task_progress.report_progress`
+        Composite actions call :func:`hyperloom.rounds.task_progress.report_progress`
         as each internal unit lands, which reaches this sink and lands on the
         task row as a heartbeat instead of the row going dark for the whole
         run.

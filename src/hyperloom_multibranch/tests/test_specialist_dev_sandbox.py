@@ -4,6 +4,7 @@
 import asyncio
 import json
 import math
+import os
 import tempfile
 from dataclasses import replace
 from pathlib import Path
@@ -16,9 +17,11 @@ from hyperloom.common.agent_isolation import BwrapIsolation
 from hyperloom.contracts.recipe import ComponentPatches, LaunchConfig, Recipe
 from hyperloom.hosted.mcp_server import InvalidParamsError, ToolError
 from hyperloom.measure.compile import PackageBase
+from hyperloom.measure.user_tree import UserTree
 from hyperloom.common.ports import DEV_SANDBOX_PORTS
 from hyperloom.sandbox.socket import SandboxUnavailable
 from hyperloom_common.bwrap import BwrapProbe
+from hyperloom_common.child_env import OPERATOR_EXTRA_ENV_VAR
 from hyperloom_multibranch.contracts.lifecycle import BranchTask
 from hyperloom_multibranch.contracts.blackboard.vocab import LeaseKind, UsageSource
 from hyperloom_multibranch.contracts.toolbox import BranchLease, LeaseCharge, QueueState, RequestRejected
@@ -1065,6 +1068,43 @@ async def test_a_stopped_session_keeps_a_busy_dev_lease_and_a_released_one_gives
     assert session_rig.held.reclaimed == [("unless busy", B1), ("all", B1)]
 
 
+def test_a_confined_lease_s_commands_start_from_the_lease_s_environment_and_the_forwarded_not_the_app_s(
+    tmp_path, monkeypatch
+):
+    """The image's settings reach a confined command whatever their name, as they reach a test's runner, but not the
+    Pod's job topology, XDG directories or git settings; of the app's own environment only its search paths and what
+    the sandbox forwards (the LLM gateway's key): neither another credential nor what the app set for itself."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "forwarded-key")
+    monkeypatch.setenv("GH_TOKEN", "app-secret")
+    monkeypatch.setenv("HYPERLOOM_SET_BY_THE_APP", "1")
+    worktree = SimpleNamespace(path=tmp_path / "worktree", linked=(), admin=None, holds=lambda _c: False)
+    worktree.path.mkdir()
+    isolation = BwrapIsolation(BwrapProbe("/usr/bin/bwrap", (0, 13, 1), ()))
+    dropped = {
+        "MASTER_ADDR": "10.0.0.2",
+        "PET_NNODES": "2",
+        "GIT_DIR": "/app/.git",
+        "XDG_CONFIG_HOME": "/root/.config",
+    }
+    lease = BranchLease(
+        "lease-1", B1, (0,), tmp_path / "lease-1", {"ROCPROFILER_QUEUE_INTERPOSITION": "0", **dropped}, 0
+    )
+
+    sandbox = local_dev_sandboxes(lambda branch: worktree, processes=None, limits=LIMITS, choose=lambda: isolation)(
+        B1, lease
+    )
+    try:
+        env = sandbox.env({})
+    finally:
+        asyncio.run(sandbox.stop())
+
+    assert sandbox.isolation is isolation
+    assert env["ROCPROFILER_QUEUE_INTERPOSITION"] == "0"
+    assert not set(dropped) & set(env)
+    assert env["ANTHROPIC_API_KEY"] == "forwarded-key" and env["PATH"].endswith(os.environ["PATH"])
+    assert "GH_TOKEN" not in env and "HYPERLOOM_SET_BY_THE_APP" not in env
+
+
 def test_where_bubblewrap_sandboxes_an_agent_a_lease_writes_its_root_and_reads_its_worktree_links_and_git(tmp_path):
     asked = []
     isolation = BwrapIsolation(BwrapProbe("/usr/bin/bwrap", (0, 13, 1), ()))
@@ -1091,3 +1131,42 @@ def test_where_bubblewrap_sandboxes_an_agent_a_lease_writes_its_root_and_reads_i
         for sandbox in made:
             asyncio.run(sandbox.stop())
     assert asked == [1], "the session asks once how its leases' sandboxes run"
+
+
+@pytest.mark.parametrize("framework", ["custom", "vllm"])
+def test_a_lease_of_a_worktree_holding_the_operators_checkout_reads_its_paths_and_pins_in_the_worktree(
+    tmp_path, monkeypatch, framework
+):
+    origin, snapshot = tmp_path / "checkout", tmp_path / "MB-toolbox" / "user-tree" / "tree"
+    worktree = SimpleNamespace(
+        path=tmp_path / "worktree", linked=(), admin=tmp_path / "admin", holds=lambda component: component == framework
+    )
+    tree = UserTree(snapshot.parent, origin, "https://example.invalid/t.git", "0" * 40, "0" * 64, (), ())
+    monkeypatch.setattr(dev_sandbox, "session_tree", lambda: tree)
+    pins = {"PYTHONPATH": f"{origin}/src:/opt/lib", "DATA": f"{snapshot}/data", "STEPS": "4"}
+    monkeypatch.setenv(OPERATOR_EXTRA_ENV_VAR, json.dumps(pins))
+    for name, value in {"CUSTOM_DIR": str(origin), "FRAMEWORK_REPO_PATH": str(origin)}.items():
+        monkeypatch.setenv(name, value)
+    isolation = BwrapIsolation(BwrapProbe("/usr/bin/bwrap", (0, 13, 1), ()))
+    lease = BranchLease("lease-1", B1, (0,), tmp_path / "lease-1", {"SEED": "1"}, 0)
+
+    sandbox = local_dev_sandboxes(lambda branch: worktree, processes=None, limits=LIMITS, choose=lambda: isolation)(
+        B1, lease
+    )
+    try:
+        assert sandbox.base_env is not None and sandbox.lease_env is not None
+        if framework == "vllm":
+            assert sandbox.lease_env is lease.env and sandbox.base_env["CUSTOM_DIR"] == str(origin)
+            return
+        moved = {
+            "PYTHONPATH": f"{worktree.path}/src:/opt/lib",
+            "DATA": f"{worktree.path}/data",
+            "STEPS": "4",
+            "CUSTOM_DIR": str(worktree.path),
+            "FRAMEWORK_REPO_PATH": str(worktree.path),
+        }
+        assert {name: sandbox.lease_env[name] for name in moved} == moved and sandbox.lease_env["SEED"] == "1"
+        assert {name: sandbox.base_env[name] for name in moved} == moved
+        assert sandbox.python_path == (worktree.path,), "the worktree's top is the custom tree's source"
+    finally:
+        asyncio.run(sandbox.stop())

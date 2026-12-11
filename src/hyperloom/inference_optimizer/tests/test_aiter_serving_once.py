@@ -29,8 +29,8 @@ import pytest
 
 from hyperloom.measure.runner.native import prewarm
 from hyperloom.measure.runner.native.tests import _aiter_standin as standin
-from hyperloom.orchestrator.actions.executors import _aiter_jit
-from hyperloom.orchestrator.actions.executors import _aiter_serving_once as once
+from hyperloom.rounds import aiter_jit
+from hyperloom.rounds import aiter_serving_once as once
 from hyperloom.orchestrator.actions.executors.benchmark_run import launch as launch_mod
 
 GFX, CU = "gfx950", 256
@@ -68,7 +68,7 @@ def serving_image(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", str(package / "jit"))
     for name in ("GPU_ARCHS", "CU_NUM", "AITER_JIT_DIR"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(_aiter_jit, "card_target", lambda: (GFX, CU))
+    monkeypatch.setattr(aiter_jit, "card_target", lambda: (GFX, CU))
     monkeypatch.setattr(once, "HOST_DIR", tmp_path / "host")
     return package
 
@@ -98,8 +98,8 @@ class Prewarm:
 
 def covers_the_card(image: Path) -> bool:
     table = image / "configs" / "a8w8_tuned_gemm.csv"
-    return _aiter_jit.serving_modules_cover_rows(
-        image / "jit", (MODULE,), _aiter_jit.csv_jit_kernel_rows(table, frozenset({(GFX, CU)}))
+    return aiter_jit.serving_modules_cover_rows(
+        image / "jit", (MODULE,), aiter_jit.csv_jit_kernel_rows(table, frozenset({(GFX, CU)}))
     )
 
 
@@ -107,11 +107,11 @@ def test_only_the_rows_aiter_compiles_for_this_card_decide_whether_a_module_is_m
     """The image's modules lacked only kernels of rows tuned for other GPUs, and were moved aside at every session."""
     (image / "jit" / f"{MODULE}.so").write_bytes(module_of(CARD_KERNEL))
 
-    covered = _aiter_jit.prepare_serving_so_for_csvs({})
+    covered = aiter_jit.prepare_serving_so_for_csvs({})
 
     assert covered == {"action": "skip", "jit_dir": str(image / "jit"), "targets": ["gfx950/256"]}
-    monkeypatch.setattr(_aiter_jit, "card_target", lambda: None)
-    assert _aiter_jit.prepare_serving_so_for_csvs({})["action"] == "invalidate", "every row counts on an unknown card"
+    monkeypatch.setattr(aiter_jit, "card_target", lambda: None)
+    assert aiter_jit.prepare_serving_so_for_csvs({})["action"] == "invalidate", "every row counts on an unknown card"
 
 
 def test_a_module_moved_aside_is_built_once_installed_and_kept_by_the_next_preflight(image, monkeypatch) -> None:
@@ -124,7 +124,7 @@ def test_a_module_moved_aside_is_built_once_installed_and_kept_by_the_next_prefl
     assert runner.calls == [((VARIABLE,), GFX, CU)]
     assert (image / "jit" / f"{MODULE}.so").read_bytes() == module_of(CARD_KERNEL)
     assert covers_the_card(image), "the preflight's own test passes on what was built"
-    entry = _aiter_jit.read_prewarm_manifest(image / "jit")[MODULE]
+    entry = aiter_jit.read_prewarm_manifest(image / "jit")[MODULE]
     assert entry["gfx"] == GFX and entry["cu_num"] == CU
     assert "built module_gemm_a8w8 once from the image's own tables" in first.summary()
 
@@ -143,7 +143,7 @@ def test_a_prewarmed_module_is_kept_only_for_the_card_it_was_built_for(image, mo
     once.build_image_own_once(runner)
     assert once.build_image_own_once(runner).outcome["action"] == "skip"
 
-    monkeypatch.setattr(_aiter_jit, "card_target", lambda: None)
+    monkeypatch.setattr(aiter_jit, "card_target", lambda: None)
     unknown = once.prepare_serving_so_once({}, {})
 
     assert unknown.outcome["action"] == "invalidate" and unknown.outcome["removed"] == [
@@ -215,7 +215,7 @@ def test_a_build_that_does_not_cover_the_cards_rows_is_not_installed(image, monk
 
     assert result.rebuild.built == () and "lack kernels of gfx950/256 rows of a8w8_tuned_gemm.csv" in result.rebuild.why
     assert not (image / "jit" / f"{MODULE}.so").exists()
-    assert _aiter_jit.read_prewarm_manifest(image / "jit") == {}
+    assert aiter_jit.read_prewarm_manifest(image / "jit") == {}
 
 
 def test_an_unknown_card_moves_nothing_for_a_build_once(image, monkeypatch) -> None:
@@ -223,7 +223,7 @@ def test_an_unknown_card_moves_nothing_for_a_build_once(image, monkeypatch) -> N
     as no test's server builds into the image."""
     runner = Prewarm()
     (image / "jit" / f"{MODULE}.so").write_bytes(module_of(CARD_KERNEL))
-    monkeypatch.setattr(_aiter_jit, "card_target", lambda: None)
+    monkeypatch.setattr(aiter_jit, "card_target", lambda: None)
 
     result = once.build_image_own_once(runner)
 
@@ -268,14 +268,14 @@ async def test_the_launch_moves_a_module_aside_and_starts_no_build(image, monkey
 
     assert started == [], "the launch started a process"
     assert not (image / "jit" / f"{MODULE}.so").exists(), "moved aside: the boot's servers build it"
-    assert _aiter_jit.read_prewarm_manifest(image / "jit") == {}
+    assert aiter_jit.read_prewarm_manifest(image / "jit") == {}
 
 
 def test_serving_modules_outside_the_images_aiter_jit_are_not_built_into_it(image, monkeypatch, tmp_path) -> None:
     elsewhere = tmp_path / "elsewhere" / "jit"
     elsewhere.mkdir(parents=True)
     shutil.copyfile(image / "jit" / f"{MODULE}.so", elsewhere / f"{MODULE}.so")
-    monkeypatch.setattr(_aiter_jit, "resolve_serving_context", lambda *args, **kwargs: (image, elsewhere / "build"))
+    monkeypatch.setattr(aiter_jit, "resolve_serving_context", lambda *args, **kwargs: (image, elsewhere / "build"))
     runner = Prewarm()
 
     result = once.build_image_own_once(runner)
@@ -316,7 +316,7 @@ def forged_attempt(image: Path) -> list[dict[str, Any]]:
         {
             "jit_dir": str(image / "jit"),
             "target": f"{GFX}/{CU}",
-            "tables_sha256": _aiter_jit.tuned_tables_sha256(image / "configs"),
+            "tables_sha256": aiter_jit.tuned_tables_sha256(image / "configs"),
             "variables": [VARIABLE],
             "result": "forged",
             "at": "2026-01-01T00:00:00Z",
@@ -496,7 +496,7 @@ def test_a_build_that_failed_for_one_card_target_is_still_tried_for_another(imag
     once.build_image_own_once(runner)
     (image / "jit" / f"{MODULE}.so").write_bytes(module_of("a8w8_rowwise_retired"))
 
-    monkeypatch.setattr(_aiter_jit, "card_target", lambda: (GFX, 128))
+    monkeypatch.setattr(aiter_jit, "card_target", lambda: (GFX, 128))
     again = once.build_image_own_once(runner)
 
     assert again.outcome["targets"] == [f"{GFX}/128"]

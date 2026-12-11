@@ -35,7 +35,7 @@ class ServerArgs:
     @staticmethod
     def add_cli_args(parser):
         parser.add_argument("--model-path", required=True)
-        parser.add_argument("--tp", "--tensor-parallel-size", type=int)
+        parser.add_argument("--tensor-parallel-size", "--tp-size", type=int)
         for flag in ("--host", "--port", "--served-model-name", "--context-length", "--json-model-override-args",
                      "--chunked-prefill-size", "--speculative-algorithm", "--speculative-num-steps",
                      "--watchdog-timeout"):
@@ -122,6 +122,15 @@ def test_a_rejected_value_is_refused_and_names_the_layer_that_set_it(env):
     assert "invalid choice" in refusal.detail
 
 
+def test_an_abbreviated_flag_is_refused_naming_the_option_and_its_layer(env):
+    refusal = check(_launch(candidate=LaunchDelta(args_add=("--por", "1234"))), sys.executable, env, cwd=_NEUTRAL)
+
+    assert refusal is not None
+    assert refusal.step is FailedStep.FLAG_UNKNOWN
+    assert refusal.flags == (RefusedFlag("--por", LayerSource.CANDIDATE),)
+    assert "--por abbreviates --port" in refusal.detail
+
+
 def test_an_interpreter_without_the_framework_is_a_probe_error(tmp_path):
     with pytest.raises(FrameworkProbeError, match="no answer"):
         check(_launch(), sys.executable, {"PYTHONPATH": str(tmp_path)}, cwd=_NEUTRAL)
@@ -143,13 +152,17 @@ def test_a_framework_with_no_server_parser_has_no_probe():
 
 
 def test_an_answer_reads_unknown_flags_without_values_and_once():
-    answer = read_answer({"status": "invalid", "message": "unrecognized", "unknown": ["--a=1", "x", "--a", "--b"]})
+    answer = read_answer(
+        {"status": "invalid", "message": "unrecognized", "unknown": ["--a=1", "x", "--a", "--b"], "options": []}
+    )
     assert answer.status is ParseStatus.REJECTED
     assert answer.unknown_flags == ("--a", "--b")
 
 
 def test_an_answer_names_every_spelling_of_the_rejected_argument():
-    answer = read_answer({"status": "invalid", "message": "argument --tp/--tensor-parallel-size: invalid int"})
+    answer = read_answer(
+        {"status": "invalid", "message": "argument --tp/--tensor-parallel-size: invalid int", "options": []}
+    )
     assert answer.unknown_flags == ()
     assert answer.rejected_option == ("--tp", "--tensor-parallel-size")
 

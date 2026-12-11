@@ -18,7 +18,7 @@ from hyperloom.inference_optimizer.protocol.action_surfaces import (
     ACTION_CATALOGUE,
     COORDINATOR_INTERNAL_ACTIONS,
 )
-from hyperloom.orchestrator.actions.cancel_channel import cancel_scope_listener
+from hyperloom.common.deadline import cancel_scope_listener
 from hyperloom.orchestrator.phases import machine_state as ps
 from hyperloom.orchestrator.phases.controller_settlement import CONTROLLER_TERMINAL_STATUSES
 from hyperloom.orchestrator.phases import phase_predicates, phase_transitions
@@ -266,55 +266,6 @@ async def test_the_pump_returns_while_the_kernel_agent_task_runs(coord):
     release.set()
     await _settle(c, task.task_id)
     assert (await c.tasks.get(task.task_id)).state == "succeeded"
-
-
-@pytest.mark.asyncio
-async def test_kernel_agent_dispatch_keeps_authoring_phase_and_validates_contract(coord):
-    from jsonschema import validate
-
-    from hyperloom.inference_optimizer.breakdown.exporter import build
-    from hyperloom.inference_optimizer.breakdown.workflow_contract import workflow_schema
-    from hyperloom.inference_optimizer.session.manifest import write_manifest
-    from hyperloom.orchestrator.phases.machine import Transition
-
-    c = coord
-    _arm_kernel_phase(c.shared_state)
-    c.shared_state.macro_cycle = 3
-    c.shared_state.tick = 11
-    c.sub.register_executor("kernel_agent", lambda _ctx: asyncio.sleep(0, result={"status": "ok"}))
-    write_manifest(c.session_dir, session_id="kernel-dispatch-contract")
-
-    await c.phase_kernel.on_enter_kernel(
-        Transition(
-            from_phase=ps.PHASE_FRAMEWORK_AGENT,
-            to_phase=ps.PHASE_KERNEL_AGENT,
-            reason="test",
-            evidence={},
-        )
-    )
-    task = next(task for task in await c.tasks.queued() if task.kind == "kernel_agent")
-    c.shared_state.phase = ps.PHASE_CYCLE_END
-    c.shared_state.macro_cycle = 4
-    c.shared_state.tick = 99
-
-    await c.dispatcher.pump_dispatcher_once()
-    await _settle(c, task.task_id)
-
-    fixture = build(c.session_dir)
-    validate(instance=fixture, schema=workflow_schema())
-    row = next(
-        row
-        for event in fixture["timeline"]
-        if event["type"] == "phase"
-        for row in event["ext"]["actions"]["rows"]
-        if row["task_id"] == task.task_id
-    )
-    assert (row["action"], row["phase"], row["macro_cycle"], row["tick"]) == (
-        "kernel_agent",
-        ps.PHASE_KERNEL_AGENT,
-        3,
-        11,
-    )
 
 
 @pytest.mark.parametrize(

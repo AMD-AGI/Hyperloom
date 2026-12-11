@@ -17,9 +17,9 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from hyperloom.orchestrator.specialists.agent_backend import ISOLATED, AgentConfigError, AgentLaunchSpec, Wiring
+from hyperloom.agent_runtime.agent_backend import ISOLATED, AgentConfigError, AgentLaunchSpec, Wiring
 from hyperloom_common.fs_utils import write_text_nofollow
-from hyperloom_common.llm.llm_config import AGENT_BACKEND_CLAUDE, provider_model_defaults, resolve_forge_llm_model
+from hyperloom_common.llm.llm_config import AGENT_BACKEND_CLAUDE, resolve_forge_llm_model
 from hyperloom_multibranch.specialist.backends.base import AgentBackend, SingleCall
 
 if TYPE_CHECKING:
@@ -56,7 +56,7 @@ ALLOWED_TOOLS = (
 def anthropic_single_call(env: Mapping[str, str]) -> SingleCall:
     """The Anthropic line as ``env`` configures it: ``CLAUDE_MODEL``, else the model the configured Anthropic endpoint
     serves, else the default Claude model, asked with the process's own credential."""
-    return SingleCall(resolve_forge_llm_model(AGENT_BACKEND_CLAUDE, env={**env, **provider_model_defaults(env)}))
+    return SingleCall(resolve_forge_llm_model(AGENT_BACKEND_CLAUDE, env=env))
 
 
 class Claude(AgentBackend):
@@ -121,9 +121,9 @@ class Claude(AgentBackend):
 
     def isolation(self, isolation: AgentIsolation, env: Mapping[str, str]) -> AgentIsolation:
         """Unconfined where a sandbox could not log the CLI in and need not be used, refused where it must be
-        (:func:`~hyperloom.orchestrator.specialists.launch_env.claude_login_isolation`)."""
-        from hyperloom.orchestrator.specialists.agent_cli_config import SpecialistAgentUnavailableError
-        from hyperloom.orchestrator.specialists.launch_env import claude_login_isolation
+        (:func:`~hyperloom.agent_runtime.launch_env.claude_login_isolation`)."""
+        from hyperloom.agent_runtime.agent_cli_config import SpecialistAgentUnavailableError
+        from hyperloom.agent_runtime.launch_env import claude_login_isolation
 
         try:
             return claude_login_isolation(isolation, env)

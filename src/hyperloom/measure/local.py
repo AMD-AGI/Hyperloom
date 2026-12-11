@@ -14,7 +14,7 @@
   server (``BenchmarkPoint.sweeps_on_cold_servers``), or whose server the lifecycle cannot hold, boots one per level;
 * accuracy is the ``RUN_EVAL`` switch in the point's own YAML, which must say what the caller asked for.
 
-Nothing in the old flow changes: this file only calls what ``orchestrator.actions.executors`` exports.
+Nothing in the old flow changes: this file only calls the round library (``hyperloom.rounds``).
 """
 
 from __future__ import annotations
@@ -48,6 +48,7 @@ from hyperloom.common.outside_facts import (
 )
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.contracts.measurement import SandboxFacts
+from hyperloom.frameworks.framework_registry import SESSION_FRAMEWORK_ENV
 from hyperloom.measure.boot_watch import BootGuard, boot_limit_sec
 from hyperloom.measure.failures import (
     Disposition,
@@ -75,7 +76,7 @@ from hyperloom.measure.phases import (
     TEARDOWN,
     PhaseRecorder,
 )
-from hyperloom.measure.points import AMBIENT_SHAPE_ENVS, launch_carriers
+from hyperloom.measure.points import launch_carriers
 from hyperloom.measure.profile_traces import PROFILE_DIR, collect_traces, round_has_traces
 from hyperloom.measure.repro import ReproError, find_case, run_case
 from hyperloom.measure import second_tracer
@@ -84,22 +85,13 @@ from hyperloom.measure.round_marks import ROLE_BOOT, ROLE_EVAL, ROLE_MEASURE, RO
 from hyperloom.measure.round_marks import read_runs, round_boundaries
 from hyperloom.sandbox.node import node_name
 from hyperloom.measure.socket import MeasurementTimeout, TestCall, TestOutcome
-from hyperloom.orchestrator.actions.executors import (
-    BOOT_BUDGET_ENV,
-    GridLaunch,
-    GridRecipe,
-    GridStop,
-    GridVariant,
-    LaunchLayer,
-    VariantResult,
-    grid_run_dirs,
-    resolve_lifecycle_params,
-    run_grid,
-    run_grid_warmup_enabled,
-    teardown_variant_server,
-)
-from hyperloom.orchestrator.actions.cancel_channel import CancelScope, current_cancel_scope, use_cancel_scope
-from hyperloom.orchestrator.state.base_launch import freeze_base
+from hyperloom.rounds.subprocess_kill import BOOT_BUDGET_ENV
+from hyperloom.rounds.grid.grid_runner import GridLaunch, GridRecipe, GridStop, run_grid, teardown_variant_server
+from hyperloom.rounds.grid.grid_base import GridVariant, VariantResult, grid_run_dirs
+from hyperloom.rounds.workload.workload_envs import LaunchLayer
+from hyperloom.rounds.serving.server_lifecycle import resolve_lifecycle_params
+from hyperloom.common.deadline import CancelScope, current_cancel_scope, use_cancel_scope
+from hyperloom.launch.session_base import freeze_base
 
 __all__ = ["LocalMeasurementBackend", "SUPPORTED_KINDS", "TestCallRefused"]
 
@@ -108,9 +100,6 @@ _TIMEOUT_CLASSES = frozenset({FailedStep.ROUND_TIMEOUT.value})
 _OUTPUT_POLL_SEC = 5.0
 _UTF8 = "utf-8"
 _PROFILE = "profile"
-#: The ``/start_profile`` body of the benchmark client. It reads it from its own process environment, not from the
-#: point's ``envs``; without it the client sends its built-in body, which captures one step per stage.
-_PROFILE_BODY_ENV = "PROFILE_EXTRA_BODY"
 _REPRO = "repro"
 _GRID = "grid"
 #: How long a repro case may run, and the share of what is left of the test's time it may take: a case that hangs must
@@ -346,8 +335,6 @@ def _test_environment(call: TestCall) -> Iterator[list[str]]:
         settings["INFERENCE_OPTIMIZER_BENCHMARK_SILENCE_TIMEOUT_SEC"] = str(call.silence_timeout_sec)
     if facts is not None and facts.inferencex_path:
         settings["INFERENCEX_PATH"] = facts.inferencex_path
-    if call.kind == _PROFILE and (body := _point(call.points[0]).envs.get(_PROFILE_BODY_ENV)):
-        settings[_PROFILE_BODY_ENV] = str(body)
     settings.update({str(key): str(value) for key, value in call.env_overrides.items()})
     # The boot budget is the backend's own: only the call sets it, and a test without one runs with it removed, so a
     # value the operator or the sheet exported never reaches its rounds.
@@ -356,10 +343,14 @@ def _test_environment(call: TestCall) -> Iterator[list[str]]:
         settings[BOOT_BUDGET_ENV] = str(call.boot_budget_sec)
     # Rendering and the server's context window read the prompt dataset from the process, so it holds the point's: a
     # runner started where another one, or none, is exported measures what the session's points name.
+    first = _point(call.points[0])
     settings.pop(DATASET_PATH_ENV, None)
-    if dataset := _point(call.points[0]).envs.get(DATASET_PATH_ENV):
+    if dataset := first.envs.get(DATASET_PATH_ENV):
         settings[DATASET_PATH_ENV] = str(dataset)
-    cleared = (*AMBIENT_SHAPE_ENVS, BOOT_BUDGET_ENV, DATASET_PATH_ENV)
+    # The rounds read the session's framework from the process; a runner starts from its launch environment, which
+    # names none, so it is the framework the points are rendered for.
+    settings[SESSION_FRAMEWORK_ENV] = first.framework
+    cleared = (BOOT_BUDGET_ENV, DATASET_PATH_ENV)
     saved = {key: os.environ.get(key) for key in (*cleared, *settings)}
     for key in cleared:
         os.environ.pop(key, None)
@@ -435,7 +426,7 @@ async def _grid(run: Run, point: int, name: str, **launch: Any) -> VariantResult
     """One ``run_grid`` call for the point at index ``point``: ``launch`` its GridLaunch, and its base_extra_envs."""
     call, envs = run.call, launch.pop("base_extra_envs", None)
     launch.setdefault("warmup_round", name == _WARMUP)  # the held warmup draws its own prompts (_held_rounds)
-    # The round's server gets a free port where every round's point is read (``_suite.rounds._round_point``).
+    # The round's server gets a free port where every round's point is read (``suite.rounds._round_point``).
     with _booting(run, point, launch):
         started = time.time()
         results = await run_grid(
@@ -479,11 +470,17 @@ async def _single(run: Run) -> None:
     if lifecycle.eligible:
         await _held_rounds(run, lifecycle, _warms(warmup))
     else:
-        run.add(0, await _grid(run, 0, _TEST, warmup_before_measure=None if warmup is None else bool(warmup)))
+        run.add(0, await _grid(run, 0, _TEST))
+
+
+def _warms_by_default() -> bool:
+    """Whether a held test whose call plans no warmup count discards a warmup bench first: always, outside pytest."""
+    return not os.environ.get("PYTEST_CURRENT_TEST")
 
 
 def _warms(warmup: int | None) -> bool:
-    return run_grid_warmup_enabled() if warmup is None else bool(warmup)
+    """Whether a held test discards a warmup bench first: as its call plans, else by the default."""
+    return _warms_by_default() if warmup is None else bool(warmup)
 
 
 def _checks_held(call: TestCall) -> bool:
@@ -509,7 +506,6 @@ async def _held_rounds(run: Run, lifecycle: _Lifecycle, warm: bool) -> None:
             server_lifecycle=lifecycle.settings(cleanup=not (run.call.accuracy or _checks_held(run.call))),
             server_already_ready=warm,
             base_extra_envs=bench_envs,
-            warmup_before_measure=False,
         )
         run.add(0, measured)
         await _evaluate(run, lifecycle, 0)
@@ -521,7 +517,7 @@ async def _held_rounds(run: Run, lifecycle: _Lifecycle, warm: bool) -> None:
 async def _warmup_round(run: Run, lifecycle: _Lifecycle, envs: dict[str, str] | None) -> bool:
     """The warmup bench on the server it leaves up; whether the measured round follows."""
     held = lifecycle.settings(cleanup=False)
-    warmup = await _grid(run, 0, _WARMUP, server_lifecycle=held, base_extra_envs=envs, warmup_before_measure=False)
+    warmup = await _grid(run, 0, _WARMUP, server_lifecycle=held, base_extra_envs=envs)
     run.warmup = warmup
     return run.add(0, warmup) and not is_failure(warmup) and not decides_test(ended(run).verdict)
 
@@ -531,7 +527,7 @@ async def _evaluate(run: Run, lifecycle: _Lifecycle, point: int) -> None:
     none after a failed bench or a stop. One that fails fails the test's accuracy, never a bench's reading."""
     if run.call.accuracy and run.stopped_rc is None and not test_failed(run):
         held = lifecycle.settings(cleanup=not _checks_held(run.call))
-        launch = {"server_already_ready": True, "warmup_before_measure": False, "evaluation_only": True}
+        launch = {"server_already_ready": True, "evaluation_only": True}
         run.evaluation = await _grid(run, point, _EVAL, server_lifecycle=held, base_extra_envs=_EVAL_ENVS, **launch)
         run.add(point, run.evaluation)
 
@@ -638,7 +634,6 @@ async def _boot_server(run: Run, lifecycle: _Lifecycle, point: int, name: str) -
         name,
         server_lifecycle=lifecycle.settings(cleanup=False),
         base_extra_envs=_boot_envs(run.call.points[point]),
-        warmup_before_measure=False,
         lifecycle_boot_only=True,
     )
 
@@ -664,16 +659,15 @@ async def _reuse(run: Run, lifecycle: _Lifecycle, order: list[int]) -> None:
             server_lifecycle=lifecycle.settings(cleanup=position == len(order) - 1 and not stays_up),
             server_already_ready=True,
             base_extra_envs=_BENCH_ENVS if graded else None,  # an explore's point does not evaluate
-            warmup_before_measure=False,
         )
         if not run.add(point, result):
             return
 
 
 async def _sweep_by_restart(run: Run, order: list[int]) -> None:
-    """One server per level, booted and torn down by the level's own round."""
+    """One server per level, booted and torn down by the level's own round, which is its only bench."""
     for point in order:
-        result = await _grid(run, point, f"c{_levels(run.call.points)[point]}", warmup_before_measure=False)
+        result = await _grid(run, point, f"c{_levels(run.call.points)[point]}", measured_cold=True)
         if not run.add(point, result):
             return
 

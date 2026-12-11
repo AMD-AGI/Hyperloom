@@ -19,7 +19,6 @@ The Hyperloom source code is hosted on GitHub at `https://github.com/AMD-AGI/Hyp
   .. grid-item-card:: Install
 
     * :doc:`Install on Docker or bare metal </install/install>`
-    * :doc:`Install on a Slurm cluster </install/slurm>`
 
   .. grid-item-card:: Components
 
@@ -28,9 +27,9 @@ The Hyperloom source code is hosted on GitHub at `https://github.com/AMD-AGI/Hyp
 
   .. grid-item-card:: How to
 
-    * :doc:`Run a Hyperloom optimization </how-to/optimize>`
+    * :doc:`Run a Hyperloom session </how-to/run-multibranch>`
     * :doc:`Optimize your own workload </how-to/optimize-custom-workload>`
-    * :doc:`Quantization with AMD Quark </how-to/quantization-quark>`
+    * :doc:`Quantize a model with AMD Quark </how-to/quantization-quark>`
     * :doc:`Run hosted multi-branch on a new cluster </how-to/hosted-multibranch-new-cluster>`
     * :doc:`Review the agent map before the agent branches open </how-to/multibranch-review-gate>`
     * :doc:`Run a session on a framework built from its checkout </how-to/framework-from-checkout>`
@@ -47,9 +46,6 @@ The Hyperloom source code is hosted on GitHub at `https://github.com/AMD-AGI/Hyp
     * :doc:`Session output schema </reference/session-breakdown>`
     * :doc:`Knowledge base integration </reference/integrate-kb>`
     * :doc:`Experience KB service </reference/experience-kb>`
-    * :doc:`Operator scripts </reference/operator-scripts>`
-    * :doc:`Multi-node inference optimization </reference/multi-node>`
-    * :doc:`PrimaTune predictor </reference/primatune-predictor>`
     * :doc:`Troubleshooting </reference/troubleshooting>`
 
 To contribute to the documentation, see `Contributing to Hyperloom <https://github.com/AMD-AGI/Hyperloom/blob/main/CONTRIBUTING.md>`_.

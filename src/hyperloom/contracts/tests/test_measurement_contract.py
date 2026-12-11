@@ -40,6 +40,7 @@ from hyperloom.contracts.measurement import (
     TestResult,
     Validity,
 )
+from hyperloom.contracts.power_settings import CardSettings, ObservedSettings
 from hyperloom.contracts.recipe import ConfigDelta, RecipeDelta
 
 DELTA = RecipeDelta(config=ConfigDelta(server_args="--max-num-seqs 256"))
@@ -88,6 +89,20 @@ def test_sandbox_facts_state_whether_the_cards_were_free_of_other_processes_and_
     assert _roundtrip(
         _sandbox(card_occupancy="clean", card_occupancy_method="census+fdinfo")
     ).card_occupancy_method == ("census+fdinfo")
+
+
+def test_sandbox_facts_state_the_power_settings_the_runner_read_and_round_trip() -> None:
+    read = ObservedSettings((CardSettings(3, 1400.0, "auto", 2400.0, "SPX"),), npm="disabled", node_power_limit_w=0.0)
+    stated = _sandbox(power_settings=read)
+
+    assert stated.to_document()["power_settings"] == read.to_document()
+    assert _roundtrip(stated).power_settings == read
+    assert _sandbox().to_document()["power_settings"] is None and _roundtrip(_sandbox()).power_settings is None
+    assert SandboxFacts.from_document({"sandbox_id": "sb-1"}).power_settings is None, "an older record states none"
+    with pytest.raises(MeasurementError, match="power_settings must be ObservedSettings"):
+        _sandbox(power_settings=read.to_document())
+    with pytest.raises(MeasurementError, match="unknown key 'declared' in power settings"):
+        SandboxFacts.from_document({"sandbox_id": "sb-1", "power_settings": {"observed": {}, "declared": {}}})
 
 
 @pytest.mark.parametrize(
@@ -522,20 +537,6 @@ def test_a_document_written_before_the_warnings_loads_with_none() -> None:
     document = _result().to_document()
     del document["nonfatal_warnings"]
     assert TestResult.from_document(document).nonfatal_warnings == ()
-
-
-def test_documents_written_while_the_short_prompt_check_existed_load_and_drop_its_keys() -> None:
-    plain_result = _result().to_document()
-    old_result = {**plain_result, "short_prompt_consistency": {"status": "incomplete", "reason": "not held"}}
-    plain_request = _request().to_document()
-
-    loaded = TestResult.from_document(old_result)
-    request = TestRequest.from_document({**plain_request, "consistency_check": True})
-
-    assert loaded == TestResult.from_document(plain_result)
-    assert "short_prompt_consistency" not in loaded.to_document()
-    assert request == TestRequest.from_document(plain_request)
-    assert "consistency_check" not in request.to_document()
 
 
 @pytest.mark.parametrize("bad", [("ok", 3), "a string", ["list"], (None,)])

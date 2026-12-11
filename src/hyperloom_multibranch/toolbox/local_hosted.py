@@ -25,11 +25,11 @@ runners are told that directory; one that is not staged there refuses the build.
 
 A test's server runs a branch's patches, so where bubblewrap can sandbox it, every sandbox runs confined
 (:mod:`hyperloom.sandbox.confined`): it writes its own tree and reads its toolchain, its own signing key and what
-:func:`runner_plan` names (the model, the Hugging Face hub cache and the trees its template's variables name), never the
-session's other files, another sandbox's key, the app's credentials or its processes. Where bubblewrap cannot, tests run
-as before, said once at WARNING; a hosted run refuses to build the toolbox. A model whose entry links into a credential
-location (``~/.ssh``, ``~/.claude``, a login file) runs each test as before, said at WARNING, and a hosted run refuses
-its tests: no mask would hide what that bind shows.
+:func:`runner_plan` names (the model, the Hugging Face hub cache, the trees its template's variables name and what an
+operator's own script reads), never the session's other files, another sandbox's key, the app's credentials or its
+processes. Where bubblewrap cannot, tests run as before, said once at WARNING; a hosted run refuses to build the
+toolbox. A model whose entry links into a credential location (``~/.ssh``, ``~/.claude``, a login file) runs each test
+as before, said at WARNING, and a hosted run refuses its tests: no mask would hide what that bind shows.
 """
 
 from __future__ import annotations
@@ -48,6 +48,8 @@ from pathlib import Path
 from typing import Final
 
 from hyperloom.agents.framework.sources.github import token_configured
+from hyperloom_common import hf_cache
+from hyperloom_common.fs_utils import VENV_MARKER, lies_within, path_aliases
 from hyperloom.common.confinement import credential_paths
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 from hyperloom.common.outside_facts.rule_pack import PACK_ENV, rule_pack_identity
@@ -68,15 +70,16 @@ from hyperloom.measure.jit.native.config import BUILD_STORE_ENV, BUILD_TRUST_ENV
 from hyperloom.measure.local_templates import (
     host_hf_env,
     host_prefetch_env,
-    image_env,
     launch_env,
     local_runner_template,
 )
 from hyperloom.measure.long_context.staging import CACHE_ENV as RUNNER_CACHE_ENV
 from hyperloom.measure.long_context.staging import cache_root
+from hyperloom.measure.pins import ActiveImage
 from hyperloom.measure.rule_pack_stage import rule_pack_envs
 from hyperloom.measure.runner.jit import JIT_CACHE_ENV
-from hyperloom.orchestrator.actions.executors import SERVER_CPUS_ENV
+from hyperloom.measure.user_tree import USER_TREE_ENV
+from hyperloom.rounds.suite.rounds import SERVER_CPUS_ENV
 from hyperloom.sandbox.card_occupancy import (
     CARD_GUARD_ENV,
     CardGuard,
@@ -136,7 +139,9 @@ __all__ = [
     "LocalOptions",
     "LocalSession",
     "MAX_CARDS_PER_NODE",
+    "OperatorReadRefused",
     "build_local_toolbox",
+    "hide_checkout",
     "host_tool_repos",
     "hub_cache",
     "runner_cache_dir",
@@ -153,10 +158,11 @@ DEFAULT_JIT_STORE = "hyperloom-jit-store"
 HOST_TOOL_REPO_ENVS: Final = ("INFERENCEX_REPO",)
 #: The runner template's variables naming what a confined runner reads: the framework snapshot, the staged rule pack,
 #: the compiled-code store, the runner cache (the check sets and the suite staging), the native build store and its trust
-#: file, and a local
-#: InferenceX repository.
+#: file, a local InferenceX repository, and the session's snapshot of the operator's checkout, which each test copies
+#: (never the checkout itself).
 RUNNER_READS: Final = (
     SNAPSHOT_ENV,
+    USER_TREE_ENV,
     PACK_ENV,
     JIT_CACHE_ENV,
     RUNNER_CACHE_ENV,
@@ -165,11 +171,11 @@ RUNNER_READS: Final = (
     *HOST_TOOL_REPO_ENVS,
 )
 _FILE_URL = "file://"
-_HUB = "hub"
-_HUGGINGFACE = "huggingface"
 #: A Hugging Face hub repository's directory starts so; its snapshots' files, nested ones too, link into its ``blobs``.
 _HUB_REPOS = ("models--", "datasets--", "spaces--")
 _BLOBS = "blobs"
+#: What lies at the top of a conda environment.
+_CONDA_MARKER = "conda-meta"
 _SANDBOXES = "sandboxes"
 _BRANCH_SANDBOXES = "branch-sandboxes"
 #: Where the base builds of the frameworks built from a pinned checkout are laid for the tests to run.
@@ -392,7 +398,10 @@ class LocalOptions:
     hosted run measured on this container's cards (the grant's
     :attr:`~hyperloom_multibranch.scheduling.hosted_run.GrantEnd.tests_end_by`): no infrastructure retry, FINAL's on
     the integration branch included, waits past the time a test of its kind can still end by it; ``None`` for no such
-    time.
+    time. ``operator_reads`` is what a scriptable workload's operator script reads on this host besides the model, each
+    path by what names it (:meth:`~hyperloom_multibranch.scheduling.settings.OperatorScript.host_reads`); a confined
+    runner reads each that exists, as :func:`runner_plan` allows; ``None`` for none. ``operator_checkout`` is that
+    script's checkout, which no confined test sees (each runs on its own copy); ``None`` for none.
     """
 
     policy: QueuePolicy | None = None
@@ -412,6 +421,8 @@ class LocalOptions:
     card_memory: Callable[[Sequence[int]], CardReading] = read_listed
     long_context: LongContextSetup | None = None
     tests_end_by: float | None = None
+    operator_reads: Mapping[str, str] | None = None
+    operator_checkout: str | None = None
 
 
 def card_guard_of(options: LocalOptions, environ: Mapping[str, str] | None = None) -> CardGuard:
@@ -459,18 +470,8 @@ def hub_cache(environ: Mapping[str, str] | None = None) -> Path | None:
     """This host's Hugging Face hub cache, where a model's snapshot links point: ``HF_HUB_CACHE``, else ``hub`` below
     ``HF_HOME``, ``$XDG_CACHE_HOME/huggingface`` or ``~/.cache/huggingface``; ``None`` when that is not a directory.
     Never the login files beside it."""
-    source = os.environ if environ is None else environ
-    if source.get("HF_HUB_CACHE"):
-        hub = Path(source["HF_HUB_CACHE"])
-    elif source.get("HF_HOME"):
-        hub = Path(source["HF_HOME"], _HUB)
-    elif source.get("XDG_CACHE_HOME"):
-        hub = Path(source["XDG_CACHE_HOME"], _HUGGINGFACE, _HUB)
-    elif source.get("HOME"):
-        hub = Path(source["HOME"], ".cache", _HUGGINGFACE, _HUB)
-    else:
-        return None
-    return hub if hub.is_absolute() and hub.is_dir() else None
+    hub = hf_cache.hub_cache(os.environ if environ is None else environ)
+    return hub if hub is not None and hub.is_dir() else None
 
 
 def _named_path(value: str) -> Path | None:
@@ -485,6 +486,10 @@ def _real(path: str | os.PathLike[str]) -> Path:
 
 def _at_or_below(path: Path, tree: Path) -> bool:
     return path == tree or tree in path.parents
+
+
+class OperatorReadRefused(ValueError):
+    """A path the operator's own script reads lies where a confined runner's bind of it would show credentials."""
 
 
 def _passwd_home() -> Path | None:
@@ -504,7 +509,7 @@ class _LinkRule:
     locations: tuple[Path, ...]
     bound: tuple[Path, ...]
 
-    def refusal(self, entry: Path, tree: Path) -> str | None:
+    def refusal(self, entry: str | Path, tree: Path) -> str | None:
         """Why ``entry``'s bind of ``tree`` would show credentials no mask hides (masks open a credential location up
         around a bound path, so nothing in that path is masked); ``None`` when it would not: ``tree`` is in no
         credential location (below a home it may be, outside the hidden entries, ``~/.ssh``, ``~/.config``,
@@ -530,8 +535,20 @@ class _LinkRule:
                 elif hidden.name.startswith("."):
                     yield f"in {hidden}, a hidden entry of a home where tools keep their logins", hidden
 
+    def environment(self, tree: Path) -> Path | None:
+        """The Python virtual or conda environment ``tree`` lies in below a credential location (``~/.venv``,
+        ``~/.conda/envs/x``), when it holds no credential location itself: an interpreter and its packages, which a
+        bind may show whole; ``None`` for any other tree."""
+        stops = {*self.homes, *self.locations}
+        for root in (tree, *tree.parents):
+            if root in stops:
+                return None
+            if (root / VENV_MARKER).is_file() or (root / _CONDA_MARKER).is_dir():
+                return None if any(root in stop.parents for stop in stops) else root
+        return None
 
-def _link_rule(model_dir: Path, hub: Path | None, envs: Mapping[str, str]) -> _LinkRule:
+
+def _link_rule(model_dir: Path | None, hub: Path | None, envs: Mapping[str, str]) -> _LinkRule:
     """The rule for the links of the model at ``model_dir``: the homes of the app (this process's environment, the one
     place the masks read it from, and its passwd entry) and of the runner (``envs``), every credential location of
     either (:func:`~hyperloom.common.confinement.credential_paths` with nothing allowed names each, whole), and the
@@ -577,6 +594,7 @@ def runner_plan(
     model_dir: Path | None,
     envs: Mapping[str, str],
     python: str,
+    operator_reads: Mapping[str, str] | None = None,
 ) -> RunnerPlan:
     """What a confined runner of the session at ``session_dir`` reads besides its toolchain (its launcher's
     interpreter's, this process's), its own tree and its key: the interpreter ``python`` its template starts it with,
@@ -584,21 +602,72 @@ def runner_plan(
     session's model and what its entries link to (:func:`_model_trees`), and this host's Hugging Face hub cache
     (:func:`hub_cache` of this process's environment), and the shared tuned tables the framework snapshot
     was taken from (:func:`_snapshot_source`), which each test hashes to show it changed none of them, read-only as
-    every other tree here. No bind may show the session's directory whole: it
-    holds the blackboard, every sandbox and key, and the leases. A model link into a credential location is refused
-    (:attr:`~hyperloom.sandbox.local.RunnerPlan.refused`), so no test sandbox of the plan runs confined with it."""
+    every other tree here, and the paths of ``operator_reads`` that exist (:func:`_operator_trees`). No bind may show
+    the session's directory whole: it holds the blackboard, every sandbox and key, and the leases. A model link into a
+    credential location is refused (:attr:`~hyperloom.sandbox.local.RunnerPlan.refused`), so no test sandbox of the
+    plan runs confined with it.
+
+    Raises:
+        OperatorReadRefused: A path of ``operator_reads`` lies in a credential location (:func:`_operator_trees`)."""
     named = [_named_path(envs.get(name, "")) for name in RUNNER_READS]
     hub = hub_cache()
+    rule = _link_rule(model_dir, hub, envs)
     model: tuple[Path, ...] = ()
     refused: tuple[str, ...] = ()
     if model_dir is not None:
-        model, refused = _model_trees(model_dir, _link_rule(model_dir, hub, envs))
-    found = (_named_path(python), *named, *_snapshot_source(envs), *model, hub)
+        model, refused = _model_trees(model_dir, rule)
+    operator = _operator_trees(operator_reads or {}, rule)
+    found = (_named_path(python), *named, *_snapshot_source(envs), *model, *operator, hub)
     return RunnerPlan(
         readable=tuple(dict.fromkeys(path for path in found if path is not None)),
         app_only=(Path(session_dir),),
         refused=refused,
     )
+
+
+def hide_checkout(plan: RunnerPlan, checkout: str) -> RunnerPlan:
+    """``plan`` with the operator's ``checkout``, as named and resolved, hidden from every test
+    (:attr:`~hyperloom.sandbox.local.RunnerPlan.hidden`): each test runs on its own copy, and a bind above the checkout
+    (``/opt``, a system root) would show it.
+
+    Raises:
+        OperatorReadRefused: A path ``plan`` reads lies in ``checkout``, whose mask would hide it.
+    """
+    inside = [str(path) for path in plan.readable if lies_within(path, checkout)]
+    if inside:
+        raise OperatorReadRefused(
+            f"{', '.join(inside)} lies in the checkout {checkout}, which no test may see: move it out"
+        )
+    return replace(plan, hidden=path_aliases(checkout))
+
+
+def _operator_trees(reads: Mapping[str, str], rule: _LinkRule) -> tuple[Path, ...]:
+    """What a confined runner binds of the paths of ``reads`` that exist: each path as named and, when it differs, as
+    it resolves (:func:`~hyperloom_common.fs_utils.path_aliases`), since the script opens it by that name (a link's name may matter, as a hub snapshot's file's does), or,
+    for one in a credential location (``rule``), the Python or conda environment it lies in
+    (:meth:`_LinkRule.environment`).
+
+    Raises:
+        OperatorReadRefused: A path lies in a credential location outside such an environment: a test would run
+            unconfined with it, or not find it.
+    """
+    trees, refused = [], []
+    for path, named_by in reads.items():
+        if not os.path.exists(path):
+            continue
+        for tree in path_aliases(path):
+            why = rule.refusal(named_by, tree)
+            if why is None:
+                trees.append(tree)
+            elif (environment := rule.environment(tree)) is not None:
+                trees.append(environment)
+            else:
+                refused.append(why)
+    if refused:
+        raise OperatorReadRefused(
+            f"{'; '.join(refused)}: a confined test cannot read it, so name it outside the home's hidden entries"
+        )
+    return tuple(dict.fromkeys(trees))
 
 
 def _snapshot_source(envs: Mapping[str, str]) -> tuple[Path, ...]:
@@ -654,14 +723,18 @@ def _measured_template(
 ) -> LocalTemplate:
     """The runner template that also carries the session's framework tables, the card guard, the directories of the
     shared stores that are on, the CPUs this host pins a measured server to (``HYPERLOOM_SERVER_CPUS``, when it names
-    them) and the directories of the base builds' executables the runner puts ahead of its ``PATH`` (``base_bins``,
+    them), the session's snapshot of the operator's checkout (``HYPERLOOM_USER_TREE``) when the session runs one, and
+    the directories of the base builds' executables the runner puts ahead of its ``PATH`` (``base_bins``,
     :func:`~hyperloom_multibranch.toolbox.native_builds.base_bins_env`): none is part of the environment the branches'
     own sandboxes get."""
     framework = framework_envs(Path(session.session_dir) / SESSION_SNAPSHOT_DIR, options.framework_configs)
     guard = {CARD_GUARD_ENV: card_guard_of(options).value}
     named = os.environ.get(SERVER_CPUS_ENV, "").strip()
     cpus = {SERVER_CPUS_ENV: named} if named else {}
-    return replace(template, envs={**template.envs, **framework, **shared_dirs, **guard, **cpus, **(base_bins or {})})
+    tree = {} if options.operator_checkout is None else {USER_TREE_ENV: os.environ[USER_TREE_ENV]}
+    return replace(
+        template, envs={**template.envs, **framework, **shared_dirs, **guard, **cpus, **tree, **(base_bins or {})}
+    )
 
 
 def _provider(
@@ -678,7 +751,9 @@ def _provider(
     Raises:
         IsolationRefused: In a hosted run, where bubblewrap cannot sandbox a test.
     """
-    plan = runner_plan(Path(session.session_dir), model_dir, template.envs, options.python)
+    plan = runner_plan(Path(session.session_dir), model_dir, template.envs, options.python, options.operator_reads)
+    if options.operator_checkout is not None:
+        plan = hide_checkout(plan, options.operator_checkout)
     provider = LocalSandboxProvider(
         [template],
         gpus=cards,
@@ -779,12 +854,14 @@ def build_local_toolbox(
         poll_interval_sec=options.poll_interval_sec,
         jit_store=jit_store,
     )
-    template = _runner_template(session, options, launch_env())
-    # An agent's lease takes the image's variables of this process alone, not the operator's or the Pod's others.
-    lease_envs = _runner_template(session, options, image_env()).envs
+    # The runner compares the sheet's image with the one it is told it runs, which the session may have pinned after
+    # this process was launched: its launch environment does not show that.
+    pinned = ActiveImage(spec.image_ref, spec.image_digest).env()
+    template = _runner_template(session, options, {**launch_env(), **pinned})
     if jit_root is None:  # a refused store is not read either, whatever the runner environment names
         template = replace(template, envs={name: v for name, v in template.envs.items() if name != JIT_CACHE_ENV})
-        lease_envs = {name: v for name, v in lease_envs.items() if name != JIT_CACHE_ENV}
+    # An agent's lease starts where a test's runner does, so what it tries on its cards runs as the test will measure it.
+    lease_envs = template.envs
     shared_dirs = {**_shared_dirs(jit_root, os.environ), **(native.runner_envs if native else {})}
     acceptance = replace(acceptance, aiter_builds_missing=aiter_builds_missing({**template.envs, **shared_dirs}))
     base_bins = base_bins_env(native, directory / _BASE_BUILDS)
@@ -799,7 +876,7 @@ def build_local_toolbox(
         boot_budget_sec=options.boot_budget_sec,
         workload_kind=acceptance.workload_kind,
     )
-    executor.smoke = merge_smoke_from(os.environ)
+    executor.smoke = merge_smoke_from(os.environ, spec.card)
     toolbox = LocalHostedToolbox(
         session_stores(blackboard, directory, session.run_id, native.driver if native else None),
         executor,

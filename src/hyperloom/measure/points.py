@@ -37,33 +37,38 @@ from hyperloom.common.outside_facts import (
     ENV_RUN_EVAL,
     ENV_TP,
 )
-from hyperloom.contracts.measurement import TestKind, TestRequest
+from hyperloom.contracts.measurement import AttachmentRef, TestKind, TestRequest
 from hyperloom.contracts.recipe import LaunchConfig, Recipe, RecipeError
-from hyperloom.inference_optimizer import framework_registry
-from hyperloom.inference_optimizer.grid_server_args import merge_server_args
-from hyperloom.measure.compile import CompiledEnvironment, EnvironmentCompiler
+from hyperloom.frameworks import framework_registry
+from hyperloom.launch.server_args import merge_server_args
+from hyperloom.measure.accuracy import QUALITY_REFERENCE_FILE
+from hyperloom.measure.compile import CompiledEnvironment, EnvironmentCompiler, attachment_placeholder
 from hyperloom.measure.eval_context import check_eval_context
 from hyperloom.measure.checkpoint import CheckpointPlan
 from hyperloom.measure.long_context.plan import LongContextPlan
 from hyperloom.measure.surface import (
     MeasurementSurface,
+    SurfaceViolation,
     check_launch_envs,
     check_point,
     check_surface,
     extract_surface,
+    measurement_envs,
     point_values,
 )
-from hyperloom.orchestrator.actions.executors import (
+from hyperloom.rounds.workload.workload_envs import (
     BenchmarkTarget,
     LaunchLayer,
     MaterializeOptions,
     PromptDatasetError,
+    WorkloadShape,
     default_baseline_config,
     materialize_benchmark_config,
 )
-from hyperloom.orchestrator.actions.executors.agentx_point import enable_profile, native_config
-from hyperloom.orchestrator.state.base_launch import launch_change, server_base, server_base_at
+from hyperloom.rounds.agentx_point import enable_profile, native_config
+from hyperloom.launch.session_base import launch_change, server_base, server_base_at
 from inference_suite.argv import argv_flag_occurrences, canonical_flag_name, flag_occurrences
+from inference_suite import runner_owned
 from inference_suite.contracts import BaseLaunch
 
 _UTF8 = "utf-8"
@@ -78,12 +83,40 @@ class ProfileUnsupported(PointError):
 
 
 @dataclass(frozen=True)
+class QualityGate:
+    """How a scriptable test's image-quality gate runs: against ``reference``, which the test ships as an attachment,
+    or, with none, establishing it at :data:`~hyperloom.measure.accuracy.QUALITY_REFERENCE_FILE` below its output. A
+    directory reference is the directory the image was written in; the script is named the image's place in it, as
+    the test that established it was, so what it kept beside that path is beside it again."""
+
+    reference: AttachmentRef | None = None
+
+    def render_options(self) -> dict[str, Any]:
+        """The rendering options that make a point's script compare with the reference, or write it."""
+        if self.reference is None:
+            return {"establish_quality_ref": True, "quality_ref": str(QUALITY_REFERENCE_FILE)}
+        placed = attachment_placeholder(self.reference)
+        if self.reference.kind == "dir":
+            placed = f"{placed}/{QUALITY_REFERENCE_FILE.name}"
+        return {"quality_ref": placed}
+
+    def environment(self, environment: CompiledEnvironment) -> CompiledEnvironment:
+        """``environment`` with the reference among its attachments, when the gate compares with one."""
+        if self.reference is None:
+            return environment
+        return replace(environment, attachments=(*environment.attachments, self.reference))
+
+
+@dataclass(frozen=True)
 class CanonicalMeasurement:
     """The active canonical measurement configuration: a base YAML, how it is rendered, and its surface.
 
-    ``materialize`` holds the keyword arguments the base is rendered with (model path, GPU type, InferenceX path,
-    benchmark script), the same for every test of the session. ``frozen_base`` is the session's frozen base launch,
-    whose source launch at a level a point at that level is seeded with; ``None`` seeds every level alike.
+    ``materialize`` holds the keyword arguments the base is rendered with (workload shape, model path, GPU type,
+    InferenceX path, benchmark script), the same for every test of the session. ``frozen_base`` is the session's
+    frozen base launch, whose source launch at a level a point at that level is seeded with; ``None`` seeds every
+    level alike. ``quality`` is how a scriptable test's quality gate runs; ``None`` for none. ``pinned_envs`` are the
+    variables the session renders into every point itself (an operator's ``--extra-env`` pins and the checkout they
+    run), which no recipe and no compiled environment may set.
     """
 
     config_path: Path
@@ -91,12 +124,19 @@ class CanonicalMeasurement:
     primary_concurrency: int
     materialize: Mapping[str, Any] = field(default_factory=dict)
     frozen_base: BaseLaunch | None = None
+    quality: QualityGate | None = None
+    pinned_envs: frozenset[str] = frozenset()
 
     def seed_at(self, level: int) -> dict[str, Any]:
         """The rendering options that seed a point at ``level`` with the source's own launch there."""
         if self.frozen_base is None:
             return {}
         return {"server_base": server_base_at(self.frozen_base, level)}
+
+    def seeded_by_session(self) -> CanonicalMeasurement:
+        """This canonical with every level seeded with the session's own launch, as every test but a concurrency
+        sweep's is rendered."""
+        return replace(self, frozen_base=None)
 
     @property
     def agentx(self) -> bool:
@@ -160,11 +200,10 @@ def _reference(canonical: CanonicalMeasurement, pins: Mapping[str, str], seed: M
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+#: ``RUN_EVAL`` of a point that runs no evaluation round.
+_NO_EVALUATION = "false"
 #: The file :func:`default_canonical` renders the canonical measurement to, in its ``out_dir``.
 CANONICAL_FILE = "canonical.yaml"
-#: The round's shape ``run_grid`` takes from the process environment over a point's own ``envs`` (the old flow's CLI
-#: exports them): a runner clears them, or a value left in its process measures every point at that value.
-AMBIENT_SHAPE_ENVS = (ENV_ISL, ENV_OSL, ENV_MAX_MODEL_LEN, ENV_TP, ENV_CONC)
 
 
 def default_canonical(
@@ -177,6 +216,7 @@ def default_canonical(
 ) -> CanonicalMeasurement:
     """Render the shipped baseline configuration at the primary operating point and take its surface.
 
+    ``materialize`` names the workload ``shape`` the session runs at, with the rest of what the base is rendered with.
     The evaluation settings are part of the surface, so an InferenceX canonical is rendered with ``RUN_EVAL`` on; an
     AgentX one has no evaluation round, and the main flow refuses it.
     """
@@ -189,6 +229,16 @@ def default_canonical(
     config = _render(canonical, out_dir, CANONICAL_FILE, extra_envs={ENV_CONC: str(primary_concurrency), **evaluation})
     surface = extract_surface(config)
     return CanonicalMeasurement(base, surface, primary_concurrency, materialize, frozen_base)
+
+
+def _check_launch_envs(canonical: CanonicalMeasurement, names: Sequence[str]) -> None:
+    """Refuse a launch environment that sets a measurement variable or one the session pins for every point."""
+
+    check_launch_envs(names)
+    if pinned := sorted(canonical.pinned_envs.intersection(names)):
+        raise SurfaceViolation(
+            f"the launch environment sets {', '.join(pinned)}, which the session pins for every point"
+        )
 
 
 def _concurrencies(requested: Sequence[int], canonical: CanonicalMeasurement) -> tuple[int, ...]:
@@ -281,6 +331,61 @@ def _check_launch_present(config: Mapping[str, Any], launch: LaunchConfig, envs:
         raise PointError(f"the renderer dropped launch arguments {', '.join(absent)}")
 
 
+def _rendered_point(
+    canonical: CanonicalMeasurement, out_dir: Path, name: str, launch: LaunchConfig, pins: Mapping[str, str]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The point of ``launch`` at the level and evaluation ``pins`` name, rendered in ``out_dir`` as ``name`` on the
+    source's launch there, its engine seed pinned (:func:`_seeded`), and the rendering of no launch it is compared
+    with."""
+
+    seed = canonical.seed_at(int(pins[ENV_CONC]))
+    reference = _reference(canonical, pins, seed)
+    config = _render(
+        canonical,
+        out_dir,
+        name,
+        extra_server_args=_seeded(launch.server_args, reference),
+        extra_envs={**launch.envs, **pins},
+        remove_args=launch.remove_args,
+        **seed,
+        **({} if canonical.quality is None else canonical.quality.render_options()),
+    )
+    return config, reference
+
+
+@dataclass(frozen=True)
+class ServedLaunch:
+    """The server arguments and environment a test's server starts with, as its point carries them."""
+
+    args: str
+    env: Mapping[str, str]
+
+
+def served_launch(canonical: CanonicalMeasurement, launch: LaunchConfig) -> ServedLaunch:
+    """What a test of a recipe of ``launch`` starts its server with at the primary concurrency: its point rendered as
+    every test but a sweep's is (:meth:`CanonicalMeasurement.seeded_by_session`, :func:`_rendered_point`) and read back
+    (:func:`launch_carriers`), its environment less what the measurement and the runner set themselves: the
+    variables of the workload, the evaluation and the request (:func:`measurement_envs`), the round's shape
+    (:attr:`WorkloadShape.ENVS`), those the runner owns on the session's base, and the one carrying the arguments.
+    Raises as :func:`generate_points` does for a launch no point can be rendered with."""
+
+    owned = () if canonical.frozen_base is None else runner_owned(canonical.frozen_base).env
+    session = canonical.seeded_by_session()
+    pins = {ENV_CONC: str(session.primary_concurrency), ENV_RUN_EVAL: _NO_EVALUATION}
+    scratch = Path(tempfile.mkdtemp(prefix="hl-served-"))
+    try:
+        config, _ = _rendered_point(session, scratch, "served.yaml", launch, pins)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    envs, args = launch_carriers(config)
+    carrier = framework_registry.FRAMEWORKS.get(BenchmarkPoint.from_document(config).framework.lower())
+    measured = {*measurement_envs(envs), *WorkloadShape.ENVS, *owned}
+    if carrier is not None:
+        measured.add(carrier.extra_args_env)
+    env = {str(name): str(value) for name, value in envs.items() if name not in measured and value is not None}
+    return ServedLaunch(args or "", env)
+
+
 def generate_points(
     environment: CompiledEnvironment,
     canonical: CanonicalMeasurement,
@@ -303,23 +408,14 @@ def generate_points(
     if canonical.frozen_base is not None:  # levels seeded with the source's launch take what the recipe restates there
         change = launch_change(canonical.frozen_base, launch.server_args, launch.envs, launch.remove_args)
         launch = replace(launch, server_args=change.args, envs=dict(change.env))
-    check_launch_envs([*launch.envs, *environment.envs])
+    _check_launch_envs(canonical, [*launch.envs, *environment.envs])
     out_dir.mkdir(parents=True, exist_ok=True)
     points = []
     for index, level in enumerate(_concurrencies(concurrency, canonical)):
-        run_eval = "true" if accuracy else "false"
-        pins = {ENV_CONC: str(level), ENV_RUN_EVAL: run_eval}
-        seed = canonical.seed_at(level)
-        reference = _reference(canonical, pins, seed)
+        pins = {ENV_CONC: str(level), ENV_RUN_EVAL: "true" if accuracy else _NO_EVALUATION}
         name = f"point-{index}-c{level}.yaml"
-        config = _render(
-            canonical,
-            out_dir,
-            name,
-            extra_server_args=_seeded(launch.server_args, reference),
-            extra_envs={**launch.envs, **environment.envs, **pins},
-            remove_args=launch.remove_args,
-            **seed,
+        config, reference = _rendered_point(
+            canonical, out_dir, name, replace(launch, envs={**launch.envs, **environment.envs}), pins
         )
         check_surface(config, canonical.surface)
         check_point(config, concurrency=level, accuracy=accuracy, reference=point_values(reference))
@@ -338,10 +434,14 @@ _PROFILE_SURFACE_EXEMPT = (f"envs.{ENV_OSL}",)
 _PROFILE_PINNED = (ENV_TP, ENV_EP, ENV_ISL, ENV_RANDOM_RANGE_RATIO, ENV_MAX_MODEL_LEN)
 
 
+def _framework(canonical: CanonicalMeasurement) -> str:
+    return str(canonical.surface.fields.get("benchmark.framework") or framework_registry.DEFAULT_FRAMEWORK)
+
+
 def _profile_canonical(canonical: CanonicalMeasurement) -> CanonicalMeasurement:
     """The canonical measurement rendered from the shipped profile configuration of its framework."""
 
-    framework = str(canonical.surface.fields.get("benchmark.framework") or framework_registry.DEFAULT_FRAMEWORK)
+    framework = _framework(canonical)
     if not framework_registry.torch_profiled(framework):
         raise ProfileUnsupported(f"framework {framework!r} runs under no torch profiler, so it has no profile")
     path = default_baseline_config().parent / framework_registry.shipped_config_name("profile", framework)
@@ -384,10 +484,10 @@ def generate_profile_point(
     if canonical.frozen_base is not None:  # levels seeded with the source's launch take what the recipe restates there
         change = launch_change(canonical.frozen_base, launch.server_args, launch.envs, launch.remove_args)
         launch = replace(launch, server_args=change.args, envs=dict(change.env))
-    check_launch_envs([*launch.envs, *environment.envs])
+    _check_launch_envs(canonical, [*launch.envs, *environment.envs])
     out_dir.mkdir(parents=True, exist_ok=True)
     level = canonical.primary_concurrency
-    pins = {ENV_CONC: str(level), ENV_RUN_EVAL: "false"}
+    pins = {ENV_CONC: str(level), ENV_RUN_EVAL: _NO_EVALUATION}
     rendered = _reference(canonical, pins, canonical.seed_at(level))
     reference = BenchmarkPoint.from_document(rendered).envs
     workload = {name: str(reference[name]) for name in _PROFILE_PINNED if reference.get(name) is not None}
@@ -396,13 +496,24 @@ def generate_profile_point(
         out_dir,
         "point-profile.yaml",
         extra_server_args=_seeded(launch.server_args, rendered),
-        extra_envs={**launch.envs, **environment.envs, **workload, **pins},
+        extra_envs={**_scriptable_program(canonical, reference), **launch.envs, **environment.envs, **workload, **pins},
         remove_args=launch.remove_args,
     )
     check_surface(config, canonical.surface, ignore=_PROFILE_SURFACE_EXEMPT)
     check_point(config, concurrency=level, accuracy=False, reference={})
     _check_launch_present(config, launch, environment.envs)
     return (out_dir / "point-profile.yaml",)
+
+
+def _scriptable_program(canonical: CanonicalMeasurement, reference: Mapping[str, Any]) -> dict[str, str]:
+    """The variables of the canonical point ``reference`` a scriptable framework's profile takes, the recipe's set over
+    them: its shipped profile configuration runs another program (torch.compile on, fewer runs), and the profile must
+    trace the one the tests time. None for a serving framework, whose profile configuration is its own."""
+
+    if not framework_registry.is_scriptable(_framework(canonical)):
+        return {}
+    given = {name: str(value) for name, value in reference.items() if value is not None}
+    return filter_untrusted_env_mapping(given, allow_predicate=is_allowed_variant_env_key)[0]
 
 
 @dataclass(frozen=True)
@@ -435,20 +546,22 @@ def accept_measurement(
     points = generate_points(
         environment, canonical, out_dir, concurrency=request.concurrency, accuracy=request.accuracy
     )
-    return AcceptedMeasurement(environment, points)
+    return AcceptedMeasurement(canonical.quality.environment(environment) if canonical.quality else environment, points)
 
 
 __all__ = [
     "AGENTX_PROFILE_STEPS",
-    "AMBIENT_SHAPE_ENVS",
     "CANONICAL_FILE",
     "AcceptedMeasurement",
     "CanonicalMeasurement",
     "PointError",
     "ProfileUnsupported",
+    "QualityGate",
+    "ServedLaunch",
     "accept_measurement",
     "default_canonical",
     "generate_points",
     "generate_profile_point",
     "launch_carriers",
+    "served_launch",
 ]

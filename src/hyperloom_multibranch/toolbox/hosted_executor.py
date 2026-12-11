@@ -59,7 +59,7 @@ from hyperloom.measure.boot_watch import boot_seconds
 from hyperloom.measure.checkpoint import read_ruling
 from hyperloom.measure.bundle import RecordedBundle, ResultRejected
 from hyperloom.measure.hosted import HostedMeasurementBackend, Reverified
-from hyperloom.inference_optimizer.framework_registry import native_component
+from hyperloom.frameworks.framework_registry import native_component
 from hyperloom.measure.hosted_log import FAILURE_DETAIL_CHARS, STATE_FINISHED, STATE_SENT, STATE_SUBMITTED, Record
 from hyperloom.measure.manifest import ResultManifest
 from hyperloom.measure.phases import RESULT_READ, account
@@ -75,11 +75,13 @@ from hyperloom.measure.socket import (
     TestMeta,
     TestOutcome,
 )
-from hyperloom.orchestrator.actions.executors import is_round_folder, staged_tool_cache
-from hyperloom.orchestrator.actions.executors.benchmark_result import extract_benchmark_measurement
-from hyperloom.orchestrator.state.base_launch import BaseLaunchMismatch, frozen_base
+from hyperloom.rounds.round_folder import is_round_folder
+from hyperloom.rounds.suite.rounds import staged_tool_cache
+from hyperloom.rounds.benchmark_result import extract_benchmark_measurement
+from hyperloom.launch.session_base import BaseLaunchMismatch, frozen_base
 from hyperloom_multibranch.contracts.gate import ResultUnverified
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
+from hyperloom_multibranch.rulegate.power import round_power_metrics
 from hyperloom_multibranch.toolbox.acceptance import backend_kind
 from hyperloom_multibranch.toolbox.attempts import (
     UNMEASURED_KINDS,
@@ -122,7 +124,8 @@ _SWEEP = "conc_sweep"
 _ACCURACY = "accuracy"
 _MEASURE = "measure"
 _UTF8 = "utf-8"
-#: A profiled round, and a repro case's server, run once with no warmup: neither is a statistic.
+#: A profiled round, and a repro case's server, run once with no warmup: neither is a statistic. A scriptable test runs
+#: none either: its script warms itself up before the runs it times, and a warmup round would load the model again.
 _NO_WARMUP = RoundPlan(warmup_rounds=0)
 _REASON_DETAIL_CHARS = 300
 _ELIDED = " ... "
@@ -345,7 +348,7 @@ class HostedExecutor:
             kind=backend_kind(request.kind),  # type: ignore[arg-type]
             prep=_SWEEP if request.kind is TestKind.SWEEP or len(accepted.points) > 1 else "grid",
             accuracy=request.accuracy,
-            rounds=_NO_WARMUP if request.kind in UNMEASURED_KINDS else RoundPlan.from_env(),
+            rounds=_NO_WARMUP if self._unwarmed(request) else RoundPlan.from_env(),
             meta=TestMeta(
                 purpose=request.purpose.value,
                 priority=job.priority,
@@ -359,6 +362,9 @@ class HostedExecutor:
             checkpoint=accepted.checkpoint,
             session_facts=self._session_facts,
         )
+
+    def _unwarmed(self, request: TestRequest) -> bool:
+        return request.kind in UNMEASURED_KINDS or self._workload is WorkloadKind.SCRIPTABLE
 
     # -- the outcome -----------------------------------------------------------------------------------------------
 
@@ -822,7 +828,7 @@ def _card_warnings(state: str, reason: str | None) -> tuple[str, ...]:
     although a process outside the test was seen on its cards (its reason says who and when; a runner whose guard
     observes keeps every such result, one that enforces only one with a holder first seen after a test that completed),
     ``unknown`` is one nobody could look at the cards of, in either mode, and ``unobservable`` one
-    whose runner's view of the machine refused the look and was kept (observing, or with the refusal of it switched off).
+    whose runner's view of the machine refused the look and was kept (observing).
     The same text is derived again from the signed manifest when the result is verified again."""
     if state == CARD_FOREIGN:
         return (
@@ -886,7 +892,8 @@ def _round_measurement(round_dir: Path) -> dict[str, Any] | None:
 
 
 def _round_value(phase: str, round_dir: Path, concurrency: int | None) -> RoundValue | None:
-    """The value of the round that landed in ``round_dir``; ``None`` when its report is missing or invalid."""
+    """The value of the round that landed in ``round_dir``, its metrics the measurement's finite numbers and the two a
+    power budget reads (:func:`round_power_metrics`); ``None`` when its report is missing or invalid."""
     measurement = _round_measurement(round_dir)
     if measurement is None or not measurement.get("valid_measurement"):
         return None
@@ -896,7 +903,7 @@ def _round_value(phase: str, round_dir: Path, concurrency: int | None) -> RoundV
     return RoundValue(
         phase,
         concurrency,
-        _metrics_of(measurement),
+        {**_metrics_of(measurement), **round_power_metrics(measurement)},
         completed_requests=completed if isinstance(completed, int) else None,
         failed_requests=max(0, failed) if failed is not None else None,
     )

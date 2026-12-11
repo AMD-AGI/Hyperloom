@@ -193,10 +193,11 @@ class _Proc:
         self.returncode = rc
 
 
-def test_runtime_dir_honors_env(tmp_path, monkeypatch):
-    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+def test_runtime_dir_is_under_the_forge_project_root(tmp_path, monkeypatch):
+    monkeypatch.setenv("KERNELFORGE_PROJECT_ROOT", str(tmp_path))
     d = _runtime_dir("mykind")
-    assert d.exists() and d.name == "mykind"
+    assert d == (tmp_path / "forge_fusion" / "mykind").resolve()
+    assert d.is_dir()
 
 
 def test_tail_text_missing_and_present(tmp_path):
@@ -231,6 +232,7 @@ class _FakeServer:
 
 def _patch_smoke_common(monkeypatch, tmp_path):
     monkeypatch.setattr(serving_smoke_mod, "_runtime_dir", lambda kind: tmp_path)
+    monkeypatch.setattr(serving_smoke_mod, "gpu_is_free_enough", lambda env: (True, ""))
     monkeypatch.setattr(serving_smoke_mod.subprocess, "run", lambda *a, **k: _Proc())
     monkeypatch.setattr(serving_smoke_mod.os, "killpg", lambda *a, **k: None)
     monkeypatch.setattr(serving_smoke_mod.os, "getpgid", lambda pid: pid)
@@ -293,6 +295,7 @@ def test_serving_smoke_crash_during_decode(monkeypatch, tmp_path):
 
 def test_serving_smoke_harness_error_is_soft_fail(monkeypatch, tmp_path):
     monkeypatch.setattr(serving_smoke_mod, "_runtime_dir", lambda kind: tmp_path)
+    monkeypatch.setattr(serving_smoke_mod, "gpu_is_free_enough", lambda env: (True, ""))
     monkeypatch.setattr(serving_smoke_mod.subprocess, "run", lambda *a, **k: _Proc())
 
     def boom(*a, **k):

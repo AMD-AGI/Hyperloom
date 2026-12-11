@@ -332,11 +332,9 @@ class HostedMeasurementBackend:
     # -- lifecycle ----------------------------------------------------------------------------------------------
 
     def start(self) -> None:
-        """Check what is known before any test (runner templates, an archive); refuse on a miss."""
+        """Check that the runner templates are known before any test; refuse on a miss."""
         if not self._config.runner_templates:
             raise HostedStartError("no runner template list: set the host information or runner_templates")
-        if self._config.archive is None:
-            raise HostedStartError("no result archive: set the host information or archive_dir")
         self._journal = MeasurementJournal(self._config.hosted_dir)
 
     def end_leftovers(self) -> list[str]:
@@ -1111,6 +1109,7 @@ def _facts_of(runner: RunnerSandbox, result: ResultManifest | None) -> SandboxFa
         card_occupancy=occupancy.state if occupancy else "",
         card_occupancy_reason=(occupancy.reason or "") if occupancy else "",
         card_occupancy_method=(occupancy.method or "") if occupancy else "",
+        power_settings=facts.power_settings if facts else None,
     )
 
 
