@@ -58,7 +58,7 @@ from .reactor_turn import (
     trace_mcp_setup,
     trace_reactor_llm_call,
 )
-from hyperloom.inference_optimizer.model_config_utils import infer_model_class
+from hyperloom.model_facts.model_config_utils import infer_model_class
 from .sub_agent_runner import SubAgentRunner
 from .turn_pump import PumpBesideTurn
 from ..state.task_registry import TaskRegistry, task_dispatch_origin
@@ -514,9 +514,10 @@ class Coordinator:
         so the pin must not move once the first attempt has run. A host with no
         framework tree on disk pins an empty set.
         """
-        from ..bringup import resolve_trees, write_trees
+        from hyperloom.bringup import resolve_trees, write_trees
+        from hyperloom.inference_optimizer.session.session_paths import bringup_dir
 
-        write_trees(resolve_trees(), session_dir=self.session_dir)
+        write_trees(resolve_trees(), bringup_dir(self.session_dir))
 
     # Lifecycle
     async def stop(self) -> None:

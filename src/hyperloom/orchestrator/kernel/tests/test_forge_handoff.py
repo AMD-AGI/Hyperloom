@@ -144,7 +144,7 @@ def test_a_synthetic_workload_keeps_its_sequence_lengths() -> None:
 
 def test_trace_evidence_ends_with_current_best_runtime_findings(tmp_path: Path) -> None:
     from hyperloom.orchestrator.kernel.forge_handoff import build_trace_evidence_md
-    from hyperloom.orchestrator.measurement.runtime_findings import persist_runtime_findings, scan_server_log
+    from hyperloom.rounds.runtime_findings import persist_runtime_findings, scan_server_log
 
     log = tmp_path / "server.log"
     log.write_text("WARNING Disabling fuse_rope_kvcache.\n", encoding="utf-8")
@@ -156,7 +156,7 @@ def test_trace_evidence_ends_with_current_best_runtime_findings(tmp_path: Path) 
     assert _section(evidence, "Runtime Findings") == (
         "```text\n"
         f"runtime findings for {log} [sglang]\n"
-        "- detected [perf_path] feature_disabled fuse_rope_kvcache x1: WARNING Disabling fuse_rope_kvcache.\n"
+        "- detected [perf_path] feature_disabled:fuse_rope_kvcache x1: WARNING Disabling fuse_rope_kvcache.\n"
         "- not_detected: capability_disabled, comm.custom_ar_disabled, comm.multimem_allgather_disabled, "
         "engine_adjusted, aiter.tuned_miss, runtime.traceback\n"
         "```\n"
@@ -209,7 +209,7 @@ def _gemm_row(kernel_id: str, name: str, a: str, b: str) -> dict:
 def _tuned_miss_state(tmp_path: Path, log_text: str | None) -> _State:
     import json
 
-    from hyperloom.orchestrator.measurement.runtime_findings import persist_runtime_findings, scan_server_log
+    from hyperloom.rounds.runtime_findings import persist_runtime_findings, scan_server_log
 
     tmp_path.mkdir(parents=True, exist_ok=True)
     log = None
@@ -249,7 +249,7 @@ def test_trace_evidence_matches_tuned_misses_from_the_profiled_run(tmp_path: Pat
     import json
 
     from hyperloom.orchestrator.kernel.forge_handoff import build_trace_evidence_md
-    from hyperloom.orchestrator.measurement.runtime_findings import persist_runtime_findings, scan_server_log
+    from hyperloom.rounds.runtime_findings import persist_runtime_findings, scan_server_log
 
     def slot(name: str, m: int) -> str:
         log = tmp_path / name / "server.log"

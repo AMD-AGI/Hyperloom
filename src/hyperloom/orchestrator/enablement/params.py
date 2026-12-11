@@ -15,7 +15,7 @@ from typing import Any
 from hyperloom.common.model_paths import resolve_local_model_dir
 from hyperloom.orchestrator.lever import LEVER_ENABLEMENT
 
-from ..bringup import recorded_verdict, session_root
+from hyperloom.bringup import recorded_verdict, session_root
 from ..collaborator import CoordinatorCollaborator
 
 import logging as _logging
@@ -313,7 +313,7 @@ class EnablementParams(CoordinatorCollaborator):
             return ""
         symbol = str(getattr(signature, "offending_symbol", "") or "").strip()
         from ..actions.executors.patching._apply_feedback import source_context_for_file
-        from hyperloom.inference_optimizer.framework_paths import resolve_kernel_search_roots
+        from hyperloom.frameworks.framework_paths import resolve_kernel_search_roots
 
         search_roots = [Path(str(r)) for r in resolve_kernel_search_roots()]
         return source_context_for_file(

@@ -34,6 +34,7 @@ from hyperloom.measure.tests.framework_fixtures import make_framework
 from hyperloom.measure.tests.hosted_fixtures import spec_context
 from hyperloom.measure.tests.rule_pack_fixtures import identity_of, other_pack, reading_pack  # noqa: F401
 from hyperloom.measure.tests.test_hosted_real_runner import _git_repo, _point
+from hyperloom.measure.user_tree import USER_TREE_ENV
 from hyperloom.rounds.suite.rounds import SERVER_CPUS_ENV
 from hyperloom.sandbox.local import LocalSandboxProvider
 from hyperloom_common.tests._bwrap_host import usable_bwrap
@@ -47,9 +48,11 @@ from hyperloom_multibranch.toolbox.local_hosted import (
     LocalHostedToolbox,
     LocalOptions,
     LocalSession,
+    OperatorReadRefused,
     _measured_template,
     _runner_template,
     build_local_toolbox,
+    hide_checkout,
     host_tool_repos,
     hub_cache,
     max_parallel_tests,
@@ -147,6 +150,24 @@ def test_a_measured_runner_pins_its_server_to_the_cpus_the_host_names(
     assert SERVER_CPUS_ENV not in template.envs, "a branch's own sandbox runs no measured server"
     monkeypatch.delenv(SERVER_CPUS_ENV)
     assert SERVER_CPUS_ENV not in _measured_template(session, template, LocalOptions(), {}).envs
+
+
+def test_a_measured_runner_of_a_custom_session_reads_its_snapshot_of_the_checkout_and_never_the_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session, checkout = LocalSession(tmp_path / "session", "run-1", [0]), tmp_path / "checkout"
+    snapshot = tmp_path / "session" / "user-tree"
+    template = _runner_template(session, LocalOptions(), {})
+    monkeypatch.setenv(USER_TREE_ENV, str(snapshot))
+
+    measured = _measured_template(session, template, LocalOptions(operator_checkout=str(checkout)), {})
+    plan = runner_plan(tmp_path / "session", None, measured.envs, "/usr/bin/python3")
+
+    assert measured.envs[USER_TREE_ENV] == str(snapshot) and USER_TREE_ENV not in template.envs
+    assert snapshot in plan.readable and not any(path.is_relative_to(checkout) for path in plan.readable)
+    assert USER_TREE_ENV not in _measured_template(session, template, LocalOptions(), {}).envs, (
+        "a session of no operator's checkout names no snapshot, whatever its environment holds"
+    )
 
 
 def test_a_measured_runner_is_named_the_base_builds_executables(tmp_path: Path) -> None:
@@ -247,6 +268,85 @@ def test_a_model_entry_linking_out_of_the_hub_binds_what_it_links_to_and_never_t
     linked = set(plan.readable) - {Path("/usr/bin/python3"), model}
     assert linked == {home / "config.json", home / "tokdir", data / "weights"}, plan.readable
     assert plan.refused == ()
+
+
+def test_a_runner_reads_what_the_operators_script_names_that_exists_a_hidden_venv_whole_and_refuses_a_credential(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The scripts directory and a pin's venv are read; a pin naming nothing that exists binds nothing; a pin below a
+    Python or conda environment in the home's hidden entries binds that environment, not the home; any other pin into
+    a credential location refuses the plan, naming why."""
+    root = tmp_path.resolve()
+    home, scripts, venv = root / "home", root / "scripts", root / "venvs" / "custom"
+    hidden_venv, conda = home / ".venv", home / ".conda" / "envs" / "x"
+    for path in (home / ".ssh", scripts, venv, hidden_venv / "lib" / "site-packages", conda / "conda-meta"):
+        path.mkdir(parents=True)
+    (hidden_venv / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    _app_environ(monkeypatch, {"HOME": str(home)})
+    reads = {
+        str(scripts): "--benchmark-scripts-dir",
+        str(venv): "--extra-env VENV",
+        str(root / "absent"): "--extra-env DATA",
+        str(hidden_venv / "lib" / "site-packages"): "--extra-env PYTHONPATH",
+        str(conda): "--extra-env CONDA_PREFIX",
+    }
+
+    plan = runner_plan(root / "session", None, {}, "/usr/bin/python3", reads)
+
+    assert plan.readable == (Path("/usr/bin/python3"), scripts, venv, hidden_venv, conda) and plan.refused == ()
+    with pytest.raises(OperatorReadRefused, match=f"--extra-env KEYS links to {home / '.ssh'}, in .*{_HIDDEN}"):
+        runner_plan(root / "session", None, {}, "/usr/bin/python3", {**reads, str(home / ".ssh"): "--extra-env KEYS"})
+    with pytest.raises(OperatorReadRefused, match="--extra-env BIN links to"):
+        runner_plan(root / "session", None, {}, "/usr/bin/python3", {str(home / ".conda"): "--extra-env BIN"})
+
+
+def test_a_runner_reads_a_pinned_link_both_where_it_leads_and_by_the_name_the_script_opens(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hub snapshot's file keeps its name: the runner reads its blob, and the link's own path, which a confined
+    script opens; a link into the home's hidden entries is refused by either path."""
+    root = tmp_path.resolve()
+    home, blobs, snapshot = root / "home", root / "hub" / "blobs", root / "hub" / "snapshots" / "rev"
+    for path in (home / ".ssh", blobs, snapshot):
+        path.mkdir(parents=True)
+    (blobs / "0123abcd").write_text("weights")
+    (snapshot / "model.safetensors").symlink_to(blobs / "0123abcd")
+    (snapshot / "keys").symlink_to(home / ".ssh")
+    _app_environ(monkeypatch, {"HOME": str(home)})
+    weights = snapshot / "model.safetensors"
+
+    plan = runner_plan(root / "session", None, {}, "/usr/bin/python3", {str(weights): "--extra-env WEIGHTS"})
+
+    assert plan.readable == (Path("/usr/bin/python3"), weights, blobs / "0123abcd")
+    with pytest.raises(OperatorReadRefused, match="--extra-env KEYS links to"):
+        runner_plan(root / "session", None, {}, "/usr/bin/python3", {str(snapshot / "keys"): "--extra-env KEYS"})
+
+
+def test_a_runner_hides_the_operators_checkout_beside_the_scripts_and_venv_and_refuses_a_read_inside_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As on a host's ``/opt/wp``: the scripts directory, the checkout and the pinned venv are siblings. Each read is
+    bound itself, never their parent; the checkout, by name and resolved, is hidden from every test; a path the plan
+    reads inside the checkout (a model there) would be masked with it, so the plan is refused."""
+    root = tmp_path.resolve()
+    wp = root / "opt" / "wp"
+    scripts, checkout, venv = wp / "scripts", wp / "src" / "checkout", wp / "venv-wp"
+    for path in (scripts, checkout / "models" / "m", venv / "bin"):
+        path.mkdir(parents=True)
+    (venv / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    (venv / "bin" / "python").write_text("")
+    (wp / "src" / "alias").symlink_to(checkout)
+    _app_environ(monkeypatch, {"HOME": str(root / "home")})
+    reads = {str(scripts): "--benchmark-scripts-dir", str(venv / "bin" / "python"): "--extra-env WORLDPLAY_PYTHON"}
+
+    plan = hide_checkout(runner_plan(root / "session", None, {}, "/usr/bin/python3", reads), str(wp / "src" / "alias"))
+
+    assert plan.readable == (Path("/usr/bin/python3"), scripts, venv / "bin" / "python")
+    assert plan.hidden == (wp / "src" / "alias", checkout)
+    with pytest.raises(OperatorReadRefused, match=f"{checkout / 'models' / 'm'} lies in the checkout"):
+        hide_checkout(
+            runner_plan(root / "session", checkout / "models" / "m", {}, "/usr/bin/python3", reads), str(checkout)
+        )
 
 
 _HIDDEN = "a hidden entry of a home where tools keep their logins"

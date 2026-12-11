@@ -146,7 +146,7 @@ class TestRunIsolatedProfileMerge:
 
         monkeypatch.setattr(tr, "run_subprocess", _fake_run)
         monkeypatch.setattr(tr, "with_task_timeout", lambda cmd, t=None: cmd)
-        monkeypatch.setattr(tr, "gpu_healthy", lambda gpu_ids: True)
+        monkeypatch.setattr(tr, "gpu_healthy", lambda _timeout_s: True)
         monkeypatch.setattr(tr, "_latest_candidate", lambda *a, **k: None)
 
         rc, out, err, cand = tr.run_isolated(
@@ -158,7 +158,7 @@ class TestRunIsolatedProfileMerge:
                 work_dir=tmp_path,
                 aiter_root=str(tmp_path),
             ),
-            tr.IsolationGuard(outer_timeout_s=60, gpu_ids="", blocklist=tr.FaultBlocklist(tmp_path / "bl.json", {})),
+            tr.IsolationGuard(outer_timeout_s=60, blocklist=tr.FaultBlocklist(tmp_path / "bl.json", {})),
         )
         assert rc == 0
         body = shared_profile.read_text(encoding="utf-8")
@@ -213,3 +213,92 @@ class TestLatestCandidateStemBoundary:
         import time
 
         assert tr._latest_candidate(tmp_path / "nope", "tuned_a8w8", time.time()) is None
+
+
+#: A tuner script whose first shape takes a GPU memory fault down with its process and whose second tunes.
+_FAULTS_ON_ITS_FIRST_SHAPE = """import sys
+args = sys.argv[1:]
+row = open(args[args.index("-i") + 1]).read().splitlines()[1]
+if row.startswith("16,"):
+    print("Memory access fault by GPU node-2")
+    sys.exit(134)
+open(args[args.index("-o") + 1], "w").write("M,N,K\\n" + row + "\\n")
+"""
+
+_TORCH_ON_TWO_GPUS = """class cuda:
+    @staticmethod
+    def device_count():
+        return 2
+
+
+class _Tensor:
+    def item(self):
+        return {value}
+
+
+def ones(size, device):
+    if device in {lost}:
+        raise RuntimeError("HIP error: unspecified launch failure")
+    return _Tensor()
+"""
+
+
+class TestGpuHealthAfterAFault:
+    """After a shape faults, the run goes on when the GPUs still run work in a fresh process, and stops when they do not
+    (the remaining shapes would fault too, and be blocklisted for it). No GPU tool is on PATH."""
+
+    @staticmethod
+    def _run(tmp_path, monkeypatch, *, lost=(), value=1.0, deadline_unix=0.0):
+        import sys
+
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "python3").write_text(f'#!/bin/sh\nexec {sys.executable} "$@"\n', encoding="utf-8")
+        (bin_dir / "python3").chmod(0o755)
+        stubs = tmp_path / "stubs"
+        stubs.mkdir()
+        (stubs / "torch.py").write_text(
+            _TORCH_ON_TWO_GPUS.format(lost=set(lost) or "()", value=value), encoding="utf-8"
+        )
+        script = tmp_path / "tuner.py"
+        script.write_text(_FAULTS_ON_ITS_FIRST_SHAPE, encoding="utf-8")
+        untuned = tmp_path / "untuned.csv"
+        untuned.write_text("M,N,K\n16,5120,5120\n64,5120,17408\n", encoding="utf-8")
+        monkeypatch.setenv("PATH", str(bin_dir))
+        monkeypatch.setenv("PYTHONPATH", str(stubs))
+        monkeypatch.setattr(tr, "_latest_candidate", lambda *a, **k: None)
+
+        rc, _out, err, _cand = tr.run_isolated(
+            tr.TunerInvocation(script, [], untuned, tmp_path / "tuned.csv", tmp_path, None),
+            tr.IsolationGuard(
+                outer_timeout_s=60, blocklist=tr.FaultBlocklist(tmp_path / "bl.json", {}), deadline_unix=deadline_unix
+            ),
+        )
+        return rc, err, tr.FaultBlocklist(tmp_path / "bl.json", {})
+
+    def test_gpus_that_still_run_work_let_the_next_shape_tune(self, tmp_path, monkeypatch):
+        rc, err, blocklist = self._run(tmp_path, monkeypatch)
+
+        assert rc == 0, err
+        assert "gpu_unhealthy_abort" not in err
+        assert blocklist.is_blocked(tr.shape_signature("16,5120,5120"))
+        assert not blocklist.is_blocked(tr.shape_signature("64,5120,17408"))
+
+    @pytest.mark.parametrize(("lost", "value"), [((1,), 1.0), ((), 0.0)], ids=["fails", "computes-wrong"])
+    def test_a_gpu_that_no_longer_runs_work_stops_the_run(self, tmp_path, monkeypatch, lost, value):
+        rc, err, blocklist = self._run(tmp_path, monkeypatch, lost=lost, value=value)
+
+        assert rc == 1
+        assert "gpu_unhealthy_abort" in err
+        assert not blocklist.is_blocked(tr.shape_signature("64,5120,17408")), (
+            "a shape that never ran is not blocklisted"
+        )
+
+    def test_the_probe_does_not_outlast_the_shared_deadline(self, tmp_path, monkeypatch):
+        import time
+
+        timeouts = []
+        monkeypatch.setattr(tr, "gpu_healthy", lambda timeout_s: timeouts.append(timeout_s) or True)
+        self._run(tmp_path, monkeypatch, deadline_unix=time.time() + 30)
+
+        assert timeouts and timeouts[0] <= 30

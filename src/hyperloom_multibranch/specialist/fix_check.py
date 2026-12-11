@@ -14,12 +14,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from hyperloom.common.perf_metric import LATENCY_VETO_REASONS
 from hyperloom.contracts.measurement import AttachmentRef, TestRequest
 from hyperloom.measure.compile import BlobError, BlobStore
 from hyperloom_multibranch.contracts.judgement import AccuracyVerdict, Judgement, Verdict
 from hyperloom_multibranch.contracts.blackboard.interfaces import CommitQuery
 from hyperloom_multibranch.rulegate.critic import FixReview, FixReviewer, ReproVerdicts
 from hyperloom_multibranch.rulegate.fix_case import FIX_CASE_ID, CaseError, case_of, read_case
+from hyperloom_multibranch.rulegate.power import POWER_REFUSALS
 from hyperloom_multibranch.rulegate.regression import FixNotProven, FixProof, ReproRunner, prove_fix
 
 #: Characters of one patch the critic is shown; a longer patch is cut, and says so.
@@ -51,9 +53,11 @@ class FixCheck:
 
 def declares_fix(request: TestRequest, judgement: Judgement) -> bool:
     """Whether the candidate carries a case, or an attachment under the case's id, and its judgement is one a fix is
-    checked on."""
+    checked on: none the session's latency budget or its power budget refused, which bind a fix's commit or fork as
+    they bind any other."""
     declared = any(attachment.id == FIX_CASE_ID for attachment in request.attachments)
-    return declared and judgement.verdict in CHECKED and judgement.accuracy is AccuracyVerdict.PASSED
+    vetoed = not (LATENCY_VETO_REASONS | POWER_REFUSALS).isdisjoint(judgement.refused_by)
+    return declared and not vetoed and judgement.verdict in CHECKED and judgement.accuracy is AccuracyVerdict.PASSED
 
 
 async def check_fix(

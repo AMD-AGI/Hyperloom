@@ -22,13 +22,13 @@ import pytest
 
 import hyperloom_multibranch
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
-from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
+from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 from hyperloom.measure.archive import BUNDLE_DIR_MODE, DirResultArchive
 from hyperloom.measure.bundle import LANDED_DIR_MODE, LANDED_FILE_MODE, materialize, verify_bundle
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.measure.runner import suite_publish
 from hyperloom.measure.tests.bundle_factory import REQUEST_ID, base_launch, make_bundle, verify_args
-from hyperloom.orchestrator.state.base_launch import freeze_base
+from hyperloom.launch.session_base import freeze_base
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom_common import gpu_card
 from hyperloom_common.shared_storage import SHARED_FILE_MODE

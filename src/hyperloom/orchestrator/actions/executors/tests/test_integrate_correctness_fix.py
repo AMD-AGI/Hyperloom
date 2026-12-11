@@ -15,7 +15,7 @@ from hyperloom.orchestrator.actions.executors.integrate._integrate_bench import 
 from hyperloom.orchestrator.actions.executors.tests.test_explore_decode_speed_guard import _grid_row
 from hyperloom.rounds.workload.workload_envs import LaunchLayer
 from hyperloom.orchestrator.loop.coordinator import Coordinator
-from hyperloom.orchestrator.measurement.runtime_findings import persist_runtime_findings, scan_server_log
+from hyperloom.rounds.runtime_findings import persist_runtime_findings, scan_server_log
 from hyperloom.orchestrator.state.shared_state import SharedState
 
 ENV_LOG = "WARNING [envs.py:2128] Unknown vLLM environment variable detected: VLLM_FOO\n"

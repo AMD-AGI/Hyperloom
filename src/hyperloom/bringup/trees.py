@@ -1,0 +1,199 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""Pinned identity of the source trees a session may observe and patch."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import subprocess
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from hyperloom_common.git_safety import repo_root, safe_directory_args
+from hyperloom_common.io import SHARED, JsonFormat, atomic_write_json
+from hyperloom.frameworks.framework_paths import resolve_kernel_search_roots
+
+#: Seconds allowed for the commit probe run against a candidate tree.
+_GIT_TIMEOUT_SEC = 10.0
+
+
+@dataclass(frozen=True)
+class TreeIdentity:
+    """One pinned source tree.
+
+    Attributes:
+        tree_id: Stable identifier derived from ``root``, the same across
+            sessions on one host.
+        root: Absolute root of the tree.
+        head_commit: When ``root`` is itself a git work tree, the commit it was
+            pinned at; ``""`` otherwise.
+    """
+
+    tree_id: str
+    root: str
+    head_commit: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize to a JSON-safe dict."""
+        return {
+            "tree_id": self.tree_id,
+            "root": self.root,
+            "head_commit": self.head_commit,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, Any]) -> "TreeIdentity":
+        """Rebuild a tree from :meth:`to_dict` output.
+
+        Raises:
+            KeyError: When a field :meth:`to_dict` writes is absent.
+        """
+        return cls(
+            tree_id=str(raw["tree_id"]),
+            root=str(raw["root"]),
+            head_commit=str(raw["head_commit"]),
+        )
+
+
+def path_slug(path: str, *, fallback: str = "tree") -> str:
+    """Return ``<basename>-<8 hex>`` for an absolute path.
+
+    Args:
+        path: The absolute path to name.
+        fallback: Basename used when the path has none.
+
+    Returns:
+        str: The slug.
+    """
+    digest = hashlib.sha256(path.encode("utf-8", "replace")).hexdigest()[:8]
+    name = path.rstrip("/").rsplit("/", 1)[-1] or fallback
+    return f"{name}-{digest}"
+
+
+def head_commit(root: str | Path) -> str:
+    """Return the commit ``root`` currently sits at, or ``""``.
+
+    Args:
+        root: A git work-tree root. An enclosing repository's commit is not
+            this tree's, so callers pass the root they mean.
+
+    Returns:
+        str: The commit, or ``""`` when the tree has no commit yet.
+
+    Raises:
+        subprocess.TimeoutExpired: When the probe wedges, rather than recording
+            ``""`` as a diff base.
+    """
+    args = safe_directory_args(["-C", str(root), "rev-parse", "HEAD"])
+    proc = subprocess.run(
+        ["git", *args],
+        capture_output=True,
+        text=True,
+        timeout=_GIT_TIMEOUT_SEC,
+        check=False,
+    )
+    return proc.stdout.strip() if proc.returncode == 0 else ""
+
+
+def _is_own_git_root(directory: Path) -> bool:
+    """Whether ``directory`` is itself a git work-tree root, not inside an unrelated checkout."""
+    path = directory.expanduser().resolve()
+    root = repo_root(path)
+    return root is not None and Path(root) == path
+
+
+def resolve_trees(roots: Sequence[str] | None = None) -> tuple[TreeIdentity, ...]:
+    """Pin the source trees present on this host.
+
+    Args:
+        roots: Package directories to pin, defaulting to the framework source
+            roots in the order PolicyGate and patch application resolve them.
+
+    Returns:
+        tuple[TreeIdentity, ...]: One entry per distinct directory, in discovery
+        order; a candidate that is not a directory here is skipped.
+    """
+    candidates = tuple(roots) if roots is not None else resolve_kernel_search_roots()
+    pinned: list[TreeIdentity] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        text = candidate.strip().rstrip("/")
+        if not text:
+            continue
+        package_dir = Path(text)
+        if not package_dir.is_dir():
+            continue
+        root = str(package_dir)
+        if root in seen:
+            continue
+        seen.add(root)
+        pinned.append(
+            TreeIdentity(
+                tree_id=path_slug(root),
+                root=root,
+                head_commit=head_commit(root) if _is_own_git_root(package_dir) else "",
+            )
+        )
+    return tuple(pinned)
+
+
+def tree_roots(trees: Sequence[TreeIdentity]) -> tuple[str, ...]:
+    """Return every root the trees cover.
+
+    Returns:
+        tuple[str, ...]: De-duplicated absolute directories, longest first so a
+        nested root wins over its enclosing one.
+    """
+    seen: set[str] = set()
+    out: list[str] = []
+    for tree in trees:
+        text = tree.root.strip().rstrip("/")
+        if text and text not in seen:
+            seen.add(text)
+            out.append(text)
+    return tuple(sorted(out, key=len, reverse=True))
+
+
+def trees_path(records: Path) -> Path:
+    """Return ``<records>/trees.json``, in the directory a session keeps its bring-up records in."""
+    return records / "trees.json"
+
+
+def write_trees(trees: Sequence[TreeIdentity], records: Path) -> Path:
+    """Write the pinned trees to ``records``, returning the artifact's path."""
+    target = trees_path(records)
+    atomic_write_json(
+        target, {"trees": [t.to_dict() for t in trees]}, fmt=JsonFormat(trailing_newline=True), options=SHARED
+    )
+    return target
+
+
+def read_trees(records: Path) -> tuple[TreeIdentity, ...]:
+    """Read the trees pinned in ``records`` back, empty when the session pinned none.
+
+    Raises:
+        ValueError: When the artifact exists and does not decode; reading it as
+            no trees would re-key every digest taken against it.
+        KeyError: When it decodes without the fields :func:`write_trees` writes.
+    """
+    target = trees_path(records)
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return ()
+    return tuple(TreeIdentity.from_dict(e) for e in raw["trees"])
+
+
+__all__ = [
+    "TreeIdentity",
+    "head_commit",
+    "read_trees",
+    "resolve_trees",
+    "path_slug",
+    "tree_roots",
+    "write_trees",
+]

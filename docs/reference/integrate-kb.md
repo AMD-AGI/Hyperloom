@@ -1,159 +1,76 @@
 ---
 myst:
     html_meta:
-        "description": "Learn how to configure the optional knowledge base integration in Hyperloom. Covers local Recipe KB setup, KB Store remote writes, resolver order, and degraded-mode behavior."
-        "keywords": "Hyperloom, knowledge base, KB, recipe KB, gbrain, local KB, LLM inference, AMD GPU, ROCm, optimization, warm-start, session, configuration"
+        "description": "Learn how a Hyperloom session uses the Recipe knowledge base: which store it selects, the local Recipe KB, the KB Store, what PRELUDE reads and what CLOSE writes, and running without one."
+        "keywords": "Hyperloom, knowledge base, KB, Recipe KB, KB Store, local KB, LLM inference, AMD GPU, ROCm, optimization, warm-start, session, configuration"
 ---
 # Integrate Recipe knowledge base in Hyperloom
 
-This topic explains the optional recipe knowledge-base (KB) integration used by Hyperloom, how local and remote stores are selected, and
-how the runtime behaves when KB sources are unavailable. The KB is optional;
-Hyperloom can run in local-only or degraded mode.
+This topic explains how a Hyperloom session uses the Recipe knowledge base (KB),
+how it selects the store it reads and writes, and how it runs without one. The KB
+is optional: a session runs the same without it, with no warm start.
 
-Hyperloom uses a recipe-snapshot KB and selects exactly one store:
+## Which Recipe KB a session uses
 
-| KB path | Owner / process | Purpose |
-|---------|-----------------|---------|
-| Local recipe KB | `inference_optimizer` | Selected by local/default mode; reads and writes durable Recipe JSON and history. |
-| Remote Recipe KB | KB Store | Selected only by `KNOWLEDGE_STORE_MODE=remote`; reads the current Recipe View for warm replay and writes one final session at CLOSE. |
+A session selects one store when it starts, by the KB Store variables alone:
 
-Ambient KB Store or GBrain credentials do not select remote mode.
+| Environment | Recipe KB |
+|---|---|
+| `KB_STORE_URL` and `KB_STORE_TOKEN` both set | The KB Store. |
+| Neither set, a session measured on this machine's cards | The local Recipe KB in the `multibranch` sub-directory of `KNOWLEDGE_LOCAL_ROOT` (default `$USER_DATA_PATH/knowledge`). |
+| Neither set, `--measurement hosted` or `hosted run` | None. |
+| Only one of them set | Refused before anything is created. |
+| `--degraded-kb` given | None, and none of these variables is read. |
 
-These are `hyperloom optimize`'s rules. `hyperloom-multibranch` selects its Recipe KB by the KB Store variables alone:
-both set, the KB Store; neither set, a local Recipe KB of its own in the `multibranch` sub-directory of
-`KNOWLEDGE_LOCAL_ROOT`, which keeps the KB Store's record shape and is not the store this page describes; see
-[Run multi-branch sessions](../how-to/run-multibranch.md#local-recipe-kb).
+The command names the store it uses on stderr when it starts (`Recipe KB: ...`).
+Each leg of a session (`hyperloom run`, `run --resume`, `final-only`) takes the
+Recipe KB its own environment names. The local Recipe KB keeps the KB Store's
+record shape; its layout, sharing and retirement are under
+[Local Recipe KB](../how-to/run-multibranch.md#local-recipe-kb).
 
----
-
-## Start a run
-
-You don't need to configure a remote KB to start. By default, Hyperloom writes a
-local recipe KB under:
-
-```text
-$USER_DATA_PATH/knowledge
-```
-
-`hyperloom optimize` exports the workspace it defaults to when `USER_DATA_PATH`
-is unset, so its runs use `<that workspace>/knowledge`. Elsewhere, an unset or
-blank `USER_DATA_PATH` means `$XDG_CACHE_HOME/hyperloom/knowledge` (an absolute
-`XDG_CACHE_HOME`), else `~/.cache/hyperloom/knowledge`.
-
-To choose an explicit local path:
+To choose an explicit local root:
 
 ```bash
 export KNOWLEDGE_LOCAL_ROOT=/path/to/hyperloom-knowledge
 ```
 
-To force a run without KB hooks:
+To run without the Recipe KB, for a cold comparison or a diagnosis:
 
 ```bash
-python3 -m hyperloom optimize --degraded-kb ...
+hyperloom run --degraded-kb --model ...
 ```
 
----
+## What a session reads and writes
 
-## Local recipe KB
+PRELUDE reads the champions of the session's identity, matched on six of its
+seven serving dimensions (model, hardware, framework, model type,
+architectures and precision; the framework version is left free, so a recipe
+measured on the previous release still counts), each in exactly this session's
+scope. They are warm-start leads for the specialists, and the best is replayed on
+the root beside the baseline; EXPLORE opens on it when it beats the baseline.
 
-Local/default mode uses this resolver order:
+The scope is the kernel optimizer and the workload's shape. For an InferenceX
+workload a local champion file is named, for example,
+`champions/conc=64,isl=1024,kernel_optimizer=forge,osl=1024,tp=8.json`.
 
-1. `KNOWLEDGE_LOCAL_ROOT` when set
-2. `$USER_DATA_PATH/knowledge`, otherwise `$XDG_CACHE_HOME/hyperloom/knowledge`
-   or `~/.cache/hyperloom/knowledge`
+CLOSE writes the recipe FINAL chose, and its patch and kernel files, back when it
+beats the scope's champion. `close.kb_write_back` in
+`MB-reports/session_breakdown.json` records the outcome: `written`, `skipped`
+with its reason, `failed`, or `disabled` under `--degraded-kb`. A recipe is
+skipped when it names anything as unexpressed (`incomplete_recipe`), when it is
+not the recipe the blackboard recorded for the chosen commit
+(`recipe_digest_mismatch`), and for an AgentX session graded on
+`total_token_throughput` (`objective_not_partitioned`), since the KB partitions by
+workload, not objective. A session that sends a `DATASET_PATH` file is neither
+warm-started nor written back: `ISL` and `OSL` do not describe its requests.
 
-The store uses a nested on-disk layout keyed by recipe canonical-id components.
-Treat the directory as Hyperloom-owned; use the CLI/runtime APIs rather than
-editing files manually.
-
-Recommended locations:
+Recommended local roots:
 
 | Setup | Suggested path |
 |-------|----------------|
 | Single-user pod | `$USER_DATA_PATH/knowledge` |
-| Shared persistent mount | `/shared/hyperloom/knowledge` |
+| Shared persistent mount | `/shared/hyperloom/knowledge` (set up with `chmod 2775` for a group) |
 | Hosted Primus-Claw sandbox | Platform-managed; don't override unless instructed. |
-
----
-
-## Remote Recipe KB (KB Store)
-
-Remote mode writes the final session to KB Store:
-
-```bash
-export KNOWLEDGE_STORE_MODE=remote
-export KB_STORE_URL=https://your-kb-store
-export KB_STORE_TOKEN=...
-```
-
-Both credentials are required; missing credentials fail at startup. Remote mode
-selects metadata through
-`GET /v1/kb/{canonical_id}/views/hyperloom-recipe`. The scope depends on the
-canonical identity scheme:
-
-- `inference:` uses `kernel_optimizer` (`forge` or `geak`), `tp`, `conc`,
-  `isl`, and `osl`.
-- `agentx:` uses `kernel_optimizer`, `tp`, and `conc`; fixed-length ISL/OSL
-  placeholders are neither queried nor persisted in `workload_shape`.
-
-For example:
-
-```text
-# InferenceX
-/v1/kb/{canonical_id}/views/hyperloom-recipe?kernel_optimizer=forge&tp=8&conc=64&isl=1024&osl=256
-
-# AgentX
-/v1/kb/{canonical_id}/views/hyperloom-recipe?kernel_optimizer=forge&tp=8&conc=64
-```
-
-The same scope is required for scoped session rollup reads and is included in
-Recipe writes and champion updates. Hyperloom derives it from the current
-session state. If the optimizer is unsupported, `tp`/`conc` are non-positive,
-or an InferenceX `isl`/`osl` is absent or non-positive, warm start is disabled
-with `recipe_scope_invalid` and CLOSE publication records
-`invalid_recipe_scope` instead of failing the optimization run. A session whose
-fixed rounds send a `DATASET_PATH` file has no scope, in either store mode: its
-requests are not described by `isl`/`osl`, so it is not warm-started and CLOSE
-records `prompt_dataset_identity_unsupported`.
-
-Remote mode uses `/v1/kb/search` for bounded seven-tuple fallback. It downloads
-the selected session's exact file manifest and replays one combined Recipe:
-the Config column, the ordered Patch column overlays, and the Kernel column's
-GEMM/Fusion/Rewrite content. Remote mode does not construct the local Recipe
-dispatcher or fall back to local Recipe data. Runtime amendments are skipped
-and CLOSE performs one best-effort final write.
-
-CLOSE writes only a Recipe whose validated gain was measured on it, in both
-modes. When `current_best` changed after the last validation, CLOSE first runs
-one full-stack rebench; if the stack is still unvalidated afterwards, it
-records `unvalidated_recipe_stack` and writes nothing.
-
-Configuration replay requires an exact precision match. A bf16 run does not
-select an fp16 record, or vice versa, during degraded warm-start search. If an
-accepted owner patch disappears before staging, that owner section moves to
-the durable dead letter and CLOSE still publishes the final config, other
-owner sections, and Kernel knowledge.
-
-Records written before the unified Recipe contract are not rewritten in place.
-An incompatible record is skipped during View validation; a later successful
-CLOSE publishes the current document and artifacts.
-
-Graceful teardown and Ctrl-C retry an unfinished CLOSE write through the T4
-fallback. No in-process hook can run after SIGKILL, container force-deletion,
-host loss, or interpreter failure; preserving CLOSE-only knowledge across those
-failures requires the platform to resume the durable session and finalize it.
-
----
-
-## Runtime behavior
-
-When KB enrichment is unavailable, Hyperloom continues the optimization loop.
-The warm-start context might be empty and cross-run priors might be weaker, but
-baseline, profile/roofline, explore, kernel optimization, sweep, and report
-still run.
-
-The runtime records KB state in session artifacts so downstream consumers can
-tell whether a run used local, remote, or degraded KB mode.
 
 ---
 
@@ -163,21 +80,17 @@ These questions cover common knowledge base configuration scenarios.
 
 **Q: Should I set `INFERENCE_OPTIMIZER_KB_ROOT=skip`?**
 
-No. That variable belongs to the retired JSONL KB path and isn't read by the
-current runtime. Use `--degraded-kb` to skip KB hooks, or leave KB flags unset to
-use the default local store.
+No. That variable isn't read. Use `--degraded-kb` to run without the Recipe KB.
 
-**Q: Does a missing remote KB fail the run?**
+**Q: Does a missing KB Store fail the run?**
 
-In local/default mode GBrain is not consulted. In remote mode missing
-credentials fail configuration and write failures are surfaced; select local
-mode or `--degraded-kb` rather than relying on an implicit fallback.
+Only one of `KB_STORE_URL` and `KB_STORE_TOKEN` set is refused at start. With
+neither, a session on this machine's cards uses the local Recipe KB.
 
 **Q: Can I back up the KB?**
 
-Yes. Back up the directory selected by `KNOWLEDGE_LOCAL_ROOT`, or the
-default `$USER_DATA_PATH/knowledge`. It holds the local Recipe KB of multi-branch
-sessions without the KB Store too, in its `multibranch` sub-directory.
+Yes. Back up the directory selected by `KNOWLEDGE_LOCAL_ROOT`, or the default
+`$USER_DATA_PATH/knowledge`: it is the only copy.
 
 **Q: Do I need the KB for a first run?**
 

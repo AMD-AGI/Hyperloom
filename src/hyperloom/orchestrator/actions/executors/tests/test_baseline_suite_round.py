@@ -23,7 +23,10 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from hyperloom.orchestrator.state.tests._session_base import freeze_base
+from hyperloom.bringup import load_boot_observation
+from hyperloom.inference_optimizer.session.session_paths import bringup_dir
+from hyperloom.launch.tests._session_base import freeze_base
+from hyperloom.orchestrator.tests._fixtures import PINNED_CRASH_FILE, pin_a_crashing_tree
 from hyperloom.rounds.suite import held_test
 from hyperloom.rounds.suite import rounds as suite_rounds
 from hyperloom.rounds.suite.config import MEASURED_SEED, WARMUP_SEED
@@ -523,6 +526,18 @@ def test_a_server_that_exits_on_a_capacity_error_fails_as_engine_capacity(monkey
     assert result["status"] == "failed"
     assert result["error_class"] == ENGINE_CAPACITY
     assert "max_num_seqs (256) exceeds available Mamba cache blocks (237)" in result["error"]
+
+
+def test_a_failed_boot_is_filed_in_the_sessions_bringup_records_and_read_against_the_trees_pinned_there(
+    monkeypatch, suite
+):
+    attempt = LaunchAttempt(outcome=STAGE_FAILED, stage="engine_init", server_log=pin_a_crashing_tree(suite.session))
+
+    result, _ = _play(monkeypatch, suite, attempt, baseline_double_run=False)
+
+    filed = Path(result["boot_observation_path"])
+    assert filed.parent == bringup_dir(suite.session)
+    assert load_boot_observation(filed).observation.terminal_frame.file_rel == PINNED_CRASH_FILE
 
 
 def test_a_round_refused_before_it_ran_fails_as_staging_missing(monkeypatch, suite, tmp_path):

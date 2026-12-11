@@ -50,6 +50,7 @@ from hyperloom_multibranch.blackboard.knowledge.experience import (
     THROUGHPUT_OBJECTIVE,
     candidate_row,
     change_document,
+    experience_identity,
     export_document,
     publish_experiences,
 )
@@ -315,6 +316,33 @@ def test_a_scriptable_session_naming_no_input_length_records_its_changes_on_thro
     scriptable = dataclasses.replace(snapshot, profile=profile(framework="xdit", isl=None, osl=None))
 
     assert _objective(scriptable, METRIC) == THROUGHPUT_OBJECTIVE
+
+
+def test_the_identity_names_the_partitions_of_divided_cards_and_says_of_whole_cards_what_it_always_did() -> None:
+    whole = experience_identity(profile())
+
+    assert experience_identity(profile(partition_mode="SPX")) == whole
+    assert not {"compute_partition_mode", "partitions"} & set(whole)
+    for mode, partitions in (("DPX", 2), ("QPX", 4), ("CPX", 8)):
+        divided = experience_identity(profile(partition_mode=mode))
+        assert divided == {**whole, "compute_partition_mode": mode, "partitions": partitions}
+
+
+def test_a_session_on_divided_cards_records_their_partitions_in_the_experiences_of_either_declaration(
+    snapshot: BlackboardSnapshot,
+) -> None:
+    artifact = KernelArtifact(KernelKind.GEMM, "moe", "kernel/gemm/moe.json", "d" * 64)
+    divided = dataclasses.replace(snapshot, profile=profile(partition_mode="CPX"))
+    kernel = _with_delta(divided, "r1", RecipeDelta(add_kernels=(artifact,)))
+
+    recorded = [item.experience for report in (_shared(divided), _own(kernel)) for item in report.collected]
+
+    assert {experience.schema_ref for experience in recorded} == {
+        load_mapping(MAPPING_PATH).declaration.schema_ref,
+        load_mapping(MULTIBRANCH_MAPPING_PATH).declaration.schema_ref,
+    }
+    for experience in recorded:
+        assert (experience.identity["compute_partition_mode"], experience.identity["partitions"]) == ("CPX", 8)
 
 
 def test_a_judgement_waiting_on_its_split_or_its_diagnosis_waits_to_be_published(snapshot: BlackboardSnapshot) -> None:

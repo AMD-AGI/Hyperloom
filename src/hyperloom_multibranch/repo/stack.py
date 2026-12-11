@@ -59,16 +59,21 @@ def stack_files(
     scratch = ScratchBlobs(blobs)
     files = {path: _installed(roots, path) for path in paths}
     for root, stack, touched in _by_root(component, roots, scratch):
-        files.update({f"{root.prefix}/{path}": _read(root.path / path) for path in touched})
+        files.update({_upstream(root, path): _read(root.path / path) for path in touched})
         package = PackageBase(component.component, root.path, None, None)
         applied = apply_patch_stack(stack, ComponentLayout(component.component, root.prefix), package, scratch)
         files.update(
             {
-                f"{root.prefix}/{entry.path}": None if entry.blob is None else scratch.get(entry.blob)
+                _upstream(root, entry.path): None if entry.blob is None else scratch.get(entry.blob)
                 for entry in applied.entries
             }
         )
     return files
+
+
+def _upstream(root: SourceRoot, path: str) -> str:
+    """The upstream path of ``root``'s file ``path``; a root at the repository's top (``.``) adds no prefix."""
+    return PurePosixPath(root.prefix, path).as_posix()
 
 
 def _by_root(

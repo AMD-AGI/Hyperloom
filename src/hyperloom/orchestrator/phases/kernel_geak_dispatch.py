@@ -20,13 +20,13 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
-from hyperloom.inference_optimizer.framework_registry import session_framework
+from hyperloom.frameworks.framework_registry import session_framework
 from . import geak_rebench as _geak_rebench, machine_state as _phase_state
 from .kernel_round_budget import rebench_round_sec
 from hyperloom_common.env import env_float, env_int
 from hyperloom_common.jsonio import read_json
 from hyperloom.common.benchmark_config import BenchmarkPoint, BenchmarkPointError, read_benchmark_point
-from hyperloom.inference_optimizer.agentx.report import replayed_trace
+from hyperloom.rounds.workload.agentx_report import replayed_trace
 from inference_suite import CLIENT_ROOT_ENV, CLIENT_SCRIPT, inferencex_root
 from hyperloom.rounds.round_folder import read_round_launch
 from hyperloom.rounds.suite.rounds import staged_tool_cache
@@ -384,10 +384,10 @@ class _GeakDispatchMixin:
         server_args = str(spec_config.get("server_launch_flags") or "")
         if not server_args:
             # Reuse baseline server settings so GEAK measures the same engine config.
-            from hyperloom.inference_optimizer.roofline_ceiling import read_baseline_server_args
+            from hyperloom.roofline.roofline_ceiling import read_baseline_server_args
 
             inherited = read_baseline_server_args(self.shared_state) or ""
-            from hyperloom.inference_optimizer.grid_server_args import compose_server_args
+            from hyperloom.launch.server_args import compose_server_args
 
             server_args = compose_server_args(
                 inherited_args=inherited,

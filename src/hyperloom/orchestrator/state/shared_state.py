@@ -35,7 +35,7 @@ from hyperloom.common.perf_metric import (
 from hyperloom_common.timeutil import now_iso
 from hyperloom_common.jsonio import read_json_strict
 from hyperloom.inference_optimizer.grading import resolved_grading
-from hyperloom.inference_optimizer.grid_server_args import strip_benchmark_harness_flags
+from hyperloom.launch.server_args import strip_benchmark_harness_flags
 
 from ._shared_state.budget import _BudgetStateMixin
 from ._shared_state.enablement_round import EnablementRound
@@ -258,8 +258,6 @@ class SharedState(
     model_name: str = ""
     model_path: str = ""
     model_class: str = ""
-    # Advisory architecture profile; prompt-context only, no deterministic gating (those stay on ``model_class``).
-    model_arch: dict = field(default_factory=dict)
     # Advisory: True when knowingly running a multimodal checkpoint on the text-only path (--allow-mm-text-fallback).
     degraded_mode: bool = False
     # Structured degraded-mode / model-compat warnings (e.g. multimodal text fallback).
@@ -291,8 +289,6 @@ class SharedState(
     geak_result: dict[str, Any] = field(default_factory=dict)
     # Terminal result of the phase-level KernelForge rewrite controller.
     kernel_rewrite_controller_result: dict[str, Any] = field(default_factory=dict)
-    # Whether the session runs its concurrency sweep once it closes (``--enable-conc-sweep``, ``hyperloom.orchestrator.conc_sweep``).
-    conc_sweep_enabled: bool = False
     # Which benchmark workload this session measures: "agentx" (agentic trace replay) or "synthetic" (ISL/OSL).
     benchmark_mode: str = ""
     # The DATASET_PATH file the session's fixed rounds send in place of random prompts, as given; empty when none.
@@ -312,8 +308,6 @@ class SharedState(
     grading: dict[str, Any] = field(default_factory=dict)
     # Stamped once when the run objective is first met.
     target_reached_at: str = ""
-    # The operator's conc-sweep points (``--conc-sweep-concs``), read only for a base no InferenceX recipe gave.
-    conc_sweep_concs: list[int] = field(default_factory=list)
     baseline_tput: float = 0.0
     # Ceiling on mean end-to-end latency (ms) from ``--max-latency-ms``; 0.0 leaves KEEP behaviour unchanged. The
     # only copy of the budget: it is written once at launch and archived with the session, so a resume restores it.
@@ -386,7 +380,8 @@ class SharedState(
     current_best: dict[str, Any] = field(default_factory=dict)
     # Immutable measurement evidence captured with the current-best promotion.
     current_best_measurement: dict[str, Any] = field(default_factory=dict)
-    # Digest of the session's frozen ``base_launch.json``; empty when the session froze none.
+    # Digest of the session's frozen ``base_launch.json``, a copy of ``base_launch.digest`` for the launch identity;
+    # empty when the session froze none.
     base_launch_digest: str = ""
     # Operator launch shape, persisted so a bare --resume serves the same contract.
     operator_server_args: str = ""

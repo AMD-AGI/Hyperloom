@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.common import agent_isolation
+from hyperloom.common import agent_isolation, confinement
 from hyperloom.common.agent_isolation import (
     BWRAP,
     NONE,
@@ -493,6 +493,32 @@ def test_a_plan_that_refused_a_tree_runs_the_sandbox_as_before_locally_and_is_re
         provider.create("runner", role="measurement", timeout_sec=60, metadata={})
     assert fake.launches() == []
     assert provider.pool.free_cards() == (0,), "the refused create gave its card back"
+
+
+def test_a_plan_s_hidden_checkout_is_masked_below_a_system_root_beside_the_scripts_and_venv_it_reads(
+    area: Path, providers: list[LocalSandboxProvider], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A custom session laid out as on a host's ``/opt``: the scripts directory, the checkout and the pinned venv are
+    siblings below one parent that a system root shows whole. The checkout is masked there; what is beside it stays."""
+    fake = FakeBwrap(area)
+    monkeypatch.setattr(confined, "choose_test_isolation", _given(fake.isolation()))
+    opt = area / "opt"
+    scripts, checkout, venv = opt / "wp" / "scripts", opt / "wp" / "src" / "checkout", opt / "wp" / "venv-wp"
+    for path in (scripts, checkout / "pkg", venv / "bin"):
+        path.mkdir(parents=True)
+    monkeypatch.setattr(confinement, "SYSTEM_ROOTS", (*confinement.SYSTEM_ROOTS, str(opt)))
+    plan = RunnerPlan(readable=(scripts, venv), hidden=(checkout,))
+    provider = LocalSandboxProvider([_runner()], gpus=(0,), base_dir=area / "sandboxes", users=ProcessUsers(plan=plan))
+    providers.append(provider)
+    sandbox = provider.create("runner", role="measurement", timeout_sec=60, metadata={})
+    wait_until(lambda: _log_says(sandbox, "runner started"))
+
+    [launch] = fake.launches()
+    pairs = _flag_pairs(launch["argv"])  # type: ignore[arg-type]
+    assert sandbox._confined is not None
+    assert ("--ro-bind-try", str(opt), str(opt)) in pairs, "the system root shows the checkout's parent"
+    assert ("--tmpfs", str(checkout)) in pairs, "the checkout is masked where the system root shows it"
+    assert not [pair for pair in pairs if pair[0] == "--tmpfs" and pair[1] in (str(scripts), str(venv))]
 
 
 def test_an_older_bubblewrap_gives_a_sealed_runner_below_tmp_a_fresh_tmp_and_runs_any_other_sandbox_as_before(

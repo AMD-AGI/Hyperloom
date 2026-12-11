@@ -83,7 +83,7 @@ def test_a_request_writes_the_page_and_a_pending_state(tmp_path: Path) -> None:
     }
     page = (directory / REVIEW_PAGE).read_text()
     assert "| `m-attn` | open | attention / decode |" in page
-    assert f"review --session {session} approve" in page and "07-profile.md, README.md" in page
+    assert f"hyperloom review --session {session} approve" in page and "07-profile.md, README.md" in page
 
 
 def test_review_json_and_review_md_are_group_writable_so_another_account_can_decide(shared: Path) -> None:

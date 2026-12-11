@@ -34,7 +34,7 @@ from hyperloom.measure.runner.native.isolated import (
     _child_environment,
     compile_policy,
 )
-from hyperloom.orchestrator.enablement.runtime.build_utils import probe_torch_abi
+from hyperloom.build_runtime.build_utils import probe_torch_abi
 from hyperloom.measure.runner.native.tests._native import BUILDER_IMAGE, CountingPreflight, fake_recipe
 from hyperloom.measure.tests._recipes import IMAGE
 

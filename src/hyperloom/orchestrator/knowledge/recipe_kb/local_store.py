@@ -411,7 +411,7 @@ def _matches_labels(payload: dict[str, Any], label_match: dict[str, Any]) -> boo
 
 def _arch_contains(recipe_arch: Any, query_arch: Any) -> bool:
     """True when the recipe's architectures contain all queried architectures."""
-    from hyperloom.inference_optimizer.recipe_snapshot_constants import DEFAULT_ARCHITECTURES_SLUG
+    from hyperloom.recipe_kb.identity import DEFAULT_ARCHITECTURES_SLUG
 
     query_slug = _normalize_arch_to_slug(query_arch)
     if not query_slug or query_slug in (DEFAULT_ARCHITECTURES_SLUG, "none"):
@@ -426,7 +426,7 @@ def _arch_contains(recipe_arch: Any, query_arch: Any) -> bool:
 
 def _model_type_matches(recipe_mt: Any, query_mt: Any) -> bool:
     """Compare model_type with slug normalization."""
-    from hyperloom.inference_optimizer.recipe_snapshot_constants import DEFAULT_MODEL_TYPE_SLUG
+    from hyperloom.recipe_kb.identity import DEFAULT_MODEL_TYPE_SLUG
 
     q = str(query_mt or "").strip().lower().replace("/", "_").replace(" ", "_")
     if not q or q in (DEFAULT_MODEL_TYPE_SLUG, "none"):

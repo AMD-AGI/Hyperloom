@@ -26,6 +26,7 @@ from hyperloom.common.benchmark_config import BenchmarkPoint, BenchmarkPointErro
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.contracts.measurement import AttachmentRef, FailureClass
+from hyperloom.contracts.power_settings import ObservedSettings
 from hyperloom.measure import signing
 from hyperloom.measure.docs import DocumentError
 from hyperloom.measure.failures import (
@@ -67,6 +68,7 @@ from hyperloom.measure.farm import (
     build_farm,
     built_roots,
     inherited_environment,
+    lay_tree,
     patched_configs,
     patched_sources,
     prepend_base_bins,
@@ -108,7 +110,8 @@ from hyperloom.measure.runner.tools import (
 from hyperloom.measure.socket import RoundPlan, SessionFacts, TestCall
 from hyperloom.measure.spec import SPEC_SCHEMA, MeasurementSpec, fingerprint, spec_sha256
 from hyperloom.measure.surface import extract_surface
-from hyperloom.rounds.cancel_channel import CancelScope
+from hyperloom.measure.user_tree import UserTreeError
+from hyperloom.common.deadline import CancelScope
 from hyperloom.rounds.suite.rounds import TOOL_CACHE_ENV
 from hyperloom.rounds.aiter_serving_once import build_image_own_once
 from hyperloom.sandbox.card_occupancy import card_guard, own_sandbox_processes
@@ -154,6 +157,8 @@ class _Context:
     compile: Path | None = None
     #: The normalised manifest of the published inference_suite staging this runner ran a v2 sheet on (:func:`_prepare`).
     staging: NormalisedManifest | None = None
+    #: What the test's cards and their node read as before the test (:func:`_preflight`); the signed result states it.
+    settings: ObservedSettings | None = None
 
     @property
     def files(self) -> Path:
@@ -227,9 +232,9 @@ def _check_cards_free(ctx: _Context, visible: list[int]) -> None:
 
     The card watch's process list says who holds a card, so it goes first: a card that is held fails as
     ``foreign_process_on_card``, naming the process. :func:`_check_vram_free` then applies the shared busy rule
-    (:func:`hyperloom.common.rocm_smi.vram_busy`): a card the kernel lists a process with more than 1 GiB resident on
-    fails as a start failure. VRAM that no listed process holds does not fail a card the kernel's list names: that list
-    is host-wide, so such memory is the driver's own reservation, not another test's.
+    (:func:`hyperloom.common.kfd_topology.vram_busy`): a card the kernel lists a process with more than 1 GiB resident
+    on fails as a start failure. VRAM that no listed process holds does not fail a card while the kernel's list can be
+    read: that list is host-wide, so such memory is the driver's own reservation, not another test's.
     """
     if not visible:
         ctx.notes.append(f"{ROCR_VISIBLE_DEVICES_ENV} names no card; the cards were not checked for other processes")
@@ -239,9 +244,9 @@ def _check_cards_free(ctx: _Context, visible: list[int]) -> None:
 
 
 def _check_vram_free(ctx: _Context, visible: list[int]) -> None:
-    """A visible GPU that is still busy by :func:`hyperloom.common.rocm_smi.vram_busy` once the last test's server had
-    time to release it is not free for the test: the kernel lists a process with more than 1 GiB resident on it, or,
-    for a card that list does not name, its used VRAM is above 1% of the card and 1 GiB."""
+    """A visible GPU that is still busy by :func:`hyperloom.common.kfd_topology.vram_busy` once the last test's server
+    had time to release it is not free for the test: the kernel lists a process with more than 1 GiB resident on it,
+    or, where that list cannot be read, its used VRAM is above 1% of the card and 1 GiB."""
     busy = hardware.released_gpus(visible)
     if busy is None:
         ctx.notes.append("GPU memory use could not be read; the visible GPUs were not checked for free memory")
@@ -267,6 +272,10 @@ def _preflight(ctx: _Context, spec: MeasurementSpec, visible: list[int]):
         ctx.notes.append("the GPUs' card could not be read; it was not compared")
     else:
         problems += hardware.check_hardware(facts, card=spec.hardware.card, gpu_count=spec.hardware.gpu_count)
+    check = hardware.check_settings(spec.hardware.declared, ctx.environ)
+    ctx.settings = check.settings
+    ctx.notes.extend(check.notes)
+    problems += check.problems
     if problems:
         raise RunnerFailure("preflight_mismatch", "; ".join(problems))
     return facts
@@ -298,13 +307,15 @@ def _prepare(ctx: _Context, spec: MeasurementSpec) -> tuple[list[Path], Path, Fa
         placed = place_attachments(spec.attachments, ctx.work / "attach", ctx.read_blob)
         python = server_python(yaml.safe_load(spec.config[0].yaml) or {}, default="python3")
         inherited = inherited_environment(ctx.environ, spec.process_env, spec.unset_envs)
+        farm_dir = ctx.work / "farm"
         farm = build_farm(
             built_roots(spec.environment.roots, _sheet_builds(spec, ctx.environ)),
-            ctx.work / "farm",
+            farm_dir,
             python=python,
             read_blob=ctx.read_blob,
             inherited=inherited,
         )
+        farm = lay_tree(farm, spec.environment.roots, farm_dir, ctx.environ, ctx.read_blob)
         if farm is not None:
             install_import_watch(farm)
         placement = Placement(
@@ -327,7 +338,7 @@ def _prepare(ctx: _Context, spec: MeasurementSpec) -> tuple[list[Path], Path, Fa
     except FrameworkVersionMismatch as exc:
         # Before the generic refusal: the sheet is sound, the image this sandbox runs is not the one it was compiled on.
         raise RunnerFailure(FRAMEWORK_VERSION_MISMATCH, str(exc)) from exc
-    except (AttachmentError, FarmError, NativeLayError, ValueError) as exc:
+    except (AttachmentError, FarmError, NativeLayError, UserTreeError, ValueError) as exc:
         raise RunnerFailure(_SPEC_REJECTED, str(exc)) from exc
     return points, inferencex, farm
 
@@ -523,6 +534,7 @@ def _write_bundle(ctx: _Context, signed: _Signed, outcome: dict, found: _Finding
                 "gpu_ids": visible,
                 "rule_pack": rule_pack_identity(),
                 "card_occupancy": None if statement is None else statement.to_document(),
+                **({} if ctx.settings is None else {"power_settings": ctx.settings.to_document()}),
             },
             "platform_env_changed": list(changed),
             "timing": timing,

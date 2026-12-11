@@ -12,23 +12,49 @@ A new session on a stack records the stack's facts in its toolbox directory once
 (:func:`record_stack`), which is how the session tells, to its end, where its image was named (:func:`image_source`). A session taken up again -- ``run --resume``, ``final-only`` or ``conc-sweep`` -- is refused
 before it tests anything when the image pinned now is not the one its root recipe was committed on: every test would be
 refused as built on another image. The refusal names both, and, when both are stacks, the facts that changed.
+
+An image the launcher names is its statement that the environment is that image's. A base launch an enablement
+handed over after it installed packages in place says otherwise (:func:`require_image_names_environment`): the
+session's compiled-code cache, native builds and RSI cases would be kept under an image the environment no longer is.
+
+The stack of a session of the operator's own checkout (``--framework custom``) holds the session's snapshot of that
+checkout (:mod:`~hyperloom.measure.user_tree`): a new session takes it as its directory is made, before its stack is
+pinned (:func:`take_user_tree`), and every later start of the session only loads it, refused when it is gone
+(:func:`hold_user_tree`); either names it in this process, which everything after reads instead of the checkout. The
+session's process then names what the operator's script runs (:func:`export_operator`).
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import time
 from collections.abc import Mapping
+from pathlib import Path
 
 from hyperloom_common.io import SHARED, atomic_write_json
 from hyperloom_common.jsonio import read_json_strict
 from hyperloom.contracts.recipe import Recipe
-from hyperloom.measure.pins import ImagePinError, ImageSource, PinnedImage, pin_session_image
+from hyperloom.measure.pins import (
+    IMAGE_DIGEST_VAR,
+    IMAGE_REF_VAR,
+    ActiveImage,
+    ImagePinError,
+    ImageSource,
+    PinnedImage,
+    pin_session_image,
+)
+from hyperloom.measure.user_tree import USER_TREE_DIR, USER_TREE_ENV, UserTree, UserTreeError, load_snapshot
 from hyperloom_multibranch.scheduling.layout import SessionLayout
 from hyperloom_multibranch.scheduling.peers import PeersUnavailable
+from hyperloom_multibranch.scheduling.settings import OperatorScript
+from inference_suite.contracts import BaseLaunch
 
 log = logging.getLogger(__name__)
+
+#: How a base launch names packages an enablement installed into the environment it was measured in.
+_INSTALLED_IN_PLACE = "environment_closure"
 
 
 def pin_local_image(framework: str, session: SessionLayout | None) -> PinnedImage:
@@ -52,6 +78,20 @@ def pin_local_image(framework: str, session: SessionLayout | None) -> PinnedImag
     if session is not None:
         _require_root_on(session, pinned)
     return pinned
+
+
+def require_image_names_environment(image: ActiveImage, base: BaseLaunch) -> None:
+    """Refuse a session on ``image`` and ``base`` when a launcher named the image and ``base`` was measured after an
+    enablement installed packages in place; raises :class:`PeersUnavailable` saying how to start it."""
+
+    if image.source is ImageSource.STACK or _INSTALLED_IN_PLACE not in {e.partition(":")[0] for e in base.unexpressed}:
+        return
+    raise PeersUnavailable(
+        f"the base launch was measured after an enablement installed packages into its environment"
+        f" ({_INSTALLED_IN_PLACE}), so the environment is not the image {image.ref}@{image.digest} that"
+        f" {IMAGE_REF_VAR} and {IMAGE_DIGEST_VAR} name. Unset both to run the session under the identity of the"
+        " software stack this machine runs, after the handover's rebuild.sh when the container was restarted."
+    )
 
 
 def record_stack(layout: SessionLayout, pinned: PinnedImage) -> None:
@@ -93,4 +133,65 @@ def _changed(recorded: Mapping[str, str], now: Mapping[str, str]) -> list[str]:
     return sorted(name for name in recorded.keys() | now.keys() if recorded.get(name) != now.get(name))
 
 
-__all__ = ["image_source", "pin_local_image", "record_stack"]
+def take_user_tree(layout: SessionLayout, operator: OperatorScript, framework: str) -> None:
+    """Snapshot the checkout ``operator`` runs into the new session in ``layout`` and name it in this process; raises
+    :class:`PeersUnavailable` when the checkout cannot be snapshotted. Blocks: it copies the checkout."""
+
+    from hyperloom.common.outside_facts import component_layouts
+    from hyperloom.measure.user_tree import take_snapshot
+
+    directory = layout.toolbox / USER_TREE_DIR
+    try:
+        take_snapshot(Path(operator.framework_path), directory, component_layouts()[framework])
+    except UserTreeError as exc:
+        raise PeersUnavailable(f"the checkout --framework-path names cannot be snapshotted: {exc}") from exc
+    os.environ[USER_TREE_ENV] = str(directory)
+
+
+def hold_user_tree(toolbox: Path) -> UserTree:
+    """The snapshot of the operator's checkout the session with the toolbox directory ``toolbox`` took as it started,
+    named in this process; raises :class:`PeersUnavailable` when it is gone or unreadable: a session never takes it
+    again."""
+
+    try:
+        tree = load_snapshot(toolbox / USER_TREE_DIR)
+    except UserTreeError as exc:
+        raise PeersUnavailable(
+            f"the session has no snapshot of its --framework-path checkout to run on ({exc}); a session never takes it"
+            " again: start a new session"
+        ) from exc
+    os.environ[USER_TREE_ENV] = str(tree.directory)
+    return tree
+
+
+def export_operator(operator: OperatorScript, framework: str, toolbox: Path) -> None:
+    """Name in this process the snapshot the session with the toolbox directory ``toolbox`` took
+    (:func:`hold_user_tree`), the checkout ``operator`` runs under every name a resolver of ``framework`` reads it by,
+    its scripts directory, and its pins, these only in the blob the renderer reads
+    (:func:`~hyperloom.common.env_safety.operator_extra_env`), never under their own names, which every process this
+    one starts would inherit. Raises :class:`PeersUnavailable` when the session took no snapshot, or a pin names a
+    path in the checkout the snapshot does not hold."""
+
+    from hyperloom.frameworks.framework_paths import OPERATOR_SCRIPTS_DIR_ENV, point_session_framework_root
+    from hyperloom_common.child_env import OPERATOR_EXTRA_ENV_VAR
+
+    pins = dict(operator.extra_env)
+    if strays := hold_user_tree(toolbox).strays(pins):
+        raise PeersUnavailable(
+            f"--extra-env names {', '.join(strays)} in the --framework-path checkout, which its snapshot does not hold"
+            " (a test runs a copy of the snapshot): move it out of the checkout, or commit it"
+        )
+    os.environ[OPERATOR_EXTRA_ENV_VAR] = json.dumps(pins)
+    point_session_framework_root(operator.framework_path, framework)
+    os.environ[OPERATOR_SCRIPTS_DIR_ENV] = operator.scripts_dir
+
+
+__all__ = [
+    "export_operator",
+    "hold_user_tree",
+    "image_source",
+    "pin_local_image",
+    "record_stack",
+    "require_image_names_environment",
+    "take_user_tree",
+]

@@ -6,34 +6,131 @@
 from __future__ import annotations
 
 import logging
+import math
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from hyperloom_common.kb_store import KBStoreError
-
-from .client import (
-    RemoteRecipeClient,
-    RemoteRecipeConfigurationError,
-    _deactivate_destination,
-)
-from .models import (
+from hyperloom.recipe_kb.client import RemoteRecipeClient, deactivate_destination
+from hyperloom.recipe_kb.document import knowledge_to_warm_recipe
+from hyperloom.recipe_kb.models import (
     KBSelectionProfile,
     RecipeScope,
     RemoteRecipeValidationError,
     RemoteWriteResult,
 )
+from hyperloom_common.kb_store import KBStoreError
+
 from .sections import KnowledgeSections
 from .values import (
-    CURRENT_KNOWLEDGE_SCHEMA_VERSION,
-    RECORD_KIND_HYPERLOOM_RECIPE,
     build_remote_knowledge,
     has_new_keep,
-    knowledge_to_warm_recipe,
 )
 
 log = logging.getLogger(__name__)
+
+
+def recipe_scope_from_state(state: Any) -> RecipeScope:
+    """Build the scope this session writes to and reads from."""
+    optimizer = str(getattr(state, "kernel_optimizer", "") or "").strip().lower()
+    # CLI bootstrap records an explicitly enabled Forge backend as "native"; KB Store uses the public backend name
+    # "forge".
+    backend = "forge" if optimizer in {"native", "forge", "kernel_agent_forge"} else optimizer
+    from hyperloom.common.perf_metric import agentx_active
+
+    is_agentx = agentx_active(benchmark_mode=getattr(state, "benchmark_mode", ""))
+    scope = RecipeScope(
+        kernel_optimizer=backend,
+        tp=int(getattr(state, "tp", 0) or 0),
+        conc=int(getattr(state, "conc", 0) or 0),
+        isl=None if is_agentx else int(getattr(state, "isl", 0) or 0),
+        osl=None if is_agentx else int(getattr(state, "osl", 0) or 0),
+    )
+    scope.validate()
+    return scope
+
+
+def _validated_gain(state: Any) -> float:
+    """The session's validated cumulative gain, refusing one that is not a finite number."""
+    try:
+        value = float(getattr(state, "cumulative_gain_validated", 0.0) or 0.0)
+    except (TypeError, ValueError) as exc:
+        raise RemoteRecipeValidationError(
+            "cumulative_gain_validated must be numeric",
+            reason="invalid_recipe_selection_profile",
+        ) from exc
+    if not math.isfinite(value):
+        raise RemoteRecipeValidationError(
+            "cumulative_gain_validated must be finite",
+            reason="invalid_recipe_selection_profile",
+        )
+    return value
+
+
+def selection_profile_from_state(state: Any, *, scope: RecipeScope) -> KBSelectionProfile:
+    """Build the selection profile a CLOSE write is ranked by from the session state."""
+    from hyperloom.common.perf_metric import agentx_active, output_tput_of
+    from hyperloom.orchestrator.state.shared_state import resolve_graded_comparison
+
+    current = getattr(state, "current_best", {}) or {}
+    if not isinstance(current, dict):
+        raise RemoteRecipeValidationError(
+            "current_best must be a mapping",
+            reason="invalid_recipe_selection_profile",
+        )
+
+    if agentx_active(benchmark_mode=getattr(state, "benchmark_mode", "")):
+        graded = resolve_graded_comparison(state, current, against_baseline=True)
+        if (
+            not graded.comparable
+            or not graded.graded_on_intvty
+            or graded.tput_candidate <= 0
+            or graded.tput_reference <= 0
+        ):
+            detail = graded.degrade_reason or "interactivity grading did not apply"
+            raise RemoteRecipeValidationError(
+                f"AgentX write needs comparable baseline/current interactivity and total-throughput axes ({detail})",
+                reason="invalid_recipe_selection_profile",
+            )
+        gain = _validated_gain(state)
+        return KBSelectionProfile(
+            scope=scope,
+            primary_metric="interactivity_gain_pct",
+            primary_value=gain,
+            objective_schema="agentx_keep",
+            metrics={
+                "interactivity_gain_pct": gain,
+                "total_throughput": graded.tput_candidate,
+                "baseline_interactivity": graded.reference,
+                "candidate_interactivity": graded.candidate,
+                "baseline_total_throughput": graded.tput_reference,
+            },
+        )
+    throughput = output_tput_of(current)
+    if not math.isfinite(throughput) or throughput <= 0:
+        raw_throughput = current.get("output_throughput")
+        if raw_throughput is None:
+            raw_throughput = current.get("tput")
+        try:
+            nonfinite = raw_throughput is not None and not math.isfinite(float(raw_throughput))
+        except (TypeError, ValueError):
+            nonfinite = False
+        reason = "nonfinite_optimized_throughput" if nonfinite else "missing_optimized_throughput"
+        raise RemoteRecipeValidationError(
+            "InferenceX write needs positive optimized_throughput",
+            reason=reason,
+        )
+    return KBSelectionProfile(
+        scope=scope,
+        primary_metric="optimized_throughput",
+        primary_value=throughput,
+        objective_schema="single_throughput",
+        metrics={
+            "optimized_throughput": throughput,
+            "validated_e2e_gain": _validated_gain(state),
+        },
+    )
 
 
 def write_final_remote_recipe(
@@ -47,11 +144,11 @@ def write_final_remote_recipe(
     if not has_new_keep(state):
         return RemoteWriteResult("skipped", "no_new_keep_or_pure_warm_replay", canonical_id, session_id)
     try:
-        scope = RecipeScope.from_state(state)
+        scope = recipe_scope_from_state(state)
     except RemoteRecipeValidationError:
         return RemoteWriteResult("skipped", "invalid_recipe_scope", canonical_id, session_id)
     try:
-        profile = KBSelectionProfile.from_state(state, scope=scope)
+        profile = selection_profile_from_state(state, scope=scope)
     except RemoteRecipeValidationError as exc:
         return RemoteWriteResult(
             "skipped",
@@ -105,10 +202,10 @@ class RemoteWarmRecipeAdapter:
                 document = self._client.read(canonical_id, self._destination, scope=self._scope)
                 row = None if document is None else knowledge_to_warm_recipe(document)
             except Exception:
-                _deactivate_destination(self._destination)
+                deactivate_destination(self._destination)
                 raise
             if row is None:
-                _deactivate_destination(self._destination)
+                deactivate_destination(self._destination)
                 self._cache[canonical_id] = None
             else:
                 try:
@@ -126,7 +223,7 @@ class RemoteWarmRecipeAdapter:
                         canonical_id,
                         exc,
                     )
-                    _deactivate_destination(self._destination)
+                    deactivate_destination(self._destination)
                     replay_material = False
                 row["replay_material_available"] = replay_material
                 self._cache[canonical_id] = row
@@ -278,15 +375,15 @@ class RemoteWarmRecipeAdapter:
             envelope=envelope,
         )
         if document is None:
-            _deactivate_destination(self._destination)
+            deactivate_destination(self._destination)
             return False
         try:
             if not self._candidate_has_replay_material(self._destination):
-                _deactivate_destination(self._destination)
+                deactivate_destination(self._destination)
                 return False
             selected = knowledge_to_warm_recipe(document)
         except Exception:
-            _deactivate_destination(self._destination)
+            deactivate_destination(self._destination)
             raise
         selected.update(
             {
@@ -311,16 +408,11 @@ class RemoteWarmRecipeAdapter:
 
 
 __all__ = [
-    "CURRENT_KNOWLEDGE_SCHEMA_VERSION",
-    "RECORD_KIND_HYPERLOOM_RECIPE",
-    "KBStoreError",
     "KnowledgeSections",
-    "RemoteRecipeClient",
-    "RemoteRecipeConfigurationError",
-    "RecipeScope",
     "RemoteWarmRecipeAdapter",
     "build_remote_knowledge",
-    "knowledge_to_warm_recipe",
     "has_new_keep",
+    "recipe_scope_from_state",
+    "selection_profile_from_state",
     "write_final_remote_recipe",
 ]

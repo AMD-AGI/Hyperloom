@@ -15,7 +15,7 @@ try:
 except ImportError:
     import tomli as tomllib  # type: ignore[no-redef]
 
-from hyperloom.orchestrator.specialists.launch_env import CODEX_BYPASS_FLAG
+from hyperloom.agent_runtime.launch_env import CODEX_BYPASS_FLAG
 from hyperloom_multibranch.contracts.llm_prices import TokenCounts
 from hyperloom_multibranch.specialist.agent_session import TurnLog
 from hyperloom_multibranch.scheduling.local_peers import specialist_env

@@ -70,14 +70,20 @@ def persisted_run(root: Path) -> PersistedRun:
     if not root.is_dir():
         raise ValueError(f"{root} is not a directory")
     layout = SessionLayout(root)
-    try:
-        manifest = read_manifest(layout.manifest)
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise ValueError(f"{root} is no multi-branch session that ran: {exc}") from exc
+    manifest = manifest_of_run(layout)
     refuse_other_tree(root, manifest)
     if not layout.root_recipe.is_file():
         raise ValueError(f"the session in {root} committed no root, so FINAL has nothing to validate")
     return PersistedRun(layout, manifest.settings, ended_before_final(layout))
+
+
+def manifest_of_run(layout: SessionLayout) -> SessionManifest:
+    """The manifest of the session in ``layout``; raises ValueError where no multi-branch session ran there."""
+
+    try:
+        return read_manifest(layout.manifest)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ValueError(f"{layout.root} is no multi-branch session that ran: {exc}") from exc
 
 
 def refuse_other_tree(root: Path, manifest: SessionManifest) -> None:
@@ -195,6 +201,7 @@ __all__ = [
     "PersistedRun",
     "ResumeDeadline",
     "ResumeRefused",
+    "manifest_of_run",
     "persisted_run",
     "recorded_baseline",
     "refuse_other_tree",

@@ -16,7 +16,7 @@ from typing import Any, Mapping, NamedTuple
 
 from hyperloom.common.ports import pick_server_port
 from hyperloom_common.env import env_bool, env_int
-from hyperloom.orchestrator.trace_analysis._capture_shapes import is_capture_fragment as _shared_is_capture_fragment
+from hyperloom.trace_analysis import is_capture_fragment as _shared_is_capture_fragment
 
 from ..actions.executors._kernel_agent_tool import HandlerResult
 
@@ -393,7 +393,7 @@ def _vllm_dense_shape_capture_required(
     ):
         return False
 
-    from hyperloom.inference_optimizer.model_config_utils import summarize_model_config
+    from hyperloom.model_facts.model_config_utils import summarize_model_config
 
     summary = summarize_model_config(model_path)
     if not summary or bool(summary.get("is_moe")):

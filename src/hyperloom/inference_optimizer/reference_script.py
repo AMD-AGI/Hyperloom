@@ -18,7 +18,7 @@ from typing import Any
 from hyperloom.common.env_safety import is_allowed_external_env_key
 from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom.common.overlay import validate_overlay_pythonpath
-from hyperloom.inference_optimizer.framework_registry import native_server, served_model
+from hyperloom.frameworks.framework_registry import native_server, served_model
 
 _CONTROLS_PREFIX = "# hyperloom-launch-controls: "
 

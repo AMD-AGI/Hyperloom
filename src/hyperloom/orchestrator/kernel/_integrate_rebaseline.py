@@ -246,7 +246,8 @@ def _integrate_rebaseline(
 ) -> _IntegrateRebaseline:
     from hyperloom.inference_optimizer.breakdown.recorder.event_ids import INLINE_EVENT_PARAM
     from hyperloom.inference_optimizer.breakdown.recorder.kernel_event import kernel_event_id
-    from hyperloom.inference_optimizer.session.session_paths import fs_safe_id, unique_runs_dir
+    from hyperloom.inference_optimizer.session.session_paths import unique_runs_dir
+    from hyperloom.common.path_segment import fs_safe_id
     from ..actions.executors.baseline import BaselineExecutor
     from ..loop.sub_agent_runner import RunnerContext
     from ..state.task_registry import Task

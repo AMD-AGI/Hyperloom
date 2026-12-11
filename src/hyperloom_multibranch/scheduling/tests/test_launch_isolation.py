@@ -37,8 +37,8 @@ from hyperloom.common.agent_isolation import (
 from hyperloom.common.env_safety import SPECIALIST_USER_ENV, RunAs, RunAsError
 from hyperloom.hosted.campaign import parse_campaign
 from hyperloom.measure.local_templates import local_runner_template
-from hyperloom.orchestrator.specialists import agent_runner
-from hyperloom.orchestrator.specialists.launch_env import LaunchPlace, prepare_launch, resolve_launch_isolation
+from hyperloom.agent_runtime import agent_runner
+from hyperloom.agent_runtime.launch_env import LaunchPlace, prepare_launch, resolve_launch_isolation
 from hyperloom.sandbox.card_occupancy import CardGuard
 from hyperloom_multibranch.contracts.toolbox import BranchLease
 from hyperloom_multibranch.scheduling import launch_isolation as launch_isolation_module

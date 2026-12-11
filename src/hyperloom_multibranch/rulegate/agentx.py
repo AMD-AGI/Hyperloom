@@ -41,6 +41,7 @@ from hyperloom.common.perf_metric import (
 from hyperloom.contracts.measurement import AgentxCheckpointRuling
 from hyperloom_multibranch.contracts.judgement import AccuracyVerdict, Judgement, Verdict
 from hyperloom_multibranch.rulegate.accuracy import agentx_accuracy_ok
+from hyperloom_multibranch.rulegate.power import PowerBudget, PowerReading
 from hyperloom_multibranch.rulegate.readings import GRADED_SHORT_REQUESTS
 
 #: The refusal of a candidate the AgentX checkpoint stopped: its ``gain_pct`` is the checkpoint's, over the first
@@ -104,12 +105,17 @@ class _Reading:
         return tuple(reasons) if self.cleared else (*reasons, self.objective.below_threshold)
 
 
-def _read(
-    candidate: Mapping[str, float],
-    parent: Mapping[str, float],
-    objective: AgentXObjective,
-    root: Mapping[str, float],
-) -> _Reading:
+class Against(NamedTuple):
+    """What a measurement is judged against: the parent's record, the root's baseline values (empty: no root check)
+    and the session's power budget (no ceiling: no power check)."""
+
+    parent: Mapping[str, float]
+    root: Mapping[str, float] = MappingProxyType({})
+    budget: PowerBudget = PowerBudget()
+
+
+def _read(candidate: Mapping[str, float], against: Against, objective: AgentXObjective) -> _Reading:
+    parent, root = against.parent, against.root
     metric = objective.metric
     value, parent_value = axis_of(candidate, metric), axis_of(parent, metric)
     gain = gain_pct(value, parent_value)
@@ -124,6 +130,8 @@ def _read(
         incomparable = ""
         if _more_unserved(candidate, parent):
             defects.append(_EXTRA_FAILED_REQUESTS)
+    if power_defect := against.budget.defect(PowerReading.of(candidate)):
+        defects.append(power_defect)
     return _Reading(objective, gain, tuple(defects), incomparable, agentx_accuracy_ok(candidate.get(GRADED_ERROR_RATE)))
 
 
@@ -151,24 +159,21 @@ def _recorded(candidate: Mapping[str, float]) -> dict[str, float]:
     return {key: float(candidate[key]) for key in _RECORDED_AXES if key in candidate}
 
 
-def compare(
-    candidate: Mapping[str, float],
-    parent: Mapping[str, float],
-    request_id: str,
-    objective: AgentXObjective,
-    root: Mapping[str, float] = MappingProxyType({}),
-) -> Judgement:
+def compare(candidate: Mapping[str, float], against: Against, request_id: str, objective: AgentXObjective) -> Judgement:
     """One measurement against the parent's record, on ``objective``, and, under an objective that guards decode
-    speed, against ``root``, the root's baseline values: its decode speed may fall no more than
-    :data:`DECODE_SPEED_FLOOR_PCT` below the root's, a refusal like any guard's. An empty ``root`` checks nothing.
+    speed, against the root's baseline values: its decode speed may fall no more than :data:`DECODE_SPEED_FLOOR_PCT`
+    below the root's, a refusal like any guard's. An empty root checks nothing. A power budget ``against`` sets is one
+    more such refusal: the measurement must report its serving cards' power and keep it
+    (:meth:`~hyperloom_multibranch.rulegate.power.PowerBudget.defect`).
 
-    A gain held back by a broken guard, extra failed requests or the error-rate bar waits for a retest. Otherwise the
-    single measurement is final: improved at the bar with nothing broken; regressed when the objective falls as far,
-    a guard breaks, the candidate fails more requests than the parent or the pair did not measure the same work, so a
-    correctness fix measured on it forks rather than landing on the branch; flat in between. More failed requests count
-    only when more of them went unserved: more short answers alone are recorded, not refused.
+    A gain held back by a broken guard, extra failed requests, the power budget or the error-rate bar waits for a
+    retest. Otherwise the single measurement is final: improved at the bar with nothing broken; regressed when the
+    objective falls as far, a guard or the power budget breaks, the candidate fails more requests than the parent or
+    the pair did not measure the same work, so a correctness fix measured on it forks rather than landing on the
+    branch; flat in between. More failed requests count only when more of them went unserved: more short answers alone
+    are recorded, not refused.
     """
-    reading = _read(candidate, parent, objective, root)
+    reading = _read(candidate, against, objective)
     if reading.blocked:
         verdict = Verdict.NEEDS_CONFIRM
     elif reading.incomparable or reading.defects or reading.gain <= -objective.bar_pct:
@@ -206,13 +211,6 @@ def partial_window(judgement: Judgement) -> bool:
     return CHECKPOINT_TRAILED in judgement.refused_by
 
 
-class Against(NamedTuple):
-    """What a retest is judged against: the parent's record and the root's baseline values (empty: no root check)."""
-
-    parent: Mapping[str, float]
-    root: Mapping[str, float] = MappingProxyType({})
-
-
 def confirm(
     first: Judgement, retest: Mapping[str, float], against: Against, request_id: str, objective: AgentXObjective
 ) -> Judgement:
@@ -220,7 +218,7 @@ def confirm(
     so the specialist diagnoses it for a repair; inconclusive, and only recorded, when it does not."""
     if first.verdict is not Verdict.NEEDS_CONFIRM:
         raise ValueError(f"only a provisional judgement is retested, not a {first.verdict.value} one")
-    reading = _read(retest, against.parent, objective, against.root)
+    reading = _read(retest, against, objective)
     recorded = {
         key: (value + first.recorded_value[key]) / 2.0
         for key, value in _recorded(retest).items()

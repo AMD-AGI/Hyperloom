@@ -11,10 +11,15 @@ from pathlib import Path
 import pytest
 import yaml
 
-from hyperloom.inference_optimizer.session.paths import asset_root
+from hyperloom.rounds.shipped_configs import SHIPPED_CONFIGS_DIR
 from hyperloom.rounds.profile_setup import prepare_profile, speculative_tokens_per_step
 from hyperloom.common.provenance import RESOLVED_FRAMEWORK_ENV, RESOLVED_FRAMEWORK_PYTHON_ENV
-from hyperloom.rounds.workload.workload_envs import LaunchLayer, materialize_config_with_envs
+from hyperloom.rounds.workload.workload_envs import (
+    LaunchLayer,
+    materialize_config_with_envs,
+    MaterializeOptions,
+    WorkloadShape,
+)
 from hyperloom.rounds.agentx_point import enable_profile
 
 
@@ -23,7 +28,7 @@ def load_benchmark(path: Path) -> dict:
 
 
 def _fixed_profile(framework: str) -> dict:
-    source = asset_root() / "assets" / "configs" / f"profile_{framework}.yaml"
+    source = SHIPPED_CONFIGS_DIR / f"profile_{framework}.yaml"
     bench = yaml.safe_load(source.read_text(encoding="utf-8"))["benchmark"]
     bench["model"] = "Qwen/Qwen3-0.6B"
     bench["envs"].update({"TP": 1, "CONC": 4, "ISL": 256, "OSL": 8192})
@@ -131,13 +136,15 @@ def test_a_vllm_profile_asks_for_detailed_annotations_only_of_a_vllm_that_takes_
 
 def test_fixed_sequence_materialization_keeps_its_capture_plan(tmp_path):
     fixed = _fixed_profile("sglang")
-    source = asset_root() / "assets" / "configs" / "profile_sglang.yaml"
+    source = SHIPPED_CONFIGS_DIR / "profile_sglang.yaml"
     config = yaml.safe_load(source.read_text(encoding="utf-8"))
     config["benchmark"]["model"] = "Qwen/Qwen3-0.6B"
     config["benchmark"]["envs"].update({"TP": 1, "CONC": 4, "ISL": 256, "OSL": 8192})
     path = tmp_path / "fixed.yaml"
     path.write_text(yaml.safe_dump(config))
-    rendered = load_benchmark(materialize_config_with_envs(path, tmp_path / "fixed-run"))
+    rendered = load_benchmark(
+        materialize_config_with_envs(path, tmp_path / "fixed-run", options=MaterializeOptions(shape=WorkloadShape()))
+    )
     assert json.loads(rendered["envs"]["PROFILE_EXTRA_BODY"]) == json.loads(fixed["envs"]["PROFILE_EXTRA_BODY"])
     assert int(rendered["envs"]["OSL"]) == 512
 
@@ -224,7 +231,7 @@ def test_speculative_tokens_per_step_reads_the_upper_bound(server_args, expected
 
 
 def _materialized_profile(tmp_path: Path, framework: str, server_args: str, args_mode: str = "append") -> dict:
-    source = asset_root() / "assets" / "configs" / f"profile_{framework}.yaml"
+    source = SHIPPED_CONFIGS_DIR / f"profile_{framework}.yaml"
     config = yaml.safe_load(source.read_text(encoding="utf-8"))
     config["benchmark"]["model"] = "Qwen/Qwen3-0.6B"
     config["benchmark"]["envs"].update({"TP": 1, "CONC": 64, "ISL": 1024, "OSL": 1024})
@@ -232,7 +239,7 @@ def _materialized_profile(tmp_path: Path, framework: str, server_args: str, args
     path.write_text(yaml.safe_dump(config))
     out = tmp_path / f"{framework}-{args_mode}-{len(server_args)}"
     launch = LaunchLayer(extra_server_args=server_args, args_mode=args_mode)
-    rendered = materialize_config_with_envs(path, out, launch=launch)
+    rendered = materialize_config_with_envs(path, out, launch=launch, options=MaterializeOptions(shape=WorkloadShape()))
     return load_benchmark(rendered)["envs"]
 
 

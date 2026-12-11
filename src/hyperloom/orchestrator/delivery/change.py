@@ -35,7 +35,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
-from hyperloom.inference_optimizer.session.session_paths import change_windows_dir, fs_safe_id
+from hyperloom.inference_optimizer.session.session_paths import change_windows_dir
+from hyperloom.common.path_segment import fs_safe_id
 from hyperloom_common.git_safety import scratch_git
 from hyperloom_common.io import JsonFormat, WriteOptions, atomic_write_json
 from hyperloom_common.patch_apply import (

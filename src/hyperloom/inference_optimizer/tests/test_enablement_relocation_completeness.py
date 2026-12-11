@@ -162,7 +162,7 @@ def test_the_pattern_sees_a_module_imported_from_its_package(line: str) -> None:
 @pytest.mark.parametrize(
     "line",
     [
-        "from hyperloom.orchestrator.enablement.runtime import targeted_build",
+        "from hyperloom.build_runtime import targeted_build",
         "from hyperloom.orchestrator.framework import paths as fp",
         "from hyperloom.orchestrator.framework.artifacts import candidate_key",
         "from hyperloom.orchestrator.enablement import artifacts as art",
@@ -189,13 +189,13 @@ def test_relocated_modules_are_importable() -> None:
 
     for module in (
         "hyperloom.common.failure_signature",
-        "hyperloom.orchestrator.enablement.mandate",
+        "hyperloom.bringup.mandate",
         "hyperloom.orchestrator.enablement.artifacts",
-        "hyperloom.orchestrator.enablement.runtime.adapters",
-        "hyperloom.orchestrator.enablement.runtime.stack_actions",
-        "hyperloom.orchestrator.enablement.runtime.build_actions",
-        "hyperloom.orchestrator.enablement.runtime.build_utils",
-        "hyperloom.orchestrator.enablement.runtime.targeted_build",
+        "hyperloom.build_runtime.adapters",
+        "hyperloom.build_runtime.stack_actions",
+        "hyperloom.build_runtime.build_actions",
+        "hyperloom.build_runtime.build_utils",
+        "hyperloom.build_runtime.targeted_build",
     ):
         importlib.import_module(module)
 
@@ -204,8 +204,8 @@ def test_targeted_build_spawn_path_matches_the_module() -> None:
     """``_driver_command`` spawns ``python -m``; a stale path fails only at build time."""
     import tempfile
 
-    from hyperloom.orchestrator.enablement.runtime import targeted_build
-    from hyperloom.orchestrator.enablement.runtime.build_actions import TargetedBuildAction
+    from hyperloom.build_runtime import targeted_build
+    from hyperloom.build_runtime.build_actions import TargetedBuildAction
     from hyperloom.orchestrator.loop.build_lifecycle import _driver_command
 
     action = TargetedBuildAction(framework="vllm", component="aiter", capability="c")

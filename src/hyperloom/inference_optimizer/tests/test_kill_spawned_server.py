@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.rounds.cancel_channel import CancelScope, use_cancel_scope
+from hyperloom.common.deadline import CancelScope, use_cancel_scope
 from hyperloom.rounds import subprocess_kill
 from hyperloom.rounds.subprocess_kill import (
     ORCHESTRATOR_CANCELLED_RETURNCODE,

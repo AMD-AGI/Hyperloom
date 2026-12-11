@@ -33,7 +33,7 @@ from types import MappingProxyType
 
 from hyperloom.common.env_safety import GPU_MASK_ENV_NAMES
 from hyperloom_common.child_env import without_credentials
-from hyperloom.inference_optimizer.session.session_paths import fs_safe_id
+from hyperloom.common.path_segment import fs_safe_id
 from hyperloom.measure.sandboxes import DEFAULT_RUNNER_START_TIMEOUT_SEC
 from hyperloom.sandbox.card_occupancy import CardReading, read_listed
 from hyperloom.sandbox.gated_pool import CardsHeld

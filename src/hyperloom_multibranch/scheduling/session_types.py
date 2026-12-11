@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeClient
+from hyperloom.recipe_kb.client import RemoteRecipeClient
 from hyperloom_multibranch.contracts.blackboard.interfaces import UsageSink
 from hyperloom_multibranch.contracts.llm import Completion
 from hyperloom_multibranch.rulegate.critic import FixReviewer
@@ -17,29 +17,13 @@ from hyperloom_multibranch.scheduling.close import CloseReport
 from hyperloom_multibranch.scheduling.final import FinalChoice
 from hyperloom_multibranch.scheduling.layout import SessionLayout
 from hyperloom_multibranch.scheduling.processes import ProcessRegistry
-from hyperloom_multibranch.scheduling.stops import SessionStopReason
-
-#: Stop reasons a session ends with when it ran its course, a budget spent as set included; any other one, or an
-#: error, is a failed session.
-COMPLETED_REASONS = frozenset(
-    {
-        SessionStopReason.TIME_EXHAUSTED,
-        SessionStopReason.GPU_HOURS_EXHAUSTED,
-        SessionStopReason.LLM_BUDGET_EXHAUSTED,
-        SessionStopReason.JUDGE_STOPPED,
-        SessionStopReason.FINISHED_AFTER_RESTART,
-    }
-)
+from hyperloom_multibranch.scheduling.stops import SessionStatus, SessionStopReason, session_status
 
 
 @dataclass(frozen=True)
 class SessionOutcome:
-    """How the session ended; ``close`` is ``None`` only while CLOSE has not run.
-
-    The session completed (exit code 0) only when it ran its course without an error, FINAL chose a commit, and the
-    stop left no process and no test behind; or when, asked to stop after its map, it kept one without an error and the
-    stop left nothing behind; or when a person rejected its agent map at its review and the stop left nothing behind.
-    """
+    """How the session ended (:func:`~hyperloom_multibranch.scheduling.stops.session_status`); ``close`` is ``None``
+    only while CLOSE has not run, and a session CLOSE did not stop cleanly did not complete."""
 
     stop_reason: SessionStopReason
     final: FinalChoice | None
@@ -47,12 +31,14 @@ class SessionOutcome:
     error: str
 
     @property
-    def completed(self) -> bool:
-        clean = not self.error and self.close is not None and self.close.stop.clean
-        if self.stop_reason in (SessionStopReason.MAPPED, SessionStopReason.REVIEW_REJECTED):
-            return clean
+    def status(self) -> SessionStatus:
         chose = self.final is not None and self.final.chosen is not None
-        return self.stop_reason in COMPLETED_REASONS and chose and clean
+        clean = self.close is not None and self.close.stop.clean
+        return session_status(self.stop_reason, chose, self.error, clean)
+
+    @property
+    def completed(self) -> bool:
+        return self.status is SessionStatus.COMPLETED
 
     @property
     def exit_code(self) -> int:
@@ -87,4 +73,4 @@ class SessionServices:
     resolver_model: str
 
 
-__all__ = ["COMPLETED_REASONS", "SessionHost", "SessionOutcome", "SessionServices"]
+__all__ = ["SessionHost", "SessionOutcome", "SessionServices"]

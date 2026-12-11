@@ -23,6 +23,7 @@ from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.blackboard.tests.factories import delta
 from hyperloom_multibranch.rulegate import regression
 from hyperloom_multibranch.rulegate.agentx import DECODE_SPEED_BELOW_ROOT, AgentXObjective
+from hyperloom_multibranch.rulegate.power import PowerBudget
 from hyperloom_multibranch.rulegate.rules import AgentXRule, InferenceXRule, root_values
 from hyperloom_multibranch.rulegate.service import GateService
 from hyperloom_multibranch.tests.fakes import RecordingVerifier, quick_polls  # noqa: F401
@@ -149,6 +150,26 @@ async def test_prelude_on_root_tests_scoring_below_the_floor_sets_no_bar(tmp_pat
 
     with pytest.raises(NotMeasured, match="below the floor"):
         await session.gate.establish_baseline(ROOT, ids)
+    await session.toolbox.close()
+
+
+@pytest.mark.parametrize("agentx", [False, True], ids=["inferencex", "agentx"])
+async def test_prelude_on_root_tests_that_do_not_keep_the_power_budget_sets_no_bar(tmp_path, agentx):
+    """The fake toolbox's rounds report no power, so under a budget every root test is unmeasured."""
+    session = _Session(tmp_path / "blackboard", agentx=agentx)
+    budget = PowerBudget(total_w=4000.0)
+    held = (
+        AgentXRule(AgentXObjective.P50_INTERACTIVITY, budget)
+        if agentx
+        else InferenceXRule(session.blackboard, CONC, budget)
+    )
+    session.gate = GateService(session.blackboard, session.toolbox, held, session.verifier)
+    ids = await session.root_tests()
+
+    with pytest.raises(NotMeasured, match=f"the root test {ids[0]} is power_unmeasured"):
+        await session.gate.establish_baseline(ROOT, ids)
+    with pytest.raises(NotRecorded):
+        await session.blackboard.baseline()
     await session.toolbox.close()
 
 

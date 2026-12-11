@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 """The prompt and output lengths of a request on the session's baseline, which weight the phase windows of a profile whose
-point names none (:mod:`~hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix`).
+point names none (:mod:`~hyperloom.trace_analysis.hl_trace.phase_mix`).
 
 An AgentX point replays a corpus of multi-turn conversations: it names a concurrency but no ``ISL`` or ``OSL``, and most
 of a request's prompt is a prefix the server's prefix cache already holds. A prefill step computes only the rest, so the
@@ -37,7 +37,7 @@ from hyperloom.measure.round_marks import ROLE_EVAL, ROLE_MEASURE, ROLE_WARMUP
 from hyperloom.measure.runner.rounds import ROUNDS_FILE
 from hyperloom.rounds.round_folder import is_round_folder
 from hyperloom.rounds.grid.grid_base import variant_slot
-from hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix import (
+from hyperloom.trace_analysis.hl_trace.phase_mix import (
     MEASURED_ISL_KEY,
     MEASURED_OSL_KEY,
     MEASURED_SOURCE_KEY,

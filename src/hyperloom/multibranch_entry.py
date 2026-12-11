@@ -3,18 +3,19 @@
 
 """Hand a command line to the multi-branch package, which this package runs by name and never imports.
 
-``hyperloom run`` and ``hyperloom final-only`` are that package's ``run`` and ``final-only``, with one default of
-``run`` stated on the command line handed over: one branch, unless ``--max-branches`` or ``--resume`` is given.  The
-process is replaced, not wrapped: its pid and its signals are the session's.
+``hyperloom run``, ``hyperloom final-only``, ``hyperloom conc-sweep``, ``hyperloom review`` and ``hyperloom enablement``
+are that package's commands of those names, with one default of ``run`` stated on the command line handed over: one
+branch, unless ``--max-branches`` or ``--resume`` is given.  The process is replaced, not wrapped: its pid and its
+signals are the command's.
 """
 
 from __future__ import annotations
 
 import sys
 
-from hyperloom.common.console_script import ConsoleScriptError, exec_console_script, put_interpreter_first_on_path
+from hyperloom.common.python_module import PythonModuleError, exec_python_module, put_interpreter_first_on_path
 
-MULTIBRANCH_COMMAND = "hyperloom-multibranch"
+MULTIBRANCH_MODULE = "hyperloom_multibranch"
 _RUN = "run"
 #: The options of ``run`` that settle the branch count: the count itself, and the session whose manifest holds one.
 _BRANCH_COUNT_OPTIONS = ("--max-branches", "--resume")
@@ -26,8 +27,8 @@ def main(argv: list[str]) -> int:
         argv = [*argv, "--max-branches", "1"]
     put_interpreter_first_on_path()
     try:
-        exec_console_script(MULTIBRANCH_COMMAND, argv)
-    except ConsoleScriptError as exc:
+        exec_python_module(MULTIBRANCH_MODULE, argv)
+    except PythonModuleError as exc:
         print(f"hyperloom: {exc}", file=sys.stderr)
         return 2
     return 0

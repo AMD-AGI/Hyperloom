@@ -17,8 +17,8 @@ import json
 import sys
 from pathlib import Path
 
-from hyperloom.inference_optimizer.session.paths import session_dir
-from hyperloom.inference_optimizer.native_builds import NativeBuildsRefused
+from hyperloom.common.workspace import session_dir
+from hyperloom.frameworks.native_builds import NativeBuildsRefused
 from hyperloom.measure.runner.native.session_builds import check_native_tree
 from hyperloom.rounds.candidate_builds import TreeBuildStatus
 

@@ -11,7 +11,7 @@ import types
 from pathlib import Path
 
 from hyperloom.common.model_paths import resolve_local_model_dir
-from hyperloom.inference_optimizer.model_config_utils import load_model_config_dict
+from hyperloom.model_facts.model_config_utils import load_model_config_dict
 
 
 def _make_model_dir(tmp_path: Path, cfg: dict | None = None) -> Path:

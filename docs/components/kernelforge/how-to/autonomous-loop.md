@@ -285,8 +285,7 @@ members and the primary. Each session resolves every
 member's model: the primary takes `--model`; every member without one takes its
 provider's `CLAUDE_MODEL` / `CODEX_MODEL` / `DSH_MODEL`, else the provider's
 default model.
-`--model`, `--agent-reasoning-effort` and the model variables therefore apply on
-`--resume` as well. An `--agent-backend` (or `FORGE_AGENT_BACKEND`) that differs
+`--model` and the model variables therefore apply on `--resume` as well. An `--agent-backend` (or `FORGE_AGENT_BACKEND`) that differs
 from the campaign's primary is refused on resume; leave it unset to keep the
 campaign's primary.
 

@@ -7,7 +7,7 @@ With the review on (the default; ``run --no-review-gate`` turns it off), a sessi
 their map is made, before it splits the map and before their branches open, holding no lease for it, and writes two
 files in its ``MB-review`` directory (:func:`request`): ``review.json``, the review's state (``pending``), and
 ``REVIEW.md``, what the person reads: the map's directions, the dossier, and the commands. The person may edit the map
-file and the dossier where they lie, then decides with ``hyperloom-multibranch review --session DIR approve|reject``
+file and the dossier where they lie, then decides with ``hyperloom review --session DIR approve|reject``
 (:func:`decide`). That needs no running session: the file on the session's storage is the whole protocol, so a person
 on a login node can decide for a session on a GPU node. The decision is who decided, when and why, and nothing that
 machine reads of the session's files, which it may see under other paths or not at all.
@@ -57,7 +57,7 @@ REVIEW_SKIPPED = "review skipped (--no-review-gate)"
 #: What made the map the review shows.
 MADE_BY_USER = "given by --agent-directions"
 #: The command a person decides with, its actions, and its exit code when there is nothing to show or to decide.
-COMMAND = "hyperloom-multibranch review"
+COMMAND = "hyperloom review"
 SHOW, APPROVE, REJECT = "show", "approve", "reject"
 DONE = {APPROVE: APPROVED, REJECT: REJECTED}
 EXIT_REFUSED = 2

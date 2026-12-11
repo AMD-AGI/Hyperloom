@@ -20,7 +20,7 @@ from hyperloom.rounds.grid.grid_runner import (
     GridLaunch,
     GridRecipe,
 )
-from hyperloom.inference_optimizer.trace.task_progress import progress_scope
+from hyperloom.rounds.task_progress import progress_scope
 
 from hyperloom.rounds.workload.workload_envs import BenchmarkTarget
 

@@ -29,28 +29,24 @@ def _skill(root: Path, body: str) -> None:
 
 
 def test_resolvable_references_pass(root: Path) -> None:
-    (root / "src" / "hyperloom_kb").mkdir(parents=True)
-    (root / "src" / "hyperloom_kb" / "__main__.py").write_text(
-        'if __name__ == "__main__":\n    main()\n', encoding="utf-8"
-    )
+    for package in ("hyperloom_kb", "hyperloom_multibranch"):
+        (root / "src" / package).mkdir(parents=True)
+        (root / "src" / package / "__main__.py").write_text(
+            'if __name__ == "__main__":\n    main()\n', encoding="utf-8"
+        )
     _skill(
         root,
-        "python3 -m hyperloom optimize --model m\n"
-        'python -m hyperloom session events "$S"\n'
+        "python3 -m hyperloom run --model m\n"
         '"$PYTHON" -m hyperloom check "$MODEL_PATH"\n'
         "python -m hyperloom.agents.example.runtime.cli prepare --request r\n"
         '"$PYTHON" -m pip install x\n'
         "python3 -m hyperloom_kb --host 0.0.0.0 --port 8787\n"
+        'python3 -m hyperloom_multibranch review show --session "$S"\n'
         "python3 -m atom.entrypoints.openai_server --help\n"
         'python3 "$REPO_ROOT/src/hyperloom/tool.py" x\n'
         "run `python -m hyperloom <command>` for help\n"
         'git commit -m "msg"\n',
     )
-    assert check(root) == []
-
-
-def test_legacy_removed_module_reference_allowed(root: Path) -> None:
-    _skill(root, "Do not run `python -m hyperloom.inference_optimizer.cli optimize` yourself.\n")
     assert check(root) == []
 
 
@@ -60,7 +56,8 @@ def test_unresolvable_references_are_reported(root: Path) -> None:
         "python -m runtime.cli prepare\n"
         "python -m hyperloom.agents.example.cli prepare\n"
         "python -m hyperloom recover-session --session-dir s\n"
-        "python -m hyperloom session dump\n"
+        "python3 -m hyperloom optimize --model m\n"
+        'python -m hyperloom session events "$S"\n'
         "python3 src/hyperloom/tools/gone.py\n"
         "python -m hyperloom.tool\n",
     )
@@ -68,9 +65,10 @@ def test_unresolvable_references_are_reported(root: Path) -> None:
         "SKILL.md:1: module runtime.cli is not a hyperloom/kernelforge module",
         "SKILL.md:2: module hyperloom.agents.example.cli is not runnable with -m",
         "SKILL.md:3: `hyperloom recover-session` is not a hyperloom command",
-        "SKILL.md:4: `hyperloom session dump` is not a session command",
-        "SKILL.md:5: script src/hyperloom/tools/gone.py does not exist",
-        "SKILL.md:6: module hyperloom.tool is not runnable with -m",
+        "SKILL.md:4: `hyperloom optimize` is not a hyperloom command",
+        "SKILL.md:5: `hyperloom session` is not a hyperloom command",
+        "SKILL.md:6: script src/hyperloom/tools/gone.py does not exist",
+        "SKILL.md:7: module hyperloom.tool is not runnable with -m",
     ]
     assert main([str(root)]) == 1
 

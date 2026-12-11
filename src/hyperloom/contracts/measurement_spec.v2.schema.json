@@ -133,10 +133,57 @@
           "minimum": 1
         },
         "power_cap_w": {
-          "type": "null"
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0,
+          "description": "The power cap in watts the session declares its cards run at; null declares none. Like every declaration below, the runner sets nothing: it refuses the test when one of its cards is not at it."
         },
         "partition_mode": {
-          "type": "null"
+          "enum": [
+            "SPX",
+            "DPX",
+            "QPX",
+            "CPX",
+            null
+          ],
+          "description": "The compute-partition mode the session declares its cards are in; null declares none."
+        },
+        "perf_level": {
+          "enum": [
+            "auto",
+            "low",
+            "high",
+            "manual",
+            "stable_std",
+            "stable_peak",
+            "stable_min_mclk",
+            "stable_min_sclk",
+            "determinism"
+          ],
+          "description": "The DPM performance level the session declares; absent from a sheet that declares none."
+        },
+        "sclk_max_mhz": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The graphics clock maximum in MHz the session declares; absent from a sheet that declares none."
+        },
+        "npm": {
+          "enum": [
+            "enabled",
+            "disabled"
+          ],
+          "description": "Whether the session declares Node Power Management enabled or disabled on the node; absent from a sheet that declares neither."
+        },
+        "node_power_limit_w": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "The node power limit in watts the session declares firmware enforces; absent from a sheet that declares none."
+        },
+        "allow_shared_npm_node": {
+          "type": "boolean",
+          "description": "Whether the test may run on part of a node whose power management is enabled; absent means it may not."
         },
         "card": {
           "type": [
@@ -422,7 +469,8 @@
                 "enum": [
                   "package",
                   "runtime",
-                  "executable"
+                  "executable",
+                  "tree"
                 ]
               },
               "import_name": {

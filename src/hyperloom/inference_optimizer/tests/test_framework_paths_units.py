@@ -11,10 +11,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from hyperloom.inference_optimizer import framework_paths as fp
-from hyperloom.inference_optimizer import framework_registry as fr
+from hyperloom.frameworks import framework_paths as fp
+from hyperloom.frameworks import framework_registry as fr
 from hyperloom.inference_optimizer.protocol.action_surfaces import ACTION_CATALOGUE, FULL_ENABLED_ACTIONS
-from hyperloom.inference_optimizer.framework_paths import probe_framework_source_roots_for_env
+from hyperloom.frameworks.framework_paths import probe_framework_source_roots_for_env
 from hyperloom.orchestrator.prompts.prompt_builder import (
     build_orchestration_prompt,
     PromptAssets,
@@ -515,7 +515,7 @@ def test_probe_framework_source_roots_includes_defaults(tmp_path, monkeypatch):
     ws = tmp_path / "sgl-workspace" / "sglang"
     ws.mkdir(parents=True)
     monkeypatch.setattr(
-        "hyperloom.inference_optimizer.framework_paths._DEFAULT_SOURCE_ROOTS",
+        "hyperloom.frameworks.framework_paths._DEFAULT_SOURCE_ROOTS",
         (str(ws) + "/",),
     )
     out = probe_framework_source_roots_for_env()
@@ -740,7 +740,7 @@ class TestServedSourceTrees:
 
 
 def test_the_operator_script_is_the_framework_and_runner_named_one_then_the_only_one(tmp_path, monkeypatch):
-    from hyperloom.inference_optimizer.framework_paths import OPERATOR_SCRIPTS_DIR_ENV, operator_benchmark_script
+    from hyperloom.frameworks.framework_paths import OPERATOR_SCRIPTS_DIR_ENV, operator_benchmark_script
 
     monkeypatch.delenv(OPERATOR_SCRIPTS_DIR_ENV, raising=False)
     assert operator_benchmark_script("custom", "mi355x") is None

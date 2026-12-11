@@ -24,7 +24,6 @@ from dataclasses import dataclass
 
 from hyperloom_multibranch.scheduling.clock import Clock
 
-# inference_optimizer/cli/parser.py DEFAULT_MAX_HOURS
 MB_DEFAULT_MAX_HOURS = 2.0
 # orchestrator/phases/machine_state.py DEFAULT_LONGRUN_MAX_MINUTES (14 days); a budget of 0 means unlimited
 MB_UNLIMITED_HOURS = 14 * 24

@@ -13,13 +13,37 @@ from __future__ import annotations
 import dataclasses
 import json
 import sys
+from pathlib import Path
 
 import pytest
 
 from hyperloom_common.gpu_card import SESSION_CARD_ENV, GpuCard
+from hyperloom.agent_runtime.tests._isolation import isolate_agent_isolation
 
 MI355X_CARD = GpuCard("AMD Instinct MI355X", "75a3", "gfx950", 256, 294912, 8000.0, 2400)
 MI325X_CARD = GpuCard("AMD Instinct MI325X", "74a5", "gfx942", 304, 262128, 6144.0, 2100)
+
+
+#: The file of the frame :func:`pin_a_crashing_tree`'s log ends in, relative to the tree it pins.
+PINNED_CRASH_FILE = "engine/model_runner.py"
+
+
+def pin_a_crashing_tree(session_dir: Path, failure: str = "could not allocate 4096 bytes") -> str:
+    """Pin one source tree in the session's bring-up records and return a crash log whose frame is inside it.
+
+    Only a reader given those records names the frame by :data:`PINNED_CRASH_FILE`.
+    """
+    from hyperloom.bringup.trees import TreeIdentity, path_slug, write_trees
+    from hyperloom.inference_optimizer.session.session_paths import bringup_dir
+
+    root = "/opt/venv/lib/python3.10/site-packages/vllm"
+    write_trees([TreeIdentity(tree_id=path_slug(root), root=root)], bringup_dir(session_dir))
+    return (
+        "Traceback (most recent call last):\n"
+        f'  File "{root}/{PINNED_CRASH_FILE}", line 884, in load_model\n'
+        "    self._load()\n"
+        f"RuntimeError: {failure}\n"
+    )
 
 
 def publish_card(monkeypatch, card: GpuCard) -> GpuCard:
@@ -60,43 +84,7 @@ def _isolate_session_layout_env(monkeypatch, tmp_path_factory):
     if aiter_jit is not None:
         monkeypatch.setattr(aiter_jit, "AITER_JIT_PROBE_PATHS", ())
     _isolate_framework_trees(monkeypatch)
-    _isolate_agent_isolation(monkeypatch)
-
-
-def _isolate_agent_isolation(monkeypatch) -> None:
-    """Launch every specialist, and announce at start-up, as on a host without bubblewrap, unless a test picks a tier
-    itself; each test starts with nothing said or counted for the session report.
-
-    The tests of the launch paths run fake CLIs that read and write where a sandbox would not let them, so where
-    bubblewrap works (CI installs it) they would run sandboxed. The account tier and the refusals are unchanged.
-    """
-    import functools
-
-    from hyperloom_common.bwrap import BwrapProbe
-    from hyperloom.common import agent_isolation
-    from hyperloom.orchestrator.specialists import launch_env
-
-    absent = BwrapProbe(None, None, ("bubblewrap: not found on PATH",))
-
-    def without_bwrap(decide):
-        """``decide`` as the module runs it, with its ``bwrap_probe`` finding no bubblewrap while it does."""
-
-        @functools.wraps(decide)
-        def decided(*args, **kwargs):
-            probe = agent_isolation.bwrap_probe
-            agent_isolation.bwrap_probe = lambda *_args: absent
-            try:
-                return decide(*args, **kwargs)
-            finally:
-                agent_isolation.bwrap_probe = probe
-
-        return decided
-
-    monkeypatch.setattr(launch_env, "choose_agent_isolation", without_bwrap(agent_isolation.choose_agent_isolation))
-    monkeypatch.setattr(
-        agent_isolation, "announce_agent_isolation", without_bwrap(agent_isolation.announce_agent_isolation)
-    )
-    monkeypatch.setattr(agent_isolation, "_STATE", agent_isolation._Process())
+    isolate_agent_isolation(monkeypatch)
 
 
 def _isolate_framework_trees(monkeypatch) -> None:

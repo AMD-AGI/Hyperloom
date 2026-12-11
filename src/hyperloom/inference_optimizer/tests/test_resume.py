@@ -210,20 +210,21 @@ class TestN23ResumePerSession:
 
     @pytest.fixture(autouse=True)
     def _isolate_env(self, monkeypatch, tmp_path):
-        from hyperloom.inference_optimizer.session import paths as _paths
+        from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR, ENV_USER_DATA_PATH
 
-        monkeypatch.setenv(_paths.ENV_USER_DATA_PATH, str(tmp_path))
-        monkeypatch.delenv(_paths.ENV_CURRENT_SESSION_DIR, raising=False)
+        monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path))
+        monkeypatch.delenv(ENV_CURRENT_SESSION_DIR, raising=False)
 
     def test_resume_does_not_mutate_user_data_path(self, tmp_path):
         from hyperloom.inference_optimizer.session import paths as _paths
+        from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR, ENV_USER_DATA_PATH, workspace_root
 
         sd = _paths.make_session_dir(model_name="Qwen3-32B")
         import os as _os
 
-        assert _os.environ[_paths.ENV_USER_DATA_PATH] == str(tmp_path)
-        assert _os.environ[_paths.ENV_CURRENT_SESSION_DIR] == str(sd)
-        assert _paths.workspace_root() == tmp_path
+        assert _os.environ[ENV_USER_DATA_PATH] == str(tmp_path)
+        assert _os.environ[ENV_CURRENT_SESSION_DIR] == str(sd)
+        assert workspace_root() == tmp_path
         assert tmp_path in sd.parents
 
     def test_resume_from_explicit_path_must_be_under_workspace_root(
@@ -243,22 +244,6 @@ class TestN23ResumePerSession:
             assert False, "foreign path should not be under workspace_root"
         except ValueError:
             pass
-
-    @pytest.mark.parametrize(
-        "argv",
-        [
-            ["optimize", "--resume"],
-            # Historical automatic-resume invocations remain unsupported.
-            ["optimize", "--resume", "--resume-from", "/tmp/sess"],
-        ],
-    )
-    def test_no_session_can_be_resumed_without_naming_it(self, argv):
-        """``--resume`` cannot start a run; it exits instead of choosing a session."""
-        from hyperloom.inference_optimizer.cli.parser import _build_parser
-
-        with pytest.raises(SystemExit) as exc:
-            _build_parser().parse_args(argv)
-        assert exc.value.code == 2
 
 
 def _installed_env_file(tmp_path, monkeypatch) -> Path:

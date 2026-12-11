@@ -54,55 +54,7 @@ def test_fact_layer_md5_matches_post_save(tmp_path):
     assert md5_before == md5_after, "fact-layer md5 changed across a load + save round trip"
 
 
-# --reset-state behavior
-def test_reset_state_backs_up_state_json(tmp_path):
-    """``--reset-state`` backs up state.json so the next load starts blank, except for the session's framework."""
-    import hyperloom.inference_optimizer.cli as optimizer_cli
-
-    sd = tmp_path / "session"
-    sd.mkdir()
-    payload = dict(_FACT_LAYER_PAYLOAD)
-    (sd / "state.json").write_text(json.dumps(payload))
-    optimizer_cli._reset_state_file(sd, SharedState(framework="vllm"))
-    backups = [p for p in sd.iterdir() if p.name.startswith("state.json.preReset.")]
-    assert len(backups) == 1, "exactly one pre-reset backup expected"
-    loaded = SharedState.load_or_init(sd)
-    assert loaded.baseline_tput == 0.0
-    assert loaded.session_id == ""
-    assert loaded.framework == "vllm"
-
-
-def test_reset_state_is_safe_when_no_state_file(tmp_path):
-    import hyperloom.inference_optimizer.cli as optimizer_cli
-
-    sd = tmp_path / "session"
-    sd.mkdir()
-    optimizer_cli._reset_state_file(sd, SharedState(framework="vllm"))
-    assert not (sd / "state.json").exists()
-
-
 # CLI flag wiring
-def test_cli_exposes_reset_state_flag():
-    from hyperloom.inference_optimizer.cli.parser import _build_parser
-
-    parser = _build_parser()
-    args = parser.parse_args(
-        [
-            "optimize",
-            "--model",
-            "/tmp/dummy",
-            "--reset-state",
-        ]
-    )
-    assert args.reset_state is True
-    args2 = parser.parse_args(
-        [
-            "optimize",
-            "--model",
-            "/tmp/dummy",
-        ]
-    )
-    assert args2.reset_state is False
 
 
 def test_enablement_accepted_config_path_roundtrips(tmp_path):

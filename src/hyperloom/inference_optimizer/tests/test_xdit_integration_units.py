@@ -9,8 +9,8 @@ import json
 
 import pytest
 
-from hyperloom.inference_optimizer import framework_registry as fr
-from hyperloom.inference_optimizer.roofline_ceiling import RooflineBreakdown
+from hyperloom.frameworks import framework_registry as fr
+from hyperloom.roofline.roofline_ceiling import RooflineBreakdown
 from hyperloom.measure.tests.run_dirs import write_scriptable_run_dir
 from hyperloom.rounds import accuracy_gate as ag
 from hyperloom.rounds import benchmark_result as br
@@ -296,7 +296,7 @@ def _default_config(kind: str):
 
 
 def _per_framework_tables() -> dict[str, dict]:
-    from hyperloom.orchestrator.enablement.runtime import adapters
+    from hyperloom.build_runtime import adapters
     from inference_suite.frameworks import Framework, framework_facts
 
     return {
