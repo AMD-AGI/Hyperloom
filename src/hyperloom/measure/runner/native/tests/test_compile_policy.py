@@ -92,6 +92,20 @@ def test_the_compile_writes_only_its_work_and_reads_its_toolchain_source_and_ima
     assert (policy.own_network, policy.die_with_parent, policy.chdir) == (True, True, str(work))
 
 
+def test_the_directories_the_recipe_names_are_read_only_and_nothing_else_changes(
+    tmp_path: Path, registered: PrivatePaths
+) -> None:
+    laid, work, prefix = _laid(tmp_path), tmp_path / "work", tmp_path / "dep"
+    prefix.mkdir()
+    named = replace(laid, recipe=replace(laid.recipe, reads=(prefix,)))
+
+    plain = compile_policy(work, ChildInterpreter(), laid, _environment(work))
+    policy = compile_policy(work, ChildInterpreter(), named, _environment(work))
+
+    assert set(policy.read_only) - set(plain.read_only) == {str(prefix)}
+    assert replace(policy, read_only=plain.read_only) == plain
+
+
 def test_its_command_line_has_its_own_network_dies_with_its_parent_and_binds_no_gpu(
     tmp_path: Path, registered: PrivatePaths
 ) -> None:

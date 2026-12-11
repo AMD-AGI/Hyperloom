@@ -16,7 +16,7 @@ the operator pinned (:attr:`CommitSource.PINNED_CHECKOUT`), whose commit the bui
 ``test-backend-ops``, which times a change of its kernels one operation at a time before a test.
 
 :data:`RECIPE_FACTORIES` names every recipe's factory as the build runner's child imports it; :func:`native_recipes`
-makes them all, the llama.cpp one with the operator's own CMake arguments.
+makes them all, the llama.cpp one with the operator's own CMake arguments and dependency directory.
 """
 
 from __future__ import annotations
@@ -160,6 +160,8 @@ class NativeRecipe:
     #: The operator's arguments of the first step, after the recipe's own (CMake takes the last value given for a
     #: name) and never placeholder-filled; part of the build's key.
     configure_args: tuple[str, ...] = ()
+    #: The operator's directories outside the system roots that a sandboxed compile reads; not part of the build's key.
+    reads: tuple[Path, ...] = ()
 
     def layout(self) -> ComponentLayout:
         """The native section: the build directory of the upstream tree, the build definition refused."""
@@ -278,14 +280,14 @@ RECIPE_FACTORIES: Mapping[str, str] = {
 }
 
 
-def native_recipes(cmake_args: Sequence[str] = ()) -> dict[str, NativeRecipe]:
+def native_recipes(cmake_args: Sequence[str] = (), reads: Sequence[Path] = ()) -> dict[str, NativeRecipe]:
     """Every component's recipe, by component, made by its factory in :data:`RECIPE_FACTORIES`; llama.cpp's
-    configures with ``cmake_args`` after its own arguments."""
+    configures with ``cmake_args`` after its own arguments, and its sandboxed compile reads ``reads``."""
     recipes: dict[str, NativeRecipe] = {}
     for component, factory in RECIPE_FACTORIES.items():
         module, _, name = factory.partition(":")
         recipes[component] = getattr(importlib.import_module(module), name)()
-    recipes[_LLAMACPP] = replace(recipes[_LLAMACPP], configure_args=tuple(cmake_args))
+    recipes[_LLAMACPP] = replace(recipes[_LLAMACPP], configure_args=tuple(cmake_args), reads=tuple(reads))
     return recipes
 
 

@@ -302,7 +302,8 @@ def compile_policy(work: Path, child: ChildInterpreter, laid: LaidTree, environ:
     interpreter's prefixes (the child's by default), the import path of the first ``python3`` on ``PATH``, every
     ``PATH`` entry, and each interpreter's own directory), the tree the child imports the builder from, the image's
     packages and the upstream build directory where they are not laid in ``work`` (:func:`_laid_in`: a farm's are,
-    and the bind of ``work`` shows them), and the image's directories the laid tree links into (``laid.linked``).
+    and the bind of ``work`` shows them), the image's directories the laid tree links into (``laid.linked``), and the
+    operator's directories the recipe names (``laid.recipe.reads``).
     ``/sys`` is only the CPU tree, ``/dev`` only the base nodes (``/dev/null`` and the like, no GPU), and the network is
     its own (loopback only). Every credential location of this process and the files it registers (the signing key
     among them) is absent: where a bound tree holds it, a directory is masked and a file left out of the tree, bound
@@ -322,6 +323,7 @@ def compile_policy(work: Path, child: ChildInterpreter, laid: LaidTree, environ:
         child.source,
         *(path for path in (laid.image_root, laid.tracked) if not _laid_in(work, path)),
         *laid.linked,
+        *laid.recipe.reads,
     )
     masked = credential_paths(environ, allowed=(*readable, *writable), writable=writable)
     confinement = Confinement(
