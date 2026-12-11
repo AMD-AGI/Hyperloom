@@ -849,7 +849,9 @@ def _specialist_role(workload: Workload) -> str:
         if shape is None
         else f"ISL {shape.isl}, OSL {shape.osl}"
     )
-    if workload.scriptable is not None:
+    if workload.operator is not None:
+        requests = f"the operator's own server-less script graded on its reported throughput ({workload.metric})"
+    elif workload.scriptable is not None:
         requests = f"a server-less script graded on images per second ({workload.metric}) and image quality"
     return (
         f"{workload.model_basename} on {workload.framework}, {workload.precision}, TP {workload.tp}, "
@@ -903,10 +905,11 @@ def model_backed_sessions(command: AgentCommand) -> SpecialistSessions:
         layout, workload = wiring.setup.layout, wiring.setup.workload
         profiled = torch_profiled(workload.framework)
         objective = workload.agentx_objective if workload.agentx else None
+        own = workload.operator is not None
         agent = AgentSetup(
             command=command,
             role=role_prompt(
-                RoleWorkload(_specialist_role(workload), workload.kind, objective, workload.latency_budget_ms),
+                RoleWorkload(_specialist_role(workload), workload.kind, objective, workload.latency_budget_ms, own),
                 references=wiring.setup.references,
                 server=RoleServer(wiring.base, (workload.framework,), layout.toolbox, profiled),
                 dev_leases=wiring.dev_leases.limits.cap if wiring.dev_leases else 0,

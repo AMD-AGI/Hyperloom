@@ -473,6 +473,8 @@ def test_the_specialists_are_told_an_agentx_workload_and_no_sequence_lengths() -
         "concurrency 16, mi355x"
     )
     assert "graded on total token throughput (total_token_throughput)," in _specialist_role(TOTAL_AGENTX)
+    assert "the operator's own server-less script graded on its reported throughput" in _specialist_role(CUSTOM)
+    assert "images per second" in _specialist_role(XDIT) and "image" not in _specialist_role(CUSTOM)
 
 
 def test_a_workload_s_latency_budget_is_its_scriptable_shape_s_and_none_elsewhere() -> None:

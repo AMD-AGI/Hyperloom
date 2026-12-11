@@ -570,6 +570,25 @@ def _scriptable_grading(latency_budget_ms: float) -> _Grading:
     )
 
 
+#: How a session of the operator's own script (``--framework custom``) is graded: the script and what it reports are
+#: the operator's, so nothing here names a framework, a model or a quality metric of its own.
+_OPERATOR_SCRIPT_BAR = (
+    "The session runs the operator's own script once per test, with no arguments, on the test's own copy of the "
+    "operator's checkout, which your worktree holds as the component custom; it is graded on the output_throughput "
+    "its report gives, in the unit the report declares. Only Python changes to the checkout apply: a change to a "
+    "native source or a build file is refused, and so is a change of the variables the session pins for the script. "
+    "A gain must clear the session's bar, set from the spread of the baseline measurements, and hold when it is "
+    "measured again on another node;"
+)
+_OPERATOR_SCRIPT_GATE = "the script's own quality gate: the quality_gate its report gives must pass"
+
+
+def _operator_script_grading(latency_budget_ms: float) -> _Grading:
+    """How a session of the operator's own script is graded, ``latency_budget_ms`` its latency cap (0 for none)."""
+    cap = _LATENCY_CAP.format(cap=latency_budget_ms) if latency_budget_ms else ""
+    return _Grading(bar=_OPERATOR_SCRIPT_BAR, blocked_by=_OPERATOR_SCRIPT_GATE + cap, trade_off="")
+
+
 #: How the levers of a diffusion script are worked: a method and the evidence it asks for, never an option, a file or
 #: a constant, since which one pays is what the branch finds.
 _SCRIPTABLE_LEVERS = """
@@ -632,16 +651,20 @@ _AGENTX_WAIT_SLOTS = (
 @dataclass(frozen=True)
 class RoleWorkload:
     """What a session optimizes, as its specialists' role tells it: the workload in words, its kind, the objective
-    an AgentX session is graded on (given for an AgentX session alone), and a scriptable session's latency cap in ms
-    (0 for none)."""
+    an AgentX session is graded on (given for an AgentX session alone), a scriptable session's latency cap in ms
+    (0 for none), and whether its script is the operator's own (``--framework custom``) rather than one a framework
+    ships, whose grading and levers name that framework's."""
 
     named: str
     kind: WorkloadKind = WorkloadKind.INFERENCEX
     objective: AgentXObjective | None = None
     latency_budget_ms: float = 0.0
+    operator_script: bool = False
 
     @property
     def grading(self) -> _Grading:
+        if self.operator_script:
+            return _operator_script_grading(self.latency_budget_ms)
         if self.kind is WorkloadKind.SCRIPTABLE:
             return _scriptable_grading(self.latency_budget_ms)
         if self.kind is WorkloadKind.AGENTX:
@@ -655,7 +678,7 @@ class RoleWorkload:
 
     @property
     def levers(self) -> str:
-        return _SCRIPTABLE_LEVERS if self.kind is WorkloadKind.SCRIPTABLE else ""
+        return _SCRIPTABLE_LEVERS if self.kind is WorkloadKind.SCRIPTABLE and not self.operator_script else ""
 
 
 @dataclass(frozen=True)
@@ -1011,6 +1034,7 @@ def prompt_versions() -> dict[str, str]:
     discovery = (_CHECKOUT_CARRIED, _CHECKOUT_LOGS, *DISCOVERY_TEXTS)
     settings = (_DEV_SANDBOX, _NATIVE, *checkout, *discovery, _REFERENCES, _BASE, *_HOLDS.values(), *agentx)
     settings += (*astuple(_scriptable_grading(0.0)), _LATENCY_CAP, _SCRIPTABLE_LEVERS)
+    settings += astuple(_operator_script_grading(0.0))
     texts = {
         "specialist_role": "\n".join((role, *settings)),
         "specialist_launch": "\n".join((*_LAUNCH, _LEASE_WAKE, _WAIT_WAKE)),
