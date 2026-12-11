@@ -307,8 +307,9 @@ launch.
 
 Before launch, expect a short plan that includes the resolved model path, run
 mode, framework, TP, concurrency, ISL/OSL, precision, run budget, and
-`USER_DATA_PATH`. After launch, expect the session's PID, run log path,
-launch-info file path, session directory, and the initial health check result.
+`USER_DATA_PATH`. After launch, expect the session's PID, run log path
+(`MB-logs/MB-scheduler.log`), launch-info file path, session directory, and the
+initial health check result.
 
 On each status check during the run, the agent reports whether the process is
 still alive and the most relevant recent log lines. When the session ends, it
@@ -353,7 +354,7 @@ ANTHROPIC_API_KEY=<PLEASE_FILL_IN>
 ANTHROPIC_BASE_URL=https://api.anthropic.com
 CLAUDE_MODEL=claude-opus-5-5
 # Writable artifact root for runtime files, dependency checkouts, logs,
-# optimizer runs, and generated env files. Set an absolute path you own.
+# sessions, and generated env files. Set an absolute path you own.
 USER_DATA_PATH=<PLEASE_FILL_IN>
 HYPERLOOM_RUN_MODE=baremetal
 EOF
@@ -370,7 +371,7 @@ one: point the base URL at the gateway and use the key the gateway issues.
 cat > .env <<'EOF'
 ANTHROPIC_API_KEY=<PLEASE_FILL_IN>
 ANTHROPIC_BASE_URL=https://<your-gateway-host>/api/v1/llm-proxy
-# Pin an orchestration model id your gateway actually serves. Preflight
+# Pin a model id your gateway actually serves. Preflight
 # validates it against the gateway's /models catalog and does not silently
 # substitute a different model.
 CLAUDE_MODEL=<PLEASE_FILL_IN>
@@ -421,10 +422,8 @@ configure it. To run on it:
 3. Set `INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek`, and `DSH_MODEL` to the model
    id the gateway serves.
 
-The backend then runs orchestration, specialists, Forge and
-quantization. Specialists run on the `dsh` CLI without a sandbox of their own.
-A `hyperloom-multibranch` session runs its specialists on the harness the same
-way; see [Run a multi-branch session](../how-to/run-multibranch.md).
+The backend then runs a session's specialists and its judge, Forge and
+quantization; see [Run a Hyperloom session](../how-to/run-multibranch.md).
 See [environment variables](../reference/environment-variables.md) for
 `INFERENCE_OPTIMIZER_AGENT_BACKEND`, `DSH_MODEL` and `HYPERLOOM_DSH_MAX_TOKENS`.
 

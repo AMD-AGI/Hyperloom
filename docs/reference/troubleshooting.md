@@ -7,9 +7,9 @@ myst:
 # Troubleshooting Hyperloom
 
 A consolidated symptom-cause-fix index for the most common Hyperloom failures. If a symptom isn't listed here, check
-the agent instructions for the run, or the reference for the component you're touching:
-[`hyperloom-run/SKILL.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/skills/hyperloom-run/SKILL.md),
-[`kernel-execution-path.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/docs/reference/kernel-execution-path.md).
+[Run a Hyperloom session](../how-to/run-multibranch.md), which names each refusal of `hyperloom run` and its cause, and
+the agent launch skill
+[`hyperloom-run/SKILL.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/skills/hyperloom-run/SKILL.md).
 
 ```{note}
 Shell paths on this page follow the recommended `pip install --target .` layout.
@@ -39,11 +39,11 @@ configured upstream gateway.
    ```bash
    test -n "${OPENAI_API_KEY:-}"
    ```
-2. Re-run preflight (idempotent — rewrites `~/.claude/config.json`
-   `customApiUrl` and `primaryApiKey` and re-derives all alias keys):
+2. Re-run the install. `--check-only` only reports and writes nothing; the
+   run without it rewrites `~/.claude/config.json` `customApiUrl` and
+   `primaryApiKey` from the environment:
    ```bash
    bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh" --check-only
-   # If check-only reports issues, re-run without --check-only:
    bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh"
    ```
 3. Inspect `~/.claude/config.json` — `customApiUrl` must point at the
@@ -57,10 +57,10 @@ See [Hyperloom authentication and credentials](authentication.md) for credential
 
 **Symptom**: A new key is written into `.env`, but the run keeps failing on
 credentials. `tr '\0' '\n' < /proc/<pid>/environ | grep ANTHROPIC_API_KEY` on the
-running optimizer shows the previous key.
+running session shows the previous key.
 
 **Cause**: `install.sh` snapshots credentials into
-`$KERNEL_AGENT_ENV` (`kernel-agent.env.sh`, on the container's own disk). Optimizer preflight loads the
+`$KERNEL_AGENT_ENV` (`kernel-agent.env.sh`, on the container's own disk). A session loads the
 workspace settings before this fallback, preserving caller exports. An old key
 still exported by the launching shell therefore wins over a rotated `.env` value.
 
@@ -73,7 +73,7 @@ still exported by the launching shell therefore wins over a rotated `.env` value
    . "${INSTALL_SH%/*}/runtime_env.sh"
    load_dotenv_no_clobber
    ```
-   Do not print credential values. Let optimizer preflight load the runtime
+   Do not print credential values. Let the session load the runtime
    snapshot; do not source it over the current launch environment.
 2. To refresh the snapshot itself, re-run the installer:
    ```bash
@@ -135,36 +135,14 @@ the baseline benchmark fails with VRAM allocation errors.
 2. Bump `TP` (for example, 4 → 8) so weights and KV cache fit.
 3. Lower `MAX_MODEL_LEN` to the smallest length your workload actually
    needs. When unset it is auto-derived as ISL + OSL + headroom, clamped
-   to the model's native context; pin a smaller value with
-   `--max-model-len`.
+   to the model's native context; pin a smaller value by exporting
+   `MAX_MODEL_LEN` before `hyperloom run`.
 4. Lower `CONC` to reduce simultaneous KV cache pressure.
 
-Inspect the failed action's server log and result artifacts under
-`$SESSION_DIR/runs/<action>/<task_id>/` for the first allocation failure and
-its workload context. There is no runtime recovery agent that diagnoses or
-restarts the session for you.
-
----
-
-## GEAK fails fast with "profiler_mcp not installed"
-
-**Symptom**: GEAK attempts abort within 4 minutes with zero-byte
-baseline files; logs mention a missing `profiler_mcp` or one of the
-other GEAK MCP packages.
-
-**Cause.** `install.sh` did not finish installing GEAK and its
-dependencies. Common trigger: pip install failed on a transient registry
-hiccup and the installer continued.
-
-**Fix**:
-
-```bash
-bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh" --check-only
-# If --check-only reports missing packages, re-run without --check-only:
-bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh"
-```
-
-The installer is idempotent and re-installs only what's missing.
+Inspect the failed test's server log and result under
+`$SESSION_DIR/MB-toolbox/tests/<request_id>/attempt-<n>/` for the first
+allocation failure and its workload context. There is no runtime recovery
+agent that diagnoses or restarts the session for you.
 
 ---
 
@@ -238,93 +216,61 @@ See [Environment variables](environment-variables.md) for
 
 ---
 
-## Resume fails: "manifest.json not found"
+## The Recipe KB gives no warm start, or CLOSE writes nothing back
 
-**Symptom.** `python -m hyperloom optimize --resume-from` exits with
-`manifest.json not found under <dir>` or `state.json missing`.
+**Symptom**: PRELUDE finds no warm-start leads, or a session's recipe does not
+appear in the Recipe KB after CLOSE.
 
-**Cause**: `USER_DATA_PATH` points at a different directory than the
-original session, or the session never reached the point of writing
-`manifest.json` (failed before the session manifest was written).
+**Cause**: One of:
 
-**Fix**:
-
-1. Verify env and locate the real session dir (the default
-   `per_model_ts` layout nests it at
-   `$USER_DATA_PATH/<model>/<UTC_ts>/`, not the workspace root):
-   ```bash
-   echo "$USER_DATA_PATH"
-   find "$USER_DATA_PATH" -name manifest.json
-   ```
-2. Pass the actual session directory:
-   ```bash
-   python3 -m hyperloom optimize --resume-from "$SESSION_DIR"
-   ```
-3. If `manifest.json` truly never existed, resume is not possible —
-   restart with a fresh `--model …` launch.
-
----
-
-## KB writes silently failing
-
-**Symptom**: Recipe KB warm-start is empty or new local KB records do not
-appear under the selected local KB root.
-
-**Cause**: The selected local root is read-only/full, permission is denied, a
-one-time legacy Recipe migration failed, or the explicitly selected remote
-KB Store backend is unreachable.
+* The session read another Recipe KB than expected: the KB Store's when
+  `KB_STORE_URL` and `KB_STORE_TOKEN` are both set, else the local one in the
+  `multibranch` sub-directory of `KNOWLEDGE_LOCAL_ROOT`. The command names
+  the one it uses on stderr when it starts (`Recipe KB: ...`).
+* No champion matches the session's identity and scope (its model, board,
+  framework, precision, and its TP, concurrency and sequence lengths).
+* CLOSE skipped the write: `close.kb_write_back` in
+  `MB-reports/session_breakdown.json` says why, for example
+  `not_better_than_champion` or `incomplete_recipe`.
 
 **Fix**:
 
-1. Resolve and test the local KB root:
+1. Check the `Recipe KB:` line on stderr, and `close.kb_write_back`:
    ```bash
-   KB_ROOT="${KNOWLEDGE_LOCAL_ROOT:-${USER_DATA_PATH:-$HOME/.cache/hyperloom}/knowledge}"
-   echo "$KB_ROOT"
-   mkdir -p "$KB_ROOT"
-   touch "$KB_ROOT/.write-test" && rm "$KB_ROOT/.write-test"
+   jq '.close.kb_write_back' "$SESSION_DIR/MB-reports/session_breakdown.json"
    ```
-2. If `KNOWLEDGE_STORE_MODE=remote`, verify `KB_STORE_URL` reachability and
-   `KB_STORE_TOKEN` from the same pod. Remote mode does not fall back to local
-   and currently writes only at CLOSE.
-3. After an upgrade, inspect the startup error before moving data manually.
-   Stop old writers, back up `$USER_DATA_PATH/kb` (or
-   `/workspace/hyperloom/kb`), correct permissions, and retry the one-time
-   migration.
-4. To skip KB hooks deliberately for a diagnosis run, pass `--degraded-kb`.
+2. A local Recipe KB that cannot be made or written refuses the session at
+   start, naming `KNOWLEDGE_LOCAL_ROOT`; fix its permissions there.
+3. A run that must not read or write the Recipe KB takes `--degraded-kb`.
 
-Missing remote credentials and failed legacy migration are startup errors by
-design; they prevent silent cold starts. See
-[Integrate Recipe knowledge base in Hyperloom](integrate-kb.md) for the
-detailed resolver and mode contracts.
+See [Local Recipe KB](../how-to/run-multibranch.md#local-recipe-kb) and
+[Integrate Recipe knowledge base in Hyperloom](integrate-kb.md).
 
 ---
 
 ## How do I tell what's actually happening right now?
 
-Three commands give you a fast situation report:
+Take the session directory from the launch line (`session_dir=`) or the
+`--launch-info-file` JSON, never from the newest directory under
+`USER_DATA_PATH`. Three files give a fast situation report:
 
 ```bash
-# Resolve the active session dir first (from launch-info or a running shell).
-# Defaults to INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR when set.
-SD="${INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR:-$SESSION_DIR}"
+SD="$SESSION_DIR"
 
-# 1. Are events landing?
-python -m hyperloom session events "$SD"
+# 1. Is the scheduler still writing? Its log, newest lines last.
+tail -n 50 "$SD/MB-logs/MB-scheduler.log"
 
-# 2. What was the last action's outcome?
-jq '.optimization_stack | last' "$SD/state.json"
+# 2. What did it decide last: phases, judge calls, opened and stopped branches.
+tail -n 5 "$SD/MB-scheduling/MB-decisions.jsonl"
 
-# 3. What phase, lifecycle events, and stop reason are persisted?
-python -m hyperloom session state "$SD"
+# 3. How did it end? Written by CLOSE; absent while the session runs.
+jq '{stop_reason, error, chosen: .final.chosen}' "$SD/MB-reports/MB-report.json"
 ```
 
-See [Hyperloom operator scripts](operator-scripts.md) for the full set of
-inspection tools.
-
-If the `hyperloom optimize` process itself looks frozen (no new log lines, no new
-events), `kill -USR1 <pid>` writes every thread's Python stack to its stderr without
-stopping it. It works while the process is stuck in native code that holds the GIL,
-where `py-spy` may be missing and nothing in Python runs.
+A session with no `MB-report.json` whose `pid` (from the launch line) is gone
+was killed: finish it with `hyperloom final-only "$SD"`, or continue it with
+`hyperloom run --resume "$SD"` (see
+[Resuming a stopped session](../how-to/run-multibranch.md#resuming-a-stopped-session)).
 
 ---
 
@@ -334,8 +280,8 @@ If the steps above did not resolve your issue, use the following options to get 
 
 * Open an issue at
   [https://github.com/AMD-AGI/Hyperloom/issues](https://github.com/AMD-AGI/Hyperloom/issues)
-  with: Hyperloom git SHA, the launch command, the
-  `session_breakdown.json` (or partial state.json) for the failed
-  session, and the relevant log excerpt.
+  with: Hyperloom git SHA, the launch command, the session's
+  `MB-reports/MB-report.json` (or, when it has none, `MB-manifest.json`),
+  and the relevant excerpt of `MB-logs/MB-scheduler.log`.
 * For security-relevant issues, follow the disclosure process in
   [`SECURITY.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/SECURITY.md) instead.
