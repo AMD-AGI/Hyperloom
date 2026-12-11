@@ -10,6 +10,7 @@ import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -83,18 +84,13 @@ def test_seed_shared_state_populates_geak_and_cli_overrides(
     )
     monkeypatch.setattr(cb, "_load_model_arch", lambda *_a, **_k: {"layers": 61})
     resolved: dict[str, object] = {}
-    base = object()
+    base = SimpleNamespace(digest=lambda: "d" * 64)
 
     def _resolve(args, session_dir, **kwargs):
         resolved.update(kwargs, session_dir=session_dir)
         return base
 
     monkeypatch.setattr(cb, "resolve_base_launch", _resolve)
-    monkeypatch.setattr(
-        cb,
-        "shared_state_fields",
-        lambda frozen: {"base_launch_digest": "d" * 64} if frozen is base else {},
-    )
 
     from hyperloom_common import visible_devices
     from hyperloom.orchestrator.policy import gate as policy

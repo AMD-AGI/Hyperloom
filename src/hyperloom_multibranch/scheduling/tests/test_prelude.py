@@ -23,7 +23,7 @@ from hyperloom.contracts.measurement import Purpose, TestKind, TestResult
 from hyperloom.roofline.roofline_ceiling import compute_roofline_breakdown_from_state
 from hyperloom.contracts.recipe import PATCH_ROOT, LaunchConfig, PatchRef, RecipeDelta
 from hyperloom.measure.compile import LocalBlobStore
-from hyperloom.orchestrator.state.tests._session_base import freeze_base, session_base
+from hyperloom.launch.tests._session_base import freeze_base, session_base
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, publish_card
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom_multibranch.contracts.blackboard.interfaces import NotRecorded

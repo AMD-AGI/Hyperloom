@@ -13,13 +13,9 @@ from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV, benchmark_co
 from hyperloom.common.perf_metric import agentx_enabled
 from hyperloom.inference_optimizer import cli
 from hyperloom.inference_optimizer.cli import launch_shape
-from hyperloom.inference_optimizer.cli.benchmark_config import (
-    AgentXWorkload,
-    bind_benchmark,
-    configure_benchmark,
-    write_agentx_benchmark,
-)
+from hyperloom.inference_optimizer.cli.benchmark_config import bind_benchmark, configure_benchmark
 from hyperloom.inference_optimizer.cli.parser import _build_parser
+from hyperloom.launch.agentx_benchmark import AgentXWorkload, write_agentx_benchmark
 from hyperloom.rounds.workload.workload_envs import (
     default_baseline_config,
     LaunchLayer,
@@ -180,13 +176,6 @@ def test_an_agentx_yaml_asking_for_several_captures_is_refused_before_the_sessio
     monkeypatch.setenv(BENCHMARK_CONFIG_ENV, str(written))
     with pytest.raises(ValueError, match="num_profiles 3; a profile round captures one window"):
         configure_benchmark(_build_parser().parse_args(["optimize"]))
-
-
-def test_explicit_workload_values_are_validated_before_writing(tmp_path):
-    target = tmp_path / "benchmark.yaml"
-    with pytest.raises(ValueError, match="positive envs.TP and envs.CONC"):
-        write_agentx_benchmark(target, AgentXWorkload("sglang", "/model", "bf16", tp=1, ep=1, conc=0))
-    assert not target.exists()
 
 
 def test_resume_reuses_saved_workload_without_switch_or_yaml_flag(tmp_path, monkeypatch):

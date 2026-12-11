@@ -76,7 +76,7 @@ from inference_suite.argv import compact_json_server_args, remove_server_args
 from inference_suite import read_prompts
 from hyperloom.frameworks import framework_registry
 from hyperloom.frameworks.framework_registry import server_args_env_name
-from hyperloom.orchestrator.state.base_launch import ServerBase, session_cards, session_server_base
+from hyperloom.launch.session_base import ServerBase, session_cards, session_server_base
 from hyperloom.rounds.failure_evidence import YAML_BUILD_ERROR
 from ..gpu.gpu_pin import pin_rocr_visible_devices
 from ..serving.server_argv import (

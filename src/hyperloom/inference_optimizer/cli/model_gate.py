@@ -299,8 +299,6 @@ _CONTEXT_HEADROOM_ENV = "HYPERLOOM_CONTEXT_HEADROOM_TOKENS"
 
 _CONTEXT_HEADROOM_DEFAULT = 512
 
-_MAX_MODEL_LEN_HEADROOM = 4096
-
 _MODEL_GATE_ORDER = (
     "unsupported_model_arch",
     "model_config_compat",
@@ -505,15 +503,6 @@ def _context_headroom_tokens() -> int:
     except ValueError:
         return _CONTEXT_HEADROOM_DEFAULT
     return val if val >= 0 else _CONTEXT_HEADROOM_DEFAULT
-
-
-def _resolve_max_model_len(isl: int, osl: int, model_path: str) -> int:
-    """Resolve ``MAX_MODEL_LEN`` = ISL+OSL+headroom, clamped to ``max_position_embeddings`` (never stretch context)."""
-    desired = int(isl) + int(osl) + _MAX_MODEL_LEN_HEADROOM
-    maxpos = load_model_max_position_embeddings(model_path)
-    if maxpos:
-        return min(desired, maxpos)
-    return desired
 
 
 def _persist_gate_stop_report(session_dir: Path, *, stop_reason: str, reason: str, warning_label: str) -> None:

@@ -1,20 +1,23 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The orchestrator reads the session's base launch only through ``frozen_session_base``, which checks its digest."""
+"""The session's base launch is read through ``frozen_base``, which checks its digest and its client's pin; what a
+leg freezes on shared storage is the group's to read, as the next leg may be another account of the group."""
 
 from __future__ import annotations
 
 import ast
 import dataclasses
 import json
+import stat
 from pathlib import Path
 
 import pytest
 
-from hyperloom.inference_optimizer.session.base_launch import BASE_LAUNCH_FILE
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
-from hyperloom.orchestrator.state.base_launch import (
+from hyperloom.launch.session_base import (
+    BASE_LAUNCH_DIGEST_FILE,
+    BASE_LAUNCH_FILE,
     BaseLaunchMismatch,
     FrozenBase,
     ServerBase,
@@ -23,13 +26,12 @@ from hyperloom.orchestrator.state.base_launch import (
     server_base_at,
     session_server_base,
 )
-from hyperloom.orchestrator.state.shared_state import SharedState
 from inference_suite import INFERENCEX_CLIENT_COMMIT
 from inference_suite.contracts import ClientLaunch, GoldenAcceptance, GoldenCurve, Redacted, SourcePointLaunch
 
 from ._session_base import freeze_base, freeze_session_base, session_base
 
-_SRC = Path(__file__).resolve().parents[4]
+_SRC = Path(__file__).resolve().parents[3]
 _REFERENCE_FIELDS = {"reference_server_args", "reference_envs", "reference_launch_controls", "reference_model"}
 
 
@@ -57,28 +59,11 @@ def _attribute_reads(tree: ast.AST, names: set[str]) -> list[int]:
     return lines
 
 
-def _users(name: str) -> set[Path]:
-    users = set()
-    for relative, tree in _modules():
-        for node in ast.walk(tree):
-            imported = isinstance(node, ast.ImportFrom) and any(alias.name == name for alias in node.names)
-            if imported or (isinstance(node, ast.Attribute) and node.attr == name):
-                users.add(relative)
-    return users
-
-
 def test_no_module_reads_the_reference_fields():
     offenders = [
         f"{relative}:{line}" for relative, tree in _modules() for line in _attribute_reads(tree, _REFERENCE_FIELDS)
     ]
     assert offenders == []
-
-
-def test_only_the_state_reader_reads_the_frozen_file_besides_the_banner_printing_its_warnings():
-    assert _users("read_base_launch") == {
-        Path("hyperloom/orchestrator/state/base_launch.py"),
-        Path("hyperloom/inference_optimizer/cli/lineup_banners.py"),
-    }
 
 
 @pytest.fixture
@@ -88,8 +73,6 @@ def session(tmp_path, monkeypatch) -> Path:
 
 
 def test_a_session_that_froze_no_base_starts_from_nothing(session):
-    SharedState(session_id="scriptable").save(session)
-
     assert session_server_base() == ServerBase()
     assert frozen_session_base() is None
 
@@ -177,13 +160,13 @@ def test_a_recorded_base_whose_file_is_gone_is_refused(session):
         session_server_base()
 
 
-def test_a_base_file_in_a_session_that_recorded_none_is_refused(session):
+def test_a_base_file_in_a_session_that_recorded_none_is_refused_as_another_releases_session(session):
     freeze_session_base(session)
-    state = SharedState.load_or_init(session)
-    state.base_launch_digest = ""
-    state.save(session)
+    (session / BASE_LAUNCH_DIGEST_FILE).unlink()
 
-    with pytest.raises(BaseLaunchMismatch, match="recorded \\(none\\)"):
+    with pytest.raises(
+        BaseLaunchMismatch, match="recorded \\(none\\).*another Hyperloom release or tree wrote this session"
+    ):
         session_server_base()
 
 
@@ -214,3 +197,29 @@ def test_a_point_is_seeded_at_its_concurrency_else_the_nearest_higher_else_the_h
     )
 
     assert server_base_at(base, conc).args == f"--cap {launched_at}"
+
+
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+@pytest.fixture
+def shared_session(tmp_path: Path) -> Path:
+    """A session directory on shared storage, ``2775``."""
+    tmp_path.chmod(0o2775)
+    directory = tmp_path / "session"
+    directory.mkdir()
+    directory.chmod(0o2775)
+    return directory
+
+
+def test_the_base_a_session_freezes_and_its_digest_are_the_groups_to_read(shared_session: Path) -> None:
+    freeze_base(shared_session, session_base())
+
+    assert _mode(shared_session / BASE_LAUNCH_FILE) == _mode(shared_session / BASE_LAUNCH_DIGEST_FILE) == 0o664
+
+
+def test_a_base_launch_that_holds_a_credential_stays_owner_only(shared_session: Path) -> None:
+    freeze_base(shared_session, session_base(args=("--api-key", "hf_" + "a" * 34)))
+
+    assert _mode(shared_session / BASE_LAUNCH_FILE) == 0o600

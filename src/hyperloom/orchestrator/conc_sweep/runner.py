@@ -57,7 +57,7 @@ from hyperloom.rounds.workload.workload_envs import (
     round_num_prompts,
 )
 from hyperloom.rounds.stop_attribution import ORCHESTRATOR_CANCELLED_CLASS
-from hyperloom.orchestrator.state.base_launch import frozen_base, launch_change, server_base, server_base_at
+from hyperloom.launch.session_base import frozen_base, launch_change, server_base, server_base_at
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.state.workload_shape import session_workload_shape
 from hyperloom_common.coerce import to_str_list

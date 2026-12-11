@@ -63,7 +63,7 @@ from hyperloom_common.timeutil import epoch_iso, iso_z
 from hyperloom.common.perf_metric import GRADED_AXIS_KEYS, GRADED_OUTPUT, graded_axes_of, snapshot_axis
 from hyperloom.contracts.measurement import BuildPayment
 from hyperloom.orchestrator.knowledge.remote_recipe.models import RemoteWriteResult
-from hyperloom.inference_optimizer.session.base_launch import base_launch_metadata
+from hyperloom.launch.session_base import base_launch_metadata
 from hyperloom.inference_optimizer.session.session_paths import (
     CONTAINER_RECORD_KIND,
     RESOURCES_RELATIVE_PATH,

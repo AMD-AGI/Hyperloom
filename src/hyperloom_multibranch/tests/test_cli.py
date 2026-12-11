@@ -47,8 +47,7 @@ import pytest
 
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_ISL, DEFAULT_OSL
-from hyperloom.inference_optimizer.cli import base_launch as cli_base_launch
-from hyperloom.inference_optimizer.cli.base_launch import SessionLaunch
+from hyperloom.launch.resolve import SessionLaunch
 from hyperloom.common.preflight import model_catalog
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD
 from hyperloom_common import bwrap as bwrap_module
@@ -86,10 +85,10 @@ from hyperloom.measure.points import PointError
 from hyperloom.measure.long_context.staging import cache_root
 from hyperloom.measure.runner.cache_build import CacheBuildError
 from hyperloom.measure.stack_identity import StackIdentity
-from hyperloom.orchestrator.state.base_launch import frozen_base
-from hyperloom.orchestrator.state.shared_state import SharedState
+from hyperloom.launch.session_base import base_launch_path, frozen_base
 from hyperloom_multibranch import cli
 from hyperloom_multibranch import cli_options
+from hyperloom_multibranch import run_defaults
 from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom_multibranch.contracts.blackboard.records import BaselineRecord
@@ -2734,7 +2733,7 @@ def test_a_run_given_only_the_model_takes_the_defaults_and_what_the_machine_chec
         asked.append(launch)
         return base_record(query=replace(base_record().query, tp=None), topology=Topology(tp=8, ep=8))
 
-    monkeypatch.setattr(cli_base_launch, "resolve_server_base", recipe)
+    monkeypatch.setattr(run_defaults, "resolve_server_base", recipe)
 
     with caplog.at_level(logging.INFO):
         assert cli.main(["run", "--model", "/models/Llama-3-8B"]) == 0
@@ -3942,12 +3941,12 @@ def test_a_restart_that_cannot_read_the_session_before_its_baseline_leaves_it_an
     damage: str,
 ) -> None:
     layout = _killed_in_prelude(tmp_path / "session")
-    state = SharedState.state_path(layout.toolbox)
+    state = base_launch_path(layout.toolbox)
     state.parent.mkdir(parents=True, exist_ok=True)
     state.write_text("{" if damage == "not-json" else "{}", encoding="utf-8")
     if (
         damage == "another-accounts"
-    ):  # the owner-only state.json another account of the group left, as the OS refuses it
+    ):  # the owner-only base_launch.json another account of the group left, as the OS refuses it
         reads = Path.read_text
 
         def refused(path: Path, *args: object, **kwargs: object) -> str:

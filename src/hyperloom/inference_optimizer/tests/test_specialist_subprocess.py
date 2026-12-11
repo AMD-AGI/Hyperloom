@@ -34,7 +34,7 @@ from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 
 from hyperloom.measure.tests.bundle_factory import base_launch
 from hyperloom.orchestrator.specialists.runner import SpecialistRunner
-from hyperloom.orchestrator.state.base_launch import freeze_base
+from hyperloom.launch.session_base import freeze_base
 from hyperloom.orchestrator.specialists import subprocess_, wall_budget
 from hyperloom.orchestrator.specialists import launch_env
 from hyperloom.common import agent_isolation

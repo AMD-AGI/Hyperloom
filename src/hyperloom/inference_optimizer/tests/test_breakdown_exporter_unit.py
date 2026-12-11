@@ -14,7 +14,7 @@ import pytest
 from hyperloom_common.timeutil import iso_z
 from hyperloom.inference_optimizer.breakdown import exporter as ex
 from hyperloom.inference_optimizer.breakdown.collectors import sessions
-from hyperloom.inference_optimizer.session.base_launch import write_base_launch
+from hyperloom.launch.session_base import freeze_base
 from hyperloom.inference_optimizer.trace import decision_trace
 from inference_suite import LaunchQuery, SourceSnapshot, resolve_base
 from inference_suite.contracts import BaseLaunch, Workload
@@ -331,7 +331,7 @@ def _frozen_base() -> BaseLaunch:
 
 def test_a_breakdown_reports_where_the_frozen_base_came_from_its_image_and_topology(tmp_path):
     base = _frozen_base()
-    write_base_launch(tmp_path, base)
+    freeze_base(tmp_path, base)
     document = base.to_document()
 
     reported = ex.build(tmp_path)["metadata"]["base_launch"]
@@ -347,7 +347,7 @@ def test_a_session_that_froze_no_base_has_no_base_launch(tmp_path):
 
 
 def test_a_base_launch_that_no_longer_matches_its_digest_is_a_warning_not_a_block(tmp_path):
-    path = write_base_launch(tmp_path, _frozen_base())
+    path = freeze_base(tmp_path, _frozen_base()).path
     tampered = json.loads(path.read_text(encoding="utf-8"))
     tampered["digest"] = tampered["digest"][:-8] + "00000000"
     path.write_text(json.dumps(tampered), encoding="utf-8")
@@ -382,7 +382,7 @@ _IX_IMAGE = {
 
 def _frozen_with(session_dir, **parts) -> None:
     """Freeze a base whose ``source`` and ``image`` read as ``parts`` say; neither is under the base's digest."""
-    path = write_base_launch(session_dir, _frozen_base())
+    path = freeze_base(session_dir, _frozen_base()).path
     document = json.loads(path.read_text(encoding="utf-8"))
     path.write_text(json.dumps({**document, **parts}), encoding="utf-8")
 

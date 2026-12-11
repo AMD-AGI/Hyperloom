@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom_common.shared_storage import copy_shared_file, make_shared_dirs
-from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom_multibranch.toolbox.tools.base import InvalidRequest, ToolOutput, ToolRequest
 
 _FAILED = frozenset({"failed", "error", "timeout", "cancelled"})
@@ -67,9 +66,6 @@ class ScratchHandlerTool:
     async def run(self, request: ToolRequest, workdir: Path) -> ToolOutput:
         scratch = Path(tempfile.mkdtemp(prefix="hl-tool-"))
         try:
-            state = SharedState.state_path(workdir)
-            if state.is_file():
-                shutil.copy2(state, SharedState.state_path(scratch))
             result = await self._handler(dict(request.params), session_dir=scratch)
             return self.output(_copy_back(result, scratch, workdir), request)
         finally:

@@ -13,7 +13,7 @@ import pytest
 
 from hyperloom.contracts.measurement import BuildCharge, BuildPayment
 from hyperloom.contracts.recipe import LaunchConfig, Recipe
-from hyperloom.inference_optimizer.session.base_launch import write_base_launch
+from hyperloom.launch.session_base import freeze_base
 from hyperloom.measure.pins import ImageSource
 from hyperloom.orchestrator.knowledge.remote_recipe.models import RemoteWriteResult
 from inference_suite import LaunchQuery, SourceSnapshot, resolve_base
@@ -179,7 +179,7 @@ def test_the_metadata_reports_where_the_frozen_base_came_from_its_image_and_topo
     snapshot: BlackboardSnapshot, tmp_path: Path
 ) -> None:
     base = frozen_base_launch()
-    write_base_launch(tmp_path, base)
+    freeze_base(tmp_path, base)
     document = base.to_document()
 
     metadata = build_breakdown(snapshot, place=SessionPlace(toolbox_dir=tmp_path))["metadata"]
@@ -195,7 +195,7 @@ def test_no_frozen_base_gives_no_base_launch(snapshot: BlackboardSnapshot, tmp_p
 def test_a_base_that_fails_its_digest_check_is_logged_and_left_out(
     snapshot: BlackboardSnapshot, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    path = write_base_launch(tmp_path, frozen_base_launch())
+    path = freeze_base(tmp_path, frozen_base_launch()).path
     tampered = json.loads(path.read_text(encoding="utf-8"))
     tampered["digest"] = tampered["digest"][:-8] + "00000000"
     path.write_text(json.dumps(tampered), encoding="utf-8")

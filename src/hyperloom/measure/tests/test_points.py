@@ -17,7 +17,7 @@ from hyperloom.common.outside_facts import (
 )
 from hyperloom.contracts.measurement import AttachmentRef, Purpose, TestKind, TestRequest
 from hyperloom.contracts.recipe import ConfigDelta, KernelArtifact, KernelKind, RecipeDelta
-from hyperloom.inference_optimizer.cli.benchmark_config import AgentXWorkload, write_agentx_benchmark
+from hyperloom.launch.agentx_benchmark import AgentXWorkload, write_agentx_benchmark
 from hyperloom.measure.compile import (
     BaseImageMismatchError,
     EnvironmentCompiler,
@@ -56,8 +56,8 @@ from hyperloom.rounds.suite.config import suite_config
 from hyperloom.rounds.agentx_point import enable_profile
 from hyperloom.orchestrator.actions.executors.tests.test_suite_accuracy_round import _agentx_base
 from hyperloom.rounds.tests.test_suite_config import _settings
-from hyperloom.orchestrator.state.base_launch import server_base
-from hyperloom.orchestrator.state.tests._session_base import freeze_base
+from hyperloom.launch.session_base import server_base
+from hyperloom.launch.tests._session_base import freeze_base
 from inference_suite.contracts import SourcePointLaunch
 
 SERVER_ARGS = "--max-running-requests 77 --enable-dp-attention"

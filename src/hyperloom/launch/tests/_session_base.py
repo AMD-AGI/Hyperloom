@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from hyperloom.orchestrator.state import base_launch as state_base_launch
+from hyperloom.launch import session_base as launch_session_base
 from inference_suite import INFERENCEX_CLIENT_COMMIT
 from inference_suite.contracts import (
     BaseLaunch,
@@ -63,10 +63,10 @@ def freeze_session_base(
     env: Mapping[str, str | Redacted] | None = None,
     golden: GoldenAcceptance | None = None,
 ) -> BaseLaunch:
-    """Write ``base_launch.json`` into ``session_dir`` and record its digest in the session's state."""
+    """Freeze a minimal base in ``session_dir``."""
     return freeze_base(session_dir, session_base(args, env, golden))
 
 
 def freeze_base(session_dir: Path, base: BaseLaunch) -> BaseLaunch:
-    """Write ``base`` as ``session_dir``'s ``base_launch.json`` and record its digest in the session's state."""
-    return state_base_launch.freeze_base(session_dir, base).launch
+    """Freeze ``base`` in ``session_dir``; returns it."""
+    return launch_session_base.freeze_base(session_dir, base).launch

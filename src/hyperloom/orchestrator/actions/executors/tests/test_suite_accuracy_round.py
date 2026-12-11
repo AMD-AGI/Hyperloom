@@ -33,8 +33,8 @@ from hyperloom.rounds.agentx_point import LaunchChanges, apply_launch_changes
 from hyperloom.rounds.agentx_point import seed_session_base
 from hyperloom.orchestrator.actions.executors.benchmark_run.accuracy import AccuracyRoundOutcome, run_accuracy_round
 from hyperloom.rounds.tests.test_suite_config import _base, _point, _seeded, _settings
-from hyperloom.orchestrator.state.base_launch import ServerBase
-from hyperloom.orchestrator.state.tests._session_base import freeze_base, session_base
+from hyperloom.launch.session_base import ServerBase
+from hyperloom.launch.tests._session_base import freeze_base, session_base
 from inference_suite.argv import argv_flag_occurrences, speculative_config
 from inference_suite.compose import RoundFacts, compose
 from inference_suite.contracts import (

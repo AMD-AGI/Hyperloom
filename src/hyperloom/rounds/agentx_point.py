@@ -21,7 +21,7 @@ from hyperloom.common.session_files import shared_options
 from hyperloom_common.io import atomic_write_text
 from hyperloom_common.unified_diff import touched_paths
 from hyperloom.common.failure_signature import ARGV_INVALID
-from hyperloom.orchestrator.state.base_launch import ServerBase
+from hyperloom.launch.session_base import ServerBase
 from inference_suite.argv import is_flag, removal_option_names, tokenize_server_args_preserving_json
 
 
