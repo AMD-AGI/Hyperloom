@@ -31,7 +31,8 @@ IDENTITY = {
 
 
 def find(framework: str, framework_path: str | None) -> Path:
-    """The tree to serve from: ``framework_path``, else the directory of the installed ``framework`` package."""
+    """The tree to serve from: ``framework_path``; else the repository the installed ``framework`` package is in;
+    else the package's own directory."""
     if framework_path:
         tree = Path(framework_path).expanduser()
         if not tree.is_dir():
@@ -44,7 +45,12 @@ def find(framework: str, framework_path: str | None) -> Path:
     places = list(spec.submodule_search_locations or []) if spec is not None else []
     if not places:
         raise Refused(f"{framework} is not installed in this Python; give its source tree with --framework-path")
-    return Path(places[0]).resolve()
+    package = Path(places[0]).resolve()
+    # A package installed from a source checkout sits inside that checkout's repository: the tree is the repository.
+    top = _git(package, "rev-parse", "--show-toplevel")
+    if top.returncode == 0 and top.stdout.strip():
+        return Path(top.stdout.strip()).resolve()
+    return package
 
 
 def _git(tree: Path, *args: str, env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess[str]:
@@ -76,11 +82,9 @@ def make_repository(tree: Path, environ: Mapping[str, str] | None = None) -> boo
     environ = os.environ if environ is None else environ
     if is_repository(tree):
         return False
-    steps: list[tuple[str, ...]] = [("init", "-q")]
-    for step in steps:
-        done = _git(tree, *step)
-        if done.returncode != 0:
-            raise Refused(f"cannot make {tree} a git repository: {done.stderr.strip() or done.stdout.strip()}")
+    done = _git(tree, "init", "-q")
+    if done.returncode != 0:
+        raise Refused(f"cannot make {tree} a git repository: {done.stderr.strip() or done.stdout.strip()}")
     exclude = tree / ".git" / "info" / "exclude"
     exclude.parent.mkdir(parents=True, exist_ok=True)
     with exclude.open("a", encoding="utf-8") as handle:

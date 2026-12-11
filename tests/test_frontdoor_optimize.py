@@ -189,6 +189,23 @@ def test_a_tree_that_is_a_repository_is_left_as_it_is_and_git_s_own_identity_sta
     assert "was not a git repository" not in capfd.readouterr().out
 
 
+def test_without_a_path_the_tree_is_the_installed_package_or_the_repository_it_is_in(tmp_path, monkeypatch):
+    site = tmp_path / "site"
+    (site / "fwk_plain").mkdir(parents=True)
+    (site / "fwk_plain" / "__init__.py").write_text("")
+    checkout = tmp_path / "checkout"
+    (checkout / "fwk_source").mkdir(parents=True)
+    (checkout / "fwk_source" / "__init__.py").write_text("")
+    subprocess.run(["git", "-C", str(checkout), "init", "-q"], check=True)
+    monkeypatch.syspath_prepend(str(site))
+    monkeypatch.syspath_prepend(str(checkout))
+    assert tree.find("fwk_plain", None) == (site / "fwk_plain").resolve()
+    assert tree.find("fwk_source", None) == checkout.resolve()
+    assert tree.find("fwk_source", str(site)) == site.resolve()
+    with pytest.raises(optimize.Refused, match="is not installed in this Python"):
+        tree.find("fwk_that_is_nowhere", None)
+
+
 def test_a_refused_run_makes_nothing_and_exits_2(tmp_path, served, environ, capfd):
     cases = [
         (_argv(served, "--quantize", "int8"), "--quantize is refused"),

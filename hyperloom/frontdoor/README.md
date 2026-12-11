@@ -13,7 +13,8 @@ hyperloom optimize --model /models/my-model --framework vllm --tp 1 --conc 64 \
 1. Reads the command line. Each flag of 1.x is in one of four classes (below).
 2. Finds the engine: `$HYPERLOOM_ENGINE_ROOT`, else `arbor/` in this tree.
 3. Takes the base launch, which is what the server is started with.
-4. Finds the served framework's tree (`--framework-path`, else the installed package), and makes it a git
+4. Finds the served framework's tree (`--framework-path`; else the repository the installed package is in; else the
+   package's own directory), and makes it a git
    repository when it is none: the engine commits what it keeps there.
 5. Makes the session directory and writes `manifest.json` and `engine_config.json`.
 6. Prints the `HYPERLOOM_LAUNCH` line, in 1.x's format.
