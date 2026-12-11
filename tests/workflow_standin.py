@@ -75,8 +75,8 @@ def plan_block(spec: dict, state: dict, k: int) -> list[dict]:
         for point in block["points"]:
             add("work", point, after="prepare")
         return jobs
-    for point in block["points"]:
-        first = add("work", point, **({"node": block["node"]} if block.get("node") else {}))
+    for point in block["points"]:  # a block may name its jobs' kind, and so their command: ``kind``
+        first = add(block.get("kind", "work"), point, **({"node": block["node"]} if block.get("node") else {}))
         if block.get("close"):
             add("close", point, of=first)
     return jobs
@@ -112,8 +112,9 @@ def book(spec: dict, state: dict, job: dict, got: dict) -> None:
         return
     if job["kind"] == "prepare":
         state["candidate"] = got.get("tree")
-    elif "value" in got:
-        state["readings"].append({"job": job["id"], "point": job["point"], "value": got["value"]})
+    elif "value" in got or "total" in got:  # a fake job's value, or a reading's first number
+        value = got["value"] if "value" in got else got["total"]
+        state["readings"].append({"job": job["id"], "point": job["point"], "value": value})
 
 
 def accept_merge(spec: dict, state: dict, k: int) -> str:
