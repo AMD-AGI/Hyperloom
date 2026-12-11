@@ -14,6 +14,10 @@ command). Three shapes it does not read are replaced here as well: a name one of
 ``max_tokens`` and ``tokenizer`` stay; the value of such a name assigned (``NAME=value``) or passed as a flag
 (``--name value``) in a command; and the user and password of a URL. The ``source`` URL loses its user and password
 altogether.
+
+The names are a guess, which suits an agent's own keys and commands. A config's :data:`SEEDED_ENV_FIELD` is not the
+agent's: the session seeds it with the env it serves, so an entry is masked only when
+:func:`~hyperloom.common.env_safety.is_declared_credential` says so, and a knob named like a credential keeps its value.
 """
 
 from __future__ import annotations
@@ -22,13 +26,15 @@ import re
 from collections.abc import Mapping
 from urllib.parse import urlsplit, urlunsplit
 
-from hyperloom.common.env_safety import redact_secret_env_values, redact_secret_values
+from hyperloom.common.env_safety import is_declared_credential, redact_secret_env_values, redact_secret_values
 
 CREDENTIAL_WORDS = frozenset({"key", "apikey", "token", "secret", "password", "passwd", "credential"})
 #: The mask :mod:`~hyperloom.common.env_safety` writes, so a value it masked and one masked here read alike.
 REDACTED = "[REDACTED]"
 COMMAND_FIELDS = ("install", "launch", "resume")
 SOURCE_FIELD = "source"
+#: The config field a component agent's server env is seeded in (its launch's ``server_env``).
+SEEDED_ENV_FIELD = "server_env"
 _WORDS = re.compile(r"[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])")
 _VALUE = r"(?P<value>\"[^\"]*\"|'[^']*'|\S+)"
 _ASSIGNED = re.compile(r"(?P<name>-{0,2}[A-Za-z_][\w.-]*)=" + _VALUE)
@@ -47,8 +53,17 @@ def _masked(text: str) -> str:
 
 
 def _redacted_mapping(value: Mapping[str, object]) -> dict[str, object]:
+    seeded = value.get(SEEDED_ENV_FIELD)
     screened = redact_secret_env_values({str(key): item for key, item in value.items()})
-    return {key: REDACTED if is_credential(key) else _redacted(item) for key, item in screened.items()}
+    kept = {key: REDACTED if is_credential(key) else _redacted(item) for key, item in screened.items()}
+    if isinstance(seeded, Mapping):
+        kept[SEEDED_ENV_FIELD] = {
+            str(name): REDACTED
+            if isinstance(item, str) and is_declared_credential(str(name), item)
+            else _redacted(item)
+            for name, item in seeded.items()
+        }
+    return kept
 
 
 def _redacted(value: object) -> object:
