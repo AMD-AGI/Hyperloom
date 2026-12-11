@@ -169,8 +169,8 @@
       {#if narrator.status && !narrator.available}
         <p class="muted" data-testid="nar-off">
           The narrator is off: {narrator.status.reason}. Start the Inspector with <code>--narrate</code> to have the LLM a
-          run of this environment asks summarize the session here and explain a test, branch, commit, decision or judge call.
-          Without it the Inspector calls no LLM.
+          run in this environment would use summarize the session here and explain a test, branch, commit, decision or judge
+          call. Without it the Inspector calls no LLM.
         </p>
       {:else if latest.narration}
         <div

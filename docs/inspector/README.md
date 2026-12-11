@@ -206,8 +206,8 @@ commit, decision or judge call it shows; the answer lands in the panel, and type
 it is removed. In replay only the entries written at or before the clock are shown. Narrations are kept in memory and
 are gone when the Inspector stops.
 
-**Which LLM.** The narrator asks the model a `hyperloom run` session of this environment asks its single questions of
-(the judge's): the command fills what the process environment leaves unset from the checkout's `.env` and the
+**Which LLM.** The narrator asks the model a `hyperloom run` session in this environment would use for its single
+questions (the judge's): the command fills what the process environment leaves unset from the checkout's `.env` and the
 kernel-agent env file install.sh wrote, as `hyperloom run` does, expanding the credential references of the gateway
 headers, then takes the backend, model and endpoint from it. It has no settings of its own. When the environment is
 refused (a file the loader refuses, a `.env` line it cannot read, a backend that cannot reach its model), the command
