@@ -81,6 +81,52 @@ specialist records a verdict on every option the base launch leaves unset; such 
 has left none. The specialists can search llama.cpp's pull requests and port one; give the session a GitHub token
 for that, as [Upstream pull-request search](run-multibranch.md#upstream-pull-request-search) describes.
 
+## Build against an external dependency
+
+A fork whose build needs more CMake options than the runner sets, such as a backend found through a CMake package,
+names them to `build_setup`, one `--cmake-arg=ARG` each. The `=` is required, because `ARG` starts with `-`:
+
+```bash
+python -m hyperloom_multibranch.toolbox.build_setup /data/hyperloom/builds \
+  --image-root /opt/venv/lib/python3.12/site-packages --gfx gfx1100 --framework-repo "$FRAMEWORK_REPO_PATH" \
+  --cmake-arg=-DGGML_HIP_HIPEP=ON --cmake-arg=-Dhipep_backend_DIR=/opt/hip-ep-1/lib/cmake/hipep_backend
+```
+
+They are written to `build.env` as `HYPERLOOM_BUILD_CMAKE_ARGS`, and the base build and every candidate build of
+the session configure with them after the runner's own arguments. CMake takes the last value given for a name, so an
+argument that repeats one of the runner's `-D` names overrides it. An argument CMake rejects fails the base build
+when the session starts.
+
+`build_setup` writes `build.env` from its own command line alone. Repeat every `--cmake-arg` on each run, including
+the one after the checkout's `HEAD` moves: a run without them leaves the variable out, and the next session builds
+with the runner's arguments only. A shell that sourced the earlier `build.env` still exports the old value after
+sourcing the new one; `unset HYPERLOOM_BUILD_CMAKE_ARGS` there, or start a new shell.
+
+The compile and the measured server each run in a sandbox that shows the system roots (`/usr`, `/opt`, ...) and
+little else. A dependency installed under one of them, readable by every user, needs nothing more. One installed
+elsewhere, such as hip-ep's own build, which installs into `<workspace>/install`, is named with `--dep-prefix=DIR`:
+
+```bash
+  --cmake-arg=-Dhipep_backend_DIR=/data/hip-ep-1/install/lib/cmake/hipep_backend --dep-prefix=/data/hip-ep-1/install
+```
+
+`build_setup` writes it to `build.env` as `HYPERLOOM_BUILD_DEP_PREFIX`. The compile's sandbox and the sandbox of
+every test of a session measured on this host then show that one directory read-only, at the same path, so it holds
+everything the build and the measured server read: the headers, the libraries and a kernels directory. Like
+`--cmake-arg`, it is repeated on every `build_setup` run. A session measured through the sandbox service needs the
+directory at the same path in its runner image instead. A directory the compile's user cannot read fails the base
+build with CMake's error. A directory that is itself a credential location (the home, `~/.ssh`, `~/.config`) is
+refused: name the dependency's own directory, outside the home's hidden entries.
+
+The build key holds the argument text, not the files under the prefix: a dependency rebuilt in place is not
+rebuilt against. Give each build of it its own versioned prefix, such as `/opt/hip-ep-1`, and run `build_setup`
+again with the new path.
+
+A variable the server reads, such as `HIP_CUSTOM_KERNELS_DIR`, is exported in the reference script and becomes part
+of the base launch. `export LD_LIBRARY_PATH=...` there refuses the session: a shared library the server loads is
+found through the run path the build records in the executable, or the `LD_LIBRARY_PATH` of the shell that starts
+the session.
+
 ## Keep builds off the measured server's CPUs
 
 On a host that compiles while it measures, name the two CPU sets apart: `HYPERLOOM_SERVER_CPUS` pins every server a

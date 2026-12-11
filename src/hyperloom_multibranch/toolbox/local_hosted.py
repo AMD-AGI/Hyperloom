@@ -118,6 +118,7 @@ from hyperloom_multibranch.toolbox.leased_toolbox import (
 from hyperloom_multibranch.toolbox.queue import QueuePolicy
 from hyperloom_multibranch.toolbox.long_context import LongContextSetup, staged_long_context
 from hyperloom_multibranch.toolbox.native_builds import (
+    BUILD_DEP_PREFIX_ENV,
     NativeBuilds,
     base_bins_env,
     native_builds,
@@ -399,7 +400,8 @@ class LocalOptions:
     :attr:`~hyperloom_multibranch.scheduling.hosted_run.GrantEnd.tests_end_by`): no infrastructure retry, FINAL's on
     the integration branch included, waits past the time a test of its kind can still end by it; ``None`` for no such
     time. ``operator_reads`` is what a scriptable workload's operator script reads on this host besides the model, each
-    path by what names it (:meth:`~hyperloom_multibranch.scheduling.settings.OperatorScript.host_reads`); a confined
+    path by what names it (:meth:`~hyperloom_multibranch.scheduling.settings.OperatorScript.host_reads`), to which
+    :func:`build_local_toolbox` adds the directories the native builds read; a confined
     runner reads each that exists, as :func:`runner_plan` allows; ``None`` for none. ``operator_checkout`` is that
     script's checkout, which no confined test sees (each runs on its own copy); ``None`` for none.
     """
@@ -489,7 +491,8 @@ def _at_or_below(path: Path, tree: Path) -> bool:
 
 
 class OperatorReadRefused(ValueError):
-    """A path the operator's own script reads lies where a confined runner's bind of it would show credentials."""
+    """A path the operator named for a confined runner to read (one the operator's own script reads, or the native
+    builds' dependency directory) lies where its bind would show credentials."""
 
 
 def _passwd_home() -> Path | None:
@@ -818,6 +821,8 @@ def build_local_toolbox(
     options: LocalOptions = LocalOptions(),
 ) -> LocalHostedToolbox:
     """Build a :class:`RealToolbox` whose tests run in local sandboxes; call ``await toolbox.start()`` before use.
+    A confined test reads the directories the native builds read (``HYPERLOOM_BUILD_DEP_PREFIX``) as it reads
+    ``options.operator_reads``.
 
     Args:
         session: Where and on what the toolbox runs, see :class:`LocalSession`.
@@ -866,6 +871,8 @@ def build_local_toolbox(
     acceptance = replace(acceptance, aiter_builds_missing=aiter_builds_missing({**template.envs, **shared_dirs}))
     base_bins = base_bins_env(native, directory / _BASE_BUILDS)
     measured = _measured_template(session, template, options, shared_dirs, base_bins)
+    reads = {str(path): BUILD_DEP_PREFIX_ENV for path in (native.reads if native else ())}
+    options = replace(options, operator_reads={**(options.operator_reads or {}), **reads})
     provider = _provider(session, cards, measured, options, spec.model_dir)
     backend = started_backend(provider, config)
     leases = BranchLeases(provider, directory / _BRANCH_SANDBOXES, tp, lease_envs, CardDrain(options.card_memory))

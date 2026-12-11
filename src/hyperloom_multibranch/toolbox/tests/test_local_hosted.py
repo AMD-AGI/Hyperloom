@@ -799,6 +799,23 @@ async def test_a_toolbox_names_what_this_machine_runs_its_base_server_build_with
     assert toolbox.base_probe_env == ({**base_bins, "ROCR_VISIBLE_DEVICES": "0"} if base_bins else {})
 
 
+async def test_a_confined_test_reads_the_directory_the_native_builds_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit, prefix, data = "0" * 40, tmp_path / "dep", tmp_path / "data"
+    prefix.mkdir(), data.mkdir()
+    pin_inferencex_at(commit, monkeypatch)
+    native = SimpleNamespace(reads=(prefix,), runner_envs={}, driver=None, session=None)
+    monkeypatch.setattr(local_hosted, "native_builds", lambda *args: native)
+    monkeypatch.setattr(local_hosted, "base_bins_env", lambda native, farms: {})
+    blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
+    reads = {str(data): "the operator's script"}
+    toolbox = _toolbox_of(blackboard, tmp_path, tmp_path / "session", commit, tools=(), operator_reads=reads)
+    await toolbox.close()
+
+    assert {prefix, data} <= set(toolbox.provider._confiner.plan.readable)
+
+
 @pytest.mark.agent_isolation
 async def test_the_toolbox_s_test_sandboxes_run_in_bubblewrap_where_it_can_sandbox_them(tmp_path: Path) -> None:
     usable_bwrap()

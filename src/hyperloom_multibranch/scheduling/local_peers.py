@@ -271,7 +271,7 @@ class LocalCards:
         try:
             return build_local_toolbox(session, blackboard, acceptance, spec, options=options)
         except OperatorReadRefused as exc:
-            raise PeersUnavailable(f"a confined test cannot read a path of the operator's script: {exc}") from exc
+            raise PeersUnavailable(f"a confined test cannot read a path the operator named: {exc}") from exc
 
     def card(self) -> GpuCard:
         """The card ``amd-smi`` describes for :attr:`cards`; raises :class:`PeersUnavailable` when it describes none or
