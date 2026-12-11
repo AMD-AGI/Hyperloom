@@ -14,7 +14,6 @@ __all__ = [
     "env_name_spelled_by",
     "is_credential_env_name",
     "is_credential_flag",
-    "is_env_field",
 ]
 
 #: Hyperloom's own credentials, named whole because some carry no marker (``HYPERLOOM_SANDBOX_KEY_DEV``).
@@ -123,12 +122,6 @@ def is_credential_env_name(name: object) -> bool:
     if any(marker in upper for marker in _SUBSTRING_MARKERS_EXCEPT_TOKEN) or _KEY_LAST_SEGMENT_RE.search(upper):
         return True
     return bool(_TOKEN_WORD_END_RE.search(_TOKEN_KNOB_PHRASE_RE.sub("", upper)))
-
-
-def is_env_field(key: object) -> bool:
-    """Whether a document field named ``key`` holds environment variables (``env``, ``extra_envs``, ``launch_env``)."""
-    name = str(key).lower()
-    return name in ("environment", "environ") or name.rstrip("s").endswith("env")
 
 
 def is_credential_flag(flag: str) -> bool:
