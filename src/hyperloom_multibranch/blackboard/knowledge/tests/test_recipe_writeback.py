@@ -496,12 +496,15 @@ def test_a_recipe_env_is_published_as_written_or_the_write_is_skipped_naming_it(
     knob = {"HIPDNN_TOKEN_MAJOR_GQA_WMMA": "1"}
     kept = dataclasses.replace(final, recipe=dataclasses.replace(final.recipe, launch=LaunchConfig(envs=knob)))
     unlisted = dataclasses.replace(
-        final, recipe=dataclasses.replace(final.recipe, launch=LaunchConfig(envs={**knob, "UNKNOWN_TOGGLE": "1"}))
+        final,
+        recipe=dataclasses.replace(
+            final.recipe, launch=LaunchConfig(envs={**knob, "VLLM_CACHE": "x=/home/u/cache", "UNKNOWN_TOGGLE": "1"})
+        ),
     )
 
     skipped = publish_final_recipe(RemoteRecipeClient(store), snapshot, unlisted)
 
-    assert (skipped.status, skipped.reason) == ("skipped", "env_not_publishable: UNKNOWN_TOGGLE")
+    assert (skipped.status, skipped.reason) == ("skipped", "env_not_publishable: UNKNOWN_TOGGLE, VLLM_CACHE")
     assert (store.uploads, store.knowledge, store.promoted) == ({}, None, None)
     assert publish_final_recipe(RemoteRecipeClient(store), snapshot, kept).status == "written"
     assert store.knowledge["value"]["config"]["extra_envs"] == knob
