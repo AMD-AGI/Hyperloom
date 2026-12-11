@@ -27,7 +27,7 @@ def add_pin_option(run: argparse.ArgumentParser) -> None:
             " dashes (max-model-len,enable-prefix-caching,max-num-seqs). A flag the base sets stays at its value; one"
             " it does not set stays unset, so the engine keeps choosing it. A test whose launch changes, removes or"
             " negates a pinned flag, or sets one pinned unset, is refused before its server starts. Refused for a"
-            " scriptable workload and for --measurement hosted."
+            " scriptable workload."
         ),
     )
 

@@ -1002,15 +1002,10 @@ def _run_errors(args: argparse.Namespace) -> list[str]:
 
 
 def _pin_errors(args: argparse.Namespace, scriptable: bool) -> list[str]:
-    """Why ``--pin-server-args`` cannot be held: a scriptable workload launches no server, and a hosted session's tests
-    run in sandboxes that do not read the session directory the pins are frozen in."""
+    """Why ``--pin-server-args`` cannot be held: a scriptable workload launches no server."""
 
-    if not args.pin_server_args:
-        return []
-    if scriptable:
+    if args.pin_server_args and scriptable:
         return ["--pin-server-args holds a server's flags; a scriptable workload launches none"]
-    if args.measurement == HOSTED_MEASUREMENT:
-        return ["--pin-server-args is held by a session measured on this machine's cards, not by --measurement hosted"]
     return []
 
 

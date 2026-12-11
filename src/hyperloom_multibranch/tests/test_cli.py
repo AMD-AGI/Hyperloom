@@ -4584,9 +4584,11 @@ def test_pin_server_args_are_refused_for_a_scriptable_workload() -> None:
         _settings("--pin-server-args", "max-num-seqs", workload=SCRIPTABLE_ARGS)
 
 
-def test_pin_server_args_are_refused_where_the_session_measures_in_sandboxes() -> None:
-    with pytest.raises(ValueError, match="--pin-server-args is held by a session measured on this machine's cards"):
-        _settings("--pin-server-args", "max-num-seqs", "--measurement", "hosted")
+@pytest.mark.parametrize("measurement", ["local", "hosted"])
+def test_pin_server_args_are_held_wherever_the_session_measures(measurement: str) -> None:
+    settings = _settings("--pin-server-args", "max-num-seqs", "--measurement", measurement)
+
+    assert settings.pin_server_args == ("max-num-seqs",)
 
 
 def test_pin_server_args_are_not_given_beside_resume(tmp_path: Path) -> None:

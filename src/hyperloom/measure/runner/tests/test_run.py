@@ -25,6 +25,7 @@ import yaml
 
 from hyperloom.contracts.power_settings import CardSettings, ObservedSettings
 from hyperloom.contracts.recipe import RecipeDelta
+from hyperloom.launch.server_pins import ServerPins
 from hyperloom.measure import signing
 from hyperloom.measure.bundle import BundleExpectation, verify_bundle
 from hyperloom.measure.compile import EnvironmentCompiler, LocalBlobStore, PackageBase
@@ -176,6 +177,18 @@ def test_a_v2_sheet_hands_the_test_its_frozen_base_and_the_runners_own_staging_a
     assert env["INFERENCE_SUITE_TOOL_CACHE"] == str(tool_cache)
     manifest = ResultManifest.from_bytes((tmp_path / "out" / "manifest.json").read_bytes())
     assert manifest.runner.inference_suite_staging == STAGING.sha256()
+
+
+def test_a_sheet_carrying_the_sessions_server_pins_hands_them_to_the_test(tmp_path, env, monkeypatch):
+    backend = _Backend(_ok)
+    monkeypatch.setattr(runner, "LocalMeasurementBackend", backend)
+    sheet = _sheet()
+    sheet["procedure"]["server_pins"] = {"args": ["--max-num-seqs", "128"], "unset": ["--max-model-len"]}
+
+    assert _go(tmp_path, env, sheet) == 0
+
+    (call,) = backend.calls
+    assert call.session_facts.server_pins == ServerPins(("--max-num-seqs", "128"), ("--max-model-len",))
 
 
 def test_a_v2_sheet_whose_staging_is_other_software_than_the_runners_is_a_preflight_mismatch_naming_it(

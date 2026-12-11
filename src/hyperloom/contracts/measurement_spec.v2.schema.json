@@ -665,6 +665,29 @@
           },
           "description": "The session's frozen base launch (hyperloom-base-launch/1) whole; a reader recomputes its digest and refuses a mismatch. At most 65536 bytes as canonical JSON."
         },
+        "server_pins": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The server flags the session holds: args are --flag [value...] groups every round's composed launch must keep as given, unset are long flags no round may set. A round that changes one is refused before its server starts. Absent when the session holds none.",
+          "required": [
+            "args",
+            "unset"
+          ],
+          "properties": {
+            "args": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "unset": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
         "long_context": {
           "type": "object",
           "additionalProperties": false,

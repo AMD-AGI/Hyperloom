@@ -15,6 +15,7 @@ import yaml
 from hyperloom_common.gpu_card import GpuCard
 from hyperloom.common.agentx_early_stop import EarlyStopMode
 from hyperloom.common.gpu_power_settings import DeclaredPowerSettings
+from hyperloom.launch.server_pins import ServerPins
 from hyperloom.measure.checkpoint import CheckpointPlan
 from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.hosted_spec import SpecRefused, build_spec
@@ -97,6 +98,15 @@ def test_the_sheet_carries_the_frozen_base_whole(tmp_path):
     procedure = _procedure(tmp_path)
 
     assert procedure.base_launch == base_launch()
+
+
+def test_the_sheet_carries_the_server_pins_the_session_froze_and_no_pins_key_when_it_froze_none(tmp_path):
+    pins = ServerPins(("--max-num-seqs", "128"), ("--max-model-len",))
+    pinned = SessionFacts(staging=STAGING, base_launch=base_launch(), server_pins=pins)
+
+    assert _procedure(tmp_path, session_facts=pinned).server_pins == pins
+    assert _procedure(tmp_path).server_pins == ServerPins()
+    assert "server_pins" not in _procedure(tmp_path).to_document()
 
 
 def test_a_base_launch_over_64_kib_is_refused_when_the_sheet_is_written(tmp_path):

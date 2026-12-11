@@ -316,6 +316,8 @@ def _procedure_section(call: TestCall, ctx: SpecContext, first: BenchmarkPoint, 
         "silence_timeout_sec": float(call.silence_timeout_sec or call.timeout_sec),
         "deadline_unix": float(deadline_unix),
     }
+    if call.session_facts is not None and call.session_facts.server_pins:
+        section["server_pins"] = call.session_facts.server_pins.to_document()
     if call.boot_budget_sec is not None:
         section["boot_budget_sec"] = float(call.boot_budget_sec)
     if call.long_context is not None:

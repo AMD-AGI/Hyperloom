@@ -78,6 +78,7 @@ from hyperloom.measure.socket import (
 from hyperloom.rounds.round_folder import is_round_folder
 from hyperloom.rounds.suite.rounds import staged_tool_cache
 from hyperloom.rounds.benchmark_result import extract_benchmark_measurement
+from hyperloom.launch.server_pins import read_server_pins
 from hyperloom.launch.session_base import BaseLaunchMismatch, frozen_base
 from hyperloom_multibranch.contracts.gate import ResultUnverified
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
@@ -143,17 +144,19 @@ _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]+")
 
 
 class SessionNotMeasurable(ValueError):
-    """The session froze no base launch, or the application's tool cache holds no staging this interpreter can identify."""
+    """The session froze no base launch, froze server pins that cannot be read, or the application's tool cache holds no
+    staging this interpreter can identify."""
 
 
 def session_facts(session: Path) -> SessionFacts:
-    """What every test of the session at ``session`` carries: its frozen base launch, and the normalised manifest of the
-    inference_suite staging the application's tool cache holds. A v2 sheet needs both, so a session missing either is
-    refused before any test.
+    """What every test of the session at ``session`` carries: its frozen base launch, the server pins frozen beside it,
+    and the normalised manifest of the inference_suite staging the application's tool cache holds. A v2 sheet needs the
+    base and the staging, so a session missing either is refused before any test.
 
     Raises:
-        SessionNotMeasurable: The session froze no base, or the tool cache holds no staging this interpreter can
-            identify: none, one that is not what its lock pins, or this interpreter's lm-eval is off the pin.
+        SessionNotMeasurable: The session froze no base, its server pins cannot be read, or the tool cache holds no
+            staging this interpreter can identify: none, one that is not what its lock pins, or this interpreter's
+            lm-eval is off the pin.
         BaseLaunchMismatch: The session's ``base_launch.json`` is not the base it recorded, or its client is off the
             InferenceX pin.
     """
@@ -165,7 +168,11 @@ def session_facts(session: Path) -> SessionFacts:
         staging = normalised_manifest(tool_cache)
     except StagingError as exc:
         raise SessionNotMeasurable(f"the inference_suite staging in {tool_cache} cannot be identified: {exc}") from exc
-    return SessionFacts(staging=staging, base_launch=frozen.launch)
+    try:
+        pins = read_server_pins(session)
+    except (OSError, ValueError) as exc:
+        raise SessionNotMeasurable(f"the server pins the session {session} froze cannot be read: {exc}") from exc
+    return SessionFacts(staging=staging, base_launch=frozen.launch, server_pins=pins)
 
 
 class _Span(NamedTuple):
