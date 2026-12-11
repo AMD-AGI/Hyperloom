@@ -1649,6 +1649,10 @@ the mode the cards are in (hosted: `multibranch.compute_partition_mode`):
   its Experiences and learnings carry `compute_partition_mode` and
   `partitions`.
 
+`hyperloom enablement` measures through the same runners: on partitioned cards
+its tests fail with the same `preflight_mismatch` until it is given
+`--compute-partition-mode`, which it takes as `run` does.
+
 Sessions on whole cards need no option. For them one thing changes in what
 they recall from the Experience KB: an Experience or a learning recorded on
 partitioned cards is marked `compute_partition_mode differ`, the Experience as
@@ -1672,6 +1676,8 @@ and the session keeps the permission, so a resume needs no option.
   cards than it holds (`--tp` below its card count).
 * In a hosted run every such test fails with `preflight_mismatch` (`node power
   management is enabled and GPU(s) 4, 5, 6, 7 are outside the test`).
+* The tests of `hyperloom enablement` fail the same way until it is given
+  `--allow-shared-npm-node`, which it takes as `run` does.
 
 A node with Node Power Management disabled, or one `amd-smi` reports no state
 for, is not checked, and neither is a test that holds every card of its node.

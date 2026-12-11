@@ -32,7 +32,8 @@ it.
   `--compute-partition-mode`, `--node-power-management`,
   `--node-power-limit-w` and `--allow-shared-npm-node`, with the names and
   values `hyperloom optimize` takes; a hosted run takes them as the
-  `multibranch` fields of those names. Each is an assertion, and a session
+  `multibranch` fields of those names, and `hyperloom enablement` takes the
+  same options for its tests. Each is an assertion, and a session
   sets no card. Before a test measures, its runner reads the cards the test
   holds and their node with `amd-smi`, finding the cards of its
   visible-device mask through `amd-smi list`, and a declared value that

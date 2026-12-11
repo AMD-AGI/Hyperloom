@@ -162,9 +162,12 @@ def _add_run_options(run: argparse.ArgumentParser) -> None:
 
 
 def _add_enablement_options(enablement: argparse.ArgumentParser) -> None:
-    """The workload and base launch as ``run`` takes them, how long the repair may take and where it is left."""
+    """The workload and base launch as ``run`` takes them, the GPU settings the cards are declared to run at, how long
+    the repair may take and where it is left."""
 
     _add_workload_options(enablement)
+    cli_power_options.add_gpu_settings_options(enablement)
+    cli_power_options.add_node_power_options(enablement)
     _add_max_hours_option(enablement, "the baseline and every round included")
     enablement.add_argument(
         "--out",
@@ -961,18 +964,21 @@ def _asked_workload(
 
 
 def enablement_settings(args: argparse.Namespace) -> EnablementSettings:
-    """The settings of ``enablement``, its workload as :func:`settings_from` makes ``run``'s; raises ValueError naming
-    the invalid options, a workload that launches no server and a TP this machine's cards do not fit among them."""
+    """The settings of ``enablement``, its workload as :func:`settings_from` makes ``run``'s, the GPU settings it
+    declares included, so that its tests' runners hold their cards to them; raises ValueError naming the invalid
+    options, a workload that launches no server and a TP this machine's cards do not fit among them."""
 
     asked = _asked_workload(args, THIS_MACHINE, _enablement_errors)
     _tests_fitting(args, machine_parallel_tests)
-    return EnablementSettings(asked.workload, args.max_hours, args.out, asked.reference_script, asked.inferencex_commit)
+    workload = replace(asked.workload, declared=cli_power_options.declared_hardware(args))
+    return EnablementSettings(workload, args.max_hours, args.out, asked.reference_script, asked.inferencex_commit)
 
 
 def _enablement_errors(args: argparse.Namespace) -> list[str]:
     serves = WorkloadKind(args.workload) is not WorkloadKind.SCRIPTABLE
     refused = [] if serves else ["a scriptable workload launches no server, so there is no launch to enable"]
-    return [*refused, *_max_hours_errors(args.max_hours), *_boot_budget_errors(args.boot_budget_sec)]
+    limits = [*_max_hours_errors(args.max_hours), *_boot_budget_errors(args.boot_budget_sec)]
+    return [*refused, *limits, *cli_power_options.declared_errors(args)]
 
 
 def _run_errors(args: argparse.Namespace) -> list[str]:

@@ -487,11 +487,12 @@ has no GPU: the round's test is what tries its change.
   the same container would have its packages replaced under it.
 - **Options:** the workload and base launch options of `run` (`--model`, `--framework`, `--gpu-type`, `--workload`,
   `--tp`, `--ep`, `--conc`, `--isl`, `--osl`, the `--agentx-*` options, `--precision`, `--boot-budget-sec`,
-  `--kernel-optimizer`, `--reference-script`, `--inferencex-commit`), with the same defaults; `--max-hours` (default
-  2, 0 for none); `--out DIR` (default a new `enablement-<UTC>` directory under the workspace's directory of the
-  model); `-v` and `--launch-info-file`. It takes no other option of `run`, and a scriptable workload, which launches
-  no server, is a usage error. The specialist runs the agent backend and model the environment names, as a session's
-  specialists do.
+  `--kernel-optimizer`, `--reference-script`, `--inferencex-commit`), with the same defaults; the options that
+  declare what the cards and their node run at (see [Declared GPU settings](#declared-gpu-settings)); `--max-hours`
+  (default 2, 0 for none); `--out DIR` (default a new `enablement-<UTC>` directory under the workspace's directory of
+  the model); `-v` and `--launch-info-file`. It takes no other option of `run`, and a scriptable workload, which
+  launches no server, is a usage error. The specialist runs the agent backend and model the environment names, as a
+  session's specialists do.
 - **What it leaves:** `DIR/handover/` is the contract; the rest of `DIR` is the run's working files (the tests'
   output, the specialists' sessions, the boot observations, `enablement.log`) and may change.
 
@@ -575,6 +576,10 @@ A level, a state or a mode is taken in any case. A value the table does not allo
   anything in theirs: where a card differs the command exits 1, naming what differs, since every test would fail on
   the same cards. With `--measurement hosted` the session starts where it has no cards to read, so only its tests
   are held to the declaration.
+- **`hyperloom enablement`** takes the same options, and its tests' runners hold their cards to the declaration as
+  a session's do: on partitioned cards it needs `--compute-partition-mode`, and on part of a node with Node Power
+  Management enabled `--allow-shared-npm-node`. It checks nothing when the command starts, so cards that differ
+  fail its first test with `preflight_mismatch` and the run ends `measurement_failed`.
 - **Compute partitions:** cards divided into partitions (DPX, QPX or CPX) are refused, by the same two checks,
   unless `--compute-partition-mode` declares their mode: a partition does not measure what a whole card does, and a
   session files its results under the mode it declares. A session that declares no mode runs as before on whole
