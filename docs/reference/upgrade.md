@@ -271,7 +271,7 @@ of these modules fails with `ModuleNotFoundError`.
   lands in the same Repeat Group.
 * `workload_signature` moved from
   `hyperloom.inference_optimizer.breakdown.session_facts` to
-  `hyperloom.common.workload_signature`.
+  `hyperloom_multibranch.blackboard.knowledge.breakdown`.
 * The wheel no longer ships the breakdown skill
   (`hyperloom/inference_optimizer/breakdown/SKILL.md`) and its JSON contracts,
   or the host-side evidence probe
