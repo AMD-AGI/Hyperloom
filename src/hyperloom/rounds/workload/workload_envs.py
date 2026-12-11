@@ -405,8 +405,10 @@ def _shape_request_window(bench: dict[str, Any], profile_osl: int) -> _RequestWi
     #   max_iters    = HYPERLOOM_PROFILE_MAX_STEPS_CAP (default 128)
     #   steady_floor = ceil(OSL * (1 + R) / (2 * CONC)), must be <= max_iters
     #   delay_iters  = OSL * (R + 1) * 3 - max_iters / 2 iterations
-    is_profile = str(envs.get("PROFILE", "")).strip() == "1" or (
-        bench.get("profiler", {}).get("torch_profiler", {}).get("enabled") is True
+    is_profile = (
+        str(envs.get("PROFILE", "")).strip() == "1"
+        or bench.get("profiler", {}).get("torch_profiler", {}).get("enabled") is True
+        or bench.get("profiler", {}).get("rocprofv3", {}).get("enabled") is True
     )
     # Scriptable image frameworks (xDiT diffusion) have no LLM decode steady-state
     # window, so the OSL/steady-floor math below is a serving concept they never consume.
@@ -416,7 +418,7 @@ def _shape_request_window(bench: dict[str, Any], profile_osl: int) -> _RequestWi
     profile_num_prompts: int | None = None
     vllm_flags: list[tuple[str, str]] = []
     vllm_cap = 0
-    if is_profile and serves_requests:
+    if is_profile and serves_requests and framework_registry.torch_profiled(bench.get("framework")):
         from ..profile_setup import prepare_profile
 
         outcome = prepare_profile(bench, envs, profile_osl=profile_osl)
