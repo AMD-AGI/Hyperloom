@@ -17,6 +17,16 @@ dependencies = []
 Homepage = "https://github.com/AMD-AGI/Hyperloom"
 Source = "https://github.com/AMD-AGI/Hyperloom"
 
+# The six commands of Hyperloom 1.x. `hyperloom` is 2.0's own; the other five have no code in this tree and answer
+# with one line that says so (hyperloom/frontdoor/not_carried.py).
+[project.scripts]
+hyperloom = "hyperloom.cli:main"
+hyperloom-multibranch = "hyperloom.frontdoor.not_carried:multibranch"
+kernelforge = "hyperloom.frontdoor.not_carried:kernelforge"
+hyperloom-kb = "hyperloom.frontdoor.not_carried:kb"
+hyperloom-kb-serve = "hyperloom.frontdoor.not_carried:kb_serve"
+hyperloom-kb-collect = "hyperloom.frontdoor.not_carried:kb_collect"
+
 [project.optional-dependencies]
 dev = ["pytest>=8"]
 

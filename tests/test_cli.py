@@ -1,0 +1,102 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""The command surface: the six console scripts, the command table, and the answer of a command 2.0 does not have."""
+
+from __future__ import annotations
+
+import importlib
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from hyperloom import cli
+from hyperloom.frontdoor import not_carried
+
+ROOT = Path(__file__).resolve().parent.parent
+ONE_X_SCRIPTS = (
+    "hyperloom",
+    "hyperloom-multibranch",
+    "kernelforge",
+    "hyperloom-kb",
+    "hyperloom-kb-serve",
+    "hyperloom-kb-collect",
+)
+
+
+def _scripts() -> dict[str, str]:
+    return tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["scripts"]
+
+
+def test_the_six_console_scripts_of_1x_are_declared_and_each_names_a_function():
+    scripts = _scripts()
+    assert tuple(scripts) == ONE_X_SCRIPTS
+    for target in scripts.values():
+        module, _, name = target.partition(":")
+        assert callable(getattr(importlib.import_module(module), name))
+
+
+@pytest.mark.parametrize("script", [name for name in ONE_X_SCRIPTS if name != "hyperloom"])
+def test_a_script_with_no_code_in_the_tree_answers_in_one_line_and_exits_2(script, capsys):
+    module, _, name = _scripts()[script].partition(":")
+    assert getattr(importlib.import_module(module), name)(["anything", "--at-all"]) == 2
+    out = capsys.readouterr()
+    assert out.out == ""
+    assert out.err.count("\n") == 1
+    assert f"`{script}`" in out.err and not_carried.ONE_X in out.err
+
+
+def test_help_lists_the_commands_and_exits_0(capsys):
+    assert cli.main(["--help"]) == 0
+    out = capsys.readouterr().out
+    for command in ("optimize", "check", "setup", "session"):
+        assert f"\n  {command}" in out
+
+
+def test_no_command_and_an_unknown_command_print_the_usage_and_exit_2(capsys):
+    for argv in ([], ["multi-node"], ["no-such-command"]):
+        assert cli.main(argv) == 2
+        out = capsys.readouterr()
+        assert out.out == "" and out.err.startswith("usage: hyperloom <command>")
+
+
+@pytest.mark.parametrize("command", ["recover", "run", "final-only", "review", "conc-sweep", "quantize", "hosted"])
+def test_a_command_2_0_leaves_out_says_so_and_exits_2(command, capsys):
+    assert cli.main([command, "--session-dir", "/x"]) == 2
+    err = capsys.readouterr().err
+    assert err == not_carried.line(f"hyperloom {command}") + "\n"
+    assert "yet" not in err
+
+
+@pytest.mark.parametrize("argv", [["check"], ["setup", "--yes"], ["session", "breakdown", "/x"]])
+def test_a_command_2_0_will_carry_says_not_yet_and_exits_2(argv, capsys):
+    assert cli.main(argv) == 2
+    err = capsys.readouterr().err
+    assert " yet;" in err and not_carried.ONE_X in err
+
+
+@pytest.mark.parametrize("command", ["events", "state"])
+def test_the_session_commands_that_read_1x_s_database_are_left_out(command, capsys):
+    assert cli.main(["session", command]) == 2
+    assert capsys.readouterr().err == not_carried.line(f"hyperloom session {command}") + "\n"
+
+
+def test_session_without_a_command_is_the_usage(capsys):
+    assert cli.main(["session"]) == 2
+    assert capsys.readouterr().err.startswith("usage:")
+
+
+def test_the_version_is_2(capsys):
+    assert cli.main(["--version"]) == 0
+    assert capsys.readouterr().out.startswith("hyperloom 2.")
+
+
+def test_python_m_hyperloom_is_the_command():
+    done = subprocess.run(
+        [sys.executable, "-m", "hyperloom", "quantize"], cwd=ROOT, capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 2
+    assert done.stderr.strip() == not_carried.line("hyperloom quantize")

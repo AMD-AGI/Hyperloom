@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""The front door: Hyperloom's commands, in front of the engine.
+
+``hyperloom optimize`` takes the command line Hyperloom 1.x took, turns it into the engine's config, starts the
+engine as a child process on that config, and leaves a session directory a 1.x launcher can read. Nothing of the
+engine is imported: it is found as a checkout and run as ``python -m arbor launch``.
+
+The modules, in the order a run goes through them:
+
+- ``flags``: the command line, each 1.x flag in its class (mapped, recorded, accepted, refused);
+- ``launch``: the base launch, which is what the server is started with;
+- ``tree``: the served framework's tree, which the engine changes and commits in;
+- ``session``: the session directory and its manifest;
+- ``config``: the engine's config;
+- ``launch_info``: the line a launcher reads to find the process and its session;
+- ``engine``: where the engine is, how it is started, and what its exit means;
+- ``optimize``: the command, which is the modules above in order;
+- ``not_carried``: the answer of a command 2.0 does not have.
+"""
+
+from __future__ import annotations
+
+
+class Refused(Exception):
+    """The command line asks for something this run cannot do. Each line says what, and the command exits 2."""
+
+    def __init__(self, *lines: str) -> None:
+        super().__init__("\n".join(lines))
+        self.lines = list(lines)
+
+
+__all__ = ["Refused"]

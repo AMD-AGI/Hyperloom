@@ -1,0 +1,84 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""The ``hyperloom <command>`` entry point: a table of commands, each a module's ``main(argv)``.
+
+The table has the commands of Hyperloom 1.x. A command 2.0 has runs its module; one 2.0 will carry and has not
+built, and one it leaves out, answer with one line and exit code 2 (``hyperloom.frontdoor.not_carried``).
+"""
+
+from __future__ import annotations
+
+import importlib
+import sys
+
+from hyperloom import __version__
+from hyperloom.frontdoor import not_carried
+
+# command -> (module whose ``main(argv)`` runs it, one-line help)
+_COMMANDS: dict[str, tuple[str, str]] = {
+    "optimize": ("hyperloom.frontdoor.optimize", "Run an optimization campaign on the engine"),
+}
+
+# Carried from 1.x, and not built in this tree yet: command -> one-line help.
+_LATER: dict[str, str] = {
+    "check": "Check host readiness for a model before optimizing",
+    "setup": "Install and configure Hyperloom on this host",
+}
+
+# Commands of 1.x that 2.0 leaves out.
+_NOT_CARRIED: tuple[str, ...] = ("recover", "run", "final-only", "review", "conc-sweep", "quantize", "hosted")
+
+# ``hyperloom session <command>``: the same three cases.
+_SESSION_LATER: dict[str, str] = {"breakdown": "Write session_breakdown.json for a session"}
+_SESSION_NOT_CARRIED: tuple[str, ...] = ("events", "state")
+
+
+def _usage() -> str:
+    lines = ["usage: hyperloom <command> [args...]", "", "commands:"]
+    lines += [f"  {name:<12}{help_}" for name, (_, help_) in _COMMANDS.items()]
+    lines += [f"  {name:<12}{help_} (not in 2.0 yet)" for name, help_ in _LATER.items()]
+    lines.append(f"  {'session':<12}Inspect a session: {', '.join(_SESSION_LATER)} (not in 2.0 yet)")
+    lines += ["", "Run 'hyperloom <command> --help' for the options of a command."]
+    lines += ["", f"Commands of Hyperloom 1.x that 2.0 does not have: {', '.join(_NOT_CARRIED)}."]
+    return "\n".join(lines)
+
+
+def _session(rest: list[str]) -> int:
+    if rest and rest[0] in ("-h", "--help"):
+        print(_usage())
+        return 0
+    if rest and rest[0] in _SESSION_LATER:
+        return not_carried.answer(f"hyperloom session {rest[0]}", yet=True)
+    if rest and rest[0] in _SESSION_NOT_CARRIED:
+        return not_carried.answer(f"hyperloom session {rest[0]}")
+    print(_usage(), file=sys.stderr)
+    return 2
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] in ("-h", "--help"):
+        print(_usage())
+        return 0
+    if args and args[0] == "--version":
+        print(f"hyperloom {__version__}")
+        return 0
+    if not args:
+        print(_usage(), file=sys.stderr)
+        return 2
+    command, rest = args[0], args[1:]
+    if command in _COMMANDS:
+        return importlib.import_module(_COMMANDS[command][0]).main(rest)
+    if command == "session":
+        return _session(rest)
+    if command in _LATER:
+        return not_carried.answer(f"hyperloom {command}", yet=True)
+    if command in _NOT_CARRIED:
+        return not_carried.answer(f"hyperloom {command}")
+    print(_usage(), file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
