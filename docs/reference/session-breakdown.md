@@ -996,12 +996,8 @@ The following example shows a complete `session_breakdown.json` for a finished G
 
 * **Live, in-session**: The Coordinator emits the `session_breakdown`
   action.
-* **Offline and historical**:
-  ```python
-  from hyperloom.inference_optimizer.breakdown import write_breakdown_json
-
-  write_breakdown_json("/path/to/session")
-  ```
+* **Offline and historical**: `write_breakdown_json("/path/to/session")`,
+  exported by the builder's package below.
 
 Both paths share the same builder
 (`hyperloom.inference_optimizer.breakdown.build`), so the output is identical
