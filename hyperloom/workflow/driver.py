@@ -31,7 +31,15 @@ EXIT_PASSES = 5
 
 
 def changed(flow: Flow) -> str | None:
-    """The first started block that the spec no longer describes as it was planned; ``None`` when all still do."""
+    """Why the spec no longer describes the run that began: a run of the planner's fixed steps given blocks, or
+    the other way round; else the first started block that is not as it was planned. ``None`` when all still
+    is."""
+    if steps.pinned(flow, 0).is_file():
+        was_fixed = bool(steps.read(steps.pinned(flow, 0)).get("fixed"))
+        if was_fixed and not flow.fixed:
+            return "this run was made by the fixed steps, and the spec has blocks of its own now"
+        if flow.fixed and not was_fixed:
+            return "this run was made by a spec with blocks of its own, and the spec has none now"
     k = 0
     while steps.pinned(flow, k).is_file():
         if k >= len(flow.blocks):
@@ -56,11 +64,12 @@ def one_pass(flow: Flow, k: int, state: dict, handles: dict, spawn_fn=None) -> b
     job; a job an earlier driver started is looked at through its files. Whether every job of the block has
     ended."""
     spec, p = flow.spec, flow.planner
-    doc = steps.read(steps.plan_file(flow, k))
+    doc = steps.plan_of(flow, k)
+    fresh: set[str] = set()  # started in this pass: a job is looked at from the pass after its start on
     for planned in doc["jobs"]:  # what ended, what failed to launch, what ran past its bound
         jid, out = planned["id"], steps.done_file(flow, planned["id"])
         started = p.job_dir(spec, planned) / "started.json"
-        if out.is_file() or not started.is_file():
+        if out.is_file() or not started.is_file() or jid in fresh:
             continue
         job, before = dict(planned), dict(state)
         steps.ready(flow, doc, job, before)  # the node of the job it closes, a merge's candidate tree
@@ -74,8 +83,11 @@ def one_pass(flow: Flow, k: int, state: dict, handles: dict, spawn_fn=None) -> b
             continue
         chained = steps.finish(flow, doc, job, before, rec, got, out, spawn_fn)
         handles.pop(jid, None)
-        if chained is not None:  # the job that closes it was started on its node: looked at from the next pass on
+        if chained is not None:  # the job that closes it was started on its node
             handles[chained[0]] = chained[1]
+            fresh.add(chained[0])
+    steps.repin(flow, k)  # a pending job whose node left the spec, or is out, would wait for it forever
+    doc = steps.plan_of(flow, k)
     for planned in sorted(doc["jobs"], key=lambda j: not j.get("of")):  # what can start
         jid, out = planned["id"], steps.done_file(flow, planned["id"])
         jdir = p.job_dir(spec, planned)
@@ -102,13 +114,14 @@ def run(flow: Flow, poll: float = 30.0, spawn_fn=None, max_loops: int | None = N
     3: it waits for a go-ahead. 4: another driver holds the workdir. 5: ``max_loops`` passes were made, and jobs
     still run. 6: no node is left for the jobs that wait. ``spawn_fn(spec, node, command)`` starts a job and gives
     a handle with ``poll()``; the default runs the spec's launch line here."""
-    w = flow.workdir
-    w.mkdir(parents=True, exist_ok=True)
-    with open(w / "driver.lock", "a") as lock:  # the kernel drops it when this process ends, however it ends
+    flow.workdir.mkdir(parents=True, exist_ok=True)
+    held = steps.lock_file(flow)
+    held.parent.mkdir(parents=True, exist_ok=True)
+    with open(held, "a") as lock:  # the kernel drops it when this process ends, however it ends
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            print(f"another driver holds {w}", file=sys.stderr)
+            print(f"another driver holds {flow.workdir} (the lock is {held})", file=sys.stderr)
             return EXIT_HELD
         why = changed(flow)
         if why:

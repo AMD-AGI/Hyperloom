@@ -14,7 +14,7 @@
 # planner: a module name, or the path of a .py file.
 set -u
 flow() {
-  local here root spec w py width poll rc
+  local here root spec w py width poll rc lock
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   root="$(cd "$here/../../.." && pwd)"               # the tree: the steps are run as `python -m hyperloom.workflow.steps`
   py="${PYTHON:-python3}"
@@ -37,8 +37,10 @@ flow() {
       # One driver a workdir, and the same lock as the built-in driver takes. Snakemake inherits it and its steps
       # do not, so the kernel drops it when the driver dies, and a resume needs no cleanup. Snakemake's own lock
       # does not go away with it, hence the --unlock, safe behind this one.
-      exec 9>> "$w/driver.lock"
-      flock -n 9 || { echo "another driver holds $w" >&2; return 4; }
+      lock="$("$py" -m hyperloom.workflow.steps --spec "$spec" lock)" || return 2
+      mkdir -p "$(dirname "$lock")"
+      exec 9>> "$lock"
+      flock -n 9 || { echo "another driver holds $w (the lock is $lock)" >&2; return 4; }
       width="$("$py" -c 'import sys; from hyperloom.workflow import steps; print(max(1, len(steps.load(sys.argv[1]).spec.get("nodes") or ())))' "$spec")" || return 2
       # A new run of a driver gives every node its launches again (a node is out after failed launches in a row).
       "$py" -m hyperloom.workflow.steps --spec "$spec" resumed || return 2

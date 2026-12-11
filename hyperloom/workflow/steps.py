@@ -45,6 +45,7 @@ import contextlib
 import fcntl
 import json
 import os
+import secrets
 import signal
 import subprocess
 import sys
@@ -129,10 +130,19 @@ def flow_of(module: ModuleType, spec: dict, path="the spec") -> Flow:
         raise SystemExit(f"{path}: the runner needs a spec whose planner gives it blocks and a workdir (a `flow:`)")
     flow = Flow(planner=module, spec=spec)
     if flow.fixed and callable(getattr(module, "check_steps", None)) and state_before(flow, 0).is_file():
+        k, state = latest_state(flow)
+        if not state.get("jobs") and pinned(flow, k).is_file():
+            state["jobs"] = read(pinned(flow, k))["jobs"]  # a run whose first step is planned has begun
+        state["log"] = [*(state.get("log") or []), *events(flow, k)]
+        had = len(state["log"])
         try:
-            module.check_steps(spec, latest_state(flow)[1])
+            module.check_steps(spec, state)
         except ValueError as exc:
             raise SystemExit(f"{path}: {exc}") from exc
+        new = state["log"][had:]
+        if new:  # what the planner said about the run's list of steps is kept for the state's log, once
+            with locked(flow.workdir / "nodes" / "pool.lock"):
+                write(events_file(flow, k), {"lines": [*events(flow, k), *new]})
     return flow
 
 
@@ -141,9 +151,11 @@ def read(path) -> dict:
 
 
 def write(path, doc: dict) -> None:
+    """Write a record whole or not at all: a temporary file of its own (two writers never share one), then a
+    rename."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}-{secrets.token_hex(3)}.tmp")
     tmp.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
     os.replace(tmp, path)
 
@@ -195,6 +207,14 @@ def pinned(flow: Flow, k: int) -> Path:
 
 def done_file(flow: Flow, jid: str) -> Path:
     return flow.workdir / "done" / f"{jid}.json"
+
+
+def lock_file(flow: Flow) -> Path:
+    """The lock the one driver of a run holds. A planner that keeps a state file of its own names it in the spec
+    (``_state``): the lock is beside that file, so a driver of the planner's own and one of these never run the
+    same state together. Else it is in the workdir."""
+    state = flow.spec.get("_state")
+    return Path(f"{state}.lock") if state else flow.workdir / "driver.lock"
 
 
 def gate_file(flow: Flow, rnd: int) -> Path:
@@ -384,13 +404,81 @@ def stranded(flow: Flow, k: int) -> str | None:
     )
 
 
+def plan_of(flow: Flow, k: int) -> dict:
+    """Block ``k``'s pinned plan, with each job on the node it is pinned to now: its plan's, a node it was pinned
+    to again since (``repin``), or, for a job that closes another, the node that job ran on."""
+    doc = read(pinned(flow, k))
+    f = flow.workdir / f"blocks/{k}/pins.json"
+    again = read(f) if f.is_file() else {}
+    jobs = []
+    for j in doc["jobs"]:
+        if j["id"] in again:
+            j = {**j, "node": again[j["id"]]}
+        elif j.get("of") and not j.get("node") and done_file(flow, j["of"]).is_file():
+            j = {**j, "node": read(done_file(flow, j["of"])).get("ran_on")}
+        jobs.append(j)
+    return {**doc, "jobs": jobs}
+
+
+def repins(nodes: list[str], fails: dict, jobs: list[dict], pending) -> list[tuple[dict, str, str | None, str]]:
+    """The pending jobs pinned to a node they cannot use: one that left the spec's nodes (a run carried on with
+    another spec), or one that is out. Each would wait for it forever. A job goes to a usable node that its
+    repeats (the jobs of its point and recipe) are not pinned to, else to any node; a job that closes another is
+    not moved, since what it works on is on that node. For each: the job, its old node, its new one (``None``:
+    any node; for a closing job: none), and why. ``jobs`` are changed in place, so that each job sees where the
+    ones before it went."""
+    usable = [n for n in nodes if fails.get(n, 0) < LAUNCH_TRIES]
+    moves = []
+    for j in jobs:
+        if not pending(j) or j.get("node") is None or j["node"] in usable or not usable:
+            continue
+        same = (j.get("point"), j.get("recipe"))
+        taken = {x.get("node") for x in jobs if x is not j and (x.get("point"), x.get("recipe")) == same}
+        why = "is not in nodes" if j["node"] not in nodes else f"failed {LAUNCH_TRIES} launches"
+        if j.get("of"):
+            moves.append((j, j["node"], None, why))
+            continue
+        new = next((n for n in usable if n not in taken), None)
+        moves.append((j, j["node"], new, why))
+        j["node"] = new
+    return moves
+
+
+def repin(flow: Flow, k: int) -> None:
+    """Pin block ``k``'s pending jobs again where their node cannot be used (``repins``); the log says so. A job
+    that closes another fails instead, without a launch."""
+    spec, p = flow.spec, flow.planner
+    doc = plan_of(flow, k)
+
+    def pending(j: dict) -> bool:
+        return not done_file(flow, j["id"]).is_file() and not (p.job_dir(spec, j) / "started.json").is_file()
+
+    moves = repins(list(spec["nodes"]), failures(flow), doc["jobs"], pending)
+    if not moves:
+        return
+    f = flow.workdir / f"blocks/{k}/pins.json"
+    again = read(f) if f.is_file() else {}
+    for j, old, new, why in moves:
+        if j.get("of"):
+            kind = next((x["kind"] for x in doc["jobs"] if x["id"] == j["of"]), "job")
+            result = {"rc": 1, "why": f"its {kind}'s node {old} {why}"}
+            write(done_file(flow, j["id"]), {**j, "state": flow.constant("FAILED"), "ended": now(), "result": result})
+            for n in spec["nodes"]:  # a claim it still holds, from a launch that failed there
+                release(flow, n, str(p.job_dir(spec, j)))
+            continue
+        again[j["id"]] = new
+        event(flow, k, f"{j['id']}: its node {old} {why}; pinned to {new or 'any node'} now")
+    write(f, again)
+
+
 def claim(flow: Flow, job: dict, poll: float, plan: dict) -> str:
     """A free node for the job (its own when the plan or the job it closes fixed one), held by a file until the
     job has ended. A claim names its job by the job's folder.
 
-    A claim whose job has ended is taken over: its step died before the release. A job that another job closes is
-    the exception: its node is not free when its ``rc`` is there, since its step hands the node to the closing job
-    (``chain``). Its claim is taken over only when its step has finished (its ``done`` file is there)."""
+    A node is free again when its job's step has finished, not when the job's ``rc`` is there: the step that
+    finds the ``rc`` books the job and then gives the node on, to the job that closes it (``chain``) or back to the
+    pool. A claim whose job is booked (its ``done`` file is there) is taken over: its step died before the
+    release."""
     while True:
         node = try_claim(flow, job, plan)
         if node is not None:
@@ -410,10 +498,7 @@ def try_claim(flow: Flow, job: dict, plan: dict) -> str | None:
     failed_on = tries(flow, job).get("failed_on") or []
 
     def ended(who: str) -> bool:
-        name = Path(who).name
-        if any(j.get("of") == name for j in plan["jobs"]):
-            return done_file(flow, name).is_file()
-        return (Path(who) / "rc").is_file()
+        return done_file(flow, Path(who).name).is_file()
 
     with locked(pool / "pool.lock"):
         fails = failures(flow)
@@ -543,6 +628,7 @@ def plan(flow: Flow, k: int, out) -> int:
             "block": b["id"],
             "kind": b["block"],
             "hash": digest,
+            "fixed": flow.fixed,
             "planned": now(),
             "jobs": jobs,
             "log": state["log"][had:],
@@ -686,7 +772,10 @@ def job(flow: Flow, jid: str, out, poll: float = 30.0, spawn_fn=None) -> int:
     built-in driver starts and looks at every job of a block itself (``driver.py``)."""
     spec, p = flow.spec, flow.planner
     k = block_of(jid)
-    doc = read(pinned(flow, k))
+    repin(flow, k)
+    if done_file(flow, jid).is_file() and Path(out).resolve() == done_file(flow, jid).resolve():
+        return 0  # a job that closes another, whose node cannot be used any more: booked failed without a launch
+    doc = plan_of(flow, k)
     job = dict(next(j for j in doc["jobs"] if j["id"] == jid))
     jdir = p.job_dir(spec, job)
     jdir.mkdir(parents=True, exist_ok=True)
@@ -738,6 +827,8 @@ def book(flow: Flow, k: int, out) -> int:
         return 0
     state["log"] += doc["log"] + [f"{doc['planned']} {b['id']}: {len(doc['jobs'])} job(s)"] + events(flow, k)
     state["launch_failures"] = failures(flow)
+    if not flow.fixed:  # what each block was when the run reached it
+        state["flow"] = [{"id": x["id"], "hash": p.block_hash(x)} for x in flow.blocks]
     for planned in doc["jobs"]:
         done = read(done_file(flow, planned["id"]))
         got = done.pop("result")
@@ -784,10 +875,12 @@ def live_state(flow: Flow) -> dict:
     if state.get("ended_early") or k >= len(flow.blocks):
         return state
     state["launch_failures"] = failures(flow)
+    if not flow.fixed:
+        state["flow"] = [{"id": x["id"], "hash": p.block_hash(x)} for x in flow.blocks]
     if not pinned(flow, k).is_file():
         state["log"] += events(flow, k)
         return state
-    doc = read(pinned(flow, k))
+    doc = plan_of(flow, k)
     state["log"] += doc["log"] + [f"{doc['planned']} {flow.blocks[k]['id']}: {len(doc['jobs'])} job(s)"]
     state["log"] += events(flow, k)
     for planned in doc["jobs"]:
@@ -848,7 +941,7 @@ def main(argv=None) -> int:
     ap.add_argument("--spec", required=True)
     ap.add_argument("--planner", default=None, help=f"a module name or a .py path; else ${planners.ENV}")
     sub = ap.add_subparsers(dest="step", required=True)
-    for name in ("init", "gate", "plan", "job", "book", "status", "workdir", "resumed"):
+    for name in ("init", "gate", "plan", "job", "book", "status", "workdir", "resumed", "lock"):
         p = sub.add_parser(name)
         if name in ("init", "gate", "plan", "job", "book"):
             p.add_argument("--out", required=True)
@@ -865,6 +958,9 @@ def main(argv=None) -> int:
     flow = load(a.spec, a.planner)
     if a.step == "workdir":
         print(flow.workdir)
+        return 0
+    if a.step == "lock":
+        print(lock_file(flow))
         return 0
     if a.step == "resumed":  # a driver that runs a step a job says so when it starts
         resumed(flow, latest_state(flow)[0])

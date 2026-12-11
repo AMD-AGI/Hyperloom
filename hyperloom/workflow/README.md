@@ -75,7 +75,8 @@ Under the spec's workdir:
 | `blocks/<k>/events.json` | what happened to a block's jobs and nodes while it ran, for the state's log |
 | a job's folder, with `tries.json` and `launch-<n>.json` | how often its launch failed and where, and each failed launch's record |
 | `go/round<r>`, `gates/` | a round's go-ahead, and the record that it was seen |
-| `driver.lock` | held by the one driver of this workdir |
+| `blocks/<k>/pins.json` | the jobs pinned to another node since the plan |
+| `driver.lock` | held by the one driver of this run. A planner with a state file of its own names it (`_state`), and the lock is then beside that file |
 
 ## What the runner holds to
 
@@ -91,6 +92,10 @@ Under the spec's workdir:
 - **A job past its bound is sent SIGTERM, and never SIGKILL.** While its processes still run it keeps its node,
   and the log says so once; when they are gone it is booked failed. A job the runner ended itself teaches the
   planner nothing.
+- **A pending job pinned to a node it cannot use is pinned again:** to a node that its repeats are not on, when
+  its own left the spec or is out. A job that closes another is not moved: it fails.
+- **A run goes on only under the spec that began it:** a started block that was changed or removed is refused,
+  and so is a run of the planner's fixed steps given blocks, or the other way round.
 - **A round can wait for a person** (`go_ahead: true` in the spec).
 
 ## What the runner reads of a spec and a state
@@ -99,8 +104,8 @@ A planner defines both. The runner reads these keys, and no others.
 
 | Of | Keys |
 | --- | --- |
-| The spec | `_workdir`, `_flow` (each block's `id`, `block`, `round`), `nodes`, `launch`, `launch_by_node`, `measure.job_hours`, `until`, `name`; and its own two, `go_ahead` and `reattach` |
-| A job | `id` (it starts with `s<block number>-`), `kind`, `node`, `of` (the job it closes), `after: prepare` |
+| The spec | `_workdir`, `_flow` (each block's `id`, `block`, `round`), `_state` (the planner's own state file, when it keeps one), `nodes`, `launch`, `launch_by_node`, `measure.job_hours`, `until`, `name`; and its own two, `go_ahead` and `reattach` |
+| A job | `id` (it starts with `s<block number>-`), `kind`, `node`, `of` (the job it closes), `after: prepare`, `point` and `recipe` (two jobs with the same pair are repeats of one another) |
 | The state | `step`, `log`, `jobs`, `candidate`, `ended_early` |
 | A status | `beaten_or_on_par`, `of` |
 

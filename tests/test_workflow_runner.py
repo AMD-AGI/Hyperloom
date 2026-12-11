@@ -459,6 +459,62 @@ def test_a_spec_without_blocks_is_refused(tmp_path):
         steps.load(spec, bare)
 
 
+def test_a_pending_job_pinned_to_a_node_that_left_the_spec_is_pinned_again(tmp_path):
+    spec = _spec(tmp_path, [{"id": "a", "block": "work", "points": ["p1", "p2"], "node": "n9"}])
+    flow, started = _flow(spec), []
+    assert driver.run(flow, 0, _starter(started), max_loops=100) == 0
+    state = _state(spec)
+    assert [(j["node"], j["ran_on"], j["state"]) for j in state["jobs"]] == [("n0", "n0", "ended")] * 2
+    assert sum("its node n9 is not in nodes; pinned to n0 now" in x for x in state["log"]) == 2
+    moved = steps.repins(["n0", "n1"], {"n1": steps.LAUNCH_TRIES}, [
+        {"id": "a", "point": "p", "recipe": "r", "node": "n0"},
+        {"id": "b", "point": "p", "recipe": "r", "node": "n1"},  # its node is out, and its repeat is on n0
+        {"id": "c", "point": "q", "recipe": "r", "node": "n1"},
+    ], lambda j: True)
+    assert [(j["id"], old, new, why) for j, old, new, why in moved] == [
+        ("b", "n1", None, "failed 3 launches"), ("c", "n1", "n0", "failed 3 launches")]
+
+
+def test_a_closing_job_whose_node_left_the_spec_fails_without_a_launch(tmp_path):
+    """What a closing job works on is on the node its job ran on: it is not moved to another node."""
+    spec = _spec(tmp_path, [{"id": "a", "block": "work", "points": ["p1"], "close": True}])
+    flow, started = _flow(spec), []
+    steps.init(flow, steps.state_before(flow, 0))
+    steps.plan(flow, 0, steps.plan_file(flow, 0))
+    work, close = steps.read(steps.plan_file(flow, 0))["jobs"]
+    steps.write(steps.done_file(flow, work["id"]), {**work, "state": "ended", "ran_on": "n9", "result": {"rc": 0, "value": 1.0}})
+    assert driver.run(flow, 0, _starter(started), max_loops=50) == 0
+    by = {j["kind"]: j for j in _state(spec)["jobs"]}
+    assert by["close"]["state"] == "failed" and by["close"]["result"]["why"] == "its work's node n9 is not in nodes"
+    assert started == [] and not _claims(tmp_path)
+
+
+def test_the_driver_s_lock_is_beside_the_planner_s_state_file_when_it_has_one(tmp_path, capsys):
+    spec = _spec(tmp_path, WORK, state="run.json")
+    flow = _flow(spec)
+    assert steps.lock_file(flow) == tmp_path / "run.json.lock"
+    with open(tmp_path / "run.json.lock", "a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        assert _run(spec) == driver.EXIT_HELD
+    assert "another driver holds" in capsys.readouterr().err
+    assert _run(spec) == 0 and not (tmp_path / "runs" / "driver.lock").exists()
+
+
+def test_a_run_of_the_fixed_steps_is_not_carried_on_by_a_spec_with_blocks_nor_the_other_way(tmp_path, capsys):
+    (tmp_path / "fixed").mkdir()
+    (tmp_path / "blocks").mkdir()
+    fixed = _spec(tmp_path / "fixed", None, fixed={"ONE": ["p1"], "TWO": ["p1"]})
+    assert driver.run(_flow(fixed), 0, _starter([]), max_loops=100) == 0
+    _spec(tmp_path / "fixed", WORK)
+    assert _run(fixed) == steps.EXIT_CHANGED
+    assert "made by the fixed steps" in capsys.readouterr().err
+    blocks = _spec(tmp_path / "blocks", WORK)
+    assert driver.run(_flow(blocks), 0, _starter([]), max_loops=100) == 0
+    _spec(tmp_path / "blocks", None, fixed={"ONE": ["p1"]})
+    assert _run(blocks) == steps.EXIT_CHANGED
+    assert "the spec has none now" in capsys.readouterr().err
+
+
 @pytest.mark.skipif(shutil.which("snakemake") is None, reason="snakemake is not installed")
 def test_the_snakemake_rules_drive_the_same_steps_to_the_same_end(tmp_path):
     flow = [

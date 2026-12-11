@@ -23,6 +23,8 @@ def load_spec(path) -> dict:
     path = Path(path)
     spec = json.loads(path.read_text(encoding="utf-8"))
     spec["_workdir"] = str((path.parent / spec.get("workdir", "runs")).resolve())
+    if "state" in spec:  # a planner that keeps a state file of its own names it
+        spec["_state"] = str(path.parent / spec["state"])
     if "flow" not in spec:  # no blocks of its own: the fixed steps, ``steps`` and ``plan``
         return spec
     rnd, flow = 1, []
