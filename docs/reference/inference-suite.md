@@ -29,12 +29,19 @@ holds a launch for the session's model, board, workload, concurrency, TP and EP
 gives the base:
 
 1. the operator's `--reference-script`: a shell launch script, or a
-   `base_launch.json` frozen by an earlier session; a script's credential exports
-   (`HF_TOKEN`, `*_API_KEY`, ...) are recorded as their sha256 only, and a round
-   takes `HF_TOKEN` from its host, which must hold the value the script set, and
-   no other credential (a measured child inherits none but `HF_TOKEN`); a
-   script that passes a value to a launch flag named like a credential
-   (`--hf-token`, `--api-key`, ...) is refused, to be exported instead;
+   `base_launch.json` frozen by an earlier session; a script's exports are
+   recorded as written, whatever their names, so a secret belongs in the shell
+   or the workspace `.env`, never in the script. Three things are known
+   exactly and kept out: `HF_TOKEN` is recorded as its sha256 only, and a round
+   takes it from its host, which must hold the value the script set; one of
+   Hyperloom's own credentials (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, ...) and
+   a value that is recognisably a token (`hf_...`, `ghp_...`, `sk-...`,
+   `Bearer ...`) refuse the session when the base is resolved, naming the
+   export. A measured child inherits no variable named like a credential but
+   `HF_TOKEN`, so a knob with such a name (`FOO_TOKEN_LAYOUT`) reaches the
+   server only when the script exports it. A script that passes a value to a
+   launch flag named like a credential (`--hf-token`, `--api-key`, ...) is
+   refused;
 2. InferenceX's AMD single-node master entries;
 3. the framework's cookbook: the SGLang cookbook, the vLLM recipes site, or
    ATOM's catalog (fixed workloads only);
