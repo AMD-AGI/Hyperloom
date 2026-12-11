@@ -20,7 +20,8 @@ The modules, in the order a run goes through them:
 - ``engine``: where the engine is, how it is started, and what its exit means;
 - ``deliver``: the files a finished campaign leaves for Hyperloom 1.x's readers;
 - ``optimize``: the command, which is the modules above in order;
-- ``api``: one campaign as a call, for code that arranges campaigns;
+- ``reading``: one measured round of a session's tree with one of its launches, which changes nothing;
+- ``api``: one campaign as a call, and a reading as a call, for code that arranges campaigns;
 - ``not_carried``: the answer of a command 2.0 does not have.
 """
 

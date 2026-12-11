@@ -86,6 +86,7 @@ with the suite's pinned client, and writes a report.
 | `suite_round.yaml` | the config of one measured round, which every bench of the campaign runs |
 | `engine_config.json` | the config the engine runs on |
 | `engine/` | the engine's own session |
+| `readings/` | each reading made of the session, in a folder of its own |
 | `dossier/` | the campaign's dossier: what its agent learned of the model, the system and the code before it planned |
 | `optimizer_runs/` | the engine's output, one log for each start |
 | `session_breakdown.json` | the session, its task, its outcome and one timeline event for each iteration (`hyperloom.session_breakdown.v6.1`) |
@@ -128,6 +129,22 @@ run.breakdown()    # session_breakdown.json
 run.lessons()      # each iteration: the change, KEEP or REVERT or PROBE, the reason, the findings, the figure
 run.directions()   # the campaign's map at its end: each direction, its state, why it was closed
 ```
+
+A reading measures and changes nothing: one round of a session's tree, with one of its launches, on a server the
+round boots and stops itself. It is the bench that measures a campaign, so its figures compare with a campaign's.
+
+```python
+kept = api.reading(run.session_dir)                              # the kept launch, the tree as it stands
+start = api.reading(run.session_dir, launch="start", tree="first")   # what the campaign began with, on the first tree
+at_c8 = api.reading(run.session_dir, conc=8)                     # the kept launch at another point
+kept.measured, kept.output_throughput, kept.figures, kept.run_dir, kept.refused
+both = api.pair(run.session_dir)                                 # start then kept, one after the other
+both.base, both.candidate, both.gain_pct
+```
+
+`tree` may be any commit of the served tree: it is checked out for the reading and put back after. A reading needs
+the suite's tools staged, as a campaign's bench does, and the served tree on this machine. Its files are in
+`<session>/readings/`.
 
 The arguments are `hyperloom optimize`'s. A refused run is a result, never an exception or an exit. A resume is the
 same call with `--resume-from <session>`. The files inside a session are the front door's own and may change; the

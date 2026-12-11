@@ -1,0 +1,339 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""A reading: one measured round of a session's tree, with a launch, at an operating point.
+
+A campaign measures while it changes things. A reading measures and changes nothing: it boots a server from the
+session's base launch with one of the session's launches on top, sends one round of load, and stops the server. It
+is a round of ``inference_suite`` that owns its server, so it is the bench that measures a campaign, and its figures
+compare with a campaign's.
+
+What a reading is of:
+
+- **the launch**: ``kept``, the launch the campaign ended on, or ``start``, the one it began with;
+- **the tree**: as it stands, or a commit of the served tree (``first``, the tree before the campaign, or any commit
+  the campaign made), checked out for the reading and put back after;
+- **the point**: the campaign's concurrency and sequence lengths, or others given.
+
+A pair is two readings in one go: the start launch on the first tree, then the kept launch on the kept tree.
+
+Readings go into ``<session>/readings/``, each in a folder of its own with the round's config, the suite's run
+directory and ``bench.json``.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from hyperloom.frontdoor import Refused, bench, config, session
+from hyperloom.frontdoor import launch as launches
+
+KEPT, START = "kept", "start"
+FIRST = "first"
+READINGS_DIR = "readings"
+#: How long a reading's server may take to come up, in seconds.
+BOOT_SECONDS = 1800
+#: What the front door puts into the server's environment for the engine pack's own bench: no part of a launch.
+_BENCH_KNOBS = ("ISL", "OSL", "NUM_GPUS")
+COMPLETED, NOT_MEASURED, REFUSED = 0, 1, 2
+
+
+@dataclass(frozen=True)
+class Reading:
+    """What one reading measured. ``exit_code``: 0 measured, 1 the round did not measure, 2 refused before it ran."""
+
+    exit_code: int
+    #: Where the reading's files are; ``None`` when it was refused.
+    run_dir: Path | None = None
+    #: The launch and the tree it was of, and its point.
+    of: dict[str, Any] = field(default_factory=dict)
+    #: The round's figures under the names a campaign's bench uses; ``status`` says why when it did not measure.
+    figures: dict[str, Any] = field(default_factory=dict)
+    refused: tuple[str, ...] = ()
+
+    @property
+    def measured(self) -> bool:
+        return self.exit_code == COMPLETED
+
+    @property
+    def output_throughput(self) -> float | None:
+        """The whole server's output throughput, tokens a second; ``None`` when nothing was measured."""
+        return self.figures.get("output_throughput_total") if self.measured else None
+
+
+@dataclass(frozen=True)
+class Pair:
+    """Two readings in one go: the launch a campaign began with on the tree it began on, and the launch it kept on
+    the tree it kept."""
+
+    base: Reading
+    candidate: Reading
+
+    @property
+    def gain_pct(self) -> float | None:
+        """The candidate's output throughput over the base's, in percent; ``None`` unless both measured."""
+        before, after = self.base.output_throughput, self.candidate.output_throughput
+        return round((after / before - 1.0) * 100.0, 3) if before and after else None
+
+
+# -- a launch as layers over the base ----------------------------------------------------------------------------------
+
+
+def _effective(words: Sequence[str]) -> dict[str, list[str]]:
+    """Each flag's last group of ``words``: what a server that reads the last of a repeated flag ends up with."""
+    return {name: group for name, group in launches.groups(words) if name}
+
+
+def delta(before: Sequence[str], after: Sequence[str]) -> dict[str, list[str]]:
+    """What turns the launch ``before`` into ``after``, as a layer of ``inference_suite``: the flags to take out (one
+    that is gone, or whose value changed) and the words to add (one that is new, or its new value)."""
+    old, new = _effective(before), _effective(after)
+    remove = [name for name in old if name not in new or new[name] != old[name]]
+    add = [word for name, group in new.items() if old.get(name) != group for word in group]
+    return {"add": add, "remove": remove}
+
+
+def env_delta(before: Mapping[str, str], after: Mapping[str, str]) -> dict[str, Any]:
+    """The same for the environment: what to set and what to unset."""
+    return {
+        "set": {name: value for name, value in after.items() if before.get(name) != value},
+        "unset": sorted(name for name in before if name not in after),
+    }
+
+
+def _launch_env(env: object) -> dict[str, str]:
+    held = env if isinstance(env, dict) else {}
+    return {str(name): str(value) for name, value in held.items() if name not in _BENCH_KNOBS}
+
+
+def layers(records: Mapping[str, Any], which: str, environ: Mapping[str, str]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The session's launch ``which`` as the two layers a round takes over the base launch: the operator's (``user``:
+    what the command line added to the base) and the campaign's (``candidate``: what it kept; empty for ``start``)."""
+    base, started, kept = records["base_launch"], records["engine_config"], records["kept"]
+    framework = str(started.get("framework") or base.get("framework") or "")
+    base_words, _ = launches._record_words(base, framework)  # noqa: SLF001 - the same reading of a base launch
+    base_env = launches._record_env(base, environ)  # noqa: SLF001
+    start_words = launches.split_words(str(started.get("server_flags") or ""))
+    start_env = _launch_env(started.get("server_env"))
+    user = {"args": delta(base_words, start_words), "env": env_delta(base_env, start_env)}
+    candidate: dict[str, Any] = {"args": {"add": [], "remove": []}, "env": {"set": {}, "unset": []}}
+    if which == KEPT and kept:
+        kept_words = launches.split_words(str(kept.get("server_flags") or ""))
+        candidate = {
+            "args": delta(start_words, kept_words),
+            "env": env_delta(start_env, _launch_env(kept.get("server_env"))),
+        }
+    return user, candidate
+
+
+# -- the session's records ---------------------------------------------------------------------------------------------
+
+
+def _read(path: Path) -> dict[str, Any]:
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return document if isinstance(document, dict) else {}
+
+
+def records(session_dir: Path) -> dict[str, Any]:
+    """What a reading takes from a session. Refuses a directory that holds no session a reading can be made of."""
+    manifest = _read(session_dir / session.MANIFEST)
+    if manifest.get("schema") != session.MANIFEST_SCHEMA:
+        raise Refused(f"{session_dir} holds no Hyperloom 2.0 session")
+    held = {
+        "manifest": manifest,
+        "campaign": dict(manifest.get("campaign") or {}),
+        "base_launch": _read(session_dir / session.BASE_LAUNCH),
+        "engine_config": _read(session_dir / session.ENGINE_CONFIG),
+        "kept": _read(session_dir / session.ENGINE_DIR / "workspace_config.json").get("workspace_config") or {},
+    }
+    if not held["base_launch"] or not held["engine_config"]:
+        raise Refused(f"{session_dir} has no base launch or no engine config: its campaign never reached its start")
+    return held
+
+
+# -- the tree ----------------------------------------------------------------------------------------------------------
+
+
+def _git(tree: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", "-C", str(tree), *args], capture_output=True, text=True, check=False)
+
+
+class _Tree:
+    """The served tree at a commit for the length of a reading, then as it was."""
+
+    def __init__(self, tree: Path, commit: str | None) -> None:
+        self.tree, self.commit, self.back = tree, commit, ""
+
+    def __enter__(self) -> str:
+        """Check the commit out when one is asked for; returns the commit the reading is of."""
+        head = _git(self.tree, "rev-parse", "HEAD").stdout.strip()
+        if self.commit is None:
+            return head
+        wanted = self.commit
+        if wanted == FIRST:
+            wanted = _git(self.tree, "rev-list", "--max-parents=0", "HEAD").stdout.split()[-1:] or [""]
+            wanted = wanted[0]
+        resolved = _git(self.tree, "rev-parse", "--verify", "--quiet", f"{wanted}^{{commit}}").stdout.strip()
+        if not resolved:
+            raise Refused(f"{self.tree} has no commit {self.commit!r}")
+        if resolved == head:
+            return head
+        if _git(self.tree, "status", "--porcelain", "--untracked-files=no").stdout.strip():
+            raise Refused(f"{self.tree} has changes that are not committed: a reading of another commit would lose them")
+        branch = _git(self.tree, "symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip()
+        self.back = branch or head
+        done = _git(self.tree, "checkout", "--quiet", "--detach", resolved)
+        if done.returncode != 0:
+            self.back = ""
+            raise Refused(f"cannot check {resolved[:12]} out in {self.tree}: {done.stderr.strip()}")
+        return resolved
+
+    def __exit__(self, *exc: object) -> None:
+        if self.back:
+            _git(self.tree, "checkout", "--quiet", self.back)
+
+
+# -- a reading ---------------------------------------------------------------------------------------------------------
+
+
+def round_config(
+    held: Mapping[str, Any], which: str, *, session_dir: Path, cache: Path, manifest_sha256: str, digest: str,
+    port: int, point: Mapping[str, int], environ: Mapping[str, str],
+) -> dict[str, Any]:  # fmt: skip
+    """The config of a reading's round: the campaign's round config with a server of its own and the launch as layers."""
+    campaign = held["campaign"]
+    user, candidate = layers(held, which, environ)
+    cards = int(campaign.get("tp") or 1)
+    conc, isl, osl = point["conc"], point["isl"], point["osl"]
+    flags = str((held["kept"] if which == KEPT and held["kept"] else held["engine_config"]).get("server_flags") or "")
+    return {
+        "schema": "inference-suite-config/1",
+        "server": {
+            "base": {"path": str(session_dir / session.BASE_LAUNCH), "digest": digest},
+            "user": user,
+            "candidate": candidate,
+            "model_path": str(campaign.get("model") or ""),
+            "served_model_name": str(held["engine_config"].get("model_name") or ""),
+            "host": "127.0.0.1",
+            "port": port,
+            "gpus": list(range(cards)),
+            "framework_python": sys.executable,
+            "env": {"inherit": []},
+        },
+        "workload": {"kind": "fixed"},
+        "fixed": {
+            "concurrency": conc,
+            "isl": isl,
+            "osl": osl,
+            "random_range_ratio": 1.0,
+            "num_prompts": bench.prompts(conc, isl, osl),
+            "num_warmups": min(conc, 8),
+            "seed": 0,
+            "warmup_seed": 1,
+            "tokenizer_mode": "auto",
+            "trust_remote_code": "--trust-remote-code" in launches.split_words(flags),
+        },
+        "profile": {"enabled": False},
+        "eval": {
+            "enabled": False,
+            "num_fewshot": 5,
+            "concurrency": conc,
+            "probe": {"enabled": False, "min_samples": 128, "length_ratio": 0.75},
+        },
+        "telemetry": {"gpu": {"enabled": False, "interval_sec": 1.0}, "kv": {"enabled": False}},
+        "lifecycle": {"mode": "own", "pid_dir": None},
+        "deadlines": {"boot_sec": BOOT_SECONDS, "round_sec": bench.ROUND_SECONDS, "eval_sec": 600, "silence_sec": 600},
+        "paths": {
+            "run_dir": str(session_dir / READINGS_DIR),
+            "tool_cache": str(cache),
+            "tool_manifest_sha256": manifest_sha256,
+        },
+    }
+
+
+def reading(
+    session_dir: Path | str,
+    *,
+    launch: str = KEPT,  # noqa: A002 - the word the caller uses
+    tree: str | None = None,
+    conc: int | None = None,
+    isl: int | None = None,
+    osl: int | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> Reading:
+    """Measure one round of the session's tree with one of its launches. Never raises for a reading that was refused.
+
+    ``launch`` is ``kept`` (what the campaign ended on) or ``start`` (what it began with). ``tree`` is ``None`` for
+    the served tree as it stands, ``first`` for the tree before the campaign, or a commit of it. The point is the
+    campaign's unless ``conc``, ``isl`` or ``osl`` is given.
+    """
+    environ = os.environ if environ is None else environ
+    session_dir = Path(session_dir)
+    try:
+        if launch not in (KEPT, START):
+            raise Refused(f"a reading is of the launch `{KEPT}` or `{START}`, not {launch!r}")
+        held = records(session_dir)
+        campaign = held["campaign"]
+        point = {"conc": int(conc or campaign["conc"]), "isl": int(isl or campaign["isl"]), "osl": int(osl or campaign["osl"])}
+        cache, manifest_sha256 = bench.tool_cache(session.workspace_root(environ), environ)
+        digest = bench.base_digest(held["base_launch"])
+        served = Path(str(held["manifest"].get("workspace_root") or ""))
+        if tree is not None and not served.is_dir():
+            raise Refused(f"the session's served tree, {served}, is not here: a reading of a commit needs it")
+        with _Tree(served, tree) as commit:
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            name = f"{stamp}-{launch}-c{point['conc']}-{commit[:8] or 'tree'}"
+            out, number = session_dir / READINGS_DIR / name, 1
+            while out.exists():  # two readings in one second
+                number += 1
+                out = session_dir / READINGS_DIR / f"{name}.{number}"
+            out.mkdir(parents=True)
+            written = out / "reading.yaml"
+            written.write_text(
+                json.dumps(
+                    round_config(
+                        held, launch, session_dir=session_dir, cache=cache, manifest_sha256=manifest_sha256,
+                        digest=digest, port=config.port(environ), point=point, environ=environ,
+                    ),  # fmt: skip
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            figures = bench.measure(written, config.port(environ), out, environ)
+        of = {"launch": launch, "tree": commit, **point}
+        (out / "reading.json").write_text(json.dumps({"of": of, "figures": figures}, indent=2) + "\n", encoding="utf-8")
+        return Reading(
+            exit_code=COMPLETED if figures.get("status") == "ok" else NOT_MEASURED, run_dir=out, of=of, figures=figures
+        )
+    except Refused as refused:
+        return Reading(exit_code=REFUSED, refused=tuple(refused.lines))
+
+
+def pair(
+    session_dir: Path | str,
+    *,
+    conc: int | None = None,
+    isl: int | None = None,
+    osl: int | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> Pair:
+    """Two readings in one go, on this machine, one after the other: the launch the campaign began with on the tree
+    before the campaign, then the launch it kept on the tree as it stands."""
+    base = reading(session_dir, launch=START, tree=FIRST, conc=conc, isl=isl, osl=osl, environ=environ)
+    candidate = reading(session_dir, launch=KEPT, tree=None, conc=conc, isl=isl, osl=osl, environ=environ)
+    return Pair(base=base, candidate=candidate)
+
+
+__all__ = ["FIRST", "KEPT", "START", "Pair", "Reading", "delta", "env_delta", "layers", "pair", "reading", "round_config"]

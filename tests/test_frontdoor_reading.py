@@ -1,0 +1,142 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""A reading: one measured round of a session's tree with one of its launches, and a pair of them."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+
+import pytest
+
+from frontdoor_run import argv as _argv
+from hyperloom.frontdoor import api, bench, reading
+
+
+def _git(tree, *args):
+    return subprocess.run(["git", "-C", str(tree), *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+@pytest.fixture
+def session_dir(tmp_path, served, environ, monkeypatch):
+    """The session of a campaign that kept one change: a server flag, an environment variable and a source commit."""
+    run = api.campaign(_argv(served, "--conc", "8", "--extra-env", "A=1"))
+    assert run.finished
+    (run.session_dir / "engine" / "workspace_config.json").write_text(json.dumps({"workspace_config": {
+        "server_flags": "--base-flag 1 --max-num-seqs 128 --kv-cache-dtype fp8",
+        "server_env": {"BASE": "1", "A": "2", "NEW": "x", "ISL": "1024", "OSL": "1024", "NUM_GPUS": "1"},
+    }}))  # fmt: skip
+    (served / "__init__.py").write_text("# the framework, changed\n")
+    _git(served, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-am", "iter-1: a change")
+    cache = tmp_path / "workspace" / "runtime" / "tool-cache"
+    cache.mkdir(parents=True)
+    (cache / "staging_manifest.json").write_text("{}")
+    return run.session_dir
+
+
+@pytest.fixture
+def rounds(monkeypatch):
+    """Stands in for a round of the suite: records each round's config and the tree it ran on, and answers with a
+    report whose throughput is 1000 for each word of the candidate's added args, plus 1000."""
+    seen = []
+
+    def run_round(config, run_dir, log, environ):
+        document = json.loads(config.read_text())
+        seen.append(document)
+        run_dir.mkdir()
+        added = len(document["server"]["candidate"]["args"]["add"])
+        report = {"run_status": "completed", "fixed": {"output_throughput": 1000.0 + 1000.0 * added, "tpot_p90_ms": 10.0,
+                                                       "completed_requests": 40, "requested_requests": 40, "ttft_mean_ms": 400.0}}
+        (run_dir / "report.json").write_text(json.dumps(report))
+        return 0
+
+    monkeypatch.setattr(bench, "run_round", run_round)
+    return seen
+
+
+def test_what_turns_one_launch_into_another_is_what_to_take_out_and_what_to_add():
+    assert reading.delta(["--a", "1", "--b", "--c", "x", "y"], ["--a", "2", "--c", "x", "y", "--d=3"]) == {
+        "add": ["--a", "2", "--d=3"], "remove": ["--a", "--b"],
+    }  # fmt: skip
+    # Of a flag given twice the server reads the last, so the last is what is compared.
+    assert reading.delta(["--m", "0.95"], ["--m", "0.95", "--m", "0.90"]) == {"add": ["--m", "0.90"], "remove": ["--m"]}
+    assert reading.delta(["--a", "1"], ["--a", "1"]) == {"add": [], "remove": []}
+    assert reading.env_delta({"A": "1", "B": "2"}, {"A": "1", "B": "3", "C": "4"}) == {"set": {"B": "3", "C": "4"}, "unset": []}
+    assert reading.env_delta({"A": "1"}, {}) == {"set": {}, "unset": ["A"]}
+
+
+def test_a_reading_of_the_kept_launch_boots_its_own_server_with_the_launch_as_layers(session_dir, served, rounds):
+    got = api.reading(session_dir)
+    assert (got.exit_code, got.measured, got.refused) == (0, True, ())
+    (config,) = rounds
+    assert config["lifecycle"] == {"mode": "own", "pid_dir": None}
+    assert config["server"]["base"]["path"] == str(session_dir / "base_launch.json")
+    # What the command line added to the base launch, and what the campaign kept on top of that.
+    assert config["server"]["user"] == {"args": {"add": ["--max-num-seqs", "256"], "remove": []}, "env": {"set": {"A": "1"}, "unset": []}}
+    assert config["server"]["candidate"] == {
+        "args": {"add": ["--max-num-seqs", "128", "--kv-cache-dtype", "fp8"], "remove": ["--max-num-seqs"]},
+        "env": {"set": {"A": "2", "NEW": "x"}, "unset": []},
+    }
+    assert (config["fixed"]["concurrency"], config["fixed"]["isl"], config["fixed"]["num_prompts"]) == (8, 1024, 40)
+    assert got.of == {"launch": "kept", "tree": _git(served, "rev-parse", "HEAD"), "conc": 8, "isl": 1024, "osl": 1024}
+    assert got.output_throughput == 5000.0 and got.figures["ttft_mean_ms"] == 400.0
+    assert got.run_dir.parent == session_dir / "readings" and (got.run_dir / "bench.json").is_file()
+    assert json.loads((got.run_dir / "reading.json").read_text())["of"]["launch"] == "kept"
+
+
+def test_a_reading_of_the_start_launch_has_no_candidate_and_another_point_is_taken(session_dir, rounds):
+    got = api.reading(session_dir, launch="start", conc=64, isl=512, osl=512)
+    (config,) = rounds
+    assert config["server"]["candidate"] == {"args": {"add": [], "remove": []}, "env": {"set": {}, "unset": []}}
+    assert (config["fixed"]["concurrency"], config["fixed"]["isl"], config["fixed"]["osl"], config["fixed"]["num_prompts"]) == (64, 512, 512, 640)
+    assert got.output_throughput == 1000.0 and got.of["conc"] == 64
+
+
+def test_a_reading_of_another_commit_checks_it_out_and_puts_the_tree_back(session_dir, served, monkeypatch):
+    head, first = _git(served, "rev-parse", "HEAD"), _git(served, "rev-list", "--max-parents=0", "HEAD")
+    during = []
+
+    def run_round(config, run_dir, log, environ):
+        during.append((_git(served, "rev-parse", "HEAD"), (served / "__init__.py").read_text()))
+        return 1
+
+    monkeypatch.setattr(bench, "run_round", run_round)
+    got = api.reading(session_dir, launch="start", tree="first")
+    assert during == [(first, "# the framework\n")] and got.of["tree"] == first
+    assert _git(served, "rev-parse", "HEAD") == head and (served / "__init__.py").read_text() == "# the framework, changed\n"
+    assert got.exit_code == 1 and not got.measured and got.output_throughput is None
+    assert got.figures["status"].startswith("failed: ")
+
+
+def test_a_pair_is_the_start_on_the_first_tree_then_the_kept_on_the_tree_as_it_stands(session_dir, served, rounds):
+    both = api.pair(session_dir)
+    assert [config["server"]["candidate"]["args"]["add"] for config in rounds] == [[], ["--max-num-seqs", "128", "--kv-cache-dtype", "fp8"]]
+    assert (both.base.of["launch"], both.candidate.of["launch"]) == ("start", "kept")
+    assert both.base.of["tree"] == _git(served, "rev-list", "--max-parents=0", "HEAD")
+    assert both.candidate.of["tree"] == _git(served, "rev-parse", "HEAD")
+    assert (both.base.output_throughput, both.candidate.output_throughput, both.gain_pct) == (1000.0, 5000.0, 400.0)
+    assert len(list((session_dir / "readings").iterdir())) == 2
+
+
+def test_a_reading_that_cannot_be_made_is_refused_with_its_lines(session_dir, served, tmp_path, rounds, monkeypatch):
+    assert api.reading(tmp_path / "nowhere").refused == (f"{tmp_path / 'nowhere'} holds no Hyperloom 2.0 session",)
+    assert "not 'best'" in api.reading(session_dir, launch="best").refused[0]
+    assert "has no commit 'nope'" in api.reading(session_dir, tree="nope").refused[0]
+    (served / "__init__.py").write_text("# not committed\n")
+    assert "changes that are not committed" in api.reading(session_dir, tree="first").refused[0]
+    _git(served, "checkout", "-q", "--", "__init__.py")
+    (tmp_path / "workspace" / "runtime" / "tool-cache" / "staging_manifest.json").unlink()
+    refused = api.reading(session_dir)
+    assert refused.exit_code == 2 and "none are staged" in refused.refused[0] and refused.run_dir is None
+    assert rounds == [] and api.pair(session_dir).gain_pct is None
+
+
+def test_the_suite_s_own_contract_takes_a_reading_s_config(session_dir, rounds):
+    pytest.importorskip("yaml", reason="inference_suite needs PyYAML")
+    from inference_suite.contracts import SuiteConfig
+
+    api.reading(session_dir)
+    parsed = SuiteConfig.from_document(rounds[0]).to_document()
+    assert parsed["lifecycle"]["mode"] == "own"
+    assert parsed["server"]["candidate"]["args"]["remove"] == ["--max-num-seqs"]
