@@ -94,6 +94,7 @@ from hyperloom.measure.tests._user_trees import operator_checkout
 from hyperloom.measure.user_tree import USER_TREE_DIR, USER_TREE_ENV, load_snapshot
 from hyperloom_multibranch import cli
 from hyperloom_multibranch import cli_options
+from hyperloom_multibranch.inspector import cli as inspector_cli
 from hyperloom_multibranch import run_defaults
 from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
@@ -1120,6 +1121,34 @@ def test_a_person_shows_and_approves_a_session_s_review_and_a_second_decision_is
 def test_a_review_command_for_a_session_with_no_review_is_refused(tmp_path: Path) -> None:
     assert cli.main(["review", "--session", str(tmp_path), "show"]) == review.EXIT_REFUSED
     assert cli.main(["review", "--session", str(tmp_path), "reject", "--note", "no"]) == review.EXIT_REFUSED
+
+
+def test_inspect_serves_the_session_below_the_directory_given_with_no_environment_at_all(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = tmp_path / "model" / "MB-session"
+    session.mkdir(parents=True)
+    SessionLayout(session).manifest.write_text("{}")
+    served: list[tuple[Path, object]] = []
+    monkeypatch.setattr(inspector_cli, "serve", lambda session_dir, options: served.append((session_dir, options)))
+    for name in list(os.environ):
+        monkeypatch.delenv(name)
+
+    assert cli.main(["inspect", "--session-dir", str(tmp_path), "--replay", "--port", "0"]) == 0
+
+    [(session_dir, options)] = served
+    assert session_dir == session
+    assert (options.host, options.port, options.watch.replay) == ("127.0.0.1", 0, True)
+
+
+def test_inspect_help_names_its_options_and_a_missing_session_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exit_:
+        cli.main(["inspect", "--help"])
+    assert exit_.value.code == 0 and "--session-dir" in capsys.readouterr().out
+    assert cli.main(["inspect", "--session-dir", str(tmp_path)]) == 2
+    assert "no session (MB-manifest.json)" in capsys.readouterr().err
 
 
 def test_stopping_after_the_map_without_an_agent_or_with_a_map_given_is_a_usage_error(tmp_path: Path) -> None:

@@ -72,7 +72,7 @@ the session ran its course, its wall-clock, GPU-hour or LLM budget spent include
 over. Once the session directory is in place, and for a command over an existing session once it holds the session's
 lock, stdout carries the directory on one line and the ``HYPERLOOM_LAUNCH`` line a launcher harvests
 (:func:`announce_session`); ``--launch-info-file PATH``, which ``run``, ``final-only`` and ``conc-sweep`` take, writes
-the line's keys to PATH as JSON. Every command but ``hosted run`` and ``review`` first fills what
+the line's keys to PATH as JSON. Every command but ``hosted run``, ``review`` and ``inspect`` first fills what
 its environment leaves unset from the checkout's ``.env`` and the kernel-agent env file install.sh wrote, if there is
 one (:func:`~hyperloom_multibranch.scheduling.session_environment.load_operator_env`). The environment and the peers a
 session needs are checked before the session directory is created (a session on this machine's cards may by then have
@@ -219,6 +219,7 @@ from hyperloom_multibranch.scheduling.hosted_run import (
     take_over_swept_session,
     write_final_exit,
 )
+from hyperloom_multibranch.inspector import cli as inspector_cli
 from hyperloom_multibranch.scheduling import review
 from hyperloom_multibranch.scheduling.layout import SessionLayout, create_session
 from hyperloom_multibranch.scheduling.lifecycle import Session
@@ -829,6 +830,7 @@ def _no_enablement(exc: Exception) -> int:
 _OTHER_COMMANDS: dict[str, Callable[[argparse.Namespace, argparse.ArgumentParser], int]] = {
     HOSTED_COMMAND: lambda args, parser: hosted_run(),
     "review": lambda args, parser: review.main(args),
+    inspector_cli.COMMAND: lambda args, parser: inspector_cli.main(args),
     ENABLEMENT_COMMAND: _enablement,
 }
 

@@ -27,6 +27,7 @@ from hyperloom_multibranch import cli_power_options
 from hyperloom_multibranch.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.enablement.settings import EnablementSettings
+from hyperloom_multibranch.inspector import cli as inspector_cli
 from hyperloom_multibranch.operator_options import OPERATOR_OPTIONS, operator_script
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
 from hyperloom_multibranch.rulegate.power import PowerBudget
@@ -108,6 +109,7 @@ def build_parser() -> argparse.ArgumentParser:
         )
     )
     review.add_parser(commands)
+    inspector_cli.add_parser(commands)
     final_only = commands.add_parser(
         FINAL_ONLY_COMMAND,
         help=(

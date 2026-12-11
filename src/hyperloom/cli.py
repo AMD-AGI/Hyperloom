@@ -17,13 +17,13 @@ COMMANDS: dict[str, tuple[str, tuple[str, ...], str]] = {
     "run": (_MULTIBRANCH, ("run",), "Run a multi-branch session, one branch by default ('run --resume' continues one)"),
     "final-only": (_MULTIBRANCH, ("final-only",), "Finish a multi-branch session that ended before FINAL"),
     "review": (_MULTIBRANCH, ("review",), "Show a multi-branch session's review, or approve or reject its agent map"),
+    "inspect": (_MULTIBRANCH, ("inspect",), "Serve a read-only web view of a live or finished multi-branch session"),
     "enablement": (_MULTIBRANCH, ("enablement",), "Repair a combo whose baseline does not serve, and hand it over"),
     "conc-sweep": (
         _MULTIBRANCH,
         ("conc-sweep",),
         "Sweep a closed multi-branch session's root and FINAL's choice over CONC",
     ),
-    "inspect": ("hyperloom.inspector.__main__", (), "Serve a read-only web view of a live or finished session"),
     "quantize": ("hyperloom.agents.quantization.cli", (), "Quantize a model with AMD Quark"),
     "hosted": ("hyperloom.hosted.entry", (), "Run a campaign that a hosting platform handed over ('hosted run')"),
 }
