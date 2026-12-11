@@ -98,6 +98,7 @@ def manifest(
     engine: Mapping[str, Any],
     argv: Sequence[str],
     environ: Mapping[str, str] | None = None,
+    bench: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The manifest of a new session."""
     return {
@@ -113,6 +114,8 @@ def manifest(
         "noted": list(settings.noted),
         "launch": {"from": BASE_LAUNCH, "kind": launch.kind, "tp": launch.tp},
         "workspace_root": str(workspace),
+        # Which bench makes the session's numbers: inference_suite's rounds, or the engine pack's own.
+        "bench": dict(bench or {"by": "engine"}),
         "user_data_path": str(workspace_root(environ)),
         "engine": dict(engine),
         "starts": [start(argv)],

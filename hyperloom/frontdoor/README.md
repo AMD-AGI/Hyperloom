@@ -13,10 +13,11 @@ hyperloom optimize --model /models/my-model --framework vllm --tp 1 --conc 64 \
 1. Reads the command line. Each flag of 1.x is in one of four classes (below).
 2. Finds the engine: `$HYPERLOOM_ENGINE_ROOT`, else `arbor/` in this tree.
 3. Reads the machine's cards, and takes the base launch, which is what the server is started with.
+   It also finds the staged tools the bench needs (below).
 4. Finds the served framework's tree (`--framework-path`; else the repository the installed package is in; else the
    package's own directory), and makes it a git
    repository when it is none: the engine commits what it keeps there.
-5. Makes the session directory and writes `manifest.json` and `engine_config.json`.
+5. Makes the session directory and writes `manifest.json`, `suite_round.yaml` and `engine_config.json`.
 6. Prints the `HYPERLOOM_LAUNCH` line, in 1.x's format.
 7. Runs the engine on the config until it ends, with its output on the terminal and in `optimizer_runs/`.
 8. Writes the deliverables from what the engine left, also when it ended badly.
@@ -52,7 +53,27 @@ last of a flag given twice, so they win.
   size, with the launch's own runner-owned flags and the GPU masks.
 - **The card:** a base launch is resolved for a kind of GPU. The front door reads the machine's cards for their
   label, architecture and memory; `--gpu-type` names the label when no card can be read, and wins when given.
-- **The front door imports nothing of `inference_suite`:** it runs `python -m inference_suite resolve`.
+- **The front door runs `inference_suite` as a command** (`python -m inference_suite resolve`, and `run` for
+  the bench). It imports only the suite's public contract, to hold the base launch to it before a run.
+
+## The bench
+
+Every measurement of a campaign is one round of `inference_suite`, as in 1.x: the root baseline, each
+candidate, each re-run. The engine starts the server; the round takes it as an external one, sends the load
+with the suite's pinned client, and writes a report.
+
+- **How:** the front door gives the engine a bench command,
+  `python hyperloom/frontdoor/bench.py --config <session>/suite_round.yaml --port <port> --out <dir>`. It runs
+  `python -m inference_suite run`, then writes `<dir>/bench.json` with the names the engine reads: the output
+  throughput for each GPU, the whole server's, and the latencies.
+- **What it needs staged, once:** `python -m inference_suite stage --tool-cache <dir>`, into
+  `$USER_DATA_PATH/runtime/tool-cache` or the directory `$HYPERLOOM_TOOL_CACHE` names. It needs the network.
+  Stage with a Python of its own, not the serving image's: staging installs packages into the Python that
+  runs it.
+- **With nothing staged the run is refused,** before anything is made, with the stage command in the words.
+- **`HYPERLOOM_BENCH=engine`** measures with the engine pack's own bench instead. The manifest's `bench.by` says
+  which bench made a session's numbers, and the two are not compared.
+- **Accuracy** is still the engine pack's check (GSM8K through `lm_eval`).
 
 ## The session directory
 
@@ -62,6 +83,7 @@ last of a flag given twice, so they win.
 | --- | --- |
 | `manifest.json` | the session's id, the campaign's settings, the recorded flags, each start |
 | `base_launch.json` | the frozen base launch, when one was given |
+| `suite_round.yaml` | the config of one measured round, which every bench of the campaign runs |
 | `engine_config.json` | the config the engine runs on |
 | `engine/` | the engine's own session |
 | `optimizer_runs/` | the engine's output, one log for each start |
@@ -83,8 +105,9 @@ They are projected from the engine's records, and nothing is measured again.
 - **The final figure is the last kept change's own reading,** which ran with every earlier kept change in place.
   No separate run measures the whole stack again, so `validated_total_gain_pct` is null and the gain is
   `chain_total_gain_pct`. Each reading is one replay.
-- **What was not measured is null, never 0.** The engine's bench reports the median and the 90th percentile of
-  latency, not the means 1.x published, so `ttft_mean_ms` and `e2el_mean_ms` are null.
+- **What was not measured is null, never 0.** A round of `inference_suite` reports the mean latencies 1.x
+  published (`ttft_mean_ms`, `e2el_mean_ms`). The engine pack's own bench reports medians and percentiles only,
+  and then those two are null.
 - **No secret is written:** a variable whose name says it holds one is kept as a hash in the breakdown and left
   out of `current_setting.sh`, with a line that names it.
 
@@ -99,5 +122,5 @@ They are projected from the engine's records, and nothing is measured again.
 
 ## Not here yet
 
-The bench through `inference_suite run`, an AgentX workload, a target given as a gain, and `hyperloom check` and
-`setup`.
+An AgentX workload, a target given as a gain, and `hyperloom check` and `setup` (which will stage the bench's
+tools).

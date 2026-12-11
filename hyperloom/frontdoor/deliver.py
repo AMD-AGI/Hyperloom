@@ -44,6 +44,13 @@ CURRENT_SETTING = "current_setting.sh"
 FINAL_JSON = "reports/final.json"
 FINAL_MD = "reports/final.md"
 LANDED_PATCH = "patches/landed.patch"
+#: The figures a bench gives beside the throughput, under either bench's own names.
+_MEASURED = (
+    "ttft_p50_ms", "ttft_p90_ms", "ttft_p99_ms", "tpot_mean_ms", "tpot_p50_ms", "tpot_p90_ms", "tpot_p99_ms",
+    "e2el_p99_ms", "completed_requests", "requested_requests", "duration_seconds",
+    "median_ttft_s", "p90_ttft_s", "median_tpot_ms", "p90_tpot_ms", "p90_interactivity", "num_requests_successful",
+    "duration_s",
+)  # fmt: skip
 #: The engine's row decisions that are one benched change each.
 KEEP, REVERT, INVALID, PROBE, BASELINE = "KEEP", "REVERT", "INVALID", "PROBE", "BASELINE"
 _ITERATION_DECISIONS = (KEEP, REVERT, INVALID, PROBE)
@@ -111,7 +118,14 @@ class Records:
     # -- the measurements ---------------------------------------------------------------------------------------
 
     def bench(self, folder: str) -> dict[str, Any]:
-        """The bench's own output in one of the engine session's folders, when it measured."""
+        """What the bench measured in one of the engine session's folders: the front door's own record of the
+        suite's round or rounds there (their mean, as the engine books it), else the engine's bench output."""
+        ours = [_read(path) for path in sorted((self.engine / folder).glob("host_bench/**/bench.json"))]
+        ours = [document for document in ours if document.get("status") == "ok"]
+        if ours:
+            names = {key for document in ours for key, value in document.items() if isinstance(value, (int, float))}
+            mean = {key: sum(d[key] for d in ours if key in d) / sum(1 for d in ours if key in d) for key in names}
+            return {**ours[-1], **mean}
         document = _read(self.engine / folder / "bench_output.json")
         return document if document.get("status", "ok") == "ok" else {}
 
@@ -125,14 +139,15 @@ class Records:
             total = each * int(self.campaign.get("tp") or 1)
         return {
             "output_throughput": total,
-            "ttft_mean_ms": None,  # the bench reports the median and the 90th percentile, not the mean
-            "e2el_mean_ms": None,
+            # A round of inference_suite reports the means. The engine pack's own bench reports the median and the
+            # 90th percentile only, and then these two are not measured.
+            "ttft_mean_ms": _number(bench.get("ttft_mean_ms")),
+            "e2el_mean_ms": _number(bench.get("e2el_mean_ms")),
             "measured": {
+                "by": bench.get("source") or ("engine" if bench else None),
                 "output_throughput_per_gpu": each,
-                **{key: bench.get(key) for key in ("median_ttft_s", "p90_ttft_s", "median_tpot_ms", "p90_tpot_ms",
-                                                   "p90_interactivity", "num_requests_successful", "duration_s")
-                   if key in bench},
-            },  # fmt: skip
+                **{key: bench[key] for key in _MEASURED if key in bench},
+            },
         }
 
     def baseline(self) -> dict[str, Any]:

@@ -172,6 +172,29 @@ def test_the_final_figure_names_the_launch_that_serves_it_again(finished):
     }
 
 
+def test_a_suite_round_s_own_record_gives_the_mean_latencies_1x_published(finished):
+    """With the bench of record, each measurement leaves the front door's ``bench.json``: its figures are used, and
+    of several replays the mean, as the engine books them."""
+    for folder, runs in (("root_baseline", ("",)), ("iter_5", ("run1", "run2"))):
+        for index, run in enumerate(runs):
+            out = finished / "engine" / folder / "host_bench" / run
+            out.mkdir(parents=True)
+            (out / "bench.json").write_text(json.dumps({
+                "status": "ok", "source": "inference_suite", "output_throughput": 1000.0 + 300 * (folder == "iter_5") + 100 * index,
+                "output_throughput_total": 2000.0 + 600 * (folder == "iter_5") + 200 * index, "ttft_mean_ms": 400.0 + 20 * index,
+                "e2el_mean_ms": 9000.0, "tpot_p90_ms": 10.0,
+            }))  # fmt: skip
+    (finished / "engine" / "iter_5" / "host_bench" / "failed").mkdir()
+    (finished / "engine" / "iter_5" / "host_bench" / "failed" / "bench.json").write_text(json.dumps({"status": "failed: no"}))
+    deliver.write(finished)
+    outcome = json.loads((finished / "session_breakdown.json").read_text())["outcome"]
+    assert (outcome["baseline"]["output_throughput"], outcome["baseline"]["ttft_mean_ms"]) == (2000.0, 400.0)
+    assert outcome["baseline"]["measured"]["by"] == "inference_suite" and outcome["baseline"]["measured"]["tpot_p90_ms"] == 10.0
+    final = outcome["final"]
+    assert (final["output_throughput"], final["ttft_mean_ms"], final["e2el_mean_ms"]) == (2700.0, 410.0, 9000.0)
+    assert final["measured"]["output_throughput_per_gpu"] == 1350.0 and final["gain_pct"] == 35.0
+
+
 def test_the_timeline_has_the_baseline_and_one_event_for_each_iteration(finished):
     deliver.write(finished)
     timeline = json.loads((finished / "session_breakdown.json").read_text())["timeline"]

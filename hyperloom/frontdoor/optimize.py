@@ -6,7 +6,8 @@
 The order of a new run. Everything that can refuse comes before anything is made:
 
 1. the command line (``flags``), and the engine's checkout (``engine``);
-2. the machine's cards (``card``), the base launch (``launch``) and the served tree (``tree``);
+2. the machine's cards (``card``), the base launch (``launch``), the bench and its staged tools (``bench``) and
+   the served tree (``tree``);
 3. the tree as a git repository, then the session directory and its manifest;
 4. the engine's config (``config``), and the launch line (``launch_info``);
 5. the engine, as a child process, until it ends;
@@ -23,7 +24,19 @@ import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from hyperloom.frontdoor import Refused, card, config, deliver, engine, flags, launch, launch_info, session, tree
+from hyperloom.frontdoor import (
+    Refused,
+    bench,
+    card,
+    config,
+    deliver,
+    engine,
+    flags,
+    launch,
+    launch_info,
+    session,
+    tree,
+)
 
 
 def _say(text: str) -> None:
@@ -37,6 +50,11 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
     if not campaign.gpu_type and seen.label:
         campaign = dataclasses.replace(campaign, gpu_type=seen.label)
     base = launch.resolve(campaign, environ, recorded=settings.recorded, card=seen)
+    measured_by = bench.which(environ)
+    staged = digest = None
+    if measured_by == bench.SUITE:
+        staged = bench.tool_cache(session.workspace_root(environ), environ)
+        digest = bench.base_digest(base.document)
     workspace = tree.find(campaign.framework, campaign.framework_path)
     tree.writable(workspace)
     session_dir = session.place(settings, campaign, environ)
@@ -54,14 +72,31 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
         engine={"root": str(engine_root), "commit": engine.commit(engine_root)},
         argv=argv,
         environ=environ,
+        bench=(
+            {"by": "inference_suite", "tool_cache": str(staged[0]), "tool_manifest_sha256": staged[1]}
+            if staged
+            else {"by": "engine"}
+        ),
     )
     session.write_manifest(session_dir, document)
     for flag in settings.noted:
         _say(f"{flag}: taken; Hyperloom 2.0 does not run what it turns off")
     if made_repository:
         _say(f"{workspace} was not a git repository: made it one, with one commit of the tree as it stands")
+    given = None
+    if staged:
+        round_config = bench.round_config(
+            campaign, base, session_dir=session_dir, cache=staged[0], manifest_sha256=staged[1], digest=str(digest),
+            port=config.port(environ),
+        )  # fmt: skip
+        given = bench.component(bench.write_round_config(round_config, session_dir))
+    else:
+        _say(f"${bench.ENV_BENCH}={bench.ENGINE}: the engine's own bench measures this campaign, not inference_suite")
     config.write(
-        config.build(campaign, base, session_dir=session_dir, engine_root=engine_root, workspace=workspace, environ=environ),
+        config.build(
+            campaign, base, session_dir=session_dir, engine_root=engine_root, workspace=workspace, environ=environ,
+            bench=given,
+        ),  # fmt: skip
         session_dir,
     )
     return session_dir, document

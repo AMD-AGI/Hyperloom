@@ -8,7 +8,7 @@ use the `main` branch (1.x).
 | Path | What it holds |
 | --- | --- |
 | [`hyperloom/`](hyperloom/) | Hyperloom 2.0's own code, a reference design: workflows across campaigns, plugins, and CPU/GPU orchestration |
-| [`hyperloom_common/`](hyperloom_common/), [`inference_suite/`](inference_suite/) | two packages carried from Hyperloom 1.x under their own names: the shared base, and the suite that resolves a base launch and measures one round |
+| [`hyperloom_common/`](hyperloom_common/), [`inference_suite/`](inference_suite/), [`kernelforge/`](kernelforge/), [`hyperloom_kb/`](hyperloom_kb/) | four packages carried from Hyperloom 1.x under their own names: the shared base, the suite that resolves a base launch and measures one round, the kernel-optimization agent, and the Experience KB |
 | `arbor/` | the engine, a git submodule |
 | [`hyperloom-1.0/`](hyperloom-1.0/) | Hyperloom 1.x as it was on `main` at `fb59120e6`, kept as a reference to read and to copy from |
 
@@ -18,8 +18,8 @@ use the `main` branch (1.x).
   - [`hyperloom/workflow/`](hyperloom/workflow/): arranges campaigns into a workflow;
   - [`hyperloom/plugins/`](hyperloom/plugins/): code that plugs in to a campaign at the engine's named places;
   - [`hyperloom/orchestration/`](hyperloom/orchestration/): keeps work that needs a GPU apart from work that does not.
-- **`hyperloom_common/` and `inference_suite/`** are 1.x's code, copied from `hyperloom-1.0/src/` with their tests.
-  They keep their names because they import each other by them. The suite's reference is
+- **`hyperloom_common/`, `inference_suite/`, `kernelforge/` and `hyperloom_kb/`** are 1.x's code, copied from
+  `hyperloom-1.0/src/` with their tests. They keep their names because they import each other by them. The suite's reference is
   [`docs/reference/inference-suite.md`](docs/reference/inference-suite.md), and its runner's locks are in
   `requirements/`. A few of their tests need a module of 1.x's host that 2.0 does not have, and are skipped with
   that reason.
@@ -38,8 +38,10 @@ In development.
   engine's own start check accepts the config it writes.
 - **The base launch is resolved as in 1.x:** from the operator's own launch file, else from the recipe sources for
   the model, the framework and the card, else from the suite's default table.
-- **Not there yet:** the bench through the suite, an AgentX workload, `hyperloom check` and `setup`, and the
-  other five commands of 1.x, which answer with one line that says so.
+- **Every measurement is a round of `inference_suite`,** as in 1.x, once its tools are staged.
+- **`kernelforge` and the three `hyperloom-kb` commands** are 1.x's own, carried with their packages.
+- **Not there yet:** an AgentX workload, `hyperloom check` and `setup`, and `hyperloom-multibranch`, which
+  answers with one line that says so.
   [`hyperloom/frontdoor/`](hyperloom/frontdoor/) has the list.
 - **The three parts** are empty packages, each with a page that says what belongs in it.
 

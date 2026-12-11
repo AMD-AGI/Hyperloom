@@ -12,6 +12,7 @@ The modules, in the order a run goes through them:
 - ``flags``: the command line, each 1.x flag in its class (mapped, recorded, accepted, refused);
 - ``card``: the machine's GPUs, for which a base launch is resolved;
 - ``launch``: the base launch, which is what the server is started with;
+- ``bench``: the bench of record, a round of ``inference_suite`` for every measurement;
 - ``tree``: the served framework's tree, which the engine changes and commits in;
 - ``session``: the session directory and its manifest;
 - ``config``: the engine's config;

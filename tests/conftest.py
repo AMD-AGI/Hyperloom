@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from hyperloom.frontdoor import card, launch
+from hyperloom.frontdoor import bench, card, launch
 
 
 @pytest.fixture
@@ -48,5 +48,7 @@ def suite(monkeypatch):
         return subprocess.CompletedProcess(argv, 0, "sha256:0\n", "")
 
     monkeypatch.setattr(launch, "run_suite", run)
+    # The stand-in's base launch is not a whole one, so the suite's own digest of it is stood in for too.
+    monkeypatch.setattr(bench, "base_digest", lambda document: "sha256:" + "0" * 64)
     monkeypatch.setattr(card, "read", lambda: card.Card(label="testcard", gfx="gfx950", memory_mib=1000, count=8))
     return held

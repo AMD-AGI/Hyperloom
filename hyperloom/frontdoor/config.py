@@ -16,20 +16,28 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from hyperloom.frontdoor.bench import prompts
 from hyperloom.frontdoor.flags import Campaign
 from hyperloom.frontdoor.launch import Launch
 from hyperloom.frontdoor.session import ENGINE_CONFIG, ENGINE_DIR
 
 #: The engine's pack for a served text model on a synthetic workload.
 PACK = "serving"
-#: Measured prompts for each concurrent request.
-PROMPTS_PER_CONCURRENCY = 5
 ENV_PORT = "PORT"
+#: The port the engine serves on when the environment names none.
+DEFAULT_PORT = 8888
 
 
 def _minutes(hours: float) -> int | float:
     minutes = round(hours * 60, 3)
     return int(minutes) if minutes == int(minutes) else minutes
+
+
+def port(environ: Mapping[str, str] | None = None) -> int:
+    """The port the campaign's server listens on: ``$PORT`` when it is a number, else the engine's own default."""
+    environ = os.environ if environ is None else environ
+    given = environ.get(ENV_PORT, "").strip()
+    return int(given) if given.isdigit() else DEFAULT_PORT
 
 
 def build(
@@ -40,8 +48,10 @@ def build(
     engine_root: Path,
     workspace: Path,
     environ: Mapping[str, str] | None = None,
+    bench: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The config of ``campaign`` on ``launch``."""
+    """The config of ``campaign`` on ``launch``. ``bench`` is the bench the front door gives the engine (its
+    ``component`` keys); without it the engine's pack measures with its own."""
     environ = os.environ if environ is None else environ
     name, framework, tp = campaign.model_name, campaign.framework, launch.tp
     validator = engine_root / "packs" / PACK / "validator"
@@ -64,7 +74,7 @@ def build(
         # The pack's bench reads its operating point from the server's environment.
         "server_env": {**launch.env, "ISL": str(campaign.isl), "OSL": str(campaign.osl), "NUM_GPUS": str(tp)},
         "concurrency": campaign.conc,
-        "num_prompts": campaign.conc * PROMPTS_PER_CONCURRENCY,
+        "num_prompts": prompts(campaign.conc, campaign.isl, campaign.osl),
         "isl": campaign.isl,
         "osl": campaign.osl,
         "bench_script": str(validator / "bench.sh"),
@@ -72,9 +82,10 @@ def build(
         "time_budget_minutes": _minutes(campaign.max_hours),
         "review_gate": False,
     }
-    port = environ.get(ENV_PORT, "").strip()
-    if port.isdigit():
-        config["port"] = int(port)
+    if environ.get(ENV_PORT, "").strip().isdigit():
+        config["port"] = port(environ)
+    if bench:
+        config["component"] = dict(bench)
     if campaign.target_tput is not None:
         # 1.x's figure is the whole server's; the pack's metric is for each GPU.
         config["target"] = campaign.target_tput / tp
@@ -95,4 +106,4 @@ def write(config: Mapping[str, Any], session_dir: Path) -> Path:
     return path
 
 
-__all__ = ["PACK", "build", "write"]
+__all__ = ["DEFAULT_PORT", "PACK", "build", "port", "write"]

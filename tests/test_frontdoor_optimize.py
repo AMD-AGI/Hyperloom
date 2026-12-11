@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.frontdoor import config, engine, flags, launch, optimize, session, tree
+from hyperloom.frontdoor import bench, config, engine, flags, launch, optimize, session, tree
 from hyperloom.frontdoor.card import Card
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -77,11 +77,13 @@ def environ(tmp_path, stand_in, suite, monkeypatch):
     values = {
         engine.ENV_ROOT: str(stand_in),
         session.ENV_WORKSPACE: str(tmp_path / "workspace"),
+        # Nothing is staged in a test's workspace: the engine's own bench, unless a test stages a tool cache.
+        bench.ENV_BENCH: bench.ENGINE,
         "HOME": str(home),
         "GIT_CONFIG_GLOBAL": str(home / "gitconfig"),
         "GIT_CONFIG_NOSYSTEM": "1",
     }
-    for name in ("STAND_IN_CODE", "STAND_IN_OUTCOME", "MODEL_PATH", "FRAMEWORK", "GPU_TYPE", "PORT",
+    for name in ("STAND_IN_CODE", "STAND_IN_OUTCOME", "HYPERLOOM_TOOL_CACHE", "MODEL_PATH", "FRAMEWORK", "GPU_TYPE", "PORT",
                  "INFERENCE_OPTIMIZER_AGENT_BACKEND", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME",
                  "GIT_COMMITTER_EMAIL", "PYTHONPATH"):  # fmt: skip
         monkeypatch.delenv(name, raising=False)
@@ -276,6 +278,45 @@ def test_the_card_gives_the_label_when_the_command_line_gives_none(tmp_path, ser
     assert json.loads((session_dir / "manifest.json").read_text())["launch"]["kind"] == "default_table"
 
 
+def test_the_bench_of_record_is_the_suite_s_and_the_engine_is_given_its_command(tmp_path, served, environ, monkeypatch, capfd):
+    cache = tmp_path / "workspace" / "runtime" / "tool-cache"
+    cache.mkdir(parents=True)
+    (cache / "staging_manifest.json").write_text("{}")
+    monkeypatch.delenv(bench.ENV_BENCH)
+    assert optimize.main(_argv(served, "--tp", "2", "--conc", "8", "--session-dir", str(tmp_path / "workspace" / "one"))) == 0
+    session_dir = tmp_path / "workspace" / "one"
+
+    round_config = json.loads((session_dir / "suite_round.yaml").read_text())
+    assert round_config["lifecycle"] == {"mode": "external", "pid_dir": None}
+    assert round_config["server"]["base"] == {"path": str(session_dir / "base_launch.json"), "digest": "sha256:" + "0" * 64}
+    assert round_config["server"]["gpus"] == [0, 1] and round_config["fixed"]["num_prompts"] == 40
+    assert round_config["paths"]["tool_cache"] == str(cache)
+
+    seen = json.loads((session_dir / "engine" / "seen-1.json").read_text())["config"]
+    assert seen["component"]["bench_command"].endswith(f"--config {session_dir / 'suite_round.yaml'} --port {{port}} --out {{out}}")
+    assert seen["component"]["bench_read"]["file"] == "bench.json" and seen["num_prompts"] == 40
+    manifest = json.loads((session_dir / "manifest.json").read_text())
+    assert manifest["bench"]["by"] == "inference_suite" and manifest["bench"]["tool_cache"] == str(cache)
+    assert "the engine's own bench" not in capfd.readouterr().out
+
+
+def test_with_nothing_staged_the_run_is_refused_and_makes_nothing(tmp_path, served, environ, monkeypatch, capfd):
+    monkeypatch.delenv(bench.ENV_BENCH)
+    assert optimize.main(_argv(served)) == 2
+    err = capfd.readouterr().err
+    assert "none are staged" in err and "python -m inference_suite stage --tool-cache" in err and "HYPERLOOM_BENCH=engine" in err
+    assert not (tmp_path / "workspace").exists() and not (served / ".git").exists()
+
+
+def test_the_engine_s_own_bench_is_said_in_the_manifest_and_on_the_terminal(tmp_path, served, environ, capfd):
+    assert optimize.main(_argv(served)) == 0
+    session_dir = _session(tmp_path)
+    assert json.loads((session_dir / "manifest.json").read_text())["bench"] == {"by": "engine"}
+    assert "component" not in json.loads((session_dir / "engine_config.json").read_text())
+    assert not (session_dir / "suite_round.yaml").exists()
+    assert "the engine's own bench measures this campaign, not inference_suite" in capfd.readouterr().out
+
+
 def test_without_an_engine_the_run_is_refused(tmp_path, served, environ, monkeypatch, capfd):
     monkeypatch.setenv(engine.ENV_ROOT, str(tmp_path / "not-an-engine"))
     assert optimize.main(_argv(served)) == 2
@@ -356,7 +397,7 @@ def test_the_config_for_a_campaign(tmp_path, suite):
         "server_flags": "--base-flag 1 --tp 4 --x 1",
         "server_env": {"BASE": "1", "A": "1", "ISL": "512", "OSL": "128", "NUM_GPUS": "4"},
         "concurrency": 32,
-        "num_prompts": 160,
+        "num_prompts": 320,
         "isl": 512,
         "osl": 128,
         "bench_script": str(tmp_path / "e" / "packs" / "serving" / "validator" / "bench.sh"),
@@ -413,7 +454,11 @@ def test_the_engine_s_own_check_accepts_the_config(tmp_path, served, environ, mo
     session_dir = tmp_path / "workspace" / "s"
     session.create(session_dir, base)
     path = config.write(
-        config.build(campaign, base, session_dir=session_dir, engine_root=real, workspace=served, environ={}), session_dir
+        config.build(
+            campaign, base, session_dir=session_dir, engine_root=real, workspace=served, environ={},
+            bench=bench.component(session_dir / "suite_round.yaml"),  # the engine takes the front door's bench command
+        ),  # fmt: skip
+        session_dir,
     )
     done = subprocess.run(
         engine.command(path, check=True), env=engine.environment(real, dict(os.environ)), capture_output=True, text=True, check=False
