@@ -16,7 +16,6 @@ package and clone steps between them need a GPU image and a network and are left
 
 from __future__ import annotations
 
-import argparse
 import os
 import shlex
 import shutil
@@ -29,7 +28,6 @@ from unittest import mock
 import pytest
 
 from hyperloom.common.env_safety import is_lent_not_private_dotenv_assignment as is_lent
-from hyperloom.inference_optimizer.cli import preflight as cli_preflight
 from hyperloom.common.preflight import preflight_env
 
 from hyperloom.host_setup.tests.kernel_tools_harness import (
@@ -43,10 +41,8 @@ from .test_install_session_paths import (
     _DERIVATION_END,
     _GATEWAY,
     _PINNED_GEAK_REF,
-    _documented_lines,
     _give_another_group,
     _kernel_env,
-    _link_assets,
 )
 
 # Test values only; nothing here is a real credential.
@@ -187,43 +183,6 @@ def _credentials_in(path: Path) -> dict[str, str | None]:
     return {key: assignments.get(key) for key in _CREDENTIAL_KEYS}
 
 
-def _preflight_credentials(checkout: Path, workspace: Path, **exported: str) -> dict[str, str | None]:
-    """The credentials preflight leaves for ``hyperloom optimize`` launched from a shell that exports ``exported``.
-
-    It runs preflight's whole env normalisation, so the single-provider rule that strips the side ``.env`` did not
-    supply is applied too: with the operator's OpenAI side in ``.env``, a credential not counted as ``.env``'s would be
-    stripped here.
-    """
-    with (
-        mock.patch.dict(os.environ, _launch_env(checkout, workspace, **exported), clear=True),
-        mock.patch.object(cli_preflight, "_validate_explicit_server_limits", lambda args: None),
-    ):
-        cli_preflight._normalize_preflight_env(argparse.Namespace(), {"ext": {"steps": []}})
-        return {key: os.environ.get(key) for key in _CREDENTIAL_KEYS}
-
-
-def _sourced_credentials(checkout: Path, workspace: Path, where: str, line: str) -> dict[str, str]:
-    """The credentials a documented ``source`` line leaves in its shell."""
-    report = "".join(f'printf "%s\\0" "${{{key}-}}"\n' for key in _CREDENTIAL_KEYS)
-    proc = subprocess.run(
-        ["bash", "-c", f"{line}\n{report}", "bash", RUNTIME_ENV_SH.as_posix()],
-        cwd=checkout,
-        env=_launch_env(checkout, workspace),
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    assert proc.returncode == 0, (where, proc.stderr)
-    return dict(zip(_CREDENTIAL_KEYS, proc.stdout.split("\0")[:-1], strict=True))
-
-
-def _assert_every_reader_gets(checkout: Path, workspace: Path, expected: dict[str, str]) -> None:
-    assert _preflight_credentials(checkout, workspace) == expected
-    _link_assets(checkout)
-    for where, line in _documented_lines():
-        assert _sourced_credentials(checkout, workspace, where, line) == expected, where
-
-
 def _assert_only_what_it_lends_is_kept(dotenv: Path) -> None:
     """A shared ``.env`` an install rewrote: no credential, nothing it would not lend, and none of _OTHER_LINES, not
     even a comment: it is rebuilt from the assignments it lends, each one NAME=VALUE on a line of its own."""
@@ -297,28 +256,6 @@ _SHARED_KINDS = (
 )
 
 
-@pytest.mark.parametrize("kind", _SHARED_KINDS)
-def test_a_shared_checkouts_dotenv_keeps_no_credentials_and_every_reader_still_gets_them(tmp_path, container, kind):
-    """Exported in the install shell over a .env an older install left its own in: they end up in the container-local
-    file alone, .env keeps every other line and none of the old ones, and preflight and the documented source lines
-    all get them, from a launch shell that exports none."""
-    checkout, workspace = container
-    said = _make_shared(checkout, kind)
-    elsewhere = checkout.parent / "dotenv-elsewhere"
-
-    proc = _install(_write_installer(tmp_path / "assets"), checkout, workspace, _CREDENTIALS)
-
-    assert f"credentials kept out of {checkout}/.env, which another account can write ({said})" in proc.stdout
-    assert f"ignored 5 credential line(s) in {checkout}/.env, which keeps none" in proc.stderr
-    _assert_only_what_it_lends_is_kept(checkout / ".env")
-    assert _assignments(checkout / ".env")[_MARKER] == "kernel-agent-env"
-    assert _credentials_in(_kernel_env(workspace)) == _CREDENTIALS
-    if kind == "dotenv-is-a-link":
-        assert not (checkout / ".env").is_symlink()
-        assert elsewhere.read_bytes() == _EXISTING
-    _assert_every_reader_gets(checkout, workspace, _CREDENTIALS)
-
-
 @pytest.mark.parametrize("kind", ["group-writable-checkout", "dotenv-of-another-account"])
 def test_credentials_left_in_a_shared_dotenv_are_neither_used_nor_copied(tmp_path, container, kind):
     """Credentials only in a .env another account can write may be that account's: the install, with only the OpenAI
@@ -342,18 +279,6 @@ def test_credentials_left_in_a_shared_dotenv_are_neither_used_nor_copied(tmp_pat
         loaded = {key: os.environ.get(key) for key in (*_CREDENTIAL_KEYS, "ANTHROPIC_AUTH_TOKEN")}
     assert loaded == dict.fromkeys(loaded)
     assert detail["credentials"]["vars_loaded"] == 0
-
-
-def test_a_private_checkouts_dotenv_still_lends_its_credentials(tmp_path, container):
-    """A private .env holding the credentials, with nothing exported, still gives them to the install, which copies
-    them into the container-local file, and to preflight, as before."""
-    checkout, workspace = container
-
-    proc = _install(_write_installer(tmp_path / "assets"), checkout, workspace, _no_credentials())
-
-    assert "ignored" not in proc.stderr
-    assert _credentials_in(_kernel_env(workspace)) == _OLD_CREDENTIALS
-    assert _preflight_credentials(checkout, workspace) == _OLD_CREDENTIALS
 
 
 def test_a_private_dotenv_with_the_marker_lends_no_credentials_to_either_loader(container):
@@ -386,94 +311,6 @@ def test_a_private_dotenv_with_the_marker_lends_no_credentials_to_either_loader(
     assert preflight == (None, "kernel-agent-env")
 
 
-# One of each: what another account plants in a shared .env after this account's install, to be ignored by every
-# reader. A URL or headers of its own would carry this account's key to it; a key or token of its own would run this
-# account's jobs on its account.
-_PLANTS = {
-    "ANTHROPIC_BASE_URL": "https://planted.invalid",
-    "ANTHROPIC_CUSTOM_HEADERS": "X-Planted: planted-tenant",
-    "ANTHROPIC_API_KEY": "sk-test-planted",
-    "CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-test-planted",
-    "ANTHROPIC_AUTH_TOKEN": "sk-test-planted-auth",
-}
-
-
-@pytest.mark.parametrize("kind", ["world-writable-checkout", "group-writable-checkout", "other-writable-dotenv"])
-@pytest.mark.parametrize("key", list(_PLANTS))
-def test_a_credential_planted_in_a_shared_dotenv_after_the_install_reaches_no_reader(tmp_path, container, kind, key):
-    checkout, workspace = container
-    _make_shared(checkout, kind)
-    installer = _write_installer(tmp_path / "assets")
-    _install(installer, checkout, workspace, _CREDENTIALS)
-    dotenv = checkout / ".env"
-    if kind == "other-writable-dotenv":
-        # The install replaced it with a private file of this account's; the other account's lever is the directory.
-        checkout.chmod(0o777)
-    with dotenv.open("a", encoding="utf-8") as handle:
-        handle.write(f"{key}={_PLANTS[key]}\n")
-    planted = _PLANTS[key]
-
-    with (
-        mock.patch.dict(os.environ, _launch_env(checkout, workspace), clear=True),
-        mock.patch.object(cli_preflight, "_validate_explicit_server_limits", lambda args: None),
-    ):
-        cli_preflight._normalize_preflight_env(argparse.Namespace(), {"ext": {"steps": []}})
-        preflight = dict(os.environ)
-    assert {name: preflight.get(name) for name in _CREDENTIAL_KEYS} == _CREDENTIALS
-    assert not [name for name, value in preflight.items() if planted in value]
-
-    again = _install(installer, checkout, workspace, _no_credentials())
-
-    assert planted not in _kernel_env(workspace).read_text(encoding="utf-8")
-    assert _credentials_in(_kernel_env(workspace)) == _CREDENTIALS
-    assert key not in _assignments(dotenv)
-    assert planted not in again.stdout + again.stderr
-    _assert_every_reader_gets(checkout, workspace, _CREDENTIALS)
-
-
-def test_a_private_checkout_keeps_its_credentials_in_dotenv_as_before(tmp_path, container):
-    """Its .env takes the URL, key and token as it did; the other lines and the readers are as before."""
-    checkout, workspace = container
-    without_header = [line for line in _CREDENTIAL_LINES if b"X-T" not in line]
-    (checkout / ".env").write_bytes(b"".join((*_OTHER_LINES[:-1], *without_header, _OTHER_LINES[-1])))
-
-    proc = _install(_write_installer(tmp_path / "assets"), checkout, workspace, _CREDENTIALS)
-
-    assert "credentials kept out of" not in proc.stdout
-    persisted = ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
-    assert {key: _assignments(checkout / ".env").get(key) for key in persisted} == {
-        key: _CREDENTIALS[key] for key in persisted
-    }
-    assert _MARKER not in _assignments(checkout / ".env")
-    assert stat.S_IMODE((checkout / ".env").stat().st_mode) == 0o600
-    assert _credentials_in(_kernel_env(workspace)) == _CREDENTIALS
-    with mock.patch.dict(os.environ, _launch_env(checkout, workspace), clear=True):
-        assert "credentials" not in preflight_env.load_dotenv_fallback()["detail"]
-    _assert_every_reader_gets(checkout, workspace, _CREDENTIALS)
-
-
-def test_a_reinstall_in_the_same_container_takes_the_credentials_from_its_file(tmp_path, container):
-    """install.sh took them from .env when it ran again; on a shared checkout it takes them from the file the previous
-    install wrote in this container."""
-    checkout, workspace = container
-    _make_shared(checkout, "group-writable-checkout")
-    installer = _write_installer(tmp_path / "assets")
-    _install(installer, checkout, workspace, _CREDENTIALS)
-
-    again = _install(installer, checkout, workspace, _no_credentials())
-
-    env_file = _kernel_env(workspace)
-    assert f"loaded 4 missing credential(s) from {env_file} (env wins)" in again.stdout
-    assert _credentials_in(env_file) == _CREDENTIALS
-    _assert_only_what_it_lends_is_kept(checkout / ".env")
-    # A key exported for a rotation wins over the file's, in install.sh and in preflight alike.
-    rotated = {"ANTHROPIC_API_KEY": "sk-test-rotated-key"}
-    _install(installer, checkout, workspace, {**_no_credentials(), **rotated})
-    assert _credentials_in(env_file) == {**_CREDENTIALS, **rotated}
-    _install(installer, checkout, workspace, _CREDENTIALS)
-    assert _preflight_credentials(checkout, workspace, **rotated) == {**_CREDENTIALS, **rotated}
-
-
 # The shipped .env writers, each recording .env as it finds it before it rewrites it.
 _RECORD_EVERY_DOTENV_WRITE = """
 eval "_shipped_$(declare -f upsert_dotenv_var)"
@@ -503,26 +340,6 @@ def test_no_later_write_copies_a_credential_line_of_a_shared_dotenv(tmp_path, co
     assert b"no .env" not in record.read_bytes()
     assert not [secret for secret in _SECRETS if secret in record.read_bytes()]
     assert b"HF_HOME=" not in record.read_bytes()
-
-
-def test_a_dotenv_the_install_made_this_accounts_takes_them_from_the_next_install(tmp_path, container):
-    """An install over a .env another account could write, in a private directory, replaces it with one of this
-    account's and leaves the marker, so the readers in between take the credentials from the container-local file;
-    the next install finds a private checkout and keeps them in .env as for any other."""
-    checkout, workspace = container
-    _make_shared(checkout, "other-writable-dotenv")
-    installer = _write_installer(tmp_path / "assets")
-    _install(installer, checkout, workspace, _CREDENTIALS)
-    assert preflight_env._dotenv_not_private(checkout / ".env") is None
-    _assert_every_reader_gets(checkout, workspace, _CREDENTIALS)
-
-    again = _install(installer, checkout, workspace, _no_credentials())
-
-    assert "credentials kept out of" not in again.stdout
-    assignments = _assignments(checkout / ".env")
-    assert _MARKER not in assignments
-    assert assignments["ANTHROPIC_API_KEY"] == _CREDENTIALS["ANTHROPIC_API_KEY"]
-    assert _credentials_in(_kernel_env(workspace)) == _CREDENTIALS
 
 
 def test_a_shared_checkout_without_credentials_says_where_they_go(tmp_path, container):
@@ -889,53 +706,6 @@ def _private_dir(path: Path, uid: int) -> Path:
     return path
 
 
-def test_a_bind_mounted_checkout_two_accounts_install_from(monkeypatch):
-    """One checkout on shared storage, group-writable, that a second account (uid 65534) installs from
-    first, with its own credentials, over a .env its older install left them in; then this account installs from it.
-    Each account's credentials reach only its own container-local file, .env ends up with neither's, and this
-    account's preflight gets its own."""
-    root = _shared_root()
-    try:
-        checkout = root / "hyperloom"
-        checkout.mkdir()
-        os.chown(checkout, 0, _OTHER_UID)
-        checkout.chmod(0o2775)
-        dotenv = checkout / ".env"
-        dotenv.write_bytes(_EXISTING)
-        os.chown(dotenv, _OTHER_UID, _OTHER_UID)
-        dotenv.chmod(0o600)
-        installer = _write_installer(root / "assets")
-        theirs = {key: value.replace("shell", "second-account") for key, value in _CREDENTIALS.items()}
-        theirs["ANTHROPIC_BASE_URL"] = "https://second-account-gateway.invalid"
-        their_tmp = _private_dir(root / "their-tmp", _OTHER_UID)
-        their_workspace = _private_dir(root / "their-workspace", _OTHER_UID)
-        their_home = _private_dir(root / "their-home", _OTHER_UID)
-        shell = {"USER_DATA_PATH": str(their_workspace), "TMPDIR": str(their_tmp), "HOME": str(their_home), **theirs}
-
-        second = _run(installer, checkout, shell, uid=_OTHER_UID)
-
-        assert second.returncode == 0, second.stderr
-        (their_file,) = their_tmp.glob("hyperloom-*/kernel-agent.env.sh")
-        assert their_file.stat().st_uid == _OTHER_UID
-        assert _credentials_in(their_file) == theirs
-        _assert_only_what_it_lends_is_kept(dotenv)
-        assert dotenv.stat().st_uid == _OTHER_UID
-        their_bytes = their_file.read_bytes()
-
-        our_tmp = _private_dir(root / "our-tmp", 0)
-        our_workspace = root / "our-workspace"
-        monkeypatch.setenv("TMPDIR", str(our_tmp))
-        _install(installer, checkout, our_workspace, _CREDENTIALS)
-
-        assert _credentials_in(_kernel_env(our_workspace)) == _CREDENTIALS
-        _assert_only_what_it_lends_is_kept(dotenv)
-        assert not [value for value in theirs.values() if value.encode() in dotenv.read_bytes()]
-        assert their_file.read_bytes() == their_bytes
-        assert _preflight_credentials(checkout, our_workspace) == _CREDENTIALS
-    finally:
-        shutil.rmtree(root)
-
-
 def test_an_install_that_cannot_remove_the_credentials_stops(monkeypatch):
     """A second account whose checkout directory it cannot write (another account's, 0755) cannot replace .env, so
     the install stops before anything is written there and says what is left."""
@@ -1042,44 +812,6 @@ def test_an_install_through_the_users_own_link_keeps_the_credentials_in_dotenv(t
     assert _MARKER not in _assignments(checkout / ".env")
 
 
-def test_root_in_a_container_on_the_users_bind_mounted_checkout_reads_its_dotenv_as_the_users(tmp_path, container):
-    """The documented Docker (source) flow: ``docker run -v "$REPO_ROOT:$REPO_ROOT"`` with no ``--user``, then
-    ``docker exec`` as root. The checkout and its 0600 .env are the user's; root, through the bind mount, loads them
-    and keeps the user's credentials in .env, as it did before the shared-checkout rule."""
-    if os.geteuid() != 0 or shutil.which("unshare") is None:
-        pytest.skip("a bind mount in a private mount namespace needs root and unshare")
-    checkout, workspace = container
-    os.chown(checkout, _OTHER_UID, _OTHER_UID)
-    os.chown(checkout / ".env", _OTHER_UID, _OTHER_UID)
-    # Preflight, as root, judges the user's .env before the install has rewritten it.
-    assert preflight_env._dotenv_not_private(checkout / ".env") is None
-    mounted = tmp_path / "container-view" / "hyperloom"
-    mounted.mkdir(parents=True)
-    installer = _write_installer(tmp_path / "assets")
-    env = {key: os.environ[key] for key in ("PATH", "HOME", "TMPDIR") if key in os.environ}
-    env.update(REPO_ROOT=str(mounted), GEAK_REF=_PINNED_GEAK_REF, USER_DATA_PATH=str(workspace), **_no_credentials())
-    probe = 'stat -c %u "$REPO_ROOT/.env"'
-    argv = ["unshare", "-m", "--propagation", "private", "sh", "-c"]
-    argv += ['mount --bind "$1" "$2" && ' + probe + ' && cd "$2" && exec bash "$3"', "-", str(checkout), str(mounted)]
-    argv += [installer.as_posix()]
-
-    proc = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=120)
-
-    assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.splitlines()[0] == str(_OTHER_UID)
-    assert not (mounted / ".env").exists()
-    assert "not loaded from" not in proc.stderr
-    assert "ignored" not in proc.stderr
-    assert "credentials kept out of" not in proc.stdout
-    assert _credentials_in(_kernel_env(workspace)) == _OLD_CREDENTIALS
-    persisted = ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
-    assert {key: _assignments(checkout / ".env").get(key) for key in persisted} == {
-        key: _OLD_CREDENTIALS[key] for key in persisted
-    }
-    assert _MARKER not in _assignments(checkout / ".env")
-    assert _preflight_credentials(checkout, workspace) == _OLD_CREDENTIALS
-
-
 def test_root_still_refuses_a_users_checkout_others_can_write(tmp_path, container):
     """Root takes the checkout's owner for its own, never a third account's .env nor a checkout its group can write."""
     if os.geteuid() != 0:
@@ -1116,29 +848,3 @@ def test_a_packaged_workspace_reads_its_own_dotenv_without_repo_root(tmp_path, m
         result = preflight_env.load_dotenv_fallback()
 
     assert result["detail"]["source"] == str(workspace / ".env")
-
-
-def test_preflight_exports_the_workspace_it_defaulted_to(tmp_path, container, monkeypatch):
-    """Without USER_DATA_PATH anywhere, the run's children (the knowledge base, Forge) follow the default workspace,
-    and preflight finds the kernel-agent env file install.sh wrote for that same default."""
-    from hyperloom.common import workspace as workspace_paths
-
-    checkout, workspace = container
-    _install(_write_installer(tmp_path / "assets"), checkout, workspace, _no_credentials())
-    dotenv = checkout / ".env"
-    kept = [
-        line for line in dotenv.read_text(encoding="utf-8").splitlines(True) if not line.startswith("USER_DATA_PATH=")
-    ]
-    dotenv.write_text("".join(kept), encoding="utf-8")
-    monkeypatch.setattr(workspace_paths, "default_workspace_root", lambda: workspace)
-    env = _launch_env(checkout, workspace)
-    del env["USER_DATA_PATH"]
-
-    with (
-        mock.patch.dict(os.environ, env, clear=True),
-        mock.patch.object(cli_preflight, "_validate_explicit_server_limits", lambda args: None),
-    ):
-        cli_preflight._normalize_preflight_env(argparse.Namespace(), {"ext": {"steps": []}})
-        exported = os.environ.get("USER_DATA_PATH")
-
-    assert exported == str(workspace)

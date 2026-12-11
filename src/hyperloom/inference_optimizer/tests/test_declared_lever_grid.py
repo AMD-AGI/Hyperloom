@@ -171,37 +171,6 @@ def test_resolve_grid_skips_names_the_real_ledger_has_benched(scripts_dir):
     assert _resolve_grid_on("custom", [], ss) == ["workers_2"]
 
 
-@pytest.mark.parametrize(
-    "bad_envs",
-    [
-        "OMP_NUM_THREADS=4",  # a string normalizes to {}
-        ["OMP_NUM_THREADS=4"],  # the --extra-env-style list does too
-    ],
-    ids=["string", "list"],
-)
-def test_launch_rejects_extra_envs_that_normalize_away(scripts_dir, bad_envs, capsys):
-    """These pass a raw truthiness check but carry no envs once normalized."""
-    from hyperloom.inference_optimizer.cli import session_setup
-
-    _declare(scripts_dir, [{"name": "threads_4", "extra_envs": bad_envs}])
-    with pytest.raises(SystemExit) as excinfo:
-        session_setup._require_custom_entrypoint("custom", gpu_type="mi355x")
-    assert excinfo.value.code == 2
-    # _require_custom_entrypoint also exits 2 when it cannot resolve the entrypoint,
-    # so the code alone does not prove this came from the lever check.
-    assert DECLARED_LEVERS_FILENAME in capsys.readouterr().err
-
-
-def test_launch_exits_2_on_a_malformed_declaration(scripts_dir, capsys):
-    from hyperloom.inference_optimizer.cli import session_setup
-
-    (scripts_dir / DECLARED_LEVERS_FILENAME).write_text("{not json", encoding="utf-8")
-    with pytest.raises(SystemExit) as excinfo:
-        session_setup._require_custom_entrypoint("custom", gpu_type="mi355x")
-    assert excinfo.value.code == 2
-    assert "is not valid JSON" in capsys.readouterr().err
-
-
 def test_resolve_grid_keeps_declarations_out_of_a_stack_revalidation(scripts_dir):
     """A revalidation re-measures the recorded stack; a seeded lever would validate stack+lever."""
     from hyperloom.orchestrator.actions.executors.explore import STACK_REVALIDATE_SOURCE

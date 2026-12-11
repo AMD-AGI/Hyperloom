@@ -34,7 +34,6 @@ from unittest import mock
 
 import pytest
 
-from hyperloom.inference_optimizer import cli
 from hyperloom.common.preflight import preflight_env
 
 from hyperloom.host_setup.tests.kernel_tools_harness import ASSETS, INSTALL_SH, RUNTIME_ENV_SH, sourceable_kernel_tools
@@ -721,96 +720,3 @@ def test_a_file_planted_after_the_helper_answered_is_never_sourced(tmp_path, ses
         assert status != 0, where
         assert f"no kernel-agent env file at {env_file}: {env_file.parent} does not exist" in err, (where, err)
         assert not any(value in err for value in _PLANTED_VALUES), where
-
-
-class _Parsed(Exception):
-    pass
-
-
-def _hyperloom_candidate(cwd: Path, env: dict[str, str]) -> tuple[str | None, str | None]:
-    """Preflight's env file for this shell as is, and after ``hyperloom``'s own entry point made it absolute."""
-    with mock.patch.dict(os.environ, env, clear=True):
-        os.chdir(cwd)
-        preflight_env.load_dotenv_fallback()
-        as_exported = preflight_env._kernel_agent_env_candidate()
-        with mock.patch.object(cli, "_build_parser", side_effect=_Parsed), pytest.raises(_Parsed):
-            cli.main([])
-        return as_exported, preflight_env._kernel_agent_env_candidate()
-
-
-# (USER_DATA_PATH, HYPERLOOM_RUNTIME_DIR or None, run from the link to the base dir rather than the base dir itself,
-# HOME a link, the runtime dir the file is keyed on); {base} is the run's directory, {home} is HOME.
-_ABSOLUTE_CASES = {
-    "relative": ("ud", None, False, False, "{base}/ud/runtime"),
-    "relative-with-dot-and-trailing-slashes": ("./ud//", None, False, False, "{base}/ud/runtime"),
-    "tilde": ("~", None, False, False, "{home}/runtime"),
-    "tilde-slash": ("~/ud/", None, False, False, "{home}/ud/runtime"),
-    "relative-from-a-working-directory-entered-through-a-link": ("ud", None, True, False, "{base}/ud/runtime"),
-    "tilde-with-home-a-link": ("~/ud", None, False, True, "{home}/ud/runtime"),
-    "relative-runtime-dir": ("{base}/ud", "rt/", False, False, "{base}/rt"),
-}
-
-
-@pytest.mark.parametrize(
-    ("user_data", "runtime_dir", "via_link", "home_link", "keyed_on"), _ABSOLUTE_CASES.values(), ids=_ABSOLUTE_CASES
-)
-def test_install_preflight_and_the_documented_source_line_key_the_same_absolute_runtime_dir(
-    tmp_path, sessions, monkeypatch, user_data, runtime_dir, via_link, home_link, keyed_on
-):
-    """A relative or ``~`` workspace is keyed absolute on every side, as ``hyperloom`` makes USER_DATA_PATH absolute
-    before preflight: install.sh, the documented source line, and preflight before and after that step agree."""
-    checkout, _, _ = sessions
-    base = tmp_path / "base"
-    base.mkdir()
-    (tmp_path / "base-link").symlink_to(base)
-    home = tmp_path / "home"
-    home.mkdir()
-    if home_link:
-        (tmp_path / "home-link").symlink_to(home)
-        home = tmp_path / "home-link"
-    cwd = tmp_path / "base-link" if via_link else base
-    names = {"base": str(base), "home": str(home)}
-    shell = {"USER_DATA_PATH": user_data.format(**names), "HOME": str(home), "PWD": str(cwd)}
-    if runtime_dir is not None:
-        shell["HYPERLOOM_RUNTIME_DIR"] = runtime_dir
-    expected = str(_private_env_file(keyed_on.format(**names)))
-    monkeypatch.chdir(tmp_path)
-
-    installed = _installer_run(_installer(tmp_path, print_env_file=True), checkout, shell, cwd=cwd)
-    _stand_in_installed_file(Path(expected))
-    documented = subprocess.run(
-        ["bash", "-c", '. "$1" && runtime_env_kernel_agent_env_path', "bash", str(ASSETS / "runtime_env.sh")],
-        cwd=cwd,
-        env=_caller_env(checkout, shell),
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-
-    assert installed.returncode == 0, installed.stderr
-    assert documented.returncode == 0, documented.stderr
-    assert installed.stdout.splitlines()[-1] == expected
-    assert documented.stdout.strip() == expected
-    assert _hyperloom_candidate(cwd, _caller_env(checkout, shell)) == (expected, expected)
-
-
-def test_preflight_loads_the_file_install_wrote_for_a_relative_workspace(tmp_path, sessions, monkeypatch):
-    """The review's probe: USER_DATA_PATH=ud exported, install.sh, then `hyperloom optimize` from the same directory."""
-    checkout, _, _ = sessions
-    base = tmp_path / "base"
-    base.mkdir()
-    shell = {"USER_DATA_PATH": "ud"}
-    monkeypatch.chdir(tmp_path)
-
-    proc = _installer_run(_installer(tmp_path), checkout, shell, cwd=base)
-    assert proc.returncode == 0, proc.stderr
-    env = {key: value for key, value in _caller_env(checkout, shell).items() if not key.startswith("ANTHROPIC_")}
-    with mock.patch.dict(os.environ, env, clear=True):
-        os.chdir(base)
-        with mock.patch.object(cli, "_build_parser", side_effect=_Parsed), pytest.raises(_Parsed):
-            cli.main([])
-        outcome = preflight_env.load_kernel_agent_env_fallback()
-        loaded = os.environ.get("ANTHROPIC_BASE_URL")
-
-    assert outcome["detail"]["env_file"] == str(_private_env_file(f"{base}/ud/runtime"))
-    assert loaded == _GATEWAY

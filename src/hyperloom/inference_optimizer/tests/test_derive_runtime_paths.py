@@ -13,7 +13,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from hyperloom.inference_optimizer.cli import preflight as cli_preflight
 from hyperloom.common.preflight import preflight_env as cli_preflight_env
 
 
@@ -44,40 +43,6 @@ def test_other_frameworks_do_not_activate_the_vllm_venv(monkeypatch, framework):
     assert os.environ["VLLM_VENV_ROOT"] == "/unrelated/vllm"
 
 
-@pytest.mark.parametrize("framework", [None, "atom", "vllm"])
-@pytest.mark.parametrize("environment_framework", [None, "sglang"])
-@pytest.mark.usefixtures("process_environ")
-def test_preflight_derives_paths_from_the_actual_framework_argument(
-    monkeypatch, tmp_path, framework, environment_framework
-):
-    monkeypatch.setenv("REPO_ROOT", str(tmp_path))
-    kernel_env = tmp_path / "kernel-agent.env.sh"
-    kernel_env.write_text("GEAK_CLAUDE_MODEL=file-model\n", encoding="utf-8")
-    monkeypatch.setenv("KERNEL_AGENT_ENV", str(kernel_env))
-    monkeypatch.delenv("USER_DATA_PATH", raising=False)
-    monkeypatch.delenv("FRAMEWORK", raising=False)
-    if environment_framework is not None:
-        monkeypatch.setenv("FRAMEWORK", environment_framework)
-    monkeypatch.setenv("VLLM_VENV_ROOT", "/isolated/vllm")
-    monkeypatch.setenv("PATH", "/usr/bin")
-
-    class ReachedCredentials(Exception):
-        pass
-
-    def stop_before_external_work():
-        raise ReachedCredentials
-
-    monkeypatch.setattr(cli_preflight, "validate_credentials", stop_before_external_work)
-    with pytest.raises(ReachedCredentials):
-        cli_preflight._preflight(SimpleNamespace(framework=framework))
-
-    expected_framework = framework or environment_framework
-    assert os.environ.get("FRAMEWORK") == expected_framework
-    assert (str(Path("/isolated/vllm") / "bin") in os.environ["PATH"].split(os.pathsep)) == (
-        expected_framework == "vllm"
-    )
-
-
 @pytest.mark.parametrize("layout", ["target", "src"])
 def test_runtime_paths_make_known_source_roots_importable_by_children(monkeypatch, tmp_path, layout):
     root = tmp_path / "installed checkout"
@@ -102,44 +67,6 @@ def test_runtime_paths_make_known_source_roots_importable_by_children(monkeypatc
         timeout=20,
     )
     assert child.returncode == 0, child.stderr
-
-
-@pytest.mark.parametrize("mode", ["baremetal", "docker"])
-def test_preflight_runtime_file_reaches_children_without_shell_source(monkeypatch, tmp_path, mode):
-    repo = Path(cli_preflight.__file__).resolve().parents[4]
-    runtime = tmp_path / "kernel-agent.env.sh"
-    runtime.write_text(
-        "PYTHON=/host/python\nVIRTUAL_ENV=/host/venv\nINFERENCE_OPTIMIZER_FORCE_PYTHON=1\n",
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("REPO_ROOT", str(repo))
-    monkeypatch.setenv("KERNEL_AGENT_ENV", str(runtime))
-    monkeypatch.setenv("HYPERLOOM_RUN_MODE", mode)
-    monkeypatch.setenv("PYTHON", sys.executable)
-    monkeypatch.setenv("VIRTUAL_ENV", "")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_FORCE_PYTHON", "1")
-    monkeypatch.delenv("PYTHONPATH", raising=False)
-
-    class ReachedCredentials(Exception):
-        pass
-
-    def check_child_before_external_work():
-        child = subprocess.run(
-            [sys.executable, "-c", "import hyperloom; print('runtime-child')"],
-            cwd=tmp_path,
-            capture_output=True,
-            text=True,
-            timeout=20,
-        )
-        assert child.returncode == 0, child.stderr
-        assert child.stdout.strip() == "runtime-child"
-        assert os.environ["PYTHON"] == sys.executable
-        assert os.environ["VIRTUAL_ENV"] == ""
-        raise ReachedCredentials
-
-    monkeypatch.setattr(cli_preflight, "validate_credentials", check_child_before_external_work)
-    with pytest.raises(ReachedCredentials):
-        cli_preflight._preflight(SimpleNamespace(framework="atom"))
 
 
 @pytest.mark.parametrize("package_root", ["site-packages", "dist-packages"])

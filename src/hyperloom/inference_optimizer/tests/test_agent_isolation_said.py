@@ -13,28 +13,10 @@ import pytest
 
 from hyperloom.common import agent_isolation
 from hyperloom.common.agent_isolation import NoIsolation, unconfined_launch
-from hyperloom.inference_optimizer import cli
 from hyperloom.inference_optimizer.breakdown import exporter
 from hyperloom.orchestrator.actions.executors import report as rp
 
 _ABSENT = "bubblewrap: not found on PATH"
-
-
-def test_the_optimize_command_announces_how_agents_are_isolated_before_anything_else(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    said: list[str] = []
-
-    def announce() -> None:
-        said.append("announced")
-        raise SystemExit(98)
-
-    monkeypatch.setattr(agent_isolation, "announce_agent_isolation", announce)
-
-    with pytest.raises(SystemExit) as stopped:
-        cli.main(["optimize"])
-
-    assert stopped.value.code == 98 and said == ["announced"]
 
 
 def test_a_local_run_without_bubblewrap_warns_once_at_start_up(caplog: pytest.LogCaptureFixture) -> None:

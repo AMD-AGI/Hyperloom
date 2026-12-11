@@ -27,12 +27,9 @@ from hyperloom.inference_optimizer.recipe_snapshot_constants import (
 #: How long one read-only git command may take before the checkout counts as unreadable.
 GIT_TIMEOUT_SECONDS = 60.0
 
-#: The framework checkout the operator names, the variable the main flow seeds ``framework_repo_path`` from
-#: (src/hyperloom/inference_optimizer/cli/bootstrap.py).
+#: The framework checkout the operator names, the variable the main flow seeds ``framework_repo_path`` from.
 MB_FRAMEWORK_REPO_ENV = "FRAMEWORK_REPO_PATH"
-#: The framework version the main flow records when its command line names none, before it detects one
-#: (``resolve_framework_version`` of src/hyperloom/inference_optimizer/cli/bootstrap.py, which the scheduler may not
-#: import: it loads the main flow's command line).
+#: The framework version the main flow records when its command line names none, before it detects one.
 MB_FRAMEWORK_VERSION_ENV = "FRAMEWORK_VERSION"
 DEFAULT_REMOTE = "origin"
 

@@ -5,8 +5,6 @@
 
 from __future__ import annotations
 
-import json
-import logging
 import re
 from pathlib import Path
 
@@ -14,12 +12,6 @@ import pytest
 
 from hyperloom.inference_optimizer.session import paths
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR, ENV_USER_DATA_PATH, session_dir, workspace_root
-from hyperloom.inference_optimizer.session.manifest import (
-    SCHEMA_VERSION,
-    build_session_id,
-    load_manifest,
-    write_manifest,
-)
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 from hyperloom.orchestrator.policy.denial import PolicyDenied
 from hyperloom.orchestrator.policy.gate import PolicyGate
@@ -31,7 +23,6 @@ from hyperloom.orchestrator.state.round_store import RoundStore
 from hyperloom.orchestrator.state.task_registry import TaskRegistry, TaskSpec
 from hyperloom.inference_optimizer.session.session_paths import (
     agent_prompt_snapshot,
-    manifest_path,
     patches_dir,
     runs_dir,
 )
@@ -50,28 +41,6 @@ def test_make_session_dir_creates_full_skeleton(tmp_path, monkeypatch):
     # Re-running must be idempotent.
     sd2 = paths.make_session_dir()
     assert sd2 == sd
-
-
-def test_relative_user_data_path_resolves_identically_from_every_cwd(tmp_path, monkeypatch):
-    """A relative $USER_DATA_PATH must not follow each subprocess's cwd.
-
-    Absolutising on read is not enough — every process would re-expand the
-    relative value against its own cwd — so the CLI rewrites the env var itself.
-    """
-    from hyperloom.inference_optimizer import cli
-
-    (tmp_path / "nested").mkdir()
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv(ENV_USER_DATA_PATH, "relws")
-    with pytest.raises(SystemExit):
-        cli.main([])  # no subcommand; the boundary normalises before parsing
-    ws = workspace_root()
-    assert ws == Path.cwd() / "relws"
-    sd = paths.make_session_dir(model_name="DeepSeek-R1-0528")
-
-    monkeypatch.chdir(tmp_path / "nested")
-    assert workspace_root() == ws
-    assert session_dir() == sd
 
 
 def test_make_session_dir_per_model_ts_layout(tmp_path, monkeypatch):
@@ -137,116 +106,7 @@ def test_make_session_dir_overwrites_stale_pin(tmp_path, monkeypatch):
     assert session_dir() == sd2
 
 
-def test_write_manifest_writes_v1_schema(tmp_path, monkeypatch):
-    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path))
-    sd = paths.make_session_dir()
-    m = write_manifest(sd, args=None, session_id="explicit-id-123")
-    assert m["schema_version"] == SCHEMA_VERSION
-    assert m["session_id"] == "explicit-id-123"
-    on_disk = json.loads(manifest_path(sd).read_text())
-    assert on_disk == m
-
-
 # manifest "dependencies" block records each upstream's SHA/remote.
-def test_manifest_records_dependencies_block_empty_when_envs_unset(
-    tmp_path,
-    monkeypatch,
-):
-    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path))
-    monkeypatch.delenv("INFERENCEX_PATH", raising=False)
-    sd = paths.make_session_dir()
-    m = write_manifest(sd, args=None, session_id="empty-deps")
-    deps = m["dependencies"]
-    assert set(deps.keys()) == {"inferencex"}
-    for sub in deps.values():
-        assert sub == {"path": "", "commit": "", "remote": ""}
-
-
-def test_manifest_records_dependencies_block_picks_up_git_metadata(
-    tmp_path,
-    monkeypatch,
-):
-    """Plant a fake git checkout and confirm we capture its SHA and origin URL."""
-    import subprocess
-
-    def _init_repo(path, remote_url, file_contents):
-        path.mkdir(parents=True)
-        (path / "stub.txt").write_text(file_contents, encoding="utf-8")
-        for cmd in (
-            ["git", "init", "-q"],
-            ["git", "config", "user.email", "ci@hyperloom.test"],
-            ["git", "config", "user.name", "ci"],
-            ["git", "config", "commit.gpgsign", "false"],
-            ["git", "add", "."],
-            ["git", "commit", "-q", "-m", "init"],
-            ["git", "remote", "add", "origin", remote_url],
-        ):
-            subprocess.run(cmd, cwd=path, check=True, capture_output=True)
-
-    fake_infx = tmp_path / "InferenceX"
-    _init_repo(fake_infx, "https://example.test/InferenceX.git", "i")
-
-    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path / "user_data"))
-    monkeypatch.setenv("INFERENCEX_PATH", str(fake_infx))
-
-    sd = paths.make_session_dir()
-    m = write_manifest(sd, args=None, session_id="full-deps")
-
-    deps = m["dependencies"]
-    assert deps["inferencex"]["path"] == str(fake_infx)
-    assert deps["inferencex"]["remote"] == "https://example.test/InferenceX.git"
-    assert deps["inferencex"]["commit"], "expected non-empty inferencex SHA"
-
-
-def test_manifest_dependencies_block_is_fail_soft_on_non_repo_paths(
-    tmp_path,
-    monkeypatch,
-):
-    """Path exists but isn't a git checkout -> path is recorded, sha/remote stay empty."""
-    not_a_repo = tmp_path / "plain_dir"
-    not_a_repo.mkdir()
-    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path / "user_data"))
-    monkeypatch.setenv("INFERENCEX_PATH", str(not_a_repo))
-
-    sd = paths.make_session_dir()
-    m = write_manifest(sd, args=None, session_id="non-repo-deps")
-    assert m["dependencies"]["inferencex"] == {
-        "path": str(not_a_repo),
-        "commit": "",
-        "remote": "",
-    }
-
-
-def test_manifest_pod_local_dependency_warning_matches_default_policy(
-    tmp_path,
-    monkeypatch,
-    caplog,
-):
-    from hyperloom.inference_optimizer.session import manifest
-
-    monkeypatch.setenv(ENV_USER_DATA_PATH, str(tmp_path / "user_data"))
-    monkeypatch.setenv("INFERENCEX_PATH", "/workspace/hyperloom_runtime_smoke/InferenceX")
-
-    with caplog.at_level(logging.WARNING, logger="hyperloom.inference_optimizer.session.manifest"):
-        manifest._describe_dep("INFERENCEX_PATH")
-
-    messages = [r.message for r in caplog.records if "INFERENCEX_PATH" in r.message]
-    assert messages
-    assert "defaults open-source dependencies to the repo-local cache" in messages[0]
-    assert "point INFERENCEX_PATH back" not in messages[0]
-
-
-def test_build_session_id_includes_uuid_and_model(monkeypatch):
-    sid = build_session_id("Qwen3-8B")
-    assert sid.startswith("Qwen3-8B_")
-    # Suffix is <UTC compact ts>_<8 hex chars>.
-    parts = sid.split("_")
-    assert len(parts[-1]) == 8 and all(c in "0123456789abcdef" for c in parts[-1])
-
-
-def test_load_manifest_missing_raises(tmp_path):
-    with pytest.raises(FileNotFoundError):
-        load_manifest(tmp_path / "no-such-session")
 
 
 def test_runs_dir_layout(tmp_path):
