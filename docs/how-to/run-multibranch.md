@@ -570,7 +570,7 @@ restart the container before the next run.
 
 ## Declared GPU settings
 
-A session can be told what its cards and their node run at, with the options `hyperloom optimize` takes for it (see
+A session can be told what its cards and their node run at (see
 [GPU power: measured and asserted](../conceptual/optimization-loop.md#gpu-power-measured-and-asserted) and
 [Compute partitioning](../reference/environment-variables/env-vars-compute-partitioning.md)). Each option is an
 assertion: a session sets none of them and takes no `--apply-gpu-power-settings`. Set the cards with `amd-smi set`,
@@ -628,7 +628,7 @@ A level, a state or a mode is taken in any case. A value the table does not allo
   declared cannot be read, the test runs and its result says so among its warnings, so a machine without `amd-smi`
   runs a session that declares nothing as before.
 - **What the results are filed under:** with DPX, QPX or CPX declared, the session reads and writes the Recipe KB
-  under the GPU type with the mode (`mi355x_cpx`, as `hyperloom optimize` does), and its Experiences and learnings
+  under the GPU type with the mode (`mi355x_cpx`), and its Experiences and learnings
   carry `compute_partition_mode` and `partitions`. What a session recalls from the Experience KB that was recorded
   on cards in another mode is marked `compute_partition_mode differ`: such an Experience is a lead to re-verify,
   never a prior, and such a learning was not learnt under the session's conditions. Whole cards are one mode,
@@ -654,10 +654,8 @@ times.
 - **A test, not the machine:** a session runs several tests at once, each on its own cards. The budget bounds every
   test by itself: with eight cards and `--tp 2`, four tests run side by side and `--max-power-w` is a ceiling on the
   two cards of each. Cards outside a test are sampled but never counted in it.
-- **One ceiling for every card:** `hyperloom optimize` takes `--max-per-gpu-power-w GPU_ID W` once per card (see
-  [Power budget (constraint on KEEP)](../conceptual/optimization-loop.md#power-budget-constraint-on-keep)). A
-  multi-branch test serves on whichever cards it is given, so here the option takes one value that holds for each of
-  them, and `--max-per-gpu-power-w 0 700` is a usage error. `--max-power-w` reads as it does there, for one test.
+- **One ceiling for every card:** a test serves on whichever cards it is given, so `--max-per-gpu-power-w` takes one
+  value that holds for each of them; the per-card form `--max-per-gpu-power-w 0 700` is a usage error.
 - **The reading:** every warmup and measured round whose power recording is valid reports two metrics beside the
   ones it had: `gpu_power_total_w`, the sum of its serving cards' mean power over the round's measured window, and
   `gpu_power_max_w`, the highest card's. A test's reading is the mean of each over its measured rounds at the
@@ -667,7 +665,7 @@ times.
 - **What breaks it:** a test with no reading is `power_unmeasured`: a ceiling nobody measured is not one anybody
   kept. Otherwise a highest card over `--max-per-gpu-power-w` is `gpu_power_budget_exceeded`, and a sum over
   `--max-power-w` is `power_budget_exceeded`; a test is named by the first of the three that applies, and a reading
-  exactly at a ceiling keeps it. `hyperloom optimize` refuses a round under the same three names.
+  exactly at a ceiling keeps it.
 - **How a candidate is judged:** breaking the budget is a defect of the candidate, as requests it did not complete
   are, and a candidate with a defect is never committed. A gain past the bar is measured again, as any `inferencex`
   gain is and as an `agentx` gain a guard holds back is. When the gain holds and both measurements break the budget

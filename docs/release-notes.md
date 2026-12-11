@@ -27,7 +27,7 @@ it.
   the `hyperloom` usage and exit 2, and a session directory `hyperloom optimize` wrote is read by nothing. A session
   is a multi-branch session: `hyperloom run` opens one branch, `hyperloom-multibranch run` four, and
   `hyperloom run --resume` and `hyperloom final-only` continue or finish one that stopped before FINAL. Of the 87
-  flags of `hyperloom optimize`, 20 keep their name, 9 are given another way, and the rest are gone; a session
+  flags of `hyperloom optimize`, 31 keep their name, 9 are given another way, and the rest are gone; a session
   no longer quantizes its model (run `hyperloom quantize` first) and has no kernel phase. It ends with
   `MB-reports/MB-report.json` and exit codes 0 to 3. See
   [Upgrade](reference/upgrade.md#required-hyperloom-optimize-is-removed-sessions-are-started-with-hyperloom-run).

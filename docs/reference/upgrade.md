@@ -76,11 +76,11 @@ environment are in [Run a Hyperloom session](../how-to/run-multibranch.md).
 
 #### Flags of `hyperloom optimize`
 
-Each of the 87 flags `hyperloom optimize` took is in exactly one of the four
-tables below. A flag of the last three that is given to `hyperloom run` is a
-usage error (exit 2).
+Each of the 87 flags `hyperloom optimize` took is in exactly one of the three
+tables below. Given to `hyperloom run`, a flag of the last table, or one of the
+second in its old form, is a usage error (exit 2).
 
-**Kept under the same name (20).** Only `--model` is required: every other
+**Kept under the same name (31).** Only `--model` is required: every other
 workload option `run` is not given takes its default or is detected from the
 checkpoint and the machine's cards, and the session logs each value with where it
 came from.
@@ -106,6 +106,11 @@ came from.
 | `--xdit-model-name` | Required by, and only taken by, `--workload scriptable` with `--framework xdit`. |
 | `--max-latency-ms` | `--workload scriptable` only: a test whose mean end-to-end latency is over N ms, or that reports none, is refused whatever it gains, and root tests over it fail PRELUDE (`baseline_over_latency_budget`). |
 | `-v`, `--verbose` | A switch for debug logging; `-vv` is the same as `-v`. |
+| `--framework-path` | `--framework custom` only, which requires it: the operator's checkout, snapshotted once at start, that every test runs a copy of; only a session measured on this machine's cards takes it. For any other framework it is refused; pin the session's root to a checkout with `FRAMEWORK_REPO_PATH=DIR` in the environment instead, at its `HEAD` (unset, the installed package is the root). |
+| `--benchmark-scripts-dir` | `--framework custom` only, which requires it: the directory of the operator's script, `custom_<gpu-type>.sh`, else its only `.sh`. Refused for any other framework. |
+| `--extra-env` | `--framework custom` only: a variable every test gives the operator's script, repeatable. Refused for any other framework, where the server's environment is fixed in a launch script given as `--reference-script`. |
+| `--max-power-w` | The serving cards' mean power, summed over the GPUs one test serves on, not the machine: a test over it, or that reports no power, is refused. Not taken by a `scriptable` workload. See [Power budget](../how-to/run-multibranch.md#power-budget). |
+| `--gpu-power-cap-w`, `--gpu-perf-level`, `--gpu-sclk-max-mhz`, `--compute-partition-mode`, `--node-power-management`, `--node-power-limit-w`, `--allow-shared-npm-node` | Declarations only: a session sets none of them, and every test's runner refuses to measure on cards that differ. Set the cards with `amd-smi set`, and Node Power Management on the BMC, before the run. See [Declared GPU settings](../how-to/run-multibranch.md#declared-gpu-settings). |
 
 **Renamed, or given another way (9).**
 
@@ -115,7 +120,7 @@ came from.
 | `--claude-model NAME` | `CLAUDE_MODEL` in the environment. |
 | `--codex-model NAME` | `CODEX_MODEL` in the environment. |
 | `--specialist-model NAME` | The model variable of the specialists' backend: `CLAUDE_MODEL`, `CODEX_MODEL`, or `DSH_MODEL` under `INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek`. |
-| `--framework-path DIR` | `FRAMEWORK_REPO_PATH=DIR` in the environment: the framework checkout the session's root is pinned to, at its `HEAD`. Unset, the installed package is the root. |
+| `--max-per-gpu-power-w GPU_ID W` | `--max-per-gpu-power-w W`, given once: one ceiling on the mean power of each card a test serves on, whichever cards it is given. The two-value form is a usage error. |
 | `--framework-version V` | `FRAMEWORK_VERSION=V` in the environment, the version the session's Recipe KB identity records; unset, the installed package's. |
 | `--max-model-len N` | `MAX_MODEL_LEN=N` in the environment (`--workload inferencex`). |
 | `--custom-specialist-prompt-file FILE` | `--specialist-prompt FILE`, repeatable. Each file is the direction of one branch, which opens where EXPLORE starts, within `--max-branches`; the judge does not stop it before its first judged tests. It registers no specialist type and takes no `--custom-specialist-description`. |
@@ -137,10 +142,9 @@ says so.
 | `--skip-variants` | Nothing. |
 | `--force-resume`, `--reset-state` | Nothing. |
 | `--session-dir` | Nothing: the session directory is created under `USER_DATA_PATH` and named on the launch line. |
-| `--server-args`, `--extra-env` | Fix the server's arguments and environment in a launch script given as `--reference-script`. |
+| `--server-args` | Fix the server's arguments in a launch script given as `--reference-script`. |
 | `--gpus-per-node` | Nothing: the session reads this machine's cards. |
 | `--profile-osl` | Nothing. |
-| `--benchmark-scripts-dir` | Nothing. |
 | `--model-class` | Nothing. |
 | `--enable-roofline`, `--research-scout`, `--research-scout-interval`, `--static-recon`, `--recipe-sediment` | Nothing: PRELUDE profiles the root, and its trace digest briefs the specialists. |
 | `--research-lane-capacity`, `--gpu-specialist-capacity` | `--max-branches` caps the specialist branches, `--max-parallel-tests` the tests at once and `--dev-leases` the dev sandboxes lent to specialists. |
@@ -151,13 +155,8 @@ says so.
 | `--benchmark-config` | `--workload agentx` with `--agentx-duration-sec` and `--agentx-objective`. |
 | `--docker-image` | Name the image the session runs on in `HYPERLOOM_ACTIVE_IMAGE_REF` and `HYPERLOOM_ACTIVE_IMAGE_DIGEST`. |
 | `--no-agentx-accuracy` | Nothing. |
-
-**Power and compute-partition flags (11).** None of these is an option
-of `hyperloom run`: `--max-power-w`, `--max-per-gpu-power-w`,
-`--gpu-power-cap-w`, `--gpu-perf-level`, `--gpu-sclk-max-mhz`,
-`--apply-gpu-power-settings`, `--node-power-management`, `--node-power-limit-w`,
-`--allow-shared-npm-node`, `--compute-partition-mode` and
-`--streams-per-partition`.
+| `--apply-gpu-power-settings` | Nothing: a session sets no GPU setting. Set the cards with `amd-smi set` before the run and declare what they run at (see the table above). |
+| `--streams-per-partition` | Nothing. |
 
 #### Quantization
 
