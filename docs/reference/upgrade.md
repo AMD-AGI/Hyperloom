@@ -281,6 +281,15 @@ drop them:
   `HYPERLOOM_CONTEXT_HEADROOM_TOKENS`, `HYPERLOOM_QUANTIZE_ENABLED` and
   `SANDBOX_USER_ID`.
 
+### Required: the model architecture profile, `--benchmark-config` and `--specialist-mcp-config` are removed
+
+These went with `hyperloom optimize` and have no replacement. A
+`model_arch.json` in the workspace or session directory is no longer read, and
+no prompt carries a model architecture profile. Specialists are no longer
+launched with an operator-supplied MCP configuration. An AgentX session is started with
+`hyperloom run --workload agentx` and its `--agentx-*` options
+(`--agentx-duration-sec`, `--agentx-objective`), not from a workload YAML.
+
 ### Required: the install scripts moved to `hyperloom/host_setup/assets/`
 
 `hyperloom setup`, `hyperloom check` and the install scripts no longer live in
