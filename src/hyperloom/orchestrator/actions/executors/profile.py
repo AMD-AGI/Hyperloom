@@ -17,8 +17,7 @@ from hyperloom.orchestrator.trace_analysis._capture_shapes import is_capture_fra
 from hyperloom_common.io import atomic_write_json, safe_size
 from hyperloom.common.profile_args import sanitize_profile_server_args as _sanitize_profile_server_args
 from hyperloom_common.timeutil import now_iso
-from hyperloom.inference_optimizer.session.paths import asset_root
-from hyperloom.frameworks import framework_registry
+from hyperloom.rounds.shipped_configs import shipped_config
 from hyperloom.frameworks.framework_registry import session_framework
 from hyperloom.rounds.benchmark_result import round_succeeded
 from hyperloom.rounds.profile_setup import profile_writes_graph_captures
@@ -607,7 +606,7 @@ def _candidate_trace_dirs(workspace: Path) -> list[Path]:
 
 def _default_profile_config() -> Path:
     """Resolve the shipped profile YAML for the session's framework."""
-    return asset_root() / "assets" / "configs" / framework_registry.shipped_config_name("profile", session_framework())
+    return shipped_config("profile", session_framework())
 
 
 class ProfileExecutor(BenchmarkRunExecutor):
@@ -646,7 +645,7 @@ class ProfileExecutor(BenchmarkRunExecutor):
         or ``""`` when the probe is not armed.
         """
         from .framework_change import _framework_rewrite_evidence as _evidence
-        from hyperloom.inference_optimizer.runtime_environment import prepend_launch_path
+        from hyperloom.rounds.runtime_environment import prepend_launch_path
 
         asset_dir = _evidence.probe_asset_dir()
         if not asset_dir.is_dir():

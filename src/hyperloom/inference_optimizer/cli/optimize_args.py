@@ -483,8 +483,7 @@ def add_conc_sweep_arguments(opt: argparse.ArgumentParser) -> None:
         action=argparse.BooleanOptionalAction,
         default=True,
         help="Once the session closes, sweep its baseline and its optimized launch over the concurrencies of the "
-        "base's InferenceX recipe and write reports/conc_sweep_summary.json + conc_sweep_raw.csv; "
-        "`hyperloom conc-sweep SESSION_DIR` runs the same sweep by hand. On by default.",
+        "base's InferenceX recipe and write reports/conc_sweep_summary.json + conc_sweep_raw.csv. On by default.",
     )
     opt.add_argument(
         "--conc-sweep-concs",

@@ -43,12 +43,12 @@ from hyperloom_common.shared_storage import (
 )
 from hyperloom.common.python_module import PythonModuleError, exec_python_module, put_interpreter_first_on_path
 from hyperloom.hosted.campaign import CampaignError, parse_campaign
+from hyperloom.host_setup import INSTALL_SCRIPT
 from hyperloom.hosted.host_info import HOST_ONLY_VARS, HostInfo, HostInfoError, Var, read_host_info
 from hyperloom.common.workspace import ENV_USER_DATA_PATH
 from hyperloom.multibranch_entry import MULTIBRANCH_MODULE
 
 EXIT_FILE = "exit.json"
-INSTALL_SCRIPT = Path(__file__).resolve().parent.parent / "inference_optimizer" / "assets" / "install.sh"
 INSTALL_LOG = "install.log"
 RETURNCODE_REFUSED = 2
 ENCODING = "utf-8"

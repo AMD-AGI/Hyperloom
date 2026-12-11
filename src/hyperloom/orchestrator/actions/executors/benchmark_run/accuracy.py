@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from hyperloom.common.agentx_workload import is_mlperf_backend
 from hyperloom.common.perf_metric import agentx_active
-from hyperloom.inference_optimizer.trace.task_progress import heartbeat_while_output_flows
+from hyperloom.rounds.task_progress import heartbeat_while_output_flows
 from inference_suite.contracts import FailedStep
 from inference_suite.server_log import death_excerpt
 from hyperloom.rounds.stop_attribution import stopped_by_the_run_class

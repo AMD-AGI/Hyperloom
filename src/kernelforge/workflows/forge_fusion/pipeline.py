@@ -440,9 +440,7 @@ class _ManifestPublisher:
 
 def _diagnose(request: FuseRequest) -> Any:
     """Diagnose the decode trace: how launch-bound it is, and what fusing could gain end to end."""
-    diagnosis = diagnose_trace(
-        request.trace_path, decode_steps=request.decode.decode_steps, decode_batch=request.decode.decode_batch
-    )
+    diagnosis = diagnose_trace(request.trace_path, decode_batch=request.decode.decode_batch)
     log.info(
         "diagnosis: candidate=%s launch_bound_share=%.3f predicted_e2e_gain=%.3f busy_of_wall=%s reason=%s",
         diagnosis.is_candidate,

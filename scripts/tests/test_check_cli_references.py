@@ -59,8 +59,7 @@ def test_unresolvable_references_are_reported(root: Path) -> None:
         "python -m hyperloom recover-session --session-dir s\n"
         "python -m hyperloom session dump\n"
         "python3 src/hyperloom/tools/gone.py\n"
-        "python -m hyperloom.tool\n"
-        "python -m hyperloom.inference_optimizer.cli optimize\n",
+        "python -m hyperloom.tool\n",
     )
     assert check(root) == [
         "SKILL.md:1: module runtime.cli is not a hyperloom/kernelforge module",
@@ -69,7 +68,6 @@ def test_unresolvable_references_are_reported(root: Path) -> None:
         "SKILL.md:4: `hyperloom session dump` is not a session command",
         "SKILL.md:5: script src/hyperloom/tools/gone.py does not exist",
         "SKILL.md:6: module hyperloom.tool is not runnable with -m",
-        "SKILL.md:7: module hyperloom.inference_optimizer.cli is not runnable with -m",
     ]
     assert main([str(root)]) == 1
 

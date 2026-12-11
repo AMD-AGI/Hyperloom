@@ -94,7 +94,7 @@ def _specialist_agent_cli_config(args: argparse.Namespace) -> dict[str, Any]:
         config["claude_executable"] = _required_cli(
             resolve_claude_executable(),
             "specialists run on the claude CLI, but none was found in $HYPERLOOM_CLAUDE_CLI_PATH, "
-            "$GEAK_CLAUDE_BIN or on PATH. src/hyperloom/inference_optimizer/assets/install.sh puts it on PATH.",
+            "$GEAK_CLAUDE_BIN or on PATH. src/hyperloom/host_setup/assets/install.sh puts it on PATH.",
         )
     config["model"] = str(getattr(args, "specialist_model", None) or "").strip() or default_model
     return config

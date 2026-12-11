@@ -144,7 +144,6 @@ def _run_sweep(
     script = _generate_sweep_script(
         work_dir,
         _PROFILE,
-        gpu_id="0",
         grid=SweepGrid(batch_sizes=batch_sizes, iters=2, warmup=1, configs=configs),
         tp=tp,
     )

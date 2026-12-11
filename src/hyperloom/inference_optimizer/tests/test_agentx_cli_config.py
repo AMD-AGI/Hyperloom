@@ -28,6 +28,7 @@ from hyperloom.rounds.workload.workload_envs import (
     WorkloadShape,
 )
 from hyperloom.rounds.agentx_point import enable_profile
+from hyperloom.rounds.shipped_configs import SHIPPED_CONFIGS_DIR
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD
 
 
@@ -162,7 +163,7 @@ def test_explicit_workload_values_write_the_yaml_the_cli_generates_and_bind_agre
     assert (bound.ep, bound.docker_image, benchmark_config_path()) == (1, None, written.resolve())
 
 
-SHIPPED_AGENTX = Path(cli.__file__).parent.parent / "assets" / "configs" / "agentx_sglang.yaml"
+SHIPPED_AGENTX = SHIPPED_CONFIGS_DIR / "agentx_sglang.yaml"
 
 
 def test_the_shipped_agentx_yaml_starts_a_session(monkeypatch):

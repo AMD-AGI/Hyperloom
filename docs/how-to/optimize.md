@@ -170,12 +170,14 @@ pipeline, or downstream integration on top of this file — see
 ## Sweep concurrency after the session
 
 A concurrency sweep runs once the session closes, apart from its time budget
-(on by default; `--no-enable-conc-sweep` turns it off); `hyperloom conc-sweep SESSION_DIR` runs the same sweep by
-hand on a finished session. It runs only when the session kept a validated
+(on by default; `--no-enable-conc-sweep` turns it off). `hyperloom conc-sweep`
+sweeps a [multi-branch session](run-multibranch.md#concurrency-sweep-after-close)
+and refuses the directory of an optimize session, so this sweep has no command
+that runs it by hand. It runs only when the session kept a validated
 gain, and measures the baseline and the optimized launch at every concurrency
 the session's InferenceX recipe publishes for its workload (its TP and EP, and
 its ISL/OSL or agentic scenario), with the session's own `--conc` among them.
-`--conc-sweep-concs C1,C2,...`, on `optimize` or on `conc-sweep`, sweeps those
+`--conc-sweep-concs C1,C2,...` sweeps those
 concurrencies instead; a base from `--reference-script` has no recipe points and
 needs them.
 
@@ -268,7 +270,7 @@ use `--ep` for expert parallelism. Prepare any quantized checkpoint before this 
 and start a separate session for another concurrency.
 
 To define the workload in a file, pass a YAML. Start with
-`src/hyperloom/inference_optimizer/assets/configs/agentx_sglang.yaml`:
+`src/hyperloom/rounds/configs/agentx_sglang.yaml`:
 
 ```bash
 hyperloom optimize --benchmark-config /workspace/agentx.yaml --max-hours 12

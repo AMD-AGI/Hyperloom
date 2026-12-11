@@ -1259,7 +1259,9 @@ def test_a_run_takes_what_the_shell_leaves_unset_from_the_checkouts_dotenv_and_t
     }
     captured = capsys.readouterr()
     assert captured.out == "", "stdout carries the session directory alone"
-    assert f"loaded 4 missing var(s) from {operator_env / '.env'}" in captured.err
+    names = "ANTHROPIC_API_KEY, GITHUB_TOKEN, KB_STORE_TOKEN, KB_STORE_URL"
+    assert f"loaded 4 missing var(s) from {operator_env / '.env'} (env wins): {names}\n" in captured.err
+    assert not any(value in captured.err for value in ("dotenv-key", "kb-token", "gh-token")), "names, never values"
 
 
 @pytest.mark.parametrize(
@@ -2430,6 +2432,20 @@ def test_a_run_over_a_session_tells_its_launcher_once_it_holds_the_session(
     assert held == [True]
     assert _launch_line(out) == _launch_info(layout)
     assert json.loads(info_file.read_text(encoding="utf-8"))["pid"] == os.getpid()
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_conc_sweep_of_a_directory_no_multibranch_session_ran_in_is_refused_as_usage(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An optimize session's directory, for one: it has no session manifest, and the sweep says so in one line."""
+    (tmp_path / "state.json").write_text("{}", encoding="utf-8")
+
+    with pytest.raises(SystemExit) as refused:
+        cli.main(["conc-sweep", str(tmp_path)])
+
+    assert refused.value.code == cli.EXIT_USAGE
+    assert f"error: {tmp_path} is no multi-branch session that ran" in capsys.readouterr().err
 
 
 @pytest.mark.usefixtures("ready_environment", "agent_binaries")

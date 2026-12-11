@@ -26,8 +26,8 @@ from hyperloom.orchestrator.loop.sub_agent_runner import (
 )
 from hyperloom.orchestrator.state.round_store import RoundStore
 from hyperloom.orchestrator.state.task_registry import TaskRegistry, TaskSpec
-from hyperloom.inference_optimizer.trace import task_progress
-from hyperloom.inference_optimizer.trace.task_progress import (
+from hyperloom.rounds import task_progress
+from hyperloom.rounds.task_progress import (
     OutputActivity,
     heartbeat_while_output_flows,
     progress_scope,

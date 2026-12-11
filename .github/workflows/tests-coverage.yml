@@ -117,7 +117,7 @@ jobs:
       - name: Install TraceLens (pinned, kernel_source extra)
         run: |
           set -euo pipefail
-          INSTALL_SH="src/hyperloom/inference_optimizer/assets/install_kernel_tools.sh"
+          INSTALL_SH="src/hyperloom/host_setup/assets/install_kernel_tools.sh"
           TL_REPO="$(sed -n 's/^TRACELENS_REPO="\(.*\)"$/\1/p' "$INSTALL_SH" | head -n1)"
           TL_REF="$(sed -n 's/^TRACELENS_REF="\(.*\)"$/\1/p' "$INSTALL_SH" | head -n1)"
           if [ -z "$TL_REPO" ] || [ -z "$TL_REF" ]; then

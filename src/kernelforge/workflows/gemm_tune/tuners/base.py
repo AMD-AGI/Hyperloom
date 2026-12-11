@@ -173,7 +173,6 @@ class TuneContext:
     # The token counts the log shows this particular tuner's kernel actually serving, as opposed to ``tokens``, which
     # is the run's coverage sweep.
     token_hint: list[int] | None = None
-    gpu_ids: str = ""
     # Additional env overrides from caller
     extra_env: dict[str, str] = field(default_factory=dict)
 

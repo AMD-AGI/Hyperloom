@@ -32,7 +32,7 @@ from hyperloom.common.env_safety import is_lent_not_private_dotenv_assignment as
 from hyperloom.inference_optimizer.cli import preflight as cli_preflight
 from hyperloom.common.preflight import preflight_env
 
-from ._kernel_tools_harness import (
+from hyperloom.host_setup.tests.kernel_tools_harness import (
     INSTALL_SH,
     RUNTIME_ENV_SH,
     install_sh_function,

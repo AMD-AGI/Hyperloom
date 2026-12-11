@@ -223,11 +223,6 @@ def test_run_subprocess_timeout_keeps_what_the_process_wrote(tmp_path):
 # ── visible_gpu_count ───────────────────────────────────────────────────────
 
 
-def test_gpu_ids_name_the_cards(monkeypatch):
-    monkeypatch.setenv("HIP_VISIBLE_DEVICES", "0")
-    assert utils.visible_gpu_count("2,3,5") == 3
-
-
 def test_the_device_mask_names_the_cards(monkeypatch):
     for variable in ("ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"):
         monkeypatch.delenv(variable, raising=False)

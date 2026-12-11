@@ -391,9 +391,9 @@ def test_the_session_report_points_at_the_sweep(session_dir: Path, grid: SimpleN
 
 
 def test_the_operators_points_are_swept_in_place_of_the_recipes(session_dir: Path, grid: SimpleNamespace):
-    _state(session_dir)
+    _state(session_dir, conc_sweep_concs=[2])
 
-    payload = asyncio.run(runner.run_conc_sweep(session_dir, concs=(2,)))
+    payload = asyncio.run(runner.run_conc_sweep(session_dir))
 
     assert (payload["concs"], payload["concs_source"]) == ([2, 16], points.SOURCE_OPERATOR)
     assert [call["name"] for call in grid.calls][:2] == ["baseline_conc16", "baseline_conc2"]
@@ -560,17 +560,6 @@ def test_cold_points_run_a_concurrencys_two_arms_together(session_dir: Path, gri
     assert [call["name"] for call in grid.calls] == [
         f"{arm}_conc{conc}" for conc in (16, 4, 8, 32) for arm in ("baseline", "optimized")
     ]
-
-
-def test_a_later_run_over_other_points_keeps_the_points_both_runs_name(session_dir: Path, grid: SimpleNamespace):
-    _state(session_dir)
-    asyncio.run(runner.run_conc_sweep(session_dir, concs=(2,)))
-    grid.calls.clear()
-
-    asyncio.run(runner.run_conc_sweep(session_dir))
-
-    assert not any(call["name"].endswith("_conc16") for call in grid.calls)
-    assert {call["name"].rsplit("conc", 1)[1] for call in grid.calls} == {"4", "8", "32"}
 
 
 def test_an_inferencex_base_frozen_before_it_recorded_its_launches_is_skipped_until_backfilled(

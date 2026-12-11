@@ -20,10 +20,9 @@ class HarnessNoiseProbe:
 
 @dataclass(frozen=True)
 class DecodeSampling:
-    """The decode batch shapes are taken at, and the decode steps the trace captured."""
+    """The decode batch shapes are taken at."""
 
     decode_batch: int
-    decode_steps: int
 
 
 @dataclass(frozen=True)

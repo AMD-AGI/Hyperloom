@@ -237,17 +237,22 @@ exclude = [
 hyperloom = [
     "contracts/*.json",
     "hosted/*.sh",
+    # The baseline and profile point configurations, resolved by hyperloom.rounds.shipped_configs.
+    "rounds/configs/*.yaml",
     "orchestrator/prompts/*.md",
     "orchestrator/prompts/references/*.md",
     # The reference rule pack a session reads when HYPERLOOM_RULE_PACK names no other; importing outside_facts fails without it.
     "common/outside_facts/packs/*.yaml",
 ]
-"hyperloom.inference_optimizer" = [
-    "README.md",
-    # Release-contract shell installers + configs.
+# Release-contract shell installers.
+"hyperloom.host_setup" = [
     "assets/*.sh",
     "assets/*.example",
-    "assets/configs/*.yaml",
+]
+"hyperloom.inference_optimizer" = [
+    "README.md",
+    # preflight_kb.sh, which the optimize preflight runs.
+    "assets/*.sh",
     # Host-side evidence probe, injected into the benchmark process via a
     # PYTHONPATH prefix (see _framework_rewrite_evidence). Shipped so wheel
     # installs can arm it.
@@ -369,6 +374,7 @@ omit = [
     "src/hyperloom/inference_optimizer/breakdown/collectors/*",
     # Operator CLIs, not library code.
     "src/hyperloom/inference_optimizer/tools/*",
+    "src/hyperloom/host_setup/check.py",
     # Subprocess-heavy benchmark drivers.
     "src/hyperloom/orchestrator/actions/executors/profile.py",
     "src/hyperloom/orchestrator/actions/executors/baseline.py",

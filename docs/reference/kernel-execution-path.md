@@ -285,7 +285,7 @@ export REPO_ROOT="$(pwd -P)"    # workspace holding the hyperloom package
 # Pin the artifact root so the env file below has a known path. Left unset, the
 # CLI picks /workspace/hyperloom when writable and session/ under $PWD otherwise.
 export USER_DATA_PATH="${USER_DATA_PATH:-$REPO_ROOT/session}"
-bash "$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh"
+bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh"
 ```
 
 `install.sh` is idempotent. It sets up GEAK and writes the

@@ -190,6 +190,15 @@ it.
   `INFERENCE_OPTIMIZER_STRICT_STOP_REASON` is removed: an unknown stop reason is recorded as `unknown` with a warning.
   `manifest.json` drops `graph_mode` and provenance `model_revision`, both always empty. See
   [Upgrade](reference/upgrade.md) for the full list.
+- **Command-line options nothing passed are removed.** **Breaking:** these fail with `No such option`:
+  `kernelforge forge-loop --agent-precheck` / `--no-agent-precheck`, `--agent-timeout-sec` and
+  `--agent-reasoning-effort`; `kernelforge forge-fuse --decode-steps`;
+  `kernelforge forge-rewrite-by-flydsl --supervisor-backend`; `kernelforge roofline-ceiling --agent-sandbox-mode`;
+  and `kernelforge gemm-tune run --kb-current-lib` and `--gpu-ids` (set `HIP_VISIBLE_DEVICES` instead).
+  `hyperloom quantize --model-id` and
+  `hyperloom-kb-serve --seed-jsonl` fail with `unrecognized arguments`. Each run does what it did without the option,
+  except that a `forge-rewrite-by-flydsl` OPTIMIZE campaign's supervisor now follows the active Agent profile instead
+  of being pinned to Codex. See [Upgrade](reference/upgrade.md).
 - **One knowledge-store configuration.** Hyperloom reads the store through KernelForge's `KnowledgeConfig`
   (`hyperloom.orchestrator.knowledge.config` is gone); a remote store without `KB_STORE_URL` / `KB_STORE_TOKEN` gets the
   same refusal, naming `GBRAIN_*`, everywhere. See [Upgrade](reference/upgrade.md).
@@ -736,6 +745,11 @@ it.
   `HF_TOKEN`, `ANTHROPIC_BASE_URL` or a proxy shows it in the log. It used to
   log a count only when its credentials preflight found a variable still
   empty.
+- **The preflight `.env` load names the variables it set.** `hyperloom optimize`
+  and `hyperloom-multibranch run` now print `Preflight: loaded N missing var(s)
+  from <.env> (env wins): A, B, C`, the names sorted as `install.sh` sorts them
+  and never their values. They printed only the count, so the log did not show
+  which variables a stale `.env` supplied.
 
 - **On gfx1100 (W7900), SGLang uses the gfx1201 default when no recipe serves
   the workload:** Triton attention, `--mem-fraction-static 0.9` and
@@ -861,6 +875,12 @@ it.
   `hyperloom.rounds.<module>` instead of
   `hyperloom.orchestrator.actions.executors._<module>`, and out-of-tree Python
   must import its modules from `hyperloom.rounds`. See
+  [Upgrade](reference/upgrade.md).
+- **`INFERENCE_OPTIMIZER_ASSET_ROOT` no longer selects the baseline and
+  profile configurations.** A round is rendered from the configurations the
+  package ships, now under `hyperloom/rounds/configs/`; pass a point of your
+  own with `--benchmark-config`. The build runtime is `hyperloom.build_runtime`
+  (was `hyperloom.orchestrator.enablement.runtime`). See
   [Upgrade](reference/upgrade.md).
 
 ## Hyperloom 1.2.1 release

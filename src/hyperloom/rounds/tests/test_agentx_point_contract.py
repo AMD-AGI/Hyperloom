@@ -395,7 +395,7 @@ def test_a_value_with_a_single_quote_survives_repeated_native_composition(vllm_s
 
 @pytest.mark.parametrize("token", ["my model", "", "'quoted'"], ids=["space", "empty", "quoted"])
 def test_an_accepted_token_that_is_not_one_argv_token_is_refused_by_name(vllm_source, tmp_path, token):
-    from hyperloom.inference_optimizer.breakdown.stop_reasons import ARGV_INVALID
+    from hyperloom.common.failure_signature import ARGV_INVALID
 
     config = yaml.safe_load(vllm_source.read_text())
     config["benchmark"]["agentx"]["launch_overrides"] = {"version": 1, "append_args": ["--served-model-name", token]}
@@ -421,7 +421,7 @@ def test_an_accepted_token_that_is_not_one_argv_token_is_refused_by_name(vllm_so
     ],
 )
 def test_server_args_that_cannot_become_argv_are_refused_as_argv_invalid(vllm_source, tmp_path, args):
-    from hyperloom.inference_optimizer.breakdown.stop_reasons import ARGV_INVALID
+    from hyperloom.common.failure_signature import ARGV_INVALID
 
     with pytest.raises(ValueError) as refused:
         materialize_benchmark_config(

@@ -59,8 +59,8 @@ from hyperloom.common.workload_defaults import (
     DEFAULT_ISL,
     DEFAULT_OSL,
 )
-from hyperloom.inference_optimizer.session.paths import asset_root
 from hyperloom.common.workspace import session_dir
+from hyperloom.rounds.shipped_configs import shipped_config
 from hyperloom.frameworks.framework_paths import ENV_FLYDSL_EXTRA_SOURCE_DIRS, flydsl_extra_source_dirs
 from hyperloom.launch.server_args import (
     WorkloadTokenWindow,
@@ -210,24 +210,14 @@ class PromptDatasetError(ValueError):
 
 
 def default_baseline_config() -> Path:
-    """Resolve the shipped point YAML for the session's framework (``$FRAMEWORK``).
-
-    Resolved at call time so ``$INFERENCE_OPTIMIZER_ASSET_ROOT`` is honoured.
-
-    Returns:
-        Path: The shipped point YAML config path for the resolved framework.
-    """
+    """The point YAML the operator named (``benchmark_config_path``), else the shipped baseline of the session's
+    framework (``$FRAMEWORK``)."""
     from hyperloom.common.benchmark_config import benchmark_config_path
 
     source = benchmark_config_path()
     if source is not None:
         return source
-    return (
-        asset_root()
-        / "assets"
-        / "configs"
-        / framework_registry.shipped_config_name("baseline", framework_registry.session_framework())
-    )
+    return shipped_config("baseline", framework_registry.session_framework())
 
 
 def _finalize_framework_server_args(bench: dict[str, Any], window: _RequestWindow) -> None:

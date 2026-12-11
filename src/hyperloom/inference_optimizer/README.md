@@ -78,7 +78,7 @@ src/hyperloom/inference_optimizer/
 │   └── lock.py                 # Single-optimizer session lock
 ├── breakdown/                  # session_breakdown.json producer (downstream contract)
 ├── tools/                      # Operator CLIs (dump_session_breakdown/event_counts/…)
-├── assets/                     # install.sh + bare-metal/profile configs
+├── assets/                     # Baseline/profile configs, host probe
 └── tests/                      # Unit + regression tests
 ```
 

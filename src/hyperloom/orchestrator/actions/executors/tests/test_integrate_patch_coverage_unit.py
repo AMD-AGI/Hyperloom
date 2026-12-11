@@ -807,8 +807,8 @@ async def test_a_runtime_only_round_is_benched_and_its_verdict_decides_the_runti
     """The acquired runtime is the round's whole change; the gate, not the apply stage, decides its fate."""
     from types import SimpleNamespace
     from hyperloom.agents.framework import isolation
-    from hyperloom.orchestrator.enablement.runtime import adapters
-    from hyperloom.orchestrator.enablement.runtime.stack_actions import (
+    from hyperloom.build_runtime import adapters
+    from hyperloom.build_runtime.stack_actions import (
         EnablementStackAction,
         FrameworkRuntime,
         ProvisionResult,

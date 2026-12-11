@@ -124,7 +124,7 @@ shows many `kernel_request:*` and few `kernel_response:*`.
 The same tools package also contains smaller utilities that are useful during
 incident response or launch validation:
 
-* `preflight_optimizer.py`: launcher-side local preflight for running or
+* `check.py` (in `src/hyperloom/host_setup/`): launcher-side local preflight for running or
   leftover optimizer sessions (`hyperloom optimize` and multi-branch) and serving
   processes, torch/ROCm device visibility, GPU VRAM occupancy (exits non-zero
   when the kernel lists a process with more than 1 GiB on any card; where it

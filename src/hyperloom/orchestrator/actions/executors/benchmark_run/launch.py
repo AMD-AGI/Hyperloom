@@ -17,7 +17,7 @@ from hyperloom_common.env import is_truthy
 from hyperloom.common.model_paths import resolve_session_model_path
 from hyperloom.common.env_safety import redact_secret_values
 from hyperloom.inference_optimizer.breakdown.recorder.baseline_event import BaselineInvocation
-from hyperloom.inference_optimizer.trace.task_progress import heartbeat_while_output_flows
+from hyperloom.rounds.task_progress import heartbeat_while_output_flows
 from inference_suite import RoundResult
 from inference_suite.contracts import FailedStep, Lifecycle, LifecycleMode, RunLayout
 from ....state.workload_shape import session_workload_shape

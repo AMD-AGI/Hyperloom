@@ -44,9 +44,9 @@ workspace `.env`; a value the shell already exports, an empty one too, wins.
 ```bash
 set -e
 export REPO_ROOT="${REPO_ROOT:-$(pwd -P)}"
-INSTALL_SH="${REPO_ROOT}/hyperloom/inference_optimizer/assets/install.sh"
+INSTALL_SH="${REPO_ROOT}/hyperloom/host_setup/assets/install.sh"
 if [ ! -f "$INSTALL_SH" ]; then
-  INSTALL_SH="${REPO_ROOT}/src/hyperloom/inference_optimizer/assets/install.sh"
+  INSTALL_SH="${REPO_ROOT}/src/hyperloom/host_setup/assets/install.sh"
 fi
 . "${INSTALL_SH%/*}/runtime_env.sh"
 load_dotenv_no_clobber
@@ -94,9 +94,9 @@ processes in other containers.
 ```bash
 set -e
 export REPO_ROOT="${REPO_ROOT:-$(pwd -P)}"
-INSTALL_SH="${REPO_ROOT}/hyperloom/inference_optimizer/assets/install.sh"
+INSTALL_SH="${REPO_ROOT}/hyperloom/host_setup/assets/install.sh"
 if [ ! -f "$INSTALL_SH" ]; then
-  INSTALL_SH="${REPO_ROOT}/src/hyperloom/inference_optimizer/assets/install.sh"
+  INSTALL_SH="${REPO_ROOT}/src/hyperloom/host_setup/assets/install.sh"
 fi
 . "${INSTALL_SH%/*}/runtime_env.sh"
 load_dotenv_no_clobber
@@ -339,9 +339,9 @@ platform's shell host ends the run, where `setsid` would have outlived it.
 ```bash
 set -e
 export REPO_ROOT="${REPO_ROOT:-$(pwd -P)}"
-INSTALL_SH="${REPO_ROOT}/hyperloom/inference_optimizer/assets/install.sh"
+INSTALL_SH="${REPO_ROOT}/hyperloom/host_setup/assets/install.sh"
 if [ ! -f "$INSTALL_SH" ]; then
-  INSTALL_SH="${REPO_ROOT}/src/hyperloom/inference_optimizer/assets/install.sh"
+  INSTALL_SH="${REPO_ROOT}/src/hyperloom/host_setup/assets/install.sh"
 fi
 . "${INSTALL_SH%/*}/runtime_env.sh"
 load_dotenv_no_clobber
@@ -606,8 +606,7 @@ when it runs again. It runs for hours on the GPUs, so run the GPU probe first, t
 this block in the background as [Launch](#launch) says (inside the container in
 `docker` mode) and [health-check](#health-check) it the same way: a running sweep
 shows the process alive with the report already present. It is done once the process
-is gone; then read `status` in `MB-reports/conc_sweep_summary.json`. Not
-`hyperloom conc-sweep`: that command sweeps a single-lineage session.
+is gone; then read `status` in `MB-reports/conc_sweep_summary.json`.
 
 ```bash
 RUN_ENV="${RUN_ENV:-${USER_DATA_PATH:?USER_DATA_PATH missing}/run-launches/run_env_${CLAW_SESSION_ID:-$(hostname)}.sh}"

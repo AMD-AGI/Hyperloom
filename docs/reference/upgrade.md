@@ -92,6 +92,44 @@ Nothing else is compared, so these are not refused:
 * A `state.json` another tree wrote beside such a database loads with the keys
   this release does not know dropped.
 
+### Required: the install scripts moved to `hyperloom/host_setup/assets/`
+
+`hyperloom setup`, `hyperloom check` and the install scripts no longer live in
+the `hyperloom.inference_optimizer` package. The two commands, their options,
+output and exit codes are unchanged. A script, image or document that names an
+install script by path has to name the new one, in a wheel install and in a
+source checkout (`src/` in front) alike:
+
+| Before | Now |
+|---|---|
+| `hyperloom/inference_optimizer/assets/install.sh` | `hyperloom/host_setup/assets/install.sh` |
+| `hyperloom/inference_optimizer/assets/install_baremetal.sh` | `hyperloom/host_setup/assets/install_baremetal.sh` |
+| `hyperloom/inference_optimizer/assets/install_kernel_tools.sh` | `hyperloom/host_setup/assets/install_kernel_tools.sh` |
+| `hyperloom/inference_optimizer/assets/runtime_env.sh` | `hyperloom/host_setup/assets/runtime_env.sh` |
+| `hyperloom/inference_optimizer/assets/local_setup.sh` | `hyperloom/host_setup/assets/local_setup.sh` |
+| `hyperloom/inference_optimizer/assets/setup_env.sh.example` | `hyperloom/host_setup/assets/setup_env.sh.example` |
+
+The old paths are gone, not forwarded: `bash` reports `No such file or
+directory`. The modules behind the two commands are `hyperloom.host_setup.setup`
+and `hyperloom.host_setup.check`.
+
+### Required: `hyperloom conc-sweep` sweeps a multi-branch session
+
+`hyperloom conc-sweep SESSION_DIR` is now `hyperloom-multibranch conc-sweep
+SESSION_DIR`: it sweeps the root of a closed multi-branch session and the commit
+FINAL chose (see [Concurrency sweep after CLOSE](../how-to/run-multibranch.md#concurrency-sweep-after-close)).
+Before, it swept a finished `hyperloom optimize` session.
+
+- The directory of an optimize session is refused, exit 2:
+  `hyperloom-multibranch: error: SESSION_DIR is no multi-branch session that ran: ...`.
+  The sweep `hyperloom optimize` runs after CLOSE is unchanged, and no command
+  runs it by hand any more.
+- `--conc-sweep-concs` means what it did. `--conc-sweep-parallel`,
+  `--launch-info-file`, `--degraded-kb` and `-v` are accepted as well.
+- A session another run holds exits 3; it exited 2.
+- `hyperloom-multibranch conc-sweep` on a directory without a session manifest
+  ended in a `FileNotFoundError` traceback; it now exits 2 with the line above.
+
 ### Required: multi-node optimization is removed
 
 A session runs on one node. These are unrecognized arguments or unknown
@@ -630,6 +668,25 @@ variable, artifact, persisted key or log message changes.
   | `failure_evidence` (was under `hyperloom.orchestrator.state`) | same name |
   | `runtime_findings` (was under `hyperloom.orchestrator.measurement`) | same name |
   | `parse_aiter_shape_lookups`, `parse_aiter_shape_lookups_for_tables`, `parse_aiter_consulted_tables` (were in `hyperloom.orchestrator.kernel.gemm_shape_coverage`) | `aiter_shape_lookups` |
+  | `runtime_environment` (was under `hyperloom.inference_optimizer`) | same name |
+  | `agentx.preflight`, `agentx.report` (were under `hyperloom.inference_optimizer`) | `workload.agentx_preflight`, `workload.agentx_report` |
+  | `trace.task_progress` (was under `hyperloom.inference_optimizer`) | `task_progress` |
+
+* `ARGV_INVALID` and `HOST_GPUS_UNAVAILABLE` are defined in
+  `hyperloom.common.failure_signature`;
+  `hyperloom.inference_optimizer.breakdown.stop_reasons` still exports both.
+* The build runtime `hyperloom.orchestrator.enablement.runtime` (`adapters`,
+  `build_actions`, `build_utils`, `stack_actions`, `targeted_build`) is
+  `hyperloom.build_runtime`, with the same module names. Its log lines name
+  the logger `hyperloom.build_runtime.<module>`, and a detached targeted build
+  runs as `python -m hyperloom.build_runtime.targeted_build`: change a log
+  filter or a process match that names the old path.
+* The shipped baseline and profile configurations moved from
+  `hyperloom/inference_optimizer/assets/configs/` to `hyperloom/rounds/configs/`,
+  in the wheel as in a source checkout, with the same file names. Change a
+  script or a document that names one by path;
+  `hyperloom.rounds.shipped_configs.shipped_config(kind, framework)` returns
+  the path of one.
 
 * The renderers of a point (`materialize_config_with_envs`,
   `prepare_grid_benchmark_config`, `materialize_benchmark_config` in
@@ -638,6 +695,19 @@ variable, artifact, persisted key or log message changes.
   (`MaterializeOptions(shape=WorkloadShape(...))`), and
   `hyperloom.measure.points.default_canonical` is passed `shape` with its other
   rendering arguments.
+
+### Required: `INFERENCE_OPTIMIZER_ASSET_ROOT` no longer selects the baseline and profile configurations
+
+A round is rendered from the configurations the package ships
+(`hyperloom/rounds/configs/baseline_<framework>.yaml` and
+`profile_<framework>.yaml`). With `INFERENCE_OPTIMIZER_ASSET_ROOT` set, 1.2.1
+read them from `$INFERENCE_OPTIMIZER_ASSET_ROOT/assets/configs/` instead; the
+variable is no longer read for them, so a run that relied on edited copies
+there measures the shipped configuration without a warning.
+
+To run `hyperloom optimize` on a point of your own, pass its YAML with
+`--benchmark-config`, and remove `assets/configs/` from the asset root. The
+variable still selects the agent prompts and the host probe.
 
 ### Recommended: drop `HYPERLOOM_SHORT_PROMPTS`; the short-prompt consistency check is removed
 
@@ -951,6 +1021,39 @@ Two checks that no Hyperloom caller could fail are gone too:
 later one is kept), and `hyperloom.measure.hosted.HostedMeasurementBackend.start()`
 no longer checks that `HostedConfig.archive`, a required field, is not `None`.
 Give each template its own name, and an archive.
+
+### Required: removed command-line options
+
+These options are rejected, the `kernelforge` ones with `No such option` and the others with
+`unrecognized arguments`:
+
+* `kernelforge forge-loop --agent-precheck` and `--no-agent-precheck`: drop them. The sessions that read them run
+  the provider preflight, as they did by default, and no option skips it.
+* `kernelforge forge-loop --agent-timeout-sec` and `--agent-reasoning-effort`: drop them. The first bounded only the
+  supervisor and the provider checks, never an implementer or Analysis session (those have `--session-timeout-sec`
+  and `--profile-timeout-sec`), and they keep its 1800 s default. For the second, set `FORGE_AGENT_REASONING_EFFORT`,
+  which every Forge session reads.
+* `kernelforge forge-fuse --decode-steps`: drop it. It only divided the `kernels_per_step` the diagnosis reports, and
+  no verdict reads that figure; it is the trace's kernel count, as it was whenever the option was left at `0`.
+* `kernelforge forge-rewrite-by-flydsl --supervisor-backend`: drop it. The OPTIMIZE campaign a rewrite starts no longer gets
+  `--supervisor-backend codex`: its supervisor follows the active Agent profile, as a forge-loop campaign's does, so
+  on a box without Codex it runs on the provider the campaign runs on.
+* `kernelforge roofline-ceiling --agent-sandbox-mode`: drop it, and set `FORGE_AGENT_SANDBOX_MODE`, which the analyst
+  ran in whenever the option was not given. A campaign's own ceiling keeps following forge-loop's
+  `--agent-sandbox-mode`.
+* `kernelforge gemm-tune run --kb-current-lib`: drop it. Nothing has passed it since Hyperloom's GEMM lane stopped
+  forwarding `FORGE_GEMM_TUNE_KB_CURRENT_LIB`, and it has done nothing since the run stopped writing
+  `tuning_artifact_manifest.json` (see
+  [files and fields nothing read are no longer written](#required-files-and-fields-nothing-read-are-no-longer-written)).
+  The aiter a run tuned against is recorded as `aiter_commit` in its `aiter_preflight.json`: `AITER_COMMIT`, else
+  the installed aiter version.
+* `kernelforge gemm-tune run --gpu-ids`: drop it, and set `HIP_VISIBLE_DEVICES` to the cards the run may use. The
+  option counted the cards for `--mp 0` and chose the card the in-process split-K checks ran on, but left the aiter
+  tuner subprocesses on whatever the process could see; the mask confines them as well.
+* `hyperloom quantize --model-id`: drop it. The session runs on the Claude Agent SDK's default model, as it did
+  without the option; a Python caller still names one with `QuantSkillRunOptions(model=...)`.
+* `hyperloom-kb-serve --seed-jsonl`: drop it, and write Experiences to the running service, for example with
+  `hyperloom-kb-collect`. The service imports nothing before it starts serving.
 
 ### Recommended: a `p50_interactivity` session also guards decode speed
 
@@ -3554,13 +3657,13 @@ migrated; `--local-kb-root` and `HYPERLOOM_LOCAL_KB_ROOT` are removed, so use
 For any minor or patch upgrade:
 
 1. Pull the new Hyperloom revision into `$REPO_ROOT`.
-2. Re-run `bash "$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh"`. The
+2. Re-run `bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh"`. The
    installer is idempotent: it picks up new GEAK / TraceLens versions,
    refreshes generated LLM gateway aliases, and regenerates `kernel-agent.env.sh`.
 3. Re-source the env file. `runtime_env.sh` prints it only when `install.sh` wrote it in this
    container and no other account could have changed it; otherwise it says why and nothing is sourced:
    ```bash
-   kernel_agent_env_file="$(. "$REPO_ROOT/hyperloom/inference_optimizer/assets/runtime_env.sh"; runtime_env_kernel_agent_env_path)" && . "$kernel_agent_env_file"
+   kernel_agent_env_file="$(. "$REPO_ROOT/hyperloom/host_setup/assets/runtime_env.sh"; runtime_env_kernel_agent_env_path)" && . "$kernel_agent_env_file"
    ```
 4. Finish ongoing sessions before the upgrade: a session is resumed by the
    release that wrote it, and resuming one an earlier release wrote is not

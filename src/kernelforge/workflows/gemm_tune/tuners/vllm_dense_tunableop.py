@@ -93,7 +93,7 @@ import time
 import traceback
 
 if "HIP_VISIBLE_DEVICES" not in os.environ and "CUDA_VISIBLE_DEVICES" not in os.environ:
-    os.environ["HIP_VISIBLE_DEVICES"] = "{gpu_id}"
+    os.environ["HIP_VISIBLE_DEVICES"] = "0"
 os.environ["PYTORCH_TUNABLEOP_ENABLED"] = "1"
 os.environ["PYTORCH_TUNABLEOP_TUNING"] = "1"
 os.environ["PYTORCH_TUNABLEOP_FILENAME"] = "{output_file}"
@@ -186,12 +186,10 @@ def _generate_tunableop_script(
     input_file: Path,
     output_file: Path,
     timeout_per_shape: int,
-    gpu_id: str,
 ) -> Path:
     """Generate a standalone script that runs PyTorch TunableOp offline tuning."""
     script_path = work_dir / "tunableop_tune.py"
     script_content = _TUNABLEOP_SCRIPT_TEMPLATE.format(
-        gpu_id=gpu_id,
         input_file=input_file,
         output_file=output_file,
         timeout_per_shape=timeout_per_shape,
@@ -343,10 +341,9 @@ class VllmDenseTunableopTuner(BaseTuner):
             return self._missing_input()
 
         output_file = self.work_dir / "tunableop_results.csv"
-        gpu_id = self.ctx.gpu_ids.split(",")[0] if self.ctx.gpu_ids else "0"
         timeout_per_shape = max(30, self.ctx.timeout_s // 100)
 
-        script = _generate_tunableop_script(self.work_dir, input_file, output_file, timeout_per_shape, gpu_id)
+        script = _generate_tunableop_script(self.work_dir, input_file, output_file, timeout_per_shape)
         rc, stdout, stderr = run_subprocess(
             ["python3", str(script)], timeout_s=self.ctx.timeout_s, log_file=self.work_dir / "tune.log"
         )
