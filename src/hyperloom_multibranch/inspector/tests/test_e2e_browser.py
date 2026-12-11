@@ -17,9 +17,9 @@ from dataclasses import dataclass
 
 import pytest
 
-from hyperloom.inspector import server as server_mod
-from hyperloom.inspector.tests.conftest import FAKE_KEY
-from hyperloom.inspector.tests.test_server import _start
+from hyperloom_multibranch.inspector import server as server_mod
+from hyperloom_multibranch.inspector.tests.conftest import FAKE_KEY
+from hyperloom_multibranch.inspector.tests.test_server import _start
 
 sync_api = pytest.importorskip("playwright.sync_api")
 expect = sync_api.expect
