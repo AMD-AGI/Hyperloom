@@ -196,7 +196,7 @@ path exists. A non-zero exit must abort the launch.
 ## Launcher contract
 
 Launchers can rely on these outputs of `hyperloom run`, `hyperloom run --resume`, `hyperloom final-only` and
-`hyperloom-multibranch conc-sweep`. The guide's
+`hyperloom conc-sweep`. The guide's
 [Launcher contract](../how-to/run-multibranch.md#launcher-contract) has every key and when it is printed.
 
 ### Exit codes

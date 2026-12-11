@@ -70,7 +70,7 @@ environment are in [Run a Hyperloom session](../how-to/run-multibranch.md).
 | `hyperloom recover --confirm-scope-gone`, `--confirm-stopped` | Removed. A run over a session that another process holds exits 3 and names the lock file `MB-final-only.lock` or the processes; a lock file whose pid is gone is deleted by hand. |
 | `hyperloom session breakdown` | Removed. CLOSE writes `MB-reports/session_breakdown.json`, and `final-only` writes it again. |
 | `hyperloom session events`, `hyperloom session state` | Removed. Read `MB-logs/MB-scheduler.log`, `MB-scheduling/MB-decisions.jsonl` and, once CLOSE has run, `MB-reports/MB-report.json`. |
-| `hyperloom conc-sweep SESSION_DIR` | Kept as a command, and still the single-lineage sweep. A session `hyperloom run` started is swept after its CLOSE by itself, and by hand with `hyperloom-multibranch conc-sweep SESSION_DIR`, which takes `--conc-sweep-concs`, `--conc-sweep-parallel`, `-v`, `--launch-info-file` and `--degraded-kb`. |
+| `hyperloom conc-sweep SESSION_DIR` | Kept as a command; it is `hyperloom-multibranch conc-sweep` and sweeps a closed session's root and the commit FINAL chose over concurrency, refusing an optimize session's directory (exit 2). A session `hyperloom run` started is swept after its CLOSE by itself; by hand the command takes `--conc-sweep-concs`, `--conc-sweep-parallel`, `-v`, `--launch-info-file` and `--degraded-kb` (see [below](#required-hyperloom-conc-sweep-sweeps-a-multi-branch-session)). |
 | `hyperloom optimize --enablement ...` | `hyperloom enablement --model M ... --out DIR` repairs a combo whose baseline does not serve, before the session; give `DIR/handover/base_launch.json` to `hyperloom run --reference-script`. A session repairs nothing: a baseline that does not serve ends it in PRELUDE (`prelude_baseline_failed`). |
 | `hyperloom optimize --quantize ...` | `hyperloom quantize`, then `hyperloom run` on the model it writes; see *Quantization* below. |
 
@@ -80,7 +80,7 @@ Each of the 87 flags `hyperloom optimize` took is in exactly one of the four
 tables below. A flag of the last three that is given to `hyperloom run` is a
 usage error (exit 2).
 
-**Kept under the same name (19).** Only `--model` is required: every other
+**Kept under the same name (20).** Only `--model` is required: every other
 workload option `run` is not given takes its default or is detected from the
 checkpoint and the machine's cards, and the session logs each value with where it
 came from.
@@ -104,6 +104,7 @@ came from.
 | `--enable-conc-sweep`, `--no-enable-conc-sweep` | On by default: the sweep runs after CLOSE. |
 | `--conc-sweep-concs` | Unchanged. |
 | `--xdit-model-name` | Required by, and only taken by, `--workload scriptable` with `--framework xdit`. |
+| `--max-latency-ms` | `--workload scriptable` only: a test whose mean end-to-end latency is over N ms, or that reports none, is refused whatever it gains, and root tests over it fail PRELUDE (`baseline_over_latency_budget`). |
 | `-v`, `--verbose` | A switch for debug logging; `-vv` is the same as `-v`. |
 
 **Renamed, or given another way (9).**
@@ -151,8 +152,8 @@ says so.
 | `--docker-image` | Name the image the session runs on in `HYPERLOOM_ACTIVE_IMAGE_REF` and `HYPERLOOM_ACTIVE_IMAGE_DIGEST`. |
 | `--no-agentx-accuracy` | Nothing. |
 
-**Power, latency and compute-partition flags (12).** None of these is an option
-of `hyperloom run`: `--max-latency-ms`, `--max-power-w`, `--max-per-gpu-power-w`,
+**Power and compute-partition flags (11).** None of these is an option
+of `hyperloom run`: `--max-power-w`, `--max-per-gpu-power-w`,
 `--gpu-power-cap-w`, `--gpu-perf-level`, `--gpu-sclk-max-mhz`,
 `--apply-gpu-power-settings`, `--node-power-management`, `--node-power-limit-w`,
 `--allow-shared-npm-node`, `--compute-partition-mode` and

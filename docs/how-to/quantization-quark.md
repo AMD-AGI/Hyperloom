@@ -45,7 +45,6 @@ The other options:
   an outcome that asks for it; default 1.
 - `--interactive auto|on|off`: whether Quark's checkpoints are relayed to the
   terminal; `auto` (default) decides by whether it is one.
-- `--model-id`: the Claude model the run drives Quark with; default the SDK's.
 - `--verbose`: stream the run's output lines to stderr.
 
 ## The second command: `hyperloom run`

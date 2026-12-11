@@ -233,8 +233,7 @@ inputs are `cycle_end_result` (`settled`, `reloop`) rather than
 session that reached the phase reports `outcome.stage_reached` `cycle_end`
 where it reported `conc_sweep`.
 
-A single-lineage breakdown has no `conc_sweep_summary`: `hyperloom optimize`
-runs no concurrency sweep. The multi-branch sweep that runs after CLOSE adds its
+A single-lineage breakdown has no `conc_sweep_summary`. The multi-branch sweep that runs after CLOSE adds its
 report to `MB-reports/session_breakdown.json` as the top-level
 `conc_sweep_summary`: the `MB-reports/conc_sweep_summary.json` it writes,
 verbatim, rewritten after every test. A breakdown of a session that ran no
@@ -996,15 +995,15 @@ The following example shows a complete `session_breakdown.json` for a finished G
 ## Producing the file
 
 * **Live, in-session**: The Coordinator emits the `session_breakdown`
-  action and the `cli.py` finally-block as a safety net.
+  action.
 * **Offline and historical**:
-  ```bash
-  python -m hyperloom session breakdown \
-      --session-dir /path/to/session \
-      [--output /tmp/breakdown.json]
+  ```python
+  from hyperloom.inference_optimizer.breakdown import write_breakdown_json
+
+  write_breakdown_json("/path/to/session")
   ```
 
-All three paths share the same builder
+Both paths share the same builder
 (`hyperloom.inference_optimizer.breakdown.build`), so the output is identical
 regardless of producer.
 

@@ -362,12 +362,13 @@ explicit path pointing at a missing directory fails preflight.
 Claude, Codex, and GEAK talk to the configured upstream gateway directly.
 The AMD primus-safe gateway accepts both header styles natively.
 
-At preflight, the inference optimizer CLI:
+A session checks the credentials and writes nothing. `install.sh` (not with
+`--check-only` or `--dry-run`):
 
 - Resolves Anthropic and OpenAI base URLs.
-- Writes `~/.claude/config.json`, as `install.sh` does with the same code:
-  `customApiUrl` is set to the resolved Anthropic-side base URL without the
-  `/v1` or `/v1/messages` the CLI appends itself, and `primaryApiKey` to
+- Writes `~/.claude/config.json`: `customApiUrl` is set to the resolved
+  Anthropic-side base URL without the `/v1` or `/v1/messages` the CLI appends
+  itself, and `primaryApiKey` to
   `ANTHROPIC_API_KEY`, else `ANTHROPIC_AUTH_TOKEN`. A `CLAUDE_CODE_OAUTH_TOKEN`
   is never written here.
 - Fills no other key or endpoint: the per-provider primary keys and the GEAK
@@ -377,8 +378,8 @@ At preflight, the inference optimizer CLI:
 
 1. Confirm `OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL` and the matching
    API key are set and current.
-2. Re-run preflight:
-   `bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh" --check-only`.
+2. Re-run `bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh"`, which
+   rewrites `~/.claude/config.json`; `--check-only` checks without writing it.
 3. Inspect `~/.claude/config.json` — `customApiUrl` must point at the
    resolved Anthropic-side upstream gateway.
 
