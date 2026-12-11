@@ -14,9 +14,7 @@
 # `importer -> imported` lines under ignore_imports (hl-top-layers, acyclic
 # and optimizer-not-imported). Each sets unmatched_ignore_imports_alerting =
 # error: an import that is removed must also be deleted from its list here, or
-# the check fails with "No matches for ignored import". The first two also
-# carry the imports the round library (hyperloom.rounds) makes upward into the
-# Coordinator's package, in a commented group that names what retires them.
+# the check fails with "No matches for ignored import".
 # Never add a line to a baseline to get a new import through; fix the
 # direction instead (move the code down a layer, or invert the dependency).
 #
@@ -56,7 +54,6 @@ layers =
 # inside the inference_optimizer layer, so its imports of orchestrator/agents
 # point upward. These are its exact current upward imports; the list may only
 # shrink (moving inference_optimizer.cli up to an entry package removes it).
-# The round library's upward imports follow them, under their own comments.
 ignore_imports =
     hyperloom.**.tests.** -> **
     kernelforge.tests.** -> **
@@ -101,12 +98,6 @@ ignore_imports =
     hyperloom.inference_optimizer.cli.session_setup -> hyperloom.orchestrator.actions.executors.gpu._partition_shape
     hyperloom.inference_optimizer.cli.session_setup -> hyperloom.rounds.workload.framework_runtime
     hyperloom.inference_optimizer.cli.session_setup -> hyperloom.orchestrator.actions.executors.explore_prefilter.declared_levers
-    # The frozen base launch the round library still reads for itself; a pair goes when a round is handed its base.
-    hyperloom.rounds.agentx_point -> hyperloom.orchestrator.state.base_launch
-    hyperloom.rounds.benchmark_config -> hyperloom.orchestrator.state.base_launch
-    hyperloom.rounds.suite.rounds -> hyperloom.orchestrator.state.base_launch
-    hyperloom.rounds.workload.benchmark_runtime -> hyperloom.orchestrator.state.base_launch
-    hyperloom.rounds.workload.workload_envs -> hyperloom.orchestrator.state.base_launch
 unmatched_ignore_imports_alerting = error
 
 
@@ -518,12 +509,6 @@ ignore_imports =
     kernelforge.workflows.gemm_tune.dense_shapes -> kernelforge.workflows.gemm_tune.tuners._aiter_dense_inputs
     kernelforge.kernel_backends.fusion.prompts -> kernelforge.workflows.forge_fusion.harness_contract
     kernelforge.kernel_backends.fusion.prompts -> kernelforge.workflows.forge_fusion.validate
-    # The frozen base launch the round library still reads for itself; a pair goes when a round is handed its base.
-    hyperloom.rounds.agentx_point -> hyperloom.orchestrator.state.base_launch
-    hyperloom.rounds.benchmark_config -> hyperloom.orchestrator.state.base_launch
-    hyperloom.rounds.suite.rounds -> hyperloom.orchestrator.state.base_launch
-    hyperloom.rounds.workload.benchmark_runtime -> hyperloom.orchestrator.state.base_launch
-    hyperloom.rounds.workload.workload_envs -> hyperloom.orchestrator.state.base_launch
 unmatched_ignore_imports_alerting = error
 
 
@@ -571,16 +556,7 @@ ignore_imports =
     kernelforge.tests.** -> **
     hyperloom.cli -> hyperloom.inference_optimizer.session.paths
     hyperloom.cli -> hyperloom.inference_optimizer.session.resume_guard
-    hyperloom.measure.local -> hyperloom.orchestrator.state.base_launch
-    hyperloom.measure.points -> hyperloom.orchestrator.state.base_launch
     hyperloom.measure.profile_traces -> hyperloom.orchestrator.trace_analysis
-    hyperloom.measure.runner.native.session_options -> hyperloom.orchestrator.state.base_launch
-    hyperloom.rounds.agentx_point -> hyperloom.orchestrator.state.base_launch
-    hyperloom.rounds.benchmark_config -> hyperloom.orchestrator.state.base_launch
-    hyperloom.rounds.suite.rounds -> hyperloom.orchestrator.state.base_launch
-    hyperloom.rounds.workload.benchmark_runtime -> hyperloom.orchestrator.state.base_launch
-    hyperloom.rounds.workload.workload_envs -> hyperloom.orchestrator.state.base_launch
-    hyperloom_multibranch.blackboard.knowledge.breakdown -> hyperloom.inference_optimizer.session.base_launch
     hyperloom_multibranch.blackboard.knowledge.breakdown -> hyperloom.inference_optimizer.session.session_paths
     hyperloom_multibranch.blackboard.knowledge.breakdown -> hyperloom.orchestrator.knowledge.remote_recipe.models
     hyperloom_multibranch.blackboard.knowledge.recipe_kb -> hyperloom.orchestrator.knowledge.remote_recipe.models
@@ -598,8 +574,6 @@ ignore_imports =
     hyperloom_multibranch.blackboard.rsi.similarity -> hyperloom.inference_optimizer.recipe_snapshot_constants
     hyperloom_multibranch.cli -> hyperloom.orchestrator.conc_sweep.report
     hyperloom_multibranch.cli -> hyperloom.orchestrator.knowledge.remote_recipe.client
-    hyperloom_multibranch.cli_options -> hyperloom.inference_optimizer.cli.launch_shape
-    hyperloom_multibranch.run_defaults -> hyperloom.inference_optimizer.cli.base_launch
     hyperloom_multibranch.scheduling.experience_kb -> hyperloom.inference_optimizer.experience_kb_service
     hyperloom_multibranch.scheduling.exports -> hyperloom.orchestrator.knowledge.remote_recipe
     hyperloom_multibranch.scheduling.exports -> hyperloom.orchestrator.knowledge.remote_recipe.client
@@ -607,19 +581,13 @@ ignore_imports =
     hyperloom_multibranch.scheduling.final -> hyperloom.orchestrator.conc_sweep.plot
     hyperloom_multibranch.scheduling.final -> hyperloom.orchestrator.conc_sweep.points
     hyperloom_multibranch.scheduling.final -> hyperloom.orchestrator.conc_sweep.report
-    hyperloom_multibranch.scheduling.final -> hyperloom.orchestrator.state.base_launch
     hyperloom_multibranch.scheduling.hosted_run -> hyperloom.orchestrator.conc_sweep.report
     hyperloom_multibranch.scheduling.launch_isolation -> hyperloom.orchestrator.specialists.launch_env
-    hyperloom_multibranch.scheduling.local_peers -> hyperloom.inference_optimizer.cli.benchmark_config
     hyperloom_multibranch.scheduling.local_peers -> hyperloom.orchestrator.specialists.agent_runner
     hyperloom_multibranch.scheduling.local_peers -> hyperloom.orchestrator.specialists.model_dirs
-    hyperloom_multibranch.scheduling.local_peers -> hyperloom.orchestrator.state.base_launch
     hyperloom_multibranch.scheduling.local_peers -> hyperloom.orchestrator.state.golden_lookup
     hyperloom_multibranch.scheduling.prelude -> hyperloom.orchestrator.knowledge.remote_recipe.client
-    hyperloom_multibranch.scheduling.prelude -> hyperloom.orchestrator.state.base_launch
     hyperloom_multibranch.scheduling.prelude_reader -> hyperloom.inference_optimizer.recipe_snapshot_constants
-    hyperloom_multibranch.scheduling.session_base -> hyperloom.inference_optimizer.cli.base_launch
-    hyperloom_multibranch.scheduling.session_base -> hyperloom.orchestrator.state.base_launch
     hyperloom_multibranch.scheduling.session_environment -> hyperloom.orchestrator.knowledge.remote_recipe.client
     hyperloom_multibranch.scheduling.session_types -> hyperloom.orchestrator.knowledge.remote_recipe.client
     hyperloom_multibranch.scheduling.specialist_reach -> hyperloom.orchestrator.specialists.launch_env
@@ -636,15 +604,11 @@ ignore_imports =
     hyperloom_multibranch.specialist.backends.dsh -> hyperloom.orchestrator.specialists.dsh_launch
     hyperloom_multibranch.specialist.backends.dsh_cli -> hyperloom.orchestrator.specialists.agent_cli_config
     hyperloom_multibranch.specialist.backends.dsh_cli -> hyperloom.orchestrator.specialists.dsh_launch
-    hyperloom_multibranch.specialist.component_agent -> hyperloom.orchestrator.state.base_launch
     hyperloom_multibranch.specialist.dev_sandbox -> hyperloom.orchestrator.specialists.launch_env
     hyperloom_multibranch.specialist.prompts -> hyperloom.orchestrator.prompts.native_discovery
     hyperloom_multibranch.specialist.prompts -> hyperloom.orchestrator.prompts.specialist_prompt_builder
     hyperloom_multibranch.toolbox.analysis -> hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix
-    hyperloom_multibranch.toolbox.hosted_executor -> hyperloom.orchestrator.state.base_launch
-    hyperloom_multibranch.toolbox.resume_guard -> hyperloom.orchestrator.state.base_launch
     hyperloom_multibranch.toolbox.tools.baseline_lengths -> hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix
-    hyperloom_multibranch.toolbox.tools.executor_tool -> hyperloom.orchestrator.state.shared_state
     hyperloom_multibranch.toolbox.tools.op_shares -> hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix
     hyperloom_multibranch.toolbox.tools.trace -> hyperloom.orchestrator.trace_analysis.hl_trace.digest
     hyperloom_multibranch.toolbox.tools.trace -> hyperloom.orchestrator.trace_analysis.hl_trace.kernel_shares

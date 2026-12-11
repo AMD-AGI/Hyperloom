@@ -17,7 +17,7 @@ from hyperloom.orchestrator.conc_sweep import points, runner
 from hyperloom.rounds.cancel_channel import CancelScope, use_cancel_scope
 from hyperloom.rounds.grid.grid_runner import GridVariant, VariantResult
 from hyperloom.rounds.workload.workload_envs import MaterializeOptions, WorkloadShape
-from hyperloom.orchestrator.state import base_launch as state_base_launch
+from hyperloom.launch import session_base as launch_session_base
 from hyperloom.orchestrator.state.shared_state import SharedState
 from inference_suite.contracts.base_launch import SourceKind, SourcePointLaunch
 
@@ -106,7 +106,7 @@ def grid(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(runner, "teardown_variant_server", lambda _: [])
     frozen = SimpleNamespace(launch=_base(SourceKind.INFERENCEX, (4, 8, 32)))
     monkeypatch.setattr(runner, "frozen_base", lambda _: frozen)
-    monkeypatch.setattr(state_base_launch, "frozen_base", lambda _: frozen)
+    monkeypatch.setattr(launch_session_base, "frozen_base", lambda _: frozen)
     return SimpleNamespace(calls=calls, failing=failing, shapes=shapes)
 
 
@@ -426,7 +426,7 @@ def _per_conc_base(monkeypatch: pytest.MonkeyPatch, base_args: str, by_conc: dic
     launches = tuple(SourcePointLaunch(conc, tuple(args.split()), {}) for conc, args in by_conc.items())
     frozen = SimpleNamespace(launch=_base(SourceKind.INFERENCEX, tuple(by_conc), launches, base_args))
     monkeypatch.setattr(runner, "frozen_base", lambda _: frozen)
-    monkeypatch.setattr(state_base_launch, "frozen_base", lambda _: frozen)
+    monkeypatch.setattr(launch_session_base, "frozen_base", lambda _: frozen)
 
 
 _SLOTS = {4: "--max-running-requests 8", 16: "--max-running-requests 32", 32: "--max-running-requests 64"}
@@ -569,7 +569,7 @@ def test_an_inferencex_base_frozen_before_it_recorded_its_launches_is_skipped_un
     frozen = SimpleNamespace(launch=_base(SourceKind.INFERENCEX, (4, 8, 32)))
     frozen.launch.point.source_launches = ()
     monkeypatch.setattr(runner, "frozen_base", lambda _: frozen)
-    monkeypatch.setattr(state_base_launch, "frozen_base", lambda _: frozen)
+    monkeypatch.setattr(launch_session_base, "frozen_base", lambda _: frozen)
 
     payload = asyncio.run(runner.run_conc_sweep(session_dir))
 
@@ -597,7 +597,7 @@ def test_a_skip_sets_aside_an_earlier_report_that_measured_points_and_the_sessio
     frozen = SimpleNamespace(launch=_base(SourceKind.INFERENCEX, (4, 8, 32)))
     frozen.launch.point.source_launches = ()
     monkeypatch.setattr(runner, "frozen_base", lambda _: frozen)
-    monkeypatch.setattr(state_base_launch, "frozen_base", lambda _: frozen)
+    monkeypatch.setattr(launch_session_base, "frozen_base", lambda _: frozen)
 
     asyncio.run(runner.run_conc_sweep(session_dir))
 

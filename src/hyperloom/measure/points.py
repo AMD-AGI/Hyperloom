@@ -65,7 +65,7 @@ from hyperloom.rounds.workload.workload_envs import (
     materialize_benchmark_config,
 )
 from hyperloom.rounds.agentx_point import enable_profile, native_config
-from hyperloom.orchestrator.state.base_launch import launch_change, server_base, server_base_at
+from hyperloom.launch.session_base import launch_change, server_base, server_base_at
 from inference_suite.argv import argv_flag_occurrences, canonical_flag_name, flag_occurrences
 from inference_suite import runner_owned
 from inference_suite.contracts import BaseLaunch

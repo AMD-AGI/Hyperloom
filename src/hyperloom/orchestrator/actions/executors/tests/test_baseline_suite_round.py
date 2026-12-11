@@ -25,7 +25,7 @@ import yaml
 
 from hyperloom.bringup import load_boot_observation
 from hyperloom.inference_optimizer.session.session_paths import bringup_dir
-from hyperloom.orchestrator.state.tests._session_base import freeze_base
+from hyperloom.launch.tests._session_base import freeze_base
 from hyperloom.orchestrator.tests._fixtures import PINNED_CRASH_FILE, pin_a_crashing_tree
 from hyperloom.rounds.suite import held_test
 from hyperloom.rounds.suite import rounds as suite_rounds

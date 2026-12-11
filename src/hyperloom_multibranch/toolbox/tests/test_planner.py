@@ -21,7 +21,7 @@ from hyperloom.contracts.measurement import (
     TestKind,
 )
 from hyperloom.contracts.recipe import ComponentChange, ConfigDelta, LaunchConfig, RecipeDelta
-from hyperloom.inference_optimizer.cli.benchmark_config import AgentXWorkload, write_agentx_benchmark
+from hyperloom.launch.agentx_benchmark import AgentXWorkload, write_agentx_benchmark
 from hyperloom.measure.compile import EnvironmentCompiler, LocalBlobStore, PackageBase
 from hyperloom.measure.farm import server_environment
 from hyperloom.measure.points import AcceptedMeasurement, default_canonical

@@ -64,7 +64,7 @@ from hyperloom.common.perf_metric import GRADED_AXIS_KEYS, GRADED_OUTPUT, graded
 from hyperloom.common.workload_signature import workload_signature
 from hyperloom.contracts.measurement import BuildPayment
 from hyperloom.orchestrator.knowledge.remote_recipe.models import RemoteWriteResult
-from hyperloom.inference_optimizer.session.base_launch import base_launch_metadata
+from hyperloom.launch.session_base import base_launch_metadata
 from hyperloom.inference_optimizer.session.session_paths import (
     CONTAINER_RECORD_KIND,
     RESOURCES_RELATIVE_PATH,

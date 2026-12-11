@@ -25,7 +25,7 @@ from hyperloom.rounds.subprocess_kill import run_with_session_kill
 from hyperloom.orchestrator.phases import machine_state as ps
 from hyperloom.orchestrator.state.shared_state import ESCALATE_HINT_SKIP_TO_SWEEP
 
-from hyperloom.orchestrator.state.tests._session_base import freeze_session_base
+from hyperloom.launch.tests._session_base import freeze_session_base
 from inference_suite import runner_owned
 
 from .conftest import make_idle_coordinator

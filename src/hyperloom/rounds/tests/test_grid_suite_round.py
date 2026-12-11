@@ -25,7 +25,7 @@ import pytest
 import yaml
 
 from hyperloom.common.deadline import Deadline
-from hyperloom.orchestrator.state.tests._session_base import freeze_base
+from hyperloom.launch.tests._session_base import freeze_base
 from hyperloom.rounds.grid import grid_base, grid_runner
 from hyperloom.rounds.serving import server_lifecycle as _server_lifecycle
 from hyperloom.rounds.suite import held_test

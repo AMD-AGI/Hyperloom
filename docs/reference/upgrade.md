@@ -383,9 +383,9 @@ already holds the session's tree, its CLOSE archives the tree there and runs
 the knowledge steps, again when an earlier CLOSE ran them on the recorded
 one. A session an earlier release wrote records none. `run --resume` and
 `final-only` are refused over it whatever is named
-([finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading));
-a `conc-sweep` over it that leaves the variable unset is refused as before, so
-keep naming the archive that session used.
+([finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading)),
+and so is a `conc-sweep` over it: its base launch records no digest this
+release reads (see the base launch entry below).
 
 ### Required: a local multi-branch session's runner cache is the workspace's own, and must be writable
 
@@ -422,6 +422,50 @@ leading underscore: `load_dotenv_fallback`, `load_kernel_agent_env_fallback`,
 `ANTHROPIC_FALLBACK_KEYS`, `validate_credentials`, `resolve_llm_endpoints` and
 `resolve_models_for_run`. What `hyperloom optimize` prints and its exit codes
 are unchanged.
+
+### Required: the session's base launch moved to `hyperloom.launch`, and its digest to `base_launch.digest`
+
+`hyperloom.orchestrator.state.base_launch` and
+`hyperloom.inference_optimizer.session.base_launch` are now one module,
+`hyperloom.launch.session_base`. `SessionLaunch`, `BaseLaunchUnresolved` and
+`resolve_server_base` moved from `hyperloom.inference_optimizer.cli.base_launch`
+to `hyperloom.launch.resolve`, `resolve_run_max_model_len` from
+`hyperloom.inference_optimizer.cli.launch_shape` to
+`hyperloom.launch.context_length`, and `AgentXWorkload` and
+`write_agentx_benchmark` from `hyperloom.inference_optimizer.cli.benchmark_config`
+to `hyperloom.launch.agentx_benchmark`, where `_validate_agentx_benchmark` is
+now `validate_agentx_benchmark`. The old paths fail with `ImportError`.
+`write_base_launch` and `shared_state_fields` are removed: `freeze_base` is the
+one writer of a session's base.
+
+The digest of the base a session froze is now recorded in
+`base_launch.digest`, beside `base_launch.json` in the session directory (a
+multi-branch session's `MB-toolbox`). Before, it was the `base_launch_digest`
+field of that directory's `state.json`, so reading a multi-branch session's base
+loaded the optimize Coordinator's state. A `base_launch.json` that is not the
+base the digest names, or that is gone, is refused with the same message as
+before. Freezing a base no longer creates or rewrites `state.json`: a
+multi-branch session's `MB-toolbox` holds no `state.json` and no
+`retest_view.json` any more, and a `hyperloom optimize` session still records
+`base_launch_digest` in its own, as a copy.
+
+A session an earlier release wrote has no `base_launch.digest`, and this
+release does not read the digest from its `state.json`. `optimize
+--resume-from`, `recover`, `run --resume` and `final-only` already refuse such
+a session when they admit it
+([finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading)).
+`optimize --resume-from` now also checks the frozen base as it admits a
+session, so one whose `base_launch.json` is not the base it recorded exits 2
+there instead of failing at its first round.
+A concurrency sweep over one that finished under the earlier release, which
+was not refused before, now is, before any point is measured:
+`hyperloom-multibranch conc-sweep` refuses the sweep, naming the reason:
+
+```text
+<session>/MB-toolbox/base_launch.json has digest sha256:… but the session recorded (none) in base_launch.digest: another Hyperloom release or tree wrote this session, or the file was removed. A session is continued only by the tree that wrote it: finish it under that tree, or start a new one
+```
+
+Sweep such a session under the release that wrote it.
 
 ### Required: an enablement no longer writes replay scripts, a replay recipe or a byte snapshot
 

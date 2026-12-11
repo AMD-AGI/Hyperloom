@@ -148,10 +148,10 @@ class TestForgeGemmHelperCoverage:
         assert forge_gemm_probe._resolve_forge_precision_and_quant(state) == ("fp4", "fp4")
 
     def test_resolve_forge_precision_per_token_from_the_base_env(self, tmp_path, monkeypatch):
-        from hyperloom.orchestrator.state import base_launch
+        from hyperloom.launch import session_base
 
-        base = base_launch.ServerBase(env={"SGLANG_USE_AITER_FP8_PER_TOKEN": "true"})
-        monkeypatch.setattr(base_launch, "session_server_base", lambda: base)
+        base = session_base.ServerBase(env={"SGLANG_USE_AITER_FP8_PER_TOKEN": "true"})
+        monkeypatch.setattr(session_base, "session_server_base", lambda: base)
         state = SharedState(precision="bf16")
         state.current_best = {"extra_server_args": "--quantization fp8", "extra_envs": {}}
 

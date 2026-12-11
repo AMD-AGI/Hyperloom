@@ -15,7 +15,9 @@ and validity stay in Hyperloom.
 
 A fresh session resolves its base launch once, at launch, and freezes it as
 `<session>/base_launch.json` (schema `hyperloom-base-launch/1`). A resume reads
-that file and resolves nothing. An InferenceX base also records, under `point`,
+that file and resolves nothing. The freeze writes the base's digest beside it,
+in `<session>/base_launch.digest`, and a session whose `base_launch.json` is not
+the base that digest names, or is gone, is refused. An InferenceX base also records, under `point`,
 the concurrencies its arm publishes (`source_concs`) and the launch the arm binds
 at each (`source_launches`: `conc`, `args`, `env`, laid out as the base's own),
 which the concurrency sweep seeds each point with; neither enters the digest. A base

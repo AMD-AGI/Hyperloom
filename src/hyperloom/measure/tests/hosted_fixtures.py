@@ -18,7 +18,7 @@ from hyperloom.measure.hosted import HostedConfig, HostedMeasurementBackend
 from hyperloom.measure.hosted_spec import SpecContext
 from hyperloom.measure.socket import SessionFacts, TestCall
 from hyperloom.measure.tests.bundle_factory import STAGING, base_launch
-from hyperloom.orchestrator.state.base_launch import freeze_base
+from hyperloom.launch.session_base import freeze_base
 from hyperloom.sandbox.local import LocalSandboxProvider, LocalTemplate
 
 FAKE_RUNNER = (sys.executable, "-m", "hyperloom.measure.tests.fake_runner")

@@ -8,7 +8,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from ..session.base_launch import read_base_launch
+from hyperloom.launch.session_base import read_base_launch
 from hyperloom.common.workspace import session_dir
 
 

@@ -18,7 +18,7 @@ from hyperloom.frameworks import native_builds
 from hyperloom.inference_optimizer.cli import bootstrap
 from hyperloom.inference_optimizer.cli.bootstrap import _install_executors
 from hyperloom.frameworks.native_builds import OptionCoverage
-from hyperloom.orchestrator.state.tests._session_base import freeze_session_base
+from hyperloom.launch.tests._session_base import freeze_session_base
 
 _HELP = """\
 -c,    --ctx-size N                     size of the prompt context (default: 0)

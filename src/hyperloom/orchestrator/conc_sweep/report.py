@@ -52,11 +52,11 @@ def run_facts(session: Path) -> dict[str, Any]:
     where it froze none or its base fails its checks, which a skip reports), where its points' launches come from, and
     the host and process writing the report, with when -- a report still ``in_progress`` whose
     process is gone was cut short."""
-    from hyperloom.orchestrator.state import base_launch
+    from hyperloom.launch import session_base
 
     try:
-        frozen = base_launch.frozen_base(session)
-    except base_launch.BaseLaunchMismatch:
+        frozen = session_base.frozen_base(session)
+    except session_base.BaseLaunchMismatch:
         frozen = None
     base = None if frozen is None else frozen.launch
     source = None if base is None else base.source

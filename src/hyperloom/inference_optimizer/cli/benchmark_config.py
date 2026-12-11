@@ -7,9 +7,7 @@ from __future__ import annotations
 
 import argparse
 import os
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 import yaml
 
@@ -17,20 +15,16 @@ from hyperloom.common.benchmark_config import (
     BENCHMARK_CONFIG_ENV,
     benchmark_config_path,
     configured_benchmark,
-    is_agentx,
 )
 from hyperloom.common.agentx_workload import is_mlperf_backend
-from hyperloom.common.session_files import shared_options
-from hyperloom_common.io import atomic_write_text
 from hyperloom_common.env import env_bool
 from hyperloom.frameworks import framework_registry
-from hyperloom.launch.speculative import DraftLimits
+from hyperloom.launch.agentx_benchmark import AgentXWorkload, validate_agentx_benchmark, write_agentx_benchmark
 from inference_suite.contracts.base_launch import AGENTX_FRAMEWORKS
 from hyperloom.frameworks.framework_registry import session_framework
 
 
 _SESSION_CONFIG = "benchmark.yaml"
-_CANONICAL = "canonical"
 
 
 def configure_benchmark(args: argparse.Namespace) -> None:
@@ -61,7 +55,7 @@ def configure_benchmark(args: argparse.Namespace) -> None:
         if mlperf:
             raise ValueError("--benchmark-config cannot be combined with the MLPerf backend")
         benchmark = configured_benchmark()
-        _validate_agentx_benchmark(benchmark)
+        validate_agentx_benchmark(benchmark)
         _bind_yaml_arguments(args, benchmark)
     elif not native:
         if getattr(args, "docker_image", None):
@@ -126,71 +120,6 @@ def _validate_agentx_options(args: argparse.Namespace) -> None:
     ]
     if unsupported:
         raise ValueError("Unsupported AgentX --extra-env controls (use --ep for EP_SIZE): " + ", ".join(unsupported))
-
-
-def _validate_agentx_benchmark(benchmark: dict) -> None:
-    if not is_agentx(benchmark):
-        raise ValueError("--benchmark-config currently requires benchmark.agentx: enable")
-    agentx = benchmark["agentx"]
-    if isinstance(agentx, dict) and agentx.get("mode", _CANONICAL) != _CANONICAL:
-        raise ValueError("Optimization requires canonical AgentX; fast runs are diagnostic only")
-    capture = benchmark.get("profiler", {}).get("torch_profiler", {})
-    if capture.get("enabled"):
-        raise ValueError("Disable torch_profiler in the benchmark YAML; the profile phase enables it separately")
-    if capture.get("num_profiles", 1) != 1:
-        raise ValueError(f"The YAML sets num_profiles {capture['num_profiles']}; a profile round captures one window")
-    envs = benchmark.get("envs", {})
-    required = ("framework", "model", "precision")
-    if any(not benchmark.get(key) for key in required):
-        raise ValueError("AgentX YAML requires framework, model and precision")
-    if any(int(envs.get(key, 0)) <= 0 for key in ("TP", "CONC")):
-        raise ValueError("AgentX YAML requires explicit positive envs.TP and envs.CONC for resource accounting")
-    legacy = [key for key in envs if key.startswith(("AIPERF_", "AGENTX_", "AGENTIC_"))]
-    if legacy:
-        raise ValueError("Use the agentx configuration block instead of legacy client controls: " + ", ".join(legacy))
-    DraftLimits.declared(benchmark)
-
-
-@dataclass(frozen=True)
-class AgentXWorkload:
-    """A resolved Hyperloom workload. ``model_path`` is pinned only when it is a local directory, and then stands for
-    the model: a ``--model`` bound to the written file must name it. ``duration_sec`` is the trace window written as
-    ``envs.DURATION``; ``None`` leaves the measuring harness's default."""
-
-    framework: str
-    model: str
-    precision: str
-    tp: int
-    ep: int
-    conc: int
-    model_path: str = ""
-    docker_image: str | None = None
-    duration_sec: int | None = None
-
-
-def write_agentx_benchmark(target: Path, workload: AgentXWorkload) -> None:
-    """Write ``workload`` to ``target`` in the public AgentX workload schema, ``664`` below shared storage unless it
-    holds a credential."""
-    benchmark: dict[str, Any] = {
-        "framework": workload.framework,
-        "model": workload.model,
-        "precision": workload.precision,
-        "run_mode": "local",
-        "agentx": {"enabled": True, "mode": _CANONICAL, "launch_overrides": {"version": 1}},
-        "envs": {"TP": workload.tp, "EP_SIZE": workload.ep, "CONC": workload.conc},
-        "profiler": {"torch_profiler": {"enabled": False}},
-    }
-    if workload.model_path and Path(workload.model_path).is_dir():
-        benchmark["envs"]["MODEL_PATH"] = str(Path(workload.model_path).resolve())
-    if workload.duration_sec is not None:
-        benchmark["envs"]["DURATION"] = workload.duration_sec
-    if workload.docker_image:
-        benchmark["docker_image"] = workload.docker_image
-    _validate_agentx_benchmark(benchmark)
-    # replaced, never written in place: a later leg of the session may be another account of the group
-    atomic_write_text(
-        target, yaml.safe_dump({"benchmark": benchmark}, sort_keys=False), options=shared_options(benchmark)
-    )
 
 
 def bind_benchmark(session_dir: Path, args: argparse.Namespace) -> None:

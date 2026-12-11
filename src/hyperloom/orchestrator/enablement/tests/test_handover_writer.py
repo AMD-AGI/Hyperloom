@@ -13,13 +13,13 @@ import pytest
 
 from hyperloom.bringup.launch import BASE_LAUNCH_FILE, PATCHES_DIR
 from hyperloom.contracts.recipe import Recipe
-from hyperloom.inference_optimizer.cli.base_launch import SessionLaunch, resolve_server_base
+from hyperloom.launch.resolve import SessionLaunch, resolve_server_base
 from hyperloom.rounds.runtime_environment import apply_runtime_override
 from hyperloom.orchestrator.enablement.artifacts import archived_patch
 from hyperloom.orchestrator.enablement.handover.writer import handover_dir, write_handover
-from hyperloom.orchestrator.state.base_launch import server_base, server_base_at
+from hyperloom.launch.session_base import server_base, server_base_at
 from hyperloom.orchestrator.state.shared_state import SharedState
-from hyperloom.orchestrator.state.tests._session_base import freeze_base, session_base
+from hyperloom.launch.tests._session_base import freeze_base, session_base
 from inference_suite.contracts import BaseLaunch, LaunchPoint, Redacted, SourcePointLaunch, Workload
 from inference_suite.contracts.launch import LaunchArg, LaunchEnv, LayerSource
 

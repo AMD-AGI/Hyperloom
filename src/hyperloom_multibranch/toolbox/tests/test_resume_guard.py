@@ -21,7 +21,7 @@ import pytest
 from hyperloom.contracts.measurement import Purpose
 from hyperloom.measure.pins import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
 from hyperloom.measure.tests.bundle_factory import base_launch
-from hyperloom.orchestrator.state.base_launch import freeze_base
+from hyperloom.launch.session_base import freeze_base
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom_multibranch.toolbox.resume_guard import (
     BASELINE_ENVIRONMENT_FILE,
@@ -184,7 +184,7 @@ async def test_a_hosted_restart_that_may_not_read_the_frozen_base_launch_is_refu
     def refused(directory: Path) -> object:
         raise PermissionError(13, "Permission denied", str(directory / "base_launch.json"))
 
-    monkeypatch.setattr("hyperloom.orchestrator.state.base_launch.frozen_base", refused)
+    monkeypatch.setattr("hyperloom.launch.session_base.frozen_base", refused)
 
     assert _refusal(tmp_path).startswith("the session's frozen base launch cannot be read: ")
 

@@ -4,8 +4,8 @@
 """The base launch every test of a session runs on, frozen once in the toolbox's session directory.
 
 Every inference_suite round refuses a session that froze no base launch
-(:func:`hyperloom.orchestrator.state.base_launch.frozen_base`). A fresh session resolves its base as
-``hyperloom optimize`` does (:func:`~hyperloom.inference_optimizer.cli.base_launch.resolve_server_base`) for its
+(:func:`hyperloom.launch.session_base.frozen_base`). A fresh session resolves its base as
+``hyperloom optimize`` does (:func:`~hyperloom.launch.resolve.resolve_server_base`) for its
 workload, on the cards one test runs on, InferenceX read at the operator's commit when one is given; a session that
 froze one, a resumed one, keeps it. The operator's ``--reference-script`` is the base as it is for ``hyperloom
 optimize``: a base launch record is frozen without reading any recipe source. The session's component agents are served
@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom.frameworks.framework_paths import OPERATOR_SCRIPTS_DIR_ENV
+from hyperloom.launch.resolve import BaseLaunchUnresolved, SessionLaunch, resolve_server_base
 from hyperloom_multibranch.scheduling.peers import PeersUnavailable
 from hyperloom_multibranch.scheduling.settings import Workload
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
@@ -29,8 +30,7 @@ from inference_suite.contracts import BaseLaunchError
 from inference_suite.contracts import Workload as LaunchWorkload
 
 if TYPE_CHECKING:
-    from hyperloom.inference_optimizer.cli.base_launch import SessionLaunch
-    from hyperloom.orchestrator.state.base_launch import FrozenBase
+    from hyperloom.launch.session_base import FrozenBase
     from inference_suite.contracts import BaseLaunch
 
 #: The workload a base launch is resolved for, by the session's.
@@ -55,8 +55,7 @@ def freeze_session_base(
     for the head of its ``main``). Returns the frozen one; raises :class:`PeersUnavailable` when the frozen one is not
     what the session recorded, or none can be resolved."""
 
-    from hyperloom.inference_optimizer.cli.base_launch import BaseLaunchUnresolved, resolve_server_base
-    from hyperloom.orchestrator.state.base_launch import BaseLaunchMismatch, freeze_base, frozen_base
+    from hyperloom.launch.session_base import BaseLaunchMismatch, freeze_base, frozen_base
 
     try:
         frozen = frozen_base(toolbox)
@@ -99,10 +98,8 @@ def served_launch(frozen: FrozenBase, agent_launch: str) -> str:
 
 def asked_launch(model: str, kind: WorkloadKind, **fields: Any) -> SessionLaunch:
     """What a session of ``kind`` serving ``model`` resolves its base for, ``fields`` the rest of the
-    :class:`~hyperloom.inference_optimizer.cli.base_launch.SessionLaunch`: the model where the session serves it from,
+    :class:`~hyperloom.launch.resolve.SessionLaunch`: the model where the session serves it from,
     asked for by the name it was given when that is not the same."""
-
-    from hyperloom.inference_optimizer.cli.base_launch import SessionLaunch
 
     served = resolve_serving_model_path(model)
     display = "" if served == model else model
