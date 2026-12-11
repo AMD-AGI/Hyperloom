@@ -30,7 +30,7 @@ from hyperloom_multibranch.blackboard.codec import encode
 from hyperloom_multibranch.inspector import artifacts as artifacts_mod
 from hyperloom_multibranch.inspector.redact import redact
 from hyperloom_multibranch.inspector.session import BoardView, RunSession
-from hyperloom_multibranch.scheduling.decisions import stage_reached
+from hyperloom_multibranch.scheduling.decisions import DecisionKind
 from hyperloom_multibranch.scheduling.manifest import SessionManifest
 
 log = logging.getLogger(__name__)
@@ -263,11 +263,11 @@ class Watcher:
         ]
 
     def _summary(self, board: BoardView | None, decisions: list[dict]) -> dict:
-        """The run's phase from the decisions released, and what the blackboard says of its baseline, commits and
+        """The phase the run last entered among the decisions released, and what the blackboard says of its baseline, commits and
         spend (``None`` while it is not shown)."""
         shown = board is not None
         return {
-            "phase": stage_reached(decisions),
+            "phase": _current_phase(decisions),
             "board_at": board.at if shown else None,
             "baseline": encode(board.baseline) if shown else None,
             "commits": encode(board.commits) if shown else None,
@@ -361,3 +361,8 @@ class Watcher:
             if self.clock.replay and float(call["at"]) > self.clock.now():
                 return None
             return redact({"call_id": index, **call})
+
+
+def _current_phase(decisions: list[dict]) -> str:
+    """The phase the time-ordered ``decisions`` last record the session entering; empty before the first."""
+    return next((d["reason"] for d in reversed(decisions) if d["kind"] == DecisionKind.PHASE.value), "")

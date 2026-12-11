@@ -78,6 +78,19 @@ def test_a_replay_seek_back_shows_no_blackboard_until_the_watcher_has_read_it_at
     assert BOARD_PENDING not in str(watcher.snapshot()["badges"])
 
 
+def test_the_phase_is_the_one_the_session_last_entered_by_the_clock(ran_session):
+    rows = SessionLayout(ran_session).decisions.read_text(encoding="utf-8").splitlines()
+    phases = [(float(r["at"]), r["reason"]) for r in map(json.loads, rows) if r["kind"] == "phase"]
+    assert phases[-1][1] == "close"
+
+    assert _live(ran_session).snapshot()["summary"]["phase"] == "close"
+    watcher = _replay_at(ran_session, phases[0][0])
+    for at in sorted({at for at, _ in phases}):
+        watcher.clock.seek(at, paused=True)
+        watcher.poll()
+        assert watcher.snapshot()["summary"]["phase"] == [phase for t, phase in phases if t <= at][-1], at
+
+
 def _tree(root: Path) -> list[tuple[str, int | None, int]]:
     out = []
     for dirpath, dirs, files in os.walk(root):

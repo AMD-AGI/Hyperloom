@@ -63,7 +63,8 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
   `in_flight` (requested, not yet measured), `measured`, `judged` (with the gate's conclusion and the commit it made)
   or `withdrawn`; the times it was requested, measured, judged or withdrawn; and its validity and failure reason once
   measured.
-- **Summary**: the furthest phase the decision log records the session entering (`prelude`, `explore`, `final`), the
+- **Summary**: the phase the decision log last records the session entering (`prelude`, `explore`, `final`, `resume`,
+  `close`), the
   baseline, the committed commits, and the spend: LLM dollars, GPU hours of the tests and card hours held outside them.
 - **Claims** in force, in the live view.
 - **Decisions**: the scheduler's decision log, streamed as it grows: phases, branches opened, forked, stopped or
