@@ -176,11 +176,19 @@ class BoardView:
     held_card_hours: float
 
     @classmethod
-    def of(cls, snapshot: BlackboardSnapshot, past: bool) -> BoardView:
+    def now(cls, snapshot: BlackboardSnapshot) -> BoardView:
+        return cls._of(snapshot, tuple(ClaimEntry.of(claim) for claim in snapshot.claims))
+
+    @classmethod
+    def past(cls, snapshot: BlackboardSnapshot) -> BoardView:
+        return cls._of(snapshot, None)
+
+    @classmethod
+    def _of(cls, snapshot: BlackboardSnapshot, claims: tuple[ClaimEntry, ...] | None) -> BoardView:
         return cls(
             at=snapshot.taken_at,
             tests=tuple(TestEntry.of(record) for record in snapshot.records),
-            claims=None if past else tuple(ClaimEntry.of(claim) for claim in snapshot.claims),
+            claims=claims,
             baseline=snapshot.baseline,
             commits=snapshot.committed,
             llm_usd=snapshot.llm_usd,
@@ -222,12 +230,15 @@ class RunSession:
             return None
         return read_json_strict(self.layout.report, require_dict=True)
 
-    def board(self, at: float | None) -> BoardView:
-        """The blackboard now (``at`` is ``None``), or as it stood at ``at``."""
+    def board_now(self) -> BoardView:
+        """The blackboard as it stands, claims included."""
 
-        if at is None:
-            return BoardView.of(asyncio.run(self._board.snapshot()), past=False)
-        return BoardView.of(asyncio.run(self._board.snapshot_at(at)), past=True)
+        return BoardView.now(asyncio.run(self._board.snapshot()))
+
+    def board_at(self, at: float) -> BoardView:
+        """The blackboard as it stood at ``at``."""
+
+        return BoardView.past(asyncio.run(self._board.snapshot_at(at)))
 
     @property
     def skipped_rows(self) -> int:

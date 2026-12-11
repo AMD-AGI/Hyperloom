@@ -209,8 +209,9 @@ class Watcher:
             changed = bool(decisions or calls) or files != self.files
             self.files = files
             self._update_range()
-            at = self.clock.now() if self.clock.replay else None
-        board, skipped = self.session.board(at), self.session.skipped_rows
+            replay, at = self.clock.replay, self.clock.now()
+        board = self.session.board_at(at) if replay else self.session.board_now()
+        skipped = self.session.skipped_rows
         with self.lock:
             changed |= (board, skipped) != (self.board, self.skipped_rows)
             self.board, self.skipped_rows = board, skipped
