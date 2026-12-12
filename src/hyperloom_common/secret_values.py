@@ -9,6 +9,9 @@ import re
 
 __all__ = ["redact_secret_values"]
 
+#: The replacement that keeps what identifies the secret's kind (the scheme, the token prefix) and masks the rest.
+_PREFIX_KEPT = r"\1[REDACTED]"
+
 _SECRET_REDACTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (
         re.compile(
@@ -19,21 +22,21 @@ _SECRET_REDACTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         ),
         r"\1\g<authorization_scheme>[REDACTED]",
     ),
-    (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{8,}"), r"\1[REDACTED]"),
-    (re.compile(r"\b((?:ak|sk|pk)-(?:lf-)?)[A-Za-z0-9\-_]{6,}"), r"\1[REDACTED]"),
-    (re.compile(r"\b(gh[pousr]_)[A-Za-z0-9_]{3,}"), r"\1[REDACTED]"),
-    (re.compile(r"\b(github_pat_)[A-Za-z0-9_]{10,}"), r"\1[REDACTED]"),
-    (re.compile(r"\b(hf_)[A-Za-z0-9]{30,}"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{8,}"), _PREFIX_KEPT),
+    (re.compile(r"\b((?:ak|sk|pk)-(?:lf-)?)[A-Za-z0-9\-_]{6,}"), _PREFIX_KEPT),
+    (re.compile(r"\b(gh[pousr]_)[A-Za-z0-9_]{3,}"), _PREFIX_KEPT),
+    (re.compile(r"\b(github_pat_)[A-Za-z0-9_]{10,}"), _PREFIX_KEPT),
+    (re.compile(r"\b(hf_)[A-Za-z0-9]{30,}"), _PREFIX_KEPT),
     # AWS access-key id and compact JWT.
     (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED]"),
     (re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b"), "[REDACTED]"),
     (
         re.compile(r"(?i)(ocp-apim-subscription-key\s*:\s*)[^\s,;'\"\\]+"),
-        r"\1[REDACTED]",
+        _PREFIX_KEPT,
     ),
     (
         re.compile(r"(?i)(?<![A-Z0-9_./-])(authorization\s*=\s*)[^\s,;'\"\\]+"),
-        r"\1[REDACTED]",
+        _PREFIX_KEPT,
     ),
     (
         re.compile(
