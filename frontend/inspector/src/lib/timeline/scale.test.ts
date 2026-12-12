@@ -1,0 +1,121 @@
+// SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+// SPDX-License-Identifier: MIT
+
+import { describe, expect, it } from "vitest";
+import type { Branch, Timeline } from "../types";
+import {
+  activityPoints,
+  axisTicks,
+  fitRange,
+  GAP_PX,
+  idleGaps,
+  LABEL,
+  lanes,
+  MIN_SPAN,
+  niceTicks,
+  tlScale,
+  zoomAbout,
+} from "./scale";
+
+const tl = (over: Partial<Timeline> = {}): Timeline => ({ bars: [], bands: [], ...over });
+const live = { mode: "live", now: 0, start: null, end: null, speed: 1, paused: false } as const;
+const bar = (start: number, end = start) => ({ request_id: "r", branch: "b", start, end, health: "ok" }) as const;
+
+describe("fitRange", () => {
+  it("uses the recording in replay and first activity to now live, with headroom", () => {
+    const t = tl({ bars: [bar(500)], bands: [{ phase: "prelude", start: 400, end: null }] });
+    expect(fitRange({ ...live, mode: "replay", start: 100, end: 900 }, t, null, 5000)).toEqual({ t0: 100, t1: 900 });
+    expect(fitRange(live, t, null, 5000)).toEqual({ t0: 400, t1: 5046 });
+    expect(fitRange(live, tl(), null, 5000)).toEqual({ t0: 1400, t1: 5036 });
+    expect(fitRange(live, t, null, 410)).toEqual({ t0: 400, t1: 460 });
+    // A long run: 5 minutes of headroom, not 1% of the weeks.
+    expect(fitRange(live, t, null, 400 + 22 * 86400)).toEqual({ t0: 400, t1: 400 + 22 * 86400 + 300 });
+  });
+
+  it("ends a run that has ended at its end, not now", () => {
+    const t = tl({ bars: [bar(500)], bands: [{ phase: "prelude", start: 400, end: null }] });
+    expect(fitRange(live, t, 2000, 400 + 22 * 86400)).toEqual({ t0: 400, t1: 2000 });
+    expect(fitRange(live, t, 420, 5000)).toEqual({ t0: 400, t1: 460 });
+  });
+});
+
+describe("idleGaps", () => {
+  it("finds stretches above max(300 s, 3% of the range), padded", () => {
+    const gaps = idleGaps([100, 200, 5000, 5100], 0, 6000, 6000);
+    expect(gaps).toEqual([
+      { a: 320, b: 4880 },
+      { a: 5145, b: 5955 },
+    ]);
+  });
+  it("ignores points outside the range and short pauses", () => {
+    expect(idleGaps([-5000, 50, 250, 99999], 0, 300, 300)).toEqual([]);
+  });
+  it("counts now as activity", () => {
+    expect(idleGaps([], 0, 10000, 2000).map((g) => [Math.round(g.a), Math.round(g.b)])).toEqual([
+      [100, 1900],
+      [2120, 9880],
+    ]);
+  });
+});
+
+describe("tlScale", () => {
+  const gaps = [{ a: 1000, b: 9000 }];
+  it("maps linearly without gaps", () => {
+    const sc = tlScale(0, 1000, LABEL + 8 + 1000);
+    expect(sc.X(0)).toBe(LABEL);
+    expect(sc.X(500)).toBe(LABEL + 500);
+    expect(sc.T(LABEL + 250)).toBe(250);
+  });
+  it("gives each gap GAP_PX and round-trips", () => {
+    const sc = tlScale(0, 10000, LABEL + 8 + 2000 + GAP_PX, gaps);
+    expect(sc.active).toBe(2000);
+    expect(sc.X(1000)).toBe(LABEL + 1000);
+    expect(sc.X(9000)).toBe(LABEL + 1000 + GAP_PX);
+    expect(sc.X(5000)).toBe(LABEL + 1000 + GAP_PX / 2);
+    for (const t of [0, 400, 1000, 3000, 9000, 9500, 10000]) expect(sc.T(sc.X(t))).toBeCloseTo(t, 6);
+  });
+  it("drops gaps that would take more than half the width", () => {
+    const many = Array.from({ length: 20 }, (_, i) => ({ a: i * 100 + 10, b: i * 100 + 90 }));
+    expect(tlScale(0, 2000, LABEL + 8 + 400, many).gaps).toEqual([]);
+  });
+  it("extrapolates past the range end", () => {
+    const sc = tlScale(0, 1000, LABEL + 8 + 1000);
+    expect(sc.X(1100)).toBe(LABEL + 1100);
+  });
+});
+
+describe("ticks", () => {
+  it("picks a round step", () => {
+    expect(niceTicks(0, 3600, 4)).toEqual([0, 900, 1800, 2700, 3600]);
+    expect(niceTicks(95, 160, 2)).toEqual([120]);
+  });
+  it("labels the start of each stretch, skips gaps and crowding", () => {
+    const r = { t0: 10, t1: 10000 };
+    const sc = tlScale(r.t0, r.t1, 1000, [{ a: 1000, b: 9000 }]);
+    const ticks = axisTicks(r, 1000, sc);
+    expect(ticks[0]).toBe(10);
+    expect(ticks).toContain(9000);
+    expect(ticks.some((t) => t > 1000 && t < 9000)).toBe(false);
+    ticks.slice(1).forEach((t, i) => expect(sc.X(t) - sc.X(ticks[i])).toBeGreaterThanOrEqual(60));
+  });
+});
+
+describe("lanes", () => {
+  const branch = (name: string, origin: Branch["origin"], opened_at: number) => ({ branch: name, origin, opened_at });
+  it("puts the root branch first, then the others as they opened", () => {
+    const branches = [branch("b02", "open", 5), branch("b03", "split", 2), branch("integration", "root", 9)];
+    expect(lanes([...branches, branch("b01", "open", 5)] as Branch[])).toEqual(["integration", "b03", "b01", "b02"]);
+  });
+});
+
+describe("helpers", () => {
+  it("collects activity, sorted", () => {
+    const t = tl({ bars: [bar(5, 9)], bands: [{ phase: "explore", start: 3, end: null }] });
+    expect(activityPoints(t, [4, 1])).toEqual([1, 3, 4, 5, 9]);
+  });
+  it("zooms about a point and keeps a minimum span", () => {
+    expect(zoomAbout({ t0: 0, t1: 100 }, 25, 0.5)).toEqual({ t0: 12.5, t1: 62.5 });
+    const z = zoomAbout({ t0: 0, t1: 30 }, 15, 0.1);
+    expect(z.t1 - z.t0).toBe(MIN_SPAN);
+  });
+});

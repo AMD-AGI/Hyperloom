@@ -15,7 +15,26 @@ The server is the Python package
 It reads the session through the readers of the modules that write it: the run's manifest (`MB-manifest.json`), the
 blackboard (`MB-blackboard/`, opened as an observer, which cannot write), the scheduler's decision log and the judge's
 log (`MB-scheduling/`) and the report (`MB-reports/MB-report.json`). It needs no LLM credential, no GPU and none of the
-environment `hyperloom run` checks.
+environment `hyperloom run` checks. The source of its page (Svelte 5, Vite 6) is in
+[`frontend/inspector`](https://github.com/AMD-AGI/Hyperloom/tree/main/frontend/inspector).
+
+## Build
+
+The server serves the page at `/`, compiled into `src/hyperloom_multibranch/inspector/static/modern/` (gitignored). In
+a tree or an install without that build, `/` answers with an error that says how to get it, and `hyperloom inspect`
+says so when it starts.
+
+Build the page with Node 18.19 or later:
+
+```bash
+cd frontend/inspector
+npm ci
+npm run build    # writes ../../src/hyperloom_multibranch/inspector/static/modern/
+```
+
+Wheels and sdists run `npm ci && npm run build` themselves, through the build backend in `build_backend/`; the
+[Inspector variables](../reference/environment-variables/env-vars-inspector.md) say what happens when npm is missing or
+fails. Editable installs never build the page: run `npm run build` by hand.
 
 ## Run
 
@@ -23,7 +42,7 @@ environment `hyperloom run` checks.
 hyperloom inspect --session-dir "$SESSION_DIR"
 ```
 
-Then open <http://127.0.0.1:8765/api/snapshot>.
+Then open <http://127.0.0.1:8765/>.
 
 Options:
 
@@ -55,6 +74,51 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
 
 ## What it shows
 
+### The page
+
+- **Header**: the session id, the furthest phase, the scheduler's state, the run's end, the spend and the badges.
+  "Run information" unfolds the manifest, the baseline, the report and the agent resources.
+  - **Scheduler state**: `running since <time>` or `ended`, read from the newest scheduler the session's pid file
+    records. When this machine cannot answer for that process it shows `unknown` with the reason: the scheduler runs in
+    another environment (another container or host), this machine cannot tell which environment it is in, or the pid
+    file is damaged. An unknown state is never shown as ended. A session that records no scheduler shows
+    `none recorded`.
+  - **Run end**: the time the run ended (the newest scheduler's stop decision or report, or, when that scheduler
+    exited without either, its last decision), `still running`, or `cannot tell` while the scheduler's state is
+    unknown.
+  - **Agent resources**: what the agent runner sampled: a row per specialist run (backend, GPUs, wall time, peak
+    memory, CPU seconds, how it ended), and the container's last reading (memory peak and limit, OOM kills, the most
+    specialists that ran at once).
+- **Graph**: the four roles that write the blackboard besides the branches (scheduler, gate, integrator, toolbox),
+  each with what it wrote, and a node per branch. Edges are forks (dashed) and merges. A branch's node shows its
+  health: stopped and why, crashed out (its specialist gave up after crashing again and again), how many probations
+  (stalls) it was held through, and, live, silent (its specialist's log has not grown for ten minutes, the time after
+  which the runtime counts a specialist as lost). Picking a branch filters the tabs to it.
+- **Timeline**: a lane per branch, the root branch first, coloured by the branch's health; a bar per test from its
+  request to its measurement or withdrawal, growing while it runs, coloured by the test's health; a dot per decision;
+  the phase bands; and a line at the run's end. Idle stretches can be compressed.
+  - **Test health**: `running`, `ok` (measured), `withdrawn`, `candidate_failed` (the candidate failed),
+    `infra_failed` (the measurement's infrastructure failed) or `unclear` (failed for a reason the toolbox could not
+    tell).
+  - **Host metrics strip**, live only: memory (from the container's cgroup) and per-GPU use and VRAM (from
+    `amd-smi`) of the machine the Inspector runs on, sampled every few seconds. They are the run's figures only when
+    the run uses the same machine; while the scheduler runs in another environment none are sampled and the strip
+    says why.
+- **Tabs**: tests, throughput, gain, tokens, decisions, judge calls (picking one fetches its prompt and reply), claims
+  (live only) and artifacts. A picked row opens in a drawer with what relates to it: a test's decisions and files (those under a
+  directory named after its request id), a branch's tests, forks, merges, commits, decisions and files.
+  - **Throughput**: output throughput against a latency picked from those the rounds report (the median time to
+    first token first), a point per measured round of a test that succeeded; a point opens its test.
+  - **Gain**: a bar per commit, in the order the gate graded them, of the commit's gain over its parent commit as the
+    gate graded it, in the session's metric (named above the chart, beside the root's baseline in it). A merged commit
+    is solid. This is the gain the run decides on, not a throughput the page recomputes.
+  - **Tokens**: the LLM spend the blackboard recorded, by branch (the scheduler's own judge, merge resolver, fix
+    critic, playbook author and lesson curator under `scheduler`) and by source: the dollars of the priced rows and the
+    tokens of every row by how they are billed. A row of a model the price sheet does not list adds its tokens and no
+    dollars, and is counted apart. A row is written once a turn ends, so the turn in flight is not counted yet.
+
+### The API
+
 `GET /api/snapshot` returns the whole view at the clock; `GET /api/stream` sends the same as Server-Sent Events.
 
 - **Run facts**: the manifest as the session wrote it (the build it ran on, its settings, metric, start and deadline),
@@ -66,6 +130,16 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
 - **Summary**: the phase the decision log last records the session entering (`prelude`, `explore`, `final`, `resume`,
   `close`), the baseline, the committed commits, and the spend: LLM dollars, GPU hours of the tests and card hours held
   outside them.
+- **Points**: one per measured round (not warm-up) of each test that succeeded: its request id, branch, concurrency and
+  the round's metrics under the names of its `report.json` (`output_throughput`, `ttft_p50_ms`, ...).
+- **Gain**: the session's metric (`metric`, from the manifest), the root's baseline in it (`baseline`, `null` until
+  PRELUDE measured it) and, per commit, its gain over its parent in percent as the gate graded it (`gain_pct`), its
+  branch, parent, test, the commit it was merged into and when the gate graded it (`at`); `null` while the blackboard
+  or the manifest is not shown.
+- **Usage**: per branch (`""` for the scheduler's own) and source (`specialist`, `judge`, `resolver`, `critic`,
+  `scorer` for the playbook author, `curator`): the number of usage rows, how many were of an unpriced model, their
+  dollars and their tokens (`input`, `output`, `cache_read`, `cache_write`, `cache_write_1h`). The figures are the
+  blackboard's own, so they add up to the summary's LLM dollars.
 - **Claims** in force, in the live view.
 - **Decisions**: the scheduler's decision log, streamed as it grows: phases, branches opened, forked, stopped or
   re-sized, judge calls, merges, the final choice and the session stop, each with its reason.
@@ -102,6 +176,10 @@ report's close); `POST /api/replay?t=&speed=&paused=` moves it. At the clock it 
 the decisions and judge calls up to then, and files whose modification time has passed. Its limits:
 
 - It shows no claims: the session keeps only each claim's current state, not its history. A badge says so.
+- It shows no scheduler state and no run end: whether a process runs can only be read now, not at a past time.
+- It samples no host metrics: they would be this machine's now, not the run's then.
+- Agent resources show what the agent runner had written by the clock, and the phase bands the phases entered by then.
+- Points, gains and spend count only the blackboard rows written by the clock.
 - The report is hidden until the clock passes its `closed_at`.
 - A seek moves only the clock; the blackboard is read at the new time on the next poll, and until then the view
   shows no blackboard (a badge says it is being read) rather than one later than the clock.

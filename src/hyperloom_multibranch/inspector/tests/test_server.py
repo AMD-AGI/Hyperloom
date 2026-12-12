@@ -6,15 +6,19 @@ from __future__ import annotations
 import http.client
 import json
 import logging
+import subprocess
 import threading
+import time
 from pathlib import Path
 from urllib.parse import quote
 
 import pytest
 
 from hyperloom_multibranch.inspector import server as server_mod
+from hyperloom_multibranch.inspector import watcher as watcher_mod
 from hyperloom_multibranch.inspector.server import InspectorServer, ServeOptions
 from hyperloom_multibranch.inspector.tests.conftest import FAKE_KEY, copy_of
+from hyperloom_multibranch.inspector.tests.test_watcher import record_scheduler
 from hyperloom_multibranch.inspector.watcher import Watcher, WatchOptions
 from hyperloom_multibranch.scheduling.layout import SessionLayout
 
@@ -76,6 +80,25 @@ def replay_server(session_dir):
     httpd = _start(session_dir, replay=True)
     yield httpd
     _stop(httpd)
+
+
+@pytest.fixture(autouse=True)
+def modern_root(tmp_path, monkeypatch):
+    """Where the page's build lives for this test; empty unless a test writes one, whatever the tree holds."""
+    root = tmp_path / "modern"
+    monkeypatch.setattr(server_mod, "_modern_root", lambda: root)
+    return root
+
+
+def _build_modern(root):
+    (root / "assets").mkdir(parents=True)
+    (root / "index.html").write_text(
+        '<!doctype html><title>modern</title><script type="module" src="./assets/index-Ab_1.js">'
+    )
+    (root / "assets" / "index-Ab_1.js").write_text("console.log(1)")
+    (root / "assets" / "logo-x9.svg").write_text("<svg/>")
+    (root / "assets" / "index-Ab_1.js.map").write_text("{}")
+    (root / "secret.js").write_text("no")
 
 
 def _get(httpd, path, method="GET", host=None, headers=None):
@@ -209,10 +232,9 @@ def test_a_wildcard_bind_serves_loopback_host_names_only(session_dir):
     assert statuses == {"localhost": 200, "192.0.2.10": 403, "0.0.0.0": 403}
 
 
-def test_sse_sends_hello_then_items_then_reset(replay_server, session_dir):
-    times = _decision_times(session_dir)
-    _get(replay_server, f"/api/replay?t={times[0]}&paused=1", method="POST")
-    conn = http.client.HTTPConnection("127.0.0.1", replay_server.server_address[1], timeout=5)
+def _subscribe(httpd):
+    """A connection to the server's event stream and a function that reads its next event."""
+    conn = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=5)
     conn.request("GET", "/api/stream", headers={"Host": "localhost"})
     resp = conn.getresponse()
     assert resp.getheader("Content-Type") == "text/event-stream"
@@ -225,6 +247,14 @@ def test_sse_sends_hello_then_items_then_reset(replay_server, session_dir):
                 name = line[7:]
             elif line.startswith("data: "):
                 return name, json.loads(line[6:])
+
+    return conn, next_event
+
+
+def test_sse_sends_hello_then_items_then_reset(replay_server, session_dir):
+    times = _decision_times(session_dir)
+    _get(replay_server, f"/api/replay?t={times[0]}&paused=1", method="POST")
+    conn, next_event = _subscribe(replay_server)
 
     assert next_event()[0] == "hello"
     _get(replay_server, f"/api/replay?t={times[1]}", method="POST")
@@ -244,3 +274,90 @@ def test_serve_never_puts_its_files_in_the_session(session_dir, monkeypatch):
     before = sorted(p for p in session_dir.rglob("*"))
     server_mod.serve(session_dir, ServeOptions(port=0))
     assert sorted(p for p in session_dir.rglob("*")) == before
+
+
+def test_a_scheduler_that_ends_reaches_the_page_though_no_file_of_the_session_changes(session_dir, monkeypatch):
+    monkeypatch.setattr(watcher_mod, "_METRIC_EVERY_SEC", float("inf"))
+    scheduler = subprocess.Popen(["sleep", "60"])
+    record_scheduler(session_dir, scheduler.pid, time.time())
+    httpd = _start(session_dir)
+    try:
+        assert json.loads(_get(httpd, "/api/snapshot")[1])["run"]["ended_at"] is None
+        conn, next_event = _subscribe(httpd)
+        assert next_event()[0] == "hello"
+        scheduler.kill()
+        scheduler.wait()
+        httpd.watcher.poll()
+        name, view = next_event()
+        conn.close()
+    finally:
+        scheduler.kill()
+        _stop(httpd)
+    assert name == "view" and view["run"]["scheduler"]["state"] == "ended" and view["run"]["ended_at"] is not None
+
+
+@pytest.mark.parametrize("route", ["/", "/index.html"])
+def test_the_build_is_served_at_root(server, modern_root, route):
+    _build_modern(modern_root)
+    status, body, resp = _get(server, route)
+    assert status == 200
+    assert resp.getheader("Content-Type").startswith("text/html")
+    assert b"<title>modern</title>" in body
+    # Scripts run only from files (the CSP has no 'unsafe-inline' for scripts).
+    assert "script-src 'self';" in resp.getheader("Content-Security-Policy")
+
+
+def test_without_a_build_root_says_how_to_build_it(server):
+    status, body, resp = _get(server, "/")
+    assert status == 503
+    assert resp.getheader("Content-Type").startswith("text/plain")
+    assert b"npm run build" in body
+    # An install pip built without Node has no frontend/ to build in, and neither has an sdist built that way: only
+    # a source checkout with Node, or the release, brings the UI back.
+    assert b"install it again from a source checkout" in body and b"sdist" in body
+    assert _get(server, "/assets/index-Ab_1.js")[0] == 404
+
+
+def test_build_assets_are_served_immutable(server, modern_root):
+    _build_modern(modern_root)
+    status, body, resp = _get(server, "/assets/index-Ab_1.js")
+    assert (status, body) == (200, b"console.log(1)")
+    assert resp.getheader("Content-Type").startswith("text/javascript")
+    assert "immutable" in resp.getheader("Cache-Control")
+    assert resp.getheader("X-Content-Type-Options") == "nosniff"
+    status, _, resp = _get(server, "/assets/logo-x9.svg")
+    assert (status, resp.getheader("Content-Type")) == (200, "image/svg+xml")
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        "/assets/missing.js",
+        "/assets/index-Ab_1.js.map",
+        "/assets/../secret.js",
+        "/assets/%2e%2e/secret.js",
+        "/assets/sub/index-Ab_1.js",
+        "/assets/.hidden.js",
+        "/assets/index.html",
+        "/secret.js",
+        "/modern/index.html",
+        "/static/modern/assets/index-Ab_1.js",
+        "/app.js",
+        "/index.py",
+        "/../server.py",
+    ],
+)
+def test_only_files_of_the_build_are_served(server, modern_root, route):
+    _build_modern(modern_root)
+    assert _get(server, route)[0] == 404
+
+
+def test_favicon_is_empty_not_missing(server):
+    status, body, _ = _get(server, "/favicon.ico")
+    assert (status, body) == (204, b"")
+
+
+def test_the_build_is_found_in_the_installed_package(monkeypatch):
+    monkeypatch.undo()
+    assert server_mod._modern_root().parent.name == "static"
+    assert Path(str(server_mod._modern_root())).parent.parent == Path(server_mod.__file__).parent

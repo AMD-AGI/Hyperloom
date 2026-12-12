@@ -155,6 +155,8 @@ subtrees:
         title: Measurement card guard
       - file: reference/environment-variables/env-vars-merge-smoke.md
         title: Merge smoke
+      - file: reference/environment-variables/env-vars-inspector.md
+        title: Inspector
       - file: reference/environment-variables/env-vars-not-exposed.md
         title: Variables intentionally not exposed
   - file: reference/authentication.md
