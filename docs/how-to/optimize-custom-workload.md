@@ -27,8 +27,7 @@ frameworks, see [Run a Hyperloom session](run-multibranch.md) instead.
 ## Launch
 
 ```bash
-python3 -m hyperloom optimize -v \
-  --framework custom \
+hyperloom run --workload scriptable --framework custom \
   --framework-path /path/to/my-checkout \
   --benchmark-scripts-dir /path/to/my-scripts \
   --model /path/to/weights \
@@ -263,11 +262,11 @@ the bundle rather than the lever.
 
 ## Other requirements
 
-**GPU type.** The board is the label of the card the machine reports: its market name reduced to the model
-designation, so an `AMD Instinct MI325X` looks for `custom_mi325x.sh`, not `custom_mi300x.sh`, and an `AMD Radeon 8060S
-Graphics` (Strix Halo) for `custom_radeon8060s.sh`. `--gpu-type` accepts any name (lower-cased) and is used when the
-card reports no model name or cannot be read; a name the card contradicts is overridden with a `WARN`. With neither a
-card nor a name the launch exits 2.
+**GPU type.** A local `hyperloom run` uses the workload's GPU label to find
+`custom_<gpu-type>.sh`. If you omit `--gpu-type` and PyTorch identifies an
+unnamed SMI card as `AMD Instinct MI300A`, the run looks for `custom_mi300a.sh`.
+An explicit `--gpu-type mi300x` selects `custom_mi300x.sh` when both scripts
+are present. The session warns about the mismatch and records the detected card.
 
 **Pin GPUs with `ROCR_VISIBLE_DEVICES`, not `HIP_VISIBLE_DEVICES`.** On the known
 ROCm stack the latter can make `torch.cuda.is_available()` return false.

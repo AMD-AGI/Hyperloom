@@ -6,35 +6,34 @@ myst:
 ---
 # Hyperloom GPU card
 
-A session reads its GPUs once per process start, fresh launch and resume
-alike: the cards of this host the first set visible-device mask names (all of
-them without one). It asks, in turn, until one describes a card:
+A local session reads the GPUs selected by its visible-device mask, or all GPUs
+when no mask is set. The first probe that describes a card supplies its hardware
+measurements:
 
-1. `amd-smi static --json`: every fact.
+1. `amd-smi static --json`: name, architecture, memory, compute units, bandwidth
+   and clock, where reported.
 2. `rocm-smi --showproductname --showmeminfo vram --json`: name, arch and
    memory. No compute-unit count, bandwidth or clock, so there is no vendor
    peak or AITER CSV check.
 3. torch's device properties (`gcnArchName`): name, arch and memory, as
    `rocm-smi`.
 
-When the visible cards are not one kind (same arch, compute units and memory
-size) the launch warns, listing each kind, and takes the first card. A device
-mask may name cards by ROCm number or UUID; one naming a card the machine does
-not have exits 2. When none of the three describes a card the session prints
-each one's reason and runs without a card:
-it uses no arch-specific launch row, opens no arch-specific gate and has no
-vendor peak. Nothing in Hyperloom keeps a list of boards; every hardware fact
-comes from the card.
+If SMI describes a card but reports an unusable product name such as `N/A` or
+a PCI device ID, the local probe asks PyTorch for the name only. This extra
+lookup can take up to 120 seconds. It matches cards by architecture and ROCm
+device number when the order is known. Otherwise all possible matches must
+agree on a usable name. The probe preserves SMI's measurements and keeps the
+original record if the lookup fails or the name is ambiguous.
 
-The GPU type is only the label results, recipes and scripts are filed under.
-It is the card's market name reduced to its model designation (`AMD Instinct
-MI355X` becomes `mi355x`); the card's own name wins over a given one, with a
-warning naming both, so that recipes and KB rows match the hardware. When the
-driver gives the card no model name, or no card was read, `--gpu-type`, then
-`GPU_TYPE`, name it (any name is accepted); with neither
-of them an unnamed card is filed under its arch (`gfx1201`). A multi-branch
-session is filed under the `--gpu-type` it is given, and warns when the card
-names itself otherwise.
+The local session requires its selected cards to be of one kind. It reports an
+error if the probes cannot describe them or if the cards differ in architecture,
+memory size or compute-unit count where both counts are known.
+
+For a local `hyperloom run`, omitting `--gpu-type` uses the card's model name
+as the workload label. A recovered `AMD Instinct MI300A` supplies `mi300a`.
+An explicit `--gpu-type mi300x` keeps `mi300x` for results, recipe lookup and
+custom script selection. The session still publishes the MI300A card and logs
+a warning naming both labels. A hosted measurement requires an explicit GPU type.
 
 | Variable | Set by | Description |
 |----------|--------|-------------|
