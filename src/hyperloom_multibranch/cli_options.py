@@ -1002,6 +1002,7 @@ def _run_errors(args: argparse.Namespace) -> list[str]:
         (not args.conc_sweep_concs, "--conc-sweep-concs are a server's; a scriptable workload serves none"),
         (not args.agents, "--autonomous-agent is served the session's server; a scriptable workload launches none"),
         (args.source_changes, "--no-source-changes keeps a server's launch; a scriptable workload launches none"),
+        (not args.pin_server_args, "--pin-server-args holds a server's flags; a scriptable workload launches none"),
     )
     scriptable = WorkloadKind(args.workload) is WorkloadKind.SCRIPTABLE
     refused = [message for holds, message in checks if scriptable and not holds]
@@ -1011,19 +1012,10 @@ def _run_errors(args: argparse.Namespace) -> list[str]:
         refused.append("--no-source-changes is not taken with --dev-leases: a dev sandbox is lent for kernel work")
     return [
         *refused,
-        *_pin_errors(args, scriptable),
         *_limit_errors(args),
         *cli_power_options.declared_errors(args),
         *cli_power_options.power_budget_errors(args),
     ]
-
-
-def _pin_errors(args: argparse.Namespace, scriptable: bool) -> list[str]:
-    """Why ``--pin-server-args`` cannot be held: a scriptable workload launches no server."""
-
-    if args.pin_server_args and scriptable:
-        return ["--pin-server-args holds a server's flags; a scriptable workload launches none"]
-    return []
 
 
 def settings_from(
