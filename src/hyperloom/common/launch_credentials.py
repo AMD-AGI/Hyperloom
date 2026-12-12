@@ -19,14 +19,8 @@ import dataclasses
 from collections.abc import Mapping, Sequence
 
 from hyperloom.common.env_safety import BLOCKED_EXTERNAL_ENV_NAMES, credential_arg_indices
-from hyperloom_common.credential_names import LENT_CREDENTIAL_ENV_NAMES, is_declared_credential
+from hyperloom_common.credential_names import is_declared_credential
 from inference_suite.contracts import BaseLaunch, frozen_env
-
-#: Where the operator is told to keep a credential a launch source was refused for.
-CREDENTIAL_PLACE = (
-    "keep a credential in the shell or the workspace .env, never in a launch source; a measured server is lent "
-    f"{', '.join(sorted(LENT_CREDENTIAL_ENV_NAMES))} alone, from its runner host's environment"
-)
 
 
 def redact_credential_env(base: BaseLaunch) -> BaseLaunch:
@@ -65,9 +59,4 @@ def env_no_source_may_set(base: BaseLaunch) -> list[str]:
     return [f"env {name}" for name in layers if name in BLOCKED_EXTERNAL_ENV_NAMES]
 
 
-__all__ = [
-    "CREDENTIAL_PLACE",
-    "credentials_in_the_clear",
-    "env_no_source_may_set",
-    "redact_credential_env",
-]
+__all__ = ["credentials_in_the_clear", "env_no_source_may_set", "redact_credential_env"]

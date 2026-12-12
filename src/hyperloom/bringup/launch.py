@@ -17,11 +17,11 @@ from __future__ import annotations
 import dataclasses
 
 from hyperloom.common.launch_credentials import (
-    CREDENTIAL_PLACE,
     credentials_in_the_clear,
     env_no_source_may_set,
     redact_credential_env,
 )
+from hyperloom_common.credential_names import CREDENTIAL_PLACE
 from hyperloom.launch.server_args import merge_server_args, server_arg_groups, server_args_delta
 from inference_suite.argv import remove_server_args
 from inference_suite.contracts import BaseLaunch, LaunchPoint

@@ -11,6 +11,7 @@ from hyperloom_common.secret_values import redact_secret_values
 
 __all__ = [
     "CONTROL_PLANE_CREDENTIAL_ENV_NAMES",
+    "CREDENTIAL_PLACE",
     "KNOWN_CREDENTIAL_ENV_NAMES",
     "LENT_CREDENTIAL_ENV_NAMES",
     "env_name_spelled_by",
@@ -59,6 +60,14 @@ LENT_CREDENTIAL_ENV_NAMES: frozenset[str] = frozenset({"HF_TOKEN"})
 #: The names known to hold a credential. An env a session declares is a credential under one of these or by its value;
 #: :func:`is_credential_env_name` guesses, and is for names nothing declared.
 KNOWN_CREDENTIAL_ENV_NAMES: frozenset[str] = CONTROL_PLANE_CREDENTIAL_ENV_NAMES | LENT_CREDENTIAL_ENV_NAMES
+
+#: Where the operator is told to keep a credential a declared env was refused for. Only a Hyperloom session loads a
+#: workspace ``.env``; the standalone ``inference-suite`` command reads the shell alone.
+CREDENTIAL_PLACE = (
+    "keep a credential in the shell, or in the workspace .env where a Hyperloom session loads one, never in a launch "
+    f"source; a measured server is lent {', '.join(sorted(LENT_CREDENTIAL_ENV_NAMES))} alone, from its runner host's "
+    "environment"
+)
 
 _MARKERS: tuple[str, ...] = (
     "SECRET",

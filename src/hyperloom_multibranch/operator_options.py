@@ -12,14 +12,13 @@ import shutil
 import sys
 from pathlib import Path
 
-from hyperloom.common.launch_credentials import CREDENTIAL_PLACE
 from hyperloom.common.workspace import ENV_USER_DATA_PATH, workspace_root
 from hyperloom.frameworks.framework_paths import (
     OPERATOR_SCRIPTS_DIR_ENV,
     benchmark_script_in,
     framework_root_env_names,
 )
-from hyperloom_common.credential_names import is_declared_credential
+from hyperloom_common.credential_names import CREDENTIAL_PLACE, is_declared_credential
 from hyperloom_common.fs_utils import lies_within
 from hyperloom_multibranch.scheduling.settings import OperatorScript
 from inference_suite.contracts import ConfigError, ScriptableWorkload

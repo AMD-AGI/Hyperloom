@@ -17,7 +17,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hyperloom.common.launch_credentials import (
-    CREDENTIAL_PLACE,
     credentials_in_the_clear,
     env_no_source_may_set,
     redact_credential_env,
@@ -25,6 +24,7 @@ from hyperloom.common.launch_credentials import (
 from hyperloom.common.model_paths import hf_repo_id
 from hyperloom.model_facts.model_config_utils import load_model_config_dict
 from hyperloom_common import gpu_card
+from hyperloom_common.credential_names import CREDENTIAL_PLACE
 from inference_suite import (
     InferencexCommitRefused,
     LaunchQuery,
