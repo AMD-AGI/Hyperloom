@@ -30,16 +30,19 @@ gives the base:
 
 1. the operator's `--reference-script`: a shell launch script, or a
    `base_launch.json` frozen by an earlier session; a script's exports are
-   recorded as written, whatever their names, so a secret belongs in the shell
-   or the workspace `.env`, never in the script. Three things are known
-   exactly and kept out: `HF_TOKEN` is recorded as its sha256 only, and a round
-   takes it from its host, which must hold the value the script set; one of
-   Hyperloom's own credentials (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, ...) and
-   a value that is recognisably a token (`hf_...`, `ghp_...`, `sk-...`,
-   `Bearer ...`) refuse the session when the base is resolved, naming the
-   export. A measured child inherits no variable named like a credential but
-   `HF_TOKEN`, so a knob with such a name (`FOO_TOKEN_LAYOUT`) reaches the
-   server only when the script exports it. A script that passes a value to a
+   recorded as written, whatever their names, so a secret belongs in the shell,
+   or in the workspace `.env` a Hyperloom session loads (the standalone
+   `inference-suite` command loads none), never in the script. Three things
+   are known exactly and kept out: `HF_TOKEN` is recorded as its sha256 only,
+   and a round takes it from its host, which must hold the value the script
+   set; one of Hyperloom's own credentials (`OPENAI_API_KEY`,
+   `ANTHROPIC_API_KEY`, ...) and a value that is recognisably a token
+   (`hf_...`, `ghp_...`, `sk-...`, `Bearer ...`) are refused when the base is
+   resolved, by a session and by `inference-suite resolve --user-file` alike,
+   naming the export and writing no base. A measured child inherits no
+   variable named like a credential but `HF_TOKEN`, so a knob with such a name
+   (`FOO_TOKEN_LAYOUT`) reaches the server only when the script exports it. A
+   script that passes a value to a
    launch flag named like a credential (`--hf-token`, `--api-key`, ...) is
    refused;
 2. InferenceX's AMD single-node master entries;

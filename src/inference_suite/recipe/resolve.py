@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import TypeVar
 
 from hyperloom_common.contract_fields import ContractFields
+from hyperloom_common.credential_names import CREDENTIAL_PLACE, is_declared_credential
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from inference_suite.argv import (
     SPECULATIVE_CONFIG_FLAG,
@@ -430,7 +431,8 @@ def _rebound(query: LaunchQuery, frozen: BaseLaunch, location: str) -> str | Non
 
 
 def _user_file_base(query: LaunchQuery, snapshot: SourceSnapshot, user_file: UserFile) -> BaseLaunch | Miss:
-    """The operator's file as the base: a frozen base as it was resolved, a shell launch as it is written."""
+    """The operator's file as the base: a frozen base as it was resolved, a shell launch as it is written. A shell
+    launch that exports a credential is a :class:`Miss` naming the export: the base would record its value."""
     if isinstance(user_file.launch, BaseLaunch):
         rebound = _rebound(query, user_file.launch, user_file.location)
         if rebound is not None:
@@ -439,6 +441,11 @@ def _user_file_base(query: LaunchQuery, snapshot: SourceSnapshot, user_file: Use
     shell = user_file.launch
     spelling = _topology(query.framework)
     env = _operator_env(shell.env)
+    if credentials := [
+        name for name, value in env.items() if isinstance(value, str) and is_declared_credential(name, value)
+    ]:
+        exported = f"{user_file.location} exports {', '.join(credentials)}, a credential; {CREDENTIAL_PLACE}"
+        return Miss((SourceMiss(SourceKind.USER_FILE, exported),))
     warnings: list[str] = []
     if shell.unresolved_env:
         warnings.append(
@@ -543,7 +550,8 @@ def resolve_base(query: LaunchQuery, snapshot: SourceSnapshot, *, gpus: int) -> 
 
     A :class:`Miss` names why each source holds no launch: always for an AgentX query no recipe serves or whose
     snapshot could not read a source, for a fixed one the default table has no row for either or InferenceX is pinned,
-    and for a user file or default row that needs more than ``gpus`` GPUs.
+    for a user file or default row that needs more than ``gpus`` GPUs, and for a shell user file that exports a
+    credential.
 
     When ``snapshot`` read its sources by the id InferenceX names a checkpoint by (``model_id``), the base is resolved
     for that id and names the model by it, and keeps ``query`` as asked.

@@ -199,13 +199,13 @@ def test_an_operator_file_setting_what_no_launch_may_take_from_a_source_is_refus
         ("HUGGING_FACE_HUB_TOKEN", "hf_" + "q" * 34),
     ],
 )
-def test_an_operator_file_exporting_a_credential_is_refused_naming_it_and_where_to_keep_it(
-    tmp_path, fetched, name, value
-):
-    script = tmp_path / "launch.sh"
-    script.write_text(f"export {name}={value}\npython3 -m sglang.launch_server --model-path /models/r1 --tp 4\n")
+def test_a_frozen_base_holding_a_credential_is_refused_naming_it_and_where_to_keep_it(tmp_path, fetched, name, value):
+    launch = _launch()
+    held = dataclasses.replace(resolve_server_base(launch), env={name: value})
+    frozen = tmp_path / "base_launch.json"
+    frozen.write_text(json.dumps(held.to_document()))
 
-    reason = _unresolved(_launch(tp=4, reference=str(script)))
+    reason = _unresolved(dataclasses.replace(launch, reference=str(frozen)))
 
     assert f"credential in env {name}" in reason and "the workspace .env" in reason
     assert value not in reason
