@@ -252,7 +252,9 @@ ingest it whole on session end.
 
 The Inspector is a read-only web view of a live or finished `hyperloom run` session: the run's facts, every test with
 its state, the scheduler's decisions as they are recorded, the judge's calls, every artifact with a diff, and replay.
-It only reads files and needs no LLM credential or GPU, so it is safe next to a running session:
+It only reads files and needs no GPU, so it is safe next to a running session. With `--narrate` an LLM, the one the run
+asks, summarizes the session and explains a test, branch, commit, decision or judge call; without it the Inspector
+calls no LLM and writes nothing:
 
 ```bash
 hyperloom inspect --session-dir "$SESSION_DIR"

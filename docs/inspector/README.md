@@ -1,21 +1,22 @@
 ---
 myst:
     html_meta:
-        "description": "Hyperloom Inspector: a read-only web view of a live or finished hyperloom run session. How to run it locally or in a pod, and what it shows."
+        "description": "Hyperloom Inspector: a read-only web view of a live or finished hyperloom run session. How to run it locally or in a pod, what it shows, and its optional LLM narrator."
         "keywords": "Hyperloom, Inspector, session, observability, replay, Kubernetes, port-forward, AMD GPU, ROCm"
 ---
 # Hyperloom Inspector
 
 The Inspector is a read-only web view of one `hyperloom run` session directory, live or finished. It answers "what is
 the run doing now, and what went wrong?" in one place, which otherwise takes `kubectl exec`, `tail` and `jq` on the
-pod. It only reads files, so it is safe to run next to a live session.
+pod. It only reads files, so it is safe to run next to a live session. Without `--narrate` it writes nothing and calls
+no LLM; with it, an LLM [narrates the session and explains its items](#narrator).
 
 The server is the Python package
 [`src/hyperloom_multibranch/inspector`](https://github.com/AMD-AGI/Hyperloom/tree/main/src/hyperloom_multibranch/inspector).
 It reads the session through the readers of the modules that write it: the run's manifest (`MB-manifest.json`), the
 blackboard (`MB-blackboard/`, opened as an observer, which cannot write), the scheduler's decision log and the judge's
-log (`MB-scheduling/`) and the report (`MB-reports/MB-report.json`). It needs no LLM credential, no GPU and none of the
-environment `hyperloom run` checks. The source of its page (Svelte 5, Vite 6) is in
+log (`MB-scheduling/`) and the report (`MB-reports/MB-report.json`). It needs no GPU and, without `--narrate`, no LLM
+credential and none of the environment `hyperloom run` checks. The source of its page (Svelte 5, Vite 6) is in
 [`frontend/inspector`](https://github.com/AMD-AGI/Hyperloom/tree/main/frontend/inspector).
 
 ## Build
@@ -57,6 +58,7 @@ Options:
   reach it with `kubectl port-forward`.
 - `--replay [--speed N]`: replay the session on a virtual clock from its start. Default speed 1.0. See
   [Replay](#replay) for what a replay can and cannot show.
+- `--narrate`: turn the [narrator](#narrator) on. Off by default, whatever credentials are set.
 - `--verbose`, `-v`: `-v` logs INFO messages; `-vv` adds DEBUG, with a line per HTTP request.
 
 ### In a pod
@@ -169,6 +171,14 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
     with its traceback once per distinct error and appears as `run.watcher_error` until a poll succeeds, and what is
     shown meanwhile is the last good poll.
 
+- **Narrator**: `GET /api/narrator` says whether the narrator is on (`available`, and `reason` when it is not) and
+  lists its narrations and answers at or before the clock. `POST /api/narrate?force=` (JSON `{focus}`) asks for a
+  narration and `POST /api/ask` (JSON `{question, focus, item}`) asks a question, about `item` when given:
+  `{"kind": "test" | "branch" | "commit" | "decision" | "judge_call", "id": ...}`, where the id is the request id,
+  the branch, the commit id, or the decision's or judge call's number. A malformed body or item is a 400, an item the
+  view at the clock does not hold a 404, a call while one is in flight (or a narration less than 20 s after the last)
+  a 429, a failed LLM call a 502 with the masked error, and either route without `--narrate` a 503.
+
 ### Replay
 
 `--replay` runs a clock from the manifest's start to the session's last record (a decision, a judge call or the
@@ -185,14 +195,60 @@ the decisions and judge calls up to then, and files whose modification time has 
   shows no blackboard (a badge says it is being read) rather than one later than the clock.
 - A file copied without its modification time, or written after the last record, appears only at the end.
 
+## Narrator
+
+With `--narrate` a panel above the graph summarizes the session at the clock: a headline and a few bullets on what
+runs, what just happened, what looks wrong and what is likely next. It narrates when the panel opens, on a phase
+change and every 120 s while the panel is open and `auto` is ticked, and on `refresh`; the server hands back the last
+narration while nothing it describes has changed (the phase, the decisions and judge calls released, each test's and
+branch's state, the commits, and in replay the clock to five minutes). Below it a box takes questions, and a focus
+can be pinned for every narration. The drawer's **Explain** button asks the fixed question about the test, branch,
+commit, decision or judge call it shows; the answer lands in the panel, and typed questions stay about that item until
+it is removed. In replay only the entries written at or before the clock are shown. Narrations are kept in memory and
+are gone when the Inspector stops.
+
+**Which LLM.** The narrator asks the model a `hyperloom run` session in this environment would use for its single
+questions (the judge's): the command fills what the process environment leaves unset from the checkout's `.env` and the
+kernel-agent env file install.sh wrote, as `hyperloom run` does, expanding the credential references of the gateway
+headers, then takes the backend, model and endpoint from it. It has no settings of its own. When the environment is
+refused (a file the loader refuses, a `.env` line it cannot read, a backend that cannot reach its model), the command
+prints why and exits with 1 before it serves anything. A call that fails (no usable credential, a gateway error) shows
+its masked error in the panel. Each call is tagged `inspector` with the operation `narrate`, `ask` or `explain` for
+the gateway's attribution; it is not recorded on the session's blackboard, so it is not part of the run's spend.
+
+**What is sent.** A system prompt that says what a run is and how to answer, then a digest of the view at the clock,
+which holds nothing later than the clock: the session id, workload, metric, start, deadline and caps; the scheduler's
+state and the run's end; the phase, the spend, the baseline and the badges; each branch (origin, head, stop and its
+reason, crashes, stalls, silence); the tests by state and health, those in flight and the last 12 ended (branch, kind,
+purpose, health, failure or withdrawal reason, conclusion); each commit's graded gain and merge; the last 25
+decisions; the judge calls and the LLM spend by branch and source; the last five narrations and answers; the focus
+and the question. An explanation adds the item's facts:
+
+- a test: its record, its measured rounds, the commit it made, the decisions that name it, and the files with a path
+  segment named by its request id, with the last 40 lines of the newest log among them;
+- a branch: its record, its forks and merges, its last tests, commits, decisions and LLM spend, and its files (a path
+  segment named by the branch) with the last 40 lines of the newest log, such as its specialist's `process.log`;
+- a commit: its gain, merges and test, and the decisions that name it;
+- a decision: its detail, the decisions before it on the same branch, and the tests it names;
+- a judge call: its prompt, reply and error (each cut to its head and tail) and the decisions at its time.
+
+Everything sent is masked as the page is (a log line by line, before it is cut), and capped: the digest at 24,000
+characters, an item's facts at 6,000.
+
+**What it writes.** Without `--narrate` the Inspector writes nothing. With it, it writes nothing into the session
+directory or anywhere else of its own; with an OAuth-only Claude credential the call goes through the Claude CLI (the
+SDK transport), which may keep state of its own, such as in its configuration directory.
+
 ## Security
 
 - It binds to `127.0.0.1` by default and accepts requests only for a loopback address or the bound address (a
   wildcard bind: loopback names only). This `Host` check guards against DNS rebinding; it is not authentication, and
   there is none, so a bind to any other address is announced at start-up with a warning, and `0.0.0.0` is reported as
   "all interfaces" reached through a port-forward.
-- `POST /api/replay` (the replay clock) refuses a request whose `Origin` header names anything but `http` on an
-  allowed host, so a page on another site cannot move it; a request without an `Origin` (`curl`) is accepted.
+- `POST /api/replay` (the replay clock), `POST /api/narrate` and `POST /api/ask` refuse a request whose `Origin`
+  header names anything but `http` on an allowed host, so a page on another site cannot move the clock or start an
+  LLM call; a request without an `Origin` (`curl`) is accepted. The two narrator routes also take only a JSON body,
+  which a page on another origin cannot send without a CORS preflight, which is never answered.
 - `.env*` files are never listed or served, and paths can't leave the session directory.
 - Everything it serves is redacted: secret-shaped keys and tokens are masked. Text shown cut short (an unparsed JSONL
   row) is masked before it is cut, so a secret the cut runs through is still recognised.

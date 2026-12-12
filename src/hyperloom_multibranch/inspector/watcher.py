@@ -417,9 +417,9 @@ class Watcher:
                 cursors[name] = n
             return redact(out)
 
-    def artifacts_at(self) -> list[dict]:
+    def artifacts_at(self, clock: float) -> list[dict]:
         with self.lock:
-            return self._artifacts_at(self.clock.now())
+            return self._artifacts_at(clock)
 
     def _artifacts_at(self, clock: float) -> list[dict]:
         """In replay, a file appears once the clock passes its mtime; files written after the last recorded event

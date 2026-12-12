@@ -370,3 +370,36 @@ export interface ArtifactPayload {
   truncated?: boolean;
   [key: string]: unknown;
 }
+
+/** What "Explain this" names (POST /api/ask `item`): a test by request id, a branch by name, a commit by id, a decision
+ * by its place in the decision stream and a judge call by its number. The server looks it up at the clock. */
+export interface ItemRef {
+  kind: "test" | "branch" | "commit" | "decision" | "judge_call";
+  id: string;
+}
+
+/** A narration or an answer; times are epoch seconds, `clock` the session time it describes. */
+export interface NarratorEntry {
+  id: string;
+  kind: "narration" | "answer";
+  clock: number;
+  written_at: number;
+  duration_sec: number;
+  model: string;
+  text: string;
+  /** "" when none was pinned or asked. */
+  focus: string;
+  question: string;
+  /** The item an answer explains (null for a plain question or a narration), and the name the server gave it. */
+  item: ItemRef | null;
+  label: string;
+}
+
+/** GET /api/narrator: whether the Inspector was started with --narrate, and the entries at or before the clock. */
+export interface NarratorStatus {
+  available: boolean;
+  reason: string | null;
+  model: string | null;
+  busy: boolean;
+  entries: NarratorEntry[];
+}
