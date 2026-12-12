@@ -30,7 +30,7 @@ from typing import cast
 from inference_suite.contracts.launch import Launch, LaunchArg, LayerSource
 from inference_suite.contracts.report import FailedStep
 from inference_suite.framework_probe import native_help, run_probe
-from inference_suite.frameworks import Framework, framework_facts
+from inference_suite.frameworks import Framework, NativeCli, framework_facts
 
 _DETAIL_CHARS = 600
 #: A ``--help`` entry opens at column 0 with its spellings, comma-separated: ``-kvu,  --kv-unified, -no-kvu, ...``.
@@ -223,15 +223,16 @@ class HelpOption:
     removed: bool
 
 
-def help_options(text: str) -> tuple[HelpOption, ...]:
-    """The entries of the ``--help`` ``text`` of a native server, in the order it prints them."""
+def help_options(text: str, *, prefix: str = "") -> tuple[HelpOption, ...]:
+    """The entries of the ``--help`` ``text`` of a native server, in the order it prints them; ``prefix`` is what a
+    line may carry ahead of the spellings of the option it opens."""
     entries: list[tuple[list[str], list[str]]] = []
     for line in text.splitlines():
         if line[:1].isspace() and entries:
             entries[-1][1].append(line)
             continue
         spellings: list[str] = []
-        rest = line
+        rest = line.removeprefix(prefix) if prefix else line
         while (found := _HELP_SPELLING.match(rest)) is not None:
             spellings.append(found[1])
             rest = rest[found.end() :]
@@ -246,11 +247,11 @@ def help_options(text: str) -> tuple[HelpOption, ...]:
     return tuple(options)
 
 
-def _read_native_help(text: str) -> NativeFlags:
-    """The flags the ``--help`` ``text`` of a native server lists."""
+def _read_native_help(text: str, cli: NativeCli) -> NativeFlags:
+    """The flags the help ``text`` of a native server lists, read as its ``cli`` prints them."""
     accepted: set[str] = set()
     removed: dict[str, str] = {}
-    for option in help_options(text):
+    for option in help_options(text, prefix=cli.help_prefix):
         if option.removed:
             note = option.help[option.help.index(_REMOVED) :]
             removed.update((spelling, note) for spelling in option.spellings)
@@ -272,13 +273,10 @@ def _unknown_unset(unset: Sequence[str], options: frozenset[str], server: str) -
     )
 
 
-def _check_native(
-    launch: Launch, program: str, env: Mapping[str, str], unset: Sequence[str], *, cwd: Path
-) -> FlagRefusal | None:
-    flags = _read_native_help(native_help(program, env, cwd=cwd))
+def _native_refusal(launch: Launch, flags: NativeFlags, program: str) -> FlagRefusal | None:
     refused = [arg for arg in launch.args if arg.flag not in flags.accepted]
     if not refused:
-        return _unknown_unset(unset, flags.accepted, program)
+        return None
     reasons = [
         f"{arg.flag} was removed ({flags.removed[arg.flag]})"
         if arg.flag in flags.removed
@@ -304,8 +302,10 @@ def check(
     framework = launch.framework.name
     facts = framework_facts(framework)
     command = facts.server_command
-    if command is not None and command.native:
-        return _check_native(launch, command.entrypoint[0], env, unset, cwd=cwd)
+    if command is not None and command.cli is not None:
+        program = command.entrypoint[0]
+        flags = _read_native_help(native_help(program, env, cwd=cwd, option=command.cli.help_option), command.cli)
+        return _native_refusal(launch, flags, program) or _unknown_unset(unset, flags.accepted, program)
     probe = parser_probe(framework, [token for arg in launch.args for token in arg.tokens()])
     if probe is None:
         raise ParserCheckError(f"{framework.value} has no server parser to hold the launch to")

@@ -37,6 +37,9 @@ class FrameworkSpec:
     # The native component the session builds the server from out of the framework checkout; ``None`` when the server
     # is the image's.
     native_component: str | None = None
+    # Whether the framework checkout is the model the server loads (a Loom package), so the source patches a session
+    # keeps there are the optimized model and the checkout at the session's base is the baseline one.
+    serves_framework_source: bool = False
     # The point variables, and the CLI options appended from ``extra_args_env``, that fix what a scriptable framework's
     # shipped script measures, which no test may change.
     workload_envs: tuple[str, ...] = ()
@@ -115,6 +118,16 @@ FRAMEWORKS: dict[str, FrameworkSpec] = {
         source_root=None,
         throughput_unit="tok/s",
         native_component="llamacpp",
+    ),
+    # The server is the installed hrx-loom SDK's loom-serve; what a session changes lives in the model package, which
+    # ``--framework-path`` names as the checkout to patch.
+    Framework.LOOM.value: FrameworkSpec(
+        name=Framework.LOOM.value,
+        extra_args_env="EXTRA_LOOM_ARGS",
+        repo_url="https://github.com/ROCm/hrx-system.git",
+        source_root=None,
+        throughput_unit="tok/s",
+        serves_framework_source=True,
     ),
     Framework.CUSTOM.value: FrameworkSpec(
         name=Framework.CUSTOM.value,
@@ -196,10 +209,12 @@ def source_root(framework: str) -> str | None:
     return _registered_spec(framework).source_root
 
 
-def loads_model_file(framework: str | None) -> bool:
-    """Return whether ``framework`` loads a model file itself (llama.cpp's GGUF) rather than a checkpoint an HF loader
-    reads."""
-    return _facts(_spec_or_default(framework)).model_file is not None
+def reads_hf_checkpoint(framework: str | None) -> bool:
+    """Return whether ``framework``'s server reads its checkpoint through an HF loader, so the loader's flags (such as
+    ``--trust-remote-code``) apply: not when it loads a model file itself (llama.cpp's GGUF) or a model card (a Loom
+    package's ``model.json``)."""
+    facts = _facts(_spec_or_default(framework))
+    return facts.model_file is None and facts.model_card is None
 
 
 def served_model(framework: str | None, model_path: str) -> str:
@@ -225,6 +240,12 @@ def native_component(framework: str) -> str | None:
     """Return the native component a session of ``framework`` builds its server from, or ``None`` when it builds none."""
     spec = FRAMEWORKS.get(framework.strip().lower())
     return None if spec is None else spec.native_component
+
+
+def serves_framework_source(framework: str | None) -> bool:
+    """Return whether ``framework``'s server loads its framework checkout as the model."""
+    spec = FRAMEWORKS.get(str(framework or "").strip().lower())
+    return spec is not None and spec.serves_framework_source
 
 
 def repo_url(framework: str) -> str:

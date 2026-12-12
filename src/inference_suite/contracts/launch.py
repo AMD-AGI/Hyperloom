@@ -29,7 +29,7 @@ from inference_suite.contracts.base_launch import (
     VersionBasis,
 )
 from inference_suite.contracts.config import GoldenUse
-from inference_suite.frameworks import Framework
+from inference_suite.frameworks import Framework, framework_facts
 
 LAUNCH_SCHEMA = "inference-suite-launch/1"
 STAGING_MANIFEST_KEY = "staging_manifest_sha256"
@@ -371,7 +371,11 @@ class Launch:
 
     @property
     def argv(self) -> tuple[str, ...]:
-        return (*self.entrypoint, *(token for arg in self.args for token in arg.tokens()))
+        """The server's argv: its entrypoint, then each flag group spelled the way the server reads it."""
+        command = framework_facts(self.framework.name).server_command
+        if command is None:
+            return (*self.entrypoint, *(token for arg in self.args for token in arg.tokens()))
+        return (*self.entrypoint, *(token for arg in self.args for token in command.flag_tokens(arg.flag, arg.values)))
 
     @property
     def env(self) -> dict[str, EnvValue]:

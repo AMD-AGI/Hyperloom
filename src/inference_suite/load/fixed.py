@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: MIT
 
 """The fixed-shape load: InferenceX's ``infx.bench_serving`` client against the round's server, or for the measured
-pass of a workload that names a prompt dataset, :mod:`inference_suite.load.dataset_client`, which writes the result
-keys this module reads. A warmup pass sends InferenceX's random prompts even then: a server that keeps what it saw
-across requests (a prefix cache, a draft's n-gram table) would otherwise meet the measured prompts already answered.
+pass of a workload that names a prompt dataset, and every pass of a server that takes chat completions only
+(``LoadApi.CHAT``), :mod:`inference_suite.load.dataset_client`, which writes the result keys this module reads. A
+warmup pass sends random prompts even for a dataset workload: a server that keeps what it saw across requests (a
+prefix cache, a draft's n-gram table) would otherwise meet the measured prompts already answered.
 
 Every knob the client has a default for is passed, so two arms send the same requests whatever the client's defaults
 become or whichever host runs it; a switch the load leaves off (``--use-chat-template``) is absent. The warmup is its own invocation on its own seed, with its result discarded; the measured invocation runs no
@@ -21,10 +22,11 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom_common.power_energy import TimedRun
-from inference_suite.contracts.config import FixedWorkload, PromptDataset, ServerConfig, SuiteConfig
+from inference_suite.contracts.config import FixedWorkload, ServerConfig, SuiteConfig
 from inference_suite.contracts.launch import ClientInvocation
 from inference_suite.contracts.layout import RunLayout
 from inference_suite.contracts.report import FailedStep, FixedMetrics, ReportError
+from inference_suite.frameworks import LoadApi
 from inference_suite.load import dataset_client, exit_stop, inherited_env, read_result
 from inference_suite.runtime.phases import Phase, PhaseClock
 from inference_suite.runtime.process import spawn
@@ -33,14 +35,16 @@ from inference_suite.runtime.watch import RoundGate, Stop, wait_child
 from inference_suite.staging import CLIENT_MODULE
 from inference_suite.telemetry.kv_poll import json_number
 
-#: The OpenAI-compatible request format every served framework answers.
+#: The OpenAI-compatible request format InferenceX sends; a server without it takes the fixed load from
+#: :data:`DATASET_CLIENT`'s random prompts.
 CLIENT_BACKEND = "vllm"
 CLIENT_ENDPOINT = "/v1/completions"
 CLIENT_RANDOM_PREFIX_LEN = 0
 #: Each prompt-generation worker draws its chunk's padding seed in turn, so the count shapes the prompts; the client's
 #: own default (``min(cpu_count, 8)``) would make them depend on the client host.
 CLIENT_RANDOM_NUM_WORKERS = 8
-#: The client a workload with a prompt dataset runs, as a file: it imports nothing from this package.
+#: The client a workload with a prompt dataset runs, and the fixed load of a server that takes chat completions only,
+#: as a file: it imports nothing from this package.
 DATASET_CLIENT = Path(__file__).with_name("dataset_client.py")
 #: ``median_*`` gives the p50; these name the other percentiles the result's ``p<N>_*`` keys carry.
 METRIC_PERCENTILES = (90, 99)
@@ -74,10 +78,12 @@ _TIMED_RUN_KEYS = ("benchmark_start_time_unix", "benchmark_end_time_unix", "dura
 
 @dataclass(frozen=True)
 class ClientTool:
-    """The staged client: the interpreter it runs under and the directory holding the pinned ``infx`` package."""
+    """The staged client: the interpreter it runs under, the directory holding the pinned ``infx`` package, and the
+    route the server takes its prompts on."""
 
     python: str
     package_root: str
+    api: LoadApi = LoadApi.COMPLETIONS
 
 
 @dataclass(frozen=True)
@@ -126,15 +132,23 @@ def client_argv(
     tool: ClientTool, target: ClientTarget, workload: FixedWorkload, client_pass: ClientPass
 ) -> tuple[str, ...]:
     """The client argv for one pass: every load knob explicit. Only a pass that saves its result sends the workload's
-    prompt dataset; a warmup pass, which saves none, sends InferenceX's random prompts."""
+    prompt dataset; a warmup pass, which saves none, sends random prompts: InferenceX's, or :data:`DATASET_CLIENT`'s
+    for a server that takes chat completions only."""
     if workload.dataset is not None and client_pass.result is not None:
-        return _dataset_argv(tool, target, workload, workload.dataset, client_pass)
+        return _dataset_argv(tool, target, workload, ("--dataset", workload.dataset.path), client_pass)
+    if tool.api is LoadApi.CHAT:
+        source = (
+            *("--random-input-len", str(workload.isl), "--random-range-ratio", str(workload.random_range_ratio)),
+            *("--tokenizer", target.model_path),
+        )
+        return _dataset_argv(tool, target, workload, source, client_pass)
     return _inferencex_argv(tool, target, workload, client_pass)
 
 
 def _dataset_argv(
-    tool: ClientTool, target: ClientTarget, workload: FixedWorkload, dataset: PromptDataset, client_pass: ClientPass
+    tool: ClientTool, target: ClientTarget, workload: FixedWorkload, source: tuple[str, ...], client_pass: ClientPass
 ) -> tuple[str, ...]:
+    """:data:`DATASET_CLIENT`'s argv: ``source`` names its prompts, a dataset file or random prompts."""
     argv = [
         tool.python,
         str(DATASET_CLIENT),
@@ -142,8 +156,7 @@ def _dataset_argv(
         target.base_url,
         "--served-model-name",
         target.served_model_name,
-        "--dataset",
-        dataset.path,
+        *source,
         "--num-prompts",
         str(client_pass.num_prompts),
         "--max-concurrency",
@@ -154,9 +167,9 @@ def _dataset_argv(
         str(client_pass.seed),
         "--metric-percentiles",
         ",".join(str(percentile) for percentile in METRIC_PERCENTILES),
-        "--result",
-        str(client_pass.result),
     ]
+    if client_pass.result is not None:
+        argv += ["--result", str(client_pass.result)]
     return tuple(argv)
 
 

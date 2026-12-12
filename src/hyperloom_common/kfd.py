@@ -16,7 +16,15 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 
-__all__ = ["KFD_ROOT", "OPENED_ONLY_VRAM_BYTES", "KfdUnreadable", "gpu_ids", "gpu_ids_by_pci_bus", "resident_pids"]
+__all__ = [
+    "KFD_ROOT",
+    "OPENED_ONLY_VRAM_BYTES",
+    "KfdUnreadable",
+    "gpu_ids",
+    "gpu_ids_by_pci_bus",
+    "render_minors",
+    "resident_pids",
+]
 
 #: The kernel's list of the processes that use the GPU compute interface, with the GPU topology beside it.
 KFD_ROOT = Path("/sys/class/kfd/kfd")
@@ -30,6 +38,8 @@ _NODES = "topology/nodes"
 _NODE_GPU_ID = "gpu_id"
 _NODE_PROPERTIES = "properties"
 _VRAM_PREFIX = "vram_"
+#: The ``properties`` line naming a GPU node's DRM render node, ``drm_render_minor 128``; a CPU node's reads 0.
+_RENDER_MINOR = "drm_render_minor"
 #: A process or node entry that went away while it was read.
 _GONE = (FileNotFoundError, ProcessLookupError, NotADirectoryError)
 
@@ -101,6 +111,19 @@ def gpu_ids(kfd: Path = KFD_ROOT) -> list[int]:
     return [gpu_id for _node, gpu_id in _gpu_nodes(kfd)]
 
 
+def _properties(path: Path) -> dict[str, str]:
+    """The ``key value`` lines of a topology node's ``properties`` file.
+
+    Raises:
+        KfdUnreadable: The file cannot be read.
+    """
+    try:
+        lines = path.read_text(encoding="ascii").splitlines()
+    except OSError as exc:
+        raise KfdUnreadable(f"{path} cannot be read ({type(exc).__name__})") from exc
+    return dict(line.split(None, 1) for line in lines if len(line.split(None, 1)) == 2)
+
+
 def gpu_ids_by_pci_bus(kfd: Path = KFD_ROOT) -> dict[str, int]:
     """The kernel's id of every GPU this view can read, keyed by its PCI address as ``dddd:bb:dd.f`` in lowercase
     (the ``domain`` and ``location_id`` of the node's properties). An address two nodes share is left out.
@@ -111,11 +134,7 @@ def gpu_ids_by_pci_bus(kfd: Path = KFD_ROOT) -> dict[str, int]:
     found: dict[str, list[int]] = {}
     for node, gpu_id in _gpu_nodes(kfd):
         path = kfd / _NODES / str(node) / _NODE_PROPERTIES
-        try:
-            lines = path.read_text(encoding="ascii").splitlines()
-        except OSError as exc:
-            raise KfdUnreadable(f"{path} cannot be read ({type(exc).__name__})") from exc
-        props = dict(line.split(None, 1) for line in lines if len(line.split(None, 1)) == 2)
+        props = _properties(path)
         try:
             domain, location = int(props["domain"]), int(props["location_id"])
         except (KeyError, ValueError) as exc:
@@ -123,6 +142,23 @@ def gpu_ids_by_pci_bus(kfd: Path = KFD_ROOT) -> dict[str, int]:
         bus = f"{domain:04x}:{location >> 8:02x}:{(location >> 3) & 0x1F:02x}.{location & 0x7:x}"
         found.setdefault(bus, []).append(gpu_id)
     return {bus: ids[0] for bus, ids in found.items() if len(ids) == 1}
+
+
+def render_minors(kfd: Path = KFD_ROOT) -> list[int]:
+    """The minor number of the DRM render node of every GPU this view can read, in the order ROCm numbers them (the
+    ``drm_render_minor`` of each node's properties).
+
+    Raises:
+        KfdUnreadable: See :func:`gpu_ids`; or a node's properties cannot be read or name no render node.
+    """
+    minors = []
+    for node, _gpu_id in _gpu_nodes(kfd):
+        path = kfd / _NODES / str(node) / _NODE_PROPERTIES
+        value = _properties(path).get(_RENDER_MINOR, "").strip()
+        if not value.isdigit() or not int(value):
+            raise KfdUnreadable(f"{path} names no {_RENDER_MINOR}")
+        minors.append(int(value))
+    return minors
 
 
 def resident_pids(gpus: Sequence[int], kfd: Path = KFD_ROOT) -> dict[int, list[int]]:

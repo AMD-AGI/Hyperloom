@@ -497,12 +497,19 @@ class LlamacppAdapter(BaseAdapter):
     framework = "llamacpp"
 
 
+class LoomAdapter(BaseAdapter):
+    """AMD Loom adapter: a native server from the installed hrx-loom SDK, no runtime acquisition."""
+
+    framework = "loom"
+
+
 # Registry: one adapter class per framework. Extend here (single source).
 _ADAPTERS: dict[str, type[BaseAdapter]] = {
     "vllm": VllmRocmAdapter,
     "sglang": SglangAdapter,
     "atom": AtomAdapter,
     "llamacpp": LlamacppAdapter,
+    "loom": LoomAdapter,
 }
 
 
@@ -519,6 +526,7 @@ __all__ = [
     "AtomAdapter",
     "BaseAdapter",
     "LlamacppAdapter",
+    "LoomAdapter",
     "NullAdapter",
     "SglangAdapter",
     "VllmRocmAdapter",

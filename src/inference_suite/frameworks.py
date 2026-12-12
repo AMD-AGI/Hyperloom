@@ -5,12 +5,20 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
 from inference_suite.argv import argv_flag_occurrences, canonical_flag_name, last_alias_value
+
+#: HRX selectors narrow the cards within the guard's assignment; they must not reach an assigned server.
+HRX_GPU_SCHEME_MASK_ENVS = (
+    "HAL_VISIBLE_AMDGPU_DEVICES",
+    "HAL_VISIBLE_RDNA_DEVICES",
+    "HAL_VISIBLE_CDNA_DEVICES",
+)
 
 
 class Framework(str, Enum):
@@ -19,6 +27,8 @@ class Framework(str, Enum):
     ATOM = "atom"
     XDIT = "xdit"
     LLAMACPP = "llamacpp"
+    #: AMD Loom's ``loom-serve``, from the ``hrx-loom`` SDK.
+    LOOM = "loom"
     #: An operator's own workload.
     CUSTOM = "custom"
 
@@ -122,17 +132,43 @@ class ContextLengthFlag:
 
 @dataclass(frozen=True)
 class ServerFlags:
-    """The flags that carry a round's runtime facts to the server; ``None`` when the server takes no such flag."""
+    """The flags that carry a round's runtime facts to the server; ``None`` when the server takes no such flag.
+
+    ``port`` is ``None`` for a server that takes its address as one ``host:port`` value of ``host`` (loom-serve's
+    ``--listen``). A ``context_length`` with no aliases is a server that takes its context from the model itself.
+    """
 
     model: str
     host: str
-    port: str
+    port: str | None
     served_model_name: str | None
     context_length: ContextLengthFlag
 
     def guarded(self) -> tuple[str, ...]:
         """The flags the runner's guard sets on every round: the model, the address and the served name."""
         return tuple(flag for flag in (self.model, self.host, self.port, self.served_model_name) if flag)
+
+    def address(self, host: str, port: int) -> tuple[str, ...]:
+        """The flags and values that bind the server to ``host`` and ``port``."""
+        if self.port is None:
+            return (self.host, f"{host}:{port}")
+        return (self.host, host, self.port, str(port))
+
+
+@dataclass(frozen=True)
+class NativeCli:
+    """How a native server's program describes itself and reads its flags.
+
+    ``version`` is a pattern whose first group is the version ``--version`` prints. ``help_option`` prints every flag
+    the program takes, and ``help_prefix`` is what a line of that text carries ahead of the spellings of the flag it
+    opens (``# `` for a flag loom-serve prints with no default). ``joined_values`` is a program that reads a flag's
+    value only joined to it (``--flag=value``).
+    """
+
+    version: str
+    help_option: str = "--help"
+    help_prefix: str = ""
+    joined_values: bool = False
 
 
 @dataclass(frozen=True)
@@ -141,7 +177,8 @@ class ServerCommand:
 
     ``entrypoint`` is the command the recipes spell, resolved through ``PATH``, which a base records as provenance.
     ``module`` runs that same server under a named interpreter, so the server runs in the install the version probe
-    and the parser check read; ``None`` for a native server, which runs as its entrypoint and is probed as one.
+    and the parser check read; ``None`` for a native server, which runs as its entrypoint and is probed as one, as its
+    ``cli`` describes.
     A launch script starts it with ``-m`` and a module whose name starts with ``script_module``, or as the program
     ``serve_cli`` with ``serve``; ``None`` when a script does not start it that way.
     """
@@ -150,6 +187,11 @@ class ServerCommand:
     module: tuple[str, ...] | None
     script_module: str | None = None
     serve_cli: str | None = None
+    cli: NativeCli | None = None
+
+    def __post_init__(self) -> None:
+        if (self.module is None) != (self.cli is not None):
+            raise ValueError(f"{self.entrypoint[0]}: a native server names its cli, a module server none")
 
     @property
     def native(self) -> bool:
@@ -159,6 +201,44 @@ class ServerCommand:
     def argv(self, python: str) -> tuple[str, ...]:
         """The server command under ``python``; a native server runs as its entrypoint whatever ``python`` is."""
         return self.entrypoint if self.module is None else (python, *self.module)
+
+    def flag_tokens(self, flag: str, values: Sequence[str]) -> tuple[str, ...]:
+        """The argv words that pass ``flag`` its ``values``: one ``flag=value`` per value for a program that reads
+        values joined to their flag, else the flag and then its values."""
+        if self.cli is not None and self.cli.joined_values and values:
+            return tuple(f"{flag}={value}" for value in values)
+        return (flag, *values)
+
+
+@dataclass(frozen=True)
+class PrepareStatus:
+    """The route on which a started server reports each model it prepares, and how a failed one reads there.
+
+    The route's JSON lists the models under ``models_key``; a model whose value at ``state`` is ``failed`` could not be
+    prepared, with its id at ``model_id`` and the server's own error at ``error``.
+    """
+
+    path: str
+    models_key: str
+    model_id: tuple[str, ...]
+    state: tuple[str, ...]
+    failed: str
+    error: tuple[str, ...]
+
+    def failures(self, document: object) -> tuple[str, ...]:
+        """Each model ``document`` reports failed, as ``<id>: <error>``."""
+        models = document.get(self.models_key) if isinstance(document, dict) else None
+        return tuple(
+            f"{_at(model, self.model_id)}: {_at(model, self.error) or 'no error given'}"
+            for model in (models if isinstance(models, list) else ())
+            if _at(model, self.state) == self.failed
+        )
+
+
+def _at(value: object, keys: tuple[str, ...]) -> object:
+    for key in keys:
+        value = value.get(key) if isinstance(value, dict) else None
+    return value
 
 
 @dataclass(frozen=True)
@@ -213,7 +293,17 @@ class SrtctlRules:
 
 
 class ModelFileError(ValueError):
-    """A model directory does not hold exactly one model file the server loads."""
+    """A model directory does not hold exactly one model file the server loads, or its model card names no model."""
+
+
+class LoadApi(str, Enum):
+    """The OpenAI route the fixed load sends its prompts to."""
+
+    #: ``/v1/completions``, each prompt answered to exactly the requested output length (``ignore_eos``).
+    COMPLETIONS = "completions"
+    #: ``/v1/chat/completions``, for a server with no completions route: the output length is a cap, and a request
+    #: ends at its end-of-sequence token.
+    CHAT = "chat"
 
 
 @dataclass(frozen=True)
@@ -245,6 +335,15 @@ class FrameworkFacts:
     ``draft_spelling`` is how its argv names a speculative draft, ``None`` when it drafts none InferenceX reads.
     ``srtctl`` is how srtctl starts it, ``None`` when srtctl starts no worker of it. ``agentx`` is whether AgentX
     launches are published for it, by InferenceX or by its cookbook.
+    ``load_api`` is the route the fixed load sends to. ``gpu_assignment_env`` is the variable a server that reads no
+    ROCr mask takes its cards from, as the ordered list of their DRM render nodes; ``None`` when the ROCr mask
+    confines it. ``gpu_assignment_excludes`` names additional selectors that would narrow that assignment and must
+    not reach the server. ``model_card`` is the JSON file of a model directory whose ``model.id`` is the one name
+    the server answers to, for a server that takes no served-name flag; ``None`` when it answers to the round's name.
+    ``model_document`` is the file of a model directory that, when present, the server loads in place of the directory
+    and whose ``name`` it answers to (a Loom deployment document referencing the card, which sets deployment options
+    such as ``pending_requests``); ``None`` when there is none. ``prepare_status`` is where a server that stays up when
+    it cannot prepare its model says so; ``None`` when such a server exits instead.
     ``aliased_options`` holds the other options the server takes under more than one spelling, each by every
     spelling.
     """
@@ -271,7 +370,34 @@ class FrameworkFacts:
     draft_spelling: DraftSpelling | None = None
     srtctl: SrtctlRules | None = None
     agentx: bool = False
+    load_api: LoadApi = LoadApi.COMPLETIONS
+    gpu_assignment_env: str | None = None
+    gpu_assignment_excludes: tuple[str, ...] = ()
+    model_card: str | None = None
+    model_document: str | None = None
+    prepare_status: PrepareStatus | None = None
     aliased_options: tuple[tuple[str, ...], ...] = ()
+
+    def _document(self, model_path: str) -> Path | None:
+        """The model document of the directory at ``model_path``, ``None`` when the framework or directory has none."""
+        if self.model_document is None:
+            return None
+        document = Path(model_path) / self.model_document
+        return document if document.is_file() else None
+
+    def served_name(self, model_path: str) -> str:
+        """The name the server answers to for the model at ``model_path``: ``model_path`` itself, which the guard
+        passes as the served name, else the ``name`` of the model document in it, else the ``model.id`` of its card.
+
+        Raises:
+            ModelFileError: When the document or card cannot be read or names no model.
+        """
+        if self.model_card is None:
+            return model_path
+        document = self._document(model_path)
+        if document is not None:
+            return _json_name(document, ("name",), "a model document")
+        return _json_name(Path(model_path) / self.model_card, ("model", "id"), "a model card")
 
     def round_flags(self) -> tuple[str, ...]:
         """The flags the runner owns on a round, which no layer may set: the guard's, which every round sets, and the
@@ -295,13 +421,16 @@ class FrameworkFacts:
         return (*named, *aliased)
 
     def served_model(self, model_path: str) -> str:
-        """What the server's model flag names for the model at ``model_path``: the path itself, or the one
-        ``model_file`` in it when ``model_path`` is a directory.
+        """What the server's model flag names for the model at ``model_path``: its model document when it holds one,
+        the one ``model_file`` in it when ``model_path`` is a directory, else the path itself.
 
         Raises:
             ModelFileError: When the directory holds no such file, or more than one model.
         """
         directory = Path(model_path)
+        document = self._document(model_path)
+        if document is not None:
+            return str(document)
         if self.model_file is None or not directory.is_dir():
             return model_path
         files = sorted(path.name for path in directory.iterdir() if path.name.endswith(self.model_file))
@@ -314,6 +443,23 @@ class FrameworkFacts:
         """The GPUs a launch at ``tp`` running ``args`` occupies: ``tp`` for each data-parallel replica that holds
         cards of its own."""
         return tp * (1 if self.data_parallel is None else self.data_parallel.replicas(args))
+
+
+def _json_name(path: Path, keys: tuple[str, ...], what: str) -> str:
+    """The non-empty string at ``keys`` in the JSON object ``path`` holds.
+
+    Raises:
+        ModelFileError: When ``path`` cannot be read as JSON or holds no such string.
+    """
+    try:
+        value: object = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ModelFileError(f"{path} cannot be read as {what}: {error}") from error
+    for key in keys:
+        value = value.get(key) if isinstance(value, dict) else None
+    if not isinstance(value, str) or not value:
+        raise ModelFileError(f"{path} names no {'.'.join(keys)}")
+    return value
 
 
 # vLLM 0.30 moved the serve parser from ``entrypoints.openai`` to ``entrypoints.launchers``, and 0.32 nightlies moved
@@ -394,6 +540,8 @@ _VLLM_STYLE_EP_SWITCH = "--enable-expert-parallel"
 _TENSOR_PARALLEL_SIZE = "--tensor-parallel-size"
 SGLANG_PROFILER_DIR_ENV = "SGLANG_TORCH_PROFILER_DIR"
 _SGLANG_SERVER_MODULE = "sglang.launch_server"
+#: The section of each model loom-serve's ``/v1/status`` lists that reports its preparation.
+_LOOM_STATUS_SECTION = "loom"
 #: vLLM's other short spellings, read from vLLM 0.33.0's serve parser (``-tp``, ``-dp`` and ``-ep`` are its facts'),
 #: and the ``-O`` its parser rewrites to ``--optimization-level``. One a version lacks is harmless: that version refuses
 #: the flag, and the pin rule only refuses more.
@@ -516,11 +664,45 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         server_flags=ServerFlags(
             _MODEL_FLAG, _HOST_FLAG, _PORT_FLAG, "--alias", ContextLengthFlag(("--ctx-size", "-c"))
         ),
-        server_command=ServerCommand(("llama-server",), None),
+        # ``version: 1.0.0-dev (build 12439, commit 8bfd64b5a)``, ``version: 6789 (8bfd64b5a)`` before it numbered
+        # releases.
+        server_command=ServerCommand(("llama-server",), None, cli=NativeCli(r"^version: (\S+)")),
         model_file=".gguf",
         request_slots=RequestSlotsFlag(("-np", "--parallel")),
         profiler=ServerProfiler(wrapper="rocprofv3"),
         # No TP size: llama-server spreads one replica's layers over every card it sees, so every launch reads tp 1.
+    ),
+    # A Loom model package directory: ``model.json``, its ``.loom`` programs and the weights its card names, beside the
+    # Hugging Face tokenizer files the load client reads. Its context and request rows are the package preset's.
+    Framework.LOOM: FrameworkFacts(
+        kind=FrameworkKind.SERVING,
+        python_package=None,
+        server_flags=ServerFlags(_MODEL_FLAG, "--listen", None, None, ContextLengthFlag(())),
+        # ``loom-serve 0.3.0 (commit e2c41a72...)``. ``--help`` leaves out the device and runtime flags that
+        # ``--help=all`` lists, and prints a flag with no default as ``# --model=...``.
+        server_command=ServerCommand(
+            ("loom-serve",),
+            None,
+            cli=NativeCli(r"^loom-serve (\S+)", help_option="--help=all", help_prefix="# ", joined_values=True),
+        ),
+        # No TP size: loom-serve runs a model whole on one device, so every launch reads tp 1.
+        load_api=LoadApi.CHAT,
+        # HRX opens the cards through libamdf, not ROCr, so ROCr's mask does not confine it.
+        gpu_assignment_env="HAL_AMD_GPU_ASSIGNMENT",
+        gpu_assignment_excludes=HRX_GPU_SCHEME_MASK_ENVS,
+        model_card="model.json",
+        # Its definition sets what the card cannot, such as pending_requests: the requests queued beyond the running
+        # ones, 32 by default, past which loom-serve answers 503 "pending request queue is full".
+        model_document="deployment.json",
+        # A package it cannot prepare leaves it up with /health at 503 and nothing in its log.
+        prepare_status=PrepareStatus(
+            "/v1/status",
+            "data",
+            ("id",),
+            (_LOOM_STATUS_SECTION, "registration"),
+            "failed",
+            (_LOOM_STATUS_SECTION, "error", "message"),
+        ),
     ),
     Framework.XDIT: FrameworkFacts(kind=FrameworkKind.SCRIPTABLE, python_package="xfuser"),
     Framework.CUSTOM: FrameworkFacts(kind=FrameworkKind.SCRIPTABLE, python_package=None),
@@ -551,7 +733,11 @@ __all__ = [
     "Framework",
     "FrameworkFacts",
     "FrameworkKind",
+    "HRX_GPU_SCHEME_MASK_ENVS",
+    "LoadApi",
     "ModelFileError",
+    "NativeCli",
+    "PrepareStatus",
     "RequestSlotsFlag",
     "ServerCommand",
     "ServerFlags",
