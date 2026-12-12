@@ -171,17 +171,6 @@ _LITERALS: dict[str, str | list[str] | dict[str, str]] = {
     "PY_IMPORT_ERROR": "ImportError",
     "PY_MODULE_NOT_FOUND_ERROR": "ModuleNotFoundError",
     "ROCR_VISIBLE_DEVICES_ENV": "ROCR_VISIBLE_DEVICES",
-    "SERVED_PACKAGE": {
-        "loom": {
-            "card": "model.json",
-            "execution": "presets.<preset>.execution",
-            "execution_keys": "rows prefill_capacity draft_depth context_capacity max_tokens",
-            "programs": "program/*.loom",
-            "deployment_document": "deployment.json",
-            "request_queue": "definition.pending_requests",
-            "help_command": "loom-serve --help=all",
-        },
-    },
     "SGLANG_CUDA_GRAPH_CAPTURE_END": _SGLANG_CUDA_GRAPH_CAPTURE_END,
     "SGLANG_IMAGE_AITER_CONFIGS": "/sgl-workspace/aiter/aiter/configs",
     "SGLANG_IMAGE_WORKSPACE": "/sgl-workspace",
@@ -271,7 +260,7 @@ def test_the_reference_pack_loads_and_passes_its_own_examples() -> None:
     pack = load_pack(DEFAULT_PACK_PATH)
     assert pack.version == str(yaml.safe_load(DEFAULT_PACK_PATH.read_text(encoding="utf-8"))["version"])
     assert Counter(entry.kind for entry in pack.entries.values()) == {
-        Kind.NAMES: 20,
+        Kind.NAMES: 19,
         Kind.LOG_REGEX: 18,
         Kind.ENV_DEFAULT: 2,
         Kind.COMPONENT_LAYOUT: 11,
