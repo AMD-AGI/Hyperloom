@@ -17,6 +17,7 @@ COMMANDS: dict[str, tuple[str, tuple[str, ...], str]] = {
     "run": (_MULTIBRANCH, ("run",), "Run a multi-branch session, one branch by default ('run --resume' continues one)"),
     "final-only": (_MULTIBRANCH, ("final-only",), "Finish a multi-branch session that ended before FINAL"),
     "review": (_MULTIBRANCH, ("review",), "Show a multi-branch session's review, or approve or reject its agent map"),
+    "inspect": (_MULTIBRANCH, ("inspect",), "Serve a read-only web view of a live or finished multi-branch session"),
     "enablement": (_MULTIBRANCH, ("enablement",), "Repair a combo whose baseline does not serve, and hand it over"),
     "conc-sweep": (
         _MULTIBRANCH,

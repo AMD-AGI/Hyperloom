@@ -71,7 +71,7 @@ def test_unknown_or_missing_subcommand_prints_usage(
 def test_help_lists_commands(calls: list[tuple[str, list[str]]], capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["--help"]) == 0
     listed = {line.split()[0] for line in capsys.readouterr().out.splitlines() if line.startswith("  ")}
-    assert listed == set("setup check run final-only review enablement conc-sweep quantize hosted".split())
+    assert listed == set("setup check run final-only review inspect enablement conc-sweep quantize hosted".split())
 
 
 @pytest.fixture
@@ -107,6 +107,7 @@ def test_run_replaces_the_process_with_a_one_branch_run_of_the_multibranch_packa
         ["run", "--res=s"],
         ["final-only", "s"],
         ["review", "--session", "s", "approve"],
+        ["inspect", "--session-dir", "s", "--replay"],
         ["conc-sweep", "s", "--conc-sweep-concs", "1,2"],
         ["enablement", "--model", "m", "--out", "d"],
     ],

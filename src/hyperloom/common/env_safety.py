@@ -437,7 +437,7 @@ def redact_secret_env_values(env: Mapping[str, object] | None) -> dict[str, obje
     }
 
 
-def _is_env_field(key: object) -> bool:
+def is_env_field(key: object) -> bool:
     """Whether a document field named ``key`` holds environment variables (``env``, ``extra_envs``, ``launch_env``)."""
     name = str(key).lower()
     return name in ("environment", "environ") or name.rstrip("s").endswith("env")
@@ -458,8 +458,7 @@ def holds_credentials(value: object, *, in_env: bool = False) -> bool:
         )
     if isinstance(value, Mapping):
         return any(
-            (in_env and is_credential_env_name(key) and bool(item))
-            or holds_credentials(item, in_env=_is_env_field(key))
+            (in_env and is_credential_env_name(key) and bool(item)) or holds_credentials(item, in_env=is_env_field(key))
             for key, item in value.items()
         )
     if isinstance(value, (list, tuple)):
@@ -919,6 +918,7 @@ __all__ = [
     "is_allowed_external_env_key",
     "is_allowed_kernel_agent_env_key",
     "is_allowed_variant_env_key",
+    "is_env_field",
     "is_file_referencing_env_name",
     "is_launch_provided_env_name",
     "is_python_package_root",

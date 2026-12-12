@@ -1,0 +1,122 @@
+---
+myst:
+    html_meta:
+        "description": "Hyperloom Inspector: a read-only web view of a live or finished hyperloom run session. How to run it locally or in a pod, and what it shows."
+        "keywords": "Hyperloom, Inspector, session, observability, replay, Kubernetes, port-forward, AMD GPU, ROCm"
+---
+# Hyperloom Inspector
+
+The Inspector is a read-only web view of one `hyperloom run` session directory, live or finished. It answers "what is
+the run doing now, and what went wrong?" in one place, which otherwise takes `kubectl exec`, `tail` and `jq` on the
+pod. It only reads files, so it is safe to run next to a live session.
+
+The server is the Python package
+[`src/hyperloom_multibranch/inspector`](https://github.com/AMD-AGI/Hyperloom/tree/main/src/hyperloom_multibranch/inspector).
+It reads the session through the readers of the modules that write it: the run's manifest (`MB-manifest.json`), the
+blackboard (`MB-blackboard/`, opened as an observer, which cannot write), the scheduler's decision log and the judge's
+log (`MB-scheduling/`) and the report (`MB-reports/MB-report.json`). It needs no LLM credential, no GPU and none of the
+environment `hyperloom run` checks.
+
+## Run
+
+```bash
+hyperloom inspect --session-dir "$SESSION_DIR"
+```
+
+Then open <http://127.0.0.1:8765/api/snapshot>.
+
+Options:
+
+- `--session-dir DIR`: a session directory, or a directory above sessions (the workspace, or `<workspace>/<model>`).
+  A session is a directory that holds `MB-manifest.json`; below `DIR` the one whose manifest was written last is used,
+  up to three levels down.
+- `--host`, `--port`: bind address and port. Default `127.0.0.1:8765`. The Inspector has no authentication. It binds IPv4 only.
+  Bound to the wildcard address `0.0.0.0` it listens on all interfaces and serves requests whose `Host` header names a
+  loopback address, as a `kubectl port-forward`'s does: open it at `http://localhost:<port>/`. A client that reaches
+  the machine by its IP is refused, but one on the network that sends `Host: localhost` is served. Bound to another
+  address it serves anyone who can reach that address. Either way a warning says so at start-up. Keep `127.0.0.1` and
+  reach it with `kubectl port-forward`.
+- `--replay [--speed N]`: replay the session on a virtual clock from its start. Default speed 1.0. See
+  [Replay](#replay) for what a replay can and cannot show.
+- `--verbose`, `-v`: `-v` logs INFO messages; `-vv` adds DEBUG, with a line per HTTP request.
+
+### In a pod
+
+Run it where the session directory is, with the Hyperloom that wrote the session:
+
+```bash
+kubectl -n <namespace> exec deploy/<deployment> -- sh -c \
+  'nohup hyperloom inspect --session-dir <session-dir> > /tmp/inspect.log 2>&1 &'
+kubectl -n <namespace> port-forward deploy/<deployment> 8765:8765
+```
+
+For a replay next to the live view, start a second Inspector with `--port 8766 --replay --speed 600` and forward
+`8766:8766` as well.
+
+## What it shows
+
+`GET /api/snapshot` returns the whole view at the clock; `GET /api/stream` sends the same as Server-Sent Events.
+
+- **Run facts**: the manifest as the session wrote it (the build it ran on, its settings, metric, start and deadline),
+  and the report once CLOSE has written it.
+- **Tests**: one entry per test on the blackboard, with its branch, kind, purpose, parent commit and state:
+  `in_flight` (requested, not yet measured), `measured`, `judged` (with the gate's conclusion and the commit it made)
+  or `withdrawn`; the times it was requested, measured, judged or withdrawn; and its validity and failure reason once
+  measured.
+- **Summary**: the phase the decision log last records the session entering (`prelude`, `explore`, `final`, `resume`,
+  `close`), the baseline, the committed commits, and the spend: LLM dollars, GPU hours of the tests and card hours held
+  outside them.
+- **Claims** in force, in the live view.
+- **Decisions**: the scheduler's decision log, streamed as it grows: phases, branches opened, forked, stopped or
+  re-sized, judge calls, merges, the final choice and the session stop, each with its reason.
+- **Judge calls**: each exchange in the judge's log by number, time and whether it failed;
+  `GET /api/conversation?call_id=N` returns its prompt, reply and error.
+- **Artifacts**: every file of the session, read as JSON, JSONL, text and live-following logs, and a side-by-side diff
+  of two text files. Profiler traces show metadata only.
+  - A git checkout (a directory holding `.git`) or a bare repository, such as the experiment repository or a branch's
+    worktree, is one entry of type `repository` and is not walked: its files are git's, and a checkout's can outnumber
+    the rest of the session. The list stops at 20,000 files in name order and says so (`artifacts_cut_at`).
+  - JSON and JSONL are always parsed and masked by key, whatever `mode` a request asks for, and a diff of them
+    compares the masked documents (a JSON file pretty-printed in its own key order, a JSONL file row by row); an
+    unknown `mode` is a 400 error. A file that does not parse is shown, and diffed, as text.
+  - A text window (`/api/artifact?offset=`) is whole lines, because a secret cut by the window's edge could not be
+    masked: it may start before `offset`, and a `note` in the response says so. A line longer than 256 KiB is
+    refused, not shown, and the `note` says so.
+  - A diff is limited to 3000 lines per file. When the second file has 200 lines or more, a line that makes up more
+    than 1% of it is not used to align the two (difflib's `autojunk`), which keeps a diff under a second; a run of
+    such lines may show as changed rather than matched.
+- **Badges** for anything that makes the view incomplete:
+  - an error naming a blackboard segment, or the claims folder, that cannot be opened, with the operating system's
+    error. The blackboard reads such a segment as empty and keeps that until the file changes, so the badge stays
+    until the Inspector is restarted after the permissions are fixed;
+  - a warning with the number of rows of the blackboard, the decision log and the judge's log that could not be read
+    (a line that is no JSON object, or an entry this build cannot decode);
+  - an error when the manifest cannot be read, and when a poll of the session fails: the failure is logged at WARNING
+    with its traceback once per distinct error and appears as `run.watcher_error` until a poll succeeds, and what is
+    shown meanwhile is the last good poll.
+
+### Replay
+
+`--replay` runs a clock from the manifest's start to the session's last record (a decision, a judge call or the
+report's close); `POST /api/replay?t=&speed=&paused=` moves it. At the clock it shows the blackboard as it stood then,
+the decisions and judge calls up to then, and files whose modification time has passed. Its limits:
+
+- It shows no claims: the session keeps only each claim's current state, not its history. A badge says so.
+- The report is hidden until the clock passes its `closed_at`.
+- A seek moves only the clock; the blackboard is read at the new time on the next poll, and until then the view
+  shows no blackboard (a badge says it is being read) rather than one later than the clock.
+- A file copied without its modification time, or written after the last record, appears only at the end.
+
+## Security
+
+- It binds to `127.0.0.1` by default and accepts requests only for a loopback address or the bound address (a
+  wildcard bind: loopback names only). This `Host` check guards against DNS rebinding; it is not authentication, and
+  there is none, so a bind to any other address is announced at start-up with a warning, and `0.0.0.0` is reported as
+  "all interfaces" reached through a port-forward.
+- `POST /api/replay` (the replay clock) refuses a request whose `Origin` header names anything but `http` on an
+  allowed host, so a page on another site cannot move it; a request without an `Origin` (`curl`) is accepted.
+- `.env*` files are never listed or served, and paths can't leave the session directory.
+- Everything it serves is redacted: secret-shaped keys and tokens are masked. Text shown cut short (an unparsed JSONL
+  row) is masked before it is cut, so a secret the cut runs through is still recognised.
+- Treat the Inspector as operator-only all the same: prompts and logs can hold sensitive content that redaction doesn't
+  recognise.
