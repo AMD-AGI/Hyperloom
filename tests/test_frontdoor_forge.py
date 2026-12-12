@@ -74,7 +74,8 @@ def test_the_engine_s_config_turns_the_forge_on_and_gives_the_agent_s_phase_its_
     plain = _config(suite, tmp_path, {})
     assert "forge" not in plain and "policy" not in plain and "component" not in plain
     made = _config(suite, tmp_path, ASKED)
-    assert made["policy"] == {"kernel_forge": "auto"} and made["forge"] == {"minutes": 120}
+    # A forge runs only inside the engine's kernel lane, which is off unless asked: the switch asks for both.
+    assert made["policy"] == {"kernel_lane": "turns", "kernel_forge": "auto"} and made["forge"] == {"minutes": 120}
     assert made["component"] == {"phase_minutes": {"agent": 130}}  # the forge is told ten minutes less than its bound
     # Beside a bench the front door gives, the phase's time joins the bench's keys.
     given = bench.component(tmp_path / "s" / "suite_round.yaml")
@@ -122,14 +123,16 @@ def test_a_run_that_asks_tells_the_engine_and_puts_kernelforge_on_its_path(tmp_p
     assert optimize.main(_argv(served)) == 0
     session_dir = session_of(tmp_path)
     seen = json.loads((session_dir / "engine" / "seen-1.json").read_text())
-    assert seen["config"]["policy"] == {"kernel_forge": "auto"} and seen["config"]["forge"] == {"minutes": 120}
+    assert seen["config"]["policy"] == {"kernel_lane": "turns", "kernel_forge": "auto"}
+    assert seen["config"]["forge"] == {"minutes": 120}
     # The engine's own root comes first, then this tree's, where `kernelforge` is, then what was there.
     parts = seen["PYTHONPATH"].split(os.pathsep)
     assert parts[1:] == [str(ROOT), "/somewhere/else"] and (Path(parts[1]) / "kernelforge" / "__init__.py").is_file()
     manifest = json.loads((session_dir / "manifest.json").read_text())
     assert manifest["campaign"]["kernel_forge"] is True and manifest["campaign"]["forge_minutes"] == 120
     out = capfd.readouterr().out
-    assert "$KERNEL_OPT_BACKEND_ORDER asks for KernelForge: the kernel work may hand it stages, 120 minutes each" in out
+    assert "$KERNEL_OPT_BACKEND_ORDER asks for KernelForge: the campaign works a planned kernel rewrite in turns" in out
+    assert "120 minutes each" in out
     assert "also names geak: Hyperloom 2.0 has no such kernel agent" in out
 
     # A resume is the same campaign: the path is given again, whatever the variable says by then.

@@ -3,10 +3,12 @@
 
 """KernelForge in a campaign's kernel work: when a run asks for it, and what the engine is told.
 
-A campaign's kernel work is the engine's own: its agent rewrites a kernel in stages. The engine can hand two of
-those stages, making the kernel correct and making it fast, to KernelForge, which this tree carries as the
-``kernelforge`` package. That is off unless a run asks, with Hyperloom 1.x's own switch:
-``KERNEL_OPT_BACKEND_ORDER=forge``.
+The engine can work a kernel rewrite as a lane of its own inside a campaign: every few iterations some go to a
+rewrite the campaign has planned, stage by stage, each stage with its own gate. Two of those stages, making the new
+kernel correct and making it fast, the engine can hand to KernelForge, which this tree carries as the
+``kernelforge`` package. Both are off unless a run asks, with Hyperloom 1.x's own switch:
+``KERNEL_OPT_BACKEND_ORDER=forge``. Without it a campaign still changes kernels when its agent chooses to, as
+ordinary iterations, and no forge runs.
 
 ``hyperloom setup`` prepares a host for it either way: it installs what ``kernelforge`` imports and checks that
 its command starts. What a run that asks adds is here: the engine's config keys, the time a forge gets, and the
@@ -85,10 +87,12 @@ def probe() -> list[str]:
 
 
 def engine_keys(forge_minutes: int) -> dict[str, Any]:
-    """What the engine's config says for a campaign that asks: the forge is on, the time one gets, and an agent
-    phase long enough to hold one (a forge runs inside that phase, and is told ten minutes less than its bound)."""
+    """What the engine's config says for a campaign that asks: the kernel lane takes its turns and the forge is on
+    in it (a forge runs only inside the lane, and the lane is off unless a config or a pack asks), the time one
+    forge gets, and an agent phase long enough to hold one (a forge runs inside that phase, and is told ten minutes
+    less than its bound)."""
     return {
-        "policy": {"kernel_forge": "auto"},
+        "policy": {"kernel_lane": "turns", "kernel_forge": "auto"},
         "forge": {"minutes": forge_minutes},
         "phase_minutes": {"agent": forge_minutes + MARGIN_MINUTES},
     }

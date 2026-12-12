@@ -107,7 +107,10 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
             f"several prompts: the accuracy check sends one a request ({config.CHECK_BATCH}=1)"
         )
     if campaign.kernel_forge:
-        _say(f"${forge.ENV_ORDER} asks for KernelForge: the kernel work may hand it stages, {campaign.forge_minutes} minutes each")
+        _say(
+            f"${forge.ENV_ORDER} asks for KernelForge: the campaign works a planned kernel rewrite in turns, and may "
+            f"hand its stages to KernelForge, {campaign.forge_minutes} minutes each"
+        )
     if forge.others(environ):
         _say(
             f"${forge.ENV_ORDER} also names {', '.join(forge.others(environ))}: Hyperloom 2.0 has no such kernel agent; "

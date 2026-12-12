@@ -112,14 +112,19 @@ PYTHONPATH="$PWD" python3 -m hyperloom setup
 
 ## KernelForge in the kernel work
 
-A campaign's kernel work is the engine's own: its agent rewrites a kernel in stages, each with a gate. The engine
-can hand two of those stages, making the new kernel correct and making it fast, to KernelForge, which this tree
-carries as the `kernelforge` package. `--no-kernel` turns the kernel work off altogether.
+The engine can work a kernel rewrite as a lane of its own inside a campaign: every few iterations some go to a
+rewrite the campaign has planned, stage by stage, each stage with its own gate. Two of those stages, making the new
+kernel correct and making it fast, it can hand to KernelForge, which this tree carries as the `kernelforge`
+package.
 
 - **Off unless the run asks,** with 1.x's own switch: `KERNEL_OPT_BACKEND_ORDER=forge` in the environment of
   `hyperloom optimize`. Another backend the variable names (1.x's own kernel agents) is said in one line and left
   out: 2.0 has none of them.
-- **What the engine is told:** the forge is on, the time one forge gets (`HYPERLOOM_FORGE_MINUTES`, 120 without
+- **Without the switch a campaign still changes kernels,** when its agent chooses to, as ordinary iterations: a
+  node run without the lane spent eight of its 24 iterations on a sampler kernel. No forge runs then. `--no-kernel`
+  keeps the lane off; it does not keep the agent from such iterations.
+- **What the engine is told:** the kernel lane takes its turns and the forge is on in it (a forge runs only inside
+  the lane), the time one forge gets (`HYPERLOOM_FORGE_MINUTES`, 120 without
   it; under 70 is refused, since the engine starts no forge it must tell less than an hour), and an agent phase
   long enough to hold one. The engine's work runs `kernelforge` as a module, so this tree's root goes on its
   module path.
@@ -127,7 +132,9 @@ carries as the `kernelforge` package. `--no-kernel` turns the kernel work off al
   the command the engine runs for a forge starts. `hyperloom check` has a line for it when the run asks
   (`kernel_forge_ok`).
 - **With `--no-kernel` and the switch together the run is refused:** there is no kernel work to hand over.
-- **Checked on stand-ins:** the engine's own start check accepts the config. No forge has run through this path.
+- **Checked on stand-ins, and half on a node:** the engine's own start check accepts the config, and on a node
+  setup, check and the engine's own import probe pass with the switch on. No forge has run through this path yet:
+  the first node run had the forge on and the lane off, and the engine started none.
 
 `forge.py` has the rules.
 
