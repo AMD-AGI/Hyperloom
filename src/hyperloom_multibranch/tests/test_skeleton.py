@@ -1096,8 +1096,9 @@ async def test_a_run_given_the_inferencex_checkout_briefs_its_launches_for_the_s
         ("agent_port", 32100),
         ("inferencex_commit", "8a76a78e41"),
         ("source_changes", False),
+        ("pin_server_args", ("max-num-seqs", "block-size")),
     ],
-    ids=["dev-leases", "agent-port", "inferencex-commit", "no-source-changes"],
+    ids=["dev-leases", "agent-port", "inferencex-commit", "no-source-changes", "pin-server-args"],
 )
 async def test_a_setting_of_the_run_reaches_the_peers(tmp_path: Path, name: str, value: object) -> None:
     stage = _stage(tmp_path)
