@@ -376,6 +376,21 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   the enablement ran in (see [Repairing a combo first](#repairing-a-combo-first-hyperloom-enablement)). When that
   record names something as `unexpressed` (patches, installed files or setup commands the enablement left in place),
   the session's recipes name it too, and CLOSE writes none back to the Recipe KB (`incomplete_recipe`).
+- **Pinned server flags:** `--pin-server-args FLAG[,FLAG...]` names long flags without their dashes, such as
+  `max-model-len,enable-prefix-caching,max-num-seqs`, that every test of the session holds as the base launch has them.
+  A flag the base sets stays at its value; one it does not set stays unset, so the engine keeps choosing it. A test
+  whose launch changes, removes or negates a pinned flag in any spelling the server accepts, or sets one pinned unset,
+  is refused before its server starts (`pinned_arg_changed`), and the specialists are told which flags are pinned. The session freezes the pins
+  beside its base launch in `MB-toolbox/server_pins.json`, and a resumed session keeps them; every test's instruction
+  sheet carries them to its runner, local or hosted, which freezes them in the test's own session. A concurrency sweep
+  level seeded with the source's own launch at its concurrency holds the pinned flags as the base launch has them. A
+  `hosted run` campaign spec names them as a list, `multibranch.pin_server_args`. The option is refused for a
+  scriptable workload. A start is refused when two names are one option, a name
+  abbreviates a flag the base sets, or the session itself serves every test with the flag: the launcher passes the
+  context length on every round on vLLM and ATOM, an InferenceX test's SGLang launch adds `--context-length` and
+  `--watchdog-timeout`, and every test's launch adds the engine seed. Such a flag can be pinned only at a value the
+  base gives, and only where every test serves that value. A name pinned unset that the installed server has no option
+  for, such as a misspelt one, refuses the session's first test before its server starts (`pinned_arg_changed`).
 - **Limits:** `--max-hours` (default 2, 0 for none), `--max-gpu-hours` and `--max-llm-usd` (0 for none),
   `--max-branches` (default 4; 1 under `hyperloom run`). A negative or non-finite limit is a usage error.
 - **Concurrency:** `--max-parallel-tests` (default: as many as fit at TP), `--max-k-per-branch` (default:

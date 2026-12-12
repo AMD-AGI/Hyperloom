@@ -314,6 +314,7 @@ class Session:
             settings.inferencex_commit,
             settings.agentx_early_stop,
             test_points=self._test_points,
+            pin_server_args=settings.pin_server_args,
             source_changes=settings.source_changes,
         )
 

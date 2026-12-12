@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
+from hyperloom.launch.server_pins import ServerPins
 from hyperloom.launch.session_base import (
     BASE_LAUNCH_DIGEST_FILE,
     BASE_LAUNCH_FILE,
@@ -197,6 +198,21 @@ def test_a_point_is_seeded_at_its_concurrency_else_the_nearest_higher_else_the_h
     )
 
     assert server_base_at(base, conc).args == f"--cap {launched_at}"
+
+
+def test_a_point_seeded_at_another_concurrency_holds_the_pinned_flags_as_the_base_launch_has_them():
+    own = ("--mem-fraction-static", "0.8")
+    at_16 = ("--mem-fraction-static=0.7", "--cuda-graph-max-bs", "16", "--chunked-prefill-size", "4096")
+    launches = (SourcePointLaunch(4, own, {}), SourcePointLaunch(16, at_16, {}))
+    base = session_base(args=own)
+    base = dataclasses.replace(
+        base, point=dataclasses.replace(base.point, source_concs=(4, 16), source_launches=launches)
+    )
+    pins = ServerPins(own, ("--cuda-graph-max-bs",))
+
+    assert server_base_at(base, 16, pins).args == "--chunked-prefill-size 4096 --mem-fraction-static 0.8"
+    assert server_base_at(base, 4, pins).args == "--mem-fraction-static 0.8"
+    assert server_base_at(base, 16).args == " ".join(at_16)
 
 
 def _mode(path: Path) -> int:

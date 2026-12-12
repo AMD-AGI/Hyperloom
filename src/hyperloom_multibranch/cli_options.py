@@ -23,7 +23,7 @@ from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_EP, DEFAULT_ISL, DEFAULT_OSL
 from hyperloom.common.concurrencies import parse_concurrencies
 from hyperloom.launch.context_length import resolve_run_max_model_len
-from hyperloom_multibranch import cli_power_options
+from hyperloom_multibranch import cli_pin_options, cli_power_options
 from hyperloom_multibranch.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.enablement.settings import EnablementSettings
@@ -153,6 +153,7 @@ def _add_run_options(run: argparse.ArgumentParser) -> None:
         help="Beside --resume: move the session's deadline N hours later, on top of the time it was down.",
     )
     _add_workload_options(run)
+    cli_pin_options.add_pin_option(run)
     cli_power_options.add_gpu_settings_options(run)
     cli_power_options.add_node_power_options(run)
     cli_power_options.add_power_budget_options(run)
@@ -1001,6 +1002,7 @@ def _run_errors(args: argparse.Namespace) -> list[str]:
         (not args.conc_sweep_concs, "--conc-sweep-concs are a server's; a scriptable workload serves none"),
         (not args.agents, "--autonomous-agent is served the session's server; a scriptable workload launches none"),
         (args.source_changes, "--no-source-changes keeps a server's launch; a scriptable workload launches none"),
+        (not args.pin_server_args, "--pin-server-args holds a server's flags; a scriptable workload launches none"),
     )
     scriptable = WorkloadKind(args.workload) is WorkloadKind.SCRIPTABLE
     refused = [message for holds, message in checks if scriptable and not holds]
@@ -1067,6 +1069,7 @@ def settings_from(
         conc_sweep=args.enable_conc_sweep,
         conc_sweep_concs=args.conc_sweep_concs,
         conc_sweep_parallel=args.conc_sweep_parallel,
+        pin_server_args=args.pin_server_args or (),
         source_changes=args.source_changes,
     )
 

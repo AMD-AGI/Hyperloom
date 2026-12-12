@@ -182,6 +182,7 @@ from hyperloom.measure.user_tree import USER_TREE_ENV, load_snapshot
 from hyperloom_multibranch.scheduling.tests.framework_checkout import framework_checkout
 from hyperloom.agent_runtime.launch_env import LaunchPlace, specialist_confinement
 from hyperloom.agent_runtime.tests.test_model_dirs import shown
+from hyperloom.launch.server_pins import ServerPins, read_server_pins
 from hyperloom.launch.session_base import ServerBase, freeze_base, frozen_base, server_base
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD
 from hyperloom_common.proctree import REAP_MARK_ENV
@@ -1058,12 +1059,14 @@ async def _peers(
     agent_launch: str = "/launches/agent.json",
     kb_url: str = "",
     source_changes: bool = True,
+    pin_server_args: tuple[str, ...] = (),
 ) -> AsyncIterator[_Built]:
     """The real peers of a session of ``workload`` on ``host`` in ``tmp_path`` lending ``dev_leases`` dev sandboxes,
     with the wiring their specialist sessions were built on; a branch's worktree, holding no component, is served
     only when the session lends dev sandboxes. The session froze ``base`` (a fixed one by default) unless ``freeze``
-    is false, from the operator's ``reference_script`` when one is given. The Experience KB is ``kb_url``'s, none
-    by default. Every variable the build exports is restored afterwards."""
+    is false, from the operator's ``reference_script`` when one is given, and holds the server flags
+    ``pin_server_args`` names. The Experience KB is ``kb_url``'s, none by default. Every variable the build exports is
+    restored afterwards."""
 
     for name in (*workload_environment(workload), BENCHMARK_CONFIG_ENV):
         monkeypatch.setenv(name, "")
@@ -1093,6 +1096,7 @@ async def _peers(
         agent_launch=agent_launch,
         inferencex_commit=inferencex_commit,
         source_changes=source_changes,
+        pin_server_args=pin_server_args,
     )
     wired: list[SessionWiring] = []
 
@@ -2092,7 +2096,7 @@ def _specialist_setup(
         native={},
         agent_sandboxes=None,
         base=BASE,
-        measurement=None,
+        measurement=SimpleNamespace(pins=ServerPins()),
     )
     model_backed_sessions(AgentCommand(backend, backend))(wiring)
     [setup] = built
@@ -2136,6 +2140,29 @@ def test_the_specialists_of_a_session_held_to_launch_configuration_are_told_so_a
     assert held.role == role_prompt(RoleWorkload(named, source_changes=False), references={}, server=RoleServer(BASE))
     assert kept.role == role_prompt(RoleWorkload(named), references={}, server=RoleServer(BASE))
     assert "--no-source-changes" in held.role and "--no-source-changes" not in kept.role
+
+
+async def test_the_sessions_pinned_server_flags_are_frozen_held_by_its_measurement_and_told_its_specialists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``run --pin-server-args`` (``PeerSetup.pin_server_args``) is frozen in ``MB-toolbox``, held on the canonical
+    measurement every test is measured with, and named in every specialist's role."""
+    roles: list[str] = []
+
+    def sessions(setup: AgentSetup, **_: object) -> ModelSessions:
+        roles.append(setup.role)
+        return ModelSessions(lambda start: None, lambda branch: None)
+
+    _agent_clients(monkeypatch)
+    monkeypatch.setattr(model_sessions_module, "model_sessions", sessions)
+    async with _peers(tmp_path, monkeypatch, WORKLOAD, pin_server_args=("max-running-requests",)) as built:
+        model_backed_sessions(AgentCommand("claude", "claude"))(built.wiring)
+
+    pins = ServerPins(unset=("--max-running-requests",))
+    assert read_server_pins(built.layout.toolbox) == pins
+    assert built.wiring.measurement.pins == pins
+    [role] = roles
+    assert "Held unset, which no recipe may set: --max-running-requests." in " ".join(role.split())
 
 
 @pytest.mark.parametrize("kept", [True, False])
@@ -2260,7 +2287,7 @@ async def test_the_specialists_are_told_of_and_give_back_the_dev_sandboxes_the_s
             native={},
             agent_sandboxes=None,
             base=BASE,
-            measurement=None,
+            measurement=SimpleNamespace(pins=ServerPins()),
         )
         model_backed_sessions(AgentCommand("claude", "claude"))(wiring)
 
@@ -2405,7 +2432,7 @@ def _source_wiring(tmp_path: Path, source: str, native: Mapping[str, object]) ->
         native=native,
         agent_sandboxes=None,
         base=BASE,
-        measurement=None,
+        measurement=SimpleNamespace(pins=ServerPins()),
     )
 
 

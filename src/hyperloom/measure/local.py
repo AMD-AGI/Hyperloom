@@ -91,6 +91,7 @@ from hyperloom.rounds.grid.grid_base import GridVariant, VariantResult, grid_run
 from hyperloom.rounds.workload.workload_envs import LaunchLayer
 from hyperloom.rounds.serving.server_lifecycle import resolve_lifecycle_params
 from hyperloom.common.deadline import CancelScope, current_cancel_scope, use_cancel_scope
+from hyperloom.launch.server_pins import write_server_pins
 from hyperloom.launch.session_base import freeze_base
 
 __all__ = ["LocalMeasurementBackend", "SUPPORTED_KINDS", "TestCallRefused"]
@@ -323,8 +324,8 @@ def _check_sweep_levels(points: Sequence[Path]) -> None:
 @contextlib.contextmanager
 def _test_environment(call: TestCall) -> Iterator[list[str]]:
     """Set the process environment ``run_grid`` reads for this test, and put it back afterwards; yields the variables
-    the test's rounds unset. The session directory is a fresh one holding only the base the call carries, frozen as a
-    session freezes it, so the rounds never read the asking application's session."""
+    the test's rounds unset. The session directory is a fresh one holding only the base and the server pins the call
+    carries, frozen as a session freezes them, so the rounds never read the asking application's session."""
     facts = call.session_facts
     session = Path(tempfile.mkdtemp(prefix="hl-session-"))
     settings = {
@@ -358,6 +359,8 @@ def _test_environment(call: TestCall) -> Iterator[list[str]]:
     try:
         if facts is not None and facts.base_launch is not None:
             freeze_base(session, facts.base_launch)
+        if facts is not None and facts.server_pins:
+            write_server_pins(session, facts.server_pins)
         yield list(dict.fromkeys(call.unset_envs))
     finally:
         os.environ.update({key: value for key, value in saved.items() if value is not None})

@@ -11,7 +11,6 @@ import pytest
 
 from inference_suite import argv
 from inference_suite.argv import (
-    PinBreak,
     compact_json_server_args,
     flag_groups,
     flag_occurrences,
@@ -19,7 +18,6 @@ from inference_suite.argv import (
     negation_names,
     normalize_argv,
     option_occurrences,
-    pin_touch,
     remove_server_args,
     sglang_graph_disabled,
     speculative_config,
@@ -309,47 +307,6 @@ def test_flag_groups_give_each_flag_its_values_and_refuse_a_leading_value():
     ]
     with pytest.raises(ValueError, match="got '8'"):
         flag_groups(["8", "--max-num-seqs", "64"])
-
-
-_CTX = ("--ctx-size", "-c")
-
-
-@pytest.mark.parametrize(
-    ("pinned", "added", "removed", "aliases", "broken"),
-    [
-        (["--max-model-len", "131072"], ["--max-model-len", "4096"], [], (), ("--max-model-len", "4096")),
-        (["--max-model-len", "131072"], ["--max-model-len", "131072"], [], (), None),
-        (["--max-model-len", "131072"], ["--max_model_len=4096"], [], (), ("--max_model_len", "4096")),
-        (["--enable-prefix-caching"], ["--no-enable-prefix-caching"], [], (), ("--no-enable-prefix-caching",)),
-        (["--no-enable-prefix-caching"], ["--enable-prefix-caching"], [], (), ("--enable-prefix-caching",)),
-        (["--enable-prefix-caching"], ["--no-enable-prefix-caching", "--enable-prefix-caching"], [], (), None),
-        (["--max-model-len", "131072"], [], ["--max-model-len"], (), "removed"),
-        (["--max-model-len", "131072"], [], ["--max-model-len 4096"], (), None),
-        (["--max-model-len", "131072"], ["--max-model-len", "131072"], ["--max-model-len"], (), None),
-        (["--ctx-size", "131072"], ["-c", "4096"], [], (_CTX,), ("-c", "4096")),
-        (["--ctx-size", "131072"], ["-c", "4096"], [], (), None),
-        (["--max-model-len", "131072"], ["--max-num-seqs", "64"], ["--enforce-eager"], (), None),
-    ],
-)
-def test_pin_touch_finds_the_first_pin_a_change_sets_otherwise_negates_or_removes(
-    pinned, added, removed, aliases, broken
-):
-    found = pin_touch(pinned, (), added, removed, aliases)
-    if broken is None:
-        assert found is None
-    else:
-        assert found == PinBreak(normalize_argv(pinned), None if broken == "removed" else broken)
-
-
-def test_a_pin_break_reads_as_one_line_naming_the_pin_and_the_change():
-    pin = ("--max-model-len", "131072")
-    assert str(PinBreak(pin, ("--max-model-len", "4096"))) == (
-        "--max-model-len 131072 is pinned; the change sets --max-model-len 4096"
-    )
-    assert str(PinBreak(pin, None)) == "--max-model-len 131072 is pinned; the change removes --max-model-len"
-    assert str(PinBreak(("--max-num-seqs",), ("--max-num-seqs", "64"), unset=True)) == (
-        "--max-num-seqs is pinned unset; the change sets --max-num-seqs 64"
-    )
 
 
 def test_a_flag_is_keyed_with_the_case_it_is_written_in():

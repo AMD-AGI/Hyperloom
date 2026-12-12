@@ -43,9 +43,12 @@ from hyperloom.rounds.suite.rounds import (
     session_route,
     suite_route,
 )
-from hyperloom.rounds.tests.test_suite_config import _base, _launch, _point
+from hyperloom.launch.server_pins import ServerPins, write_server_pins
 from hyperloom.rounds.rehearsal import READY, LaunchAttempt, LaunchScenario, ScriptedRounds, VirtualClock
-from inference_suite.contracts import FailedStep, Lifecycle, LifecycleMode, RunStatus
+from hyperloom.rounds.tests.test_suite_config import _base, _launch, _point, _seeded
+from inference_suite.compose import Refusal, RoundFacts, compose
+from inference_suite.contracts import FailedStep, Lifecycle, LifecycleMode, RunStatus, SuiteConfig
+from inference_suite.contracts.launch import Launch, VersionCheck
 
 _STAGED = b'{"schema": "inference-suite-staging/1", "tools": {}}\n'
 
@@ -116,6 +119,74 @@ def test_a_client_only_session_runs_external_rounds_against_its_server(session, 
     (config,) = [call.config for call in rounds.calls]
     assert config.lifecycle.mode is LifecycleMode.EXTERNAL
     assert (config.server.host, config.server.port) == ("10.0.0.2", 30000)
+
+
+def _seeded_point(path: Path, **envs: str) -> Path:
+    """A point the way the main flow writes it: the session base's args below its own."""
+    point = _seeded(_point("sglang", RUN_EVAL="false", **envs), _base("sglang"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(point), encoding="utf-8")
+    return path
+
+
+def _round_config(session: Path, point: Path, monkeypatch: pytest.MonkeyPatch) -> SuiteConfig:
+    rounds = _rounds()
+    monkeypatch.setattr(suite_rounds, "run_round", rounds.run_round)
+    run_suite_round(
+        suite_route(session), SuiteRound(point, point.parent, Lifecycle(LifecycleMode.OWN)), on_poll=lambda: None
+    )
+    (call,) = rounds.calls
+    return call.config
+
+
+def _composed(config: SuiteConfig) -> Launch | Refusal:
+    return compose(config, _base("sglang"), RoundFacts("0" * 64, "0.0.0", VersionCheck.NOT_APPLICABLE))
+
+
+def test_the_pins_a_session_froze_reach_the_server_config_of_each_round(session, tmp_path, monkeypatch) -> None:
+    pins = ServerPins(("--mem-fraction-static", "0.8"), ("--cuda-graph-max-bs",))
+    write_server_pins(session, pins)
+
+    assert suite_route(session).pins == pins
+    server = _round_config(session, _seeded_point(tmp_path / "slot" / "point.yaml"), monkeypatch).server
+    assert (server.pinned_args, server.pinned_unset) == (pins.args, pins.unset)
+
+
+def test_a_session_without_pins_writes_a_config_with_no_pin_keys(session, tmp_path, monkeypatch) -> None:
+    config = _round_config(session, _seeded_point(tmp_path / "slot" / "point.yaml"), monkeypatch)
+
+    assert suite_route(session).pins == ServerPins()
+    assert "pinned_args" not in config.to_document()["server"]
+    assert "pinned_unset" not in config.to_document()["server"]
+
+
+def test_a_round_that_changes_a_pinned_flag_is_refused_before_its_server_starts(session, tmp_path, monkeypatch) -> None:
+    write_server_pins(session, ServerPins(("--mem-fraction-static", "0.8")))
+    point = _seeded_point(tmp_path / "slot" / "point.yaml", EXTRA_SGLANG_ARGS="--mem-fraction-static 0.9")
+
+    refusal = _composed(_round_config(session, point, monkeypatch))
+
+    assert isinstance(refusal, Refusal)
+    assert refusal.step is FailedStep.PINNED_ARG_CHANGED
+    assert "--mem-fraction-static 0.8 is pinned" in refusal.detail
+
+
+def test_a_round_that_sets_a_flag_pinned_unset_is_refused_before_its_server_starts(session, tmp_path, monkeypatch):
+    write_server_pins(session, ServerPins(unset=("--cuda-graph-max-bs",)))
+    point = _seeded_point(tmp_path / "slot" / "point.yaml")
+
+    refusal = _composed(_round_config(session, point, monkeypatch))
+
+    assert isinstance(refusal, Refusal)
+    assert refusal.step is FailedStep.PINNED_ARG_CHANGED
+    assert "--cuda-graph-max-bs is pinned unset" in refusal.detail
+
+
+def test_a_round_that_keeps_every_pinned_flag_composes_its_launch(session, tmp_path, monkeypatch) -> None:
+    write_server_pins(session, ServerPins(("--mem-fraction-static", "0.8"), ("--max-total-tokens",)))
+    point = _seeded_point(tmp_path / "slot" / "point.yaml")
+
+    assert isinstance(_composed(_round_config(session, point, monkeypatch)), Launch)
 
 
 def test_each_round_writes_a_fresh_run_dir_so_a_retry_in_the_same_directory_runs(session, tmp_path, monkeypatch):

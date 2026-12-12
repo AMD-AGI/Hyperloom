@@ -63,6 +63,7 @@ from hyperloom.common.outside_facts import (
 )
 from hyperloom.frameworks.framework_paths import KERNEL_LIBRARY_PACKAGES
 from hyperloom.frameworks.framework_registry import extra_args_env
+from hyperloom.launch.server_pins import ServerPins
 from hyperloom.rounds.shipped_configs import shipped_config
 from inference_suite.argv import (
     argv_flag_occurrences,
@@ -202,7 +203,8 @@ class RoundSettings:
     ``server_url`` is the server a client-only round measures, which a point's own ``BENCHMARK_BASE_URL`` overrides.
     ``server_cpus`` are the CPUs the round's server is pinned to (empty: the round's own).
     ``boot_budget_sec`` is the boot budget of the test the round belongs to (``Deadlines.boot_budget_sec``), ``None``
-    for none.
+    for none. ``pins`` are the server flags the session holds fixed; the round's launch is refused when its layers
+    change one.
     """
 
     base_path: str
@@ -216,6 +218,7 @@ class RoundSettings:
     server_url: str | None = None
     server_cpus: tuple[int, ...] = ()
     boot_budget_sec: float | None = None
+    pins: ServerPins = ServerPins()
 
 
 @dataclass(frozen=True)
@@ -393,7 +396,18 @@ def _server(
         import_packages=KERNEL_LIBRARY_PACKAGES,
         env_inherit=settings.env_inherit,
         cpus=settings.server_cpus,
+        pinned_args=settings.pins.args,
+        pinned_unset=settings.pins.unset,
     )
+
+
+def flags_every_round_sets(framework: Framework) -> frozenset[str]:
+    """The canonical names of the flags the launcher passes on every round of ``framework``, which no pin may hold
+    unset: the context length of the frameworks whose launcher always passes it."""
+    if framework not in _LAUNCHER_CONTEXT_LENGTH:
+        return frozenset()
+    aliases = framework_facts(framework).server_flags.context_length.aliases
+    return frozenset(canonical_flag_name(alias) for alias in aliases)
 
 
 def fixed_workload(document: Mapping[str, object]) -> FixedWorkload:
@@ -962,6 +976,7 @@ __all__ = [
     "agentx_client_config",
     "RoundSettings",
     "fixed_workload",
+    "flags_every_round_sets",
     "suite_config",
     "scriptable_workload",
 ]

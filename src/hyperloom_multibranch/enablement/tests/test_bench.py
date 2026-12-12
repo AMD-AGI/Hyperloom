@@ -18,6 +18,8 @@ from hyperloom.contracts.measurement import Validity
 from hyperloom.contracts.recipe import ComponentChange, ConfigDelta, RecipeDelta
 from hyperloom.measure.compile import ComponentLayout, LocalBlobStore, PackageBase, UnsupportedComponentError
 from hyperloom.measure.pins import ActiveImage
+from hyperloom.measure.points import CanonicalMeasurement
+from hyperloom.measure.surface import MeasurementSurface
 from hyperloom.measure.tests._recipes import write_tree
 from hyperloom_common.gpu_card import SESSION_CARD_ENV, GpuCard
 from hyperloom_multibranch.enablement import bench as bench_module
@@ -116,7 +118,7 @@ def _stage(directory: Path, package: PackageBase, blobs: LocalBlobStore | None =
     repo = GitExperimentRepo(layout.repo, blobs)
     toolbox = FakeToolbox(FakeToolboxConfig(image_digest=IMAGE, main_concurrency=(CONC,)), wiring=FakeWiring(repo=repo))
     frozen = SimpleNamespace(path=layout.toolbox / "base_launch.json", launch=base_launch())
-    canonical = SimpleNamespace(frozen_base=frozen.launch)
+    canonical = CanonicalMeasurement(layout.toolbox / "c.yaml", MeasurementSurface({}), CONC, frozen_base=frozen.launch)
     measured = MeasuredSession(frozen, {}, repo, canonical, toolbox)  # type: ignore[arg-type]
     return Stage(measured, BenchSetup(layout, workload(str(package.path)), blobs, "", "", EarlyStopMode.SHADOW), IMAGE)
 

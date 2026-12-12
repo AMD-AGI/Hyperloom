@@ -4577,6 +4577,77 @@ def test_a_restart_of_a_spec_measured_locally_finishes_the_session_on_this_conta
     assert host.exit_document() == {"final": True, "returncode": 0, "stop_reason": "time_exhausted"}
 
 
+# -- run --pin-server-args --------------------------------------------------------------------------------------------
+
+
+def test_a_run_without_pin_server_args_pins_nothing() -> None:
+    assert _settings().pin_server_args == ()
+
+
+def test_pin_server_args_are_the_names_of_the_flags_to_hold() -> None:
+    settings = _settings("--pin-server-args", "max-model-len,--enable_prefix_caching")
+
+    assert settings.pin_server_args == ("max-model-len", "enable-prefix-caching")
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("m", "one-letter"),
+        ("max-model-len,max-model-len", "more than once"),
+        ("max-model-len=4096", "not a flag name"),
+    ],
+)
+def test_pin_server_args_that_name_no_whole_long_flag_exit_with_a_usage_error(
+    value: str, message: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run", *WORKLOAD_ARGS, "--pin-server-args", value])
+
+    assert exc.value.code == 2
+    assert message in capsys.readouterr().err
+
+
+def test_pin_server_args_are_refused_for_a_scriptable_workload() -> None:
+    with pytest.raises(
+        ValueError, match="--pin-server-args holds a server's flags; a scriptable workload launches none"
+    ):
+        _settings("--pin-server-args", "max-num-seqs", workload=SCRIPTABLE_ARGS)
+
+
+@pytest.mark.parametrize("measurement", ["local", "hosted"])
+def test_pin_server_args_are_held_wherever_the_session_measures(measurement: str) -> None:
+    settings = _settings("--pin-server-args", "max-num-seqs", "--measurement", measurement)
+
+    assert settings.pin_server_args == ("max-num-seqs",)
+
+
+def test_pin_server_args_are_not_given_beside_resume(tmp_path: Path) -> None:
+    args = cli_options.build_parser().parse_args(
+        ["run", "--resume", str(tmp_path), "--pin-server-args", "max-num-seqs"]
+    )
+
+    with pytest.raises(ValueError, match="given: pin_server_args"):
+        cli_options.refuse_options_beside_resume(args)
+
+
+def test_a_resumed_session_keeps_the_pins_its_manifest_recorded(tmp_path: Path) -> None:
+    settings = _settings("--pin-server-args", "max-num-seqs")
+    manifest = SessionManifest(
+        code_version=code_version(),
+        rule_pack=dict(rule_pack_identity()),
+        session_id="MB-x",
+        started_at=0.0,
+        deadline=3600.0,
+        settings=settings,
+        metric=settings.workload.metric,
+        policy_versions={},
+    )
+    manifest.write(tmp_path / "MB-manifest.json")
+
+    assert read_manifest(tmp_path / "MB-manifest.json").settings.pin_server_args == ("max-num-seqs",)
+
+
 # -- run --measurement hosted -----------------------------------------------------------------------------------------
 #: A grant handed to a session started by hand: the sandbox group, the measurement key, the limits and the source.
 HANDED = {

@@ -95,8 +95,9 @@ class PeerSetup:
     refused. ``inferencex_commit`` is the commit a fresh session's base launch reads InferenceX at (``""`` for the
     head of its ``main``). ``agentx_early_stop`` is the session's AgentX checkpoint mode (``RunSettings``).
     ``test_points`` is how many points one test measures one after the other; one attempt of a test may run that many
-    times as long. ``source_changes`` is the session's ``RunSettings.source_changes``, which its toolbox's acceptance
-    is built on.
+    times as long. ``pin_server_args`` names the server flags every test holds at the base launch's value
+    (:func:`~hyperloom_multibranch.scheduling.session_base.freeze_server_pins`). ``source_changes`` is the session's
+    ``RunSettings.source_changes``, which its toolbox's acceptance is built on.
     """
 
     layout: SessionLayout
@@ -119,6 +120,7 @@ class PeerSetup:
     inferencex_commit: str = ""
     agentx_early_stop: EarlyStopMode = EarlyStopMode.SHADOW
     test_points: int = 1
+    pin_server_args: tuple[str, ...] = ()
     source_changes: bool = True
 
 
@@ -161,6 +163,10 @@ class MeasuredSetup(Protocol):
     @property
     def test_points(self) -> int:
         """How many points one test measures one after the other."""
+
+    @property
+    def pin_server_args(self) -> tuple[str, ...]:
+        """The names of the server flags every test holds at the base launch's value, empty for none."""
 
     @property
     def source_changes(self) -> bool:

@@ -21,6 +21,7 @@ import pytest
 
 from hyperloom.contracts.measurement import RoundValue, TestRequest, TestResult, Validity
 from hyperloom.launch import session_base
+from hyperloom.launch.server_pins import SERVER_PINS_FILE, ServerPins, write_server_pins
 from hyperloom_multibranch import cli
 from hyperloom_multibranch.blackboard.codec import encode
 from hyperloom_multibranch.contracts.toolbox import TestWithdrawn
@@ -548,7 +549,9 @@ def _per_conc_base(monkeypatch: pytest.MonkeyPatch, by_conc: dict[int, str]) -> 
     source = SimpleNamespace(kind=SourceKind.INFERENCEX, repo="InferenceX", commit="c22b4b2", entry="e", locator="l")
     image = SimpleNamespace(run="sglang:v0.5", recipe=None)
     args = tuple(by_conc[WORKLOAD.conc].split())
-    launch = SimpleNamespace(source=source, point=point, image=image, args=args, env={}, golden_al=None, cards=2)
+    launch = SimpleNamespace(
+        source=source, point=point, image=image, args=args, env={}, golden_al=None, cards=2, framework="sglang"
+    )
     monkeypatch.setattr(session_base, "frozen_base", lambda _toolbox: SimpleNamespace(launch=launch))
 
 
@@ -579,6 +582,40 @@ def test_an_inferencex_sweep_tests_the_launch_group_of_the_sessions_conc_first(
     asyncio.run(_sweep(_layout(tmp_path), _settings(parallel=1, sweep_parallel=1), tests).run(_never()))
 
     assert [r.concurrency for r in tests.requests][:2] == [(16,), (16,)]
+
+
+@pytest.mark.parametrize(
+    ("pins", "groups"),
+    [(ServerPins(("--max-running-requests", "32")), ()), (ServerPins(), ((4,), (16,), (32,)))],
+    ids=["pinned", "no pins"],
+)
+def test_an_inferencex_sweep_groups_its_levels_by_the_launch_each_serves_under_the_sessions_pins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pins: ServerPins, groups: tuple[tuple[int, ...], ...]
+):
+    """The source's launches differ only in a flag the session pins, so under the pins every level serves one launch."""
+    by_conc = {
+        4: "--a 1 --max-running-requests 8",
+        16: "--a 1 --max-running-requests 32",
+        32: "--a 1 --max-running-requests 16",
+    }
+    _per_conc_base(monkeypatch, by_conc)
+    layout = _layout(tmp_path)
+    layout.toolbox.mkdir(parents=True, exist_ok=True)
+    write_server_pins(layout.toolbox, pins)
+
+    plan = final.sweep_plan(layout, _settings())
+
+    assert plan == final.SweepPlan("c0ffee", SweepPoints((4, 16, 32), "inferencex"), groups)
+
+
+def test_server_pins_that_no_longer_load_refuse_the_sweep(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    _per_conc_base(monkeypatch, {4: "--a 4", 16: "--a 16", 32: "--a 32"})
+    layout = _layout(tmp_path)
+    layout.toolbox.mkdir(parents=True, exist_ok=True)
+    (layout.toolbox / SERVER_PINS_FILE).write_text("{}")
+
+    with pytest.raises(final.FrozenBaseUnusable, match="server pins cannot be read"):
+        final.sweep_plan(layout, _settings())
 
 
 def test_under_a_deadline_a_test_of_several_points_runs_those_that_fit_and_skips_the_rest(

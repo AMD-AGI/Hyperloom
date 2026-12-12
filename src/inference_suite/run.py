@@ -468,7 +468,8 @@ class _Round:
 
     def _hold_framework(self, launch: Launch, env: Mapping[str, str]) -> Launch | Stop:
         """``launch`` once the serving interpreter's install reaches the recipe's version (D6) and its parser accepts
-        every flag (D7), recording where that interpreter imports the probed packages from.
+        every flag and has an option for each flag pinned unset (D7), recording where that interpreter imports the
+        probed packages from.
 
         An external round holds nothing: it never starts ``launch``, and the server it reaches may run on another host.
         A base whose image settles the check by itself (no recipe version, or an assumed one) keeps that verdict.
@@ -495,7 +496,7 @@ class _Round:
         )
         launch = replace(launch, framework=held)
         try:
-            refusal = parser_check.check(launch, python, env, cwd=self.layout.framework_cwd)
+            refusal = parser_check.check(launch, python, env, cwd=self.layout.framework_cwd, unset=server.pinned_unset)
         except parser_check.ParserCheckError as exc:
             return Stop(FailedStep.FLAG_UNKNOWN, str(exc))
         except FrameworkProbeError as exc:

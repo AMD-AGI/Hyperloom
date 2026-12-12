@@ -26,6 +26,7 @@ from hyperloom.common.session_files import shared_options
 from hyperloom.common.url_userinfo import strip_url_userinfo
 from hyperloom.common.workspace import session_dir
 from hyperloom.launch.server_args import server_arg_groups
+from hyperloom.launch.server_pins import ServerPins
 from hyperloom_common.io import atomic_write_json, atomic_write_text
 from inference_suite import INFERENCEX_CLIENT_COMMIT, runner_owned
 from inference_suite.argv import canonical_flag_name
@@ -136,16 +137,20 @@ def server_base(base: BaseLaunch) -> ServerBase:
     return _seeded(base, base.args, base.env)
 
 
-def server_base_at(base: BaseLaunch, conc: int) -> ServerBase:
+def server_base_at(base: BaseLaunch, conc: int, pins: ServerPins = ServerPins()) -> ServerBase:
     """The server half a point of ``base``'s arm at ``conc`` is seeded with: the source's own launch at ``conc``, else
     at the nearest higher concurrency it publishes (a launch tuned for more concurrency serves less), else at its
     highest, under ``base``'s golden layer; ``base``'s own for a base whose source publishes no launch per concurrency.
+    The session's ``pins``, taken from ``base``'s own launch, are held in the source's (:meth:`ServerPins.hold`).
     """
     launches = sorted(base.point.source_launches, key=lambda launch: launch.conc)
     if not launches:
         return server_base(base)
     launch = next((each for each in launches if each.conc >= conc), launches[-1])
-    return _seeded(base, launch.args, launch.env)
+    if not pins:
+        return _seeded(base, launch.args, launch.env)
+    golden = () if base.golden_al is None else base.golden_al.args
+    return _seeded(base, pins.hold(launch.args, golden, base.framework), launch.env)
 
 
 def launch_change(base: BaseLaunch, args: str, env: Mapping[str, str], removes: Sequence[str]) -> ServerBase:

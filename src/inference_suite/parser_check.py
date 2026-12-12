@@ -9,7 +9,9 @@ refusal names the layer that set it: a candidate's flag costs the candidate, a b
 
 The parser resolves an unambiguous prefix of an option to that option, and everything that reads a launch by its
 flags knows an option by its whole name only. So a flag the parser takes by a prefix is refused as well, naming the
-option it stands for, unless the framework publishes its launches with that prefix.
+option it stands for, unless the framework publishes its launches with that prefix. A flag pinned unset is in no
+launch, so it is held to the options of a parser that accepted the launch: one the server has no option for is refused
+(``pinned_arg_changed``), since the pin holds nothing.
 
 A native server has no parser this interpreter can run, so its launch is held to the flags its own ``--help`` lists
 instead; a flag the help marks removed is refused with the help's word on what replaced it.
@@ -258,10 +260,20 @@ def _read_native_help(text: str, cli: NativeCli) -> NativeFlags:
     return NativeFlags(frozenset(accepted), removed)
 
 
-def _check_native(
-    launch: Launch, program: str, cli: NativeCli, env: Mapping[str, str], *, cwd: Path
-) -> FlagRefusal | None:
-    flags = _read_native_help(native_help(program, env, cwd=cwd, option=cli.help_option), cli)
+def _unknown_unset(unset: Sequence[str], options: frozenset[str], server: str) -> FlagRefusal | None:
+    """The refusal of every flag of ``unset``, the flags pinned unset, that names none of the server's ``options``:
+    such a pin holds nothing, and its name is most likely a misspelling of the option it was meant to hold."""
+    unknown = [flag for flag in unset if not options.intersection((flag, "--" + flag[2:].replace("-", "_")))]
+    if not unknown:
+        return None
+    return FlagRefusal(
+        flags=tuple(RefusedFlag(flag, LayerSource.BASE) for flag in unknown),
+        detail="; ".join(f"{flag} is pinned unset, but {server} takes no such option" for flag in unknown),
+        step=FailedStep.PINNED_ARG_CHANGED,
+    )
+
+
+def _native_refusal(launch: Launch, flags: NativeFlags, program: str) -> FlagRefusal | None:
     refused = [arg for arg in launch.args if arg.flag not in flags.accepted]
     if not refused:
         return None
@@ -274,9 +286,12 @@ def _check_native(
     return FlagRefusal(flags=tuple(RefusedFlag(arg.flag, arg.source) for arg in refused), detail="; ".join(reasons))
 
 
-def check(launch: Launch, python: str, env: Mapping[str, str], *, cwd: Path) -> FlagRefusal | None:
+def check(
+    launch: Launch, python: str, env: Mapping[str, str], *, cwd: Path, unset: Sequence[str] = ()
+) -> FlagRefusal | None:
     """Run the installed parser over ``launch``'s server flags in ``python`` with ``env``, started in ``cwd``; ``None``
-    when it takes each flag as a whole option. A native server's flags are held to its ``--help`` instead, whatever
+    when it takes each flag as a whole option and has an option of each flag of ``unset``, the long flags pinned
+    unset, which the launch does not carry. A native server's flags are held to its ``--help`` instead, whatever
     ``python`` is.
 
     Raises:
@@ -288,14 +303,17 @@ def check(launch: Launch, python: str, env: Mapping[str, str], *, cwd: Path) -> 
     facts = framework_facts(framework)
     command = facts.server_command
     if command is not None and command.cli is not None:
-        return _check_native(launch, command.entrypoint[0], command.cli, env, cwd=cwd)
+        program = command.entrypoint[0]
+        flags = _read_native_help(native_help(program, env, cwd=cwd, option=command.cli.help_option), command.cli)
+        return _native_refusal(launch, flags, program) or _unknown_unset(unset, flags.accepted, program)
     probe = parser_probe(framework, [token for arg in launch.args for token in arg.tokens()])
     if probe is None:
         raise ParserCheckError(f"{framework.value} has no server parser to hold the launch to")
     answer = read_answer(run_probe(python, probe.program, probe.args, env, cwd=cwd))
     if answer.status is ParseStatus.REJECTED:
         return FlagRefusal(flags=_refused_flags(launch, answer), detail=answer.detail)
-    return _abbreviation_refusal(launch, answer.options, facts.published_prefixes)
+    abbreviated = _abbreviation_refusal(launch, answer.options, facts.published_prefixes)
+    return abbreviated or _unknown_unset(unset, answer.options, f"the installed {framework.value} server")
 
 
 __all__ = [

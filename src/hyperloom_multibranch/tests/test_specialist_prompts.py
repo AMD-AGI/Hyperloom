@@ -15,6 +15,7 @@ from hyperloom.common.tests.handed_names import (
 )
 from hyperloom.contracts.recipe import ConfigDelta, RecipeDelta
 from hyperloom.measure.runner.native.server_options import OptionInventory, ServerOption, write_inventory
+from hyperloom.launch.server_pins import ServerPins
 from hyperloom.launch.session_base import ServerBase
 from hyperloom.specialist_prompts.prompt_rules import BASH_KILL_SAFETY_PREAMBLE
 from hyperloom_multibranch.contracts.branch_log import BranchLogEntry, BranchLogType
@@ -149,6 +150,19 @@ def test_the_role_shows_the_session_s_frozen_base_launch_read_only():
     assert "frozen when it started" not in " ".join(role_prompt(WORKLOAD).split())
     empty = " ".join(role_prompt(WORKLOAD, server=RoleServer(ServerBase())).split())
     assert "Server arguments: none. Environment: none." in empty
+
+
+def test_the_role_names_the_flags_the_session_pins_and_the_refusal_of_a_recipe_that_changes_one():
+    pins = ServerPins(("--max-model-len", "4096", "--enable-prefix-caching"), ("--max-num-seqs",))
+    prompt = " ".join(role_prompt(WORKLOAD, server=RoleServer(pins=pins)).split())
+
+    assert "Held at their value: --max-model-len 4096 --enable-prefix-caching." in prompt
+    assert "Held unset, which no recipe may set: --max-num-seqs." in prompt
+    assert "is refused before its server starts, so a test on it is wasted" in prompt
+
+
+def test_a_role_of_a_session_without_pins_says_nothing_of_them():
+    assert "Pinned server flags" not in role_prompt(WORKLOAD, server=RoleServer(ServerBase()))
 
 
 def test_the_role_says_the_inbox_block_a_tool_reply_ends_with_is_not_the_tool_s_result():

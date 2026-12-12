@@ -136,7 +136,9 @@ the installed framework:
   take only as a prefix of an option (`--por` for `--port`) is refused the same way,
   naming the option to spell in full; SGLang's `--tp` is the one prefix that passes.
   A candidate's flag fails the candidate; a flag from the base or the operator stops
-  the session.
+  the session. A flag in `server.pinned_unset` that the parser has no option for is
+  refused too (`pinned_arg_changed`, charged to the base layer), since such a pin,
+  most likely a misspelt name, holds nothing.
 - **Import roots.** The same probe records, under `framework.import_roots` in
   `launch.json`, the directory the interpreter imports the framework package from,
   and each package the server config names in `import_packages` that it can import.
@@ -160,7 +162,7 @@ llama.cpp (`llamacpp`) is a native server: the round runs `llama-server` as the
 launch environment's `PATH` resolves it, records the version its `--version`
 prints, and holds its flags to the ones its `--help` lists, read once per binary:
 a flag it does not list, or lists as removed, is refused (`flag_unknown`) before
-the server starts. A `llama-server` missing from `PATH` or whose `--help` fails
+the server starts, and a flag pinned unset that it does not list as `pinned_arg_changed`. A `llama-server` missing from `PATH` or whose `--help` fails
 stops the round (`framework_version_unknown`). Its model directory holds the one `.gguf` the server loads,
 which the guard passes as `--model`, beside the
 Hugging Face tokenizer files the load client reads. No recipe source knows it, so
