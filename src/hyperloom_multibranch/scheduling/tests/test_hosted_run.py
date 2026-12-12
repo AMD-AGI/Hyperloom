@@ -546,7 +546,7 @@ def test_a_spec_that_pins_server_flags_holds_them_as_run_pin_server_args_does() 
     the session holds the flags a command-line one does."""
     spec = _spec("hosted", multibranch={"workload": "inferencex", "pin_server_args": ["max-num-seqs", "--block-size"]})
 
-    argv = run_argv(spec, 1.0, 8)
+    argv = run_argv(spec, 1.0, 1)
 
     assert "--pin-server-args=max-num-seqs,--block-size" in argv
     assert settings_from(build_parser().parse_args(argv), lambda tp: 1).pin_server_args == (
