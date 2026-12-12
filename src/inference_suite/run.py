@@ -94,10 +94,10 @@ from inference_suite.profile.inject import (
     wrap_server_argv,
 )
 from inference_suite.pins import LM_EVAL_DISTRIBUTION
-from inference_suite.runtime.gpus import amd_smi_cards
+from inference_suite.runtime.gpus import GpuAssignmentError, amd_smi_cards, gpu_assignment
 from inference_suite.runtime.phases import Phase, PhaseClock, PhaseListener
 from inference_suite.runtime.process import spawn
-from inference_suite.runtime.server import Server, ServerLaunch, ServerLifecycle, server_url
+from inference_suite.runtime.server import Server, ServerLaunch, ServerLifecycle, server_process_env, server_url
 from inference_suite.runtime.watch import POLL_SEC, Cancel, RoundGate, Stop, wait_child
 from inference_suite.telemetry.kv_poll import KvMetricsPoller
 from inference_suite.telemetry.kv_record import PHASES as KV_PHASES
@@ -409,15 +409,23 @@ class _Round:
             return Stop(
                 FailedStep.CONFIG_INVALID, f"{framework.value} serves nothing for a {config.workload.value} round"
             )
-        client = self._client()
-        facts = replace(facts, client=_measured_invocation(config, client), profiler=profiler_layer(config, framework))
+        assignment = self._gpu_assignment(framework)
+        if isinstance(assignment, Stop):
+            return assignment
+        client = self._client(framework)
+        facts = replace(
+            facts,
+            client=_measured_invocation(config, client),
+            profiler=profiler_layer(config, framework),
+            gpu_assignment=assignment,
+        )
         composed = compose(config, base, facts)
         if isinstance(composed, Refusal):
             return Stop(composed.step, composed.detail)
         env = _runnable_env(composed.env)
         if isinstance(env, Stop):
             return env
-        server_env = {**inherited_env(config.server), **env}
+        server_env = server_process_env(config.server, framework, env)
         launch = self._hold_framework(composed, server_env)
         if isinstance(launch, Stop):
             return launch
@@ -440,11 +448,23 @@ class _Round:
             server_env = {**server_env, framework_facts(framework).profiler.admin_key.env: key}
         return _Prepared(launch, server_env, client, eval_plan, key)
 
-    def _client(self) -> ClientTool | AgentxTool:
+    def _gpu_assignment(self, framework: Framework) -> str | None | Stop:
+        """The round's cards as a server that reads no ROCr mask is assigned them; ``None`` for any other server, or
+        a round that starts none."""
+        if framework_facts(framework).gpu_assignment_env is None:
+            return None
+        if self.config.lifecycle.mode is LifecycleMode.EXTERNAL:
+            return None
+        try:
+            return gpu_assignment(self.config.server.gpus)
+        except GpuAssignmentError as exc:
+            return Stop(FailedStep.GPUS_UNAVAILABLE, f"{framework.value} takes its cards by OS identity: {exc}")
+
+    def _client(self, framework: Framework) -> ClientTool | AgentxTool:
         root = staging.inferencex_root(self.tool_cache)
         if self.config.workload is WorkloadKind.AGENTX:
             return AgentxTool.staged(root)
-        return ClientTool(sys.executable, str(root))
+        return ClientTool(sys.executable, str(root), framework_facts(framework).load_api)
 
     def _hold_framework(self, launch: Launch, env: Mapping[str, str]) -> Launch | Stop:
         """``launch`` once the serving interpreter's install reaches the recipe's version (D6) and its parser accepts

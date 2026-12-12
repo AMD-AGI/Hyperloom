@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom_common.amd_smi import AmdSmiError, gpu_rows, gpus_in_rocm_order, metric_value, read_amd_smi_json
-from hyperloom_common.kfd import KFD_ROOT, OPENED_ONLY_VRAM_BYTES, KfdUnreadable, gpu_ids, resident_pids
+from hyperloom_common.kfd import KFD_ROOT, OPENED_ONLY_VRAM_BYTES, KfdUnreadable, gpu_ids, render_minors, resident_pids
 
 from inference_suite.contracts.report import FailedStep
 from inference_suite.runtime.watch import POLL_SEC, RoundGate, Stop
@@ -94,6 +94,33 @@ def _kfd_holders(row: Mapping[str, Any], pids: Sequence[int]) -> list[str]:
     """``pids``, which the kernel lists with memory on the GPU, named the way amd-smi's row for its card names them."""
     names = {info.get("pid"): info.get("name") for entry in row.get("process_list") or () if (info := _info(entry))}
     return [_named(pid, names.get(pid)) for pid in pids]
+
+
+#: The major number of every DRM character device on Linux.
+_DRM_MAJOR = 226
+
+
+class GpuAssignmentError(RuntimeError):
+    """The OS identity of a round's card cannot be read."""
+
+
+def gpu_assignment(gpus: Sequence[int], *, kfd: Path = _KFD_ROOT) -> str:
+    """``gpus`` (``ROCR_VISIBLE_DEVICES`` numbers), in order, as HRX's ``HAL_AMD_GPU_ASSIGNMENT`` names cards: the DRM
+    render node of each GPU's topology node, ``linux_device:226:<minor>``, comma-separated.
+
+    Raises:
+        GpuAssignmentError: The topology cannot be read, a GPU is not visible, or its node names no render node.
+    """
+    try:
+        minors = render_minors(kfd)
+    except KfdUnreadable as exc:
+        raise GpuAssignmentError(str(exc)) from exc
+    invisible = [gpu for gpu in gpus if gpu >= len(minors)]
+    if invisible:
+        raise GpuAssignmentError(
+            f"GPUs {', '.join(map(str, invisible))} are not visible (this view reads {len(minors)})"
+        )
+    return ",".join(f"linux_device:{_DRM_MAJOR}:{minors[gpu]}" for gpu in gpus)
 
 
 def _kfd_resident(gpus: Sequence[int], card_count: int, kfd: Path) -> dict[int, list[int]]:
@@ -189,4 +216,11 @@ def await_free_gpus(gpus: Sequence[int], gate: RoundGate) -> Stop | None:
     return None
 
 
-__all__ = ["RELEASE_STEP_SEC", "RELEASE_WAIT_SEC", "amd_smi_cards", "await_free_gpus"]
+__all__ = [
+    "RELEASE_STEP_SEC",
+    "RELEASE_WAIT_SEC",
+    "GpuAssignmentError",
+    "amd_smi_cards",
+    "await_free_gpus",
+    "gpu_assignment",
+]

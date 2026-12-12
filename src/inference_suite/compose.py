@@ -4,7 +4,7 @@
 """Compose a round's launch from its frozen base and the config's layers.
 
 The order is fixed: base, user removals, user additions, candidate removals, candidate additions, the golden layer (when
-the round applies it), the guard (the round's model path, address, GPU mask, the framework's own ready timeout and its crash-dump switch), the runner's layer
+the round applies it), the guard (the round's model path, address, GPU mask or HRX card assignment, the framework's own ready timeout and its crash-dump switch), the runner's layer
 (with the framework's metrics flag when the round scrapes ``/metrics``), then the profiler layer of a profile round. A
 layer's flag beats every earlier group of the same flag; a later alias of it wins only because the engine applies the
 last one. Neither the user nor the candidate may set what the guard or the runner owns, nor, under a golden layer, what
@@ -59,6 +59,7 @@ from inference_suite.contracts.report import FailedStep
 from inference_suite.frameworks import (
     Framework,
     FrameworkFacts,
+    HRX_GPU_SCHEME_MASK_ENVS,
     ModelFileError,
     ServerCommand,
     ServerFlags,
@@ -70,6 +71,10 @@ from inference_suite.golden import GOLDEN_OWNED_ENV_PREFIXES, golden_owned_setti
 #: server opens another card: under a HIP mask alone ROCr opens every GPU and keeps memory on each, which a test running
 #: beside the round on the other cards takes for a foreign holder of its own.
 GPU_MASK_ENV = ROCR_LEVEL_VARS[0]
+#: Every device mask a launch's processes read: the visible-devices masks, which the guard sets and clears
+#: (``pin_cards``), and HRX's, through which the guard assigns the cards of a server that reads no ROCr mask
+#: (``FrameworkFacts.gpu_assignment_env``). No layer may set any.
+_DEVICE_MASK_ENVS = (*GPU_MASK_ENV_NAMES, "HAL_AMD_GPU_ASSIGNMENT", *HRX_GPU_SCHEME_MASK_ENVS)
 #: What the guard sets a framework's ready timeout (``FrameworkFacts.ready_timeout_env``) to: the largest value an
 #: InferenceX recipe sets, and above Hyperloom's default boot limit (7200 s), so the round's ``boot_sec`` ends a slow
 #: start and names the step before the server gives up on its own. ``boot_sec`` leaves aiter builds out and the
@@ -95,6 +100,9 @@ class RoundFacts:
     eval: EvalInvocation | None = None
     #: The profile round's profiler layer, from ``inference_suite.profile.inject.profiler_layer``.
     profiler: LaunchDelta | None = None
+    #: The round's cards as the OS names them, in order, which the guard gives a server that reads no ROCr mask
+    #: (``inference_suite.runtime.gpus.gpu_assignment``); ``None`` when the round starts no such server.
+    gpu_assignment: str | None = None
 
 
 @dataclass(frozen=True)
@@ -144,7 +152,7 @@ def runner_owned(base: BaseLaunch) -> RunnerOwned:
     flag. A launch a round composed spells them, so a layer replayed from it leaves them out."""
     spec = framework_facts(Framework(base.framework))
     flags = {*base.runner_owned.args, *spec.round_flags()}
-    return RunnerOwned(args=tuple(sorted(flags)), env=tuple(sorted({*base.runner_owned.env, *GPU_MASK_ENV_NAMES})))
+    return RunnerOwned(args=tuple(sorted(flags)), env=tuple(sorted({*base.runner_owned.env, *_DEVICE_MASK_ENVS})))
 
 
 def _owned(base: BaseLaunch) -> _Touch:
@@ -299,24 +307,26 @@ def ready_timeout_sec(boot_budget_sec: float | None) -> int:
     return max(READY_TIMEOUT_SEC, math.ceil(boot_budget_sec) + READY_MARGIN_SEC)
 
 
-def _guard(
-    server: ServerConfig,
-    server_flags: ServerFlags,
-    model: str,
-    spec: FrameworkFacts,
-    boot_budget_sec: float | None,
-) -> tuple[tuple[str, ...], dict[str, EnvValue]]:
-    args = [server_flags.model, model, server_flags.host, server.host, server_flags.port, str(server.port)]
+def _guard_args(server: ServerConfig, server_flags: ServerFlags, model: str) -> tuple[str, ...]:
+    args = [server_flags.model, model, *server_flags.address(server.host, server.port)]
     if server_flags.served_model_name is not None:
         args += [server_flags.served_model_name, server.served_model_name]
+    return tuple(args)
+
+
+def _guard_env(
+    server: ServerConfig, spec: FrameworkFacts, boot_budget_sec: float | None, gpu_assignment: str | None
+) -> dict[str, EnvValue]:
     env: dict[str, EnvValue] = {}
     pin_cards(env, server.gpus)
+    if spec.gpu_assignment_env is not None and gpu_assignment is not None:
+        env[spec.gpu_assignment_env] = gpu_assignment
     if spec.ready_timeout_env is not None:
         env[spec.ready_timeout_env] = str(ready_timeout_sec(boot_budget_sec))
     if spec.crash_dump_env is not None:
         # A round's processes write no core dump (``runtime.process``): the wait would only hold the round's cards.
         env[spec.crash_dump_env] = "0"
-    return tuple(args), env
+    return env
 
 
 def _entrypoint_refusal(base: BaseLaunch, framework: Framework, command: ServerCommand) -> Refusal | None:
@@ -363,17 +373,13 @@ def compose(config: SuiteConfig, base: BaseLaunch, facts: RoundFacts) -> Launch 
         composer.add_args(base.golden_al.args, LayerSource.GOLDEN)
         composer.set_env(base.golden_al.env, LayerSource.GOLDEN)
     try:
-        guard_args, guard_env = _guard(
-            server,
-            server_flags,
-            spec.served_model(server.model_path),
-            spec,
-            config.deadlines.boot_budget_sec,
-        )
+        model = spec.served_model(server.model_path)
     except ModelFileError as error:
         return Refusal(FailedStep.CONFIG_INVALID, LayerSource.GUARD, str(error))
-    composer.add_args(guard_args, LayerSource.GUARD)
-    composer.set_env(guard_env, LayerSource.GUARD)
+    composer.add_args(_guard_args(server, server_flags, model), LayerSource.GUARD)
+    composer.set_env(
+        _guard_env(server, spec, config.deadlines.boot_budget_sec, facts.gpu_assignment), LayerSource.GUARD
+    )
     composer.apply_runner(server.runner, spec.metrics_flag if config.telemetry.kv else None)
     if facts.profiler is not None:
         composer.apply_delta(facts.profiler, LayerSource.PROFILE)

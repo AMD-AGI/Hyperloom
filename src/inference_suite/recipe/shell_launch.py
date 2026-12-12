@@ -23,7 +23,7 @@ from inference_suite.frameworks import ServerCommand, framework_facts, framework
 
 #: Flags the runner sets for every round, so a script's own values are taken out.
 _RUNNER_OWNED_FLAGS = frozenset(
-    {"--port", "--host", "--served-model-name", "--alias", "--result-dir", "--result-filename"}
+    {"--port", "--host", "--listen", "--served-model-name", "--alias", "--result-dir", "--result-filename"}
 )
 _RUNNER_OWNED_PREFIXES = ("--result-", "--served-model")
 _MODEL_FLAGS = frozenset({"--model", "--model-path", "-m"})
