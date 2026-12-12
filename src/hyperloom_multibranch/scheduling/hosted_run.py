@@ -14,7 +14,8 @@ the legacy entry validated, a multi-branch session needs ``multibranch.workload`
 ``--conc-sweep-parallel``, ``multibranch.agentx_duration_sec`` ``--agentx-duration-sec`` and
 ``multibranch.agentx_objective`` ``--agentx-objective`` (an ``agentx`` workload only), ``multibranch.xdit_model_name``
 ``--xdit-model-name`` (a ``scriptable`` workload only), ``multibranch.boot_budget_sec``
-``--boot-budget-sec``, ``options.source_changes`` ``false`` ``--no-source-changes``, what the spec declares the
+``--boot-budget-sec``, ``multibranch.pin_server_args`` ``--pin-server-args``, ``options.source_changes`` ``false``
+``--no-source-changes``, what the spec declares the
 cards run at (``multibranch.gpu_power_cap_w``, ``gpu_perf_level``, ``gpu_sclk_max_mhz``, ``node_power_management``,
 ``node_power_limit_w`` and ``compute_partition_mode``) the options of those names,
 ``multibranch.allow_shared_npm_node`` ``--allow-shared-npm-node`` when ``true``, the session's power
@@ -217,6 +218,7 @@ def run_argv(spec: CampaignSpec, max_hours: float, parallel_tests: int) -> list[
         "boot-budget-sec": _whole_seconds(section, "boot_budget_sec"),
         "conc-sweep-concs": _conc_sweep_concs(section.get("conc_sweep_concs")),
         "conc-sweep-parallel": section.get("conc_sweep_parallel"),
+        "pin-server-args": _pin_server_args(section.get("pin_server_args")),
     }
     agents = [f"--autonomous-agent={source}" for source in _agent_sources(section.get("autonomous_agents"))]
     switches = _switches(section)
@@ -305,6 +307,21 @@ def _conc_sweep_concs(concs: object) -> str | None:
     if not isinstance(concs, list) or not all(isinstance(c, int) and not isinstance(c, bool) and c > 0 for c in concs):
         raise HostedRefused("multibranch.conc_sweep_concs must be a list of positive whole concurrencies")
     return ",".join(map(str, concs))
+
+
+def _pin_server_args(names: object) -> str | None:
+    """``multibranch.pin_server_args``, a list of server flag names, as ``run``'s ``FLAG[,FLAG...]``; ``run`` checks
+    each name."""
+
+    if names is None:
+        return None
+    if not isinstance(names, list) or not names or not all(_flag_name(name) for name in names):
+        raise HostedRefused("multibranch.pin_server_args must be a list of server flag names")
+    return ",".join(names)
+
+
+def _flag_name(name: object) -> bool:
+    return isinstance(name, str) and bool(name.strip()) and "," not in name
 
 
 def _switches(section: Mapping[str, Any]) -> list[str]:

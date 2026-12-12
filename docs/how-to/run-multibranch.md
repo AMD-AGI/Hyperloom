@@ -383,8 +383,9 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   is refused before its server starts (`pinned_arg_changed`), and the specialists are told which flags are pinned. The session freezes the pins
   beside its base launch in `MB-toolbox/server_pins.json`, and a resumed session keeps them; every test's instruction
   sheet carries them to its runner, local or hosted, which freezes them in the test's own session. A concurrency sweep
-  level seeded with the source's own launch at its concurrency holds the pinned flags as the base launch has them. The
-  option is refused for a scriptable workload. A start is refused when two names are one option, a name
+  level seeded with the source's own launch at its concurrency holds the pinned flags as the base launch has them. A
+  `hosted run` campaign spec names them as a list, `multibranch.pin_server_args`. The option is refused for a
+  scriptable workload. A start is refused when two names are one option, a name
   abbreviates a flag the base sets, or the session itself serves every test with the flag: the launcher passes the
   context length on every round on vLLM and ATOM, an InferenceX test's SGLang launch adds `--context-length` and
   `--watchdog-timeout`, and every test's launch adds the engine seed. Such a flag can be pinned only at a value the

@@ -541,6 +541,30 @@ def test_a_conc_sweep_field_of_the_wrong_type_is_refused(given: dict[str, object
         run_argv(spec, 1.0, 8)
 
 
+def test_a_spec_that_pins_server_flags_holds_them_as_run_pin_server_args_does() -> None:
+    """``multibranch.pin_server_args`` is ``run --pin-server-args``; the names are read by ``run``'s own parser, so
+    the session holds the flags a command-line one does."""
+    spec = _spec("hosted", multibranch={"workload": "inferencex", "pin_server_args": ["max-num-seqs", "--block-size"]})
+
+    argv = run_argv(spec, 1.0, 8)
+
+    assert "--pin-server-args=max-num-seqs,--block-size" in argv
+    assert settings_from(build_parser().parse_args(argv), lambda tp: 1).pin_server_args == (
+        "max-num-seqs",
+        "block-size",
+    )
+    unpinned = run_argv(_spec("hosted"), 1.0, 8)
+    assert not [arg for arg in unpinned if arg.startswith("--pin-server-args")]
+
+
+@pytest.mark.parametrize("names", ["max-num-seqs", [], ["max-num-seqs", ""], ["max-num-seqs,block-size"], [7]])
+def test_a_pin_server_args_field_that_is_no_list_of_flag_names_is_refused(names: object) -> None:
+    spec = _spec("hosted", multibranch={"workload": "inferencex", "pin_server_args": names})
+
+    with pytest.raises(HostedRefused, match="multibranch.pin_server_args must be a list of server flag names"):
+        run_argv(spec, 1.0, 8)
+
+
 #: An AgentX run's workload section: its trace fixes the requests, so it names no sequence lengths.
 AGENTX_WORKLOAD = {"conc": 16, "precision": "fp8"}
 
