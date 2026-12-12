@@ -5,7 +5,7 @@
 carried in every sheet.
 
 A credential belongs in the host environment, never in a launch source, and an env a launch source declares is
-recorded as written. What is known exactly (:func:`~hyperloom.common.env_safety.is_declared_credential`) is kept out:
+recorded as written. What is known exactly (:func:`~hyperloom_common.credential_names.is_declared_credential`) is kept out:
 the credential a measured child is lent (:data:`~hyperloom_common.credential_names.LENT_CREDENTIAL_ENV_NAMES`) is
 frozen in the base's own env as its sha256, which the runner fills from its host's variable of the same name, and is
 refused in the client's or the golden layer's env, which nothing fills; Hyperloom's own credentials, a value :func:`~hyperloom.common.env_safety.redact_secret_values`
@@ -18,8 +18,8 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Mapping, Sequence
 
-from hyperloom.common.env_safety import BLOCKED_EXTERNAL_ENV_NAMES, credential_arg_indices, is_declared_credential
-from hyperloom_common.credential_names import LENT_CREDENTIAL_ENV_NAMES
+from hyperloom.common.env_safety import BLOCKED_EXTERNAL_ENV_NAMES, credential_arg_indices
+from hyperloom_common.credential_names import LENT_CREDENTIAL_ENV_NAMES, is_declared_credential
 from inference_suite.contracts import BaseLaunch, frozen_env
 
 #: Where the operator is told to keep a credential a launch source was refused for.

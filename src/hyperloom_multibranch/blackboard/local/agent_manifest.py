@@ -17,7 +17,7 @@ altogether.
 
 The names are a guess, which suits an agent's own keys and commands. The ``config``'s own :data:`SEEDED_ENV_FIELD` is
 not the agent's: the session seeds it with the env it serves, so an entry is masked only when
-:func:`~hyperloom.common.env_safety.is_declared_credential` says so, and a knob named like a credential keeps its value.
+:func:`~hyperloom_common.credential_names.is_declared_credential` says so, and a knob named like a credential keeps its value.
 """
 
 from __future__ import annotations
@@ -26,7 +26,8 @@ import re
 from collections.abc import Mapping
 from urllib.parse import urlsplit, urlunsplit
 
-from hyperloom.common.env_safety import is_declared_credential, redact_secret_env_values, redact_secret_values
+from hyperloom.common.env_safety import redact_secret_env_values, redact_secret_values
+from hyperloom_common.credential_names import is_declared_credential
 
 CREDENTIAL_WORDS = frozenset({"key", "apikey", "token", "secret", "password", "passwd", "credential"})
 #: The mask :mod:`~hyperloom.common.env_safety` writes, so a value it masked and one masked here read alike.

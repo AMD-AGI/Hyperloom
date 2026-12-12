@@ -11,8 +11,8 @@ import shlex
 from collections.abc import Mapping
 from typing import Any
 
-from hyperloom.common.env_safety import is_declared_credential, redact_secret_values, valid_env_key
-from hyperloom_common.credential_names import CONTROL_PLANE_CREDENTIAL_ENV_NAMES
+from hyperloom.common.env_safety import redact_secret_values, valid_env_key
+from hyperloom_common.credential_names import CONTROL_PLANE_CREDENTIAL_ENV_NAMES, is_declared_credential
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from inference_suite.argv import reserialize_json_blobs
 
@@ -135,7 +135,7 @@ def sanitize_publish_env_mapping(
     envs: Mapping[str, object] | None,
 ) -> dict[str, str]:
     """Return only reviewed, secret-free, host-independent replay envs. The recipe declared them, so a credential is
-    what :func:`~hyperloom.common.env_safety.is_declared_credential` knows, not a guess at the name."""
+    what :func:`~hyperloom_common.credential_names.is_declared_credential` knows, not a guess at the name."""
     safe: dict[str, str] = {}
     for raw_name, raw_value in (envs or {}).items():
         name = str(raw_name or "").strip()

@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import re
 
+from hyperloom_common.secret_values import redact_secret_values
+
 __all__ = [
     "CONTROL_PLANE_CREDENTIAL_ENV_NAMES",
     "KNOWN_CREDENTIAL_ENV_NAMES",
@@ -14,6 +16,7 @@ __all__ = [
     "env_name_spelled_by",
     "is_credential_env_name",
     "is_credential_flag",
+    "is_declared_credential",
 ]
 
 #: Hyperloom's own credentials, named whole because some carry no marker (``HYPERLOOM_SANDBOX_KEY_DEV``).
@@ -127,3 +130,9 @@ def is_credential_env_name(name: object) -> bool:
 def is_credential_flag(flag: str) -> bool:
     """Whether the command-line option ``flag`` (``--api-key``, ``--hf-token=...``) is named like a credential."""
     return is_credential_env_name(flag.partition("=")[0])
+
+
+def is_declared_credential(name: str, value: str) -> bool:
+    """Whether a ``NAME=VALUE`` a session declares (a launch source, a recipe, an operator pin) is a credential: a name
+    of :data:`KNOWN_CREDENTIAL_ENV_NAMES`, or a value that is recognisably a secret. No other name is guessed at."""
+    return name in KNOWN_CREDENTIAL_ENV_NAMES or redact_secret_values(value) != value
