@@ -7,11 +7,17 @@ from __future__ import annotations
 
 import re
 
+from hyperloom_common.secret_values import redact_secret_values
+
 __all__ = [
     "CONTROL_PLANE_CREDENTIAL_ENV_NAMES",
+    "CREDENTIAL_PLACE",
+    "KNOWN_CREDENTIAL_ENV_NAMES",
+    "LENT_CREDENTIAL_ENV_NAMES",
     "env_name_spelled_by",
     "is_credential_env_name",
     "is_credential_flag",
+    "is_declared_credential",
 ]
 
 #: Hyperloom's own credentials, named whole because some carry no marker (``HYPERLOOM_SANDBOX_KEY_DEV``).
@@ -45,6 +51,22 @@ CONTROL_PLANE_CREDENTIAL_ENV_NAMES: frozenset[str] = frozenset(
         # Legacy: nothing reads it, but it is scrubbed if present.
         "SAFE_API_KEY",
     }
+)
+
+#: The one credential a measured child is lent: a gated model's download needs it. A launch env of one of these names
+#: is recorded as its sha256 and filled from the runner host, so the names frozen are exactly the names a runner holds.
+LENT_CREDENTIAL_ENV_NAMES: frozenset[str] = frozenset({"HF_TOKEN"})
+
+#: The names known to hold a credential. An env a session declares is a credential under one of these or by its value;
+#: :func:`is_credential_env_name` guesses, and is for names nothing declared.
+KNOWN_CREDENTIAL_ENV_NAMES: frozenset[str] = CONTROL_PLANE_CREDENTIAL_ENV_NAMES | LENT_CREDENTIAL_ENV_NAMES
+
+#: Where the operator is told to keep a credential a declared env was refused for. Only a Hyperloom session loads a
+#: workspace ``.env``; the standalone ``inference-suite`` command reads the shell alone.
+CREDENTIAL_PLACE = (
+    "keep a credential in the shell, or in the workspace .env where a Hyperloom session loads one, never in a launch "
+    f"source; a measured server is lent {', '.join(sorted(LENT_CREDENTIAL_ENV_NAMES))} alone, from its runner host's "
+    "environment"
 )
 
 _MARKERS: tuple[str, ...] = (
@@ -117,3 +139,9 @@ def is_credential_env_name(name: object) -> bool:
 def is_credential_flag(flag: str) -> bool:
     """Whether the command-line option ``flag`` (``--api-key``, ``--hf-token=...``) is named like a credential."""
     return is_credential_env_name(flag.partition("=")[0])
+
+
+def is_declared_credential(name: str, value: str) -> bool:
+    """Whether a ``NAME=VALUE`` a session declares (a launch source, a recipe, an operator pin) is a credential: a name
+    of :data:`KNOWN_CREDENTIAL_ENV_NAMES`, or a value that is recognisably a secret. No other name is guessed at."""
+    return name in KNOWN_CREDENTIAL_ENV_NAMES or redact_secret_values(value) != value

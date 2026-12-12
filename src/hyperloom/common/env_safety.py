@@ -14,9 +14,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, MutableMapping, Sequence
 from hyperloom_common.child_env import OPERATOR_EXTRA_ENV_VAR
-from hyperloom_common.credential_names import CONTROL_PLANE_CREDENTIAL_ENV_NAMES, is_credential_env_name
+from hyperloom_common.credential_names import (
+    CONTROL_PLANE_CREDENTIAL_ENV_NAMES,
+    is_credential_env_name,
+)
 from hyperloom_common.env import env_bool
 from hyperloom_common.proxy_names import PROXY_ENV_NAMES
+from hyperloom_common.secret_values import redact_secret_values
 from hyperloom_common.git_safety import trusted_admin_dir
 from hyperloom_common.fs_utils import rewrite_lines_nofollow
 
@@ -74,57 +78,6 @@ BLOCKED_UNTRUSTED_ENV_NAMES: frozenset[str] = frozenset(
         "PYTHONUSERBASE",
         "SHELLOPTS",
     }
-)
-
-_SECRET_REDACTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (
-        re.compile(
-            r"(?i)\b(authorization\s*:\s*)"
-            r"(?:(?P<authorization_scheme>[A-Za-z][A-Za-z0-9._~+/-]*[ \t]+)"
-            r"(?=[^\s,;'\"\\]+))?"
-            r"[^\s,;'\"\\]+"
-        ),
-        r"\1\g<authorization_scheme>[REDACTED]",
-    ),
-    (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{8,}"), r"\1[REDACTED]"),
-    (re.compile(r"\b((?:ak|sk|pk)-(?:lf-)?)[A-Za-z0-9\-_]{6,}"), r"\1[REDACTED]"),
-    (re.compile(r"\b(gh[pousr]_)[A-Za-z0-9_]{3,}"), r"\1[REDACTED]"),
-    (re.compile(r"\b(github_pat_)[A-Za-z0-9_]{10,}"), r"\1[REDACTED]"),
-    # AWS access-key id and compact JWT.
-    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED]"),
-    (re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b"), "[REDACTED]"),
-    (
-        re.compile(r"(?i)(ocp-apim-subscription-key\s*:\s*)[^\s,;'\"\\]+"),
-        r"\1[REDACTED]",
-    ),
-    (
-        re.compile(r"(?i)(?<![A-Z0-9_./-])(authorization\s*=\s*)[^\s,;'\"\\]+"),
-        r"\1[REDACTED]",
-    ),
-    (
-        re.compile(
-            r"(?i)\b([A-Z0-9_]*CUSTOM_HEADERS\s*[=:]\s*)"
-            r"(\\?[\"'])?"
-            r"(?:[A-Z0-9_-]+:[ \t]*[^\r\n,;'\"\\]+"
-            r"(?:,[ \t]*[A-Z0-9_-]+:[ \t]*[^\r\n,;'\"\\]+)*|"
-            r"[^\s,;'\"\\]+)"
-        ),
-        r"\1\2[REDACTED]",
-    ),
-    # Shell commands quote the value (``PASSWORD="x"``), and a command that has been through ``json.dumps`` carries an
-    # escaped quote (``PASSWORD=\"x\"``).
-    (
-        re.compile(
-            r"(?i)(?<![A-Z0-9_./-])("
-            r"(?:[A-Z0-9_]*(?:API_?KEY|SECRET|PASSWORD|CREDENTIAL|HEADERS)[A-Z0-9_]*|"
-            r"AUTH(?:_[A-Z0-9_]+)?|"
-            r"[A-Z0-9_]+_AUTH(?:ORIZATION)?(?:_[A-Z0-9_]+)?|"
-            r"(?:[A-Z0-9_]+_)?TOKEN(?:_\d+)?)"
-            r"\s*[=:]\s*)"
-            r"(\\?[\"'])?(?:\\(?![\"'])|[^\s,;'\"\\])+"
-        ),
-        r"\1\2[REDACTED]",
-    ),
 )
 
 # Where this account's runtime dir and kernel-agent env file are: read from a private .env and the kernel-agent env
@@ -649,14 +602,6 @@ def operator_extra_env(raw: str | None = None) -> dict[str, str]:
         log.warning("ignoring non-object %s; the operator's pins are not in effect", OPERATOR_EXTRA_ENV_VAR)
         return {}
     return {str(key).strip(): str(value) for key, value in parsed.items() if str(key).strip()}
-
-
-def redact_secret_values(text: str) -> str:
-    """Mask recognizable credential values before diagnostic text is persisted."""
-    out = str(text or "")
-    for pattern, replacement in _SECRET_REDACTION_PATTERNS:
-        out = pattern.sub(replacement, out)
-    return out
 
 
 def redact_file_in_place(path: os.PathLike[str] | str, *, mode: int = 0o600) -> None:

@@ -487,14 +487,24 @@ def test_a_change_acceptance_refuses_is_a_discarded_round(tmp_path: Path) -> Non
     assert ending.verdict.enabled and "delta_not_applicable" in made.bench.tasks[1]
 
 
-def test_a_passing_launch_no_record_can_hold_is_not_handed_over(tmp_path: Path) -> None:
-    path_prefix = Deliverable(config=ConfigDelta(envs={"PYTHONPATH": "/session/attempt"}))
-    made = rig(tmp_path, [dies(), serves()], [path_prefix])
+@pytest.mark.parametrize(
+    ("name", "value", "why"),
+    [
+        ("PYTHONPATH", "/session/attempt", "sets env PYTHONPATH"),
+        ("OPENAI_API_KEY", "opaque", "a credential in env OPENAI_API_KEY"),
+        ("SERVER_NOTE", "ghp_" + "q" * 36, "a credential in env SERVER_NOTE"),
+    ],
+)
+def test_a_passing_launch_no_record_can_hold_is_not_handed_over(
+    tmp_path: Path, name: str, value: str, why: str
+) -> None:
+    made = rig(tmp_path, [dies(), serves()], [Deliverable(config=ConfigDelta(envs={name: value}))])
 
     ending = _ended(made)
 
     assert (ending.verdict.enabled, ending.verdict.stop_reason) == (False, StopReason.NOT_HANDED_OVER)
-    assert "PYTHONPATH" in ending.verdict.detail and ending.base is None and made.bench.landed == []
+    assert why in ending.verdict.detail and value not in ending.verdict.detail
+    assert ending.base is None and made.bench.landed == []
 
 
 def test_the_gate_keeps_a_round_only_when_the_boot_passes_or_stops_deeper(tmp_path: Path) -> None:

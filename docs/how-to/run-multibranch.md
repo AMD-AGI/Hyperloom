@@ -317,7 +317,8 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   - `--benchmark-scripts-dir DIR` (required): the directory holding the script, `custom_<gpu-type>.sh`, else its only
     `.sh`. Refused at start: a directory holding neither.
   - `--extra-env NAME=VALUE` (repeatable): a variable every test gives the script, kept as given. Refused at start: a
-    name the round, the measurement or these options set, one that reads as an acceptance threshold or a credential,
+    name the round, the measurement or these options set, one that reads as an acceptance threshold, a credential
+    (`HF_TOKEN`, one of Hyperloom's own, or a value that is recognisably a token; keep those in the shell or `.env`),
     and a path inside the checkout the snapshot does not hold, or one no confined test can read.
 - **GPU type and card:** `--gpu-type` is the label the session files its results under (recipes and the Recipe KB),
   in any case; any name is accepted. Not given, it is the label of this machine's cards (`mi355x` for an AMD Instinct

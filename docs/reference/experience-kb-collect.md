@@ -172,7 +172,11 @@ A mapping cannot turn these off:
   Hyperloom record uses: a name containing `SECRET`, `PASSWORD`, `PASSWD`,
   `CREDENTIAL`, `API_KEY`, `ACCESS_KEY`, `PRIVATE_KEY`, `AUTH`, `HEADERS` or
   `SIGNATURE`, ending in a `KEY` segment, or with a word ending in `TOKEN`, so
-  `max_tokens` and `PER_TOKEN` knobs are not credentials). The prose fields, `rationale.reasoning`, `rationale.alternatives`,
+  `max_tokens` and `PER_TOKEN` knobs are not credentials). In a field that carries a JSON
+  document, as `change.content` does a configuration delta, a key of its
+  `extra_envs` is an env name the producer declared, so there only `HF_TOKEN`
+  and Hyperloom's own credentials count and a knob such as `FOO_TOKEN_LAYOUT`
+  is collected; its value is screened like any other. The prose fields, `rationale.reasoning`, `rationale.alternatives`,
   every `reflection` field, `notes`, `raw_logs`, and the change field with the
   `summary` role, get only the token formats, so prose and raw logs are not
   mistaken for an assignment. A file field the mapping lists in `code_fields` is screened the

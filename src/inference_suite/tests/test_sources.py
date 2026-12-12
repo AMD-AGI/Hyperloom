@@ -652,6 +652,19 @@ def test_resolve_exits_2_naming_a_source_that_breaks_its_format(tmp_path: Path, 
     assert not (tmp_path / "base_launch.json").exists()
 
 
+@pytest.mark.parametrize(("name", "value"), [("OPENAI_API_KEY", "opaque"), ("SERVER_NOTE", "ghp_" + "q" * 36)])
+def test_resolve_exits_2_naming_a_credential_a_shell_user_file_exports_never_its_value(
+    tmp_path: Path, capsys, name, value
+) -> None:
+    script = tmp_path / "launch.sh"
+    script.write_text(f"export {name}={value}\npython3 -m sglang.launch_server --tp 4\n", encoding="utf-8")
+
+    assert cli.main(_resolve_argv(tmp_path, "--user-file", str(script))) == cli.EXIT_REFUSED
+    error = capsys.readouterr().err
+    assert f"launch.sh exports {name}, a credential; keep a credential in the shell" in error and value not in error
+    assert not (tmp_path / "base_launch.json").exists()
+
+
 def _clone_fails(into: Path, commit: str):
     raise SourceFetchError("git clone exited 128: fatal: unable to access: Could not resolve host: github.com")
 

@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 
 """A server session's base launch is resolved from the operator's launch file, else a recipe source, else the default
-table, with its credentials frozen as sha256s; what cannot be the base is refused with the reason."""
+table, with its env recorded as written and HF_TOKEN frozen as a sha256; what cannot be the base is refused with the
+reason."""
 
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ from hyperloom.launch import resolve
 from hyperloom.launch.resolve import BaseLaunchUnresolved, SessionLaunch, resolve_server_base
 from hyperloom.launch.tests.recorded_sources import record_fetches, snapshot
 from hyperloom_common.gpu_card import SESSION_CARD_ENV, GpuCard
-from inference_suite.contracts import Redacted, SourceKind, Workload
+from inference_suite.contracts import Redacted, SourceKind, Workload, held_env
 from inference_suite.recipe.resolve import UnreadSource
 
 _DSR1 = "deepseek-ai/DeepSeek-R1-0528"
@@ -147,10 +148,10 @@ def test_sglang_hybrid_override_does_not_change_an_explicit_frozen_default(tmp_p
     assert reused.digest() == original.digest()
 
 
-def test_the_operator_file_is_the_base_and_its_credentials_are_frozen_as_sha256s(tmp_path, fetched):
+def test_the_operator_file_is_the_base_with_its_env_as_written_and_hf_token_filled_from_the_host(tmp_path, fetched):
     script = tmp_path / "launch.sh"
     script.write_text(
-        "export SGLANG_USE_AITER=1\nexport HF_TOKEN=hunter2\nexport DEEPEP_COMBINE_TOKEN_BALANCED=1\n"
+        "export SGLANG_USE_AITER=1\nexport HF_TOKEN=hunter2\nexport FOO_TOKEN_LAYOUT=1\n"
         "python3 -m sglang.launch_server --model-path /models/r1 --tp 4 --mem-fraction-static 0.7 --port 30000"
         " --prefill-delayer-token-usage-low-watermark 0.7\n"
     )
@@ -170,8 +171,11 @@ def test_the_operator_file_is_the_base_and_its_credentials_are_frozen_as_sha256s
     assert isinstance(base.env["HF_TOKEN"], Redacted)
     assert "hunter2" not in json.dumps(base.to_document())
     assert base.model.path == _DSR1
-    assert base.env["SGLANG_USE_AITER"] == "1"
-    assert base.env["DEEPEP_COMBINE_TOKEN_BALANCED"] == "1"
+    assert held_env(base.env, {"HF_TOKEN": "hunter2"}) == {
+        "SGLANG_USE_AITER": "1",
+        "HF_TOKEN": "hunter2",
+        "FOO_TOKEN_LAYOUT": "1",
+    }
 
 
 @pytest.mark.parametrize(
@@ -188,27 +192,23 @@ def test_an_operator_file_setting_what_no_launch_may_take_from_a_source_is_refus
     assert f"env {name}" in reason and "SGLANG_USE_AITER" not in reason
 
 
-_PROBE_ENV = (
-    "AWS_ACCESS_KEY_ID",
-    "LLM_GATEWAY_KEY",
-    "HYPERLOOM_SANDBOX_KEY_MEASUREMENT",
-    "DB_PASSWD",
-    "SSH_PRIVATE_KEY",
-    "GPG_PASSPHRASE",
-    "HF_AUTH",
-    "MODELSCOPE_ACCESS_KEY",
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("OPENAI_API_KEY", "opaque"),
+        ("HUGGING_FACE_HUB_TOKEN", "hf_" + "q" * 34),
+    ],
 )
+def test_a_frozen_base_holding_a_credential_is_refused_naming_it_and_where_to_keep_it(tmp_path, fetched, name, value):
+    launch = _launch()
+    held = dataclasses.replace(resolve_server_base(launch), env={name: value})
+    frozen = tmp_path / "base_launch.json"
+    frozen.write_text(json.dumps(held.to_document()))
 
+    reason = _unresolved(dataclasses.replace(launch, reference=str(frozen)))
 
-def test_every_credential_named_env_of_the_operator_file_is_frozen_as_its_sha256(tmp_path, fetched):
-    script = tmp_path / "launch.sh"
-    exports = "".join(f"export {name}=leaked{index}\n" for index, name in enumerate(_PROBE_ENV))
-    script.write_text(exports + "python3 -m sglang.launch_server --model-path /models/r1 --tp 4\n")
-
-    base = resolve_server_base(_launch(tp=4, reference=str(script)))
-
-    assert all(isinstance(base.env[name], Redacted) for name in _PROBE_ENV)
-    assert "leaked" not in json.dumps(base.to_document())
+    assert f"credential in env {name}" in reason and "the workspace .env" in reason
+    assert value not in reason
 
 
 @pytest.mark.parametrize(
