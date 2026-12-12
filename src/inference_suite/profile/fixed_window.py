@@ -23,6 +23,8 @@ from inference_suite.profile.inject import (
     START_PROFILE_PATH,
     STOP_PROFILE_PATH,
     WindowCapture,
+    boottime_ns,
+    is_wrapper_profiler,
     server_request,
     start_body,
     start_refusal,
@@ -41,18 +43,23 @@ class FixedWindow:
         self._base_url = base_url.rstrip("/")
         self._clock = clock
         self._key = key
+        self._wrapper_profiler = is_wrapper_profiler(framework)
         self._opened: float | None = None
         self._closed: float | None = None
+        self._opened_boottime_ns: int | None = None
+        self._closed_boottime_ns: int | None = None
         self._error: str | None = None
 
     def open(self) -> Stop | None:
         """Open the window; returns why the round has to end, if the server refused to open it."""
-        try:
-            server_request(self._base_url + START_PROFILE_PATH, self._body, self._key)
-        except SERVER_REQUEST_ERRORS as exc:
-            self._error = f"{START_PROFILE_PATH}: {exc}"
-            return start_refusal(self._error)
+        if not self._wrapper_profiler:
+            try:
+                server_request(self._base_url + START_PROFILE_PATH, self._body, self._key)
+            except SERVER_REQUEST_ERRORS as exc:
+                self._error = f"{START_PROFILE_PATH}: {exc}"
+                return start_refusal(self._error)
         self._opened = time.time()
+        self._opened_boottime_ns = boottime_ns()
         self._clock.mark(Phase.PROFILE_OPEN)
         return None
 
@@ -60,7 +67,10 @@ class FixedWindow:
         if self._opened is None or self._closed is not None:
             return
         self._closed = time.time()
+        self._closed_boottime_ns = boottime_ns()
         self._clock.mark(Phase.PROFILE_CLOSE)
+        if self._wrapper_profiler:
+            return
         try:
             server_request(self._base_url + STOP_PROFILE_PATH, {}, self._key)
         except SERVER_REQUEST_ERRORS:  # see the module docstring: the trace dirs, not this answer, are the verdict
@@ -68,7 +78,14 @@ class FixedWindow:
 
     def finish(self, layout: RunLayout) -> WindowCapture:
         """Write ``profile/capture.json`` and return what it holds."""
-        capture = WindowCapture(None, self._closed, self._error)
+        capture = WindowCapture(
+            None,
+            self._closed,
+            self._error,
+            window_open_unix=self._opened,
+            window_open_boottime_ns=self._opened_boottime_ns,
+            window_close_boottime_ns=self._closed_boottime_ns,
+        )
         capture.write(layout)
         return capture
 

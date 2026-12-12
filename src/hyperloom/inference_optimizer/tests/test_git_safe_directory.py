@@ -10,7 +10,10 @@ import subprocess
 import pytest
 
 from hyperloom_common import git_safety
-from hyperloom.rounds import git
+
+
+def _git(args):
+    return subprocess.run(["git", *git_safety.safe_directory_args(args)], capture_output=True, text=True)
 
 
 def _init_repo(path):
@@ -46,14 +49,14 @@ def foreign_repo(tmp_path, monkeypatch):
 
 
 def test_dubious_ownership_repo_is_still_readable(foreign_repo):
-    ok, out, err = git.run_git(["-C", str(foreign_repo), "rev-parse", "--short", "HEAD"])
+    cp = _git(["-C", str(foreign_repo), "rev-parse", "--short", "HEAD"])
 
-    assert ok, err
-    assert out.strip()
+    assert cp.returncode == 0, cp.stderr
+    assert cp.stdout.strip()
 
 
 def test_dubious_ownership_repo_is_still_writable(foreign_repo):
-    cp = git.run_git_cp(
+    cp = _git(
         [
             "-c",
             "user.email=f@h.local",
@@ -68,7 +71,7 @@ def test_dubious_ownership_repo_is_still_writable(foreign_repo):
         ]
     )
 
-    assert cp is not None and cp.returncode == 0, cp and cp.stderr
+    assert cp.returncode == 0, cp.stderr
 
 
 def test_a_subdirectory_target_marks_the_repository_root(foreign_repo):
@@ -76,9 +79,9 @@ def test_a_subdirectory_target_marks_the_repository_root(foreign_repo):
     sub = foreign_repo / "pkg" / "inner"
     sub.mkdir(parents=True)
 
-    ok, _out, err = git.run_git(["-C", str(sub), "rev-parse", "--short", "HEAD"])
+    cp = _git(["-C", str(sub), "rev-parse", "--short", "HEAD"])
 
-    assert ok, err
+    assert cp.returncode == 0, cp.stderr
 
 
 def test_linked_worktree_git_file_is_recognised(foreign_repo, tmp_path):
@@ -91,9 +94,9 @@ def test_linked_worktree_git_file_is_recognised(foreign_repo, tmp_path):
     )
     assert (linked / ".git").is_file()
 
-    ok, _out, err = git.run_git(["-C", str(linked), "rev-parse", "--short", "HEAD"])
+    cp = _git(["-C", str(linked), "rev-parse", "--short", "HEAD"])
 
-    assert ok, err
+    assert cp.returncode == 0, cp.stderr
 
 
 def test_a_path_outside_any_repo_is_left_alone(tmp_path, monkeypatch):

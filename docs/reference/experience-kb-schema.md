@@ -153,8 +153,8 @@ syncs each by its `schema_ref` (see [Schemas](experience-kb.md#schemas)).
 
 ### Packaged declaration: `inference-recipe-v1`
 
-The `hyperloom-sbd-v6` mapping writes Hyperloom's declaration, which is the
-service's default read schema:
+A multi-branch session's `multibranch-notebook-v1` mapping writes Hyperloom's
+declaration, which is the service's default read schema:
 
 | Category | Fields |
 |---|---|

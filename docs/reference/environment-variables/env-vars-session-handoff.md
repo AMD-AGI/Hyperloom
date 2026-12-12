@@ -1,18 +1,17 @@
 ---
 myst:
     html_meta:
-        "description": "Session and observability hand-off variables for Hyperloom: Claw session and user IDs, and gateway attribution for per-call spend reconciliation."
+        "description": "Session and observability hand-off variables for Hyperloom: the Claw session ID, and gateway attribution for per-call spend reconciliation."
         "keywords": "Hyperloom, environment variables, session, HYPERLOOM_LLM_ATTRIBUTION, CLAW_SESSION_ID, observability, LiteLLM"
 ---
 # Hyperloom session and observability
 
-These are read by `src/hyperloom/inference_optimizer/session/manifest.py` and the `src/hyperloom/inference_optimizer/breakdown/collectors/`
-package to populate `session_breakdown.json` for downstream consumers.
+These variables tie a session's records to the hosted platform and to the LLM
+gateway's account of its spend, and trace the Session Breakdown recorder.
 
 | Variable          | Description                                                                                |
 |-------------------|--------------------------------------------------------------------------------------------|
 | `CLAW_SESSION_ID` | Hosted SaFE / Claw session id, written to `session.claw_session_id` in `session_breakdown.json`. A multi-branch session also records it at start as the top-level `claw_session_id` of `MB-manifest.json` (`null` when unset); the id follows the leg that runs: each `run --resume` or `final-only` given an id records it there and in the breakdown, and a leg given none keeps the recorded one. Set by the Primus-Claw sandbox; unset for local runs. |
-| `SANDBOX_USER_ID` | Hosted SaFE / Claw user id, written to `session.sandbox_user_id`. Set by Primus-Claw; unset for local runs.                                            |
 | `HYPERLOOM_LLM_ATTRIBUTION` | Names the gateway whose attribution headers every LLM call should carry (default unset, emitting none). See details below. |
 | `HYPERLOOM_BREAKDOWN_TRACE` | Debugging aid (default off): truthy logs every Session Breakdown recorder write, with its call site, at the `TRACE` level. |
 

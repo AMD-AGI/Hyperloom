@@ -25,7 +25,6 @@ import pytest
 
 from hyperloom_common.io import append_jsonl, atomic_write_json
 from hyperloom.common.owner_scope import local_owner_scope
-from hyperloom.inference_optimizer.breakdown.session_facts import workload_signature
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.contracts.recipe import LaunchConfig, Recipe
 from hyperloom.measure.compile import LocalBlobStore
@@ -40,6 +39,7 @@ from hyperloom_multibranch.contracts.blackboard.vocab import MergeOutcome, Usage
 from hyperloom_multibranch.contracts.repo import RebasedPatch, ReplacedPatch, ResolvedPatch
 from hyperloom_multibranch.contracts.toolbox import QueueState
 from hyperloom_multibranch.blackboard import LocalBlackboard
+from hyperloom_multibranch.blackboard.knowledge.breakdown import workload_signature
 from hyperloom_multibranch.blackboard.knowledge.recipe_writeback import FinalRecipe
 from hyperloom.launch.session_base import freeze_base
 from hyperloom_multibranch.blackboard.knowledge.tests.fakes import FakeRecipeStore

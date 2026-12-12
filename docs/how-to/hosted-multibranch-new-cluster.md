@@ -180,6 +180,15 @@ trusted, and `reasons` says why when it is not. A run measured on the app contai
 (`placement.measurement: local`) also checks that this container can sample before the session starts, as `run`
 does, and ends for good (exit code 1) where it cannot.
 
+### Launch configuration only
+
+`"options": {"source_changes": false}` in the campaign spec is `run --no-source-changes`: the session hands on a
+recipe that holds only server arguments and environment variables; see
+[Launch configuration only](run-multibranch.md#launch-configuration-only). A restart of the run keeps it, as it keeps
+the session's other settings. A spec that sets it together with `multibranch.autonomous_agents`, a
+`multibranch.dev_leases` above 0 or `multibranch.workload: scriptable` ends the run for good (exit code 2), as `run`
+refuses the option beside `--autonomous-agent` and `--dev-leases` and for a scriptable workload.
+
 ### Starting the runner from the cache
 
 Start the runner with the step that `hyperloom.measure.runner.bootstrap.runner_template_step(...)` returns. It needs
@@ -285,9 +294,9 @@ run in the app container, so the run needs no measurement or `dev` template, no 
   holder's namespaces, which bubblewrap cannot do under the `unshare --user` tier (an app that is not root on a node
   whose root mount is unbindable): there the run is refused at start even though the specialists are confined
   (`a launch cannot join another sandbox's namespaces here: ...`); measure such a deployment in the grant's sandboxes.
-- Without a visible-device mask, the cards are as many as `rocm-smi` shows, and a container that holds fewer render
-  nodes (`/dev/dri/renderD*`) than that is refused, naming both counts: set `ROCR_VISIBLE_DEVICES` to the cards it was
-  given.
+- Without a visible-device mask, the cards are the GPUs the kernel lists to this container (the nodes of
+  `/sys/class/kfd/kfd/topology` it can read), numbered from 0 as the ROCm runtime numbers them: a container given some
+  of a node's cards uses those alone.
 - The session's card is read on this container (`amd-smi`, else `rocm-smi`, else torch), not from
   `HYPERLOOM_RUNNER_GPU_CARD`: the cards it uses must be one kind, or the run does not start.
 

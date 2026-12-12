@@ -14,6 +14,7 @@ import pytest
 
 from hyperloom.common import kfd_topology
 from hyperloom.common.kfd_topology import GpuVram, KfdUnreadable
+from hyperloom.sandbox.tests.kernel_tree import KernelTree
 
 _TOTAL_MIB = 288 * 1024.0
 
@@ -55,6 +56,30 @@ def test_occupancy_fails_when_unreadable(preflight: ModuleType, monkeypatch: pyt
     """An unknown GPU state is a failure, not a pass."""
     monkeypatch.setattr(kfd_topology, "card_vram", read)
     assert preflight._check_gpu_occupancy() is False
+
+
+def test_occupancy_reads_the_cards_of_a_container_from_the_kernel(
+    preflight: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A container given 4 of 8 GPUs, with no GPU tool on PATH: a line per card it is given, busy where the kernel lists
+    a process holding one, though that card's used VRAM reads as an idle card's."""
+    machine = KernelTree(tmp_path)
+    machine.show_only(4, 5, 6, 7)
+    machine.refuse_denied(monkeypatch)
+    monkeypatch.setattr(kfd_topology, "KFD_PATH", machine.kfd)
+    monkeypatch.setattr(kfd_topology, "DRM_PATH", machine.drm)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    machine.holds(101, 5, vram=8 << 30)
+
+    assert preflight._check_gpu_occupancy() is False
+    lines = capsys.readouterr().out.splitlines()
+    assert [line.split("=")[0] for line in lines] == [
+        "gpu0_vram_used",
+        "gpu1_vram_used",
+        "gpu2_vram_used",
+        "gpu3_vram_used",
+    ]
+    assert [line.rsplit(" ", 1)[1] for line in lines] == ["idle", "BUSY", "idle", "idle"]
 
 
 def test_main_propagates_busy_gpu_to_exit_code(

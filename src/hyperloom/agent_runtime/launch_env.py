@@ -77,6 +77,8 @@ log = logging.getLogger(__name__)
 
 _AITER_JIT_ENV = "INFERENCE_OPTIMIZER_AITER_JIT_DIR"
 _MCP_FLAG = "--mcp-config"
+#: The file name of a specialist's MCP configuration, where it is written and where it is staged.
+SPECIALIST_MCP_CONFIG_FILENAME = "specialist_mcp.json"
 _CACHE_DIR = ".cache"
 _AITER_JIT_DIR = "aiter_jit"
 
@@ -811,7 +813,7 @@ def stage_mcp_config(isolation: AgentIsolation, workspace: Path, cmd: list[str])
     at = cmd.index(_MCP_FLAG) + 1
     try:
         text = read_bytes_nofollow(cmd[at]).decode("utf-8")
-        cmd[at] = str(write_text_nofollow(workspace, ("specialist_mcp.json",), text, mode=0o600))
+        cmd[at] = str(write_text_nofollow(workspace, (SPECIALIST_MCP_CONFIG_FILENAME,), text, mode=0o600))
     except (OSError, UnicodeDecodeError) as exc:
         raise SpecialistAgentUnavailableError(
             f"cannot stage the MCP config {cmd[at]} for the specialist: {exc}"

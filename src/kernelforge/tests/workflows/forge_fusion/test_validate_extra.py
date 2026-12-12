@@ -232,6 +232,7 @@ class _FakeServer:
 
 def _patch_smoke_common(monkeypatch, tmp_path):
     monkeypatch.setattr(serving_smoke_mod, "_runtime_dir", lambda kind: tmp_path)
+    monkeypatch.setattr(serving_smoke_mod, "gpu_is_free_enough", lambda env: (True, ""))
     monkeypatch.setattr(serving_smoke_mod.subprocess, "run", lambda *a, **k: _Proc())
     monkeypatch.setattr(serving_smoke_mod.os, "killpg", lambda *a, **k: None)
     monkeypatch.setattr(serving_smoke_mod.os, "getpgid", lambda pid: pid)
@@ -294,6 +295,7 @@ def test_serving_smoke_crash_during_decode(monkeypatch, tmp_path):
 
 def test_serving_smoke_harness_error_is_soft_fail(monkeypatch, tmp_path):
     monkeypatch.setattr(serving_smoke_mod, "_runtime_dir", lambda kind: tmp_path)
+    monkeypatch.setattr(serving_smoke_mod, "gpu_is_free_enough", lambda env: (True, ""))
     monkeypatch.setattr(serving_smoke_mod.subprocess, "run", lambda *a, **k: _Proc())
 
     def boom(*a, **k):

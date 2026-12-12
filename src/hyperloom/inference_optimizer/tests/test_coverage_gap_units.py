@@ -51,19 +51,3 @@ def test_server_lifecycle_remaining_resolution_branches(tmp_path: Path, monkeypa
     info = sl.resolve_lifecycle_params(profiler)
     assert info["eligible"] is False
     assert "torch_profiler" in info["reason"]
-
-
-def test_canonical_fingerprint_remaining_normalization_branches() -> None:
-    from hyperloom.inference_optimizer import canonical_fingerprint as fp
-
-    with_controls = fp.canonical_fingerprint(
-        '--flag "unterminated',
-        {"B": 2},
-        remove_args="--old",
-        unset_envs=123,
-        args_mode="bad-mode",
-    )
-    without_controls = fp.canonical_fingerprint("--flag unterminated", {"B": 2})
-    assert len(with_controls) == 16
-    assert len(without_controls) == 16
-    assert with_controls != without_controls

@@ -56,11 +56,45 @@ export USER_DATA_PATH
 Do not modify `USER_DATA_PATH`, and never print the values of keys, tokens or custom
 headers from `.env`.
 
-In `docker` mode (`HYPERLOOM_RUN_MODE=docker`) the demo skill starts the container.
-Run install, the host check and the launch inside it; run the GPU probe below on the
-docker host. Every `docker exec` that runs a block of this skill passes
-`-e CLAW_SESSION_ID`: the container does not inherit it, and it names `RUN_ENV`, the
-file later blocks find the session through, and the session's owner.
+In `docker` mode (`HYPERLOOM_RUN_MODE=docker`) start the container as
+[Docker container](#docker-container) says, with the image the demo skill chose. Run
+install, the host check and the launch inside it; run the GPU probe below on the docker
+host. Every `docker exec` that runs a block of this skill passes `-e CLAW_SESSION_ID`:
+the container does not inherit it, and it names `RUN_ENV`, the file later blocks find
+the session through, and the session's owner.
+
+## Docker container
+
+In `docker` mode, start one long-running container on the docker host, from the
+workspace, with `HYPERLOOM_IMAGE` set to the image the demo skill chose:
+
+```bash
+export REPO_ROOT="$(pwd -P)"
+HOST_CA_BUNDLE=""
+for f in "${SSL_CERT_FILE:-}" /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/ca-bundle.pem /etc/ssl/cert.pem; do
+  if [ -f "$f" ]; then HOST_CA_BUNDLE="$(readlink -f "$f")"; break; fi
+done
+docker run -d \
+  --name "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" \
+  --shm-size "${HYPERLOOM_SHM_SIZE:-64g}" \
+  --entrypoint tail \
+  --device /dev/kfd \
+  --device /dev/dri \
+  --group-add video \
+  -v "$REPO_ROOT:$REPO_ROOT" \
+  -v "${HOST_CA_BUNDLE:?no CA bundle found on this host}:/etc/hyperloom/host-ca.pem:ro" \
+  -e SSL_CERT_FILE=/etc/hyperloom/host-ca.pem \
+  -e NODE_EXTRA_CA_CERTS=/etc/hyperloom/host-ca.pem \
+  "$HYPERLOOM_IMAGE" \
+  -f /dev/null
+```
+
+Mount the workspace at the same absolute path so paths in `.env`, logs and session
+artifacts stay valid. If `USER_DATA_PATH` or the model directory is outside the
+workspace, add matching `-v host_path:host_path` mounts. The container trusts the CAs
+this host trusts: the host's `SSL_CERT_FILE` if it names a file, else the system bundle,
+is mounted read-only; `SSL_CERT_FILE` points the Python clients of the LLM gateway and
+the KB service at it, `NODE_EXTRA_CA_CERTS` the Claude CLI.
 
 ## Before every launch
 
@@ -134,125 +168,34 @@ echo "prior_session=${PRIOR_SESSION:-none}"
 # Sessions and servers. Both spellings of vLLM are needed: a test starts its server
 # through the vLLM CLI, which then renames its processes (APIServer, EngineCore,
 # Worker_TP<n>) so that no entrypoint scan sees them. A server still loading weights
-# holds no VRAM yet, so the VRAM check below does not cover for a missed match. Each
+# holds no VRAM yet, so the host check's GPU lines do not cover for a missed match. Each
 # pattern brackets a letter so that it does not match this shell's own command line.
 pgrep -af '[h]yperloom[-_]multibranch' || true
 pgrep -af '[a]tom\.entrypoints|[s]glang\.launch_server|[s]glang::|[v]llm\.entrypoints|[v]llm serve|[V]LLM::' || true
-
-# VRAM -- stdlib-only rocm-smi parse (runs on the docker host; no hyperloom import)
-python3 - <<'PY'
-import json, os, shutil, subprocess
-
-def unreadable():
-    print("gpu_vram=unreadable")
-
-if not shutil.which("rocm-smi"):
-    unreadable()
-    raise SystemExit(0)
-try:
-    proc = subprocess.run(
-        ["rocm-smi", "--showmeminfo", "vram", "--json"],
-        capture_output=True,
-        text=True,
-        timeout=20,
-    )
-except (OSError, subprocess.SubprocessError):
-    unreadable()
-    raise SystemExit(0)
-if proc.returncode != 0:
-    unreadable()
-    raise SystemExit(0)
-try:
-    data = json.loads(proc.stdout)
-except (json.JSONDecodeError, ValueError):
-    unreadable()
-    raise SystemExit(0)
-if not isinstance(data, dict):
-    unreadable()
-    raise SystemExit(0)
-
-rows: list[tuple[float, float]] = []
-for fields in data.values():
-    if not isinstance(fields, dict):
-        continue
-    raw: dict[str, float] = {}
-    for key, val in fields.items():
-        kl = key.lower()
-        if "vram" not in kl:
-            continue
-        if "used" in kl:
-            raw["used"] = float(val)
-        elif "total" in kl:
-            raw["total"] = float(val)
-    if not raw:
-        continue
-    try:
-        used_mib = raw["used"] / 1024**2
-        total_mib = raw["total"] / 1024**2
-    except (KeyError, TypeError, ValueError):
-        unreadable()
-        raise SystemExit(0)
-    if total_mib <= 0.0:
-        unreadable()
-        raise SystemExit(0)
-    rows.append((used_mib, total_mib))
-
-if not rows:
-    unreadable()
-    raise SystemExit(0)
-
-# Busy = the kernel lists a process with > 1 GiB on the card. The driver's idle
-# reservation (~500 MiB) counts as used VRAM, so used VRAM decides only where the
-# kernel's list cannot be read: above both 1% of the card and 1 GiB.
-KFD = "/sys/class/kfd/kfd"
-held = None
-try:
-    ids = []
-    for n in sorted(int(d) for d in os.listdir(f"{KFD}/topology/nodes") if d.isdigit()):
-        with open(f"{KFD}/topology/nodes/{n}/gpu_id") as f:
-            gpu_id = int(f.read())
-        if gpu_id:
-            ids.append(gpu_id)
-    if len(ids) == len(rows):
-        held = [False] * len(ids)
-        for pid in os.listdir(f"{KFD}/proc"):
-            for i, gpu_id in enumerate(ids):
-                try:
-                    with open(f"{KFD}/proc/{pid}/vram_{gpu_id}") as f:
-                        held[i] = held[i] or int(f.read()) > 1 << 30
-                except (FileNotFoundError, ProcessLookupError):
-                    pass
-except (OSError, ValueError):
-    held = None
-
-for i, (used_mib, total_mib) in enumerate(rows):
-    pct = used_mib / total_mib
-    if held is not None:
-        busy = held[i]
-    else:
-        busy = used_mib > max(0.01 * total_mib, 1024.0)
-    print(
-        f"gpu{i}_vram_used={used_mib:.1f}/{total_mib:.1f} MiB "
-        f"({pct:.2%}) {'BUSY' if busy else 'idle'}"
-    )
-PY
 
 # Other hyperloom-named containers -- exclude the one we will reuse
 docker ps --filter "name=hyperloom" --format '{{.Names}}' 2>/dev/null \
   | grep -v "^${CURRENT_CONTAINER}$" || true
 ```
 
+Whether a card is in use is the host check's to say (§ 3), from the kernel: a line per
+card it can read, `gpu<i>_vram_used=<used>/<total> MiB (<share>) BUSY|idle`, `BUSY`
+when the kernel lists a process holding more than 1 GiB on the card.
+
 **If anything is found** (`prior_pid_live=true`, a process from `pgrep`, a GPU line
-marked `BUSY` or `gpu_vram=unreadable`, or another running hyperloom-named container),
-stop and ask the user, e.g. *"The previous run may still be active (session ..., PID
-..., GPU VRAM ...). Stop it before we continue?"* Wait for the answer.
+of the host check marked `BUSY`, an `existing_process` line of the host check, or
+another running hyperloom-named container), stop and ask the user, e.g. *"The previous
+run may still be active (session ..., PID ..., GPU VRAM ...). Stop it before we
+continue?"* Wait for the answer.
 
 - **Yes:** stop the serving processes from `pgrep`, then the session, then only the
   other hyperloom-named containers listed (`docker stop <name>`). Then continue. Stop the
   session by `$PRIOR_PID` when `prior_pid_live=true` -- `kill "$PRIOR_PID"` on bare
   metal, `docker exec "$CURRENT_CONTAINER" kill "$PRIOR_PID"` in docker mode, where that
   pid is the container's and means another process on the host -- else by the pid of
-  its `pgrep` match, which is the host's.
+  its `pgrep` match, which is the host's. Stop a process the host check names by its
+  `pgrep` pid too: in `docker` mode the check's `existing_process` pid is the
+  container's.
 - **No:** continue only if the user insists, and put this caveat verbatim in every
   report of the run:
 
@@ -274,8 +217,10 @@ is the ATOM Python the demo selects: another interpreter has no framework to fin
 "${PYTHON:-python3}" -m hyperloom check "${MODEL_PATH:?MODEL_PATH missing}"
 ```
 
-A non-zero exit means the GPU state is unknown or a requirement is not met: report it
-and do not launch.
+A GPU line marked `BUSY` or an `existing_process` line is a prior workload: handle it
+as § 2 says, then run the GPU probe and this check again before launching. Any other
+non-zero exit means the GPU state is unknown (`gpu_vram=unreadable`) or a requirement
+is not met: report it and do not launch.
 
 ## Workload flags
 
@@ -300,6 +245,7 @@ or `FRAMEWORK`.
 | LLM spend | `--max-llm-usd` | Dollars; default none. |
 | Branches | `--max-branches` | Default 1 under `hyperloom run`. |
 | Baseline launch script | `--reference-script` | A shell launch script, or a base launch record another session froze. |
+| A result of launch configuration only | `--no-source-changes` | Only when the user asks for a result that holds nothing but server arguments and environment variables: "no patches", or one that goes where no patch and no kernel file can follow. Every test whose recipe holds a patch or a kernel artifact is refused. Not taken with `--autonomous-agent`, `--dev-leases` or `--workload scriptable`. |
 | A direction for the work | `--specialist-prompt` | Write the user's text verbatim to a file and pass its path; repeatable, one branch each, so give `--max-branches` at least as many. |
 | Concurrency sweep | `--no-enable-conc-sweep`, `--conc-sweep-concs` | The sweep after CLOSE is on by default. Its points default to the concurrencies of the InferenceX recipe; a `--reference-script` base has none, so without `--conc-sweep-concs` that sweep is skipped. |
 | Kernel work in a dev sandbox | `--dev-leases` | Cards lent to the specialists at once for kernel work (KernelForge among their tools); taken from the cards tests run on. Default 0. |
@@ -522,7 +468,7 @@ sed -n '1,/^## Close/p' "$SESSION_DIR/MB-reports/MB-report.md"
 
 Resuming is the user's decision: ask first, and never start a fresh session to continue
 a stopped one -- a new session measures a new baseline in a new directory. Run the GPU
-probe again before either command.
+probe and the host check again before either command.
 
 Both commands run as the session's launch did, in the same shell setup (on ATOM, the
 ATOM shell and its Python selection) and through the launch block. Put this line in the
@@ -602,11 +548,11 @@ start a new session with the same workload and agents, without `--stop-after-map
 ## Concurrency sweep points left
 
 A sweep that ended `partial` or `cancelled` measures only the points not yet measured
-when it runs again. It runs for hours on the GPUs, so run the GPU probe first, then put
-this block in the background as [Launch](#launch) says (inside the container in
-`docker` mode) and [health-check](#health-check) it the same way: a running sweep
-shows the process alive with the report already present. It is done once the process
-is gone; then read `status` in `MB-reports/conc_sweep_summary.json`.
+when it runs again. It runs for hours on the GPUs, so run the GPU probe and the host
+check first, then put this block in the background as [Launch](#launch) says (inside
+the container in `docker` mode) and [health-check](#health-check) it the same way: a
+running sweep shows the process alive with the report already present. It is done once
+the process is gone; then read `status` in `MB-reports/conc_sweep_summary.json`.
 
 ```bash
 RUN_ENV="${RUN_ENV:-${USER_DATA_PATH:?USER_DATA_PATH missing}/run-launches/run_env_${CLAW_SESSION_ID:-$(hostname)}.sh}"

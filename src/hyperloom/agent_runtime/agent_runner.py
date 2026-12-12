@@ -67,6 +67,7 @@ from .agent_backend import (
 )
 from .agent_cli_config import codex_mcp_config, write_private_codex_config
 from .launch_env import (
+    SPECIALIST_MCP_CONFIG_FILENAME,
     LaunchPlace,
     PreparedLaunch,
     SandboxedProcess,
@@ -77,7 +78,6 @@ from .launch_env import (
     stage_mcp_config,
     stamp_reap_mark,
 )
-from .mcp_config import SPECIALIST_MCP_CONFIG_FILENAME
 from .reap import ExecutionCleanupUnconfirmed, ReapKillUnconfirmed, ReapPolicy, kill_tree_of, reap
 from .reap_watch import PROCESS_LOG_NAME, ReapWatch, cli_alive, newest_activity
 from .resources import (

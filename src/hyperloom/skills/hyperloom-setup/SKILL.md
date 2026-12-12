@@ -414,8 +414,8 @@ PYTHONPATH="$REPO_ROOT" python3 -m hyperloom setup -- --install-framework atom -
 framework is importable, report the missing prerequisite. For ATOM, select an
 existing compatible ATOM environment or install it with `--install-framework atom`
 after approval; do not bypass the check or install a different framework as a substitute.
-`BENCHMARK_BASE_URL` and `HYPERLOOM_SKIP_FRAMEWORK_CHECK` remain available for
-other existing remote/special workflows, not to bypass checks in this local ATOM example.
+`BENCHMARK_BASE_URL` remains available for other existing remote/special
+workflows, not to bypass checks in this local ATOM example.
 
 ### `docker`
 
@@ -425,7 +425,8 @@ The example (workload) skill will start the container and run setup inside it.
 After writing `.env`, tell the user:
 
 - setup on the host is skipped in docker mode;
-- the demo skill will `docker run` + `docker exec` setup inside the ROCm container;
+- the demo skill starts the container as hyperloom-run's Docker container section says,
+  and runs setup inside it with `docker exec`;
 - `FRAMEWORK` being unset after this skill is expected.
 
 This skill does not start a container. `HYPERLOOM_RUN_MODE` is recorded so the

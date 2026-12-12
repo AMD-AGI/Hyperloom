@@ -28,8 +28,19 @@ SKILL = REPO_ROOT / "src" / "hyperloom" / "skills" / "hyperloom-run" / "SKILL.md
 DEMOS = ("hyperloom-qwen3-8b-3h", "hyperloom-qwen3-14b-fp8-12h", "hyperloom-custom-advanced")
 #: The multi-branch commands the skill runs: ``hyperloom run``, ``final-only`` and ``review`` hand over to the first three.
 MB_COMMANDS = ("run", "final-only", "review", "conc-sweep")
-#: Options of the other programs the skill runs: ``rocm-smi`` and ``docker ps`` in the GPU probe, and the installer.
-OTHER_PROGRAMS_OPTIONS = frozenset({"--showmeminfo", "--json", "--filter", "--format", "--check-only"})
+#: Options of the other programs the skill runs: ``docker run`` for the container, ``docker ps`` in the GPU probe, and
+#: the installer.
+OTHER_PROGRAMS_OPTIONS = frozenset(
+    {
+        *("--name", "--shm-size", "--entrypoint", "--device", "--group-add"),
+        *("--filter", "--format", "--check-only"),
+    }
+)
+#: The system CA bundles the docker container block falls back to, in its order (``hosted/start.sh`` uses the same).
+SYSTEM_CA_BUNDLES = (
+    *("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt"),
+    *("/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem"),
+)
 _OPTION = re.compile(r"(?<![\w-])--[a-z][a-z0-9-]*")
 _BASH_BLOCK = re.compile(r"^```bash\n(.*?)^```", re.MULTILINE | re.DOTALL)
 _RUN_FLAGS_BLOCK = re.compile(r"^```bash\n(RUN_FLAGS=\(.*?)^```", re.MULTILINE | re.DOTALL)
@@ -199,3 +210,21 @@ def test_later_shells_take_the_session_and_interpreter_of_the_launch(tmp_path: P
     for heading, expected in LATER_SHELLS.items():
         assert run(shell + _first_block(heading)) == 0, heading
         reached(expected)
+
+
+def test_docker_container_mounts_the_system_ca_bundle_whatever_python3_is_first_on_path(tmp_path: Path) -> None:
+    """A python3 whose ssl names no CA file (a uv standalone build on Ubuntu) does not stop the container from
+    trusting the CAs the host's system bundle holds."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "python3").write_text("#!/bin/sh\necho\n", encoding="utf-8")
+    (bin_dir / "docker").write_text('#!/bin/sh\nprintf "%s\\n" "$@" > docker.args\n', encoding="utf-8")
+    for tool in bin_dir.iterdir():
+        tool.chmod(0o755)
+    system = next(Path(f) for f in SYSTEM_CA_BUNDLES if Path(f).is_file())
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path), "HYPERLOOM_IMAGE": "image"}
+
+    subprocess.run(["bash", "-c", _first_block("Docker container")], cwd=tmp_path, env=env, check=True)
+
+    creation = (tmp_path / "docker.args").read_text(encoding="utf-8").splitlines()
+    assert f"{system.resolve()}:/etc/hyperloom/host-ca.pem:ro" in creation

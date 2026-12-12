@@ -46,7 +46,7 @@ from hyperloom_common.llm import llm_config
 from hyperloom_common.llm.llm_config import DEFAULT_DEEPSEEK_HARNESS_MODEL
 from hyperloom.common.gpu_power_settings import GPU_POWER_SAMPLING_ENV, DeclaredPowerSettings
 from hyperloom.common.perf_metric import agentx_enabled
-from hyperloom_common import visible_devices
+from hyperloom_common import kfd
 from hyperloom_common.visible_devices import VISIBLE_DEVICE_VARS
 from hyperloom.measure import compile as compile_module
 from hyperloom.measure.compile import (
@@ -126,7 +126,6 @@ from hyperloom_multibranch.scheduling.local_peers import (
     measurement_host,
     model_backed_sessions,
     native_trees,
-    render_nodes,
     require_framework_package,
     specialist_command,
     specialist_model,
@@ -137,7 +136,6 @@ from hyperloom_multibranch.scheduling.local_peers import (
     _agent_spec,
     _export_workload,
     _lease_area,
-    _specialist_role,
     specialist_readable,
 )
 from hyperloom_multibranch.scheduling.peers import (
@@ -199,6 +197,7 @@ from hyperloom_multibranch.specialist.worktree import BranchWorktree
 from hyperloom_multibranch.toolbox import local_hosted
 from hyperloom.sandbox.e2b import E2BSandboxProvider
 from hyperloom.sandbox.socket import Role as SandboxRole, SandboxInfo
+from hyperloom.sandbox.tests.kernel_tree import KernelTree
 from hyperloom_multibranch.toolbox import hosted_toolbox
 from hyperloom_multibranch.toolbox.hosted_executor import DEFAULT_TEST_TIMEOUT_SEC
 from hyperloom.common.benchmark_config import BenchmarkPoint
@@ -490,14 +489,14 @@ def test_the_agents_are_handed_the_trace_window_an_agentx_test_replays_and_an_in
 
 
 def test_the_specialists_are_told_an_agentx_workload_and_no_sequence_lengths() -> None:
-    assert _specialist_role(WORKLOAD) == "Llama-3-8B on sglang, bf16, TP 2, ISL 1024, OSL 512, concurrency 16, mi355x"
-    assert _specialist_role(AGENTX) == (
+    assert WORKLOAD.in_words == "Llama-3-8B on sglang, bf16, TP 2, ISL 1024, OSL 512, concurrency 16, mi355x"
+    assert AGENTX.in_words == (
         "Llama-3-8B on sglang, bf16, TP 2, AgentX trace replay graded on P50 interactivity (e2e_norm_intvty_p50), "
         "concurrency 16, mi355x"
     )
-    assert "graded on total token throughput (total_token_throughput)," in _specialist_role(TOTAL_AGENTX)
-    assert "the operator's own server-less script graded on its reported throughput" in _specialist_role(CUSTOM)
-    assert "images per second" in _specialist_role(XDIT) and "image" not in _specialist_role(CUSTOM)
+    assert "graded on total token throughput (total_token_throughput)," in TOTAL_AGENTX.in_words
+    assert "the operator's own server-less script graded on its reported throughput" in CUSTOM.in_words
+    assert "images per second" in XDIT.in_words and "image" not in CUSTOM.in_words
 
 
 def test_a_workload_s_latency_budget_is_its_scriptable_shape_s_and_none_elsewhere() -> None:
@@ -785,59 +784,46 @@ def test_a_hip_mask_picks_the_cards_inside_the_rocr_mask(
     assert machine_cards() == cards
 
 
-def _shown_and_held(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, shown: int, held: int) -> None:
-    """No visible-device mask; ``rocm-smi`` shows ``shown`` cards and the machine holds ``held`` render nodes, beside a
-    node that is not one."""
+def _kernel_lists(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *given: int) -> None:
+    """No visible-device mask and no GPU tool on PATH; the kernel's topology has 8 GPUs, of which a container is given
+    ``given`` (all of them when none is named) and refused the others' nodes."""
 
     for name in VISIBLE_DEVICE_VARS:
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(visible_devices, "rocm_smi_gpu_count", lambda: shown)
-    nodes = tmp_path / "dri"
-    nodes.mkdir()
-    (nodes / "card1").touch()
-    for number in range(held):
-        (nodes / f"renderD{128 + number}").touch()
-    monkeypatch.setattr(local_peers_module, "RENDER_NODE_DIR", str(nodes))
+    machine = KernelTree(tmp_path)
+    if given:
+        machine.show_only(*given)
+        machine.refuse_denied(monkeypatch)
+    gpu_ids = kfd.gpu_ids
+    monkeypatch.setattr(kfd, "gpu_ids", lambda: gpu_ids(machine.kfd))
+    monkeypatch.setenv("PATH", str(tmp_path))
 
 
-@pytest.mark.parametrize(("shown", "held"), [(8, 8), (2, 3), (0, 0)])
-def test_without_a_mask_the_cards_are_as_many_as_rocm_smi_shows_when_the_machine_can_open_them(
-    shown: int, held: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(("given", "cards"), [((), tuple(range(8))), ((4, 5), (0, 1)), ((7,), (0,))])
+def test_without_a_mask_the_cards_are_the_gpus_the_kernel_lists_numbered_as_the_runtime_numbers_them(
+    given: tuple[int, ...], cards: tuple[int, ...], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _shown_and_held(monkeypatch, tmp_path, shown, held)
+    """A container given some of a node's cards is refused the other cards' nodes, so it counts its own alone."""
+    _kernel_lists(monkeypatch, tmp_path, *given)
 
-    assert machine_cards() == tuple(range(shown))
-
-
-def test_a_container_given_fewer_cards_than_rocm_smi_shows_names_both_counts_and_the_mask_to_set(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _shown_and_held(monkeypatch, tmp_path, 8, 2)
-
-    with pytest.raises(PeersUnavailable) as refused:
-        machine_cards()
-
-    assert str(refused.value) == (
-        f"rocm-smi shows 8 cards, more than the 2 this machine can open (its render nodes, {tmp_path / 'dri'}/renderD*):"
-        " name the cards it was given in ROCR_VISIBLE_DEVICES"
-    )
-    with pytest.raises(ValueError, match="rocm-smi shows 8 cards, more than the 2 this machine can open"):
-        machine_parallel_tests(1)
+    assert machine_cards() == cards
+    assert machine_parallel_tests(1) == len(cards)
 
 
-def test_a_mask_names_the_cards_whatever_render_nodes_the_machine_holds(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _shown_and_held(monkeypatch, tmp_path, 8, 0)
+def test_a_mask_names_the_cards_whatever_the_kernel_lists(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _kernel_lists(monkeypatch, tmp_path, 0)
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "4,5")
 
     assert machine_cards() == (4, 5)
 
 
-def test_a_machine_without_render_nodes_holds_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(local_peers_module, "RENDER_NODE_DIR", str(tmp_path / "missing"))
+def test_a_machine_without_the_kernel_interface_has_no_cards(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in VISIBLE_DEVICE_VARS:
+        monkeypatch.delenv(name, raising=False)
+    gpu_ids = kfd.gpu_ids
+    monkeypatch.setattr(kfd, "gpu_ids", lambda: gpu_ids(tmp_path / "missing"))
 
-    assert render_nodes() == 0
+    assert machine_cards() == ()
 
 
 @pytest.mark.parametrize("framework", ["tensorrt-llm", "sglang"])
@@ -1071,6 +1057,7 @@ async def _peers(
     base: BaseLaunch | None = None,
     agent_launch: str = "/launches/agent.json",
     kb_url: str = "",
+    source_changes: bool = True,
 ) -> AsyncIterator[_Built]:
     """The real peers of a session of ``workload`` on ``host`` in ``tmp_path`` lending ``dev_leases`` dev sandboxes,
     with the wiring their specialist sessions were built on; a branch's worktree, holding no component, is served
@@ -1105,6 +1092,7 @@ async def _peers(
         reference_script,
         agent_launch=agent_launch,
         inferencex_commit=inferencex_commit,
+        source_changes=source_changes,
     )
     wired: list[SessionWiring] = []
 
@@ -1241,6 +1229,27 @@ def test_an_agentx_budget_of_half_an_hour_keeps_the_window_s_timeout_and_its_hou
     assert boot_limit_sec(_serving_point(timeout), timeout, 1800) == timeout * BOOT_SHARE, (
         "not halved to the 1800 s budget"
     )
+
+
+@pytest.mark.parametrize("kept", [True, False])
+async def test_the_sessions_source_changes_setting_is_the_one_its_toolbox_accepts_tests_by(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kept: bool
+) -> None:
+    """``run --no-source-changes`` (``RunSettings`` and ``PeerSetup``) reaches the acceptance every test passes, with
+    the session's directory, under which a setting may name no file."""
+    accepted_by: list[object] = []
+    build = local_hosted.build_local_toolbox
+
+    def recorded(session: object, blackboard: object, acceptance: object, spec: object, **options: object) -> object:
+        accepted_by.append((acceptance.source_changes, acceptance.session_dir))  # type: ignore[attr-defined]
+        return build(session, blackboard, acceptance, spec, **options)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(local_hosted, "build_local_toolbox", recorded)
+
+    async with _peers(tmp_path, monkeypatch, WORKLOAD, source_changes=kept) as built:
+        pass
+
+    assert accepted_by == [(kept, built.layout.root)]
 
 
 def _serving_point(timeout_sec: int) -> BenchmarkPoint:
@@ -1981,7 +1990,7 @@ async def test_the_agents_servers_start_with_what_a_test_of_the_session_serves(
 def _agentx_base() -> BaseLaunch:
     """An AgentX base frozen at the workload's topology, its client env naming the corpus the replay reads."""
 
-    from hyperloom.orchestrator.actions.executors.tests.test_suite_accuracy_round import _agentx_base as agentx_base
+    from hyperloom.rounds.tests.test_suite_accuracy_round import _agentx_base as agentx_base
 
     base = agentx_base()
     return replace(
@@ -2035,9 +2044,14 @@ async def test_a_session_without_agents_reads_no_canonical(built: _Built, monkey
 
 
 def _specialist_setup(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workload: Workload, backend: str = "claude"
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    workload: Workload,
+    backend: str = "claude",
+    source_changes: bool = True,
 ) -> AgentSetup:
-    """The setup ``model_backed_sessions`` builds every branch's specialist from, on ``workload`` and ``backend``."""
+    """The setup ``model_backed_sessions`` builds every branch's specialist from, on ``workload`` and ``backend``, in a
+    session that keeps ``source_changes`` or is held to launch configuration."""
     built: list[AgentSetup] = []
 
     def sessions(setup: AgentSetup, **_: object) -> ModelSessions:
@@ -2065,6 +2079,7 @@ def _specialist_setup(
         agent_review="",
         agent_maps=None,
         agent_share_minutes=SHARE_MINUTES,
+        source_changes=source_changes,
     )
     wiring = SimpleNamespace(
         setup=setup,
@@ -2091,7 +2106,7 @@ async def test_an_agentx_session_s_specialists_are_told_its_objective(
 
     objective = AgentXObjective.TOTAL_TOKEN_THROUGHPUT
     assert setup.role == role_prompt(
-        RoleWorkload(_specialist_role(TOTAL_AGENTX), WorkloadKind.AGENTX, objective),
+        RoleWorkload(TOTAL_AGENTX.in_words, WorkloadKind.AGENTX, objective),
         references={},
         server=RoleServer(BASE),
     )
@@ -2105,9 +2120,34 @@ async def test_the_specialists_of_a_session_under_a_power_budget_are_told_it(
     setup = _specialist_setup(tmp_path, monkeypatch, replace(WORKLOAD, power_budget=budget))
 
     assert setup.role == role_prompt(
-        RoleWorkload(_specialist_role(WORKLOAD), power_budget=budget), references={}, server=RoleServer(BASE)
+        RoleWorkload(WORKLOAD.in_words, power_budget=budget), references={}, server=RoleServer(BASE)
     )
     assert "at most 2800 W for its serving GPUs together and at most 750 W for each of them" in setup.role
+
+
+def test_the_specialists_of_a_session_held_to_launch_configuration_are_told_so_and_others_are_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``run --no-source-changes`` (``PeerSetup.source_changes``) reaches every specialist's role."""
+    held = _specialist_setup(tmp_path, monkeypatch, WORKLOAD, source_changes=False)
+    kept = _specialist_setup(tmp_path, monkeypatch, WORKLOAD)
+
+    named = WORKLOAD.in_words
+    assert held.role == role_prompt(RoleWorkload(named, source_changes=False), references={}, server=RoleServer(BASE))
+    assert kept.role == role_prompt(RoleWorkload(named), references={}, server=RoleServer(BASE))
+    assert "--no-source-changes" in held.role and "--no-source-changes" not in kept.role
+
+
+@pytest.mark.parametrize("kept", [True, False])
+async def test_the_direction_menus_of_the_sessions_briefs_are_drawn_by_its_source_changes_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kept: bool
+) -> None:
+    monkeypatch.setenv(ARCHIVE_ENV, str(tmp_path / "archive"))
+
+    async with _peers(tmp_path / "run", monkeypatch, WORKLOAD, source_changes=kept) as built:
+        menus = built.peers.briefs.menus
+
+    assert menus is not None and menus.source_changes is kept
 
 
 @pytest.mark.parametrize(("workload", "ttl"), [(WORKLOAD, "1h"), (AGENTX, None)])
@@ -2209,6 +2249,7 @@ async def test_the_specialists_are_told_of_and_give_back_the_dev_sandboxes_the_s
                 agent_review="",
                 agent_maps=None,
                 agent_share_minutes=SHARE_MINUTES,
+                source_changes=True,
             ),
             tokens=None,
             repo=None,
@@ -2225,10 +2266,10 @@ async def test_the_specialists_are_told_of_and_give_back_the_dev_sandboxes_the_s
 
     without, lending = built
     assert (without.dev_leases, lending.dev_leases) == (None, leases)
-    assert without.role == role_prompt(RoleWorkload(_specialist_role(WORKLOAD)), references={}, server=RoleServer(BASE))
+    assert without.role == role_prompt(RoleWorkload(WORKLOAD.in_words), references={}, server=RoleServer(BASE))
     assert (
         lending.role
-        == role_prompt(RoleWorkload(_specialist_role(WORKLOAD)), references={}, server=RoleServer(BASE), dev_leases=1)
+        == role_prompt(RoleWorkload(WORKLOAD.in_words), references={}, server=RoleServer(BASE), dev_leases=1)
         != without.role
     )
     # A hosted lease's sandbox roots in the branch's directory: the branch's specialist is shown that area alone.
@@ -2351,6 +2392,7 @@ def _source_wiring(tmp_path: Path, source: str, native: Mapping[str, object]) ->
         agent_review="",
         agent_maps=None,
         agent_share_minutes=SHARE_MINUTES,
+        source_changes=True,
     )
     return SimpleNamespace(
         setup=setup,
@@ -2504,7 +2546,7 @@ def test_a_session_on_a_host_that_builds_native_code_lays_out_the_native_tree_an
     assert laid["without"] == ["python/sglang/__init__.py"]
     with_native, without = roles[0], roles[-1]
     assert "python/sglang/kernels/aot" in with_native and "pending_build" in with_native
-    assert without == role_prompt(RoleWorkload(_specialist_role(WORKLOAD)), references={}, server=RoleServer(BASE))
+    assert without == role_prompt(RoleWorkload(WORKLOAD.in_words), references={}, server=RoleServer(BASE))
 
 
 def base_build(root: Path, *, code: int = 0) -> dict[str, str]:

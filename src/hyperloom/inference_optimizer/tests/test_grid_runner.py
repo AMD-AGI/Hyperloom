@@ -7,24 +7,18 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 import yaml
 
 from hyperloom.rounds.grid import grid_runner
-from hyperloom.orchestrator.actions.executors.grid import _grid_inputs
 from hyperloom.rounds.grid import variant_rows
 from hyperloom.launch.server_args import (
     compose_server_args,
     dedup_vllm_server_args,
 )
 from hyperloom.rounds.workload.benchmark_runtime import apply_runtime_benchmark_overrides
-from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import (
-    apply_user_skip_list,
-    resolve_skip_spec,
-)
 from hyperloom.rounds.grid.grid_runner import (
     GridVariant,
     VariantResult,
@@ -207,56 +201,6 @@ async def test_a_variant_whose_config_cannot_be_built_fails_as_yaml_build_error(
 # Section 2: helper-level units
 
 
-class TestResolveSkipSpec:
-    @pytest.mark.parametrize(
-        ("env", "params", "expected"),
-        [
-            ("", None, ""),
-            ("foo,bar", None, "foo,bar"),
-            ("", {"skip_variants": ["a", "b", None]}, "a,b"),
-            ("", {"skip_variants": "x"}, "x"),
-            ("env-default", {"skip_variants": "explicit"}, "explicit"),
-        ],
-        ids=["nothing-set", "env-when-params-absent", "params-list-flattened", "params-str", "params-override-env"],
-    )
-    def test_params_win_over_the_env(self, monkeypatch, env, params, expected):
-        monkeypatch.setenv("SKIP_VARIANTS", env)
-        assert resolve_skip_spec(params) == expected
-
-
-class TestApplyUserSkipList:
-    def test_empty_spec_keeps_grid(self):
-        grid = [GridVariant(name="a"), GridVariant(name="b")]
-        kept, dropped = apply_user_skip_list(grid, skip_spec="")
-        assert [k.name for k in kept] == ["a", "b"]
-        assert dropped == []
-
-    def test_exact_name_drop(self):
-        grid = [GridVariant(name="alpha"), GridVariant(name="beta")]
-        kept, dropped = apply_user_skip_list(grid, skip_spec="alpha")
-        assert [k.name for k in kept] == ["beta"]
-        assert dropped[0]["name"] == "alpha"
-
-    def test_glob_matches_drop(self):
-        grid = [
-            GridVariant(name="cuda_graph_max_bs_8"),
-            GridVariant(name="cuda_graph_max_bs_32"),
-            GridVariant(name="schedule_lpm"),
-        ]
-        kept, dropped = apply_user_skip_list(grid, skip_spec="cuda_graph_*")
-        assert [k.name for k in kept] == ["schedule_lpm"]
-        assert {d["name"] for d in dropped} == {
-            "cuda_graph_max_bs_8",
-            "cuda_graph_max_bs_32",
-        }
-
-    def test_spec_splits_on_commas_and_whitespace(self):
-        grid = [GridVariant(name=name) for name in ("a", "b", "c", "d", "e")]
-        kept, dropped = apply_user_skip_list(grid, skip_spec="a, b\nc d")
-        assert [k.name for k in kept] == ["e"]
-        assert [d["name"] for d in dropped] == ["a", "b", "c", "d"]
-
-
 class TestVariantResultToDict:
     def test_preserves_measurement_fields(self):
         from dataclasses import asdict
@@ -311,28 +255,6 @@ class TestVariantResultToDict:
         assert out["status"] == "failed"
         assert out["error_class"] == "benchmark_report_missing"
         assert out["error"] == "boom"
-
-
-class TestSanitizeScriptName:
-    @pytest.mark.parametrize(
-        "raw, expected",
-        [
-            ("ok.sh", "ok.sh"),
-            ("  ok.sh ", "ok.sh"),
-            (None, None),
-            ("", None),
-        ],
-    )
-    def test_accepts_safe_names(self, raw, expected):
-        assert _grid_inputs.sanitize_script_name(raw) == expected
-
-    @pytest.mark.parametrize(
-        "raw",
-        ["../danger.sh", "with space.sh", "../sub.sh", "abc.sh; rm -rf /"],
-    )
-    def test_rejects_unsafe(self, raw):
-        with pytest.raises(ValueError):
-            _grid_inputs.sanitize_script_name(raw)
 
 
 class TestGridVariantEnvSafety:
@@ -544,23 +466,6 @@ def test_build_variant_yaml_refuses_to_unset_pinned_envs(tmp_path):
     assert "SGLANG_ENABLE_FOO" not in envs
 
 
-def test_an_exported_setting_with_an_overlay_cannot_be_reimported(tmp_path):
-    from hyperloom.orchestrator.state.shared_state import SharedState
-    from inference_suite import UserFileError, parse_user_file
-
-    overlay = tmp_path / "overlay ' literal"
-    overlay.mkdir()
-    (overlay / "sitecustomize.py").write_text("")
-    session = tmp_path / "session"
-    session.mkdir()
-    state = SharedState(framework="sglang")
-    state.current_best = {"extra_server_args": "--max-running-requests 4", "final_overlay": str(overlay)}
-    state.save(session)
-
-    with pytest.raises(UserFileError, match="hyperloom-launch-controls"):
-        parse_user_file("current_setting.sh", (session / "current_setting.sh").read_bytes(), framework="sglang")
-
-
 # Section: dedup_vllm_server_args  — vLLM/atom single-value flag collapse
 
 
@@ -688,70 +593,6 @@ class TestDedupVllmServerArgs:
         raw = "--attention-backend A --attention-backend B --override-generation-config '{\"temperature\": 0.7}'"
         out = dedup_vllm_server_args(raw, "vllm")
         assert out == '--attention-backend B --override-generation-config {"temperature":0.7}'
-
-
-class TestSessionGridBounds:
-    """One definition of the two numbers every benching arm needs."""
-
-    def test_no_session_means_no_bounds(self):
-        assert _grid_inputs.session_grid_bounds(None) == (None, None)
-
-    def test_reads_the_deadline_and_the_measured_baseline(self):
-        state = MagicMock()
-        state.grid_session_deadline_sec.return_value = 4242.0
-        state.baseline_runtime_sec = 600.0
-        assert _grid_inputs.session_grid_bounds(state) == (4242.0, 600.0)
-
-    def test_unmeasured_baseline_yields_no_estimate(self):
-        """Zero is "not measured yet", which must not read as "needs 0 seconds"."""
-        state = MagicMock()
-        state.grid_session_deadline_sec.return_value = 4242.0
-        state.baseline_runtime_sec = 0.0
-        assert _grid_inputs.session_grid_bounds(state) == (4242.0, None)
-
-    def test_unparseable_baseline_yields_no_estimate(self):
-        state = MagicMock()
-        state.grid_session_deadline_sec.return_value = None
-        state.baseline_runtime_sec = "not-a-number"
-        assert _grid_inputs.session_grid_bounds(state) == (None, None)
-
-    def test_state_without_the_deadline_accessor_is_tolerated(self):
-        state = SimpleNamespace(baseline_runtime_sec=600.0)
-        assert _grid_inputs.session_grid_bounds(state) == (None, 600.0)
-
-    def test_a_variant_is_priced_as_a_boot_and_a_benchmark(self):
-        """What a variant actually spends, rather than what the baseline spent."""
-        state = SimpleNamespace(
-            grid_session_deadline_sec=lambda: 4242.0,
-            baseline_runtime_sec=900.0,
-            baseline_post_ready_runtime_sec=550.0,
-            baseline_warm_runtime_sec=400.0,
-        )
-
-        deadline, variant_sec = _grid_inputs.session_grid_bounds(state)
-
-        assert deadline == 4242.0
-        assert variant_sec == pytest.approx(750.0)
-
-    def test_a_baseline_with_no_hot_pass_prices_the_benchmark_from_the_cold_one(self):
-        """The post-ready segment stands in, over-predicting by the compile."""
-        state = SimpleNamespace(
-            grid_session_deadline_sec=lambda: None,
-            baseline_runtime_sec=900.0,
-            baseline_post_ready_runtime_sec=550.0,
-        )
-
-        assert _grid_inputs.session_grid_bounds(state)[1] == pytest.approx(900.0)
-
-    def test_a_baseline_that_never_reported_its_boot_falls_back_to_the_whole_round(self):
-        """A scriptable workload runs no server, so there is no split to read."""
-        state = SimpleNamespace(
-            grid_session_deadline_sec=lambda: None,
-            baseline_runtime_sec=900.0,
-            baseline_warm_runtime_sec=400.0,
-        )
-
-        assert _grid_inputs.session_grid_bounds(state)[1] == pytest.approx(900.0)
 
 
 def test_compose_preserves_json_for_every_args_mode():

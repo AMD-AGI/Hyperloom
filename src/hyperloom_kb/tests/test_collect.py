@@ -28,7 +28,6 @@ from hyperloom_kb import (
     RemoteConfig,
     RemoteExperienceKB,
     create_http_server,
-    load_declaration,
 )
 from hyperloom_kb.collect import (
     MappingError,
@@ -41,7 +40,7 @@ from hyperloom_kb.collect.cli import main as collect_main
 from hyperloom_kb.collect.sensitive import find_sensitive
 from hyperloom_kb.tests.conftest import fresh_database
 
-MAPPING = "hyperloom-sbd-v6"
+MAPPING = str(Path(__file__).with_name("fixtures") / "hyperloom-sbd-v6.yaml")
 TOKEN = "collect-test-token"
 REASONING = "static_recon flags the hipBMM linear route as disabled on this build."
 PATCH = "--- a/vllm/x.py\n+++ b/vllm/x.py\n@@ -1 +1 @@\n-a = 1\n+a = 2\n"
@@ -165,12 +164,6 @@ def _collected(report: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 def _skipped(report: dict[str, Any]) -> dict[str, str]:
     return {row["unit_id"]: row["reason"] for row in report["skipped"]}
-
-
-def test_packaged_mapping_produces_the_packaged_declaration() -> None:
-    mapping = load_mapping(MAPPING)
-    assert mapping.declaration.schema_ref == load_declaration(PACKAGED_DECLARATION).schema_ref
-    assert mapping.producer.name == "hyperloom-framework"
 
 
 def test_config_attempt_projects_a_complete_experience() -> None:

@@ -29,7 +29,6 @@ from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.measure.runner import suite_publish
 from hyperloom.measure.tests.bundle_factory import REQUEST_ID, base_launch, make_bundle, verify_args
 from hyperloom.launch.session_base import freeze_base
-from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom_common import gpu_card
 from hyperloom_common.shared_storage import SHARED_FILE_MODE
 from hyperloom_common.tests.shared_accounts import Accounts, other_accounts
@@ -254,8 +253,6 @@ def test_another_account_of_the_group_builds_the_peers_of_a_session_one_account_
         (workspace / "models" / Path(MODEL).name).mkdir(parents=True)
         left = _as_account(accounts, accounts.first, f"build_peers({str(workspace)!r}, None, {agentx})")
         toolbox = SessionLayout(Path(left["root"])).toolbox
-        state = SharedState.state_path(toolbox)
-        assert (state.stat().st_uid, stat.S_IMODE(state.stat().st_mode)) == (accounts.first, 0o664)
 
         _as_account(accounts, accounts.second, f"build_peers({str(workspace)!r}, {left['root']!r}, {agentx})")
 
