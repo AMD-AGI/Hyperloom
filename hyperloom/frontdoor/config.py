@@ -41,6 +41,19 @@ def port(environ: Mapping[str, str] | None = None) -> int:
     return int(given) if given.isdigit() else DEFAULT_PORT
 
 
+#: The variable the engine pack's accuracy check reads for how many prompts one request carries.
+CHECK_BATCH = "GSM8K_BATCH"
+#: vLLM's Rust frontend, which answers a request that carries a list of prompts with an error.
+RUST_FRONTEND = "VLLM_USE_RUST_FRONTEND"
+_ON = ("1", "true", "yes", "on")
+
+
+def one_prompt_a_request(launch_env: Mapping[str, str]) -> bool:
+    """Whether the front door sets the accuracy check to one prompt a request: the launch serves through vLLM's Rust
+    frontend, and says nothing of the check's batch itself."""
+    return str(launch_env.get(RUST_FRONTEND, "")).strip().lower() in _ON and CHECK_BATCH not in launch_env
+
+
 def build(
     campaign: Campaign,
     launch: Launch,
@@ -103,6 +116,10 @@ def build(
         config["correctness_script"] = str(engine_root / "packs" / "agentx" / "validator" / "correctness.sh")
         config["directives"] = list(agentx.DIRECTIVES)
         config["bench_timeout"] = agentx.round_seconds(campaign.conc, campaign.duration_sec)
+    if one_prompt_a_request(launch.env):
+        # The engine's accuracy check sends several prompts in one request, which this frontend refuses: every
+        # change would end unjudged. One prompt a request is the same check, slower.
+        config["server_env"][CHECK_BATCH] = "1"
     if environ.get(ENV_PORT, "").strip().isdigit():
         config["port"] = port(environ)
     if bench:

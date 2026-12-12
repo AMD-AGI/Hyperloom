@@ -101,6 +101,11 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
         _say("AgentX: Hyperloom 2.0 runs no GSM8K round of its own yet; the engine checks each change with a smoke")
     if made_repository:
         _say(f"{workspace} was not a git repository: made it one, with one commit of the tree as it stands")
+    if config.one_prompt_a_request(base.env):
+        _say(
+            f"the launch serves through vLLM's Rust frontend ({config.RUST_FRONTEND}), which refuses a request with "
+            f"several prompts: the accuracy check sends one a request ({config.CHECK_BATCH}=1)"
+        )
     if campaign.kernel_forge:
         _say(f"${forge.ENV_ORDER} asks for KernelForge: the kernel work may hand it stages, {campaign.forge_minutes} minutes each")
     if forge.others(environ):

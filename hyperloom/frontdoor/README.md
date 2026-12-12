@@ -181,6 +181,9 @@ with the suite's pinned client, and writes a report.
 - **`HYPERLOOM_BENCH=engine`** measures with the engine pack's own bench instead. The manifest's `bench.by` says
   which bench made a session's numbers, and the two are not compared.
 - **Accuracy** is still the engine pack's check (GSM8K through `lm_eval`).
+  On a launch that serves through vLLM's Rust frontend (`VLLM_USE_RUST_FRONTEND=1`), which refuses a request with
+  several prompts, the front door sets the check to one prompt a request (`GSM8K_BATCH=1`) and says so; a
+  `--extra-env GSM8K_BATCH=N` stands. Without it every change of such a campaign ended unjudged.
 
 ## An AgentX workload
 

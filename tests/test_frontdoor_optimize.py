@@ -405,3 +405,30 @@ def test_python_m_runs_the_command_end_to_end(tmp_path, served, environ):
     )  # fmt: skip
     assert done.returncode == 0, done.stderr
     assert "HYPERLOOM_LAUNCH event=launch" in done.stdout and "stand-in engine: ended" in done.stdout
+
+
+@pytest.mark.parametrize(
+    "extra,batch",
+    [
+        ([], None),
+        (["--extra-env", "VLLM_USE_RUST_FRONTEND=1"], "1"),
+        (["--extra-env", "VLLM_USE_RUST_FRONTEND=true"], "1"),
+        (["--extra-env", "VLLM_USE_RUST_FRONTEND=0"], None),
+        (["--extra-env", "VLLM_USE_RUST_FRONTEND=1", "--extra-env", "GSM8K_BATCH=8"], "8"),
+    ],
+)
+def test_a_launch_on_vllm_s_rust_frontend_gets_an_accuracy_check_of_one_prompt_a_request(tmp_path, suite, extra, batch):
+    """That frontend refuses a request that carries several prompts, and the engine's check sends several: every change
+    of a campaign would end unjudged. What the command line says of the check's batch stands."""
+    campaign = flags.campaign(flags.parse(["-m", "/models/m", "--gpu-type", "testcard", "--framework", "vllm", *extra], {}), {})
+    base = launch.resolve(campaign, {}, card=CARD)
+    built = config.build(campaign, base, session_dir=tmp_path / "s", engine_root=tmp_path / "e", workspace=tmp_path / "w", environ={})
+    assert built["server_env"].get("GSM8K_BATCH") == batch
+    assert config.one_prompt_a_request(base.env) is (batch == "1")
+
+
+def test_the_run_says_when_it_sets_the_check_to_one_prompt_a_request(tmp_path, served, environ, capfd):
+    assert optimize.main(_argv(served, "--extra-env", "VLLM_USE_RUST_FRONTEND=1")) == 0
+    assert "the accuracy check sends one a request (GSM8K_BATCH=1)" in capfd.readouterr().out
+    seen = json.loads((_session(tmp_path) / "engine" / "seen-1.json").read_text())["config"]
+    assert seen["server_env"]["GSM8K_BATCH"] == "1" and seen["server_env"]["VLLM_USE_RUST_FRONTEND"] == "1"
