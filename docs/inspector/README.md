@@ -104,9 +104,18 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
     `amd-smi`) of the machine the Inspector runs on, sampled every few seconds. They are the run's figures only when
     the run uses the same machine; while the scheduler runs in another environment none are sampled and the strip
     says why.
-- **Tabs**: tests, decisions, judge calls (picking one fetches its prompt and reply), claims (live only) and
-  artifacts. A picked row opens in a drawer with what relates to it: a test's decisions and files (those under a
+- **Tabs**: tests, throughput, gain, tokens, decisions, judge calls (picking one fetches its prompt and reply), claims
+  (live only) and artifacts. A picked row opens in a drawer with what relates to it: a test's decisions and files (those under a
   directory named after its request id), a branch's tests, forks, merges, commits, decisions and files.
+  - **Throughput**: output throughput against a latency picked from those the rounds report (the median time to
+    first token first), a point per measured round of a test that succeeded; a point opens its test.
+  - **Gain**: a bar per commit, in the order the gate graded them, of the commit's gain over its parent commit as the
+    gate graded it, in the session's metric (named above the chart, beside the root's baseline in it). A merged commit
+    is solid. This is the gain the run decides on, not a throughput the page recomputes.
+  - **Tokens**: the LLM spend the blackboard recorded, by branch (the scheduler's own judge, merge resolver, fix
+    critic, playbook author and lesson curator under `scheduler`) and by source: the dollars of the priced rows and the
+    tokens of every row by how they are billed. A row of a model the price sheet does not list adds its tokens and no
+    dollars, and is counted apart. A row is written once a turn ends, so the turn in flight is not counted yet.
 
 ### The API
 
@@ -121,6 +130,16 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
 - **Summary**: the phase the decision log last records the session entering (`prelude`, `explore`, `final`, `resume`,
   `close`), the baseline, the committed commits, and the spend: LLM dollars, GPU hours of the tests and card hours held
   outside them.
+- **Points**: one per measured round (not warm-up) of each test that succeeded: its request id, branch, concurrency and
+  the round's metrics under the names of its `report.json` (`output_throughput`, `ttft_p50_ms`, ...).
+- **Gain**: the session's metric (`metric`, from the manifest), the root's baseline in it (`baseline`, `null` until
+  PRELUDE measured it) and, per commit, its gain over its parent in percent as the gate graded it (`gain_pct`), its
+  branch, parent, test, the commit it was merged into and when the gate graded it (`at`); `null` while the blackboard
+  or the manifest is not shown.
+- **Usage**: per branch (`""` for the scheduler's own) and source (`specialist`, `judge`, `resolver`, `critic`,
+  `scorer` for the playbook author, `curator`): the number of usage rows, how many were of an unpriced model, their
+  dollars and their tokens (`input`, `output`, `cache_read`, `cache_write`, `cache_write_1h`). The figures are the
+  blackboard's own, so they add up to the summary's LLM dollars.
 - **Claims** in force, in the live view.
 - **Decisions**: the scheduler's decision log, streamed as it grows: phases, branches opened, forked, stopped or
   re-sized, judge calls, merges, the final choice and the session stop, each with its reason.
@@ -160,6 +179,7 @@ the decisions and judge calls up to then, and files whose modification time has 
 - It shows no scheduler state and no run end: whether a process runs can only be read now, not at a past time.
 - It samples no host metrics: they would be this machine's now, not the run's then.
 - Agent resources show what the agent runner had written by the clock, and the phase bands the phases entered by then.
+- Points, gains and spend count only the blackboard rows written by the clock.
 - The report is hidden until the clock passes its `closed_at`.
 - A seek moves only the clock; the blackboard is read at the new time on the next poll, and until then the view
   shows no blackboard (a badge says it is being read) rather than one later than the clock.

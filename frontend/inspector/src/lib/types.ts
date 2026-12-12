@@ -245,6 +245,53 @@ export interface AgentResources {
   container: ContainerResources | null;
 }
 
+/** One measured round of a test that succeeded; `metrics` keeps the names of the round's report.json. */
+export interface RoundPoint {
+  request_id: string;
+  branch: string;
+  concurrency: number | null;
+  metrics: Record<string, number>;
+}
+
+/** A commit and the gain over its parent commit, in percent, the gate graded its test with at `at`. */
+export interface CommitGain {
+  commit_id: string;
+  branch: string;
+  parent_commit: string;
+  request_id: string;
+  gain_pct: number;
+  merged_into: string | null;
+  at: number;
+}
+
+/** What the gate grades on: the session's metric, the root's baseline in it (null until PRELUDE measured it). */
+export interface GradedGain {
+  metric: string;
+  baseline: number | null;
+  commits: CommitGain[];
+}
+
+/** Tokens by how they are billed; `input` is the uncached prompt only. */
+export interface TokenCounts {
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+  cache_write_1h: number;
+}
+
+export type UsageSource = "specialist" | "judge" | "resolver" | "critic" | "scorer" | "curator";
+
+/** What one source's LLM spent for one branch ("" for the scheduler's own); unpriced rows add tokens, no dollars. */
+export interface UsageTotal {
+  branch: string;
+  source: UsageSource;
+  rows: number;
+  unpriced_rows: number;
+  cost_usd: number;
+  tokens: TokenCounts;
+}
+
 export interface Badge {
   level: "error" | "warning" | "info";
   text: string;
@@ -262,6 +309,10 @@ export interface View {
   judge_calls: JudgeCall[];
   graph: Graph;
   timeline: Timeline;
+  points: RoundPoint[];
+  /** Null while the blackboard or the manifest is not shown. */
+  gain: GradedGain | null;
+  usage: UsageTotal[];
   agent_resources: AgentResources;
   badges: Badge[];
   artifact_count: number;
