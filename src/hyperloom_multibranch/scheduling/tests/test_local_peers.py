@@ -136,7 +136,6 @@ from hyperloom_multibranch.scheduling.local_peers import (
     _agent_spec,
     _export_workload,
     _lease_area,
-    _specialist_role,
     specialist_readable,
 )
 from hyperloom_multibranch.scheduling.peers import (
@@ -490,14 +489,14 @@ def test_the_agents_are_handed_the_trace_window_an_agentx_test_replays_and_an_in
 
 
 def test_the_specialists_are_told_an_agentx_workload_and_no_sequence_lengths() -> None:
-    assert _specialist_role(WORKLOAD) == "Llama-3-8B on sglang, bf16, TP 2, ISL 1024, OSL 512, concurrency 16, mi355x"
-    assert _specialist_role(AGENTX) == (
+    assert WORKLOAD.in_words == "Llama-3-8B on sglang, bf16, TP 2, ISL 1024, OSL 512, concurrency 16, mi355x"
+    assert AGENTX.in_words == (
         "Llama-3-8B on sglang, bf16, TP 2, AgentX trace replay graded on P50 interactivity (e2e_norm_intvty_p50), "
         "concurrency 16, mi355x"
     )
-    assert "graded on total token throughput (total_token_throughput)," in _specialist_role(TOTAL_AGENTX)
-    assert "the operator's own server-less script graded on its reported throughput" in _specialist_role(CUSTOM)
-    assert "images per second" in _specialist_role(XDIT) and "image" not in _specialist_role(CUSTOM)
+    assert "graded on total token throughput (total_token_throughput)," in TOTAL_AGENTX.in_words
+    assert "the operator's own server-less script graded on its reported throughput" in CUSTOM.in_words
+    assert "images per second" in XDIT.in_words and "image" not in CUSTOM.in_words
 
 
 def test_a_workload_s_latency_budget_is_its_scriptable_shape_s_and_none_elsewhere() -> None:
@@ -1058,6 +1057,7 @@ async def _peers(
     base: BaseLaunch | None = None,
     agent_launch: str = "/launches/agent.json",
     kb_url: str = "",
+    source_changes: bool = True,
 ) -> AsyncIterator[_Built]:
     """The real peers of a session of ``workload`` on ``host`` in ``tmp_path`` lending ``dev_leases`` dev sandboxes,
     with the wiring their specialist sessions were built on; a branch's worktree, holding no component, is served
@@ -1092,6 +1092,7 @@ async def _peers(
         reference_script,
         agent_launch=agent_launch,
         inferencex_commit=inferencex_commit,
+        source_changes=source_changes,
     )
     wired: list[SessionWiring] = []
 
@@ -1228,6 +1229,27 @@ def test_an_agentx_budget_of_half_an_hour_keeps_the_window_s_timeout_and_its_hou
     assert boot_limit_sec(_serving_point(timeout), timeout, 1800) == timeout * BOOT_SHARE, (
         "not halved to the 1800 s budget"
     )
+
+
+@pytest.mark.parametrize("kept", [True, False])
+async def test_the_sessions_source_changes_setting_is_the_one_its_toolbox_accepts_tests_by(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kept: bool
+) -> None:
+    """``run --no-source-changes`` (``RunSettings`` and ``PeerSetup``) reaches the acceptance every test passes, with
+    the session's directory, under which a setting may name no file."""
+    accepted_by: list[object] = []
+    build = local_hosted.build_local_toolbox
+
+    def recorded(session: object, blackboard: object, acceptance: object, spec: object, **options: object) -> object:
+        accepted_by.append((acceptance.source_changes, acceptance.session_dir))  # type: ignore[attr-defined]
+        return build(session, blackboard, acceptance, spec, **options)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(local_hosted, "build_local_toolbox", recorded)
+
+    async with _peers(tmp_path, monkeypatch, WORKLOAD, source_changes=kept) as built:
+        pass
+
+    assert accepted_by == [(kept, built.layout.root)]
 
 
 def _serving_point(timeout_sec: int) -> BenchmarkPoint:
@@ -2022,9 +2044,14 @@ async def test_a_session_without_agents_reads_no_canonical(built: _Built, monkey
 
 
 def _specialist_setup(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workload: Workload, backend: str = "claude"
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    workload: Workload,
+    backend: str = "claude",
+    source_changes: bool = True,
 ) -> AgentSetup:
-    """The setup ``model_backed_sessions`` builds every branch's specialist from, on ``workload`` and ``backend``."""
+    """The setup ``model_backed_sessions`` builds every branch's specialist from, on ``workload`` and ``backend``, in a
+    session that keeps ``source_changes`` or is held to launch configuration."""
     built: list[AgentSetup] = []
 
     def sessions(setup: AgentSetup, **_: object) -> ModelSessions:
@@ -2052,6 +2079,7 @@ def _specialist_setup(
         agent_review="",
         agent_maps=None,
         agent_share_minutes=SHARE_MINUTES,
+        source_changes=source_changes,
     )
     wiring = SimpleNamespace(
         setup=setup,
@@ -2078,7 +2106,7 @@ async def test_an_agentx_session_s_specialists_are_told_its_objective(
 
     objective = AgentXObjective.TOTAL_TOKEN_THROUGHPUT
     assert setup.role == role_prompt(
-        RoleWorkload(_specialist_role(TOTAL_AGENTX), WorkloadKind.AGENTX, objective),
+        RoleWorkload(TOTAL_AGENTX.in_words, WorkloadKind.AGENTX, objective),
         references={},
         server=RoleServer(BASE),
     )
@@ -2092,9 +2120,34 @@ async def test_the_specialists_of_a_session_under_a_power_budget_are_told_it(
     setup = _specialist_setup(tmp_path, monkeypatch, replace(WORKLOAD, power_budget=budget))
 
     assert setup.role == role_prompt(
-        RoleWorkload(_specialist_role(WORKLOAD), power_budget=budget), references={}, server=RoleServer(BASE)
+        RoleWorkload(WORKLOAD.in_words, power_budget=budget), references={}, server=RoleServer(BASE)
     )
     assert "at most 2800 W for its serving GPUs together and at most 750 W for each of them" in setup.role
+
+
+def test_the_specialists_of_a_session_held_to_launch_configuration_are_told_so_and_others_are_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``run --no-source-changes`` (``PeerSetup.source_changes``) reaches every specialist's role."""
+    held = _specialist_setup(tmp_path, monkeypatch, WORKLOAD, source_changes=False)
+    kept = _specialist_setup(tmp_path, monkeypatch, WORKLOAD)
+
+    named = WORKLOAD.in_words
+    assert held.role == role_prompt(RoleWorkload(named, source_changes=False), references={}, server=RoleServer(BASE))
+    assert kept.role == role_prompt(RoleWorkload(named), references={}, server=RoleServer(BASE))
+    assert "--no-source-changes" in held.role and "--no-source-changes" not in kept.role
+
+
+@pytest.mark.parametrize("kept", [True, False])
+async def test_the_direction_menus_of_the_sessions_briefs_are_drawn_by_its_source_changes_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kept: bool
+) -> None:
+    monkeypatch.setenv(ARCHIVE_ENV, str(tmp_path / "archive"))
+
+    async with _peers(tmp_path / "run", monkeypatch, WORKLOAD, source_changes=kept) as built:
+        menus = built.peers.briefs.menus
+
+    assert menus is not None and menus.source_changes is kept
 
 
 @pytest.mark.parametrize(("workload", "ttl"), [(WORKLOAD, "1h"), (AGENTX, None)])
@@ -2196,6 +2249,7 @@ async def test_the_specialists_are_told_of_and_give_back_the_dev_sandboxes_the_s
                 agent_review="",
                 agent_maps=None,
                 agent_share_minutes=SHARE_MINUTES,
+                source_changes=True,
             ),
             tokens=None,
             repo=None,
@@ -2212,10 +2266,10 @@ async def test_the_specialists_are_told_of_and_give_back_the_dev_sandboxes_the_s
 
     without, lending = built
     assert (without.dev_leases, lending.dev_leases) == (None, leases)
-    assert without.role == role_prompt(RoleWorkload(_specialist_role(WORKLOAD)), references={}, server=RoleServer(BASE))
+    assert without.role == role_prompt(RoleWorkload(WORKLOAD.in_words), references={}, server=RoleServer(BASE))
     assert (
         lending.role
-        == role_prompt(RoleWorkload(_specialist_role(WORKLOAD)), references={}, server=RoleServer(BASE), dev_leases=1)
+        == role_prompt(RoleWorkload(WORKLOAD.in_words), references={}, server=RoleServer(BASE), dev_leases=1)
         != without.role
     )
     # A hosted lease's sandbox roots in the branch's directory: the branch's specialist is shown that area alone.
@@ -2338,6 +2392,7 @@ def _source_wiring(tmp_path: Path, source: str, native: Mapping[str, object]) ->
         agent_review="",
         agent_maps=None,
         agent_share_minutes=SHARE_MINUTES,
+        source_changes=True,
     )
     return SimpleNamespace(
         setup=setup,
@@ -2491,7 +2546,7 @@ def test_a_session_on_a_host_that_builds_native_code_lays_out_the_native_tree_an
     assert laid["without"] == ["python/sglang/__init__.py"]
     with_native, without = roles[0], roles[-1]
     assert "python/sglang/kernels/aot" in with_native and "pending_build" in with_native
-    assert without == role_prompt(RoleWorkload(_specialist_role(WORKLOAD)), references={}, server=RoleServer(BASE))
+    assert without == role_prompt(RoleWorkload(WORKLOAD.in_words), references={}, server=RoleServer(BASE))
 
 
 def base_build(root: Path, *, code: int = 0) -> dict[str, str]:

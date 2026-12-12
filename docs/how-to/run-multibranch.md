@@ -403,6 +403,8 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
 - **Recipe KB:** `--degraded-kb` runs the session with no Recipe KB, whatever `KB_STORE_*` and `KNOWLEDGE_LOCAL_ROOT`
   say (see [Local Recipe KB](#local-recipe-kb)); `run --resume` and `final-only` take it too, each leg its own, and
   `conc-sweep` accepts it, reading no Recipe KB either way. With `--measurement hosted` it means the same.
+- **What the session keeps:** `--no-source-changes` holds it to launch configuration; see
+  [Launch configuration only](#launch-configuration-only).
 
 ## GEAK on an autonomous branch
 
@@ -702,6 +704,54 @@ times.
 - **Averages, not peaks:** a reading is a mean over the measured window, so a budget bounds what the cards draw on
   average at the cap they are deployed with, not a card's instantaneous peak.
 
+## Launch configuration only
+
+`hyperloom run --no-source-changes` (`hyperloom-multibranch run --no-source-changes`) gives a result that holds only
+server arguments and environment variables: one that fits where no patch and no kernel file can be carried along.
+
+- **What is refused:** the toolbox's acceptance refuses, as `launch_config_only`, every test whose recipe holds a
+  patch or a kernel artifact (a tuned table included), or a component its parent's recipe lacks. Every test of a
+  session passes acceptance and every commit is the recipe of a test it accepted, so no branch, merge, replay or FINAL
+  hands such a recipe on, whoever submits the test. A refused test queues nothing and holds no card.
+- **A file carried in by name:** a server argument or an environment variable whose value names a path under the
+  session's directory (a table a specialist wrote, an entry on `PYTHONPATH`, a template) is refused the same way:
+  the file is what such a setting would keep, and the recipe cannot hold it.
+- **Tuners:** `knob_tune` is not offered. What it returns is a patch, and it holds a card while it runs.
+- **Warm start:** a Recipe KB champion whose recipe holds patches or kernel artifacts replays its launch configuration
+  alone, on the root and for the specialists, without the variables only its patches read; its lead names the files
+  left out. A champion whose launch configuration, so reduced, the root carries already has nothing to replay: its
+  lead offers no replay and lists no files, and PRELUDE replays the best lead that has one.
+- **Specialists:** their role ends by saying that only server arguments and environment variables are kept and that
+  this overrides its guidance on source work, and their brief has no "Source and kernel changes" list. They still read
+  the framework's source, the logs and the profiles to find the settings an operator's path reads.
+- **A session that runs out of settings** is meant to end early. A specialist records a direction with no setting left
+  as exhausted, and its branch stops once it finds nothing to test. The judge is told that such a branch is replaced
+  only for an op or a direction no branch worked on, and to stop the session when none is left, whatever time
+  remains; that stop is `judge_stopped`, as any early stop of the judge's. FINAL then validates the integration head,
+  or the root when nothing was kept, and the session counts as one that ran its course (exit 0). There is no stop
+  reason of its own: nothing in a session needs a source change to go on.
+- **Autonomous agents:** not taken with the option (a usage error): an agent works by its own logic on cards of its
+  own, and nothing keeps it from spending them on source work that cannot land.
+- **Dev leases:** `--dev-leases` is not taken with the option either (a usage error): a dev sandbox takes cards from
+  the tests for kernel work, and no test of the session carries what that work makes.
+- **Scriptable workloads:** not taken with the option either (a usage error): it keeps a server's launch, and a
+  scriptable workload launches none.
+- **A base launch that names something unexpressed** (patches, files, setup commands or installs that
+  [`hyperloom enablement`](#repairing-a-combo-first-hyperloom-enablement) left in place, see
+  [Base launch](../reference/inference-suite.md#base-launch)) is refused: PRELUDE fails before any test, naming
+  the entries, since the environment would hold what no recipe of the session carries.
+- **Resume:** the manifest records the setting, so `run --resume` continues the session held to it; `--resume` takes no
+  `--no-source-changes` beside it.
+- **RSI archive:** the session reads the archive as any other, and CLOSE leaves nothing of it there: no search tree,
+  playbook trial, lesson, judge decision or playbook proposal, each step reported `skipped` with the reason
+  `started_with_no_source_changes`. The archive's readers pool sessions by workload kind, and such a session's gains,
+  stalls and stops are those of settings alone, so sessions that keep source changes would read it as a peer and a
+  playbook on trial would be scored on it. The Experience KB and the Recipe KB are written as for any session.
+- **Not covered:** the file rule asks about this session's directory alone. A setting that names a file anywhere
+  else passes as launch configuration: the image's own files are such, and so is a file a specialist wrote elsewhere
+  that a test can read (on a host that cannot confine its specialists or its tests, or in a store its tests share),
+  and a file of another session's directory that the launch of a replayed Recipe KB champion names.
+
 ## Resuming a stopped session
 
 `hyperloom-multibranch run --resume SESSION_DIR` continues a session that stopped before FINAL (signal, kill, crash,
@@ -769,7 +819,8 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL;
   `--extend-hours` is given to a session started with `--max-hours 0`, which has no time limit to extend, is not a
   positive number, or is given without `--resume`; or any `run` option other than `--extend-hours`, `-v`,
-  `--launch-info-file` and `--degraded-kb` is given beside `--resume`.
+  `--launch-info-file` and `--degraded-kb` is given beside `--resume`, `--no-source-changes` included: the session
+  keeps the setting it started with.
 - **Busy (exit 3, nothing changed):** the session is still running, or another run over it holds its lock; see
   [Launcher contract](#launcher-contract).
 

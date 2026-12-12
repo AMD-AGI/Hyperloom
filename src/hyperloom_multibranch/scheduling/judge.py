@@ -59,6 +59,7 @@ from hyperloom_multibranch.scheduling.judge_prompt import (
     AGENTX_JUDGE_SYSTEM_PROMPT,
     AGENTX_PLAYBOOK_JUDGE_PROMPT,
     JUDGE_SYSTEM_PROMPT,
+    LAUNCH_CONFIG_ONLY,
     PLAYBOOK_JUDGE_PROMPT,
     REPLY_FORMAT,
 )
@@ -147,6 +148,8 @@ class JudgeView:
     plays, as the RSI renders them; both are empty for a session that reads no archive. ``agent_map`` is the agent map
     as :func:`~hyperloom_multibranch.scheduling.agent_map.render_map` gives it, empty for a session with none.
     ``workload`` is the session's workload, whose kind picks the system prompt (:func:`system_prompt`).
+    ``source_changes`` is the session's ``RunSettings.source_changes``: off, the prompt says the session keeps launch
+    configuration only and when to stop it (:data:`~.judge_prompt.LAUNCH_CONFIG_ONLY`).
     """
 
     now: float
@@ -182,6 +185,7 @@ class JudgeView:
     open_areas: str = ""
     playbook: str = ""
     agent_map: str = ""
+    source_changes: bool = True
 
 
 @dataclass(frozen=True)
@@ -496,7 +500,8 @@ def render_prompt(view: JudgeView) -> str:
         _KEY_BRANCHES: [_branch_row(entry, progress.get(entry.branch), view) for entry in view.roster],
     }
     history = f"How similar past sessions went:\n{view.history}\n\n" if view.history else ""
-    sections = "".join(f"{text}\n\n" for text in (view.open_areas, view.agent_map, view.playbook) if text)
+    kept = "" if view.source_changes else LAUNCH_CONFIG_ONLY
+    sections = "".join(f"{text}\n\n" for text in (kept, view.open_areas, view.agent_map, view.playbook) if text)
     return f"Session state:\n{json.dumps(state, indent=2, sort_keys=True)}\n\n{history}{sections}{REPLY_FORMAT}"
 
 

@@ -95,6 +95,7 @@ FIELDS: tuple[Field, ...] = (
     Field("budget.max_llm_usd", "max_llm_usd", Kind.NUM, minimum=0),
     Field("launch.server_args", "server_args", Kind.TEXT),
     Field("launch.extra_env", "extra_env", Kind.STR_MAP),
+    Field("options.source_changes", "source_changes", Kind.BOOL),
     Field("options.eval", "eval", Kind.ENUM, choices=(True,)),
     Field("placement.profile", "profile", Kind.ENUM, required=True, choices=(PROFILE_WITH_CARDS, "hosted-cpu")),
     Field("placement.measurement", "measurement", Kind.ENUM, choices=(MEASUREMENT_LOCAL, MEASUREMENT_HOSTED)),
@@ -137,6 +138,7 @@ class CampaignSpec:
     max_llm_usd: float | None = None
     server_args: str | None = None
     extra_env: Mapping[str, str] | None = None
+    source_changes: bool | None = None
     eval: bool | None = None
     source_repo: str | None = None
     source_sha: str | None = None

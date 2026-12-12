@@ -95,7 +95,8 @@ class PeerSetup:
     refused. ``inferencex_commit`` is the commit a fresh session's base launch reads InferenceX at (``""`` for the
     head of its ``main``). ``agentx_early_stop`` is the session's AgentX checkpoint mode (``RunSettings``).
     ``test_points`` is how many points one test measures one after the other; one attempt of a test may run that many
-    times as long.
+    times as long. ``source_changes`` is the session's ``RunSettings.source_changes``, which its toolbox's acceptance
+    is built on.
     """
 
     layout: SessionLayout
@@ -118,6 +119,7 @@ class PeerSetup:
     inferencex_commit: str = ""
     agentx_early_stop: EarlyStopMode = EarlyStopMode.SHADOW
     test_points: int = 1
+    source_changes: bool = True
 
 
 class MeasuredSetup(Protocol):
@@ -159,6 +161,10 @@ class MeasuredSetup(Protocol):
     @property
     def test_points(self) -> int:
         """How many points one test measures one after the other."""
+
+    @property
+    def source_changes(self) -> bool:
+        """Whether a test may carry source changes, or launch configuration only."""
 
 
 PeerFactory = Callable[[PeerSetup], Peers]

@@ -80,7 +80,7 @@ Each of the 87 flags `hyperloom optimize` took is in exactly one of the three
 tables below. Given to `hyperloom run`, a flag of the last table, or one of the
 second in its old form, is a usage error (exit 2).
 
-**Kept under the same name (31).** Only `--model` is required: every other
+**Kept under the same name (32).** Only `--model` is required: every other
 workload option `run` is not given takes its default or is detected from the
 checkpoint and the machine's cards, and the session logs each value with where it
 came from.
@@ -111,6 +111,7 @@ came from.
 | `--extra-env` | `--framework custom` only: a variable every test gives the operator's script, repeatable. Refused for any other framework, where the server's environment is fixed in a launch script given as `--reference-script`. |
 | `--max-power-w` | The serving cards' mean power, summed over the GPUs one test serves on, not the machine: a test over it, or that reports no power, is refused. Not taken by a `scriptable` workload. See [Power budget](../how-to/run-multibranch.md#power-budget). |
 | `--gpu-power-cap-w`, `--gpu-perf-level`, `--gpu-sclk-max-mhz`, `--compute-partition-mode`, `--node-power-management`, `--node-power-limit-w`, `--allow-shared-npm-node` | Declarations only: a session sets none of them, and every test's runner refuses to measure on cards that differ. Set the cards with `amd-smi set`, and Node Power Management on the BMC, before the run. See [Declared GPU settings](../how-to/run-multibranch.md#declared-gpu-settings). |
+| `--no-source-changes` | Holds the session to server arguments and environment variables: every test whose recipe holds a patch or a kernel artifact is refused (`launch_config_only`). Not taken with `--autonomous-agent` or `--dev-leases`, or by a `scriptable` workload; `--resume` continues the session held to it and takes no such option. See [Launch configuration only](../how-to/run-multibranch.md#launch-configuration-only). |
 
 **Renamed, or given another way (9).**
 
@@ -126,7 +127,7 @@ came from.
 | `--custom-specialist-prompt-file FILE` | `--specialist-prompt FILE`, repeatable. Each file is the direction of one branch, which opens where EXPLORE starts, within `--max-branches`; the judge does not stop it before its first judged tests. It registers no specialist type and takes no `--custom-specialist-description`. |
 | `--enablement {off,launch,eval,all}` | `hyperloom enablement` before the session (see the table above). It repairs boot and accuracy failures alike; `off` is what a session does by itself. |
 
-**Removed (47).** Nothing in `hyperloom run` takes their place unless the table
+**Removed (46).** Nothing in `hyperloom run` takes their place unless the table
 says so.
 
 | Flag | What to do instead |
@@ -134,7 +135,7 @@ says so.
 | `--target-gain`, `--target-tput`, `--target-baseline-dir`, `--target-roofline` | Nothing: a session runs until its budget is spent or the judge stops it (`judge_stopped`). |
 | `--quantize`, `--quantize-scheme` | Run `hyperloom quantize` first; see *Quantization* below. |
 | `--no-kernel` | Nothing: there is no kernel phase (see *Kernel optimization* below). |
-| `--no-framework-agent`, `--no-framework-local-explore`, `--no-source-changes` | Nothing: specialists change server arguments, environment variables and source alike. |
+| `--no-framework-agent`, `--no-framework-local-explore` | Nothing: specialists change server arguments, environment variables and source alike, unless the session is started with `--no-source-changes`. |
 | `--allow-mm-text-fallback` | Nothing. |
 | `--phase-budget-prelude-pct`, `--phase-budget-framework-pct`, `--phase-budget-kernel-pct`, `--phase-budget-close-pct` | Nothing: EXPLORE runs until the time FINAL and CLOSE need is all that is left. |
 | `--plateau-explore-keep-gain`, `--plateau-explore-empty-streak`, `--plateau-explore-lookback` | Nothing: the judge stops branches that stall. |
