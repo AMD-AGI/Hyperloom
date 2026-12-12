@@ -1,6 +1,5 @@
-.claude/skills/review-pr/references/tiers.md 8
-.claude/skills/review-pr/rules.md 31
-.github/CODEOWNERS 35
+.claude/skills/review-pr/rules.md 27
+.github/CODEOWNERS 1
 .github/workflows/lint.yml 2
 .github/workflows/packaging.yml 1
 .gitignore 1
@@ -11,14 +10,8 @@ docs/contributing/style-guide.md 8
 docs/reference/environment-variables/env-vars-security.md 8
 docs/reference/kernel-execution-path.md 6
 docs/reference/session-breakdown.md 18
-pyproject.toml 23
-scripts/check_cli_references.py 2
 src/hyperloom/common/workload_defaults.py 1
 src/hyperloom/host_setup/assets/install.sh 7
 src/hyperloom/host_setup/assets/install_baremetal.sh 2
-src/hyperloom/host_setup/assets/install_kernel_tools.sh 2
+src/hyperloom/host_setup/assets/install_kernel_tools.sh 1
 src/hyperloom/rounds/accuracy_gate.py 1
-src/hyperloom_multibranch/blackboard/knowledge/breakdown.py 1
-src/hyperloom_multibranch/scheduling/budget.py 3
-src/hyperloom_multibranch/scheduling/llm.py 1
-src/hyperloom_multibranch/scheduling/local_peers.py 2

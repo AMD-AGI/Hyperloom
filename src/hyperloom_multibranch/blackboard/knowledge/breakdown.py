@@ -51,6 +51,7 @@ and ``outcome.anchoring_eval``, among others) are left out rather than written e
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -61,7 +62,7 @@ from pathlib import Path
 from hyperloom_common.io import atomic_write_json
 from hyperloom_common.jsonio import read_json, read_json_strict, read_jsonl
 from hyperloom_common.timeutil import epoch_iso, iso_z
-from hyperloom.common.perf_metric import GRADED_AXIS_KEYS, GRADED_OUTPUT, graded_axes_of, snapshot_axis
+from hyperloom.common.perf_metric import GRADED_AXIS_KEYS, GRADED_OUTPUT, graded_axes_of, is_agentx_mode, snapshot_axis
 from hyperloom.contracts.measurement import BuildPayment
 from hyperloom.recipe_kb.models import RemoteWriteResult
 from hyperloom.launch.session_base import base_launch_metadata
@@ -218,14 +219,30 @@ def _utc(at: float | None) -> str | None:
     return None if at is None else iso_z(epoch_iso(at))
 
 
+_SIGNATURE_FIELDS = ("conc", "isl", "osl", "precision", "tp")
+
+
+def workload_signature(config: Mapping[str, object], benchmark_mode: str) -> str:
+    """A 12-character digest of the workload ``config`` names for a ``benchmark_mode`` session, empty when it names
+    none of ``conc``, ``isl``, ``osl``, ``precision`` and ``tp``.
+
+    ``benchmark_mode`` is in the digest so an AgentX and a synthetic session at one shape never share it.
+    """
+    fields = {name: config.get(name) for name in _SIGNATURE_FIELDS}
+    if not any(str(value or "").strip() for value in fields.values()):
+        return ""
+    payload = {
+        "benchmark_mode": "agentx" if is_agentx_mode(benchmark_mode) else "synthetic",
+        **{name: "" if value is None else str(value).strip() for name, value in fields.items()},
+    }
+    text = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha1(text.encode("utf-8"), usedforsecurity=False).hexdigest()[:12]
+
+
 def task_metadata(profile: SessionProfile | None, metric: str, benchmark_mode: str) -> dict[str, object]:
     """The single-lineage ``task_config``, ``grading`` and ``versions`` blocks, as far as ``profile`` fills them: the
     workload with the single-lineage digest of it, the ``benchmark_mode`` it was measured in and the ``metric`` it was
     graded on, and the framework it was served by. No profile, as before PRELUDE writes it, gives none of them."""
-
-    # Imported here: the single-lineage breakdown package loads its whole exporter, which only CLOSE needs.
-    from hyperloom.inference_optimizer.breakdown.session_facts import workload_signature
-
     if profile is None:
         return {}
     grading: dict[str, object] = {"benchmark_mode": benchmark_mode, "objective": metric}
@@ -541,5 +558,6 @@ __all__ = [
     "session_spend",
     "session_variable",
     "task_metadata",
+    "workload_signature",
     "write_breakdown",
 ]

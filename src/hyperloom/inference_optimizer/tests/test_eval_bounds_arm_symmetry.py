@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from hyperloom.rounds import accuracy_gate
 from hyperloom.rounds.accuracy_gate import (
     materialized_run_eval_disabled,
 )
@@ -69,35 +68,3 @@ def test_an_unreadable_config_reads_as_eval_enabled(tmp_path):
     broken = tmp_path / "broken.yaml"
     broken.write_text("benchmark: [unclosed\n", encoding="utf-8")
     assert materialized_run_eval_disabled(broken) is False
-
-
-def test_the_shared_reader_lives_in_a_module_every_arm_can_import():
-    """All three arms reach one reader, none of them through an import cycle."""
-    import ast
-    from pathlib import Path as _Path
-
-    executors = _Path(accuracy_gate.__file__).parent
-
-    def siblings(module: str) -> set[str]:
-        tree = ast.parse((executors / f"{module.replace('.', '/')}.py").read_text(encoding="utf-8"))
-        package = module.split(".")[:-1]
-        found = set()
-        for node in ast.walk(tree):
-            if not (isinstance(node, ast.ImportFrom) and node.level and node.module):
-                continue
-            if node.level - 1 > len(package):
-                continue
-            target = ".".join([*package[: len(package) - node.level + 1], *node.module.split(".")])
-            if (executors / f"{target.replace('.', '/')}.py").is_file():
-                found.add(target)
-        return found
-
-    reached, frontier = set(), siblings("accuracy_gate")
-    while frontier:
-        reached |= frontier
-        frontier = {module for name in frontier for module in siblings(name)} - reached
-    assert "accuracy_gate" not in reached, f"accuracy_gate is imported back through {sorted(reached)}"
-
-    from hyperloom.orchestrator.actions.executors import baseline
-
-    assert baseline.materialized_run_eval_disabled is materialized_run_eval_disabled

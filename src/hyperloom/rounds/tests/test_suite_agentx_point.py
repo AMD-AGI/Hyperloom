@@ -25,7 +25,7 @@ from hyperloom.rounds.suite.rounds import (
     suite_route,
 )
 from hyperloom.rounds.agentx_point import LaunchChanges
-from hyperloom.orchestrator.actions.executors.tests.test_suite_accuracy_round import _agentx_base, _agentx_point
+from hyperloom.rounds.tests.test_suite_accuracy_round import _agentx_base, _agentx_point
 from hyperloom.rounds.tests.test_suite_config import _settings
 from hyperloom.launch.tests._session_base import freeze_base
 from inference_suite.compose import RoundFacts, compose

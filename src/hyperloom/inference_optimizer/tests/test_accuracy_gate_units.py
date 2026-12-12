@@ -18,7 +18,6 @@ from hyperloom.common.gain_math import (
 )
 from hyperloom.measure.tests.run_dirs import write_scriptable_run_dir
 from hyperloom.rounds import accuracy_gate as ag
-from hyperloom.orchestrator.kernel import integrate_accuracy as integrate_accuracy
 
 
 class TestParseEvalResults:
@@ -118,72 +117,6 @@ class TestRequireKernelAccuracyDefault:
     def test_opt_out_spellings(self, monkeypatch, value):
         monkeypatch.setenv("INFERENCE_OPTIMIZER_REQUIRE_KERNEL_ACCURACY", value)
         assert ag.require_kernel_accuracy_default() is False
-
-
-class TestGradeIntegrateAccuracy:
-    """The kernel integrate gate reads the re-baseline's own score (no re-measure)."""
-
-    @staticmethod
-    def _grade(monkeypatch, tmp_path, *, bench: dict, baseline: float):
-
-        return integrate_accuracy.grade_integrate_accuracy(
-            bench, reference=ag.AccuracyReference(baseline, ""), workspace=tmp_path
-        )
-
-    def test_accuracy_within_tolerance_does_not_block(self, monkeypatch, tmp_path):
-        out = self._grade(monkeypatch, tmp_path, bench={"accuracy": 0.78}, baseline=0.80)
-        assert out["accuracy_pass"] is True
-        assert out["blocked"] is False
-        assert out["degraded"] is False
-
-    def test_regression_blocks_with_negative_verdict(self, monkeypatch, tmp_path):
-        out = self._grade(monkeypatch, tmp_path, bench={"accuracy": 0.60}, baseline=0.80)
-        assert out["accuracy_pass"] is False
-        assert out["blocked"] is True
-        assert out["accuracy"] == pytest.approx(0.60)
-
-    def test_missing_score_with_known_baseline_blocks_without_verdict(self, monkeypatch, tmp_path):
-        out = self._grade(monkeypatch, tmp_path, bench={}, baseline=0.80)
-        assert out["accuracy_pass"] is None
-        assert out["blocked"] is True
-        assert out["accuracy"] is None
-
-    def test_no_baseline_degrades_to_throughput_only(self, monkeypatch, tmp_path):
-        out = self._grade(monkeypatch, tmp_path, bench={"accuracy": 0.60}, baseline=0.0)
-        assert out["accuracy_pass"] is None
-        assert out["blocked"] is False
-        assert out["degraded"] is True
-
-    def test_opt_out_never_blocks(self, monkeypatch, tmp_path):
-        monkeypatch.setenv("INFERENCE_OPTIMIZER_REQUIRE_KERNEL_ACCURACY", "0")
-        out = self._grade(monkeypatch, tmp_path, bench={}, baseline=0.80)
-        assert out["blocked"] is False
-
-    def test_falls_back_to_warmup_round_eval_output(self, monkeypatch, tmp_path):
-        """The double-run evaluates in the warmup round only, so the result dict carries no accuracy and the score must be recovered from the workspace."""
-        warmup = tmp_path / "warmup_round" / "benchmark_sglang_smoke"
-        warmup.mkdir(parents=True)
-        (warmup / "results_gsm8k.json").write_text(
-            json.dumps({"results": {"gsm8k": {"exact_match,strict-match": 0.61}}}),
-            encoding="utf-8",
-        )
-        out = self._grade(monkeypatch, tmp_path, bench={}, baseline=0.80)
-        assert out["accuracy"] == pytest.approx(0.61)
-        assert out["accuracy_pass"] is False
-        assert out["blocked"] is True
-        assert out["source_file"].endswith("results_gsm8k.json")
-
-    def test_carries_eval_provenance(self, monkeypatch, tmp_path):
-        bench = {
-            "accuracy": 0.78,
-            "accuracy_task": "gsm8k",
-            "accuracy_metric": "exact_match,strict-match",
-            "accuracy_source": "/ws/results_gsm8k.json",
-        }
-        out = self._grade(monkeypatch, tmp_path, bench=bench, baseline=0.80)
-        assert out["task"] == "gsm8k"
-        assert out["metric"] == "exact_match,strict-match"
-        assert out["source_file"] == "/ws/results_gsm8k.json"
 
 
 class TestEnablementReaders:

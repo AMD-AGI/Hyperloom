@@ -613,15 +613,17 @@ GATE_PATCH = "0099-gate.patch"
 STACK_REFUSED = RequestRejected(f"{GATE_PATCH} does not apply", "delta_not_applicable")
 
 
-def _patched_replays(source_image: str) -> Callable[..., tuple[WarmLead, ...]]:
-    """``replay_leads`` preparing each lead's champion as the root plus a patch whose variable its launch sets, built
-    on ``source_image`` (the session's own when empty)."""
+def _patched_replays(
+    source_image: str, server_args: str = "--enable-expert-parallel"
+) -> Callable[..., tuple[WarmLead, ...]]:
+    """``replay_leads`` preparing each lead's champion as the root plus a patch whose variable its launch sets, and
+    ``server_args``, built on ``source_image`` (the session's own when empty)."""
 
     def prepared(kb: object, profile: object, found: Sequence[WarmLead], target: ReplayTarget) -> tuple[WarmLead, ...]:
         root = target.root
         gate = PatchRef(f"{PATCH_ROOT}/{root.components[0].component}/{GATE_PATCH}", "f" * 64)
         components = (replace(root.components[0], patches=(*root.components[0].patches, gate)), *root.components[1:])
-        champion = replace(root, launch=LaunchConfig("--enable-expert-parallel", {"GATE": "1"}), components=components)
+        champion = replace(root, launch=LaunchConfig(server_args, {"GATE": "1"}), components=components)
         launch = champion.launch
         return tuple(
             replace(lead, replay=PreparedReplay(lead.canonical_id, champion, launch, "", (), source_image, ("GATE",)))
@@ -664,6 +666,39 @@ async def test_a_champion_from_this_image_whose_patches_acceptance_refuses_is_na
 
     version = rule_pack_identity()["version"]
     assert (lead.replay, lead.refusal) == (None, ReplayRefusal("delta_not_applicable", STACK_REFUSED.reason, version))
+
+
+def _patch_alone_then_with_arguments(source_image: str) -> Callable[..., tuple[WarmLead, ...]]:
+    """``replay_leads`` preparing two leads from the one found, both built on ``source_image``: the best a champion
+    whose patch is its only change to the root, the one after it a champion that sets a launch argument as well."""
+
+    patch_alone, with_arguments = _patched_replays(source_image, server_args=""), _patched_replays(source_image)
+
+    def prepared(kb: object, profile: object, found: Sequence[WarmLead], target: ReplayTarget) -> tuple[WarmLead, ...]:
+        [best] = found
+        after = replace(best, canonical_id=f"{best.canonical_id}-after")
+        return (*patch_alone(kb, profile, [best], target), *with_arguments(kb, profile, [after], target))
+
+    return prepared
+
+
+async def test_a_champion_from_another_image_left_with_the_roots_launch_config_is_named_not_replayable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its patch refused, the champion's launch config is the root's already: the lead names the refusal, and PRELUDE
+    replays the lead after it rather than recording a champion that changes nothing as kept."""
+    layout = _layout(tmp_path)
+    peers = _peers(layout)
+    peers.toolbox.reject_if(lambda request: STACK_REFUSED if request.delta.components else None)
+    monkeypatch.setattr(prelude_module, "replay_leads", _patch_alone_then_with_arguments(OTHER_IMAGE))
+
+    best, after = (await _run(_prelude(layout, peers, recipe_kb=OneChampionKB()))).warm_leads
+
+    version = rule_pack_identity()["version"]
+    assert (best.replay, best.refusal) == (None, ReplayRefusal("delta_not_applicable", STACK_REFUSED.reason, version))
+    assert after.replay is not None and after.replay.reason == f"{LAUNCH_ONLY_REASON}: delta_not_applicable"
+    assert [canonical_id for canonical_id, _ in peers.replays] == [after.canonical_id]
+    assert _warm_start_decision(layout) == {"leads": [best.describe(), after.describe()], "unread": ""}
 
 
 async def test_a_replay_acceptance_has_not_answered_for_in_preludes_time_stays_offered_marked_not_checked(

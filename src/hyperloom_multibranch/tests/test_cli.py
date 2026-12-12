@@ -206,19 +206,8 @@ SCRIPTABLE_ARGS = [
 ]  # fmt: skip
 
 
-#: Main-flow runtime packages the scheduler must not load; it shares no process state with the main flow.
-MAIN_FLOW_RUNTIME = (
-    "hyperloom.orchestrator.loop",
-    "hyperloom.orchestrator.phases",
-    "hyperloom.orchestrator.state",
-    "hyperloom.orchestrator.bus",
-    "hyperloom.orchestrator.actions.executors",
-    "hyperloom.orchestrator.specialists.subprocess_",
-    "hyperloom.orchestrator.specialists.runner",
-    "hyperloom.orchestrator.kernel.patch_conflict_merge",
-)
-#: The round library is main-flow runtime too, but for the module that says why a round is stopped and the server-log
-#: readers a specialist prompt takes its rule names from; none of them holds process state.
+#: The round library the scheduler must not load, but for the module that says why a round is stopped and the
+#: server-log readers a specialist prompt takes its rule names from; none of them holds process state.
 ROUND_LIBRARY = "hyperloom.rounds."
 ROUND_STATELESS_MODULES = (
     "hyperloom.rounds.stop_attribution",
@@ -228,8 +217,7 @@ ROUND_STATELESS_MODULES = (
 IMPORT_PROBE = (
     "import sys, hyperloom_multibranch.cli, hyperloom_multibranch.scheduling.lifecycle, "
     "hyperloom_multibranch.scheduling.exports; "
-    f"print([m for m in sys.modules if m.startswith({MAIN_FLOW_RUNTIME!r})"
-    f" or m.startswith({ROUND_LIBRARY!r}) and m not in {ROUND_STATELESS_MODULES!r}])"
+    f"print([m for m in sys.modules if m.startswith({ROUND_LIBRARY!r}) and m not in {ROUND_STATELESS_MODULES!r}])"
 )
 
 
@@ -2439,7 +2427,7 @@ def test_an_rsi_archive_that_is_not_a_writable_directory_fails_loudly_before_cre
     assert not any(tmp_path.iterdir())
 
 
-def test_importing_the_command_and_the_session_loads_no_main_flow_runtime() -> None:
+def test_importing_the_command_and_the_session_loads_no_stateful_round_module() -> None:
     probe = subprocess.run([sys.executable, "-c", IMPORT_PROBE], capture_output=True, text=True, check=True)
     assert probe.stdout.strip() == "[]"
 

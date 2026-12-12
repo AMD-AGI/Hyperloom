@@ -15,7 +15,6 @@ from hyperloom.rounds.workload import agentx_preflight as preflight
 from hyperloom.rounds.workload.agentx_preflight import AgentXPreflightError
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 from hyperloom.rounds import benchmark_config as ms
-from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.launch.tests._session_base import freeze_session_base
 
 
@@ -55,7 +54,6 @@ def test_a_point_on_another_script_is_not_checked(tmp_path, checked):
 
 def test_an_mlperf_point_of_a_session_that_froze_no_base_is_refused(tmp_path, monkeypatch, checked):
     monkeypatch.setenv(ENV_CURRENT_SESSION_DIR, str(tmp_path))
-    SharedState(session_id="old").save(tmp_path)
 
     with pytest.raises(AgentXPreflightError, match="froze none; start a new session"):
         ms.check_mlperf_round(_point(tmp_path / "config.yaml"), {})

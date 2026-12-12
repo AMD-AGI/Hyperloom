@@ -249,6 +249,42 @@ Nothing else is compared, so these are not refused:
 * A `state.json` another tree wrote beside such a database loads with the keys
   this release does not know dropped.
 
+### Required: the modules only `hyperloom optimize` ran are removed
+
+With `hyperloom optimize` gone, so are the modules only it ran: the Coordinator
+loop with its phases, roles, policies, message bus, state and prompts
+(`hyperloom.orchestrator.loop`, `phases`, `roles`, `policy`, `bus`, `state`,
+`prompts`), its kernel, enablement, executor, knowledge and specialist modules,
+the optimize session's breakdown exporter, workflow contract, session layout and
+SQLite store, LLM-call ledger and action surfaces
+(`hyperloom.inference_optimizer.breakdown`, `session`, `trace`, `protocol`), the
+host fingerprint probe (`hyperloom.common.platform_probe`), which was the last
+reader of `HYPERLOOM_GPU_POWER_SETTINGS`, and the helpers only those modules
+called (`hyperloom.common.framework_arm`, `profile_args`, `url_safety`,
+`hyperloom.rounds.git`, `hyperloom.trace_analysis.trace_selfcert`,
+`hyperloom_common.patch_apply`). No `hyperloom` command, flag, operator setting
+or multi-branch artifact changes; out-of-tree Python that imports one of these
+modules fails with `ModuleNotFoundError`.
+
+* `python -m hyperloom.measure.runner.native.knob_tune`, the knob sweep the
+  Coordinator's agents ran, is removed; a multi-branch specialist sweeps a
+  compile-time kernel knob through the `knob_tune` analysis tool.
+
+* `hyperloom-kb-collect --mapping hyperloom-sbd-v6` exits 2 with
+  `hyperloom-kb-collect: cannot read collection mapping hyperloom-sbd-v6: ...`:
+  the mapping read an optimize session's `session_breakdown.json` and is no
+  longer shipped. A multi-branch session publishes its Experiences itself,
+  through a mapping that fingerprints a config change exactly as
+  `hyperloom-sbd-v6` did, so a change an optimize session already measured
+  lands in the same Repeat Group.
+* `workload_signature` moved from
+  `hyperloom.inference_optimizer.breakdown.session_facts` to
+  `hyperloom_multibranch.blackboard.knowledge.breakdown`.
+* The wheel no longer ships the breakdown skill
+  (`hyperloom/inference_optimizer/breakdown/SKILL.md`) and its JSON contracts,
+  the Coordinator's prompt fragments (`hyperloom/orchestrator/prompts/`), or the
+  host-side evidence probe (`hyperloom/inference_optimizer/assets/host_probe/`).
+
 ### Required: agents load the `hyperloom-run` skill; the optimize skill, the forge demo and optimize's variables are removed
 
 The agent instructions `hyperloom/inference_optimizer/SKILL.md` and that
@@ -692,7 +728,7 @@ hyperloom.inference_optimizer.experience_kb_service`. Its subcommands
 packaged declaration instead of by loading the `hyperloom-sbd-v6` mapping. The setup skill
 generates the new command; replace the old module path in any script or `.env`
 tooling of your own. `mapping_schema_ref` is now `declaration_schema_ref`, and
-`MAPPING` moved to `hyperloom.inference_optimizer.experience_collect`.
+`MAPPING` is removed.
 
 The Recipe KB client is now the `hyperloom.recipe_kb` package:
 `hyperloom.orchestrator.knowledge.remote_recipe.client`, `.models` and
@@ -702,9 +738,8 @@ The Recipe KB client is now the `hyperloom.recipe_kb` package:
 `remote_recipe.values` to `hyperloom.recipe_kb.document`; and
 `hyperloom.inference_optimizer.recipe_snapshot_constants` is
 `hyperloom.recipe_kb.identity`. `RecipeScope.from_state` and
-`KBSelectionProfile.from_state` are now `recipe_scope_from_state` and
-`selection_profile_from_state` in `hyperloom.orchestrator.knowledge.remote_recipe`,
-which no longer re-exports the client's names; import `KBStoreError` from
+`KBSelectionProfile.from_state` are removed with
+`hyperloom.orchestrator.knowledge.remote_recipe`; import `KBStoreError` from
 `hyperloom_common.kb_store`. The old paths fail with `ImportError`. What is
 written to and read from the KB Store is unchanged. Their log records now come
 from the `hyperloom.recipe_kb.client` and `hyperloom.recipe_kb.identity`
@@ -1023,7 +1058,7 @@ variable, artifact, persisted key or log message changes.
   | `executors._server_argv`, `_server_lifecycle` | `serving.server_argv`, `serving.server_lifecycle` |
   | `executors._agentx_checkpoint`, `_agentx_prefix_cache`, `_benchmark_runtime`, `_launch_evidence`, `_workload_envs` | `workload.` and the same names without the underscore |
   | `executors._suite.config`, `executors._suite.rounds` | `suite.config`, `suite.rounds` |
-  | `executors.explore_prefilter.spec_decode_golden` | `spec_decode_golden`; its `session_golden_lookup` is in `hyperloom.orchestrator.state.golden_lookup` |
+  | `executors.explore_prefilter.spec_decode_golden` | `spec_decode_golden`; its `session_golden_lookup` is in `golden_lookup` |
   | `failure_evidence` (was under `hyperloom.orchestrator.state`) | same name |
   | `runtime_findings` (was under `hyperloom.orchestrator.measurement`) | same name |
   | `parse_aiter_shape_lookups`, `parse_aiter_shape_lookups_for_tables`, `parse_aiter_consulted_tables` (were in `hyperloom.orchestrator.kernel.gemm_shape_coverage`) | `aiter_shape_lookups` |
@@ -1032,8 +1067,7 @@ variable, artifact, persisted key or log message changes.
   | `trace.task_progress` (was under `hyperloom.inference_optimizer`) | `task_progress` |
 
 * `ARGV_INVALID` and `HOST_GPUS_UNAVAILABLE` are defined in
-  `hyperloom.common.failure_signature`;
-  `hyperloom.inference_optimizer.breakdown.stop_reasons` still exports both.
+  `hyperloom.common.failure_signature`.
 * The build runtime `hyperloom.orchestrator.enablement.runtime` (`adapters`,
   `build_actions`, `build_utils`, `stack_actions`, `targeted_build`) is
   `hyperloom.build_runtime`, with the same module names. Its log lines name
@@ -1092,7 +1126,7 @@ message changes.
   | `BASH_KILL_SAFETY_PREAMBLE` in `hyperloom.orchestrator.prompts.specialist_prompt_builder` | `hyperloom.specialist_prompts.prompt_rules` |
   | `ReapKillUnconfirmed` in `hyperloom.orchestrator.specialists.subprocess_`, `ExecutionCleanupUnconfirmed` in `hyperloom.orchestrator.loop.sub_agent_runner`, `UNBOUNDED_REAP_CAP_SEC` in `hyperloom.orchestrator.specialists.subprocess_types` | `hyperloom.agent_runtime.reap` |
   | `RESOURCES_RELATIVE_PATH`, `SPECIALIST_RECORD_KIND`, `CONTAINER_RECORD_KIND` in `hyperloom.inference_optimizer.session.session_paths` | `hyperloom.agent_runtime.resources` |
-  | `session_reads` in `hyperloom.orchestrator.specialists.model_dirs` | `hyperloom.orchestrator.specialists.session_reads` |
+  | `session_reads` in `hyperloom.orchestrator.specialists.model_dirs` | None: removed |
 
 * The names other packages used lost their leading underscore:
   `build_specialist_env` (no longer re-exported by `agent_runner`),
@@ -1824,9 +1858,8 @@ them from your launchers. `INFERENCEX_BASE_URL`, `INFERENCEX_TIMEOUT_SEC` and
   `aligns-with-latency-gap`; it lists only the research hints a variant matches.
 * `hyperloom.inference_optimizer.baseline_comparison` and
   `hyperloom.orchestrator.actions.executors.TargetAnalysisExecutor` are
-  removed. The research scout's hints, still written to `research_hints.md` and
-  `research_hints.json`, moved to
-  `hyperloom.inference_optimizer.session.research_hints`.
+  removed, and so is the research scout that wrote `research_hints.md` and
+  `research_hints.json`.
 
 ### Required: the session package is removed
 
