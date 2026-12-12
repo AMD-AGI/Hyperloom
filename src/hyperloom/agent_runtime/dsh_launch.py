@@ -61,7 +61,6 @@ class DshLaunchRequest:
     Attributes:
         executable: The resolved ``dsh`` CLI, ``""`` when none exists.
         model: Harness model id.
-        mcp_config_path: Claude-style MCP config to translate, if any.
         workspace: The task workspace; its ``.dsh`` is the run's ``DSH_HOME``.
         system_prompt: Sent as the run's baseline instructions.
         user_prompt: The headless task.
@@ -69,7 +68,6 @@ class DshLaunchRequest:
 
     executable: str
     model: str
-    mcp_config_path: str | None
     workspace: Path
     system_prompt: str
     user_prompt: str
@@ -352,8 +350,8 @@ def build_dsh_launch(request: DshLaunchRequest, base_env: Mapping[str, str]) -> 
 
     Raises:
         SpecialistAgentUnavailableError: When no ``dsh`` exists, the gateway is
-            unset, the user prompt cannot travel as one argument, or the MCP
-            config or the private home cannot be prepared.
+            unset, the user prompt cannot travel as one argument, or the private
+            home cannot be prepared.
     """
     executable = request.executable
     if not executable:
@@ -377,9 +375,6 @@ def build_dsh_launch(request: DshLaunchRequest, base_env: Mapping[str, str]) -> 
         "DSH_PERMISSION_MODE": "danger-full-access",
         "DSH_TELEMETRY_MODE": "DISABLED",
     }
-    source = {**os.environ, **codex_provider_resolver_overlay(base_env)}
-    mcp = _mcp_rows(request.mcp_config_path, source=source, protected_env_names=frozenset(env_additions))
-    env_additions.update(mcp.env_additions)
     instructions = request.system_prompt or ""
     home = dsh_home(request.workspace)
     patch_path = prepare_home(
@@ -389,7 +384,7 @@ def build_dsh_launch(request: DshLaunchRequest, base_env: Mapping[str, str]) -> 
             model=request.model,
             route=gateway_route_patch(gateway[GATEWAY_BASE_URL_ENV], request.model, max_tokens=max_tokens),
             instruction_bytes=len(instructions.encode(_ENCODING)),
-            mcp_rows=mcp.rows,
+            mcp_rows=[],
         ),
     )
     env_additions["DSH_HOME"] = str(home)

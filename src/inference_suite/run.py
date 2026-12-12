@@ -47,7 +47,7 @@ from inference_suite import framework_version, parser_check, staging
 from inference_suite.compose import Refusal, RoundFacts, compose
 from inference_suite.contracts.base_launch import DIGEST_PREFIX, BaseLaunch, CredentialNotHeld, EnvValue, held_env
 from inference_suite.contracts.config import ConfigError, LifecycleMode, SuiteConfig, WorkloadKind
-from inference_suite.contracts.launch import ClientInvocation, Launch, VersionCheck
+from inference_suite.contracts.launch import ClientInvocation, Launch, LaunchError, VersionCheck
 from inference_suite.contracts.layout import RunLayout
 from inference_suite.contracts.report import (
     AgentxResult,
@@ -87,9 +87,11 @@ from inference_suite.profile.fixed_window import FixedWindow
 from inference_suite.profile.inject import (
     WindowCapture,
     admin_key,
+    is_wrapper_profiler,
     make_trace_dirs,
     profiler_layer,
     settle_traces,
+    wrap_server_argv,
 )
 from inference_suite.pins import LM_EVAL_DISTRIBUTION
 from inference_suite.runtime.gpus import amd_smi_cards
@@ -427,6 +429,12 @@ class _Round:
         if facts.profiler is None:
             return _Prepared(launch, server_env, client, eval_plan, None)
         make_trace_dirs(self.layout)
+        if is_wrapper_profiler(framework):
+            try:
+                wrapped_entry = wrap_server_argv(launch.entrypoint, framework, self.layout, env=server_env)
+            except LaunchError as exc:
+                return Stop(FailedStep.PROFILE_REFUSED, str(exc))
+            launch = replace(launch, entrypoint=wrapped_entry)
         key = admin_key(framework, launch.argv, server_env)
         if key is not None:
             server_env = {**server_env, framework_facts(framework).profiler.admin_key.env: key}

@@ -134,7 +134,8 @@ with the environment changed. So:
 @dataclass(frozen=True)
 class BenchSetup:
     """What the bench's session is built on: its directory, its workload, its blob store and where its base launch
-    comes from. It lends no dev sandbox and runs no third-party agent."""
+    comes from. It lends no dev sandbox, runs no third-party agent and keeps source changes: a repair is made of
+    them."""
 
     layout: SessionLayout
     workload: Workload
@@ -146,6 +147,7 @@ class BenchSetup:
     agents: tuple[str, ...] = ()
     test_points: int = 1
     pin_server_args: tuple[str, ...] = ()
+    source_changes: bool = True
 
 
 @dataclass(frozen=True)

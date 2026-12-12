@@ -59,7 +59,7 @@ agent runner). Agents started elsewhere run as the app and can read what it can,
   (`orchestrator/kernel/controller_submit.py`), `forge-fuse`'s kernel author (`orchestrator/kernel/forge_fusion.py`)
   and `gemm-tune`'s generated-tuner author (`orchestrator/kernel/forge_gemm_tuning.py`; `kernelforge/workflows/gemm_tune/tier3`);
 - the quantization agent (`agents/quantization/driver/runner.py`: Claude with `Bash`, or the DeepSeek Harness), which
-  runs only with `--quantize` and `HYPERLOOM_QUANTIZE_ENABLED` set; no hosted spec field sets `--quantize`.
+  runs only under `hyperloom quantize`, which a hosted run does not start.
 
 The one-shot Claude calls start no agent with tools. `hyperloom hosted run` hands every run to
 `hyperloom-multibranch hosted run`, which makes the isolation check (below) at its start, with the layer bubblewrap, and

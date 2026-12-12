@@ -3,31 +3,21 @@
 
 """Contract of the session budget: PRELUDE gets everything, EXPLORE then ends one longest root test and one CLOSE grace
 before the deadline, and the CLOSE grace follows it; a GPU-hour budget leaves FINAL the main flow's share, counted on
-the tests with a result plus the card time the toolbox's leases hold.
-
-The re-declared MB_ constants are compared with their sources by reading the source text;
-those modules are never imported.
-"""
+the tests with a result plus the card time the toolbox's leases hold."""
 
 from __future__ import annotations
 
 import math
-import re
 from pathlib import Path
 
 import pytest
 
-import hyperloom
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom_multibranch.contracts.blackboard.records import LeaseEnd, LeaseStart, LineageEvent, Withdrawal
 from hyperloom_multibranch.contracts.blackboard.vocab import LeaseEndReason, LeaseKind, LineageKind
 from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.blackboard.tests.factories import START, FakeClock, intent, request, result
 from hyperloom_multibranch.scheduling.budget import (
-    MB_CLOSE_GRACE_CAP_SECONDS,
-    MB_CLOSE_GRACE_FRACTION,
-    MB_EXPLORE_SHARE,
-    MB_FINAL_SHARE,
     MB_UNLIMITED_HOURS,
     HardStop,
     SessionBudget,
@@ -41,22 +31,6 @@ _HOUR = 3600.0
 #: A 12-hour session's PRELUDE left about 710 minutes, and one test of its workload took about 11.
 _LEFT_AFTER_PRELUDE = 710 * 60.0
 _ROOT_TEST_SECONDS = 11 * 60.0
-_SRC = Path(hyperloom.__file__).parent
-
-
-def _source(relative: str) -> str:
-    return (_SRC / relative).read_text(encoding="utf-8")
-
-
-def test_constants_match_the_main_flow_sources() -> None:
-    machine = _source("orchestrator/phases/machine_state.py")
-    shared = _source("orchestrator/state/shared_state.py")
-
-    assert re.search(r"^DEFAULT_LONGRUN_MAX_MINUTES: int = 14 \* 24 \* 60$", machine, re.M)
-    assert MB_UNLIMITED_HOURS == 14 * 24
-    shares = {name: int(round(float(pct) * 100)) for name, pct in re.findall(r"PHASE_(\w+): (0\.\d+),", machine)}
-    assert shares["FRAMEWORK_AGENT"] + shares["KERNEL_AGENT"] == MB_EXPLORE_SHARE + MB_FINAL_SHARE
-    assert f"min({MB_CLOSE_GRACE_CAP_SECONDS}, (max_minutes or 0.0) * 60.0 * {MB_CLOSE_GRACE_FRACTION})" in shared
 
 
 def test_zero_hours_means_the_main_flows_unlimited_ceiling() -> None:

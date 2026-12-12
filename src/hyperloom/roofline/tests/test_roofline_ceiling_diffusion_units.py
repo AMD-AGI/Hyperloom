@@ -11,7 +11,6 @@ from pathlib import Path
 import pytest
 
 from hyperloom.roofline import roofline_ceiling as rc
-from hyperloom.inference_optimizer import roofline_snapshot as rs
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, publish_card
 
 
@@ -301,9 +300,6 @@ def test_custom_workload_gets_no_ceiling(tmp_path):
     cfg = Path(st.baseline_config_path)
     cfg.write_text(cfg.read_text(encoding="utf-8").replace("framework: xdit", "framework: custom"), encoding="utf-8")
     assert rc.compute_roofline_breakdown_from_state(st) == rc._EMPTY_BREAKDOWN
-    snap = {}
-    rs.attach_perfmodel_breakdown(snap, st, arm="baseline")
-    assert snap == {}
 
 
 def test_diffusion_breakdown_binds_on_the_slower_of_its_two_ceilings(tmp_path):

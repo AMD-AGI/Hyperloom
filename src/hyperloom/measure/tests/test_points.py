@@ -55,7 +55,7 @@ from hyperloom.rounds.workload.workload_envs import (
 )
 from hyperloom.rounds.suite.config import suite_config
 from hyperloom.rounds.agentx_point import enable_profile
-from hyperloom.orchestrator.actions.executors.tests.test_suite_accuracy_round import _agentx_base
+from hyperloom.rounds.tests.test_suite_accuracy_round import _agentx_base
 from hyperloom.rounds.tests.test_suite_config import _settings
 from hyperloom.launch.session_base import server_base
 from hyperloom.launch.tests._session_base import freeze_base

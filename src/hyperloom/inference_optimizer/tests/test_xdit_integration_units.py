@@ -5,19 +5,13 @@
 
 from __future__ import annotations
 
-import json
 
 import pytest
 
 from hyperloom.frameworks import framework_registry as fr
-from hyperloom.roofline.roofline_ceiling import RooflineBreakdown
 from hyperloom.measure.tests.run_dirs import write_scriptable_run_dir
 from hyperloom.rounds import accuracy_gate as ag
 from hyperloom.rounds import benchmark_result as br
-from hyperloom.rounds.grid import grid_runner as gr
-from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import ServingStack
-from hyperloom.orchestrator.actions.executors.grid import _grid_variant_filter as vf
-from hyperloom.rounds.grid import grid_base as ex
 
 
 class TestFrameworkRegistry:
@@ -87,31 +81,6 @@ class TestServerArgsEnvName:
     def test_version_suffix_substring(self):
         assert fr.server_args_env_name("vllm@0.21") == "EXTRA_VLLM_ARGS"
         assert fr.server_args_env_name("xdit-rocm") == "EXTRA_XDIT_ARGS"
-
-
-class TestXditBlacklist:
-    def test_precision_lock(self):
-        assert vf.xdit_blacklist_reason({"XDIT_USE_FP4_GEMMS": "1"}) is not None
-        assert vf.xdit_blacklist_reason({"XDIT_USE_FP8_GEMMS": "1"}) is not None
-
-    def test_combo_crash(self):
-        reason = vf.xdit_blacklist_reason({"AMD_DIRECT_DISPATCH": "1", "AMDGCN_USE_BUFFER_OPS": "1"})
-        assert reason is not None
-
-    def test_safe_envs_pass(self):
-        assert vf.xdit_blacklist_reason({"XDIT_USE_FP4_GEMMS": "0"}) is None
-        assert vf.xdit_blacklist_reason({"AMDGCN_USE_BUFFER_OPS": "1"}) is None
-        assert vf.xdit_blacklist_reason({}) is None
-
-    def test_compatibility_filter_drops_blacklisted(self):
-        good = gr.GridVariant(name="xdit_ok", extra_server_args="", extra_envs={"XDIT_ATTENTION_BACKEND": "aiter"})
-        bad = gr.GridVariant(name="xdit_fp4", extra_server_args="", extra_envs={"XDIT_USE_FP4_GEMMS": "1"})
-        kept, dropped = vf.apply_compatibility_filter([good, bad], serving=ServingStack("xdit", ""))
-        kept_names = {v.name for v in kept}
-        dropped_names = {d["name"] for d in dropped}
-        assert "xdit_ok" in kept_names
-        assert "xdit_fp4" in dropped_names
-        assert any(d["source"] == "xdit_blacklist" for d in dropped)
 
 
 class TestQualityGate:
@@ -230,69 +199,13 @@ class TestScriptableMeasurement:
         assert br.is_valid_measurement(m) is False
 
 
-class TestExploreGrid:
-    @pytest.mark.parametrize(
-        "framework,model_class,hints",
-        [
-            ("xdit", "dit", {}),
-            ("xdit", "moe_mla", {}),
-            ("xdit", "dit", {"conc": 32}),
-            (" XDiT ", "", {"conc": 1}),
-        ],
-    )
-    def test_xdit_grid_content_order_and_safety(self, framework, model_class, hints):
-        expected = [
-            ("xdit_buffer_ops", {"AMDGCN_USE_BUFFER_OPS": "1"}),
-            ("xdit_compile_reduce_overhead", {"XDIT_USE_TORCH_COMPILE": "1"}),
-            ("xdit_no_compile", {"XDIT_USE_TORCH_COMPILE": "0"}),
-            ("xdit_attn_aiter", {"XDIT_ATTENTION_BACKEND": "aiter"}),
-        ]
-        grid = ex.default_grid_for_framework(framework, model_class=model_class, **hints)
-        assert [(v.name, v.extra_envs) for v in grid] == expected
-        for v in grid:
-            assert v.extra_server_args == ""
-            assert v.note == v.provenance == "default_grid"
-            assert v.remove_args == v.unset_envs == []
-            assert v.args_mode == "append"
-            assert vf.xdit_blacklist_reason(v.extra_envs) is None
-
-    @pytest.mark.parametrize("framework", ["sglang", "vllm", "custom", "unknown", ""])
-    def test_other_frameworks_have_no_default_grid(self, framework):
-        assert ex.default_grid_for_framework(framework, model_class="moe_mla", conc=32) == []
-
-    @pytest.mark.parametrize(
-        "model_class,conc,model_variants",
-        [
-            ("dense", 0, []),
-            ("moe_fp8", 32, [("atom_kv_fp8", "--kv_cache_dtype fp8"), ("atom_ep", "--enable-expert-parallel")]),
-            (
-                "moe_mla",
-                32,
-                [
-                    ("atom_ep", "--enable-expert-parallel"),
-                    ("atom_dp_attn", "--enable-dp-attention"),
-                    ("atom_mtp_3", "--method mtp --num-speculative-tokens 3"),
-                    ("atom_mtp_1", "--method mtp --num-speculative-tokens 1"),
-                ],
-            ),
-        ],
-    )
-    def test_atom_grid_keeps_model_and_concurrency_variants(self, model_class, conc, model_variants):
-        expected = [("atom_level_2", "--level 2"), ("atom_prefix_cache", "--enable_prefix_caching"), *model_variants]
-        if conc:
-            expected.append(("atom_cudagraph_bracket", "--cudagraph-capture-sizes [1,2,4,8,16,32]"))
-        grid = ex.default_grid_for_framework(" ATOM ", model_class=model_class, conc=conc)
-        assert [(v.name, v.extra_server_args) for v in grid] == expected
-        for v in grid:
-            assert v.extra_envs == {}
-            assert v.note == v.provenance == "default_grid"
-
-
 def _default_config(kind: str):
+    from hyperloom.rounds.shipped_configs import shipped_config
     from hyperloom.rounds.workload import workload_envs as we
-    from hyperloom.orchestrator.actions.executors import profile as pf
 
-    return {"baseline": we.default_baseline_config, "profile": pf._default_profile_config}[kind]()
+    if kind == "baseline":
+        return we.default_baseline_config()
+    return shipped_config(kind, fr.session_framework())
 
 
 def _per_framework_tables() -> dict[str, dict]:
@@ -317,11 +230,11 @@ class TestRegistryOwnsPerFrameworkAssets:
     @pytest.mark.parametrize("kind", ["baseline", "profile"])
     @pytest.mark.parametrize("framework", list(fr.FRAMEWORKS))
     def test_every_registered_framework_resolves_its_shipped_config(self, monkeypatch, kind, framework):
-        """A profile configuration ships for exactly the frameworks the torch profiler runs under."""
+        """A profile configuration ships for exactly the frameworks a profiler runs under."""
         monkeypatch.setenv("FRAMEWORK", framework)
         config = _default_config(kind)
         assert config.name == f"{kind}_{framework}.yaml"
-        assert config.is_file() is (kind == "baseline" or fr.torch_profiled(framework))
+        assert config.is_file() is (kind == "baseline" or fr.is_profiled(framework))
 
     @pytest.mark.parametrize("kind", ["baseline", "profile"])
     def test_unset_framework_has_no_config(self, monkeypatch, kind):
@@ -392,139 +305,6 @@ class TestLifecycleScriptableSkip:
 
         result = resolve_lifecycle_params(cfg_file)
         assert result["eligible"] is True
-
-
-class TestRooflineSnapshotUnits:
-    """The roofline snapshot table renders the achieved primary metric in the framework-correct unit (serving tok/s vs scriptable per-image ms)."""
-
-    @pytest.mark.parametrize(
-        ("framework", "achieved", "cell"),
-        [
-            pytest.param("vllm", 123.0, "123.0 tok/s", id="serving"),
-            pytest.param("xdit", 0.15528, "6440.0 ms", id="scriptable"),
-        ],
-    )
-    def test_the_achieved_row_is_in_the_frameworks_unit(self, framework, achieved, cell):
-        from hyperloom.inference_optimizer import roofline_snapshot as rs
-
-        snap = {"framework": framework, "achieved_tok_per_sec": achieved}
-        lines = rs.format_roofline_metrics_table({"mode": "single_snapshot", "baseline": snap})
-        assert f"| Achieved output_throughput | {cell} |" in lines
-
-    def test_build_snapshot_carries_framework(self):
-        from hyperloom.inference_optimizer import roofline_snapshot as rs
-
-        snap = rs.build_roofline_snapshot(
-            snapshot_id=1,
-            ts="t",
-            reading=rs.RooflineReading(achieved_tok_per_sec=0.155),
-            framework="xdit",
-        )
-        assert snap["framework"] == "xdit"
-
-    def test_metrics_table_scriptable_achieved_is_ms(self):
-        from hyperloom.inference_optimizer import roofline_snapshot as rs
-
-        snap = rs.build_roofline_snapshot(
-            snapshot_id=1,
-            ts="t",
-            reading=rs.RooflineReading(achieved_tok_per_sec=0.15528),
-            framework="xdit",
-        )
-        cmp = rs.build_roofline_comparison_from_history([snap])
-        table = "\n".join(rs.format_roofline_metrics_table(cmp))
-        assert "6440.0 ms" in table
-
-    def test_metrics_table_scriptable_shows_ceiling_in_img_per_s(self):
-        from hyperloom.inference_optimizer import roofline_snapshot as rs
-
-        snap = rs.build_roofline_snapshot(
-            snapshot_id=1,
-            ts="t",
-            reading=rs.RooflineReading(
-                ceiling=RooflineBreakdown(
-                    mem_tok_per_sec=0.0, cmp_tok_per_sec=2.0, peak_tok_per_sec=2.0, bound_kind="compute"
-                ),
-                achieved_tok_per_sec=0.5,
-                throughput_unit="img/s",
-            ),
-            framework="xdit",
-        )
-        cmp = rs.build_roofline_comparison_from_history([snap])
-        table = "\n".join(rs.format_roofline_metrics_table(cmp))
-        assert "**Roofline ceiling:** 2.0 img/s" in table
-        assert "25.0%" in table
-
-
-class TestValidateTraceStructureScriptable:
-    """For scriptable (xDiT) traces, the LLM/InferenceX structure checks are skipped; only the zero-ops (repeat=0 empty window) health signal applies."""
-
-    def _write_trace(self, trace_dir, *, with_kernels: bool, with_annotations: bool = False) -> None:
-        import gzip
-
-        if with_kernels:
-            # Healthy diffusion trace: cpu_op + kernel, no execute_*/user_annotation.
-            events = [{"cat": "cpu_op", "name": "aten::mm"}, {"name": "some_gemm", "cat": "kernel"}]
-        else:
-            # Metadata-only (repeat=0 empty window) trace: no cpu_op / kernel.
-            events = [{"name": "process_labels", "cat": "process_labels"}]
-        if with_annotations:
-            events.append({"name": "step[DECODE bs=8]", "cat": "user_annotation"})
-        payload = {"traceEvents": events}
-        p = trace_dir / "profile.trace.json.gz"
-        with gzip.open(p, "wt", encoding="utf-8") as fh:
-            fh.write(json.dumps(payload))
-
-    def test_scriptable_no_attribution_degradation(self, tmp_path):
-        from hyperloom.orchestrator.actions.executors import profile as pf
-
-        self._write_trace(tmp_path, with_kernels=True)
-        health = pf._validate_trace_structure(tmp_path, "xdit")
-        # No capture-dir warning, no execute_* degradation for scriptable.
-        assert health["per_kernel_attribution_degraded"] is False
-        assert health["zero_ops"] is False
-        assert not any("capture_traces" in i for i in health["issues"])
-        assert not any("[3]" in i for i in health["issues"])
-
-    def test_scriptable_zero_ops_still_flagged(self, tmp_path):
-        from hyperloom.orchestrator.actions.executors import profile as pf
-
-        self._write_trace(tmp_path, with_kernels=False)
-        health = pf._validate_trace_structure(tmp_path, "xdit")
-        # The diffusion-relevant health signal is preserved.
-        assert health["zero_ops"] is True
-
-    def test_serving_still_flags_missing_annotations(self, tmp_path):
-        from hyperloom.orchestrator.actions.executors import profile as pf
-
-        self._write_trace(tmp_path, with_kernels=True)
-        health = pf._validate_trace_structure(tmp_path, "vllm")
-        # Same trace, serving framework: the LLM checks run and flag the missing execute_*/user_annotation events.
-        assert health["per_kernel_attribution_degraded"] is True
-
-    def test_serving_sees_annotations_recorded_under_cat(self, tmp_path):
-        """The annotation category lives in ``cat``; ``name`` holds the label."""
-        from hyperloom.orchestrator.actions.executors import profile as pf
-
-        self._write_trace(tmp_path, with_kernels=True, with_annotations=True)
-
-        health = pf._validate_trace_structure(tmp_path, "sglang")
-
-        assert health["per_kernel_attribution_degraded"] is False
-        assert not any("[3]" in i for i in health["issues"])
-
-    def test_empty_framework_falls_back_to_session_framework(self, monkeypatch, tmp_path):
-        """An unset framework must not be treated as serving."""
-        from hyperloom.orchestrator.actions.executors import profile as pf
-
-        self._write_trace(tmp_path, with_kernels=True)
-        monkeypatch.setenv("FRAMEWORK", "custom")
-
-        health = pf._validate_trace_structure(tmp_path, "")
-
-        assert not any("capture_traces" in i for i in health["issues"])
-        assert not any("[3]" in i for i in health["issues"])
-        assert health["per_kernel_attribution_degraded"] is False
 
 
 class TestQualityGateReportSelection:

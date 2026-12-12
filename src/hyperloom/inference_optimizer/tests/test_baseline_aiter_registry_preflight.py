@@ -18,9 +18,6 @@ from pathlib import Path
 import pytest
 
 from hyperloom.rounds import aiter_jit, aiter_serving_once
-from hyperloom.orchestrator.actions.executors.benchmark_run import launch as launch_mod
-
-_PREPARE = "hyperloom.rounds.aiter_serving_once.prepare_serving_so_for_csvs"
 
 
 @pytest.fixture(autouse=True)
@@ -247,86 +244,6 @@ def test_a_tree_without_a_configs_dir_still_checks_what_the_round_named(tmp_path
     assert record["status"] == "ok"
     assert record["module_names"] == ["module_gemm_a8w8_blockscale_bpreshuffle.so"]
     assert (Path(record["modules_backup_path"]) / record["module_names"][0]).read_bytes() == b"\x7fELFbuilt"
-
-
-@pytest.mark.asyncio
-async def test_the_baseline_drop_stays_on_the_cache_filesystem(tmp_path, monkeypatch):
-    """Nothing restores what the baseline drops, so it is parked beside the cache, not copied off the host.
-
-    A run directory on NFS took a ~3.5 GB copy of ``jit/build`` and the modules on every session, kept forever.
-    """
-    jit = _aiter_tree(
-        tmp_path,
-        csv_rows="16,512,2048,a8w8_blockscale_bpreshuffle_never_built,ck\n",
-        so_contains=b"a8w8_blockscale_bpreshuffle_something_else",
-        overlay=True,
-    )
-    (jit / "build" / "module_gemm_a8w8_blockscale_bpreshuffle").mkdir(parents=True)
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", str(jit))
-    run_dir = tmp_path / "run"
-    run_dir.mkdir()
-    monkeypatch.chdir(run_dir)
-
-    await launch_mod._prepare_aiter_serving_so({})
-
-    assert not (jit / "module_gemm_a8w8_blockscale_bpreshuffle.so").exists()
-    assert list(run_dir.iterdir()) == []
-    parked = jit / "hyperloom_jit_backup"
-    assert [p.name for p in parked.glob("jit_modules_*/*")] == ["module_gemm_a8w8_blockscale_bpreshuffle.so"]
-    assert len(list(parked.glob("jit_build_*"))) == 1
-
-
-@pytest.mark.asyncio
-async def test_a_blank_csv_variable_is_checked_as_unset(tmp_path, monkeypatch):
-    """A blank value is an unset variable, so the model overlay aiter merges for it is checked."""
-    jit = _aiter_tree(
-        tmp_path,
-        csv_rows="16,512,2048,a8w8_blockscale_bpreshuffle_never_built,ck\n",
-        so_contains=b"a8w8_blockscale_bpreshuffle_something_else",
-        overlay=True,
-    )
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", str(jit))
-
-    await launch_mod._prepare_aiter_serving_so({"AITER_CONFIG_GEMM_A8W8_BLOCKSCALE_BPRESHUFFLE": "  "})
-
-    assert not (jit / "module_gemm_a8w8_blockscale_bpreshuffle.so").exists()
-
-
-@pytest.mark.asyncio
-async def test_a_preflight_failure_does_not_abort_the_round(tmp_path, monkeypatch):
-    """A jit directory the check cannot read is not a reason to lose the measurement."""
-
-    def _prepare(envs, backup_dir=None, environ=None):
-        raise OSError("jit dir is read-only")
-
-    monkeypatch.setattr(_PREPARE, _prepare)
-
-    await launch_mod._prepare_aiter_serving_so({"AITER_CONFIG_GEMM_BF16": "/tuned/bf16.csv"})
-
-
-def test_the_preflight_runs_before_the_config_is_materialized():
-    """Ordering is the whole point: after the boot it is a classifier, not a fix."""
-    import ast
-
-    source = Path(launch_mod.__file__).read_text(encoding="utf-8")
-    run_once = next(
-        node
-        for node in ast.walk(ast.parse(source))
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "_run_once"
-    )
-    called: list[str] = []
-    for node in ast.walk(run_once):
-        if not isinstance(node, ast.Call):
-            continue
-        name = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", "")
-        if name in ("_prepare_aiter_serving_so", "materialize_benchmark_config"):
-            called.append((node.lineno, name))
-
-    ordered = [name for _lineno, name in sorted(called)]
-    assert ordered[:2] == ["_prepare_aiter_serving_so", "materialize_benchmark_config"]
-    preflight = source.index("await _prepare_aiter_serving_so(base_extra_envs)")
-    materialize = source.index("config_path = materialize_benchmark_config(")
-    assert preflight < materialize
 
 
 def test_the_error_names_the_module_when_the_env_cannot(tmp_path):

@@ -28,12 +28,7 @@ sys.path.insert(0, str(_THIS_REPO / "src"))
 
 from hyperloom import cli as hyperloom_cli  # noqa: E402
 
-_DOC_GLOBS = (
-    "**/SKILL.md",
-    "src/hyperloom/**/actions/*.md",
-    "src/hyperloom/orchestrator/prompts/**/*.md",
-    "src/hyperloom/orchestrator/prompts/**/*.py",
-)
+_DOC_GLOBS = ("**/SKILL.md",)
 # ``-m`` after an interpreter token (python3, /venv/bin/python, "$PYTHON", ${PYTHON}); ``git commit -m`` is not.
 _MODULE_RE = re.compile(r"(?:python[\d.]*|PYTHON\w*\}?)\"?\s+-m\s+([\w.]+)(?:\s+([a-z][\w-]*))?")
 _SCRIPT_RE = re.compile(r"\bsrc/((?:hyperloom|kernelforge)/[\w/.-]+\.py)\b")

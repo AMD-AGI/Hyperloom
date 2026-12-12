@@ -218,6 +218,25 @@ class Workload:
         return self.agentx_objective.metric if self.agentx else GRADED_OUTPUT
 
     @property
+    def in_words(self) -> str:
+        """The workload in words, as the specialists' role prompt names it."""
+
+        shape = self.inferencex
+        requests = (
+            f"AgentX trace replay graded on {self.agentx_objective.title} ({self.metric})"
+            if shape is None
+            else f"ISL {shape.isl}, OSL {shape.osl}"
+        )
+        if self.operator is not None:
+            requests = f"the operator's own server-less script graded on its reported throughput ({self.metric})"
+        elif self.scriptable is not None:
+            requests = f"a server-less script graded on images per second ({self.metric}) and image quality"
+        return (
+            f"{self.model_basename} on {self.framework}, {self.precision}, TP {self.tp}, "
+            f"{requests}, concurrency {self.conc}, {self.gpu_type}"
+        )
+
+    @property
     def profiles_moved_head_on_merge(self) -> bool:
         """Whether the integration head a large merge moved is profiled at once, or only once a branch opens on it.
         An AgentX profile replays the trace window, as long as a test, on one of the integration branch's slots, where
@@ -285,7 +304,8 @@ class RunSettings:
     place of the base's InferenceX arm's; ``conc_sweep_parallel`` is how many of the sweep's tests run at once, within
     ``caps.max_parallel_tests``. ``pin_server_args`` names the server flags every test holds at the value the base
     launch gives them, or unset when it sets none (:mod:`~hyperloom_multibranch.scheduling.session_base`); the
-    manifest keeps them, so a resumed session holds the same."""
+    manifest keeps them, so a resumed session holds the same.
+    ``source_changes`` off has its toolbox refuse every test whose recipe holds a patch or a kernel artifact."""
 
     workload: Workload
     max_hours: float
@@ -314,6 +334,7 @@ class RunSettings:
     conc_sweep_concs: tuple[int, ...] = ()
     conc_sweep_parallel: int = DEFAULT_CONC_SWEEP_PARALLEL
     pin_server_args: tuple[str, ...] = ()
+    source_changes: bool = True
 
 
 def session_early_stop(environ: Mapping[str, str]) -> EarlyStopMode:

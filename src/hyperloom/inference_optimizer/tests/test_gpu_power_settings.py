@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""GPU power settings are read, asserted and recorded; nothing in a session sets them."""
+"""GPU power settings are read and asserted; nothing in a session sets them."""
 
 from __future__ import annotations
 
@@ -263,13 +263,3 @@ class TestVisibleCards:
     def test_a_mask_whose_cards_cannot_be_named_refuses(self, env):
         with pytest.raises(GpuPowerSettingsError):
             visible_gpu_indices(env)
-
-
-def test_the_platform_fingerprint_records_the_settings(monkeypatch):
-    from hyperloom.common.platform_probe import GPU_POWER_SETTINGS_ENV, platform_fingerprint
-
-    monkeypatch.setenv(GPU_POWER_SETTINGS_ENV, json.dumps({"observed": {"0": {"power_cap_w": 1000.0}}}))
-    record = platform_fingerprint()
-    if record.get("status") != "ok":
-        pytest.skip("no host sysfs")
-    assert record["gpu"]["power_settings"]["observed"]["0"]["power_cap_w"] == 1000.0

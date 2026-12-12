@@ -161,6 +161,17 @@ def _add_run_options(run: argparse.ArgumentParser) -> None:
     _add_specialist_input_options(run)
     _add_concurrency_options(run)
     _add_playbook_option(run)
+    run.add_argument(
+        "--no-source-changes",
+        dest="source_changes",
+        action="store_false",
+        help=(
+            "Keep only server arguments and environment variables: a test whose recipe holds a patch or a kernel"
+            " artifact is refused (launch_config_only), whoever submits it, so no branch, merge or FINAL hands one"
+            " on. Not taken with --autonomous-agent, whose agent works by its own logic, with --dev-leases, lent for"
+            " kernel work, nor by a scriptable workload, which launches no server. Default: source changes are kept."
+        ),
+    )
     _add_leg_options(run)
 
 
@@ -984,14 +995,20 @@ def _enablement_errors(args: argparse.Namespace) -> list[str]:
 
 def _run_errors(args: argparse.Namespace) -> list[str]:
     """What is wrong with the options only ``run`` takes: those a scriptable workload, which launches no server,
-    refuses, the session's limits, the GPU settings it declares and its power budget."""
+    refuses, launch configuration only beside an agent or a dev lease, whose source work it cannot keep, the session's
+    limits, the GPU settings it declares and its power budget."""
 
     checks = (
         (not args.conc_sweep_concs, "--conc-sweep-concs are a server's; a scriptable workload serves none"),
         (not args.agents, "--autonomous-agent is served the session's server; a scriptable workload launches none"),
+        (args.source_changes, "--no-source-changes keeps a server's launch; a scriptable workload launches none"),
     )
     scriptable = WorkloadKind(args.workload) is WorkloadKind.SCRIPTABLE
     refused = [message for holds, message in checks if scriptable and not holds]
+    if args.agents and not args.source_changes:
+        refused.append("--no-source-changes is not taken with --autonomous-agent: an agent works by its own logic")
+    if args.dev_leases > 0 and not args.source_changes:
+        refused.append("--no-source-changes is not taken with --dev-leases: a dev sandbox is lent for kernel work")
     return [
         *refused,
         *_pin_errors(args, scriptable),
@@ -1061,6 +1078,7 @@ def settings_from(
         conc_sweep_concs=args.conc_sweep_concs,
         conc_sweep_parallel=args.conc_sweep_parallel,
         pin_server_args=args.pin_server_args or (),
+        source_changes=args.source_changes,
     )
 
 

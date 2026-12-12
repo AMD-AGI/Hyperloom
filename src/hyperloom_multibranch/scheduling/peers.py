@@ -96,7 +96,8 @@ class PeerSetup:
     head of its ``main``). ``agentx_early_stop`` is the session's AgentX checkpoint mode (``RunSettings``).
     ``test_points`` is how many points one test measures one after the other; one attempt of a test may run that many
     times as long. ``pin_server_args`` names the server flags every test holds at the base launch's value
-    (:func:`~hyperloom_multibranch.scheduling.session_base.freeze_server_pins`).
+    (:func:`~hyperloom_multibranch.scheduling.session_base.freeze_server_pins`). ``source_changes`` is the session's
+    ``RunSettings.source_changes``, which its toolbox's acceptance is built on.
     """
 
     layout: SessionLayout
@@ -120,6 +121,7 @@ class PeerSetup:
     agentx_early_stop: EarlyStopMode = EarlyStopMode.SHADOW
     test_points: int = 1
     pin_server_args: tuple[str, ...] = ()
+    source_changes: bool = True
 
 
 class MeasuredSetup(Protocol):
@@ -165,6 +167,10 @@ class MeasuredSetup(Protocol):
     @property
     def pin_server_args(self) -> tuple[str, ...]:
         """The names of the server flags every test holds at the base launch's value, empty for none."""
+
+    @property
+    def source_changes(self) -> bool:
+        """Whether a test may carry source changes, or launch configuration only."""
 
 
 PeerFactory = Callable[[PeerSetup], Peers]

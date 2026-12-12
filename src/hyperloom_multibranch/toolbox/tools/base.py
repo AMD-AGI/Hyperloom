@@ -15,7 +15,7 @@ the results directory (:mod:`.shared_jobs`), so a restarted runner shares what t
 may be another account of the run's group: a job's directory is the group's (``2775`` below shared storage) and its
 result file a session file (:func:`~hyperloom.common.session_files.shared_options`).
 
-A job runs in its own cancel scope, the channel the orchestrator's subprocess helpers watch: a tool that hands its work
+A job runs in its own cancel scope, the channel the round library's subprocess helpers watch: a tool that hands its work
 to a thread (``run_with_session_kill``) has that thread end the child's process group when the job is cancelled or
 the loop goes away, instead of leaving it for the interpreter to wait on at exit.
 """

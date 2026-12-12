@@ -315,6 +315,7 @@ class Session:
             settings.agentx_early_stop,
             test_points=self._test_points,
             pin_server_args=settings.pin_server_args,
+            source_changes=settings.source_changes,
         )
 
     def _map_calls(self) -> MapCalls:
@@ -349,7 +350,8 @@ class Session:
             profiler.profile_root,
             session_quality_reference(self._layout.toolbox, self._settings.workload),
         )
-        return Prelude(self._context, prelude_services, warm_start=warm_start)
+        source_changes = self._settings.source_changes
+        return Prelude(self._context, prelude_services, warm_start=warm_start, source_changes=source_changes)
 
     def _build_integrator(self, repo: ExperimentRepo, checks: SessionChecks, services: SessionServices) -> Integrator:
         """The integrator, writing as itself to the blackboard and the merge log, with the LLM patch resolver whose
@@ -647,6 +649,7 @@ class Session:
             opening.plans,
             opening.map_for,
             final_cap,
+            source_changes=self._settings.source_changes,
         )
         reason = await self._explorer().run(window)
         if reason is SessionStopReason.NO_MEASUREMENT_CARDS:

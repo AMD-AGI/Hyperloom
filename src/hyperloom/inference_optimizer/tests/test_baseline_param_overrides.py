@@ -14,7 +14,6 @@ import pytest
 import yaml
 
 from hyperloom.rounds.suite.config import fixed_workload
-from hyperloom.orchestrator.actions.executors.grid._grid_inputs import sanitize_script_name
 from hyperloom.rounds.workload.workload_envs import (
     BenchmarkTarget,
     LaunchLayer,
@@ -23,38 +22,6 @@ from hyperloom.rounds.workload.workload_envs import (
     WorkloadShape,
 )
 from inference_suite import ClientPass, ClientTarget, ClientTool, client_argv
-
-
-# Sanitization
-def test_sanitize_script_name_accepts_bare_filename():
-    assert sanitize_script_name("sglang_mi300x.sh") == "sglang_mi300x.sh"
-    assert sanitize_script_name(" sglang_mi300x.sh ") == "sglang_mi300x.sh"
-    assert sanitize_script_name("DSR1_FP8.sh") == "DSR1_FP8.sh"
-    assert sanitize_script_name("a-b_c.0.sh") == "a-b_c.0.sh"
-
-
-def test_sanitize_script_name_empty_returns_none():
-    assert sanitize_script_name(None) is None
-    assert sanitize_script_name("") is None
-    assert sanitize_script_name("   ") is None
-
-
-@pytest.mark.parametrize(
-    "bad",
-    [
-        "../etc/passwd.sh",
-        "scripts/sglang.sh",
-        "no_extension",
-        "with space.sh",
-        "trailing.SH",  # case-sensitive *.sh
-        "../sglang_mi300x.sh",
-        "sglang_mi300x.sh; rm -rf /",
-        "$(evil).sh",
-    ],
-)
-def test_sanitize_script_name_rejects_unsafe(bad):
-    with pytest.raises(ValueError):
-        sanitize_script_name(bad)
 
 
 # materialize_config_with_envs honors benchmark_script after gpu_type pop

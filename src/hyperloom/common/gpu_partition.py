@@ -29,10 +29,7 @@ MODE_PARTITION_COUNTS: dict[str, int] = {
 }
 
 #: The observed shape, published once at launch for the benchmark entrypoint to
-#: fan out across and for the provenance record to quote. Named here, in
-#: ``common``, because the platform fingerprint reads them and must not import
-#: the orchestrator -- and must not spawn a probe of its own, since it also runs
-#: on the crash path where a subprocess is the last thing wanted.
+#: fan out across and for the provenance record to quote.
 PARTITION_MODE_ENV = "HYPERLOOM_PARTITION_MODE"
 PARTITION_COUNT_ENV = "HYPERLOOM_PARTITION_COUNT"
 PARTITION_CU_ENV = "HYPERLOOM_PARTITION_CU"

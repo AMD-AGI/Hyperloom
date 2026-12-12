@@ -17,22 +17,31 @@ from hyperloom.common.agentx_early_stop import EarlyStopMode
 from hyperloom.contracts.measurement import Validity
 from hyperloom.contracts.recipe import ComponentChange, ConfigDelta, RecipeDelta
 from hyperloom.measure.compile import ComponentLayout, LocalBlobStore, PackageBase, UnsupportedComponentError
+from hyperloom.measure.pins import ActiveImage
 from hyperloom.measure.points import CanonicalMeasurement
 from hyperloom.measure.surface import MeasurementSurface
 from hyperloom.measure.tests._recipes import write_tree
+from hyperloom_common.gpu_card import SESSION_CARD_ENV, GpuCard
 from hyperloom_multibranch.enablement import bench as bench_module
-from hyperloom_multibranch.enablement.bench import BenchSetup, LocalBench, Stage
+from hyperloom_multibranch.enablement.bench import BenchSetup, LocalBench, Stage, stage_on
 from hyperloom_multibranch.enablement.grading import Records, grade_test
 from hyperloom_multibranch.enablement.tests.rig import CONC, IMAGE, base_launch, workload
 from hyperloom_multibranch.repo.git_repo import GitExperimentRepo
 from hyperloom_multibranch.scheduling.clock import Clock
 from hyperloom_multibranch.scheduling.layout import create_session
-from hyperloom_multibranch.scheduling.local_peers import MeasuredSession
+from hyperloom_multibranch.scheduling.local_peers import (
+    InferenceXCheckout,
+    MeasuredSession,
+    MeasurementHost,
+    workload_environment,
+)
 from hyperloom_multibranch.specialist import worktree as worktree_module
 from hyperloom_multibranch.specialist.agent_session import DONE_FILE, AgentCommand, AgentLaunchSpec
 from hyperloom_multibranch.specialist.worktree import Upstream
 from hyperloom_multibranch.toolbox.tests.fake import FakeToolbox, FakeWiring
 from hyperloom_multibranch.toolbox.tests.fake_model import FakeToolboxConfig
+from hyperloom_multibranch.toolbox.toolbox import AcceptanceSetup
+from inference_suite import INFERENCEX_CLIENT_COMMIT
 
 INSTALLED = "def load():\n    return 1\n"
 REPAIRED = "def load():\n    return 2\n"
@@ -62,6 +71,19 @@ class Sessions:
 
     async def collect(self, handle: SimpleNamespace) -> None:
         return None
+
+
+class Cards:
+    """Stands in for the cards a stage measures on: one card described, and for a toolbox what acceptance is to
+    judge its tests against."""
+
+    on_this_machine = True
+
+    def card(self) -> GpuCard:
+        return GpuCard("AMD Instinct MI355X", "75a3", "gfx950", 256, 294912, 8000.0, 2400)
+
+    def toolbox(self, setup: object, blackboard: object, acceptance: AcceptanceSetup, spec: object) -> AcceptanceSetup:
+        return acceptance
 
 
 @pytest.fixture
@@ -242,3 +264,22 @@ async def test_a_test_is_measured_on_the_accepted_recipe_and_a_refused_change_sa
     assert graded.passed and graded.reading.value and graded.reading.accuracy == pytest.approx(0.93, abs=0.05)
     assert changed.result is not None and changed.result.validity is Validity.SUCCEEDED
     assert refused.result is None and "delta_not_applicable" in refused.refusal
+
+
+def test_a_stage_is_the_measuring_half_of_a_session_whose_tests_carry_source_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A repair is made of patches, files and installs: the stage's acceptance keeps source changes, in the stage's own
+    session directory."""
+    asked = workload("/models/model")
+    for name in (*workload_environment(asked), SESSION_CARD_ENV):
+        monkeypatch.setenv(name, "")
+    layout = create_session(tmp_path, "model", Clock())
+    setup = BenchSetup(layout, asked, LocalBlobStore(layout.blobs), "", "", EarlyStopMode.SHADOW)
+    image = ActiveImage("registry.example/sglang:v1", IMAGE)
+    host = MeasurementHost(Cards(), image, InferenceXCheckout(INFERENCEX_CLIENT_COMMIT, "/opt/tools/inferencex/client"))
+
+    stage = stage_on(host, setup, base_launch())
+
+    acceptance = stage.measured.toolbox
+    assert (acceptance.source_changes, acceptance.session_dir) == (True, layout.root)  # type: ignore[attr-defined]

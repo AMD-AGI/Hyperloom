@@ -465,11 +465,31 @@ def _steps(value: object, what: str) -> int:
         raise ConfigError(f"the profile point's {what} is not a step count: {value!r}") from None
 
 
+def _rocprofv3_profiler(bench: Mapping[str, Any]) -> Mapping[str, Any]:
+    profiler = bench.get("profiler")
+    block = profiler.get("rocprofv3") if isinstance(profiler, Mapping) else None
+    return block if isinstance(block, Mapping) else {}
+
+
 def _fixed_profile(bench: Mapping[str, Any], point: _Point) -> ProfileConfig:
     """The capture window of a fixed point: the steps SGLang's start body or vLLM's profiler flags bound it to.
 
     ATOM bounds no steps, so its capture is the profiled pass, which the window's step fields then count in prompts.
+    llama.cpp is wrapped under rocprofv3 with no step window flags; its measured pass timestamps bound the trace.
     """
+    if _rocprofv3_profiler(bench).get("enabled"):
+        if point.framework is not Framework.LLAMACPP:
+            raise ConfigError(
+                f"profiler.rocprofv3.enabled is supported for llamacpp only, not {point.framework.value!r}"
+            )
+        raw_prompts = point.text(ENV_NUM_PROMPTS)
+        num_prompts = None if raw_prompts is None else point.integer(ENV_NUM_PROMPTS)
+        return ProfileConfig(
+            enabled=True,
+            num_prompts=num_prompts,
+            delay_iters=0,
+            max_iters=num_prompts if num_prompts is not None else 1,
+        )
     if not torch_profiler(bench).get("enabled"):
         if point.flag(_PROFILE_ENV, default=False):
             raise ConfigError(f"the point sets {_PROFILE_ENV} without profiler.torch_profiler.enabled")

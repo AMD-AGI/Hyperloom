@@ -135,7 +135,7 @@ def test_a_base_url_in_a_task_text_on_the_command_line_widens_nothing(tmp_path: 
     monkeypatch.setenv("OPENAI_BASE_URL", gateway["OPENAI_BASE_URL"])
     monkeypatch.setenv("OPENAI_API_KEY", gateway["OPENAI_API_KEY"])
     task = "the Ray head says base_url=http://127.0.0.1:8265 and base_url=https://evil.example.test:9 in its notes"
-    request = dsh_launch.DshLaunchRequest("/usr/bin/dsh", "m", None, tmp_path / "ws", "system", task)
+    request = dsh_launch.DshLaunchRequest("/usr/bin/dsh", "m", tmp_path / "ws", "system", task)
     launch = dsh_launch.build_dsh_launch(request, gateway)
     assert launch.cmd[-1] == task
     cmd = [*launch.cmd, "-c", "model_providers.x.base_url=https://after.example.test"]

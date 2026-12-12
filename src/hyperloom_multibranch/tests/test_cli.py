@@ -99,7 +99,7 @@ from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom_multibranch.contracts.blackboard.records import BaselineRecord
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
-from hyperloom_multibranch.blackboard.codec import encode
+from hyperloom_multibranch.blackboard.codec import decode, encode
 from hyperloom_multibranch.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
 from hyperloom_multibranch.blackboard.rsi.archive import ARCHIVE_ENV, TreeArchive
 from hyperloom_multibranch.scheduling.budget import (
@@ -206,19 +206,8 @@ SCRIPTABLE_ARGS = [
 ]  # fmt: skip
 
 
-#: Main-flow runtime packages the scheduler must not load; it shares no process state with the main flow.
-MAIN_FLOW_RUNTIME = (
-    "hyperloom.orchestrator.loop",
-    "hyperloom.orchestrator.phases",
-    "hyperloom.orchestrator.state",
-    "hyperloom.orchestrator.bus",
-    "hyperloom.orchestrator.actions.executors",
-    "hyperloom.orchestrator.specialists.subprocess_",
-    "hyperloom.orchestrator.specialists.runner",
-    "hyperloom.orchestrator.kernel.patch_conflict_merge",
-)
-#: The round library is main-flow runtime too, but for the module that says why a round is stopped and the server-log
-#: readers a specialist prompt takes its rule names from; none of them holds process state.
+#: The round library the scheduler must not load, but for the module that says why a round is stopped and the
+#: server-log readers a specialist prompt takes its rule names from; none of them holds process state.
 ROUND_LIBRARY = "hyperloom.rounds."
 ROUND_STATELESS_MODULES = (
     "hyperloom.rounds.stop_attribution",
@@ -228,8 +217,7 @@ ROUND_STATELESS_MODULES = (
 IMPORT_PROBE = (
     "import sys, hyperloom_multibranch.cli, hyperloom_multibranch.scheduling.lifecycle, "
     "hyperloom_multibranch.scheduling.exports; "
-    f"print([m for m in sys.modules if m.startswith({MAIN_FLOW_RUNTIME!r})"
-    f" or m.startswith({ROUND_LIBRARY!r}) and m not in {ROUND_STATELESS_MODULES!r}])"
+    f"print([m for m in sys.modules if m.startswith({ROUND_LIBRARY!r}) and m not in {ROUND_STATELESS_MODULES!r}])"
 )
 
 
@@ -394,6 +382,7 @@ def test_a_scriptable_run_asks_its_script_for_the_model_by_its_registry_name() -
             "--agentx-objective is not taken by a scriptable workload",
         ),
         ([*SCRIPTABLE_ARGS, "--conc-sweep-concs", "1,2"], "--conc-sweep-concs are a server's"),
+        ([*SCRIPTABLE_ARGS, "--no-source-changes"], "--no-source-changes keeps a server's launch"),
     ],
 )
 def test_a_scriptable_run_refuses_what_its_script_does_not_take(args: list[str], message: str) -> None:
@@ -1190,6 +1179,33 @@ def test_an_agent_directions_map_without_an_agent_or_directions_is_a_usage_error
 
     with pytest.raises(ValueError, match=match):
         _settings(*agents, "--agent-directions", str(path))
+
+
+def test_source_changes_are_kept_unless_the_command_line_holds_the_session_to_launch_configuration() -> None:
+    assert _settings().source_changes is True
+    assert _settings("--no-source-changes").source_changes is False
+
+
+def test_a_session_held_to_launch_configuration_takes_no_autonomous_agent() -> None:
+    with pytest.raises(ValueError, match="--no-source-changes is not taken with --autonomous-agent"):
+        _settings("--no-source-changes", "--autonomous-agent", "/agents/a")
+
+
+def test_a_session_held_to_launch_configuration_lends_no_dev_sandbox() -> None:
+    with pytest.raises(ValueError, match="--no-source-changes is not taken with --dev-leases"):
+        _settings("--no-source-changes", "--dev-leases", "1")
+    assert _settings("--no-source-changes", "--dev-leases", "0").dev_leases == 0
+
+
+def test_the_manifest_keeps_a_session_held_to_launch_configuration() -> None:
+    held = replace(_settings(), source_changes=False)
+    assert decode(RunSettings, encode(held)).source_changes is False
+
+
+def test_a_resume_takes_its_sessions_setting_and_no_source_changes_option_beside_it() -> None:
+    args = cli_options.build_parser().parse_args(["run", "--resume", "MB-session", "--no-source-changes"])
+    with pytest.raises(ValueError, match="and no other option but .*; given: source_changes"):
+        cli_options.refuse_options_beside_resume(args)
 
 
 def test_dev_leases_lend_specialists_dev_sandboxes_and_default_to_none() -> None:
@@ -2439,7 +2455,7 @@ def test_an_rsi_archive_that_is_not_a_writable_directory_fails_loudly_before_cre
     assert not any(tmp_path.iterdir())
 
 
-def test_importing_the_command_and_the_session_loads_no_main_flow_runtime() -> None:
+def test_importing_the_command_and_the_session_loads_no_stateful_round_module() -> None:
     probe = subprocess.run([sys.executable, "-c", IMPORT_PROBE], capture_output=True, text=True, check=True)
     assert probe.stdout.strip() == "[]"
 
@@ -3176,6 +3192,21 @@ def test_a_resume_continues_the_session_on_the_settings_its_manifest_holds(
     assert not any(workspace.iterdir())
     [deadline] = RESUMED_TO
     assert 3600.0 + before <= deadline <= 3600.0 + time.time(), "the first deadline, moved by the time it was down"
+
+
+@pytest.mark.parametrize("command", [["run", "--resume"], ["final-only"]], ids=["run --resume", "final-only"])
+@pytest.mark.usefixtures("ready_environment")
+def test_a_leg_over_a_session_held_to_launch_configuration_runs_held_to_it(
+    command: list[str], agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "workspace"))
+    layout = _ended_before_final(tmp_path / "session")
+    held = replace(_settings(), source_changes=False)
+    _manifest(layout, settings=encode(held))
+
+    assert cli.main([*command, str(layout.root)]) == 0
+
+    assert agent_cli == [held], "the manifest's setting, which no option of the leg names"
 
 
 @pytest.mark.usefixtures("ready_environment")

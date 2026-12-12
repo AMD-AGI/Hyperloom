@@ -16,8 +16,6 @@ except ModuleNotFoundError:  # optional runtime dependency
     psutil = None
 
 from hyperloom.rounds import aiter_jit
-from hyperloom.orchestrator.actions.executors import baseline
-from hyperloom.orchestrator.kernel import _integrate_rebaseline as integrate_rebaseline
 
 
 # Only tests that drive psutil directly require it; sweep tests replace the liveness probe.
@@ -207,39 +205,3 @@ def test_sweep_unknown_liveness_preserves_all_locks(monkeypatch, tmp_path):
     assert stats["scanned"] == 0
     assert stats["errors"] == 1
     assert all(path.exists() for path in layout.values())
-
-
-@pytest.mark.asyncio
-async def test_integrate_does_not_retry_when_compiler_probe_is_unknown(monkeypatch, tmp_path):
-
-    layout = _make_aiter_tree(tmp_path / "jit")
-    monkeypatch.setattr(aiter_jit, "_resolve_lock_sweep_dirs", lambda *_args: [tmp_path / "jit"])
-    monkeypatch.setattr(aiter_jit, "_any_live_compiler", lambda *_args: None)
-    (tmp_path / "server.log").write_text(
-        f"[aiter] waiting for baton release at {layout['stale_lock']}\n",
-        encoding="utf-8",
-    )
-    calls = 0
-
-    async def executor(_ctx):
-        nonlocal calls
-        calls += 1
-        return {"status": "failed", "error_class": "timeout"}
-
-    result = await integrate_rebaseline._run_integrate_rebaseline_with_lock_retry(
-        executor, object(), workspace=tmp_path, reason="unknown compiler probe"
-    )
-
-    assert calls == 1
-    assert result["stale_jit_lock"]["retry_attempted"] is False
-    assert all(path.exists() for path in layout.values())
-
-
-def test_benchmark_timeout_does_not_probe_or_expand_for_jit(monkeypatch):
-    def unexpected_probe():
-        pytest.fail("benchmark timeout resolution must not probe the JIT cache")
-
-    monkeypatch.setattr(aiter_jit, "probe_aiter_jit_cache", unexpected_probe)
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC", "7800")
-    exe = baseline.BaselineExecutor()
-    assert exe._resolve_timeout({}) == 7800
