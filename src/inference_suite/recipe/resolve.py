@@ -331,6 +331,11 @@ def _operator_env(env: Mapping[str, str]) -> dict[str, EnvValue]:
     return frozen_env(_without_runner_env(env))
 
 
+def _credential_exports(env: Mapping[str, EnvValue]) -> list[str]:
+    """The exports a base would record in the clear though they are credentials."""
+    return [name for name, value in env.items() if isinstance(value, str) and is_declared_credential(name, value)]
+
+
 def _entrypoint(framework: str) -> tuple[str, ...]:
     named = framework_named(framework)
     command = None if named is None else framework_facts(named).server_command
@@ -441,9 +446,7 @@ def _user_file_base(query: LaunchQuery, snapshot: SourceSnapshot, user_file: Use
     shell = user_file.launch
     spelling = _topology(query.framework)
     env = _operator_env(shell.env)
-    if credentials := [
-        name for name, value in env.items() if isinstance(value, str) and is_declared_credential(name, value)
-    ]:
+    if credentials := _credential_exports(env):
         exported = f"{user_file.location} exports {', '.join(credentials)}, a credential; {CREDENTIAL_PLACE}"
         return Miss((SourceMiss(SourceKind.USER_FILE, exported),))
     warnings: list[str] = []

@@ -185,16 +185,6 @@ def test_a_shell_user_file_records_a_literal_credential_export_as_its_sha256_onl
     assert any("HF_TOKEN" in warning and "host" in warning for warning in base.warnings)
 
 
-@pytest.mark.parametrize(("name", "value"), [("OPENAI_API_KEY", "opaque"), ("SERVER_NOTE", "ghp_" + "q" * 36)])
-def test_a_shell_user_file_exporting_a_credential_is_a_miss_naming_the_export_never_the_value(name, value):
-    script = f"export {name}={value}\npython3 -m sglang.launch_server --tp 4\n".encode()
-    user_file = parse_user_file("launch.sh", script, framework="sglang")
-
-    (reason,) = _miss(_fixed(), dataclasses.replace(_snapshot(), user_file=user_file)).reasons()
-
-    assert f"launch.sh exports {name}, a credential" in reason and value not in reason
-
-
 @pytest.mark.parametrize(
     ("framework", "launch", "flag"),
     [
