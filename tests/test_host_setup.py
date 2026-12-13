@@ -144,6 +144,37 @@ def test_migrate_env_takes_the_workspace_by_flag_and_refuses_a_file_that_is_not_
     assert "nothing is moved" in capsys.readouterr().out
 
 
+# -- what a run takes, printed -----------------------------------------------------------------------------------------
+
+
+def test_print_env_prints_export_lines_a_shell_can_eval_and_nothing_else_but_comments(tmp_path, capsys):
+    python = tmp_path / "python"
+    python.write_text("")
+    python.chmod(0o755)
+    hostfile.write(hostfile.path(tmp_path), {
+        "FRAMEWORK": "vllm", "ROCM_PATH": "/opt/rocm 7", "VLLM_ROCM_USE_AITER": "1", "HYPERLOOM_FRAMEWORK_ENV": "isolated",
+        "VLLM_PYTHON": str(python), "VLLM_VENV_ROOT": "/v", "PYTHON": "/usr/bin/python3",
+    })  # fmt: skip
+    assert setup.run(["--print-env", "--user-data-path", str(tmp_path)], {}) == 0
+    out = capsys.readouterr().out
+    lines = out.splitlines()
+    # Only what a run takes, each quoted for a shell; the names that choose a Python are not among them.
+    assert [line for line in lines if not line.startswith("#")] == [
+        "export FRAMEWORK=vllm", "export ROCM_PATH='/opt/rocm 7'", "export VLLM_ROCM_USE_AITER=1",
+    ]  # fmt: skip
+    assert f"# the framework is in an environment of its own: run Hyperloom with {python}" in lines
+    shell = subprocess.run(
+        ["bash", "-c", 'eval "$1"; echo "$FRAMEWORK|$ROCM_PATH|${VLLM_PYTHON:-unset}"', "bash", out],
+        capture_output=True, text=True, check=False, env={"PATH": "/usr/bin:/bin"},
+    )  # fmt: skip
+    assert shell.stdout.strip() == "vllm|/opt/rocm 7|unset", shell.stderr
+    # A workspace setup has kept nothing for prints a comment alone; and the flag is a command of its own.
+    assert setup.run(["--print-env", "--user-data-path", str(tmp_path / "none")], {}) == 0
+    assert [line[0] for line in capsys.readouterr().out.splitlines()] == ["#"]
+    assert setup.run(["--print-env", "--apply-hotfix"], {}) == 2
+    assert "--print-env is refused with another of setup's actions" in capsys.readouterr().err
+
+
 # -- the flags that run the installer ----------------------------------------------------------------------------------
 
 

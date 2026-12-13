@@ -28,6 +28,8 @@ Four flags do one more thing each, with Hyperloom 1.x's own installer, carried i
 - ``--migrate-env FILE`` moves a 1.x workspace's ``.env`` over: the installer's settings go to the host file under
   the workspace, and the credentials stay where they are.
 
+``--print-env`` only prints the settings a run takes from the host file, as ``export`` lines a shell can ``eval``.
+
 1.x's setup also wrote credentials to ``.env``. 2.0's keeps no credential. It installs SGLang and vLLM, the
 frameworks 2.0 serves, and refuses any other by name.
 """
@@ -46,7 +48,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from hyperloom import host_setup
-from hyperloom.frontdoor import Refused, bench, check, engine, forge, session
+from hyperloom.frontdoor import Refused, bench, check, engine, forge, hostenv, session
 from hyperloom.host_setup import hostfile
 
 READY, FAILED = 0, 1
@@ -71,7 +73,7 @@ FRAMEWORK_ENVS = ("shared", "isolated")
 #: The installer's flags that place a framework install. Each is forwarded with one, and refused without.
 _PLACING = ("--framework-env", "--vllm-venv-root", "--deps-root")
 #: The flags that are a command of their own: each does only its one thing.
-_ALONE = ("--migrate-env", "--verify-hotfix")
+_ALONE = ("--migrate-env", "--verify-hotfix", "--print-env")
 
 
 @dataclass
@@ -457,6 +459,25 @@ def migrate(source: str, workspace: Path | None, environ: Mapping[str, str]) -> 
     return READY
 
 
+def print_env(workspace: Path) -> int:
+    """``--print-env``: the settings a run takes from the host file, as ``export`` lines. Nothing but those lines and
+    comments goes to stdout, so a shell can ``eval`` what is printed. A run takes them by itself; this is for a
+    shell that wants them, and for seeing what setup kept."""
+    file = hostfile.path(workspace)
+    found = hostfile.read(file, only=hostenv.RUN_SETTINGS)
+    if not file.is_file():
+        print(f"# no host file at {file}: setup has kept nothing for this workspace")
+        return READY
+    print(f"# from {file}: what setup found on this host; a run takes each unless its environment sets the name")
+    for name in hostenv.RUN_SETTINGS:
+        if found.get(name):
+            print(f"export {name}={shlex.quote(found[name])}")
+    python = hostfile.serving_python(workspace)
+    if python:
+        print(f"# the framework is in an environment of its own: run Hyperloom with {python}")
+    return READY
+
+
 # -- the command -------------------------------------------------------------------------------------------------------
 
 
@@ -478,6 +499,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--apply-hotfix", action="store_true", help="Also run 1.x's host phases: the base preflight and the ROCm profiler hotfix (ROCm 7.2)")
     parser.add_argument("--verify-hotfix", action="store_true", help="Only check that the ROCm profiler hotfix is in place")
     parser.add_argument("--migrate-env", default=None, metavar="FILE", help="Only bring a Hyperloom 1.x .env over to the workspace")
+    parser.add_argument("--print-env", action="store_true", help="Only print the settings a run takes from the host file, as export lines")
     return parser
 
 
@@ -558,6 +580,8 @@ def run(argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = N
     setup = Setup(check_only=args.check_only, dry_run=args.dry_run, environ=os.environ if environ is None else environ)
     if args.migrate_env:
         return migrate(args.migrate_env, Path(args.user_data_path).expanduser() if args.user_data_path else None, setup.environ)
+    if args.print_env:
+        return print_env(Path(args.user_data_path).expanduser() if args.user_data_path else session.workspace_root(setup.environ))
     if args.verify_hotfix:
         # As in 1.x: only this, and its answer is the command's.
         given = Path(args.user_data_path).expanduser() if args.user_data_path else session.workspace_root(setup.environ)

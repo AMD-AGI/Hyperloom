@@ -142,6 +142,9 @@ them in the session's manifest (`host_settings`): `FRAMEWORK`, `ROCM_PATH`, `HIP
 holds no credential, and a run reads none from it. The names by which setup chooses a Python are not taken: a run
 is under the Python that started it.
 
+`hyperloom setup --print-env` prints the same settings as `export` lines, and nothing else but comments, for a shell
+that wants them or a user who wants to see them: `eval "$(python3 -m hyperloom setup --print-env)"`.
+
 ## The install
 
 ```bash
