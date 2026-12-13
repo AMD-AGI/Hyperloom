@@ -14,6 +14,8 @@ name: checks
 #   imports  the architecture contracts in `.importlinter`.
 #   tests    the tree's own tests, the carried installer's, and the contract tests of the carried packages, on
 #            the lowest Python the package supports and on the one most hosts run.
+#   package  the wheel, built without the engine: what it holds (`tests/wheel_contents.py`), and its commands
+#            started in an environment that has nothing but it.
 #
 # The engine (`arbor/`) is a submodule of a repository this workflow does not fetch. The tests that need an engine
 # skip, as they do in any clone without one.
@@ -26,6 +28,7 @@ name: checks
 #   lint-imports --no-cache
 #   python -m pytest tests hyperloom/host_setup inference_suite/tests/test_import_contracts.py \
 #       inference_suite/tests/test_staging.py hyperloom_kb/tests/test_local_service.py -q
+#   python -m build --wheel --outdir /tmp/dist && python tests/wheel_contents.py /tmp/dist/*.whl
 on:
   push:
     branches: [hyperloom-2.0]
@@ -172,3 +175,37 @@ jobs:
           python -B -m pytest tests hyperloom/host_setup inference_suite/tests/test_import_contracts.py \
             inference_suite/tests/test_staging.py hyperloom_kb/tests/test_local_service.py \
             -n 4 -q -p no:cacheprovider
+
+  package:
+    name: package
+    if: github.repository == 'AMD-AGI/Hyperloom'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.12"
+
+      # The engine is a repository of its own, which this workflow does not fetch: a wheel built here carries none,
+      # and none may. The variable that asks a build to carry it is cleared, whatever the runner has.
+      - name: Build the wheel, without the engine
+        env:
+          HYPERLOOM_WHEEL_ENGINE: ""
+        run: |
+          python -m pip install --quiet "build==1.2.2.post1"
+          python -m build --wheel --outdir "$RUNNER_TEMP/dist"
+
+      - name: What the wheel holds
+        run: python tests/wheel_contents.py "$RUNNER_TEMP"/dist/*.whl
+
+      # An environment with the wheel and nothing else: the package requires nothing at install, and each
+      # `hyperloom` command must start there.
+      - name: The wheel installed where nothing else is, and its commands started
+        run: |
+          python -m venv "$RUNNER_TEMP/empty"
+          "$RUNNER_TEMP/empty/bin/python" -m pip install --quiet "$RUNNER_TEMP"/dist/*.whl
+          python tests/wheel_contents.py --installed "$RUNNER_TEMP/empty"
