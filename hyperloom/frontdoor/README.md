@@ -528,8 +528,11 @@ python -m hyperloom.frontdoor.sweep <session> --conc-sweep-concs 4,16,32
   hand-off time in the environment it ends before a point that would not fit, with exit code 75.
 - **Its exit codes:** 0 when it ended `succeeded`, `partial` or `skipped`; 1 when `failed` or `cancelled`; 2
   refused; 3 another sweep holds the session; 75 handed over.
-- **Not yet:** `hyperloom optimize` does not run it (`--enable-conc-sweep` is still refused), the report and the
-  breakdown do not carry it, and there is no curve.
+- **The curve:** at its end the sweep draws `reports/conc_sweep_curve.png`, both arms, a point a concurrency,
+  on the axes its comparison is read on (`sweep_plot.py`, Hyperloom 1.x's chart). It needs matplotlib, which
+  this tree does not install; without it there is no curve, and the sweep says so.
+- **Not yet:** `hyperloom optimize` does not run it (`--enable-conc-sweep` is still refused), and the report and
+  the breakdown do not carry it.
 
 ## Exit codes
 

@@ -25,7 +25,8 @@ the tree it kept. Each point is a reading (``reading.py``): one round of the ben
 - **What it leaves** in ``<session>/reports/``, written again after every point: ``conc_sweep_summary.json`` (a
   header, each arm's points, a comparison a concurrency, a summary) and ``conc_sweep_raw.csv`` (a row a point).
   The keys and their meaning are Hyperloom 1.x's (schema 2.1): a point's ``output_throughput`` is the whole
-  server's. A point that did not measure is a ``failed`` row, and the sweep goes on.
+  server's. A point that did not measure is a ``failed`` row, and the sweep goes on. At its end the sweep draws
+  ``conc_sweep_curve.png`` (``sweep_plot.py``), where matplotlib is installed.
 - **A sweep that was cut is carried on.** A later sweep of the same session keeps the points that measured, as long
   as each arm's launch and tree are the ones it had, and measures the rest. A summary of another schema is set
   aside, and so is one with points when the sweep is skipped.
@@ -58,9 +59,11 @@ from typing import Any
 from hyperloom.frontdoor import Refused, agentx, engine, jobs, session
 from hyperloom.frontdoor import launch as launches
 from hyperloom.frontdoor import reading as readings
+from hyperloom.frontdoor import sweep_plot
 
 SCHEMA = "2.1"
 REPORTS, SUMMARY, RAW, LOCK = "reports", "conc_sweep_summary.json", "conc_sweep_raw.csv", "conc_sweep.lock"
+CURVE = "conc_sweep_curve.png"
 BASELINE, OPTIMIZED = "baseline", "optimized"
 ARMS = (BASELINE, OPTIMIZED)
 IN_PROGRESS, SUCCEEDED, PARTIAL, FAILED, CANCELLED, SKIPPED = (
@@ -89,6 +92,8 @@ class Sweep:
     report: Path | None = None
     document: dict[str, Any] = field(default_factory=dict)
     refused: tuple[str, ...] = ()
+    #: The curve's file; ``None`` when none was drawn: no point to draw, or no matplotlib here.
+    curve: Path | None = None
 
 
 def ladder(conc: int, concs: Sequence[int]) -> list[int]:
@@ -278,6 +283,18 @@ def _write(reports: Path, document: dict[str, Any]) -> None:
     os.replace(scratch, reports / SUMMARY)
     if "concs" in document:
         (reports / RAW).write_text(_csv(document), encoding="utf-8")
+
+
+def _curve(reports: Path, document: Mapping[str, Any], model: str) -> Path | None:
+    """Draw the curve of the points the summary holds, in place of an earlier one; ``None`` when none is drawn."""
+    (reports / CURVE).unlink(missing_ok=True)  # an earlier sweep's curve is not this summary's
+    options = sweep_plot.Options(
+        model_label=model, gpu_label=str(document.get("gpu_type") or ""), tp=int(document.get("tp") or 1),
+        isl=int(document.get("isl") or 0), osl=int(document.get("osl") or 0),
+    )  # fmt: skip
+    drawn = sweep_plot.render(document, reports / CURVE, options)
+    _say(f"the curve is {drawn}" if drawn else "no curve is drawn: no point to draw, or no matplotlib here")
+    return drawn
 
 
 def _set_aside(reports: Path, earlier: Mapping[str, Any]) -> None:
@@ -499,8 +516,9 @@ def _swept(
     document["elapsed_sec"] = round(time.time() - began, 1)
     _write(reports, document)
     _say(f"{document['status']}: {pairs} of {total} concurrencies have both arms; {reports / SUMMARY}")
+    curve = _curve(reports, document, str(campaign.get("model") or ""))
     code = HANDED_OVER if handed_over and not cancel else DONE if document["status"] in SETTLED else NOT_SETTLED
-    return Sweep(exit_code=code, status=document["status"], report=reports / SUMMARY, document=document)
+    return Sweep(exit_code=code, status=document["status"], report=reports / SUMMARY, document=document, curve=curve)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

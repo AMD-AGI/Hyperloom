@@ -19,6 +19,7 @@ import pytest
 from frontdoor_run import argv as _argv
 from hyperloom.frontdoor import api, bench, optimize, reading, sweep
 from hyperloom.frontdoor.reading import Reading
+from sweep_chart import fake_matplotlib
 
 
 def _git(tree, *args):
@@ -48,6 +49,12 @@ def _elsewhere(session_dir, served):
     _launched(session_dir)
     (session_dir / "patches").mkdir(exist_ok=True)
     (session_dir / "patches" / "landed.patch").write_text("diff --git a/x b/x\n")
+
+
+@pytest.fixture(autouse=True)
+def chart(monkeypatch):
+    """Every sweep here draws through a stand-in for pyplot; what the chart asked of it."""
+    return fake_matplotlib(monkeypatch)
 
 
 @pytest.fixture
@@ -388,6 +395,23 @@ def test_a_replay_that_has_less_than_its_window_before_the_hand_off_time_is_not_
     assert got.exit_code == 75 and got.status == "cancelled" and replays == []
     monkeypatch.delenv("HYPERLOOM_JOB_UNTIL")
     assert api.sweep(session_dir, concs=[4]).status == "succeeded" and len(replays) == 4
+
+
+def test_a_sweep_draws_its_curve_at_its_end_in_place_of_an_earlier_one(session_dir, rounds, chart, monkeypatch):
+    calls = chart
+    got = api.sweep(session_dir, concs=[4])
+    assert got.curve == session_dir / "reports" / "conc_sweep_curve.png" and got.curve.read_bytes() == b"fake-png"
+    lines = {kwargs["label"]: args for args, kwargs in calls["plots"] if kwargs.get("label") in ("baseline", "optimized")}
+    # each user's output throughput against each GPU's (the campaign served on one), in the ladder's order
+    assert lines["baseline"][:2] == ([100.0, 100.0], [400.0, 800.0])
+    assert lines["optimized"][:2] == ([200.0, 200.0], [800.0, 1600.0])
+    assert "ISL=1024 OSL=1024" in calls["titles"][0]
+
+    # where nothing can be drawn, the earlier curve does not stay beside a summary it is not of
+    monkeypatch.setattr(sweep.sweep_plot, "render", lambda *args, **named: None)
+    again = api.sweep(session_dir, concs=[4, 16])
+    assert again.status == "succeeded" and again.curve is None
+    assert not (session_dir / "reports" / "conc_sweep_curve.png").exists()
 
 
 def test_the_reading_a_sweep_makes_can_be_another_s(session_dir):
