@@ -368,6 +368,7 @@ def _run(tmp_path, served, *more) -> tuple[int, Path]:
 def test_a_finished_agentx_campaign_is_scored_and_its_reports_say_so(tmp_path, served, environ, suite, scored, monkeypatch, capfd):
     """The accuracy check follows an AgentX campaign that finished, as 1.x's round is part of one."""
     _staged(tmp_path, monkeypatch)
+    monkeypatch.setenv("STAND_IN_KEPT", "--kept-flag 1")
     code, session_dir = _run(tmp_path, served)
     assert code == 0 and scored.calls == [session_dir]
     out = capfd.readouterr().out
@@ -379,8 +380,8 @@ def test_a_finished_agentx_campaign_is_scored_and_its_reports_say_so(tmp_path, s
         "report_path": "reports/accuracy.json", "status": "passed", "passed": True, "task": "gsm8k", "limit": None,
         "tolerance": 0.05, "drop": 0.01, "skip_reason": None,
     }  # fmt: skip
-    # The campaign scored nothing of its own: the baseline's accuracy is the check's.
-    assert final["baseline_accuracy"] == 0.91
+    # The campaign scored nothing of its own: the accuracy at both ends is the check's.
+    assert final["baseline_accuracy"] == 0.91 and final["current_best"]["accuracy"] == 0.9
     report = (session_dir / "reports" / "final.md").read_text()
     assert "The accuracy check passed: the kept launch scores 0.9000 on gsm8k against 0.9100" in report
     breakdown = json.loads((session_dir / "session_breakdown.json").read_text())

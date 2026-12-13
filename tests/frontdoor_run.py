@@ -8,7 +8,7 @@ The stand-in is a package named as the engine's, whose ``launch`` records what i
 asks of its end (``STAND_IN_OUTCOME``), and exits with the code the test asks (``STAND_IN_CODE``). Its ``restore``
 records what it was given and whether the served tree was a repository then, and exits with ``STAND_IN_RESTORE_CODE``.
 With ``STAND_IN_KEPT`` its campaign keeps a launch: the flags it began with and those words, as the engine
-records a kept launch.
+records a kept launch, with a baseline and one kept change in its session record.
 """
 
 from __future__ import annotations
@@ -49,7 +49,11 @@ if os.environ.get("STAND_IN_KEPT"):
     kept = {"server_flags": (config.get("server_flags", "") + " " + os.environ["STAND_IN_KEPT"]).strip(),
             "server_env": config.get("server_env", {})}
     (session / "workspace_config.json").write_text(json.dumps({"workspace_config": kept}))
-outcome = os.environ.get("STAND_IN_OUTCOME", "finished")
+    # And its records say so, as the engine's do: a baseline and one kept change, a tenth faster.
+    rows = [{"iteration": "0", "decision": "BASELINE", "metric": "1000.0", "change": "baseline measurement"},
+            {"iteration": "1", "decision": "KEEP", "metric": "1100.0", "change": "m-kept — added " + os.environ["STAND_IN_KEPT"]}]
+    (session / "session.json").write_text(json.dumps({"baseline": 1000.0, "best_metric": 1100.0, "iteration": 1, "lessons": rows}))
+outcome =os.environ.get("STAND_IN_OUTCOME", "finished")
 if outcome != "none":
     (session / "exit.json").write_text(json.dumps({"schema": "arbor.exit/1", "outcome": outcome, "reason": "test"}))
 print("stand-in engine: ended", file=sys.stderr, flush=True)
