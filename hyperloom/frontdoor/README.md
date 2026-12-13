@@ -288,9 +288,11 @@ benchmark:
 - **A replay is long.** One may take 130 minutes at concurrency 8 with the full window, and more at a higher
   concurrency; the run says the bound at its start. Give `--max-hours` for the number of measurements wanted:
   the baseline is one, and each candidate at least one more.
+- **A reading of an AgentX session** (`api.reading`, `api.pair`) is one replay of the campaign's corpus, for
+  the campaign's own window, on a server of its own. It takes a concurrency and no sequence lengths, and its
+  graded figure is the interactivity (`Reading.graded`), which a pair's gain is of.
 - **Not in an AgentX campaign yet:** 1.x's GSM8K round on a server of its own (the engine checks each change
-  with a smoke instead; `--no-agentx-accuracy` is taken and changes nothing), and a reading of the session
-  (`api.reading`), which is refused.
+  with a smoke instead; `--no-agentx-accuracy` is taken and changes nothing).
 - **Tested with a stand-in engine and invented figures.** The round's config passes the suite's own contract and
   the campaign's config the engine's own start check. No replay has been run through this path on a GPU.
 
@@ -466,4 +468,4 @@ python -m hyperloom.frontdoor.sweep <session> --conc-sweep-concs 4,16,32
 
 ## Not here yet
 
-A target given as a gain, and a GSM8K round and a reading for an AgentX session.
+A target given as a gain, and a GSM8K round for an AgentX session.

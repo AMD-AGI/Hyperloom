@@ -354,10 +354,45 @@ def test_a_run_on_a_benchmark_config_is_an_agentx_campaign(tmp_path, served, env
     assert seen["opt_objective"]["metric"] == "e2e_norm_intvty_p50" and seen["component"]["phase_minutes"] == {"bench": 130}
     assert seen["time_budget_minutes"] == 720
 
-    # The same file resumes it; a reading of it is refused for now.
+    # The same file resumes it.
     assert optimize.main(["--resume-from", str(session_dir), "--benchmark-config", given]) == 0
-    refused = api.reading(session_dir)
-    assert refused.exit_code == 2 and "a reading of an AgentX session is not in 2.0 yet" in refused.refused[0]
+
+
+def test_a_reading_of_an_agentx_session_is_a_replay_on_a_server_of_its_own(tmp_path, served, environ, suite, monkeypatch):
+    _staged(tmp_path, monkeypatch)
+    session_dir = tmp_path / "workspace" / "one"
+    argv = ["--benchmark-config", _file(tmp_path), "--framework-path", str(served), "--max-hours", "12", "--session-dir", str(session_dir)]
+    assert optimize.main(argv) == 0
+    rounds = []
+
+    def run_round(config, run_dir, log, environ_):
+        rounds.append(json.loads(config.read_text()))
+        run_dir.mkdir()
+        better = 1.0 + 0.25 * (len(rounds) - 1)  # the second replay answers a quarter faster
+        report = {"run_status": "completed", "agentx": {
+            "counts": {"successful": 90, "dropped_total": 2, "warmup_dropped": 2, "context_overflow": 0},
+            "throughput": {"total_tokens_per_second": 50000.0, "output_tokens_per_second": 800.0, "duration_seconds": 3600.0},
+            "latency_seconds": {"tpot_p50": 0.02}, "e2e_norm_intvty": {"p50": 40.0 * better, "p90": 20.0 * better}}}
+        (run_dir / "report.json").write_text(json.dumps(report))
+        return 0
+
+    monkeypatch.setattr(bench, "run_round", run_round)
+    both = api.pair(session_dir)
+    assert both.base.measured and both.candidate.measured and both.gain_pct == 25.0
+    assert both.base.graded == 40.0 and both.base.output_throughput == 800.0
+    assert both.base.of == {"launch": "start", "tree": both.base.of["tree"], "conc": 8, "workload": "agentx"}
+    made = rounds[0]
+    assert made["workload"] == {"kind": "agentx"} and "fixed" not in made and made["lifecycle"]["mode"] == "own"
+    assert made["agentx"] == json.loads((session_dir / "suite_round.yaml").read_text())["agentx"]  # the campaign's replay
+    assert made["deadlines"]["round_sec"] == 7800
+    # A replay has no sequence shape to give, and another concurrency is the caller's to name.
+    assert "has no sequence lengths to give" in api.reading(session_dir, isl=512).refused[0]
+    assert api.reading(session_dir, conc=4).of["conc"] == 4 and rounds[-1]["agentx"]["concurrency"] == 4
+    # The suite's own contract takes the round as written.
+    pytest.importorskip("yaml", reason="inference_suite needs PyYAML")
+    from inference_suite.contracts import SuiteConfig
+
+    assert SuiteConfig.from_document(made).to_document()["workload"] == {"kind": "agentx"}
 
 
 def test_only_the_suite_measures_an_agentx_campaign(tmp_path, served, environ, capfd):

@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from hyperloom.frontdoor import Refused, bench, config, session
+from hyperloom.frontdoor import Refused, agentx, bench, config, session
 from hyperloom.frontdoor import launch as launches
 
 KEPT, START = "kept", "start"
@@ -70,6 +70,16 @@ class Reading:
         """The whole server's output throughput, tokens a second; ``None`` when nothing was measured."""
         return self.figures.get("output_throughput_total") if self.measured else None
 
+    @property
+    def graded(self) -> float | None:
+        """The figure the session's campaign is graded on: the output throughput, or for an AgentX session the p50
+        of normalized interactivity; ``None`` when nothing was measured."""
+        if not self.measured:
+            return None
+        if self.figures.get("workload") == agentx.AGENTX:
+            return self.figures.get(agentx.GRADED_ON)
+        return self.output_throughput
+
 
 @dataclass(frozen=True)
 class Pair:
@@ -81,8 +91,9 @@ class Pair:
 
     @property
     def gain_pct(self) -> float | None:
-        """The candidate's output throughput over the base's, in percent; ``None`` unless both measured."""
-        before, after = self.base.output_throughput, self.candidate.output_throughput
+        """The candidate's graded figure over the base's, in percent (the output throughput, or an AgentX session's
+        interactivity); ``None`` unless both measured."""
+        before, after = self.base.graded, self.candidate.graded
         return round((after / before - 1.0) * 100.0, 3) if before and after else None
 
 
@@ -169,8 +180,6 @@ def records(session_dir: Path) -> dict[str, Any]:
         "engine_config": _read(session_dir / session.ENGINE_CONFIG),
         "kept": _read(session_dir / session.ENGINE_DIR / "workspace_config.json").get("workspace_config") or {},
     }
-    if held["campaign"].get("workload") == "agentx":
-        raise Refused("a reading of an AgentX session is not in 2.0 yet: a reading is a round of a fixed workload")
     if not held["base_launch"] or not held["engine_config"]:
         raise Refused(f"{session_dir} has no base launch or no engine config: its campaign never reached its start")
     return held
@@ -236,14 +245,15 @@ def round_config(
     port: int, point: Mapping[str, int], environ: Mapping[str, str], server_args: str = "",
     extra_env: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:  # fmt: skip
-    """The config of a reading's round: the campaign's round config with a server of its own and the launch as layers."""
+    """The config of a reading's round: the campaign's round config with a server of its own and the launch as layers.
+    For an AgentX session the round is a replay of the campaign's corpus, for the campaign's own window."""
     campaign = held["campaign"]
     user, candidate = layers(held, which, environ, server_args=server_args, extra_env=extra_env)
     cards = int(campaign.get("tp") or 1)
     conc, isl, osl = point["conc"], point["isl"], point["osl"]
     flags = str((held["kept"] if which == KEPT and held["kept"] else held["engine_config"]).get("server_flags") or "")
     flags = f"{flags} {server_args}"
-    return {
+    made: dict[str, Any] = {
         "schema": "inference-suite-config/1",
         "server": {
             "base": {"path": str(session_dir / session.BASE_LAUNCH), "digest": digest},
@@ -286,6 +296,13 @@ def round_config(
             "tool_manifest_sha256": manifest_sha256,
         },
     }
+    if campaign.get("workload") == agentx.AGENTX:
+        seconds = int(campaign.get("duration_sec") or agentx.DEFAULT_DURATION_SEC)
+        del made["fixed"]
+        made["workload"] = {"kind": agentx.AGENTX}
+        made["agentx"] = agentx.section(conc, seconds, str(campaign.get("dataset") or ""), held["base_launch"])
+        made["deadlines"]["round_sec"] = agentx.round_seconds(conc, seconds)
+    return made
 
 
 def reading(
@@ -318,6 +335,9 @@ def reading(
             raise Refused(f"a reading is of the launch `{KEPT}` or `{START}`, not {launch!r}")
         held = records(session_dir)
         campaign = held["campaign"]
+        of_agentx = campaign.get("workload") == agentx.AGENTX
+        if of_agentx and (isl or osl):
+            raise Refused("a reading of an AgentX session replays its corpus: it has no sequence lengths to give")
         point = {"conc": int(conc or campaign["conc"]), "isl": int(isl or campaign["isl"]), "osl": int(osl or campaign["osl"])}
         cache, manifest_sha256 = bench.tool_cache(session.workspace_root(environ), environ)
         digest = bench.base_digest(held["base_launch"])
@@ -348,6 +368,8 @@ def reading(
             )
             figures = bench.measure(written, config.port(environ), out, environ)
         of = {"launch": launch, "tree": commit, **point}
+        if of_agentx:
+            of = {"launch": launch, "tree": commit, "conc": point["conc"], "workload": agentx.AGENTX}
         if server_args.strip() or extra_env:
             of["server_args"], of["extra_env"] = server_args.strip(), sorted(extra_env or {})
         (out / "reading.json").write_text(json.dumps({"of": of, "figures": figures}, indent=2) + "\n", encoding="utf-8")
