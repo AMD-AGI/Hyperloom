@@ -245,7 +245,7 @@ def _entrypoint(record: Mapping[str, Any], framework: str) -> None:
         )
 
 
-def _record_words(record: Mapping[str, Any], framework: str) -> tuple[list[str], str | None]:
+def record_words(record: Mapping[str, Any], framework: str) -> tuple[list[str], str | None]:
     """The frozen launch's words without what the engine places, and the tensor-parallel size it names."""
     golden = record.get("golden_al") if isinstance(record.get("golden_al"), dict) else {}
     owned = record.get("runner_owned") if isinstance(record.get("runner_owned"), dict) else {}
@@ -265,7 +265,8 @@ def _record_words(record: Mapping[str, Any], framework: str) -> tuple[list[str],
     return kept, tp
 
 
-def _record_env(record: Mapping[str, Any], environ: Mapping[str, str]) -> dict[str, str]:
+def record_env(record: Mapping[str, Any], environ: Mapping[str, str]) -> dict[str, str]:
+    """The frozen launch's environment: its own values, with a value it keeps as a hash taken from ``environ``."""
     golden = record.get("golden_al") if isinstance(record.get("golden_al"), dict) else {}
     owned = record.get("runner_owned") if isinstance(record.get("runner_owned"), dict) else {}
     env: dict[str, Any] = {}
@@ -330,8 +331,8 @@ def resolve(
     if isinstance(theirs, str) and theirs.lower() != framework:
         raise Refused(f"the base launch is for {theirs}, and this run's framework is {framework}")
     _entrypoint(record, framework)
-    words, named_tp = _record_words(record, framework)
-    env = _record_env(record, environ)
+    words, named_tp = record_words(record, framework)
+    env = record_env(record, environ)
 
     added = groups(split_words(campaign.server_args))
     for group in added:
@@ -361,6 +362,9 @@ def resolve(
     return Launch(flags=flags, env=env, tp=tp, document=record, kind=kind)
 
 
+#: The names these two had before other modules read a frozen launch with them.
+_record_words, _record_env = record_words, record_env
+
 __all__ = [
     "ENTRYPOINTS",
     "Launch",
@@ -370,6 +374,8 @@ __all__ = [
     "join_words",
     "model_id",
     "query",
+    "record_env",
+    "record_words",
     "resolve",
     "resolved",
     "run_suite",
