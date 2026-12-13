@@ -63,6 +63,8 @@ dev = [
     "packaging",
     # inference_suite's contract tests run the import contracts in .importlinter.
     "import-linter==2.15",
+    # The tests read pyproject.toml. Python 3.10 has no tomllib: the same parser, under its earlier name.
+    "tomli>=2.0.1; python_version < '3.11'",
 ]
 
 [tool.setuptools]

@@ -8,8 +8,12 @@ from __future__ import annotations
 import importlib
 import subprocess
 import sys
-import tomllib
 from pathlib import Path
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10: the same parser, under the name it had before 3.11
+    import tomli as tomllib
 
 import pytest
 
