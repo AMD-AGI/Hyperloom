@@ -13,7 +13,7 @@ import time
 import pytest
 
 from frontdoor_run import argv as _argv
-from hyperloom.frontdoor import accuracy, api, bench, reading
+from hyperloom.frontdoor import accuracy, api, bench, optimize, reading
 from hyperloom.frontdoor.reading import Reading
 
 DIGEST = "sha256:" + "a" * 64
@@ -296,3 +296,43 @@ def test_the_command_takes_a_session_and_a_limit_and_ends_with_the_check_s_code(
     assert accuracy.main([str(session_dir), "--limit", "100"]) == 0
     out = capsys.readouterr().out
     assert "[hyperloom] accuracy: passed: 0.88 to 0.87, a drop of 0.01" in out and evals[0][0][1]["eval"]["limit"] == 100
+
+
+def test_an_agentx_campaign_that_finished_is_scored_by_the_real_check_and_its_reports_say_so(
+    tmp_path, served, environ, suite, evals, monkeypatch
+):
+    """``hyperloom optimize`` on an AgentX workload, and the real check under it: the campaign keeps a flag, the
+    check scores the launch it began with and the one it kept, and the reports carry the scores and the verdict."""
+    pytest.importorskip("yaml", reason="a benchmark config is YAML")
+    seen, _, _ = evals
+    cache = tmp_path / "workspace" / "runtime" / "tool-cache"
+    cache.mkdir(parents=True)
+    (cache / "staging_manifest.json").write_text("{}")
+    monkeypatch.delenv(bench.ENV_BENCH)
+    monkeypatch.setenv("STAND_IN_KEPT", "--kv-cache-dtype fp8")  # the campaign keeps a flag
+    given = tmp_path / "benchmark.yaml"
+    given.write_text(json.dumps({"benchmark": {  # JSON is YAML
+        "framework": "vllm", "model": "org/my-model", "precision": "fp8", "docker_image": "registry/serving:1",
+        "agentx": {"enabled": True, "mode": "canonical"},
+        "envs": {"TP": 2, "CONC": 8, "MODEL_PATH": "/models/my-model"},
+    }}))  # fmt: skip
+    session_dir = tmp_path / "workspace" / "one"
+    argv = ["--benchmark-config", str(given), "--framework-path", str(served), "--max-hours", "12", "--session-dir", str(session_dir)]
+    assert optimize.main(argv) == 0
+    assert [arm for arm, _ in seen] == ["baseline", "optimized"]
+    # each round is the eval alone, of the AgentX launch, with no replay
+    assert all(config["workload"] == {"kind": "none"} and "agentx" not in config for _, config in seen)
+    held = _held(session_dir)
+    assert (held["status"], held["passed"], held["limit"]) == ("passed", True, None)
+    assert json.loads((session_dir / "manifest.json").read_text())["agentx_accuracy"]["asked"] is True
+    final = json.loads((session_dir / "reports" / "final.json").read_text())
+    assert final["accuracy_check"]["status"] == "passed" and final["accuracy_check"]["passed"] is True
+    assert final["accuracy_check"]["report_path"] == "reports/accuracy.json" and final["accuracy_check"]["tolerance"] == 0.05
+    # the stand-in engine keeps a launch and records no kept change, so the reports take the baseline for both
+    # ends; the check's own two scores are in the report's words
+    assert final["baseline_accuracy"] == 0.88
+    report = (session_dir / "reports" / "final.md").read_text()
+    assert "The accuracy check passed" in report and "0.88" in report and "0.87" in report
+    # a resume starts the engine again and is followed by the check again, which runs no round it has a score of
+    assert optimize.main(["--resume-from", str(session_dir)]) == 0 and len(seen) == 2
+    assert _held(session_dir)["status"] == "passed"
