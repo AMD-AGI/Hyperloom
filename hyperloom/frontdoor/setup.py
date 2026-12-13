@@ -281,15 +281,26 @@ def _tools(setup: Setup, workspace: Path) -> None:
 
 
 def _credentials(setup: Setup) -> None:
+    from hyperloom.frontdoor import credentials
     from hyperloom_common.llm import llm_config
 
-    if llm_config.anthropic_agent_credentialed(setup.environ):
+    found = credentials.survey(setup.environ)
+    if found.credentialed:
         setup.say("an LLM credential is in the environment")
     else:
         setup.missing(
-            "no LLM credential is in the environment: export ANTHROPIC_API_KEY (and ANTHROPIC_BASE_URL for a gateway) "
+            "no LLM credential is in the environment"
+            + (f" ({found.why_not})" if found.why_not else "")
+            + ": export ANTHROPIC_API_KEY (and ANTHROPIC_BASE_URL for a gateway) "
             "before `hyperloom optimize`; setup keeps no credential"
         )
+    if found.other_backend:
+        setup.missing(
+            f"${llm_config.AGENT_BACKEND_ENV}={found.other_backend}: {credentials.CLAUDE_ONLY}; unset it, or a "
+            "campaign is refused at its start"
+        )
+    for note in found.notes:
+        setup.say(f"note: {note}")
 
 
 # -- the host, with 1.x's installer ------------------------------------------------------------------------------------

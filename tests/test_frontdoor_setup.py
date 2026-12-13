@@ -175,6 +175,20 @@ def test_no_framework_no_engine_no_git_and_no_credential_are_each_not_ready(host
     assert "no LLM credential is in the environment" in out and "setup keeps no credential" in out
 
 
+def test_setup_says_why_a_credential_is_missing_a_backend_a_campaign_refuses_and_what_is_not_used(host, capsys):
+    environ = {**host.environ, bench.ENV_BENCH: "engine"}
+    assert setup.run(["--check-only"], {**environ, "INFERENCE_OPTIMIZER_AGENT_BACKEND": "codex", "CODEX_MODEL": "m"}) == 1
+    out = _lines(capsys)
+    assert "an LLM credential is in the environment" in out
+    assert "NOT READY: $INFERENCE_OPTIMIZER_AGENT_BACKEND=codex: 2.0's agents run on the Claude backend only" in out
+    assert "note: CODEX_MODEL is set: 2.0 does not use it" in out
+    bare = {name: value for name, value in environ.items() if name != "ANTHROPIC_API_KEY"}
+    assert setup.run(["--check-only"], {**bare, "ANTHROPIC_BASE_URL": "https://gateway.example"}) == 1
+    out = _lines(capsys)
+    assert "no LLM credential is in the environment (ANTHROPIC_BASE_URL is set with no key for it): export" in out
+    assert "gateway.example" not in out
+
+
 def test_a_workspace_given_by_flag_is_made_and_the_export_is_said(host, tmp_path, capsys):
     other = tmp_path / "another workspace"
     assert setup.run(["--user-data-path", str(other)], host.environ) == 0

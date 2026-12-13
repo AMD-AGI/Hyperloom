@@ -183,6 +183,23 @@ def test_every_check_runs_so_one_run_says_all_that_is_not_ready(ready, monkeypat
     assert "model_path_missing" in out.err
 
 
+def test_check_says_why_a_credential_is_missing_a_backend_a_campaign_refuses_and_what_is_not_used(ready, capsys):
+    model, environ = ready
+    bare = {name: value for name, value in environ.items() if name != "ANTHROPIC_API_KEY"}
+    assert check.run_checks([str(model)], {**bare, "OPENAI_API_KEY": "a-made-up-key"}) == 2
+    wanted = "credentials_missing=ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN)"
+    assert f"{wanted}: only the OpenAI side is set, and 2.0's agents run on the Claude backend only" in capsys.readouterr().out
+    assert check.run_checks([str(model)], {**environ, "INFERENCE_OPTIMIZER_AGENT_BACKEND": "codex"}) == 2
+    out = capsys.readouterr().out.splitlines()
+    assert "credentials_ok=ANTHROPIC_API_KEY" in out
+    assert "agent_backend_refused=codex (2.0's agents run on the Claude backend only)" in out
+    # A note is not a refusal, and no value is printed with it.
+    assert check.run_checks([str(model)], {**environ, "CODEX_MODEL": "m", "OPENAI_API_KEY": "a-made-up-key"}) == 0
+    out = capsys.readouterr().out
+    assert "credentials_note=CODEX_MODEL is set: 2.0 does not use it" in out.splitlines()
+    assert "credentials_note=the OpenAI side is set" in out and "a-made-up-key" not in out
+
+
 def test_check_judges_what_a_campaign_would_run_with_and_names_the_python_an_install_used(ready, tmp_path, monkeypatch, capsys):
     model, environ = ready
     python = tmp_path / "venv" / "bin" / "python"

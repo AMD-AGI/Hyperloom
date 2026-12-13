@@ -44,7 +44,7 @@ Both run with the Python that serves the model: the one that imports vLLM or SGL
 | The engine and git | verifies both are found |
 | The workspace | makes `$USER_DATA_PATH` (or `--user-data-path`) |
 | The bench's tools | stages them once into `<workspace>/runtime/tool-cache`, with a Python of their own: a venv at `<workspace>/runtime/stage-venv`, or the one `$HYPERLOOM_STAGE_PYTHON` names. It needs the network and takes some minutes |
-| The credential | verifies one is in the environment. Setup keeps none |
+| The credential | verifies one is in the environment, and that the environment asks for no agent backend but Claude. Setup keeps none. A line that starts `note:` names something set that 2.0 does not use (the OpenAI side, another backend's model) or has not been tried with |
 
 - **`--check-only`** changes nothing and says everything that is missing; **`--dry-run`** says each command it would
   run. Exit code 0 when the host is ready, 1 when something is left: each such line starts `NOT READY:`.
@@ -131,7 +131,9 @@ thing it looked at, exit code 0 when all is ready and 2 when something is not. I
 | `engine_ok`, `python_ok` | the engine is not found, or this Python lacks what it imports |
 | `kernel_forge_ok` | the run asks for KernelForge (`KERNEL_OPT_BACKEND_ORDER=forge`) and it does not import here. No line when the run does not ask |
 | `git_ok` | git is not on `PATH` |
-| `credentials_ok` | no LLM credential is in the environment. Only names are printed |
+| `credentials_ok` | no LLM credential is in the environment (`credentials_missing=...`, with the reason when it is more than none being set: a base URL with no key, or the OpenAI side alone). Only names are printed |
+| (no line when ready) | `$INFERENCE_OPTIMIZER_AGENT_BACKEND` names a backend a campaign refuses (`agent_backend_refused=...`): 2.0's agents run on Claude |
+| `credentials_note` | never: a note names something set that 2.0 does not use, or has not been tried with |
 | `tool_cache_ok` | the bench's tools are not staged (with `HYPERLOOM_BENCH=engine` none are needed) |
 
 Every check runs, so one run says all that is not ready.

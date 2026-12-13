@@ -218,18 +218,22 @@ def _git() -> bool:
 
 
 def _credentials(environ: Mapping[str, str]) -> bool:
-    """Whether the environment names a credential the engine's agent can use. Only names are printed."""
-    from hyperloom_common.llm import llm_config
+    """Whether the environment names a credential the engine's agent can use, and a backend a campaign would not
+    refuse. Only names are printed. A ``credentials_note`` line is something set that 2.0 does not use, or has not
+    been tried with: it does not make the host not ready."""
+    from hyperloom.frontdoor import credentials
 
-    if llm_config.anthropic_agent_credentialed(environ):
-        names = sorted(
-            name for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", llm_config.CLAUDE_OAUTH_TOKEN_ENV)
-            if environ.get(name, "").strip()
-        )  # fmt: skip
-        _say("credentials_ok", ",".join(names) or "set")
-        return True
-    _say("credentials_missing", "ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN)")
-    return False
+    found = credentials.survey(environ)
+    if found.credentialed:
+        _say("credentials_ok", ",".join(sorted(found.names)) or "set")
+    else:
+        wanted = "ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN)"
+        _say("credentials_missing", f"{wanted}: {found.why_not}" if found.why_not else wanted)
+    if found.other_backend:
+        _say("agent_backend_refused", f"{found.other_backend} ({credentials.CLAUDE_ONLY})")
+    for note in found.notes:
+        _say("credentials_note", note)
+    return found.ready
 
 
 def _bench(environ: Mapping[str, str]) -> bool:
