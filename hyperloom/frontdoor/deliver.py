@@ -374,6 +374,7 @@ def _metadata(records: Records, exported: str) -> dict[str, Any]:
                 "metric": session.get("metric_name") or "output_throughput",
                 "direction": session.get("metric_direction") or "max",
                 "target_tput": campaign.get("target_tput") or (manifest.get("roofline") or {}).get("target_tok_per_sec"),
+                "target_gain_pct": campaign.get("target_gain"),
             },
             "launch_env": {str(name): masked(str(name), str(value)) for name, value in env.items()},
             "launch_server_args": flags,

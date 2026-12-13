@@ -101,10 +101,9 @@ A command line that gives one of these ends with exit code 2 and one line for ea
 
 | Flags | Why, and what to do |
 | --- | --- |
-| `--target-gain` | A target given as a gain is not in 2.0 yet. Give the throughput itself with `--target-tput`. |
 | `--no-source-changes` | A campaign that keeps to settings alone is not in 2.0 yet. |
 | `--quantize`, `--quantize-scheme` | 2.0 does not quantize. Quantize the model first, then pass it as `--model`. |
-| `--target-baseline-dir` | 2.0's targets are a throughput (`--target-tput`) and a share of the roofline's ceiling (`--target-roofline`). |
+| `--target-baseline-dir` | 2.0's targets are a throughput (`--target-tput`), a gain over the baseline (`--target-gain`) and a share of the roofline's ceiling (`--target-roofline`). |
 | `--compute-partition-mode`, `--streams-per-partition`, `--max-power-w`, `--max-per-gpu-power-w`, `--max-latency-ms`, `--gpu-power-cap-w`, `--gpu-perf-level`, `--gpu-sclk-max-mhz`, `--apply-gpu-power-settings`, `--node-power-management`, `--node-power-limit-w`, `--allow-shared-npm-node` | 2.0 has no power or partition settings. |
 | `--benchmark-scripts-dir`, `--xdit-model-name`, `--allow-mm-text-fallback`, `--no-allow-mm-text-fallback`, `--codex-model` | 2.0 runs a served text model on its own client, and its agent on Claude. |
 | `--skip-variants`, `--closing-grace-sec`, `--profile-osl`, `--force-resume`, `--model-class`, `--max-ticks`, `--tick-interval-sec`, `--enablement`, `--orch-prompt`, `--custom-specialist-prompt-file`, `--custom-specialist-description`, `--warm-replay-min-confidence`, `--research-lane-capacity`, `--gpu-specialist-capacity`, `--specialist-model`, `--specialist-mcp-config`, `--research-scout`, `--research-scout-interval`, `--static-recon`, `--recipe-sediment`, `--reset-state`, `--plateau-explore-keep-gain`, `--plateau-explore-empty-streak`, `--plateau-explore-lookback`, `--phase-budget-prelude-pct`, `--phase-budget-framework-pct`, `--phase-budget-kernel-pct`, `--phase-budget-close-pct` | Each tunes Hyperloom 1.x's own loop, which 2.0 does not run. Leave it out. |

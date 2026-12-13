@@ -85,9 +85,10 @@ def test_a_demo_gives_every_campaign_setting_as_a_flag(skill):
     assert [flag for flag in GIVEN if flag not in argv] == []
 
 
-@pytest.mark.parametrize("more", [["--target-gain", "30"], ["--phase-budget-framework-pct", "0.50"]])
+@pytest.mark.parametrize("more", [["--phase-budget-framework-pct", "0.50"]])
 def test_a_flag_of_1_x_s_demo_that_2_0_refuses_would_fail_the_launch(more):
-    """What the first test rests on: the parser refuses, by name, the two flags 1.x's demo passed and 2.0's does not."""
+    """What the first test rests on: the parser refuses, by name, the flag 1.x's demo passed and 2.0's does not.
+    1.x's other one, ``--target-gain 30``, is a flag of 2.0's since the engine takes a target as a gain."""
     with pytest.raises(Refused) as refused:
         flags.parse([*_launch("hyperloom-qwen3-8b-3h"), *more], {})
     assert more[0] in str(refused.value)

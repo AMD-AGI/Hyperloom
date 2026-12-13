@@ -86,11 +86,11 @@ _POWER = "2.0 has no power or partition settings"
 
 # (why, ((flag, number of values), ...)). A flag is refused only when the command line gives it.
 REFUSED: tuple[tuple[str, tuple[tuple[str, int], ...]], ...] = (
-    ("a target given as a gain is not in 2.0 yet; give the throughput itself with --target-tput", (("--target-gain", 1),)),
     ("a campaign that keeps to settings alone is not in 2.0 yet", (("--no-source-changes", 0),)),
     ("2.0 does not quantize; quantize the model first, then pass it as --model", (("--quantize", 1), ("--quantize-scheme", 1))),
     (
-        "2.0's targets are a throughput (--target-tput) and a share of the roofline's ceiling (--target-roofline)",
+        "2.0's targets are a throughput (--target-tput), a gain over the baseline (--target-gain) and a share of the "
+        "roofline's ceiling (--target-roofline)",
         (("--target-baseline-dir", 1),),
     ),
     (
@@ -166,6 +166,7 @@ CAMPAIGN_FIELDS: tuple[str, ...] = (
     "osl",
     "max_hours",
     "target_tput",
+    "target_gain",
     "target_roofline",
     "reference_script",
     "server_args",
@@ -190,6 +191,8 @@ class Settings:
     osl: int | None = None
     max_hours: float | None = None
     target_tput: float | None = None
+    #: A target as a gain over the campaign's own baseline, in percent.
+    target_gain: float | None = None
     #: A target as a share of the roofline's ceiling, in percent.
     target_roofline: float | None = None
     #: Whether the session works out its roofline ceiling (``None``: not said, and it does).
@@ -305,6 +308,10 @@ def build_parser() -> argparse.ArgumentParser:
     add("--max-hours", type=_positive_float, default=None, help=f"The campaign's time (default {DEFAULT_MAX_HOURS})")
     add("--target-tput", type=_positive_float, default=None, help="Stop when the campaign's best output throughput reaches this, the server's total")
     add(
+        "--target-gain", type=_positive_float, default=None, metavar="PCT",
+        help="Stop when the campaign's best figure reaches its own baseline raised by this, in percent",
+    )  # fmt: skip
+    add(
         "--target-roofline", type=_share, default=None, metavar="PCT",
         help="Stop when the campaign's best output throughput reaches this share of the roofline's ceiling, in percent",
     )  # fmt: skip
@@ -391,8 +398,14 @@ def parse(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Sett
     lines = refusals(namespace, environ)
     if namespace.conc_sweep is False and namespace.conc_sweep_concs:
         lines.append("--no-enable-conc-sweep and --conc-sweep-concs: the one turns the sweep off, the other asks for it")
-    if namespace.target_tput is not None and namespace.target_roofline is not None:
-        lines.append("--target-tput and --target-roofline are two targets: give one")
+    targets = [
+        flag
+        for flag, value in (("--target-tput", namespace.target_tput), ("--target-gain", namespace.target_gain), ("--target-roofline", namespace.target_roofline))
+        if value is not None
+    ]  # fmt: skip
+    if len(targets) > 1:
+        count = {2: "two", 3: "three"}[len(targets)]
+        lines.append(f"{', '.join(targets[:-1])} and {targets[-1]} are {count} targets: give one")
     if namespace.roofline is False and namespace.target_roofline is not None:
         lines.append("--no-enable-roofline and --target-roofline: the one leaves the ceiling out, the other is a share of it")
     if namespace.extend_hours is not None and not namespace.resume_from:
@@ -415,6 +428,7 @@ def parse(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Sett
         osl=namespace.osl,
         max_hours=namespace.max_hours,
         target_tput=namespace.target_tput,
+        target_gain=namespace.target_gain,
         target_roofline=namespace.target_roofline,
         roofline=namespace.roofline,
         reference_script=namespace.reference_script,
@@ -466,6 +480,9 @@ class Campaign:
     duration_sec: int = 0
     dataset: str = ""
     benchmark_config: str | None = None
+    #: A target as a gain over the campaign's own baseline, in percent: the engine turns it into a number once it
+    #: has measured that baseline.
+    target_gain: float | None = None
     #: A target as a share of the roofline's ceiling, in percent; and whether the session works its ceiling out.
     target_roofline: float | None = None
     roofline: bool = True
@@ -531,6 +548,7 @@ def _campaign(settings: Settings, environ: Mapping[str, str]) -> Campaign:
         no_kernel=bool(settings.no_kernel),
         claude_model=settings.claude_model or environ.get(ENV_CLAUDE_MODEL, "").strip() or None,
         gpu_type=str(settings.recorded.get("gpu_type") or environ.get(ENV_GPU_TYPE, "")).strip().lower(),
+        target_gain=settings.target_gain,
         target_roofline=settings.target_roofline,
         roofline=settings.roofline is not False,
     )
@@ -577,6 +595,8 @@ def _agentx_campaign(settings: Settings, environ: Mapping[str, str]) -> Campaign
         duration_sec=int(held.get("duration_sec") or agentx.DEFAULT_DURATION_SEC),
         dataset=str(held.get("dataset") or ""),
         benchmark_config=str(settings.benchmark_config),
+        # A gain is of the figure the campaign is graded on, so an AgentX campaign may have one.
+        target_gain=settings.target_gain,
     )
 
 
@@ -625,6 +645,7 @@ def _agentx_from_flags(settings: Settings, environ: Mapping[str, str]) -> Campai
         model_id=str(model),
         duration_sec=agentx.DEFAULT_DURATION_SEC,
         dataset="",
+        target_gain=settings.target_gain,
     )
 
 

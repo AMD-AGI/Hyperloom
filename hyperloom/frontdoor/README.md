@@ -228,10 +228,10 @@ package.
 
 | Class | What happens | Examples |
 | --- | --- | --- |
-| Mapped | goes into the engine's config or the session | `--model`, `--framework`, `--tp`, `--conc`, `--isl`, `--osl`, `--max-hours`, `--target-tput`, `--target-roofline`, `--enable-roofline`, `--server-args`, `--extra-env`, `--reference-script`, `--no-kernel`, `--session-dir`, `--resume-from`, `--benchmark-config`, `--no-agentx-accuracy` |
+| Mapped | goes into the engine's config or the session | `--model`, `--framework`, `--tp`, `--conc`, `--isl`, `--osl`, `--max-hours`, `--target-tput`, `--target-gain`, `--target-roofline`, `--enable-roofline`, `--server-args`, `--extra-env`, `--reference-script`, `--no-kernel`, `--session-dir`, `--resume-from`, `--benchmark-config`, `--no-agentx-accuracy` |
 | Recorded | kept in the manifest, with no effect yet | `--gpu-type`, `--precision`, `--ep`, `--framework-version`, `--docker-image` |
 | Accepted | a switch that turns off a part of 1.x that 2.0 does not run; noted in one line | `--no-research-scout`, `--no-warm-replay` |
-| Refused | 2.0 cannot do what it asks: one line that says why, and exit code 2 | `--quantize`, `--target-gain`, the power flags, 1.x's loop tuning |
+| Refused | 2.0 cannot do what it asks: one line that says why, and exit code 2 | `--quantize`, the power flags, 1.x's loop tuning |
 
 `flags.py` has the whole table. A flag 1.x never had is the parser's error.
 
@@ -239,7 +239,10 @@ package.
 
 `--target-tput N` gives the campaign a target: the whole server's output throughput. `--target-roofline P` gives
 it as a share of the session's roofline ceiling, P percent: the front door turns it into that throughput at the
-start, says the figure, and refuses it when the session has no ceiling. The two are two targets: give one. When the campaign's best
+start, says the figure, and refuses it when the session has no ceiling. `--target-gain P` gives it as a gain:
+the figure the campaign is graded on, P percent over the campaign's own baseline, which the engine turns into a
+number once it has measured that baseline (for an AgentX campaign the interactivity, where a throughput is no
+target). They are three ways to say one target: give one. When the campaign's best
 figure reaches it, the campaign ends, as in 1.x, with the hours it has left unspent. The figure is the kept
 change's own reading, one replay: nothing measures the pair again at that moment. A sweep after the campaign
 does (`--enable-conc-sweep`), and the reports then give the gain measured again.

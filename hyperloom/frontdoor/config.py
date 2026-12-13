@@ -150,6 +150,9 @@ def build(
     if total is not None:
         # 1.x's figure is the whole server's; the pack's metric is for each GPU.
         config["target"] = total / tp
+    elif campaign.target_gain is not None:
+        # The engine raises its own baseline by this share once it has measured it.
+        config["target"] = {"gain_pct": campaign.target_gain}
     if campaign.claude_model:
         config["agent_model"] = campaign.claude_model
     if campaign.no_kernel:

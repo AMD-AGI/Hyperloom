@@ -690,3 +690,16 @@ def test_a_resume_on_a_repository_that_does_not_hold_the_campaign_s_start_is_ref
     said = capfd.readouterr().err
     assert "the repository here does not hold it: this is another tree than the campaign's" in said
     assert not (session_dir / "engine" / "seen-2.json").exists()
+
+
+def test_a_target_given_as_a_gain_goes_to_the_engine_as_a_share_of_its_own_baseline(tmp_path, served, environ, capfd):
+    assert optimize.main(_argv(served, "--target-gain", "15")) == 0
+    session_dir = _session(tmp_path)
+    assert json.loads((session_dir / "engine_config.json").read_text())["target"] == {"gain_pct": 15.0}
+    assert json.loads((session_dir / "manifest.json").read_text())["campaign"]["target_gain"] == 15.0
+    breakdown = json.loads((session_dir / "session_breakdown.json").read_text())
+    assert breakdown["metadata"]["task_config"]["objective"]["target_gain_pct"] == 15.0
+    # A resume keeps the campaign's target: another one is another campaign.
+    assert optimize.main(["--resume-from", str(session_dir), "--target-gain", "30"]) == 2
+    assert "--target-gain differs from the session's (15.0)" in capfd.readouterr().err
+    assert optimize.main(["--resume-from", str(session_dir), "--target-gain", "15"]) == 0

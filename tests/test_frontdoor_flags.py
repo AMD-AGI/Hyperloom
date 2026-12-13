@@ -30,7 +30,7 @@ MAPPED = {
     "--reference-script", "--server-args", "--extra-env", "--max-model-len", "--no-kernel", "--claude-model",
     "--session-dir", "--resume-from", "--launch-info-file", "--verbose", "--benchmark-config", "--extend-hours",
     "--enable-conc-sweep", "--no-enable-conc-sweep", "--conc-sweep-concs", "--no-agentx-accuracy",
-    "--target-roofline", "--enable-roofline", "--no-enable-roofline",
+    "--target-roofline", "--enable-roofline", "--no-enable-roofline", "--target-gain",
 }  # fmt: skip
 
 
@@ -173,3 +173,14 @@ def test_a_resume_refuses_a_setting_that_differs_and_takes_one_that_is_the_same(
     assert flags.differences(flags.parse(["--isl", "1024", "--max-hours", "2"], {}), first) == []
     lines = flags.differences(flags.parse(["--conc", "16", "--no-kernel", "--extra-env", "A=1"], {}), first)
     assert [line.split()[0] for line in lines] == ["--conc", "--extra-env", "--no-kernel"]
+
+
+def test_a_target_is_a_throughput_a_gain_or_a_share_of_the_ceiling_and_only_one():
+    assert flags.parse(["-m", "/m", "--target-gain", "20"], {}).target_gain == 20.0
+    assert flags.campaign(flags.parse(["-m", "/m", "--target-gain", "7.5"], {}), {}).target_gain == 7.5
+    with pytest.raises(Refused, match="--target-tput and --target-gain are two targets: give one"):
+        flags.parse(["-m", "/m", "--target-gain", "20", "--target-tput", "900"], {})
+    with pytest.raises(Refused, match="--target-tput, --target-gain and --target-roofline are three targets: give one"):
+        flags.parse(["-m", "/m", "--target-gain", "20", "--target-tput", "900", "--target-roofline", "50"], {})
+    with pytest.raises(SystemExit):
+        flags.parse(["-m", "/m", "--target-gain", "0"], {})
