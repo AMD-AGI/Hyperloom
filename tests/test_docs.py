@@ -22,6 +22,7 @@ import pytest
 
 import hyperloom
 from hyperloom import cli
+from hyperloom.frontdoor import flags, not_carried
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
@@ -207,6 +208,65 @@ def test_every_row_names_a_file_that_holds_the_variable():
         if not path.is_file() or not re.search(rf"(?<![A-Z0-9_]){name}(?![A-Z0-9_])", path.read_text(encoding="utf-8")):
             lost[name] = where
     assert lost == {}
+
+
+# -- the upgrade page, against the front door's own tables ------------------------------------------------------------
+
+UPGRADE = DOCS / "reference" / "upgrade.md"
+
+
+def _section(text: str, heading: str) -> str:
+    """What ``heading`` (a whole heading line) holds: the lines up to the next heading of its level or a higher."""
+    level = len(heading) - len(heading.lstrip("#"))
+    lines = text.splitlines()
+    assert heading in lines, f"the page has no heading: {heading}"
+    start = lines.index(heading) + 1
+    for end in range(start, len(lines)):
+        marks = len(lines[end]) - len(lines[end].lstrip("#"))
+        if 0 < marks <= level and lines[end][marks : marks + 1] == " ":
+            return "\n".join(lines[start:end])
+    return "\n".join(lines[start:])
+
+
+def _first_cells(section: str) -> list[str]:
+    """Every name in code in the first cell of the section's table rows: what the row is about."""
+    cells = [row.split("|")[1] for row in section.splitlines() if row.startswith("| `")]
+    return [name for cell in cells for name in re.findall(r"`([^`]+)`", cell)]
+
+
+def test_the_upgrade_page_lists_every_flag_2_0_records_only_notes_or_refuses():
+    """A 1.x user's command line is this page's subject. A flag 2.0 stops refusing, or starts to refuse, changes
+    what the page must say: the lists are the front door's own tables, whole and with nothing more."""
+    text = UPGRADE.read_text(encoding="utf-8")
+    refused = [flag for _, group in flags.REFUSED for flag, _ in group]
+    for heading, table in (
+        ("### Flags 2.0 records", list(flags.RECORDED)),
+        ("### Flags 2.0 only notes", list(flags.ACCEPTED)),
+        ("### Flags 2.0 refuses", refused),
+    ):
+        listed = _first_cells(_section(text, heading))
+        assert sorted(listed) == sorted(table), heading
+    recorded = dict(re.findall(r"^\| `(--[a-z-]+)` \| `([a-z_]+)` \|$", _section(text, "### Flags 2.0 records"), re.M))
+    assert recorded == flags.RECORDED
+
+
+def test_the_upgrade_page_puts_each_refused_flag_with_the_others_of_its_reason():
+    """A row is one reason of the front door's table: a flag in another reason's row would be told a wrong way out."""
+    rows = [row for row in _section(UPGRADE.read_text(encoding="utf-8"), "### Flags 2.0 refuses").splitlines() if row.startswith("| `")]
+    by_row = [sorted(re.findall(r"`([^`]+)`", row.split("|")[1])) for row in rows]
+    assert by_row == [sorted(flag for flag, _ in group) for _, group in flags.REFUSED]
+
+
+def test_the_upgrade_page_names_every_command_2_0_leaves_out_and_the_way_to_1_x():
+    section = _section(UPGRADE.read_text(encoding="utf-8"), "## Commands 2.0 does not have")
+    named = _first_cells(section)
+    assert sorted(named) == sorted([*(f"hyperloom {command}" for command in cli._NOT_CARRIED), "hyperloom-multibranch"])
+    assert not_carried.ONE_X in section, "the line a command answers with names this install; the page gives it too"
+
+
+def test_the_upgrade_page_names_the_frameworks_2_0_serves():
+    text = UPGRADE.read_text(encoding="utf-8")
+    assert [name for name in flags.FRAMEWORKS if f"`{name}`" not in text] == []
 
 
 def test_what_the_checks_above_rest_on():

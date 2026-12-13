@@ -1,0 +1,129 @@
+---
+myst:
+    html_meta:
+        "description": "What changes for a user of Hyperloom 1.x who moves to Hyperloom 2.0: what stays the same, what a host needs done once, every flag of hyperloom optimize that 2.0 records, only notes or refuses, and the commands 2.0 does not have."
+        "keywords": "Hyperloom, Hyperloom 2.0, upgrade, migrate, Hyperloom 1.x, flags, refused, .env, hyperloom optimize"
+---
+# Upgrade from Hyperloom 1.x
+
+Hyperloom 2.0 takes the command line of Hyperloom 1.x and leaves its files where 1.x left them. Where 2.0 cannot
+do what a flag or a command asks, it says so in one line and exits with code 2, before anything is made. It never
+takes a flag and does nothing.
+
+Hyperloom 2.0 is in development. This page says what holds today.
+
+## What stays the same
+
+- **The command line of `hyperloom optimize`:** the model, the framework, the sizes, the concurrency, the hours, a
+  target throughput, the server's arguments and environment, a reference script, a session to resume.
+- **The session directory:** `$USER_DATA_PATH/<model>/<UTC>-<8 characters>/`, or the one `--session-dir` names,
+  with `session_breakdown.json`, `reports/final.json`, `reports/final.md`, `current_setting.sh` and
+  `patches/landed.patch`.
+- **The `HYPERLOOM_LAUNCH` line** a launcher reads, and the exit codes.
+- **`hyperloom check`** before a launch, with one `name=value` line for each thing it looked at.
+- **`hyperloom session breakdown`, `hyperloom session state`, `hyperloom session events` and `hyperloom recover`.**
+- **The base launch,** resolved from your own launch file, else from the recipe sources for the model, the
+  framework and the card.
+- **Every measurement is a round of InferenceSuite,** and an AgentX workload is asked for with the same
+  `--benchmark-config` file.
+- **`kernelforge` and the three `hyperloom-kb` commands,** carried with their packages.
+
+## What a host needs done once
+
+- **Export what a run needs. No `.env` file is read.** Hyperloom 1.x kept credentials and settings in the
+  workspace's `.env`. For a workspace that has one, run this once:
+
+  ```bash
+  python3 -m hyperloom setup --migrate-env .env
+  ```
+
+  It moves the installer's settings to a file of its own under the workspace, says the line that exports
+  `USER_DATA_PATH`, names what 2.0 has no use for, and prints one shell line that loads the credentials from the
+  old file into the shell that runs it. No credential is copied or printed, and the old file is not changed.
+- **Run `hyperloom setup` once, then `hyperloom check` before a launch.** There is no `install.sh` to run before
+  each launch.
+- **The agent runs on Claude.** A credential for it is in the environment. Another backend, by
+  `INFERENCE_OPTIMIZER_AGENT_BACKEND` or by a flag, is refused.
+
+[Environment variables](environment-variables.md) lists what 2.0 reads.
+
+## What a campaign does differently
+
+- **One exit code is new:** 75, when a campaign is handed over to the next job of a scheduler
+  (`HYPERLOOM_JOB_MINUTES`). The next job resumes it with `--resume-from`.
+- **The concurrency sweep runs when it is asked for,** with `--enable-conc-sweep` or `--conc-sweep-concs`.
+  Hyperloom 1.x swept after every campaign.
+- **An AgentX campaign's accuracy is scored after the campaign,** not at each change.
+- **A campaign shares its records only when the environment names where to** (`HYPERLOOM_GLOBAL_KB_URL`).
+- **It serves `vllm` and `sglang`.** Another framework is refused.
+
+## The flags of `hyperloom optimize`
+
+Each flag of Hyperloom 1.x is in one of four classes. A flag that is mapped does in 2.0 what it did in 1.x, and
+is not listed here. The other three classes are listed whole.
+
+### Flags 2.0 records
+
+They are kept in the session's manifest and have no effect yet.
+
+| Flag | The manifest's key |
+| --- | --- |
+| `--gpu-type` | `gpu_type` |
+| `--precision` | `precision` |
+| `--ep` | `ep` |
+| `--gpus-per-node` | `gpus_per_node` |
+| `--framework-version` | `framework_version` |
+| `--inferencex-commit` | `inferencex_commit` |
+| `--docker-image` | `docker_image` |
+
+### Flags 2.0 only notes
+
+Each turns off a part of Hyperloom 1.x's own loop. 2.0 runs none of those parts, so there is nothing to turn
+off: the flag is taken, and the run says so in one line.
+
+| Flag |
+| --- |
+| `--no-framework-agent` |
+| `--no-framework-local-explore` |
+| `--no-research-scout` |
+| `--no-static-recon` |
+| `--no-recipe-sediment` |
+| `--no-enable-roofline` |
+| `--no-warm-replay` |
+| `--degraded-kb` |
+| `--degraded-pr` |
+
+### Flags 2.0 refuses
+
+A command line that gives one of these ends with exit code 2 and one line for each, before anything is made.
+
+| Flags | Why, and what to do |
+| --- | --- |
+| `--target-gain` | A target given as a gain is not in 2.0 yet. Give the throughput itself with `--target-tput`. |
+| `--no-source-changes` | A campaign that keeps to settings alone is not in 2.0 yet. |
+| `--quantize`, `--quantize-scheme` | 2.0 does not quantize. Quantize the model first, then pass it as `--model`. |
+| `--target-baseline-dir`, `--target-roofline` | 2.0's only target is a throughput. |
+| `--compute-partition-mode`, `--streams-per-partition`, `--max-power-w`, `--max-per-gpu-power-w`, `--max-latency-ms`, `--gpu-power-cap-w`, `--gpu-perf-level`, `--gpu-sclk-max-mhz`, `--apply-gpu-power-settings`, `--node-power-management`, `--node-power-limit-w`, `--allow-shared-npm-node` | 2.0 has no power or partition settings. |
+| `--benchmark-scripts-dir`, `--xdit-model-name`, `--allow-mm-text-fallback`, `--no-allow-mm-text-fallback`, `--codex-model` | 2.0 runs a served text model on its own client, and its agent on Claude. |
+| `--skip-variants`, `--closing-grace-sec`, `--profile-osl`, `--force-resume`, `--model-class`, `--max-ticks`, `--tick-interval-sec`, `--enablement`, `--orch-prompt`, `--custom-specialist-prompt-file`, `--custom-specialist-description`, `--warm-replay-min-confidence`, `--research-lane-capacity`, `--gpu-specialist-capacity`, `--specialist-model`, `--specialist-mcp-config`, `--enable-roofline`, `--research-scout`, `--research-scout-interval`, `--static-recon`, `--recipe-sediment`, `--reset-state`, `--plateau-explore-keep-gain`, `--plateau-explore-empty-streak`, `--plateau-explore-lookback`, `--phase-budget-prelude-pct`, `--phase-budget-framework-pct`, `--phase-budget-kernel-pct`, `--phase-budget-close-pct` | Each tunes Hyperloom 1.x's own loop, which 2.0 does not run. Leave it out. |
+
+## Commands 2.0 does not have
+
+Each answers with one line and exit code 2, so a script that calls one stops at once. The line names how to get
+the Hyperloom that has the command: `pip install "hyperloom-inference-optimizer<2"`.
+
+| Command | In Hyperloom 1.x |
+| --- | --- |
+| `hyperloom run` | runs several branches of work at once |
+| `hyperloom final-only` | the last step of such a run |
+| `hyperloom review` | the review between a run's map and its branches |
+| `hyperloom conc-sweep` | the sweep as a command of its own. In 2.0 it is a flag of `hyperloom optimize` |
+| `hyperloom quantize` | quantizes a model |
+| `hyperloom hosted` | the hosted entry |
+| `hyperloom-multibranch` | the console script of the runs with several branches |
+
+## Skills
+
+The package installs four skills into a workspace: `hyperloom-setup`, `hyperloom-optimize`, `hyperloom-kb` and
+the three-hour demo, `hyperloom-qwen3-8b-3h`. The twelve-hour demos and the demo for a custom workload are not
+carried yet.
