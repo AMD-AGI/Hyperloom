@@ -88,14 +88,15 @@ def status(session_dir: Path, now: float | None = None) -> Status:
     records = deliver.Records(session_dir)
     engine_session = session_dir / ENGINE_DIR
     written, ended = _mtime(session_dir / deliver.BREAKDOWN), _mtime(engine_session / engine.EXIT_FILE)
-    close_done = bool(records.exit)
+    # While the job runs, an end the engine wrote is one of its commands', not the job's (``state.end``).
+    wrote, standing = state.end(records, now)
     return Status(
-        close_done=close_done,
+        close_done=bool(wrote),
         breakdown_exists=written is not None,
-        breakdown_current=written is not None and (ended is None or written >= ended),
-        run=state.run(engine_session, close_done, now),
-        outcome=records.exit.get("outcome"),
-        reason=records.exit.get("reason"),
+        breakdown_current=written is not None and (not wrote or ended is None or written >= ended),
+        run=standing,
+        outcome=wrote.get("outcome"),
+        reason=wrote.get("reason"),
     )
 
 

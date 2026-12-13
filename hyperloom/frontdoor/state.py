@@ -114,17 +114,28 @@ def hours(records: deliver.Records) -> tuple[float, float, float]:
     return given, ran, max(0.0, given - ran)
 
 
+def end(records: deliver.Records, now: float | None = None) -> tuple[dict[str, Any], str | None]:
+    """The end the engine wrote of the campaign's last job, and how that job stands (``run``).
+
+    A job runs several of the engine's commands, one after the other, and each writes its own end before the next
+    starts. While the job runs, such a record is a command's and not the job's: none is given, and the session is
+    not closed."""
+    standing = run(records.engine, bool(records.exit), now)
+    return ({} if standing == jobs.RUNNING else records.exit), standing
+
+
 def lines(session_dir: Path, shown_as: str, lifecycle_limit: int = LIFECYCLE_LIMIT) -> list[str]:
     """The lines of ``hyperloom session state`` for ``session_dir``, which is printed as ``shown_as``."""
     records = deliver.Records(session_dir)
     engine_session = session_dir / ENGINE_DIR
     heartbeat = _read(engine_session / jobs.HEARTBEAT)
-    ended = bool(records.exit)
+    wrote, standing = end(records)
+    ended = bool(wrote)
     out = []
     if records.manifest:
         out.append(f"session_id: {records.manifest.get('session_id')}")
     out.append(f"session_dir: {shown_as}")
-    out.append(f"stop_reason: {records.exit.get('reason')}")
+    out.append(f"stop_reason: {wrote.get('reason')}")
     out.append(f"baseline_tput: {records.baseline().get('output_throughput') if records.session else None}")
     # 2.0 runs no validation round after the campaign: the final report says the same.
     out.append("cumulative_gain_validated: None")
@@ -133,8 +144,8 @@ def lines(session_dir: Path, shown_as: str, lifecycle_limit: int = LIFECYCLE_LIM
     out.append("explore_last_round: None")
     out.append(f"phase: {CLOSED if ended else heartbeat.get('phase')}")
     # 2.0's own: how the campaign's last job stands, and how far the campaign is.
-    out.append(f"run: {run(engine_session, ended)}")
-    out.append(f"outcome: {records.exit.get('outcome')}")
+    out.append(f"run: {standing}")
+    out.append(f"outcome: {wrote.get('outcome')}")
     iteration = records.session.get("iteration")
     out.append(f"iteration: {heartbeat.get('iteration') if iteration is None else iteration}")
     out.append(f"keeps: {len(records.keeps())}")

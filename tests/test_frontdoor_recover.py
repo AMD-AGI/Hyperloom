@@ -206,6 +206,23 @@ def test_a_session_whose_job_still_runs_is_left_to_that_job_unless_forced(tmp_pa
     assert _lines(capsys)[2] == f"  rebuilt breakdown : {session_dir / 'session_breakdown.json'}"
 
 
+def test_an_end_one_of_a_running_job_s_commands_wrote_is_not_the_session_s_close(tmp_path, capsys):
+    """A job runs several of the engine's commands, and each writes its end before the next starts."""
+    session_dir = _measured(tmp_path)
+    engine = session_dir / "engine"
+    _write({
+        engine / "exit.json": {"schema": "arbor.exit/1", "reason": "ordered", "outcome": "handed_over", "iteration": 3},
+        engine / "heartbeat.json": {"epoch": time.time(), "phase": "agent", "iteration": 4},
+    })  # fmt: skip
+    deliver.write(session_dir)
+    before = _snapshot(session_dir)
+    assert recover.main(["--session-dir", str(session_dir)]) == 0
+    lines = _lines(capsys)
+    assert lines[1] == "  close_sequence_done=False breakdown_exists=True"
+    assert lines[2].startswith("  -> its job still runs") and lines[3] == "  campaign          : its job still runs"
+    assert _snapshot(session_dir) == before
+
+
 def test_a_handed_over_campaign_is_said_to_be_carried_on_by_the_next_job(tmp_path, capsys):
     session_dir = _ended(tmp_path, outcome="handed_over", reason="handover")
     launcher = session_dir / "engine" / "launcher"

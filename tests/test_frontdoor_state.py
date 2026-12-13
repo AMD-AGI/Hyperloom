@@ -139,6 +139,20 @@ def test_a_session_whose_job_still_runs_says_its_phase_and_no_end(tmp_path, caps
     assert said["iteration"] == "5", "the last iteration with a row; the heartbeat's is the one in flight"
 
 
+def test_an_end_one_of_a_running_job_s_commands_wrote_does_not_close_the_session(tmp_path, capsys):
+    """A job runs several of the engine's commands, and each writes its end before the next starts."""
+    session_dir = _measured(tmp_path)
+    engine = session_dir / "engine"
+    _write({
+        engine / "exit.json": {"schema": "arbor.exit/1", "reason": "ordered", "outcome": "handed_over", "iteration": 5},
+        engine / "heartbeat.json": {"epoch": time.time(), "phase": "agent", "iteration": 6},
+        engine / "launcher" / "launcher.json": {"launches": [{"n": 1, "started": "2027-01-15T00:00:00Z"}]},
+    })  # fmt: skip
+    assert state.main([str(session_dir)]) == 0
+    said = dict(line.split(": ", 1) for line in capsys.readouterr().out.split("\n") if ": " in line and not line.startswith("#"))
+    assert (said["stop_reason"], said["outcome"], said["phase"], said["run"]) == ("None", "None", "agent", "running")
+
+
 def test_a_job_that_wrote_nothing_for_long_is_gone(tmp_path, capsys):
     session_dir = _measured(tmp_path)
     engine = session_dir / "engine"
