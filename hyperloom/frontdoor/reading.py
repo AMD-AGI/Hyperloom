@@ -593,7 +593,7 @@ def _scored(config_path: Path, port: int, out: Path, environ: Mapping[str, str])
     environment, run into ``out``, and its score written to ``out/bench.json``."""
     document = json.loads(config_path.read_text(encoding="utf-8"))
     document["server"]["port"] = port
-    document["server"]["env"] = {"inherit": bench.inherited(environ)}
+    document["server"]["env"] = {"inherit": bench.inherited(environ, hub_token=bench.from_the_hub(document))}
     this_round = out / "round_config.yaml"
     this_round.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
     exit_code = bench.run_round(this_round, out / bench.ROUND_DIR, out / "suite.log", environ)

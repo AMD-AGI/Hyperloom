@@ -177,6 +177,20 @@ def test_the_client_sees_this_process_s_environment_without_masks_and_secrets():
     assert bench.inherited({"HF_TOKEN": "x", "ANTHROPIC_API_KEY": "x"}, hub_token=True) == ["HF_TOKEN"]
 
 
+def test_a_round_on_a_model_named_by_its_hub_id_is_given_the_hub_s_token(tmp_path):
+    """The client reads the tokenizer from the model's path, and for an id that is the hub; a gated model needs
+    the token there. A model in a directory of this machine reads nothing from the hub."""
+    local = tmp_path / "models" / "my-model"
+    local.mkdir(parents=True)
+    assert bench.from_the_hub({"server": {"model_path": "org/my-model"}}) is True
+    assert bench.from_the_hub({"server": {"model_path": str(local)}}) is False
+    assert bench.from_the_hub({"server": {}}) is False and bench.from_the_hub({}) is False
+    # A path that is not here is still a path: a model whose files are missing is no reason to hand the token out.
+    assert bench.from_the_hub({"server": {"model_path": str(tmp_path / "absent")}}) is False
+    assert bench.from_the_hub({"server": {"model_path": "./models/x"}}) is False
+    assert bench.from_the_hub({"server": {"model_path": str(local)}, "workload": {"kind": "agentx"}}) is True
+
+
 @pytest.fixture
 def round_config(tmp_path):
     config = {"schema": "inference-suite-config/1", "server": {"port": 8888, "gpus": [0, 1], "env": {"inherit": []}}}

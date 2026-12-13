@@ -222,9 +222,20 @@ def component(round_config_path: Path, campaign: Campaign | None = None) -> dict
 def inherited(environ: Mapping[str, str], *, hub_token: bool = False) -> list[str]:
     """The variables the round's client may see: this process's, without the GPU masks and what names a secret
     (``flags.is_secret``: a gateway's headers and address among them, since a header may repeat the key).
-    With ``hub_token`` the hub's token is one of them, for a round that reads its corpus from the hub."""
+    With ``hub_token`` the hub's token is one of them, for a round that reads from the hub (``from_the_hub``)."""
     passed = _HUB_TOKENS if hub_token else frozenset()
     return sorted(name for name in environ if name not in GPU_MASKS and (name in passed or not is_secret(name)))
+
+
+def from_the_hub(config: Mapping[str, Any]) -> bool:
+    """Whether a round of ``config`` reads from the hub, and so is given the hub's token by name: an AgentX replay
+    reads its corpus there, and a model named by its hub id is read there by the client, for its tokenizer, and
+    by a server the round starts. An id is a name that is no path: not absolute, not begun with a dot or a
+    tilde, and no directory on this machine."""
+    server = config.get("server") if isinstance(config.get("server"), Mapping) else {}
+    model = str(server.get("model_path") or "")
+    an_id = bool(model) and not model.startswith((".", "~")) and not Path(model).is_absolute() and not Path(model).is_dir()
+    return (config.get("workload") or {}).get("kind") == agentx.AGENTX or an_id
 
 
 def run_round(config: Path, run_dir: Path, log: Path, environ: Mapping[str, str]) -> int:
@@ -280,7 +291,7 @@ def measure(config_path: Path, port: int, out: Path, environ: Mapping[str, str])
     config = json.loads(config_path.read_text(encoding="utf-8"))
     config["server"]["port"] = port
     of_agentx = config.get("workload", {}).get("kind") == agentx.AGENTX
-    config["server"]["env"] = {"inherit": inherited(environ, hub_token=of_agentx)}
+    config["server"]["env"] = {"inherit": inherited(environ, hub_token=from_the_hub(config))}
     out.mkdir(parents=True, exist_ok=True)
     this_round = out / "round_config.yaml"
     this_round.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
