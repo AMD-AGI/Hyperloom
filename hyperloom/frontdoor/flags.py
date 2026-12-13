@@ -425,6 +425,8 @@ def campaign(settings: Settings, environ: Mapping[str, str] | None = None) -> Ca
 def _campaign(settings: Settings, environ: Mapping[str, str]) -> Campaign:
     if settings.benchmark_config:
         return _agentx_campaign(settings, environ)
+    if agentx.asked(environ):
+        return _agentx_from_flags(settings, environ)
     model = settings.model or environ.get(ENV_MODEL, "").strip()
     if not model:
         raise Refused(f"a new run needs the model: give --model, or set ${ENV_MODEL}")
@@ -490,6 +492,52 @@ def _agentx_campaign(settings: Settings, environ: Mapping[str, str]) -> Campaign
         duration_sec=int(held.get("duration_sec") or agentx.DEFAULT_DURATION_SEC),
         dataset=str(held.get("dataset") or ""),
         benchmark_config=str(settings.benchmark_config),
+    )
+
+
+def _agentx_from_flags(settings: Settings, environ: Mapping[str, str]) -> Campaign:
+    """The campaign of an AgentX workload the ordinary flags give, as Hyperloom 1.x takes it with
+    ``HYPERLOOM_AGENTX=1``: the model, the framework, the sizes and the concurrency are the command line's, the
+    replay's corpus is the base launch's, and the session keeps the workload as a file of its own."""
+    how = f"${agentx.ENV_SWITCH}=1"
+    model = settings.model or environ.get(ENV_MODEL, "").strip()
+    lines = []
+    if not model:
+        lines.append(f"a new run needs the model: give --model, or set ${ENV_MODEL}")
+    framework = settings.framework or environ.get(ENV_FRAMEWORK, "").strip().lower() or DEFAULT_FRAMEWORK
+    if framework not in agentx.FRAMEWORKS:
+        lines.append(f"{how} with the framework {framework}: 2.0 serves AgentX on {' and '.join(agentx.FRAMEWORKS)}")
+    held = {"framework": framework, "tp": settings.tp, "conc": settings.conc, "model": str(model), "model_id": str(model)}
+    given = {name: getattr(settings, name) for name in ("framework", "tp", "conc", "model", "isl", "osl", "max_model_len")}
+    lines += agentx.conflicts(held, given, settings.extra_env or {}, how)
+    if settings.target_tput is not None:
+        lines.append(
+            f"--target-tput is refused with {how}: an AgentX campaign is graded on interactivity, "
+            "and a throughput is no target for it"
+        )
+    if lines:
+        raise Refused(*lines)
+    return Campaign(
+        model=str(model),
+        framework=framework,
+        framework_path=settings.framework_path,
+        tp=settings.tp,
+        conc=settings.conc or DEFAULT_CONC,
+        isl=0,
+        osl=0,
+        max_hours=settings.max_hours or DEFAULT_MAX_HOURS,
+        target_tput=None,
+        reference_script=settings.reference_script,
+        server_args=(settings.server_args or "").strip(),
+        extra_env=dict(settings.extra_env or {}),
+        max_model_len=None,
+        no_kernel=bool(settings.no_kernel),
+        claude_model=settings.claude_model or environ.get(ENV_CLAUDE_MODEL, "").strip() or None,
+        gpu_type=str(settings.recorded.get("gpu_type") or environ.get(ENV_GPU_TYPE, "")).strip().lower(),
+        workload=agentx.AGENTX,
+        model_id=str(model),
+        duration_sec=agentx.DEFAULT_DURATION_SEC,
+        dataset="",
     )
 
 

@@ -55,12 +55,13 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
     if not campaign.gpu_type and seen.label:
         campaign = dataclasses.replace(campaign, gpu_type=seen.label)
     measured_by = bench.which(environ)
+    of_agentx = campaign.workload == agentx.AGENTX
+    if of_agentx and measured_by != bench.SUITE:
+        how = "--benchmark-config" if campaign.benchmark_config else f"${agentx.ENV_SWITCH}=1"
+        raise Refused(
+            f"${bench.ENV_BENCH}={measured_by} is refused with {how}: only a round of inference_suite replays AgentX"
+        )
     if campaign.benchmark_config:
-        if measured_by != bench.SUITE:
-            raise Refused(
-                f"${bench.ENV_BENCH}={measured_by} is refused with --benchmark-config: "
-                "only a round of inference_suite replays AgentX"
-            )
         # What the file says and the command line left out is recorded as if a flag had said it.
         of_file = agentx.recorded(agentx.bound(agentx.read(campaign.benchmark_config)))
         settings = dataclasses.replace(settings, recorded={**of_file, **settings.recorded})
@@ -79,6 +80,21 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
     session.create(session_dir, base)
     if campaign.benchmark_config:
         session.keep_benchmark(session_dir, campaign.benchmark_config)
+    elif of_agentx:
+        # The workload the flags gave, kept as 1.x keeps it: a file the session, or another, can be started from.
+        session.write_benchmark(
+            session_dir,
+            agentx.text(
+                agentx.from_flags(
+                    framework=campaign.framework, model=campaign.model_id, precision=str(
+                        settings.recorded.get("precision") or agentx.DEFAULT_PRECISION
+                    ),
+                    model_path=campaign.model if Path(campaign.model).is_dir() else "", tp=base.tp,
+                    ep=int(settings.recorded.get("ep") or 1), conc=campaign.conc,
+                    docker_image=str(settings.recorded.get("docker_image") or ""),
+                )
+            ),
+        )  # fmt: skip
     session_dir = session_dir.resolve()
     document = session.manifest(
         session_dir,

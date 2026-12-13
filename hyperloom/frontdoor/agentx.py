@@ -73,6 +73,54 @@ DIRECTIVES = (
 )
 
 
+#: Hyperloom 1.x's switch for an AgentX campaign whose workload is given by the ordinary flags, with no file.
+ENV_SWITCH = "HYPERLOOM_AGENTX"
+#: The precision a session records when no ``--precision`` names one, as in 1.x.
+DEFAULT_PRECISION = "bf16"
+
+
+def asked(environ: Mapping[str, str]) -> bool:
+    """Whether the environment asks for an AgentX campaign from the command line's own flags."""
+    return str(environ.get(ENV_SWITCH, "")).strip().lower() in _ON
+
+
+def from_flags(
+    *, framework: str, model: str, model_path: str, precision: str, tp: int, ep: int, conc: int,
+    duration_sec: int | None = None, docker_image: str = "",
+) -> dict[str, Any]:  # fmt: skip
+    """The ``benchmark:`` mapping of a campaign whose workload the flags gave, in the form Hyperloom 1.x writes
+    into a session: the file the session keeps, which ``--benchmark-config`` takes again."""
+    benchmark: dict[str, Any] = {
+        "framework": framework,
+        "model": model,
+        "precision": precision,
+        "run_mode": "local",
+        "agentx": {"enabled": True, "mode": "canonical", "launch_overrides": {"version": 1}},
+        "envs": {"TP": tp, "EP_SIZE": ep, "CONC": conc},
+        "profiler": {"torch_profiler": {"enabled": False}},
+    }
+    if model_path:
+        benchmark["envs"]["MODEL_PATH"] = model_path
+    if duration_sec is not None:
+        benchmark["envs"]["DURATION"] = duration_sec
+    if docker_image:
+        benchmark["docker_image"] = docker_image
+    return benchmark
+
+
+def text(benchmark: Mapping[str, Any]) -> str:
+    """``benchmark`` as the text of a benchmark config: YAML, or JSON (which YAML reads) where PyYAML is not
+    installed."""
+    document = {"benchmark": dict(benchmark)}
+    try:
+        import yaml
+    except ImportError:
+        import json
+
+        return json.dumps(document, indent=2) + "\n"
+    return str(yaml.safe_dump(document, sort_keys=False))
+
+
 def _on(value: object) -> bool:
     if isinstance(value, Mapping):
         return value.get("enabled") is not False
@@ -143,7 +191,9 @@ def bound(benchmark: Mapping[str, Any]) -> dict[str, Any]:
             lines.append(f"the benchmark config's agentx.concurrency ({section.get('concurrency')}) differs from envs.CONC")
         if section.get("failed_request_threshold") not in (None, FAILED_REQUEST_THRESHOLD):
             lines.append(f"the benchmark config's agentx.failed_request_threshold is not {FAILED_REQUEST_THRESHOLD}")
-        if section.get("launch_overrides"):
+        overrides = section.get("launch_overrides")
+        # 1.x writes an empty set of overrides, with its version alone, into every session's file.
+        if overrides and not (isinstance(overrides, Mapping) and set(overrides) <= {"version"}):
             lines.append(
                 "the benchmark config's agentx.launch_overrides is refused: give the launch with --reference-script, "
                 "--server-args and --extra-env"
@@ -176,9 +226,12 @@ def bound(benchmark: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-def conflicts(bound_values: Mapping[str, Any], given: Mapping[str, Any], extra_env: Mapping[str, str]) -> list[str]:
+def conflicts(
+    bound_values: Mapping[str, Any], given: Mapping[str, Any], extra_env: Mapping[str, str], how: str = "--benchmark-config"
+) -> list[str]:
     """One line for each thing the command line says against the file, and for each flag an AgentX workload has no
-    use for. ``given`` holds the flags the command line gave, by name."""
+    use for. ``given`` holds the flags the command line gave, by name; ``how`` is what made the campaign an AgentX
+    one, for the lines."""
     lines = []
     for flag, key in (("--framework", "framework"), ("--tp", "tp"), ("--conc", "conc")):
         value = given.get(key)
@@ -188,10 +241,10 @@ def conflicts(bound_values: Mapping[str, Any], given: Mapping[str, Any], extra_e
         lines.append(f"--model {given['model']} differs from the benchmark config's ({bound_values['model']})")
     for flag, key in (("--isl", "isl"), ("--osl", "osl"), ("--max-model-len", "max_model_len")):
         if given.get(key) is not None:
-            lines.append(f"{flag} is refused with --benchmark-config: an AgentX replay has no sequence shape to set")
+            lines.append(f"{flag} is refused with {how}: an AgentX replay has no sequence shape to set")
     for name in extra_env:
         if name in _ENV_REFUSED or name.startswith(_ENV_REFUSED_PREFIXES):
-            lines.append(f"--extra-env {name} is refused with --benchmark-config: it is the workload's to set")
+            lines.append(f"--extra-env {name} is refused with {how}: it is the workload's to set")
     return lines
 
 

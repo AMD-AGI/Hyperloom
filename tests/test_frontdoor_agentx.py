@@ -444,3 +444,46 @@ def test_the_result_is_graded_on_interactivity(tmp_path):
     assert final["current_best"]["gain_pct"] == 10.0 and final["current_best"]["throughput"] == 380.0
     text = (session_dir / "reports" / "final.md").read_text()
     assert "+10.0%" in text and "graded on the p50 of normalized interactivity: 30.00 at the baseline, 33.00" in text
+
+
+def test_1x_s_switch_makes_an_agentx_campaign_of_the_ordinary_flags(tmp_path, served, environ, suite, monkeypatch, capfd):
+    """``HYPERLOOM_AGENTX=1`` with the flags a fixed campaign takes: the session keeps the workload as a file."""
+    _staged(tmp_path, monkeypatch)
+    monkeypatch.setenv(agentx.ENV_SWITCH, "1")
+    session_dir = tmp_path / "workspace" / "two"
+    argv = ["--model", "/models/my-model", "--framework", "vllm", "--framework-path", str(served), "--tp", "2", "--conc", "8",
+            "--ep", "2", "--precision", "fp8", "--max-hours", "12", "--session-dir", str(session_dir)]  # fmt: skip
+    assert optimize.main(argv) == 0
+    manifest = json.loads((session_dir / "manifest.json").read_text())
+    assert manifest["workload"] == "agentx" and manifest["campaign"]["benchmark_config"] is None
+    assert json.loads((session_dir / "suite_round.yaml").read_text())["workload"] == {"kind": "agentx"}
+    assert suite.queries[0]["workload"] == "agentx"
+    # The file the session keeps is one --benchmark-config takes, in the form 1.x writes.
+    kept = agentx.read(session_dir / "benchmark.yaml")
+    assert kept["agentx"] == {"enabled": True, "mode": "canonical", "launch_overrides": {"version": 1}}
+    assert agentx.bound(kept) == {"framework": "vllm", "model": "/models/my-model", "model_id": "/models/my-model",
+                                  "precision": "fp8", "tp": 2, "conc": 8, "ep": 2}  # fmt: skip
+    assert "AgentX: one measurement may take up to" in capfd.readouterr().out
+
+    # A resume needs no switch: the session is an AgentX one.
+    monkeypatch.delenv(agentx.ENV_SWITCH)
+    assert optimize.main(["--resume-from", str(session_dir)]) == 0
+
+
+def test_the_switch_refuses_what_an_agentx_campaign_has_no_use_for(tmp_path, served, environ, monkeypatch, capfd):
+    monkeypatch.setenv(agentx.ENV_SWITCH, "true")
+    with pytest.raises(Refused) as refused:
+        flags.campaign(flags.parse(["-m", "/m", "--isl", "512", "--target-tput", "900", "--extra-env", "AIPERF_X=1"], dict(os.environ)), dict(os.environ))
+    said = "\n".join(refused.value.lines)
+    assert "--isl is refused with $HYPERLOOM_AGENTX=1" in said and "--target-tput is refused with $HYPERLOOM_AGENTX=1" in said
+    assert "--extra-env AIPERF_X is refused with $HYPERLOOM_AGENTX=1" in said
+    with pytest.raises(Refused, match="needs the model"):
+        flags.campaign(flags.parse([], dict(os.environ)), dict(os.environ))
+    made = flags.campaign(flags.parse(["-m", "/m", "--framework", "sglang"], dict(os.environ)), dict(os.environ))
+    assert made.workload == "agentx" and made.conc == flags.DEFAULT_CONC and made.tp is None and made.benchmark_config is None
+    # The engine's own bench replays nothing.
+    assert optimize.main(["--model", "/models/my-model", "--framework-path", str(served)]) == 2
+    assert "is refused with $HYPERLOOM_AGENTX=1: only a round of inference_suite replays AgentX" in capfd.readouterr().err
+    # A value that turns the switch off is a fixed campaign.
+    monkeypatch.setenv(agentx.ENV_SWITCH, "0")
+    assert flags.campaign(flags.parse(["-m", "/m"], dict(os.environ)), dict(os.environ)).workload != "agentx"

@@ -95,6 +95,11 @@ def keep_benchmark(session_dir: Path, benchmark_config: str) -> None:
     (session_dir / BENCHMARK).write_bytes(Path(benchmark_config).expanduser().read_bytes())
 
 
+def write_benchmark(session_dir: Path, text: str) -> None:
+    """Write the AgentX workload a session's own flags gave, as the benchmark config the session keeps."""
+    (session_dir / BENCHMARK).write_text(text, encoding="utf-8")
+
+
 def manifest(
     session_dir: Path,
     settings: Settings,

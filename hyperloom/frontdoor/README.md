@@ -284,6 +284,10 @@ benchmark:
   envs: {TP: 4, CONC: 8, MODEL_PATH: /models/model}
 ```
 
+- **Or the ordinary flags, with 1.x's switch:** `HYPERLOOM_AGENTX=1 hyperloom optimize --model ... --framework
+  vllm --precision fp8 --tp 4 --conc 8` is the same campaign with no file. The session keeps the workload as
+  `benchmark.yaml`, in the form 1.x writes, and `--benchmark-config` takes that file again. The same flags are
+  refused as with a file, and a resume needs neither the switch nor the file.
 - **The file binds the campaign.** `--framework`, `--tp`, `--conc`, `--model`, `--precision`, `--ep` and
   `--docker-image` may say the same as the file or nothing. `--isl`, `--osl`, `--max-model-len` and
   `--target-tput` are refused with it: a replay has no sequence shape, and a throughput is no target for it.
