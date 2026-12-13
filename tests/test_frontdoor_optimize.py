@@ -121,15 +121,55 @@ def test_a_tree_that_is_no_repository_is_made_one_without_what_a_build_makes(tmp
     assert "was not a git repository" in capfd.readouterr().out
 
 
-def test_a_tree_that_is_a_repository_is_left_as_it_is_and_git_s_own_identity_stands(tmp_path, served, environ, capfd):
+def test_a_clean_tree_that_is_a_repository_is_left_as_it_is_and_git_s_own_identity_stands(tmp_path, served, environ, capfd):
+    subprocess.run(["git", "-C", str(served), "init", "-q"], check=True)
+    for key, value in (("user.name", "A Person"), ("user.email", "person@example.com")):
+        subprocess.run(["git", "-C", str(served), "config", key, value], check=True)
+    for step in (("add", "-A"), ("commit", "-q", "-m", "the framework")):
+        subprocess.run(["git", "-C", str(served), *step], check=True)
+    head = tree.head(served)
+    assert optimize.main(_argv(served)) == 0
+    assert tree.head(served) == head
+    seen = json.loads((_session(tmp_path) / "engine" / "seen-1.json").read_text())
+    assert not any(name.startswith(("GIT_AUTHOR", "GIT_COMMITTER")) for name in seen["git"])
+    out = capfd.readouterr().out
+    assert "was not a git repository" not in out and "uncommitted" not in out
+
+
+def test_a_repository_with_uncommitted_changes_gets_one_commit_of_them_before_the_campaign(tmp_path, served, environ, capfd):
+    """A framework installed from a checkout that its image changed: the campaign begins on a commit of the tree as
+    it stands, so that its first kept change does not take those changes in, nor a revert take them away."""
+    tree.make_repository(served, dict(os.environ))
+    first = tree.head(served)
+    (served / "__init__.py").write_text("# the framework, as the image changed it\n")
+    (served / "added.py").write_text("x = 1\n")
+    (served / "added.so").write_text("built")  # what a build writes stays out
+    assert optimize.main(_argv(served)) == 0
+    out = capfd.readouterr().out
+    assert f"{served} held 2 uncommitted path(s): committed them ({tree.head(served)[:12]})" in out
+    assert "still uncommitted" not in out
+    assert _git(served, "log", "--format=%s|%P", "-1").strip() == f"{tree.STOOD_COMMIT}|{first}"
+    assert sorted(_git(served, "ls-files").split()) == ["__init__.py", "added.py"] and tree.uncommitted(served) == 0
+    # The session begins on that commit: a sweep or a reading of the launch it began with is made on this tree.
+    assert json.loads((_session(tmp_path) / "manifest.json").read_text())["tree_commit"] == tree.head(served)
+
+
+def test_a_repository_with_no_commit_gets_its_first_one_under_git_s_own_identity(tmp_path, served, environ):
     subprocess.run(["git", "-C", str(served), "init", "-q"], check=True)
     for key, value in (("user.name", "A Person"), ("user.email", "person@example.com")):
         subprocess.run(["git", "-C", str(served), "config", key, value], check=True)
     assert optimize.main(_argv(served)) == 0
-    assert subprocess.run(["git", "-C", str(served), "rev-parse", "HEAD"], capture_output=True, check=False).returncode != 0
-    seen = json.loads((_session(tmp_path) / "engine" / "seen-1.json").read_text())
-    assert not any(name.startswith(("GIT_AUTHOR", "GIT_COMMITTER")) for name in seen["git"])
-    assert "was not a git repository" not in capfd.readouterr().out
+    assert _git(served, "log", "--format=%s|%an").strip() == f"{tree.STOOD_COMMIT}|A Person"
+    assert _git(served, "ls-files").split() == ["__init__.py"]
+
+
+def test_a_tree_whose_changes_cannot_be_committed_is_refused_and_leaves_no_session(tmp_path, served, environ, capfd):
+    tree.make_repository(served, dict(os.environ))
+    (served / "added.py").write_text("x = 1\n")
+    (served / ".git" / "index.lock").write_text("")  # another git holds the index
+    assert optimize.main(_argv(served)) == 2
+    assert f"cannot commit {served} as it stands" in capfd.readouterr().err
+    assert not (tmp_path / "workspace").exists()
 
 
 def test_without_a_path_the_tree_is_the_installed_package_or_the_repository_it_is_in(tmp_path, monkeypatch):

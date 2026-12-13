@@ -81,6 +81,8 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
 
     # The first thing made is the tree's repository: if that fails, no session is left behind.
     made_repository = tree.make_repository(workspace, environ)
+    # A tree that was a repository already may hold uncommitted changes: the campaign begins on a commit of them.
+    stood = (0, 0) if made_repository else tree.commit_as_it_stands(workspace, environ)
     session.create(session_dir, base)
     if campaign.benchmark_config:
         session.keep_benchmark(session_dir, campaign.benchmark_config)
@@ -131,6 +133,16 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
             )
     if made_repository:
         _say(f"{workspace} was not a git repository: made it one, with one commit of the tree as it stands")
+    if stood[0]:
+        _say(
+            f"{workspace} held {stood[0]} uncommitted path(s): committed them ({tree.head(workspace)[:12]}), so that "
+            "the campaign begins on the tree as it stands"
+        )
+    if stood[1]:
+        _say(
+            f"{workspace}: {stood[1]} path(s) are still uncommitted after that commit (a submodule's own changes "
+            "are not this repository's to commit); the campaign begins with them"
+        )
     if config.one_prompt_a_request(base.env):
         _say(
             f"the launch serves through vLLM's Rust frontend ({config.RUST_FRONTEND}), which refuses a request with "

@@ -17,7 +17,11 @@ hyperloom optimize --model /models/my-model --framework vllm --tp 1 --conc 64 \
    It also finds the staged tools the bench needs (below).
 4. Finds the served framework's tree (`--framework-path`; else the repository the installed package is in; else the
    package's own directory), and makes it a git
-   repository when it is none: the engine commits what it keeps there.
+   repository when it is none: the engine commits what it keeps there. A tree that is a repository already and
+   holds uncommitted changes (a framework installed from a checkout that its image then changed) gets one commit
+   of them first, as in 1.x, and the run says so: the campaign begins on a commit of the tree as it stands, so
+   its first kept change does not take those changes in and a revert does not take them away. What an import or
+   a build writes stays out of that commit; a submodule's own changes stay uncommitted, and the run says how many.
 5. Makes the session directory and writes `manifest.json`, `suite_round.yaml` and `engine_config.json`.
 6. Prints the `HYPERLOOM_LAUNCH` line, in 1.x's format.
 7. Runs the engine on the config until it ends, with its output on the terminal and in `optimizer_runs/`.

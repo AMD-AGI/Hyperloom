@@ -5,7 +5,9 @@
 
 The engine commits each change it keeps, in the tree it is given, and makes no repository itself. So the tree is
 found (``--framework-path``, else the directory of the framework's installed package) and, when it is no git
-repository, made one: ``git init`` and one commit of the tree as it stands, without what a build makes.
+repository, made one: ``git init`` and one commit of the tree as it stands, without what a build makes. A tree
+that is a repository already and holds uncommitted changes gets one commit of them, so that the campaign begins
+on a commit of the tree as it stands (``commit_as_it_stands``).
 """
 
 from __future__ import annotations
@@ -22,6 +24,8 @@ from hyperloom.frontdoor import Refused
 #: Left out of the first commit: what an import or a build writes into an installed package.
 EXCLUDES = ("__pycache__/", "*.pyc", "*.so")
 FIRST_COMMIT = "The tree as it was before the campaign"
+#: The commit of what a tree that was a repository already held uncommitted.
+STOOD_COMMIT = "The tree as it stood before the campaign, with what was not committed"
 #: The identity of the commits in a tree whose git has none.
 IDENTITY = {
     "GIT_AUTHOR_NAME": "Hyperloom",
@@ -119,6 +123,52 @@ def make_repository(tree: Path, environ: Mapping[str, str] | None = None, *, owe
     return True
 
 
+def uncommitted(tree: Path) -> int:
+    """How many paths ``git status`` names in the repository ``tree`` is in: changed, staged, or new and not
+    ignored. 0 when git cannot say."""
+    done = _git(tree, "status", "--porcelain")
+    return sum(1 for line in done.stdout.splitlines() if line.strip()) if done.returncode == 0 else 0
+
+
+def commit_as_it_stands(tree: Path, environ: Mapping[str, str] | None = None) -> tuple[int, int]:
+    """Commit what the repository ``tree`` is in holds uncommitted, so that the campaign begins on a commit of the
+    tree as it stands. A framework installed from a checkout that its image then changed is such a tree: without
+    this the campaign's first kept change would take those changes in, and a revert could take them away, and the
+    server would run other code than the one that was installed. Hyperloom 1.x commits such a tree too.
+
+    Returns how many paths it committed, and how many are uncommitted after it: a submodule's own changes are not
+    this repository's to commit. A clean tree is left alone. What an import or a build writes is left out, as in a
+    tree the front door makes a repository: ``EXCLUDES`` go into the repository's local excludes, which no commit
+    carries. The commit runs none of the repository's hooks: it is a record of the tree, not a contribution to it."""
+    environ = os.environ if environ is None else environ
+    if not uncommitted(tree):
+        return 0, 0
+    where = _git(tree, "rev-parse", "--git-path", "info/exclude").stdout.strip()
+    if where:
+        exclude = Path(where) if Path(where).is_absolute() else tree / where
+        held = exclude.read_text(encoding="utf-8").splitlines() if exclude.is_file() else []
+        missing = [line for line in EXCLUDES if line not in held]
+        if missing:
+            exclude.parent.mkdir(parents=True, exist_ok=True)
+            with exclude.open("a", encoding="utf-8") as handle:
+                handle.write("\n".join(missing) + "\n")
+    before = uncommitted(tree)
+    if not before:
+        return 0, 0
+    env = {**environ, **identity(tree, environ)}
+    for step in (("add", "-A"), ("commit", "-q", "--no-verify", "-m", STOOD_COMMIT)):
+        if step[0] == "commit" and _git(tree, "diff", "--cached", "--quiet").returncode == 0:
+            return 0, before  # nothing of this repository's own to commit
+        done = _git(tree, *step, env=env)
+        if done.returncode != 0:
+            raise Refused(
+                f"cannot commit {tree} as it stands: {done.stderr.strip() or done.stdout.strip()}",
+                "commit what is uncommitted there, or give another source tree with --framework-path",
+            )
+    after = uncommitted(tree)
+    return before - after, after
+
+
 def unfinished(tree: Path) -> bool:
     """Whether ``tree`` holds a repository the front door made and did not finish: one the campaign's tree is still
     owed to, or one with no commit."""
@@ -145,12 +195,15 @@ __all__ = [
     "FIRST_COMMIT",
     "IDENTITY",
     "OWED",
+    "STOOD_COMMIT",
+    "commit_as_it_stands",
     "find",
     "head",
     "identity",
     "is_repository",
     "make_repository",
     "settle",
+    "uncommitted",
     "unfinished",
     "unmake",
     "writable",
