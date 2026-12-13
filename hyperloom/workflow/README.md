@@ -14,8 +14,8 @@ Arranges campaigns into a workflow.
 ## Status
 
 The runner is built: it starts jobs, keeps the record of a run and carries on after a stop. It runs on fake nodes
-in the tests. A job that is a campaign or a reading goes through the front door (`job.py`), on the front door's
-stand-in engine in the tests. The description of a workflow and every decision about the work belong to a planner,
+in the tests. A job that is a campaign, a reading, a sweep over concurrencies or an accuracy check goes through
+the front door (`job.py`), on the front door's stand-in engine in the tests. The description of a workflow and every decision about the work belong to a planner,
 and no planner is in this package yet. The merge across campaigns is not built.
 
 ## The parts
@@ -26,7 +26,7 @@ and no planner is in this package yet. The merge across campaigns is not built.
 | `steps.py` | the steps of a run: `init`, `gate`, `plan`, `job`, `book`, `status` |
 | `driver.py` | the built-in driver: one process that goes through the blocks and, in passes, looks at every running job and starts every job that can start |
 | `__main__.py` | `python -m hyperloom.workflow run`, `status`, `go` |
-| `job.py` | one job on its node: a campaign, or a reading, through the front door (`python -m hyperloom.workflow.job`) |
+| `job.py` | one job on its node, through the front door: a campaign, a reading, or what reads a session after its campaign, a sweep or an accuracy check (`python -m hyperloom.workflow.job`) |
 | `snakemake/` | the same steps as Snakemake rules: a second driver, for people who run Snakemake |
 
 ## A runner and a planner
@@ -123,6 +123,8 @@ the job's folder.
 ```bash
 python -m hyperloom.workflow.job campaign --config c32.json --out <the job's folder>
 python -m hyperloom.workflow.job reading  --config c32.json --out <the job's folder>
+python -m hyperloom.workflow.job sweep    --config c32.json --out <the job's folder>
+python -m hyperloom.workflow.job accuracy --config c32.json --out <the job's folder>
 ```
 
 - **A job's config** is a JSON file: a campaign's `hyperloom optimize` arguments and its session, or which launch
@@ -132,6 +134,10 @@ python -m hyperloom.workflow.job reading  --config c32.json --out <the job's fol
 - **What a campaign learned** is left as two files a planner can read: its lessons and its map of directions.
 - **A campaign whose session is already there is carried on,** so a job that is started again begins nothing
   twice.
+- **A sweep and an accuracy check read a session whose campaign has ended:** the launch it began with and the
+  one it kept, over concurrencies, or scored by the bench's eval with a verdict. Each leaves its report in the
+  session and how it ended in `result.json`. Cut at the job's hand-off time, the job exits 75 and, launched
+  again, does what is missing.
 - **A campaign can go from job to job.** With a hand-off time in the job's environment, the campaign ends its
   part there and the job exits 75; the runner launches it again and the campaign is carried on from its session.
 

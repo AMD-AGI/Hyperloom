@@ -200,6 +200,51 @@ def test_a_reading_before_any_campaign_that_is_refused_leaves_why(tmp_path, serv
     assert "--quantize" in capsys.readouterr().err
 
 
+def test_a_sweep_job_sweeps_the_session_and_leaves_how_it_ended(tmp_path, served, kept, monkeypatch):
+    out = tmp_path / "sweep"
+    config = _config(tmp_path, served, name="sweep.json", concs=[4])
+    assert job.main(["sweep", "--config", str(config), "--out", str(out)]) == 0
+    result = _result(out)
+    assert (result["exit_code"], result["status"], result["handed_over"]) == (0, "succeeded", False)
+    assert result["document"]["concs"] == [8, 4] and result["document"]["summary"]["successful_pairs"] == 2
+    assert result["report"].endswith("reports/conc_sweep_summary.json")
+    # cut at the job's hand-off time, it is handed over, and the job launched again reads what is missing
+    monkeypatch.setenv("HYPERLOOM_JOB_UNTIL", "1")
+    config = _config(tmp_path, served, name="sweep.json", concs=[4, 16])
+    assert job.main(["sweep", "--config", str(config), "--out", str(out)]) == 75 and _result(out)["handed_over"] is True
+    monkeypatch.delenv("HYPERLOOM_JOB_UNTIL")
+    assert job.main(["sweep", "--config", str(config), "--out", str(out)]) == 0
+    assert _result(out)["document"]["concs"] == [8, 4, 16]
+
+
+def test_an_accuracy_job_scores_the_session_s_two_launches_and_leaves_the_verdict(tmp_path, served, kept, monkeypatch):
+    def run_round(round_config, run_dir, log, environ):
+        document = json.loads(round_config.read_text())
+        assert document["workload"] == {"kind": "none"} and document["eval"]["limit"] == 100
+        run_dir.mkdir()
+        score = 0.80 if document["server"]["candidate"]["args"]["add"] else 0.88
+        report = {"run_status": "completed", "eval": {"task": "gsm8k", "scores": {"exact_match,strict-match": score},
+                                                       "definition_digest": "sha256:" + "a" * 64, "probe": {"tripped": False}}}
+        (run_dir / "report.json").write_text(json.dumps(report))
+        return 0
+
+    monkeypatch.setattr(bench, "run_round", run_round)
+    out = tmp_path / "accuracy"
+    config = _config(tmp_path, served, name="accuracy.json", limit=100)
+    assert job.main(["accuracy", "--config", str(config), "--out", str(out)]) == 0
+    result = _result(out)
+    assert (result["status"], result["passed"], result["handed_over"]) == ("dropped", False, False)
+    assert result["document"]["drop"] == pytest.approx(0.08) and result["report"].endswith("reports/accuracy.json")
+
+
+def test_what_reads_a_session_names_it(tmp_path):
+    for kind in ("sweep", "accuracy"):
+        config = tmp_path / f"{kind}.json"
+        config.write_text("{}")
+        with pytest.raises(SystemExit, match="names the session it reads"):
+            job.main([kind, "--config", str(config), "--out", str(tmp_path / kind)])
+
+
 def test_a_reading_s_config_names_its_session(tmp_path):
     config = tmp_path / "bare.json"
     config.write_text(json.dumps({"launch": "kept"}))

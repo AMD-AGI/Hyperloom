@@ -1,15 +1,18 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""One job of a workflow, on its node: a campaign, or a reading, through the front door.
+"""One job of a workflow, on its node, through the front door: a campaign, a reading, or what reads a session
+after its campaign (a sweep over concurrencies, an accuracy check).
 
 A workflow's runner starts a job with a command and reads what the job left in its folder (``steps.py``). This
-module is that command for the two jobs most workflows are made of. It runs where the served tree is, calls the
+module is that command for the jobs most workflows are made of. It runs where the served tree is, calls the
 front door (``hyperloom.frontdoor.api``), and leaves ``result.json`` in the job's folder. It reads no file of a
 session itself.
 
     python -m hyperloom.workflow.job campaign --config C --out DIR [--objective TEXT]
     python -m hyperloom.workflow.job reading  --config C --out DIR [--current COMMIT]
+    python -m hyperloom.workflow.job sweep    --config C --out DIR
+    python -m hyperloom.workflow.job accuracy --config C --out DIR
 
 **A job's config** is a JSON file:
 
@@ -20,6 +23,8 @@ session itself.
 | ``session_root`` | a campaign | where the job leaves what the campaign learned, for the workflow's planner |
 | ``launch``, ``tree``, ``server_args``, ``extra_env``, ``conc``, ``isl``, ``osl`` | a reading | which launch of the session, on which tree, with what added, at which point; all optional |
 | ``metrics`` | a reading | which of the reading's figures are its ``total`` and its ``intvty`` |
+| ``concs`` | a sweep | the concurrencies to sweep beside the campaign's own; none for the recipe's |
+| ``limit`` | an accuracy check | how many of the task's questions each round scores; none for all |
 
 A campaign's config is also a reading's: with nothing more said, the reading is of the launch the campaign kept,
 on the tree as it stands, at the campaign's point. That is a campaign's closing reading.
@@ -41,7 +46,13 @@ campaign on from its session.
 **What a reading leaves:** ``result.json`` with what it measured: ``total`` and ``intvty`` when both were
 measured, the figures as the front door gave them, and what the reading was of.
 
-**The exit code** is the front door's: 0 finished or measured, 1 failed or not measured, 2 refused.
+**What a sweep and an accuracy check leave:** ``result.json`` with how it ended (``status``), the report it
+wrote in the session and that report's content, and for a check its verdict (``passed``). Both read a session
+whose campaign has ended, change nothing, and may be cut at the job's hand-off time as a campaign is: exit 75
+with ``handed_over``, and the job launched again runs what is missing.
+
+**The exit code** is the front door's: 0 finished, measured or settled, 1 failed or not, 2 refused, 3 the
+session is held by another reader, 75 handed over.
 """
 
 from __future__ import annotations
@@ -57,6 +68,8 @@ from hyperloom.frontdoor import api
 
 #: Which figures of a reading are a point's two numbers, when the config names none.
 METRICS = {"total": "output_throughput", "intvty": "p90_interactivity"}
+#: The front door's exit code for work cut at its job's hand-off time: not ended.
+HANDED_OVER = 75
 
 
 def _read(path) -> dict[str, Any]:
@@ -152,22 +165,61 @@ def reading(config: dict[str, Any], out: Path, current: str | None = None, envir
     return got.exit_code
 
 
+def _session_of(config: dict[str, Any], what: str) -> Path:
+    if not config.get("session_dir"):
+        raise SystemExit(f"{what}'s config names the session it reads (session_dir)")
+    return Path(config["session_dir"])
+
+
+def _left(out: Path, got: Any, **more: Any) -> int:
+    """What a reader of a session left, as the job's result; its exit code."""
+    _write(out / "result.json", {
+        "exit_code": got.exit_code,
+        "status": got.status,
+        # Cut at this job's hand-off time (exit 75): not ended, and this command run again runs what is missing.
+        "handed_over": got.exit_code == HANDED_OVER,
+        "report": str(got.report) if got.report is not None else None,
+        "document": got.document,
+        "refused": list(got.refused),
+        **more,
+    })  # fmt: skip
+    for line in got.refused:
+        print(line, file=sys.stderr)
+    return got.exit_code
+
+
+def sweep(config: dict[str, Any], out: Path, environ=None) -> int:
+    """Sweep the config's session over concurrencies; leave how the sweep ended and its summary."""
+    got = api.sweep(_session_of(config, "a sweep"), concs=[int(c) for c in config.get("concs") or []], environ=environ)
+    return _left(out, got, curve=str(got.curve) if got.curve is not None else None)
+
+
+def accuracy(config: dict[str, Any], out: Path, environ=None) -> int:
+    """Score what the config's session kept against what it began with; leave the verdict."""
+    got = api.accuracy(_session_of(config, "an accuracy check"), limit=config.get("limit"), environ=environ)
+    return _left(out, got, passed=got.passed)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m hyperloom.workflow.job", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="kind", required=True)
-    for kind in ("campaign", "reading"):
+    for kind in ("campaign", "reading", "sweep", "accuracy"):
         p = sub.add_parser(kind)
         p.add_argument("--config", required=True, help="the job's config, a JSON file")
         p.add_argument("--out", required=True, help="the job's folder")
         if kind == "campaign":
             p.add_argument("--objective", "--opt-objective", default=None, help="what the campaign is to raise")
-        else:
+        elif kind == "reading":
             p.add_argument("--current", default=None, help="the commit of the served tree to read")
     a = ap.parse_args(argv)
     config, out = _read(a.config), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     if a.kind == "campaign":
         return campaign(config, out, a.objective)
+    if a.kind == "sweep":
+        return sweep(config, out)
+    if a.kind == "accuracy":
+        return accuracy(config, out)
     return reading(config, out, a.current)
 
 
