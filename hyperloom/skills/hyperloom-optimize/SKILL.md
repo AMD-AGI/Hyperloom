@@ -70,8 +70,15 @@ Look every five minutes, and say only what changed:
 
 ```bash
 kill -0 "$PID" 2>/dev/null && echo running || echo ended
+"$PYTHON" -m hyperloom session state "$SESSION_DIR"    # where it stands: the baseline, the best so far, the last events
 tail -n 5 "$RUN_LOG"                                   # the campaign's own output
 ```
+
+- **`session state` reads the session and writes nothing.** Its `phase` line says what the campaign is doing now,
+  `current_best` the best reading with its gain, and `run` whether the campaign's job runs, was handed over, is
+  gone or ended.
+- **A campaign that seems to stand still:** `"$PYTHON" -m hyperloom session events "$SESSION_DIR"` counts what its
+  journal holds. Starts with no end beside them are work still under way.
 
 The session directory holds the campaign's records under `engine/`. Read them; do not change them.
 
@@ -98,7 +105,17 @@ The result is in the session directory, written also when the campaign ended bad
 | `session_breakdown.json` | the whole session, one event for each change tried |
 
 Report from `reports/final.md`: the gain, the figures at both ends, and how many changes were tried and kept.
-`hyperloom session breakdown <session>` writes the reports again from the records.
+`hyperloom session breakdown --session-dir <session>` writes the reports again from the records.
+
+**After a job that was killed, or a run that broke before it wrote its reports:**
+
+```bash
+"$PYTHON" -m hyperloom recover --session-dir "$SESSION_DIR"
+```
+
+It writes the reports again from the records, measures nothing, and says how the campaign stands. When the
+campaign can go on, its `to carry it on` line gives the command for that; run it only after the user agrees. A
+session whose job still runs is left to that job.
 
 ## A resume
 
