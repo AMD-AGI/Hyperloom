@@ -95,6 +95,8 @@ def environ(tmp_path, stand_in, suite, monkeypatch):
         "HOME": str(home),
         "GIT_CONFIG_GLOBAL": str(home / "gitconfig"),
         "GIT_CONFIG_NOSYSTEM": "1",
+        # A campaign is refused without a credential for its agent: this one is no real key.
+        "ANTHROPIC_API_KEY": "not-a-real-key",
     }
     for name in ("STAND_IN_CODE", "STAND_IN_OUTCOME", "HYPERLOOM_TOOL_CACHE", "MODEL_PATH", "FRAMEWORK", "GPU_TYPE", "PORT",
                  "INFERENCE_OPTIMIZER_AGENT_BACKEND", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME",

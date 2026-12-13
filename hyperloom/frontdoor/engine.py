@@ -98,9 +98,25 @@ def restore_command(config: Path) -> list[str]:
     return [sys.executable, "-m", "arbor", "restore", "--config", str(config), "--dossier", "checkpoint"]
 
 
+def _write_out_headers(env: dict[str, str]) -> None:
+    """Resolve the references to a credential in the ``*_CUSTOM_HEADERS`` settings of ``env``, in place. Only the
+    credentials Hyperloom 1.x resolved there are; any other reference is left as written."""
+    names = [name for name in ("ANTHROPIC_CUSTOM_HEADERS", "OPENAI_CUSTOM_HEADERS") if "${" in env.get(name, "")]
+    if not names:
+        return
+    from hyperloom_common.llm import llm_config
+
+    source = llm_config.with_synthesized_anthropic_keys(env)
+    for name in names:
+        env[name] = llm_config.expand_env_refs(env[name], source, only=llm_config.HEADER_REF_ALLOWLIST)
+
+
 def environment(engine_root: Path, environ: Mapping[str, str], extra: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The child's environment: this process's, with the engine's root first on the module path."""
+    """The child's environment: this process's, with the engine's root first on the module path, and a gateway's
+    headers with the credential they name written out: the agent's command sends a header as it is, so a
+    ``${ANTHROPIC_API_KEY}`` left in one would reach the gateway as those words."""
     env = dict(environ)
+    _write_out_headers(env)
     env["ARBOR_ROOT"] = str(engine_root)
     env["PYTHONPATH"] = os.pathsep.join(part for part in (str(engine_root), environ.get("PYTHONPATH", "")) if part)
     env.update(extra or {})

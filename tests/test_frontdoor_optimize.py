@@ -448,3 +448,34 @@ def test_a_campaign_shares_nothing_unless_its_environment_names_a_knowledge_base
     assert json.loads((other / "engine" / "seen-1.json").read_text())["config"]["kb"] is True
     out = capfd.readouterr().out
     assert "$HYPERLOOM_GLOBAL_KB_URL is set: this campaign's records are shared" in out and "kb.example" not in out
+
+
+def test_a_campaign_whose_agent_has_no_credential_is_refused_before_anything_is_made(tmp_path, served, environ, monkeypatch, capfd):
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"):
+        monkeypatch.delenv(name, raising=False)
+    assert optimize.main(_argv(served)) == 2
+    assert "names no credential the campaign's agent can use: set ANTHROPIC_API_KEY" in capfd.readouterr().err
+    assert not (tmp_path / "workspace").exists() and not (served / ".git").exists()
+
+
+def test_a_gateway_s_header_goes_to_the_engine_with_its_credential_written_out_and_into_no_record(tmp_path, served, environ, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "the-key-of-this-test")
+    monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", "Subscription-Key: ${ANTHROPIC_API_KEY}")
+    env = engine.environment(tmp_path, dict(os.environ))
+    assert env["ANTHROPIC_CUSTOM_HEADERS"] == "Subscription-Key: the-key-of-this-test"
+    assert os.environ["ANTHROPIC_CUSTOM_HEADERS"].endswith("${ANTHROPIC_API_KEY}")  # this process's own is as it was
+    # A header may repeat the key: it is a secret by its name, kept from a measured round and from the manifest.
+    assert flags.is_secret("ANTHROPIC_CUSTOM_HEADERS") and flags.is_secret("OPENAI_CUSTOM_HEADERS")
+    assert flags.is_secret("ANTHROPIC_BASE_URL") and not flags.is_secret("VLLM_ROCM_USE_AITER")
+    assert "ANTHROPIC_CUSTOM_HEADERS" not in bench.inherited(dict(os.environ))
+    assert flags.masked("ANTHROPIC_CUSTOM_HEADERS", "x: the-key") == {"sha256": flags.masked("A_KEY", "x: the-key")["sha256"]}
+    assert optimize.main(_argv(served, "--extra-env", "OPENAI_CUSTOM_HEADERS=x: the-key-of-this-test")) == 0
+    assert "the-key-of-this-test" not in (_session(tmp_path) / "manifest.json").read_text()
+
+
+def test_the_agent_s_model_defaults_to_the_variable_1x_read(tmp_path, served, environ, monkeypatch):
+    monkeypatch.setenv("CLAUDE_MODEL", "the-model-of-the-environment")
+    assert flags.campaign(flags.parse(["-m", "/m"], {}), dict(os.environ)).claude_model == "the-model-of-the-environment"
+    assert flags.campaign(flags.parse(["-m", "/m", "--claude-model", "mine"], {}), dict(os.environ)).claude_model == "mine"
+    assert optimize.main(_argv(served)) == 0
+    assert json.loads((_session(tmp_path) / "engine_config.json").read_text())["agent_model"] == "the-model-of-the-environment"

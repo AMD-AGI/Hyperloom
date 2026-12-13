@@ -106,7 +106,8 @@ def test_a_job_s_minutes_go_to_the_engine_as_a_time_with_its_successor(tmp_path,
     assert optimize.main(_argv(served)) == 0
     given = _seen(session_of(tmp_path), "seen-1.json")["argv"]
     assert given[:2] == ["launch", "--config"] and given[3] == "--until" and given[5:] == ["--successor", "sbatch next.sh"]
-    assert before + 200 * 60 - 1 <= int(given[4]) <= time.time() + 200 * 60
+    # Two seconds of room: a clock may step back a little between two readings of it.
+    assert before + 200 * 60 - 2 <= int(given[4]) <= time.time() + 200 * 60 + 2
 
 
 def test_a_hand_over_exits_75_and_says_how_the_next_job_carries_on(tmp_path, served, environ, monkeypatch, capfd):

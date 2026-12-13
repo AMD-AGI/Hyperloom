@@ -147,6 +147,19 @@ def run(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> int:
     return start(argv, environ)[0]
 
 
+def _credentialed(environ: Mapping[str, str]) -> None:
+    """Refuse a campaign whose agent has no credential, before anything is made: without one the engine starts,
+    tries its agent again and again, and ends long after with nothing done. The rule is ``hyperloom check``'s."""
+    from hyperloom_common.llm import llm_config
+
+    if not llm_config.anthropic_agent_credentialed(environ):
+        raise Refused(
+            "the environment names no credential the campaign's agent can use: set ANTHROPIC_API_KEY "
+            "(or ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN)",
+            "`hyperloom check <model directory>` says what else a campaign needs here",
+        )
+
+
 def _under_the_serving_python(framework: str, environ: Mapping[str, str]) -> None:
     """Refuse a run under another Python than the one setup installed the framework into: the server would be
     started with a Python that does not have it."""
@@ -214,6 +227,7 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
     environ, taken = hostenv.under(os.environ if environ is None else environ)
     settings = flags.parse(argv, environ)
     engine_root = engine.root(environ)
+    _credentialed(environ)
     job = jobs.flags(environ)  # before a resume waits for the last job: the minutes of this job count from here
     if settings.resume_from:
         session_dir, document = session.resume(settings, argv)

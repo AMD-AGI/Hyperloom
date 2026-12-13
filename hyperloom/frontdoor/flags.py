@@ -24,6 +24,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from hyperloom.frontdoor import Refused, agentx, forge
+from hyperloom.host_setup import hostfile
 
 DEFAULT_FRAMEWORK = "sglang"
 FRAMEWORKS = ("sglang", "vllm")
@@ -36,6 +37,8 @@ ENV_MODEL = "MODEL_PATH"
 ENV_FRAMEWORK = "FRAMEWORK"
 ENV_GPU_TYPE = "GPU_TYPE"
 ENV_BACKEND = "INFERENCE_OPTIMIZER_AGENT_BACKEND"
+#: The agent's model, when no ``--claude-model`` names one: the variable Hyperloom 1.x read.
+ENV_CLAUDE_MODEL = "CLAUDE_MODEL"
 
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 #: An environment variable whose name says it holds a secret: the manifest keeps its value's SHA-256, never the value.
@@ -204,9 +207,16 @@ class Settings:
         return out
 
 
+def is_secret(name: str) -> bool:
+    """Whether a variable of this name holds a credential, or says where one is sent: a word of a secret in the
+    name, one of Hyperloom's own credentials, or a gateway's headers or address (a header may repeat the key).
+    Such a value is kept out of every record, and out of the environment of what is measured."""
+    return bool(_SECRET.search(name)) or hostfile.is_credential(name)
+
+
 def masked(name: str, value: str) -> Any:
     """``value`` as the manifest keeps it: itself, or ``{"sha256": ...}`` when ``name`` says it is a secret."""
-    if _SECRET.search(name):
+    if is_secret(name):
         return {"sha256": hashlib.sha256(value.encode()).hexdigest()}
     return value
 
@@ -436,7 +446,7 @@ def _campaign(settings: Settings, environ: Mapping[str, str]) -> Campaign:
         extra_env=dict(settings.extra_env or {}),
         max_model_len=settings.max_model_len,
         no_kernel=bool(settings.no_kernel),
-        claude_model=settings.claude_model,
+        claude_model=settings.claude_model or environ.get(ENV_CLAUDE_MODEL, "").strip() or None,
         gpu_type=str(settings.recorded.get("gpu_type") or environ.get(ENV_GPU_TYPE, "")).strip().lower(),
     )
 
@@ -473,7 +483,7 @@ def _agentx_campaign(settings: Settings, environ: Mapping[str, str]) -> Campaign
         extra_env=dict(settings.extra_env or {}),
         max_model_len=None,
         no_kernel=bool(settings.no_kernel),
-        claude_model=settings.claude_model,
+        claude_model=settings.claude_model or environ.get(ENV_CLAUDE_MODEL, "").strip() or None,
         gpu_type=str(settings.recorded.get("gpu_type") or environ.get(ENV_GPU_TYPE, "")).strip().lower(),
         workload=agentx.AGENTX,
         model_id=held["model_id"],

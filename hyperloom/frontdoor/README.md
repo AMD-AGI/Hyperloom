@@ -210,6 +210,16 @@ package.
 
 `flags.py` has the whole table. A flag 1.x never had is the parser's error.
 
+### The agent's credential and model
+
+- **A campaign needs a credential for its agent** in the environment: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`
+  or `CLAUDE_CODE_OAUTH_TOKEN`. With none, the command refuses before anything is made (exit code 2), as
+  `hyperloom check` says.
+- **A gateway's headers** (`ANTHROPIC_CUSTOM_HEADERS`) may name the key as `${ANTHROPIC_API_KEY}`: it is written
+  out for the engine, as in 1.x. A header may repeat the key, so a header and a gateway's address are kept from
+  the measured server and its client, and from the session's records, like any secret.
+- **The agent's model** is `--claude-model`, else `$CLAUDE_MODEL`.
+
 ## The base launch
 
 Every session has one, kept as `base_launch.json` (`hyperloom-base-launch/1`), as in 1.x. It comes from the

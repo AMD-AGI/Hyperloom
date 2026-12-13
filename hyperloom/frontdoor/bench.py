@@ -23,7 +23,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import shlex
 import subprocess
 import sys
@@ -35,7 +34,7 @@ if __name__ == "__main__":  # run by its path, from any working directory and an
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from hyperloom.frontdoor import Refused, agentx  # noqa: E402
-from hyperloom.frontdoor.flags import Campaign  # noqa: E402
+from hyperloom.frontdoor.flags import Campaign, is_secret  # noqa: E402
 from hyperloom.frontdoor.launch import GPU_MASKS, Launch, split_words  # noqa: E402
 
 ENV_BENCH = "HYPERLOOM_BENCH"
@@ -57,7 +56,6 @@ _COPIED = (
 READ_KEYS = ("output_throughput", "p90_interactivity", "output_throughput_total")
 #: The hub's token goes to an AgentX round's client, by name: the replay loads its corpus from the hub.
 _HUB_TOKENS = frozenset({"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"})
-_SECRET = re.compile(r"(?:^|_)(?:TOKEN|KEY|SECRET|PASSWORD|PASSWD|CREDENTIALS?)(?:$|_)", re.IGNORECASE)
 
 
 # -- at a session's start ----------------------------------------------------------------------------------------------
@@ -222,10 +220,11 @@ def component(round_config_path: Path, campaign: Campaign | None = None) -> dict
 
 
 def inherited(environ: Mapping[str, str], *, hub_token: bool = False) -> list[str]:
-    """The variables the round's client may see: this process's, without the GPU masks and what names a secret.
+    """The variables the round's client may see: this process's, without the GPU masks and what names a secret
+    (``flags.is_secret``: a gateway's headers and address among them, since a header may repeat the key).
     With ``hub_token`` the hub's token is one of them, for a round that reads its corpus from the hub."""
     passed = _HUB_TOKENS if hub_token else frozenset()
-    return sorted(name for name in environ if name not in GPU_MASKS and (name in passed or not _SECRET.search(name)))
+    return sorted(name for name in environ if name not in GPU_MASKS and (name in passed or not is_secret(name)))
 
 
 def run_round(config: Path, run_dir: Path, log: Path, environ: Mapping[str, str]) -> int:
