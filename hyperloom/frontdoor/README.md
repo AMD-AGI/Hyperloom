@@ -93,6 +93,15 @@ thing it looked at, exit code 0 when all is ready and 2 when something is not. I
 
 Every check runs, so one run says all that is not ready.
 
+### What a run takes from setup
+
+Setup keeps what it found on the host in the workspace (`<workspace>/runtime/host-setup/.env`). `hyperloom optimize`
+takes these settings from it for every name its own environment does not set, says so in one line, and records
+them in the session's manifest (`host_settings`): `FRAMEWORK`, `ROCM_PATH`, `HIP_PATH`, `SGLANG_USE_AITER`,
+`VLLM_ROCM_USE_AITER` and `KERNEL_OPT_BACKEND_ORDER`. The environment wins, an empty value there included. The file
+holds no credential, and a run reads none from it. The names by which setup chooses a Python are not taken: a run
+is under the Python that started it.
+
 ## The install
 
 ```bash

@@ -35,6 +35,7 @@ from hyperloom.frontdoor import (
     engine,
     flags,
     forge,
+    hostenv,
     jobs,
     launch,
     launch_info,
@@ -145,6 +146,16 @@ def run(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> int:
     return start(argv, environ)[0]
 
 
+def _of_the_host(session_dir: Path, document: dict, taken: Mapping[str, str], environ: Mapping[str, str]) -> None:
+    """Say what a new session's run took from the host file, and keep it in the session's manifest: it is part of
+    what the campaign ran with, and no command line shows it."""
+    if not taken:
+        return
+    _say(hostenv.said(taken, environ))
+    document["host_settings"] = dict(taken)
+    session.write_manifest(session_dir, document)
+
+
 def _tree_of_a_resume(session_dir: Path, document: dict, environ: Mapping[str, str], lay_in: Callable[[], int]) -> None:
     """Hold a resumed session to the tree it is resumed on. A session may be resumed on another machine, or in another
     container of the same image, where the served tree is as installed: no repository, and none of the commits a
@@ -199,18 +210,19 @@ def prepare(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Pa
     """Make the session ``hyperloom optimize <argv>`` would make, and start no engine: the base launch resolved, the
     served tree taken, the manifest and the configs written. Readings can be made of it, and a campaign started on it
     later with ``--resume-from``. Raises ``Refused`` as a run would."""
-    environ = os.environ if environ is None else environ
+    environ, taken = hostenv.under(os.environ if environ is None else environ)
     settings = flags.parse(argv, environ)
     if settings.resume_from:
         raise Refused("a session is prepared once: --resume-from names one that is made already")
-    session_dir, _ = _new(settings, argv, environ, engine.root(environ))
+    session_dir, document = _new(settings, argv, environ, engine.root(environ))
+    _of_the_host(session_dir, document, taken, environ)
     return session_dir
 
 
 def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tuple[int, Path]:
     """Run ``hyperloom optimize`` with ``argv``: its exit code, and the session it ran in. Raises ``Refused`` for a
     run that cannot start."""
-    environ = os.environ if environ is None else environ
+    environ, taken = hostenv.under(os.environ if environ is None else environ)
     settings = flags.parse(argv, environ)
     engine_root = engine.root(environ)
     job = jobs.flags(environ)  # before a resume waits for the last job: the minutes of this job count from here
@@ -218,6 +230,7 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
         session_dir, document = session.resume(settings, argv)
     else:
         session_dir, document = _new(settings, argv, environ, engine_root)
+        _of_the_host(session_dir, document, taken, environ)
 
     starts = len(document["starts"])
     log = session_dir / session.RUNS_DIR / f"engine-{starts:03d}.log"
@@ -233,6 +246,8 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
             session_dir, document, environ, lambda: engine.run(engine.restore_command(config_path), env, log)
         )
         session.write_manifest(session_dir, document)
+        if taken:
+            _say(hostenv.said(taken, environ))
     launch_info.emit(
         launch_info.LaunchInfo(
             pid=os.getpid(),

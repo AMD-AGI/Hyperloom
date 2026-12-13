@@ -10,6 +10,7 @@ engine is imported: it is found as a checkout and run as ``python -m arbor launc
 The modules, in the order a run goes through them:
 
 - ``flags``: the command line, each 1.x flag in its class (mapped, recorded, accepted, refused);
+- ``hostenv``: what setup found on this host, as defaults of a run's environment;
 - ``card``: the machine's GPUs, for which a base launch is resolved;
 - ``launch``: the base launch, which is what the server is started with;
 - ``setup``: ``hyperloom setup``, which makes a host ready: packages, the bench's staged tools, what a run needs;

@@ -1,0 +1,78 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""What setup found on the host reaches a run: the host file's settings are defaults of the run's environment."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from hyperloom.frontdoor import hostenv, optimize
+from hyperloom.host_setup import hostfile
+
+from frontdoor_run import argv as _argv
+from frontdoor_run import session_of
+
+
+@pytest.fixture
+def host(tmp_path, environ, monkeypatch):
+    """A workspace whose host file says what a setup found, and an environment that sets none of it."""
+    for name in hostenv.RUN_SETTINGS:
+        monkeypatch.delenv(name, raising=False)
+    file = hostfile.path(tmp_path / "workspace")
+    hostfile.write(file, {"FRAMEWORK": "vllm", "ROCM_PATH": "/opt/rocm-x", "VLLM_ROCM_USE_AITER": "1", "PYTHON": "/venv/bin/python"})
+    return file
+
+
+def test_a_run_takes_what_its_environment_does_not_set_and_never_a_python_or_a_credential(tmp_path, host):
+    with host.open("a") as out:
+        out.write("ANTHROPIC_API_KEY=not-a-real-key\nHIP_PATH=\n")
+    environ = {"USER_DATA_PATH": str(tmp_path / "workspace"), "ROCM_PATH": "/mine", "SGLANG_USE_AITER": ""}
+    merged, taken = hostenv.under(environ)
+    assert taken == {"FRAMEWORK": "vllm", "VLLM_ROCM_USE_AITER": "1"}
+    assert merged["ROCM_PATH"] == "/mine" and merged["SGLANG_USE_AITER"] == "" and merged["FRAMEWORK"] == "vllm"
+    assert "PYTHON" not in merged and "ANTHROPIC_API_KEY" not in merged and "HIP_PATH" not in merged
+    assert hostenv.under({"USER_DATA_PATH": str(tmp_path / "elsewhere")}) == ({"USER_DATA_PATH": str(tmp_path / "elsewhere")}, {})
+
+
+def test_a_campaign_runs_with_what_setup_found_and_its_session_says_so(tmp_path, served, host, capfd):
+    argv = [word for word in _argv(served) if word not in ("--framework", "vllm")]  # the framework is setup's word
+    assert optimize.main(argv) == 0
+    session_dir = session_of(tmp_path)
+    manifest = json.loads((session_dir / "manifest.json").read_text())
+    assert manifest["framework"] == "vllm"
+    assert manifest["host_settings"] == {"FRAMEWORK": "vllm", "ROCM_PATH": "/opt/rocm-x", "VLLM_ROCM_USE_AITER": "1"}
+    seen = json.loads((session_dir / "engine" / "seen-1.json").read_text())
+    assert seen["host"] == {"ROCM_PATH": "/opt/rocm-x", "VLLM_ROCM_USE_AITER": "1", "PYTHON": None}
+    out = capfd.readouterr().out
+    assert f"from what setup found on this host ({host}): FRAMEWORK=vllm, ROCM_PATH=/opt/rocm-x, VLLM_ROCM_USE_AITER=1" in out
+
+    assert optimize.main(["--resume-from", str(session_dir)]) == 0  # a resume runs with it too, and says so
+    assert json.loads((session_dir / "engine" / "seen-2.json").read_text())["host"]["ROCM_PATH"] == "/opt/rocm-x"
+    assert "from what setup found on this host" in capfd.readouterr().out
+
+
+def test_the_environment_wins_over_the_host_file(tmp_path, served, host, monkeypatch):
+    monkeypatch.setenv("VLLM_ROCM_USE_AITER", "0")
+    monkeypatch.setenv("ROCM_PATH", "/mine")
+    assert optimize.main(_argv(served)) == 0
+    session_dir = session_of(tmp_path)
+    assert json.loads((session_dir / "manifest.json").read_text())["host_settings"] == {"FRAMEWORK": "vllm"}
+    seen = json.loads((session_dir / "engine" / "seen-1.json").read_text())
+    assert seen["host"] == {"ROCM_PATH": "/mine", "VLLM_ROCM_USE_AITER": "0", "PYTHON": None}
+
+
+def test_a_kernel_agent_setup_made_ready_is_asked_of_the_campaign(tmp_path, served, host, capfd):
+    hostfile.write(host, {"KERNEL_OPT_BACKEND_ORDER": "forge"})
+    assert optimize.main(_argv(served)) == 0
+    config = json.loads((session_of(tmp_path) / "engine_config.json").read_text())
+    assert config["policy"] == {"kernel_lane": "turns", "kernel_forge": "auto"}
+    assert "asks for KernelForge" in capfd.readouterr().out
+
+
+def test_a_workspace_with_no_host_file_changes_nothing(tmp_path, served, environ, capfd):
+    assert optimize.main(_argv(served)) == 0
+    assert "host_settings" not in json.loads((session_of(tmp_path) / "manifest.json").read_text())
+    assert "from what setup found" not in capfd.readouterr().out
