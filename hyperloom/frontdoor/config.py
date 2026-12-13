@@ -75,11 +75,15 @@ def build(
     environ: Mapping[str, str] | None = None,
     bench: Mapping[str, Any] | None = None,
     target_tput: float | None = None,
+    root: str | None = None,
 ) -> dict[str, Any]:
     """The config of ``campaign`` on ``launch``. ``bench`` is the bench the front door gives the engine (its
     ``component`` keys); without it the engine's pack measures with its own. ``target_tput`` is the campaign's
     target when it was given as something else than a throughput (a share of the roofline's ceiling): the whole
-    server's, as ``--target-tput`` is."""
+    server's, as ``--target-tput`` is. ``root`` is the commit the campaign begins on, given when it is not the
+    first commit of the tree's history: the engine measures a campaign's changes against a repository's first
+    commit unless it is told another, and a tree with a history of its own would have every patch, every
+    checkpoint and every revert measured against that history's start."""
     environ = os.environ if environ is None else environ
     name, framework, tp = campaign.model_name, campaign.framework, launch.tp
     validator = engine_root / "packs" / PACK / "validator"
@@ -140,6 +144,8 @@ def build(
         config["port"] = port(environ)
     if bench:
         config["component"] = dict(bench)
+    if root:
+        config.setdefault("component", {})["root"] = root
     total = campaign.target_tput if campaign.target_tput is not None else target_tput
     if total is not None:
         # 1.x's figure is the whole server's; the pack's metric is for each GPU.

@@ -22,6 +22,11 @@ hyperloom optimize --model /models/my-model --framework vllm --tp 1 --conc 64 \
    of them first, as in 1.x, and the run says so: the campaign begins on a commit of the tree as it stands, so
    its first kept change does not take those changes in and a revert does not take them away. What an import or
    a build writes stays out of that commit; a submodule's own changes stay uncommitted, and the run says how many.
+   A tree with a history of its own (a checkout, or a tree an earlier campaign committed in) also has the engine
+   told the commit the campaign begins on (`component.root`): the engine measures a campaign's changes against a
+   repository's first commit unless it is told another, and every patch, checkpoint and revert would otherwise
+   be measured against the framework's whole history. Such a session is carried on only where that tree is: a
+   resume on a repository that does not hold the commit is refused.
 5. Makes the session directory and writes `manifest.json`, `suite_round.yaml` and `engine_config.json`.
 6. Prints the `HYPERLOOM_LAUNCH` line, in 1.x's format.
 7. Runs the engine on the config until it ends, with its output on the terminal and in `optimizer_runs/`.

@@ -123,6 +123,10 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
     made_repository = tree.make_repository(workspace, environ)
     # A tree that was a repository already may hold uncommitted changes: the campaign begins on a commit of them.
     stood = (0, 0) if made_repository else tree.commit_as_it_stands(workspace, environ)
+    # The engine measures a campaign's changes against a repository's first commit unless it is told another: a
+    # tree with a history of its own (a checkout, or a tree an earlier campaign committed in) begins elsewhere.
+    begins = tree.head(workspace)
+    root = begins if begins and begins != tree.first_commit(workspace) else None
     session.create(session_dir, base)
     if campaign.benchmark_config:
         session.keep_benchmark(session_dir, campaign.benchmark_config)
@@ -198,6 +202,11 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
             f"{workspace}: {stood[1]} path(s) are still uncommitted after that commit (a submodule's own changes "
             "are not this repository's to commit); the campaign begins with them"
         )
+    if root:
+        _say(
+            f"{workspace} has a history of its own: the campaign's changes are measured against the commit it "
+            f"begins on ({root[:12]}), not against that history's first commit"
+        )
     if config.one_prompt_a_request(base.env):
         _say(
             f"the launch serves through vLLM's Rust frontend ({config.RUST_FRONTEND}), which refuses a request with "
@@ -227,7 +236,7 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
     config.write(
         config.build(
             campaign, base, session_dir=session_dir, engine_root=engine_root, workspace=workspace, environ=environ,
-            bench=given, target_tput=target,
+            bench=given, target_tput=target, root=root,
         ),  # fmt: skip
         session_dir,
     )
@@ -422,6 +431,16 @@ def _tree_of_a_resume(session_dir: Path, document: dict, environ: Mapping[str, s
         # An earlier resume here stopped between making this repository and laying the campaign's tree into it.
         tree.unmake(workspace)
     if tree.is_repository(workspace):
+        began = str(document.get("tree_commit") or "")
+        if began and not tree.has_commit(workspace, began):
+            # A repository that is not the campaign's: another container of an image whose framework is a
+            # checkout, or another clone. The campaign's commits are not in it, and nothing lays them in yet.
+            raise Refused(
+                f"the session's campaign began on commit {began[:12]} of {workspace}, and the repository here does "
+                "not hold it: this is another tree than the campaign's",
+                "a campaign on a tree with a history of its own is carried on only where that tree is: the same "
+                "container, or the same clone",
+            )
         return
     assert isinstance(document, dict)
     engine_session = session_dir / session.ENGINE_DIR

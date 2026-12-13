@@ -94,6 +94,22 @@ def head(tree: Path) -> str:
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
+def first_commit(tree: Path) -> str:
+    """The first commit of the history ``tree`` is at, or "" with none. The engine measures a campaign's changes
+    against this commit unless it is told another."""
+    done = _git(tree, "rev-list", "--max-parents=0", "HEAD")
+    found = done.stdout.split() if done.returncode == 0 else []
+    return found[-1] if found else ""
+
+
+def has_commit(tree: Path, commit: str) -> bool:
+    """Whether ``commit`` is a commit of the repository ``tree`` is in."""
+    if not commit:
+        return False
+    done = _git(tree, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}")
+    return done.returncode == 0 and bool(done.stdout.strip())
+
+
 def is_repository(tree: Path) -> bool:
     """Whether ``tree`` is inside a git work tree."""
     done = _git(tree, "rev-parse", "--is-inside-work-tree")
@@ -198,6 +214,8 @@ __all__ = [
     "STOOD_COMMIT",
     "commit_as_it_stands",
     "find",
+    "first_commit",
+    "has_commit",
     "head",
     "identity",
     "is_repository",

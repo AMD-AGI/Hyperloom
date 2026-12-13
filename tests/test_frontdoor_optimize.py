@@ -640,3 +640,53 @@ def test_the_stand_in_engine_can_keep_a_launch(tmp_path, served, environ, monkey
     assert optimize.main(_argv(served)) == 0
     kept = json.loads((_session(tmp_path) / "engine" / "workspace_config.json").read_text())["workspace_config"]
     assert kept["server_flags"].endswith("--max-num-seqs 256 --kept-flag 1")
+
+
+def _component(tmp_path) -> dict:
+    return json.loads((_session(tmp_path) / "engine_config.json").read_text()).get("component") or {}
+
+
+def test_a_tree_with_a_history_of_its_own_gives_the_engine_the_commit_the_campaign_begins_on(tmp_path, served, environ, capfd):
+    """A framework installed from a checkout: the engine would measure every patch, checkpoint and revert against
+    the checkout's first commit, which is the framework's whole history."""
+    tree.make_repository(served, dict(os.environ))
+    (served / "later.py").write_text("x = 1\n")
+    for step in (("add", "-A"), ("commit", "-q", "-m", "the framework's own later commit")):
+        subprocess.run(["git", "-C", str(served), *step], check=True, env={**os.environ, **tree.IDENTITY})
+    (served / "__init__.py").write_text("# the framework, as the image changed it\n")
+    assert optimize.main(_argv(served)) == 0
+    begins = tree.head(served)  # the commit of what was uncommitted, on top of the history
+    assert begins != tree.first_commit(served) and _component(tmp_path)["root"] == begins
+    assert json.loads((_session(tmp_path) / "manifest.json").read_text())["tree_commit"] == begins
+    assert f"measured against the commit it begins on ({begins[:12]})" in capfd.readouterr().out
+
+
+def test_a_tree_the_front_door_made_a_repository_needs_no_root(tmp_path, served, environ, capfd):
+    assert optimize.main(_argv(served)) == 0
+    assert "root" not in _component(tmp_path) and tree.head(served) == tree.first_commit(served)
+    assert "has a history of its own" not in capfd.readouterr().out
+
+
+def test_a_second_campaign_on_a_tree_a_first_one_committed_in_begins_where_it_stands(tmp_path, served, environ):
+    assert optimize.main(_argv(served)) == 0
+    (served / "kept.py").write_text("# what the first campaign kept\n")
+    for step in (("add", "-A"), ("commit", "-q", "-m", "iter-1: kept")):
+        subprocess.run(["git", "-C", str(served), *step], check=True, env={**os.environ, **tree.IDENTITY})
+    shutil.rmtree(tmp_path / "workspace")
+    assert optimize.main(_argv(served)) == 0
+    assert _component(tmp_path)["root"] == tree.head(served) != tree.first_commit(served)
+
+
+def test_a_resume_on_a_repository_that_does_not_hold_the_campaign_s_start_is_refused(tmp_path, served, environ, capfd):
+    """Another container of an image whose framework is a checkout: a repository, and not the campaign's."""
+    tree.make_repository(served, dict(os.environ))
+    assert optimize.main(_argv(served)) == 0
+    session_dir = _session(tmp_path)
+    shutil.rmtree(served / ".git")
+    subprocess.run(["git", "-C", str(served), "init", "-q"], check=True)
+    for step in (("add", "-A"), ("commit", "-q", "-m", "another container's checkout")):
+        subprocess.run(["git", "-C", str(served), *step], check=True, env={**os.environ, **tree.IDENTITY})
+    assert optimize.main(["--resume-from", str(session_dir)]) == 2
+    said = capfd.readouterr().err
+    assert "the repository here does not hold it: this is another tree than the campaign's" in said
+    assert not (session_dir / "engine" / "seen-2.json").exists()
