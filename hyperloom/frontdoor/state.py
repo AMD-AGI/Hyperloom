@@ -96,14 +96,19 @@ def _current_best(records: deliver.Records) -> dict[str, Any] | None:
     return {"throughput": final.get(records.graded_on), "accuracy": final.get("accuracy"), "gain_pct": records.gain_pct()}
 
 
+def run(engine_session: Path, ended: bool, now: float | None = None) -> str | None:
+    """How the campaign's last job stands (``jobs.state``) in a session whose engine wrote its end or did not
+    (``ended``). ``None`` before the engine's first launch, when there is no job to speak of."""
+    launched = ended or (engine_session / jobs.LAUNCHER / jobs.RECORD).is_file()
+    return jobs.state(engine_session, now) if launched else None
+
+
 def lines(session_dir: Path, shown_as: str, lifecycle_limit: int = LIFECYCLE_LIMIT) -> list[str]:
     """The lines of ``hyperloom session state`` for ``session_dir``, which is printed as ``shown_as``."""
     records = deliver.Records(session_dir)
     engine_session = session_dir / ENGINE_DIR
     heartbeat = _read(engine_session / jobs.HEARTBEAT)
     ended = bool(records.exit)
-    # Before the engine's first launch there is no job to speak of.
-    launched = ended or (engine_session / jobs.LAUNCHER / jobs.RECORD).is_file()
     out = []
     if records.manifest:
         out.append(f"session_id: {records.manifest.get('session_id')}")
@@ -117,7 +122,7 @@ def lines(session_dir: Path, shown_as: str, lifecycle_limit: int = LIFECYCLE_LIM
     out.append("explore_last_round: None")
     out.append(f"phase: {CLOSED if ended else heartbeat.get('phase')}")
     # 2.0's own: how the campaign's last job stands, and how far the campaign is.
-    out.append(f"run: {jobs.state(engine_session) if launched else None}")
+    out.append(f"run: {run(engine_session, ended)}")
     out.append(f"outcome: {records.exit.get('outcome')}")
     iteration = records.session.get("iteration")
     out.append(f"iteration: {heartbeat.get('iteration') if iteration is None else iteration}")

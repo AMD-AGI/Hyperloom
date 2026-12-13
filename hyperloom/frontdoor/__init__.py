@@ -27,6 +27,7 @@ The modules, in the order a run goes through them:
 - ``deliver``: the files a finished campaign leaves for Hyperloom 1.x's readers;
 - ``state``: ``hyperloom session state``, where a session stands, in the lines Hyperloom 1.x printed;
 - ``events``: ``hyperloom session events``, what a session's journal holds, counted;
+- ``recover``: ``hyperloom recover``, a session's reports again after a run that ended badly, and how to go on;
 - ``optimize``: the command, which is the modules above in order;
 - ``reading``: one measured round of a session's tree with one of its launches, which changes nothing;
 - ``api``: one campaign as a call, and a reading as a call, for code that arranges campaigns;

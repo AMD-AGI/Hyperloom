@@ -80,7 +80,7 @@ def test_no_command_and_an_unknown_command_print_the_usage_and_exit_2(capsys):
         assert out.out == "" and out.err.startswith("usage: hyperloom <command>")
 
 
-@pytest.mark.parametrize("command", ["recover", "run", "final-only", "review", "conc-sweep", "quantize", "hosted"])
+@pytest.mark.parametrize("command", ["run", "final-only", "review", "conc-sweep", "quantize", "hosted"])
 def test_a_command_2_0_leaves_out_says_so_and_exits_2(command, capsys):
     assert cli.main([command, "--session-dir", "/x"]) == 2
     err = capsys.readouterr().err
@@ -97,9 +97,9 @@ def test_a_command_2_0_will_carry_says_not_yet_and_exits_2(monkeypatch, capsys):
     assert "(not in 2.0 yet)" in cli._usage()
 
 
-def test_check_and_setup_are_commands_of_2_0(capsys):
+def test_check_setup_and_recover_are_commands_of_2_0(capsys):
     """Each runs its module: its own --help, exit 0."""
-    for command in ("check", "setup"):
+    for command in ("check", "setup", "recover"):
         with pytest.raises(SystemExit) as exit_:
             cli.main([command, "--help"])
         assert exit_.value.code == 0

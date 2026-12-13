@@ -148,7 +148,7 @@ def test_a_skill_names_itself_and_only_commands_2_0_has(skill):
     head = text.split("---")[1]
     assert f"name: {skill}\n" in head and "description: " in head
     assert "install.sh" not in text.replace("no `install.sh`", "")  # 1.x's step before a launch is gone
-    for command in ("recover", "conc-sweep", "quantize", "hosted", "hyperloom-multibranch"):
+    for command in ("conc-sweep", "quantize", "hosted", "hyperloom-multibranch"):
         assert f"hyperloom {command}" not in text and command not in text.split("## What differs")[0]
 
 

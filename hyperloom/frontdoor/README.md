@@ -444,6 +444,38 @@ It counts what the session's journal holds and prints one JSON object, `{categor
 Exit code 0, also for an empty journal (`{}`); 2 with one line for a session that has no journal, and when no
 session is named.
 
+## After a run that ended badly
+
+```bash
+hyperloom recover --session-dir <session> [--force]
+```
+
+It writes the session's reports again from the engine's records, after a job that was killed or a run that broke
+before it wrote them, and says how the campaign stands. Nothing is measured again.
+
+- **The lines are Hyperloom 1.x's:** `recover           : <session>`, then
+  `close_sequence_done=... breakdown_exists=...`, then either `-> already complete (...)` or
+  `rebuilt breakdown : <path>`.
+  - `close_sequence_done` is whether the engine wrote the end of the session's last run.
+  - A session is complete when it did and the breakdown is not older than that end. It is left as it is;
+    `--force` rebuilds it anyway.
+- **What is written** is what `hyperloom session breakdown` writes: the breakdown first, then a `wrote` line for
+  each other file.
+- **Two lines are 2.0's own.** `campaign` says how the campaign stands: ended and how, handed over, its job still
+  runs, its last job is gone, or not started. `to carry it on` gives the command that carries it on, when it can
+  go on.
+- **A session whose job still runs** is left to that job, which writes the reports at its end. `--force` writes
+  them as the records stand.
+- **`--confirm-stopped`, `--confirm-scope-gone` and `--confirmation-reason` are refused,** each by name, in one
+  line, before anything is read. In 1.x they recorded an operator's word that a dead run's processes were gone, so
+  that a refused resume could go on. 2.0 keeps no such record and needs no such word: a job that was killed is
+  taken as gone after a quarter of an hour without a word from it, and `hyperloom optimize --resume-from` then
+  goes on by itself.
+- **Without `--session-dir`** it takes the pinned session, as the two commands above do.
+
+Exit code 0. It is 1 when the rebuild failed (`ERROR: <type>: <message>`; the campaign's lines still follow), and
+2 for a refused option, for a directory that is not there or holds no session, and when no session is named.
+
 ## For code that arranges campaigns
 
 A workflow starts each campaign through one call, and reads a session only through what the call returns:
