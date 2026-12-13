@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import socket
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
@@ -154,7 +155,8 @@ def start(argv: Sequence[str]) -> dict[str, Any]:
             continue
         hide = word == "--extra-env"
         shown.append(word)
-    return {"utc": utc_now(), "pid": os.getpid(), "argv": shown}
+    # The host is kept with the start: a session's reports may be written again on another machine.
+    return {"utc": utc_now(), "pid": os.getpid(), "host": socket.gethostname(), "argv": shown}
 
 
 def write_manifest(session_dir: Path, document: Mapping[str, Any]) -> Path:

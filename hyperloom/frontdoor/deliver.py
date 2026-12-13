@@ -337,7 +337,9 @@ def _metadata(records: Records, exported: str) -> dict[str, Any]:
             "created_at_utc": _iso(manifest.get("created_utc")),
             "start_ts": _iso(started) or _iso(manifest.get("created_utc")),
             "ended_at_utc": ended,
-            "host": socket.gethostname(),
+            # Where the session last ran, by its own record: a report written again elsewhere says the same. A
+            # session from before starts kept their host is given the machine that writes.
+            "host": str(starts[-1].get("host") or socket.gethostname()),
             "session_dir": str(records.session_dir),
             "user_data_path": str(manifest.get("user_data_path") or records.session_dir.parent.parent),
             "code_revision": str(manifest.get("hyperloom_version") or __version__),

@@ -397,3 +397,15 @@ def test_the_breakdown_command_s_refusals_are_1x_s(finished, tmp_path, monkeypat
     blocked.write_text("")
     assert deliver.main(["--session-dir", str(finished), "-o", str(blocked / "x.json")]) == 1  # a write that failed
     assert capsys.readouterr().err.count("ERROR: ") == 2
+
+
+def test_the_breakdown_s_host_is_where_the_session_ran_not_where_the_report_is_written(finished):
+    """A report written again on another machine (a login node, after the fact) names the session's own host."""
+    manifest = json.loads((finished / "manifest.json").read_text())
+    manifest["starts"] = [{"utc": "20270115T000000Z", "pid": 1, "host": "node-a", "argv": []},
+                          {"utc": "20270115T040000Z", "pid": 2, "host": "node-b", "argv": []}]  # fmt: skip
+    (finished / "manifest.json").write_text(json.dumps(manifest))
+    deliver.write(finished)
+    held = json.loads((finished / "session_breakdown.json").read_text())["metadata"]["session"]
+    assert held["host"] == "node-b"  # the last job's
+    assert session.start(["--conc", "8"])["host"]  # every start keeps the host it ran on
