@@ -1,0 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+# A shell script is run where it is checked out, and bash takes no carriage return at a line's end. Whatever a
+# clone's own setting for line ends, these files are checked out as they are committed.
+*.sh text eol=lf
