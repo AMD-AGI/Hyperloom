@@ -692,8 +692,16 @@ step takes their sum. It is a bound from a model of the operators, not a measure
   memory bandwidth cannot be read (only `amd-smi` reports it) or whose kind has no peak rate in the table, a
   model whose files are not on this machine, an AgentX workload, which names no sequence lengths, and
   `--no-enable-roofline`.
-- **Not yet:** the reports do not show it, and `--target-roofline` is refused. 1.x's shares of the GPU's time
-  and its kernel table need a trace, which 2.0 does not take.
+- **In the reports,** under 1.x's names: `reports/final.json` has `roofline_comparison` (the baseline's throughput
+  and the kept launch's, each as a share of the ceiling, and the difference), `reports/final.md` has
+  `## Roofline Comparison` with 1.x's table, and the breakdown's `close.roofline_progress` has the ceiling, 0.70
+  of it as the target, and the session's throughput curve (the baseline, then each kept change). A session
+  with no ceiling has no comparison, and a progress block without one.
+- **A kept launch that names another precision** than the one the campaign began with (`--quantization`,
+  `--dtype`) has a ceiling of its own, worked out when the report is written from the card the record holds
+  and the model's files; the two shares are then not compared.
+- **Not yet:** `--target-roofline` is refused. 1.x's shares of the GPU's time, its top kernel and its kernel
+  table need a trace, which 2.0 does not take: those rows of the table show no figure, and the section says so.
 
 ## For a launcher
 

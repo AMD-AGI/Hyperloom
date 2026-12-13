@@ -58,7 +58,7 @@ def test_a_session_s_ceiling_is_the_per_operator_model_s_with_what_it_was_comput
     held = got["roofline_provenance"]
     assert held["formula"] == "perfmodel" and held["compute_peak_convention"] == "vendor"
     assert (held["runtime_tp"], held["effective_concurrency"], held["runtime_isl"], held["runtime_osl"]) == (2, 64, 1024, 512)
-    assert held["memory_bandwidth_gbps"] == 8000.0 and held["card"] == {"name": "AMD Instinct MI355X", "gfx": "gfx950"}
+    assert held["memory_bandwidth_gbps"] == 8000.0 and held["card"] == dataclasses.asdict(MI355X)
     assert held["dtype_source"] == "config_torch_dtype" and held["runtime_framework"] == "vllm"
     ops = got["perfmodel_breakdown"]["ops"]
     assert {"q_proj", "sdpa", "lm_head"} <= {op["name"] for op in ops} and abs(sum(op["pct_time"] for op in ops) - 1.0) < 1e-9
@@ -140,3 +140,67 @@ def test_no_enable_roofline_leaves_the_ceiling_out(tmp_path, served, environ, mo
     assert json.loads((_session(tmp_path) / "manifest.json").read_text())["roofline"] == {
         "available": False, "why": "--no-enable-roofline",
     }  # fmt: skip
+
+
+# -- the record as 1.x's reports show it -------------------------------------------------------------------------------
+
+
+def test_a_snapshot_has_1x_s_keys_and_no_figure_for_what_a_trace_gives(tmp_path):
+    record = _ceiling(_model(tmp_path / "m"))
+    peak = record["theoretical_peak_tok_per_sec"]
+    side = ceiling.snapshot(record, snapshot_id=1, ts="2027-01-15T00:10:00Z", achieved=peak / 4, framework="vllm")
+    assert (side["within_roofline_pct"], side["gap_to_roofline_pct"], side["roofline_ceiling_exceeded"]) == (25.0, 75.0, False)
+    assert side["theoretical_peak_tok_per_sec"] == peak and side["achieved_tok_per_sec"] == peak / 4
+    assert [side[key] for key in ("compute_pct", "idle_pct", "comm_pct", "memcpy_pct", "top_bottleneck", "top_kernel")] == [None] * 6
+    assert side["roofline_provenance"] == record["roofline_provenance"] and "perfmodel_breakdown" in side
+    over = ceiling.snapshot(record, snapshot_id=2, ts="", achieved=peak * 1.5, framework="vllm")
+    assert (over["within_roofline_pct"], over["within_roofline_pct_uncapped"], over["roofline_ceiling_exceeded"]) == (100.0, 150.0, True)
+    none = ceiling.snapshot({"available": False, "why": "x"}, snapshot_id=1, ts="", achieved=100.0, framework="vllm")
+    assert none["theoretical_peak_tok_per_sec"] is None and none["within_roofline_pct"] is None and none["achieved_tok_per_sec"] == 100.0
+
+
+def test_a_comparison_gives_the_shares_differences_only_against_one_ceiling(tmp_path):
+    record = _ceiling(_model(tmp_path / "m"))
+    peak = record["theoretical_peak_tok_per_sec"]
+    base = ceiling.snapshot(record, snapshot_id=1, ts="", achieved=peak * 0.2, framework="vllm")
+    assert ceiling.comparison(base)["mode"] == "single_snapshot"
+    last = ceiling.snapshot(record, snapshot_id=2, ts="", achieved=peak * 0.3, framework="vllm")
+    both = ceiling.comparison(base, last)
+    assert both["mode"] == "before_after" and both["ceilings_comparable"] is True
+    assert both["delta"]["within_roofline_pct"] == 10.0 and both["delta"]["gap_to_roofline_pct"] == -10.0
+    # A kept launch at another precision has a ceiling of its own.
+    other = ceiling.kept_ceiling(record, "--quantization fp8")
+    assert other["theoretical_peak_tok_per_sec"] > peak and other["roofline_provenance"]["launch_quantization"] == "fp8"
+    moved = ceiling.comparison(base, ceiling.snapshot(other, snapshot_id=2, ts="", achieved=peak * 0.3, framework="vllm"))
+    assert moved["ceilings_comparable"] is False and moved["delta"]["within_roofline_pct"] is None
+    text = "\n".join(ceiling.comparison_lines(moved))
+    assert "**Roofline ceiling (Base):**" in text and "**Roofline ceiling (Opt):**" in text and "a ceiling of its own" in text
+    text = "\n".join(ceiling.comparison_lines(both))
+    assert "## Roofline Comparison" in text and "| Metric | Base | Opt | Δ |" in text
+    assert "| Within roofline % | 20.0% | 30.0% | +10.0 |" in text and "| Compute % | — | — | — |" in text
+    assert "not a measurement" in text and "Ceiling model exceeded" not in text
+
+
+def test_the_kept_launch_s_ceiling_is_the_session_s_unless_it_names_another_precision(tmp_path):
+    record = _ceiling(_model(tmp_path / "m"), server_args="--max-num-seqs 256")
+    assert ceiling.kept_ceiling(record, "--max-num-seqs 512 --block-size 32") is not record  # a copy of it
+    assert ceiling.kept_ceiling(record, "--max-num-seqs 512 --block-size 32") == record
+    assert ceiling.kept_ceiling({"available": False, "why": "x"}, "--quantization fp8") == {"available": False, "why": "x"}
+    # The model's files are gone where the report is written: the kept launch has no ceiling, and it is said.
+    gone = json.loads(json.dumps(record))
+    gone["roofline_provenance"]["model_path"] = str(tmp_path / "absent")
+    assert ceiling.kept_ceiling(gone, "--quantization fp8")["available"] is False
+
+
+def test_the_progress_is_1x_s_close_block(tmp_path):
+    record = _ceiling(_model(tmp_path / "m"))
+    peak = record["theoretical_peak_tok_per_sec"]
+    curve = [{"ts": "a", "tput": peak * 0.2, "label": "baseline"}, {"ts": "b", "tput": peak * 0.35, "label": "m-kv"}]
+    got = ceiling.progress(record, curve, 75.0)
+    assert got["ceiling_available"] and got["ceiling_tok_per_sec"] == peak and got["ceiling_ratio_target"] == 0.70
+    assert got["target_tok_per_sec"] == round(peak * 0.70, 4)
+    assert got["baseline_tput"] == peak * 0.2 and got["current_best_tput"] == peak * 0.35 and got["cumulative_gain_pct"] == 75.0
+    assert got["current_best_pct_of_ceiling"] == 35.0 and got["current_best_pct_of_target"] == 50.0
+    none = ceiling.progress({"available": False}, curve, 75.0)
+    assert not none["ceiling_available"] and none["ceiling_tok_per_sec"] is None and none["current_best_pct_of_ceiling"] is None
+    assert ceiling.progress(None, [], None)["current_best_tput"] == 0.0

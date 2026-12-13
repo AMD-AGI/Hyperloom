@@ -307,6 +307,64 @@ def test_an_empty_patch_is_no_deliverable(finished):
     assert "landed.patch" not in (finished / "reports" / "final.md").read_text()
 
 
+def _with_a_ceiling(finished: Path, peak: float = 10000.0) -> None:
+    """Give the session's manifest a roofline ceiling of ``peak`` tok/s, as a new session records one."""
+    manifest = json.loads((finished / "manifest.json").read_text())
+    manifest["roofline"] = {
+        "available": True, "throughput_unit": "tok/s", "theoretical_peak_tok_per_sec": peak,
+        "roofline_mem_ceiling_tok_per_sec": peak * 1.5, "roofline_cmp_ceiling_tok_per_sec": peak * 4,
+        "roofline_bound_kind": "memory",
+        "roofline_provenance": {"formula": "perfmodel", "launch_quantization": "", "launch_dtype": "", "runtime_tp": 2},
+    }  # fmt: skip
+    (finished / "manifest.json").write_text(json.dumps(manifest))
+
+
+def test_the_reports_show_the_session_against_its_roofline_ceiling(finished):
+    """1.x's roofline in the three reports, from the ceiling the session recorded and its own throughputs."""
+    _with_a_ceiling(finished)
+    deliver.write(finished)
+    final = json.loads((finished / "reports" / "final.json").read_text())
+    held = final["roofline_comparison"]
+    assert held["mode"] == "before_after" and held["ceilings_comparable"] is True
+    # The whole server's throughput at both ends, against one ceiling: 2,000 and 2,400 of 10,000 tok/s.
+    assert (held["baseline"]["achieved_tok_per_sec"], held["baseline"]["within_roofline_pct"]) == (2000.0, 20.0)
+    assert (held["latest"]["achieved_tok_per_sec"], held["latest"]["within_roofline_pct"]) == (2400.0, 24.0)
+    assert held["delta"]["within_roofline_pct"] == 4.0 and held["delta"]["compute_pct"] is None
+    assert held["baseline"]["snapshot_id"] == 1 and held["latest"]["snapshot_id"] == 2
+    report = (finished / "reports" / "final.md").read_text()
+    assert "## Roofline Comparison" in report and "**Roofline ceiling:** 10,000.0 tok/s" in report
+    assert "| Achieved output_throughput | 2,000.0 tok/s | 2,400.0 tok/s | — |" in report
+    assert "| Within roofline % | 20.0% | 24.0% | +4.0 |" in report
+    progress = json.loads((finished / "session_breakdown.json").read_text())["close"]["roofline_progress"]
+    assert set(progress) <= _one_x_keys("V6RooflineProgress")
+    assert progress["ceiling_tok_per_sec"] == 10000.0 and progress["target_tok_per_sec"] == 7000.0
+    assert [(point["label"], point["tput"], point["gain_pct"]) for point in progress["trajectory"]] == [
+        ("baseline", 2000.0, 0.0), ("m-kv", 2200.0, 10.0), ("m-block", 2400.0, 20.0),
+    ]  # fmt: skip
+    assert all(set(point) <= _one_x_keys("V6RooflineTrajectoryPoint") for point in progress["trajectory"])
+    assert progress["current_best_pct_of_ceiling"] == 24.0 and progress["cumulative_gain_pct"] == 20.0
+
+
+def test_a_session_with_no_ceiling_has_no_roofline_section_and_a_progress_with_none(finished):
+    deliver.write(finished)  # a session from before the ceiling, or on a card that gave none
+    assert "roofline_comparison" not in json.loads((finished / "reports" / "final.json").read_text())
+    assert "Roofline" not in (finished / "reports" / "final.md").read_text()
+    progress = json.loads((finished / "session_breakdown.json").read_text())["close"]["roofline_progress"]
+    assert progress["ceiling_available"] is False and progress["ceiling_tok_per_sec"] is None
+    assert progress["baseline_tput"] == 2000.0 and progress["current_best_tput"] == 2400.0
+
+
+def test_a_campaign_that_kept_nothing_has_one_roofline_snapshot(finished):
+    _with_a_ceiling(finished)
+    record = json.loads((finished / "engine" / "session.json").read_text())
+    record["lessons"] = [row for row in record["lessons"] if row.get("decision") != "KEEP"]
+    (finished / "engine" / "session.json").write_text(json.dumps(record))
+    deliver.write(finished)
+    held = json.loads((finished / "reports" / "final.json").read_text())["roofline_comparison"]
+    assert held["mode"] == "single_snapshot" and "delta" not in held
+    assert "| Metric | Value |" in (finished / "reports" / "final.md").read_text()
+
+
 def test_a_campaign_that_kept_nothing_ends_on_its_baseline(finished):
     record = json.loads((finished / "engine" / "session.json").read_text())
     record["lessons"] = [row for row in record["lessons"] if row["decision"] != "KEEP"]

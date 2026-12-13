@@ -36,6 +36,7 @@ from hyperloom.frontdoor import launch as launch_module
 from hyperloom.frontdoor.flags import masked
 from hyperloom.frontdoor.session import BASE_LAUNCH as BASE_LAUNCH_FILE
 from hyperloom.frontdoor.session import ENGINE_CONFIG, ENGINE_DIR, MANIFEST
+from hyperloom.roofline import ceiling as roofline
 
 SCHEMA_VERSION = "hyperloom.session_breakdown.v6.1"
 EXPORTER_VERSION = f"hyperloom-frontdoor-{__version__}"
@@ -516,6 +517,8 @@ def breakdown(records: Records) -> dict[str, Any]:
                 "extra_server_args": added_flags,
                 "extra_envs": {name: masked(name, value) for name, value in added_env.items()},
             },
+            # How far the session got against its roofline ceiling, as 1.x snapshots it at the close.
+            "roofline_progress": roofline_progress(records),
         },
         # The concurrency sweep's summary, as its file holds it: there once a sweep has run, as in 1.x.
         **({"conc_sweep_summary": sweep_summary(records.session_dir)} if sweep_summary(records.session_dir) else {}),
@@ -669,6 +672,63 @@ def _across(session_dir: Path) -> list[str]:
     return lines
 
 
+def _ceilings(records: "Records") -> tuple[dict[str, Any], dict[str, Any]]:
+    """The session's roofline ceiling as its manifest holds it, and the ceiling of the launch the campaign kept:
+    the same one, unless the kept launch names another precision (``roofline.kept_ceiling``)."""
+    held = records.manifest.get("roofline")
+    held = held if isinstance(held, dict) else {}
+    if not records.keeps():
+        return held, held
+    return held, roofline.kept_ceiling(held, records.kept_launch()[0])
+
+
+def _row_ts(records: "Records", decision: str, last: bool = False) -> str:
+    """When the first (or the last) row of ``decision`` ended, as the reports write a time; "" with none."""
+    rows = [row for row in records.rows if row.get("decision") == decision]
+    return (_iso((rows[-1] if last else rows[0]).get("ts")) or "") if rows else ""
+
+
+def roofline_comparison(records: "Records") -> dict[str, Any] | None:
+    """The session against its roofline ceiling, as 1.x's ``roofline_comparison``: the baseline's throughput as a
+    share of the ceiling, and the kept launch's when the campaign kept a change. ``None`` for a session with no
+    ceiling. The ceiling is a bound for the output throughput, so a session graded on another figure has the
+    throughput of its two ends here all the same."""
+    first, kept = _ceilings(records)
+    if not first.get("available"):
+        return None
+    framework = str(records.campaign.get("framework") or "")
+    base = roofline.snapshot(
+        first, snapshot_id=1, ts=_row_ts(records, BASELINE), achieved=records.baseline()["output_throughput"],
+        framework=framework,
+    )  # fmt: skip
+    if not records.keeps():
+        return roofline.comparison(base)
+    last = roofline.snapshot(
+        kept, snapshot_id=2, ts=_row_ts(records, KEEP, last=True), achieved=records.final()["output_throughput"],
+        framework=framework,
+    )  # fmt: skip
+    return roofline.comparison(base, last)
+
+
+def roofline_progress(records: "Records") -> dict[str, Any]:
+    """1.x's ``close.roofline_progress``: the ceiling of the launch the session ended on, 0.70 of it as the target,
+    and the session's throughput curve: the baseline, then each kept change's own reading, for the whole server."""
+    base = records.baseline()["output_throughput"]
+    points: list[dict[str, Any]] = []
+    if base:
+        points.append({"ts": _row_ts(records, BASELINE), "tput": base, "label": "baseline", "action": "baseline",
+                       "gain_pct": 0.0, "flags": "", "extra_envs": {}})  # fmt: skip
+    for row in records.keeps() if base else []:
+        tput = records.reading(f"iter_{row.get('iteration')}", row.get("metric"))["output_throughput"]
+        if not tput:
+            continue
+        name = str(row.get("change") or "").split(" ", 1)[0]
+        points.append({"ts": _iso(row.get("ts")) or "", "tput": tput, "label": name, "action": name,
+                       "gain_pct": round((tput / base - 1.0) * 100.0, 4), "flags": "", "extra_envs": {}})  # fmt: skip
+    gain = round((points[-1]["tput"] / base - 1.0) * 100.0, 4) if points else None
+    return roofline.progress(_ceilings(records)[1], points, gain)
+
+
 def final_json(records: Records, document: Mapping[str, Any]) -> dict[str, Any]:
     """The result in short, under the keys 1.x's ``reports/final.json`` always has."""
     outcome, final = document["outcome"], document["outcome"]["final"]
@@ -703,6 +763,8 @@ def final_json(records: Records, document: Mapping[str, Any]) -> dict[str, Any]:
         ),
         **_sweep_pointers(records.session_dir),
         **_accuracy_pointer(records.session_dir),
+        # The session against its roofline ceiling; left out with no ceiling, as 1.x leaves it out with no snapshot.
+        **({"roofline_comparison": roofline_comparison(records)} if roofline_comparison(records) else {}),
         # The whole stack measured again by the sweep's pair at the campaign's concurrency, when there is one.
         "cumulative_gain_validated": validated_gain_pct(records),
         "optimization_stack_len": len(records.keeps()),
@@ -793,6 +855,8 @@ def final_md(records: Records, document: Mapping[str, Any]) -> str:
             "",
         ]
     lines += _across(records.session_dir)
+    if roofline_comparison(records):
+        lines += roofline.comparison_lines(roofline_comparison(records))
     lines += _considered(records.directions())
     lines += [
         "",
