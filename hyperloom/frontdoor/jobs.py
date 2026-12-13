@@ -20,6 +20,9 @@ as installed.
 
 What the last job did is read from the engine's own records in the session: its launcher's record, a hand-over
 that waits, and the heartbeat a running command writes.
+
+``lay_in`` is the same for a reader of a session (a reading, a sweep) that runs in another container than the
+campaign's: the campaign's tree, laid into the tree as installed, before the reader serves from it.
 """
 
 from __future__ import annotations
@@ -27,12 +30,13 @@ from __future__ import annotations
 import calendar
 import json
 import math
+import os
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from hyperloom.frontdoor import Refused
+from hyperloom.frontdoor import Refused, engine, session, tree
 
 ENV_MINUTES = "HYPERLOOM_JOB_MINUTES"
 ENV_UNTIL = "HYPERLOOM_JOB_UNTIL"
@@ -186,16 +190,115 @@ def kept(engine_session: Path) -> bool:
     return (engine_session / CHECKPOINTS / LATEST).exists() or (engine_session / LANDED).is_file()
 
 
+#: What became of a tree that was as installed while the session's campaign has run.
+THERE = "there"  # the tree is a repository already: the campaign's commits are where it ran
+LAID_IN = "laid in"  # the session's latest checkpoint was laid into it
+THE_ENGINE_S = "the engine's"  # a hand-over waits: the engine lays its checkpoint in at its start
+AS_INSTALLED = "as installed"  # the campaign has no checkpoint yet, or never ran: the tree is the one it begins on
+
+
+def lay(
+    engine_session: Path,
+    workspace: Path,
+    environ: Mapping[str, str],
+    say: Callable[[str], None],
+    restore: Callable[[], int],
+    *,
+    starts_the_engine: bool,
+) -> str:
+    """Lay the campaign's tree into ``workspace``, a tree as installed, for a session whose campaign has run.
+    ``restore`` runs the engine's restore of the session's latest checkpoint and returns its exit code.
+
+    A caller that starts the engine next waits for a last job that still runs towards its hand-off time, and
+    leaves a hand-over to the engine. Any other caller is refused while the campaign runs, and has the latest
+    checkpoint laid in also when a hand-over waits: the hand-over stays for the next job. A restore that is
+    refused leaves the tree as it was found."""
+    found = wait(engine_session, say) if starts_the_engine else state(engine_session)
+    if found == RUNNING:
+        raise Refused(
+            "this session's campaign still runs: its tree is laid in here once it has ended or handed over",
+        )
+    tree.make_repository(workspace, environ, owed=True)
+    say(f"{workspace} is as installed: the campaign ran in another container. Made it a git repository again")
+    if found == HANDED_OVER and starts_the_engine:
+        tree.settle(workspace)
+        say("the last job handed the campaign over: the engine lays the tree of that hand-over in at its start")
+        return THE_ENGINE_S
+    if found == GONE:
+        say("the campaign's last job has no end in its record and has written nothing for a quarter of an hour: "
+            "it was killed, and handed nothing over")  # fmt: skip
+    if not kept(engine_session):
+        tree.settle(workspace)
+        say("the campaign has no checkpoint yet: its tree is the tree as installed")
+        return AS_INSTALLED
+    code = restore()
+    if code != 0:
+        tree.unmake(workspace)
+        raise Refused(
+            f"the session's latest checkpoint was not laid into {workspace}: the engine's restore exited {code}, and "
+            "its own words are above. The tree is left as it was found",
+            "use the session in a container of the image its campaign ran in",
+        )
+    tree.settle(workspace)
+    say(f"the session's latest checkpoint is laid into {workspace}")
+    return LAID_IN
+
+
+def lay_in(
+    session_dir: Path | str,
+    environ: Mapping[str, str] | None = None,
+    say: Callable[[str], None] | None = None,
+) -> str:
+    """For a reader of a session in another container than its campaign's: make the served tree, which is as
+    installed there, the campaign's. Returns ``THERE`` when the tree is a repository already and nothing is done,
+    ``AS_INSTALLED`` when the campaign never ran or has no checkpoint yet, else ``LAID_IN``.
+
+    Refuses a directory that holds no session, a served tree that is not here, a campaign that still runs, and a
+    checkpoint the engine does not lay in (another image's tree), which leaves the tree as it was found. The
+    engine writes the restore into the session's own records, and holds the session for the seconds it takes."""
+    environ = os.environ if environ is None else environ
+    say = say or (lambda text: print(f"[hyperloom] {text}", flush=True))
+    session_dir = Path(session_dir).expanduser().resolve()
+    document = _json(session_dir / session.MANIFEST)
+    if document is None or document.get("schema") != session.MANIFEST_SCHEMA:
+        raise Refused(f"{session_dir} holds no session of Hyperloom 2.0")
+    workspace = Path(str(document.get("workspace_root") or ""))
+    if not workspace.is_dir():
+        raise Refused(f"the session's served tree, {workspace}, is not here")
+    tree.writable(workspace)
+    if tree.unfinished(workspace):
+        tree.unmake(workspace)
+    if tree.is_repository(workspace):
+        return THERE
+    engine_session = session_dir / session.ENGINE_DIR
+    if not (engine_session / "session.json").is_file():
+        return AS_INSTALLED
+    config_path = session_dir / session.ENGINE_CONFIG
+    env = engine.environment(engine.root(environ), environ, tree.identity(workspace, environ))
+    log = session_dir / session.RUNS_DIR / "lay-in.log"
+    return lay(
+        engine_session, workspace, environ, say,
+        lambda: engine.run(engine.restore_command(config_path), env, log),
+        starts_the_engine=False,
+    )  # fmt: skip
+
+
 __all__ = [
+    "AS_INSTALLED",
     "ENDED",
     "ENV_MINUTES",
     "ENV_SUCCESSOR",
     "ENV_UNTIL",
     "GONE",
     "HANDED_OVER",
+    "LAID_IN",
     "RUNNING",
+    "THERE",
+    "THE_ENGINE_S",
     "flags",
     "kept",
+    "lay",
+    "lay_in",
     "silent_s",
     "state",
     "wait",

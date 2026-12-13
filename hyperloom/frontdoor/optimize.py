@@ -192,30 +192,7 @@ def _tree_of_a_resume(session_dir: Path, document: dict, environ: Mapping[str, s
         document["tree_commit"] = tree.head(workspace)  # the tree the campaign begins on, here
         return
     # The campaign ran in another container, and this tree is as installed. Nothing is made while its last job runs.
-    found = jobs.wait(engine_session, _say)
-    tree.make_repository(workspace, environ, owed=True)
-    _say(f"{workspace} is as installed: the campaign ran in another container. Made it a git repository again")
-    if found == jobs.HANDED_OVER:
-        tree.settle(workspace)
-        _say("the last job handed the campaign over: the engine lays the tree of that hand-over in at its start")
-        return
-    if found == jobs.GONE:
-        _say("the campaign's last job has no end in its record and has written nothing for a quarter of an hour: "
-             "it was killed, and handed nothing over")  # fmt: skip
-    if not jobs.kept(engine_session):
-        tree.settle(workspace)
-        _say("the campaign has no checkpoint yet: it goes on from the tree as installed")
-        return
-    code = lay_in()
-    if code != 0:
-        tree.unmake(workspace)
-        raise Refused(
-            f"the session's latest checkpoint was not laid into {workspace}: the engine's restore exited {code}, and "
-            "its own words are above. The tree is left as it was found",
-            "resume the session in a container of the image its campaign ran in, or start a new campaign",
-        )
-    tree.settle(workspace)
-    _say(f"the session's latest checkpoint is laid into {workspace}")
+    jobs.lay(engine_session, workspace, environ, _say, lay_in, starts_the_engine=True)
 
 
 def prepare(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Path:

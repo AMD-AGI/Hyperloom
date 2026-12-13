@@ -245,7 +245,7 @@ def test_a_campaign_with_no_checkpoint_yet_goes_on_from_the_tree_as_installed(tm
     engine_session = _record(session_dir, ended=True, checkpoint=False)
     capfd.readouterr()
     assert optimize.main(["--resume-from", str(session_dir)]) == 0
-    assert "the campaign has no checkpoint yet: it goes on from the tree as installed" in capfd.readouterr().out
+    assert "the campaign has no checkpoint yet: its tree is the tree as installed" in capfd.readouterr().out
     assert not list(engine_session.glob("restore-*.json")) and (served / ".git").is_dir()
 
 
@@ -296,3 +296,48 @@ def test_the_engine_s_own_check_takes_a_job_s_hand_off_time_and_its_successor(tm
     assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
     held = json.loads((session_dir / "engine" / "launcher" / "config.json").read_text())
     assert held["component"]["handoff"]  # the engine took the hand-off time as its own
+
+
+# -- a reader of a session in another container --------------------------------------------------------------------------
+
+
+def test_a_reader_has_the_campaign_s_tree_laid_into_a_tree_as_installed(tmp_path, served, environ, monkeypatch):
+    said: list[str] = []
+    monkeypatch.setenv("STAND_IN_CODE", "1")
+    monkeypatch.setenv("STAND_IN_OUTCOME", "none")
+    assert optimize.main(_argv(served)) == 1
+    session_dir = session_of(tmp_path)
+    assert jobs.lay_in(session_dir, say=said.append) == jobs.THERE  # where the campaign ran: nothing to do
+
+    shutil.rmtree(served / ".git")
+    assert jobs.lay_in(session_dir, say=said.append) == jobs.AS_INSTALLED  # its campaign never ran
+    assert not (served / ".git").exists() and said == []
+
+    (session_dir / "engine" / "session.json").write_text('{"lessons": []}')
+    engine_session = _record(session_dir, ended=True, handed_over=True)
+    (engine_session / "launcher" / "handover.json").write_text("{}")
+    assert jobs.lay_in(session_dir, say=said.append) == jobs.LAID_IN
+    # A hand-over that waits is the next job's: a reader takes the latest checkpoint and leaves the hand-over.
+    assert (engine_session / "launcher" / "handover.json").exists()
+    restored = _seen(session_dir, "restore-1.json")
+    assert restored["repository"] and restored["owed"] == [tree.OWED] and restored["git"]["GIT_AUTHOR_NAME"] == "Hyperloom"
+    assert (served / "laid_in.py").is_file() and not tree.unfinished(served)
+    assert "restore laid the checkpoint in" in (session_dir / "optimizer_runs" / "lay-in.log").read_text()
+    assert said[-1] == f"the session's latest checkpoint is laid into {served}"
+    assert jobs.lay_in(session_dir, say=said.append) == jobs.THERE
+
+
+def test_a_reader_is_refused_while_the_campaign_runs_and_when_the_checkpoint_is_not_laid_in(tmp_path, served, environ, monkeypatch):
+    session_dir = _first_job(tmp_path, served, monkeypatch, code="1", outcome="none")
+    _record(session_dir, ended=False, until=time.time() + 600, age=30)
+    with pytest.raises(Refused, match="still runs: its tree is laid in here once it has ended or handed over"):
+        jobs.lay_in(session_dir, say=lambda text: None)
+    assert not (served / ".git").exists()
+
+    _record(session_dir, ended=True)
+    monkeypatch.setenv("STAND_IN_RESTORE_CODE", "2")
+    with pytest.raises(Refused, match="was not laid into"):
+        jobs.lay_in(session_dir, say=lambda text: None)
+    assert not (served / ".git").exists()
+    with pytest.raises(Refused, match="holds no session of Hyperloom 2.0"):
+        jobs.lay_in(tmp_path / "nowhere")
