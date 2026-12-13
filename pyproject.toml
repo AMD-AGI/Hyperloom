@@ -110,13 +110,17 @@ exclude = [
 ".agents/skills/hyperloom-optimize" = ["hyperloom/skills/hyperloom-optimize/SKILL.md"]
 ".claude/skills/hyperloom-optimize" = ["hyperloom/skills/hyperloom-optimize/SKILL.md"]
 ".cursor/skills/hyperloom-optimize" = ["hyperloom/skills/hyperloom-optimize/SKILL.md"]
+# The demo skills: a first campaign with every choice made.
+".agents/skills/hyperloom-qwen3-8b-3h" = ["hyperloom/skills/hyperloom-qwen3-8b-3h/SKILL.md"]
+".claude/skills/hyperloom-qwen3-8b-3h" = ["hyperloom/skills/hyperloom-qwen3-8b-3h/SKILL.md"]
+".cursor/skills/hyperloom-qwen3-8b-3h" = ["hyperloom/skills/hyperloom-qwen3-8b-3h/SKILL.md"]
 # The skill that operates an Experience KB service with the hyperloom-kb command, under each agent's skills folder.
 ".agents/skills/hyperloom-kb" = ["hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
 ".claude/skills/hyperloom-kb" = ["hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
 ".cursor/skills/hyperloom-kb" = ["hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
 
 [tool.setuptools.package-data]
-# The two skills, also beside the package, and the workflow's Snakemake rules and their script. The engine is not
+# The same skills, also beside the package, and the workflow's Snakemake rules and their script. The engine is not
 # listed here: setup.py carries it under hyperloom/_engine/ when the build is asked to (HYPERLOOM_WHEEL_ENGINE=1).
 hyperloom = ["skills/*/SKILL.md"]
 # Hyperloom 1.x's installer for a bare host, which `hyperloom setup` runs when asked.

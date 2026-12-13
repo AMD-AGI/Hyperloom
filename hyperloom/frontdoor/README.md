@@ -169,7 +169,8 @@ PYTHONPATH="$PWD" python3 -m hyperloom setup
 ```
 
 - **The skills** land under the workspace's agent folders (`.claude/skills/`, `.agents/skills/`, `.cursor/skills/`),
-  as in 1.x: `hyperloom-setup`, `hyperloom-optimize` and `hyperloom-kb`. 1.x's four demo skills are not carried.
+  as in 1.x: `hyperloom-setup`, `hyperloom-optimize` and `hyperloom-kb`, and the 3-hour demo,
+  `hyperloom-qwen3-8b-3h`. 1.x's other three demo skills are not carried yet.
 - **The engine** is in the wheel only when the build was asked to carry it: `HYPERLOOM_WHEEL_ENGINE=1` copies the
   engine's tree into the package as `hyperloom/_engine/` (`setup.py`; `HYPERLOOM_WHEEL_ENGINE_ROOT` names the tree
   when it is not at `arbor/`). A wheel built without it runs with `HYPERLOOM_ENGINE_ROOT` set to a checkout.

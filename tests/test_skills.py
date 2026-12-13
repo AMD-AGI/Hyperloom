@@ -1,0 +1,122 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""The skills: each names only commands the front door has, and a demo's launch is a command line 2.0 takes.
+
+A demo skill is what a new user's coding agent runs first. Its launch block is read out of the skill's own text and
+given to the front door's parser, so a flag 2.0 starts to refuse fails here and not on a user's host. The commands
+a skill names are held to the command table itself (``hyperloom/cli.py``).
+"""
+
+from __future__ import annotations
+
+import re
+import shlex
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from hyperloom import cli
+from hyperloom.frontdoor import Refused, flags
+
+ROOT = Path(__file__).resolve().parents[1]
+SKILLS = ROOT / "hyperloom" / "skills"
+AGENT_FOLDERS = (".agents", ".claude", ".cursor")
+#: Each demo skill, with the campaign its launch must ask for.
+DEMOS = {
+    "hyperloom-qwen3-8b-3h": {"tp": 1, "conc": 64, "isl": 1024, "osl": 1024, "max_hours": 3.0, "no_kernel": True},
+}
+#: The recorded flags each demo gives (the manifest's keys).
+RECORDED = {"hyperloom-qwen3-8b-3h": {"precision": "bf16"}}
+#: What stands in for the shell's variables in a skill's launch block.
+SHELL = {"MODEL_PATH": "/models/Qwen3-8B", "FRAMEWORK": "vllm"}
+#: A campaign setting the launch must give as a flag, so that nothing rests on a default or on the environment.
+GIVEN = ("--model", "--framework", "--tp", "--conc", "--isl", "--osl", "--max-hours")
+#: Words for parts of 1.x that 2.0 leaves out (tests/test_wheel.py holds the other skills to the same list).
+NOT_IN_2_0 = ("conc-sweep", "quantize", "hosted", "hyperloom-multibranch")
+
+
+def _text(skill: str) -> str:
+    return (SKILLS / skill / "SKILL.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("skill", sorted(path.name for path in SKILLS.iterdir()))
+def test_every_command_a_skill_names_is_one_the_front_door_has(skill):
+    """A command 2.0 leaves out answers with one line and exit code 2: a skill that sends an agent to one is wrong."""
+    text = _text(skill)
+    named = set(re.findall(r"(?:-m |`)hyperloom ([a-z][a-z-]*)", text))
+    assert named, f"{skill} runs no command of the front door"
+    assert named <= {*cli._COMMANDS, "session"}, sorted(named - {*cli._COMMANDS, "session"})
+    under_session = set(re.findall(r"hyperloom session ([a-z][a-z-]*)", text))
+    assert under_session <= set(cli._SESSION_COMMANDS), sorted(under_session - set(cli._SESSION_COMMANDS))
+
+
+def _launch(skill: str) -> list[str]:
+    """The arguments of the skill's one ``hyperloom optimize`` launch, with the shell's variables filled in."""
+    blocks = [block for block in re.findall(r"```bash\n(.*?)```", _text(skill), re.S) if "-m hyperloom optimize" in block]
+    assert len(blocks) == 1, f"{skill}: one launch block is expected, found {len(blocks)}"
+    command = blocks[0].replace("\\\n", " ").split("-m hyperloom optimize", 1)[1].split(">", 1)[0]
+    for name, value in SHELL.items():
+        command = command.replace(f'"${name}"', value)
+    assert "$" not in command, f"{skill}: a shell variable this test does not know, in: {command.strip()}"
+    return shlex.split(command)
+
+
+@pytest.mark.parametrize("skill", DEMOS)
+def test_a_demo_s_launch_is_a_command_line_2_0_takes_with_the_demo_s_settings(skill):
+    settings = flags.parse(_launch(skill), {})  # a refused flag raises here
+    campaign = flags.campaign(settings, {})
+    assert (campaign.model, campaign.framework) == (SHELL["MODEL_PATH"], SHELL["FRAMEWORK"])
+    for name, value in DEMOS[skill].items():
+        assert getattr(campaign, name) == value, name
+    assert settings.recorded == RECORDED[skill]
+    assert settings.noted == (), "a switch for a part 2.0 does not run has no place in a demo's launch"
+    assert campaign.target_tput is None and not campaign.kernel_forge
+
+
+@pytest.mark.parametrize("skill", DEMOS)
+def test_a_demo_gives_every_campaign_setting_as_a_flag(skill):
+    argv = _launch(skill)
+    assert [flag for flag in GIVEN if flag not in argv] == []
+
+
+@pytest.mark.parametrize("more", [["--target-gain", "30"], ["--phase-budget-framework-pct", "0.50"]])
+def test_a_flag_of_1_x_s_demo_that_2_0_refuses_would_fail_the_launch(more):
+    """What the first test rests on: the parser refuses, by name, the two flags 1.x's demo passed and 2.0's does not."""
+    with pytest.raises(Refused) as refused:
+        flags.parse([*_launch("hyperloom-qwen3-8b-3h"), *more], {})
+    assert more[0] in str(refused.value)
+
+
+@pytest.mark.parametrize("skill", DEMOS)
+def test_a_demo_skill_names_itself_and_only_what_2_0_has(skill):
+    text = _text(skill)
+    head = text.split("---")[1]
+    described = re.search(r"^description: (.+)$", head, re.M)
+    assert f"name: {skill}\n" in head and described and len(described.group(1)) <= 1024
+    body = text.split("## What differs")[0]
+    assert "## What differs from Hyperloom 1.x" in text, "a 1.x user is told what changed"
+    assert "install.sh" not in text.replace("no `install.sh`", "")  # 1.x's step before a launch is gone
+    # 2.0 reads no .env file, and a session's end is in its reports.
+    assert not re.search(r"(?<!\w)\.env\b", body) and "state.json" not in body
+    for command in NOT_IN_2_0:
+        assert f"hyperloom {command}" not in text and command not in body
+    for flag in ("--target-gain", "--phase-budget-framework-pct", "--no-enable-conc-sweep", "--no-enable-roofline"):
+        assert flag not in body and flag in text, f"{flag}: said under what differs, and nowhere else"
+
+
+@pytest.mark.parametrize("skill", DEMOS)
+def test_every_skill_a_demo_sends_its_reader_to_is_shipped(skill):
+    named = set(re.findall(r"`(hyperloom-[a-z0-9-]+)` skill", _text(skill)))
+    assert {"hyperloom-optimize", "hyperloom-setup"} <= named
+    data_files = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["setuptools"]["data-files"]
+    shipped = {place.rsplit("/", 1)[1] for place in data_files}
+    assert named <= shipped, sorted(named - shipped)
+
+
+@pytest.mark.parametrize("skill", DEMOS)
+def test_a_demo_skill_goes_to_each_agent_s_folder(skill):
+    data_files = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["setuptools"]["data-files"]
+    for folder in AGENT_FOLDERS:
+        assert data_files.get(f"{folder}/skills/{skill}") == [f"hyperloom/skills/{skill}/SKILL.md"]

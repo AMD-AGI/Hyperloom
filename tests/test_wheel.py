@@ -28,7 +28,7 @@ from frontdoor_run import the_engine
 from hyperloom.frontdoor import engine
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILLS = ("hyperloom-setup", "hyperloom-optimize", "hyperloom-kb")
+SKILLS = ("hyperloom-setup", "hyperloom-optimize", "hyperloom-qwen3-8b-3h", "hyperloom-kb")
 AGENT_FOLDERS = (".agents", ".claude", ".cursor")
 
 
