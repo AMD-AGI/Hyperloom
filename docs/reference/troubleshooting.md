@@ -35,6 +35,7 @@ not ready.
 | The line says | Printed by | What to do |
 | --- | --- | --- |
 | `model_path_missing` | `hyperloom/frontdoor/check.py` | Give the model's directory, the one that holds `config.json`. |
+| `model_not_fetched` | `hyperloom/frontdoor/check.py` | The model was named by its hub id, and this host's hub cache holds no whole copy of it. Fetch the model into that cache before a campaign (the line names the cache), or give the model's directory. |
 | `framework_missing` | `hyperloom/frontdoor/check.py` | Neither vLLM nor SGLang imports under this Python. Run check with the Python that serves the model. |
 | `framework_refused` | `hyperloom/frontdoor/check.py` | `FRAMEWORK` names a framework 2.0 does not serve. |
 | `engine_missing` | `hyperloom/frontdoor/check.py` | The engine is not found. Set `HYPERLOOM_ENGINE_ROOT` to it. |
