@@ -13,10 +13,12 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import shutil
 import stat
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -479,3 +481,81 @@ def test_the_agent_s_model_defaults_to_the_variable_1x_read(tmp_path, served, en
     assert flags.campaign(flags.parse(["-m", "/m", "--claude-model", "mine"], {}), dict(os.environ)).claude_model == "mine"
     assert optimize.main(_argv(served)) == 0
     assert json.loads((_session(tmp_path) / "engine_config.json").read_text())["agent_model"] == "the-model-of-the-environment"
+
+
+# -- the concurrency sweep after a campaign ------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def swept(monkeypatch):
+    """Stands in for the sweep: records each call, writes a summary as the sweep does, and ends as the test asks."""
+    from hyperloom.frontdoor import sweep
+
+    calls: list[dict] = []
+    held = {"exit_code": 0, "status": "succeeded"}
+
+    def fake(session_dir, *, concs=(), environ=None, **_):
+        calls.append({"session_dir": Path(session_dir), "concs": list(concs)})
+        document = {
+            "schema_version": "2.1", "status": held["status"], "concs": [64, *concs],
+            "comparison": [{"conc": 64, "baseline_value": 1000.0, "optimized_value": 1250.0, "speedup": 1.25, "delta_pct": 25.0}],
+            "summary": {"metric": "output_throughput", "successful_pairs": 1, "best_conc": 64, "best_speedup": 1.25},
+        }  # fmt: skip
+        report = Path(session_dir) / "reports" / "conc_sweep_summary.json"
+        report.write_text(json.dumps(document))
+        return sweep.Sweep(exit_code=held["exit_code"], status=held["status"], report=report, document=document)
+
+    monkeypatch.setattr(sweep, "sweep", fake)
+    return SimpleNamespace(calls=calls, held=held)
+
+
+def test_a_finished_campaign_is_swept_when_it_is_asked_to_and_its_reports_say_so(tmp_path, served, environ, swept, capfd):
+    assert optimize.main(_argv(served)) == 0
+    assert swept.calls == []  # not by default
+    assert json.loads((_session(tmp_path) / "manifest.json").read_text())["conc_sweep"] == {"asked": False, "concs": []}
+    shutil.rmtree(tmp_path / "workspace")
+    shutil.rmtree(served / ".git")
+
+    assert optimize.main(_argv(served, "--conc-sweep-concs", "16,128")) == 0  # the list asks for the sweep
+    session_dir = _session(tmp_path)
+    assert swept.calls == [{"session_dir": session_dir, "concs": [16, 128]}]
+    out = capfd.readouterr().out
+    assert "the campaign has finished: sweeping" in out and "the concurrency sweep ended: succeeded" in out
+    final = json.loads((session_dir / "reports" / "final.json").read_text())
+    assert final["conc_sweep_summary"] == {
+        "report_path": "reports/conc_sweep_summary.json", "status": "succeeded",
+        "summary": {"metric": "output_throughput", "successful_pairs": 1, "best_conc": 64, "best_speedup": 1.25},
+    }  # fmt: skip
+    assert "conc_sweep_curve_png" not in final  # no curve was drawn
+    breakdown = json.loads((session_dir / "session_breakdown.json").read_text())
+    assert breakdown["conc_sweep_summary"] == json.loads((session_dir / "reports" / "conc_sweep_summary.json").read_text())
+    report = (session_dir / "reports" / "final.md").read_text()
+    assert "## Across concurrencies" in report and "| 64 | 1,000.0 | 1,250.0 | +25.0% |" in report
+    manifest = json.loads((session_dir / "manifest.json").read_text())
+    assert manifest["conc_sweep"] == {"asked": True, "concs": [16, 128], "state": "ended"}
+
+
+def test_a_campaign_that_did_not_finish_is_not_swept_and_a_sweep_takes_nothing_from_one_that_did(tmp_path, served, environ, swept, monkeypatch):
+    monkeypatch.setenv("STAND_IN_CODE", "1")
+    monkeypatch.setenv("STAND_IN_OUTCOME", "none")
+    assert optimize.main(_argv(served, "--enable-conc-sweep")) == 1 and swept.calls == []
+    monkeypatch.setenv("STAND_IN_CODE", "0")
+    monkeypatch.setenv("STAND_IN_OUTCOME", "finished")
+    swept.held.update(exit_code=1, status="failed")
+    assert optimize.main(["--resume-from", str(_session(tmp_path))]) == 0 and len(swept.calls) == 1  # the session asked
+    assert optimize.main(["--resume-from", str(_session(tmp_path)), "--no-enable-conc-sweep"]) == 0 and len(swept.calls) == 1
+    assert optimize.main(_argv(served, "--no-enable-conc-sweep", "--conc-sweep-concs", "4")) == 2  # the two against each other
+
+
+def test_a_sweep_that_is_handed_over_is_carried_on_by_the_next_job_without_the_engine(tmp_path, served, environ, swept, capfd):
+    swept.held.update(exit_code=75, status="partial")
+    assert optimize.main(_argv(served, "--enable-conc-sweep")) == 75
+    session_dir = _session(tmp_path)
+    assert json.loads((session_dir / "manifest.json").read_text())["conc_sweep"]["state"] == "handed over"
+    assert "the next job carries it on with: hyperloom optimize --resume-from" in capfd.readouterr().out
+
+    swept.held.update(exit_code=0, status="succeeded")
+    assert optimize.main(["--resume-from", str(session_dir)]) == 0
+    assert len(swept.calls) == 2 and not (session_dir / "engine" / "seen-2.json").exists()  # the engine was not started again
+    assert "the campaign finished in an earlier job: carrying its concurrency sweep on" in capfd.readouterr().out
+    assert json.loads((session_dir / "manifest.json").read_text())["conc_sweep"]["state"] == "ended"

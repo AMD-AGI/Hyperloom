@@ -37,6 +37,10 @@ ENV_MODEL = "MODEL_PATH"
 ENV_FRAMEWORK = "FRAMEWORK"
 ENV_GPU_TYPE = "GPU_TYPE"
 ENV_BACKEND = "INFERENCE_OPTIMIZER_AGENT_BACKEND"
+#: Whether a campaign that finished is swept over concurrencies when its command line says nothing of it.
+#: Hyperloom 1.x sweeps by default; a sweep costs a server and a round for each concurrency and arm, after the
+#: campaign's own hours, so 2.0 sweeps when it is asked to.
+SWEEP_BY_DEFAULT = False
 #: The agent's model, when no ``--claude-model`` names one: the variable Hyperloom 1.x read.
 ENV_CLAUDE_MODEL = "CLAUDE_MODEL"
 
@@ -62,7 +66,6 @@ ACCEPTED: tuple[str, ...] = (
     "--no-research-scout",
     "--no-static-recon",
     "--no-recipe-sediment",
-    "--no-enable-conc-sweep",
     "--no-enable-roofline",
     "--no-warm-replay",
     "--degraded-kb",
@@ -80,7 +83,6 @@ REFUSED: tuple[tuple[str, tuple[tuple[str, int], ...]], ...] = (
     ("a campaign that keeps to settings alone is not in 2.0 yet", (("--no-source-changes", 0),)),
     ("2.0 does not quantize; quantize the model first, then pass it as --model", (("--quantize", 1), ("--quantize-scheme", 1))),
     ("2.0's only target is a throughput (--target-tput)", (("--target-baseline-dir", 1), ("--target-roofline", 1))),
-    ("2.0 has no concurrency sweep", (("--enable-conc-sweep", 0), ("--conc-sweep-concs", 1))),
     (
         _POWER,
         (
@@ -186,6 +188,9 @@ class Settings:
     claude_model: str | None = None
     session_dir: str | None = None
     resume_from: str | None = None
+    #: Whether a finished campaign is swept over concurrencies (``None``: not said), and over which.
+    conc_sweep: bool | None = None
+    conc_sweep_concs: tuple[int, ...] | None = None
     #: Hours a resume adds to the campaign's time.
     extend_hours: float | None = None
     launch_info_file: str | None = None
@@ -236,6 +241,17 @@ def _positive_int(text: str) -> int:
     return value
 
 
+def _concs(text: str) -> tuple[int, ...]:
+    """``C1,C2,...``: the concurrencies of a sweep, each a whole number of 1 or more."""
+    try:
+        values = tuple(int(word) for word in text.split(",") if word.strip())
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not whole numbers separated by commas") from None
+    if not values or min(values) < 1:
+        raise argparse.ArgumentTypeError(f"{text!r} is not concurrencies of 1 or more")
+    return values
+
+
 def _positive_float(text: str) -> float:
     try:
         value = float(text)
@@ -274,6 +290,14 @@ def build_parser() -> argparse.ArgumentParser:
     add("--resume-from", default=None, metavar="DIR", help="Carry on the session in DIR")
     add("--extend-hours", type=_positive_float, default=None, help="With --resume-from: give the campaign more hours")
     add("--launch-info-file", default=None, help="Also write the launch line's keys as JSON to this file")
+    add(
+        "--enable-conc-sweep", dest="conc_sweep", action=argparse.BooleanOptionalAction, default=None,
+        help="When the campaign has finished, sweep the launch it began with and the one it kept over concurrencies",
+    )  # fmt: skip
+    add(
+        "--conc-sweep-concs", type=_concs, default=None, metavar="C1,C2,...",
+        help="The sweep's concurrencies, in place of the ones the base launch's recipe publishes; asks for the sweep",
+    )  # fmt: skip
     add("--benchmark-config", default=None, metavar="YAML", help="An AgentX workload, in place of the workload flags")
     add("--verbose", "-v", action="count", default=0, help="Say more")
     recorded = parser.add_argument_group("recorded in the session, with no effect yet")
@@ -329,6 +353,8 @@ def parse(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Sett
     environ = os.environ if environ is None else environ
     namespace = build_parser().parse_args(list(argv))
     lines = refusals(namespace, environ)
+    if namespace.conc_sweep is False and namespace.conc_sweep_concs:
+        lines.append("--no-enable-conc-sweep and --conc-sweep-concs: the one turns the sweep off, the other asks for it")
     if namespace.extend_hours is not None and not namespace.resume_from:
         lines.append("--extend-hours gives a resumed campaign more time: give it with --resume-from")
     if namespace.session_dir and namespace.resume_from:
@@ -357,6 +383,8 @@ def parse(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Sett
         claude_model=namespace.claude_model,
         session_dir=namespace.session_dir,
         resume_from=namespace.resume_from,
+        conc_sweep=namespace.conc_sweep,
+        conc_sweep_concs=namespace.conc_sweep_concs,
         extend_hours=namespace.extend_hours,
         launch_info_file=namespace.launch_info_file,
         benchmark_config=namespace.benchmark_config,

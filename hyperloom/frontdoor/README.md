@@ -582,8 +582,15 @@ python -m hyperloom.frontdoor.sweep <session> --conc-sweep-concs 4,16,32
 - **The curve:** at its end the sweep draws `reports/conc_sweep_curve.png`, both arms, a point a concurrency,
   on the axes its comparison is read on (`sweep_plot.py`, Hyperloom 1.x's chart). It needs matplotlib, which
   this tree does not install; without it there is no curve, and the sweep says so.
-- **Not yet:** `hyperloom optimize` does not run it (`--enable-conc-sweep` is still refused), and the report and
-  the breakdown do not carry it.
+- **After a campaign:** `hyperloom optimize --enable-conc-sweep`, or `--conc-sweep-concs C1,C2,...` (which
+  asks for it too), sweeps a campaign that has finished, apart from its hours. 1.x swept by default; 2.0 does
+  when it is asked to, and `--no-enable-conc-sweep` says no. A campaign that did not finish is not swept, and
+  a sweep that fails takes nothing from one that did: the command's exit code is the campaign's.
+- **In the reports:** `reports/final.json` points at the summary and the curve (`conc_sweep_summary`,
+  `conc_sweep_curve_png`), `session_breakdown.json` holds the summary as it is, and `reports/final.md` has a
+  table, a row a concurrency.
+- **Over several jobs:** a sweep that a job's hand-off time cuts makes the command exit 75, and the next job's
+  `--resume-from` carries the sweep on without starting the engine again.
 
 ## For a launcher
 

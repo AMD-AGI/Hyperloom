@@ -40,6 +40,7 @@ from hyperloom.frontdoor import (
     launch,
     launch_info,
     session,
+    sweep,
     tree,
 )
 
@@ -200,6 +201,45 @@ def _of_the_host(session_dir: Path, document: dict, taken: Mapping[str, str], en
     session.write_manifest(session_dir, document)
 
 
+SWEEP = "conc_sweep"
+
+
+def _sweep_asked(document: dict, settings: flags.Settings) -> None:
+    """Keep in the manifest whether the campaign is swept over concurrencies when it has finished, and over which:
+    what this command line says, else what the session held, else the default."""
+    held = document.get(SWEEP) if isinstance(document.get(SWEEP), dict) else {}
+    concs = list(settings.conc_sweep_concs) if settings.conc_sweep_concs else list(held.get("concs") or [])
+    asked = settings.conc_sweep
+    if asked is None:
+        asked = True if settings.conc_sweep_concs else held.get("asked", flags.SWEEP_BY_DEFAULT)
+    document[SWEEP] = {**held, "asked": bool(asked), "concs": concs}
+
+
+def _swept(session_dir: Path, document: dict, environ: Mapping[str, str]) -> int:
+    """Sweep a campaign that has finished, and write its reports again with the sweep in them. Returns the
+    command's exit code: the campaign's own, or 75 when the sweep was handed over at this job's hand-off time. A
+    sweep that fails or is refused takes nothing from a campaign that finished."""
+    held = document[SWEEP]
+    _say("the campaign has finished: sweeping the launch it began with and the one it kept over concurrencies")
+    try:
+        got = sweep.sweep(session_dir, concs=held.get("concs") or (), environ=environ)
+    except Exception as error:  # noqa: BLE001 - the campaign's result stands whatever its sweep does
+        _say(f"the concurrency sweep failed ({type(error).__name__}: {error}); the campaign's result stands")
+        return engine.COMPLETED
+    for line in got.refused:
+        _say(f"the concurrency sweep was refused: {line}")
+    if got.status:
+        _say(f"the concurrency sweep ended: {got.status}" + (f"; its summary is {got.report}" if got.report else ""))
+    handed_over = got.exit_code == engine.HANDED_OVER
+    document[SWEEP] = {**held, "state": "handed over" if handed_over else "ended"}
+    session.write_manifest(session_dir, document)
+    try:
+        deliver.write(session_dir)  # the reports again, with the sweep in them
+    except Exception as error:  # noqa: BLE001
+        _say(f"the session's reports were not written again ({type(error).__name__}: {error})")
+    return engine.HANDED_OVER if handed_over else engine.COMPLETED
+
+
 def _time_of_a_resume(session_dir: Path, document: dict, settings: flags.Settings) -> list[str]:
     """The engine's flag for the campaign's time at a resume. The campaign's hours are the hours it runs: what the
     wait for a job, or the time between a stop and this resume, took is not spent (``jobs.time_flags``).
@@ -277,6 +317,8 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
     else:
         session_dir, document = _new(settings, argv, environ, engine_root)
         _of_the_host(session_dir, document, taken, environ)
+        _sweep_asked(document, settings)
+        session.write_manifest(session_dir, document)
 
     starts = len(document["starts"])
     log = session_dir / session.RUNS_DIR / f"engine-{starts:03d}.log"
@@ -292,6 +334,8 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
             session_dir, document, environ, lambda: engine.run(engine.restore_command(config_path), env, log)
         )
         clock = _time_of_a_resume(session_dir, document, settings)
+        cut = (document.get(SWEEP) or {}).get("state") == "handed over"
+        _sweep_asked(document, settings)
         session.write_manifest(session_dir, document)
         if hostenv.unused(environ):
             _say(hostenv.unused(environ))
@@ -310,6 +354,16 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
         ),
         launch_info_file=settings.launch_info_file,
     )
+    if settings.resume_from and cut and document[SWEEP]["asked"]:
+        # The campaign finished in an earlier job, and its sweep was handed over: this job carries the sweep on.
+        # The engine is not started again: a campaign that ended before its hours would go on.
+        _say("the campaign finished in an earlier job: carrying its concurrency sweep on")
+        result = _swept(session_dir, document, environ)
+        _say(f"session: {session_dir}")
+        if result == engine.HANDED_OVER:
+            _say(f"the sweep is handed over, not ended: the next job carries it on with: "
+                 f"hyperloom optimize --resume-from {session_dir}")  # fmt: skip
+        return result, session_dir
     command = engine.command(config_path, job=[*job, *clock])
     if settings.verbose:
         _say(f"engine: {' '.join(command)}")
@@ -326,6 +380,8 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
     except Exception as error:  # noqa: BLE001 - the campaign's result stands whatever the report's writing does
         _say(f"the session's reports were not written ({type(error).__name__}: {error}); "
              f"write them with: hyperloom session breakdown {session_dir}")  # fmt: skip
+    if result == engine.COMPLETED and document[SWEEP]["asked"]:
+        result = _swept(session_dir, document, environ)
     _say(f"session: {session_dir}")
     if result == engine.FAILED:
         _say(f"to carry it on: hyperloom optimize --resume-from {session_dir}")

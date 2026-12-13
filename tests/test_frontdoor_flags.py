@@ -29,6 +29,7 @@ MAPPED = {
     "--model", "--framework", "--framework-path", "--tp", "--conc", "--isl", "--osl", "--max-hours", "--target-tput",
     "--reference-script", "--server-args", "--extra-env", "--max-model-len", "--no-kernel", "--claude-model",
     "--session-dir", "--resume-from", "--launch-info-file", "--verbose", "--benchmark-config", "--extend-hours",
+    "--enable-conc-sweep", "--no-enable-conc-sweep", "--conc-sweep-concs",
 }  # fmt: skip
 
 

@@ -504,6 +504,8 @@ def breakdown(records: Records) -> dict[str, Any]:
                 "extra_envs": {name: masked(name, value) for name, value in added_env.items()},
             },
         },
+        # The concurrency sweep's summary, as its file holds it: there once a sweep has run, as in 1.x.
+        **({"conc_sweep_summary": sweep_summary(records.session_dir)} if sweep_summary(records.session_dir) else {}),
     }
 
 
@@ -534,6 +536,59 @@ def current_setting(records: Records) -> str:
 
 
 # -- reports/final.json and final.md ---------------------------------------------------------------------------------
+
+
+#: The concurrency sweep's files in a session's reports (``hyperloom.frontdoor.sweep`` writes them).
+SWEEP_SUMMARY, SWEEP_CURVE = "reports/conc_sweep_summary.json", "reports/conc_sweep_curve.png"
+
+
+def sweep_summary(session_dir: Path) -> dict[str, Any]:
+    """The session's concurrency sweep as its summary file holds it; empty when the session was never swept."""
+    return _read(session_dir / SWEEP_SUMMARY)
+
+
+def _sweep_pointers(session_dir: Path) -> dict[str, Any]:
+    """What ``final.json`` says of the session's concurrency sweep, under 1.x's keys: where its summary is, how it
+    ended and its figures in short, and where its curve is when one was drawn. Nothing for a session never swept."""
+    held = sweep_summary(session_dir)
+    if not held:
+        return {}
+    out: dict[str, Any] = {
+        "conc_sweep_summary": {"report_path": SWEEP_SUMMARY, "status": held.get("status"), "summary": held.get("summary") or {}}
+    }
+    if (session_dir / SWEEP_CURVE).is_file():
+        out["conc_sweep_curve_png"] = SWEEP_CURVE
+    return out
+
+
+def _across(session_dir: Path) -> list[str]:
+    """The report's section on the concurrency sweep: a row for each concurrency, the launch the campaign began
+    with against the one it kept. Empty for a session never swept."""
+    held = sweep_summary(session_dir)
+    if not held:
+        return []
+    summary = held.get("summary") if isinstance(held.get("summary"), dict) else {}
+    metric = str(summary.get("metric") or "output_throughput")
+    lines = ["", "## Across concurrencies", ""]
+    rows = [row for row in held.get("comparison") or [] if isinstance(row, dict)]
+    if not rows:
+        why = held.get("skip_reason") or held.get("skip_detail") or ""
+        return [*lines, f"The sweep ended {held.get('status')}" + (f" ({_cell(why, 160)})" if why else "") + ": it has no point to show."]
+    lines += [
+        f"The launch the campaign began with against the one it kept, at each concurrency, on `{metric}`. "
+        f"The sweep ended {held.get('status')}; each figure is one round.",
+        "",
+        "| Concurrency | Began with | Kept | Change |",
+        "| --- | --- | --- | --- |",
+    ]
+    for row in rows:
+        delta = _number(row.get("delta_pct"))
+        lines.append(
+            f"| {row.get('conc')} | {_figure(row.get('baseline_value'))} | {_figure(row.get('optimized_value'))} "
+            f"| {'not measured' if delta is None else f'{delta:+.1f}%'} |"
+        )
+    lines += ["", f"The sweep in full: `{SWEEP_SUMMARY}`" + (f", and its curve: `{SWEEP_CURVE}`." if (session_dir / SWEEP_CURVE).is_file() else ".")]
+    return lines
 
 
 def final_json(records: Records, document: Mapping[str, Any]) -> dict[str, Any]:
@@ -568,6 +623,7 @@ def final_json(records: Records, document: Mapping[str, Any]) -> dict[str, Any]:
             if records.graded_on != "output_throughput"
             else {}
         ),
+        **_sweep_pointers(records.session_dir),
         # No separate validation run measured the whole stack again.
         "cumulative_gain_validated": None,
         "optimization_stack_len": len(records.keeps()),
@@ -649,6 +705,7 @@ def final_md(records: Records, document: Mapping[str, Any]) -> str:
         lines.append("Nothing: the launch is the one the campaign started from.")
     for row in kept:
         lines.append(f"- Iteration {row.get('iteration')}: {str(row.get('change') or '').strip()}")
+    lines += _across(records.session_dir)
     lines += _considered(records.directions())
     lines += [
         "",
