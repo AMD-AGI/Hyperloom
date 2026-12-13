@@ -5,7 +5,8 @@
 run's session is.
 
 The stand-in is a package named as the engine's, whose ``launch`` records what it was given, writes what the test
-asks of its end (``STAND_IN_OUTCOME``), and exits with the code the test asks (``STAND_IN_CODE``).
+asks of its end (``STAND_IN_OUTCOME``), and exits with the code the test asks (``STAND_IN_CODE``). Its ``restore``
+records what it was given and whether the served tree was a repository then, and exits with ``STAND_IN_RESTORE_CODE``.
 """
 
 from __future__ import annotations
@@ -20,10 +21,20 @@ import json, os, sys
 from pathlib import Path
 
 argv = sys.argv[1:]
-assert argv[0] == "launch" and argv[1] == "--config", argv
+assert argv[0] in ("launch", "restore") and argv[1] == "--config", argv
 config = json.loads(Path(argv[2]).read_text())
 session = Path(config["session_root"])
 session.mkdir(parents=True, exist_ok=True)
+if argv[0] == "restore":
+    tree = Path(config["workspace_root"])
+    code = int(os.environ.get("STAND_IN_RESTORE_CODE", "0"))
+    done = {"argv": argv, "repository": (tree / ".git").is_dir(), "owed": sorted(p.name for p in (tree / ".git").glob("hyperloom-*")),
+            "launches": len(list(session.glob("seen-*.json"))), "git": {k: v for k, v in os.environ.items() if k.startswith("GIT_")}}
+    (session / f"restore-{len(list(session.glob('restore-*.json'))) + 1}.json").write_text(json.dumps(done))
+    if code == 0:
+        (tree / "laid_in.py").write_text("# what the campaign kept" + chr(10))
+    print("stand-in engine: restore " + ("refused" if code else "laid the checkpoint in"), flush=True)
+    sys.exit(code)
 seen = {"argv": argv, "config": config, "ARBOR_ROOT": os.environ.get("ARBOR_ROOT"),
         "PYTHONPATH": os.environ.get("PYTHONPATH", ""),
         "git": {k: v for k, v in os.environ.items() if k.startswith("GIT_")},

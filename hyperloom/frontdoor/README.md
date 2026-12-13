@@ -265,9 +265,41 @@ environment names a knowledge base (`HYPERLOOM_GLOBAL_KB_URL`) shares with it, a
 `hyperloom optimize --resume-from <session>` starts the engine again on the same session. A campaign setting given
 differently from the session's is refused.
 
-A session is resumed on the tree its campaign changed. Where the served tree is as installed (another container of
-the same image, say), a session whose campaign never started gets its repository made there; one whose campaign has
-run is refused, since what it committed is not there.
+A session may be resumed where the served tree is as installed: another container of the same image, on the same
+path. A session whose campaign never started gets its repository made there. One whose campaign has run gets the
+campaign's tree laid in before anything runs on it ("A campaign over several jobs", below).
+
+## A campaign over several jobs
+
+Where a job may run only a few hours, a campaign goes from job to job. The session directory is on storage every
+job reads; the served tree is each job's own. Every job runs the same two lines, the first job with the campaign's
+command line and each later one with `--resume-from`:
+
+```bash
+export HYPERLOOM_JOB_MINUTES=225                      # this job hands the campaign over 225 minutes from now
+export HYPERLOOM_JOB_SUCCESSOR="sbatch next-job.sh"   # optional: your scheduler's command for the next job
+hyperloom optimize --resume-from "$SESSION_DIR"       # exit code 75: handed over, the next job carries it on
+```
+
+| Variable | |
+| --- | --- |
+| `HYPERLOOM_JOB_MINUTES` | this job's hand-off time, in minutes from the command's start. The engine starts no iteration that would end after it, saves a checkpoint and ends, and the command exits 75 |
+| `HYPERLOOM_JOB_UNTIL` | the same as a time: epoch seconds, or ISO 8601 with a timezone (one of the two) |
+| `HYPERLOOM_JOB_SUCCESSOR` | the command that submits the next job. It is run once, when three quarters of this job have passed, so the next job is queued and provisioned when this one ends |
+
+- **The campaign's time is its own.** `--max-hours` counts from the campaign's first start, through every job. A
+  job's hand-off time ends the job's part, never the campaign.
+- **The next job's tree.** In a new container the served tree is as installed. The command makes it a repository
+  again and the campaign's tree is laid into it: by the engine at its start, from the checkpoint the last job
+  handed over; or, when the last job ended another way or was killed, from the session's latest checkpoint, before
+  the engine starts. A campaign with no checkpoint yet goes on from the tree as installed.
+- **A next job that starts early** waits for the last job's hand-over, up to half an hour past that job's hand-off
+  time. A job that was killed is not waited for: a quarter of an hour without a word from it, and the next job
+  goes on from the latest checkpoint.
+- **It needs the same image.** A checkpoint is laid onto the tree it was made from. Another image's tree is
+  refused, the tree is left as it was found, and the command exits 2.
+- **A tree that is a git checkout of your own** (`--framework-path` to a clone) is not made again: resume such a
+  campaign where its commits are, or keep the clone on storage every job reads.
 
 ## The deliverables
 
@@ -343,6 +375,7 @@ call's result is the edge to build on.
 | 1 | it failed, or was stopped before its end |
 | 2 | the command line was refused, or the engine refused to start |
 | 3 | another process holds the session |
+| 75 | the campaign was handed over at this job's hand-off time (`HYPERLOOM_JOB_MINUTES`): not ended, the next job carries it on with `--resume-from` |
 
 ## Not here yet
 

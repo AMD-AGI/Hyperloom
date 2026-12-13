@@ -32,7 +32,7 @@ from hyperloom.frontdoor.reading import Pair, Reading, pair, reading
 @dataclass(frozen=True)
 class Run:
     """How one campaign ended. ``exit_code`` has ``hyperloom optimize``'s meanings: 0 finished, 1 failed or stopped
-    before its end, 2 refused, 3 another process holds the session."""
+    before its end, 2 refused, 3 another process holds the session, 75 handed over at its job's hand-off time."""
 
     exit_code: int
     #: The session the campaign ran in; ``None`` when the run was refused before a session was made.
@@ -44,6 +44,12 @@ class Run:
     def finished(self) -> bool:
         """Whether the campaign ran to its own end."""
         return self.exit_code == engine.COMPLETED
+
+    @property
+    def handed_over(self) -> bool:
+        """Whether the campaign was handed over at its job's hand-off time (``hyperloom.frontdoor.jobs``): it has
+        not ended, and the same call with ``--resume-from`` carries it on in the next job."""
+        return self.exit_code == engine.HANDED_OVER
 
     def _document(self, name: str) -> dict[str, Any] | None:
         if self.session_dir is None:

@@ -13,7 +13,8 @@ The order of a new run. Everything that can refuse comes before anything is made
 5. the engine, as a child process, until it ends;
 6. the deliverables (``deliver``), from what the engine left, also when it ended badly.
 
-A resume skips 2 to 4: the session has its config, and the engine carries on from its own records.
+A resume skips 2 to 4: the session has its config, and the engine carries on from its own records. A resume in a
+new container, where the served tree is as installed, lays the campaign's tree in first (``jobs``).
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from __future__ import annotations
 import dataclasses
 import os
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from hyperloom.frontdoor import (
@@ -34,6 +35,7 @@ from hyperloom.frontdoor import (
     engine,
     flags,
     forge,
+    jobs,
     launch,
     launch_info,
     session,
@@ -143,27 +145,54 @@ def run(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> int:
     return start(argv, environ)[0]
 
 
-def _tree_of_a_resume(session_dir: Path, document: dict, environ: Mapping[str, str]) -> None:
+def _tree_of_a_resume(session_dir: Path, document: dict, environ: Mapping[str, str], lay_in: Callable[[], int]) -> None:
     """Hold a resumed session to the tree it is resumed on. A session may be resumed on another machine, or in another
     container of the same image, where the served tree is as installed: no repository, and none of the commits a
     campaign made. A session whose campaign never started gets its repository made there, as a new one would. One
-    whose campaign has changed the tree is refused: what it kept is not there."""
+    whose campaign has run gets the campaign's tree laid in before anything runs on it: by the engine at its start
+    when the last job handed the campaign over, else here, by ``lay_in`` (the engine's restore of the session's
+    latest checkpoint; its exit code). A last job that still runs towards its hand-off time is waited for."""
     workspace = Path(str(document.get("workspace_root") or ""))
     if not workspace.is_dir():
         raise Refused(f"the session's served tree, {workspace}, is not here")
     tree.writable(workspace)
+    if tree.unfinished(workspace):
+        # An earlier resume here stopped between making this repository and laying the campaign's tree into it.
+        tree.unmake(workspace)
     if tree.is_repository(workspace):
         return
     assert isinstance(document, dict)
-    if (session_dir / session.ENGINE_DIR / "session.json").is_file():
+    engine_session = session_dir / session.ENGINE_DIR
+    if not (engine_session / "session.json").is_file():
+        if tree.make_repository(workspace, environ):
+            _say(f"{workspace} was not a git repository: made it one, with one commit of the tree as it stands")
+        document["tree_commit"] = tree.head(workspace)  # the tree the campaign begins on, here
+        return
+    # The campaign ran in another container, and this tree is as installed. Nothing is made while its last job runs.
+    found = jobs.wait(engine_session, _say)
+    tree.make_repository(workspace, environ, owed=True)
+    _say(f"{workspace} is as installed: the campaign ran in another container. Made it a git repository again")
+    if found == jobs.HANDED_OVER:
+        tree.settle(workspace)
+        _say("the last job handed the campaign over: the engine lays the tree of that hand-over in at its start")
+        return
+    if found == jobs.GONE:
+        _say("the campaign's last job has no end in its record and has written nothing for a quarter of an hour: "
+             "it was killed, and handed nothing over")  # fmt: skip
+    if not jobs.kept(engine_session):
+        tree.settle(workspace)
+        _say("the campaign has no checkpoint yet: it goes on from the tree as installed")
+        return
+    code = lay_in()
+    if code != 0:
+        tree.unmake(workspace)
         raise Refused(
-            f"{workspace} is not the tree this session's campaign changed: it is no git repository, so what the "
-            "campaign committed is not here",
-            "resume the session where its campaign ran, or start a new campaign",
+            f"the session's latest checkpoint was not laid into {workspace}: the engine's restore exited {code}, and "
+            "its own words are above. The tree is left as it was found",
+            "resume the session in a container of the image its campaign ran in, or start a new campaign",
         )
-    if tree.make_repository(workspace, environ):
-        _say(f"{workspace} was not a git repository: made it one, with one commit of the tree as it stands")
-    document["tree_commit"] = tree.head(workspace)  # the tree the campaign begins on, here
+    tree.settle(workspace)
+    _say(f"the session's latest checkpoint is laid into {workspace}")
 
 
 def prepare(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Path:
@@ -184,16 +213,26 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
     environ = os.environ if environ is None else environ
     settings = flags.parse(argv, environ)
     engine_root = engine.root(environ)
+    job = jobs.flags(environ)  # before a resume waits for the last job: the minutes of this job count from here
     if settings.resume_from:
         session_dir, document = session.resume(settings, argv)
-        _tree_of_a_resume(session_dir, document, environ)
-        session.write_manifest(session_dir, document)
     else:
         session_dir, document = _new(settings, argv, environ, engine_root)
 
     starts = len(document["starts"])
     log = session_dir / session.RUNS_DIR / f"engine-{starts:03d}.log"
     config_path = session_dir / session.ENGINE_CONFIG
+    workspace = Path(str(document["workspace_root"]))
+    if (document.get("campaign") or {}).get("kernel_forge"):
+        # The engine's work runs `kernelforge` as a module: this tree's root, where the package is, goes on its path.
+        environ = {**environ, "PYTHONPATH": forge.module_path(environ)}
+    # The engine commits in the tree, at a start and when it lays a checkpoint in: both get the same identity.
+    env = engine.environment(engine_root, environ, tree.identity(workspace, environ))
+    if settings.resume_from:
+        _tree_of_a_resume(
+            session_dir, document, environ, lambda: engine.run(engine.restore_command(config_path), env, log)
+        )
+        session.write_manifest(session_dir, document)
     launch_info.emit(
         launch_info.LaunchInfo(
             pid=os.getpid(),
@@ -207,12 +246,7 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
         ),
         launch_info_file=settings.launch_info_file,
     )
-    command = engine.command(config_path)
-    workspace = Path(str(document["workspace_root"]))
-    if (document.get("campaign") or {}).get("kernel_forge"):
-        # The engine's work runs `kernelforge` as a module: this tree's root, where the package is, goes on its path.
-        environ = {**environ, "PYTHONPATH": forge.module_path(environ)}
-    env = engine.environment(engine_root, environ, tree.identity(workspace, environ))
+    command = engine.command(config_path, job=job)
     if settings.verbose:
         _say(f"engine: {' '.join(command)}")
     code = engine.run(command, env, log)
@@ -220,7 +254,8 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
     result = engine.exit_code(code, end)
     outcome = (end or {}).get("outcome") or "no record of its end"
     reason = (end or {}).get("reason")
-    _say(f"the campaign ended: {outcome}{f' ({reason})' if reason else ''}; the engine exited {code}")
+    what = "this job's part of the campaign ended" if result == engine.HANDED_OVER else "the campaign ended"
+    _say(f"{what}: {outcome}{f' ({reason})' if reason else ''}; the engine exited {code}")
     try:
         for path in deliver.write(session_dir):
             _say(f"wrote {path}")
@@ -230,6 +265,9 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
     _say(f"session: {session_dir}")
     if result == engine.FAILED:
         _say(f"to carry it on: hyperloom optimize --resume-from {session_dir}")
+    if result == engine.HANDED_OVER:
+        _say(f"the campaign is handed over, not ended: the next job carries it on with: "
+             f"hyperloom optimize --resume-from {session_dir}")  # fmt: skip
     return result, session_dir
 
 

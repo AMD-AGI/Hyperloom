@@ -85,6 +85,7 @@ The command's exit code, also the last lines of the log:
 | 1 | it failed, or was stopped before its end: `hyperloom optimize --resume-from <session>` carries it on |
 | 2 | the command line was refused, or the start was |
 | 3 | another process holds the session |
+| 75 | the campaign was handed over at this job's hand-off time, not ended: the next job resumes it (below) |
 
 The result is in the session directory, written also when the campaign ended badly:
 
@@ -106,5 +107,21 @@ Report from `reports/final.md`: the gain, the figures at both ends, and how many
 setsid nohup "$PYTHON" -m hyperloom optimize --resume-from "$SESSION_DIR" > "$LOG" 2>&1 &
 ```
 
-A resume carries on the same campaign: a setting given differently from the session's is refused. Resume where the
-campaign ran, since what it kept is committed in that host's served tree.
+A resume carries on the same campaign: a setting given differently from the session's is refused. In another
+container of the same image the served tree is as installed: the resume lays the campaign's tree into it first,
+from the session's latest checkpoint, and says so.
+
+## A campaign longer than a job
+
+On a cluster whose jobs are short, give each job its hand-off time, and resume in the next job:
+
+```bash
+export HYPERLOOM_JOB_MINUTES=225    # minutes from now; leave a quarter of an hour before the job's own limit
+"$PYTHON" -m hyperloom optimize --resume-from "$SESSION_DIR"; echo "exit: $?"   # 75: handed over
+```
+
+- **The session directory must be on storage every job reads.** The first job runs the campaign's own command
+  line, with the same variable.
+- **Exit code 75 is no failure.** Submit the next job with the same lines. `HYPERLOOM_JOB_SUCCESSOR="<your
+  scheduler's command>"` has the campaign submit it itself, before the job ends.
+- **`--max-hours` is the whole campaign's time,** counted from its first start through every job.

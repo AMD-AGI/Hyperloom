@@ -224,17 +224,13 @@ def test_a_prepared_session_resumed_where_the_tree_is_as_installed_gets_its_repo
     assert "was not a git repository" in capfd.readouterr().out
 
 
-def test_a_campaign_s_session_resumed_where_its_commits_are_not_is_refused(tmp_path, served, environ, monkeypatch):
+def test_a_session_resumed_where_its_served_tree_is_not_is_refused(tmp_path, served, environ, monkeypatch):
+    """A resume where the tree is as installed is in ``test_frontdoor_jobs.py``."""
     import shutil
 
     monkeypatch.setenv("STAND_IN_CODE", "1")
     monkeypatch.setenv("STAND_IN_OUTCOME", "none")
     first = api.campaign(_argv(served))
-    (first.session_dir / "engine" / "session.json").write_text('{"lessons": []}')  # its campaign has run
-    shutil.rmtree(served / ".git")
-    again = api.campaign(["--resume-from", str(first.session_dir)])
-    assert again.exit_code == 2 and "is not the tree this session's campaign changed" in again.refused[0]
-    assert not (served / ".git").exists()
     shutil.rmtree(served)
     assert "is not here" in api.campaign(["--resume-from", str(first.session_dir)]).refused[0]
 

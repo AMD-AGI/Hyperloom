@@ -95,7 +95,7 @@ def test_the_launch_line_is_1x_s_and_the_file_has_the_same_keys(tmp_path, served
         ("2", "refused", 2),
         ("73", "none", 3),  # another process holds the session
         ("70", "broken", 1),
-        ("75", "handed_over", 1),
+        ("75", "handed_off", 75),  # handed over at this job's hand-off time: 2.0's own code
         ("76", "paused", 1),
         ("1", "none", 1),
         ("-15", "none", 1),

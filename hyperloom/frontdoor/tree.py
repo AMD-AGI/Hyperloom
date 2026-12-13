@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import shutil
 import subprocess
 from collections.abc import Mapping
 from pathlib import Path
@@ -28,6 +29,9 @@ IDENTITY = {
     "GIT_COMMITTER_NAME": "Hyperloom",
     "GIT_COMMITTER_EMAIL": "hyperloom@localhost",
 }
+#: In the repository made for a resume in a new container: the campaign's tree is still to be laid in. A start
+#: that finds it takes the repository for unfinished and makes it again.
+OWED = "hyperloom-tree-owed"
 
 
 def find(framework: str, framework_path: str | None) -> Path:
@@ -92,14 +96,17 @@ def is_repository(tree: Path) -> bool:
     return done.returncode == 0 and done.stdout.strip() == "true"
 
 
-def make_repository(tree: Path, environ: Mapping[str, str] | None = None) -> bool:
-    """Make ``tree`` a git repository with one commit of what it holds, when it is in none. Returns whether it did."""
+def make_repository(tree: Path, environ: Mapping[str, str] | None = None, *, owed: bool = False) -> bool:
+    """Make ``tree`` a git repository with one commit of what it holds, when it is in none. Returns whether it did.
+    ``owed`` marks it as one the campaign's tree is still to be laid into (``settle`` takes the mark off)."""
     environ = os.environ if environ is None else environ
     if is_repository(tree):
         return False
     done = _git(tree, "init", "-q")
     if done.returncode != 0:
         raise Refused(f"cannot make {tree} a git repository: {done.stderr.strip() or done.stdout.strip()}")
+    if owed:
+        (tree / ".git" / OWED).write_text("", encoding="utf-8")
     exclude = tree / ".git" / "info" / "exclude"
     exclude.parent.mkdir(parents=True, exist_ok=True)
     with exclude.open("a", encoding="utf-8") as handle:
@@ -112,14 +119,39 @@ def make_repository(tree: Path, environ: Mapping[str, str] | None = None) -> boo
     return True
 
 
+def unfinished(tree: Path) -> bool:
+    """Whether ``tree`` holds a repository the front door made and did not finish: one the campaign's tree is still
+    owed to, or one with no commit."""
+    return (tree / ".git").is_dir() and ((tree / ".git" / OWED).exists() or not head(tree))
+
+
+def settle(tree: Path) -> None:
+    """The campaign's tree is laid into ``tree``, or is the engine's to lay in: take the mark off."""
+    (tree / ".git" / OWED).unlink(missing_ok=True)
+
+
+def unmake(tree: Path) -> None:
+    """Take away the repository the front door made of ``tree``, so that the tree is as it was found: the files of the
+    tree are put back to the repository's first commit, which is the tree as it was found."""
+    first = _git(tree, "rev-list", "--max-parents=0", "HEAD").stdout.split()
+    if first:
+        _git(tree, "reset", "-q", "--hard", first[-1])
+        _git(tree, "clean", "-qfd")
+    shutil.rmtree(tree / ".git", ignore_errors=True)
+
+
 __all__ = [
     "EXCLUDES",
     "FIRST_COMMIT",
     "IDENTITY",
+    "OWED",
     "find",
     "head",
     "identity",
     "is_repository",
     "make_repository",
+    "settle",
+    "unfinished",
+    "unmake",
     "writable",
 ]

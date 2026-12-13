@@ -9,7 +9,8 @@ It is run as a child process, ``python -m arbor launch --config <file>``, with i
 of it is imported here. Its output goes to the terminal and to a log in the session.
 
 The exit code of ``hyperloom optimize`` keeps Hyperloom 1.x's meanings: 0 completed, 1 failed or aborted, 2 invalid
-arguments or a refused start, 3 another process holds the session.
+arguments or a refused start, 3 another process holds the session. One is 2.0's own: 75, the campaign was handed
+over at this job's hand-off time and the next job carries it on (``jobs``).
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ import os
 import signal
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -29,8 +30,11 @@ ENV_ROOT = "HYPERLOOM_ENGINE_ROOT"
 #: The engine's own exit codes that the front door tells apart.
 ENGINE_REFUSED = 2
 ENGINE_LEASE_HELD = 73
+ENGINE_HANDED_OVER = 75
 #: ``hyperloom optimize``'s exit codes.
 COMPLETED, FAILED, INVALID, HELD = 0, 1, 2, 3
+#: The campaign was handed over at this job's hand-off time: not ended, and the next job carries it on.
+HANDED_OVER = 75
 EXIT_FILE = "exit.json"
 #: Where a wheel built with the engine carries it, inside this package.
 CARRIED = "_engine"
@@ -82,9 +86,16 @@ def commit(engine_root: Path) -> str:
     return lines[1].strip() if done.returncode == 0 and len(lines) > 1 and lines[0] == "" else ""
 
 
-def command(config: Path, *, check: bool = False) -> list[str]:
-    """The engine's command on ``config``; ``check`` asks only whether it would start."""
-    return [sys.executable, "-m", "arbor", "launch", "--config", str(config), *(["--check"] if check else [])]
+def command(config: Path, *, check: bool = False, job: Sequence[str] = ()) -> list[str]:
+    """The engine's command on ``config``; ``check`` asks only whether it would start. ``job``: the flags of this
+    job's hand-off time, for a campaign that goes from job to job (``jobs.flags``)."""
+    return [sys.executable, "-m", "arbor", "launch", "--config", str(config), *job, *(["--check"] if check else [])]
+
+
+def restore_command(config: Path) -> list[str]:
+    """The engine's command that lays the latest checkpoint of ``config``'s session into its served tree, with the
+    dossier the checkpoint holds."""
+    return [sys.executable, "-m", "arbor", "restore", "--config", str(config), "--dossier", "checkpoint"]
 
 
 def environment(engine_root: Path, environ: Mapping[str, str], extra: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -146,6 +157,8 @@ def exit_code(engine_code: int, end: Mapping[str, Any] | None) -> int:
         return INVALID
     if engine_code == ENGINE_LEASE_HELD:
         return HELD
+    if engine_code == ENGINE_HANDED_OVER:
+        return HANDED_OVER
     return FAILED
 
 
