@@ -155,7 +155,7 @@ def run(argv: list[str], env: Mapping[str, str], log: Path, on_line: Callable[[b
                 if on_line is not None:
                     try:
                         on_line(chunk)
-                    except Exception:  # noqa: BLE001, S110 - a reader of the output never ends the engine's copy
+                    except Exception:  # noqa: BLE001 - a reader of the output never ends the engine's copy
                         pass
             while True:
                 try:
