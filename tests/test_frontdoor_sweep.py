@@ -470,17 +470,7 @@ def test_a_campaign_that_asks_for_it_is_swept_at_its_end_and_a_later_job_carries
     cache.mkdir(parents=True)
     (cache / "staging_manifest.json").write_text("{}")
     session_dir = tmp_path / "workspace" / "swept"
-    run_engine = optimize.engine.run
-
-    def run(command, env, log):  # the stand-in engine keeps nothing: what this campaign kept is written at its end
-        code = run_engine(command, env, log)
-        (session_dir / "engine" / "workspace_config.json").write_text(json.dumps({"workspace_config": {
-            "server_flags": "--base-flag 1 --max-num-seqs 128 --kv-cache-dtype fp8",
-            "server_env": {"BASE": "1", "A": "2", "NEW": "x", "ISL": "1024", "OSL": "1024", "NUM_GPUS": "1"},
-        }}))  # fmt: skip
-        return code
-
-    monkeypatch.setattr(optimize.engine, "run", run)
+    monkeypatch.setenv("STAND_IN_KEPT", "--kv-cache-dtype fp8")  # the campaign keeps a flag
     now, ahead = time.time, [0.0]
     monkeypatch.setattr(time, "time", lambda: now() + ahead[0])
     one_round = bench.run_round
@@ -500,6 +490,8 @@ def test_a_campaign_that_asks_for_it_is_swept_at_its_end_and_a_later_job_carries
     assert manifest["conc_sweep"] == {"asked": True, "concs": [4], "state": "handed over"}
     final = json.loads((session_dir / "reports" / "final.json").read_text())
     assert final["conc_sweep_summary"]["status"] == "cancelled" and final["conc_sweep_summary"]["summary"]["successful_pairs"] == 1
+    # the pair at the campaign's own concurrency is the campaign's gain, measured again: the kept launch doubles it
+    assert final["cumulative_gain_validated"] == 100.0
 
     ahead[0] = 0.0
     monkeypatch.delenv("HYPERLOOM_JOB_UNTIL")
@@ -513,7 +505,7 @@ def test_a_campaign_that_asks_for_it_is_swept_at_its_end_and_a_later_job_carries
         "summary": _summary(session_dir)["summary"],
     }  # fmt: skip
     assert final["conc_sweep_summary"]["summary"]["successful_pairs"] == 2
-    assert final["conc_sweep_curve_png"] == "reports/conc_sweep_curve.png"
+    assert final["conc_sweep_curve_png"] == "reports/conc_sweep_curve.png" and final["cumulative_gain_validated"] == 100.0
     report = (session_dir / "reports" / "final.md").read_text()
     assert "## Across concurrencies" in report
     breakdown = json.loads((session_dir / "session_breakdown.json").read_text())
