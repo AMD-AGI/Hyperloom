@@ -371,8 +371,11 @@ hyperloom optimize --resume-from "$SESSION_DIR"       # exit code 75: handed ove
 | `HYPERLOOM_JOB_UNTIL` | the same as a time: epoch seconds, or ISO 8601 with a timezone (one of the two) |
 | `HYPERLOOM_JOB_SUCCESSOR` | the command that submits the next job. It is run once, when three quarters of this job have passed, so the next job is queued and provisioned when this one ends |
 
-- **The campaign's time is its own.** `--max-hours` counts from the campaign's first start, through every job. A
-  job's hand-off time ends the job's part, never the campaign.
+- **The campaign's time is the time it runs.** `--max-hours` is summed over the campaign's jobs and resumes,
+  as in 1.x: the wait for the next job, or a day between a stop and a resume, is not spent. A job's hand-off
+  time ends the job's part, never the campaign.
+- **More time for a campaign that has spent its own:** `hyperloom optimize --resume-from <session>
+  --extend-hours H`. The manifest keeps each grant.
 - **The next job's tree.** In a new container the served tree is as installed. The command makes it a repository
   again and the campaign's tree is laid into it: by the engine at its start, from the checkpoint the last job
   handed over; or, when the last job ended another way or was killed, from the session's latest checkpoint, before

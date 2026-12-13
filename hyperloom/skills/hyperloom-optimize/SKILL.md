@@ -124,4 +124,5 @@ export HYPERLOOM_JOB_MINUTES=225    # minutes from now; leave a quarter of an ho
   line, with the same variable.
 - **Exit code 75 is no failure.** Submit the next job with the same lines. `HYPERLOOM_JOB_SUCCESSOR="<your
   scheduler's command>"` has the campaign submit it itself, before the job ends.
-- **`--max-hours` is the whole campaign's time,** counted from its first start through every job.
+- **`--max-hours` is the whole campaign's time,** summed over the time it runs in each job; the wait between
+  jobs does not count. `--extend-hours H` with `--resume-from` gives a campaign more.

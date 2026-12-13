@@ -200,6 +200,28 @@ def _of_the_host(session_dir: Path, document: dict, taken: Mapping[str, str], en
     session.write_manifest(session_dir, document)
 
 
+def _time_of_a_resume(session_dir: Path, document: dict, settings: flags.Settings) -> list[str]:
+    """The engine's flag for the campaign's time at a resume. The campaign's hours are the hours it runs: what the
+    wait for a job, or the time between a stop and this resume, took is not spent (``jobs.time_flags``).
+    ``--extend-hours`` adds to the campaign's hours, and the manifest keeps each grant."""
+    if settings.extend_hours:
+        document.setdefault("extended", []).append({"utc": session.utc_now(), "hours": settings.extend_hours})
+    granted = sum(float(grant.get("hours") or 0.0) for grant in document.get("extended") or [] if isinstance(grant, dict))
+    hours = float((document.get("campaign") or {}).get("max_hours") or flags.DEFAULT_MAX_HOURS) + granted
+    words, ran, left = jobs.time_flags(session_dir / session.ENGINE_DIR, hours * 3600.0)
+    if not words and granted:
+        # A campaign that never started has all its time: the grant is added to the config's own.
+        words = ["--minutes", f"{hours * 60.0:.2f}"]
+    if words:
+        more = f" ({granted:g} of them given since)" if granted else ""
+        _say(
+            f"the campaign has run {ran / 3600.0:.1f} of its {hours:g} hours{more}: {left / 3600.0:.1f} are left, "
+            "counted in the time it runs"
+            + ("" if left > 0 else "; --extend-hours H gives it more")
+        )
+    return words
+
+
 def _tree_of_a_resume(session_dir: Path, document: dict, environ: Mapping[str, str], lay_in: Callable[[], int]) -> None:
     """Hold a resumed session to the tree it is resumed on. A session may be resumed on another machine, or in another
     container of the same image, where the served tree is as installed: no repository, and none of the commits a
@@ -248,6 +270,7 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
     engine_root = engine.root(environ)
     _credentialed(environ)
     job = jobs.flags(environ)  # before a resume waits for the last job: the minutes of this job count from here
+    clock: list[str] = []
     if settings.resume_from:
         session_dir, document = session.resume(settings, argv)
         _under_the_serving_python(str(document.get("framework") or ""), environ)
@@ -268,6 +291,7 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
         _tree_of_a_resume(
             session_dir, document, environ, lambda: engine.run(engine.restore_command(config_path), env, log)
         )
+        clock = _time_of_a_resume(session_dir, document, settings)
         session.write_manifest(session_dir, document)
         if hostenv.unused(environ):
             _say(hostenv.unused(environ))
@@ -286,7 +310,7 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
         ),
         launch_info_file=settings.launch_info_file,
     )
-    command = engine.command(config_path, job=job)
+    command = engine.command(config_path, job=[*job, *clock])
     if settings.verbose:
         _say(f"engine: {' '.join(command)}")
     code = engine.run(command, env, log)

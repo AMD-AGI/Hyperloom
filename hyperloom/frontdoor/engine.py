@@ -88,7 +88,8 @@ def commit(engine_root: Path) -> str:
 
 def command(config: Path, *, check: bool = False, job: Sequence[str] = ()) -> list[str]:
     """The engine's command on ``config``; ``check`` asks only whether it would start. ``job``: the flags of this
-    job's hand-off time, for a campaign that goes from job to job (``jobs.flags``)."""
+    job's hand-off time, for a campaign that goes from job to job (``jobs.flags``), and of the campaign's time at a
+    resume (``jobs.time_flags``)."""
     return [sys.executable, "-m", "arbor", "launch", "--config", str(config), *job, *(["--check"] if check else [])]
 
 

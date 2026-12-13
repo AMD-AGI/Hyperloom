@@ -23,6 +23,11 @@ that waits, and the heartbeat a running command writes.
 
 ``lay_in`` is the same for a reader of a session (a reading, a sweep) that runs in another container than the
 campaign's: the campaign's tree, laid into the tree as installed, before the reader serves from it.
+
+**The campaign's time is the time it runs.** The engine counts a campaign's time from its first start, by the
+clock, so the wait for a next job, or a day between a stop and a resume, would be spent time. Hyperloom 1.x sums
+the time of each leg, and so does a resume here (``time_flags``): it reads how long the campaign has run from
+the engine's record of its launches, and gives the engine what is left, counted from now.
 """
 
 from __future__ import annotations
@@ -46,6 +51,8 @@ ENV_SUCCESSOR = "HYPERLOOM_JOB_SUCCESSOR"
 LAUNCHER, RECORD, HANDOVER = "launcher", "launcher.json", "handover.json"
 HEARTBEAT = "heartbeat.json"
 CHECKPOINTS, LATEST, LANDED = "checkpoints", "LATEST", "landed.patch"
+#: Where the engine keeps the time of the campaign's first start.
+CLOCK = "component.json"
 
 #: What the last job of a campaign did, as a resume finds it.
 HANDED_OVER = "handed over"  # a hand-over waits: the engine lays its checkpoint in at its start
@@ -185,6 +192,42 @@ def wait(
         sleep(POLL_S)
 
 
+def first_start(engine_session: Path) -> float | None:
+    """When the campaign first started, epoch seconds; ``None`` for one that never did."""
+    first = (_json(engine_session / CLOCK) or {}).get("first_start")
+    return float(first) if isinstance(first, (int, float)) and not isinstance(first, bool) else None
+
+
+def ran_s(engine_session: Path) -> float:
+    """For how many seconds the campaign has run: the engine's launches, each from its start to its end. A launch
+    with no end (it was killed, or it runs) counts to the last word of it in the session's heartbeat."""
+    launches = (_json(engine_session / LAUNCHER / RECORD) or {}).get("launches")
+    beat = (_json(engine_session / HEARTBEAT) or {}).get("epoch")
+    last = float(beat) if isinstance(beat, (int, float)) and not isinstance(beat, bool) else None
+    total = 0.0
+    for launch in launches if isinstance(launches, list) else []:
+        started = _epoch(launch.get("started")) if isinstance(launch, dict) else None
+        if started is None:
+            continue
+        ended = _epoch(launch.get("ended")) if launch.get("ended") else last
+        total += max(0.0, (ended if ended is not None else started) - started)
+    return total
+
+
+def time_flags(engine_session: Path, budget_s: float, now: float | None = None) -> tuple[list[str], float, float]:
+    """The engine's flag for the campaign's time at a resume, and with it how long the campaign has run and how
+    long it has left, in seconds. The engine counts its deadline from the campaign's first start: the flag gives
+    it the time from then to now, and what is left of ``budget_s`` after that. No flag for a campaign that never
+    started: its config's own time stands."""
+    first = first_start(engine_session)
+    ran = ran_s(engine_session)
+    left = max(0.0, budget_s - ran)
+    if first is None:
+        return [], ran, left
+    now = time.time() if now is None else now
+    return ["--minutes", f"{(max(0.0, now - first) + left) / 60.0:.2f}"], ran, left
+
+
 def kept(engine_session: Path) -> bool:
     """Whether the campaign left a tree to lay in: a checkpoint, or the patch of what it last kept."""
     return (engine_session / CHECKPOINTS / LATEST).exists() or (engine_session / LANDED).is_file()
@@ -295,12 +338,15 @@ __all__ = [
     "RUNNING",
     "THERE",
     "THE_ENGINE_S",
+    "first_start",
     "flags",
     "kept",
     "lay",
     "lay_in",
+    "ran_s",
     "silent_s",
     "state",
+    "time_flags",
     "wait",
     "waits",
 ]

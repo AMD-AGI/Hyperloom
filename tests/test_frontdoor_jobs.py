@@ -342,3 +342,63 @@ def test_a_reader_is_refused_while_the_campaign_runs_and_when_the_checkpoint_is_
     assert not (served / ".git").exists()
     with pytest.raises(Refused, match="holds no session of Hyperloom 2.0"):
         jobs.lay_in(tmp_path / "nowhere")
+
+
+# -- the campaign's time ------------------------------------------------------------------------------------------------
+
+
+def _launches(session_dir: Path, *spans, first: float) -> Path:
+    """The engine's record of launches that each ran from ``start`` to ``end`` (epoch seconds; ``None``: no end)."""
+    engine_session = session_dir / "engine"
+    (engine_session / "launcher").mkdir(parents=True, exist_ok=True)
+    launches = [{"n": n, "started": _stamp(start), "ended": _stamp(end) if end else None} for n, (start, end) in enumerate(spans, 1)]
+    (engine_session / "launcher" / "launcher.json").write_text(json.dumps({"launches": launches, "commands": []}))
+    (engine_session / "component.json").write_text(json.dumps({"first_start": first}))
+    return engine_session
+
+
+def test_a_campaign_s_time_is_the_time_it_ran_not_the_time_since_it_began(tmp_path):
+    now = 1_800_000_000.0
+    engine_session = _launches(tmp_path, (now - 90_000, now - 86_400), (now - 7_200, None), first=now - 90_000)
+    (engine_session / "heartbeat.json").write_text(json.dumps({"epoch": now - 5_400}))  # the killed launch's last word
+    assert jobs.first_start(engine_session) == now - 90_000
+    assert jobs.ran_s(engine_session) == 3_600 + 1_800  # an hour, then half an hour before it was killed
+    words, ran, left = jobs.time_flags(engine_session, 2 * 3600.0, now)
+    # Two hours of budget, an hour and a half run: half an hour is left, from now, by the engine's count from the start.
+    assert (ran, left) == (5_400.0, 1_800.0) and words == ["--minutes", f"{(90_000 + 1_800) / 60:.2f}"]
+    assert jobs.time_flags(engine_session, 3600.0, now)[2] == 0.0  # a budget that is spent has nothing left
+    assert jobs.time_flags(tmp_path / "nowhere", 3600.0, now) == ([], 0.0, 3600.0)  # never started: the config's own
+
+
+def test_a_resume_gives_the_engine_what_is_left_of_the_time_the_campaign_runs(tmp_path, served, environ, monkeypatch, capfd):
+    monkeypatch.setenv("STAND_IN_CODE", "1")
+    monkeypatch.setenv("STAND_IN_OUTCOME", "none")
+    assert optimize.main(_argv(served, "--max-hours", "2")) == 1
+    session_dir = session_of(tmp_path)
+    assert "--minutes" not in _seen(session_dir, "seen-1.json")["argv"]  # a new campaign runs on its config's time
+    now = time.time()
+    _launches(session_dir, (now - 86_400, now - 86_400 + 3_000), first=now - 86_400)  # 50 minutes, a day ago
+    monkeypatch.setenv("STAND_IN_CODE", "0")
+    monkeypatch.setenv("STAND_IN_OUTCOME", "finished")
+    capfd.readouterr()
+    assert optimize.main(["--resume-from", str(session_dir)]) == 0
+    given = _seen(session_dir, "seen-2.json")["argv"]
+    minutes = float(given[given.index("--minutes") + 1])
+    assert (86_400 + 4_200) / 60 - 0.2 <= minutes <= (86_400 + 4_200) / 60 + 0.2  # 70 minutes are left, from now
+    assert "the campaign has run 0.8 of its 2 hours: 1.2 are left, counted in the time it runs" in capfd.readouterr().out
+
+    # More time is a grant the manifest keeps, and a later resume counts it too.
+    assert optimize.main(["--resume-from", str(session_dir), "--extend-hours", "3"]) == 0
+    given = _seen(session_dir, "seen-3.json")["argv"]
+    assert abs(float(given[given.index("--minutes") + 1]) - (86_400 + 4_200 + 10_800) / 60) < 0.3
+    assert [grant["hours"] for grant in json.loads((session_dir / "manifest.json").read_text())["extended"]] == [3.0]
+    assert "of its 5 hours (3 of them given since)" in capfd.readouterr().out
+    assert optimize.main(["--resume-from", str(session_dir)]) == 0
+    given = _seen(session_dir, "seen-4.json")["argv"]
+    assert abs(float(given[given.index("--minutes") + 1]) - (86_400 + 4_200 + 10_800) / 60) < 0.3
+
+
+def test_more_hours_are_for_a_resume(tmp_path, served, environ, capfd):
+    assert optimize.main(_argv(served, "--extend-hours", "2")) == 2
+    assert "--extend-hours gives a resumed campaign more time: give it with --resume-from" in capfd.readouterr().err
+    assert not (tmp_path / "workspace").exists()

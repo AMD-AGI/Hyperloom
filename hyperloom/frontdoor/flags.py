@@ -112,7 +112,6 @@ REFUSED: tuple[tuple[str, tuple[tuple[str, int], ...]], ...] = (
         _LOOP,
         (
             ("--skip-variants", 1),
-            ("--extend-hours", 1),
             ("--closing-grace-sec", 1),
             ("--profile-osl", 1),
             ("--force-resume", 0),
@@ -187,6 +186,8 @@ class Settings:
     claude_model: str | None = None
     session_dir: str | None = None
     resume_from: str | None = None
+    #: Hours a resume adds to the campaign's time.
+    extend_hours: float | None = None
     launch_info_file: str | None = None
     benchmark_config: str | None = None
     verbose: int = 0
@@ -271,6 +272,7 @@ def build_parser() -> argparse.ArgumentParser:
     add("--claude-model", default=None, help="The agent's model")
     add("--session-dir", default=None, metavar="DIR", help="Use DIR as the session directory")
     add("--resume-from", default=None, metavar="DIR", help="Carry on the session in DIR")
+    add("--extend-hours", type=_positive_float, default=None, help="With --resume-from: give the campaign more hours")
     add("--launch-info-file", default=None, help="Also write the launch line's keys as JSON to this file")
     add("--benchmark-config", default=None, metavar="YAML", help="An AgentX workload, in place of the workload flags")
     add("--verbose", "-v", action="count", default=0, help="Say more")
@@ -327,6 +329,8 @@ def parse(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Sett
     environ = os.environ if environ is None else environ
     namespace = build_parser().parse_args(list(argv))
     lines = refusals(namespace, environ)
+    if namespace.extend_hours is not None and not namespace.resume_from:
+        lines.append("--extend-hours gives a resumed campaign more time: give it with --resume-from")
     if namespace.session_dir and namespace.resume_from:
         lines.append("--session-dir cannot be combined with --resume-from, which names the directory it resumes")
     framework = namespace.framework
@@ -353,6 +357,7 @@ def parse(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Sett
         claude_model=namespace.claude_model,
         session_dir=namespace.session_dir,
         resume_from=namespace.resume_from,
+        extend_hours=namespace.extend_hours,
         launch_info_file=namespace.launch_info_file,
         benchmark_config=namespace.benchmark_config,
         verbose=namespace.verbose,
