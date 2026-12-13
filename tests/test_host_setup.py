@@ -7,6 +7,7 @@ given, and the migration of a 1.x ``.env``. The installer itself is not run here
 
 from __future__ import annotations
 
+import os
 import stat
 import subprocess
 import sys
@@ -150,6 +151,8 @@ def test_migrate_env_takes_the_workspace_by_flag_and_refuses_a_file_that_is_not_
 def host(tmp_path, stand_in, monkeypatch):
     held = type("Host", (), {})()
     held.commands, held.codes = [], {}
+    # What the installer leaves in the host file when it installs: written by the stand-in for a run that acts.
+    held.left = {}
     held.workspace = tmp_path / "workspace"
     held.environ = {
         engine.ENV_ROOT: str(stand_in), "USER_DATA_PATH": str(held.workspace), "ANTHROPIC_API_KEY": "the-secret",
@@ -158,7 +161,11 @@ def host(tmp_path, stand_in, monkeypatch):
 
     def run_command(argv, env):
         held.commands.append((list(argv), dict(env)))
-        return next((code for word, code in held.codes.items() if word in argv), 0)
+        code = next((code for word, code in held.codes.items() if word in argv), 0)
+        installs = str(host_setup.INSTALLER) in argv and not {"--check-only", "--dry-run"} & set(argv)
+        if code == 0 and installs and held.left:
+            hostfile.write(hostfile.path(held.workspace), held.left)
+        return code
 
     monkeypatch.setattr(setup, "run_command", run_command)
     # The check that KernelForge starts is a command of its own, with its output kept: its exit code is `probe`.
@@ -215,3 +222,136 @@ def test_verify_hotfix_is_only_that_and_its_answer_is_the_command_s(host):
     host.codes = {"--verify-hotfix": 1}
     assert setup.run(["--verify-hotfix"], host.environ) == 1
     assert not host.workspace.exists()
+
+
+def test_the_host_phases_are_given_1x_s_flags_the_command_line_gave(host):
+    assert setup.run(["--apply-hotfix", "--frameworks", "sglang", "--require-frameworks", "--skip-base-check"], host.environ) == 0
+    ((argv, _),) = host.commands
+    assert argv[2:] == ["--install-framework", "none", "--frameworks", "sglang", "--require-frameworks", "--skip-base-check", "--yes"]
+
+
+# -- a framework install -----------------------------------------------------------------------------------------------
+
+
+def test_an_install_runs_the_installer_first_then_setup_s_own_steps_in_a_new_process(host, capsys):
+    host.left = {"FRAMEWORK": "sglang", "HYPERLOOM_FRAMEWORK_ENV": "shared", "SGLANG_USE_AITER": "1"}
+    assert setup.run(["--", "--install-framework", "sglang", "--deps-root", "/d", "--yes"], host.environ) == 0
+    (installer, env), (again, again_env) = host.commands
+    assert installer == ["bash", str(host_setup.INSTALLER), "--install-framework", "sglang", "--deps-root", "/d", "--yes"]
+    assert env["REPO_ROOT"] == str(hostfile.place(host.workspace)) and env[host_setup.ENV_HOST_ONLY] == "1"
+    assert env["PYTHON"] == sys.executable and env["INFERENCE_OPTIMIZER_FORCE_PYTHON"] == "1"
+    assert not {"ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "HF_TOKEN"} & set(env)
+    # Setup's own steps are a new process of this Python, which finds this tree and still has the credential to verify.
+    assert again == [sys.executable, "-m", "hyperloom", "setup"]
+    assert again_env["PYTHONPATH"].split(os.pathsep)[0] == str(ROOT) and again_env["ANTHROPIC_API_KEY"] == "the-secret"
+    assert host.probes == []  # none of them ran in this process
+    out = capsys.readouterr().out
+    assert "the framework: sglang, with Hyperloom 1.x's installer" in out
+    assert "setup carries on in a new process, which sees what was installed" in out
+    assert "(FRAMEWORK, HYPERLOOM_FRAMEWORK_ENV, SGLANG_USE_AITER)" in out and "run Hyperloom with its Python" not in out
+
+
+def test_after_an_install_into_an_environment_of_its_own_setup_carries_on_under_that_python(host, tmp_path, capsys):
+    venv = tmp_path / "vllm venv"
+    python = venv / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text("")
+    python.chmod(0o755)
+    host.left = {
+        "FRAMEWORK": "vllm", "HYPERLOOM_FRAMEWORK_ENV": "isolated", "VLLM_VENV_ROOT": str(venv), "VLLM_PYTHON": str(python),
+    }  # fmt: skip
+    words = ["--install-framework", "vllm", "--vllm-venv-root", str(venv), "--framework-env", "isolated",
+             "--user-data-path", str(host.workspace), "--frameworks", "vllm", "--require-frameworks"]  # fmt: skip
+    assert setup.run(words, host.environ) == 0
+    installer, again = (argv for argv, _ in host.commands)
+    assert installer[2:] == ["--install-framework", "vllm", "--framework-env", "isolated", "--vllm-venv-root", str(venv),
+                             "--frameworks", "vllm", "--require-frameworks", "--yes"]  # fmt: skip
+    assert again == [str(python), "-m", "hyperloom", "setup", "--user-data-path", str(host.workspace),
+                     "--frameworks", "vllm", "--require-frameworks"]  # fmt: skip
+    assert hostfile.serving_python(host.workspace) == str(python)
+    out = capsys.readouterr().out
+    assert f"the serving Python is {python}: setup carries on under it" in out
+    assert "run Hyperloom with its Python" in out and f"'{python}' -m hyperloom" in out
+
+
+def test_the_host_file_names_another_serving_python_only_for_an_isolated_vllm_that_can_be_run(tmp_path):
+    python = tmp_path / "python"
+    file = hostfile.path(tmp_path)
+    isolated = {"FRAMEWORK": "vllm", "HYPERLOOM_FRAMEWORK_ENV": "isolated", "VLLM_PYTHON": str(python)}
+    assert hostfile.serving_python(tmp_path) == ""  # no file
+    hostfile.write(file, isolated)
+    assert hostfile.serving_python(tmp_path) == ""  # the Python it names is not there
+    python.write_text("")
+    assert hostfile.serving_python(tmp_path) == ""  # nor can it be run
+    python.chmod(0o755)
+    assert hostfile.serving_python(tmp_path) == str(python)
+    for change in ({"FRAMEWORK": "sglang"}, {"HYPERLOOM_FRAMEWORK_ENV": "shared"}):
+        hostfile.write(file, {**isolated, **change})
+        assert hostfile.serving_python(tmp_path) == ""  # a name an earlier install left is not followed
+
+
+def test_setup_under_a_python_without_the_framework_names_the_one_an_install_put_it_under(host, tmp_path, monkeypatch, capsys):
+    python = tmp_path / "venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text("")
+    python.chmod(0o755)
+    hostfile.write(
+        hostfile.path(host.workspace), {"FRAMEWORK": "vllm", "HYPERLOOM_FRAMEWORK_ENV": "isolated", "VLLM_PYTHON": str(python)}
+    )
+    monkeypatch.setattr(check, "_has", lambda module: module not in {"vllm", "sglang"})
+    assert setup.run(["--check-only"], host.environ) == 1
+    out = capsys.readouterr().out
+    assert f"NOT READY: {sys.executable} imports none of vllm, sglang; setup installed the framework" in out
+    assert f"run setup with {python}" in out
+
+
+def test_an_install_that_fails_ends_not_ready_and_the_new_process_s_answer_is_the_command_s(host, capsys):
+    host.codes = {"--install-framework": 1}
+    assert setup.run(["--install-framework", "vllm"], host.environ) == 1
+    assert len(host.commands) == 1  # setup's own steps did not run
+    out = capsys.readouterr().out
+    assert "NOT READY: the installer did not finish for vllm" in out
+    assert "--vllm-venv-root PATH" in out and "VLLM_ROOT=PATH" in out
+    host.codes, host.commands = {"hyperloom": 1}, []
+    assert setup.run(["--install-framework", "sglang"], host.environ) == 1
+    assert [argv[1] for argv, _ in host.commands] == [str(host_setup.INSTALLER), "-m"]
+    host.codes, host.commands = {}, []
+    hostfile.write(hostfile.path(host.workspace), {"FRAMEWORK": "sglang"})
+    with hostfile.path(host.workspace).open("a") as file:
+        file.write("ANTHROPIC_API_KEY=planted\n")
+    assert setup.run(["--install-framework", "sglang"], host.environ) == 1
+    assert len(host.commands) == 1 and "names a credential (ANTHROPIC_API_KEY)" in capsys.readouterr().out
+
+
+def test_an_install_in_check_only_and_dry_run_changes_nothing_and_needs_no_new_process(host, monkeypatch, capsys):
+    host.left = {"FRAMEWORK": "sglang"}
+    monkeypatch.setattr(check, "_has", lambda module: module not in {"vllm", "sglang"})
+    assert setup.run(["--install-framework", "sglang", "--check-only"], host.environ) == 1
+    assert f"NOT READY: {sys.executable} imports none of vllm, sglang" in capsys.readouterr().out
+    assert setup.run(["--install-framework", "sglang", "--dry-run", "--apply-hotfix"], host.environ) == 0
+    out = capsys.readouterr().out
+    assert "would verify the serving framework once it is installed" in out
+    assert "--apply-hotfix: an install runs the installer's hotfix phase itself" in out
+    assert [argv[1:5] for argv, _ in host.commands] == [
+        [str(host_setup.INSTALLER), "--check-only", "--install-framework", "sglang"],
+        [str(host_setup.INSTALLER), "--dry-run", "--install-framework", "sglang"],
+    ]
+    assert not host.workspace.exists()
+
+
+def test_what_an_install_cannot_be_given_is_refused_before_anything_is_run(host, capsys):
+    cases = (
+        (["--install-framework", "atom"], "--install-framework atom is refused: 2.0 serves vllm and sglang"),
+        (["--install-framework", "tgi"], "--install-framework tgi is refused: it is one of none, vllm, sglang"),
+        (["--vllm-venv-root", "/v"], "--vllm-venv-root is refused: it places a framework install, and none is asked"),
+        (["--install-framework", "vllm", "--framework-env", "venv"], "--framework-env venv is refused: it is one of shared, isolated"),
+        (["--install-framework", "sglang", "--framework-env", "isolated"], "--framework-env isolated is refused with sglang"),
+        (["--install-framework", "sglang", "--vllm-venv-root", "/v"], "--vllm-venv-root is refused with sglang"),
+        (["--install-framework", "vllm", "--verify-hotfix"], "--verify-hotfix is refused with another of setup's actions"),
+        (["--apply-hotfix", "--migrate-env", "/f"], "--migrate-env is refused with another of setup's actions"),
+        (["--verify-hotfix", "--migrate-env", "/f"], "--migrate-env is refused with another of setup's actions"),
+    )
+    for words, said in cases:
+        assert setup.run(words, host.environ) == 2, words
+        assert said in capsys.readouterr().err, words
+    assert host.commands == [] and not host.workspace.exists()

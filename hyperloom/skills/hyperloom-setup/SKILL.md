@@ -6,15 +6,16 @@ description: Makes a host ready for Hyperloom 2.0 after `pip install --target .`
 # Set up Hyperloom 2.0
 
 `hyperloom setup` makes one host ready to run `hyperloom optimize`. It installs the few packages a campaign's Python
-lacks, stages the benchmark tools once, and verifies the rest. It installs no serving framework and keeps no
-credential.
+lacks, stages the benchmark tools once, and verifies the rest. It installs a serving framework only when asked, on
+a host that has none, and keeps no credential.
 
 ## Rules
 
 - **Never ask for a credential in the chat, and never write one to a file.** The user exports it in their own
   shell. You only check that it is set, by name.
 - **Run setup with the Python that serves the model:** the one that imports `vllm` or `sglang`. In a container
-  that is the image's Python. A different Python gives a campaign that cannot serve.
+  that is the image's Python. A different Python gives a campaign that cannot serve. On a host that has no
+  framework yet, see "A host with no serving framework" below.
 - **Change nothing outside the workspace** unless the user asked. `--check-only` and `--dry-run` change nothing
   at all; start with one of them.
 
@@ -65,7 +66,8 @@ credential.
 
    | The line says | What to do |
    | --- | --- |
-   | imports none of vllm, sglang | run setup with the serving Python (step 2) |
+   | imports none of vllm, sglang | run setup with the serving Python (step 2); when the host has no framework at all, install one (below) |
+   | the installer did not finish | its own lines above say why: a missing compiler or ROCm header, a Python version its wheel does not have, a directory this account cannot write. Show them to the user |
    | lacks a package, or pip could not install it | show the user pip's output; a host with no network needs the packages installed another way |
    | the engine is not found | the wheel was built without the engine: ask the user where the engine's checkout is, and `export HYPERLOOM_ENGINE_ROOT=<it>` |
    | KernelForge does not start | run the command the line names and show the user its error; a campaign still runs without it unless it asks for KernelForge |
@@ -78,9 +80,51 @@ credential.
 7. **Hand over.** When the host is ready, use the `hyperloom-optimize` skill to check the host for a model and
    start a campaign.
 
+## A host with no serving framework
+
+Only on a host that has ROCm and a torch built for ROCm, and where neither `vllm` nor `sglang` imports. A container
+image that ships a framework needs none of this.
+
+1. **Ask the user which framework:** `sglang` or `vllm`. Hyperloom 2.0 serves these two; `atom` is refused.
+2. **Use the Python that has the ROCm torch** as `$PYTHON`:
+
+   ```bash
+   "$PYTHON" -c 'import torch; print(torch.__version__, torch.version.hip)'    # the second value must not be None
+   ```
+
+3. **Say where vLLM goes, when the account cannot write `/opt`.** vLLM is installed into an environment of its own
+   under `/opt/hyperloom` unless told otherwise:
+
+   ```bash
+   export VLLM_ROOT=/path/you/own/vllm              # only used by a build from source
+   VENV=/path/you/own/vllm-venv
+   ```
+
+4. **Look first.** A dry run says the route the installer would take and changes nothing:
+
+   ```bash
+   "$PYTHON" -m hyperloom setup --install-framework vllm --vllm-venv-root "$VENV" --dry-run
+   ```
+
+5. **Install.** It needs the network, git and, for a build from source, a compiler; a build takes a long time. Ask
+   the user before starting it.
+
+   ```bash
+   "$PYTHON" -m hyperloom setup --install-framework sglang
+   "$PYTHON" -m hyperloom setup --install-framework vllm --vllm-venv-root "$VENV"
+   ```
+
+   On a host with ROCm 7.2 the install also applies the ROCm profiler hotfix, which writes ROCm's library
+   directory: say so to the user first.
+
+6. **Use the Python setup names.** After a vLLM install into its own environment, setup's last line gives the
+   command to run Hyperloom with. From then on that environment's Python is `$PYTHON` for `hyperloom check` and
+   `hyperloom optimize`.
+
 ## What differs from Hyperloom 1.x
 
-- Setup installs no framework and writes no `.env`. Flags that ask for a framework install are refused by name.
+- Setup writes no `.env` and asks nothing. It installs SGLang or vLLM when `--install-framework` asks, as 1.x's
+  did; `--install-framework atom` is refused by name.
 - 2.0 reads no `.env`. In a workspace that has one from 1.x, run `"$PYTHON" -m hyperloom setup --migrate-env .env`
   once: it moves the installer's settings to a file under the workspace, and prints the line that loads the
   credentials from the old file into the shell. Run that line yourself only if the user agrees; never print what

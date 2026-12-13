@@ -13,6 +13,7 @@ import types
 import pytest
 
 from hyperloom.frontdoor import bench, check, engine
+from hyperloom.host_setup import hostfile
 from hyperloom_common import kfd
 
 
@@ -180,6 +181,29 @@ def test_every_check_runs_so_one_run_says_all_that_is_not_ready(ready, monkeypat
     for part in ("gpu0=BUSY", "framework_missing", "engine_missing", "credentials_missing", "tool_cache_missing"):
         assert part in out.out, part
     assert "model_path_missing" in out.err
+
+
+def test_check_judges_what_a_campaign_would_run_with_and_names_the_python_an_install_used(ready, tmp_path, monkeypatch, capsys):
+    model, environ = ready
+    python = tmp_path / "venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text("")
+    python.chmod(0o755)
+    hostfile.write(
+        hostfile.path(tmp_path / "workspace"),
+        {"FRAMEWORK": "vllm", "HYPERLOOM_FRAMEWORK_ENV": "isolated", "VLLM_PYTHON": str(python)},
+    )
+    # The framework setup installed is the one looked for, as a campaign would serve it; the environment wins.
+    assert check.run_checks([str(model)], environ) == 0
+    assert "framework_ok=vllm" in capsys.readouterr().out.splitlines()
+    assert check.run_checks([str(model)], {**environ, "FRAMEWORK": "sglang"}) == 0
+    assert "framework_ok=sglang" in capsys.readouterr().out.splitlines()
+    # Under a Python that lacks it, the one the install put it under is named.
+    monkeypatch.setattr(check, "_has", lambda module: module != "vllm")
+    assert check.run_checks([str(model)], environ) == 2
+    out = capsys.readouterr().out.splitlines()
+    assert "framework_missing=vllm" in out
+    assert f"framework_python={python} (setup installed the framework there: run Hyperloom with it)" in out
 
 
 def test_the_command_leaves_through_exit_with_the_checks_status(ready, monkeypatch):

@@ -5,7 +5,7 @@
 
 It is run once, with the Python that will run the campaign: the one that imports the serving framework. In order:
 
-1. the serving framework: one that 2.0 serves must import (it is never installed here);
+1. the serving framework: one that 2.0 serves must import (it is installed only when ``--install-framework`` asks);
 2. the packages the engine and the bench import, installed into this Python when missing;
 3. the engine and git;
 4. the workspace, ``$USER_DATA_PATH``;
@@ -15,16 +15,21 @@ It is run once, with the Python that will run the campaign: the one that imports
 ``--check-only`` looks and changes nothing; ``--dry-run`` says what would be done. Exit code 0 when the host is
 ready, 1 when a step failed or something is still missing.
 
-Three flags do one more thing each, with Hyperloom 1.x's own installer, carried in ``hyperloom.host_setup``:
+Four flags do one more thing each, with Hyperloom 1.x's own installer, carried in ``hyperloom.host_setup``:
 
+- ``--install-framework sglang|vllm`` installs the framework first, on a host that has ROCm and a ROCm torch and no
+  framework: the installer's base preflight, its framework install, and the profiler hotfix where its own rule
+  applies it. Setup's own steps then run in a new process of the serving Python, which is the isolated
+  environment's after a vLLM install into one. ``--framework-env``, ``--vllm-venv-root`` and ``--deps-root`` place
+  the install, as in 1.x.
 - ``--apply-hotfix`` runs its host phases: the base preflight, then the ROCm profiler hotfix where it applies (a
   torch built for ROCm 7.2). It needs an account that may write ROCm's library directory.
 - ``--verify-hotfix`` only checks that the hotfix is in place, and exits with that answer.
 - ``--migrate-env FILE`` moves a 1.x workspace's ``.env`` over: the installer's settings go to the host file under
   the workspace, and the credentials stay where they are.
 
-1.x's setup also installed a framework and wrote credentials to ``.env``. 2.0's keeps no credential, and refuses
-the flags that ask for a framework install by name.
+1.x's setup also wrote credentials to ``.env``. 2.0's keeps no credential. It installs SGLang and vLLM, the
+frameworks 2.0 serves, and refuses any other by name.
 """
 
 from __future__ import annotations
@@ -60,12 +65,13 @@ STAGE_PACKAGES = ("PyYAML>=6.0", "packaging")
 ENV_STAGE_PYTHON = "HYPERLOOM_STAGE_PYTHON"
 STAGE_VENV = "stage-venv"
 STAGE_TRIES = 3
-#: 1.x's installer flags that ask for what 2.0's setup does not do.
-_REFUSED = {
-    "--framework-env": "2.0 installs no framework: serve from a Python that already has one",
-    "--vllm-venv-root": "2.0 installs no framework: serve from a Python that already has one",
-    "--deps-root": "2.0 clones no dependency: the bench's tools go under the workspace",
-}
+#: The frameworks ``--install-framework`` installs: the ones 2.0 serves.
+INSTALLABLE = check.FRAMEWORKS
+FRAMEWORK_ENVS = ("shared", "isolated")
+#: The installer's flags that place a framework install. Each is forwarded with one, and refused without.
+_PLACING = ("--framework-env", "--vllm-venv-root", "--deps-root")
+#: The flags that are a command of their own: each does only its one thing.
+_ALONE = ("--migrate-env", "--verify-hotfix")
 
 
 @dataclass
@@ -109,12 +115,23 @@ def run_command(argv: Sequence[str], env: Mapping[str, str]) -> int:
 # -- the steps ---------------------------------------------------------------------------------------------------------
 
 
-def _framework(setup: Setup) -> None:
+def _framework(setup: Setup, listed: Sequence[str] = (), require: bool = False, elsewhere: str = "") -> None:
+    """A framework 2.0 serves must import: one of ``listed`` (``--frameworks``), else the one ``$FRAMEWORK`` names,
+    else any. With ``require`` (``--require-frameworks``) every one looked for must. ``elsewhere`` is the Python the
+    host file says an install put the framework under, when there is one."""
     named = setup.environ.get(check.ENV_FRAMEWORK, "").strip().lower()
-    wanted = (named,) if named else check.FRAMEWORKS
+    wanted = tuple(listed) or ((named,) if named else check.FRAMEWORKS)
     found = [name for name in wanted if name in check.FRAMEWORKS and check._has(name)]
-    if found:
+    lacking = [name for name in wanted if name not in found]
+    if found and require and lacking:
+        setup.missing(f"{sys.executable} does not import {', '.join(lacking)}, and --require-frameworks asks for each")
+    elif found:
         setup.say(f"the serving framework: {', '.join(found)}, in {sys.executable}")
+    elif elsewhere and os.path.abspath(elsewhere) != os.path.abspath(sys.executable):
+        setup.missing(
+            f"{sys.executable} imports none of {', '.join(wanted)}; setup installed the framework into an environment "
+            f"of its own: run setup with {elsewhere}"
+        )
     else:
         setup.missing(
             f"{sys.executable} imports none of {', '.join(wanted)}: run setup with the Python that serves the model"
@@ -302,18 +319,112 @@ def _installer(setup: Setup, workspace: Path, *argv: str) -> int:
     return setup.run(["bash", str(host_setup.INSTALLER), *mode, *argv], env=installer_env(setup, workspace), always=True)
 
 
-def _hotfix(setup: Setup, workspace: Path) -> None:
-    """The installer's host phases: its base preflight, and the ROCm profiler hotfix where its own rule applies it."""
-    if _installer(setup, workspace, "--install-framework", "none", "--yes") != 0:
-        setup.missing("the installer's host phases did not pass; its lines above say why")
-        return
+def frameworks_named(args: argparse.Namespace) -> list[str]:
+    """The names ``--frameworks`` lists, lower case, in order."""
+    return [name.strip().lower() for name in (args.frameworks or "").split(",") if name.strip()]
+
+
+def installer_words(args: argparse.Namespace, install: str) -> list[str]:
+    """The installer's own flags for this run: the framework to install, and each of 1.x's flags the command line
+    gave. It asks nothing (``--yes``): setup has no terminal of its own to answer on."""
+    words = ["--install-framework", install]
+    for flag in _PLACING:
+        value = getattr(args, flag[2:].replace("-", "_"))
+        if value is not None:
+            words += [flag, value]
+    if args.frameworks is not None:
+        words += ["--frameworks", ",".join(frameworks_named(args))]
+    if args.require_frameworks:
+        words.append("--require-frameworks")
+    if args.skip_base_check:
+        words.append("--skip-base-check")
+    return [*words, "--yes"]
+
+
+def _host_file(setup: Setup, workspace: Path) -> bool:
+    """Say what the installer left in the host file. ``False``, and not ready, when the file names a credential: the
+    switch keeps the installer from writing one, and a file that holds one all the same is said."""
     kept = hostfile.credentials_in(hostfile.path(workspace))
-    if kept:  # the switch keeps the installer from writing one; a file that holds one all the same is said
+    if kept:
         setup.missing(f"{hostfile.path(workspace)} names a credential ({', '.join(kept)}): remove it from that file")
-        return
+        return False
     found = hostfile.read(hostfile.path(workspace))
     if found:
         setup.say(f"the host file: {hostfile.path(workspace)} ({', '.join(sorted(found))})")
+    return True
+
+
+def _hotfix(setup: Setup, workspace: Path, words: Sequence[str]) -> None:
+    """The installer's host phases: its base preflight, and the ROCm profiler hotfix where its own rule applies it."""
+    if _installer(setup, workspace, *words) != 0:
+        setup.missing("the installer's host phases did not pass; its lines above say why")
+        return
+    _host_file(setup, workspace)
+
+
+def tree() -> str:
+    """The directory this package is imported from: what another Python needs on its module path to run it."""
+    import hyperloom
+
+    return str(Path(hyperloom.__file__).resolve().parents[1])
+
+
+def own_words(args: argparse.Namespace) -> list[str]:
+    """The command line of setup's own steps, for the process that carries on after an install: this run's mode,
+    workspace and frameworks, and nothing that would run the installer again."""
+    words = [flag for flag, given in (("--check-only", args.check_only), ("--dry-run", args.dry_run)) if given]
+    if args.user_data_path:
+        words += ["--user-data-path", args.user_data_path]
+    if args.frameworks is not None:
+        words += ["--frameworks", ",".join(frameworks_named(args))]
+    if args.require_frameworks:
+        words.append("--require-frameworks")
+    return words
+
+
+def _carry_on(setup: Setup, python: str, words: Sequence[str]) -> int:
+    """Run setup's own steps in a new process of ``python``, and return its exit code. A process that was running
+    while a framework was installed does not see it; and after an install into an environment of its own, the
+    Python that serves is that environment's."""
+    env = dict(setup.environ)
+    env["PYTHONPATH"] = os.pathsep.join(part for part in (tree(), env.get("PYTHONPATH", "")) if part)
+    return setup.run([python, "-m", "hyperloom", "setup", *words], env=env, always=True)
+
+
+def _with_install(setup: Setup, args: argparse.Namespace, install: str) -> int:
+    """``--install-framework sglang|vllm``: the installer first, then setup's own steps under the Python that serves.
+    Returns the command's exit code."""
+    workspace = _workspace(setup, args.user_data_path)
+    if not setup.ok:  # the installer's root is under the workspace
+        setup.say("this host is not ready: the lines marked NOT READY say what is left")
+        return FAILED
+    if args.apply_hotfix:
+        setup.say("--apply-hotfix: an install runs the installer's hotfix phase itself")
+    setup.say(f"the framework: {install}, with Hyperloom 1.x's installer, before setup's own steps")
+    if _installer(setup, workspace, *installer_words(args, install)) != 0 or not _host_file(setup, workspace):
+        if setup.ok:
+            setup.missing(f"the installer did not finish for {install}; its lines above say why")
+        if install == "vllm":
+            setup.say(
+                "vLLM goes to /opt/hyperloom unless told otherwise: an account that cannot write there names other "
+                "places with --vllm-venv-root PATH and, for a source build, VLLM_ROOT=PATH"
+            )
+        setup.say("this host is not ready: the lines marked NOT READY say what is left")
+        return FAILED
+    isolated = hostfile.serving_python(workspace)
+    serving = isolated or sys.executable
+    if not setup.acts and not isolated:
+        # Nothing was installed, so this process sees all there is to see.
+        return _own_steps(setup, args, workspace=workspace, installs_later=setup.dry_run)
+    if isolated:
+        setup.say(f"the serving Python is {serving}: setup carries on under it")
+    else:
+        setup.say("setup carries on in a new process, which sees what was installed")
+    code = _carry_on(setup, serving, own_words(args))
+    if code == READY and isolated and os.path.abspath(isolated) != os.path.abspath(sys.executable):
+        prefix = f"PYTHONPATH={shlex.quote(tree())} {shlex.quote(serving)} -m hyperloom"
+        setup.say(f"the framework is in an environment of its own: run Hyperloom with its Python, as `{prefix} ...`")
+    return code
 
 
 def migrate(source: str, workspace: Path | None, environ: Mapping[str, str]) -> int:
@@ -357,28 +468,82 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--dry-run", action="store_true", help="Say what would be done; change nothing")
     parser.add_argument("--user-data-path", default=None, metavar="PATH", help="The workspace, in place of $USER_DATA_PATH")
     parser.add_argument("--yes", "-y", action="store_true", help="Taken: 2.0's setup asks nothing")
-    parser.add_argument("--install-framework", default="none", metavar="FW", help="Only `none`: 2.0 installs no framework")
-    parser.add_argument("--frameworks", default=None, help=argparse.SUPPRESS)
-    parser.add_argument("--require-frameworks", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--skip-base-check", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--install-framework", default="none", metavar="FW", help="Install a framework first, with 1.x's installer: sglang or vllm (default: none)")
+    parser.add_argument("--framework-env", default=None, metavar="MODE", help="With an install: shared or isolated (vLLM goes to an isolated environment unless told)")
+    parser.add_argument("--vllm-venv-root", default=None, metavar="PATH", help="With an install of vLLM: its isolated environment (default: /opt/hyperloom/vllm-venv)")
+    parser.add_argument("--deps-root", default=None, metavar="PATH", help="With an install: where the dependency checkouts go (default: under the workspace)")
+    parser.add_argument("--frameworks", default=None, metavar="LIST", help="The frameworks to look for, comma separated (default: $FRAMEWORK, else vllm and sglang)")
+    parser.add_argument("--require-frameworks", action="store_true", help="Every framework looked for must import, not one of them")
+    parser.add_argument("--skip-base-check", action="store_true", help="With the installer: leave its base preflight out")
     parser.add_argument("--apply-hotfix", action="store_true", help="Also run 1.x's host phases: the base preflight and the ROCm profiler hotfix (ROCm 7.2)")
     parser.add_argument("--verify-hotfix", action="store_true", help="Only check that the ROCm profiler hotfix is in place")
     parser.add_argument("--migrate-env", default=None, metavar="FILE", help="Only bring a Hyperloom 1.x .env over to the workspace")
-    for flag in _REFUSED:
-        parser.add_argument(flag, nargs="?", const=True, default=None, help=argparse.SUPPRESS)
     return parser
 
 
 def refusals(args: argparse.Namespace) -> list[str]:
-    lines = [
-        f"{flag} is refused: {why}" for flag, why in _REFUSED.items() if getattr(args, flag[2:].replace("-", "_")) is not None
-    ]
-    if str(args.install_framework).lower() != "none":
-        lines.append(
-            f"--install-framework {args.install_framework} is refused: 2.0 installs no framework; "
-            "serve from a Python that already has one"
-        )
+    """What this command line asks that setup will not do, one line each. Nothing is made before they are said."""
+    lines: list[str] = []
+    served = " and ".join(check.FRAMEWORKS)
+    install = str(args.install_framework).strip().lower()
+    if install == "atom":
+        lines.append(f"--install-framework atom is refused: 2.0 serves {served}, and installs no other framework")
+    elif install not in ("none", *INSTALLABLE):
+        lines.append(f"--install-framework {args.install_framework} is refused: it is one of none, {', '.join(INSTALLABLE)}")
+    installs = install in INSTALLABLE
+    for flag in _PLACING:
+        if getattr(args, flag[2:].replace("-", "_")) is not None and not installs:
+            lines.append(f"{flag} is refused: it places a framework install, and none is asked (--install-framework)")
+    if args.framework_env is not None and args.framework_env not in FRAMEWORK_ENVS:
+        lines.append(f"--framework-env {args.framework_env} is refused: it is one of {', '.join(FRAMEWORK_ENVS)}")
+    if install == "sglang" and args.framework_env == "isolated":
+        lines.append("--framework-env isolated is refused with sglang: the installer has an environment of its own for vLLM only")
+    if install == "sglang" and args.vllm_venv_root is not None:
+        lines.append("--vllm-venv-root is refused with sglang: it is where vLLM's own environment goes")
+    if args.frameworks is not None and not frameworks_named(args):
+        lines.append("--frameworks is refused: it names no framework")
+    for name in frameworks_named(args):
+        if name not in check.FRAMEWORKS:
+            lines.append(f"--frameworks {name} is refused: 2.0 serves {served}")
+    alone = [flag for flag in _ALONE if getattr(args, flag[2:].replace("-", "_"))]
+    if alone and (installs or args.apply_hotfix or len(alone) > 1):
+        lines.append(f"{alone[0]} is refused with another of setup's actions: it does only its own")
     return lines
+
+
+def _own_steps(
+    setup: Setup, args: argparse.Namespace, *, workspace: Path | None = None, installs_later: bool = False
+) -> int:
+    """Setup's own steps, in order, and the command's exit code. ``installs_later`` is a dry run of an install: the
+    framework is not there to verify yet."""
+    if installs_later:
+        setup.say("would verify the serving framework once it is installed")
+    else:
+        given = Path(args.user_data_path).expanduser() if args.user_data_path else session.workspace_root(setup.environ)
+        _framework(setup, frameworks_named(args), args.require_frameworks, hostfile.serving_python(given))
+    _packages(setup)
+    _kernel_forge(setup)
+    _engine_and_git(setup)
+    asked_install = workspace is not None
+    if workspace is None:
+        workspace = _workspace(setup, args.user_data_path)
+    _tools(setup, workspace)
+    if args.apply_hotfix and not asked_install:
+        _hotfix(setup, workspace, installer_words(args, "none"))
+    elif args.skip_base_check and not asked_install:
+        setup.say("--skip-base-check: no base check runs without --install-framework or --apply-hotfix, so none is skipped")
+    _credentials(setup)
+    if not setup.ok:
+        setup.say("this host is not ready: the lines marked NOT READY say what is left")
+        return FAILED
+    if setup.dry_run:
+        setup.say("done (dry run: nothing was changed)")
+        return READY
+    setup.say("this host is ready" + (" (check only: nothing was changed)" if setup.check_only else ""))
+    if args.user_data_path and setup.environ.get(session.ENV_WORKSPACE, "").strip() != args.user_data_path:
+        setup.say(f"before a run: export {session.ENV_WORKSPACE}={shlex.quote(str(workspace))}")
+    setup.say("next: hyperloom check <model directory>, then hyperloom optimize --model <model directory> ...")
+    return READY
 
 
 def run(argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = None) -> int:
@@ -400,30 +565,14 @@ def run(argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = N
         return READY if setup.run(
             ["bash", str(host_setup.INSTALLER), "--verify-hotfix"], env=installer_env(setup, given), always=True
         ) == 0 else FAILED
-    _framework(setup)
-    _packages(setup)
-    _kernel_forge(setup)
-    _engine_and_git(setup)
-    workspace = _workspace(setup, args.user_data_path)
-    _tools(setup, workspace)
-    if args.apply_hotfix:
-        _hotfix(setup, workspace)
-    _credentials(setup)
-    if not setup.ok:
-        setup.say("this host is not ready: the lines marked NOT READY say what is left")
-        return FAILED
-    if setup.dry_run:
-        setup.say("done (dry run: nothing was changed)")
-        return READY
-    setup.say("this host is ready" + (" (check only: nothing was changed)" if setup.check_only else ""))
-    if args.user_data_path and setup.environ.get(session.ENV_WORKSPACE, "").strip() != args.user_data_path:
-        setup.say(f"before a run: export {session.ENV_WORKSPACE}={shlex.quote(str(workspace))}")
-    setup.say("next: hyperloom check <model directory>, then hyperloom optimize --model <model directory> ...")
-    return READY
+    install = str(args.install_framework).strip().lower()
+    if install != "none":
+        return _with_install(setup, args, install)
+    return _own_steps(setup, args)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     return run(argv)
 
 
-__all__ = ["FAILED", "PACKAGES", "READY", "Setup", "main", "run", "stage_python"]
+__all__ = ["FAILED", "INSTALLABLE", "PACKAGES", "READY", "Setup", "main", "run", "stage_python"]

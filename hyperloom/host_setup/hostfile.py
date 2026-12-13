@@ -5,7 +5,8 @@
 
 The carried installer keeps its memory as ``NAME=value`` lines in ``$REPO_ROOT/.env``. For 2.0 its ``REPO_ROOT`` is a
 directory of setup's own under the workspace, ``<workspace>/runtime/host-setup/``, so the file is
-``<workspace>/runtime/host-setup/.env``: in the workspace, read by setup alone, and never a place for a credential.
+``<workspace>/runtime/host-setup/.env``: in the workspace, written by setup alone, and never a place for a
+credential. A run takes a few of its settings as defaults of its environment (``hyperloom.frontdoor.hostenv``).
 
 ``migrate`` brings a Hyperloom 1.x workspace's ``.env`` over: the installer's own settings move into the host file,
 and everything else is named and left where it is. A credential's value is never read into a variable that is
@@ -104,6 +105,17 @@ def read(file: Path, only: tuple[str, ...] | None = None) -> dict[str, str]:
     return settings
 
 
+def serving_python(workspace: Path) -> str:
+    """The Python the host file says serves the model when it is not the one setup was run with: the isolated
+    environment's, after a vLLM install into one. "" when the file names none that can be run, which means the
+    Python that ran setup."""
+    found = read(path(workspace), only=("FRAMEWORK", "HYPERLOOM_FRAMEWORK_ENV", "VLLM_PYTHON"))
+    python = found.get("VLLM_PYTHON", "")
+    if found.get("FRAMEWORK") != "vllm" or found.get("HYPERLOOM_FRAMEWORK_ENV") != "isolated":
+        return ""
+    return python if python and os.path.isfile(python) and os.access(python, os.X_OK) else ""
+
+
 def credentials_in(file: Path) -> list[str]:
     """The credential names a file assigns. The host file must hold none."""
     return [name for name in names(file) if is_credential(name)]
@@ -175,6 +187,7 @@ __all__ = [
     "path",
     "place",
     "read",
+    "serving_python",
     "survey",
     "write",
 ]

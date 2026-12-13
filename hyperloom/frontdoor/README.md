@@ -38,7 +38,7 @@ Both run with the Python that serves the model: the one that imports vLLM or SGL
 
 | Step | What it does |
 | --- | --- |
-| The framework | verifies that one 2.0 serves imports. It is never installed here |
+| The framework | verifies that one 2.0 serves imports. It is installed only when `--install-framework` asks (below) |
 | The packages | installs what this Python lacks of PyYAML, `packaging`, `claude-agent-sdk`, `lm_eval`, and what KernelForge imports (`click`, `pydantic`), with pip |
 | KernelForge | verifies that its command starts under this Python (below) |
 | The engine and git | verifies both are found |
@@ -50,22 +50,62 @@ Both run with the Python that serves the model: the one that imports vLLM or SGL
   run. Exit code 0 when the host is ready, 1 when something is left: each such line starts `NOT READY:`.
 - **Why a Python of their own for the tools:** staging installs the suite's pinned packages into the Python that
   runs it, which would replace versions the serving image ships.
-- **What 1.x's setup did and 2.0's does not:** install a framework, and write credentials to `.env`.
-  `--install-framework` with anything but `none`, `--framework-env`, `--vllm-venv-root` and `--deps-root` are
-  refused by name. 2.0 reads no `.env`: export what a run needs in the shell.
+- **Which frameworks it looks for:** the ones `--frameworks vllm,sglang` lists, else the one `$FRAMEWORK` names,
+  else either. One of them importing is enough, unless `--require-frameworks` asks for each. A name 2.0 does not
+  serve is refused.
+- **What 1.x's setup did and 2.0's does not:** write credentials to `.env`. 2.0 reads no `.env`: export what a
+  run needs in the shell.
 
-Three flags do one more thing each, with 1.x's own installer, carried as it is in
+Four flags do one more thing each, with 1.x's own installer, carried as it is in
 [`hyperloom/host_setup/`](../host_setup/) (`assets/install_baremetal.sh`, with its tests):
 
 | Flag | What it does |
 | --- | --- |
+| `--install-framework sglang\|vllm` | before setup's own steps, installs the framework on a host that has ROCm and a ROCm torch and no framework (below) |
 | `--apply-hotfix` | after setup's own steps, runs the installer's host phases: its base preflight, then the ROCm profiler hotfix where its own rule applies it (a torch built for ROCm 7.2). The hotfix writes ROCm's library directory, so the account must be allowed to |
 | `--verify-hotfix` | only checks that the hotfix is in place; the command's exit code is that answer |
 | `--migrate-env FILE` | only brings a 1.x workspace's `.env` over (below) |
 
+**Installing a framework on a bare host.** Run setup with the host's Python that has the ROCm torch:
+
+```bash
+python3 -m hyperloom setup --install-framework sglang
+python3 -m hyperloom setup --install-framework vllm --vllm-venv-root /data/vllm-venv
+```
+
+| Step | What happens |
+| --- | --- |
+| 1 | the installer's base preflight: ROCm, the GPU, a torch built for ROCm, its libraries and toolchain |
+| 2 | the framework install, by the route the installer picks for the host's ROCm and Python: a wheel where one is published, else a build from source at a pinned commit, with AITER matched to the installed torch |
+| 3 | the ROCm profiler hotfix, where the installer's own rule applies it (a torch built for ROCm 7.2), and the base preflight again |
+| 4 | setup's own steps, in a new process of the Python that serves: a process that was running during the install does not see it |
+
+- **SGLang** goes into the Python setup was run with. **vLLM** goes into an environment of its own unless
+  `--framework-env shared` says otherwise, since its wheel pins a torch. After such an install the Python that
+  serves is that environment's: setup carries on under it, and its last line gives the command to run Hyperloom
+  with, `PYTHONPATH=<this tree> <the environment's Python> -m hyperloom ...`.
+- **Where things go:** `--vllm-venv-root PATH` is vLLM's environment (default `/opt/hyperloom/vllm-venv`), and
+  `VLLM_ROOT` the checkout of a source build (default `/opt/hyperloom/vllm`): an account that cannot write `/opt`
+  names both. `--deps-root PATH` is where the other checkouts go (default
+  `<workspace>/runtime/host-setup/.cache`).
+- **The installer's own settings** are read from the environment as in 1.x: `VLLM_VERSION`, `VLLM_ROCM_VARIANT`,
+  `VLLM_INSTALL_METHOD`, `VLLM_SOURCE_REF`, `SGLANG_REF`, `SGLANG_ROCM_EXTRA`, `AITER_REF` and the rest its
+  `--help` lists.
+- **`--skip-base-check`** leaves the installer's base preflight out, as in 1.x. Without `--install-framework` or
+  `--apply-hotfix` no base check runs, and setup says so.
+- **Refused by name, before anything is made:** `--install-framework atom` (2.0 serves vLLM and SGLang);
+  `--framework-env`, `--vllm-venv-root` and `--deps-root` without an install to place; an isolated environment
+  for SGLang; `--verify-hotfix` or `--migrate-env` together with another of setup's actions.
+- **`--check-only` and `--dry-run`** run the installer in the same mode: it says what it would install and
+  changes nothing.
+- **Not yet run on a host:** the install is held by tests on stand-ins, with the installer's own script.
+
 - **The host file.** The installer remembers what it found and chose (the framework, the Python, ROCm's path) in
-  `<workspace>/runtime/host-setup/.env`. It is setup's own: nothing else reads it, and it never holds a credential.
-  In 1.x that memory was the workspace's `.env`, beside the credentials.
+  `<workspace>/runtime/host-setup/.env`. Only setup writes it, a run takes a few of its settings as defaults
+  ("What a run takes from setup", below), and it never holds a credential. In 1.x that memory was the workspace's
+  `.env`, beside the credentials.
+- **Under a Python that lacks the framework,** `hyperloom setup` and `hyperloom check` name the one an install put
+  it under (`framework_python=...` in check's answer), when the host file says there is one.
 - **The installer is given no credential.** It runs with `HYPERLOOM_SETUP_HOST_ONLY=1`, which leaves its
   credentials phase out, and its environment has no variable that names one. A host file found to name one makes
   setup say so and end not ready.

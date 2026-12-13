@@ -180,12 +180,36 @@ def test_a_workspace_given_by_flag_is_made_and_the_export_is_said(host, tmp_path
 
 def test_1x_s_words_after_the_separator_are_taken_and_what_2_0_does_not_do_is_refused(host, capsys):
     assert setup.run(["--check-only", "--", "--install-framework", "none", "--yes"], {**host.environ, bench.ENV_BENCH: "engine"}) == 0
-    assert setup.run(["--", "--install-framework", "vllm", "--framework-env", "isolated", "--deps-root", "/d"], host.environ) == 2
+    assert setup.run(["--", "--install-framework", "atom", "--framework-env", "isolated", "--deps-root", "/d"], host.environ) == 2
     err = capsys.readouterr().err.splitlines()
     assert [line.split(" is refused")[0] for line in err] == [
-        "hyperloom setup: --framework-env", "hyperloom setup: --deps-root", "hyperloom setup: --install-framework vllm",
+        "hyperloom setup: --install-framework atom", "hyperloom setup: --framework-env", "hyperloom setup: --deps-root",
     ]  # fmt: skip
-    assert host.commands == []
+    assert host.commands == [] and not host.workspace.exists()
     with pytest.raises(SystemExit) as exit_:
         setup.run(["--no-such-flag"], host.environ)
     assert exit_.value.code == 2
+
+
+def test_the_frameworks_looked_for_are_the_ones_listed_and_each_of_them_when_required(host, capsys):
+    environ = {**host.environ, bench.ENV_BENCH: "engine"}
+    host.lacking = {"sglang"}
+    assert setup.run(["--check-only", "--frameworks", "vllm, SGLang"], environ) == 0  # one of them serves
+    assert f"the serving framework: vllm, in {sys.executable}" in _lines(capsys)
+    assert setup.run(["--check-only", "--frameworks", "vllm,sglang", "--require-frameworks"], environ) == 1
+    assert "does not import sglang, and --require-frameworks asks for each" in _lines(capsys)
+    assert setup.run(["--check-only", "--frameworks", "sglang"], {**environ, "FRAMEWORK": "vllm"}) == 1  # the list wins
+    assert "imports none of sglang" in _lines(capsys)
+    for words, said in (
+        (["--frameworks", "vllm,atom"], "--frameworks atom is refused: 2.0 serves vllm and sglang"),
+        (["--frameworks", " , "], "--frameworks is refused: it names no framework"),
+    ):
+        assert setup.run(words, environ) == 2
+        assert said in capsys.readouterr().err
+    assert host.commands == []
+
+
+def test_skipping_a_base_check_that_does_not_run_is_said(host, capsys):
+    assert setup.run(["--check-only", "--skip-base-check"], {**host.environ, bench.ENV_BENCH: "engine"}) == 0
+    assert "--skip-base-check: no base check runs without --install-framework or --apply-hotfix" in _lines(capsys)
+    assert host.commands == []

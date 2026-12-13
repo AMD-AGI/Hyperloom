@@ -9,7 +9,8 @@ looked at, exit code 0 when all of it is ready and 2 when something is not. It c
 1.x's four checks are here as they were: the model's directory, torch's view of the GPUs, that no GPU is held, and
 that no optimizer or serving process is left from a run before. 2.0 adds what its own ``hyperloom optimize`` would
 refuse a run for, so the refusal is met here first: a served framework, the engine and what its Python needs, git,
-an LLM credential, and the bench's staged tools.
+an LLM credential, and the bench's staged tools. It judges what a campaign would run with: the environment, over
+the settings a run takes from what setup found on this host (``hyperloom.frontdoor.hostenv``).
 """
 
 from __future__ import annotations
@@ -22,7 +23,8 @@ import shutil
 import sys
 from collections.abc import Mapping
 
-from hyperloom.frontdoor import Refused, bench, engine, forge, session
+from hyperloom.frontdoor import Refused, bench, engine, forge, hostenv, session
+from hyperloom.host_setup import hostfile
 
 READY, NOT_READY = 0, 2
 
@@ -173,6 +175,10 @@ def _framework(environ: Mapping[str, str]) -> bool:
     found = [name for name in wanted if _has(name)]
     if not found:
         _say("framework_missing", ",".join(wanted))
+        # Setup may have installed the framework into an environment of its own: the Python to run with is that one.
+        elsewhere = hostfile.serving_python(session.workspace_root(environ))
+        if elsewhere and os.path.abspath(elsewhere) != os.path.abspath(sys.executable):
+            _say("framework_python", f"{elsewhere} (setup installed the framework there: run Hyperloom with it)")
         return False
     _say("framework_ok", ",".join(found))
     return True
@@ -250,7 +256,8 @@ def run_checks(argv: list[str] | None = None, environ: Mapping[str, str] | None 
     parser = argparse.ArgumentParser(prog="hyperloom check", description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("model_path", help="The model's directory")
     args = parser.parse_args(argv)
-    environ = os.environ if environ is None else environ
+    # What a campaign would run with: the environment, over what setup found on this host.
+    environ, _ = hostenv.under(os.environ if environ is None else environ)
     # Every check runs, so one run of the command says all that is not ready.
     results = [
         _model(pathlib.Path(args.model_path)),
