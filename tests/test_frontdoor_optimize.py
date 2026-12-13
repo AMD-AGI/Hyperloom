@@ -333,6 +333,7 @@ def test_the_config_for_a_campaign(tmp_path, suite):
         "correctness_script": str(tmp_path / "e" / "packs" / "serving" / "validator" / "correctness.sh"),
         "time_budget_minutes": 90,
         "review_gate": False,
+        "kb": False,
         "port": 8123,
         "target": 500.0,
         "agent_model": "the-model",
@@ -432,3 +433,18 @@ def test_the_run_says_when_it_sets_the_check_to_one_prompt_a_request(tmp_path, s
     assert "the accuracy check sends one a request (GSM8K_BATCH=1)" in capfd.readouterr().out
     seen = json.loads((_session(tmp_path) / "engine" / "seen-1.json").read_text())["config"]
     assert seen["server_env"]["GSM8K_BATCH"] == "1" and seen["server_env"]["VLLM_USE_RUST_FRONTEND"] == "1"
+
+
+def test_a_campaign_shares_nothing_unless_its_environment_names_a_knowledge_base(tmp_path, served, environ, monkeypatch, capfd):
+    """Whatever the engine's own default is, the config says it: off, or on for a run that names where to share."""
+    assert optimize.main(_argv(served)) == 0
+    seen = json.loads((_session(tmp_path) / "engine" / "seen-1.json").read_text())["config"]
+    assert seen["kb"] is False and "shared with" not in capfd.readouterr().out
+    assert config.shares({}) is False and config.shares({"HYPERLOOM_GLOBAL_KB_URL": " "}) is False
+
+    monkeypatch.setenv("HYPERLOOM_GLOBAL_KB_URL", "https://kb.example/")
+    other = tmp_path / "workspace" / "shared"
+    assert optimize.main(_argv(served, "--session-dir", str(other))) == 0
+    assert json.loads((other / "engine" / "seen-1.json").read_text())["config"]["kb"] is True
+    out = capfd.readouterr().out
+    assert "$HYPERLOOM_GLOBAL_KB_URL is set: this campaign's records are shared" in out and "kb.example" not in out

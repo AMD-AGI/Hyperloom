@@ -237,6 +237,12 @@ benchmark:
 
 `agentx.py` has the rules.
 
+## What a campaign shares
+
+Nothing, unless its user asks. The engine can send a campaign's records to a knowledge base at its end; the front
+door writes that off in the engine's config (`"kb": false`) whatever the engine's own default is. A run whose
+environment names a knowledge base (`HYPERLOOM_GLOBAL_KB_URL`) shares with it, and says so at its start.
+
 ## The session directory
 
 `$USER_DATA_PATH/<model>/<UTC>-<8 characters>/`, or `--session-dir`.

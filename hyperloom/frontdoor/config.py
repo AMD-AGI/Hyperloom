@@ -54,6 +54,17 @@ def one_prompt_a_request(launch_env: Mapping[str, str]) -> bool:
     return str(launch_env.get(RUST_FRONTEND, "")).strip().lower() in _ON and CHECK_BATCH not in launch_env
 
 
+#: The engine's key for sharing a campaign's records at its end, and the variable that names where to.
+SHARE = "kb"
+ENV_SHARE_URL = "HYPERLOOM_GLOBAL_KB_URL"
+
+
+def shares(environ: Mapping[str, str]) -> bool:
+    """Whether this campaign's records are shared at its end: only when the environment names the knowledge base to
+    share with. The engine's own default is not relied on."""
+    return bool(environ.get(ENV_SHARE_URL, "").strip())
+
+
 def build(
     campaign: Campaign,
     launch: Launch,
@@ -104,6 +115,8 @@ def build(
         "correctness_script": str(validator / "correctness.sh"),
         "time_budget_minutes": _minutes(campaign.max_hours),
         "review_gate": False,
+        # A campaign's records are shared with a knowledge base only when its user asks, by naming one.
+        SHARE: shares(environ),
     }
     if of_agentx:
         # A replay has no sequence shape, and is graded as 1.x grades it. The serving pack's own correctness check is

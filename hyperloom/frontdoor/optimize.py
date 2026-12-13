@@ -106,6 +106,8 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
             f"the launch serves through vLLM's Rust frontend ({config.RUST_FRONTEND}), which refuses a request with "
             f"several prompts: the accuracy check sends one a request ({config.CHECK_BATCH}=1)"
         )
+    if config.shares(environ):
+        _say(f"${config.ENV_SHARE_URL} is set: this campaign's records are shared with that knowledge base at its end")
     if campaign.kernel_forge:
         _say(
             f"${forge.ENV_ORDER} asks for KernelForge: the campaign works a planned kernel rewrite in turns, and may "
