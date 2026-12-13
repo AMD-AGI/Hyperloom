@@ -527,10 +527,14 @@ def test_a_finished_campaign_is_swept_when_it_is_asked_to_and_its_reports_say_so
         "summary": {"metric": "output_throughput", "successful_pairs": 1, "best_conc": 64, "best_speedup": 1.25},
     }  # fmt: skip
     assert "conc_sweep_curve_png" not in final  # no curve was drawn
+    # The sweep's pair at the campaign's own concurrency is the gain measured again.
+    assert final["cumulative_gain_validated"] == 25.0
     breakdown = json.loads((session_dir / "session_breakdown.json").read_text())
     assert breakdown["conc_sweep_summary"] == json.loads((session_dir / "reports" / "conc_sweep_summary.json").read_text())
+    assert breakdown["outcome"]["validation"]["validated_total_gain_pct"] == 25.0
     report = (session_dir / "reports" / "final.md").read_text()
     assert "## Across concurrencies" in report and "| 64 | 1,000.0 | 1,250.0 | +25.0% |" in report
+    assert "Measured again as a pair, the launch the campaign began with and then the one it kept: +25.0%." in report
     manifest = json.loads((session_dir / "manifest.json").read_text())
     assert manifest["conc_sweep"] == {"asked": True, "concs": [16, 128], "state": "ended"}
 

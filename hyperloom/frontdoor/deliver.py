@@ -422,8 +422,9 @@ def _outcome(records: Records) -> dict[str, Any]:
         "validation": {
             "graded_on": records.graded_on,
             "chain_total_gain_pct": gain,
-            # No separate run measures the whole stack again: the figure is the last kept change's own reading.
-            "validated_total_gain_pct": None,
+            # The whole stack measured again, when the session's sweep made the pair at the campaign's concurrency;
+            # else none: the chain's figure is the last kept change's own reading.
+            "validated_total_gain_pct": validated_gain_pct(records),
             "adoption_count": len(kept),
             "measurement_basis": "the last kept change's bench against the root baseline, one replay each",
             "notes": [],
@@ -547,6 +548,23 @@ def sweep_summary(session_dir: Path) -> dict[str, Any]:
     return _read(session_dir / SWEEP_SUMMARY)
 
 
+def validated_gain_pct(records: "Records") -> float | None:
+    """The campaign's gain as a pair of readings measured it again, in percent: the launch it began with on the
+    tree it began on against the launch it kept on the tree it kept, one after the other, at the campaign's own
+    concurrency. The session's concurrency sweep makes that pair; ``None`` for a session never swept, one whose
+    pair did not both measure, or a sweep on another figure than the campaign is graded on."""
+    held = sweep_summary(records.session_dir)
+    summary = held.get("summary") if isinstance(held.get("summary"), dict) else {}
+    if not held or str(summary.get("metric") or "output_throughput") != records.graded_on:
+        return None
+    conc = _number(records.campaign.get("conc"))
+    for row in held.get("comparison") or []:
+        if isinstance(row, dict) and _number(row.get("conc")) == conc:
+            delta = _number(row.get("delta_pct"))
+            return None if delta is None else round(delta, 3)
+    return None
+
+
 def _sweep_pointers(session_dir: Path) -> dict[str, Any]:
     """What ``final.json`` says of the session's concurrency sweep, under 1.x's keys: where its summary is, how it
     ended and its figures in short, and where its curve is when one was drawn. Nothing for a session never swept."""
@@ -624,8 +642,8 @@ def final_json(records: Records, document: Mapping[str, Any]) -> dict[str, Any]:
             else {}
         ),
         **_sweep_pointers(records.session_dir),
-        # No separate validation run measured the whole stack again.
-        "cumulative_gain_validated": None,
+        # The whole stack measured again by the sweep's pair at the campaign's concurrency, when there is one.
+        "cumulative_gain_validated": validated_gain_pct(records),
         "optimization_stack_len": len(records.keeps()),
         "iterations": int(_number(records.exit.get("iteration") or records.session.get("iteration")) or 0),
         "max_minutes": document["metadata"]["session"]["max_minutes"],
@@ -705,6 +723,13 @@ def final_md(records: Records, document: Mapping[str, Any]) -> str:
         lines.append("Nothing: the launch is the one the campaign started from.")
     for row in kept:
         lines.append(f"- Iteration {row.get('iteration')}: {str(row.get('change') or '').strip()}")
+    again = validated_gain_pct(records)
+    if again is not None:
+        # The headline is the last kept change's own reading against a first measurement; this is the pair.
+        lines[4:4] = [
+            f"Measured again as a pair, the launch the campaign began with and then the one it kept: {again:+.1f}%.",
+            "",
+        ]
     lines += _across(records.session_dir)
     lines += _considered(records.directions())
     lines += [

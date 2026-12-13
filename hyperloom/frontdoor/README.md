@@ -589,6 +589,10 @@ python -m hyperloom.frontdoor.sweep <session> --conc-sweep-concs 4,16,32
   asks for it too), sweeps a campaign that has finished, apart from its hours. 1.x swept by default; 2.0 does
   when it is asked to, and `--no-enable-conc-sweep` says no. A campaign that did not finish is not swept, and
   a sweep that fails takes nothing from one that did: the command's exit code is the campaign's.
+- **The gain, measured again:** the sweep's pair at the campaign's own concurrency is the whole stack measured
+  again, the launch the campaign began with and then the one it kept. The reports give it as the validated
+  gain (`cumulative_gain_validated` in `final.json`, `validated_total_gain_pct` in the breakdown, a line in
+  `final.md`); without a sweep there is none, and the gain is the last kept change's own reading.
 - **In the reports:** `reports/final.json` points at the summary and the curve (`conc_sweep_summary`,
   `conc_sweep_curve_png`), `session_breakdown.json` holds the summary as it is, and `reports/final.md` has a
   table, a row a concurrency.
