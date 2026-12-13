@@ -29,9 +29,9 @@ reuse=${CHECKS_REUSE:-reuse}
 ruff=${CHECKS_RUFF:-ruff}
 gitleaks=${CHECKS_GITLEAKS:-gitleaks}
 
-# The files as they are committed: no carriage return in a source file, the scripts a host runs are executable,
-# and every file has its copyright and licence. It reads the checkout as it is, so it runs before anything is
-# installed into the tree.
+# The files as they are committed: no carriage return in a source file, the scripts that are run by their path
+# are executable (those a host runs, and a release leg's runner), and every file has its copyright and licence. It
+# reads the checkout as it is, so it runs before anything is installed into the tree.
 check_tree() {
   local found bad=0 f
   found=$(grep -rlI $'\r' --include='*.py' --include='*.sh' --include='*.md' --include='*.toml' --include='*.yml' \
@@ -42,7 +42,7 @@ check_tree() {
     bad=1
   fi
   for f in inference_suite/install.sh inference_suite/load/scripts/xdit.sh \
-           hyperloom/host_setup/assets/install_baremetal.sh; do
+           hyperloom/host_setup/assets/install_baremetal.sh .github/pre-release/run-leg.sh; do
     if [ ! -x "$f" ]; then
       echo "$f is not executable: git update-index --chmod=+x $f"
       bad=1
@@ -85,10 +85,11 @@ check_imports() {
   "$py" -c "from importlinter.cli import lint_imports_command; lint_imports_command()" --no-cache
 }
 
-# The tree's own tests, the carried installer's, and the contract tests of the carried packages.
+# The tree's own tests, the carried installer's, the contract tests of the carried suite, and every test of the
+# carried knowledge base: its three commands are part of what a user installs, and its tests need no network.
 check_tests() {
   "$py" -B -m pytest tests hyperloom/host_setup inference_suite/tests/test_import_contracts.py \
-    inference_suite/tests/test_staging.py hyperloom_kb/tests/test_local_service.py \
+    inference_suite/tests/test_staging.py hyperloom_kb/tests \
     -n "${CHECKS_WORKERS:-4}" -q -p no:cacheprovider
 }
 
