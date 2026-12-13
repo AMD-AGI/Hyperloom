@@ -485,7 +485,7 @@ python -m hyperloom.frontdoor.sweep <session> --conc-sweep-concs 4,16,32
   `conc_sweep_raw.csv`, with Hyperloom 1.x's keys (schema 2.1). A point's `output_throughput` is the whole
   server's.
 - **Skipped, with a reason,** when the campaign kept no change, when there is no concurrency to sweep, for an
-  AgentX session (a reading does not take one yet), and when the campaign kept a source change and its tree is
+  AgentX session (a sweep does not take one yet), and when the campaign kept a source change and its tree is
   not here. In another container of the same image the sweep has the campaign's tree laid in first, as a
   resume there does; the kept tree is not here when that is refused, and `skip_detail` says why.
 - **Refused** while the session's campaign still runs.

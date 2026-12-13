@@ -13,8 +13,8 @@ the tree it kept. Each point is a reading (``reading.py``): one round of the ben
   booted once. With ``held=False`` every point boots a server of its own, and a concurrency's two arms are read
   one after the other, so a sweep that stops leaves pairs.
 - **A sweep that has nothing to compare is skipped,** with a reason: the campaign kept no change
-  (``no_optimization``), there is no concurrency to sweep (``no_sweep_points``), the session's workload is one a
-  reading does not take yet (``agentx_reading_missing``), or the campaign kept a source change and its tree is
+  (``no_optimization``), there is no concurrency to sweep (``no_sweep_points``), the session is an AgentX one,
+  which a sweep does not take yet (``agentx_reading_missing``), or the campaign kept a source change and its tree is
   not here (``kept_tree_not_here``). In another container than the campaign's the served tree is as installed,
   and the sweep has the campaign's tree laid in first (``jobs.lay_in``); the kept tree is not here when that is
   refused, and the summary's ``skip_detail`` says why.
@@ -382,7 +382,7 @@ def _swept(
     one_server: bool = False,
 ) -> Sweep:
     reports = session_dir / REPORTS
-    if held is None:  # a workload a reading does not take yet
+    if held is None:  # an AgentX session: a reading takes one, a sweep does not yet
         header = {"schema_version": SCHEMA, "producer": "hyperloom-frontdoor",
                   "session_id": manifest.get("session_id") or session_dir.name, "benchmark_mode": "agentx"}  # fmt: skip
         return _skipped(session_dir, header, "agentx_reading_missing", None)
