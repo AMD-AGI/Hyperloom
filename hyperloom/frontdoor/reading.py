@@ -188,8 +188,8 @@ def layers(
     no launch for each concurrency is not moved."""
     base, started, kept = records["base_launch"], records["engine_config"], records["kept"]
     framework = str(started.get("framework") or base.get("framework") or "")
-    base_words, _ = launches._record_words(base, framework)  # noqa: SLF001 - the same reading of a base launch
-    base_env = launches._record_env(base, environ)  # noqa: SLF001
+    base_words, _ = launches.record_words(base, framework)
+    base_env = launches.record_env(base, environ)
     start_words = launches.split_words(str(started.get("server_flags") or ""))
     start_env = _launch_env(started.get("server_env"))
     user = {"args": delta(base_words, start_words), "env": env_delta(base_env, start_env)}
@@ -207,8 +207,8 @@ def layers(
         return user, candidate
     # The source's launch at this concurrency, read as the base's own is (under the base's golden layer).
     seeded = {**base, "args": at.get("args") or [], "env": at.get("env") or {}}
-    at_words, _ = launches._record_words(seeded, framework)  # noqa: SLF001
-    at_env = launches._record_env(seeded, environ)  # noqa: SLF001
+    at_words, _ = launches.record_words(seeded, framework)
+    at_env = launches.record_env(seeded, environ)
     start_at, start_env_at = _over(at_words, user["args"]), _env_over(at_env, user["env"])
     read_at, read_env_at = _over(start_at, candidate["args"]), _env_over(start_env_at, candidate["env"])
     return (
