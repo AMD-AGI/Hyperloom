@@ -159,10 +159,14 @@ def _stale() -> bool:
 
 
 def _has(module: str) -> bool:
+    """Whether this Python imports ``module`` as a package of its own. A directory that only bears the name is not
+    one: Python takes it as a namespace with nothing in it, and the current directory is on the module path of
+    ``python -m hyperloom``, so a checkout of a framework there would otherwise pass for the framework."""
     try:
-        return importlib.util.find_spec(module) is not None
+        spec = importlib.util.find_spec(module)
     except (ImportError, ValueError):
         return False
+    return spec is not None and spec.origin is not None
 
 
 def _framework(environ: Mapping[str, str]) -> bool:

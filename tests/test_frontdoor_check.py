@@ -183,6 +183,22 @@ def test_every_check_runs_so_one_run_says_all_that_is_not_ready(ready, monkeypat
     assert "model_path_missing" in out.err
 
 
+def test_a_directory_that_only_bears_a_framework_s_name_is_not_the_framework(tmp_path, monkeypatch):
+    """A checkout in the directory the command is run from is on the module path, and Python takes it as a
+    namespace: seen on a host whose framework was in another Python's environment."""
+    import importlib.util
+
+    (tmp_path / "a_made_up_framework").mkdir()
+    monkeypatch.syspath_prepend(str(tmp_path))
+    importlib.invalidate_caches()
+    assert importlib.util.find_spec("a_made_up_framework") is not None  # Python finds a namespace of that name
+    assert not check._has("a_made_up_framework")
+    (tmp_path / "a_made_up_framework" / "__init__.py").write_text("")
+    importlib.invalidate_caches()
+    assert check._has("a_made_up_framework")
+    assert check._has("json") and not check._has("no_such_module_anywhere")
+
+
 def test_check_says_why_a_credential_is_missing_a_backend_a_campaign_refuses_and_what_is_not_used(ready, capsys):
     model, environ = ready
     bare = {name: value for name, value in environ.items() if name != "ANTHROPIC_API_KEY"}
