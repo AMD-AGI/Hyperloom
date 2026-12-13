@@ -335,6 +335,24 @@ Nothing, unless its user asks. The engine can send a campaign's records to a kno
 door writes that off in the engine's config (`"kb": false`) whatever the engine's own default is. A run whose
 environment names a knowledge base (`HYPERLOOM_GLOBAL_KB_URL`) shares with it, and says so at its start.
 
+## The knowledge base
+
+The package `hyperloom_kb` is carried from Hyperloom 1.x with its three commands: `hyperloom-kb-serve` serves one
+knowledge base over HTTP on this host, `hyperloom-kb` is its client, and `hyperloom-kb-collect` reads one JSON
+document through a mapping and publishes an Experience for each unit the mapping finds. They need PyYAML, which
+the `runner` and `forge` extras bring.
+
+- **A 2.0 campaign reads no knowledge base,** at its start or after. 1.x's flags for its recipe KB are taken and
+  noted (`--degraded-kb`, `--no-warm-replay`, `--no-recipe-sediment`); `--warm-replay-min-confidence` and
+  `--recipe-sediment` are refused.
+- **What shares a 2.0 campaign is the engine,** at the campaign's end, and only when asked (above). It is not
+  `hyperloom-kb-collect`.
+- **`hyperloom-kb-collect` finds nothing in a 2.0 session.** Its packaged mapping for a breakdown,
+  `hyperloom-sbd-v6`, makes one Experience of each attempt of 1.x's framework agent, and a 2.0 breakdown holds
+  iterations and no such attempt. Given one, the command exits 0 and collects nothing, with 1.x's reason for a
+  session it passes over (`session_not_graded_on_throughput`), which is not true of a 2.0 session graded on
+  throughput. `tests/test_kb_and_a_session.py` holds this, so that a change on either side shows.
+
 ## The session directory
 
 `$USER_DATA_PATH/<model>/<UTC>-<8 characters>/`, or `--session-dir`.
