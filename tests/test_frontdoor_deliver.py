@@ -467,3 +467,31 @@ def test_the_breakdown_s_host_is_where_the_session_ran_not_where_the_report_is_w
     held = json.loads((finished / "session_breakdown.json").read_text())["metadata"]["session"]
     assert held["host"] == "node-b"  # the last job's
     assert session.start(["--conc", "8"])["host"]  # every start keeps the host it ran on
+
+
+def test_the_report_says_which_points_of_a_sweep_could_not_be_read_and_why(finished):
+    """A campaign whose kept change mends a fault of the launch it began with: the sweep's baseline dies, and the
+    table's "not measured" alone would not say so."""
+    summary = {
+        "schema_version": "2.1", "status": "partial", "concs": [8, 64],
+        "baseline": {"points": [
+            {"conc": 8, "status": "succeeded", "output_throughput": 2000.0},
+            {"conc": 64, "status": "failed", "error": "the server died: EngineCore fatal error in gemm_a16w16 | see the round's log"},
+        ]},
+        "optimized": {"points": [{"conc": 8, "status": "succeeded"}, {"conc": 64, "status": "succeeded"}]},
+        "comparison": [
+            {"conc": 8, "baseline_value": 2000.0, "optimized_value": 2400.0, "delta_pct": 20.0},
+            {"conc": 64, "baseline_value": None, "optimized_value": 6700.0, "delta_pct": None},
+        ],
+        "summary": {"metric": "output_throughput", "successful_pairs": 1},
+    }  # fmt: skip
+    (finished / "reports").mkdir(exist_ok=True)
+    (finished / "reports" / "conc_sweep_summary.json").write_text(json.dumps(summary))
+    deliver.write(finished)
+    report = (finished / "reports" / "final.md").read_text()
+    assert "| 64 | not measured | 6,700.0 | not measured |" in report
+    assert (
+        "The launch the campaign began with could not be read at concurrency 64: the server died: EngineCore fatal "
+        "error in gemm_a16w16 / see the round's log." in report
+    )
+    assert "The launch the campaign kept could not be read" not in report

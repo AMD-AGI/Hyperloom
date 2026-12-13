@@ -642,6 +642,22 @@ def _sweep_pointers(session_dir: Path) -> dict[str, Any]:
     return out
 
 
+def _unread(held: Mapping[str, Any]) -> list[str]:
+    """One line for each arm of the sweep that has points it could not read: at which concurrencies, and the first
+    of them's cause in the round's own words. A campaign whose kept change mends a fault of the launch it began
+    with has no baseline to compare with under the sweep's load, and the table alone does not say why."""
+    lines = []
+    for arm, name in (("baseline", "The launch the campaign began with"), ("optimized", "The launch the campaign kept")):
+        side = held.get(arm) if isinstance(held.get(arm), dict) else {}
+        failed = [p for p in side.get("points") or [] if isinstance(p, dict) and p.get("status") == "failed"]
+        if not failed:
+            continue
+        why = next((_cell(p.get("error"), 240) for p in failed if p.get("error")), "")
+        at = ", ".join(str(p.get("conc")) for p in failed)
+        lines.append(f"{name} could not be read at concurrency {at}" + (f": {why}" if why else "") + ".")
+    return lines
+
+
 def _across(session_dir: Path) -> list[str]:
     """The report's section on the concurrency sweep: a row for each concurrency, the launch the campaign began
     with against the one it kept. Empty for a session never swept."""
@@ -654,7 +670,8 @@ def _across(session_dir: Path) -> list[str]:
     rows = [row for row in held.get("comparison") or [] if isinstance(row, dict)]
     if not rows:
         why = held.get("skip_reason") or held.get("skip_detail") or ""
-        return [*lines, f"The sweep ended {held.get('status')}" + (f" ({_cell(why, 160)})" if why else "") + ": it has no point to show."]
+        ended = f"The sweep ended {held.get('status')}" + (f" ({_cell(why, 160)})" if why else "") + ": it has no point to show."
+        return [*lines, ended, *(["", *_unread(held)] if _unread(held) else [])]
     lines += [
         f"The launch the campaign began with against the one it kept, at each concurrency, on `{metric}`. "
         f"The sweep ended {held.get('status')}; each figure is one round.",
@@ -668,6 +685,8 @@ def _across(session_dir: Path) -> list[str]:
             f"| {row.get('conc')} | {_figure(row.get('baseline_value'))} | {_figure(row.get('optimized_value'))} "
             f"| {'not measured' if delta is None else f'{delta:+.1f}%'} |"
         )
+    if _unread(held):
+        lines += ["", *_unread(held)]
     lines += ["", f"The sweep in full: `{SWEEP_SUMMARY}`" + (f", and its curve: `{SWEEP_CURVE}`." if (session_dir / SWEEP_CURVE).is_file() else ".")]
     return lines
 
