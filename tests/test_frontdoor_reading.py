@@ -6,7 +6,9 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
+import time
 
 import pytest
 
@@ -148,6 +150,36 @@ def test_a_tree_as_installed_is_the_tree_a_session_began_on(session_dir, served,
     assert api.reading(session_dir, launch="kept", tree="standing").of["tree"] == ""
     assert "is no git repository here" in api.reading(session_dir, tree="abc1234").refused[0]
     assert len(rounds) == 2
+
+
+def _ran(session_dir):
+    """What the engine left of a campaign that ran and ended: its launcher's record and a checkpoint."""
+    engine_session, now = session_dir / "engine", time.time()
+    stamp = lambda at: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))  # noqa: E731
+    (engine_session / "session.json").write_text('{"lessons": []}')
+    launch = {"n": 1, "started": stamp(now - 7200), "ended": stamp(now - 60)}
+    (engine_session / "launcher").mkdir(parents=True, exist_ok=True)
+    (engine_session / "launcher" / "launcher.json").write_text(json.dumps({"launches": [launch], "commands": []}))
+    (engine_session / "checkpoints").mkdir(exist_ok=True)
+    (engine_session / "checkpoints" / "LATEST").write_text("3\n")
+
+
+def test_in_another_container_a_reading_of_the_kept_tree_has_it_laid_in_first(session_dir, served, rounds, monkeypatch):
+    """The tree as installed and a campaign that ran: the first tree is read as it is, the kept one is laid in."""
+    shutil.rmtree(served / ".git")
+    _ran(session_dir)
+    assert api.reading(session_dir, launch="start").measured
+    assert not (served / ".git").exists() and not (served / "laid_in.py").exists()
+
+    monkeypatch.setenv("STAND_IN_RESTORE_CODE", "2")
+    got = api.reading(session_dir)
+    assert got.exit_code == 2 and "was not laid into" in got.refused[0] and not (served / ".git").exists()
+    assert len(rounds) == 1
+
+    monkeypatch.setenv("STAND_IN_RESTORE_CODE", "0")
+    got = api.reading(session_dir)
+    assert got.measured and (served / "laid_in.py").is_file()
+    assert got.of["tree"] == _git(served, "rev-parse", "HEAD") and len(rounds) == 2
 
 
 def test_a_reading_of_another_commit_checks_it_out_and_puts_the_tree_back(session_dir, served, monkeypatch):

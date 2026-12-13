@@ -14,8 +14,11 @@ the tree it kept. Each point is a reading (``reading.py``): one round of the ben
   one after the other, so a sweep that stops leaves pairs.
 - **A sweep that has nothing to compare is skipped,** with a reason: the campaign kept no change
   (``no_optimization``), there is no concurrency to sweep (``no_sweep_points``), the session's workload is one a
-  reading does not take yet (``agentx_reading_missing``), or the campaign kept a source change and the served
-  tree here is as installed, so the kept tree is not here (``kept_tree_not_here``).
+  reading does not take yet (``agentx_reading_missing``), or the campaign kept a source change and its tree is
+  not here (``kept_tree_not_here``). In another container than the campaign's the served tree is as installed,
+  and the sweep has the campaign's tree laid in first (``jobs.lay_in``); the kept tree is not here when that is
+  refused, and the summary's ``skip_detail`` says why.
+- **A campaign that still runs is not swept:** the sweep is refused until it has ended or handed over.
 - **What it leaves** in ``<session>/reports/``, written again after every point: ``conc_sweep_summary.json`` (a
   header, each arm's points, a comparison a concurrency, a summary) and ``conc_sweep_raw.csv`` (a row a point).
   The keys and their meaning are Hyperloom 1.x's (schema 2.1): a point's ``output_throughput`` is the whole
@@ -346,7 +349,10 @@ def sweep(
             return Sweep(exit_code=REFUSED, refused=tuple(refused.lines))
 
 
-def _skipped(session_dir: Path, header: dict[str, Any], reason: str, arms: Mapping[str, Mapping[str, Any]] | None) -> Sweep:
+def _skipped(
+    session_dir: Path, header: dict[str, Any], reason: str, arms: Mapping[str, Mapping[str, Any]] | None,
+    detail: Sequence[str] = (),
+) -> Sweep:  # fmt: skip
     reports = session_dir / REPORTS
     earlier = _json(reports / SUMMARY)
     if any((earlier.get(arm) or {}).get("points") for arm in ARMS if isinstance(earlier.get(arm), dict)):
@@ -356,11 +362,12 @@ def _skipped(session_dir: Path, header: dict[str, Any], reason: str, arms: Mappi
         **header,
         "status": SKIPPED,
         "skip_reason": reason,
+        **({"skip_detail": "; ".join(detail)} if detail else {}),
         **{arm: {**(arms[arm] if arms else empty), "points": []} for arm in ARMS},
         "summary": {},
     }
     _write(reports, document)
-    _say(f"skipped ({reason})")
+    _say(f"skipped ({reason})" + (f": {'; '.join(detail)}" if detail else ""))
     return Sweep(exit_code=DONE, status=SKIPPED, report=reports / SUMMARY, document=document)
 
 
@@ -383,12 +390,20 @@ def _swept(
     served = Path(str(held["manifest"].get("workspace_root") or ""))
     if not served.is_dir():
         raise Refused(f"the session's served tree, {served}, is not here")
+    if jobs.state(session_dir / session.ENGINE_DIR) == jobs.RUNNING:
+        raise Refused("this session's campaign still runs: a sweep reads what it kept once it has ended or handed over")
+    kept_tree_here, not_laid = True, ()
+    if readings.as_installed(served):  # the campaign ran in another container, and its tree is laid in first
+        try:
+            kept_tree_here = jobs.lay_in(session_dir, environ, _say) != jobs.AS_INSTALLED
+        except Refused as refused:
+            kept_tree_here, not_laid = False, tuple(refused.lines)
     arms = _arms(held, served, environ)
     if not _kept_a_change(arms):
         return _skipped(session_dir, header, "no_optimization", arms)
     landed = session_dir / "patches" / "landed.patch"
-    if landed.is_file() and landed.stat().st_size and not _head(served):
-        return _skipped(session_dir, header, "kept_tree_not_here", arms)
+    if landed.is_file() and landed.stat().st_size and not kept_tree_here:
+        return _skipped(session_dir, header, "kept_tree_not_here", arms, not_laid)
     concs, source = _points(held, given)
     if not concs:
         return _skipped(session_dir, header, "no_sweep_points", arms)

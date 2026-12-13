@@ -14,7 +14,9 @@ What a reading is of:
   either, flags and environment of the caller's own (a variant to read against a control);
 - **the tree**: the one that goes with the launch (``first``, the tree the session began on, for ``start``;
   ``standing``, the served tree as it stands, for ``kept``), or one named: either word, or any commit of the served
-  tree. A commit is checked out for the reading and put back after;
+  tree. A commit is checked out for the reading and put back after. In another container than the campaign's
+  the served tree is as installed, and a reading of any tree but the first has the campaign's tree laid in
+  before it (``jobs.lay_in``): what cannot be laid in refuses the reading;
 - **the point**: the campaign's concurrency and sequence lengths, or others given.
 
 A pair is two readings in one go: the start launch on the first tree, then the kept launch on the kept tree.
@@ -39,8 +41,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from hyperloom.frontdoor import Refused, agentx, bench, config, session
+from hyperloom.frontdoor import Refused, agentx, bench, config, jobs, session
 from hyperloom.frontdoor import launch as launches
+from hyperloom.frontdoor import tree as trees
 
 KEPT, START = "kept", "start"
 FIRST, STANDING = "first", "standing"
@@ -353,15 +356,25 @@ def _ready(session_dir: Path, launch: str, tree: str | None, environ: Mapping[st
     served = Path(str(held["manifest"].get("workspace_root") or ""))
     if not served.is_dir():
         raise Refused(f"the session's served tree, {served}, is not here")
+    wanted = tree if tree is not None else (FIRST if launch == START else STANDING)
+    if wanted != FIRST and as_installed(served):
+        # The campaign ran in another container, and the tree it kept is laid in before it is served.
+        jobs.lay_in(session_dir, environ)
     return {
         "held": held,
         "cache": cache,
         "manifest_sha256": manifest_sha256,
         "digest": bench.base_digest(held["base_launch"]),
         "served": served,
-        "tree": tree if tree is not None else (FIRST if launch == START else STANDING),
+        "tree": wanted,
         "began_on": str(held["manifest"].get("tree_commit") or ""),
     }
+
+
+def as_installed(served: Path) -> bool:
+    """Whether the served tree is not the campaign's yet: it is in no repository, as in another container of the
+    same image, or in one whose lay-in was cut."""
+    return trees.unfinished(served) or not trees.is_repository(served)
 
 
 def _point(ready: Mapping[str, Any], conc: int | None, isl: int | None, osl: int | None) -> dict[str, int]:
@@ -497,6 +510,7 @@ __all__ = [
     "START",
     "Pair",
     "Reading",
+    "as_installed",
     "delta",
     "env_delta",
     "layers",

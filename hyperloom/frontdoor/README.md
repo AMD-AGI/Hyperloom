@@ -449,7 +449,9 @@ them. The tree goes with the launch unless it is named: the tree the session beg
 stands for `kept`. So a reading of `start` made where a campaign has run is of the tree before the campaign, not of
 what it left there. `tree="first"` and `tree="standing"` name the two, and `tree` may be any commit of the served
 tree; a commit is checked out for the reading and put back after. Where the tree is as installed and in no
-repository (another container of the same image), both words mean the tree as it is.
+repository (another container of the same image), a reading of any tree but the first has the campaign's tree
+laid in before it, as a resume there does; a session with no checkpoint yet is read on the tree as it is, and
+what cannot be laid in (a campaign that still runs, another image's tree) refuses the reading.
 
 A reading reads a session. Before any campaign, `api.prepare(argv)` makes the session a campaign would run in and
 runs none: the base launch resolved, the served tree taken. Readings of its start launch and of variants of it
@@ -483,8 +485,10 @@ python -m hyperloom.frontdoor.sweep <session> --conc-sweep-concs 4,16,32
   `conc_sweep_raw.csv`, with Hyperloom 1.x's keys (schema 2.1). A point's `output_throughput` is the whole
   server's.
 - **Skipped, with a reason,** when the campaign kept no change, when there is no concurrency to sweep, for an
-  AgentX session (a reading does not take one yet), and when the campaign kept a source change and the served
-  tree here is as installed.
+  AgentX session (a reading does not take one yet), and when the campaign kept a source change and its tree is
+  not here. In another container of the same image the sweep has the campaign's tree laid in first, as a
+  resume there does; the kept tree is not here when that is refused, and `skip_detail` says why.
+- **Refused** while the session's campaign still runs.
 - **A sweep that was cut is carried on:** the same call measures only the points that are missing, as long as
   each arm's launch and tree are what they were. SIGINT or SIGTERM cancels it between two points. With a
   hand-off time in the environment it ends before a point that would not fit, with exit code 75.

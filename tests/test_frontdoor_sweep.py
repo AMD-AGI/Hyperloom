@@ -9,8 +9,10 @@ import csv
 import fcntl
 import json
 import os
+import shutil
 import signal
 import subprocess
+import time
 
 import pytest
 
@@ -21,6 +23,31 @@ from hyperloom.frontdoor.reading import Reading
 
 def _git(tree, *args):
     return subprocess.run(["git", "-C", str(tree), *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def _stamp(epoch):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
+
+
+def _launched(session_dir, *, ended=True):
+    """What the engine's launcher left of the campaign's one launch, and a checkpoint."""
+    engine_session, now = session_dir / "engine", time.time()
+    (engine_session / "session.json").write_text('{"lessons": []}')
+    launch = {"n": 1, "started": _stamp(now - 7200), "ended": _stamp(now - 60) if ended else None}
+    (engine_session / "launcher").mkdir(parents=True, exist_ok=True)
+    (engine_session / "launcher" / "launcher.json").write_text(json.dumps({"launches": [launch], "commands": []}))
+    (engine_session / "heartbeat.json").write_text(json.dumps({"epoch": now - 30}))
+    (engine_session / "checkpoints").mkdir(exist_ok=True)
+    (engine_session / "checkpoints" / "LATEST").write_text("3\n")
+
+
+def _elsewhere(session_dir, served):
+    """The session as another container of the same image finds it: the campaign has run and kept a source
+    change, and the served tree is as installed."""
+    shutil.rmtree(served / ".git")
+    _launched(session_dir)
+    (session_dir / "patches").mkdir(exist_ok=True)
+    (session_dir / "patches" / "landed.patch").write_text("diff --git a/x b/x\n")
 
 
 @pytest.fixture
@@ -256,10 +283,35 @@ def test_what_is_no_session_and_what_is_no_concurrency_are_refused_with_their_li
     assert got.exit_code == 2 and "whole numbers of 1 or more" in got.refused[0]
 
 
-def test_a_kept_source_change_that_is_not_in_the_tree_here_is_not_swept(session_dir, served, rounds):
-    """Another container of the same image has the tree as installed: the kept launch there would be read on it."""
-    import shutil
+def test_in_another_container_the_campaign_s_tree_is_laid_in_and_then_swept(session_dir, served, rounds):
+    """Another container of the same image has the tree as installed: the sweep has the kept tree laid in first."""
+    seen, _ = rounds
+    _elsewhere(session_dir, served)
+    got = api.sweep(session_dir, concs=[4])
+    assert got.status == "succeeded" and len(seen) == 4 and "skip_reason" not in got.document
+    assert (served / "laid_in.py").is_file() and (served / ".git").is_dir()
+    assert "restore laid the checkpoint in" in (session_dir / "optimizer_runs" / "lay-in.log").read_text()
 
+
+def test_a_kept_tree_that_cannot_be_laid_in_is_not_swept_and_the_summary_says_why(session_dir, served, rounds, monkeypatch):
+    _elsewhere(session_dir, served)
+    monkeypatch.setenv("STAND_IN_RESTORE_CODE", "2")
+    got = api.sweep(session_dir, concs=[4])
+    assert got.status == "skipped" and got.exit_code == 0 and got.document["skip_reason"] == "kept_tree_not_here"
+    assert "was not laid into" in got.document["skip_detail"] and rounds[0] == []
+    assert not (served / ".git").exists()  # the tree is left as it was found
+
+
+def test_a_session_whose_campaign_still_runs_is_not_swept(session_dir, rounds):
+    _launched(session_dir, ended=False)
+    got = api.sweep(session_dir, concs=[4])
+    assert got.exit_code == 2 and "still runs" in got.refused[0] and rounds[0] == []
+    _launched(session_dir)
+    assert api.sweep(session_dir, concs=[4]).status == "succeeded"
+
+
+def test_a_kept_source_change_with_no_checkpoint_to_lay_in_is_not_swept(session_dir, served, rounds):
+    """The tree as installed, and a session that holds no checkpoint: the kept launch would be read on that tree."""
     shutil.rmtree(served / ".git")
     (session_dir / "patches").mkdir(exist_ok=True)
     (session_dir / "patches" / "landed.patch").write_text("diff --git a/x b/x\n")
