@@ -41,6 +41,7 @@ seen = {"argv": argv, "config": config, "ARBOR_ROOT": os.environ.get("ARBOR_ROOT
         "PYTHONPATH": os.environ.get("PYTHONPATH", ""),
         "git": {k: v for k, v in os.environ.items() if k.startswith("GIT_")},
         "host": {k: os.environ.get(k) for k in ("ROCM_PATH", "VLLM_ROCM_USE_AITER", "PYTHON")},
+        "path_first": os.environ.get("PATH", "").split(os.pathsep)[0],
         "starts": len(list(session.glob("seen-*.json"))) + 1}
 (session / f"seen-{seen['starts']}.json").write_text(json.dumps(seen))
 print("stand-in engine: started", flush=True)

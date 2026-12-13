@@ -515,6 +515,35 @@ def test_a_gateway_s_header_goes_to_the_engine_with_its_credential_written_out_a
     assert "the-key-of-this-test" not in (_session(tmp_path) / "manifest.json").read_text()
 
 
+def test_what_a_run_starts_finds_the_commands_of_the_python_that_runs_it(tmp_path, served, environ, monkeypatch):
+    """An environment's Python started by its full path, with no activation: the server's command and the eval's
+    are beside it, and neither is on the command path."""
+    from hyperloom.frontdoor import pathenv
+
+    here = str(Path(sys.executable).parent)
+    assert pathenv.with_this_python("/usr/bin:/bin", "/opt/env/bin/python") == "/opt/env/bin:/usr/bin:/bin"
+    assert pathenv.with_this_python("/opt/env/bin:/usr/bin", "/opt/env/bin/python") == "/opt/env/bin:/usr/bin"
+    assert pathenv.with_this_python("", "/opt/env/bin/python") == "/opt/env/bin"
+
+    # The engine, and through it the server and the scripts it runs.
+    monkeypatch.setenv("PATH", os.pathsep.join(part for part in os.environ["PATH"].split(os.pathsep) if part != here))
+    assert engine.environment(tmp_path, dict(os.environ))["PATH"].split(os.pathsep)[0] == here
+    assert optimize.main(_argv(served)) == 0
+    seen = json.loads((_session(tmp_path) / "engine" / "seen-1.json").read_text())
+    assert seen["path_first"] == here
+
+    # A round of the suite that starts its own server: a reading, a sweep, an accuracy check.
+    started = {}
+
+    def run(argv, env=None, **_):
+        started.update(argv=argv, env=env)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(bench.subprocess, "run", run)
+    assert bench.run_round(tmp_path / "round.yaml", tmp_path / "run", tmp_path / "round.log", {"PATH": "/usr/bin"}) == 0
+    assert started["env"]["PATH"] == os.pathsep.join([here, "/usr/bin"]) and started["argv"][0] == sys.executable
+
+
 def test_the_agent_s_model_defaults_to_the_variable_1x_read(tmp_path, served, environ, monkeypatch):
     monkeypatch.setenv("CLAUDE_MODEL", "the-model-of-the-environment")
     assert flags.campaign(flags.parse(["-m", "/m"], {}), dict(os.environ)).claude_model == "the-model-of-the-environment"

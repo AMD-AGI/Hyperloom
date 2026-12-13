@@ -33,7 +33,7 @@ from typing import Any
 if __name__ == "__main__":  # run by its path, from any working directory and any environment
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from hyperloom.frontdoor import Refused, agentx
+from hyperloom.frontdoor import Refused, agentx, pathenv
 from hyperloom.frontdoor.flags import Campaign, is_secret
 from hyperloom.frontdoor.launch import GPU_MASKS, Launch, split_words
 
@@ -228,10 +228,12 @@ def inherited(environ: Mapping[str, str], *, hub_token: bool = False) -> list[st
 
 
 def run_round(config: Path, run_dir: Path, log: Path, environ: Mapping[str, str]) -> int:
-    """Run ``python -m inference_suite run`` from this tree, its output in ``log``; returns its exit code."""
+    """Run ``python -m inference_suite run`` from this tree, its output in ``log``; returns its exit code. A round
+    that starts its own server finds the server's command beside this Python (``pathenv``)."""
     here = str(Path(__file__).resolve().parents[2])
     env = dict(environ)
     env["PYTHONPATH"] = os.pathsep.join(part for part in (here, environ.get("PYTHONPATH", "")) if part)
+    env["PATH"] = pathenv.with_this_python(environ.get("PATH", ""))
     argv = [sys.executable, "-m", "inference_suite", "run", "--config", str(config), "--run-dir", str(run_dir)]
     with log.open("wb") as record:
         return subprocess.run(argv, env=env, stdout=record, stderr=subprocess.STDOUT, check=False).returncode

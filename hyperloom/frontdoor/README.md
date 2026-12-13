@@ -159,6 +159,11 @@ holds no credential, and a run reads none from it. The names by which setup choo
 is under the Python that started it. Where setup installed the framework into an environment of its own, a run
 under another Python is refused, with the one to use.
 
+That environment need not be activated: `<its python> -m hyperloom optimize` is enough. What a run starts (the
+engine, and a round that starts its own server) gets the directory of the Python that runs it first on its `PATH`,
+as 1.x put it at every launch, so the server's command and the eval's (`vllm`, `python3`, `lm_eval`) are the ones
+beside that Python (`pathenv.py`).
+
 Without `--framework-path`, the framework's source tree is `$FRAMEWORK_REPO_PATH` (the variable 1.x's flag set),
 else the checkout setup built the framework from, else the installed package.
 

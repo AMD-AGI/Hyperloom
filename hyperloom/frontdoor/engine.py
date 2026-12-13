@@ -24,7 +24,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from hyperloom.frontdoor import Refused
+from hyperloom.frontdoor import Refused, pathenv
 
 ENV_ROOT = "HYPERLOOM_ENGINE_ROOT"
 #: The engine's own exit codes that the front door tells apart.
@@ -113,11 +113,14 @@ def _write_out_headers(env: dict[str, str]) -> None:
 
 
 def environment(engine_root: Path, environ: Mapping[str, str], extra: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The child's environment: this process's, with the engine's root first on the module path, and a gateway's
-    headers with the credential they name written out: the agent's command sends a header as it is, so a
-    ``${ANTHROPIC_API_KEY}`` left in one would reach the gateway as those words."""
+    """The child's environment: this process's, with the engine's root first on the module path, the directory of
+    this Python first on the command path (``pathenv``: the server's command and the eval's are found there with
+    no environment activated), and a gateway's headers with the credential they name written out: the agent's
+    command sends a header as it is, so a ``${ANTHROPIC_API_KEY}`` left in one would reach the gateway as those
+    words."""
     env = dict(environ)
     _write_out_headers(env)
+    env["PATH"] = pathenv.with_this_python(environ.get("PATH", ""))
     env["ARBOR_ROOT"] = str(engine_root)
     env["PYTHONPATH"] = os.pathsep.join(part for part in (str(engine_root), environ.get("PYTHONPATH", "")) if part)
     env.update(extra or {})
