@@ -27,7 +27,8 @@ kernel work. This skill holds the demo's own choices. Launching, watching and re
 | Framework | the one this Python serves, `vllm` or `sglang` |
 | GPUs | one (`--tp 1`) |
 | Load | concurrency 64, 1,024 tokens in and 1,024 out for each request |
-| Time | three hours |
+| Time | three hours at most |
+| Target | a gain of 30 % over the campaign's own baseline (`--target-gain 30`): a campaign that reaches it ends there |
 | Kernels | left alone (`--no-kernel`) |
 
 ## Steps
@@ -84,7 +85,7 @@ mkdir -p "$USER_DATA_PATH/launch"
 LOG="$USER_DATA_PATH/launch/$(date -u +%Y%m%dT%H%M%SZ).log"
 setsid nohup "$PYTHON" -m hyperloom optimize \
     --model "$MODEL_PATH" --framework "$FRAMEWORK" --tp 1 --conc 64 --isl 1024 --osl 1024 \
-    --precision bf16 --max-hours 3 --no-kernel > "$LOG" 2>&1 &
+    --precision bf16 --target-gain 30 --max-hours 3 --no-kernel > "$LOG" 2>&1 &
 echo "pid $!  log $LOG"
 ```
 
@@ -96,8 +97,8 @@ changed; at the end report from `reports/final.md`.
 
 - **The first measurement is the baseline.** Each change the campaign tries is served and measured again, and
   kept only when it measures better and the model's answers still pass the accuracy check.
-- **It may end before the three hours are up.** The campaign starts no change that it expects to end after its
-  time limit.
+- **It may end before the three hours are up.** It ends when a kept change reaches the target, 30 % over its own
+  baseline, and it starts no change that it expects to end after its time limit.
 - **A demo that kept nothing is still a finished demo.** The report says what was tried and why each change was
   dropped.
 
@@ -105,10 +106,11 @@ changed; at the end report from `reports/final.md`.
 
 - **No `.env` is read, and there is no `install.sh` before the launch.** The user exports what a run needs in
   their shell; `hyperloom setup` once and `hyperloom check` before the launch take the installer's place.
-- **`--target-gain 30` and `--phase-budget-framework-pct 0.50` are not passed.** 2.0 refuses both by name. The
-  demo runs its three hours, and does not stop early at a gain.
-- **`--no-enable-conc-sweep` and `--no-enable-roofline` are not passed.** 2.0 runs neither part; it accepts the
-  two switches from a 1.x command line and says so in one line.
+- **`--phase-budget-framework-pct 0.50` is not passed.** 2.0 refuses it by name: it shares out the time of
+  Hyperloom 1.x's own loop, which 2.0 does not run. The target is given as in 1.x.
+- **`--no-enable-conc-sweep` and `--no-enable-roofline` are not passed.** 2.0 sweeps over concurrencies only when
+  asked, and the roofline's ceiling it works out at a session's start costs no GPU time, so the demo leaves both
+  as they are.
 - **This skill starts no container.** In a container, run it inside: the image's Python is the one that serves.
 - **The end of a campaign** is the command's exit code and `reports/final.json` (`status`), where 1.x had a
   `stop_reason` in `state.json`.

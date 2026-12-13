@@ -29,14 +29,22 @@ SKILLS = ROOT / "hyperloom" / "skills"
 AGENT_FOLDERS = (".agents", ".claude", ".cursor")
 #: Each demo skill, with the campaign its launch must ask for.
 DEMOS = {
-    "hyperloom-qwen3-8b-3h": {"tp": 1, "conc": 64, "isl": 1024, "osl": 1024, "max_hours": 3.0, "no_kernel": True},
+    "hyperloom-qwen3-8b-3h": {
+        "tp": 1,
+        "conc": 64,
+        "isl": 1024,
+        "osl": 1024,
+        "max_hours": 3.0,
+        "no_kernel": True,
+        "target_gain": 30.0,
+    },
 }
 #: The recorded flags each demo gives (the manifest's keys).
 RECORDED = {"hyperloom-qwen3-8b-3h": {"precision": "bf16"}}
 #: What stands in for the shell's variables in a skill's launch block.
 SHELL = {"MODEL_PATH": "/models/Qwen3-8B", "FRAMEWORK": "vllm"}
 #: A campaign setting the launch must give as a flag, so that nothing rests on a default or on the environment.
-GIVEN = ("--model", "--framework", "--tp", "--conc", "--isl", "--osl", "--max-hours")
+GIVEN = ("--model", "--framework", "--tp", "--conc", "--isl", "--osl", "--max-hours", "--target-gain")
 #: Words for parts of 1.x that 2.0 leaves out (tests/test_wheel.py holds the other skills to the same list).
 NOT_IN_2_0 = ("conc-sweep", "quantize", "hosted", "hyperloom-multibranch")
 
@@ -76,7 +84,8 @@ def test_a_demo_s_launch_is_a_command_line_2_0_takes_with_the_demo_s_settings(sk
         assert getattr(campaign, name) == value, name
     assert settings.recorded == RECORDED[skill]
     assert settings.noted == (), "a switch for a part 2.0 does not run has no place in a demo's launch"
-    assert campaign.target_tput is None and not campaign.kernel_forge
+    # One target a campaign: the demo's is its gain, and it names no other.
+    assert campaign.target_tput is None and campaign.target_roofline is None and not campaign.kernel_forge
 
 
 @pytest.mark.parametrize("skill", DEMOS)
@@ -107,8 +116,10 @@ def test_a_demo_skill_names_itself_and_only_what_2_0_has(skill):
     assert not re.search(r"(?<!\w)\.env\b", body) and "state.json" not in body
     for command in NOT_IN_2_0:
         assert f"hyperloom {command}" not in text and command not in body
-    for flag in ("--target-gain", "--phase-budget-framework-pct", "--no-enable-conc-sweep", "--no-enable-roofline"):
+    for flag in ("--phase-budget-framework-pct", "--no-enable-conc-sweep", "--no-enable-roofline"):
         assert flag not in body and flag in text, f"{flag}: said under what differs, and nowhere else"
+    # The target is the demo's own, as in 1.x: in the launch, and said to the user before it.
+    assert body.count("--target-gain 30") == 2, "the settings' table and the launch each give the target"
 
 
 @pytest.mark.parametrize("skill", DEMOS)
