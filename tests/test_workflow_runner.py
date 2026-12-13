@@ -231,21 +231,27 @@ def test_a_job_that_does_not_end_on_sigterm_keeps_its_node_until_its_processes_a
     it is booked failed and the node is free."""
     monkeypatch.setattr(steps, "STOP_GRACE_S", 0.3)
     # The launch line ignores SIGTERM before the job starts, and an ignored signal stays ignored in what it starts.
-    # The job's own handler comes only once its interpreter is up, which on a loaded machine is after the bound.
     spec = _spec(tmp_path, [{"id": "a", "block": "work", "points": ["p1", "p2"]}], sleep=30.0,
-                 extra=" --ignore-term", nodes=["n0"], measure={"job_hours": {"work": 0.00005}},
+                 extra=" --ignore-term", nodes=["n0"], measure={"job_hours": {"work": 1.0}},
                  launch="trap '' TERM; export FAKE_NODE={node}; {command}")
     flow, pids = _flow(spec), []
     try:
-        assert driver.run(flow, 0.1, max_loops=8) == driver.EXIT_PASSES
-        live = steps.live_state(flow)
-        first, second = live["jobs"]
-        pids.append(first["pid"])
-        assert first["state"] == "running" and first["signalled"] and steps.alive(first)
-        assert "SIGTERM to process group" in first["stopping"] and second["state"] == "pending"
-        deadline = time.time() + 10.0  # the job says it was launched once its interpreter is up
+        assert driver.run(flow, 0.1, max_loops=2) == driver.EXIT_PASSES  # the first job is launched
+        pids.append(steps.live_state(flow)["jobs"][0]["pid"])
+        # The job says it was launched once its interpreter is up. Only then is it made to be past its bound: a
+        # signal sent while its launch line is still starting, on a loaded machine, would end the line itself.
+        deadline = time.time() + 30.0
         while not _launches(tmp_path) and time.time() < deadline:
             time.sleep(0.05)
+        assert len(_launches(tmp_path)) == 1
+        (started,) = (tmp_path / "runs" / "run").glob("*/started.json")
+        record = json.loads(started.read_text())
+        started.write_text(json.dumps({**record, "started_s": record["started_s"] - 7200.0}))  # two hours ago
+        assert driver.run(flow, 0.1, max_loops=3) == driver.EXIT_PASSES  # a driver finds it past its bound of one
+        live = steps.live_state(flow)
+        first, second = live["jobs"]
+        assert first["state"] == "running" and first["signalled"] and steps.alive(first)
+        assert "SIGTERM to process group" in first["stopping"] and second["state"] == "pending"
         assert sum("stays held" in x for x in live["log"]) == 1 and len(_launches(tmp_path)) == 1
         assert len(_claims(tmp_path)) == 1
         os.killpg(first["pid"], signal.SIGKILL)  # a person ends it: the test, not the runner
