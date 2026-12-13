@@ -487,3 +487,58 @@ def test_the_switch_refuses_what_an_agentx_campaign_has_no_use_for(tmp_path, ser
     # A value that turns the switch off is a fixed campaign.
     monkeypatch.setenv(agentx.ENV_SWITCH, "0")
     assert flags.campaign(flags.parse(["-m", "/m"], dict(os.environ)), dict(os.environ)).workload != "agentx"
+
+
+LAUNCHES = [
+    (["--max-num-seqs", "64", "--speculative-config.rejection_sample_method", "synthetic",
+      "--speculative-config.synthetic_acceptance_length", "2.5", "--speculative-config.num_speculative_tokens", "3"],
+     {"A": "1"}),
+    (["--speculative-config.rejection-sample-method=synthetic", "--speculative-config.rejection_sample_method", "strict",
+      "--speculative-config.synthetic-acceptance-length=3"], {}),
+    (["--speculative-config", '{"method": "mtp", "num_speculative_tokens": 3, "rejection_sample_method": "synthetic", '
+                              '"synthetic_acceptance_length": 2.5}', "--tensor-parallel-size", "4"], {}),
+    (['--speculative-config={"method": "mtp", "rejection_sample_method": "typical"}', "--x"], {}),
+    (["--speculative-config", "not json", "--spec-decode-acceptance-rate", "0.5", "--spec-synth-len", "2", "3", "--keep", "me"],
+     {"SGLANG_SIMULATE_ACC_LEN": "2.5", "SGLANG_SIMULATE_ACC_METHOD": "match-expected", "LLAMA_ARG_SPEC_SYNTH_X": "1",
+      "SGLANG_USE_AITER": "1"}),
+    (["positional", "--speculative-num-steps", "3", "--speculative-algorithm", "NEXTN"], {"HF_TOKEN": "h"}),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("words,env", LAUNCHES)
+def test_a_launch_for_an_accuracy_round_has_no_simulated_acceptance_and_is_otherwise_the_same(words, env):
+    got_words, got_env = agentx.real_acceptance(words, env, "vllm")
+    said = " ".join(got_words) + " " + " ".join(got_env)
+    assert "synthetic" not in said and "SIMULATE_ACC" not in said and "spec-synth" not in said
+    assert "spec-decode-acceptance" not in said and "SPEC_SYNTH" not in said
+    # What draws the draft stays, and so does everything that has nothing to do with acceptance.
+    for word in ("--max-num-seqs", "num_speculative_tokens", "--tensor-parallel-size", "--keep", "positional",
+                 "--speculative-num-steps", "--speculative-algorithm", "--x", "strict", "typical", "not json"):
+        assert (word in " ".join(words)) == (word in said), word
+    assert {name for name in env if name in ("A", "SGLANG_USE_AITER", "HF_TOKEN")} <= set(got_env)
+
+
+@pytest.mark.parametrize("words,env", LAUNCHES)
+def test_the_front_door_s_rule_is_the_suite_s_own(words, env):
+    """The suite has the same rule for its golden layer; the front door may not import it, so the two are held
+    together here: the same flags and values survive, in the same order."""
+    pytest.importorskip("yaml", reason="inference_suite needs PyYAML")
+    from inference_suite import golden
+
+    # The suite is given a launch whose flags and values are separate words, as its layers hold them.
+    words = [part for word in words for part in (word.split("=", 1) if word.startswith("--") and "=" in word else [word])]
+    ours, our_env = agentx.real_acceptance(words, env)
+    theirs, their_env = golden.real_acceptance(words, env)
+
+    def facts(argv):
+        out = []
+        for word in argv:
+            head, eq, value = word.partition("=")
+            for part in ([head, value] if eq and head.startswith("--") else [word]):
+                try:
+                    out.append(json.dumps(json.loads(part), sort_keys=True) if part.startswith("{") else part)
+                except ValueError:
+                    out.append(part)
+        return out
+
+    assert facts(ours) == facts(list(theirs)) and our_env == their_env

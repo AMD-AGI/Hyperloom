@@ -16,7 +16,7 @@ is given. The rest is the front door's as for any workload.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -119,6 +119,63 @@ def text(benchmark: Mapping[str, Any]) -> str:
 
         return json.dumps(document, indent=2) + "\n"
     return str(yaml.safe_dump(document, sort_keys=False))
+
+
+#: What simulates speculative acceptance in a launch, whatever the framework: an AgentX launch may carry it, and a
+#: GSM8K round must not, since a simulated acceptance says nothing of the answers.
+_SIMULATED_ENV_PREFIXES = ("SGLANG_SIMULATE_ACC_", "LLAMA_ARG_SPEC_SYNTH_")
+_SIMULATED_FLAG_PREFIXES = ("spec-decode-acceptance", "spec-synth")
+_SPEC_CONFIG = "speculative-config"
+_SAMPLER, _LENGTH, _SYNTHETIC = "rejection_sample_method", "synthetic_acceptance_length", "synthetic"
+
+
+def _simulates(key: str, value: object) -> bool:
+    """Whether the ``--speculative-config`` key ``key`` with ``value`` simulates acceptance: the forced length
+    always, the sampler only when it is the synthetic one."""
+    key = key.replace("-", "_")
+    return key == _LENGTH or (key == _SAMPLER and str(value).strip().lower() == _SYNTHETIC)
+
+
+def real_acceptance(words: Sequence[str], env: Mapping[str, str], framework: str = "") -> tuple[list[str], dict[str, str]]:
+    """The launch ``words`` and ``env`` with every simulation of speculative acceptance taken out, and nothing else
+    changed: the draft, its length and its method stay. For a round that judges answers (GSM8K) on a launch whose
+    campaign replays a trace with a simulated acceptance.
+
+    Taken out, as Hyperloom 1.x's accuracy round does for every framework (``framework`` is taken for the record and
+    changes nothing): the variables that start ``SGLANG_SIMULATE_ACC_`` or ``LLAMA_ARG_SPEC_SYNTH_``; a flag that
+    starts ``--spec-decode-acceptance`` or ``--spec-synth``, with its values; vLLM's
+    ``--speculative-config.rejection_sample_method`` when its value is ``synthetic`` and
+    ``--speculative-config.synthetic_acceptance_length`` always (also written with hyphens); and those two keys of a
+    ``--speculative-config`` given as a JSON object, which is restated without them."""
+    import json
+
+    from hyperloom.frontdoor import launch  # here, not above: the launch module reads this one
+
+    kept: list[str] = []
+    for flag, group in launch.groups(list(words)):
+        name = flag.lstrip("-")
+        head, eq, joined = group[0].partition("=")
+        values = [joined, *group[1:]] if eq else group[1:]
+        if not flag:
+            kept += group
+        elif name.startswith(_SIMULATED_FLAG_PREFIXES):
+            continue
+        elif name.startswith(_SPEC_CONFIG + "."):
+            if not _simulates(name[len(_SPEC_CONFIG) + 1 :], values[0] if values else ""):
+                kept += group
+        elif name == _SPEC_CONFIG and len(values) == 1:
+            try:
+                held = json.loads(values[0])
+            except ValueError:
+                held = None
+            if not isinstance(held, dict):
+                kept += group
+                continue
+            left = json.dumps({key: value for key, value in held.items() if not _simulates(str(key), value)})
+            kept += [f"{head}={left}"] if eq else [head, left]
+        else:
+            kept += group
+    return kept, {name: value for name, value in env.items() if not name.startswith(_SIMULATED_ENV_PREFIXES)}
 
 
 def _on(value: object) -> bool:
@@ -368,6 +425,7 @@ __all__ = [
     "FIXED",
     "FRAMEWORKS",
     "GRADED_ON",
+    "real_acceptance",
     "OBJECTIVE",
     "READ_KEYS",
     "bench_minutes",
