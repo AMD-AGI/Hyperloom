@@ -6,8 +6,8 @@
 1.x summarized its coordinator's ``state.json``. 2.0 has no such file: the engine keeps the session's records under
 ``engine/``, and this reads them. The lines keep 1.x's keys, their order and their ``key: value`` form, so that
 what read them still does. A key 2.0 has no fact for is printed as ``None``, which is what 1.x printed for a value
-that was missing. Four lines follow that are 2.0's own (``run``, ``outcome``, ``iteration``, ``keeps``), and then
-the journal's last events under 1.x's own heading.
+that was missing. Six lines follow that are 2.0's own (``run``, ``outcome``, ``iteration``, ``keeps``,
+``hours_run``, ``hours_left``), and then the journal's last events under 1.x's own heading.
 
 It reads the session and writes nothing.
 """
@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from hyperloom.frontdoor import deliver, jobs
+from hyperloom.frontdoor import deliver, flags, jobs
 from hyperloom.frontdoor.session import ENGINE_DIR, MANIFEST
 
 #: The engine's journal: one JSON object a line, in the order things happened.
@@ -103,6 +103,17 @@ def run(engine_session: Path, ended: bool, now: float | None = None) -> str | No
     return jobs.state(engine_session, now) if launched else None
 
 
+def hours(records: deliver.Records) -> tuple[float, float, float]:
+    """The campaign's hours: what it was given (its ``--max-hours`` and each grant of ``--extend-hours`` since),
+    what it has run, and what is left. They are counted in the time the campaign runs, as a resume counts them."""
+    manifest = records.manifest
+    grants = [grant for grant in manifest.get("extended") or [] if isinstance(grant, dict)]
+    given = float((manifest.get("campaign") or {}).get("max_hours") or flags.DEFAULT_MAX_HOURS)
+    given += sum(float(grant.get("hours") or 0.0) for grant in grants)
+    ran = jobs.ran_s(records.engine) / 3600.0
+    return given, ran, max(0.0, given - ran)
+
+
 def lines(session_dir: Path, shown_as: str, lifecycle_limit: int = LIFECYCLE_LIMIT) -> list[str]:
     """The lines of ``hyperloom session state`` for ``session_dir``, which is printed as ``shown_as``."""
     records = deliver.Records(session_dir)
@@ -127,6 +138,9 @@ def lines(session_dir: Path, shown_as: str, lifecycle_limit: int = LIFECYCLE_LIM
     iteration = records.session.get("iteration")
     out.append(f"iteration: {heartbeat.get('iteration') if iteration is None else iteration}")
     out.append(f"keeps: {len(records.keeps())}")
+    _given, ran, left = hours(records)
+    out.append(f"hours_run: {ran:.2f}")
+    out.append(f"hours_left: {left:.2f}")
     entries = journal(engine_session)
     limit = max(0, lifecycle_limit)
     shown = entries[-limit:] if limit else []

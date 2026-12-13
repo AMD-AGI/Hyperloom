@@ -8,8 +8,8 @@ same command with the same lines: it says how the session stands, does nothing t
 complete (``--force`` rebuilds it anyway), and else writes the deliverables again through the front door's own
 writer, from the engine's records. Nothing is measured again.
 
-Two lines are 2.0's own, after 1.x's: how the campaign stands, and the command that carries it on when it can go
-on.
+Three lines are 2.0's own, after 1.x's: how the campaign stands, the hours it has run and has left, and the
+command that carries it on when it can go on.
 
 1.x's command had a second use: an operator's word that a dead run's processes were gone (``--confirm-stopped``,
 ``--confirm-scope-gone``, ``--confirmation-reason``), recorded in its task ledger so that a refused resume could go
@@ -147,7 +147,11 @@ def main(argv: list[str] | None = None) -> int:
             for path in others:
                 print(f"  wrote             : {path}")
     standing, goes_on = found.campaign()
+    given, ran, left = state.hours(deliver.Records(session_dir))
     print(f"  campaign          : {standing}")
+    # A campaign whose hours are run ends at once when it is carried on, unless it is given more.
+    more = "; --extend-hours H on a resume gives it more" if goes_on and left <= 0 else ""
+    print(f"  its hours         : {ran:.1f} run of {given:g}, {left:.1f} left{more}")
     if goes_on:
         print(f"  to carry it on    : {RESUME} {session_dir}")
     return code

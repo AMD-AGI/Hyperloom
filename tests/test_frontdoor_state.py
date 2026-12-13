@@ -48,7 +48,8 @@ def _session(tmp_path: Path) -> Path:
     session_dir = tmp_path / "workspace" / "my-model" / "20270115T000000Z-abcd1234"
     _write({session_dir / "manifest.json": {
         "schema": session.MANIFEST_SCHEMA, "session_id": session_dir.name,
-        "campaign": {"model": "/models/my-model", "framework": "vllm", "tp": 2}}})  # fmt: skip
+        "campaign": {"model": "/models/my-model", "framework": "vllm", "tp": 2, "max_hours": 1.5},
+        "extended": [{"utc": "20270115T010000Z", "hours": 0.5}]}})  # fmt: skip
     return session_dir
 
 
@@ -116,8 +117,9 @@ def test_a_finished_session_is_said_in_1x_s_lines_and_order(tmp_path, capsys):
         "phase: CLOSED",
     ]
     assert lines[9:13] == ["run: ended", "outcome: finished", "iteration: 5", "keeps: 2"]
-    assert lines[13:15] == ["", "--- lifecycle (last 3 of 7) ---"]
-    assert lines[15:] == [
+    assert lines[13:15] == ["hours_run: 1.50", "hours_left: 0.50"], "of the two hours the campaign was given"
+    assert lines[15:17] == ["", "--- lifecycle (last 3 of 7) ---"]
+    assert lines[17:] == [
         "#5 measure [chapter] ok",
         "#6 keep [event] - -> iteration=5 metric=1200.0",
         "#7 end [event] finished [the campaign's time is up] -> iteration=5 reason=deadline code=0",
@@ -156,6 +158,7 @@ def test_a_session_the_engine_has_not_written_yet_prints_none_as_1x_did_for_a_mi
     lines = capsys.readouterr().out.rstrip("\n").split("\n")
     assert _keys(lines)[: len(ONE_X_KEYS)] == ONE_X_KEYS
     assert [line.split(": ", 1)[1] for line in lines[2:13]] == ["None"] * 10 + ["0"], "nothing is known, and no keep"
+    assert lines[13:15] == ["hours_run: 0.00", "hours_left: 2.00"], "its --max-hours and what it was given since"
     assert lines[-1] == "--- lifecycle (last 0 of 0) ---"
 
 

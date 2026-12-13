@@ -31,6 +31,11 @@ def _row(iteration: int, decision: str, metric: float) -> dict:
     return {"iteration": str(iteration), "decision": decision, "metric": str(metric), "change": f"change {iteration}"}
 
 
+def _stamp(epoch: float) -> str:
+    """A time as the engine writes one."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
+
+
 def _write(files: dict) -> None:
     for path, document in files.items():
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -56,7 +61,8 @@ def _prepared(tmp_path: Path) -> Path:
 
 
 def _measured(tmp_path: Path) -> Path:
-    """The same session once a job has measured a baseline and kept one change of two. The job has not ended."""
+    """The same session once a job, started two hours ago, has measured a baseline and kept one change of two.
+    The job has not ended."""
     session_dir = _prepared(tmp_path)
     engine = session_dir / "engine"
     _write({
@@ -67,13 +73,13 @@ def _measured(tmp_path: Path) -> Path:
         engine / "iter_2" / "bench_output.json": _bench(1100.0),
         engine / "workspace_config.json": {"workspace_config": {
             "server_flags": "--max-num-seqs 256 --block-size 32", "server_env": {"A": "2"}}},
-        engine / "launcher" / "launcher.json": {"launches": [{"n": 1, "started": "2027-01-15T00:00:00Z"}]},
+        engine / "launcher" / "launcher.json": {"launches": [{"n": 1, "started": _stamp(time.time() - 7200)}]},
     })  # fmt: skip
     return session_dir
 
 
 def _killed(tmp_path: Path) -> Path:
-    """Its job was killed an hour ago: no end was written, and nothing since."""
+    """Its job was killed an hour ago, an hour into its run: no end was written, and nothing since."""
     session_dir = _measured(tmp_path)
     engine = session_dir / "engine"
     _write({engine / "heartbeat.json": {"epoch": time.time() - 3600, "phase": "bench", "iteration": 4}})
@@ -82,7 +88,8 @@ def _killed(tmp_path: Path) -> Path:
 
 
 def _ended(tmp_path: Path, outcome: str = "finished", reason: str = "deadline") -> Path:
-    """Its job ended and the engine wrote how. The front door has written no report."""
+    """Its job ended after an hour and a half, all the campaign's hours, and the engine wrote how. The front door
+    has written no report."""
     session_dir = _measured(tmp_path)
     engine = session_dir / "engine"
     _write({
@@ -119,6 +126,7 @@ def test_a_session_that_looks_complete_is_left_as_it_is_in_1x_s_lines(tmp_path, 
         "  close_sequence_done=True breakdown_exists=True",
         "  -> already complete (close sequence done and breakdown built); pass --force to rebuild anyway.",
         "  campaign          : ended: finished (deadline)",
+        "  its hours         : 1.5 run of 1.5, 0.0 left",
     ]
     assert _snapshot(session_dir) == before, "nothing is written"
 
@@ -133,6 +141,7 @@ def test_force_rebuilds_a_complete_session_through_the_front_door_s_writer(tmp_p
         f"  rebuilt breakdown : {session_dir / 'session_breakdown.json'}",
         *(f"  wrote             : {session_dir / name}" for name in DELIVERABLES[1:]),
         "  campaign          : ended: finished (deadline)",
+        "  its hours         : 1.5 run of 1.5, 0.0 left",
     ]
     assert (session_dir / "reports" / "final.md").is_file()
 
@@ -146,8 +155,9 @@ def test_a_session_whose_job_was_killed_gets_its_reports_and_the_command_that_ca
         "  close_sequence_done=False breakdown_exists=False",
         f"  rebuilt breakdown : {session_dir / 'session_breakdown.json'}",
     ]
-    assert lines[-2:] == [
+    assert lines[-3:] == [
         "  campaign          : its last job is gone: it wrote no end, and nothing for 15 minutes",
+        "  its hours         : 1.0 run of 1.5, 0.5 left",
         f"  to carry it on    : hyperloom optimize --resume-from {session_dir}",
     ]
     assert all((session_dir / name).is_file() for name in DELIVERABLES)
@@ -175,8 +185,9 @@ def test_an_end_with_no_report_at_all_is_rebuilt_and_a_broken_end_can_be_carried
     assert recover.main(["--session-dir", str(session_dir)]) == 0
     lines = _lines(capsys)
     assert lines[1] == "  close_sequence_done=True breakdown_exists=False"
-    assert lines[-2:] == [
+    assert lines[-3:] == [
         "  campaign          : ended: broken (aborted)",
+        "  its hours         : 1.5 run of 1.5, 0.0 left; --extend-hours H on a resume gives it more",
         f"  to carry it on    : hyperloom optimize --resume-from {session_dir}",
     ]
     assert all((session_dir / name).is_file() for name in DELIVERABLES)
@@ -189,7 +200,7 @@ def test_a_session_whose_job_still_runs_is_left_to_that_job_unless_forced(tmp_pa
     assert recover.main(["--session-dir", str(session_dir)]) == 0
     lines = _lines(capsys)
     assert lines[2].startswith("  -> its job still runs") and "--force" in lines[2]
-    assert lines[3:] == ["  campaign          : its job still runs"]
+    assert lines[3:] == ["  campaign          : its job still runs", "  its hours         : 2.0 run of 1.5, 0.0 left"]
     assert _snapshot(session_dir) == before
     assert recover.main(["--session-dir", str(session_dir), "--force"]) == 0
     assert _lines(capsys)[2] == f"  rebuilt breakdown : {session_dir / 'session_breakdown.json'}"
@@ -208,6 +219,7 @@ def test_a_handed_over_campaign_is_said_to_be_carried_on_by_the_next_job(tmp_pat
     assert _lines(capsys)[2:] == [
         recover.COMPLETE,
         "  campaign          : handed over, not ended: the next job carries it on",
+        "  its hours         : 1.5 run of 1.5, 0.0 left; --extend-hours H on a resume gives it more",
         f"  to carry it on    : hyperloom optimize --resume-from {session_dir}",
     ]
 
@@ -215,8 +227,9 @@ def test_a_handed_over_campaign_is_said_to_be_carried_on_by_the_next_job(tmp_pat
 def test_a_session_no_job_has_run_says_so(tmp_path, capsys):
     session_dir = _prepared(tmp_path)
     assert recover.main(["--session-dir", str(session_dir)]) == 0
-    assert _lines(capsys)[-2:] == [
+    assert _lines(capsys)[-3:] == [
         "  campaign          : not started: no job of it has run",
+        "  its hours         : 0.0 run of 1.5, 1.5 left",
         f"  to carry it on    : hyperloom optimize --resume-from {session_dir}",
     ]
 

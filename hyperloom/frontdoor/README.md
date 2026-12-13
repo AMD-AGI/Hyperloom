@@ -435,8 +435,9 @@ It says where a session stands, while it runs or after.
 - **`baseline_tput` and `current_best` are the deliverables' figures:** the whole server's throughput, and the
   reading of the tree the campaign stands on, with its gain over the baseline.
 - **`phase`** is what the engine is doing now, and `CLOSED` once it wrote its end.
-- **Four lines are 2.0's own:** `run` (the campaign's last job: `running`, `handed over`, `gone` or `ended`),
-  `outcome` (how the engine ended), `iteration` and `keeps`.
+- **Six lines are 2.0's own:** `run` (the campaign's last job: `running`, `handed over`, `gone` or `ended`),
+  `outcome` (how the engine ended), `iteration`, `keeps`, and `hours_run` and `hours_left`: the campaign's
+  hours, counted in the time it runs, of its `--max-hours` and what `--extend-hours` gave it since.
 - **Then the journal's last events,** under 1.x's heading `--- lifecycle (last N of M) ---`, twelve unless
   `--lifecycle-limit` says another number: `#<seq> <name> [<kind>] <status>`, with a detail and a few facts where
   the entry has them.
@@ -477,9 +478,10 @@ before it wrote them, and says how the campaign stands. Nothing is measured agai
     `--force` rebuilds it anyway.
 - **What is written** is what `hyperloom session breakdown` writes: the breakdown first, then a `wrote` line for
   each other file.
-- **Two lines are 2.0's own.** `campaign` says how the campaign stands: ended and how, handed over, its job still
-  runs, its last job is gone, or not started. `to carry it on` gives the command that carries it on, when it can
-  go on.
+- **Three lines are 2.0's own.** `campaign` says how the campaign stands: ended and how, handed over, its job
+  still runs, its last job is gone, or not started. `its hours` says how many it has run and has left; a
+  campaign that can go on and has none left needs `--extend-hours` on its resume, and the line says so.
+  `to carry it on` gives the command that carries it on, when it can go on.
 - **A session whose job still runs** is left to that job, which writes the reports at its end. `--force` writes
   them as the records stand.
 - **`--confirm-stopped`, `--confirm-scope-gone` and `--confirmation-reason` are refused,** each by name, in one
