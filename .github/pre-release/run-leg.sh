@@ -234,10 +234,15 @@ run_setup() {
   done
 }
 
-# The newest session this attempt made: the directory of the newest manifest.json written since the leg began.
+# The newest session this attempt made: the directory of the newest manifest.json written since the leg began that
+# is a session's. The front door makes optimizer_runs/ with the session, before it writes the manifest; a file of
+# that name elsewhere is not one (the staged benchmark tools, which setup puts under the same root, hold some).
 find_session_dir() {
+  local dir
   find "$USER_DATA_PATH" -mindepth 2 -type f -name manifest.json -newermt "@$LEG_T0" -printf '%T@ %h\n' 2>/dev/null \
-    | sort -rn | awk 'NR == 1 { sub(/^[^ ]+ /, ""); print }' || true
+    | sort -rn | while read -r _ dir; do
+        if [ -d "$dir/optimizer_runs" ]; then printf '%s\n' "$dir"; break; fi
+      done || true
 }
 
 # How the campaign in $1 ended: nothing while it has not, else the status its reports give it. The engine writes

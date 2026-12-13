@@ -47,6 +47,7 @@ NOT_YET = {
 #   STUB_SESSION=none   the demo turn leaves no session
 #   STUB_END=none       the reports are there and the engine's end is not: the campaign still runs
 #   STUB_END=later      the reports are older than the engine's end: somebody wrote them while it ran
+#   STUB_STAGED=1       the session root also holds a newer manifest.json that is no session's, as staged tools do
 # Every turn appends what it was given to turns.log, and its prompt to prompts.log.
 STUB_CLAUDE = r"""#!/usr/bin/env bash
 [ "${1:-}" = --version ] && { echo "stand-in claude 0.0.0"; exit 0; }
@@ -57,8 +58,14 @@ case "$(printf '%s\n' "$prompt" | head -n1)" in
   "# Pre-release leg: the 3-hour demo"|"Your previous turn ended without"*)
     [ "${STUB_SESSION:-}" = none ] && { echo "nothing launched"; exit 0; }
     d="$USER_DATA_PATH/Qwen3-8B/20260101T000000Z-abcdefgh"
-    mkdir -p "$d/engine" "$d/reports"
+    mkdir -p "$d/engine" "$d/reports" "$d/optimizer_runs"
     echo '{"session_id": "abcdefgh"}' > "$d/manifest.json"
+    if [ -n "${STUB_STAGED:-}" ]; then
+      staged="$USER_DATA_PATH/runtime/tool-cache/tools/datasets/one"
+      mkdir -p "$staged"
+      echo '{}' > "$staged/manifest.json"
+      touch -d '+1 minute' "$staged/manifest.json"
+    fi
     printf '{"status": "%s", "stop_reason": "deadline"}' "$STUB_STATUS" > "$d/reports/final.json"
     case "${STUB_END:-}" in
       none) ;;
@@ -213,6 +220,14 @@ def test_reports_written_while_the_campaign_runs_are_no_verdict(leg_env, end):
     done = _run(["docker-vllm-3h"], {**leg_env, "STUB_END": end, "LEG_DEADLINE_S": "3"})
     assert done.returncode == 1
     assert "the campaign had not ended within 3s" in done.stdout and "PASS" not in done.stdout
+
+
+def test_a_manifest_that_is_no_session_s_is_not_taken_for_the_campaign(leg_env):
+    """Setup stages the benchmark tools under the same root, and they hold files named manifest.json."""
+    done = _run(["docker-vllm-3h"], {**leg_env, "STUB_STAGED": "1", "LEG_DEADLINE_S": "5"})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"session dir: {leg_env['USER_DATA_PATH']}/Qwen3-8B/20260101T000000Z-abcdefgh" in done.stdout
+    assert "runtime/tool-cache" not in done.stdout
 
 
 def test_a_demo_turn_that_launched_nothing_is_driven_again_then_fails(leg_env):
