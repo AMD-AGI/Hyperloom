@@ -377,7 +377,11 @@ hyperloom optimize --resume-from "$SESSION_DIR"       # exit code 75: handed ove
 ## The deliverables
 
 They are projected from the engine's records, and nothing is measured again.
-`hyperloom session breakdown <session>` writes them again.
+`hyperloom session breakdown --session-dir <session>` writes them again, with 1.x's command line: the session is
+`--session-dir`, else `$INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR`, or a bare word; `-o FILE` writes the breakdown
+alone to another place, `--dry-run` writes nothing, `--print` adds the whole document. It prints `Wrote <path>` and
+one line on the session (`session_id=...  stop_reason=...  gain_validated=...`), as 1.x does, then the other files
+it wrote. Exit code 0, 1 when a write failed, 2 for a directory that is not there or holds no session.
 
 - **The throughput is the whole server's,** as in 1.x. The engine's own metric is for each GPU and is kept beside
   it, under `measured`.

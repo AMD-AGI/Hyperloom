@@ -337,9 +337,50 @@ def test_the_engine_s_outcome_becomes_1x_s_status(finished, outcome, status):
 
 def test_hyperloom_session_breakdown_writes_them_again(finished, capsys):
     assert cli.main(["session", "breakdown", str(finished)]) == 0
-    assert capsys.readouterr().out.splitlines() == [
-        str(finished / name)
+    lines = capsys.readouterr().out.splitlines()
+    # The breakdown first and its line, as 1.x prints them; then the other files.
+    assert [line for line in lines if line.startswith("Wrote ")] == [
+        f"Wrote {finished / name}"
         for name in ("session_breakdown.json", "reports/final.json", "reports/final.md", "current_setting.sh", "patches/landed.patch")
     ]
+    assert lines[1].startswith("session_id=") and len(lines) == 6
     assert cli.main(["session", "breakdown", str(finished / "nowhere")]) == 2
-    assert "holds no session" in capsys.readouterr().err
+    assert "session-dir does not exist" in capsys.readouterr().err
+
+
+def test_the_breakdown_command_takes_1x_s_command_line_and_prints_what_1x_prints(finished, tmp_path, monkeypatch, capsys):
+    """A 1.x user names the session with --session-dir, or not at all under a launcher that set the variable."""
+    assert deliver.main(["--session-dir", str(finished)]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == f"Wrote {finished.resolve() / 'session_breakdown.json'}"
+    assert lines[1].startswith(f"session_id={finished.name}  claw_session_id=(none)  stop_reason=")
+    assert "  gain_validated=" in lines[1] and "  geak=0  adopted=2  events=" in lines[1] and lines[1].count("  ") == 8
+    assert {line.split(" ", 1)[0] for line in lines[2:]} == {"Wrote"}  # then the other files it wrote
+
+    monkeypatch.setenv(deliver.ENV_SESSION, str(finished))
+    assert deliver.main([]) == 0 and deliver.main([str(finished)]) == 0  # the variable, and 2.0's bare word
+    capsys.readouterr()
+
+    before = (finished / "session_breakdown.json").stat().st_mtime_ns
+    assert deliver.main(["--dry-run", "--print"]) == 0  # nothing is written; the line, then the whole document
+    out = capsys.readouterr().out
+    assert not out.startswith("Wrote") and json.loads(out.split("\n", 1)[1])["schema_version"].startswith("hyperloom.session_breakdown")
+    assert (finished / "session_breakdown.json").stat().st_mtime_ns == before
+
+    elsewhere = tmp_path / "out" / "breakdown.json"
+    assert deliver.main(["--session-dir", str(finished), "-o", str(elsewhere), "-v"]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == f"Wrote {elsewhere}" and json.loads(elsewhere.read_text())["timeline"]
+    assert (finished / "session_breakdown.json").stat().st_mtime_ns == before  # the session is not touched
+
+
+def test_the_breakdown_command_s_refusals_are_1x_s(finished, tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv(deliver.ENV_SESSION, raising=False)
+    assert deliver.main(["--session-dir", str(tmp_path / "nowhere")]) == 2
+    assert capsys.readouterr().err.strip() == f"ERROR: session-dir does not exist: {(tmp_path / 'nowhere').resolve()}"
+    assert deliver.main([]) == 2 and "no session is named" in capsys.readouterr().err
+    assert deliver.main(["--session-dir", str(tmp_path)]) == 2 and "holds no session" in capsys.readouterr().err
+    assert deliver.main([str(finished), "--session-dir", str(finished)]) == 2
+    blocked = tmp_path / "a-file"
+    blocked.write_text("")
+    assert deliver.main(["--session-dir", str(finished), "-o", str(blocked / "x.json")]) == 1  # a write that failed
+    assert capsys.readouterr().err.count("ERROR: ") == 2

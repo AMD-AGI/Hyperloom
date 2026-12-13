@@ -649,24 +649,92 @@ def write(session_dir: Path) -> list[Path]:
     return written
 
 
+#: The session a command is about when its command line names none: the variable Hyperloom 1.x's launcher sets.
+ENV_SESSION = "INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR"
+
+
+def summary_line(document: Mapping[str, Any]) -> str:
+    """One line on a breakdown, with Hyperloom 1.x's fields in its order, two spaces between them."""
+    metadata, outcome = document.get("metadata") or {}, document.get("outcome") or {}
+    held = metadata.get("session") or {}
+    gain = (outcome.get("final") or {}).get("gain_pct")
+    shown = f"{gain:.2f}%" if isinstance(gain, (int, float)) and not isinstance(gain, bool) and gain == gain else "n/a"
+    return "  ".join(
+        (
+            f"session_id={held.get('session_id', '?')}",
+            f"claw_session_id={held.get('claw_session_id') or '(none)'}",
+            f"stop_reason={outcome.get('stop_reason') or '?'}",
+            f"gain_validated={shown}",
+            "geak=0",
+            f"adopted={int((outcome.get('validation') or {}).get('adoption_count') or 0)}",
+            f"events={len(document.get('timeline') or [])}",
+            f"close={(document.get('close') or {}).get('status') or '?'}",
+            f"warnings={len(metadata.get('warnings') or [])}",
+        )
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
-    """``hyperloom session breakdown <session>``: write the deliverables of a session again from its records."""
+    """``hyperloom session breakdown``: write the deliverables of a session again from its records.
+
+    The command line is Hyperloom 1.x's: ``--session-dir D`` (else ``$INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR``),
+    ``-o FILE`` for the breakdown alone in another place, ``--dry-run`` to write nothing, ``--print`` for the whole
+    document; the directory may also be given as a bare word. It prints ``Wrote <path>`` and then one line on the
+    session, as 1.x does, and after them the other files it wrote. Exit code 0, 1 when a write failed, 2 for a
+    directory that is not there or holds no session."""
     import argparse
+    import os
     import sys
 
     parser = argparse.ArgumentParser(
         prog="hyperloom session breakdown",
         description="Write session_breakdown.json and the other deliverables of a session from its records.",
     )
-    parser.add_argument("session_dir", help="The session directory")
+    parser.add_argument("session", nargs="?", default=None, help="The session directory")
+    parser.add_argument("--session-dir", default=None, help=f"The session directory (default: ${ENV_SESSION})")
+    parser.add_argument("--output", "-o", default=None, help="Write the breakdown here, and nothing into the session")
+    parser.add_argument("--dry-run", action="store_true", help="Build the breakdown and print its line; write nothing")
+    parser.add_argument("--print", dest="print_json", action="store_true", help="Also print the whole document")
+    parser.add_argument("--verbose", "-v", action="count", default=0, help="Taken for 1.x's command line")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
-    session_dir = Path(args.session_dir).expanduser()
-    if not (session_dir / MANIFEST).is_file():
-        print(f"hyperloom session breakdown: {session_dir} holds no session (no {MANIFEST})", file=sys.stderr)
+    if args.session and args.session_dir:
+        print("ERROR: the session directory is given twice: as a word and with --session-dir", file=sys.stderr)
         return 2
-    for path in write(session_dir):
-        print(path)
+    named = args.session or args.session_dir or os.environ.get(ENV_SESSION, "").strip()
+    if not named:
+        print(f"ERROR: no session is named: give --session-dir, or set ${ENV_SESSION}", file=sys.stderr)
+        return 2
+    session_dir = Path(named).expanduser().resolve()
+    if not session_dir.exists():
+        print(f"ERROR: session-dir does not exist: {session_dir}", file=sys.stderr)
+        return 2
+    if not (session_dir / MANIFEST).is_file():
+        print(f"ERROR: {session_dir} holds no session (no {MANIFEST})", file=sys.stderr)
+        return 2
+    others: list[Path] = []
+    try:
+        if args.dry_run:
+            document = breakdown(Records(session_dir))
+        elif args.output:
+            document = breakdown(Records(session_dir))
+            out = _atomic(Path(args.output).expanduser(), json.dumps(document, indent=2) + "\n")
+        else:
+            out, *others = write(session_dir)
+            document = json.loads(out.read_text(encoding="utf-8"))
+    except Exception as error:  # noqa: BLE001 - 1.x's answer to a write that failed: one line, and exit code 1
+        print(f"ERROR: {type(error).__name__}: {error}", file=sys.stderr)
+        return 1
+    if not args.dry_run:
+        print(f"Wrote {out}")
+    print(summary_line(document))
+    for path in others:
+        print(f"Wrote {path}")
+    if args.print_json:
+        print(json.dumps(document, indent=2, sort_keys=True))
     return 0
 
 
-__all__ = ["BREAKDOWN", "CURRENT_SETTING", "FINAL_JSON", "FINAL_MD", "LANDED_PATCH", "Records", "breakdown", "write"]
+__all__ = [
+    "BREAKDOWN", "CURRENT_SETTING", "ENV_SESSION", "FINAL_JSON", "FINAL_MD", "LANDED_PATCH", "Records", "breakdown",
+    "summary_line", "write",
+]  # fmt: skip
