@@ -98,6 +98,9 @@ Under the spec's workdir:
   its own left the spec or is out. A job that closes another is not moved: it fails.
 - **A run goes on only under the spec that began it:** a started block that was changed or removed is refused,
   and so is a run of the planner's fixed steps given blocks, or the other way round.
+- **A job may hand itself over.** One that leaves `rc` 75 has ended its part and not its work, as a campaign
+  does at its job's hand-off time. Nothing is booked for it: its node goes back to the pool and its command is
+  launched again, sixteen times at most, and the job is booked when a run of it ends another way.
 - **A round can wait for a person** (`go_ahead: true` in the spec).
 
 ## What the runner reads of a spec and a state
@@ -129,6 +132,8 @@ python -m hyperloom.workflow.job reading  --config c32.json --out <the job's fol
 - **What a campaign learned** is left as two files a planner can read: its lessons and its map of directions.
 - **A campaign whose session is already there is carried on,** so a job that is started again begins nothing
   twice.
+- **A campaign can go from job to job.** With a hand-off time in the job's environment, the campaign ends its
+  part there and the job exits 75; the runner launches it again and the campaign is carried on from its session.
 
 ## With Snakemake
 

@@ -33,6 +33,11 @@ same session later carries on from it.
 ``decision``, ``change``, ``reason`` and ``metric``) and ``directions.json`` with ``directions`` (the campaign's
 map at its end). A campaign whose session is already there is carried on, not begun again.
 
+**A campaign over several jobs.** With a hand-off time in the job's environment (``HYPERLOOM_JOB_MINUTES`` or
+``HYPERLOOM_JOB_UNTIL``; ``hyperloom.frontdoor.jobs``) the campaign ends its part there, and this command exits
+75 with ``handed_over`` in its result: not ended. The runner launches the job again, and that run carries the
+campaign on from its session.
+
 **What a reading leaves:** ``result.json`` with what it measured: ``total`` and ``intvty`` when both were
 measured, the figures as the front door gave them, and what the reading was of.
 
@@ -90,6 +95,8 @@ def campaign(config: dict[str, Any], out: Path, objective: str | None = None, en
     _write(out / "result.json", {
         "exit_code": run.exit_code,
         "finished": run.finished,
+        # Handed over at this job's hand-off time (exit 75): not ended, and this command run again carries it on.
+        "handed_over": run.handed_over,
         "session_dir": str(run.session_dir) if run.session_dir is not None else None,
         "refused": list(run.refused),
         "result": run.result(),

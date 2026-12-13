@@ -104,6 +104,24 @@ def test_a_campaign_whose_session_is_there_is_carried_on_and_what_it_learned_is_
     assert (direction["id"], direction["status"], direction["why"]) == ("m-z", "killed", "no gain in two tries")
 
 
+def test_a_campaign_handed_over_at_its_job_s_hand_off_time_ends_with_75_and_its_next_run_carries_it_on(
+    tmp_path, served, environ, monkeypatch
+):
+    config, out = _config(tmp_path, served), tmp_path / "job"
+    monkeypatch.setenv("STAND_IN_CODE", "75")
+    monkeypatch.setenv("STAND_IN_OUTCOME", "handed_off")
+    assert job.main(["campaign", "--config", str(config), "--out", str(out)]) == 75
+    result = _result(out)
+    assert result["handed_over"] is True and result["finished"] is False and result["exit_code"] == 75
+    monkeypatch.delenv("STAND_IN_CODE")
+    monkeypatch.delenv("STAND_IN_OUTCOME")
+    assert job.main(["campaign", "--config", str(config), "--out", str(out)]) == 0  # the same command, again
+    result = _result(out)
+    assert result["handed_over"] is False and result["finished"] is True
+    engine = tmp_path / "workspace" / "sessions" / "c8" / "engine"
+    assert len(list(engine.glob("seen-*.json"))) == 2  # one session, started twice
+
+
 def test_a_campaign_the_front_door_refuses_is_a_job_that_failed_with_why(tmp_path, served, environ, capsys):
     config = _config(tmp_path, served, argv=_argv(served, "--quantize", "int8"))
     out = tmp_path / "job"

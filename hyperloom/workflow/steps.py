@@ -36,6 +36,11 @@ The job itself runs in a session of its own (``spawn``), so it outlives a killed
 - ``reattach: true``: the spec's launch line finds its job by the job's id, so running it again starts nothing new
   (a queue's client, for example). Then a launch process that died without an ``rc`` is run again, by this step or
   by a driver started later, a few times at most. Without the key such a job is booked failed.
+
+**A job may hand itself over.** Where a node is held for a few hours only, a long job ends its part at the hand-off
+time and leaves ``rc`` 75 (``HANDED_OVER``): it has not ended, and its command run again carries it on. The runner
+books nothing for it, sets its launch record and its ``rc`` aside, and launches it again, on a node that is free
+by then, ``MAX_HANDOVERS`` times at most. The job's bound counts from each launch.
 """
 
 from __future__ import annotations
@@ -64,8 +69,13 @@ EXIT_NO_NODE = 6
 LAUNCH_TRIES = 3
 #: Seconds a job stopped at its bound has to end after SIGTERM before the look that stopped it goes on.
 STOP_GRACE_S = 30.0
-#: What a look gives for a job whose launch failed and that is pending again (``launch_failed``).
+#: What a look gives for a job that is pending again: its launch failed (``launch_failed``), or it handed itself
+#: over (``handover``).
 AGAIN = {"again": True}
+#: The ``rc`` of a job that handed itself over at its hand-off time: it has not ended, and its command carries it on.
+HANDED_OVER = 75
+#: How often one job may hand itself over before the runner books it failed.
+MAX_HANDOVERS = 16
 
 
 class NoNode(RuntimeError):
@@ -687,6 +697,33 @@ def launch_failed(flow: Flow, job: dict, rec: dict, code: int) -> dict:
     return AGAIN
 
 
+def handed_over(jdir: Path) -> bool:
+    """Whether the job's ``rc`` says it handed itself over (``HANDED_OVER``)."""
+    try:
+        return (jdir / "rc").read_text(encoding="utf-8").strip() == str(HANDED_OVER)
+    except OSError:
+        return False
+
+
+def handover(flow: Flow, job: dict, rec: dict) -> dict:
+    """A job that handed itself over: it has not ended, so nothing is booked. Its launch record and its ``rc`` are
+    set aside, its node goes back to the pool, and it is pending again (``AGAIN``): its next launch carries it on.
+    After ``MAX_HANDOVERS`` it is booked failed instead, with why."""
+    spec, node, k = flow.spec, rec["node"], block_of(job["id"])
+    jdir = flow.planner.job_dir(spec, job)
+    had = tries(flow, job)
+    count = int(had.get("handed_over", 0)) + 1
+    write(jdir / "tries.json", {**had, "handed_over": count, "handed_over_on": [*(had.get("handed_over_on") or []), node]})
+    if count > MAX_HANDOVERS:
+        return {"rc": HANDED_OVER, "why": f"it handed itself over {count} times, and {MAX_HANDOVERS} is the most"}
+    os.replace(jdir / "started.json", jdir / f"handover-{count}.json")  # that launch's record is set aside
+    os.replace(jdir / "rc", jdir / f"handover-{count}.rc")
+    if not job.get("of"):  # a closing job keeps its node, as when its launch failed
+        release(flow, node, str(jdir))
+    event(flow, k, f"{job['id']}: handed over on {node} (exit {HANDED_OVER}), not ended; its next launch carries it on")
+    return AGAIN
+
+
 def good_launch(flow: Flow, node: str) -> None:
     """A launch that worked (its line exited 0, or the job wrote its ``rc``) ends its node's row of failed ones."""
     if failures(flow).get(node):
@@ -697,19 +734,22 @@ def good_launch(flow: Flow, node: str) -> None:
 def look(flow: Flow, job: dict, rec: dict, handle, spawn_fn=None) -> tuple[dict | None, dict, object]:
     """One look at a started job. What it left when it has ended (its ``rc`` is there, or this look ended it: a
     launch that failed for the last time, a launch that was lost, a job past its bound); ``AGAIN`` when its launch
-    failed and it is pending again; else ``None``. With the launch record and the launch's handle, which a launch
+    failed or it handed itself over, and it is pending again; else ``None``. With the launch record and the launch's handle, which a launch
     line run again (``reattach``) changes."""
     spec, p = flow.spec, flow.planner
     jdir = p.job_dir(spec, job)
     started = jdir / "started.json"
     if (jdir / "rc").is_file():
         good_launch(flow, rec["node"])
+        if handed_over(jdir):  # not ended: pending again, and its next launch carries it on
+            got = handover(flow, job, rec)
+            return got, rec, (None if got is AGAIN else handle)
         return p.collect(spec, job), rec, handle
     code = handle.poll() if handle is not None else None
     if code == 0:
         good_launch(flow, rec["node"])
     if (jdir / "rc").is_file():  # it ended while this look was made: the next look reads what it left
-        if code in (None, 0):
+        if code in (None, 0) or handed_over(jdir):  # a hand-over's launch line may end with the job's 75
             return None, rec, handle
         return p.collect(spec, job), rec, handle  # its launch line failed, and the job itself had ended: no retry
     age = time.time() - rec["started_s"]

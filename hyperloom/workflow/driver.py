@@ -74,7 +74,7 @@ def one_pass(flow: Flow, k: int, state: dict, handles: dict, spawn_fn=None) -> b
         job, before = dict(planned), dict(state)
         steps.ready(flow, doc, job, before)  # the node of the job it closes, a merge's candidate tree
         got, rec, handle = steps.look(flow, job, steps.read(started), handles.get(jid), spawn_fn)
-        if got is steps.AGAIN:  # its launch failed: it is pending again, and this pass may start it again
+        if got is steps.AGAIN:  # its launch failed, or it handed itself over: pending again, and this pass may start it
             handles.pop(jid, None)
             continue
         if handle is not None:

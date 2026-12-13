@@ -180,6 +180,35 @@ def test_a_closing_job_fails_with_the_job_it_closes_and_is_not_launched(tmp_path
     assert _state(spec)["readings"] == [] and not _claims(tmp_path)
 
 
+def test_a_job_that_hands_itself_over_is_launched_again_until_it_ends_and_is_booked_once(tmp_path):
+    """A job that ends its part with 75 has not ended: nothing is booked for it, its node goes back to the pool,
+    and its command is launched again. Its next run carries it on; when that ends, the job is booked as any
+    other."""
+    spec = _spec(tmp_path, [{"id": "a", "block": "work", "points": ["p1", "p2"]}], extra=" --hand-over 2",
+                 nodes=["n0"])
+    assert _run(spec) == 0
+    state = _state(spec)
+    assert [j["state"] for j in state["jobs"]] == ["ended", "ended"] and len(state["readings"]) == 2
+    assert len(_launches(tmp_path)) == 6  # each job ran three times: two hand-overs, then its end
+    assert all(j["handed_over"] == 2 and j["handed_over_on"] == ["n0", "n0"] for j in state["jobs"])
+    assert sum("handed over on n0 (exit 75), not ended" in x for x in state["log"]) == 4
+    first = steps.plan_of(_flow(spec), 0)["jobs"][0]
+    jdir = Path(_flow(spec).planner.job_dir(_flow(spec).spec, first))
+    assert sorted(p.name for p in jdir.glob("handover-*")) == [
+        "handover-1.json", "handover-1.rc", "handover-2.json", "handover-2.rc"]
+    assert (jdir / "rc").read_text().strip() == "0" and not _claims(tmp_path)
+    assert not (tmp_path / "runs" / "fake" / "violations.log").exists()  # one job a node, hand-overs included
+
+
+def test_a_job_that_hands_itself_over_too_often_is_booked_failed_with_why(tmp_path, monkeypatch):
+    monkeypatch.setattr(steps, "MAX_HANDOVERS", 1)
+    spec = _spec(tmp_path, [{"id": "a", "block": "work", "points": ["p1"]}], extra=" --hand-over 5")
+    assert _run(spec) == 0
+    (job,) = _state(spec)["jobs"]
+    assert job["state"] == "failed" and job["result"]["rc"] == 75 and len(_launches(tmp_path)) == 2
+    assert "handed itself over 2 times, and 1 is the most" in job["result"]["why"] and not _claims(tmp_path)
+
+
 def test_a_job_past_its_bound_is_stopped_and_booked_failed(tmp_path):
     # A job sleeps far longer than the test may take on a loaded machine, so none ends by itself: every one is
     # stopped, and none leaves a reading. How long the run took is not asked.
