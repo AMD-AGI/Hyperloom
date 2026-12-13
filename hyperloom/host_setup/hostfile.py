@@ -18,7 +18,7 @@ from __future__ import annotations
 import os
 import re
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -131,6 +131,18 @@ def write(file: Path, settings: Mapping[str, str]) -> None:
         if "\n" in value:
             raise ValueError(f"{name}'s value spans lines")
         held[name] = value
+    _replace(file, held)
+
+
+def forget(file: Path, names: Sequence[str]) -> None:
+    """Take ``names`` out of ``file``, keeping what it holds for other names. Nothing is done to a file that holds
+    none of them."""
+    held = read(file)
+    if any(name in held for name in names):
+        _replace(file, {name: value for name, value in held.items() if name not in names})
+
+
+def _replace(file: Path, held: Mapping[str, str]) -> None:
     file.parent.mkdir(parents=True, exist_ok=True)
     handle, scratch = tempfile.mkstemp(dir=file.parent, prefix=".host-", suffix=".tmp")
     with os.fdopen(handle, "w", encoding="utf-8") as out:
@@ -181,6 +193,7 @@ __all__ = [
     "SETTINGS",
     "Migration",
     "credentials_in",
+    "forget",
     "is_credential",
     "load_line",
     "names",

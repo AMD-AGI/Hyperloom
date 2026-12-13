@@ -88,6 +88,9 @@ python3 -m hyperloom setup --install-framework vllm --vllm-venv-root /data/vllm-
   `VLLM_ROOT` the checkout of a source build (default `/opt/hyperloom/vllm`): an account that cannot write `/opt`
   names both. `--deps-root PATH` is where the other checkouts go (default
   `<workspace>/runtime/host-setup/.cache`).
+- **A build from source is served from its checkout,** and the host file names it (`FRAMEWORK_REPO_PATH`), for
+  SGLang as for vLLM: a campaign takes that checkout as its source tree. After an install that is served from the
+  Python's own packages (a wheel), a checkout an earlier install left is no longer named.
 - **The installer's own settings** are read from the environment as in 1.x: `VLLM_VERSION`, `VLLM_ROCM_VARIANT`,
   `VLLM_INSTALL_METHOD`, `VLLM_SOURCE_REF`, `SGLANG_REF`, `SGLANG_ROCM_EXTRA`, `AITER_REF` and the rest its
   `--help` lists.

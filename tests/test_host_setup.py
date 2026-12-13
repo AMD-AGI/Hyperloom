@@ -199,6 +199,9 @@ def host(tmp_path, stand_in, monkeypatch):
         return code
 
     monkeypatch.setattr(setup, "run_command", run_command)
+    # Where the serving Python imports the installed framework from, as a new process would say.
+    held.origin = ""
+    monkeypatch.setattr(setup, "imported_from", lambda python, module, env: held.origin)
     # The check that KernelForge starts is a command of its own, with its output kept: its exit code is `probe`.
     held.probes = []
     monkeypatch.setattr(setup, "run_quiet", lambda argv, env: held.probes.append((list(argv), dict(env))) or held.codes.get("probe", 0))
@@ -303,6 +306,43 @@ def test_after_an_install_into_an_environment_of_its_own_setup_carries_on_under_
     out = capsys.readouterr().out
     assert f"the serving Python is {python}: setup carries on under it" in out
     assert "run Hyperloom with its Python" in out and f"'{python}' -m hyperloom" in out
+
+
+def test_after_an_install_the_host_file_names_the_checkout_the_framework_is_served_from_or_none(host, capsys):
+    file = hostfile.path(host.workspace)
+    checkout = hostfile.place(host.workspace) / ".cache" / "sglang"
+    (checkout / ".git").mkdir(parents=True)
+    # A build from source is served from its checkout: it is recorded, in place of one an earlier install left.
+    host.left = {"FRAMEWORK": "sglang", "FRAMEWORK_REPO_PATH": "/an/earlier/vllm"}
+    host.origin = str(checkout / "python" / "sglang" / "__init__.py")
+    assert setup.run(["--install-framework", "sglang"], host.environ) == 0
+    assert hostfile.read(file)["FRAMEWORK_REPO_PATH"] == str(checkout.resolve())
+    assert "sglang is served from a checkout, which a campaign takes as its source tree" in capsys.readouterr().out
+    # The checkout may be elsewhere: where --deps-root or $SGLANG_ROOT put it.
+    for words, environ, place in (
+        (["--deps-root", str(host.workspace / "deps")], {}, host.workspace / "deps" / "sglang"),
+        ([], {"SGLANG_ROOT": str(host.workspace / "my sglang")}, host.workspace / "my sglang"),
+    ):
+        (place / ".git").mkdir(parents=True)
+        host.origin = str(place / "python" / "sglang" / "__init__.py")
+        assert setup.run(["--install-framework", "sglang", *words], {**host.environ, **environ}) == 0
+        assert hostfile.read(file)["FRAMEWORK_REPO_PATH"] == str(place.resolve())
+    # A wheel is served from the Python's own packages: the checkout that is still on disk is no longer named.
+    host.left, host.origin = {"FRAMEWORK": "sglang"}, "/usr/lib/python3/site-packages/sglang/__init__.py"
+    capsys.readouterr()
+    assert setup.run(["--install-framework", "sglang"], host.environ) == 0
+    assert "FRAMEWORK_REPO_PATH" not in hostfile.read(file) and hostfile.read(file)["FRAMEWORK"] == "sglang"
+    assert "the host file no longer names it as the source tree" in capsys.readouterr().out
+    # What the installer itself recorded for a vLLM build stays, when vLLM is served from it.
+    vllm = host.workspace / "vllm"
+    (vllm / ".git").mkdir(parents=True)
+    host.left, host.origin = {"FRAMEWORK": "vllm", "FRAMEWORK_REPO_PATH": str(vllm)}, str(vllm / "vllm" / "__init__.py")
+    assert setup.run(["--install-framework", "vllm"], host.environ) == 0
+    assert hostfile.read(file)["FRAMEWORK_REPO_PATH"] == str(vllm)
+    # A check or a dry run asks nothing and changes nothing.
+    host.origin, before = "", file.read_text()
+    assert setup.run(["--install-framework", "sglang", "--dry-run"], host.environ) == 0
+    assert file.read_text() == before
 
 
 def test_the_host_file_names_another_serving_python_only_for_an_isolated_vllm_that_can_be_run(tmp_path):

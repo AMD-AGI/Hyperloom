@@ -364,6 +364,55 @@ def _hotfix(setup: Setup, workspace: Path, words: Sequence[str]) -> None:
     _host_file(setup, workspace)
 
 
+def imported_from(python: str, module: str, env: Mapping[str, str]) -> str:
+    """Where ``python`` imports ``module`` from: the package's file, or "" when it does not import it or cannot be
+    asked. A new process is asked, since this one may have been running while the module was installed."""
+    code = (
+        "import importlib.util, sys\n"
+        "spec = importlib.util.find_spec(sys.argv[1])\n"
+        "print((spec.origin or next(iter(spec.submodule_search_locations or []), '')) if spec else '')\n"
+    )
+    try:
+        done = subprocess.run(
+            [python, "-c", code, module], env=dict(env), capture_output=True, text=True, check=False, timeout=120
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    lines = done.stdout.strip().splitlines()
+    return lines[-1].strip() if done.returncode == 0 and lines else ""
+
+
+def _under(path: str, directory: str) -> bool:
+    try:
+        return Path(path).resolve().is_relative_to(Path(directory).resolve())
+    except OSError:
+        return False
+
+
+def _source_checkout(setup: Setup, args: argparse.Namespace, install: str, workspace: Path, python: str) -> None:
+    """Make the host file say where the installed framework is served from: the checkout of a build from source
+    (``FRAMEWORK_REPO_PATH``, which a campaign takes as its source tree), or nothing. The installer records the
+    checkout of a vLLM build only, and takes no name out: an SGLang build is recorded here, and a checkout an earlier
+    install left is dropped when the framework is not served from it."""
+    file = hostfile.path(workspace)
+    recorded = hostfile.read(file, only=(hostenv.ENV_FRAMEWORK_PATH,)).get(hostenv.ENV_FRAMEWORK_PATH, "")
+    candidates = [recorded]
+    if install == "sglang":
+        # Where the installer clones SGLang for a build from source: $SGLANG_ROOT, else under its dependency root.
+        deps = args.deps_root or setup.environ.get("HYPERLOOM_CACHE_DIR", "").strip() or str(hostfile.place(workspace) / ".cache")
+        candidates.append(setup.environ.get("SGLANG_ROOT", "").strip() or str(Path(deps).expanduser() / "sglang"))
+    origin = imported_from(python, install, setup.environ)
+    for candidate in candidates:
+        if candidate and origin and (Path(candidate) / ".git").exists() and _under(origin, candidate):
+            if candidate != recorded:
+                hostfile.write(file, {hostenv.ENV_FRAMEWORK_PATH: str(Path(candidate).resolve())})
+            setup.say(f"{install} is served from a checkout, which a campaign takes as its source tree: {candidate}")
+            return
+    if recorded:
+        hostfile.forget(file, (hostenv.ENV_FRAMEWORK_PATH,))
+        setup.say(f"{install} is not served from {recorded}: the host file no longer names it as the source tree")
+
+
 def tree() -> str:
     """The directory this package is imported from: what another Python needs on its module path to run it."""
     import hyperloom
@@ -418,6 +467,8 @@ def _with_install(setup: Setup, args: argparse.Namespace, install: str) -> int:
     if not setup.acts and not isolated:
         # Nothing was installed, so this process sees all there is to see.
         return _own_steps(setup, args, workspace=workspace, installs_later=setup.dry_run)
+    if setup.acts:
+        _source_checkout(setup, args, install, workspace, serving)
     if isolated:
         setup.say(f"the serving Python is {serving}: setup carries on under it")
     else:
