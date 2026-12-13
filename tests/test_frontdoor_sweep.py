@@ -15,7 +15,7 @@ import subprocess
 import pytest
 
 from frontdoor_run import argv as _argv
-from hyperloom.frontdoor import api, bench, sweep
+from hyperloom.frontdoor import api, bench, reading, sweep
 from hyperloom.frontdoor.reading import Reading
 
 
@@ -43,13 +43,17 @@ def session_dir(tmp_path, served, environ):
 @pytest.fixture
 def rounds(monkeypatch):
     """Stands in for a round of the suite: the whole server's output throughput is 100 for each request in flight,
-    doubled for the kept launch (the round's candidate adds words); a concurrency in ``fails`` leaves no report."""
+    doubled for the kept launch (the round's candidate adds words); a concurrency in ``fails`` leaves no report.
+    ``MODES`` gets each round's lifecycle, and ``STOPS`` each stop of a held server."""
     seen, fails = [], set()
+    del MODES[:], STOPS[:]
+    monkeypatch.setattr(reading, "stop_held", lambda pid_dir, environ: STOPS.append(pid_dir.name.split("-")[1]))
 
     def run_round(config, run_dir, log, environ):
         document = json.loads(config.read_text())
         conc, kept = document["fixed"]["concurrency"], bool(document["server"]["candidate"]["args"]["add"])
         seen.append((conc, "optimized" if kept else "baseline"))
+        MODES.append(document["lifecycle"]["mode"])
         if (conc, seen[-1][1]) in fails:
             return 1
         run_dir.mkdir()
@@ -65,6 +69,11 @@ def rounds(monkeypatch):
     return seen, fails
 
 
+#: What the stand-in round saw of each round's lifecycle, and which launch's held server each stop was of.
+MODES: list[str] = []
+STOPS: list[str] = []
+
+
 def _summary(session_dir):
     return json.loads((session_dir / "reports" / "conc_sweep_summary.json").read_text())
 
@@ -74,12 +83,14 @@ def test_the_ladder_is_the_campaign_s_concurrency_first_then_the_others_ascendin
     assert sweep.ladder(8, []) == [8]
 
 
-def test_a_sweep_reads_both_arms_at_each_concurrency_in_pairs_and_leaves_the_summary_and_the_csv(session_dir, rounds):
+def test_a_sweep_reads_each_arm_s_points_on_one_server_and_leaves_the_summary_and_the_csv(session_dir, rounds):
     seen, _ = rounds
     got = api.sweep(session_dir, concs=[32, 4])
     assert got.exit_code == 0 and got.status == "succeeded" and got.report == session_dir / "reports" / "conc_sweep_summary.json"
-    # the campaign's own concurrency first, then ascending; a concurrency's two arms one after the other
-    assert seen == [(8, "baseline"), (8, "optimized"), (4, "baseline"), (4, "optimized"), (32, "baseline"), (32, "optimized")]
+    # the baseline arm, then the optimized; in each the campaign's own concurrency first, then ascending
+    assert seen == [(8, "baseline"), (4, "baseline"), (32, "baseline"), (8, "optimized"), (4, "optimized"), (32, "optimized")]
+    # one boot an arm, and each arm's server stopped when its points are read
+    assert MODES == ["boot", "reuse", "reuse", "boot", "reuse", "reuse"] and STOPS == ["start", "kept"]
     doc = _summary(session_dir)
     assert doc == got.document and doc["schema_version"] == "2.1" and doc["status"] == "succeeded"
     assert doc["concs"] == [8, 4, 32] and doc["concs_source"] == "operator" and doc["point_launches"] == "session"
@@ -138,6 +149,20 @@ def test_a_point_that_does_not_measure_is_a_failed_row_and_the_sweep_goes_on_as_
     assert got.document["summary"]["successful_pairs"] == 2 and got.document["summary"]["failed_pairs"] == 1
 
 
+def test_a_point_that_does_not_measure_ends_its_arm_s_server_and_the_next_point_boots_one(session_dir, rounds):
+    _, fails = rounds
+    fails.add((4, "baseline"))
+    assert api.sweep(session_dir, concs=[4, 16]).status == "partial"
+    assert MODES[:3] == ["boot", "reuse", "boot"] and STOPS == ["start", "start", "kept"]
+
+
+def test_with_a_server_a_point_a_concurrency_s_two_arms_are_read_one_after_the_other(session_dir, rounds):
+    seen, _ = rounds
+    got = api.sweep(session_dir, concs=[4], held=False)
+    assert seen == [(8, "baseline"), (8, "optimized"), (4, "baseline"), (4, "optimized")] and got.status == "succeeded"
+    assert MODES == ["own"] * 4 and STOPS == []
+
+
 def test_a_sweep_with_no_pair_at_all_is_failed_and_says_so_in_its_exit_code(session_dir, rounds):
     _, fails = rounds
     fails.update({(8, "optimized"), (4, "baseline")})
@@ -185,8 +210,9 @@ def test_a_signal_cancels_the_sweep_between_two_points_and_what_was_measured_sta
     before = signal.getsignal(signal.SIGTERM)
     got = api.sweep(session_dir, concs=[4, 16])
     assert got.status == "cancelled" and got.exit_code == 1 and got.document["cancel_reason"] == "SIGTERM"
-    assert len(seen) == 3 and got.document["summary"]["successful_pairs"] == 1
-    assert [p["conc"] for p in got.document["baseline"]["points"]] == [8, 4]
+    assert len(seen) == 3 and got.document["summary"]["successful_pairs"] == 0
+    assert [p["conc"] for p in got.document["baseline"]["points"]] == [8, 4, 16]
+    assert STOPS == ["start"]  # the arm's server does not outlive a cancelled sweep
     assert signal.getsignal(signal.SIGTERM) is before  # the caller's handler is back
     del seen[:]
     assert api.sweep(session_dir, concs=[4, 16]).status == "succeeded" and len(seen) == 3  # carried on

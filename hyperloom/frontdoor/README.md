@@ -474,8 +474,10 @@ python -m hyperloom.frontdoor.sweep <session> --conc-sweep-concs 4,16,32
 ```
 
 - **The ladder:** the concurrencies given, else the ones the base launch's recipe publishes, each time with the
-  campaign's own: the campaign's first, then ascending. A concurrency's two arms are read one after the other.
-- **Each point is a reading:** a server of its own and one round. Every point runs the session's own launch at
+  campaign's own: the campaign's first, then ascending.
+- **Each point is a reading,** one round, and an arm's points share a server: the baseline arm is booted once
+  and read at every concurrency, then the optimized one (`api.readings` is that for one launch). A round that
+  does not measure ends its server, and the next point boots one. Every point runs the session's own launch at
   its concurrency.
 - **What it leaves** in `<session>/reports/`, written again after every point: `conc_sweep_summary.json` and
   `conc_sweep_raw.csv`, with Hyperloom 1.x's keys (schema 2.1). A point's `output_throughput` is the whole
@@ -489,7 +491,7 @@ python -m hyperloom.frontdoor.sweep <session> --conc-sweep-concs 4,16,32
 - **Its exit codes:** 0 when it ended `succeeded`, `partial` or `skipped`; 1 when `failed` or `cancelled`; 2
   refused; 3 another sweep holds the session; 75 handed over.
 - **Not yet:** `hyperloom optimize` does not run it (`--enable-conc-sweep` is still refused), the report and the
-  breakdown do not carry it, there is no curve, and an arm's points do not share a server.
+  breakdown do not carry it, and there is no curve.
 
 ## Exit codes
 

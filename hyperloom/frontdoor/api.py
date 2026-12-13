@@ -13,7 +13,8 @@ A caller reads a session through this module and not through its files, whose la
 ``Run.directions()`` the campaign's map at its end.
 
 ``reading(session_dir)`` measures one round of a session's tree with one of its launches and changes nothing, and
-``pair(session_dir)`` is two of them: what the campaign began with, then what it kept
+``pair(session_dir)`` is two of them: what the campaign began with, then what it kept, and
+``readings(session_dir, concs=[...])`` is one launch at several concurrencies on one server
 (``hyperloom.frontdoor.reading``). ``sweep(session_dir, concs=...)`` reads those two at each concurrency of a
 ladder and leaves the comparison in the session's reports (``hyperloom.frontdoor.sweep``).
 """
@@ -27,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom.frontdoor import Refused, deliver, engine, optimize, session
-from hyperloom.frontdoor.reading import Pair, Reading, pair, reading
+from hyperloom.frontdoor.reading import Pair, Reading, pair, reading, readings
 from hyperloom.frontdoor.sweep import Sweep, sweep
 
 
@@ -127,4 +128,6 @@ def campaign(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> R
     return Run(exit_code=exit_code, session_dir=session_dir)
 
 
-__all__ = ["Pair", "Reading", "Run", "Sweep", "campaign", "has_session", "pair", "prepare", "reading", "sweep"]
+__all__ = [
+    "Pair", "Reading", "Run", "Sweep", "campaign", "has_session", "pair", "prepare", "reading", "readings", "sweep",
+]  # fmt: skip

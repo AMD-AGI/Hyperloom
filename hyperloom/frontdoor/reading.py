@@ -19,6 +19,10 @@ What a reading is of:
 
 A pair is two readings in one go: the start launch on the first tree, then the kept launch on the kept tree.
 
+A series is one launch read at several concurrencies on one server: the first round boots it, each later one
+finds it running, and it is stopped at the end. A point's figures are then of a server that has served the
+points before it, as a sweep of a served model's are.
+
 Readings go into ``<session>/readings/``, each in a folder of its own with the round's config, the suite's run
 directory and ``bench.json``.
 """
@@ -243,10 +247,11 @@ class _Tree:
 def round_config(
     held: Mapping[str, Any], which: str, *, session_dir: Path, cache: Path, manifest_sha256: str, digest: str,
     port: int, point: Mapping[str, int], environ: Mapping[str, str], server_args: str = "",
-    extra_env: Mapping[str, str] | None = None,
+    extra_env: Mapping[str, str] | None = None, lifecycle: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:  # fmt: skip
     """The config of a reading's round: the campaign's round config with a server of its own and the launch as layers.
-    For an AgentX session the round is a replay of the campaign's corpus, for the campaign's own window."""
+    For an AgentX session the round is a replay of the campaign's corpus, for the campaign's own window.
+    ``lifecycle`` is the suite's, for a round of a series: ``boot`` or ``reuse`` with the series' ``pid_dir``."""
     campaign = held["campaign"]
     user, candidate = layers(held, which, environ, server_args=server_args, extra_env=extra_env)
     cards = int(campaign.get("tp") or 1)
@@ -288,7 +293,7 @@ def round_config(
             "probe": {"enabled": False, "min_samples": 128, "length_ratio": 0.75},
         },
         "telemetry": {"gpu": {"enabled": False, "interval_sec": 1.0}, "kv": {"enabled": False}},
-        "lifecycle": {"mode": "own", "pid_dir": None},
+        "lifecycle": dict(lifecycle) if lifecycle else {"mode": "own", "pid_dir": None},
         "deadlines": {"boot_sec": BOOT_SECONDS, "round_sec": bench.ROUND_SECONDS, "eval_sec": 600, "silence_sec": 600},
         "paths": {
             "run_dir": str(session_dir / READINGS_DIR),
@@ -331,53 +336,143 @@ def reading(
     environ = os.environ if environ is None else environ
     session_dir = Path(session_dir)
     try:
-        if launch not in (KEPT, START):
-            raise Refused(f"a reading is of the launch `{KEPT}` or `{START}`, not {launch!r}")
-        held = records(session_dir)
-        campaign = held["campaign"]
-        of_agentx = campaign.get("workload") == agentx.AGENTX
-        if of_agentx and (isl or osl):
-            raise Refused("a reading of an AgentX session replays its corpus: it has no sequence lengths to give")
-        point = {"conc": int(conc or campaign["conc"]), "isl": int(isl or campaign["isl"]), "osl": int(osl or campaign["osl"])}
-        cache, manifest_sha256 = bench.tool_cache(session.workspace_root(environ), environ)
-        digest = bench.base_digest(held["base_launch"])
-        served = Path(str(held["manifest"].get("workspace_root") or ""))
-        if not served.is_dir():
-            raise Refused(f"the session's served tree, {served}, is not here")
-        of_tree = tree if tree is not None else (FIRST if launch == START else STANDING)
-        with _Tree(served, of_tree, str(held["manifest"].get("tree_commit") or "")) as commit:
-            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-            name = f"{stamp}-{launch}-c{point['conc']}-{commit[:8] or 'tree'}"
-            out, number = session_dir / READINGS_DIR / name, 1
-            while out.exists():  # two readings in one second
-                number += 1
-                out = session_dir / READINGS_DIR / f"{name}.{number}"
-            out.mkdir(parents=True)
-            written = out / "reading.yaml"
-            written.write_text(
-                json.dumps(
-                    round_config(
-                        held, launch, session_dir=session_dir, cache=cache, manifest_sha256=manifest_sha256,
-                        digest=digest, port=config.port(environ), point=point, environ=environ,
-                        server_args=server_args, extra_env=extra_env,
-                    ),  # fmt: skip
-                    indent=2,
-                )
-                + "\n",
-                encoding="utf-8",
-            )
-            figures = bench.measure(written, config.port(environ), out, environ)
-        of = {"launch": launch, "tree": commit, **point}
-        if of_agentx:
-            of = {"launch": launch, "tree": commit, "conc": point["conc"], "workload": agentx.AGENTX}
-        if server_args.strip() or extra_env:
-            of["server_args"], of["extra_env"] = server_args.strip(), sorted(extra_env or {})
-        (out / "reading.json").write_text(json.dumps({"of": of, "figures": figures}, indent=2) + "\n", encoding="utf-8")
-        return Reading(
-            exit_code=COMPLETED if figures.get("status") == "ok" else NOT_MEASURED, run_dir=out, of=of, figures=figures
-        )
+        ready = _ready(session_dir, launch, tree, environ)
+        point = _point(ready, conc, isl, osl)
+        with _Tree(ready["served"], ready["tree"], ready["began_on"]) as commit:
+            return _measure(session_dir, launch, ready, commit, point, server_args, extra_env, environ)
     except Refused as refused:
         return Reading(exit_code=REFUSED, refused=tuple(refused.lines))
+
+
+def _ready(session_dir: Path, launch: str, tree: str | None, environ: Mapping[str, str]) -> dict[str, Any]:
+    """What every round of a reading needs, read once; refuses what cannot be read at all."""
+    if launch not in (KEPT, START):
+        raise Refused(f"a reading is of the launch `{KEPT}` or `{START}`, not {launch!r}")
+    held = records(session_dir)
+    cache, manifest_sha256 = bench.tool_cache(session.workspace_root(environ), environ)
+    served = Path(str(held["manifest"].get("workspace_root") or ""))
+    if not served.is_dir():
+        raise Refused(f"the session's served tree, {served}, is not here")
+    return {
+        "held": held,
+        "cache": cache,
+        "manifest_sha256": manifest_sha256,
+        "digest": bench.base_digest(held["base_launch"]),
+        "served": served,
+        "tree": tree if tree is not None else (FIRST if launch == START else STANDING),
+        "began_on": str(held["manifest"].get("tree_commit") or ""),
+    }
+
+
+def _point(ready: Mapping[str, Any], conc: int | None, isl: int | None, osl: int | None) -> dict[str, int]:
+    """The point of a round: the campaign's, or the one given. An AgentX session takes a concurrency alone."""
+    campaign = ready["held"]["campaign"]
+    if campaign.get("workload") == agentx.AGENTX and (isl or osl):
+        raise Refused("a reading of an AgentX session replays its corpus: it has no sequence lengths to give")
+    return {"conc": int(conc or campaign["conc"]), "isl": int(isl or campaign["isl"]), "osl": int(osl or campaign["osl"])}
+
+
+def _measure(
+    session_dir: Path, launch: str, ready: Mapping[str, Any], commit: str, point: Mapping[str, int], server_args: str,
+    extra_env: Mapping[str, str] | None, environ: Mapping[str, str], lifecycle: Mapping[str, Any] | None = None,
+) -> Reading:  # fmt: skip
+    """One round on the tree as it is checked out, in a folder of its own, and what it measured."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    name = f"{stamp}-{launch}-c{point['conc']}-{commit[:8] or 'tree'}"
+    out, number = session_dir / READINGS_DIR / name, 1
+    while out.exists():  # two readings in one second
+        number += 1
+        out = session_dir / READINGS_DIR / f"{name}.{number}"
+    out.mkdir(parents=True)
+    written = out / "reading.yaml"
+    written.write_text(
+        json.dumps(
+            round_config(
+                ready["held"], launch, session_dir=session_dir, cache=ready["cache"],
+                manifest_sha256=ready["manifest_sha256"], digest=ready["digest"], port=config.port(environ),
+                point=point, environ=environ, server_args=server_args, extra_env=extra_env, lifecycle=lifecycle,
+            ),  # fmt: skip
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    figures = bench.measure(written, config.port(environ), out, environ)
+    of = {"launch": launch, "tree": commit, **point}
+    if ready["held"]["campaign"].get("workload") == agentx.AGENTX:
+        of = {"launch": launch, "tree": commit, "conc": point["conc"], "workload": agentx.AGENTX}
+    if server_args.strip() or extra_env:
+        of["server_args"], of["extra_env"] = server_args.strip(), sorted(extra_env or {})
+    (out / "reading.json").write_text(json.dumps({"of": of, "figures": figures}, indent=2) + "\n", encoding="utf-8")
+    return Reading(exit_code=COMPLETED if figures.get("status") == "ok" else NOT_MEASURED, run_dir=out, of=of, figures=figures)
+
+
+def stop_held(pid_dir: Path, environ: Mapping[str, str]) -> int:
+    """Stop the server a series left running, by the suite's own command; nothing to do when it left none.
+    Returns the command's exit code: 0 when nothing of the server is left, 1 while a process of it outlives the stop."""
+    here = str(Path(__file__).resolve().parents[2])
+    env = dict(environ)
+    env["PYTHONPATH"] = os.pathsep.join(part for part in (here, environ.get("PYTHONPATH", "")) if part)
+    done = subprocess.run(
+        [sys.executable, "-m", "inference_suite", "stop", "--pid-dir", str(pid_dir)],
+        env=env, capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    return done.returncode
+
+
+def series(
+    session_dir: Path | str,
+    *,
+    concs: Sequence[int],
+    launch: str = KEPT,  # noqa: A002 - the word the caller uses
+    tree: str | None = None,
+    isl: int | None = None,
+    osl: int | None = None,
+    server_args: str = "",
+    extra_env: Mapping[str, str] | None = None,
+    environ: Mapping[str, str] | None = None,
+):
+    """One launch read at each of ``concs``, in that order, on one server: a reading at a time, as it is measured.
+
+    The first round boots the server and leaves it running, each later round finds it, and it is stopped when the
+    series ends, is closed, or is dropped. A round that did not measure leaves no server to trust: it is stopped,
+    and the next round boots one. A series that cannot be read at all gives one refused reading, and so does one
+    whose round is refused on the way, which ends it.
+    """
+    environ = os.environ if environ is None else environ
+    session_dir = Path(session_dir)
+    try:
+        ready = _ready(session_dir, launch, tree, environ)
+        points = [_point(ready, conc, isl, osl) for conc in concs]
+        tree_at = _Tree(ready["served"], ready["tree"], ready["began_on"])
+        commit = tree_at.__enter__()
+    except Refused as refused:
+        yield Reading(exit_code=REFUSED, refused=tuple(refused.lines))
+        return
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    pid_dir = session_dir / READINGS_DIR / f"{stamp}-{launch}-held-{commit[:8] or 'tree'}"
+    pid_dir.mkdir(parents=True, exist_ok=True)
+    running = False
+    try:
+        for point in points:
+            lifecycle = {"mode": "reuse" if running else "boot", "pid_dir": str(pid_dir)}
+            try:
+                got = _measure(session_dir, launch, ready, commit, point, server_args, extra_env, environ, lifecycle)
+            except Refused as refused:  # what a round's config refuses, it refuses at every concurrency
+                yield Reading(exit_code=REFUSED, refused=tuple(refused.lines))
+                return
+            running = got.measured
+            if not running:
+                stop_held(pid_dir, environ)
+            yield got
+    finally:
+        stop_held(pid_dir, environ)
+        tree_at.__exit__(None, None, None)
+
+
+def readings(session_dir: Path | str, **named: Any) -> list[Reading]:
+    """``series`` as a list: every concurrency read, then the server stopped."""
+    return list(series(session_dir, **named))
 
 
 def pair(
@@ -407,5 +502,8 @@ __all__ = [
     "layers",
     "pair",
     "reading",
+    "readings",
     "round_config",
+    "series",
+    "stop_held",
 ]

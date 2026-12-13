@@ -5,12 +5,13 @@
 
 A campaign works at one concurrency. A sweep changes nothing and reads two arms at each concurrency of a ladder:
 ``baseline``, the launch the campaign began with on the tree it began on, and ``optimized``, the launch it kept on
-the tree it kept. Each point is a reading (``reading.py``): a server of its own and one round, so a point's figures
-compare with the campaign's.
+the tree it kept. Each point is a reading (``reading.py``): one round of the bench that measures a campaign.
 
 - **The ladder** is the concurrencies the caller gives, else the ones the base launch's recipe publishes
-  (``point.source_concs``), each time with the campaign's own: the campaign's first, then ascending. A
-  concurrency's two arms are read one after the other, so a sweep that stops leaves pairs.
+  (``point.source_concs``), each time with the campaign's own: the campaign's first, then ascending.
+- **An arm's points share a server** (``reading.series``): the baseline arm first, then the optimized one, each
+  booted once. With ``held=False`` every point boots a server of its own, and a concurrency's two arms are read
+  one after the other, so a sweep that stops leaves pairs.
 - **A sweep that has nothing to compare is skipped,** with a reason: the campaign kept no change
   (``no_optimization``), there is no concurrency to sweep (``no_sweep_points``), the session's workload is one a
   reading does not take yet (``agentx_reading_missing``), or the campaign kept a source change and the served
@@ -312,20 +313,24 @@ def sweep(
     *,
     concs: Sequence[int] = (),
     environ: Mapping[str, str] | None = None,
+    held: bool = True,
     read: Callable[..., readings.Reading] | None = None,
 ) -> Sweep:
     """Sweep the session's two arms over its ladder, and leave the summary. Never raises for a refused sweep.
 
     ``concs`` are the concurrencies to sweep beside the campaign's own; without them the recipe's are taken.
-    ``read`` stands for ``reading.reading`` when given.
+    ``held``: an arm's points share one server. ``read`` stands for ``reading.reading`` when given, and then
+    every point is read by it, on its own.
     """
     environ = os.environ if environ is None else environ
-    session_dir, read = Path(session_dir), read or readings.reading
+    session_dir = Path(session_dir)
+    held = held and read is None
+    read = read or readings.reading
     reports = session_dir / REPORTS
     try:
         manifest = _json(session_dir / session.MANIFEST)
         workload = (manifest.get("campaign") or {}).get("workload")
-        held = None if workload == "agentx" else readings.records(session_dir)
+        records = None if workload == "agentx" else readings.records(session_dir)
         until = _hand_off(environ, time.time())
     except Refused as refused:
         return Sweep(exit_code=REFUSED, refused=tuple(refused.lines))
@@ -336,7 +341,7 @@ def sweep(
         except BlockingIOError:
             return Sweep(exit_code=HELD, refused=(f"another sweep holds {session_dir} (the lock is {reports / LOCK})",))
         try:
-            return _swept(session_dir, held, manifest, list(concs), until, environ, read)
+            return _swept(session_dir, records, manifest, list(concs), until, environ, read, held)
         except Refused as refused:
             return Sweep(exit_code=REFUSED, refused=tuple(refused.lines))
 
@@ -367,6 +372,7 @@ def _swept(
     until: float | None,
     environ: Mapping[str, str],
     read: Callable[..., readings.Reading],
+    one_server: bool = False,
 ) -> Sweep:
     reports = session_dir / REPORTS
     if held is None:  # a workload a reading does not take yet
@@ -407,7 +413,12 @@ def _swept(
         "elapsed_sec": 0.0,
         "cancel_reason": "",
     }
-    pending = [(conc, arm) for conc in concs for arm in ARMS if conc not in {p["conc"] for p in carried[arm]}]
+    missing = {arm: [c for c in concs if c not in {p["conc"] for p in carried[arm]}] for arm in ARMS}
+    if one_server:  # an arm's points together, on one server
+        groups = [(arm, missing[arm]) for arm in ARMS if missing[arm]]
+    else:  # a concurrency's two arms one after the other, each point on a server of its own
+        groups = [(arm, [conc]) for conc in concs for arm in ARMS if conc in missing[arm]]
+    pending = [(conc, arm) for arm, group in groups for conc in group]
     began, longest, cancel = time.time(), 0.0, []
 
     def stop(number, _frame):
@@ -423,25 +434,37 @@ def _swept(
         _say(f"{len(pending)} point(s) to measure at {concs} (from {source}), {sum(len(v) for v in carried.values())} carried")
         document["comparison"], document["summary"] = _comparison(document), _summary(_comparison(document))
         _write(reports, document)
-        for index, (conc, arm) in enumerate(pending):
-            if cancel:
+        index = 0
+        for arm, group in groups:
+            launch = readings.START if arm == BASELINE else readings.KEPT
+            server = readings.series(session_dir, launch=launch, concs=group, environ=environ) if one_server else None
+            try:
+                for conc in group:
+                    if cancel:
+                        break
+                    if until is not None and time.time() + longest > until:
+                        handed_over = True
+                        break
+                    started = time.time()
+                    if server is None:
+                        got = read(session_dir, launch=launch, conc=conc, environ=environ)
+                    else:  # a series that was refused gives one reading that says why, and then no more
+                        got = next(server, readings.Reading(exit_code=readings.REFUSED, refused=("its series ended",)))
+                    longest = max(longest, time.time() - started)
+                    index += 1
+                    points = [p for p in document[arm]["points"] if p["conc"] != conc] + [_row(arm, conc, got)]
+                    document[arm]["points"] = sorted(points, key=lambda p: concs.index(p["conc"]))
+                    document["comparison"] = _comparison(document)
+                    document["summary"] = _summary(document["comparison"])
+                    document["elapsed_sec"] = round(time.time() - began, 1)
+                    document["estimated_sec"] = round(longest * (len(pending) - index))
+                    _write(reports, document)
+                    _say(f"{arm} at C{conc}: {'measured' if got.measured else 'not measured'} ({index} of {len(pending)})")
+            finally:
+                if server is not None:
+                    server.close()  # the arm's server is stopped here, also when the sweep is
+            if cancel or handed_over:
                 break
-            if until is not None and time.time() + longest > until:
-                handed_over = True
-                break
-            started = time.time()
-            got = read(
-                session_dir, launch=readings.START if arm == BASELINE else readings.KEPT, conc=conc, environ=environ
-            )
-            longest = max(longest, time.time() - started)
-            points = [p for p in document[arm]["points"] if p["conc"] != conc] + [_row(arm, conc, got)]
-            document[arm]["points"] = sorted(points, key=lambda p: concs.index(p["conc"]))
-            document["comparison"] = _comparison(document)
-            document["summary"] = _summary(document["comparison"])
-            document["elapsed_sec"] = round(time.time() - began, 1)
-            document["estimated_sec"] = round(longest * (len(pending) - index - 1))
-            _write(reports, document)
-            _say(f"{arm} at C{conc}: {'measured' if got.measured else 'not measured'} ({index + 1} of {len(pending)})")
     finally:
         for number, handler in before.items():
             signal.signal(number, handler)
