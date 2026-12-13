@@ -402,3 +402,40 @@ def test_more_hours_are_for_a_resume(tmp_path, served, environ, capfd):
     assert optimize.main(_argv(served, "--extend-hours", "2")) == 2
     assert "--extend-hours gives a resumed campaign more time: give it with --resume-from" in capfd.readouterr().err
     assert not (tmp_path / "workspace").exists()
+
+
+def test_a_reader_is_told_when_the_tree_is_not_the_one_its_session_kept(tmp_path, served, environ):
+    """One container, one framework tree, two sessions: the tree is the last campaign's, whichever session is read."""
+
+    def git(*args):
+        return subprocess.run(["git", "-C", str(served), *args], capture_output=True, text=True, check=True, env={
+            **os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
+        }).stdout.strip()  # fmt: skip
+
+    assert optimize.main(_argv(served)) == 0
+    session_dir = session_of(tmp_path)
+    assert jobs.not_the_kept_tree(session_dir, served) == ""  # the stand-in engine named no kept commit
+    (served / "kept.py").write_text("# what this session's campaign kept\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "KEEP")
+    kept = git("rev-parse", "HEAD")
+    (session_dir / "engine" / "kept.json").write_text(json.dumps({"workspace": kept}))
+    assert jobs.kept_commit(session_dir / "engine") == kept and jobs.not_the_kept_tree(session_dir, served) == ""
+
+    # A change that was not kept, put back by a commit of the engine's own: another commit, the same tree.
+    (served / "tried.py").write_text("# tried\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "tried")
+    git("rm", "-q", "tried.py")
+    git("commit", "-q", "-m", "back to the kept tree")
+    assert git("rev-parse", "HEAD") != kept and jobs.not_the_kept_tree(session_dir, served) == ""
+
+    # Another campaign has run on the tree since.
+    (served / "other.py").write_text("# another session's change\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "another campaign's KEEP")
+    assert "another campaign has run on it since" in jobs.not_the_kept_tree(session_dir, served)
+    # The tree was made again: the kept commit is not in its repository.
+    shutil.rmtree(served / ".git")
+    tree.make_repository(served, dict(os.environ))
+    assert "does not have the commit this session's campaign last kept" in jobs.not_the_kept_tree(session_dir, served)

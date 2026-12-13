@@ -36,6 +36,7 @@ import calendar
 import json
 import math
 import os
+import subprocess
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -51,6 +52,8 @@ ENV_SUCCESSOR = "HYPERLOOM_JOB_SUCCESSOR"
 LAUNCHER, RECORD, HANDOVER = "launcher", "launcher.json", "handover.json"
 HEARTBEAT = "heartbeat.json"
 CHECKPOINTS, LATEST, LANDED = "checkpoints", "LATEST", "landed.patch"
+#: Where the engine keeps the commit of the tree the campaign last kept.
+KEPT = "kept.json"
 #: Where the engine keeps the time of the campaign's first start.
 CLOCK = "component.json"
 
@@ -190,6 +193,46 @@ def wait(
                 "look at that job, then resume the session",
             )
         sleep(POLL_S)
+
+
+def kept_commit(engine_session: Path) -> str:
+    """The commit of the served tree the campaign last kept, as the engine records it; "" for a campaign that
+    never started."""
+    commit = (_json(engine_session / KEPT) or {}).get("workspace")
+    return commit.strip() if isinstance(commit, str) else ""
+
+
+def not_the_kept_tree(session_dir: Path | str, workspace: Path | str) -> str:
+    """Why the served tree at ``workspace`` is not the one this session's campaign last kept; "" when it is, and
+    when the session names no kept commit. For a reader of a session: one container may hold one framework tree
+    and several sessions, and the tree is then the last campaign's, whichever session is read.
+
+    The trees are compared, not the commits: after a change that was not kept the engine puts the kept tree
+    back with a commit of its own. A tree whose repository does not have the kept commit is another campaign's.
+    Not for a tree a lay-in has just made: laid in from a checkpoint's patches, its commits are new ones."""
+    commit = kept_commit(Path(session_dir) / session.ENGINE_DIR)
+    if not commit:
+        return ""
+
+    def tree_of(what: str) -> str:
+        done = subprocess.run(
+            ["git", "-C", str(workspace), "rev-parse", "--verify", "--quiet", f"{what}^{{tree}}"],
+            capture_output=True, text=True, check=False,
+        )  # fmt: skip
+        return done.stdout.strip() if done.returncode == 0 else ""
+
+    kept_tree, here = tree_of(commit), tree_of("HEAD")
+    if not kept_tree:
+        return (
+            f"{workspace} does not have the commit this session's campaign last kept ({commit[:12]}): "
+            "the tree here is another campaign's, or was made again"
+        )
+    if here != kept_tree:
+        return (
+            f"{workspace} is not the tree this session's campaign last kept ({commit[:12]}): "
+            "another campaign has run on it since, or it was changed"
+        )
+    return ""
 
 
 def first_start(engine_session: Path) -> float | None:
@@ -341,8 +384,10 @@ __all__ = [
     "first_start",
     "flags",
     "kept",
+    "kept_commit",
     "lay",
     "lay_in",
+    "not_the_kept_tree",
     "ran_s",
     "silent_s",
     "state",
