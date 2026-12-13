@@ -550,8 +550,10 @@ def sweep_summary(session_dir: Path) -> dict[str, Any]:
 
 def validated_gain_pct(records: "Records") -> float | None:
     """The campaign's gain as a pair of readings measured it again, in percent: the launch it began with on the
-    tree it began on against the launch it kept on the tree it kept, one after the other, at the campaign's own
-    concurrency. The session's concurrency sweep makes that pair; ``None`` for a session never swept, one whose
+    tree it began on against the launch it kept on the tree it kept, at the campaign's own concurrency, in one
+    sweep on this machine. Each is the first round of a server just booted: the campaign's concurrency is the
+    first point of the sweep's ladder. For a fixed workload the baseline's other points are read between the two.
+    The session's concurrency sweep makes that pair; ``None`` for a session never swept, one whose
     pair did not both measure, or a sweep on another figure than the campaign is graded on."""
     held = sweep_summary(records.session_dir)
     summary = held.get("summary") if isinstance(held.get("summary"), dict) else {}
