@@ -112,3 +112,11 @@ def test_a_run_under_another_python_than_setup_s_is_refused_with_the_one_to_use(
     assert "setup installed vllm into an environment of its own" in err
     assert f"run the campaign with that one: {python} -m hyperloom optimize" in err
     assert not (tmp_path / "workspace" / "my-model").exists() and not (served / ".git").exists()
+
+
+def test_a_host_file_that_others_can_write_lends_nothing_and_the_run_says_why(tmp_path, served, host, capfd):
+    host.chmod(0o666)
+    assert optimize.main(_argv(served)) == 0
+    out = capfd.readouterr().out
+    assert "what setup found on this host is not used: " in out and "from what setup found" not in out
+    assert "host_settings" not in json.loads((session_of(tmp_path) / "manifest.json").read_text())

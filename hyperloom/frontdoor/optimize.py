@@ -173,7 +173,10 @@ def _under_the_serving_python(framework: str, environ: Mapping[str, str]) -> Non
 
 def _of_the_host(session_dir: Path, document: dict, taken: Mapping[str, str], environ: Mapping[str, str]) -> None:
     """Say what a new session's run took from the host file, and keep it in the session's manifest: it is part of
-    what the campaign ran with, and no command line shows it."""
+    what the campaign ran with, and no command line shows it. A host file that is not this account's own lends
+    nothing, and the run says why."""
+    if hostenv.unused(environ):
+        _say(hostenv.unused(environ))
     if not taken:
         return
     _say(hostenv.said(taken, environ))
@@ -250,6 +253,8 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
             session_dir, document, environ, lambda: engine.run(engine.restore_command(config_path), env, log)
         )
         session.write_manifest(session_dir, document)
+        if hostenv.unused(environ):
+            _say(hostenv.unused(environ))
         if taken:
             _say(hostenv.said(taken, environ))
     launch_info.emit(
