@@ -263,7 +263,7 @@ def build_parser() -> argparse.ArgumentParser:
     add("--isl", type=_positive_int, default=None, help=f"Input sequence length (default {DEFAULT_ISL})")
     add("--osl", type=_positive_int, default=None, help=f"Output sequence length (default {DEFAULT_OSL})")
     add("--max-hours", type=_positive_float, default=None, help=f"The campaign's time (default {DEFAULT_MAX_HOURS})")
-    add("--target-tput", type=_positive_float, default=None, help="Stop at this output throughput, the server's total")
+    add("--target-tput", type=_positive_float, default=None, help="A target for the output throughput, the server's total (see the README: what a target does)")
     add("--reference-script", default=None, help="The launch to start from: a frozen base_launch.json")
     add("--server-args", default=None, help="Server flags, added after the launch's")
     add("--extra-env", action="append", default=None, metavar="NAME=VALUE", help="Server environment; repeatable")
