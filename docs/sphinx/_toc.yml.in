@@ -20,6 +20,8 @@ subtrees:
   entries:
   - file: reference/environment-variables.md
     title: Environment variables
+  - file: reference/troubleshooting.md
+    title: Troubleshooting
   - file: reference/upgrade.md
     title: Upgrade from Hyperloom 1.x
   - file: reference/inference-suite.md

@@ -1,0 +1,79 @@
+---
+myst:
+    html_meta:
+        "description": "What the lines Hyperloom 2.0 prints mean and what to do: hyperloom setup's NOT READY lines, hyperloom check's answers, the refusals of hyperloom optimize, and a campaign that ends another way than expected."
+        "keywords": "Hyperloom, Hyperloom 2.0, troubleshooting, NOT READY, hyperloom setup, hyperloom check, hyperloom optimize, refused, exit code"
+---
+# Troubleshooting
+
+Hyperloom says what is wrong in one line, and where it can it says so before anything is made. Find the words of
+the line in the first column below. A test holds every one of them to the file that prints it.
+
+## `hyperloom setup` says `NOT READY`
+
+Setup exits with code 1 and every line that starts `NOT READY:` names one thing that is left. Mend it and run
+setup again.
+
+| The line says | Printed by | What to do |
+| --- | --- | --- |
+| `imports none of` | `hyperloom/frontdoor/setup.py` | Run setup with the Python that serves the model: the one that imports vLLM or SGLang. On a host that has no framework, see [Install](../install/install.md). |
+| `and --require-frameworks asks for each` | `hyperloom/frontdoor/setup.py` | One framework imports and another you asked for does not. Install it, or ask for one alone. |
+| `pip could not install` | `hyperloom/frontdoor/setup.py` | pip's own lines above say why. A host with no network needs the packages installed another way. |
+| `KernelForge does not start under this Python` | `hyperloom/frontdoor/setup.py` | Run the command the line gives to see its error. A campaign still runs without KernelForge unless it asks for it. |
+| `git is not on PATH` | `hyperloom/frontdoor/setup.py` | Install git. A campaign keeps the served framework's tree as a git repository. |
+| `cannot be made` | `hyperloom/frontdoor/setup.py` | The workspace cannot be created there. Choose another `USER_DATA_PATH`. |
+| `is not writable by this account` | `hyperloom/frontdoor/setup.py` | The same: choose a workspace this account can write. |
+| `is not a Python that can be run` | `hyperloom/frontdoor/setup.py` | `HYPERLOOM_STAGE_PYTHON` must name a Python this account can run. Unset it and setup makes a venv of its own. |
+| `the bench's tools are not staged at` | `hyperloom/frontdoor/setup.py` | What `--check-only` says before a first setup. Run `hyperloom setup`. |
+| `the bench's tools could not be staged at` | `hyperloom/frontdoor/setup.py` | The lines above it say why, most often the network. Staging fetches from github.com, releases.astral.sh and PyPI. Run setup again. |
+
+## `hyperloom check` exits with code 2
+
+Check prints one `name=value` line for each thing it looked at, and every check runs, so one run says all that is
+not ready.
+
+| The line says | Printed by | What to do |
+| --- | --- | --- |
+| `model_path_missing` | `hyperloom/frontdoor/check.py` | Give the model's directory, the one that holds `config.json`. |
+| `framework_missing` | `hyperloom/frontdoor/check.py` | Neither vLLM nor SGLang imports under this Python. Run check with the Python that serves the model. |
+| `framework_refused` | `hyperloom/frontdoor/check.py` | `FRAMEWORK` names a framework 2.0 does not serve. |
+| `engine_missing` | `hyperloom/frontdoor/check.py` | The engine is not found. Set `HYPERLOOM_ENGINE_ROOT` to it. |
+| `python_missing` | `hyperloom/frontdoor/check.py` | This Python lacks a package the engine imports. Run `hyperloom setup`. |
+| `kernel_forge_missing` | `hyperloom/frontdoor/check.py` | The run asks for KernelForge and it does not import here. Run `hyperloom setup`, or leave `KERNEL_OPT_BACKEND_ORDER` unset. |
+| `git_missing` | `hyperloom/frontdoor/check.py` | Install git. |
+| `credentials_missing` | `hyperloom/frontdoor/check.py` | Export a credential for the campaign's agent. The line gives the reason when it is more than none being set. |
+| `agent_backend_refused` | `hyperloom/frontdoor/check.py` | `INFERENCE_OPTIMIZER_AGENT_BACKEND` names a backend other than Claude. Unset it. |
+| `tool_cache_missing` | `hyperloom/frontdoor/check.py` | The benchmark tools are not staged. Run `hyperloom setup`, or name where they are with `HYPERLOOM_TOOL_CACHE`. |
+| `BUSY pids` | `hyperloom/frontdoor/check.py` | A process holds memory on that GPU, and the line gives its process ids. End it, or wait for it. |
+| `existing_process` | `hyperloom/frontdoor/check.py` | An optimizer, the engine or a server is left from a run before. End it. |
+| `gpu_occupancy` | `hyperloom/frontdoor/check.py` | The GPUs cannot be read. The line says why. |
+
+## `hyperloom optimize` refuses to start
+
+A refusal is one line and exit code 2, and nothing has been made: no session, no change to the framework's tree.
+
+| The line says | Printed by | What to do |
+| --- | --- | --- |
+| `the environment names no credential the campaign's agent can use` | `hyperloom/frontdoor/optimize.py` | Export a credential in this shell. `hyperloom check` says what else a campaign needs. |
+| `is refused:` | `hyperloom/frontdoor/flags.py` | The command line gives a flag of Hyperloom 1.x that 2.0 does not take. The line says why; [Upgrade from Hyperloom 1.x](upgrade.md) lists them. |
+| `the engine is not found` | `hyperloom/frontdoor/engine.py` | The package was built without the engine. Set `HYPERLOOM_ENGINE_ROOT` to it. |
+| `is not the engine's checkout` | `hyperloom/frontdoor/engine.py` | `HYPERLOOM_ENGINE_ROOT` names a directory that is not the engine. |
+| `none are staged in` | `hyperloom/frontdoor/bench.py` | The benchmark tools are not staged. Run `hyperloom setup`. |
+| `is not installed in this Python; give its source tree with --framework-path` | `hyperloom/frontdoor/tree.py` | The framework does not import under this Python. Use the Python that serves the model. |
+| `is not writable by this account, and a campaign changes the framework's files there` | `hyperloom/frontdoor/tree.py` | A campaign changes the framework's files and commits what it keeps. Run as the account that owns the framework's tree, or give a tree you own with `--framework-path`. |
+| `the cards a run sees are the ones its process sees` | `hyperloom/frontdoor/launch.py` | `--extra-env` sets a mask of the GPUs. Set it in the shell that starts the command. |
+| `differs from the launch's tensor-parallel size` | `hyperloom/frontdoor/launch.py` | `--tp` and the base launch disagree. Give the launch's size. |
+| `holds no session of Hyperloom 2.0` | `hyperloom/frontdoor/jobs.py` | `--resume-from` names a directory that is not a session of 2.0. |
+| `the session's served tree` | `hyperloom/frontdoor/jobs.py` | A session is resumed where the framework is installed on the same path: another container of the same image. |
+
+## A campaign ends another way than expected
+
+- **It ends before its hours are spent, with `deadline`.** The engine starts no iteration it estimates would end
+  after the deadline, so the last part of the time may go unused. Nothing is wrong.
+- **The report shows no gain.** The campaign kept no change: the launch is the one it started from, and
+  `current_setting.sh` is that launch.
+- **The report says the accuracy was not measured.** The engine measures the starting launch's accuracy when
+  enough time is left before the deadline. A campaign too short for it leaves it out and says so in its log.
+- **The command exits with code 75.** The campaign was handed over to the next job of a scheduler, not ended:
+  resume it with `--resume-from`. See `HYPERLOOM_JOB_MINUTES` in
+  [Environment variables](environment-variables.md).

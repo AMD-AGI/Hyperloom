@@ -285,6 +285,27 @@ def test_the_upgrade_page_names_the_frameworks_2_0_serves():
     assert [name for name in flags.FRAMEWORKS if f"`{name}`" not in text] == []
 
 
+# -- the troubleshooting page, against the lines the code prints ------------------------------------------------------
+
+TROUBLESHOOTING = DOCS / "reference" / "troubleshooting.md"
+#: A row of the page: the words of a line, then the file that prints it.
+_QUOTED = re.compile(r"^\| `([^`]+)` \| `([^`]+\.py)` \| \S", re.M)
+
+
+def test_every_line_the_troubleshooting_page_quotes_is_one_the_code_prints():
+    """A reader finds the line they were given by its words. A message reworded in the code and not on the page
+    sends them nowhere, so each row's words must be in the file the row names, as the code writes them."""
+    rows = _QUOTED.findall(TROUBLESHOOTING.read_text(encoding="utf-8"))
+    assert len(rows) > 25, "the reader of the page finds too few rows to hold"
+    lost = []
+    for words, where in rows:
+        path = ROOT / where
+        if not path.is_file() or words not in path.read_text(encoding="utf-8"):
+            lost.append((words, where))
+    assert lost == []
+    assert sorted({words for words, _ in rows if [w for w, _ in rows].count(words) > 1}) == [], "a line has two rows"
+
+
 def test_what_the_checks_above_rest_on():
     """The readers find what they are for: a link in prose and not in code, a fenced block, a line of the table."""
     text = "See [the page](a/b.md#part) and `[not](a/link.md)`.\n\n```bash\n[nor](this.md)\npython3 -m hyperloom optimize\n```\n"
