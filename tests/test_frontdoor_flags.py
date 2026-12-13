@@ -157,9 +157,9 @@ def test_extra_env_must_be_a_name_and_a_value():
 
 
 def test_a_secret_is_kept_as_its_hash_in_what_the_manifest_holds():
-    settings = flags.parse(["-m", "/m", "--extra-env", "HF_TOKEN=abc", "--extra-env", "VLLM_MAX_NUM_BATCHED_TOKENS=9"], {})
+    settings = flags.parse(["-m", "/m", "--extra-env", "HF_TOKEN=s3kr1t-value", "--extra-env", "VLLM_MAX_NUM_BATCHED_TOKENS=9"], {})
     kept = settings.campaign()["extra_env"]
-    assert set(kept["HF_TOKEN"]) == {"sha256"} and "abc" not in str(kept)
+    assert set(kept["HF_TOKEN"]) == {"sha256"} and "s3kr1t-value" not in str(kept)
     assert kept["VLLM_MAX_NUM_BATCHED_TOKENS"] == "9"
     assert flags.campaign(settings, {}).document(1)["extra_env"] == kept
 

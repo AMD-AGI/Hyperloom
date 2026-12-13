@@ -273,16 +273,16 @@ def test_a_frozen_base_launch_is_kept_in_the_session(tmp_path, served, environ):
 def test_a_resume_starts_the_engine_again_on_the_same_session(tmp_path, served, environ, monkeypatch, capfd):
     monkeypatch.setenv("STAND_IN_CODE", "1")
     monkeypatch.setenv("STAND_IN_OUTCOME", "none")
-    assert optimize.main(_argv(served, "--conc", "8", "--extra-env", "HF_TOKEN=abc")) == 1
+    assert optimize.main(_argv(served, "--conc", "8", "--extra-env", "HF_TOKEN=s3kr1t-value")) == 1
     session_dir = _session(tmp_path)
     before = (session_dir / "engine_config.json").read_text()
-    assert "abc" not in (session_dir / "manifest.json").read_text()
+    assert "s3kr1t-value" not in (session_dir / "manifest.json").read_text()
 
     monkeypatch.setenv("STAND_IN_CODE", "0")
     monkeypatch.setenv("STAND_IN_OUTCOME", "finished")
     assert optimize.main(["--resume-from", str(session_dir), "--conc", "16"]) == 2
     assert "--conc differs from the session's (8)" in capfd.readouterr().err
-    assert optimize.main(["--resume-from", str(session_dir), "--conc", "8", "--extra-env", "HF_TOKEN=abc"]) == 0
+    assert optimize.main(["--resume-from", str(session_dir), "--conc", "8", "--extra-env", "HF_TOKEN=s3kr1t-value"]) == 0
 
     assert (session_dir / "engine_config.json").read_text() == before
     assert json.loads((session_dir / "engine" / "seen-2.json").read_text())["starts"] == 2
