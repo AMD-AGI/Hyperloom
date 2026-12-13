@@ -40,7 +40,7 @@ def test_with_no_reference_the_base_launch_is_resolved_and_the_command_line_s_co
     got = _resolve("--framework", "vllm", "--server-args", "--max-num-seqs 256", "--extra-env", "A=1")
     assert (got.flags, got.env, got.tp, got.kind) == ("--base-flag 1 --max-num-seqs 256", {"BASE": "1", "A": "1"}, 1, "default_table")
     assert got.document["schema"] == launch.SCHEMA and got.document["args"] == ["--base-flag", "1", "--tensor-parallel-size", "1"]
-    assert _resolve().flags == "--base-flag 1 --tp 1"  # nothing given at all: the resolved launch alone
+    assert _resolve().flags == "--base-flag 1 --tp-size 1"  # nothing given at all: the resolved launch alone
 
 
 def test_the_suite_is_asked_for_the_campaign_s_model_card_and_point(suite):
@@ -162,11 +162,11 @@ def test_the_tensor_parallel_size_is_the_flag_s_else_the_launch_s(suite, tmp_pat
 
 
 def test_sglang_reads_its_size_from_the_flags_so_the_launch_names_it(suite, tmp_path):
-    assert _resolve("--tp", "2").flags == "--base-flag 1 --tp 2"
-    assert _resolve("--server-args", "--x 1 --tp-size 1").flags == "--base-flag 1 --tp 1 --x 1 --tp-size 1"
+    assert _resolve("--tp", "2").flags == "--base-flag 1 --tp-size 2"
+    assert _resolve("--server-args", "--x 1 --tp-size 1").flags == "--base-flag 1 --tp-size 1 --x 1 --tp-size 1"
     path = _record(tmp_path, framework="sglang", entrypoint=["python", "-m", "sglang.launch_server"], args=["--x", "1"])
     got = _resolve("--reference-script", path, "--tp", "2")
-    assert (got.flags, got.tp) == ("--x 1 --tp 2", 2)
+    assert (got.flags, got.tp) == ("--x 1 --tp-size 2", 2)
 
 
 def test_a_launch_for_another_framework_or_another_entrypoint_is_refused(tmp_path):

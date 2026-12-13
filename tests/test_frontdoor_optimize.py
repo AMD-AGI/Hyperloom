@@ -365,7 +365,7 @@ def test_the_config_for_a_campaign(tmp_path, suite):
         "workspace_root": str(tmp_path / "w"),
         "session_root": str(tmp_path / "s" / "engine"),
         "dossier": str(tmp_path / "s" / "dossier"),
-        "server_flags": "--base-flag 1 --tp 4 --x 1",
+        "server_flags": "--base-flag 1 --tp-size 4 --x 1",
         "server_env": {"BASE": "1", "A": "1", "ISL": "512", "OSL": "128", "NUM_GPUS": "4"},
         "concurrency": 32,
         "num_prompts": 320,

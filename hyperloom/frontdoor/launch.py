@@ -48,8 +48,9 @@ ENTRYPOINTS: dict[str, tuple[str, ...]] = {
 OWN_FLAGS = frozenset({"--host", "--port", "--model-path", "--model", "--served-model-name"})
 #: The tensor-parallel size, in every spelling.
 TP_FLAGS = frozenset({"--tensor-parallel-size", "-tp", "--tp", "--tp-size"})
-#: The flag each framework's server reads the tensor-parallel size from.
-TP_FLAG = {"vllm": "--tensor-parallel-size", "sglang": "--tp"}
+#: The flag each framework's server reads the tensor-parallel size from. SGLang 1.0 declares `--tp-size` and
+#: `--tensor-parallel-size` and no `--tp`, which 0.5 took; `--tp-size` is in both.
+TP_FLAG = {"vllm": "--tensor-parallel-size", "sglang": "--tp-size"}
 GPU_MASKS = frozenset({"ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"})
 MAX_MODEL_LEN = "--max-model-len"
 
