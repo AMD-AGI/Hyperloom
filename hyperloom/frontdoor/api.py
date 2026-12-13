@@ -17,6 +17,8 @@ A caller reads a session through this module and not through its files, whose la
 ``readings(session_dir, concs=[...])`` is one launch at several concurrencies on one server
 (``hyperloom.frontdoor.reading``). ``sweep(session_dir, concs=...)`` reads those two at each concurrency of a
 ladder and leaves the comparison in the session's reports (``hyperloom.frontdoor.sweep``).
+``accuracy(session_dir)`` scores those two with the bench's eval and leaves a verdict there
+(``hyperloom.frontdoor.accuracy``).
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom.frontdoor import Refused, deliver, engine, optimize, session
+from hyperloom.frontdoor.accuracy import Accuracy, accuracy
 from hyperloom.frontdoor.reading import Pair, Reading, pair, reading, readings
 from hyperloom.frontdoor.sweep import Sweep, sweep
 
@@ -131,5 +134,6 @@ def campaign(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> R
 
 
 __all__ = [
-    "Pair", "Reading", "Run", "Sweep", "campaign", "has_session", "pair", "prepare", "reading", "readings", "sweep",
+    "Accuracy", "Pair", "Reading", "Run", "Sweep", "accuracy", "campaign", "has_session", "pair", "prepare",
+    "reading", "readings", "sweep",
 ]  # fmt: skip

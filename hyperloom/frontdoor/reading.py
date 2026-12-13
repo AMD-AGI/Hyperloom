@@ -31,6 +31,11 @@ finds it running, and it is stopped at the end. A point's figures are then of a 
 points before it, as a sweep of a served model's are. Where a point's launch is not the one the server runs
 (the source launches that concurrency another way), the server is stopped and the point boots its own.
 
+An accuracy reading is another round of the same launch on the same tree: no load, and the suite's eval alone
+(GSM8K), with every acceptance simulation taken out of the launch, so that the eval scores the model's own text.
+The base launch's golden layer is left out, and what the launch itself sets of a simulated acceptance is removed
+(``agentx.real_acceptance``); a draft stays as the launch names it.
+
 Readings go into ``<session>/readings/``, each in a folder of its own with the round's config, the suite's run
 directory and ``bench.json``.
 """
@@ -55,6 +60,11 @@ KEPT, START = "kept", "start"
 FIRST, STANDING = "first", "standing"
 #: Where a point at another concurrency takes its launch from: the session's own, or the base launch's source.
 SESSION, SOURCE = "session", "source"
+ACCURACY = "accuracy"
+#: The names an eval's score may have in a round's report, in the order one is taken: Hyperloom 1.x's.
+ACCURACY_METRICS = ("exact_match,strict-match", "exact_match,flexible-extract", "exact_match,none", "acc,none")
+#: How long an accuracy round's eval may take, in seconds: the whole task, at the campaign's concurrency.
+EVAL_SECONDS = 3600
 READINGS_DIR = "readings"
 #: How long a reading's server may take to come up, in seconds.
 BOOT_SECONDS = 1800
@@ -84,6 +94,11 @@ class Reading:
     def output_throughput(self) -> float | None:
         """The whole server's output throughput, tokens a second; ``None`` when nothing was measured."""
         return self.figures.get("output_throughput_total") if self.measured else None
+
+    @property
+    def accuracy(self) -> float | None:
+        """An accuracy reading's score; ``None`` for any other reading, and when nothing was scored."""
+        return self.figures.get("accuracy") if self.measured else None
 
     @property
     def graded(self) -> float | None:
@@ -180,6 +195,7 @@ def layers(
     server_args: str = "",
     extra_env: Mapping[str, str] | None = None,
     conc: int | None = None,
+    real_acceptance: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The session's launch ``which`` as the two layers a round takes over the base launch: the operator's (``user``:
     what the command line added to the base) and the one under reading (``candidate``: what the campaign kept, for
@@ -188,7 +204,10 @@ def layers(
     With ``conc``, the launch is moved to that concurrency: the launch the base's source publishes for it stands
     where the base's own did, and what the operator and the campaign changed of the base's own stays on top. So
     a flag they left as the base had it takes the value the source gives ``conc``. A base whose source publishes
-    no launch for each concurrency is not moved."""
+    no launch for each concurrency is not moved.
+
+    With ``real_acceptance``, for an accuracy round: every acceptance simulation is taken out of both launches,
+    and the layers are over the base without its golden layer, which such a round's config leaves out."""
     base, started, kept = records["base_launch"], records["engine_config"], records["kept"]
     framework = str(started.get("framework") or base.get("framework") or "")
     base_words, _ = launches.record_words(base, framework)
@@ -204,6 +223,16 @@ def layers(
     read_env = {**read_env, **{str(name): str(value) for name, value in (extra_env or {}).items()}}
     for mask in launches.GPU_MASKS & set(extra_env or {}):
         raise Refused(f"a reading's environment sets {mask}; the cards a reading sees are the ones its process sees")
+    if real_acceptance:
+        plain = {**base, "golden_al": None}
+        plain_words, _ = launches.record_words(plain, framework)
+        plain_env = launches.record_env(plain, environ)
+        start_words, start_env = agentx.real_acceptance(start_words, start_env, framework)
+        read_words, read_env = agentx.real_acceptance(read_words, read_env, framework)
+        return (
+            {"args": delta(plain_words, start_words), "env": env_delta(plain_env, start_env)},
+            {"args": delta(start_words, read_words), "env": env_delta(start_env, read_env)},
+        )
     candidate = {"args": delta(start_words, read_words), "env": env_delta(start_env, read_env)}
     at = source_launch(base, conc) if conc is not None else None
     if at is None:
@@ -307,15 +336,20 @@ def round_config(
     held: Mapping[str, Any], which: str, *, session_dir: Path, cache: Path, manifest_sha256: str, digest: str,
     port: int, point: Mapping[str, int], environ: Mapping[str, str], server_args: str = "",
     extra_env: Mapping[str, str] | None = None, lifecycle: Mapping[str, Any] | None = None,
-    point_launch: str = SESSION,
+    point_launch: str = SESSION, eval_only: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:  # fmt: skip
     """The config of a reading's round: the campaign's round config with a server of its own and the launch as layers.
     For an AgentX session the round is a replay of the campaign's corpus, for the campaign's own window.
     ``lifecycle`` is the suite's, for a round of a series: ``boot`` or ``reuse`` with the series' ``pid_dir``.
-    ``point_launch`` is ``source`` for the launch the base's source publishes for the point's concurrency."""
+    ``point_launch`` is ``source`` for the launch the base's source publishes for the point's concurrency.
+    ``eval_only`` (with ``limit``, the number of the task's questions, or ``None`` for all) makes it an accuracy
+    round: no load, the suite's eval alone, and the launch with its real acceptance."""
     campaign = held["campaign"]
     moved = point["conc"] if point_launch == SOURCE else None
-    user, candidate = layers(held, which, environ, server_args=server_args, extra_env=extra_env, conc=moved)
+    user, candidate = layers(
+        held, which, environ, server_args=server_args, extra_env=extra_env, conc=moved,
+        real_acceptance=eval_only is not None,
+    )  # fmt: skip
     cards = int(campaign.get("tp") or 1)
     conc, isl, osl = point["conc"], point["isl"], point["osl"]
     flags = str((held["kept"] if which == KEPT and held["kept"] else held["engine_config"]).get("server_flags") or "")
@@ -369,6 +403,20 @@ def round_config(
         made["workload"] = {"kind": agentx.AGENTX}
         made["agentx"] = agentx.section(conc, seconds, str(campaign.get("dataset") or ""), held["base_launch"])
         made["deadlines"]["round_sec"] = agentx.round_seconds(conc, seconds)
+    if eval_only is not None:
+        made.pop("fixed", None)
+        made.pop("agentx", None)
+        made["workload"] = {"kind": "none"}
+        made["eval"] = {
+            "enabled": True,
+            "limit": eval_only.get("limit"),
+            "num_fewshot": 5,
+            "concurrency": conc,
+            "probe": {"enabled": True, "min_samples": 128, "length_ratio": 0.75},
+        }
+        made["deadlines"]["eval_sec"] = EVAL_SECONDS
+        if isinstance(held["base_launch"].get("golden_al"), dict):
+            made["server"]["golden"] = "exclude"  # the eval scores the model's own text
     return made
 
 
@@ -412,8 +460,9 @@ def reading(
 
 
 def _ready(
-    session_dir: Path, launch: str, tree: str | None, environ: Mapping[str, str], point_launch: str = SESSION
-) -> dict[str, Any]:
+    session_dir: Path, launch: str, tree: str | None, environ: Mapping[str, str], point_launch: str = SESSION,
+    eval_only: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:  # fmt: skip
     """What every round of a reading needs, read once; refuses what cannot be read at all."""
     if launch not in (KEPT, START):
         raise Refused(f"a reading is of the launch `{KEPT}` or `{START}`, not {launch!r}")
@@ -443,6 +492,7 @@ def _ready(
         "tree": wanted,
         "began_on": str(held["manifest"].get("tree_commit") or ""),
         "point_launch": point_launch,
+        "eval_only": eval_only,
     }
 
 
@@ -466,7 +516,8 @@ def _measure(
 ) -> Reading:  # fmt: skip
     """One round on the tree as it is checked out, in a folder of its own, and what it measured."""
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    name = f"{stamp}-{launch}-c{point['conc']}-{commit[:8] or 'tree'}"
+    what = ACCURACY if ready["eval_only"] is not None else f"c{point['conc']}"
+    name = f"{stamp}-{launch}-{what}-{commit[:8] or 'tree'}"
     out, number = session_dir / READINGS_DIR / name, 1
     while out.exists():  # two readings in one second
         number += 1
@@ -479,23 +530,108 @@ def _measure(
                 ready["held"], launch, session_dir=session_dir, cache=ready["cache"],
                 manifest_sha256=ready["manifest_sha256"], digest=ready["digest"], port=config.port(environ),
                 point=point, environ=environ, server_args=server_args, extra_env=extra_env, lifecycle=lifecycle,
-                point_launch=ready["point_launch"],
+                point_launch=ready["point_launch"], eval_only=ready["eval_only"],
             ),  # fmt: skip
             indent=2,
         )
         + "\n",
         encoding="utf-8",
     )
-    figures = bench.measure(written, config.port(environ), out, environ)
+    if ready["eval_only"] is not None:
+        figures = _scored(written, config.port(environ), out, environ)
+    else:
+        figures = bench.measure(written, config.port(environ), out, environ)
     of = {"launch": launch, "tree": commit, **point}
     if ready["held"]["campaign"].get("workload") == agentx.AGENTX:
         of = {"launch": launch, "tree": commit, "conc": point["conc"], "workload": agentx.AGENTX}
+    if ready["eval_only"] is not None:
+        of = {"launch": launch, "tree": commit, "conc": point["conc"], "workload": ACCURACY, "limit": ready["eval_only"].get("limit")}
     if server_args.strip() or extra_env:
         of["server_args"], of["extra_env"] = server_args.strip(), sorted(extra_env or {})
     if ready["point_launch"] == SOURCE and source_launch(ready["held"]["base_launch"], point["conc"]) is not None:
         of["point_launch"] = SOURCE
     (out / "reading.json").write_text(json.dumps({"of": of, "figures": figures}, indent=2) + "\n", encoding="utf-8")
     return Reading(exit_code=COMPLETED if figures.get("status") == "ok" else NOT_MEASURED, run_dir=out, of=of, figures=figures)
+
+
+def accuracy_result(report: Mapping[str, Any] | None, exit_code: int) -> dict[str, Any]:
+    """What an accuracy round scored. ``status`` is ``ok`` only for a completed round whose eval left a score
+    under one of ``ACCURACY_METRICS``; any other word says why not, and then no score is given."""
+    report = report or {}
+    held = report.get("eval") if isinstance(report.get("eval"), dict) else {}
+    scores = held.get("scores") if isinstance(held.get("scores"), dict) else {}
+    name = next(
+        (n for n in ACCURACY_METRICS if isinstance(scores.get(n), (int, float)) and not isinstance(scores.get(n), bool)), None
+    )
+    probe = held.get("probe") if isinstance(held.get("probe"), dict) else {}
+    why = None
+    if not report:
+        why = f"the round left no report (inference_suite exited {exit_code})"
+    elif exit_code != 0 or report.get("run_status") != "completed":
+        detail = ": ".join(str(report[key]) for key in ("failed_step", "failure_detail") if report.get(key))
+        why = f"the round ended {report.get('run_status')!r} (exit {exit_code})" + (f": {detail}" if detail else "")
+    elif probe.get("tripped"):
+        why = "the eval's answers were cut short (its truncation probe tripped)"
+    elif name is None:
+        why = "the round's report holds no score of the eval"
+    if why is not None:
+        return {"status": f"failed: {why}", "source": "inference_suite", "workload": ACCURACY}
+    return {
+        "status": "ok",
+        "source": "inference_suite",
+        "workload": ACCURACY,
+        "accuracy": float(scores[name]),
+        "metric": name,
+        "task": held.get("task"),
+        "definition_digest": held.get("definition_digest"),
+        "scores": {key: value for key, value in scores.items() if isinstance(value, (int, float))},
+    }
+
+
+def _scored(config_path: Path, port: int, out: Path, environ: Mapping[str, str]) -> dict[str, Any]:
+    """One accuracy round, run as ``bench.measure`` runs a measured one: the config with this port and this
+    environment, run into ``out``, and its score written to ``out/bench.json``."""
+    document = json.loads(config_path.read_text(encoding="utf-8"))
+    document["server"]["port"] = port
+    document["server"]["env"] = {"inherit": bench.inherited(environ)}
+    this_round = out / "round_config.yaml"
+    this_round.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    exit_code = bench.run_round(this_round, out / bench.ROUND_DIR, out / "suite.log", environ)
+    try:
+        report = json.loads((out / bench.ROUND_DIR / "report.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        report = None
+    scored = accuracy_result(report if isinstance(report, dict) else None, exit_code)
+    (out / bench.BENCH_FILE).write_text(json.dumps(scored, indent=2) + "\n", encoding="utf-8")
+    return scored
+
+
+def accuracy_reading(
+    session_dir: Path | str,
+    *,
+    launch: str = KEPT,
+    tree: str | None = None,
+    limit: int | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> Reading:
+    """Score one of the session's launches on its tree: a round with no load and the suite's eval alone (GSM8K),
+    on a server of its own, with every acceptance simulation taken out of the launch. Never raises for a reading
+    that was refused.
+
+    ``launch`` and ``tree`` are a reading's. ``limit`` is the number of the task's questions to score; ``None``
+    scores them all. The eval runs at the campaign's concurrency. The score is ``Reading.accuracy``.
+    """
+    environ = os.environ if environ is None else environ
+    session_dir = Path(session_dir)
+    try:
+        if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool) or limit < 1):
+            raise Refused(f"an accuracy reading's limit is a whole number of 1 or more, or none, not {limit!r}")
+        ready = _ready(session_dir, launch, tree, environ, eval_only={"limit": limit})
+        point = _point(ready, None, None, None)
+        with _Tree(ready["served"], ready["tree"], ready["began_on"]) as commit:
+            return _measure(session_dir, launch, ready, commit, point, "", None, environ)
+    except Refused as refused:
+        return Reading(exit_code=REFUSED, refused=tuple(refused.lines))
 
 
 def stop_held(pid_dir: Path, environ: Mapping[str, str]) -> int:
@@ -590,6 +726,8 @@ def pair(
 
 __all__ = [
     "FIRST",
+    "ACCURACY",
+    "ACCURACY_METRICS",
     "KEPT",
     "SESSION",
     "SOURCE",
@@ -597,6 +735,8 @@ __all__ = [
     "START",
     "Pair",
     "Reading",
+    "accuracy_reading",
+    "accuracy_result",
     "as_installed",
     "delta",
     "env_delta",

@@ -620,6 +620,38 @@ python -m hyperloom.frontdoor.sweep <session> --conc-sweep-concs 4,16,32
 - **Over several jobs:** a sweep that a job's hand-off time cuts makes the command exit 75, and the next job's
   `--resume-from` carries the sweep on without starting the engine again.
 
+## The accuracy check
+
+A campaign is graded on speed, and its own checks do not always score the model's text: an AgentX campaign's
+launch simulates the acceptance of a draft, and the engine checks each of its changes with a smoke. The
+accuracy check scores a session after its campaign: the launch the campaign began with on the tree it began
+on, then the launch it kept on the tree it kept (`hyperloom/frontdoor/accuracy.py`, `api.accuracy`). It
+changes nothing.
+
+```bash
+python -m hyperloom.frontdoor.accuracy <session> [--limit 400]
+```
+
+- **Each score is an accuracy reading:** a round of the bench with no load and its eval alone (GSM8K, five
+  shots, at the campaign's concurrency), on a server of its own. Every acceptance simulation is taken out of
+  the launch, so the eval scores the model's own text: the base launch's golden layer is left out, and what
+  the launch itself sets of one is removed. A draft stays as the launch names it. `--limit` is how many of the
+  task's questions a round scores; without it, all.
+- **The verdict** is Hyperloom 1.x's rule: the kept launch passes when its score is at most 0.05 below the
+  baseline's. Two scores compare only when the suite defined both evals alike; else there is no verdict.
+- **What it leaves:** `<session>/reports/accuracy.json`: `status` (`passed`, `dropped`, `not_scored`,
+  `skipped`, `cancelled`), `passed`, the `tolerance`, the `drop`, and for `baseline` and `optimized` each its
+  `accuracy`, its round's status and its folder.
+- **A campaign that kept no change** has the launch it began with scored and no verdict (`skipped`,
+  `no_optimization`). A session whose kept tree is not here is skipped as a sweep of it is.
+- **Carried on, one reader at a time, and a stop:** as the sweep. A round that scored is not run again; the
+  check holds the sweep's lock; with a hand-off time in the environment it ends before a round that would not
+  fit, with exit code 75.
+- **Its exit codes:** 0 when it ended `passed`, `dropped` or `skipped` (a verdict against the kept launch is
+  a result, not a failure of the check); 1 when `not_scored` or `cancelled`; 2 refused; 3 the session is held;
+  75 handed over.
+- **Not yet:** `hyperloom optimize` does not run it, and the reports do not carry it.
+
 ## For a launcher
 
 A launcher is a script that starts `hyperloom optimize` detached, reads which process it started and which session

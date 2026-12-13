@@ -169,6 +169,37 @@ def _arms(held: Mapping[str, Any], served: Path, environ: Mapping[str, str]) -> 
     }
 
 
+def arms_here(
+    session_dir: Path, held: Mapping[str, Any], environ: Mapping[str, str], say: Callable[[str], None]
+) -> tuple[dict[str, dict[str, Any]], str, tuple[str, ...]]:
+    """The session's two arms as they can be read here: what each is of, and, when they cannot be read, why (a
+    reason and its detail; "" when they can): the campaign kept no change (``no_optimization``), or the tree it
+    kept is not here (``kept_tree_not_here``). Where the served tree is as installed, the campaign's tree is
+    laid in first. Refuses a served tree that is not here, and a campaign that still runs."""
+    served = Path(str(held["manifest"].get("workspace_root") or ""))
+    if not served.is_dir():
+        raise Refused(f"the session's served tree, {served}, is not here")
+    if jobs.state(session_dir / session.ENGINE_DIR) == jobs.RUNNING:
+        raise Refused("this session's campaign still runs: what it kept is read once it has ended or handed over")
+    kept_tree_here, not_laid, another_s = True, (), ""
+    if readings.as_installed(served):  # the campaign ran in another container, and its tree is laid in first
+        try:
+            kept_tree_here = jobs.lay_in(session_dir, environ, say) != jobs.AS_INSTALLED
+        except Refused as refused:
+            kept_tree_here, not_laid = False, tuple(refused.lines)
+    else:  # a repository: this session's while no other campaign has run on the tree since
+        another_s = jobs.not_the_kept_tree(session_dir, served)
+    arms = _arms(held, served, environ)
+    if not _kept_a_change(arms):
+        return arms, "no_optimization", ()
+    landed = session_dir / "patches" / "landed.patch"
+    if another_s:
+        return arms, "kept_tree_not_here", (another_s,)
+    if landed.is_file() and landed.stat().st_size and not kept_tree_here:
+        return arms, "kept_tree_not_here", not_laid
+    return arms, "", ()
+
+
 def _kept_a_change(arms: Mapping[str, Mapping[str, Any]]) -> bool:
     """Whether the campaign kept anything: whether the optimized arm differs from the baseline at all, in its
     launch or in its tree."""
@@ -322,7 +353,7 @@ def _carried(earlier: Mapping[str, Any], arms: Mapping[str, Mapping[str, Any]], 
     return out
 
 
-def _hand_off(environ: Mapping[str, str], now: float) -> float | None:
+def hand_off(environ: Mapping[str, str], now: float) -> float | None:
     """This job's hand-off time as epoch seconds; ``None`` when the environment names none."""
     given = jobs.flags(environ, now)
     if "--until" not in given:
@@ -363,7 +394,7 @@ def sweep(
     reports = session_dir / REPORTS
     try:
         records = readings.records(session_dir)
-        until = _hand_off(environ, time.time())
+        until = hand_off(environ, time.time())
     except Refused as refused:
         return Sweep(exit_code=REFUSED, refused=tuple(refused.lines))
     reports.mkdir(parents=True, exist_ok=True)
@@ -418,27 +449,9 @@ def _swept(
     # What a point lasts at the least, before one has been measured: a replay runs for the campaign's window.
     least = float(campaign.get("duration_sec") or agentx.DEFAULT_DURATION_SEC) if of_agentx else 0.0
     header = _header(session_dir, held)
-    served = Path(str(held["manifest"].get("workspace_root") or ""))
-    if not served.is_dir():
-        raise Refused(f"the session's served tree, {served}, is not here")
-    if jobs.state(session_dir / session.ENGINE_DIR) == jobs.RUNNING:
-        raise Refused("this session's campaign still runs: a sweep reads what it kept once it has ended or handed over")
-    kept_tree_here, not_laid, another_s = True, (), ""
-    if readings.as_installed(served):  # the campaign ran in another container, and its tree is laid in first
-        try:
-            kept_tree_here = jobs.lay_in(session_dir, environ, _say) != jobs.AS_INSTALLED
-        except Refused as refused:
-            kept_tree_here, not_laid = False, tuple(refused.lines)
-    else:  # a repository: this session's while no other campaign has run on the tree since
-        another_s = jobs.not_the_kept_tree(session_dir, served)
-    arms = _arms(held, served, environ)
-    if not _kept_a_change(arms):
-        return _skipped(session_dir, header, "no_optimization", arms)
-    landed = session_dir / "patches" / "landed.patch"
-    if another_s:
-        return _skipped(session_dir, header, "kept_tree_not_here", arms, (another_s,))
-    if landed.is_file() and landed.stat().st_size and not kept_tree_here:
-        return _skipped(session_dir, header, "kept_tree_not_here", arms, not_laid)
+    arms, why_not, detail = arms_here(session_dir, held, environ, _say)
+    if why_not:
+        return _skipped(session_dir, header, why_not, arms, detail)
     concs, source = _points(held, given)
     if not concs:
         return _skipped(session_dir, header, "no_sweep_points", arms)
