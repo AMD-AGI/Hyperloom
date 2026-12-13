@@ -26,6 +26,7 @@ The modules, in the order a run goes through them:
 - ``jobs``: a campaign over several jobs: a job's hand-off time, and a resume in the next job's container;
 - ``deliver``: the files a finished campaign leaves for Hyperloom 1.x's readers;
 - ``state``: ``hyperloom session state``, where a session stands, in the lines Hyperloom 1.x printed;
+- ``events``: ``hyperloom session events``, what a session's journal holds, counted;
 - ``optimize``: the command, which is the modules above in order;
 - ``reading``: one measured round of a session's tree with one of its launches, which changes nothing;
 - ``api``: one campaign as a call, and a reading as a call, for code that arranges campaigns;

@@ -15,6 +15,7 @@ It reads the session and writes nothing.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,18 @@ LIFECYCLE_LIMIT = 12
 #: The phase of a session whose engine wrote its end, as the final report names it.
 CLOSED = "CLOSED"
 _DETAIL_CHARS = 80
+#: The help of a command's session directory, which may be left out.
+SESSION_HELP = f"The session directory. Defaults to ${deliver.ENV_SESSION}."
+
+
+def named_session(given: str | None, command: str) -> str | None:
+    """The session directory ``command`` was given, else the one Hyperloom 1.x's launcher pinned in the
+    environment, for a script that still sets it. ``None``, with one line said, when neither names one."""
+    named = given or os.environ.get(deliver.ENV_SESSION, "").strip()
+    if not named:
+        print(f"{command}: name the session directory (or set ${deliver.ENV_SESSION})", file=sys.stderr)
+        return None
+    return named
 
 
 def _read(path: Path) -> dict[str, Any]:
@@ -57,12 +70,17 @@ def journal(engine_session: Path) -> list[dict[str, Any]]:
     return entries
 
 
+def standing(entry: dict[str, Any]) -> Any:
+    """How the thing a journal entry speaks of stands: its status, its decision or how it ended. ``None`` for an
+    entry that only says something happened."""
+    return entry.get("status") or entry.get("decision") or entry.get("outcome") or None
+
+
 def event_line(entry: dict[str, Any], number: int) -> str:
     """One journal entry as 1.x printed a lifecycle event:
     ``#<seq> <label> [<phase>] <status>[ [<detail>]][ -> key=value ...]``."""
     seq = entry.get("seq", number)
-    status = entry.get("status") or entry.get("outcome") or "-"
-    line = f"#{seq} {entry.get('name')} [{entry.get('kind')}] {status}"
+    line = f"#{seq} {entry.get('name')} [{entry.get('kind')}] {standing(entry) or '-'}"
     detail = entry.get("detail")
     if detail:
         line += f" [{str(detail)[:_DETAIL_CHARS]}]"
@@ -120,7 +138,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="hyperloom session state", description="Summarize where a session stands, from the engine's records."
     )
-    parser.add_argument("session_dir", help="The session directory.")
+    parser.add_argument("session_dir", nargs="?", default=None, help=SESSION_HELP)
     parser.add_argument(
         "--lifecycle-limit",
         type=int,
@@ -128,11 +146,14 @@ def main(argv: list[str] | None = None) -> int:
         help=f"Number of recent journal events to print (default: {LIFECYCLE_LIMIT}).",
     )
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
-    session_dir = Path(args.session_dir).expanduser()
+    named = named_session(args.session_dir, "hyperloom session state")
+    if named is None:
+        return 2
+    session_dir = Path(named).expanduser()
     if not (session_dir / MANIFEST).is_file():
         print(f"hyperloom session state: {session_dir} holds no session (no {MANIFEST})", file=sys.stderr)
         return 2
-    print("\n".join(lines(session_dir, args.session_dir, args.lifecycle_limit)))
+    print("\n".join(lines(session_dir, named, args.lifecycle_limit)))
     return 0
 
 

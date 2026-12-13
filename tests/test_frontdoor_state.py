@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from hyperloom import cli
-from hyperloom.frontdoor import session, state
+from hyperloom.frontdoor import deliver, session, state
 
 #: The keys Hyperloom 1.x printed, in its order (its ``read_optimizer_state``), with ``session_id`` and
 #: ``session_dir`` before them.
@@ -163,6 +163,17 @@ def test_a_directory_that_holds_no_session_is_refused_in_one_line(tmp_path, caps
     assert cli.main(["session", "state", str(tmp_path)]) == 2
     out = capsys.readouterr()
     assert out.out == "" and out.err == f"hyperloom session state: {tmp_path} holds no session (no manifest.json)\n"
+
+
+def test_without_a_directory_1x_s_pin_names_the_session_and_else_it_is_asked_for(tmp_path, capsys, monkeypatch):
+    session_dir = _finished(tmp_path)
+    monkeypatch.delenv(deliver.ENV_SESSION, raising=False)
+    assert cli.main(["session", "state"]) == 2
+    out = capsys.readouterr()
+    assert out.out == "" and out.err.count("\n") == 1 and deliver.ENV_SESSION in out.err
+    monkeypatch.setenv(deliver.ENV_SESSION, f" {session_dir}\n")
+    assert cli.main(["session", "state"]) == 0
+    assert f"session_dir: {session_dir}\n" in capsys.readouterr().out
 
 
 def test_the_journal_s_tail_is_as_long_as_asked_and_a_half_written_line_is_passed_over(tmp_path, capsys):

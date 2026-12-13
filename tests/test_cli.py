@@ -106,10 +106,12 @@ def test_check_and_setup_are_commands_of_2_0(capsys):
         assert f"usage: hyperloom {command}" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("command", ["events"])
-def test_the_session_commands_that_read_1x_s_database_are_left_out(command, capsys):
-    assert cli.main(["session", command]) == 2
-    assert capsys.readouterr().err == not_carried.line(f"hyperloom session {command}") + "\n"
+def test_a_session_command_2_0_leaves_out_says_so_and_exits_2(monkeypatch, capsys):
+    """2.0 has each of 1.x's three now; the answer is kept for one that it would leave out."""
+    assert cli._SESSION_NOT_CARRIED == () and list(cli._SESSION_COMMANDS) == ["breakdown", "state", "events"]
+    monkeypatch.setattr(cli, "_SESSION_NOT_CARRIED", ("ledger",))
+    assert cli.main(["session", "ledger"]) == 2
+    assert capsys.readouterr().err == not_carried.line("hyperloom session ledger") + "\n"
 
 
 def test_session_without_a_command_is_the_usage(capsys):

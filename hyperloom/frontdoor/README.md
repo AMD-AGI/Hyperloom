@@ -403,11 +403,14 @@ it wrote. Exit code 0, 1 when a write failed, 2 for a directory that is not ther
 
 ## Looking at a session
 
+Two commands read a session and write nothing. Each takes the session directory, and without one the session that
+1.x's launcher pinned (`$INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR`), for a script that still sets it.
+
 ```bash
-hyperloom session state <session> [--lifecycle-limit N]
+hyperloom session state [<session>] [--lifecycle-limit N]
 ```
 
-It says where a session stands, while it runs or after, and writes nothing.
+It says where a session stands, while it runs or after.
 
 - **The lines are Hyperloom 1.x's:** `session_id`, `session_dir`, `stop_reason`, `baseline_tput`,
   `cumulative_gain_validated`, `current_best`, `last_trace_analyze`, `explore_last_round` and `phase`, one
@@ -422,7 +425,24 @@ It says where a session stands, while it runs or after, and writes nothing.
   `--lifecycle-limit` says another number: `#<seq> <name> [<kind>] <status>`, with a detail and a few facts where
   the entry has them.
 
-Exit code 0; 2 for a directory that holds no session.
+Exit code 0; 2 for a directory that holds no session, and when no session is named.
+
+```bash
+hyperloom session events [<session>] [--all | --limit N]
+```
+
+It counts what the session's journal holds and prints one JSON object, `{category: count}`, with sorted keys.
+
+- **The command, its flags and the form of the output are Hyperloom 1.x's;** the categories are 2.0's own. 1.x
+  counted the requests and responses in its coordinator's database, which 2.0 does not have.
+- **A category** is `<kind>:<name>` for an entry that only says something happened, such as
+  `event:iteration_start` or `event:keep`. It is `<kind>:<name>:<state>` for an entry that says how a thing
+  stands: its status, its decision, or how it ended.
+- **A run that stands still** shows as it did in 1.x: starts with no end beside them.
+- **The window** is the journal's last 500 entries; `--limit N` sets another, and `--all` counts the whole journal.
+
+Exit code 0, also for an empty journal (`{}`); 2 with one line for a session that has no journal, and when no
+session is named.
 
 ## For code that arranges campaigns
 
