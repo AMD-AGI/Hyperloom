@@ -40,7 +40,8 @@ kernelforge roofline-ceiling --workspace <W> [options]
 kernelforge export-runs <LOG_ROOT>... --output <file>
 ```
 
-See {doc}`Experience store </components/kernelforge/reference/experience-store>` for the exact
+See the experience store's page of Hyperloom 1.x
+(`hyperloom-1.0/docs/components/kernelforge/reference/experience-store.md` in the source tree) for the exact
 local/remote environment contract and durable local layout.
 
 ## kernel-rewrite-controller
@@ -522,8 +523,8 @@ printed to stdout wrapped in `__FORGE_ROOFLINE_CEILING_RESULT__` sentinels.
 
 Writes the runs found under one or more directories as one JSON document,
 `{"runs": [...]}`, for
-`hyperloom-kb-collect --mapping kernelforge-v1` (see
-{doc}`Experience collection </reference/experience-kb-collect>`). A run is a plain `forge-loop` run's
+`hyperloom-kb-collect --mapping kernelforge-v1` (see Hyperloom 1.x's page on experience collection,
+`hyperloom-1.0/docs/reference/experience-kb-collect.md` in the source tree). A run is a plain `forge-loop` run's
 `forge_experiments/` directory, which holds `campaign_config.json` and
 `run_state.json`. A directory that never wrote those two files is not a run
 this export reports. Each candidate the run archived

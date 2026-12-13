@@ -1,0 +1,17 @@
+# The table of contents of Hyperloom 2.0's documentation. Every page of the site has a line here:
+# tests/test_docs.py fails for a page that has none, and for a line that names no page.
+defaults:
+  numbered: False
+  maxdepth: 6
+root: index
+
+subtrees:
+- caption: Components
+  entries:
+  - file: components/kernelforge/reference/cli.md
+    title: KernelForge CLI reference
+
+- caption: Reference
+  entries:
+  - file: reference/inference-suite.md
+    title: InferenceSuite benchmark rounds

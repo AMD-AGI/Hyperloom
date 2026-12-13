@@ -1,0 +1,32 @@
+---
+myst:
+    html_meta:
+        "description": "Documentation of Hyperloom 2.0, which optimizes the serving of a large language model on AMD GPUs: what is written so far, and where each part of the tree describes itself."
+        "keywords": "Hyperloom, Hyperloom 2.0, LLM inference, AMD GPU, optimization, ROCm, documentation"
+---
+# Hyperloom 2.0 documentation
+
+Hyperloom optimizes the serving of a large language model on AMD GPUs: it measures a workload, changes how the
+model is served, and keeps a change that measures better and still answers correctly.
+
+Hyperloom 2.0 is in development and is not a release. For a released Hyperloom, read the documentation of
+Hyperloom 1.x on the [ROCm documentation site](https://rocm.docs.amd.com/projects/hyperloom/en/latest/).
+
+The source is on GitHub, on the branch
+[`hyperloom-2.0`](https://github.com/AMD-AGI/Hyperloom/tree/hyperloom-2.0) of AMD-AGI/Hyperloom.
+
+## What is written
+
+These pages are being written. Until a part has its page here, the part describes itself in the source tree.
+
+| Part | Where it is described today |
+| --- | --- |
+| The `hyperloom` command: `optimize`, `setup`, `check`, a session's commands | [`hyperloom/frontdoor/README.md`](https://github.com/AMD-AGI/Hyperloom/blob/hyperloom-2.0/hyperloom/frontdoor/README.md) |
+| Campaigns arranged into a workflow | [`hyperloom/workflow/README.md`](https://github.com/AMD-AGI/Hyperloom/blob/hyperloom-2.0/hyperloom/workflow/README.md) |
+| The benchmark rounds every measurement is | [InferenceSuite benchmark rounds](reference/inference-suite.md) |
+| KernelForge's command | [KernelForge CLI reference](components/kernelforge/reference/cli.md) |
+
+## Licence
+
+Hyperloom is released under the MIT licence: see
+[`LICENSE`](https://github.com/AMD-AGI/Hyperloom/blob/hyperloom-2.0/LICENSE).
