@@ -1,0 +1,270 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""The concurrency sweep: two arms of readings over a ladder, and what it leaves in the session's reports."""
+
+from __future__ import annotations
+
+import csv
+import fcntl
+import json
+import os
+import signal
+import subprocess
+
+import pytest
+
+from frontdoor_run import argv as _argv
+from hyperloom.frontdoor import api, bench, sweep
+from hyperloom.frontdoor.reading import Reading
+
+
+def _git(tree, *args):
+    return subprocess.run(["git", "-C", str(tree), *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+@pytest.fixture
+def session_dir(tmp_path, served, environ):
+    """The session of a campaign that kept one change: a server flag, an environment variable and a source commit."""
+    run = api.campaign(_argv(served, "--conc", "8", "--extra-env", "A=1"))
+    assert run.finished
+    (run.session_dir / "engine" / "workspace_config.json").write_text(json.dumps({"workspace_config": {
+        "server_flags": "--base-flag 1 --max-num-seqs 128 --kv-cache-dtype fp8",
+        "server_env": {"BASE": "1", "A": "2", "NEW": "x", "ISL": "1024", "OSL": "1024", "NUM_GPUS": "1"},
+    }}))  # fmt: skip
+    (served / "__init__.py").write_text("# the framework, changed\n")
+    _git(served, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-am", "iter-1: a change")
+    cache = tmp_path / "workspace" / "runtime" / "tool-cache"
+    cache.mkdir(parents=True)
+    (cache / "staging_manifest.json").write_text("{}")
+    return run.session_dir
+
+
+@pytest.fixture
+def rounds(monkeypatch):
+    """Stands in for a round of the suite: the whole server's output throughput is 100 for each request in flight,
+    doubled for the kept launch (the round's candidate adds words); a concurrency in ``fails`` leaves no report."""
+    seen, fails = [], set()
+
+    def run_round(config, run_dir, log, environ):
+        document = json.loads(config.read_text())
+        conc, kept = document["fixed"]["concurrency"], bool(document["server"]["candidate"]["args"]["add"])
+        seen.append((conc, "optimized" if kept else "baseline"))
+        if (conc, seen[-1][1]) in fails:
+            return 1
+        run_dir.mkdir()
+        output = 100.0 * conc * (2 if kept else 1)
+        report = {"run_status": "completed", "fixed": {
+            "output_throughput": output, "total_token_throughput": 3 * output, "request_throughput": conc / 10.0,
+            "tpot_p90_ms": 10.0, "ttft_mean_ms": 400.0, "e2el_mean_ms": 900.0, "duration_seconds": 12.5,
+            "completed_requests": 10 * conc, "requested_requests": 10 * conc}}  # fmt: skip
+        (run_dir / "report.json").write_text(json.dumps(report))
+        return 0
+
+    monkeypatch.setattr(bench, "run_round", run_round)
+    return seen, fails
+
+
+def _summary(session_dir):
+    return json.loads((session_dir / "reports" / "conc_sweep_summary.json").read_text())
+
+
+def test_the_ladder_is_the_campaign_s_concurrency_first_then_the_others_ascending():
+    assert sweep.ladder(8, [32, 4, 8, 16, 4]) == [8, 4, 16, 32]
+    assert sweep.ladder(8, []) == [8]
+
+
+def test_a_sweep_reads_both_arms_at_each_concurrency_in_pairs_and_leaves_the_summary_and_the_csv(session_dir, rounds):
+    seen, _ = rounds
+    got = api.sweep(session_dir, concs=[32, 4])
+    assert got.exit_code == 0 and got.status == "succeeded" and got.report == session_dir / "reports" / "conc_sweep_summary.json"
+    # the campaign's own concurrency first, then ascending; a concurrency's two arms one after the other
+    assert seen == [(8, "baseline"), (8, "optimized"), (4, "baseline"), (4, "optimized"), (32, "baseline"), (32, "optimized")]
+    doc = _summary(session_dir)
+    assert doc == got.document and doc["schema_version"] == "2.1" and doc["status"] == "succeeded"
+    assert doc["concs"] == [8, 4, 32] and doc["concs_source"] == "operator" and doc["point_launches"] == "session"
+    assert (doc["framework"], doc["tp"], doc["isl"], doc["osl"], doc["benchmark_mode"]) == ("vllm", 1, 1024, 1024, "synthetic")
+    assert doc["baseline"]["extra_server_args"] == "" and doc["baseline"]["overlay"] == ""
+    assert doc["optimized"]["extra_server_args"] == "--max-num-seqs 128 --kv-cache-dtype fp8"
+    assert doc["optimized"]["extra_envs"] == {"A": "2", "NEW": "x"}
+    assert doc["optimized"]["overlay"] == _git(session_dir.parents[2] / "site-packages" / "vllm", "rev-parse", "HEAD")
+    point = doc["optimized"]["points"][0]
+    assert (point["arm"], point["conc"], point["status"]) == ("optimized", 8, "succeeded")
+    # the whole server's figures, under 1.x's names
+    assert point["output_throughput"] == 1600.0 and point["total_token_throughput"] == 4800.0
+    assert point["input_throughput"] == 3200.0 and point["tpot_p90_ms"] == 10.0 and point["completed_requests"] == 80
+    assert point["error"] is None and point["report_path"].endswith("bench.json")
+    assert [(row["conc"], row["speedup"], row["delta_pct"]) for row in doc["comparison"]] == [
+        (8, 2.0, 100.0), (4, 2.0, 100.0), (32, 2.0, 100.0)]  # fmt: skip
+    assert doc["summary"]["metric"] == "output_throughput" and doc["summary"]["successful_pairs"] == 3
+    assert doc["summary"]["best_speedup"] == 2.0 and doc["summary"]["median_speedup"] == 2.0
+    rows = list(csv.DictReader((session_dir / "reports" / "conc_sweep_raw.csv").open()))
+    assert list(rows[0]) == list(sweep.CSV_COLUMNS) and len(rows) == 6
+    assert (rows[0]["arm"], rows[0]["conc"], rows[0]["output_throughput"]) == ("baseline", "8", "800.0")
+    assert not list((session_dir / "reports").glob("*.tmp"))
+
+
+def test_without_concurrencies_of_the_caller_s_the_recipe_s_are_swept_and_without_either_the_sweep_is_skipped(
+    session_dir, rounds
+):
+    got = api.sweep(session_dir)
+    assert got.exit_code == 0 and got.status == "skipped" and got.document["skip_reason"] == "no_sweep_points"
+    assert got.document["baseline"]["points"] == [] and got.document["summary"] == {} and "concs" not in got.document
+    assert not (session_dir / "reports" / "conc_sweep_raw.csv").exists() and rounds[0] == []
+    base = json.loads((session_dir / "base_launch.json").read_text())
+    base["point"] = {**(base.get("point") or {}), "source_concs": [16, 8, 2]}
+    (session_dir / "base_launch.json").write_text(json.dumps(base))
+    got = api.sweep(session_dir)
+    assert got.status == "succeeded" and got.document["concs"] == [8, 2, 16] and got.document["concs_source"] == "inferencex"
+
+
+def test_a_campaign_that_kept_nothing_is_not_swept(tmp_path, served, environ, rounds):
+    run = api.campaign(_argv(served, "--conc", "8"))
+    got = api.sweep(run.session_dir, concs=[4])
+    assert got.exit_code == 0 and got.status == "skipped" and got.document["skip_reason"] == "no_optimization"
+    assert rounds[0] == []
+
+
+def test_a_point_that_does_not_measure_is_a_failed_row_and_the_sweep_goes_on_as_partial(session_dir, rounds):
+    seen, fails = rounds
+    fails.add((4, "optimized"))
+    got = api.sweep(session_dir, concs=[4, 16])
+    assert got.exit_code == 0 and got.status == "partial" and len(seen) == 6
+    failed = next(p for p in got.document["optimized"]["points"] if p["conc"] == 4)
+    assert failed["status"] == "failed" and failed["error_class"] == "not_measured" and failed["output_throughput"] is None
+    assert "left no report" in failed["error"]
+    row = next(r for r in got.document["comparison"] if r["conc"] == 4)
+    assert row["speedup"] is None and (row["baseline_status"], row["optimized_status"]) == ("succeeded", "failed")
+    assert got.document["summary"]["successful_pairs"] == 2 and got.document["summary"]["failed_pairs"] == 1
+
+
+def test_a_sweep_with_no_pair_at_all_is_failed_and_says_so_in_its_exit_code(session_dir, rounds):
+    _, fails = rounds
+    fails.update({(8, "optimized"), (4, "baseline")})
+    got = api.sweep(session_dir, concs=[4])
+    assert got.status == "failed" and got.exit_code == 1 and got.document["summary"]["successful_pairs"] == 0
+
+
+def test_a_later_sweep_measures_only_what_is_missing_when_the_arms_are_what_they_were(session_dir, served, rounds):
+    seen, fails = rounds
+    fails.add((16, "baseline"))
+    assert api.sweep(session_dir, concs=[4, 16]).status == "partial"
+    del seen[:]
+    fails.clear()
+    got = api.sweep(session_dir, concs=[4, 16, 64])  # one failed point, and one new concurrency
+    assert got.status == "succeeded" and seen == [(16, "baseline"), (64, "baseline"), (64, "optimized")]
+    assert [p["conc"] for p in got.document["baseline"]["points"]] == [8, 4, 16, 64]
+    # the kept tree moved: the optimized arm is another arm now, and all of its points are measured again
+    (served / "__init__.py").write_text("# the framework, changed again\n")
+    _git(served, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-am", "iter-2: another change")
+    del seen[:]
+    got = api.sweep(session_dir, concs=[4, 16, 64])
+    assert seen == [(8, "optimized"), (4, "optimized"), (16, "optimized"), (64, "optimized")] and got.status == "succeeded"
+
+
+def test_a_summary_of_another_schema_is_set_aside_and_every_point_is_measured_again(session_dir, rounds):
+    reports = session_dir / "reports"
+    reports.mkdir(exist_ok=True)
+    (reports / "conc_sweep_summary.json").write_text(json.dumps({"schema_version": "1.0", "baseline": {"points": [{"conc": 8}]}}))
+    got = api.sweep(session_dir, concs=[4])
+    assert got.status == "succeeded" and len(rounds[0]) == 4
+    assert json.loads((reports / "conc_sweep_summary.1.0.json").read_text())["schema_version"] == "1.0"
+
+
+def test_a_signal_cancels_the_sweep_between_two_points_and_what_was_measured_stays(session_dir, rounds, monkeypatch):
+    seen, _ = rounds
+    real, sent = bench.run_round, []
+
+    def run_round(config, run_dir, log, environ):
+        code = real(config, run_dir, log, environ)
+        if len(seen) == 3 and not sent:
+            sent.append(os.kill(os.getpid(), signal.SIGTERM))  # once, while the third point is measured
+        return code
+
+    monkeypatch.setattr(bench, "run_round", run_round)
+    before = signal.getsignal(signal.SIGTERM)
+    got = api.sweep(session_dir, concs=[4, 16])
+    assert got.status == "cancelled" and got.exit_code == 1 and got.document["cancel_reason"] == "SIGTERM"
+    assert len(seen) == 3 and got.document["summary"]["successful_pairs"] == 1
+    assert [p["conc"] for p in got.document["baseline"]["points"]] == [8, 4]
+    assert signal.getsignal(signal.SIGTERM) is before  # the caller's handler is back
+    del seen[:]
+    assert api.sweep(session_dir, concs=[4, 16]).status == "succeeded" and len(seen) == 3  # carried on
+
+
+def test_a_point_that_cannot_end_before_the_job_s_hand_off_time_is_not_started_and_the_sweep_is_handed_over(
+    session_dir, rounds, monkeypatch
+):
+    seen, _ = rounds
+    clock = [1_000_000.0]
+    monkeypatch.setattr(sweep.time, "time", lambda: clock[0])
+    real = bench.run_round
+
+    def run_round(config, run_dir, log, environ):
+        clock[0] += 100.0  # every point takes 100 s
+        return real(config, run_dir, log, environ)
+
+    monkeypatch.setattr(bench, "run_round", run_round)
+    monkeypatch.setenv("HYPERLOOM_JOB_UNTIL", str(int(clock[0] + 350)))  # room for three points, not for a fourth
+    got = api.sweep(session_dir, concs=[4])
+    assert got.exit_code == 75 and got.status == "cancelled" and got.document["cancel_reason"] == "the job's hand-off time"
+    assert len(seen) == 3
+    monkeypatch.delenv("HYPERLOOM_JOB_UNTIL")
+    del seen[:]
+    assert api.sweep(session_dir, concs=[4]).status == "succeeded" and seen == [(4, "optimized")]
+
+
+def test_a_second_sweep_of_a_session_is_refused_while_the_first_holds_it(session_dir, rounds):
+    reports = session_dir / "reports"
+    reports.mkdir(exist_ok=True)
+    with open(reports / "conc_sweep.lock", "a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        got = api.sweep(session_dir, concs=[4])
+    assert got.exit_code == 3 and "another sweep holds" in got.refused[0] and rounds[0] == []
+
+
+def test_what_is_no_session_and_what_is_no_concurrency_are_refused_with_their_lines(tmp_path, session_dir, rounds):
+    got = api.sweep(tmp_path / "nothing", concs=[4])
+    assert got.exit_code == 2 and got.report is None and "no Hyperloom 2.0 session" in got.refused[0]
+    got = api.sweep(session_dir, concs=[0])
+    assert got.exit_code == 2 and "whole numbers of 1 or more" in got.refused[0]
+
+
+def test_a_kept_source_change_that_is_not_in_the_tree_here_is_not_swept(session_dir, served, rounds):
+    """Another container of the same image has the tree as installed: the kept launch there would be read on it."""
+    import shutil
+
+    shutil.rmtree(served / ".git")
+    (session_dir / "patches").mkdir(exist_ok=True)
+    (session_dir / "patches" / "landed.patch").write_text("diff --git a/x b/x\n")
+    got = api.sweep(session_dir, concs=[4])
+    assert got.status == "skipped" and got.document["skip_reason"] == "kept_tree_not_here" and rounds[0] == []
+
+
+def test_an_agentx_session_is_skipped_until_a_reading_takes_one(session_dir, rounds):
+    manifest = json.loads((session_dir / "manifest.json").read_text())
+    manifest["campaign"]["workload"] = "agentx"
+    (session_dir / "manifest.json").write_text(json.dumps(manifest))
+    got = api.sweep(session_dir, concs=[4])
+    assert got.status == "skipped" and got.document["skip_reason"] == "agentx_reading_missing" and rounds[0] == []
+
+
+def test_the_reading_a_sweep_makes_can_be_another_s(session_dir):
+    """For a caller that reads its points another way: the sweep asks for the start launch and the kept launch."""
+    asked = []
+
+    def read(session, *, launch, conc, environ):
+        asked.append((launch, conc))
+        return Reading(exit_code=0, run_dir=session / "readings" / f"{launch}-{conc}",
+                       figures={"status": "ok", "output_throughput_total": 10.0 * conc})  # fmt: skip
+
+    got = sweep.sweep(session_dir, concs=[2], read=read)
+    assert asked == [("start", 8), ("kept", 8), ("start", 2), ("kept", 2)] and got.status == "succeeded"
+    assert got.document["comparison"][0]["speedup"] == 1.0
+
+
+def test_the_command_takes_a_session_and_concurrencies_and_ends_with_the_sweep_s_code(session_dir, rounds, capsys):
+    assert sweep.main([str(session_dir), "--conc-sweep-concs", "4, 16"]) == 0
+    assert "[hyperloom] sweep: succeeded: 3 of 3 concurrencies have both arms" in capsys.readouterr().out
+    assert sweep.main([str(session_dir), "--conc-sweep-concs", "four"]) == 2
+    assert "whole numbers" in capsys.readouterr().err

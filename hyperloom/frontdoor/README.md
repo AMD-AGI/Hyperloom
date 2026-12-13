@@ -419,6 +419,34 @@ same call with `--resume-from <session>`; `api.has_session(directory)` says whet
 resume. `--session-dir` is taken only below `$USER_DATA_PATH`. The files inside a session are the front door's own and may change; the
 call's result is the edge to build on.
 
+## The concurrency sweep
+
+A campaign works at one concurrency. A sweep changes nothing and reads two arms at each concurrency of a ladder:
+the launch the campaign began with on the tree it began on, and the launch it kept on the tree it kept
+(`sweep.py`). It is a function for now, `api.sweep(session_dir, concs=[...])`, and a module to run by hand:
+
+```bash
+python -m hyperloom.frontdoor.sweep <session> --conc-sweep-concs 4,16,32
+```
+
+- **The ladder:** the concurrencies given, else the ones the base launch's recipe publishes, each time with the
+  campaign's own: the campaign's first, then ascending. A concurrency's two arms are read one after the other.
+- **Each point is a reading:** a server of its own and one round. Every point runs the session's own launch at
+  its concurrency.
+- **What it leaves** in `<session>/reports/`, written again after every point: `conc_sweep_summary.json` and
+  `conc_sweep_raw.csv`, with Hyperloom 1.x's keys (schema 2.1). A point's `output_throughput` is the whole
+  server's.
+- **Skipped, with a reason,** when the campaign kept no change, when there is no concurrency to sweep, for an
+  AgentX session (a reading does not take one yet), and when the campaign kept a source change and the served
+  tree here is as installed.
+- **A sweep that was cut is carried on:** the same call measures only the points that are missing, as long as
+  each arm's launch and tree are what they were. SIGINT or SIGTERM cancels it between two points. With a
+  hand-off time in the environment it ends before a point that would not fit, with exit code 75.
+- **Its exit codes:** 0 when it ended `succeeded`, `partial` or `skipped`; 1 when `failed` or `cancelled`; 2
+  refused; 3 another sweep holds the session; 75 handed over.
+- **Not yet:** `hyperloom optimize` does not run it (`--enable-conc-sweep` is still refused), the report and the
+  breakdown do not carry it, there is no curve, and an arm's points do not share a server.
+
 ## Exit codes
 
 | Code | Meaning |
