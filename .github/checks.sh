@@ -16,6 +16,7 @@
 #   imports   CHECKS_PYTHON    a Python with import-linter 2.15
 #   tests     CHECKS_PYTHON    a Python with the tree and its development extras: pip install -e ".[dev]"
 #   package   CHECKS_PYTHON    a Python with build 1.2.2.post1; the build fetches its own tools over the network
+#   docs      CHECKS_PYTHON    a Python with docs/sphinx/requirements.txt; a clone, and the network (not in `all`)
 #
 # The engine (`arbor/`) is a submodule of another repository. Without it the tests that need an engine skip;
 # HYPERLOOM_TEST_ENGINE_ROOT names a checkout of it.
@@ -106,18 +107,43 @@ check_package() {
   "$py" tests/wheel_contents.py --installed "$out/empty"
 }
 
+# The documentation site builds, and nothing that Sphinx only warns of names a page of this tree: a reference
+# that leads nowhere, a page outside the table of contents. Built into a scratch folder and never published.
+# The theme asks git which repository and branch the pages come from, so the tree must be a clone, and it
+# fetches a few small files as it starts, so the build needs the network: it is tried twice. The theme's own
+# warnings (a project list, other sites' inventories) name no file of ours and are let through.
+check_docs() {
+  local out log tries=0
+  out=$(mktemp -d)
+  log=$out/sphinx.log
+  until "$py" -m sphinx -b html docs "$out/html" > "$log" 2>&1; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 2 ]; then
+      tail -25 "$log"
+      return 1
+    fi
+    echo "the build failed; once more in 20 seconds (the theme fetches files as it starts)"
+    sleep 20
+  done
+  grep -E "^build succeeded" "$log" | tail -1 || true
+  if grep -E '/docs/[^ :]+:[0-9]*: (WARNING|ERROR|CRITICAL)' "$log" | sort -u | grep .; then
+    echo "Sphinx warns of a page of this tree (above): mend the page"
+    return 1
+  fi
+}
+
 main() {
   local name
   if [ $# -eq 0 ]; then
-    echo "usage: bash .github/checks.sh <check>...   (tree, secrets, lint, imports, tests, package; or all)" >&2
+    echo "usage: bash .github/checks.sh <check>...   (tree, secrets, lint, imports, tests, package, docs; or all)" >&2
     exit 2
   fi
   [ "$1" != all ] || set -- tree secrets lint imports tests package
   for name in "$@"; do
     case "$name" in
-      tree | secrets | lint | imports | tests | package) ;;
+      tree | secrets | lint | imports | tests | package | docs) ;;
       *)
-        echo "no such check: $name (tree, secrets, lint, imports, tests, package; or all)" >&2
+        echo "no such check: $name (tree, secrets, lint, imports, tests, package, docs; or all)" >&2
         exit 2
         ;;
     esac
