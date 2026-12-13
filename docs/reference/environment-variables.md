@@ -37,7 +37,8 @@ Read by `hyperloom optimize`.
 ## A campaign over several jobs
 
 Read by `hyperloom optimize`, for a campaign longer than one job of a scheduler. The command exits with code 75
-when it hands the campaign over, and the next job resumes it.
+when it hands the campaign over, and the next job resumes it. The hand-off time also holds for what follows a
+finished campaign: a sweep starts no point, and the accuracy check no round, that would not end before it.
 
 | Variable | Read in | What it does |
 | --- | --- | --- |

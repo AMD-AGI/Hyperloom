@@ -117,7 +117,7 @@ the Hyperloom that has the command: `pip install "hyperloom-inference-optimizer<
 | `hyperloom run` | runs several branches of work at once |
 | `hyperloom final-only` | the last step of such a run |
 | `hyperloom review` | the review between a run's map and its branches |
-| `hyperloom conc-sweep` | the sweep as a command of its own. In 2.0 it is a flag of `hyperloom optimize` |
+| `hyperloom conc-sweep` | sweeps a session of several branches over concurrencies. In 2.0 a campaign's sweep is asked for with a flag of `hyperloom optimize`, and `python -m hyperloom.frontdoor.sweep <session>` sweeps a finished session |
 | `hyperloom quantize` | quantizes a model |
 | `hyperloom hosted` | the hosted entry |
 | `hyperloom-multibranch` | the console script of the runs with several branches |
