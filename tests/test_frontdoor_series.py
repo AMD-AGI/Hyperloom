@@ -79,6 +79,25 @@ def test_a_round_that_does_not_measure_ends_the_server_and_the_next_round_boots_
     assert [mode for _, mode, _, _ in seen] == ["boot", "reuse", "boot", "reuse"] and len(stops) == 2
 
 
+def test_a_point_the_source_launches_another_way_boots_a_server_of_its_own(session_dir, rounds):
+    seen, stops, _ = rounds
+    path = session_dir / "base_launch.json"
+    base = json.loads(path.read_text())
+    base["point"] = {**(base.get("point") or {}), "source_concs": [8, 32], "source_launches": [
+        {"conc": 8, "args": base["args"], "env": base["env"]},
+        {"conc": 32, "args": [*base["args"], "--wide"], "env": base["env"]},
+    ]}  # fmt: skip
+    path.write_text(json.dumps(base))
+    got = api.readings(session_dir, concs=[8, 4, 32, 64], point_launch="source")
+    assert [g.measured for g in got] == [True] * 4
+    # 4 launches as 8 does (the nearest higher), 64 as 32 does (the highest): two servers, one stop between them
+    assert [mode for _, mode, _, _ in seen] == ["boot", "reuse", "boot", "reuse"] and len(stops) == 2
+    # with the session's own launch at every point, one server serves them all
+    del seen[:], stops[:]
+    api.readings(session_dir, concs=[8, 4, 32, 64])
+    assert [mode for _, mode, _, _ in seen] == ["boot", "reuse", "reuse", "reuse"] and len(stops) == 1
+
+
 def test_a_series_that_is_closed_early_stops_its_server_and_reads_no_more(session_dir, rounds):
     seen, stops, _ = rounds
     series = reading.series(session_dir, concs=[8, 2, 32])

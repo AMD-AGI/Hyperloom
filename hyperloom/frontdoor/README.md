@@ -542,8 +542,12 @@ python -m hyperloom.frontdoor.sweep <session> --conc-sweep-concs 4,16,32
   campaign's own: the campaign's first, then ascending.
 - **Each point is a reading,** one round, and an arm's points share a server: the baseline arm is booted once
   and read at every concurrency, then the optimized one (`api.readings` is that for one launch). A round that
-  does not measure ends its server, and the next point boots one. Every point runs the session's own launch at
-  its concurrency.
+  does not measure ends its server, and the next point boots one.
+- **A point's launch** is the one the recipe publishes for its concurrency, with the arm's changes on top;
+  where the recipe publishes none at that concurrency, the nearest higher one. A point whose launch is not
+  the one before it boots a server of its own. A base that is no recipe's (a launch file of yours) is swept
+  with the session's own launch at every point. The summary's `point_launches` says which: `source` or
+  `session`. `api.reading(..., point_launch="source")` reads one point that way.
 - **What it leaves** in `<session>/reports/`, written again after every point: `conc_sweep_summary.json` and
   `conc_sweep_raw.csv`, with Hyperloom 1.x's keys (schema 2.1). A point's `output_throughput` is the whole
   server's.

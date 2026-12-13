@@ -17,13 +17,16 @@ What a reading is of:
   tree. A commit is checked out for the reading and put back after. In another container than the campaign's
   the served tree is as installed, and a reading of any tree but the first has the campaign's tree laid in
   before it (``jobs.lay_in``): what cannot be laid in refuses the reading;
-- **the point**: the campaign's concurrency and sequence lengths, or others given.
+- **the point**: the campaign's concurrency and sequence lengths, or others given. At another concurrency the
+  launch is the session's own, or, when asked (``point_launch="source"``), the one the base launch's source
+  publishes for that concurrency with the session's changes on top.
 
 A pair is two readings in one go: the start launch on the first tree, then the kept launch on the kept tree.
 
 A series is one launch read at several concurrencies on one server: the first round boots it, each later one
 finds it running, and it is stopped at the end. A point's figures are then of a server that has served the
-points before it, as a sweep of a served model's are.
+points before it, as a sweep of a served model's are. Where a point's launch is not the one the server runs
+(the source launches that concurrency another way), the server is stopped and the point boots its own.
 
 Readings go into ``<session>/readings/``, each in a folder of its own with the round's config, the suite's run
 directory and ``bench.json``.
@@ -47,6 +50,8 @@ from hyperloom.frontdoor import tree as trees
 
 KEPT, START = "kept", "start"
 FIRST, STANDING = "first", "standing"
+#: Where a point at another concurrency takes its launch from: the session's own, or the base launch's source.
+SESSION, SOURCE = "session", "source"
 READINGS_DIR = "readings"
 #: How long a reading's server may take to come up, in seconds.
 BOOT_SECONDS = 1800
@@ -134,6 +139,36 @@ def _launch_env(env: object) -> dict[str, str]:
     return {str(name): str(value) for name, value in held.items() if name not in _BENCH_KNOBS}
 
 
+def source_launch(base: Mapping[str, Any], conc: int) -> dict[str, Any] | None:
+    """The launch the base's source publishes for ``conc``: its own at ``conc``, else at the nearest higher
+    concurrency it publishes (a launch tuned for more concurrency serves less), else at its highest. ``None`` for
+    a base whose source publishes no launch for each concurrency."""
+    point = base.get("point") if isinstance(base.get("point"), dict) else {}
+    held = point.get("source_launches") if isinstance(point.get("source_launches"), list) else []
+    published = sorted(
+        (each for each in held if isinstance(each, dict) and isinstance(each.get("conc"), int)), key=lambda each: each["conc"]
+    )
+    if not published:
+        return None
+    return next((each for each in published if each["conc"] >= conc), published[-1])
+
+
+def point_launches(base: Mapping[str, Any]) -> str:
+    """Where the points of ``base`` can take their launch from: ``source`` when its source publishes a launch for
+    each concurrency, else ``session``."""
+    return SOURCE if source_launch(base, 1) is not None else SESSION
+
+
+def _over(words: Sequence[str], change: Mapping[str, Sequence[str]]) -> list[str]:
+    """``words`` with a layer over them: the flags it takes out are gone, and the words it adds come last."""
+    kept = [word for name, group in launches.groups(words) if name not in change["remove"] for word in group]
+    return [*kept, *change["add"]]
+
+
+def _env_over(env: Mapping[str, str], change: Mapping[str, Any]) -> dict[str, str]:
+    return {**{name: value for name, value in env.items() if name not in change["unset"]}, **change["set"]}
+
+
 def layers(
     records: Mapping[str, Any],
     which: str,
@@ -141,10 +176,16 @@ def layers(
     *,
     server_args: str = "",
     extra_env: Mapping[str, str] | None = None,
+    conc: int | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The session's launch ``which`` as the two layers a round takes over the base launch: the operator's (``user``:
     what the command line added to the base) and the one under reading (``candidate``: what the campaign kept, for
-    ``kept``, and then ``server_args`` and ``extra_env``, the caller's own, which win over both)."""
+    ``kept``, and then ``server_args`` and ``extra_env``, the caller's own, which win over both).
+
+    With ``conc``, the launch is moved to that concurrency: the launch the base's source publishes for it stands
+    where the base's own did, and what the operator and the campaign changed of the base's own stays on top. So
+    a flag they left as the base had it takes the value the source gives ``conc``. A base whose source publishes
+    no launch for each concurrency is not moved."""
     base, started, kept = records["base_launch"], records["engine_config"], records["kept"]
     framework = str(started.get("framework") or base.get("framework") or "")
     base_words, _ = launches._record_words(base, framework)  # noqa: SLF001 - the same reading of a base launch
@@ -161,7 +202,19 @@ def layers(
     for mask in launches.GPU_MASKS & set(extra_env or {}):
         raise Refused(f"a reading's environment sets {mask}; the cards a reading sees are the ones its process sees")
     candidate = {"args": delta(start_words, read_words), "env": env_delta(start_env, read_env)}
-    return user, candidate
+    at = source_launch(base, conc) if conc is not None else None
+    if at is None:
+        return user, candidate
+    # The source's launch at this concurrency, read as the base's own is (under the base's golden layer).
+    seeded = {**base, "args": at.get("args") or [], "env": at.get("env") or {}}
+    at_words, _ = launches._record_words(seeded, framework)  # noqa: SLF001
+    at_env = launches._record_env(seeded, environ)  # noqa: SLF001
+    start_at, start_env_at = _over(at_words, user["args"]), _env_over(at_env, user["env"])
+    read_at, read_env_at = _over(start_at, candidate["args"]), _env_over(start_env_at, candidate["env"])
+    return (
+        {"args": delta(base_words, start_at), "env": env_delta(base_env, start_env_at)},
+        {"args": delta(start_at, read_at), "env": env_delta(start_env_at, read_env_at)},
+    )
 
 
 # -- the session's records ---------------------------------------------------------------------------------------------
@@ -251,12 +304,15 @@ def round_config(
     held: Mapping[str, Any], which: str, *, session_dir: Path, cache: Path, manifest_sha256: str, digest: str,
     port: int, point: Mapping[str, int], environ: Mapping[str, str], server_args: str = "",
     extra_env: Mapping[str, str] | None = None, lifecycle: Mapping[str, Any] | None = None,
+    point_launch: str = SESSION,
 ) -> dict[str, Any]:  # fmt: skip
     """The config of a reading's round: the campaign's round config with a server of its own and the launch as layers.
     For an AgentX session the round is a replay of the campaign's corpus, for the campaign's own window.
-    ``lifecycle`` is the suite's, for a round of a series: ``boot`` or ``reuse`` with the series' ``pid_dir``."""
+    ``lifecycle`` is the suite's, for a round of a series: ``boot`` or ``reuse`` with the series' ``pid_dir``.
+    ``point_launch`` is ``source`` for the launch the base's source publishes for the point's concurrency."""
     campaign = held["campaign"]
-    user, candidate = layers(held, which, environ, server_args=server_args, extra_env=extra_env)
+    moved = point["conc"] if point_launch == SOURCE else None
+    user, candidate = layers(held, which, environ, server_args=server_args, extra_env=extra_env, conc=moved)
     cards = int(campaign.get("tp") or 1)
     conc, isl, osl = point["conc"], point["isl"], point["osl"]
     flags = str((held["kept"] if which == KEPT and held["kept"] else held["engine_config"]).get("server_flags") or "")
@@ -324,6 +380,7 @@ def reading(
     server_args: str = "",
     extra_env: Mapping[str, str] | None = None,
     environ: Mapping[str, str] | None = None,
+    point_launch: str = SESSION,
 ) -> Reading:
     """Measure one round of the session's tree with one of its launches. Never raises for a reading that was refused.
 
@@ -335,11 +392,15 @@ def reading(
     served tree as it stands for ``kept``. So a reading of ``start`` after a campaign, in the place the campaign ran,
     is of the tree before it and not of what the campaign left. ``first`` and ``standing`` name those two, and any
     commit of the served tree may be named. The point is the campaign's unless ``conc``, ``isl`` or ``osl`` is given.
+
+    ``point_launch`` says what is launched at another concurrency: ``session``, the session's own launch as it
+    is, or ``source``, the launch the base's source publishes for that concurrency with the session's changes on
+    top (the session's own where the source publishes none).
     """
     environ = os.environ if environ is None else environ
     session_dir = Path(session_dir)
     try:
-        ready = _ready(session_dir, launch, tree, environ)
+        ready = _ready(session_dir, launch, tree, environ, point_launch)
         point = _point(ready, conc, isl, osl)
         with _Tree(ready["served"], ready["tree"], ready["began_on"]) as commit:
             return _measure(session_dir, launch, ready, commit, point, server_args, extra_env, environ)
@@ -347,10 +408,14 @@ def reading(
         return Reading(exit_code=REFUSED, refused=tuple(refused.lines))
 
 
-def _ready(session_dir: Path, launch: str, tree: str | None, environ: Mapping[str, str]) -> dict[str, Any]:
+def _ready(
+    session_dir: Path, launch: str, tree: str | None, environ: Mapping[str, str], point_launch: str = SESSION
+) -> dict[str, Any]:
     """What every round of a reading needs, read once; refuses what cannot be read at all."""
     if launch not in (KEPT, START):
         raise Refused(f"a reading is of the launch `{KEPT}` or `{START}`, not {launch!r}")
+    if point_launch not in (SESSION, SOURCE):
+        raise Refused(f"a point's launch is `{SESSION}` or `{SOURCE}`, not {point_launch!r}")
     held = records(session_dir)
     cache, manifest_sha256 = bench.tool_cache(session.workspace_root(environ), environ)
     served = Path(str(held["manifest"].get("workspace_root") or ""))
@@ -368,6 +433,7 @@ def _ready(session_dir: Path, launch: str, tree: str | None, environ: Mapping[st
         "served": served,
         "tree": wanted,
         "began_on": str(held["manifest"].get("tree_commit") or ""),
+        "point_launch": point_launch,
     }
 
 
@@ -404,6 +470,7 @@ def _measure(
                 ready["held"], launch, session_dir=session_dir, cache=ready["cache"],
                 manifest_sha256=ready["manifest_sha256"], digest=ready["digest"], port=config.port(environ),
                 point=point, environ=environ, server_args=server_args, extra_env=extra_env, lifecycle=lifecycle,
+                point_launch=ready["point_launch"],
             ),  # fmt: skip
             indent=2,
         )
@@ -416,6 +483,8 @@ def _measure(
         of = {"launch": launch, "tree": commit, "conc": point["conc"], "workload": agentx.AGENTX}
     if server_args.strip() or extra_env:
         of["server_args"], of["extra_env"] = server_args.strip(), sorted(extra_env or {})
+    if ready["point_launch"] == SOURCE and source_launch(ready["held"]["base_launch"], point["conc"]) is not None:
+        of["point_launch"] = SOURCE
     (out / "reading.json").write_text(json.dumps({"of": of, "figures": figures}, indent=2) + "\n", encoding="utf-8")
     return Reading(exit_code=COMPLETED if figures.get("status") == "ok" else NOT_MEASURED, run_dir=out, of=of, figures=figures)
 
@@ -444,18 +513,20 @@ def series(
     server_args: str = "",
     extra_env: Mapping[str, str] | None = None,
     environ: Mapping[str, str] | None = None,
+    point_launch: str = SESSION,
 ):
     """One launch read at each of ``concs``, in that order, on one server: a reading at a time, as it is measured.
 
     The first round boots the server and leaves it running, each later round finds it, and it is stopped when the
     series ends, is closed, or is dropped. A round that did not measure leaves no server to trust: it is stopped,
-    and the next round boots one. A series that cannot be read at all gives one refused reading, and so does one
-    whose round is refused on the way, which ends it.
+    and the next round boots one. With ``point_launch="source"`` a point whose launch is not the one the server
+    runs has the server stopped and boots its own. A series that cannot be read at all gives one refused
+    reading, and so does one whose round is refused on the way, which ends it.
     """
     environ = os.environ if environ is None else environ
     session_dir = Path(session_dir)
     try:
-        ready = _ready(session_dir, launch, tree, environ)
+        ready = _ready(session_dir, launch, tree, environ, point_launch)
         points = [_point(ready, conc, isl, osl) for conc in concs]
         tree_at = _Tree(ready["served"], ready["tree"], ready["began_on"])
         commit = tree_at.__enter__()
@@ -465,16 +536,21 @@ def series(
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     pid_dir = session_dir / READINGS_DIR / f"{stamp}-{launch}-held-{commit[:8] or 'tree'}"
     pid_dir.mkdir(parents=True, exist_ok=True)
-    running = False
+    running, runs = False, None
     try:
         for point in points:
-            lifecycle = {"mode": "reuse" if running else "boot", "pid_dir": str(pid_dir)}
             try:
+                moved = point["conc"] if point_launch == SOURCE else None
+                launched = layers(ready["held"], launch, environ, server_args=server_args, extra_env=extra_env, conc=moved)
+                if running and launched != runs:  # the source launches this concurrency another way
+                    stop_held(pid_dir, environ)
+                    running = False
+                lifecycle = {"mode": "reuse" if running else "boot", "pid_dir": str(pid_dir)}
                 got = _measure(session_dir, launch, ready, commit, point, server_args, extra_env, environ, lifecycle)
             except Refused as refused:  # what a round's config refuses, it refuses at every concurrency
                 yield Reading(exit_code=REFUSED, refused=tuple(refused.lines))
                 return
-            running = got.measured
+            running, runs = got.measured, launched
             if not running:
                 stop_held(pid_dir, environ)
             yield got
@@ -506,6 +582,8 @@ def pair(
 __all__ = [
     "FIRST",
     "KEPT",
+    "SESSION",
+    "SOURCE",
     "STANDING",
     "START",
     "Pair",
@@ -515,9 +593,11 @@ __all__ = [
     "env_delta",
     "layers",
     "pair",
+    "point_launches",
     "reading",
     "readings",
     "round_config",
     "series",
+    "source_launch",
     "stop_held",
 ]

@@ -9,9 +9,15 @@ the tree it kept. Each point is a reading (``reading.py``): one round of the ben
 
 - **The ladder** is the concurrencies the caller gives, else the ones the base launch's recipe publishes
   (``point.source_concs``), each time with the campaign's own: the campaign's first, then ascending.
+- **A point's launch** is the one the base launch's source publishes for its concurrency, with the arm's
+  changes on top (``point.source_launches``; where it publishes none at that concurrency, the nearest higher
+  one). A base whose source publishes no launch for each concurrency, as a launch file of the operator's, is
+  swept with the session's own launch at every point. The summary's ``point_launches`` says which: ``source``
+  or ``session``.
 - **An arm's points share a server** (``reading.series``): the baseline arm first, then the optimized one, each
-  booted once. With ``held=False`` every point boots a server of its own, and a concurrency's two arms are read
-  one after the other, so a sweep that stops leaves pairs.
+  booted once, and once more where a point's launch is not the one before it. With ``held=False`` every point
+  boots a server of its own, and a concurrency's two arms are read one after the other, so a sweep that stops
+  leaves pairs.
 - **An AgentX session** is swept by replays: each point replays the campaign's corpus for the campaign's own
   window, on a server of its own, a concurrency's two arms one after the other. Every point sends the same
   requests, so none is read on a server another point fed. The comparison is on the figure the campaign is
@@ -258,8 +264,8 @@ def _header(session_dir: Path, held: Mapping[str, Any]) -> dict[str, Any]:
         "tp": tp,
         "ep": topology.get("ep") or 1,
         "base_image": None,
-        # Every point runs the session's own launch at its concurrency; a recipe's launch for each is not read yet.
-        "point_launches": "session",
+        # Where a point takes its launch from: the source's own at each concurrency, or the session's at every one.
+        "point_launches": readings.point_launches(base),
         "recipe": {key: source.get(key) for key in ("kind", "repo", "commit", "entry", "locator")},
     }
 
@@ -346,7 +352,8 @@ def sweep(
 
     ``concs`` are the concurrencies to sweep beside the campaign's own; without them the recipe's are taken.
     ``held``: an arm's points share one server. ``read`` stands for ``reading.reading`` when given, and then
-    every point is read by it, on its own.
+    every point is read by it, on its own: it is called with ``launch``, ``conc``, ``environ`` and
+    ``point_launch``.
     """
     environ = os.environ if environ is None else environ
     session_dir = Path(session_dir)
@@ -436,7 +443,7 @@ def _swept(
     if earlier:
         if earlier.get("schema_version") != SCHEMA:
             _set_aside(reports, earlier)
-        elif earlier.get("status") != SKIPPED:
+        elif earlier.get("status") != SKIPPED and earlier.get("point_launches") == header["point_launches"]:
             carried = _carried(earlier, arms, concs)
     document: dict[str, Any] = {
         **header,
@@ -458,6 +465,7 @@ def _swept(
         groups = [(arm, [conc]) for conc in concs for arm in ARMS if conc in missing[arm]]
     pending = [(conc, arm) for arm, group in groups for conc in group]
     began, longest, cancel = time.time(), 0.0, []
+    moved = header["point_launches"]
 
     def stop(number, _frame):
         cancel.append(signal.Signals(number).name)
@@ -476,7 +484,9 @@ def _swept(
         index = 0
         for arm, group in groups:
             launch = readings.START if arm == BASELINE else readings.KEPT
-            server = readings.series(session_dir, launch=launch, concs=group, environ=environ) if one_server else None
+            server = None
+            if one_server:
+                server = readings.series(session_dir, launch=launch, concs=group, environ=environ, point_launch=moved)
             try:
                 for conc in group:
                     if cancel:
@@ -486,7 +496,7 @@ def _swept(
                         break
                     started = time.time()
                     if server is None:
-                        got = read(session_dir, launch=launch, conc=conc, environ=environ)
+                        got = read(session_dir, launch=launch, conc=conc, environ=environ, point_launch=moved)
                     else:  # a series that was refused gives one reading that says why, and then no more
                         got = next(server, readings.Reading(exit_code=readings.REFUSED, refused=("its series ended",)))
                     longest = max(longest, time.time() - started)

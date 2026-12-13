@@ -152,6 +152,52 @@ def test_a_tree_as_installed_is_the_tree_a_session_began_on(session_dir, served,
     assert len(rounds) == 2
 
 
+def test_a_reading_at_another_concurrency_can_take_the_launch_the_source_publishes_for_it(session_dir, rounds):
+    path = session_dir / "base_launch.json"
+    base = json.loads(path.read_text())
+    wide = [*base["args"], "--max-num-seqs", "512", "--wide"]
+    wide[wide.index("--base-flag") + 1] = "2"
+    base["point"] = {**(base.get("point") or {}), "source_concs": [4, 8, 32], "source_launches": [
+        {"conc": 8, "args": base["args"], "env": base["env"]},
+        {"conc": 32, "args": wide, "env": {**base["env"], "WIDE": "1"}},
+    ]}  # fmt: skip
+    path.write_text(json.dumps(base))
+    assert reading.point_launches(base) == "source" and reading.source_launch(base, 4)["conc"] == 8
+    assert reading.source_launch(base, 16)["conc"] == 32 and reading.source_launch(base, 64)["conc"] == 32
+
+    # unless asked, a reading at another concurrency is of the session's own launch
+    session_s = api.reading(session_dir, conc=32)
+    assert rounds[-1]["server"]["user"]["args"] == {"add": ["--max-num-seqs", "256"], "remove": []}
+    assert "point_launch" not in session_s.of
+
+    got = api.reading(session_dir, conc=32, point_launch="source")
+    server = rounds[-1]["server"]
+    # the source's launch at 32 where the base's own stood; the operator's flag wins over the source's value
+    assert server["user"] == {
+        "args": {"add": ["--base-flag", "2", "--max-num-seqs", "256", "--wide"], "remove": ["--base-flag"]},
+        "env": {"set": {"WIDE": "1", "A": "1"}, "unset": []},
+    }
+    # and what the campaign kept is the change it was
+    assert server["candidate"] == {
+        "args": {"add": ["--max-num-seqs", "128", "--kv-cache-dtype", "fp8"], "remove": ["--max-num-seqs"]},
+        "env": {"set": {"A": "2", "NEW": "x"}, "unset": []},
+    }
+    assert got.of["point_launch"] == "source" and got.of["conc"] == 32
+
+    # at 4 the source publishes none: the nearest higher one, which is the base's own
+    api.reading(session_dir, conc=4, point_launch="source")
+    assert rounds[-1]["server"]["user"]["args"] == {"add": ["--max-num-seqs", "256"], "remove": []}
+    assert "`session` or `source`" in api.reading(session_dir, point_launch="recipe").refused[0]
+
+
+def test_a_base_whose_source_publishes_no_launch_for_each_concurrency_is_read_with_the_session_s(session_dir, rounds):
+    base = json.loads((session_dir / "base_launch.json").read_text())
+    assert reading.point_launches(base) == "session" and reading.source_launch(base, 32) is None
+    got = api.reading(session_dir, conc=32, point_launch="source")
+    assert rounds[-1]["server"]["user"]["args"] == {"add": ["--max-num-seqs", "256"], "remove": []}
+    assert got.measured and "point_launch" not in got.of
+
+
 def _ran(session_dir):
     """What the engine left of a campaign that ran and ended: its launcher's record and a checkpoint."""
     engine_session, now = session_dir / "engine", time.time()

@@ -51,6 +51,24 @@ def _elsewhere(session_dir, served):
     (session_dir / "patches" / "landed.patch").write_text("diff --git a/x b/x\n")
 
 
+def _published(session_dir, at):
+    """Give the session's base launch a source that publishes a launch at each of ``at``'s concurrencies: the base's
+    own at the first, and at each other one a wider launch."""
+    path = session_dir / "base_launch.json"
+    base = json.loads(path.read_text())
+    wide = [*base["args"], "--wide"]
+    wide[wide.index("--base-flag") + 1] = "2"
+    base["point"] = {
+        **(base.get("point") or {"conc": at[0], "exact": True, "alternatives": []}),
+        "source_concs": sorted(at),
+        "source_launches": [
+            {"conc": conc, "args": base["args"] if conc == at[0] else wide, "env": base["env"] if conc == at[0] else {**base["env"], "WIDE": "1"}}
+            for conc in sorted(at)
+        ],
+    }
+    path.write_text(json.dumps(base))
+
+
 @pytest.fixture(autouse=True)
 def chart(monkeypatch):
     """Every sweep here draws through a stand-in for pyplot; what the chart asked of it."""
@@ -414,11 +432,39 @@ def test_a_sweep_draws_its_curve_at_its_end_in_place_of_an_earlier_one(session_d
     assert not (session_dir / "reports" / "conc_sweep_curve.png").exists()
 
 
+def test_a_point_is_launched_as_the_base_s_source_launches_its_concurrency(session_dir, rounds, monkeypatch):
+    seen, _ = rounds
+    assert api.sweep(session_dir, concs=[4]).document["point_launches"] == "session"
+    _published(session_dir, [8, 32])
+    configs = []
+    real = bench.run_round
+
+    def run_round(config, run_dir, log, environ):
+        configs.append(json.loads(config.read_text())["server"])
+        return real(config, run_dir, log, environ)
+
+    monkeypatch.setattr(bench, "run_round", run_round)
+    del seen[:], MODES[:], STOPS[:]
+    got = api.sweep(session_dir)  # the ladder is the source's: 8 first, then 32
+    assert got.status == "succeeded" and got.document["point_launches"] == "source" and got.document["concs"] == [8, 32]
+    # points measured with the session's own launch at every concurrency are not this sweep's: all are read again
+    assert seen == [(8, "baseline"), (32, "baseline"), (8, "optimized"), (32, "optimized")]
+    # the source launches 32 another way, so each arm boots a server for it
+    assert MODES == ["boot", "boot", "boot", "boot"] and STOPS == ["start", "start", "kept", "kept"]
+    at_8, at_32 = configs[0], configs[1]
+    assert at_8["user"]["args"] == {"add": ["--max-num-seqs", "256"], "remove": []}
+    # the source's launch at 32 stands where the base's own did, and the operator's flag stays on top
+    assert at_32["user"]["args"] == {"add": ["--base-flag", "2", "--wide", "--max-num-seqs", "256"], "remove": ["--base-flag"]}
+    assert at_32["user"]["env"] == {"set": {"WIDE": "1", "A": "1"}, "unset": []}
+    # what the campaign kept is the same change at either concurrency
+    assert configs[2]["candidate"] == configs[3]["candidate"] and configs[3]["user"] == at_32["user"]
+
+
 def test_the_reading_a_sweep_makes_can_be_another_s(session_dir):
     """For a caller that reads its points another way: the sweep asks for the start launch and the kept launch."""
     asked = []
 
-    def read(session, *, launch, conc, environ):
+    def read(session, *, launch, conc, environ, point_launch):
         asked.append((launch, conc))
         return Reading(exit_code=0, run_dir=session / "readings" / f"{launch}-{conc}",
                        figures={"status": "ok", "output_throughput_total": 10.0 * conc})  # fmt: skip
