@@ -220,7 +220,7 @@ package.
 
 | Class | What happens | Examples |
 | --- | --- | --- |
-| Mapped | goes into the engine's config or the session | `--model`, `--framework`, `--tp`, `--conc`, `--isl`, `--osl`, `--max-hours`, `--target-tput`, `--server-args`, `--extra-env`, `--reference-script`, `--no-kernel`, `--session-dir`, `--resume-from`, `--benchmark-config`, `--no-agentx-accuracy` |
+| Mapped | goes into the engine's config or the session | `--model`, `--framework`, `--tp`, `--conc`, `--isl`, `--osl`, `--max-hours`, `--target-tput`, `--target-roofline`, `--enable-roofline`, `--server-args`, `--extra-env`, `--reference-script`, `--no-kernel`, `--session-dir`, `--resume-from`, `--benchmark-config`, `--no-agentx-accuracy` |
 | Recorded | kept in the manifest, with no effect yet | `--gpu-type`, `--precision`, `--ep`, `--framework-version`, `--docker-image` |
 | Accepted | a switch that turns off a part of 1.x that 2.0 does not run; noted in one line | `--no-research-scout`, `--no-warm-replay` |
 | Refused | 2.0 cannot do what it asks: one line that says why, and exit code 2 | `--quantize`, `--target-gain`, the power flags, 1.x's loop tuning |
@@ -229,7 +229,9 @@ package.
 
 ### What a target does
 
-`--target-tput N` gives the campaign a target: the whole server's output throughput. When the campaign's best
+`--target-tput N` gives the campaign a target: the whole server's output throughput. `--target-roofline P` gives
+it as a share of the session's roofline ceiling, P percent: the front door turns it into that throughput at the
+start, says the figure, and refuses it when the session has no ceiling. The two are two targets: give one. When the campaign's best
 figure reaches it, the campaign ends, as in 1.x, with the hours it has left unspent. The figure is the kept
 change's own reading, one replay: nothing measures the pair again at that moment. A sweep after the campaign
 does (`--enable-conc-sweep`), and the reports then give the gain measured again.
@@ -700,8 +702,11 @@ step takes their sum. It is a bound from a model of the operators, not a measure
 - **A kept launch that names another precision** than the one the campaign began with (`--quantization`,
   `--dtype`) has a ceiling of its own, worked out when the report is written from the card the record holds
   and the model's files; the two shares are then not compared.
-- **Not yet:** `--target-roofline` is refused. 1.x's shares of the GPU's time, its top kernel and its kernel
-  table need a trace, which 2.0 does not take: those rows of the table show no figure, and the section says so.
+- **A target as a share of it:** `--target-roofline P` (above). 1.x compares the share at each roofline
+  snapshot; 2.0 has one ceiling, so the target is one throughput for the whole campaign.
+- **`--no-enable-roofline`** leaves the ceiling out, and `--enable-roofline` says what is so already.
+- **Not yet:** 1.x's shares of the GPU's time, its top kernel and its kernel table need a trace, which 2.0
+  does not take: those rows of the table show no figure, and the section says so.
 
 ## For a launcher
 

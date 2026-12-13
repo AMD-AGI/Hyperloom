@@ -60,7 +60,7 @@ def _ceiling(settings: flags.Settings, campaign: flags.Campaign, base: launch.La
     """The record of the session's roofline ceiling (``hyperloom.roofline.ceiling``): the model's files, the launch
     and the card give it, and no GPU time. A ceiling that cannot be worked out is recorded with the reason, and
     refuses nothing."""
-    if "--no-enable-roofline" in settings.noted:
+    if not campaign.roofline:
         return {"available": False, "why": "--no-enable-roofline"}
     try:
         return roofline.session_ceiling(
@@ -70,6 +70,22 @@ def _ceiling(settings: flags.Settings, campaign: flags.Campaign, base: launch.La
         )  # fmt: skip
     except Exception as error:  # noqa: BLE001 - no ceiling is no reason to refuse a campaign
         return {"available": False, "why": f"{type(error).__name__}: {error}"}
+
+
+def _share_of(ceiling: dict, share: float | None) -> float | None:
+    """``share`` percent of the session's ceiling, as the throughput the campaign's target is: the record gets the
+    share and the figure. ``None`` with no share asked. A share of a ceiling that is not there is refused, before
+    anything is made."""
+    if share is None:
+        return None
+    if not ceiling.get("available"):
+        raise Refused(
+            f"--target-roofline is a share of the session's roofline ceiling, and there is none: {ceiling.get('why')}",
+            "give the throughput itself with --target-tput",
+        )
+    target = round(float(ceiling["theoretical_peak_tok_per_sec"]) * share / 100.0, 4)
+    ceiling.update(target_pct=share, target_tok_per_sec=target)
+    return target
 
 
 def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, str], engine_root: Path) -> tuple[Path, dict]:
@@ -90,6 +106,10 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
         of_file = agentx.recorded(agentx.bound(agentx.read(campaign.benchmark_config)))
         settings = dataclasses.replace(settings, recorded={**of_file, **settings.recorded})
     base = launch.resolve(campaign, environ, recorded=settings.recorded, card=seen)
+    # The roofline's ceiling, worked out once, here, where the card can be read: a report written later, or on
+    # another machine, reads it from the manifest. A target that is a share of it becomes a throughput now.
+    ceiling = _ceiling(settings, campaign, base, seen)
+    target = _share_of(ceiling, campaign.target_roofline)
     staged = digest = None
     if measured_by == bench.SUITE:
         staged = bench.tool_cache(session.workspace_root(environ), environ)
@@ -138,9 +158,7 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
         ),
         tree_commit=tree.head(workspace),
     )
-    # The roofline's ceiling, worked out once, here, where the card can be read: a report written later, or on
-    # another machine, reads it from the manifest.
-    document[ROOFLINE] = _ceiling(settings, campaign, base, seen)
+    document[ROOFLINE] = ceiling
     session.write_manifest(session_dir, document)
     for flag in settings.noted:
         _say(f"{flag}: taken; Hyperloom 2.0 does not run what it turns off")
@@ -153,6 +171,11 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
         )
     elif settings.verbose:
         _say(f"no roofline ceiling: {document[ROOFLINE].get('why')}")
+    if target is not None:
+        _say(
+            f"--target-roofline {campaign.target_roofline:g}: the campaign's target is {target:,.1f} tok/s for the "
+            "whole server, that share of the ceiling"
+        )
     if campaign.workload == agentx.AGENTX:
         minutes = agentx.bench_minutes(campaign.conc, campaign.duration_sec)
         _say(f"AgentX: one measurement may take up to {minutes} minutes; this campaign has {campaign.max_hours:g} hours")
@@ -204,7 +227,7 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
     config.write(
         config.build(
             campaign, base, session_dir=session_dir, engine_root=engine_root, workspace=workspace, environ=environ,
-            bench=given,
+            bench=given, target_tput=target,
         ),  # fmt: skip
         session_dir,
     )

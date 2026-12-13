@@ -66,7 +66,6 @@ ACCEPTED: tuple[str, ...] = (
     "--no-research-scout",
     "--no-static-recon",
     "--no-recipe-sediment",
-    "--no-enable-roofline",
     "--no-warm-replay",
     "--degraded-kb",
     "--degraded-pr",
@@ -78,6 +77,10 @@ NO_ACCURACY_TO_TURN_OFF = (
     "which no other workload has"
 )
 
+_NO_AGENTX_CEILING = (
+    "--target-roofline is refused with {how}: the roofline's ceiling is for one decode shape, and an AgentX "
+    "replay names no sequence lengths"
+)
 _LOOP = "it tunes Hyperloom 1.x's own loop, which 2.0 does not run"
 _POWER = "2.0 has no power or partition settings"
 
@@ -86,7 +89,10 @@ REFUSED: tuple[tuple[str, tuple[tuple[str, int], ...]], ...] = (
     ("a target given as a gain is not in 2.0 yet; give the throughput itself with --target-tput", (("--target-gain", 1),)),
     ("a campaign that keeps to settings alone is not in 2.0 yet", (("--no-source-changes", 0),)),
     ("2.0 does not quantize; quantize the model first, then pass it as --model", (("--quantize", 1), ("--quantize-scheme", 1))),
-    ("2.0's only target is a throughput (--target-tput)", (("--target-baseline-dir", 1), ("--target-roofline", 1))),
+    (
+        "2.0's targets are a throughput (--target-tput) and a share of the roofline's ceiling (--target-roofline)",
+        (("--target-baseline-dir", 1),),
+    ),
     (
         _POWER,
         (
@@ -133,7 +139,6 @@ REFUSED: tuple[tuple[str, tuple[tuple[str, int], ...]], ...] = (
             ("--gpu-specialist-capacity", 1),
             ("--specialist-model", 1),
             ("--specialist-mcp-config", 1),
-            ("--enable-roofline", 0),
             ("--research-scout", 0),
             ("--research-scout-interval", 1),
             ("--static-recon", 0),
@@ -161,6 +166,7 @@ CAMPAIGN_FIELDS: tuple[str, ...] = (
     "osl",
     "max_hours",
     "target_tput",
+    "target_roofline",
     "reference_script",
     "server_args",
     "extra_env",
@@ -184,6 +190,10 @@ class Settings:
     osl: int | None = None
     max_hours: float | None = None
     target_tput: float | None = None
+    #: A target as a share of the roofline's ceiling, in percent.
+    target_roofline: float | None = None
+    #: Whether the session works out its roofline ceiling (``None``: not said, and it does).
+    roofline: bool | None = None
     reference_script: str | None = None
     server_args: str | None = None
     extra_env: dict[str, str] | None = None
@@ -258,6 +268,14 @@ def _concs(text: str) -> tuple[int, ...]:
     return values
 
 
+def _share(text: str) -> float:
+    """A share in percent: above 0, at most 100."""
+    value = _positive_float(text)
+    if value > 100:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a share between 0 and 100 percent")
+    return value
+
+
 def _positive_float(text: str) -> float:
     try:
         value = float(text)
@@ -286,6 +304,14 @@ def build_parser() -> argparse.ArgumentParser:
     add("--osl", type=_positive_int, default=None, help=f"Output sequence length (default {DEFAULT_OSL})")
     add("--max-hours", type=_positive_float, default=None, help=f"The campaign's time (default {DEFAULT_MAX_HOURS})")
     add("--target-tput", type=_positive_float, default=None, help="Stop when the campaign's best output throughput reaches this, the server's total")
+    add(
+        "--target-roofline", type=_share, default=None, metavar="PCT",
+        help="Stop when the campaign's best output throughput reaches this share of the roofline's ceiling, in percent",
+    )  # fmt: skip
+    add(
+        "--enable-roofline", dest="roofline", action=argparse.BooleanOptionalAction, default=None,
+        help="Work out the session's roofline ceiling at its start (it is, unless --no-enable-roofline)",
+    )  # fmt: skip
     add("--reference-script", default=None, help="The launch to start from: a frozen base_launch.json")
     add("--server-args", default=None, help="Server flags, added after the launch's")
     add("--extra-env", action="append", default=None, metavar="NAME=VALUE", help="Server environment; repeatable")
@@ -365,6 +391,10 @@ def parse(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Sett
     lines = refusals(namespace, environ)
     if namespace.conc_sweep is False and namespace.conc_sweep_concs:
         lines.append("--no-enable-conc-sweep and --conc-sweep-concs: the one turns the sweep off, the other asks for it")
+    if namespace.target_tput is not None and namespace.target_roofline is not None:
+        lines.append("--target-tput and --target-roofline are two targets: give one")
+    if namespace.roofline is False and namespace.target_roofline is not None:
+        lines.append("--no-enable-roofline and --target-roofline: the one leaves the ceiling out, the other is a share of it")
     if namespace.extend_hours is not None and not namespace.resume_from:
         lines.append("--extend-hours gives a resumed campaign more time: give it with --resume-from")
     if namespace.session_dir and namespace.resume_from:
@@ -385,6 +415,8 @@ def parse(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Sett
         osl=namespace.osl,
         max_hours=namespace.max_hours,
         target_tput=namespace.target_tput,
+        target_roofline=namespace.target_roofline,
+        roofline=namespace.roofline,
         reference_script=namespace.reference_script,
         server_args=namespace.server_args,
         extra_env=_extra_env(namespace.extra_env),
@@ -434,6 +466,9 @@ class Campaign:
     duration_sec: int = 0
     dataset: str = ""
     benchmark_config: str | None = None
+    #: A target as a share of the roofline's ceiling, in percent; and whether the session works its ceiling out.
+    target_roofline: float | None = None
+    roofline: bool = True
     #: Whether the campaign's kernel work may hand stages to KernelForge, and the minutes one forge gets.
     kernel_forge: bool = False
     forge_minutes: int = 0
@@ -496,6 +531,8 @@ def _campaign(settings: Settings, environ: Mapping[str, str]) -> Campaign:
         no_kernel=bool(settings.no_kernel),
         claude_model=settings.claude_model or environ.get(ENV_CLAUDE_MODEL, "").strip() or None,
         gpu_type=str(settings.recorded.get("gpu_type") or environ.get(ENV_GPU_TYPE, "")).strip().lower(),
+        target_roofline=settings.target_roofline,
+        roofline=settings.roofline is not False,
     )
 
 
@@ -514,6 +551,8 @@ def _agentx_campaign(settings: Settings, environ: Mapping[str, str]) -> Campaign
             "--target-tput is refused with --benchmark-config: an AgentX campaign is graded on interactivity, "
             "and a throughput is no target for it"
         )
+    if settings.target_roofline is not None:
+        lines.append(_NO_AGENTX_CEILING.format(how="--benchmark-config"))
     if lines:
         raise Refused(*lines)
     return Campaign(
@@ -561,6 +600,8 @@ def _agentx_from_flags(settings: Settings, environ: Mapping[str, str]) -> Campai
             f"--target-tput is refused with {how}: an AgentX campaign is graded on interactivity, "
             "and a throughput is no target for it"
         )
+    if settings.target_roofline is not None:
+        lines.append(_NO_AGENTX_CEILING.format(how=how))
     if lines:
         raise Refused(*lines)
     return Campaign(

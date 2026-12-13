@@ -204,3 +204,57 @@ def test_the_progress_is_1x_s_close_block(tmp_path):
     none = ceiling.progress({"available": False}, curve, 75.0)
     assert not none["ceiling_available"] and none["ceiling_tok_per_sec"] is None and none["current_best_pct_of_ceiling"] is None
     assert ceiling.progress(None, [], None)["current_best_tput"] == 0.0
+
+
+# -- a target as a share of the ceiling --------------------------------------------------------------------------------
+
+
+def test_a_target_as_a_share_of_the_ceiling_becomes_the_engine_s_throughput_target(tmp_path, served, environ, monkeypatch, capfd):
+    model = _model(tmp_path / "models" / "my-model")
+    monkeypatch.setattr(card, "read", lambda: card.Card(label="mi355x", gfx="gfx950", memory_mib=294912, count=8, facts=MI355X))
+    assert optimize.main(["--model", str(model), *_argv(served)[2:], "--target-roofline", "60"]) == 0
+    session_dir = _session(tmp_path)
+    manifest = json.loads((session_dir / "manifest.json").read_text())
+    held = manifest["roofline"]
+    assert held["target_pct"] == 60.0 and held["target_tok_per_sec"] == round(held["theoretical_peak_tok_per_sec"] * 0.6, 4)
+    assert manifest["campaign"]["target_roofline"] == 60.0 and manifest["campaign"]["target_tput"] is None
+    # The engine's metric is for each GPU; the launch here serves on one.
+    seen = json.loads((session_dir / "engine_config.json").read_text())
+    assert seen["target"] == pytest.approx(held["target_tok_per_sec"] / held["roofline_provenance"]["runtime_tp"])
+    assert "--target-roofline 60: the campaign's target is" in capfd.readouterr().out
+    # A resume keeps the campaign's target: another share is another campaign.
+    assert optimize.main(["--resume-from", str(session_dir), "--target-roofline", "70"]) == 2
+    assert "--target-roofline differs from the session's (60.0)" in capfd.readouterr().err
+    assert optimize.main(["--resume-from", str(session_dir), "--target-roofline", "60"]) == 0
+
+
+def test_a_share_of_a_ceiling_that_is_not_there_is_refused_before_anything_is_made(tmp_path, served, environ, capfd):
+    assert optimize.main(_argv(served, "--target-roofline", "60")) == 2
+    said = capfd.readouterr().err
+    assert "--target-roofline is a share of the session's roofline ceiling, and there is none" in said
+    assert "give the throughput itself with --target-tput" in said
+    assert not (tmp_path / "workspace").exists() and not (served / ".git").exists()
+
+
+@pytest.mark.parametrize(
+    ("more", "why"),
+    [
+        (("--target-roofline", "60", "--target-tput", "5000"), "are two targets: give one"),
+        (("--target-roofline", "60", "--no-enable-roofline"), "the one leaves the ceiling out"),
+    ],
+)
+def test_what_goes_against_a_share_of_the_ceiling_is_refused(tmp_path, served, environ, capfd, more, why):
+    assert optimize.main(_argv(served, *more)) == 2
+    assert why in capfd.readouterr().err
+
+
+def test_a_share_is_above_0_and_at_most_100_and_enable_roofline_says_what_is_so(served):
+    from hyperloom.frontdoor import flags
+
+    for bad in ("0", "101", "many"):
+        with pytest.raises(SystemExit):
+            flags.parse(["-m", "/m", "--target-roofline", bad], {})
+    assert flags.parse(["-m", "/m", "--target-roofline", "100"], {}).target_roofline == 100.0
+    assert flags.campaign(flags.parse(["-m", "/m", "--enable-roofline"], {}), {}).roofline is True
+    assert flags.campaign(flags.parse(["-m", "/m"], {}), {}).roofline is True
+    assert flags.campaign(flags.parse(["-m", "/m", "--no-enable-roofline"], {}), {}).roofline is False
