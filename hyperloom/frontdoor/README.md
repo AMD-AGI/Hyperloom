@@ -220,11 +220,10 @@ package.
 
 ### What a target does
 
-`--target-tput N` gives the campaign a target: the whole server's output throughput. It is not where the
-campaign stops, as it was in 1.x. When the campaign's best figure reaches it, the engine measures the tree the
-campaign began on against the tree it has now, one after the other on this machine. If that confirms the gain,
-the campaign goes on with a higher target until its hours end; if it does not, the campaign stops and says so.
-A campaign that should end sooner gets fewer `--max-hours`.
+`--target-tput N` gives the campaign a target: the whole server's output throughput. When the campaign's best
+figure reaches it, the campaign ends, as in 1.x, with the hours it has left unspent. The figure is the kept
+change's own reading, one replay: nothing measures the pair again at that moment. A sweep after the campaign
+does (`--enable-conc-sweep`), and the reports then give the gain measured again.
 
 ### The agent's credential and model
 
