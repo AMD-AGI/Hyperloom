@@ -23,6 +23,7 @@ These pages are being written. Until a part has its page here, the part describe
 | --- | --- |
 | The `hyperloom` command: `optimize`, `setup`, `check`, a session's commands | [`hyperloom/frontdoor/README.md`](https://github.com/AMD-AGI/Hyperloom/blob/hyperloom-2.0/hyperloom/frontdoor/README.md) |
 | Campaigns arranged into a workflow | [`hyperloom/workflow/README.md`](https://github.com/AMD-AGI/Hyperloom/blob/hyperloom-2.0/hyperloom/workflow/README.md) |
+| The environment variables Hyperloom reads | [Environment variables](reference/environment-variables.md) |
 | The benchmark rounds every measurement is | [InferenceSuite benchmark rounds](reference/inference-suite.md) |
 | KernelForge's command | [KernelForge CLI reference](components/kernelforge/reference/cli.md) |
 

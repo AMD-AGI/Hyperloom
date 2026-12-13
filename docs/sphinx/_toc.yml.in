@@ -13,5 +13,7 @@ subtrees:
 
 - caption: Reference
   entries:
+  - file: reference/environment-variables.md
+    title: Environment variables
   - file: reference/inference-suite.md
     title: InferenceSuite benchmark rounds

@@ -13,6 +13,7 @@ it is held to the command table itself (``hyperloom/cli.py``), as ``tests/test_s
 
 from __future__ import annotations
 
+import ast
 import re
 import runpy
 from pathlib import Path
@@ -116,6 +117,96 @@ def test_a_command_in_a_page_s_code_block_is_one_the_front_door_has(page):
     assert named <= {*cli._COMMANDS, "session"}, sorted(named - {*cli._COMMANDS, "session"})
     under_session = set(re.findall(r"hyperloom session ([a-z][a-z-]*)", blocks))
     assert under_session <= set(cli._SESSION_COMMANDS), sorted(under_session - set(cli._SESSION_COMMANDS))
+
+
+# -- the environment variables' page, against the code ----------------------------------------------------------------
+
+VARIABLES = DOCS / "reference" / "environment-variables.md"
+#: A variable's name: capitals, digits and underscores, ending in none (a name that ends in one is a prefix).
+_VARIABLE = re.compile(r"^[A-Z][A-Z0-9_]*[A-Z0-9]$")
+#: A row of the page: the variable, then the file that reads it.
+_ROW = re.compile(r"^\| `([A-Z][A-Z0-9_]*)` \| `([^`]+)` \| \S", re.M)
+#: What an expression is called when it holds an environment.
+_ENVIRONMENT = re.compile(r"(?:^|\.)(?:environ|env)$")
+#: The system's own, which every program reads: not settings of Hyperloom.
+THE_SYSTEM_S = frozenset({"PATH", "HOME", "PYTHONPATH"})
+
+
+def _own_sources() -> list[Path]:
+    """Hyperloom 2.0's own code: ``hyperloom/`` less its tests and the files it only carries, and the build."""
+    skipped = {"tests", "assets", "_engine"}
+    found = [path for path in (ROOT / "hyperloom").rglob("*.py") if not skipped & set(path.parts)]
+    return sorted([*found, ROOT / "setup.py"])
+
+
+def _rows() -> dict[str, str]:
+    """The page's rows: each variable with the file the page says reads it."""
+    rows = _ROW.findall(VARIABLES.read_text(encoding="utf-8"))
+    names = [name for name, _ in rows]
+    assert sorted({name for name in names if names.count(name) > 1}) == [], "a variable has two rows"
+    return dict(rows)
+
+
+def _variables_the_code_reads() -> dict[str, str]:
+    """Every name the code looks up in an environment, with one place it does: ``environ.get(NAME)``,
+    ``environ[NAME]``, ``NAME in environ`` and ``os.getenv(NAME)``, where NAME is a literal or a constant of some
+    module; and every name a module declares as a variable, by a constant called ``ENV_...`` or ``..._ENV``,
+    however it is then read. A name the code builds, or takes from a loop, is not found this way: the page may
+    hold more."""
+    trees = {path: ast.parse(path.read_text(encoding="utf-8")) for path in _own_sources()}
+    constants: dict[str, set[str]] = {}
+    read: dict[str, str] = {}
+    for path, tree in trees.items():
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and _VARIABLE.match(node.value.value):
+                        constants.setdefault(target.id, set()).add(node.value.value)
+                        if target.id.startswith("ENV_") or target.id.endswith("_ENV"):
+                            read.setdefault(node.value.value, f"{_name(path)}:{node.lineno}")
+
+    def names(argument: ast.expr) -> set[str]:
+        if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
+            return {argument.value} if _VARIABLE.match(argument.value) else set()
+        if isinstance(argument, ast.Name):
+            return constants.get(argument.id, set())
+        if isinstance(argument, ast.Attribute):
+            return constants.get(argument.attr, set())
+        return set()
+
+    for path, tree in trees.items():
+        for node in ast.walk(tree):
+            found: set[str] = set()
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.args:
+                looked_up = node.func.attr in {"get", "pop", "setdefault"} and _ENVIRONMENT.search(ast.unparse(node.func.value))
+                if looked_up or node.func.attr == "getenv":
+                    found = names(node.args[0])
+            elif isinstance(node, ast.Subscript) and _ENVIRONMENT.search(ast.unparse(node.value)):
+                found = names(node.slice)
+            elif isinstance(node, ast.Compare) and len(node.ops) == 1 and isinstance(node.ops[0], (ast.In, ast.NotIn)):
+                if _ENVIRONMENT.search(ast.unparse(node.comparators[0])):
+                    found = names(node.left)
+            for name in found:
+                read.setdefault(name, f"{_name(path)}:{node.lineno}")
+    return {name: where for name, where in read.items() if name not in THE_SYSTEM_S}
+
+
+def test_every_variable_the_code_reads_has_a_row():
+    """A setting a user can give and the page does not name is one nobody finds."""
+    read = _variables_the_code_reads()
+    assert len(read) > 20, "the reader of the code finds too little to hold the page to"
+    rows = _rows()
+    assert {name: where for name, where in read.items() if name not in rows} == {}
+
+
+def test_every_row_names_a_file_that_holds_the_variable():
+    """A row is found in the code, not copied from Hyperloom 1.x: the file it names holds the variable's name."""
+    lost = {}
+    for name, where in _rows().items():
+        path = ROOT / where
+        if not path.is_file() or not re.search(rf"(?<![A-Z0-9_]){name}(?![A-Z0-9_])", path.read_text(encoding="utf-8")):
+            lost[name] = where
+    assert lost == {}
 
 
 def test_what_the_checks_above_rest_on():
