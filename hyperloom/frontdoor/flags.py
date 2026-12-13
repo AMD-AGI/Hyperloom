@@ -70,8 +70,12 @@ ACCEPTED: tuple[str, ...] = (
     "--no-warm-replay",
     "--degraded-kb",
     "--degraded-pr",
-    # 1.x's GSM8K round for an AgentX session, on a server of its own: 2.0 does not run it yet.
-    "--no-agentx-accuracy",
+)
+
+#: Why ``--no-agentx-accuracy`` is refused for a campaign that is not AgentX, as 1.x refuses it.
+NO_ACCURACY_TO_TURN_OFF = (
+    "--no-agentx-accuracy is for an AgentX campaign: it turns off the accuracy check that follows one, "
+    "which no other workload has"
 )
 
 _LOOP = "it tunes Hyperloom 1.x's own loop, which 2.0 does not run"
@@ -191,6 +195,8 @@ class Settings:
     #: Whether a finished campaign is swept over concurrencies (``None``: not said), and over which.
     conc_sweep: bool | None = None
     conc_sweep_concs: tuple[int, ...] | None = None
+    #: An AgentX campaign's accuracy check, when it has finished, is turned off.
+    no_agentx_accuracy: bool = False
     #: Hours a resume adds to the campaign's time.
     extend_hours: float | None = None
     launch_info_file: str | None = None
@@ -299,6 +305,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="The sweep's concurrencies, in place of the ones the base launch's recipe publishes; asks for the sweep",
     )  # fmt: skip
     add("--benchmark-config", default=None, metavar="YAML", help="An AgentX workload, in place of the workload flags")
+    add(
+        "--no-agentx-accuracy", action="store_true", default=False,
+        help="An AgentX campaign: do not score the launch it kept against the one it began with when it has finished",
+    )  # fmt: skip
     add("--verbose", "-v", action="count", default=0, help="Say more")
     recorded = parser.add_argument_group("recorded in the session, with no effect yet")
     recorded.add_argument("--gpu-type", type=str.lower, default=None, help=f"The GPU's label (or ${ENV_GPU_TYPE})")
@@ -385,6 +395,7 @@ def parse(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Sett
         resume_from=namespace.resume_from,
         conc_sweep=namespace.conc_sweep,
         conc_sweep_concs=namespace.conc_sweep_concs,
+        no_agentx_accuracy=bool(namespace.no_agentx_accuracy),
         extend_hours=namespace.extend_hours,
         launch_info_file=namespace.launch_info_file,
         benchmark_config=namespace.benchmark_config,
@@ -460,6 +471,8 @@ def _campaign(settings: Settings, environ: Mapping[str, str]) -> Campaign:
         return _agentx_campaign(settings, environ)
     if agentx.asked(environ):
         return _agentx_from_flags(settings, environ)
+    if settings.no_agentx_accuracy:
+        raise Refused(NO_ACCURACY_TO_TURN_OFF)
     model = settings.model or environ.get(ENV_MODEL, "").strip()
     if not model:
         raise Refused(f"a new run needs the model: give --model, or set ${ENV_MODEL}")

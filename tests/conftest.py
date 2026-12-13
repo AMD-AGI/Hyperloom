@@ -62,6 +62,34 @@ def suite(monkeypatch):
 
 
 @pytest.fixture
+def scored(monkeypatch):
+    """Stands in for the accuracy check, which serves the model twice: records each call, writes a report as the
+    check does, and ends as the test asks (``held``). A test that runs an AgentX campaign to its end asks for it."""
+    from hyperloom.frontdoor import accuracy
+
+    calls: list[Path] = []
+    held = {"exit_code": 0, "status": "passed", "baseline": 0.91, "optimized": 0.9}
+
+    def fake(session_dir, *, limit=None, environ=None, **_):
+        calls.append(Path(session_dir))
+        verdict = {"passed": True, "dropped": False}.get(held["status"])
+        document = {
+            "schema": accuracy.SCHEMA, "status": held["status"], "passed": verdict, "task": "gsm8k", "limit": limit,
+            "tolerance": accuracy.TOLERANCE, "drop": None if verdict is None else round(held["baseline"] - held["optimized"], 4),
+            "reason": "", "skip_reason": None,
+            "baseline": {"status": "ok", "accuracy": held["baseline"]},
+            "optimized": {"status": "ok", "accuracy": held["optimized"]},
+        }  # fmt: skip
+        report = Path(session_dir) / "reports" / accuracy.REPORT
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text(json.dumps(document))
+        return accuracy.Accuracy(exit_code=held["exit_code"], status=held["status"], report=report, document=document)
+
+    monkeypatch.setattr(accuracy, "accuracy", fake)
+    return SimpleNamespace(calls=calls, held=held)
+
+
+@pytest.fixture
 def stand_in(tmp_path):
     root = tmp_path / "engine"
     (root / "arbor").mkdir(parents=True)

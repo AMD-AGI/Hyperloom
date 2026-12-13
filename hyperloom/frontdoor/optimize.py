@@ -11,7 +11,9 @@ The order of a new run. Everything that can refuse comes before anything is made
 3. the tree as a git repository, then the session directory and its manifest;
 4. the engine's config (``config``), and the launch line (``launch_info``);
 5. the engine, as a child process, until it ends;
-6. the deliverables (``deliver``), from what the engine left, also when it ended badly.
+6. the deliverables (``deliver``), from what the engine left, also when it ended badly;
+7. for a campaign that finished, what the session asks to follow it: an AgentX campaign's accuracy check
+   (``accuracy``), then the concurrency sweep (``sweep``). Each is apart from the campaign's hours.
 
 A resume skips 2 to 4: the session has its config, and the engine carries on from its own records. A resume in a
 new container, where the served tree is as installed, lays the campaign's tree in first (``jobs``).
@@ -27,6 +29,7 @@ from pathlib import Path
 
 from hyperloom.frontdoor import (
     Refused,
+    accuracy,
     agentx,
     bench,
     card,
@@ -119,7 +122,13 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
     if campaign.workload == agentx.AGENTX:
         minutes = agentx.bench_minutes(campaign.conc, campaign.duration_sec)
         _say(f"AgentX: one measurement may take up to {minutes} minutes; this campaign has {campaign.max_hours:g} hours")
-        _say("AgentX: Hyperloom 2.0 runs no GSM8K round of its own yet; the engine checks each change with a smoke")
+        if settings.no_agentx_accuracy:
+            _say("AgentX: --no-agentx-accuracy: nothing scores the launch the campaign keeps")
+        else:
+            _say(
+                "AgentX: the engine checks each change with a smoke; when the campaign has finished, the launch it "
+                "kept is scored against the one it began with (GSM8K, each on a server of its own)"
+            )
     if made_repository:
         _say(f"{workspace} was not a git repository: made it one, with one commit of the tree as it stands")
     if config.one_prompt_a_request(base.env):
@@ -240,6 +249,75 @@ def _swept(session_dir: Path, document: dict, environ: Mapping[str, str]) -> int
     return engine.HANDED_OVER if handed_over else engine.COMPLETED
 
 
+ACCURACY = "agentx_accuracy"
+
+
+def _accuracy_asked(document: dict, settings: flags.Settings) -> None:
+    """Keep in the manifest whether the campaign's kept launch is scored when it has finished: an AgentX campaign's
+    is, as in Hyperloom 1.x, unless ``--no-agentx-accuracy`` says no, at the start or at a resume. No other
+    workload has the check, and the switch is refused for one."""
+    held = document.get(ACCURACY) if isinstance(document.get(ACCURACY), dict) else {}
+    of_agentx = (document.get("campaign") or {}).get("workload") == agentx.AGENTX
+    if settings.no_agentx_accuracy and not of_agentx:
+        raise Refused(flags.NO_ACCURACY_TO_TURN_OFF)
+    document[ACCURACY] = {**held, "asked": bool(held.get("asked", of_agentx)) and not settings.no_agentx_accuracy}
+
+
+def _scored(session_dir: Path, document: dict, environ: Mapping[str, str]) -> int:
+    """Score a campaign that has finished: the launch it kept against the one it began with, and its reports written
+    again with the scores in them. Returns the command's exit code: the campaign's own, or 75 when the check was
+    handed over at this job's hand-off time. A check that fails, is refused or finds a drop takes nothing from
+    the campaign's exit code: the verdict is in the reports."""
+    held = document[ACCURACY]
+    _say("the campaign has finished: scoring the launch it kept against the one it began with")
+    try:
+        got = accuracy.accuracy(session_dir, environ=environ)
+    except Exception as error:  # noqa: BLE001 - the campaign's result stands whatever its check does
+        _say(f"the accuracy check failed ({type(error).__name__}: {error}); the campaign's result stands, not scored")
+        return engine.COMPLETED
+    for line in got.refused:
+        _say(f"the accuracy check was refused: {line}")
+    if got.status:
+        _say(f"the accuracy check ended: {got.status}" + (f"; its report is {got.report}" if got.report else ""))
+    if got.passed is False:
+        _say(
+            f"the launch the campaign kept scores more than {got.document.get('tolerance')} below the one it began "
+            "with: its speed is not a result to use as it stands"
+        )
+    handed_over = got.exit_code == engine.HANDED_OVER
+    document[ACCURACY] = {**held, "state": "handed over" if handed_over else "ended"}
+    session.write_manifest(session_dir, document)
+    try:
+        deliver.write(session_dir)  # the reports again, with the scores in them
+    except Exception as error:  # noqa: BLE001
+        _say(f"the session's reports were not written again ({type(error).__name__}: {error})")
+    return engine.HANDED_OVER if handed_over else engine.COMPLETED
+
+
+#: What follows a campaign that has finished, in order. The two read the same session, one at a time.
+AFTER: tuple[tuple[str, str, Callable[[Path, dict, Mapping[str, str]], int]], ...] = (
+    (ACCURACY, "accuracy check", _scored),
+    (SWEEP, "concurrency sweep", _swept),
+)
+
+
+def _owed(document: dict) -> list[str]:
+    """The names of what a finished campaign is still to be followed by: each step the session asks for that has
+    not ended."""
+    return [name for key, name, _ in AFTER if document[key]["asked"] and document[key].get("state") != "ended"]
+
+
+def _followed(session_dir: Path, document: dict, environ: Mapping[str, str]) -> int:
+    """Run what follows a finished campaign: each step the session asks for that has not ended. Returns the
+    campaign's exit code, or 75 as soon as a step is handed over; the next job's resume runs the rest."""
+    for key, _, step in AFTER:
+        if not document[key]["asked"] or document[key].get("state") == "ended":
+            continue
+        if step(session_dir, document, environ) == engine.HANDED_OVER:
+            return engine.HANDED_OVER
+    return engine.COMPLETED
+
+
 def _time_of_a_resume(session_dir: Path, document: dict, settings: flags.Settings) -> list[str]:
     """The engine's flag for the campaign's time at a resume. The campaign's hours are the hours it runs: what the
     wait for a job, or the time between a stop and this resume, took is not spent (``jobs.time_flags``).
@@ -318,6 +396,7 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
         session_dir, document = _new(settings, argv, environ, engine_root)
         _of_the_host(session_dir, document, taken, environ)
         _sweep_asked(document, settings)
+        _accuracy_asked(document, settings)
         session.write_manifest(session_dir, document)
 
     starts = len(document["starts"])
@@ -329,13 +408,19 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
         environ = {**environ, "PYTHONPATH": forge.module_path(environ)}
     # The engine commits in the tree, at a start and when it lays a checkpoint in: both get the same identity.
     env = engine.environment(engine_root, environ, tree.identity(workspace, environ))
+    cut = False
     if settings.resume_from:
+        _accuracy_asked(document, settings)  # may refuse: before anything is made or laid in
+        _sweep_asked(document, settings)
         _tree_of_a_resume(
             session_dir, document, environ, lambda: engine.run(engine.restore_command(config_path), env, log)
         )
         clock = _time_of_a_resume(session_dir, document, settings)
-        cut = (document.get(SWEEP) or {}).get("state") == "handed over"
-        _sweep_asked(document, settings)
+        # The campaign finished in an earlier job, and what follows it was handed over: this job carries that on.
+        cut = any(document[key].get("state") == "handed over" for key, _, _ in AFTER) and bool(_owed(document))
+        if not cut:
+            for key, _, _ in AFTER:  # the engine runs again: what followed the campaign follows it again
+                document[key].pop("state", None)
         session.write_manifest(session_dir, document)
         if hostenv.unused(environ):
             _say(hostenv.unused(environ))
@@ -354,14 +439,14 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
         ),
         launch_info_file=settings.launch_info_file,
     )
-    if settings.resume_from and cut and document[SWEEP]["asked"]:
-        # The campaign finished in an earlier job, and its sweep was handed over: this job carries the sweep on.
+    if cut:
         # The engine is not started again: a campaign that ended before its hours would go on.
-        _say("the campaign finished in an earlier job: carrying its concurrency sweep on")
-        result = _swept(session_dir, document, environ)
+        owed = " and its ".join(_owed(document))
+        _say(f"the campaign finished in an earlier job: carrying its {owed} on")
+        result = _followed(session_dir, document, environ)
         _say(f"session: {session_dir}")
         if result == engine.HANDED_OVER:
-            _say(f"the sweep is handed over, not ended: the next job carries it on with: "
+            _say(f"what follows the campaign is handed over, not ended: the next job carries it on with: "
                  f"hyperloom optimize --resume-from {session_dir}")  # fmt: skip
         return result, session_dir
     command = engine.command(config_path, job=[*job, *clock])
@@ -380,13 +465,14 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
     except Exception as error:  # noqa: BLE001 - the campaign's result stands whatever the report's writing does
         _say(f"the session's reports were not written ({type(error).__name__}: {error}); "
              f"write them with: hyperloom session breakdown {session_dir}")  # fmt: skip
-    if result == engine.COMPLETED and document[SWEEP]["asked"]:
-        result = _swept(session_dir, document, environ)
+    what = "the campaign"
+    if result == engine.COMPLETED:
+        result, what = _followed(session_dir, document, environ), "what follows the campaign"
     _say(f"session: {session_dir}")
     if result == engine.FAILED:
         _say(f"to carry it on: hyperloom optimize --resume-from {session_dir}")
     if result == engine.HANDED_OVER:
-        _say(f"the campaign is handed over, not ended: the next job carries it on with: "
+        _say(f"{what} is handed over, not ended: the next job carries it on with: "
              f"hyperloom optimize --resume-from {session_dir}")  # fmt: skip
     return result, session_dir
 

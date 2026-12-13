@@ -211,9 +211,9 @@ package.
 
 | Class | What happens | Examples |
 | --- | --- | --- |
-| Mapped | goes into the engine's config or the session | `--model`, `--framework`, `--tp`, `--conc`, `--isl`, `--osl`, `--max-hours`, `--target-tput`, `--server-args`, `--extra-env`, `--reference-script`, `--no-kernel`, `--session-dir`, `--resume-from`, `--benchmark-config` |
+| Mapped | goes into the engine's config or the session | `--model`, `--framework`, `--tp`, `--conc`, `--isl`, `--osl`, `--max-hours`, `--target-tput`, `--server-args`, `--extra-env`, `--reference-script`, `--no-kernel`, `--session-dir`, `--resume-from`, `--benchmark-config`, `--no-agentx-accuracy` |
 | Recorded | kept in the manifest, with no effect yet | `--gpu-type`, `--precision`, `--ep`, `--framework-version`, `--docker-image` |
-| Accepted | a switch that turns off a part of 1.x that 2.0 does not run; noted in one line | `--no-research-scout`, `--no-warm-replay`, `--no-agentx-accuracy` |
+| Accepted | a switch that turns off a part of 1.x that 2.0 does not run; noted in one line | `--no-research-scout`, `--no-warm-replay` |
 | Refused | 2.0 cannot do what it asks: one line that says why, and exit code 2 | `--quantize`, `--target-gain`, the power flags, 1.x's loop tuning |
 
 `flags.py` has the whole table. A flag 1.x never had is the parser's error.
@@ -322,8 +322,11 @@ benchmark:
 - **A reading of an AgentX session** (`api.reading`, `api.pair`) is one replay of the campaign's corpus, for
   the campaign's own window, on a server of its own. It takes a concurrency and no sequence lengths, and its
   graded figure is the interactivity (`Reading.graded`), which a pair's gain is of.
-- **Not in an AgentX campaign yet:** 1.x's GSM8K round on a server of its own (the engine checks each change
-  with a smoke instead; `--no-agentx-accuracy` is taken and changes nothing).
+- **Its accuracy is scored after the campaign,** not at each change as in 1.x: the engine checks each change
+  with a smoke, and when the campaign has finished the launch it kept is scored against the one it began with
+  (GSM8K, each on a server of its own, the acceptance simulation taken out; "The accuracy check" below). The
+  reports carry the two scores and the verdict. `--no-agentx-accuracy` turns the check off, at the start or at
+  a resume; for a campaign that is not AgentX the switch is refused, as in 1.x.
 - **Tested with a stand-in engine and invented figures.** The round's config passes the suite's own contract and
   the campaign's config the engine's own start check. No replay has been run through this path on a GPU.
 
@@ -650,7 +653,17 @@ python -m hyperloom.frontdoor.accuracy <session> [--limit 400]
 - **Its exit codes:** 0 when it ended `passed`, `dropped` or `skipped` (a verdict against the kept launch is
   a result, not a failure of the check); 1 when `not_scored` or `cancelled`; 2 refused; 3 the session is held;
   75 handed over.
-- **Not yet:** `hyperloom optimize` does not run it, and the reports do not carry it.
+- **After a campaign:** `hyperloom optimize` runs the check for an AgentX campaign that has finished, before
+  the sweep when one is asked for, apart from the campaign's hours; `--no-agentx-accuracy` says no. A campaign
+  that did not finish is not checked. A check that fails, is refused or finds a drop takes nothing from the
+  command's exit code, which is the campaign's: the run says the verdict, and the reports hold it.
+- **In the reports:** `reports/final.json` points at the report and gives the verdict (`accuracy_check`), and
+  its `baseline_accuracy` and `current_best.accuracy` are the check's two scores when the campaign scored none
+  of its own; `session_breakdown.json` has the same two scores and the verdict as a note of its validation
+  (1.x's schema has no block for the check); `reports/final.md` says the two scores and the verdict under its
+  table, and says so plainly when the kept launch dropped.
+- **Over several jobs:** a check that a job's hand-off time cuts makes the command exit 75, and the next job's
+  `--resume-from` carries it on, and the sweep after it, without starting the engine again.
 
 ## For a launcher
 

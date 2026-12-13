@@ -340,7 +340,8 @@ def test_a_run_on_a_benchmark_config_is_an_agentx_campaign(tmp_path, served, env
     assert optimize.main(argv) == 0
     out = capfd.readouterr().out
     assert "AgentX: one measurement may take up to 130 minutes; this campaign has 12 hours" in out
-    assert "runs no GSM8K round of its own yet" in out and "--no-agentx-accuracy: taken" in out
+    assert "AgentX: --no-agentx-accuracy: nothing scores the launch the campaign keeps" in out
+    assert json.loads((session_dir / "manifest.json").read_text())["agentx_accuracy"] == {"asked": False}
 
     assert (session_dir / "benchmark.yaml").read_bytes() == Path(given).read_bytes()
     manifest = json.loads((session_dir / "manifest.json").read_text())
@@ -358,7 +359,105 @@ def test_a_run_on_a_benchmark_config_is_an_agentx_campaign(tmp_path, served, env
     assert optimize.main(["--resume-from", str(session_dir), "--benchmark-config", given]) == 0
 
 
-def test_a_reading_of_an_agentx_session_is_a_replay_on_a_server_of_its_own(tmp_path, served, environ, suite, monkeypatch):
+def _run(tmp_path, served, *more) -> tuple[int, Path]:
+    session_dir = tmp_path / "workspace" / "one"
+    argv = ["--benchmark-config", _file(tmp_path), "--framework-path", str(served), "--max-hours", "12", "--session-dir", str(session_dir)]
+    return optimize.main([*argv, *more]), session_dir
+
+
+def test_a_finished_agentx_campaign_is_scored_and_its_reports_say_so(tmp_path, served, environ, suite, scored, monkeypatch, capfd):
+    """The accuracy check follows an AgentX campaign that finished, as 1.x's round is part of one."""
+    _staged(tmp_path, monkeypatch)
+    code, session_dir = _run(tmp_path, served)
+    assert code == 0 and scored.calls == [session_dir]
+    out = capfd.readouterr().out
+    assert "when the campaign has finished, the launch it kept is scored against the one it began with" in out
+    assert "the campaign has finished: scoring the launch it kept" in out and "the accuracy check ended: passed" in out
+    assert json.loads((session_dir / "manifest.json").read_text())["agentx_accuracy"] == {"asked": True, "state": "ended"}
+    final = json.loads((session_dir / "reports" / "final.json").read_text())
+    assert final["accuracy_check"] == {
+        "report_path": "reports/accuracy.json", "status": "passed", "passed": True, "task": "gsm8k", "limit": None,
+        "tolerance": 0.05, "drop": 0.01, "skip_reason": None,
+    }  # fmt: skip
+    # The campaign scored nothing of its own: the baseline's accuracy is the check's.
+    assert final["baseline_accuracy"] == 0.91
+    report = (session_dir / "reports" / "final.md").read_text()
+    assert "The accuracy check passed: the kept launch scores 0.9000 on gsm8k against 0.9100" in report
+    breakdown = json.loads((session_dir / "session_breakdown.json").read_text())
+    assert breakdown["outcome"]["baseline"]["accuracy"] == 0.91 and "accuracy_check" not in breakdown
+    assert breakdown["outcome"]["validation"]["notes"][0].startswith("The accuracy check passed")
+
+
+def test_a_drop_is_said_plainly_and_takes_nothing_from_the_campaign_s_exit_code(tmp_path, served, environ, suite, scored, monkeypatch, capfd):
+    _staged(tmp_path, monkeypatch)
+    scored.held.update(status="dropped", optimized=0.8)
+    code, session_dir = _run(tmp_path, served)
+    assert code == 0
+    assert "its speed is not a result to use as it stands" in capfd.readouterr().out
+    final = json.loads((session_dir / "reports" / "final.json").read_text())
+    assert final["accuracy_check"]["passed"] is False and final["accuracy_check"]["drop"] == 0.11
+    report = (session_dir / "reports" / "final.md").read_text()
+    assert "**The accuracy check failed:**" in report and "a drop of 0.1100, more than the tolerance of 0.05" in report
+
+
+def test_a_campaign_that_did_not_finish_is_not_scored_and_a_resume_may_turn_the_check_off(tmp_path, served, environ, suite, scored, monkeypatch):
+    _staged(tmp_path, monkeypatch)
+    monkeypatch.setenv("STAND_IN_CODE", "1")
+    monkeypatch.setenv("STAND_IN_OUTCOME", "none")
+    code, session_dir = _run(tmp_path, served)
+    assert code == 1 and scored.calls == []
+    monkeypatch.setenv("STAND_IN_CODE", "0")
+    monkeypatch.setenv("STAND_IN_OUTCOME", "finished")
+    assert optimize.main(["--resume-from", str(session_dir), "--no-agentx-accuracy"]) == 0 and scored.calls == []
+    assert json.loads((session_dir / "manifest.json").read_text())["agentx_accuracy"] == {"asked": False}
+    # Off stays off: a later resume that says nothing does not turn it on again.
+    assert optimize.main(["--resume-from", str(session_dir)]) == 0 and scored.calls == []
+
+
+def test_a_check_that_is_handed_over_is_carried_on_by_the_next_job_and_the_sweep_follows_it(tmp_path, served, environ, suite, scored, monkeypatch, capfd):
+    """Over several jobs: the check first, then the sweep, and the engine is not started again for either."""
+    from hyperloom.frontdoor import sweep
+
+    _staged(tmp_path, monkeypatch)
+    swept = []
+
+    def fake(session_dir, *, concs=(), environ=None, **_):
+        swept.append(list(concs))
+        return sweep.Sweep(exit_code=0, status="succeeded")
+
+    monkeypatch.setattr(sweep, "sweep", fake)
+    scored.held.update(exit_code=75, status="cancelled")
+    code, session_dir = _run(tmp_path, served, "--conc-sweep-concs", "4")
+    assert code == 75 and swept == []  # the sweep waits for the check
+    manifest = json.loads((session_dir / "manifest.json").read_text())
+    assert manifest["agentx_accuracy"]["state"] == "handed over" and "state" not in manifest["conc_sweep"]
+    assert "what follows the campaign is handed over, not ended" in capfd.readouterr().out
+
+    scored.held.update(exit_code=0, status="passed")
+    assert optimize.main(["--resume-from", str(session_dir)]) == 0
+    assert len(scored.calls) == 2 and swept == [[4]]
+    assert not (session_dir / "engine" / "seen-2.json").exists()  # the engine was not started again
+    assert "the campaign finished in an earlier job: carrying its accuracy check and its concurrency sweep on" in capfd.readouterr().out
+    manifest = json.loads((session_dir / "manifest.json").read_text())
+    assert manifest["agentx_accuracy"]["state"] == "ended" and manifest["conc_sweep"]["state"] == "ended"
+
+    # A resume after everything ended starts the engine again, and what followed the campaign follows it again.
+    assert optimize.main(["--resume-from", str(session_dir)]) == 0
+    assert len(scored.calls) == 3 and swept == [[4], [4]] and (session_dir / "engine" / "seen-2.json").exists()
+
+
+def test_the_switch_is_refused_for_a_campaign_that_is_not_agentx(tmp_path, served, environ, capfd):
+    assert optimize.main(["--model", "/models/my-model", "--framework-path", str(served), "--no-agentx-accuracy"]) == 2
+    assert "--no-agentx-accuracy is for an AgentX campaign" in capfd.readouterr().err
+    assert not (tmp_path / "workspace").exists()  # refused before anything was made
+    assert optimize.main(["--model", "/models/my-model", "--framework-path", str(served)]) == 0
+    session_dir = next(path for path in (tmp_path / "workspace" / "my-model").iterdir() if path.is_dir())
+    assert json.loads((session_dir / "manifest.json").read_text())["agentx_accuracy"] == {"asked": False}
+    assert optimize.main(["--resume-from", str(session_dir), "--no-agentx-accuracy"]) == 2
+    assert "--no-agentx-accuracy is for an AgentX campaign" in capfd.readouterr().err
+
+
+def test_a_reading_of_an_agentx_session_is_a_replay_on_a_server_of_its_own(tmp_path, served, environ, suite, scored, monkeypatch):
     _staged(tmp_path, monkeypatch)
     session_dir = tmp_path / "workspace" / "one"
     argv = ["--benchmark-config", _file(tmp_path), "--framework-path", str(served), "--max-hours", "12", "--session-dir", str(session_dir)]
@@ -446,7 +545,7 @@ def test_the_result_is_graded_on_interactivity(tmp_path):
     assert "+10.0%" in text and "graded on the p50 of normalized interactivity: 30.00 at the baseline, 33.00" in text
 
 
-def test_1x_s_switch_makes_an_agentx_campaign_of_the_ordinary_flags(tmp_path, served, environ, suite, monkeypatch, capfd):
+def test_1x_s_switch_makes_an_agentx_campaign_of_the_ordinary_flags(tmp_path, served, environ, suite, scored, monkeypatch, capfd):
     """``HYPERLOOM_AGENTX=1`` with the flags a fixed campaign takes: the session keeps the workload as a file."""
     _staged(tmp_path, monkeypatch)
     monkeypatch.setenv(agentx.ENV_SWITCH, "1")

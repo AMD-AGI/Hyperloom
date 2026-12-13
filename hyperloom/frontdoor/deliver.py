@@ -160,9 +160,17 @@ class Records:
             },
         }
 
+    def scored(self, arm: str) -> float | None:
+        """The score the session's accuracy check gave one of its two launches (``baseline`` or ``optimized``);
+        ``None`` when the session was never checked or that round did not score."""
+        side = accuracy_check(self.session_dir).get(arm)
+        return _number(side.get("accuracy")) if isinstance(side, dict) and side.get("status") == "ok" else None
+
     def baseline(self) -> dict[str, Any]:
         out = self.reading("root_baseline", self.session.get("baseline"))
-        out["accuracy"] = _number(_read(self.engine / "baseline_accuracy.json").get("score"))
+        # The campaign's own score of its baseline; a campaign that scores none (AgentX) has the check's.
+        own = _number(_read(self.engine / "baseline_accuracy.json").get("score"))
+        out["accuracy"] = own if own is not None else self.scored("baseline")
         return out
 
     def keeps(self) -> list[dict[str, Any]]:
@@ -176,8 +184,8 @@ class Records:
             return self.baseline()
         last = kept[-1]
         out = self.reading(f"iter_{last.get('iteration')}", last.get("metric"))
-        accuracy = _read(self.engine / f"iter_{last.get('iteration')}" / "accuracy" / "accuracy.json")
-        out["accuracy"] = _number(accuracy.get("score"))
+        own = _number(_read(self.engine / f"iter_{last.get('iteration')}" / "accuracy" / "accuracy.json").get("score"))
+        out["accuracy"] = own if own is not None else self.scored("optimized")
         return out
 
     def gain_pct(self) -> float | None:
@@ -429,7 +437,9 @@ def _outcome(records: Records) -> dict[str, Any]:
             "validated_total_gain_pct": validated_gain_pct(records),
             "adoption_count": len(kept),
             "measurement_basis": "the last kept change's bench against the root baseline, one replay each",
-            "notes": [],
+            # 1.x's schema has no block for a check after the campaign: its verdict is a note, and its two scores
+            # are the baseline's and the final's accuracy when the campaign scored none of its own.
+            "notes": [line for line in _accuracy_lines(records.session_dir) if line],
         },
         "variants": _variants(records),
     }
@@ -550,6 +560,52 @@ def sweep_summary(session_dir: Path) -> dict[str, Any]:
     return _read(session_dir / SWEEP_SUMMARY)
 
 
+#: The accuracy check's file in a session's reports (``hyperloom.frontdoor.accuracy`` writes it).
+ACCURACY_REPORT = "reports/accuracy.json"
+
+
+def accuracy_check(session_dir: Path) -> dict[str, Any]:
+    """The session's accuracy check as its report holds it; empty when the session was never checked."""
+    return _read(session_dir / ACCURACY_REPORT)
+
+
+def _accuracy_pointer(session_dir: Path) -> dict[str, Any]:
+    """What ``final.json`` says of the session's accuracy check: where its report is, how it ended, and the
+    verdict. Nothing for a session never checked."""
+    held = accuracy_check(session_dir)
+    if not held:
+        return {}
+    keys = ("status", "passed", "task", "limit", "tolerance", "drop", "skip_reason")
+    return {"accuracy_check": {"report_path": ACCURACY_REPORT, **{key: held.get(key) for key in keys}}}
+
+
+def _accuracy_lines(session_dir: Path) -> list[str]:
+    """The report's words on the session's accuracy check: the two scores and the verdict, or why there is none.
+    Empty for a session never checked."""
+    held = accuracy_check(session_dir)
+    if not held:
+        return []
+    status, task = str(held.get("status") or ""), str(held.get("task") or "the eval")
+    side = {arm: held.get(arm) if isinstance(held.get(arm), dict) else {} for arm in ("baseline", "optimized")}
+    began, kept = (_figure(side[arm].get("accuracy"), 4) for arm in ("baseline", "optimized"))
+    of = f"{held['limit']} of its questions" if held.get("limit") else "all its questions"
+    scores = f"the kept launch scores {kept} on {task} against {began} for the launch the campaign began with ({of} each)"
+    tolerance = held.get("tolerance")
+    if status == "passed":
+        line = f"The accuracy check passed: {scores}, within the tolerance of {tolerance}."
+    elif status == "dropped":
+        line = (
+            f"**The accuracy check failed:** {scores}, a drop of {_figure(held.get('drop'), 4)}, more than the "
+            f"tolerance of {tolerance}. The kept launch's speed is not a result to use as it stands."
+        )
+    elif status == "skipped" and side["baseline"].get("status") == "ok":
+        line = f"The accuracy check: the campaign kept no change; the launch it began with scores {began} on {task} ({of})."
+    else:
+        why = held.get("skip_reason") or held.get("reason") or ""
+        line = f"The accuracy check ended {status or 'with no status'}" + (f" ({_cell(why, 160)})" if why else "") + ": it gives no verdict."
+    return [line + f" Its report: `{ACCURACY_REPORT}`.", ""]
+
+
 def validated_gain_pct(records: "Records") -> float | None:
     """The campaign's gain as a pair of readings measured it again, in percent: the launch it began with on the
     tree it began on against the launch it kept on the tree it kept, at the campaign's own concurrency, in one
@@ -646,6 +702,7 @@ def final_json(records: Records, document: Mapping[str, Any]) -> dict[str, Any]:
             else {}
         ),
         **_sweep_pointers(records.session_dir),
+        **_accuracy_pointer(records.session_dir),
         # The whole stack measured again by the sweep's pair at the campaign's concurrency, when there is one.
         "cumulative_gain_validated": validated_gain_pct(records),
         "optimization_stack_len": len(records.keeps()),
@@ -719,6 +776,7 @@ def final_md(records: Records, document: Mapping[str, Any]) -> str:
             f"tensor-parallel size {task['tp']}. Each figure is one replay, for the whole server."
         ),
         "",
+        *_accuracy_lines(records.session_dir),
         "## What was kept",
         "",
     ]

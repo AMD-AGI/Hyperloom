@@ -369,7 +369,8 @@ def _agentx_session(tmp_path, served, monkeypatch):
         "envs": {"TP": 2, "CONC": 8, "MODEL_PATH": "/models/my-model"},
     }}))  # fmt: skip
     session_dir = tmp_path / "workspace" / "one"
-    argv = ["--benchmark-config", str(given), "--framework-path", str(served), "--max-hours", "12", "--session-dir", str(session_dir)]
+    argv = ["--benchmark-config", str(given), "--framework-path", str(served), "--max-hours", "12", "--session-dir", str(session_dir),
+            "--no-agentx-accuracy"]  # fmt: skip
     assert optimize.main(argv) == 0
     start = json.loads((session_dir / "engine_config.json").read_text())
     kept = {"server_flags": f"{start.get('server_flags') or ''} --kept-flag 1".strip(), "server_env": start.get("server_env") or {}}
