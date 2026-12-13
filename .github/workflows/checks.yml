@@ -22,16 +22,10 @@ name: checks
 # The engine (`arbor/`) is a submodule of a repository this workflow does not fetch. The tests that need an engine
 # skip, as they do in any clone without one.
 #
-# The same checks on your own machine, from the root of the tree:
+# Each job installs its tool and calls one function of `.github/checks.sh`. The same checks on your own machine,
+# before a push, from the root of the tree (the script's head says which tool each needs):
 #
-#   pip install "reuse==6.3.0" && reuse lint
-#   gitleaks dir --config=.gitleaks.toml --redact .          # gitleaks 8.28.0
-#   pip install -e ".[dev]"
-#   lint-imports --no-cache
-#   python -m pytest tests hyperloom/host_setup inference_suite/tests/test_import_contracts.py \
-#       inference_suite/tests/test_staging.py hyperloom_kb/tests/test_local_service.py -q
-#   python -m build --wheel --outdir /tmp/dist && python tests/wheel_contents.py /tmp/dist/*.whl
-#   pip install "ruff==0.16.2" && ruff check .
+#   bash .github/checks.sh tree secrets lint imports tests
 on:
   push:
     branches: [hyperloom-2.0]
@@ -62,32 +56,11 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: No carriage return in a source file
-        run: |
-          found=$(grep -rlI $'\r' --include='*.py' --include='*.sh' --include='*.md' --include='*.toml' \
-                    --include='*.yml' hyperloom tests .github setup.py pyproject.toml || true)
-          if [ -n "$found" ]; then
-            echo "These files hold a carriage return. Commit them with LF line ends:"
-            echo "$found"
-            exit 1
-          fi
+      - name: Install reuse
+        run: python -m pip install --quiet "reuse==6.3.0"
 
-      - name: The scripts a host runs are executable
-        run: |
-          bad=0
-          for f in inference_suite/install.sh inference_suite/load/scripts/xdit.sh \
-                   hyperloom/host_setup/assets/install_baremetal.sh; do
-            if [ ! -x "$f" ]; then
-              echo "$f is not executable: git update-index --chmod=+x $f"
-              bad=1
-            fi
-          done
-          exit "$bad"
-
-      - name: REUSE
-        run: |
-          python -m pip install --quiet "reuse==6.3.0"
-          reuse lint
+      - name: The tree as it is committed
+        run: bash .github/checks.sh tree
 
   secrets:
     name: secrets
@@ -109,24 +82,34 @@ jobs:
             | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
 
-      # --redact: a finding is named by its file, line and rule, and its value is never printed.
-      - name: No secret in the tree
-        run: |
-          "$RUNNER_TEMP/gitleaks" dir --config=.gitleaks.toml --redact --no-banner --verbose .
-
-      # A secret that one commit adds and a later one takes out stays in the history: the tree does not show it.
-      - name: No secret in the commits of this push or pull request
+      - name: No secret in the tree, or in the commits of this push or pull request
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          if [ -z "$BASE_SHA" ] || ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
-            echo "There is no earlier commit to read from (a new branch): the tree was scanned."
-            exit 0
-          fi
-          git cat-file -e "$HEAD_SHA^{commit}" 2>/dev/null || HEAD_SHA=HEAD
-          "$RUNNER_TEMP/gitleaks" git --config=.gitleaks.toml --log-opts="$BASE_SHA..$HEAD_SHA" \
-            --redact --no-banner --verbose .
+          CHECKS_GITLEAKS: ${{ runner.temp }}/gitleaks
+          CHECKS_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          CHECKS_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: bash .github/checks.sh secrets
+
+  lint:
+    name: lint
+    if: github.repository == 'AMD-AGI/Hyperloom'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.12"
+
+      # Pinned exactly, to the version Hyperloom 1.x pins: ruff changes what its rules find from one release to
+      # the next, and a new release must not turn this branch red with no change of the code.
+      - name: Install ruff
+        run: python -m pip install --quiet "ruff==0.16.2"
+
+      - name: The lint rules, on the tree's own code
+        run: bash .github/checks.sh lint
 
   imports:
     name: imports
@@ -145,9 +128,8 @@ jobs:
       - name: Install import-linter
         run: python -m pip install --quiet "import-linter==2.15"
 
-      # The contracts are read from the source tree: nothing of the project is installed for them.
       - name: The import contracts
-        run: python -c "from importlinter.cli import lint_imports_command; lint_imports_command()" --no-cache
+        run: bash .github/checks.sh imports
 
   tests:
     name: tests (Python ${{ matrix.python-version }})
@@ -174,10 +156,7 @@ jobs:
           python -m pip install --quiet -e ".[dev]"
 
       - name: The tests
-        run: |
-          python -B -m pytest tests hyperloom/host_setup inference_suite/tests/test_import_contracts.py \
-            inference_suite/tests/test_staging.py hyperloom_kb/tests/test_local_service.py \
-            -n 4 -q -p no:cacheprovider
+        run: bash .github/checks.sh tests
 
   package:
     name: package
@@ -193,45 +172,10 @@ jobs:
         with:
           python-version: "3.12"
 
-      # The engine is a repository of its own, which this workflow does not fetch: a wheel built here carries none,
-      # and none may. The variable that asks a build to carry it is cleared, whatever the runner has.
-      - name: Build the wheel, without the engine
-        env:
-          HYPERLOOM_WHEEL_ENGINE: ""
-        run: |
-          python -m pip install --quiet "build==1.2.2.post1"
-          python -m build --wheel --outdir "$RUNNER_TEMP/dist"
+      - name: Install build
+        run: python -m pip install --quiet "build==1.2.2.post1"
 
-      - name: What the wheel holds
-        run: python tests/wheel_contents.py "$RUNNER_TEMP"/dist/*.whl
-
-      # An environment with the wheel and nothing else: the package requires nothing at install, and each
-      # `hyperloom` command must start there.
-      - name: The wheel installed where nothing else is, and its commands started
-        run: |
-          python -m venv "$RUNNER_TEMP/empty"
-          "$RUNNER_TEMP/empty/bin/python" -m pip install --quiet "$RUNNER_TEMP"/dist/*.whl
-          python tests/wheel_contents.py --installed "$RUNNER_TEMP/empty"
-
-  lint:
-    name: lint
-    if: github.repository == 'AMD-AGI/Hyperloom'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
-        with:
-          python-version: "3.12"
-
-      # Pinned exactly, to the version Hyperloom 1.x pins: ruff changes what its rules find from one release to
-      # the next, and a new release must not turn this branch red with no change of the code.
-      - name: Install ruff
-        run: python -m pip install --quiet "ruff==0.16.2"
-
-      # The rules are in pyproject.toml, with what they pass over: the copy of 1.x, the engine, the carried packages.
-      - name: The lint rules, on the tree's own code
-        run: ruff check .
+      # The engine is a repository of its own, which this workflow does not fetch: a wheel built here carries
+      # none, and none may. The check clears the variable that asks a build to carry it.
+      - name: The wheel, built without the engine, read and started
+        run: bash .github/checks.sh package
