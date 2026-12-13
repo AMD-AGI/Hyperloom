@@ -134,7 +134,7 @@ thing it looked at, exit code 0 when all is ready and 2 when something is not. I
 
 | Line | Not ready when |
 | --- | --- |
-| `model_path_ok` | the model's directory is missing (`model_path_missing`, on stderr) |
+| `model_path_ok` | the model's directory is missing (`model_path_missing`, on stderr). For a model given by its hub id, `org/name`, the line names its copy in this host's hub cache; with no whole copy there the host is not ready (`model_not_fetched=...`): a model is fetched before a campaign, not by the server inside one |
 | `torch_cuda_available`, `torch_cuda_device_count` | torch does not import, or sees no GPU |
 | `gpuN=idle` | a process holds memory on a GPU (`gpuN=BUSY pids ...`), or the GPUs cannot be read |
 | `existing_process <pid>: ...` | an optimizer, the engine or a server is left from a run before |

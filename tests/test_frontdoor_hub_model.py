@@ -4,7 +4,8 @@
 """A campaign whose model is given as a hub id (``--model org/name``) and not as a directory.
 
 Hyperloom 1.x takes an id: it looks for a local copy and the hub's cache, and else gives the id to the server,
-which fetches the model itself. 2.0 looks for nothing and gives the id to the engine as the model's path. These
+which fetches the model itself. 2.0's campaign looks for nothing and gives the id to the engine as the model's
+path; ``hyperloom check`` is what looks, in the hub's cache on the host (``tests/test_frontdoor_check.py``). These
 tests hold what the front door makes of an id, on the stand-in engine: nothing is fetched here, and nothing says
 yet that a server starts on one.
 """

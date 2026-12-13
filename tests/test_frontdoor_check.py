@@ -7,6 +7,7 @@ kernel's files, torch and the process table are stood in for."""
 from __future__ import annotations
 
 import os
+import pathlib
 import sys
 import types
 
@@ -253,3 +254,105 @@ def test_the_command_leaves_through_exit_with_the_checks_status(ready, monkeypat
     monkeypatch.setattr(check, "run_checks", lambda argv: 2)
     monkeypatch.setattr(check.os, "_exit", left.append)
     assert check.main([str(model)]) == 2 and left == [2]
+
+
+# -- a model given by its hub id -----------------------------------------------------------------------------------------
+
+HUB_ID = "an-org/a-model"
+
+
+def _in_the_hub_cache(cache, revision="0123abc", *, main=True):
+    """A copy of the model as the hub's client keeps one: blobs, and a snapshot of links to them."""
+    repo = cache / "models--an-org--a-model"
+    snapshot = repo / "snapshots" / revision
+    (repo / "blobs").mkdir(parents=True, exist_ok=True)
+    snapshot.mkdir(parents=True)
+    for name in ("config.json", "model.safetensors"):
+        blob = repo / "blobs" / f"blob-of-{revision}-{name}"
+        blob.write_text("x")
+        (snapshot / name).symlink_to(blob)
+    if main:
+        (repo / "refs").mkdir(exist_ok=True)
+        (repo / "refs" / "main").write_text(revision)
+    return repo, snapshot
+
+
+def test_a_hub_id_with_a_whole_copy_in_this_host_s_cache_is_ready_and_the_line_names_the_copy(ready, tmp_path, capsys):
+    _, environ = ready
+    _, snapshot = _in_the_hub_cache(tmp_path / "hub")
+    assert check.run_checks([HUB_ID], {**environ, "HF_HUB_CACHE": str(tmp_path / "hub")}) == 0
+    assert capsys.readouterr().out.splitlines()[0] == f"model_path_ok={snapshot}"
+
+
+def test_a_hub_id_that_is_not_fetched_here_is_not_ready_in_a_line_of_its_own(ready, tmp_path, capsys):
+    """A campaign would take the id and the server would fetch the model at its first start: check says so first."""
+    _, environ = ready
+    cache = tmp_path / "hub"
+    assert check.run_checks([HUB_ID], {**environ, "HF_HUB_CACHE": str(cache)}) == 2
+    out = capsys.readouterr()
+    assert out.out.splitlines()[0] == (
+        f"model_not_fetched={HUB_ID} (no directory of that name here, and as a hub id it has no copy in this host's "
+        f"cache, {cache}: fetch it there before a campaign)"
+    )
+    assert "model_path_missing" not in out.err
+    assert "git_ok=/usr/bin/git" in out.out.splitlines(), "every other check still runs"
+
+
+def test_a_copy_whose_fetch_was_cut_is_not_taken_for_the_model(ready, tmp_path, capsys):
+    _, environ = ready
+    environ = {**environ, "HF_HUB_CACHE": str(tmp_path / "hub")}
+    repo, snapshot = _in_the_hub_cache(tmp_path / "hub")
+    (repo / "blobs" / "a-large-file.incomplete").write_text("half")
+    assert check.run_checks([HUB_ID], environ) == 2
+    assert "is not whole: 1 file(s) not fetched to the end, 0 missing" in capsys.readouterr().out.splitlines()[0]
+    (repo / "blobs" / "a-large-file.incomplete").unlink()
+    (repo / "blobs" / "blob-of-0123abc-model.safetensors").unlink()  # the link is left with nothing behind it
+    assert check.run_checks([HUB_ID], environ) == 2
+    first = capsys.readouterr().out.splitlines()[0]
+    assert first.startswith(f"model_not_fetched={HUB_ID} (its copy in this host's hub cache, {repo}, is not whole: ")
+    assert "0 file(s) not fetched to the end, 1 missing" in first
+    assert snapshot.is_dir()
+
+
+def test_the_copy_taken_is_the_default_revision_s_and_else_the_one_fetched_last(ready, tmp_path, capsys):
+    _, environ = ready
+    environ = {**environ, "HF_HUB_CACHE": str(tmp_path / "hub")}
+    _, older = _in_the_hub_cache(tmp_path / "hub", "0000old", main=True)
+    _, newer = _in_the_hub_cache(tmp_path / "hub", "9999new", main=False)
+    os.utime(older, (1, 1))
+    assert check.run_checks([HUB_ID], environ) == 0
+    assert capsys.readouterr().out.splitlines()[0] == f"model_path_ok={older}", "refs/main names it"
+    (tmp_path / "hub" / "models--an-org--a-model" / "refs" / "main").unlink()
+    assert check.run_checks([HUB_ID], environ) == 0
+    assert capsys.readouterr().out.splitlines()[0] == f"model_path_ok={newer}"
+
+
+@pytest.mark.parametrize(
+    ("environ", "expected"),
+    [
+        ({"HF_HUB_CACHE": "/a/cache", "HF_HOME": "/hf", "XDG_CACHE_HOME": "/x", "HOME": "/home/me"}, "/a/cache"),
+        ({"HUGGINGFACE_HUB_CACHE": "/old/name", "HF_HOME": "/hf"}, "/old/name"),
+        ({"HF_HOME": "/hf", "XDG_CACHE_HOME": "/x", "HOME": "/home/me"}, "/hf/hub"),
+        ({"XDG_CACHE_HOME": "/x", "HOME": "/home/me"}, "/x/huggingface/hub"),
+        ({"HOME": "/home/me"}, "/home/me/.cache/huggingface/hub"),
+    ],
+)
+def test_the_hub_s_cache_is_found_as_the_hub_s_client_finds_it(environ, expected):
+    assert str(check._hub_cache(environ)) == expected
+
+
+def test_a_name_that_is_no_path_is_an_id_and_a_path_that_is_not_there_is_missing(ready, tmp_path, monkeypatch, capsys):
+    """What an id is, is the bench's rule: not absolute, not begun with a dot or a tilde, and no directory here."""
+    _, environ = ready
+    environ = {**environ, "HF_HUB_CACHE": str(tmp_path / "hub")}
+    monkeypatch.chdir(tmp_path)
+    for named in ("./an-org/a-model", "~/no-such-folder-of-models/a-model", str(tmp_path / "an-org" / "a-model")):
+        assert check.run_checks([named], environ) == 2
+        out = capsys.readouterr()
+        # The path is printed as a path, as Hyperloom 1.x printed it: without a leading "./".
+        assert out.err == f"model_path_missing={pathlib.Path(named)}\n" and "model_not_fetched" not in out.out
+    assert check.run_checks(["a-model"], environ) == 2
+    assert capsys.readouterr().out.startswith("model_not_fetched=a-model (no directory of that name here")
+    (tmp_path / "an-org" / "a-model").mkdir(parents=True)
+    assert check.run_checks([HUB_ID], environ) == 0
+    assert capsys.readouterr().out.splitlines()[0] == f"model_path_ok={HUB_ID}", "a folder of that name here is the model"

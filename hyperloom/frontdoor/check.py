@@ -7,7 +7,8 @@ The command is Hyperloom 1.x's gate before a launch, and keeps its answer: one `
 looked at, exit code 0 when all of it is ready and 2 when something is not. It changes nothing.
 
 1.x's four checks are here as they were: the model's directory, torch's view of the GPUs, that no GPU is held, and
-that no optimizer or serving process is left from a run before. 2.0 adds what its own ``hyperloom optimize`` would
+that no optimizer or serving process is left from a run before. A model given by its hub id, which a campaign takes
+too, is ready when this host's hub cache holds a whole copy of it. 2.0 adds what its own ``hyperloom optimize`` would
 refuse a run for, so the refusal is met here first: a served framework, the engine and what its Python needs, git,
 an LLM credential, and the bench's staged tools. It judges what a campaign would run with: the environment, over
 the settings a run takes from what setup found on this host (``hyperloom.frontdoor.hostenv``).
@@ -60,12 +61,65 @@ def _say(name: str, value: object = "") -> None:
 # -- 1.x's checks ------------------------------------------------------------------------------------------------------
 
 
-def _model(path: pathlib.Path) -> bool:
-    if not path.is_dir():
-        print(f"model_path_missing={path}", file=sys.stderr)
+def _hub_cache(environ: Mapping[str, str]) -> pathlib.Path:
+    """Where the hub's client keeps what it fetched on this host, found as that client finds it."""
+    for name in ("HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE"):
+        if environ.get(name, "").strip():
+            return pathlib.Path(environ[name].strip()).expanduser()
+    if environ.get("HF_HOME", "").strip():
+        return pathlib.Path(environ["HF_HOME"].strip()).expanduser() / "hub"
+    home = environ.get("HOME", "").strip() or os.path.expanduser("~")
+    return pathlib.Path(environ.get("XDG_CACHE_HOME", "").strip() or os.path.join(home, ".cache")) / "huggingface" / "hub"
+
+
+def _hub_snapshot(model_id: str, environ: Mapping[str, str]) -> tuple[pathlib.Path | None, str]:
+    """The copy of ``model_id`` in the hub's cache on this host: its snapshot's directory, or ``None`` and why.
+
+    A snapshot is a folder of links into the cache's blobs. A file that is still being fetched, or whose fetch was
+    cut, is a blob named ``*.incomplete`` and has no link yet; such a copy is not whole, and is not taken."""
+    cache = _hub_cache(environ)
+    repo = cache / ("models--" + model_id.replace("/", "--"))
+    snapshots = repo / "snapshots"
+    nowhere = f"no directory of that name here, and as a hub id it has no copy in this host's cache, {cache}"
+    if not snapshots.is_dir():
+        return None, nowhere
+    try:
+        main = (repo / "refs" / "main").read_text(encoding="utf-8").strip()
+    except OSError:
+        main = ""
+    found = snapshots / main if main and (snapshots / main).is_dir() else None
+    if found is None:  # no default revision is recorded: the snapshot fetched last
+        fetched = sorted((path for path in snapshots.iterdir() if path.is_dir()), key=lambda path: path.stat().st_mtime)
+        found = fetched[-1] if fetched else None
+    if found is None:
+        return None, nowhere
+    blobs = repo / "blobs"
+    cut = len(list(blobs.glob("*.incomplete"))) if blobs.is_dir() else 0
+    entries = list(found.rglob("*"))
+    lost = sum(1 for path in entries if path.is_symlink() and not path.exists())
+    if cut or lost or not any(path.is_file() for path in entries):
+        return None, f"its copy in this host's hub cache, {repo}, is not whole: {cut} file(s) not fetched to the end, {lost} missing"
+    return found, ""
+
+
+def _model(named: str, environ: Mapping[str, str]) -> bool:
+    """The model's directory; or, for a name that is no path, its whole copy in the hub's cache on this host. A
+    campaign gives such a name to the server as it is, and the server would fetch the model at its first start,
+    inside the engine's wait for a server: a model is fetched before a campaign, not in one."""
+    path = pathlib.Path(named)
+    if path.is_dir():
+        _say("model_path_ok", path)
+        return True
+    # What an id is, by the bench's own rule: a name that is no path is read from the hub.
+    if bench.from_the_hub({"server": {"model_path": named}}):
+        snapshot, why_not = _hub_snapshot(named, environ)
+        if snapshot is not None:
+            _say("model_path_ok", snapshot)
+            return True
+        _say("model_not_fetched", f"{named} ({why_not}: fetch it there before a campaign)")
         return False
-    _say("model_path_ok", path)
-    return True
+    print(f"model_path_missing={path}", file=sys.stderr)
+    return False
 
 
 def _torch() -> bool:
@@ -262,7 +316,7 @@ def _bench(environ: Mapping[str, str]) -> bool:
 def run_checks(argv: list[str] | None = None, environ: Mapping[str, str] | None = None) -> int:
     """Run every check, print each one's line, and return the exit code: 0 ready, 2 not."""
     parser = argparse.ArgumentParser(prog="hyperloom check", description=(__doc__ or "").split("\n\n")[0])
-    parser.add_argument("model_path", help="The model's directory")
+    parser.add_argument("model_path", help="The model's directory, or its hub id when it is fetched on this host")
     args = parser.parse_args(argv)
     # What a campaign would run with: the environment, over what setup found on this host.
     environ, _ = hostenv.under(os.environ if environ is None else environ)
@@ -271,7 +325,7 @@ def run_checks(argv: list[str] | None = None, environ: Mapping[str, str] | None 
         _say("host_file_not_used", unused)
     # Every check runs, so one run of the command says all that is not ready.
     results = [
-        _model(pathlib.Path(args.model_path)),
+        _model(args.model_path, environ),
         _torch(),
         _gpus(),
         _stale(),

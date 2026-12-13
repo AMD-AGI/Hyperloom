@@ -93,6 +93,18 @@ A run uses the cards its own process sees. Set a mask in the shell that starts t
 | `HUGGING_FACE_HUB_TOKEN` | `hyperloom/frontdoor/bench.py` | The same, under the hub's older name. |
 | `WEKA_LOADER_OVERRIDE` | `hyperloom/frontdoor/agentx.py` | Not read from the shell: in a base launch's client environment it names the corpus a round replays, when the workload's file names none. |
 
+## A model given by its hub id
+
+`hyperloom check org/name` looks for the model's copy in the hub's cache on this host, where the hub's own client
+keeps what it fetched. These say where that cache is, in this order.
+
+| Variable | Read in | What it does |
+| --- | --- | --- |
+| `HF_HUB_CACHE` | `hyperloom/frontdoor/check.py` | The hub's cache itself. |
+| `HUGGINGFACE_HUB_CACHE` | `hyperloom/frontdoor/check.py` | The same, under the hub's older name. |
+| `HF_HOME` | `hyperloom/frontdoor/check.py` | The hub's home: the cache is its `hub` folder. |
+| `XDG_CACHE_HOME` | `hyperloom/frontdoor/check.py` | The account's cache folder: the hub's cache is `huggingface/hub` below it. Without it, `~/.cache`. |
+
 ## A session's commands
 
 | Variable | Read in | What it does |
