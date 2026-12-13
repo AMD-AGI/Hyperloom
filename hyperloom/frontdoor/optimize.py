@@ -538,7 +538,15 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
     command = engine.command(config_path, job=[*job, *clock])
     if settings.verbose:
         _say(f"engine: {' '.join(command)}")
-    code = engine.run(command, env, log)
+    def laid(line: bytes = b"restored") -> None:
+        # A repository this resume made for a handed-over campaign stays marked as unfinished until the engine has
+        # laid the campaign's tree in: looked at when the engine says it restored, and once more at its end.
+        if b"restored" in line and tree.laid_in(workspace):
+            tree.settle(workspace)
+
+    code = engine.run(command, env, log, on_line=laid if settings.resume_from else None)
+    if settings.resume_from:
+        laid()
     end = engine.ended(session_dir / session.ENGINE_DIR)
     result = engine.exit_code(code, end)
     outcome = (end or {}).get("outcome") or "no record of its end"

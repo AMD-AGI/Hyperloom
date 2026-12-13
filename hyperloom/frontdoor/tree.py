@@ -136,6 +136,9 @@ def make_repository(tree: Path, environ: Mapping[str, str] | None = None, *, owe
         done = _git(tree, *step, env=env)
         if done.returncode != 0:
             raise Refused(f"cannot commit {tree} as it stands: {done.stderr.strip() or done.stdout.strip()}")
+    if owed:
+        # The mark names the commit the repository was made with: a tree at another commit has been laid in.
+        (tree / ".git" / OWED).write_text(head(tree) + "\n", encoding="utf-8")
     return True
 
 
@@ -191,8 +194,21 @@ def unfinished(tree: Path) -> bool:
     return (tree / ".git").is_dir() and ((tree / ".git" / OWED).exists() or not head(tree))
 
 
+def laid_in(tree: Path) -> bool:
+    """Whether a repository made for a resume has had the campaign's tree laid into it: the mark names the commit
+    the repository was made with, and the tree is at another. A repository with no mark owes nothing."""
+    mark = tree / ".git" / OWED
+    if not mark.exists():
+        return True
+    try:
+        made = mark.read_text(encoding="utf-8").strip()
+    except OSError:
+        return False
+    return bool(made) and head(tree) not in ("", made)
+
+
 def settle(tree: Path) -> None:
-    """The campaign's tree is laid into ``tree``, or is the engine's to lay in: take the mark off."""
+    """The campaign's tree is laid into ``tree``: take the mark off."""
     (tree / ".git" / OWED).unlink(missing_ok=True)
 
 
@@ -219,6 +235,7 @@ __all__ = [
     "head",
     "identity",
     "is_repository",
+    "laid_in",
     "make_repository",
     "settle",
     "uncommitted",

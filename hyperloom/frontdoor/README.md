@@ -428,6 +428,11 @@ hyperloom optimize --resume-from "$SESSION_DIR"       # exit code 75: handed ove
   again and the campaign's tree is laid into it: by the engine at its start, from the checkpoint the last job
   handed over; or, when the last job ended another way or was killed, from the session's latest checkpoint, before
   the engine starts. A campaign with no checkpoint yet goes on from the tree as installed.
+- **A start that was cut is made again.** The repository the command makes is marked as unfinished until the
+  campaign's tree is in it: until the restore has ended well, or, after a hand-over, until the engine has laid
+  the tree in. A job killed in between leaves the mark, and the next `--resume-from` takes that repository apart
+  and starts from the tree as installed. A reader of the session (a reading, a sweep, the accuracy check) leaves
+  a marked repository alone while the campaign runs.
 - **A next job that starts early** waits for the last job's hand-over, up to half an hour past that job's hand-off
   time. A job that was killed is not waited for: a quarter of an hour without a word from it, and the next job
   goes on from the latest checkpoint.

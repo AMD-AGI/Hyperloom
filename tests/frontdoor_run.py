@@ -7,7 +7,8 @@ run's session is.
 The stand-in is a package named as the engine's, whose ``launch`` records what it was given, writes what the test
 asks of its end (``STAND_IN_OUTCOME``), and exits with the code the test asks (``STAND_IN_CODE``). Its ``restore``
 records what it was given and whether the served tree was a repository then, and exits with ``STAND_IN_RESTORE_CODE``.
-With ``STAND_IN_KEPT`` its campaign keeps a launch: the flags it began with and those words, as the engine
+With ``STAND_IN_LAYS_IN`` its ``launch`` lays a tree in at its start, as the engine does for a campaign that was
+handed over. With ``STAND_IN_KEPT`` its campaign keeps a launch: the flags it began with and those words, as the engine
 records a kept launch, with a baseline and one kept change in its session record.
 """
 
@@ -45,6 +46,14 @@ seen = {"argv": argv, "config": config, "ARBOR_ROOT": os.environ.get("ARBOR_ROOT
         "starts": len(list(session.glob("seen-*.json"))) + 1}
 (session / f"seen-{seen['starts']}.json").write_text(json.dumps(seen))
 print("stand-in engine: started", flush=True)
+# An engine that lays a hand-over's tree in at its start: the tree moves to another commit, and it says so.
+if os.environ.get("STAND_IN_LAYS_IN"):
+    import subprocess
+    tree = Path(config["workspace_root"])
+    (tree / "laid_in.py").write_text("# what the campaign kept" + chr(10))
+    for step in (["add", "-A"], ["commit", "-q", "-m", "the campaign's tree"]):
+        subprocess.run(["git", "-C", str(tree), *step], check=True)
+    print("stand-in engine: restored the hand-over's tree", flush=True)
 # A campaign that kept a launch: the words of STAND_IN_KEPT added to the flags it began with.
 if os.environ.get("STAND_IN_KEPT"):
     kept = {"server_flags": (config.get("server_flags", "") + " " + os.environ["STAND_IN_KEPT"]).strip(),

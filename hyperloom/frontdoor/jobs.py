@@ -307,7 +307,9 @@ def lay(
     tree.make_repository(workspace, environ, owed=True)
     say(f"{workspace} is as installed: the campaign ran in another container. Made it a git repository again")
     if found == HANDED_OVER and starts_the_engine:
-        tree.settle(workspace)
+        # The repository stays marked until the engine has laid the tree in (the caller takes the mark off when
+        # ``tree.laid_in``): an engine killed between its fetch of the campaign's commits and its reset would
+        # else leave a repository that looks finished on the tree as installed.
         say("the last job handed the campaign over: the engine lays the tree of that hand-over in at its start")
         return THE_ENGINE_S
     if found == GONE:
@@ -352,11 +354,17 @@ def lay_in(
     if not workspace.is_dir():
         raise Refused(f"the session's served tree, {workspace}, is not here")
     tree.writable(workspace)
+    engine_session = session_dir / session.ENGINE_DIR
     if tree.unfinished(workspace):
+        # A repository a resume made and has not had the tree laid into yet. While the campaign runs it may be
+        # that campaign's own, a moment before its engine lays the tree in: it is not this reader's to unmake.
+        if state(engine_session) == RUNNING:
+            raise Refused(
+                "this session's campaign still runs: its tree is laid in here once it has ended or handed over",
+            )
         tree.unmake(workspace)
     if tree.is_repository(workspace):
         return THERE
-    engine_session = session_dir / session.ENGINE_DIR
     if not (engine_session / "session.json").is_file():
         return AS_INSTALLED
     config_path = session_dir / session.ENGINE_CONFIG

@@ -176,6 +176,7 @@ def test_a_handed_over_campaign_is_resumed_on_a_tree_as_installed_and_the_engine
     engine_session = _record(session_dir, ended=True, handed_over=True)
     (engine_session / "launcher" / "handover.json").write_text("{}")
     capfd.readouterr()
+    monkeypatch.setenv("STAND_IN_LAYS_IN", "1")
     assert optimize.main(["--resume-from", str(session_dir)]) == 0
     out = capfd.readouterr().out
     assert "is as installed: the campaign ran in another container" in out
@@ -439,3 +440,36 @@ def test_a_reader_is_told_when_the_tree_is_not_the_one_its_session_kept(tmp_path
     shutil.rmtree(served / ".git")
     tree.make_repository(served, dict(os.environ))
     assert "does not have the commit this session's campaign last kept" in jobs.not_the_kept_tree(session_dir, served)
+
+
+def test_an_engine_killed_before_it_laid_the_tree_in_leaves_a_repository_the_next_resume_makes_again(tmp_path, served, environ, monkeypatch, capfd):
+    """A handed-over campaign's tree is the engine's to lay in at its start. An engine killed between its fetch of
+    the campaign's commits and its reset leaves a repository on the tree as installed: it stays marked as
+    unfinished, so the next resume takes it apart and starts from the tree as installed again."""
+    session_dir = _first_job(tmp_path, served, monkeypatch)
+    engine_session = _record(session_dir, ended=True, handed_over=True)
+    (engine_session / "launcher" / "handover.json").write_text("{}")
+    assert optimize.main(["--resume-from", str(session_dir)]) == 0  # this stand-in lays nothing in
+    mark = served / ".git" / tree.OWED
+    assert mark.read_text().strip() == tree.head(served) and not tree.laid_in(served) and tree.unfinished(served)
+    made = tree.head(served)
+    capfd.readouterr()
+
+    monkeypatch.setenv("STAND_IN_LAYS_IN", "1")
+    assert optimize.main(["--resume-from", str(session_dir)]) == 0
+    out = capfd.readouterr().out
+    assert "is as installed: the campaign ran in another container. Made it a git repository again" in out
+    assert not mark.exists() and tree.laid_in(served) and tree.head(served) != made
+    log = subprocess.run(["git", "-C", str(served), "log", "--format=%s"], capture_output=True, text=True, check=True)
+    assert log.stdout.splitlines() == ["the campaign's tree", tree.FIRST_COMMIT]
+
+
+def test_a_reader_does_not_take_apart_the_repository_of_a_campaign_that_runs(tmp_path, served, environ, monkeypatch):
+    """Between a resume's making of the repository and the engine's laying of the tree in, the repository is marked
+    as unfinished: a sweep or a reading started in that moment refuses, and leaves the tree alone."""
+    session_dir = _first_job(tmp_path, served, monkeypatch)
+    _record(session_dir, ended=False, until=time.time() + 3600, age=5)  # a job of the campaign runs
+    tree.make_repository(served, dict(os.environ), owed=True)
+    with pytest.raises(Refused, match="this session's campaign still runs"):
+        jobs.lay_in(session_dir)
+    assert tree.unfinished(served) and (served / ".git").is_dir()

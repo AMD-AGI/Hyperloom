@@ -20,7 +20,7 @@ import os
 import signal
 import subprocess
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -127,9 +127,10 @@ def environment(engine_root: Path, environ: Mapping[str, str], extra: Mapping[st
     return env
 
 
-def run(argv: list[str], env: Mapping[str, str], log: Path) -> int:
+def run(argv: list[str], env: Mapping[str, str], log: Path, on_line: Callable[[bytes], None] | None = None) -> int:
     """Run the engine, copying its output to the terminal and to ``log``. A SIGTERM sent to this process is passed
-    on to the engine, which ends in its own way; the engine's exit code is returned."""
+    on to the engine, which ends in its own way; the engine's exit code is returned. ``on_line`` is called with
+    each line of the engine's output as it comes; what it raises is not the engine's failure and is dropped."""
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("ab") as record:
         child = subprocess.Popen(argv, env=dict(env), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -151,6 +152,11 @@ def run(argv: list[str], env: Mapping[str, str], log: Path) -> int:
                 record.flush()
                 sys.stdout.buffer.write(chunk)
                 sys.stdout.buffer.flush()
+                if on_line is not None:
+                    try:
+                        on_line(chunk)
+                    except Exception:  # noqa: BLE001, S110 - a reader of the output never ends the engine's copy
+                        pass
             while True:
                 try:
                     return child.wait()
