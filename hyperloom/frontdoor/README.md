@@ -570,6 +570,30 @@ python -m hyperloom.frontdoor.sweep <session> --conc-sweep-concs 4,16,32
 - **Not yet:** `hyperloom optimize` does not run it (`--enable-conc-sweep` is still refused), and the report and
   the breakdown do not carry it.
 
+## For a launcher
+
+A launcher is a script that starts `hyperloom optimize` detached, reads which process it started and which session
+that process serves, and acts on the exit code. It can rely on three things, which are Hyperloom 1.x's.
+
+- **The launch line.** Once the session directory is made, and before the engine starts, stdout carries one line:
+
+  ```text
+  HYPERLOOM_LAUNCH event=launch pid=... session_dir=... session_id=... run_log=... manifest=... gpu_type=... framework=... model=...
+  ```
+
+  - The keys and their order are 1.x's. Each value is shell-quoted, so `eval` of what follows `HYPERLOOM_LAUNCH`
+    restores it, whatever it holds.
+  - `run_log` names the file this start's engine output is in. In 1.x it was empty.
+  - A resume prints the line again: the same session, and this start's log.
+  - A run that is refused prints no line: nothing was made.
+- **`--launch-info-file PATH`** writes the same keys as JSON, makes the file's folder, and prints
+  `Launch info file: PATH`.
+- **The exit codes** below. 0 to 3 mean what they meant in 1.x. 1.x's 4, a failed quantization before the run, is
+  gone: `--quantize` is refused on the command line, with a 2. 75 is 2.0's own, and it is no failure: a launcher
+  that takes every code but 0 for one must learn it.
+
+`tests/test_launcher_contract.py` holds all three, against 1.x's reference and this page.
+
 ## Exit codes
 
 | Code | Meaning |
