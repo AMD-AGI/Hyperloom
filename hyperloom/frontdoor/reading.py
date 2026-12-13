@@ -16,7 +16,10 @@ What a reading is of:
   ``standing``, the served tree as it stands, for ``kept``), or one named: either word, or any commit of the served
   tree. A commit is checked out for the reading and put back after. In another container than the campaign's
   the served tree is as installed, and a reading of any tree but the first has the campaign's tree laid in
-  before it (``jobs.lay_in``): what cannot be laid in refuses the reading;
+  before it (``jobs.lay_in``): what cannot be laid in refuses the reading. A reading of ``kept`` that names no
+  tree is refused where the served tree is not the one the session's campaign last kept, as after another
+  session's campaign on the same tree (``jobs.not_the_kept_tree``); ``standing`` by name takes the tree as it
+  stands, whatever it is;
 - **the point**: the campaign's concurrency and sequence lengths, or others given. At another concurrency the
   launch is the session's own, or, when asked (``point_launch="source"``), the one the base launch's source
   publishes for that concurrency with the session's changes on top.
@@ -425,6 +428,12 @@ def _ready(
     if wanted != FIRST and as_installed(served):
         # The campaign ran in another container, and the tree it kept is laid in before it is served.
         jobs.lay_in(session_dir, environ)
+    elif tree is None and launch == KEPT:
+        # One container may hold one framework tree and several sessions: the tree that goes with the kept launch
+        # is this session's only while no other campaign has run on it since.
+        why = jobs.not_the_kept_tree(session_dir, served)
+        if why:
+            raise Refused(why, f"name the tree to read the kept launch on: tree=\"{STANDING}\" for the tree as it stands, or a commit")
     return {
         "held": held,
         "cache": cache,

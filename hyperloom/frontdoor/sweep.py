@@ -26,7 +26,8 @@ the tree it kept. Each point is a reading (``reading.py``): one round of the ben
   (``no_optimization``), there is no concurrency to sweep (``no_sweep_points``), or the campaign kept a source
   change and its tree is not here (``kept_tree_not_here``). In another container than the campaign's the served
   tree is as installed, and the sweep has the campaign's tree laid in first (``jobs.lay_in``); the kept tree is
-  not here when that is refused, and the summary's ``skip_detail`` says why.
+  not here when that is refused, and the summary's ``skip_detail`` says why. It is not here either where another
+  campaign has run on the served tree since this session's (``jobs.not_the_kept_tree``), whatever was kept.
 - **A campaign that still runs is not swept:** the sweep is refused until it has ended or handed over.
 - **What it leaves** in ``<session>/reports/``, written again after every point: ``conc_sweep_summary.json`` (a
   header, each arm's points, a comparison a concurrency, a summary) and ``conc_sweep_raw.csv`` (a row a point).
@@ -422,16 +423,20 @@ def _swept(
         raise Refused(f"the session's served tree, {served}, is not here")
     if jobs.state(session_dir / session.ENGINE_DIR) == jobs.RUNNING:
         raise Refused("this session's campaign still runs: a sweep reads what it kept once it has ended or handed over")
-    kept_tree_here, not_laid = True, ()
+    kept_tree_here, not_laid, another_s = True, (), ""
     if readings.as_installed(served):  # the campaign ran in another container, and its tree is laid in first
         try:
             kept_tree_here = jobs.lay_in(session_dir, environ, _say) != jobs.AS_INSTALLED
         except Refused as refused:
             kept_tree_here, not_laid = False, tuple(refused.lines)
+    else:  # a repository: this session's while no other campaign has run on the tree since
+        another_s = jobs.not_the_kept_tree(session_dir, served)
     arms = _arms(held, served, environ)
     if not _kept_a_change(arms):
         return _skipped(session_dir, header, "no_optimization", arms)
     landed = session_dir / "patches" / "landed.patch"
+    if another_s:
+        return _skipped(session_dir, header, "kept_tree_not_here", arms, (another_s,))
     if landed.is_file() and landed.stat().st_size and not kept_tree_here:
         return _skipped(session_dir, header, "kept_tree_not_here", arms, not_laid)
     concs, source = _points(held, given)

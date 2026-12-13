@@ -327,6 +327,17 @@ def test_a_kept_tree_that_cannot_be_laid_in_is_not_swept_and_the_summary_says_wh
     assert not (served / ".git").exists()  # the tree is left as it was found
 
 
+def test_a_session_is_not_swept_on_a_tree_another_campaign_has_changed(session_dir, served, rounds):
+    (session_dir / "engine" / "kept.json").write_text(json.dumps({"workspace": _git(served, "rev-parse", "HEAD")}))
+    (served / "__init__.py").write_text("# another campaign's change\n")
+    _git(served, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-am", "another campaign")
+    got = api.sweep(session_dir, concs=[4])
+    assert got.status == "skipped" and got.document["skip_reason"] == "kept_tree_not_here" and rounds[0] == []
+    assert "another campaign has run on it since" in got.document["skip_detail"]
+    _git(served, "reset", "-q", "--hard", "HEAD~1")
+    assert api.sweep(session_dir, concs=[4]).status == "succeeded"
+
+
 def test_a_session_whose_campaign_still_runs_is_not_swept(session_dir, rounds):
     _launched(session_dir, ended=False)
     got = api.sweep(session_dir, concs=[4])

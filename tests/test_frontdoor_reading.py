@@ -198,6 +198,26 @@ def test_a_base_whose_source_publishes_no_launch_for_each_concurrency_is_read_wi
     assert got.measured and "point_launch" not in got.of
 
 
+def test_a_reading_of_the_kept_launch_is_refused_on_a_tree_another_campaign_has_changed(session_dir, served, rounds):
+    """One container, one framework tree, two sessions: the tree is the last campaign's, whichever is read."""
+    kept = _git(served, "rev-parse", "HEAD")
+    (session_dir / "engine" / "kept.json").write_text(json.dumps({"workspace": kept}))
+    assert api.reading(session_dir).measured  # the tree is the one this session's campaign kept
+
+    (served / "__init__.py").write_text("# another campaign's change\n")
+    _git(served, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-am", "another campaign")
+    got = api.reading(session_dir)
+    assert got.exit_code == 2 and "is not the tree this session's campaign last kept" in got.refused[0]
+    assert "tree=\"standing\"" in got.refused[1] and len(rounds) == 1
+    # the tree it began on is still its own, and the tree as it stands may be asked for by name
+    assert api.reading(session_dir, launch="start").measured
+    assert api.reading(session_dir, tree="standing").of["tree"] == _git(served, "rev-parse", "HEAD")
+    assert api.reading(session_dir, tree=kept).of["tree"] == kept
+
+    (session_dir / "engine" / "kept.json").write_text(json.dumps({"workspace": "0" * 40}))
+    assert "does not have the commit this session's campaign last kept" in api.reading(session_dir).refused[0]
+
+
 def _ran(session_dir):
     """What the engine left of a campaign that ran and ended: its launcher's record and a checkpoint."""
     engine_session, now = session_dir / "engine", time.time()

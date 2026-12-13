@@ -532,7 +532,10 @@ what it left there. `tree="first"` and `tree="standing"` name the two, and `tree
 tree; a commit is checked out for the reading and put back after. Where the tree is as installed and in no
 repository (another container of the same image), a reading of any tree but the first has the campaign's tree
 laid in before it, as a resume there does; a session with no checkpoint yet is read on the tree as it is, and
-what cannot be laid in (a campaign that still runs, another image's tree) refuses the reading.
+what cannot be laid in (a campaign that still runs, another image's tree) refuses the reading. One container
+may hold one framework tree and several sessions: a reading of the kept launch that names no tree is refused
+where the served tree is not the one its session's campaign last kept, and `tree="standing"` reads the tree
+as it stands all the same.
 
 A reading reads a session. Before any campaign, `api.prepare(argv)` makes the session a campaign would run in and
 runs none: the base launch resolved, the served tree taken. Readings of its start launch and of variants of it
@@ -575,7 +578,8 @@ python -m hyperloom.frontdoor.sweep <session> --conc-sweep-concs 4,16,32
   and more, so a ladder of seven concurrencies is fourteen such replays.
 - **Skipped, with a reason,** when the campaign kept no change, when there is no concurrency to sweep, and
   when the campaign kept a source change and its tree is not here. In another container of the same image the sweep has the campaign's tree laid in first, as a
-  resume there does; the kept tree is not here when that is refused, and `skip_detail` says why.
+  resume there does; the kept tree is not here when that is refused, and `skip_detail` says why. Nor is it
+  here after another session's campaign has run on the same tree.
 - **Refused** while the session's campaign still runs.
 - **A sweep that was cut is carried on:** the same call measures only the points that are missing, as long as
   each arm's launch and tree are what they were. SIGINT or SIGTERM cancels it between two points. With a
