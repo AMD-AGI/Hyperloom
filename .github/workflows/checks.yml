@@ -8,6 +8,9 @@ name: checks
 #   tree     the files as they are committed: no carriage return in a source file, the shell scripts a host runs
 #            are executable, and every file has its copyright and licence (`reuse lint`). It runs on the checkout
 #            as it is, before anything is installed into it.
+#   secrets  nothing that looks like a credential, in the tree and in the commits a push or a pull request brings
+#            (gitleaks, with the tree's `.gitleaks.toml`). This repository is public: a secret that reaches it is
+#            out, whatever a later commit does. Scan before you push; this job is the net, not the gate.
 #   imports  the architecture contracts in `.importlinter`.
 #   tests    the tree's own tests, the carried installer's, and the contract tests of the carried packages, on
 #            the lowest Python the package supports and on the one most hosts run.
@@ -18,6 +21,7 @@ name: checks
 # The same checks on your own machine, from the root of the tree:
 #
 #   pip install "reuse==6.3.0" && reuse lint
+#   gitleaks dir --config=.gitleaks.toml --redact .          # gitleaks 8.28.0
 #   pip install -e ".[dev]"
 #   lint-imports --no-cache
 #   python -m pytest tests hyperloom/host_setup inference_suite/tests/test_import_contracts.py \
@@ -78,6 +82,45 @@ jobs:
         run: |
           python -m pip install --quiet "reuse==6.3.0"
           reuse lint
+
+  secrets:
+    name: secrets
+    if: github.repository == 'AMD-AGI/Hyperloom'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          persist-credentials: false
+          # The whole history: the commits of a push are read, not only its last tree.
+          fetch-depth: 0
+
+      - name: Install gitleaks 8.28.0, held to its published checksum
+        run: |
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/gitleaks.tar.gz" \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.28.0/gitleaks_8.28.0_linux_x64.tar.gz
+          echo "a65b5253807a68ac0cafa4414031fd740aeb55f54fb7e55f386acb52e6a840eb  $RUNNER_TEMP/gitleaks.tar.gz" \
+            | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+
+      # --redact: a finding is named by its file, line and rule, and its value is never printed.
+      - name: No secret in the tree
+        run: |
+          "$RUNNER_TEMP/gitleaks" dir --config=.gitleaks.toml --redact --no-banner --verbose .
+
+      # A secret that one commit adds and a later one takes out stays in the history: the tree does not show it.
+      - name: No secret in the commits of this push or pull request
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [ -z "$BASE_SHA" ] || ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            echo "There is no earlier commit to read from (a new branch): the tree was scanned."
+            exit 0
+          fi
+          git cat-file -e "$HEAD_SHA^{commit}" 2>/dev/null || HEAD_SHA=HEAD
+          "$RUNNER_TEMP/gitleaks" git --config=.gitleaks.toml --log-opts="$BASE_SHA..$HEAD_SHA" \
+            --redact --no-banner --verbose .
 
   imports:
     name: imports

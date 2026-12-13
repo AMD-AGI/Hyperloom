@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+# What the secret scan of the `checks` workflow passes over in this tree (gitleaks).
+#
+# The rules are gitleaks' own. Each line below names text that looks like a credential to them and is none.
+#
+# An allowlist here matches on content alone and is never scoped by a path: in one allowlist `paths` and `regexes`
+# are OR'd, so naming a file would let a real credential committed to that file pass.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Text in the copy of Hyperloom 1.x that is no credential (hyperloom-1.0/.gitleaks.toml has the same lines)"
+regexTarget = "line"
+regexes = [
+  # The name of a tuning table.
+  '''"per_token"[:,]\s*"a8w8_untuned_gemm\.csv"''',
+  # The name of a cache in one of 1.x's workflows.
+  '''(key|restore-keys):\s*test-durations-''',
+  # A fixture of a test that asserts the value is taken out.
+  '''Authorization: Bearer secret-token-value''',
+]
