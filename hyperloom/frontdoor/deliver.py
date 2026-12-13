@@ -216,7 +216,9 @@ class Records:
 
     def directions(self) -> list[dict[str, Any]]:
         """The campaign's map at its end: each direction it considered, with its state (``open``, ``done``, or the
-        word it was closed with, such as ``below_floor``), why it was closed, and how many changes were kept in it."""
+        word it was closed with, such as ``below_floor``), why it was closed, how many changes were kept in it, and
+        the most it could give by the campaign's own estimate (``ceiling``, in the campaign's words; ``measured``
+        when the estimate was made on a profile, with its ``rank`` among the others)."""
         held = _read(self.engine / "directions.json").get("directions")
         out = []
         for item in held if isinstance(held, list) else []:
@@ -231,6 +233,9 @@ class Records:
                     "status": str(item.get("status") or ""),
                     "why": str(item.get("why") or ""),
                     "keeps": int(_number(item.get("keeps")) or 0),
+                    "ceiling": str(item.get("ceiling") or ""),
+                    "measured": item.get("measured") is True,
+                    "rank": _number(item.get("rank")),
                 }
             )
         return out
@@ -577,6 +582,38 @@ def _figure(value: object, digits: int = 1) -> str:
     return "not measured" if number is None else f"{number:,.{digits}f}"
 
 
+def _cell(text: object, most: int) -> str:
+    """``text`` as one cell of a table: one line, no cell break, at most ``most`` characters."""
+    one = " ".join(str(text or "").split()).replace("|", "/")
+    return one if len(one) <= most else one[: most - 1].rstrip() + "…"
+
+
+def _considered(directions: list[dict[str, Any]]) -> list[str]:
+    """The report's section on the campaign's map: each direction it considered, the most it could give by the
+    campaign's own estimate, and how it ended. Empty for a campaign that ended before it made a map."""
+    if not directions:
+        return []
+    ranked = sorted(directions, key=lambda d: (d["rank"] is None, d["rank"] or 0))  # the ranked first, in order
+    lines = [
+        "",
+        "## What the campaign considered",
+        "",
+        "Each direction of the campaign's map, the most it could give by the campaign's own estimate, and how it "
+        "ended. An estimate marked measured was made on a profile of the served model.",
+        "",
+        "| Direction | The most it could give | How it ended | Kept |",
+        "| --- | --- | --- | --- |",
+    ]
+    for held in ranked:
+        most = _cell(held["ceiling"], 60) or "not estimated"
+        ended = _cell(held["status"] or "open", 30) + (f": {_cell(held['why'], 110)}" if held["why"] else "")
+        lines.append(
+            f"| {_cell(held['title'] or held['id'], 90)} | {most}{' (measured)' if held['measured'] else ''} "
+            f"| {ended} | {held['keeps'] or ''} |"
+        )
+    return lines
+
+
 def final_md(records: Records, document: Mapping[str, Any]) -> str:
     """The result for a person: what was run, where it started and ended, and what was kept."""
     outcome = document["outcome"]
@@ -612,6 +649,7 @@ def final_md(records: Records, document: Mapping[str, Any]) -> str:
         lines.append("Nothing: the launch is the one the campaign started from.")
     for row in kept:
         lines.append(f"- Iteration {row.get('iteration')}: {str(row.get('change') or '').strip()}")
+    lines += _considered(records.directions())
     lines += [
         "",
         "## Files",

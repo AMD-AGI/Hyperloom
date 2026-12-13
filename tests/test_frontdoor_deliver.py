@@ -273,7 +273,8 @@ def test_the_lessons_of_a_run_are_its_iterations_in_order(finished):
 def test_the_directions_of_a_run_are_its_map_with_each_state_and_why(finished):
     assert deliver.Records(finished).directions() == []
     (finished / "engine" / "directions.json").write_text(json.dumps({"version": "2", "directions": [
-        {"id": "m-kv", "title": "fp8 KV cache", "kind": "increment", "tier": "config", "status": "done", "why": "kept at iteration 2", "keeps": 1, "rank": 1},
+        {"id": "m-kv", "title": "fp8 KV cache", "kind": "increment", "tier": "config", "status": "done", "why": "kept at iteration 2", "keeps": 1, "rank": 2,
+         "ceiling": "+12 % tok/s", "measured": True},
         {"id": "m-async", "title": "Async scheduling", "kind": "increment", "tier": "config", "status": "below_floor", "why": "already the default", "keeps": 0},
         {"id": "m-attn", "title": "Another backend", "kind": "increment", "tier": "config", "status": "open", "why": ""},
         {"title": "no id"},
@@ -282,7 +283,19 @@ def test_the_directions_of_a_run_are_its_map_with_each_state_and_why(finished):
     assert [(d["id"], d["status"], d["why"], d["keeps"]) for d in directions] == [
         ("m-kv", "done", "kept at iteration 2", 1), ("m-async", "below_floor", "already the default", 0), ("m-attn", "open", "", 0),
     ]  # fmt: skip
-    assert set(directions[0]) == {"id", "title", "kind", "tier", "status", "why", "keeps"}
+    assert set(directions[0]) == {"id", "title", "kind", "tier", "status", "why", "keeps", "ceiling", "measured", "rank"}
+    assert (directions[0]["ceiling"], directions[0]["measured"], directions[0]["rank"]) == ("+12 % tok/s", True, 2.0)
+    assert (directions[1]["ceiling"], directions[1]["measured"], directions[1]["rank"]) == ("", False, None)
+    # The report has the map as a table: the ranked ones first, then the others in the map's order.
+    deliver.write(finished)
+    report = (finished / "reports" / "final.md").read_text()
+    table = report.split("## What the campaign considered")[1].split("## Files")[0]
+    rows = [line for line in table.splitlines() if line.startswith("| ") and not line.startswith("| ---")][1:]
+    assert rows == [
+        "| fp8 KV cache | +12 % tok/s (measured) | done: kept at iteration 2 | 1 |",
+        "| Async scheduling | not estimated | below_floor: already the default |  |",
+        "| Another backend | not estimated | open |  |",
+    ]
 
 
 def test_an_empty_patch_is_no_deliverable(finished):

@@ -81,7 +81,9 @@ class Run:
 
     def directions(self) -> list[dict[str, Any]]:
         """The campaign's map at its end: each direction with its ``id``, ``title``, ``kind``, ``tier``, ``status``
-        (``open``, ``done``, or the word it was closed with), ``why`` it was closed, and the ``keeps`` made in it.
+        (``open``, ``done``, or the word it was closed with), ``why`` it was closed, the ``keeps`` made in it, and its
+        ``ceiling`` (the most it could give, in the campaign's words; ``measured`` when made on a profile, with its
+        ``rank``).
         Empty when there is no session, or the campaign ended before it made a map."""
         return deliver.Records(self.session_dir).directions() if self.session_dir is not None else []
 
