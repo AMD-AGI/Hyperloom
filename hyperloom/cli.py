@@ -31,8 +31,9 @@ _NOT_CARRIED: tuple[str, ...] = ("recover", "run", "final-only", "review", "conc
 # ``hyperloom session <command>``: the same three cases.
 _SESSION_COMMANDS: dict[str, tuple[str, str]] = {
     "breakdown": ("hyperloom.frontdoor.deliver", "Write session_breakdown.json and the reports of a session"),
+    "state": ("hyperloom.frontdoor.state", "Summarize where a session stands, from the engine's records"),
 }
-_SESSION_NOT_CARRIED: tuple[str, ...] = ("events", "state")
+_SESSION_NOT_CARRIED: tuple[str, ...] = ("events",)
 
 
 def _usage() -> str:

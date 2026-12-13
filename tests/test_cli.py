@@ -106,7 +106,7 @@ def test_check_and_setup_are_commands_of_2_0(capsys):
         assert f"usage: hyperloom {command}" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("command", ["events", "state"])
+@pytest.mark.parametrize("command", ["events"])
 def test_the_session_commands_that_read_1x_s_database_are_left_out(command, capsys):
     assert cli.main(["session", command]) == 2
     assert capsys.readouterr().err == not_carried.line(f"hyperloom session {command}") + "\n"

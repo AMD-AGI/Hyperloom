@@ -378,6 +378,29 @@ They are projected from the engine's records, and nothing is measured again.
 - **No secret is written:** a variable whose name says it holds one is kept as a hash in the breakdown and left
   out of `current_setting.sh`, with a line that names it.
 
+## Looking at a session
+
+```bash
+hyperloom session state <session> [--lifecycle-limit N]
+```
+
+It says where a session stands, while it runs or after, and writes nothing.
+
+- **The lines are Hyperloom 1.x's:** `session_id`, `session_dir`, `stop_reason`, `baseline_tput`,
+  `cumulative_gain_validated`, `current_best`, `last_trace_analyze`, `explore_last_round` and `phase`, one
+  `key: value` a line, in that order. A key 2.0 has no fact for is `None`, as 1.x printed a value that was
+  missing: 2.0 runs no validation round and no trace analysis of its own.
+- **`baseline_tput` and `current_best` are the deliverables' figures:** the whole server's throughput, and the
+  reading of the tree the campaign stands on, with its gain over the baseline.
+- **`phase`** is what the engine is doing now, and `CLOSED` once it wrote its end.
+- **Four lines are 2.0's own:** `run` (the campaign's last job: `running`, `handed over`, `gone` or `ended`),
+  `outcome` (how the engine ended), `iteration` and `keeps`.
+- **Then the journal's last events,** under 1.x's heading `--- lifecycle (last N of M) ---`, twelve unless
+  `--lifecycle-limit` says another number: `#<seq> <name> [<kind>] <status>`, with a detail and a few facts where
+  the entry has them.
+
+Exit code 0; 2 for a directory that holds no session.
+
 ## For code that arranges campaigns
 
 A workflow starts each campaign through one call, and reads a session only through what the call returns:
