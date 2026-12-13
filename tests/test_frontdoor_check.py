@@ -29,7 +29,7 @@ def ready(tmp_path, stand_in, monkeypatch):
     monkeypatch.setitem(sys.modules, "torch", torch)
     monkeypatch.setattr(kfd, "gpu_ids", lambda: [101, 202])
     monkeypatch.setattr(kfd, "resident_pids", lambda gpus: {gpu: [] for gpu in gpus})
-    monkeypatch.setattr(check, "_stale_processes", lambda: [])
+    monkeypatch.setattr(check, "_stale_processes", list)
     monkeypatch.setattr(check, "_has", lambda module: True)
     monkeypatch.setattr(check.shutil, "which", lambda name: f"/usr/bin/{name}")
     environ = {engine.ENV_ROOT: str(stand_in), "USER_DATA_PATH": str(tmp_path / "workspace"), "ANTHROPIC_API_KEY": "k"}
@@ -89,7 +89,7 @@ def test_gpus_that_cannot_be_read_are_not_ready(ready, monkeypatch, capsys):
     monkeypatch.setattr(kfd, "gpu_ids", unreadable)
     assert check.run_checks([str(model)], environ) == 2
     assert "gpu_occupancy=unreadable (there is no driver interface)" in capsys.readouterr().out
-    monkeypatch.setattr(kfd, "gpu_ids", lambda: [])
+    monkeypatch.setattr(kfd, "gpu_ids", list)
     assert check.run_checks([str(model)], environ) == 2
 
 

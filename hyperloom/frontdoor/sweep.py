@@ -330,7 +330,7 @@ def _hand_off(environ: Mapping[str, str], now: float) -> float | None:
     try:
         return float(value)
     except ValueError:
-        at = jobs._epoch(value)  # noqa: SLF001 - the same reading of a time the engine is given
+        at = jobs._epoch(value)  # the same reading of a time the engine is given
         if at is None:
             raise Refused(f"${jobs.ENV_UNTIL}={value} is not a time") from None
         return at

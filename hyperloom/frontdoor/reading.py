@@ -372,7 +372,7 @@ def round_config(
 def reading(
     session_dir: Path | str,
     *,
-    launch: str = KEPT,  # noqa: A002 - the word the caller uses
+    launch: str = KEPT,  # the word the caller uses
     tree: str | None = None,
     conc: int | None = None,
     isl: int | None = None,
@@ -506,7 +506,7 @@ def series(
     session_dir: Path | str,
     *,
     concs: Sequence[int],
-    launch: str = KEPT,  # noqa: A002 - the word the caller uses
+    launch: str = KEPT,  # the word the caller uses
     tree: str | None = None,
     isl: int | None = None,
     osl: int | None = None,

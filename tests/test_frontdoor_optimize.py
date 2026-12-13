@@ -370,7 +370,7 @@ def _the_engine() -> Path | None:
 
 @pytest.mark.skipif(_the_engine() is None, reason="no engine checkout here (HYPERLOOM_TEST_ENGINE_ROOT, or the submodule)")
 @pytest.mark.parametrize("framework", ["vllm", "sglang"])
-def test_the_engine_s_own_check_accepts_the_config(tmp_path, served, environ, monkeypatch, framework):  # noqa: PLR0913
+def test_the_engine_s_own_check_accepts_the_config(tmp_path, served, environ, monkeypatch, framework):
     """The config the front door writes is one the engine's ``launch --check`` takes, which needs no GPU."""
     real = _the_engine()
     assert real is not None

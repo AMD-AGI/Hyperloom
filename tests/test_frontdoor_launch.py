@@ -101,7 +101,6 @@ def test_the_suite_s_real_command_is_run_from_this_tree(monkeypatch):
 
     def run(argv, env, **kwargs):
         seen["argv"], seen["env"] = argv, env
-        return None
 
     monkeypatch.setattr(launch.subprocess, "run", run)
     launch.run_suite(["resolve", "--help"], {"PYTHONPATH": "/elsewhere"})

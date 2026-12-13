@@ -144,3 +144,47 @@ markers = [
     "upstream_sources: runs a recipe source's own code at a pinned commit fetched over the network; skip with '-m \"not upstream_sources\"'.",
     "agent_isolation: launches a real bubblewrap sandbox; skipped where the host has none.",
 ]
+
+# Hyperloom 1.x's lint rules, for the code that is this tree's own: hyperloom/, tests/ and setup.py. The copy of
+# 1.x has its own file and the engine is another repository. The four packages carried from 1.x are held to the
+# same rules there, with exceptions that name 1.x's paths. The `checks` workflow runs `ruff check .` with the ruff
+# it pins; the format is not held yet.
+[tool.ruff]
+target-version = "py310"
+line-length = 120
+extend-exclude = [
+    "hyperloom-1.0",
+    "arbor",
+    "build",
+    "hyperloom_common",
+    "inference_suite",
+    "kernelforge",
+    "hyperloom_kb",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "BLE", "RUF100"]
+# E501 belongs to the formatter. E741 would only rename single-letter locals.
+ignore = ["E501", "E741"]
+extend-select = [
+    "G",  # logging calls take %-style arguments
+    "TD001", "TD003", "TD004", "TD005", "TD006", "TD007",  # a TODO names its issue
+    "FIX001", "FIX003", "FIX004",  # no FIXME, XXX or HACK
+    "PGH",  # no blanket `# noqa` or `# type: ignore`
+    "RSE",  # `raise X`, not `raise X()`
+    "ERA",  # no commented-out code
+    "PIE",  # no redundant pass, range start or lambda wrapper
+    "RET",  # explicit, consistent returns
+    "DTZ",  # datetimes carry their zone
+    "LOG",  # the logging API as it is meant
+    "A",  # no shadowed builtin
+    "C4",  # comprehension and collection-call idioms
+    "B006",  # no mutable default argument
+    "B012",  # no return, break or continue inside finally
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests import inside function bodies (E402), redefine fixtures (F811) and bind values they assert on indirectly
+# (F841). They build fixtures with `dict(key=...)` (C408), and their fakes take the keyword names of what they
+# stand in for, builtins included (A002, A006).
+"**/tests/**/*.py" = ["F811", "E402", "F841", "C408", "A002", "A006"]

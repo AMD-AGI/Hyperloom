@@ -33,9 +33,9 @@ from typing import Any
 if __name__ == "__main__":  # run by its path, from any working directory and any environment
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from hyperloom.frontdoor import Refused, agentx  # noqa: E402
-from hyperloom.frontdoor.flags import Campaign, is_secret  # noqa: E402
-from hyperloom.frontdoor.launch import GPU_MASKS, Launch, split_words  # noqa: E402
+from hyperloom.frontdoor import Refused, agentx
+from hyperloom.frontdoor.flags import Campaign, is_secret
+from hyperloom.frontdoor.launch import GPU_MASKS, Launch, split_words
 
 ENV_BENCH = "HYPERLOOM_BENCH"
 SUITE, ENGINE = "suite", "engine"
