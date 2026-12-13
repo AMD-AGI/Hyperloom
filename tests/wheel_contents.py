@@ -143,11 +143,11 @@ def problems(wheel: Path, tree: Path = ROOT, carries_engine: bool = False) -> li
         if line.startswith("Requires-Dist: ") and "extra ==" not in line:
             wrong.append(f"the wheel requires a package at install, outside an extra: `{line}`")
 
-    scripts = dict(
-        (key.strip(), value.strip())
+    scripts = {
+        key.strip(): value.strip()
         for key, _, value in (line.partition("=") for line in entry_points.split("[console_scripts]")[-1].split("\n"))
         if value and not key.startswith("[")
-    )
+    }
     if scripts != declared["scripts"]:
         wrong.append(f"the wheel's commands are {sorted(scripts)}, and the packaging file declares {sorted(declared['scripts'])}")
     return wrong
