@@ -76,3 +76,39 @@ def test_a_workspace_with_no_host_file_changes_nothing(tmp_path, served, environ
     assert optimize.main(_argv(served)) == 0
     assert "host_settings" not in json.loads((session_of(tmp_path) / "manifest.json").read_text())
     assert "from what setup found" not in capfd.readouterr().out
+
+
+def test_the_framework_s_source_tree_defaults_to_the_variable_then_to_what_setup_built(tmp_path, served, host, monkeypatch):
+    monkeypatch.delenv(hostenv.ENV_FRAMEWORK_PATH, raising=False)
+    checkout = tmp_path / "checkouts" / "vllm"
+    checkout.mkdir(parents=True)
+    (checkout / "setup.py").write_text("# a source build\n")
+    hostfile.write(host, {"FRAMEWORK_REPO_PATH": str(checkout)})
+    environ = {"USER_DATA_PATH": str(tmp_path / "workspace")}
+    assert hostenv.framework_path(environ, "vllm") == str(checkout)
+    assert hostenv.framework_path(environ, "sglang") is None  # setup built another framework
+    assert hostenv.framework_path({**environ, hostenv.ENV_FRAMEWORK_PATH: "/mine"}, "sglang") == "/mine"
+
+    argv = ["--model", "/models/my-model", "--framework", "vllm", "--server-args", "--max-num-seqs 256"]
+    assert optimize.main(argv) == 0
+    manifest = json.loads((session_of(tmp_path) / "manifest.json").read_text())
+    assert manifest["workspace_root"] == str(checkout) and (checkout / ".git").is_dir()
+    assert not (served / ".git").exists()
+
+
+def test_a_run_under_another_python_than_setup_s_is_refused_with_the_one_to_use(tmp_path, served, host, capfd):
+    python = tmp_path / "isolated" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text("#!/bin/sh\n")
+    python.chmod(0o755)
+    hostfile.write(host, {"HYPERLOOM_FRAMEWORK_ENV": "isolated", "VLLM_PYTHON": str(python)})
+    environ = {"USER_DATA_PATH": str(tmp_path / "workspace")}
+    assert hostenv.other_python(environ, "vllm") == str(python)
+    assert hostenv.other_python(environ, "vllm", running=str(python)) == ""
+    assert hostenv.other_python(environ, "sglang") == ""  # setup's environment is another framework's
+
+    assert optimize.main(_argv(served)) == 2
+    err = capfd.readouterr().err
+    assert "setup installed vllm into an environment of its own" in err
+    assert f"run the campaign with that one: {python} -m hyperloom optimize" in err
+    assert not (tmp_path / "workspace" / "my-model").exists() and not (served / ".git").exists()

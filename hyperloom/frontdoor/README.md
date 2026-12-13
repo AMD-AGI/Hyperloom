@@ -140,7 +140,11 @@ takes these settings from it for every name its own environment does not set, sa
 them in the session's manifest (`host_settings`): `FRAMEWORK`, `ROCM_PATH`, `HIP_PATH`, `SGLANG_USE_AITER`,
 `VLLM_ROCM_USE_AITER` and `KERNEL_OPT_BACKEND_ORDER`. The environment wins, an empty value there included. The file
 holds no credential, and a run reads none from it. The names by which setup chooses a Python are not taken: a run
-is under the Python that started it.
+is under the Python that started it. Where setup installed the framework into an environment of its own, a run
+under another Python is refused, with the one to use.
+
+Without `--framework-path`, the framework's source tree is `$FRAMEWORK_REPO_PATH` (the variable 1.x's flag set),
+else the checkout setup built the framework from, else the installed package.
 
 `hyperloom setup --print-env` prints the same settings as `export` lines, and nothing else but comments, for a shell
 that wants them or a user who wants to see them: `eval "$(python3 -m hyperloom setup --print-env)"`.

@@ -69,7 +69,8 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
     if measured_by == bench.SUITE:
         staged = bench.tool_cache(session.workspace_root(environ), environ)
         digest = bench.base_digest(base.document)
-    workspace = tree.find(campaign.framework, campaign.framework_path)
+    _under_the_serving_python(campaign.framework, environ)
+    workspace = tree.find(campaign.framework, campaign.framework_path or hostenv.framework_path(environ, campaign.framework))
     tree.writable(workspace)
     session_dir = session.place(settings, campaign, environ)
 
@@ -144,6 +145,17 @@ def run(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> int:
     """Run ``hyperloom optimize`` with ``argv`` and return its exit code. Raises ``Refused`` for a run that cannot
     start."""
     return start(argv, environ)[0]
+
+
+def _under_the_serving_python(framework: str, environ: Mapping[str, str]) -> None:
+    """Refuse a run under another Python than the one setup installed the framework into: the server would be
+    started with a Python that does not have it."""
+    other = hostenv.other_python(environ, framework)
+    if other:
+        raise Refused(
+            f"setup installed {framework} into an environment of its own, and this is another Python ({sys.executable})",
+            f"run the campaign with that one: {other} -m hyperloom optimize ...",
+        )
 
 
 def _of_the_host(session_dir: Path, document: dict, taken: Mapping[str, str], environ: Mapping[str, str]) -> None:
@@ -228,6 +240,7 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
     job = jobs.flags(environ)  # before a resume waits for the last job: the minutes of this job count from here
     if settings.resume_from:
         session_dir, document = session.resume(settings, argv)
+        _under_the_serving_python(str(document.get("framework") or ""), environ)
     else:
         session_dir, document = _new(settings, argv, environ, engine_root)
         _of_the_host(session_dir, document, taken, environ)
