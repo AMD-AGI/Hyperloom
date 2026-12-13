@@ -12,6 +12,8 @@ path = [
     ".gitmodules",
     ".importlinter",
     "hyperloom/**/*.md",
+    # The prompts of the release's legs, which a coding agent is given as they are.
+    ".github/pre-release/prompts/**/*.md",
     # The installer carried from Hyperloom 1.x: its tests' fixtures.
     "hyperloom/host_setup/tests/fixtures/**",
     # The two packages carried from Hyperloom 1.x: their files that are not source.
