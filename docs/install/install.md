@@ -78,14 +78,79 @@ shell.
 
 ## A host with no serving framework
 
-On a host that has ROCm and a torch built for ROCm, and neither vLLM nor SGLang, setup installs one when asked:
+On a host that has ROCm and a torch built for ROCm, and neither vLLM nor SGLang, setup installs one when asked.
+A container of a framework's image needs none of this.
+
+Run it with the host's Python that has the ROCm torch:
 
 ```bash
-python3 -m hyperloom setup --install-framework sglang --dry-run    # what it would do; it changes nothing
+python3 -m hyperloom setup --install-framework vllm --dry-run     # the route it would take; it changes nothing
+python3 -m hyperloom setup --install-framework vllm
 python3 -m hyperloom setup --install-framework sglang
 ```
 
-It needs the network, git and, for a build from source, a compiler. This part of the page is being written.
+**What the host needs for it,** beside what the page's first section lists:
+
+- **The network:** the framework's wheel index or its source on github.com, and PyPI.
+- **For a build from source:** gcc and g++ 11.3 or later, cmake 3.26.1 or later, ninja, and ROCm's compiler
+  `hipcc` with ROCm's headers. The installer names the first one it lacks and stops before it changes anything.
+- **Time:** a wheel takes minutes. A build from source takes far longer, and longer still on shared storage.
+
+**What setup does, in order:**
+
+| Step | What happens |
+| --- | --- |
+| 1 | A check of the host: ROCm, the GPU, a torch built for ROCm, its libraries and toolchain |
+| 2 | The framework's install, by the route that fits the host (below), with AITER matched to the installed torch |
+| 3 | The ROCm profiler hotfix, only where the torch was built for ROCm 7.2. It writes ROCm's library directory, so the account must be allowed to |
+| 4 | Setup's own steps of [Make the host ready, once](#make-the-host-ready-once), under the Python that serves |
+
+**The route is the installer's choice,** from the host's ROCm and Python:
+
+| Framework | On ROCm 7.2 | On ROCm 10 |
+| --- | --- | --- |
+| vLLM | its ROCm wheel, which needs Python 3.12 | a build from source at a pinned commit |
+| SGLang | its ROCm wheel on Python 3.10, else a build from source | a build from source |
+
+**Where the framework goes:**
+
+- **SGLang** goes into the Python setup was run with.
+- **vLLM** goes into an environment of its own, since its wheel pins a torch. The Python that serves is then that
+  environment's. Setup carries on under it, and its last line gives the command to run Hyperloom with:
+
+  ```bash
+  /opt/hyperloom/vllm-venv/bin/python -m hyperloom check /models/my-model
+  ```
+
+  The environment need not be activated. Run with another Python, `hyperloom check` names the right one
+  (`framework_python=...`), and `hyperloom optimize` refuses to start and names it too.
+- **An account that cannot write `/opt/hyperloom`** names places it owns: `--vllm-venv-root` for vLLM's
+  environment, `VLLM_ROOT` for the checkout a build from source is made in, and `--deps-root` for the other
+  checkouts, which by default go under the workspace.
+
+  ```bash
+  export VLLM_ROOT=/data/hyperloom/vllm
+  python3 -m hyperloom setup --install-framework vllm --vllm-venv-root /data/hyperloom/vllm-venv
+  ```
+
+**What a campaign then finds by itself.** Setup keeps what it found in a file of the workspace, and a campaign
+takes from it the framework, ROCm's place, the framework's switch for its AMD kernels, and the checkout of a
+build from source as the tree it changes. Nothing has to be exported between setup and a campaign.
+`python3 -m hyperloom setup --print-env` shows what is taken.
+
+**What has been run so far:** vLLM by a build from source on ROCm 10, then a campaign on it, in a container whose
+framework had been taken out. SGLang, the wheel routes on ROCm 7.2 and the hotfix have not been run with
+Hyperloom 2.0 yet.
+
+**Known on Python 3.14:** vLLM's requirements install the `tensorizer` package, and its version 2.10.1 fails at
+import there, after which a vLLM server does not start. vLLM serves without the package:
+
+```bash
+/opt/hyperloom/vllm-venv/bin/python -m pip uninstall -y tensorizer
+```
+
+A line of setup or of the installer that says what is missing is in
+[Troubleshooting](../reference/troubleshooting.md).
 
 ## From Hyperloom 1.x
 

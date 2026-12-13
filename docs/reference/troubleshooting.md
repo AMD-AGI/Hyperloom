@@ -26,6 +26,12 @@ setup again.
 | `is not a Python that can be run` | `hyperloom/frontdoor/setup.py` | `HYPERLOOM_STAGE_PYTHON` must name a Python this account can run. Unset it and setup makes a venv of its own. |
 | `the bench's tools are not staged at` | `hyperloom/frontdoor/setup.py` | What `--check-only` says before a first setup. Run `hyperloom setup`. |
 | `the bench's tools could not be staged at` | `hyperloom/frontdoor/setup.py` | The lines above it say why, most often the network. Staging fetches from github.com, releases.astral.sh and PyPI. Run setup again. |
+| `no LLM credential is in the environment` | `hyperloom/frontdoor/setup.py` | Export a credential for the campaign's agent in this shell. The line gives the reason when it is more than none being set. Setup keeps none. |
+| `campaign is refused at its start` | `hyperloom/frontdoor/setup.py` | `INFERENCE_OPTIMIZER_AGENT_BACKEND` names a backend other than Claude. Unset it. |
+| `the installer did not finish for` | `hyperloom/frontdoor/setup.py` | A framework install (`--install-framework`) stopped. The installer's own lines above say why: a compiler, cmake, ninja or a ROCm header a build needs, a Python its wheel does not have, or a directory this account cannot write. For the last, name places you own; see [Install](../install/install.md). |
+| `the installer's host phases did not pass` | `hyperloom/frontdoor/setup.py` | `--apply-hotfix` ran the installer's check of the host and it stopped. Its own lines above say what the host lacks. |
+| `names a credential` | `hyperloom/frontdoor/setup.py` | The file setup keeps its findings in holds a credential's name. Take that line out of the file: setup keeps no credential, and a campaign reads none from it. |
+| `setup installed the framework into an environment` | `hyperloom/frontdoor/setup.py` | The framework is in an environment of its own, and setup was run with another Python. Run it with the Python the line names. |
 
 ## `hyperloom check` exits with code 2
 
@@ -36,7 +42,9 @@ not ready.
 | --- | --- | --- |
 | `model_path_missing` | `hyperloom/frontdoor/check.py` | Give the model's directory, the one that holds `config.json`. |
 | `model_not_fetched` | `hyperloom/frontdoor/check.py` | The model was named by its hub id, and this host's hub cache holds no whole copy of it. Fetch the model into that cache before a campaign (the line names the cache), or give the model's directory. |
-| `framework_missing` | `hyperloom/frontdoor/check.py` | Neither vLLM nor SGLang imports under this Python. Run check with the Python that serves the model. |
+| `framework_missing` | `hyperloom/frontdoor/check.py` | Neither vLLM nor SGLang imports under this Python. Run check with the Python that serves the model. A directory that only bears the framework's name, such as its checkout, does not count. |
+| `framework_python` | `hyperloom/frontdoor/check.py` | Setup installed the framework into an environment of its own. Run Hyperloom with the Python this line names. |
+| `host_file_not_used` | `hyperloom/frontdoor/check.py` | A note, not a failure. Another account can write the file setup keeps its findings in, or its directory, so a campaign takes nothing from it. The line says which and why. Make both this account's alone, or run setup again in a workspace of your own. |
 | `framework_refused` | `hyperloom/frontdoor/check.py` | `FRAMEWORK` names a framework 2.0 does not serve. |
 | `engine_missing` | `hyperloom/frontdoor/check.py` | The engine is not found. Set `HYPERLOOM_ENGINE_ROOT` to it. |
 | `python_missing` | `hyperloom/frontdoor/check.py` | This Python lacks a package the engine imports. Run `hyperloom setup`. |
@@ -60,6 +68,7 @@ A refusal is one line and exit code 2, and nothing has been made: no session, no
 | `the engine is not found` | `hyperloom/frontdoor/engine.py` | The package was built without the engine. Set `HYPERLOOM_ENGINE_ROOT` to it. |
 | `is not the engine's checkout` | `hyperloom/frontdoor/engine.py` | `HYPERLOOM_ENGINE_ROOT` names a directory that is not the engine. |
 | `none are staged in` | `hyperloom/frontdoor/bench.py` | The benchmark tools are not staged. Run `hyperloom setup`. |
+| `into an environment of its own, and this is another Python` | `hyperloom/frontdoor/optimize.py` | Setup installed the framework into an environment of its own. Start the campaign with the Python the next line names. |
 | `is not installed in this Python; give its source tree with --framework-path` | `hyperloom/frontdoor/tree.py` | The framework does not import under this Python. Use the Python that serves the model. |
 | `is not writable by this account, and a campaign changes the framework's files there` | `hyperloom/frontdoor/tree.py` | A campaign changes the framework's files and commits what it keeps. Run as the account that owns the framework's tree, or give a tree you own with `--framework-path`. |
 | `the cards a run sees are the ones its process sees` | `hyperloom/frontdoor/launch.py` | `--extra-env` sets a mask of the GPUs. Set it in the shell that starts the command. |
