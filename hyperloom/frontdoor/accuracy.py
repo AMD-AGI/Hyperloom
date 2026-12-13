@@ -120,7 +120,9 @@ def _side(arm: str, of: Mapping[str, Any], got: readings.Reading | None) -> dict
     figures = got.figures
     side.update(
         tree=got.of.get("tree"),
-        status=OK if got.measured else ("refused: " + "; ".join(got.refused) if got.refused else str(figures.get("status") or "failed")),
+        status=OK if got.measured else (
+            "refused: " + "; ".join(got.refused) if got.refused else readings.brief(figures.get("status")) or "failed"
+        ),
         accuracy=got.accuracy,
         metric=figures.get("metric") if got.measured else None,
         definition_digest=figures.get("definition_digest") if got.measured else None,

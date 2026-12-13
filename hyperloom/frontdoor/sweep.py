@@ -213,7 +213,7 @@ def _row(arm: str, conc: int, got: readings.Reading) -> dict[str, Any]:
     both = isinstance(output, (int, float)) and isinstance(total, (int, float))
     why = None
     if not got.measured:
-        why = "; ".join(got.refused) or str(got.figures.get("status") or "the reading did not measure")
+        why = "; ".join(got.refused) or readings.brief(got.figures.get("status")) or "the reading did not measure"
     return {
         "arm": arm,
         "conc": conc,
@@ -327,7 +327,9 @@ def _curve(reports: Path, document: Mapping[str, Any], model: str) -> Path | Non
     """Draw the curve of the points the summary holds, in place of an earlier one; ``None`` when none is drawn."""
     (reports / CURVE).unlink(missing_ok=True)  # an earlier sweep's curve is not this summary's
     options = sweep_plot.Options(
-        model_label=model, gpu_label=str(document.get("gpu_type") or ""), tp=int(document.get("tp") or 1),
+        # A model given as a path is named by its folder.
+        model_label=Path(model).name if "/" in model else model,
+        gpu_label=str(document.get("gpu_type") or ""), tp=int(document.get("tp") or 1),
         isl=int(document.get("isl") or 0), osl=int(document.get("osl") or 0),
     )  # fmt: skip
     drawn = sweep_plot.render(document, reports / CURVE, options)

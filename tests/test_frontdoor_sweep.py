@@ -435,7 +435,8 @@ def test_a_sweep_draws_its_curve_at_its_end_in_place_of_an_earlier_one(session_d
     # each user's output throughput against each GPU's (the campaign served on one), in the ladder's order
     assert lines["baseline"][:2] == ([100.0, 100.0], [400.0, 800.0])
     assert lines["optimized"][:2] == ([200.0, 200.0], [800.0, 1600.0])
-    assert "ISL=1024 OSL=1024" in calls["titles"][0]
+    # the title names the model by its folder, not its path
+    assert "ISL=1024 OSL=1024" in calls["titles"][0] and "\nmy-model | " in calls["titles"][0]
 
     # where nothing can be drawn, the earlier curve does not stay beside a summary it is not of
     monkeypatch.setattr(sweep.sweep_plot, "render", lambda *args, **named: None)

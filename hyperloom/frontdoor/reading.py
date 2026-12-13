@@ -280,6 +280,14 @@ def records(session_dir: Path) -> dict[str, Any]:
 # -- the tree ----------------------------------------------------------------------------------------------------------
 
 
+def brief(words: object, most: int = 300) -> str:
+    """What went wrong, for a report: the first line of ``words``, and no more than ``most`` characters of it. A
+    round that failed names its cause in its first line and may carry a server's traceback after it; the whole
+    is in the round's folder."""
+    line = str(words or "").strip().splitlines()[0].strip() if str(words or "").strip() else ""
+    return line if len(line) <= most else line[: most - 1].rstrip() + "…"
+
+
 def _git(tree: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", "-C", str(tree), *args], capture_output=True, text=True, check=False)
 
@@ -738,6 +746,7 @@ __all__ = [
     "accuracy_reading",
     "accuracy_result",
     "as_installed",
+    "brief",
     "delta",
     "env_delta",
     "layers",

@@ -216,6 +216,23 @@ def test_a_round_that_did_not_score_leaves_no_verdict_and_the_next_check_runs_it
     assert api.accuracy(session_dir, limit=50).status == "passed" and len(seen) == 5
 
 
+def test_a_round_whose_server_died_is_one_line_in_the_report(session_dir):
+    """A round that failed may carry a server's traceback after its cause: the report keeps the first line."""
+    died = "failed: the round ended 'failed' (exit 1): server_died: EngineCore encountered a fatal error.\n^^^^\n  File x.py"
+
+    def read(session, *, launch, limit, environ):
+        if launch == "start":
+            return Reading(exit_code=1, run_dir=session / "readings" / launch, of={"tree": "t"}, figures={"status": died})
+        figures = {"status": "ok", "accuracy": 0.94, "metric": "exact_match,strict-match", "definition_digest": DIGEST}
+        return Reading(exit_code=0, run_dir=session / "readings" / launch, of={"tree": "t"}, figures=figures)
+
+    got = accuracy.accuracy(session_dir, read=read)
+    assert (got.exit_code, got.status) == (1, "not_scored") and got.document["optimized"]["accuracy"] == 0.94
+    assert got.document["baseline"]["status"] == died.splitlines()[0]
+    assert got.document["reason"] == f"the baseline round: {died.splitlines()[0]}"
+    assert reading.brief("x" * 400) == "x" * 299 + "…" and reading.brief(None) == "" and reading.brief("  a\nb") == "a"
+
+
 def test_scores_of_evals_that_were_not_defined_alike_do_not_compare(session_dir):
     def read(session, *, launch, limit, environ):
         digest = DIGEST if launch == "start" else "sha256:" + "b" * 64
