@@ -54,6 +54,9 @@ Hyperloom 2.0 is in development. This page says what holds today.
 - **The concurrency sweep runs when it is asked for,** with `--enable-conc-sweep` or `--conc-sweep-concs`.
   Hyperloom 1.x swept after every campaign.
 - **An AgentX campaign's accuracy is scored after the campaign,** not at each change.
+- **`--target-roofline` is one throughput for the whole campaign.** A session works out the roofline's ceiling
+  once, at its start, and the target is that share of it. Hyperloom 1.x compared the share at each roofline
+  snapshot.
 - **A campaign shares its records only when the environment names where to** (`HYPERLOOM_GLOBAL_KB_URL`).
 - **It serves `vllm` and `sglang`.** Another framework is refused.
 

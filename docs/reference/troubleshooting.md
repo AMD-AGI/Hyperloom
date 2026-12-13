@@ -72,8 +72,12 @@ A refusal is one line and exit code 2, and nothing has been made: no session, no
   after the deadline, so the last part of the time may go unused. Nothing is wrong.
 - **The report shows no gain.** The campaign kept no change: the launch is the one it started from, and
   `current_setting.sh` is that launch.
-- **The report says the accuracy was not measured.** The engine measures the starting launch's accuracy when
-  enough time is left before the deadline. A campaign too short for it leaves it out and says so in its log.
+- **The report says the accuracy was not measured.** The engine measures the starting launch's accuracy only
+  when half an hour is left before the deadline once the baseline is done. A campaign too short for it leaves it
+  out and says so in its log, and it then keeps no change: a change's own accuracy has nothing to be held to.
+  Give a campaign 40 minutes or more. An AgentX campaign is another case: its accuracy is scored once, after
+  the campaign.
 - **The command exits with code 75.** The campaign was handed over to the next job of a scheduler, not ended:
-  resume it with `--resume-from`. See `HYPERLOOM_JOB_MINUTES` in
-  [Environment variables](environment-variables.md).
+  resume it with `--resume-from`. The same holds when what follows a finished campaign is handed over, the
+  accuracy check or the concurrency sweep, and the same `--resume-from` carries it on. See
+  `HYPERLOOM_JOB_MINUTES` in [Environment variables](environment-variables.md).
