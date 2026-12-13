@@ -563,3 +563,11 @@ def test_a_sweep_that_is_handed_over_is_carried_on_by_the_next_job_without_the_e
     assert len(swept.calls) == 2 and not (session_dir / "engine" / "seen-2.json").exists()  # the engine was not started again
     assert "the campaign finished in an earlier job: carrying its concurrency sweep on" in capfd.readouterr().out
     assert json.loads((session_dir / "manifest.json").read_text())["conc_sweep"]["state"] == "ended"
+
+
+def test_the_stand_in_engine_can_keep_a_launch(tmp_path, served, environ, monkeypatch):
+    """For the tests of what reads a kept launch: a reading, a sweep, the reports."""
+    monkeypatch.setenv("STAND_IN_KEPT", "--kept-flag 1")
+    assert optimize.main(_argv(served)) == 0
+    kept = json.loads((_session(tmp_path) / "engine" / "workspace_config.json").read_text())["workspace_config"]
+    assert kept["server_flags"].endswith("--max-num-seqs 256 --kept-flag 1")
