@@ -262,6 +262,9 @@ def run_checks(argv: list[str] | None = None, environ: Mapping[str, str] | None 
     args = parser.parse_args(argv)
     # What a campaign would run with: the environment, over what setup found on this host.
     environ, _ = hostenv.under(os.environ if environ is None else environ)
+    unused = hostfile.not_private(session.workspace_root(environ))
+    if unused:  # a note: the host is judged as a campaign would run, without what the file would have lent
+        _say("host_file_not_used", unused)
     # Every check runs, so one run of the command says all that is not ready.
     results = [
         _model(pathlib.Path(args.model_path)),

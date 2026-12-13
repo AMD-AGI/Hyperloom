@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom import host_setup
-from hyperloom.frontdoor import bench, check, engine, setup
+from hyperloom.frontdoor import bench, check, engine, hostenv, setup
 from hyperloom.host_setup import hostfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -86,6 +86,89 @@ def test_the_installer_reads_a_file_this_module_wrote(tmp_path):
     )
     done = subprocess.run(["bash", "-c", script, "bash", str(host_setup.INSTALLER)], capture_output=True, text=True, check=False)
     assert done.stdout.splitlines() == ["/opt/a venv", "isolated"], done.stderr
+
+
+# -- a host file another account can write -----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def lending(tmp_path):
+    """A workspace whose host file names an environment's Python and a checkout, as an install leaves it."""
+    workspace = tmp_path / "workspace"
+    python = tmp_path / "venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text("")
+    python.chmod(0o755)
+    hostfile.write(hostfile.path(workspace), {
+        "FRAMEWORK": "vllm", "HYPERLOOM_FRAMEWORK_ENV": "isolated", "VLLM_PYTHON": str(python),
+        "FRAMEWORK_REPO_PATH": "/a/checkout", "ROCM_PATH": "/opt/rocm",
+    })  # fmt: skip
+    return workspace, python
+
+
+def test_the_host_file_and_its_directory_are_made_this_account_s_alone_and_then_lend(lending, tmp_path):
+    workspace, python = lending
+    directory, file = hostfile.place(workspace), hostfile.path(workspace)
+    assert stat.S_IMODE(directory.stat().st_mode) == 0o700 and stat.S_IMODE(file.stat().st_mode) == 0o600
+    assert hostfile.not_private(workspace) == "" and hostfile.not_private(tmp_path / "no workspace") == ""
+    environ = {"USER_DATA_PATH": str(workspace)}
+    assert hostfile.serving_python(workspace) == str(python) and hostenv.unused(environ) == ""
+    assert hostenv.under(environ)[1] == {"FRAMEWORK": "vllm", "ROCM_PATH": "/opt/rocm"}
+    assert hostenv.framework_path(environ, "vllm") == "/a/checkout"
+    assert hostenv.other_python(environ, "vllm") == str(python)
+    # The workspace above them may be anyone's to write: a container often needs that.
+    workspace.chmod(0o777)
+    (workspace / "runtime").chmod(0o777)
+    assert hostfile.not_private(workspace) == ""
+
+
+def test_a_host_file_another_account_can_write_lends_nothing_and_the_reason_is_said(lending, monkeypatch, capsys):
+    workspace, _ = lending
+    directory, file = hostfile.place(workspace), hostfile.path(workspace)
+    environ = {"USER_DATA_PATH": str(workspace)}
+
+    def lends_nothing(why: str) -> None:
+        assert hostfile.not_private(workspace) == why
+        assert hostfile.lent(workspace, only=("FRAMEWORK",)) == {} and hostfile.serving_python(workspace) == ""
+        assert hostenv.under(environ) == (environ, {}) and hostenv.framework_path(environ, "vllm") is None
+        assert hostenv.other_python(environ, "vllm") == ""  # no refusal on the word of a file that is not trusted
+        assert hostenv.unused(environ) == f"what setup found on this host is not used: {why}"
+
+    file.chmod(0o664)
+    lends_nothing(f"{file} can be written by its group or others (mode 664)")
+    assert setup.run(["--print-env", "--user-data-path", str(workspace)], {}) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        f"# a run takes nothing from the host file: {file} can be written by its group or others (mode 664)"
+    ]
+    file.chmod(0o600)
+    directory.chmod(0o777)
+    lends_nothing(f"{directory} can be written by its group or others (mode 777)")
+    directory.chmod(0o700)
+    # Another account's: this account is stood in for by one with another number.
+    owner = file.stat().st_uid
+    monkeypatch.setattr(os, "getuid", lambda: owner + 1)
+    lends_nothing(f"{directory} belongs to uid {owner}, not to this account (uid {owner + 1})")
+    # Root takes the account that owns the directory as its own: a container's root on a user's workspace.
+    monkeypatch.setattr(os, "getuid", lambda: 0)
+    assert hostfile.not_private(workspace) == "" and hostfile.lent(workspace, only=("FRAMEWORK",)) == {"FRAMEWORK": "vllm"}
+    monkeypatch.undo()
+    # A link is not followed, whatever it points at.
+    real = file.with_name("real")
+    file.rename(real)
+    file.symlink_to(real)
+    lends_nothing(f"{file} is a symbolic link")
+
+
+def test_setup_makes_a_host_file_the_script_wrote_this_account_s_alone(host):
+    """The carried script writes the file with the account's mask, which on many hosts lets its group write."""
+    directory, file = hostfile.place(host.workspace), hostfile.path(host.workspace)
+    directory.mkdir(parents=True)
+    directory.chmod(0o777)
+    file.write_text("FRAMEWORK=vllm\n")
+    file.chmod(0o666)
+    assert setup.run(["--apply-hotfix"], host.environ) == 0
+    assert stat.S_IMODE(directory.stat().st_mode) == 0o700 and stat.S_IMODE(file.stat().st_mode) == 0o600
+    assert hostfile.not_private(host.workspace) == ""
 
 
 # -- the migration -----------------------------------------------------------------------------------------------------

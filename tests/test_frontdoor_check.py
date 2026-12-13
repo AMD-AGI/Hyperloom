@@ -221,6 +221,13 @@ def test_check_judges_what_a_campaign_would_run_with_and_names_the_python_an_ins
     out = capsys.readouterr().out.splitlines()
     assert "framework_missing=vllm" in out
     assert f"framework_python={python} (setup installed the framework there: run Hyperloom with it)" in out
+    # A host file another account can write lends nothing, and check says so: it judges as a campaign would run.
+    file = hostfile.path(tmp_path / "workspace")
+    file.chmod(0o666)
+    assert check.run_checks([str(model)], environ) == 0  # vllm is not asked for by name any more, and sglang imports
+    out = capsys.readouterr().out.splitlines()
+    assert f"host_file_not_used={file} can be written by its group or others (mode 666)" in out
+    assert "framework_ok=sglang" in out and not any(line.startswith("framework_python=") for line in out)
 
 
 def test_the_command_leaves_through_exit_with_the_checks_status(ready, monkeypatch):

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -105,11 +106,75 @@ def read(file: Path, only: tuple[str, ...] | None = None) -> dict[str, str]:
     return settings
 
 
+def _why_not_private(entry: Path, kind: str, also: int | None) -> str:
+    """Why ``entry``, which should be a ``kind`` ("directory" or "regular file"), is not this account's alone; ""
+    when it is. ``also`` is one more account it may belong to."""
+    try:
+        status = os.lstat(entry)
+    except OSError:
+        return "cannot be inspected"
+    if stat.S_ISLNK(status.st_mode):
+        return "is a symbolic link"
+    if not (stat.S_ISDIR if kind == "directory" else stat.S_ISREG)(status.st_mode):
+        return f"is not a {kind}"
+    uid = os.getuid()
+    if status.st_uid != uid and status.st_uid != also:
+        return f"belongs to uid {status.st_uid}, not to this account (uid {uid})"
+    if status.st_mode & 0o022:
+        return f"can be written by its group or others (mode {stat.S_IMODE(status.st_mode):o})"
+    return ""
+
+
+def not_private(workspace: Path) -> str:
+    """Why the host file of ``workspace`` lends nothing: "" when this account alone can write it, or when there is
+    no file.
+
+    The file names the source tree a campaign commits in and the Python setup hands over to, so one another account
+    can write is not followed. Hyperloom 1.x's rule for a file it read settings from is held here, for the file and
+    for the directory setup made for it (not for the workspace above them, which is often writable by everyone so
+    that a container can write it): each is no link, this account's, and not writable by its group or by others.
+    Root accepts the account that owns the directory as its own: a container's root on a user's workspace."""
+    if not hasattr(os, "getuid"):
+        return ""
+    directory, file = place(workspace), path(workspace)
+    if not os.path.lexists(file):
+        return ""
+    also = None
+    if os.getuid() == 0:
+        try:
+            also = os.lstat(directory).st_uid
+        except OSError:
+            also = None
+    for entry, kind in ((directory, "directory"), (file, "regular file")):
+        why = _why_not_private(entry, kind, also)
+        if why:
+            return f"{entry} {why}"
+    return ""
+
+
+def lent(workspace: Path, only: tuple[str, ...]) -> dict[str, str]:
+    """What the host file of ``workspace`` lends of ``only``: its settings when the file is this account's alone
+    (``not_private``), nothing otherwise."""
+    return {} if not_private(workspace) else read(path(workspace), only=only)
+
+
+def keep_private(workspace: Path) -> None:
+    """Make the directory setup keeps the host file in, and the file, this account's alone, whatever the account's
+    mask or the script that wrote the file gave them. An entry that is not this account's is left as it is, and
+    ``not_private`` says so."""
+    for entry, mode in ((place(workspace), 0o700), (path(workspace), 0o600)):
+        try:
+            if os.path.exists(entry) and not os.path.islink(entry):
+                os.chmod(entry, mode)
+        except OSError:
+            pass
+
+
 def serving_python(workspace: Path) -> str:
     """The Python the host file says serves the model when it is not the one setup was run with: the isolated
     environment's, after a vLLM install into one. "" when the file names none that can be run, which means the
-    Python that ran setup."""
-    found = read(path(workspace), only=("FRAMEWORK", "HYPERLOOM_FRAMEWORK_ENV", "VLLM_PYTHON"))
+    Python that ran setup; and "" for a file that lends nothing (``not_private``)."""
+    found = lent(workspace, only=("FRAMEWORK", "HYPERLOOM_FRAMEWORK_ENV", "VLLM_PYTHON"))
     python = found.get("VLLM_PYTHON", "")
     if found.get("FRAMEWORK") != "vllm" or found.get("HYPERLOOM_FRAMEWORK_ENV") != "isolated":
         return ""
@@ -144,6 +209,11 @@ def forget(file: Path, names: Sequence[str]) -> None:
 
 def _replace(file: Path, held: Mapping[str, str]) -> None:
     file.parent.mkdir(parents=True, exist_ok=True)
+    if file.parent.name == DIR:  # the directory setup keeps the host file in is this account's alone
+        try:
+            os.chmod(file.parent, 0o700)
+        except OSError:
+            pass
     handle, scratch = tempfile.mkstemp(dir=file.parent, prefix=".host-", suffix=".tmp")
     with os.fdopen(handle, "w", encoding="utf-8") as out:
         out.writelines(f"{name}={value}\n" for name, value in held.items())
@@ -195,8 +265,11 @@ __all__ = [
     "credentials_in",
     "forget",
     "is_credential",
+    "keep_private",
+    "lent",
     "load_line",
     "names",
+    "not_private",
     "path",
     "place",
     "read",

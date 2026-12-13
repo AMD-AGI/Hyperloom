@@ -328,6 +328,7 @@ def _installer(setup: Setup, workspace: Path, *argv: str) -> int:
         return 1
     if setup.acts:
         hostfile.place(workspace).mkdir(parents=True, exist_ok=True)
+        hostfile.keep_private(workspace)
     mode = ["--check-only"] if setup.check_only else ["--dry-run"] if setup.dry_run else []
     return setup.run(["bash", str(host_setup.INSTALLER), *mode, *argv], env=installer_env(setup, workspace), always=True)
 
@@ -357,6 +358,8 @@ def installer_words(args: argparse.Namespace, install: str) -> list[str]:
 def _host_file(setup: Setup, workspace: Path) -> bool:
     """Say what the installer left in the host file. ``False``, and not ready, when the file names a credential: the
     switch keeps the installer from writing one, and a file that holds one all the same is said."""
+    if setup.acts:  # the script writes the file with the account's mask: it is made this account's alone
+        hostfile.keep_private(workspace)
     kept = hostfile.credentials_in(hostfile.path(workspace))
     if kept:
         setup.missing(f"{hostfile.path(workspace)} names a credential ({', '.join(kept)}): remove it from that file")
@@ -364,6 +367,9 @@ def _host_file(setup: Setup, workspace: Path) -> bool:
     found = hostfile.read(hostfile.path(workspace))
     if found:
         setup.say(f"the host file: {hostfile.path(workspace)} ({', '.join(sorted(found))})")
+    why = hostfile.not_private(workspace)
+    if why:
+        setup.say(f"the host file lends a run nothing, and setup follows no Python it names: {why}")
     return True
 
 
@@ -529,6 +535,10 @@ def print_env(workspace: Path) -> int:
     found = hostfile.read(file, only=hostenv.RUN_SETTINGS)
     if not file.is_file():
         print(f"# no host file at {file}: setup has kept nothing for this workspace")
+        return READY
+    why = hostfile.not_private(workspace)
+    if why:
+        print(f"# a run takes nothing from the host file: {why}")
         return READY
     print(f"# from {file}: what setup found on this host; a run takes each unless its environment sets the name")
     for name in hostenv.RUN_SETTINGS:

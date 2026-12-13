@@ -107,6 +107,13 @@ python3 -m hyperloom setup --install-framework vllm --vllm-venv-root /data/vllm-
   `<workspace>/runtime/host-setup/.env`. Only setup writes it, a run takes a few of its settings as defaults
   ("What a run takes from setup", below), and it never holds a credential. In 1.x that memory was the workspace's
   `.env`, beside the credentials.
+- **A host file another account can write lends nothing.** The file names the source tree a campaign commits in
+  and the Python setup hands over to, so it is followed only when this account alone can write it: the file and
+  the directory setup makes for it (`<workspace>/runtime/host-setup/`, mode 0700) are each no link, this
+  account's, and not writable by their group or by others. A container's root takes the account that owns the
+  directory as its own. The workspace above them may be writable by anyone. A file that fails lends a run no
+  setting, no source tree and no Python: the run goes on as one with no host file, `hyperloom check` says
+  `host_file_not_used=<why>`, and `hyperloom setup --print-env` says the same.
 - **Under a Python that lacks the framework,** `hyperloom setup` and `hyperloom check` name the one an install put
   it under (`framework_python=...` in check's answer), when the host file says there is one.
 - **The installer is given no credential.** It runs with `HYPERLOOM_SETUP_HOST_ONLY=1`, which leaves its

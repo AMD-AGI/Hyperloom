@@ -13,6 +13,10 @@ the Python that started it, and is refused when setup installed the framework in
 
 The framework's source tree has a default of the same kind: ``$FRAMEWORK_REPO_PATH``, which Hyperloom 1.x's
 ``--framework-path`` set, else the checkout the host file names for the framework setup built from source.
+
+A host file another account can write lends nothing (``hostfile.not_private``): it names a tree a campaign commits
+in and a Python a run is told to use. A run then goes on as one with no host file, and ``unused`` is the line that
+says why.
 """
 
 from __future__ import annotations
@@ -48,10 +52,21 @@ def file(environ: Mapping[str, str]) -> Path:
 
 def under(environ: Mapping[str, str]) -> tuple[dict[str, str], dict[str, str]]:
     """``environ`` with the host file's settings under it, and the settings that were taken from the file: those
-    ``environ`` does not set. Nothing is taken when the workspace has no host file."""
-    found = hostfile.read(file(environ), only=RUN_SETTINGS)
+    ``environ`` does not set. Nothing is taken when the workspace has no host file, or one that lends nothing."""
+    found = _lent(environ, RUN_SETTINGS)
     taken = {name: value for name, value in found.items() if value and name not in environ}
     return {**taken, **environ}, taken
+
+
+def _lent(environ: Mapping[str, str], only: tuple[str, ...]) -> dict[str, str]:
+    """What the host file of the workspace ``environ`` names lends of ``only``."""
+    return hostfile.lent(session.workspace_root(environ), only)
+
+
+def unused(environ: Mapping[str, str]) -> str:
+    """The line that says why the host file lends this run nothing; "" when it lends, or when there is none."""
+    why = hostfile.not_private(session.workspace_root(environ))
+    return f"what setup found on this host is not used: {why}" if why else ""
 
 
 def said(taken: Mapping[str, str], environ: Mapping[str, str]) -> str:
@@ -66,7 +81,7 @@ def framework_path(environ: Mapping[str, str], framework: str) -> str | None:
     given = environ.get(ENV_FRAMEWORK_PATH, "").strip()
     if given:
         return given
-    found = hostfile.read(file(environ), only=("FRAMEWORK", ENV_FRAMEWORK_PATH))
+    found = _lent(environ, ("FRAMEWORK", ENV_FRAMEWORK_PATH))
     checkout = found.get(ENV_FRAMEWORK_PATH, "").strip()
     return checkout if checkout and found.get("FRAMEWORK", "").strip().lower() == framework else None
 
@@ -74,7 +89,7 @@ def framework_path(environ: Mapping[str, str], framework: str) -> str | None:
 def other_python(environ: Mapping[str, str], framework: str, running: str | None = None) -> str:
     """The Python setup installed ``framework`` into, when it is an environment of its own and not the one this
     process runs under (``running``: its executable); "" when a run here is under the right one."""
-    found = hostfile.read(file(environ), only=("FRAMEWORK",))
+    found = _lent(environ, ("FRAMEWORK",))
     if found.get("FRAMEWORK", "").strip().lower() != framework:
         return ""
     serving = hostfile.serving_python(session.workspace_root(environ))
@@ -90,4 +105,4 @@ def other_python(environ: Mapping[str, str], framework: str, running: str | None
     return "" if same else serving
 
 
-__all__ = ["ENV_FRAMEWORK_PATH", "RUN_SETTINGS", "file", "framework_path", "other_python", "said", "under"]
+__all__ = ["ENV_FRAMEWORK_PATH", "RUN_SETTINGS", "file", "framework_path", "other_python", "said", "under", "unused"]
