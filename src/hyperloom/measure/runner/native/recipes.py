@@ -16,17 +16,18 @@ the operator pinned (:attr:`CommitSource.PINNED_CHECKOUT`), whose commit the bui
 ``test-backend-ops``, which times a change of its kernels one operation at a time before a test.
 
 :data:`RECIPE_FACTORIES` names every recipe's factory as the build runner's child imports it; :func:`native_recipes`
-makes them all.
+makes them all, the llama.cpp one with the operator's own CMake arguments and dependency directory.
 """
 
 from __future__ import annotations
 
 import importlib
 import os
+import shlex
 import shutil
 import subprocess
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from enum import Enum
 from functools import partial
 from pathlib import Path, PurePosixPath
@@ -156,16 +157,25 @@ class NativeRecipe:
     #: Paths below ``package_dir`` the compile must leave as executable files, harvested beside ``outputs``. The image
     #: has none of them to stand in for one left out, so a recipe that names any sets ``against_image`` false and every one is kept.
     executables: tuple[str, ...] = ()
+    #: The operator's arguments of the first step, after the recipe's own (CMake takes the last value given for a
+    #: name) and never placeholder-filled; part of the build's key.
+    configure_args: tuple[str, ...] = ()
+    #: The operator's directories outside the system roots that a sandboxed compile reads; not part of the build's key.
+    reads: tuple[Path, ...] = ()
 
     def layout(self) -> ComponentLayout:
         """The native section: the build directory of the upstream tree, the build definition refused."""
         return ComponentLayout(self.import_name, self.source_dir, refuse=NATIVE_BUILD_REFUSE)
 
     def build_version(self, upstream_ref: str) -> str:
-        """The recipe version a build key carries: a pinned checkout's commit is no image's, so the key names it."""
+        """The recipe version a build key carries: a pinned checkout's commit is no image's, so the key names it, and
+        so it does the operator's configure arguments."""
+        version = self.version
         if self.commit_source is CommitSource.PINNED_CHECKOUT:
-            return f"{self.version}+{upstream_ref}"
-        return self.version
+            version = f"{version}+{upstream_ref}"
+        if self.configure_args:
+            version = f"{version} {shlex.join(self.configure_args)}"
+        return version
 
     def commands(self, python: str, gfx_arch: str, upstream_ref: str) -> list[list[str]]:
         """Each step's command line, its placeholders filled; a step that exits non-zero ends the compile."""
@@ -175,7 +185,9 @@ class NativeRecipe:
             JOBS_PLACEHOLDER: str(self.max_jobs),
             COMMIT_PLACEHOLDER: upstream_ref,
         }
-        return [[_filled(part, values) for part in step] for step in self.steps]
+        commands = [[_filled(part, values) for part in step] for step in self.steps]
+        commands[0].extend(self.configure_args)
+        return commands
 
     def environment(self, gfx_arch: str, scratch: Path) -> dict[str, str]:
         """The compile's whole environment: no variable of the service (none of its credentials) reaches it but
@@ -268,12 +280,14 @@ RECIPE_FACTORIES: Mapping[str, str] = {
 }
 
 
-def native_recipes() -> dict[str, NativeRecipe]:
-    """Every component's recipe, by component, made by its factory in :data:`RECIPE_FACTORIES`."""
+def native_recipes(cmake_args: Sequence[str] = (), reads: Sequence[Path] = ()) -> dict[str, NativeRecipe]:
+    """Every component's recipe, by component, made by its factory in :data:`RECIPE_FACTORIES`; llama.cpp's
+    configures with ``cmake_args`` after its own arguments, and its sandboxed compile reads ``reads``."""
     recipes: dict[str, NativeRecipe] = {}
     for component, factory in RECIPE_FACTORIES.items():
         module, _, name = factory.partition(":")
         recipes[component] = getattr(importlib.import_module(module), name)()
+    recipes[_LLAMACPP] = replace(recipes[_LLAMACPP], configure_args=tuple(cmake_args), reads=tuple(reads))
     return recipes
 
 

@@ -54,6 +54,7 @@ __all__ = [
     "PrivatePaths",
     "credential_paths",
     "interpreter_search_path",
+    "is_credential_location",
     "toolchain_paths",
 ]
 
@@ -720,6 +721,13 @@ def _credential_roots(environ: Mapping[str, str]) -> tuple[Path, ...]:
     found.extend(config / login for config in configs for login in CONFIG_LOGINS)
     found.append(_passwd_home() or _ROOT)
     return tuple(dict.fromkeys(_real(path) for path in found if path != _ROOT))
+
+
+def is_credential_location(path: Path, environ: Mapping[str, str]) -> bool:
+    """Whether ``path`` resolves to a credential location of the child's (``environ``) or of this process
+    (:func:`_credential_roots`: a home, a tool's login): bound whole it shows every login in it, since a mask is only
+    ever below a bound path."""
+    return _real(path) in _credential_roots(environ)
 
 
 def _program_dirs(argv0: str, environ: Mapping[str, str], agent: tuple[Path, ...]) -> Iterator[Path]:
