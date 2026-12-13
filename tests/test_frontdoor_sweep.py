@@ -17,7 +17,7 @@ import time
 import pytest
 
 from frontdoor_run import argv as _argv
-from hyperloom.frontdoor import api, bench, reading, sweep
+from hyperloom.frontdoor import api, bench, optimize, reading, sweep
 from hyperloom.frontdoor.reading import Reading
 
 
@@ -319,12 +319,75 @@ def test_a_kept_source_change_with_no_checkpoint_to_lay_in_is_not_swept(session_
     assert got.status == "skipped" and got.document["skip_reason"] == "kept_tree_not_here" and rounds[0] == []
 
 
-def test_an_agentx_session_is_skipped_until_a_reading_takes_one(session_dir, rounds):
-    manifest = json.loads((session_dir / "manifest.json").read_text())
-    manifest["campaign"]["workload"] = "agentx"
-    (session_dir / "manifest.json").write_text(json.dumps(manifest))
+def _agentx_session(tmp_path, served, monkeypatch):
+    """The session of an AgentX campaign that kept one server flag, with the suite's tools staged."""
+    pytest.importorskip("yaml", reason="a benchmark config is YAML")
+    cache = tmp_path / "workspace" / "runtime" / "tool-cache"
+    cache.mkdir(parents=True)
+    (cache / "staging_manifest.json").write_text("{}")
+    monkeypatch.delenv(bench.ENV_BENCH)
+    given = tmp_path / "benchmark.yaml"
+    given.write_text(json.dumps({"benchmark": {  # JSON is YAML
+        "framework": "vllm", "model": "org/my-model", "precision": "fp8", "docker_image": "registry/serving:1",
+        "agentx": {"enabled": True, "mode": "canonical"},
+        "envs": {"TP": 2, "CONC": 8, "MODEL_PATH": "/models/my-model"},
+    }}))  # fmt: skip
+    session_dir = tmp_path / "workspace" / "one"
+    argv = ["--benchmark-config", str(given), "--framework-path", str(served), "--max-hours", "12", "--session-dir", str(session_dir)]
+    assert optimize.main(argv) == 0
+    start = json.loads((session_dir / "engine_config.json").read_text())
+    kept = {"server_flags": f"{start.get('server_flags') or ''} --kept-flag 1".strip(), "server_env": start.get("server_env") or {}}
+    (session_dir / "engine" / "workspace_config.json").write_text(json.dumps({"workspace_config": kept}))
+    return session_dir
+
+
+@pytest.fixture
+def replays(monkeypatch):
+    """Stands in for a replay of the suite: the kept launch answers a quarter faster."""
+    seen = []
+
+    def run_round(config, run_dir, log, environ):
+        document = json.loads(config.read_text())
+        kept = bool(document["server"]["candidate"]["args"]["add"])
+        seen.append((document["agentx"]["concurrency"], "optimized" if kept else "baseline", document["lifecycle"]["mode"]))
+        run_dir.mkdir()
+        better = 1.25 if kept else 1.0
+        report = {"run_status": "completed", "agentx": {
+            "counts": {"successful": 90, "dropped_total": 2, "warmup_dropped": 2, "context_overflow": 0},
+            "throughput": {"total_tokens_per_second": 50000.0, "output_tokens_per_second": 800.0, "duration_seconds": 3600.0},
+            "latency_seconds": {"tpot_p50": 0.02, "tpot_p90": 0.04}, "e2e_norm_intvty": {"p50": 40.0 * better, "p90": 20.0 * better}}}
+        (run_dir / "report.json").write_text(json.dumps(report))
+        return 0
+
+    monkeypatch.setattr(bench, "run_round", run_round)
+    return seen
+
+
+def test_an_agentx_session_is_swept_by_replays_each_on_a_server_of_its_own(tmp_path, served, environ, suite, replays, monkeypatch):
+    session_dir = _agentx_session(tmp_path, served, monkeypatch)
     got = api.sweep(session_dir, concs=[4])
-    assert got.status == "skipped" and got.document["skip_reason"] == "agentx_reading_missing" and rounds[0] == []
+    assert got.status == "succeeded" and got.exit_code == 0
+    # a concurrency's two arms one after the other, and no server is held from one replay to the next
+    assert replays == [(8, "baseline", "own"), (8, "optimized", "own"), (4, "baseline", "own"), (4, "optimized", "own")]
+    document = got.document
+    assert document["benchmark_mode"] == "agentx" and document["isl"] is None and document["osl"] is None
+    # compared on the figure the campaign is graded on
+    assert document["summary"]["metric"] == "e2e_norm_intvty_p50" and document["summary"]["successful_pairs"] == 2
+    assert [(row["baseline_value"], row["optimized_value"], row["speedup"]) for row in document["comparison"]] == [(40.0, 50.0, 1.25)] * 2
+    point = document["baseline"]["points"][0]
+    assert point["output_throughput"] == 800.0 and point["total_token_throughput"] == 50000.0
+    assert point["e2e_norm_intvty_p90"] == 20.0 and point["tpot_p90_ms"] == 40.0 and point["duration_seconds"] == 3600.0
+
+
+def test_a_replay_that_has_less_than_its_window_before_the_hand_off_time_is_not_started(
+    tmp_path, served, environ, suite, replays, monkeypatch
+):
+    session_dir = _agentx_session(tmp_path, served, monkeypatch)
+    monkeypatch.setenv("HYPERLOOM_JOB_UNTIL", str(int(time.time() + 3000)))  # the window is an hour
+    got = api.sweep(session_dir, concs=[4])
+    assert got.exit_code == 75 and got.status == "cancelled" and replays == []
+    monkeypatch.delenv("HYPERLOOM_JOB_UNTIL")
+    assert api.sweep(session_dir, concs=[4]).status == "succeeded" and len(replays) == 4
 
 
 def test_the_reading_a_sweep_makes_can_be_another_s(session_dir):

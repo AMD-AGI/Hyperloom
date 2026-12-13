@@ -12,12 +12,15 @@ the tree it kept. Each point is a reading (``reading.py``): one round of the ben
 - **An arm's points share a server** (``reading.series``): the baseline arm first, then the optimized one, each
   booted once. With ``held=False`` every point boots a server of its own, and a concurrency's two arms are read
   one after the other, so a sweep that stops leaves pairs.
+- **An AgentX session** is swept by replays: each point replays the campaign's corpus for the campaign's own
+  window, on a server of its own, a concurrency's two arms one after the other. Every point sends the same
+  requests, so none is read on a server another point fed. The comparison is on the figure the campaign is
+  graded on, the p50 of normalized interactivity; a fixed workload's is on the output throughput.
 - **A sweep that has nothing to compare is skipped,** with a reason: the campaign kept no change
-  (``no_optimization``), there is no concurrency to sweep (``no_sweep_points``), the session is an AgentX one,
-  which a sweep does not take yet (``agentx_reading_missing``), or the campaign kept a source change and its tree is
-  not here (``kept_tree_not_here``). In another container than the campaign's the served tree is as installed,
-  and the sweep has the campaign's tree laid in first (``jobs.lay_in``); the kept tree is not here when that is
-  refused, and the summary's ``skip_detail`` says why.
+  (``no_optimization``), there is no concurrency to sweep (``no_sweep_points``), or the campaign kept a source
+  change and its tree is not here (``kept_tree_not_here``). In another container than the campaign's the served
+  tree is as installed, and the sweep has the campaign's tree laid in first (``jobs.lay_in``); the kept tree is
+  not here when that is refused, and the summary's ``skip_detail`` says why.
 - **A campaign that still runs is not swept:** the sweep is refused until it has ended or handed over.
 - **What it leaves** in ``<session>/reports/``, written again after every point: ``conc_sweep_summary.json`` (a
   header, each arm's points, a comparison a concurrency, a summary) and ``conc_sweep_raw.csv`` (a row a point).
@@ -29,7 +32,8 @@ the tree it kept. Each point is a reading (``reading.py``): one round of the ben
 - **One sweep a session at a time:** a second one is refused while the first holds the session's sweep lock.
 - **A stop.** SIGINT or SIGTERM cancels the sweep between two points; what was measured stays. With a hand-off time
   in the environment (``jobs.py``), a point that would not end before it is not started, and the sweep ends as
-  handed over: the same call in the next job carries it on.
+  handed over: the same call in the next job carries it on. A point is taken to last as long as the longest so
+  far, and a replay never less than its window.
 """
 
 from __future__ import annotations
@@ -51,7 +55,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from hyperloom.frontdoor import Refused, engine, jobs, session
+from hyperloom.frontdoor import Refused, agentx, engine, jobs, session
 from hyperloom.frontdoor import launch as launches
 from hyperloom.frontdoor import reading as readings
 
@@ -191,16 +195,17 @@ def _row(arm: str, conc: int, got: readings.Reading) -> dict[str, Any]:
     }
 
 
-def _comparison(document: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """A row for each concurrency either arm has a point at: the two values and the optimized over the baseline."""
+def _comparison(document: Mapping[str, Any], metric: str = METRIC) -> list[dict[str, Any]]:
+    """A row for each concurrency either arm has a point at: the two values of ``metric`` and the optimized over
+    the baseline."""
     by = {arm: {p["conc"]: p for p in document[arm]["points"]} for arm in ARMS}
     out = []
     for conc in document["concs"]:
         base, best = by[BASELINE].get(conc), by[OPTIMIZED].get(conc)
         if base is None and best is None:
             continue
-        b = base.get(METRIC) if base and base["status"] == SUCCEEDED else None
-        o = best.get(METRIC) if best and best["status"] == SUCCEEDED else None
+        b = base.get(metric) if base and base["status"] == SUCCEEDED else None
+        o = best.get(metric) if best and best["status"] == SUCCEEDED else None
         speedup = o / b if b and o else None
         out.append({
             "conc": conc, "baseline_value": b, "optimized_value": o,
@@ -211,12 +216,12 @@ def _comparison(document: Mapping[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
-def _summary(comparison: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def _summary(comparison: Sequence[Mapping[str, Any]], metric: str = METRIC) -> dict[str, Any]:
     pairs = [row for row in comparison if row["speedup"] is not None]
     failed = [row for row in comparison if row["speedup"] is None and row["baseline_status"] and row["optimized_status"]]
     best = max(pairs, key=lambda row: row["speedup"], default=None)
     return {
-        "metric": METRIC,
+        "metric": metric,
         "guard_axis": "",
         "successful_pairs": len(pairs),
         "failed_pairs": len(failed),
@@ -233,17 +238,18 @@ def _header(session_dir: Path, held: Mapping[str, Any]) -> dict[str, Any]:
     source = base.get("source") if isinstance(base.get("source"), dict) else {}
     topology = base.get("topology") if isinstance(base.get("topology"), dict) else {}
     tp = int(campaign.get("tp") or 1)
+    of_agentx = campaign.get("workload") == agentx.AGENTX
     return {
         "schema_version": SCHEMA,
         "producer": "hyperloom-frontdoor",
         "session_id": manifest.get("session_id") or session_dir.name,
-        "benchmark_mode": "synthetic",
+        "benchmark_mode": "agentx" if of_agentx else "synthetic",
         "framework": campaign.get("framework"),
         "precision": (manifest.get("recorded") or {}).get("precision"),
         "gpu_type": campaign.get("gpu_type") or manifest.get("gpu_type"),
         "gpu_count": tp,
-        "isl": campaign.get("isl"),
-        "osl": campaign.get("osl"),
+        "isl": None if of_agentx else campaign.get("isl"),  # a replay has no sequence shape
+        "osl": None if of_agentx else campaign.get("osl"),
         "tp": tp,
         "ep": topology.get("ep") or 1,
         "base_image": None,
@@ -331,9 +337,7 @@ def sweep(
     read = read or readings.reading
     reports = session_dir / REPORTS
     try:
-        manifest = _json(session_dir / session.MANIFEST)
-        workload = (manifest.get("campaign") or {}).get("workload")
-        records = None if workload == "agentx" else readings.records(session_dir)
+        records = readings.records(session_dir)
         until = _hand_off(environ, time.time())
     except Refused as refused:
         return Sweep(exit_code=REFUSED, refused=tuple(refused.lines))
@@ -344,7 +348,7 @@ def sweep(
         except BlockingIOError:
             return Sweep(exit_code=HELD, refused=(f"another sweep holds {session_dir} (the lock is {reports / LOCK})",))
         try:
-            return _swept(session_dir, records, manifest, list(concs), until, environ, read, held)
+            return _swept(session_dir, records, list(concs), until, environ, read, held)
         except Refused as refused:
             return Sweep(exit_code=REFUSED, refused=tuple(refused.lines))
 
@@ -373,8 +377,7 @@ def _skipped(
 
 def _swept(
     session_dir: Path,
-    held: Mapping[str, Any] | None,
-    manifest: Mapping[str, Any],
+    held: Mapping[str, Any],
     given: Sequence[int],
     until: float | None,
     environ: Mapping[str, str],
@@ -382,10 +385,13 @@ def _swept(
     one_server: bool = False,
 ) -> Sweep:
     reports = session_dir / REPORTS
-    if held is None:  # an AgentX session: a reading takes one, a sweep does not yet
-        header = {"schema_version": SCHEMA, "producer": "hyperloom-frontdoor",
-                  "session_id": manifest.get("session_id") or session_dir.name, "benchmark_mode": "agentx"}  # fmt: skip
-        return _skipped(session_dir, header, "agentx_reading_missing", None)
+    campaign = held["campaign"]
+    of_agentx = campaign.get("workload") == agentx.AGENTX
+    metric = agentx.GRADED_ON if of_agentx else METRIC
+    # Every point of a replay sends the same requests, so none is read on a server another point fed.
+    one_server = one_server and not of_agentx
+    # What a point lasts at the least, before one has been measured: a replay runs for the campaign's window.
+    least = float(campaign.get("duration_sec") or agentx.DEFAULT_DURATION_SEC) if of_agentx else 0.0
     header = _header(session_dir, held)
     served = Path(str(held["manifest"].get("workspace_root") or ""))
     if not served.is_dir():
@@ -447,7 +453,8 @@ def _swept(
     handed_over = False
     try:
         _say(f"{len(pending)} point(s) to measure at {concs} (from {source}), {sum(len(v) for v in carried.values())} carried")
-        document["comparison"], document["summary"] = _comparison(document), _summary(_comparison(document))
+        document["comparison"] = _comparison(document, metric)
+        document["summary"] = _summary(document["comparison"], metric)
         _write(reports, document)
         index = 0
         for arm, group in groups:
@@ -457,7 +464,7 @@ def _swept(
                 for conc in group:
                     if cancel:
                         break
-                    if until is not None and time.time() + longest > until:
+                    if until is not None and time.time() + max(longest, least) > until:
                         handed_over = True
                         break
                     started = time.time()
@@ -469,10 +476,10 @@ def _swept(
                     index += 1
                     points = [p for p in document[arm]["points"] if p["conc"] != conc] + [_row(arm, conc, got)]
                     document[arm]["points"] = sorted(points, key=lambda p: concs.index(p["conc"]))
-                    document["comparison"] = _comparison(document)
-                    document["summary"] = _summary(document["comparison"])
+                    document["comparison"] = _comparison(document, metric)
+                    document["summary"] = _summary(document["comparison"], metric)
                     document["elapsed_sec"] = round(time.time() - began, 1)
-                    document["estimated_sec"] = round(longest * (len(pending) - index))
+                    document["estimated_sec"] = round(max(longest, least) * (len(pending) - index))
                     _write(reports, document)
                     _say(f"{arm} at C{conc}: {'measured' if got.measured else 'not measured'} ({index} of {len(pending)})")
             finally:

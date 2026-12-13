@@ -495,9 +495,12 @@ python -m hyperloom.frontdoor.sweep <session> --conc-sweep-concs 4,16,32
 - **What it leaves** in `<session>/reports/`, written again after every point: `conc_sweep_summary.json` and
   `conc_sweep_raw.csv`, with Hyperloom 1.x's keys (schema 2.1). A point's `output_throughput` is the whole
   server's.
-- **Skipped, with a reason,** when the campaign kept no change, when there is no concurrency to sweep, for an
-  AgentX session (a sweep does not take one yet), and when the campaign kept a source change and its tree is
-  not here. In another container of the same image the sweep has the campaign's tree laid in first, as a
+- **An AgentX session** is swept by replays: each point replays the campaign's corpus for the campaign's own
+  window, on a server of its own, a concurrency's two arms one after the other, and the comparison is on the
+  figure the campaign is graded on (the p50 of normalized interactivity). A point is as long as the window
+  and more, so a ladder of seven concurrencies is fourteen such replays.
+- **Skipped, with a reason,** when the campaign kept no change, when there is no concurrency to sweep, and
+  when the campaign kept a source change and its tree is not here. In another container of the same image the sweep has the campaign's tree laid in first, as a
   resume there does; the kept tree is not here when that is refused, and `skip_detail` says why.
 - **Refused** while the session's campaign still runs.
 - **A sweep that was cut is carried on:** the same call measures only the points that are missing, as long as
