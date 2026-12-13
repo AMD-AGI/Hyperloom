@@ -460,6 +460,66 @@ def test_a_point_is_launched_as_the_base_s_source_launches_its_concurrency(sessi
     assert configs[2]["candidate"] == configs[3]["candidate"] and configs[3]["user"] == at_32["user"]
 
 
+def test_a_campaign_that_asks_for_it_is_swept_at_its_end_and_a_later_job_carries_the_sweep_on(
+    tmp_path, served, environ, rounds, monkeypatch
+):
+    """``hyperloom optimize`` with the sweep's flag, and the real sweep under it: the campaign, its sweep cut at the
+    job's hand-off time, and the next job's resume, which sweeps what is missing and starts no engine."""
+    seen, _ = rounds
+    cache = tmp_path / "workspace" / "runtime" / "tool-cache"
+    cache.mkdir(parents=True)
+    (cache / "staging_manifest.json").write_text("{}")
+    session_dir = tmp_path / "workspace" / "swept"
+    run_engine = optimize.engine.run
+
+    def run(command, env, log):  # the stand-in engine keeps nothing: what this campaign kept is written at its end
+        code = run_engine(command, env, log)
+        (session_dir / "engine" / "workspace_config.json").write_text(json.dumps({"workspace_config": {
+            "server_flags": "--base-flag 1 --max-num-seqs 128 --kv-cache-dtype fp8",
+            "server_env": {"BASE": "1", "A": "2", "NEW": "x", "ISL": "1024", "OSL": "1024", "NUM_GPUS": "1"},
+        }}))  # fmt: skip
+        return code
+
+    monkeypatch.setattr(optimize.engine, "run", run)
+    now, ahead = time.time, [0.0]
+    monkeypatch.setattr(time, "time", lambda: now() + ahead[0])
+    one_round = bench.run_round
+
+    def run_round(config, run_dir, log, environ_):
+        code = one_round(config, run_dir, log, environ_)
+        if len(seen) == 3:
+            ahead[0] = 7200.0  # the job's hand-off time has come
+        return code
+
+    monkeypatch.setattr(bench, "run_round", run_round)
+    monkeypatch.setenv("HYPERLOOM_JOB_UNTIL", str(int(now() + 3600)))
+    argv = _argv(served, "--conc", "8", "--extra-env", "A=1", "--session-dir", str(session_dir), "--conc-sweep-concs", "4")
+    assert optimize.main(argv) == 75  # the campaign finished, and its sweep is handed over
+    assert seen == [(8, "baseline"), (4, "baseline"), (8, "optimized")]
+    manifest = json.loads((session_dir / "manifest.json").read_text())
+    assert manifest["conc_sweep"] == {"asked": True, "concs": [4], "state": "handed over"}
+    final = json.loads((session_dir / "reports" / "final.json").read_text())
+    assert final["conc_sweep_summary"]["status"] == "cancelled" and final["conc_sweep_summary"]["summary"]["successful_pairs"] == 1
+
+    ahead[0] = 0.0
+    monkeypatch.delenv("HYPERLOOM_JOB_UNTIL")
+    assert optimize.main(["--resume-from", str(session_dir)]) == 0
+    assert len(list((session_dir / "engine").glob("seen-*.json"))) == 1  # the engine was not started again
+    assert seen[3:] == [(4, "optimized")]  # only the point that was missing
+    assert json.loads((session_dir / "manifest.json").read_text())["conc_sweep"]["state"] == "ended"
+    final = json.loads((session_dir / "reports" / "final.json").read_text())
+    assert final["conc_sweep_summary"] == {
+        "report_path": "reports/conc_sweep_summary.json", "status": "succeeded",
+        "summary": _summary(session_dir)["summary"],
+    }  # fmt: skip
+    assert final["conc_sweep_summary"]["summary"]["successful_pairs"] == 2
+    assert final["conc_sweep_curve_png"] == "reports/conc_sweep_curve.png"
+    report = (session_dir / "reports" / "final.md").read_text()
+    assert "## Across concurrencies" in report
+    breakdown = json.loads((session_dir / "session_breakdown.json").read_text())
+    assert breakdown["conc_sweep_summary"]["status"] == "succeeded" and breakdown["conc_sweep_summary"]["concs"] == [8, 4]
+
+
 def test_the_reading_a_sweep_makes_can_be_another_s(session_dir):
     """For a caller that reads its points another way: the sweep asks for the start launch and the kept launch."""
     asked = []
