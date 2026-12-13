@@ -21,6 +21,7 @@ These pages are being written. Until a part has its page here, the part describe
 
 | Part | Where it is described today |
 | --- | --- |
+| Installing Hyperloom and making a host ready | [Install Hyperloom 2.0](install/install.md) |
 | The `hyperloom` command: `optimize`, `setup`, `check`, a session's commands | [`hyperloom/frontdoor/README.md`](https://github.com/AMD-AGI/Hyperloom/blob/hyperloom-2.0/hyperloom/frontdoor/README.md) |
 | Campaigns arranged into a workflow | [`hyperloom/workflow/README.md`](https://github.com/AMD-AGI/Hyperloom/blob/hyperloom-2.0/hyperloom/workflow/README.md) |
 | The environment variables Hyperloom reads | [Environment variables](reference/environment-variables.md) |

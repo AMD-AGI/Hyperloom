@@ -22,7 +22,7 @@ import pytest
 
 import hyperloom
 from hyperloom import cli
-from hyperloom.frontdoor import flags, not_carried
+from hyperloom.frontdoor import flags, not_carried, setup
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
@@ -118,6 +118,22 @@ def test_a_command_in_a_page_s_code_block_is_one_the_front_door_has(page):
     assert named <= {*cli._COMMANDS, "session"}, sorted(named - {*cli._COMMANDS, "session"})
     under_session = set(re.findall(r"hyperloom session ([a-z][a-z-]*)", blocks))
     assert under_session <= set(cli._SESSION_COMMANDS), sorted(under_session - set(cli._SESSION_COMMANDS))
+
+
+def test_every_flag_a_page_gives_setup_is_one_setup_takes():
+    """A page's code block is copied as it is: a flag setup's own parser lacks would end the command at once."""
+    options = {word for action in setup._parser()._actions for word in action.option_strings}
+    lost = {}
+    for page in PAGES:
+        for block in _code_blocks(page.read_text(encoding="utf-8")):
+            for line in block.splitlines():
+                command = line.split("#", 1)[0]
+                if "hyperloom setup" in command:
+                    given = set(re.findall(r"(?<![\w-])(--[a-z][a-z-]*)", command.split("hyperloom setup", 1)[1]))
+                    if given - options:
+                        lost[_name(page)] = sorted(given - options)
+    assert lost == {}
+    assert {"--check-only", "--install-framework"} <= options, "the reader of setup's parser finds its flags"
 
 
 # -- the environment variables' page, against the code ----------------------------------------------------------------

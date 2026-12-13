@@ -6,6 +6,11 @@ defaults:
 root: index
 
 subtrees:
+- caption: Install
+  entries:
+  - file: install/install.md
+    title: Install Hyperloom 2.0
+
 - caption: Components
   entries:
   - file: components/kernelforge/reference/cli.md
