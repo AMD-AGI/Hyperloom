@@ -674,6 +674,27 @@ python -m hyperloom.frontdoor.accuracy <session> [--limit 400]
 - **Over several jobs:** a check that a job's hand-off time cuts makes the command exit 75, and the next job's
   `--resume-from` carries it on, and the sweep after it, without starting the engine again.
 
+## The roofline's ceiling
+
+A new session works out a ceiling on its output throughput, once, at its start, and keeps it in its manifest
+(`roofline`). It is Hyperloom 1.x's ceiling, carried (`hyperloom/roofline/`): each operator of a decode step takes
+at least its FLOPs over the card's peak rate and at least its bytes over the card's memory bandwidth, and the
+step takes their sum. It is a bound from a model of the operators, not a measurement, and it costs no GPU time.
+
+- **Its inputs:** the model's `config.json` and the size of its weights; the session's own point (the launch's
+  tensor-parallel size, the concurrency, the sequence lengths); the precision the launch names
+  (`--quantization`, `--dtype`), else the checkpoint's; and what the card reports of itself (compute units,
+  clock, memory bandwidth).
+- **The record** has the names 1.x's roofline snapshot gives the same figures: `theoretical_peak_tok_per_sec`
+  (the ceiling, for the whole server), its memory and compute sides, `roofline_bound_kind`,
+  `roofline_provenance` (what it was computed from) and `perfmodel_breakdown` (each operator's share).
+- **No ceiling** is a record too, with its reason (`available: false`, `why`), and refuses nothing: a card whose
+  memory bandwidth cannot be read (only `amd-smi` reports it) or whose kind has no peak rate in the table, a
+  model whose files are not on this machine, an AgentX workload, which names no sequence lengths, and
+  `--no-enable-roofline`.
+- **Not yet:** the reports do not show it, and `--target-roofline` is refused. 1.x's shares of the GPU's time
+  and its kernel table need a trace, which 2.0 does not take.
+
 ## For a launcher
 
 A launcher is a script that starts `hyperloom optimize` detached, reads which process it started and which session

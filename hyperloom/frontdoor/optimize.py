@@ -46,10 +46,30 @@ from hyperloom.frontdoor import (
     sweep,
     tree,
 )
+from hyperloom.roofline import ceiling as roofline
 
 
 def _say(text: str) -> None:
     print(f"[hyperloom] {text}", flush=True)
+
+
+ROOFLINE = "roofline"
+
+
+def _ceiling(settings: flags.Settings, campaign: flags.Campaign, base: launch.Launch, seen: card.Card) -> dict:
+    """The record of the session's roofline ceiling (``hyperloom.roofline.ceiling``): the model's files, the launch
+    and the card give it, and no GPU time. A ceiling that cannot be worked out is recorded with the reason, and
+    refuses nothing."""
+    if "--no-enable-roofline" in settings.noted:
+        return {"available": False, "why": "--no-enable-roofline"}
+    try:
+        return roofline.session_ceiling(
+            campaign.model, card=seen.facts, framework=campaign.framework, tp=base.tp, concurrency=campaign.conc,
+            isl=campaign.isl, osl=campaign.osl, server_args=base.flags,
+            precision=str(settings.recorded.get("precision") or ""),
+        )  # fmt: skip
+    except Exception as error:  # noqa: BLE001 - no ceiling is no reason to refuse a campaign
+        return {"available": False, "why": f"{type(error).__name__}: {error}"}
 
 
 def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, str], engine_root: Path) -> tuple[Path, dict]:
@@ -118,9 +138,21 @@ def _new(settings: flags.Settings, argv: Sequence[str], environ: Mapping[str, st
         ),
         tree_commit=tree.head(workspace),
     )
+    # The roofline's ceiling, worked out once, here, where the card can be read: a report written later, or on
+    # another machine, reads it from the manifest.
+    document[ROOFLINE] = _ceiling(settings, campaign, base, seen)
     session.write_manifest(session_dir, document)
     for flag in settings.noted:
         _say(f"{flag}: taken; Hyperloom 2.0 does not run what it turns off")
+    if document[ROOFLINE].get("available"):
+        _say(
+            f"the roofline's ceiling for this model, launch and card: "
+            f"{document[ROOFLINE]['theoretical_peak_tok_per_sec']:,.0f} tok/s for the whole server "
+            f"({document[ROOFLINE]['roofline_bound_kind']}-bound); a bound from a model of the operators, not a "
+            "measurement"
+        )
+    elif settings.verbose:
+        _say(f"no roofline ceiling: {document[ROOFLINE].get('why')}")
     if campaign.workload == agentx.AGENTX:
         minutes = agentx.bench_minutes(campaign.conc, campaign.duration_sec)
         _say(f"AgentX: one measurement may take up to {minutes} minutes; this campaign has {campaign.max_hours:g} hours")

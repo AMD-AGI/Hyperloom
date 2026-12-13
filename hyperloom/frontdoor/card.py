@@ -10,7 +10,8 @@ empty, and the run needs ``--gpu-type`` to name the card it is for.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,9 @@ class Card:
     gfx: str | None = None
     memory_mib: int | None = None
     count: int = 0
+    #: The card as its probe describes it (``hyperloom_common.gpu_card.GpuCard``): its compute units, its clock and
+    #: its memory bandwidth among them, which the roofline's ceiling is worked out from. ``None`` when none was read.
+    facts: Any = field(default=None, compare=False)
 
 
 def read() -> Card:
@@ -33,7 +37,10 @@ def read() -> Card:
         card = gpu_card.one_kind(gpu_card.read_cards())
     except Exception:  # noqa: BLE001 - a machine with no card, or no probe, is not an error here
         return Card(count=count)
-    return Card(label=gpu_card.board_label(card.name), gfx=card.gfx or None, memory_mib=card.memory_mib or None, count=count)
+    return Card(
+        label=gpu_card.board_label(card.name), gfx=card.gfx or None, memory_mib=card.memory_mib or None, count=count,
+        facts=card,
+    )  # fmt: skip
 
 
 __all__ = ["Card", "read"]
