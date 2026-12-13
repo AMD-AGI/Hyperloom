@@ -19,7 +19,8 @@ from frontdoor_run import session_of
 @pytest.fixture
 def host(tmp_path, environ, monkeypatch):
     """A workspace whose host file says what a setup found, and an environment that sets none of it."""
-    for name in hostenv.RUN_SETTINGS:
+    # Every name the host file may hold, so that a shell that exports one (PYTHON, say) does not change a test.
+    for name in (*hostfile.SETTINGS, *hostenv.RUN_SETTINGS, hostenv.ENV_FRAMEWORK_PATH):
         monkeypatch.delenv(name, raising=False)
     file = hostfile.path(tmp_path / "workspace")
     hostfile.write(file, {"FRAMEWORK": "vllm", "ROCM_PATH": "/opt/rocm-x", "VLLM_ROCM_USE_AITER": "1", "PYTHON": "/venv/bin/python"})
