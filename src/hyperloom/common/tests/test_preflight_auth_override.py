@@ -505,6 +505,32 @@ def test_catalog_probe_does_not_retry_the_other_side_when_a_gateway_is_flaky(mon
     assert probed == ["https://llm.amd.example/Anthropic"]
 
 
+def test_catalog_probe_retries_the_other_side_only_when_a_route_is_missing(monkeypatch):
+    """A dual-protocol gateway lists its models on the OpenAI side only, so that side's catalog decides."""
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.deepseek.com/anthropic")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://api.deepseek.com/v1")
+    monkeypatch.setenv("_".join(("ANTHROPIC", "API", "KEY")), "sk-ds")
+    monkeypatch.setenv("_".join(("OPENAI", "API", "KEY")), "sk-ds")
+
+    probed: list[str] = []
+
+    def _probe(*, base_url, api_key):
+        probed.append(base_url)
+        if base_url.endswith("/anthropic"):
+            return model_catalog._CATALOG_NO_MODELS_ENDPOINT
+        return {"deepseek-v4-pro", "deepseek-v4-flash"}
+
+    monkeypatch.setattr(model_catalog, "_probe_llm_catalog", _probe)
+
+    model_catalog.require_model_in_catalog("deepseek-v4-pro")
+    assert probed == ["https://api.deepseek.com/anthropic", "https://api.deepseek.com/v1"]
+
+    probed.clear()
+    with pytest.raises(PreflightRefused, match="does not list"):
+        model_catalog.require_model_in_catalog("deepseek-v3")
+    assert probed == ["https://api.deepseek.com/anthropic", "https://api.deepseek.com/v1"]
+
+
 class _FakeResp:
     def __init__(self, status_code: int, payload: Any):
         self.status_code = status_code
