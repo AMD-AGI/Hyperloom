@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from hyperloom.common.perf_metric import GRADED_INTVTY, GRADED_OUTPUT, intvty_grading_enabled
+from hyperloom.common.perf_metric import GRADED_INTVTY, GRADED_OUTPUT
 
 
 def test_render_conc_sweep_curve_no_data_returns_none(tmp_path: Path):
@@ -102,26 +102,11 @@ class TestTheChartFollowsTheGradedAxis:
         assert plot._graded_metric_of({"summary": {"metric": ""}}) == "output_throughput"
         assert plot._graded_metric_of({"summary": {"metric": "total_token_throughput"}}) == "total_token_throughput"
 
-    @pytest.mark.parametrize(
-        ("mode", "env"),
-        [
-            ("agentx", {}),
-            ("synthetic", {}),
-            ("agentx", {"HYPERLOOM_PERF_METRIC": "output_throughput"}),
-            ("synthetic", {"HYPERLOOM_PERF_METRIC": "intvty_v1"}),
-            ("", {"HYPERLOOM_AGENTX": "1"}),
-        ],
-    )
-    def test_the_chart_plots_the_field_the_summary_graded(self, monkeypatch, mode: str, env: dict[str, str]):
-        """Binds both sides: whichever way the session resolved its axis, the curve reads the same point field the summary took its speedups on."""
+    @pytest.mark.parametrize(("mode", "metric"), [("agentx", GRADED_INTVTY), ("synthetic", GRADED_OUTPUT)])
+    def test_the_chart_plots_the_field_the_summary_graded(self, mode: str, metric: str):
+        """Binds both sides: whichever axis the session graded on, the curve reads the same point field the summary took its speedups on."""
         from hyperloom.scheduling.conc_sweep import plot
 
-        monkeypatch.delenv("HYPERLOOM_PERF_METRIC", raising=False)
-        monkeypatch.delenv("HYPERLOOM_BENCHMARK_CONFIG", raising=False)
-        for key, value in env.items():
-            monkeypatch.setenv(key, value)
-
-        metric = GRADED_INTVTY if intvty_grading_enabled(benchmark_mode=mode) else GRADED_OUTPUT
         payload = self._payload(mode, metric)
         chart_metric = plot._graded_metric_of(payload)
         axes = plot._axes_for_metric(chart_metric, tp_eff=8.0)

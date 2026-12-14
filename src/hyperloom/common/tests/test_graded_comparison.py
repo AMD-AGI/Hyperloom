@@ -9,13 +9,12 @@ from __future__ import annotations
 import pytest
 
 from hyperloom.common.perf_metric import (
-    DECODE_SPEED_P50,
     GRADED_DURATION,
     GRADED_ERROR_RATE,
     GRADED_INTVTY_P50,
     TPOT_P50_MS,
+    decode_speed_of,
     graded_axes_of,
-    perf_snapshot_from_mapping,
 )
 
 
@@ -36,9 +35,9 @@ _ANCHOR = {
 # --- both sides, one axis ---
 
 
-def test_snapshot_derives_the_decode_speed_from_the_tpot():
-    assert perf_snapshot_from_mapping({**_ANCHOR, TPOT_P50_MS: 20.0})[DECODE_SPEED_P50] == pytest.approx(50.0)
-    assert DECODE_SPEED_P50 not in perf_snapshot_from_mapping({**_ANCHOR, TPOT_P50_MS: 0.0})
+def test_the_decode_speed_is_derived_from_the_tpot():
+    assert decode_speed_of({**_ANCHOR, TPOT_P50_MS: 20.0}) == pytest.approx(50.0)
+    assert decode_speed_of({**_ANCHOR, TPOT_P50_MS: 0.0}) is None
 
 
 # --- the interactivity constraint travels with the objective ---
@@ -76,28 +75,15 @@ _COMPARABILITY = {
 }
 
 
-def test_snapshot_carries_the_comparability_inputs():
-    """P50, duration and error rate travel with the graded axes so an anchor can be read for them."""
-    snap = perf_snapshot_from_mapping({**_ANCHOR, **_COMPARABILITY})
-    assert snap is not None
-    assert snap[GRADED_INTVTY_P50] == 56.55
-    assert snap[GRADED_DURATION] == 924.98
-    assert snap[GRADED_ERROR_RATE] == 0.0
-
-
-def test_snapshot_keeps_a_zero_error_rate():
+def test_graded_axes_keep_a_zero_error_rate():
     """Zero is a measured flawless run, not a missing reading; dropping it would fail the gate on a perfect round."""
-    snap = perf_snapshot_from_mapping({**_ANCHOR, GRADED_ERROR_RATE: 0.0})
-    assert snap is not None
-    assert GRADED_ERROR_RATE in snap
-    assert snap[GRADED_ERROR_RATE] == 0.0
+    axes = graded_axes_of({**_ANCHOR, GRADED_ERROR_RATE: 0.0})
+    assert axes[GRADED_ERROR_RATE] == 0.0
 
 
-def test_snapshot_omits_an_unreported_error_rate():
+def test_graded_axes_omit_an_unreported_error_rate():
     """Absent stays absent: a round that reported no rate must not read as a flawless one."""
-    snap = perf_snapshot_from_mapping({**_ANCHOR, GRADED_ERROR_RATE: None})
-    assert snap is not None
-    assert GRADED_ERROR_RATE not in snap
+    assert GRADED_ERROR_RATE not in graded_axes_of({**_ANCHOR, GRADED_ERROR_RATE: None})
 
 
 def test_graded_axes_stamp_the_comparability_inputs_onto_a_winner():
@@ -106,12 +92,3 @@ def test_graded_axes_stamp_the_comparability_inputs_onto_a_winner():
     assert axes[GRADED_INTVTY_P50] == 56.55
     assert axes[GRADED_DURATION] == 924.98
     assert axes[GRADED_ERROR_RATE] == 0.0
-
-
-def test_the_mlperf_backend_grades_on_output(monkeypatch):
-    """The harness has no per-request interactivity series, so asking for it would degrade every round."""
-    from hyperloom.common.perf_metric import INTVTY_V1, intvty_grading_enabled
-
-    monkeypatch.setenv("HYPERLOOM_AGENTIC_BACKEND", "mlperf")
-    monkeypatch.setenv("HYPERLOOM_PERF_METRIC", INTVTY_V1)
-    assert intvty_grading_enabled(benchmark_mode="agentx") is False

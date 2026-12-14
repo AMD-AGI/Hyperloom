@@ -5,16 +5,13 @@
 
 from __future__ import annotations
 
-from hyperloom.common.benchmark_config import agentx_enabled, is_agentx_mode
 from hyperloom_common.coerce import optional_positive_float
 
 import argparse
 from math import isfinite
 from typing import Any, Iterable, Mapping
 
-from hyperloom_common.env import env_float, env_str
-
-INTVTY_V1 = "intvty_v1"
+from hyperloom_common.env import env_float
 
 # Graded axis names, which are also the snapshot keys they are read from. InferenceX publishes a 2-D Pareto frontier
 # with interactivity on x and per-chip throughput on y, and no fixed interactivity target, so trading one for the
@@ -32,10 +29,6 @@ TOTAL_TOKEN_THROUGHPUT = "total_token_throughput"
 DECODE_SPEED_P50 = "decode_speed_p50"
 TPOT_P50_MS = "tpot_p50_ms"
 _MS_PER_SECOND = 1000.0
-
-# Every percentile of the interactivity family. A consumer asking "was this graded on interactivity" must read this
-# rather than one axis name, or it silently answers no the next time the graded percentile moves.
-INTVTY_OBJECTIVES = (GRADED_INTVTY, GRADED_INTVTY_P50)
 
 # The y axis InferenceX plots the frontier on. Reported, not graded: tensor parallelism is fixed for a session, so
 # dividing both sides of a ratio by it leaves the guard's verdict unchanged.
@@ -103,25 +96,6 @@ AGENTX_CHECKPOINT_SEC = 1800.0
 AGENTX_CHECKPOINT_MAX_DROP_PCT = 2.0
 
 
-def intvty_grading_enabled(*, benchmark_mode: str = "") -> bool:
-    """True when interactivity grading applies; ``benchmark_mode`` is a parameter to keep this module a leaf."""
-    # Passing the mode matters: the env var describes only the shell that happens to be running, so a re-baseline or
-    # integrate round in a subprocess would otherwise grade an agentic measurement on the synthetic axis.
-    # The MLPerf harness publishes no per-request OSL/E2EL series, so its sessions grade on output throughput;
-    # asking for interactivity there would only degrade every round. Adding that series upstream in
-    # mlcommons/endpoints is future work, if MLPerf mandates grading on interactivity.
-    from hyperloom.common.agentx_workload import is_mlperf_backend
-
-    if is_mlperf_backend():
-        return False
-    raw = env_str("HYPERLOOM_PERF_METRIC").strip().lower()
-    if raw:
-        return raw == INTVTY_V1
-    if agentx_enabled():
-        return True
-    return is_agentx_mode(benchmark_mode)
-
-
 def parse_intvty_noise_pct() -> float:
     """Noise band in percent from ``HYPERLOOM_PERF_NOISE_PCT``."""
     return env_float("HYPERLOOM_PERF_NOISE_PCT", _DEFAULT_INTVTY_NOISE_PCT)
@@ -145,53 +119,6 @@ def decode_speed_of(source: Mapping[str, Any]) -> float | None:
     """Each user's decode speed in tokens per second from *source*'s ``tpot_p50_ms``; None without a positive one."""
     tpot_ms = optional_positive_float(source.get(TPOT_P50_MS))
     return None if tpot_ms is None else _MS_PER_SECOND / tpot_ms
-
-
-def perf_snapshot_from_mapping(source: Mapping[str, Any] | None) -> dict[str, float] | None:
-    """The graded axes from a measurement or a ``current_best``; None unless both interactivity percentiles and the
-    total throughput are positive."""
-    # Requiring all of them is what stops a lane half-applying the objective. A total that is absent, null or
-    # non-positive coalesces to input plus output. The decode speed is the exception: it is added only with a positive
-    # TPOT, and the AgentX KEEP gate (``rulegate/agentx.py``) breaks its guard when a side lacks it.
-    if not isinstance(source, Mapping):
-        return None
-    intvty = optional_positive_float(source.get(GRADED_INTVTY))
-    intvty_p50 = optional_positive_float(source.get(GRADED_INTVTY_P50))
-    duration = optional_positive_float(source.get(GRADED_DURATION)) or optional_positive_float(source.get("duration"))
-    error_rate = _non_negative(source.get(GRADED_ERROR_RATE))
-    inp = optional_positive_float(source.get("input_throughput"))
-    out = optional_positive_float(source.get(GRADED_OUTPUT)) or optional_positive_float(source.get("tput"))
-    total = optional_positive_float(source.get(GRADED_TOTAL)) or optional_positive_float(
-        source.get(TOTAL_TOKEN_THROUGHPUT)
-    )
-    if total is None and inp is not None and out is not None:
-        total = inp + out
-    if intvty is None or intvty_p50 is None or total is None:
-        return None
-    snap: dict[str, float] = {
-        GRADED_INTVTY: intvty,
-        GRADED_INTVTY_P50: intvty_p50,
-        GRADED_TOTAL: total,
-    }
-    for key, value in (
-        ("input_throughput", inp),
-        (GRADED_OUTPUT, out),
-        ("tpot_p90_ms", optional_positive_float(source.get("tpot_p90_ms"))),
-        ("ttft_p50_ms", optional_positive_float(source.get("ttft_p50_ms"))),
-        ("ttft_p90_ms", optional_positive_float(source.get("ttft_p90_ms"))),
-        (TPOT_P50_MS, optional_positive_float(source.get(TPOT_P50_MS))),
-        (DECODE_SPEED_P50, decode_speed_of(source)),
-        (GRADED_OUTPUT_PER_GPU, optional_positive_float(source.get(GRADED_OUTPUT_PER_GPU))),
-        (GRADED_INTVTY_P50_CHECKPOINT, optional_positive_float(source.get(GRADED_INTVTY_P50_CHECKPOINT))),
-        (GRADED_DURATION, duration),
-        (GRADED_ERROR_RATE, error_rate),
-        (GRADED_UNSERVED_REQUESTS, _non_negative(source.get(GRADED_UNSERVED_REQUESTS))),
-        (GRADED_REQUESTS_TOTAL, optional_positive_float(source.get(GRADED_REQUESTS_TOTAL))),
-    ):
-        if value is not None:
-            snap[key] = value
-    snap.update({key: source[key] for key in _AGENTX_EVIDENCE if key in source})
-    return snap
 
 
 def axis_of(snapshot: Mapping[str, float] | None, key: str) -> float:
@@ -431,8 +358,6 @@ __all__ = [
     "TOTAL_TOKEN_THROUGHPUT",
     "TPOT_P50_MS",
     "GRADED_UNSERVED_REQUESTS",
-    "INTVTY_OBJECTIVES",
-    "INTVTY_V1",
     "LATENCY_BUDGET_EXCEEDED",
     "LATENCY_UNMEASURED",
     "LATENCY_VETO_REASONS",
@@ -442,10 +367,8 @@ __all__ = [
     "graded_axes_of",
     "holds_within_band",
     "incomparability_reason",
-    "intvty_grading_enabled",
     "constraint_fields",
     "latency_veto_reason",
     "parse_intvty_noise_pct",
-    "perf_snapshot_from_mapping",
     "snapshot_axis",
 ]

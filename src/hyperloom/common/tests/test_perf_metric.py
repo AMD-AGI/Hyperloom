@@ -13,12 +13,10 @@ from hyperloom.common.perf_metric import (
     GRADED_REQUESTS_TOTAL,
     GRADED_TOTAL,
     GRADED_UNSERVED_REQUESTS,
-    INTVTY_V1,
+    graded_axes_of,
     holds_within_band,
     incomparability_reason,
-    intvty_grading_enabled,
     parse_intvty_noise_pct,
-    perf_snapshot_from_mapping,
 )
 
 # Shaped like a measured AgentX round: prefill dominates the token budget (~114k prompt / ~806 output tokens), so
@@ -34,64 +32,24 @@ _BASELINE = {
 
 
 def _measured(**pct: float) -> dict[str, float]:
-    """Baseline with named axes scaled; total re-derived on demand."""
-    out = {k: v for k, v in _BASELINE.items() if k != "total_throughput"}
+    """Baseline with named axes scaled."""
+    out = dict(_BASELINE)
     for axis, delta in pct.items():
         out[axis] = _BASELINE[axis] * (1.0 + delta / 100.0)
     return out
 
 
-def test_snapshot_carries_both_graded_axes():
-    snap = perf_snapshot_from_mapping(_BASELINE)
-    assert snap is not None
-    assert snap["e2e_norm_intvty_p90"] == pytest.approx(_BASELINE["e2e_norm_intvty_p90"])
-    assert snap["total_throughput"] == pytest.approx(_BASELINE["total_throughput"])
-
-
-@pytest.mark.parametrize(
-    "total",
-    [
-        {},
-        {"total_throughput": 0.0},
-        {"total_throughput": -1.0},
-        {"total_throughput": None},
-        {"total_throughput": "n/a"},
-    ],
-    ids=["absent", "zero", "negative", "null", "not_a_number"],
-)
-def test_total_falls_back_to_input_plus_output(total):
-    data = {k: v for k, v in _BASELINE.items() if k != "total_throughput"}
-    snap = perf_snapshot_from_mapping({**data, **total})
-    assert snap is not None
-    assert snap[GRADED_TOTAL] == pytest.approx(_BASELINE["input_throughput"] + _BASELINE["output_throughput"])
-
-
-def test_snapshot_requires_both_graded_axes():
-    # Missing e2e_norm_intvty_p90 -> None
-    assert perf_snapshot_from_mapping({"output_throughput": 1.0, "total_throughput": 100.0}) is None
-    assert perf_snapshot_from_mapping({"e2e_norm_intvty_p90": 22.56}) is None
-    assert perf_snapshot_from_mapping(None) is None
-
-
-def test_degenerate_axis_is_not_a_snapshot():
-    assert perf_snapshot_from_mapping({**_BASELINE, "e2e_norm_intvty_p90": 0.0}) is None
-    # total absent and cannot be derived
-    assert perf_snapshot_from_mapping({"e2e_norm_intvty_p90": 22.56, "output_throughput": 183.44}) is None
-
-
 @pytest.mark.parametrize("delta_pct,holds", [(-6.0, False), (-4.0, True)], ids=["past_band", "within_band"])
 def test_intvty_gate_vetoes_only_past_the_band(delta_pct, holds):
-    candidate = perf_snapshot_from_mapping(_measured(e2e_norm_intvty_p90=delta_pct))
-    anchor = perf_snapshot_from_mapping(_BASELINE)
-    assert candidate and anchor
+    candidate = graded_axes_of(_measured(e2e_norm_intvty_p90=delta_pct))
+    anchor = graded_axes_of(_BASELINE)
     assert holds_within_band(candidate, anchor, GRADED_INTVTY) is holds
 
 
 @pytest.mark.parametrize("scale,holds", [(0.97, True), (0.90, False)], ids=["within_band", "past_band"])
 def test_tput_guard_rejects_only_past_the_band(scale, holds):
-    cand = perf_snapshot_from_mapping({**_BASELINE, "total_throughput": _BASELINE["total_throughput"] * scale})
-    anch = perf_snapshot_from_mapping(_BASELINE)
-    assert cand and anch
+    cand = graded_axes_of({**_BASELINE, "total_throughput": _BASELINE["total_throughput"] * scale})
+    anch = graded_axes_of(_BASELINE)
     assert holds_within_band(cand, anch, GRADED_TOTAL) is holds
 
 
@@ -108,58 +66,9 @@ def test_a_band_with_a_unit_on_it_does_not_grade_against_the_default(monkeypatch
         parse_intvty_noise_pct()
 
 
-def test_a_synthetic_run_still_grades_on_output(monkeypatch):
-    monkeypatch.delenv("HYPERLOOM_PERF_METRIC", raising=False)
-    monkeypatch.delenv("HYPERLOOM_AGENTX", raising=False)
-    assert intvty_grading_enabled() is False
-
-
-def test_an_explicit_metric_overrides_the_agentx_default(monkeypatch):
-    """The escape hatch has to work in both directions."""
-    monkeypatch.setenv("HYPERLOOM_AGENTX", "1")
-    monkeypatch.setenv("HYPERLOOM_PERF_METRIC", "output_throughput")
-    assert intvty_grading_enabled() is False
-
-
-def test_an_explicit_metric_still_opts_a_synthetic_run_in(monkeypatch):
-    monkeypatch.delenv("HYPERLOOM_AGENTX", raising=False)
-    monkeypatch.setenv("HYPERLOOM_PERF_METRIC", INTVTY_V1)
-    assert intvty_grading_enabled() is True
-
-
-@pytest.mark.parametrize("raw", ["0", "false", "no", "off", ""])
-def test_agentx_off_tokens_do_not_enable_grading(monkeypatch, raw):
-    monkeypatch.delenv("HYPERLOOM_PERF_METRIC", raising=False)
-    monkeypatch.setenv("HYPERLOOM_AGENTX", raw)
-    assert intvty_grading_enabled() is False
-
-
-# --- the persisted marker ---
-
-
-def test_the_persisted_benchmark_mode_enables_grading_without_the_env_var(monkeypatch):
-    monkeypatch.delenv("HYPERLOOM_PERF_METRIC", raising=False)
-    monkeypatch.delenv("HYPERLOOM_AGENTX", raising=False)
-    assert intvty_grading_enabled(benchmark_mode="agentx") is True
-    assert intvty_grading_enabled(benchmark_mode="AgentX") is True
-
-
-def test_a_synthetic_benchmark_mode_does_not_enable_grading(monkeypatch):
-    monkeypatch.delenv("HYPERLOOM_PERF_METRIC", raising=False)
-    monkeypatch.delenv("HYPERLOOM_AGENTX", raising=False)
-    for mode in ("", "synthetic", "sweep", None):
-        assert intvty_grading_enabled(benchmark_mode=mode or "") is False
-
-
-def test_an_explicit_metric_still_outranks_the_persisted_marker(monkeypatch):
-    monkeypatch.delenv("HYPERLOOM_AGENTX", raising=False)
-    monkeypatch.setenv("HYPERLOOM_PERF_METRIC", "output_throughput")
-    assert intvty_grading_enabled(benchmark_mode="agentx") is False
-
-
 def test_graded_axes_publish_the_display_figures():
     """SBD reads these through graded_axes_of, so they have to survive the projection."""
-    from hyperloom.common.perf_metric import GRADED_AXIS_KEYS, GRADED_OUTPUT_PER_GPU, graded_axes_of
+    from hyperloom.common.perf_metric import GRADED_AXIS_KEYS, GRADED_OUTPUT_PER_GPU
 
     source = {
         **_BASELINE,
@@ -183,12 +92,7 @@ def test_the_comparability_inputs_are_published_axes():
     ``incomparability_reason`` refuses a pair on these two, so publishing the objective and its guards while
     omitting them leaves a reader unable to tell a REVERT on the objective from one on a drifted window.
     """
-    from hyperloom.common.perf_metric import (
-        GRADED_AXIS_KEYS,
-        GRADED_DURATION,
-        GRADED_ERROR_RATE,
-        graded_axes_of,
-    )
+    from hyperloom.common.perf_metric import GRADED_AXIS_KEYS
 
     axes = graded_axes_of({**_BASELINE, GRADED_DURATION: 3600.0, GRADED_ERROR_RATE: 0.0})
     assert GRADED_DURATION in GRADED_AXIS_KEYS
@@ -225,11 +129,8 @@ def test_a_pair_reporting_no_failures_at_all_is_not_comparable():
     assert incomparability_reason(_COUNTED, _WINDOW) == "comparability_inputs_missing"
 
 
-def test_the_request_counts_survive_both_projections():
-    """The KEEP decision reads the snapshot, and the next anchor is the record ``graded_axes_of`` stamps."""
-    from hyperloom.common.perf_metric import graded_axes_of
-
-    source = {**_BASELINE, **_COUNTED, GRADED_UNSERVED_REQUESTS: 0.0}
-    for projected in (perf_snapshot_from_mapping(source), graded_axes_of(source)):
-        assert projected[GRADED_UNSERVED_REQUESTS] == 0.0
-        assert projected[GRADED_REQUESTS_TOTAL] == 1000.0
+def test_the_request_counts_survive_the_projection():
+    """The next anchor is the record ``graded_axes_of`` stamps."""
+    projected = graded_axes_of({**_BASELINE, **_COUNTED, GRADED_UNSERVED_REQUESTS: 0.0})
+    assert projected[GRADED_UNSERVED_REQUESTS] == 0.0
+    assert projected[GRADED_REQUESTS_TOTAL] == 1000.0

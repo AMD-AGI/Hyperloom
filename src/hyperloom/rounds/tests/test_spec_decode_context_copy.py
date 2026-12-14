@@ -131,7 +131,6 @@ def test_a_copying_draft_switched_through_llama_server_s_environment_is_a_change
 @pytest.fixture(autouse=True)
 def _isolate(monkeypatch):
     monkeypatch.delenv("HYPERLOOM_AGENTX", raising=False)
-    monkeypatch.delenv("HYPERLOOM_PERF_METRIC", raising=False)
     monkeypatch.delenv("HYPERLOOM_PERF_NOISE_PCT", raising=False)
     monkeypatch.setattr(
         "hyperloom.rounds.serving.server_lifecycle.resolve_lifecycle_params",

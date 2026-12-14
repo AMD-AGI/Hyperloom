@@ -13,7 +13,6 @@ import pytest
 from hyperloom.common.perf_metric import (
     GRADED_INTVTY_P50_CHECKPOINT,
     graded_axes_of,
-    perf_snapshot_from_mapping,
 )
 from hyperloom.rounds.grid import grid_runner as gr
 from hyperloom.rounds.workload.agentx_checkpoint import (
@@ -109,7 +108,6 @@ def test_reference_snapshots_carry_the_checkpoint_median():
         "total_token_throughput": 1000.0,
         GRADED_INTVTY_P50_CHECKPOINT: 19.0,
     }
-    assert perf_snapshot_from_mapping(measured)[GRADED_INTVTY_P50_CHECKPOINT] == 19.0
     assert graded_axes_of(measured)[GRADED_INTVTY_P50_CHECKPOINT] == 19.0
 
 
