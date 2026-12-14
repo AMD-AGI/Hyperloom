@@ -134,7 +134,8 @@ class Workload:
     long an attempt of the test may run (:func:`~hyperloom_multibranch.scheduling.local_peers.attempt_timeout_sec`); it
     never shortens either; ``None`` for the defaults of both. ``declared`` is what the operator says the session's cards
     run at, their power settings and compute-partition mode: every test's runner holds its cards to it, and nothing sets
-    any of it. ``power_budget`` is the ceilings on what a test's serving cards may draw: the rule gate commits no
+    any of it but a command given ``--apply-gpu-power-settings``, which sets the power cap and the performance level.
+    ``power_budget`` is the ceilings on what a test's serving cards may draw: the rule gate commits no
     candidate whose test breaks it, and a scriptable workload takes none.
 
     ``gpu_type`` is named, not detected: the toolbox writes it into every measurement spec, built before PRELUDE runs.
