@@ -1,0 +1,206 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""A node's sandbox against launch lines that run on this host: one that starts from an empty environment, as a line
+that crosses to another machine does, and ones that never reach a node."""
+
+import os
+import time
+from pathlib import Path
+
+import pytest
+
+from hyperloom.sandbox import RunSettings, SandboxGone, SandboxUnavailable
+from hyperloom.sandbox.launch_line import TEMPLATE, LaunchLineSandbox
+from hyperloom.sandbox.socket import NODE_NAME_KEY, DirEntry
+
+#: A line that carries nothing of this process's environment across but a PATH.
+LINE = ("env", "-i", f"PATH={os.environ['PATH']}")
+#: A line that says why it reached no node, as a remote shell's client does.
+UNREACHED = ("bash", "-c", "echo 'no route to host' >&2; exit 255", "line")
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _node(launch: tuple[str, ...] = LINE, **kw) -> LaunchLineSandbox:
+    return LaunchLineSandbox("node-b", launch, **kw)
+
+
+def test_a_command_runs_in_the_directory_and_the_environment_it_is_given(tmp_path):
+    settings = RunSettings(envs={"OWN": 'it\'s $HOME\nand "more"'}, cwd=str(tmp_path))
+
+    done = _node().run('pwd; printf "%s" "$OWN" >&2; echo "${HOME:-no home}"; exit 7', settings=settings)
+
+    assert done.exit_code == 7
+    assert done.stdout == f"{tmp_path}\nno home\n"
+    assert done.stderr == 'it\'s $HOME\nand "more"'
+
+
+def test_the_environment_and_the_command_are_never_arguments_of_the_launch_line(tmp_path):
+    """A process list shows arguments to every account; the environment holds credentials."""
+    seen = tmp_path / "arguments"
+    wrapper = tmp_path / "line.sh"
+    wrapper.write_text(f'printf "%s\\n" "$@" > {seen}\nexec "$@"\n')
+
+    done = _node(("bash", str(wrapper))).run("echo $KEY", settings=RunSettings(envs={"KEY": "a-secret"}))
+
+    assert done.stdout == "a-secret\n"
+    assert seen.read_text() == "bash\n-s\n"
+
+
+def test_a_command_reads_nothing_on_its_standard_input():
+    done = _node().run("cat; echo after")
+
+    assert (done.exit_code, done.stdout) == (0, "after\n")
+
+
+def test_a_command_longer_than_one_argument_may_be_runs():
+    long = "x" * 300_000
+
+    done = _node().run(f"word={long}; echo ${{#word}}")
+
+    assert done.stdout == "300000\n"
+
+
+def test_a_command_in_a_directory_the_node_lacks_fails_and_says_so(tmp_path):
+    done = _node().run("echo ran", settings=RunSettings(cwd=str(tmp_path / "absent")))
+
+    assert done.exit_code == 1 and done.stdout == "" and "absent" in done.stderr
+
+
+def test_a_background_command_returns_at_once_and_keeps_running(tmp_path):
+    made = tmp_path / "made"
+    start = time.monotonic()
+
+    done = _node().run(f"sleep 0.5; touch {made}", background=True)
+
+    assert done.exit_code == 0 and time.monotonic() - start < 0.4 and not made.exists()
+    until = time.monotonic() + 10
+    while not made.exists() and time.monotonic() < until:
+        time.sleep(0.05)
+    assert made.exists()
+
+
+def test_a_command_past_its_time_limit_is_unavailable():
+    with pytest.raises(SandboxUnavailable, match="ran past 0.2 s"):
+        _node().run("sleep 5", settings=RunSettings(timeout_sec=0.2))
+
+
+def test_a_line_that_reaches_no_node_is_unavailable_and_says_what_the_line_said():
+    with pytest.raises(SandboxUnavailable, match="exited 255 and said: no route to host"):
+        _node(UNREACHED).run("echo ran")
+
+
+def test_a_line_that_cannot_be_started_is_unavailable(tmp_path):
+    with pytest.raises(SandboxUnavailable, match="did not start"):
+        _node((str(tmp_path / "no-such-client"),)).run("echo ran")
+
+
+def test_output_that_only_looks_like_an_exit_code_is_not_taken_for_one():
+    """A client that fails with a number on its standard error brought no line from the node's shell."""
+    with pytest.raises(SandboxUnavailable):
+        _node(("bash", "-c", "echo 3 >&2; exit 3", "line")).run("echo ran")
+
+
+def test_a_node_no_call_has_reached_for_long_is_gone_for_good():
+    clock = _Clock()
+    node = _node(UNREACHED, gone_after_sec=600.0, clock=clock)
+
+    with pytest.raises(SandboxUnavailable):
+        node.run("true")
+    clock.now = 599.0
+    with pytest.raises(SandboxUnavailable):
+        node.run("true")
+    clock.now = 600.0
+    with pytest.raises(SandboxGone, match="no call reached node-b for 600 s"):
+        node.run("true")
+    node.launch = LINE
+    with pytest.raises(SandboxGone):
+        node.run("true")
+
+
+def test_a_call_that_reaches_the_node_ends_the_count_of_those_that_did_not():
+    clock = _Clock()
+    node = _node(UNREACHED, gone_after_sec=600.0, clock=clock)
+
+    with pytest.raises(SandboxUnavailable):
+        node.run("true")
+    node.launch, clock.now = LINE, 500.0
+    assert node.run("true").exit_code == 0
+    node.launch, clock.now = UNREACHED, 700.0
+    with pytest.raises(SandboxUnavailable):
+        node.run("true")
+
+
+def test_kill_ends_the_handle_and_not_the_node(tmp_path):
+    node = _node()
+    made = tmp_path / "made"
+    node.run(f"sleep 0.3; touch {made}", background=True)
+
+    node.kill()
+    node.kill()
+
+    with pytest.raises(SandboxGone, match="node:node-b ended"):
+        node.run("true")
+    until = time.monotonic() + 10
+    while not made.exists() and time.monotonic() < until:
+        time.sleep(0.05)
+    assert made.exists()
+
+
+def test_a_file_written_is_read_back_whatever_its_bytes(tmp_path):
+    node = _node()
+    path = str(tmp_path / "new" / "dir" / "file.bin")
+    data = bytes(range(256)) * 4096
+
+    node.write_file(path, data)
+
+    assert Path(path).read_bytes() == data and node.read_file(path) == data
+    assert node.copy_out(path, tmp_path / "copy") == len(data) and (tmp_path / "copy").read_bytes() == data
+    node.write_file(path, b"")
+    assert node.read_file(path) == b""
+
+
+def test_a_file_the_node_lacks_is_not_found(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        _node().read_file(str(tmp_path / "absent"))
+    with pytest.raises(FileNotFoundError):
+        _node().list_entries(str(tmp_path / "absent"))
+
+
+def test_entries_are_listed_by_name_without_following_a_link(tmp_path):
+    (tmp_path / "b dir").mkdir()
+    (tmp_path / "a\nfile").write_bytes(b"12345")
+    (tmp_path / "c-link").symlink_to(tmp_path / "b dir")
+
+    assert _node().list_entries(str(tmp_path)) == [
+        DirEntry("a\nfile", "file", 5),
+        DirEntry("b dir", "dir", (tmp_path / "b dir").lstat().st_size),
+        DirEntry("c-link", "link", (tmp_path / "c-link").lstat().st_size),
+    ]
+
+
+def test_the_handle_says_which_node_it_is_and_its_lifetime_is_not_its_own():
+    node = _node()
+
+    info = node.info()
+
+    assert node.sandbox_id == info.sandbox_id == "node:node-b"
+    assert (info.template, dict(info.metadata)) == (TEMPLATE, {NODE_NAME_KEY: "node-b"})
+    node.set_timeout(1)
+    assert node.run("true").exit_code == 0
+
+
+def test_a_name_no_shell_can_export_and_a_node_without_a_line_are_refused():
+    with pytest.raises(ValueError, match="no name a shell can export"):
+        _node().run("true", settings=RunSettings(envs={"NOT A NAME": "1"}))
+    with pytest.raises(ValueError):
+        LaunchLineSandbox("node-b", ())
+    with pytest.raises(ValueError):
+        LaunchLineSandbox("", LINE)

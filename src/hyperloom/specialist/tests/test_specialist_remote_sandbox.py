@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.sandbox import SandboxGone
+from hyperloom.sandbox.launch_line import LaunchLineSandbox
 from hyperloom.common.outside_facts import SGLANG_JIT_CACHE_ENV
 from hyperloom.specialist.agent_sandbox import TIMED_OUT
 from hyperloom.specialist.agent_watch import MARKER, marked_pids
@@ -90,6 +91,34 @@ async def test_a_branch_in_a_nodes_container_is_pinned_to_the_cards_it_was_given
     assert done.returncode == 0
     assert "ROCR_VISIBLE_DEVICES=4,6" in lines and "HIP_VISIBLE_DEVICES=0,1" in lines
     assert f"TMPDIR={remote.tmp}" in lines
+
+
+async def test_a_nodes_container_entered_by_its_launch_line_runs_and_ends_a_branchs_commands(tmp_path):
+    """The sandbox of a branch placed on another node: the same launcher and kill scripts, started by the node's launch
+    line, which carries nothing of this host's environment across."""
+    node = LaunchLineSandbox("node-b", ("env", "-i", f"PATH={os.environ['PATH']}"))
+    remote = RemoteAgentSandbox(
+        node,
+        tmp_path / "sandbox",
+        (),
+        cards=1,
+        node_cards=(3,),
+        forwarded={"ANTHROPIC_API_KEY": "forwarded"},
+        grace_seconds=1.0,
+        poll_seconds=0.05,
+        probe_seconds=0.0,
+    )
+
+    done = await remote.run("echo $ROCR_VISIBLE_DEVICES $ANTHROPIC_API_KEY; exit 3", tmp_path, {}, timeout=20)
+    first = await remote.start("sleep 300", tmp_path, {})
+    second = await remote.start("setsid sleep 300 & wait", tmp_path, {})
+    await first.kill()
+
+    assert (done.returncode, done.output.strip()) == (3, "3 forwarded")
+    assert first.returncode == 128 + signal.SIGTERM and second.returncode is None
+    await remote.stop()
+    await _ended(second)
+    assert marked_pids(str(remote.root)) == []
 
 
 def test_two_branches_in_one_nodes_container_have_a_temporary_directory_each(tmp_path):
