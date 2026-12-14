@@ -39,12 +39,13 @@ from hyperloom.sandbox.socket import (
     DirEntry,
     EntryKind,
     RunSettings,
+    SandboxError,
     SandboxGone,
     SandboxInfo,
     SandboxUnavailable,
 )
 
-__all__ = ["GONE_AFTER_SEC", "TEMPLATE", "LaunchLineSandbox"]
+__all__ = ["GONE_AFTER_SEC", "TEMPLATE", "LaunchLineSandbox", "NodeUnreached"]
 
 #: The template a node's sandbox reports: it was made from none.
 TEMPLATE = "node"
@@ -58,15 +59,23 @@ _KINDS: Mapping[str, EntryKind] = {"f": "file", "d": "dir", "l": "link"}
 _ENCODING = "utf-8"
 
 
+class NodeUnreached(SandboxError):
+    """What ran on a node of the session's own is not known to have ended: the node was not reached, or still runs
+    it. Neither unavailable nor gone, which a platform's sandbox may be taken to have ended on: a node's container
+    ends nothing by itself, so whoever asked may not go on as if it had."""
+
+
 @dataclass
 class LaunchLineSandbox:
     """The container of the node ``node``, entered by ``launch``: the words that run a command in it, to which
-    ``bash -s`` is added. ``gone_after_sec`` is :data:`GONE_AFTER_SEC` unless a test says otherwise."""
+    ``bash -s`` is added. ``gone_after_sec`` is :data:`GONE_AFTER_SEC` unless a test says otherwise. ``on_gone`` is
+    told the node and why, once, when the handle ends because no call reached the node for that long."""
 
     node: str
     launch: tuple[str, ...]
     gone_after_sec: float = GONE_AFTER_SEC
     clock: Callable[[], float] = time.monotonic
+    on_gone: Callable[[str, str], None] | None = None
     sandbox_id: str = field(init=False)
     _failing_since: float | None = field(default=None, init=False, repr=False)
     _ended: str = field(default="", init=False, repr=False)
@@ -195,6 +204,8 @@ class LaunchLineSandbox:
             self._failing_since = now
         if now - self._failing_since >= self.gone_after_sec:
             self._ended = f"no call reached {self.node} for {self.gone_after_sec:g} s ({why})"
+            if self.on_gone is not None:
+                self.on_gone(self.node, self._ended)
             return SandboxGone(f"sandbox {self.sandbox_id} ended: {self._ended}")
         return SandboxUnavailable(f"{self.node} was not reached: {why}")
 

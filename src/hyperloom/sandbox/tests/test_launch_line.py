@@ -204,3 +204,19 @@ def test_a_name_no_shell_can_export_and_a_node_without_a_line_are_refused():
         LaunchLineSandbox("node-b", ())
     with pytest.raises(ValueError):
         LaunchLineSandbox("", LINE)
+
+
+def test_whoever_asked_is_told_once_when_the_node_is_gone():
+    """The session leaves the node out of its account then: no branch is placed on a node nothing reaches."""
+    clock, told = _Clock(), []
+    node = _node(UNREACHED, gone_after_sec=600.0, clock=clock, on_gone=lambda name, why: told.append((name, why)))
+
+    with pytest.raises(SandboxUnavailable):
+        node.run("true")
+    assert told == []
+    clock.now = 600.0
+    for _ in range(2):
+        with pytest.raises(SandboxGone):
+            node.run("true")
+
+    assert len(told) == 1 and told[0][0] == "node-b" and "no call reached node-b for 600 s" in told[0][1]
