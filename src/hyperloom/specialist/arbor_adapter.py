@@ -239,6 +239,9 @@ MAP_FILE = "directions.json"
 #: index. Arbor ships dossiers of its own there, which git tracks.
 DOSSIER_DIR = "docs/dossier"
 DOSSIER_INDEX = "README.md"
+#: Where its agent writes a dossier when it works from its session: under :data:`DOSSIER_DIR` there, or under this.
+#: Which of the two is the agent's own choice, so a dossier is looked for in both.
+SESSION_DOSSIER_DIRS = (DOSSIER_DIR, "dossier")
 #: The keys of Arbor's component block; another is refused.
 BLOCK_KEYS = (
     "host",
@@ -498,12 +501,14 @@ def dossier_notes(checkout: Path, dossier: str | None) -> tuple[str, ...]:
 
 
 def pass_dossier(checkout: Path, session: Path) -> Path | None:
-    """The dossier a dossier pass in ``checkout`` wrote: the newest directory with an index under :data:`DOSSIER_DIR`
-    of the checkout, where git does not track it (the ones it tracks are Arbor's own), or of the pass's ``session``,
-    where Arbor's dossier skill writes it when its agent works from there;
+    """The dossier a run in ``checkout`` wrote, a dossier pass's or a branch's: the newest directory with an index
+    under :data:`DOSSIER_DIR` of the checkout, where git does not track it (the ones it tracks are Arbor's own), or
+    in the run's ``session``, where its agent writes it when it works from there (:data:`SESSION_DOSSIER_DIRS`);
     ``None`` when it wrote none."""
 
-    written = [*_written(checkout / DOSSIER_DIR, _shipped(checkout)), *_written(session / DOSSIER_DIR, frozenset())]
+    written = _written(checkout / DOSSIER_DIR, _shipped(checkout))
+    for directory in SESSION_DOSSIER_DIRS:
+        written.extend(_written(session / directory, frozenset()))
     return max(written, key=lambda path: (path / DOSSIER_INDEX).stat().st_mtime, default=None)
 
 
@@ -1077,6 +1082,7 @@ __all__ = [
     "PLAN_FILE",
     "REVIEW_GATE_KEY",
     "REVIEW_KEY",
+    "SESSION_DOSSIER_DIRS",
     "SETTINGS_ENV",
     "SITE_ENV",
     "SITE_SINCE",

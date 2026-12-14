@@ -48,6 +48,7 @@ from hyperloom.specialist.arbor_adapter import (
     OBJECTIVE_KEY,
     OBJECTIVE_MODULE,
     PLAN_FILE,
+    SESSION_DOSSIER_DIRS,
     TPOT_P50,
     arbor_config,
     arbor_manifest,
@@ -58,6 +59,7 @@ from hyperloom.specialist.arbor_adapter import (
     host_rules,
     is_arbor,
     link_built,
+    pass_dossier,
     refusals,
     split_directions,
 )
@@ -412,6 +414,28 @@ def test_a_dossier_that_is_gone_is_noted_unless_the_checkout_already_has_a_copy(
     assert dossier_notes(checkout, gone) == (said,)
     carry_dossier(checkout, dossier)
     assert dossier_notes(checkout, gone) == (), "the copy an earlier start made is the same dossier"
+
+
+def test_the_dossier_a_run_wrote_is_found_in_its_session_or_its_checkout_and_never_one_arbor_ships(
+    tmp_path: Path,
+) -> None:
+    checkout = _arbor_repo(tmp_path)
+    _write(checkout / DOSSIER_DIR / "shipped", {"README.md": "# Arbor's own\n"})
+    _git(checkout, "add", ".")
+    _git(checkout, "commit", "-q", "-m", "a dossier Arbor ships")
+    session = checkout / SESSION_DIR
+    assert pass_dossier(checkout, session) is None  # the shipped one is not the run's, and the session has none
+
+    # Its agent, working from its session, writes it under one of two directories there; which is its own choice.
+    for number, directory in enumerate(SESSION_DOSSIER_DIRS, 1):
+        index = _write(session / directory / f"qwen3-8b-{number}", {"README.md": "# the run's\n"}) / "README.md"
+        os.utime(index, (index.stat().st_mtime + number, index.stat().st_mtime + number))
+        assert pass_dossier(checkout, session) == index.parent  # the one written last
+    (session / "dossier" / "notes").mkdir()  # a directory with no index is no dossier
+    in_checkout = _write(checkout / DOSSIER_DIR / "qwen3-8b", {"README.md": "# written in the checkout\n"})
+    later = (in_checkout / "README.md").stat().st_mtime + 60
+    os.utime(in_checkout / "README.md", (later, later))
+    assert pass_dossier(checkout, session) == in_checkout
 
 
 async def test_a_branch_whose_dossier_is_gone_starts_without_one_and_says_so(tmp_path: Path) -> None:
