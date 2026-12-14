@@ -128,9 +128,9 @@ the Hyperloom that has the command: `pip install "hyperloom-inference-optimizer<
 
 ## A command 2.0 adds
 
-`hyperloom arbor <arguments...>` passes its arguments to the command line of the engine that runs a campaign, so
+`hyperloom engine <arguments...>` passes its arguments to the command line of the engine that runs a campaign, so
 that `hyperloom` is the one entry point. The arguments, the output and the exit code are the engine's, and
-`hyperloom arbor --help` shows the engine's own help. A session of Hyperloom's holds the engine's: its directory
+`hyperloom engine --help` shows the engine's own help. A session of Hyperloom's holds the engine's: its directory
 is `<session>/engine`, and its config `<session>/engine_config.json`.
 
 ## Skills

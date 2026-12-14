@@ -24,7 +24,7 @@ _COMMANDS: dict[str, tuple[str, str]] = {
     "conc-sweep": ("hyperloom.frontdoor.sweep", "Sweep a finished session's two launches over concurrencies"),
     "quantize": ("hyperloom.quantization.cli", "Quantize a model with AMD Quark, from a request in plain words"),
     # Not a command of 1.x: the engine's own command line, with the engine found and set up as a campaign's is.
-    "arbor": ("hyperloom.frontdoor.passthrough", "Run a command of the engine's own (its check, status, pause, ...)"),
+    "engine": ("hyperloom.frontdoor.passthrough", "Run a command of the engine's own (its check, status, pause, ...)"),
 }
 
 # Carried from 1.x, and not built in this tree yet: command -> one-line help. None is left.

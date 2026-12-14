@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``hyperloom arbor <args...>``: the engine's own command line, through Hyperloom.
+"""``hyperloom engine <args...>``: the engine's own command line, through Hyperloom.
 
 ``hyperloom optimize`` starts the engine and reads what it leaves. The engine has commands of its own beside that
 one: its check of a config, a session's status, a pause, a restore, its review. This command passes its arguments
@@ -28,15 +28,15 @@ from collections.abc import Sequence
 
 from hyperloom.frontdoor import Refused, engine, hostenv
 
-USAGE = """usage: hyperloom arbor <the engine's arguments...>
+USAGE = """usage: hyperloom engine <the engine's arguments...>
 
 Passes its arguments to the engine's own command line, with the engine found and its environment set as
 `hyperloom optimize` does it. The engine's help follows when an engine is found here.
 
 A Hyperloom session holds the engine's: its session directory is <session>/engine, its config
 <session>/engine_config.json. For example:
-  hyperloom arbor status --session <session>/engine
-  hyperloom arbor check --config <session>/engine_config.json"""
+  hyperloom engine status --session <session>/engine
+  hyperloom engine check --config <session>/engine_config.json"""
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -49,7 +49,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         root = engine.root(environ)
     except Refused as refused:
         for line in refused.lines:
-            print(f"hyperloom arbor: {line}", file=sys.stdout if asked_help else sys.stderr)
+            print(f"hyperloom engine: {line}", file=sys.stdout if asked_help else sys.stderr)
         return engine.COMPLETED if asked_help else engine.INVALID
     if asked_help:
         print(flush=True)

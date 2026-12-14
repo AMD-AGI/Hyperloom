@@ -775,17 +775,17 @@ step takes their sum. It is a bound from a model of the operators, not a measure
 
 ## The engine's own commands
 
-`hyperloom arbor <arguments...>` passes its arguments to the engine's own command line, so that Hyperloom is the one
+`hyperloom engine <arguments...>` passes its arguments to the engine's own command line, so that Hyperloom is the one
 entry point (`passthrough.py`). It adds no meaning: the engine is found as `hyperloom optimize` finds it and is
 given the environment a campaign gives it; the arguments, the output and the exit code are the engine's, and
-`hyperloom arbor --help` shows the engine's help under four lines of its own.
+`hyperloom engine --help` shows the engine's help under four lines of its own.
 
 A session of Hyperloom's holds the engine's: its session directory is `<session>/engine`, its config
 `<session>/engine_config.json`.
 
 ```bash
-hyperloom arbor status --session <session>/engine        # where the session is, as one line of JSON
-hyperloom arbor check --config <session>/engine_config.json
+hyperloom engine status --session <session>/engine        # where the session is, as one line of JSON
+hyperloom engine check --config <session>/engine_config.json
 ```
 
 What the engine's commands do is the engine's to say. A command that changes a session (a pause, a restore, a
