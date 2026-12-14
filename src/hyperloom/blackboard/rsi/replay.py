@@ -47,6 +47,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from hyperloom_common.jsonio import extract_last_json_with_key
+from hyperloom_common.timeutil import SECONDS_PER_HOUR
 from hyperloom_common.kb_store import MODEL_TYPE_LABEL
 from hyperloom.blackboard.rsi.archive import SearchTree, TreeBranch
 from hyperloom.blackboard.rsi.history import (
@@ -103,7 +104,6 @@ _SESSION_END = "session_end"
 _OPENS = "opens:"
 #: The key of a judge's round among a judged replay's events.
 _ROUND = "round"
-_SECONDS_PER_HOUR = 3600.0
 _SECONDS_PER_MINUTE = 60.0
 _INTERVAL_PERCENT = 95.0
 
@@ -708,7 +708,7 @@ class ReplayCheck:
 def _reproduced(tree: SearchTree) -> bool:
     steered = _steered(tree)
     best = max((gain for branch in steered for _, gain in _own(branch)), default=0.0)
-    gpu = sum(branch.gpu_seconds for branch in steered if judged_tests(branch)) / _SECONDS_PER_HOUR
+    gpu = sum(branch.gpu_seconds for branch in steered if judged_tests(branch)) / SECONDS_PER_HOUR
     kept = simulate(tree, None, pace_for(tree, (tree,)))
     return math.isclose(kept.best_gain_pct, best) and math.isclose(kept.gpu_hours, gpu, rel_tol=1e-9, abs_tol=1e-9)
 
@@ -768,7 +768,7 @@ def simulate(
     else:
         replay = _JudgedRun(tree, pace, playbook, run, decide=drawn.decide)
     replay.play()
-    return RunOutcome(replay.best, replay.gpu_seconds / _SECONDS_PER_HOUR, replay.stops, replay.opened)
+    return RunOutcome(replay.best, replay.gpu_seconds / SECONDS_PER_HOUR, replay.stops, replay.opened)
 
 
 @dataclass(frozen=True)

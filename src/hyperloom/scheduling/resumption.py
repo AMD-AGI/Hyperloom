@@ -22,11 +22,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from hyperloom_common.jsonio import read_jsonl
+from hyperloom_common.timeutil import SECONDS_PER_HOUR
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.contracts.blackboard import Role, Writer
 from hyperloom.contracts.blackboard.interfaces import NotRecorded
 from hyperloom.contracts.blackboard.records import BaselineRecord
-from hyperloom.scheduling.budget import MB_SECONDS_PER_HOUR, SessionBudget, explore_gpu_seconds
+from hyperloom.scheduling.budget import SessionBudget, explore_gpu_seconds
 from hyperloom.scheduling.close import SessionBusy, ended_before_final
 from hyperloom.scheduling.decisions import downtime_until
 from hyperloom.scheduling.explore import spent_gpu_seconds
@@ -138,7 +139,7 @@ def require_resumable(persisted: PersistedRun) -> None:
         spent = spent_gpu_seconds(asyncio.run(reader.progress()))
         if spent >= explore_gpu:
             raise ResumeRefused(
-                f"the session in {root} spent {spent / MB_SECONDS_PER_HOUR:.2f} GPU hours, all EXPLORE has under --max-gpu-hours"
+                f"the session in {root} spent {spent / SECONDS_PER_HOUR:.2f} GPU hours, all EXPLORE has under --max-gpu-hours"
                 f" {persisted.settings.max_gpu_hours:g}, so it has no EXPLORE to resume"
             )
 
@@ -179,7 +180,7 @@ def resume_deadline(layout: SessionLayout, now: float, extend_hours: float | Non
 
     manifest = read_manifest(layout.manifest)
     downtime = downtime_until(layout.decisions, now)
-    extended = (extend_hours or 0.0) * MB_SECONDS_PER_HOUR
+    extended = (extend_hours or 0.0) * SECONDS_PER_HOUR
     until = manifest.deadline + downtime + extended
     logger.info(
         "the session in %s resumes up to %s: its deadline, %s, moved %s for the time it was down and %s by"
@@ -212,7 +213,7 @@ def _utc(at: float) -> str:
 
 
 def _hours(seconds: float) -> str:
-    return f"{seconds / MB_SECONDS_PER_HOUR:.2f} h"
+    return f"{seconds / SECONDS_PER_HOUR:.2f} h"
 
 
 __all__ = [

@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from hyperloom_common.kb_store import MODEL_TYPE_LABEL
+from hyperloom_common.timeutil import SECONDS_PER_HOUR
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.records import BlackboardSnapshot
 from hyperloom.blackboard.families import Family
@@ -46,7 +47,6 @@ CONTROL_GROUP = "control"
 #: The branches of a session that gave no menu, one that reads no archive: neither the menu's nor its control.
 NO_MENU_GROUP = "no menu"
 _OUTCOMES = "outcomes"
-_SECONDS_PER_HOUR = 3600.0
 
 
 @dataclass(frozen=True)
@@ -77,7 +77,7 @@ class GroupOutcome:
         )
 
     def row(self, name: str) -> tuple[str, ...]:
-        hours = self.gpu_seconds / _SECONDS_PER_HOUR
+        hours = self.gpu_seconds / SECONDS_PER_HOUR
         exploiting = (self.tests - self.exploring_tests, self.commits - self.exploring_commits)
         return (
             name,

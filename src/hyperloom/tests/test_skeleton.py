@@ -37,6 +37,7 @@ import pytest
 
 import hyperloom
 from hyperloom_common.jsonio import read_jsonl
+from hyperloom_common.timeutil import SECONDS_PER_HOUR
 from hyperloom_common.tests.shared_accounts import Accounts, other_accounts
 from hyperloom.common.perf_metric import GRADED_AXIS_KEYS, GRADED_INTVTY_P50, GRADED_OUTPUT
 from hyperloom_common.proctree import running
@@ -116,7 +117,6 @@ from hyperloom.rulegate import regression
 from hyperloom.rulegate.inferencex import BASELINE_TESTS
 from hyperloom.rulegate.regression import FixProof, ReproRun
 from hyperloom.scheduling.budget import (
-    MB_SECONDS_PER_HOUR,
     SessionBudget,
     explore_gpu_seconds,
 )
@@ -926,7 +926,7 @@ async def test_a_session_scores_its_frontier_with_the_defaults_for_its_budget(
 
     outcome = await stage.run()
 
-    defaults = FrontierPolicy.for_budget(GRADED_OUTPUT, SETTINGS.max_hours * MB_SECONDS_PER_HOUR)
+    defaults = FrontierPolicy.for_budget(GRADED_OUTPUT, SETTINGS.max_hours * SECONDS_PER_HOUR)
     assert outcome.exit_code == 0 and built
     assert all(scoring.policy.new_branch_floor_pct == defaults.new_branch_floor_pct for scoring in built)
     assert all(scoring.policy.window_seconds >= defaults.window_seconds for scoring in built)
@@ -1476,8 +1476,8 @@ async def test_spent_gpu_hours_end_explore_as_a_completed_session_that_still_run
     baseline_seconds = sum(record.result.gpu_seconds for record in prelude if record.result is not None)
     [opening] = _judge_prompts(stage)
     spend = _judge_state(opening)["spend"]
-    assert spend["gpu_hours_used"] == round(baseline_seconds / MB_SECONDS_PER_HOUR, 3) > 0
-    assert spend["explore_gpu_hours"] == round(explore_gpu_seconds(TINY_GPU_HOURS) / MB_SECONDS_PER_HOUR, 3)
+    assert spend["gpu_hours_used"] == round(baseline_seconds / SECONDS_PER_HOUR, 3) > 0
+    assert spend["explore_gpu_hours"] == round(explore_gpu_seconds(TINY_GPU_HOURS) / SECONDS_PER_HOUR, 3)
 
 
 async def test_card_time_a_lease_holds_ends_explore_on_the_gpu_hours_and_final_still_runs(tmp_path: Path) -> None:
@@ -1503,14 +1503,14 @@ async def test_card_time_a_lease_holds_ends_explore_on_the_gpu_hours_and_final_s
     assert float(str(final_phase["at"])) < explore_end
     assert outcome.final is not None and outcome.final.chosen is not None
     snapshot = await stage.handle(Role.OBSERVER).snapshot()
-    assert snapshot.gpu_hours < explore_gpu_seconds(LEASED_GPU_HOURS) / MB_SECONDS_PER_HOUR
+    assert snapshot.gpu_hours < explore_gpu_seconds(LEASED_GPU_HOURS) / SECONDS_PER_HOUR
 
     # A steering call made while the lease was open was shown its card time, on b01's row and in the session's spend.
     steering = _judge_state(_judge_prompts(stage)[-1])
     [b01] = [row for row in steering["branches"] if row["branch"] == "b01"]
     spent = sum(row["gpu_seconds"] + row["held_card_seconds"] for row in steering["branches"])
     assert b01["held_card_seconds"] > 0
-    assert steering["spend"]["gpu_hours_used"] == round(spent / MB_SECONDS_PER_HOUR, 3)
+    assert steering["spend"]["gpu_hours_used"] == round(spent / SECONDS_PER_HOUR, 3)
 
 
 async def test_spent_specialist_llm_dollars_end_explore_as_a_completed_session_that_still_runs_final(
@@ -2577,7 +2577,7 @@ async def test_extend_hours_gives_a_session_whose_deadline_passed_before_final_a
     assert unextended < resumed.time.now()
     outcome = await resumed.resume(persisted.ended, extend_hours=1.0)
 
-    extended = deadline + DOWNTIME_SECONDS + MB_SECONDS_PER_HOUR
+    extended = deadline + DOWNTIME_SECONDS + SECONDS_PER_HOUR
     assert outcome.stop_reason is SessionStopReason.TIME_EXHAUSTED
     assert outcome.final is not None and outcome.final.chosen is not None
     assert read_manifest(stage.layout.manifest).deadline == extended
@@ -2585,7 +2585,7 @@ async def test_extend_hours_gives_a_session_whose_deadline_passed_before_final_a
     assert phase["detail"] == {
         "ended": "time_exhausted",
         "downtime_seconds": DOWNTIME_SECONDS,
-        "extended_seconds": MB_SECONDS_PER_HOUR,
+        "extended_seconds": SECONDS_PER_HOUR,
         "deadline": extended,
     }
     explore = [row for row in _decisions(stage) if row["kind"] == "phase" and row["reason"] == "explore"][-1]

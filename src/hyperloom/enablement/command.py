@@ -28,6 +28,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from hyperloom_common.timeutil import SECONDS_PER_HOUR
 from hyperloom.enablement.bringup import resolve_trees
 from hyperloom.common.launch_info import LaunchInfo, emit_launch_info
 from hyperloom.common.path_segment import fs_safe_id
@@ -77,7 +78,6 @@ OUT_PREFIX = "enablement-"
 _WORK_DIR = "work"
 _RECORDS_DIR = "bringup"
 _ROUNDS_DIR = "rounds"
-_SECONDS_PER_HOUR = 3600.0
 
 
 @dataclass(frozen=True)
@@ -245,7 +245,7 @@ async def _until_stopped(driver: Driver, max_hours: float) -> Ending:
     signals.install()
     repair, stop = asyncio.ensure_future(driver.run()), asyncio.ensure_future(signals.wait())
     try:
-        timeout = max_hours * _SECONDS_PER_HOUR or None
+        timeout = max_hours * SECONDS_PER_HOUR or None
         await asyncio.wait({repair, stop}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
     finally:
         stop.cancel()

@@ -57,6 +57,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from hyperloom_common.timeutil import SECONDS_PER_HOUR
 from hyperloom.contracts.lifecycle import SpecialistLifecycle, SpecialistStatus
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, ConflictingWrite
 from hyperloom.contracts.blackboard.vocab import GAVE_UP_AFTER_CRASHES
@@ -68,7 +69,6 @@ from hyperloom.blackboard.rsi.playbook import PlaybookPlay
 from hyperloom.blackboard.rsi.session import judge_history, judge_open_areas
 from hyperloom.blackboard.rsi.stranded import stranded_leads
 from hyperloom.scheduling.agent_map import render_map
-from hyperloom.scheduling.budget import MB_SECONDS_PER_HOUR
 from hyperloom.scheduling.branches import (
     SPECIALIST_START_SECONDS,
     BatchStart,
@@ -464,7 +464,7 @@ class Explorer:
             behind_integration_pct=behind_integration_pct(progress, integration_value, root.values, self._metric),
             stranded_leads=stranded_leads(snapshot, self._metric),
             profile_running=self._events.profiling,
-            gpu_hours_used=spent_gpu_seconds(progress) / MB_SECONDS_PER_HOUR,
+            gpu_hours_used=spent_gpu_seconds(progress) / SECONDS_PER_HOUR,
             explore_gpu_hours=_hours_or_none(window.explore_gpu_seconds),
             specialist_llm_usd=sum(row.llm_usd for row in progress),
             max_llm_usd=None if window.max_llm_usd == math.inf else window.max_llm_usd,
@@ -685,7 +685,7 @@ class Explorer:
 
 
 def _hours_or_none(seconds: float) -> float | None:
-    return None if seconds == math.inf else seconds / MB_SECONDS_PER_HOUR
+    return None if seconds == math.inf else seconds / SECONDS_PER_HOUR
 
 
 def _record_versions(path: Path, versions: Mapping[str, str]) -> None:

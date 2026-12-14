@@ -21,6 +21,7 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from hyperloom_common.timeutil import SECONDS_PER_HOUR
 from hyperloom.session.clock import Clock
 
 MB_DEFAULT_MAX_HOURS = 2.0
@@ -30,8 +31,6 @@ MB_EXPLORE_SHARE = 85
 MB_FINAL_SHARE = 5
 MB_CLOSE_GRACE_CAP_SECONDS = 120.0
 MB_CLOSE_GRACE_FRACTION = 0.02
-
-MB_SECONDS_PER_HOUR = 3600.0
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +61,7 @@ ExploreCap = Callable[[FinalWork], float]
 
 def budget_seconds(max_hours: float) -> float:
     """``--max-hours`` in seconds; 0 means :data:`MB_UNLIMITED_HOURS`."""
-    return (max_hours or MB_UNLIMITED_HOURS) * MB_SECONDS_PER_HOUR
+    return (max_hours or MB_UNLIMITED_HOURS) * SECONDS_PER_HOUR
 
 
 def explore_gpu_seconds(max_gpu_hours: float) -> float:
@@ -72,7 +71,7 @@ def explore_gpu_seconds(max_gpu_hours: float) -> float:
 
     if not max_gpu_hours:
         return math.inf
-    return max_gpu_hours * MB_SECONDS_PER_HOUR * MB_EXPLORE_SHARE / (MB_EXPLORE_SHARE + MB_FINAL_SHARE)
+    return max_gpu_hours * SECONDS_PER_HOUR * MB_EXPLORE_SHARE / (MB_EXPLORE_SHARE + MB_FINAL_SHARE)
 
 
 @dataclass(frozen=True)

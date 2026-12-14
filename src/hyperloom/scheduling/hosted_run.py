@@ -82,6 +82,7 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom_common.io import WriteOptions, atomic_write_json
+from hyperloom_common.timeutil import SECONDS_PER_HOUR
 from hyperloom_common.shared_storage import child_umask, make_shared_dirs, ownership
 from hyperloom.common.isolation.agent_isolation import IsolationRefused, layer_bwrap, require_agent_isolation
 from hyperloom.hosted.campaign import MEASUREMENT_LOCAL, CampaignSpec, parse_campaign
@@ -96,7 +97,6 @@ from hyperloom.contracts.toolbox import WorkloadKind
 from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.scheduling.budget import (
     MB_CLOSE_GRACE_CAP_SECONDS,
-    MB_SECONDS_PER_HOUR,
     FinalWork,
 )
 from hyperloom.scheduling.final import sweep_unfinished
@@ -541,7 +541,7 @@ class GrantDeadline:
                 f"the grant has {max(self.left_sec, 0.0):.0f} s left, no more than a CLOSE grace of"
                 f" {MB_CLOSE_GRACE_CAP_SECONDS:.0f} s and a margin of {GRANT_MARGIN_SECONDS:.0f} s"
             )
-        usable_hours = usable / MB_SECONDS_PER_HOUR
+        usable_hours = usable / SECONDS_PER_HOUR
         return min(spec_hours, usable_hours) if spec_hours else usable_hours
 
 

@@ -1,12 +1,14 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Canonical UTC ISO-8601 timestamp helpers (``hyperloom_common.timeutil``). Stdlib-only."""
+"""Canonical UTC ISO-8601 timestamp helpers and the seconds in an hour (``hyperloom_common.timeutil``). Stdlib-only."""
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Any
+
+SECONDS_PER_HOUR = 3600.0
 
 
 def now_iso(timespec: str = "microseconds", *, z_suffix: bool = False) -> str:
@@ -39,4 +41,4 @@ def iso_z(ts: Any) -> str:
     return dt.isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-__all__ = ["now_iso", "epoch_iso", "iso_z"]
+__all__ = ["SECONDS_PER_HOUR", "now_iso", "epoch_iso", "iso_z"]

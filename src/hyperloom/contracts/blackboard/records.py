@@ -11,6 +11,7 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
+from hyperloom_common.timeutil import SECONDS_PER_HOUR
 from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.contracts.recipe import KernelArtifact, RecipeDelta
 from hyperloom.contracts.llm_prices import TokenCounts
@@ -47,7 +48,6 @@ MAX_OP_SHARES = 50
 #: How many leading characters of a commit id a one-line summary names it by.
 SHORT_COMMIT = 8
 WHOLE_PCT = 100.0
-SECONDS_PER_HOUR = 3600.0
 #: The facts of a node's measurement environment that change what a test there measures.
 ENVIRONMENT_FIELDS = ("image_digest", "gpu_model", "power_cap_w", "partition_mode")
 
