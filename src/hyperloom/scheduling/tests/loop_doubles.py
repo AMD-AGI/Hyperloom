@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 
+from hyperloom.scheduling.branch_jobs import BranchJobs
 from hyperloom.scheduling.branches import BatchStart, BranchFocus
 from hyperloom.scheduling.decisions import DecisionLog
 from hyperloom.scheduling.explore import Explorer, ExploreWindow
@@ -57,6 +58,9 @@ class NotedControl:
     def __init__(self, roster: Roster, noted: list[str]) -> None:
         self._roster = roster
         self._noted = noted
+
+    def record_in(self, jobs: BranchJobs) -> None:
+        jobs.settle(self._roster.entries())
 
     async def push_quota(self) -> None:
         self._noted.append("quota")
@@ -155,9 +159,10 @@ class DoubledLoop:
 
 def doubled_loop(tmp_path: Path) -> DoubledLoop:
     """An explore loop on virtual time from ``NOW``, over a roster of three slots with the integration branch and one
-    specialist's branch, ``b01``. Every peer is a double of this module, so nothing the loop asks takes time the
-    virtual clock cannot see."""
+    specialist's branch, ``b01``, kept in the folder ``tmp_path``, which is made. Every peer is a double of this
+    module, so nothing the loop asks takes time the virtual clock cannot see."""
 
+    tmp_path.mkdir(parents=True, exist_ok=True)
     time = VirtualClock(NOW)
     noted: list[str] = []
     roster = Roster(RosterCaps(3, 2, 8), tmp_path / "MB-roster.json", time.clock)
