@@ -152,7 +152,7 @@ def perf_snapshot_from_mapping(source: Mapping[str, Any] | None) -> dict[str, fl
     total throughput are positive."""
     # Requiring all of them is what stops a lane half-applying the objective. A total that is absent, null or
     # non-positive coalesces to input plus output. The decode speed is the exception: it is added only with a positive
-    # TPOT, and :func:`guard_holds` breaks its guard when one side has it and the other does not.
+    # TPOT, and the AgentX KEEP gate (``rulegate/agentx.py``) breaks its guard when a side lacks it.
     if not isinstance(source, Mapping):
         return None
     intvty = optional_positive_float(source.get(GRADED_INTVTY))
@@ -303,21 +303,6 @@ def holds_within_band(
     return _within_band(axis_of(candidate, key), axis_of(anchor, key), band)
 
 
-def guard_holds(
-    candidate: Mapping[str, float],
-    anchor: Mapping[str, float],
-    key: str,
-    *,
-    noise_pct: float | None = None,
-) -> bool:
-    """Whether a KEEP guard on *key* holds: the candidate is within the noise band below the anchor, and one side
-    reporting the axis while the other does not breaks it, where :func:`holds_within_band` would read the missing side
-    as 0.0 and let it pass. A snapshot always has the interactivity and total axes, so this only bites on the decode
-    speed of a measurement without a positive ``tpot_p50_ms``; with neither side reporting it there is nothing to
-    hold."""
-    return (key in candidate) == (key in anchor) and holds_within_band(candidate, anchor, key, noise_pct=noise_pct)
-
-
 def _ceiling_veto(observed: Any, ceiling: float | None, *, exceeded: str, unmeasured: str) -> str:
     """``exceeded`` over the ceiling, ``unmeasured`` without a usable reading, else ""; "" when no ceiling is set.
 
@@ -455,7 +440,6 @@ __all__ = [
     "axis_of",
     "decode_speed_of",
     "graded_axes_of",
-    "guard_holds",
     "holds_within_band",
     "incomparability_reason",
     "intvty_grading_enabled",
