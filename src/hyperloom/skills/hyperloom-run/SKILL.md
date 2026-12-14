@@ -496,8 +496,10 @@ above it:
 
   `--extend-hours 2` moves the deadline two hours later, on top of the time the session
   was down; leave it out for a session started with `--max-hours 0`, which has no
-  deadline to move and refuses it. It takes no other option but `--extend-hours`, `-v`, `--launch-info-file` and
-  `--degraded-kb`; anything else is a usage error. Without `--extend-hours` it has only
+  deadline to move and refuses it. It takes no other option but `--extend-hours`, `-v`, `--launch-info-file`,
+  `--degraded-kb` and `--apply-gpu-power-settings`; anything else is a usage error. Give
+  `--apply-gpu-power-settings` again when the session ran with it: the command that set the cards put them back as
+  it ended. Without `--extend-hours` it has only
   the time that was left when the session stopped, and a session past its deadline ends
   at once as `time_exhausted`. GPU hours and LLM dollars already spent are not given
   back.

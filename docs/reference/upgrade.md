@@ -2006,7 +2006,8 @@ for, is not checked, and neither is a test that holds every card of its node.
 `--gpu-sclk-max-mhz`, `--compute-partition-mode`, `--node-power-management`,
 `--node-power-limit-w` and `--allow-shared-npm-node`, and a hosted campaign
 spec the `multibranch` fields of those names. Every test is held to what is
-declared and nothing sets a card; see
+declared, and nothing sets a card but `--apply-gpu-power-settings`, which lets
+the command it is given to set the power cap and the performance level; see
 [Declared GPU settings](../how-to/run-multibranch.md#declared-gpu-settings).
 A session that declares nothing measures as before, but for the two refusals
 above. Its command line must spell `--gpu-type` out, or no shorter than
