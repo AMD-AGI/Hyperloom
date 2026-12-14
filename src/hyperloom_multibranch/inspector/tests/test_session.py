@@ -205,22 +205,16 @@ def test_each_measured_round_of_a_test_that_succeeded_is_a_point_on_its_branch(t
     ]
 
 
-def test_each_commit_shows_the_gain_the_gate_graded_in_the_session_s_metric_beside_its_baseline(tmp_path):
-    board = RunSession(_blackboard_only(tmp_path)).board_now()
-
-    gain = GradedGain.of(board, METRIC)
+def test_the_gain_is_graded_in_the_session_s_metric_beside_the_root_s_baseline_in_it(tmp_path):
+    gain = GradedGain.of(RunSession(_blackboard_only(tmp_path)).board_now(), METRIC)
 
     assert (gain.metric, gain.baseline) == (METRIC, 1000.0)
-    assert [(c.commit_id, c.branch, c.gain_pct, c.merged_into) for c in gain.commits] == [("c1", "s1", 4.0, "i1")]
-    [r1] = [test for test in board.tests if test.request_id == "r1"]
-    assert gain.commits[0].at == r1.judged_at
 
 
 def test_the_run_s_gain_is_named_by_its_manifest_s_metric(ran_session):
     snap = _polled(ran_session).snapshot()
 
     assert snap["gain"]["metric"] == snap["run"]["manifest"]["metric"]
-    assert [c["commit_id"] for c in snap["gain"]["commits"]] == [c["commit_id"] for c in snap["summary"]["commits"]]
 
 
 def test_llm_spend_is_the_usage_rows_by_branch_and_source_and_an_unpriced_row_adds_tokens_only(tmp_path):

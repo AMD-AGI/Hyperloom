@@ -6,8 +6,8 @@
 Every path comes from :class:`~hyperloom_multibranch.scheduling.layout.SessionLayout`; the run's facts from
 :func:`~hyperloom_multibranch.scheduling.manifest.read_manifest`; the blackboard from an observer handle on it, which can
 write nothing; the scheduler's decisions and the judge's calls from their JSONL logs, tailed. What the page shows of the
-blackboard is projected onto the small view models here: tests, branches, measured rounds, commits' graded gains and
-LLM spend. Nothing here writes into the session directory.
+blackboard is projected onto the small view models here: tests, branches, measured rounds, the metric and baseline the
+gate grades in, and LLM spend. Nothing here writes into the session directory.
 """
 
 from __future__ import annotations
@@ -295,52 +295,18 @@ class RoundPoint:
 
 
 @dataclass(frozen=True)
-class CommitGain:
-    """A commit and the gain over its parent commit, in percent, the gate graded its test with at ``at``."""
-
-    commit_id: str
-    branch: str
-    parent_commit: str
-    request_id: str
-    gain_pct: float
-    merged_into: str | None
-    at: float
-
-    @classmethod
-    def all_of(cls, committed: Sequence[CommittedCommit], records: Sequence[TestRecord]) -> tuple[CommitGain, ...]:
-        judged = {record.request_id: record.judged_at for record in records}
-        gains = []
-        for commit in committed:
-            at = judged[commit.request_id]
-            assert at is not None  # nosec B101 - a commit is recorded by the judgement of its test
-            gains.append(
-                cls(
-                    commit.commit_id,
-                    commit.branch,
-                    commit.parent_commit,
-                    commit.request_id,
-                    commit.gain_pct,
-                    commit.merged_into,
-                    at,
-                )
-            )
-        return tuple(sorted(gains, key=lambda gain: gain.at))
-
-
-@dataclass(frozen=True)
 class GradedGain:
-    """What the gate grades on: the session's metric, the root's baseline in it (``None`` until PRELUDE measured it)
-    and each commit's graded gain."""
+    """What the gate grades on: the session's metric and the root's baseline in it (``None`` until PRELUDE measured
+    it)."""
 
     metric: str
     baseline: float | None
-    commits: tuple[CommitGain, ...]
 
     @classmethod
     def of(cls, board: BoardView, metric: str) -> GradedGain:
         """The manifest's metric is the key the gate writes the baseline under."""
         baseline = None if board.baseline is None else board.baseline.values[metric]
-        return cls(metric, baseline, board.gains)
+        return cls(metric, baseline)
 
 
 @dataclass(frozen=True)
@@ -387,7 +353,6 @@ class BoardView:
     baseline: BaselineRecord | None
     commits: tuple[CommittedCommit, ...]
     points: tuple[RoundPoint, ...]
-    gains: tuple[CommitGain, ...]
     usage: tuple[UsageTotal, ...]
     llm_usd: float
     gpu_hours: float
@@ -414,7 +379,6 @@ class BoardView:
             baseline=snapshot.baseline,
             commits=snapshot.committed,
             points=RoundPoint.all_of(snapshot.records),
-            gains=CommitGain.all_of(snapshot.committed, snapshot.records),
             usage=UsageTotal.all_of(snapshot.llm_usage),
             llm_usd=snapshot.llm_usd,
             gpu_hours=snapshot.gpu_hours,
@@ -619,7 +583,6 @@ __all__ = [
     "BranchEdge",
     "BranchEntry",
     "ClaimEntry",
-    "CommitGain",
     "EdgeKind",
     "GradedGain",
     "JsonlTail",

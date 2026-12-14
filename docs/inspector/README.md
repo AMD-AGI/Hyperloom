@@ -135,10 +135,10 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
   outside them.
 - **Points**: one per measured round (not warm-up) of each test that succeeded: its request id, branch, concurrency and
   the round's metrics under the names of its `report.json` (`output_throughput`, `ttft_p50_ms`, ...).
-- **Gain**: the session's metric (`metric`, from the manifest), the root's baseline in it (`baseline`, `null` until
-  PRELUDE measured it) and, per commit, its gain over its parent in percent as the gate graded it (`gain_pct`), its
-  branch, parent, test, the commit it was merged into and when the gate graded it (`at`); `null` while the blackboard
-  or the manifest is not shown.
+- **Gain**: the session's metric (`metric`, from the manifest) and the root's baseline in it (`baseline`, `null` until
+  PRELUDE measured it); `null` while the blackboard or the manifest is not shown. The commits' gains are the
+  summary's `commits` (`gain_pct`, each commit's gain over its parent in percent as the gate graded it), drawn in the
+  order the gate judged their tests (`judged_at`).
 - **Usage**: per branch (`""` for the scheduler's own) and source (`specialist`, `judge`, `resolver`, `critic`,
   `scorer` for the playbook author, `curator`): the number of usage rows, how many were of an unpriced model, their
   dollars and their tokens (`input`, `output`, `cache_read`, `cache_write`, `cache_write_1h`). The figures are the

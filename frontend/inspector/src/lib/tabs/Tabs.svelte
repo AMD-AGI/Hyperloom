@@ -30,7 +30,7 @@
   const counts = $derived<Record<Tab, number | null>>({
     tests: store.view?.tests.length ?? 0,
     throughput: store.view?.points.length ?? 0,
-    gain: store.view?.gain?.commits.length ?? null,
+    gain: store.view?.summary.commits?.length ?? null,
     tokens: store.view?.usage.reduce((n, u) => n + u.rows, 0) ?? 0,
     decisions: store.streams.decision.length,
     judge: store.view?.judge_calls.length ?? 0,
