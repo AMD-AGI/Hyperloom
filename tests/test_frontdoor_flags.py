@@ -31,6 +31,8 @@ MAPPED = {
     "--session-dir", "--resume-from", "--launch-info-file", "--verbose", "--benchmark-config", "--extend-hours",
     "--enable-conc-sweep", "--no-enable-conc-sweep", "--conc-sweep-concs", "--no-agentx-accuracy",
     "--target-roofline", "--enable-roofline", "--no-enable-roofline", "--target-gain", "--no-source-changes",
+    "--compute-partition-mode", "--gpu-power-cap-w", "--gpu-perf-level", "--gpu-sclk-max-mhz",
+    "--node-power-management", "--node-power-limit-w", "--allow-shared-npm-node",
 }  # fmt: skip
 
 

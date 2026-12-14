@@ -43,6 +43,7 @@ from hyperloom.frontdoor import (
     jobs,
     launch,
     launch_info,
+    machine,
     session,
     tree,
 )
@@ -101,6 +102,8 @@ def _new(
     seen = card.read()
     if not campaign.gpu_type and seen.label:
         campaign = dataclasses.replace(campaign, gpu_type=seen.label)
+    # The machine is held to what the command line declares of it before anything of a session is made.
+    measured_under = machine.check(settings, environ, say=_say)
     measured_by = bench.which(environ)
     of_agentx = campaign.workload == agentx.AGENTX
     if of_agentx and measured_by != bench.SUITE:
@@ -172,6 +175,7 @@ def _new(
         tree_commit=tree.head(workspace),
     )
     document[ROOFLINE] = ceiling
+    document.update(measured_under)
     session.write_manifest(session_dir, document)
     for flag in settings.noted:
         _say(f"{flag}: taken; Hyperloom 2.0 does not run what it turns off")
@@ -599,6 +603,8 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
     cut = False
     if settings.resume_from:
         _accuracy_asked(document, settings)  # may refuse: before anything is made or laid in
+        # The machine is held again to what the session was measured under, and to what this command line says.
+        document.update(machine.check(settings, environ, held=document, say=_say))
         _sweep_asked(document, settings)
         _rounds_asked(document, settings)
         _tree_of_a_resume(

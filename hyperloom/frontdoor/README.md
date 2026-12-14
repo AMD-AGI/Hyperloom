@@ -230,10 +230,10 @@ package.
 
 | Class | What happens | Examples |
 | --- | --- | --- |
-| Mapped | goes into the engine's config or the session | `--model`, `--framework`, `--tp`, `--conc`, `--isl`, `--osl`, `--max-hours`, `--target-tput`, `--target-gain`, `--target-roofline`, `--enable-roofline`, `--server-args`, `--extra-env`, `--reference-script`, `--no-kernel`, `--session-dir`, `--resume-from`, `--benchmark-config`, `--no-agentx-accuracy`, `--max-rounds`, `--no-source-changes` |
+| Mapped | goes into the engine's config or the session | `--model`, `--framework`, `--tp`, `--conc`, `--isl`, `--osl`, `--max-hours`, `--target-tput`, `--target-gain`, `--target-roofline`, `--enable-roofline`, `--server-args`, `--extra-env`, `--reference-script`, `--no-kernel`, `--session-dir`, `--resume-from`, `--benchmark-config`, `--no-agentx-accuracy`, `--max-rounds`, `--no-source-changes`, the machine's settings (below) |
 | Recorded | kept in the manifest, with no effect yet | `--gpu-type`, `--precision`, `--ep`, `--framework-version`, `--docker-image` |
 | Accepted | a switch that turns off a part of 1.x that 2.0 does not run; noted in one line | `--no-research-scout`, `--no-warm-replay` |
-| Refused | 2.0 cannot do what it asks: one line that says why, and exit code 2 | `--quantize`, the power flags, 1.x's loop tuning |
+| Refused | 2.0 cannot do what it asks: one line that says why, and exit code 2 | `--quantize`, the power and latency budgets, 1.x's loop tuning |
 
 `flags.py` has the whole table. A flag 1.x never had is the parser's error.
 
@@ -276,6 +276,44 @@ turn, and no kernel work runs, as with `--no-kernel`. With an engine from before
 settings the flag is refused, since it would only be a request to the agent. With a KernelForge order in the environment the
 flag is refused. What the engine does not see is not held: a package installed outside the served tree.
 The flag says which campaign a session is: a resume that gives it differently is refused.
+
+### The machine's settings
+
+How much of a card's throughput is there, and at what power, depends on settings a run does not own. Seven
+flags of 1.x declare them, and none sets anything (`machine.py`, on `hyperloom/power/`):
+
+| Flag | What it declares | Read with |
+| --- | --- | --- |
+| `--compute-partition-mode MODE` | the mode the card is partitioned in: SPX, DPX, QPX or CPX | `amd-smi partition` |
+| `--gpu-power-cap-w W` | the cards' power cap | `amd-smi static --limit` |
+| `--gpu-perf-level LEVEL` | the cards' performance level | `amd-smi metric --perf-level` |
+| `--gpu-sclk-max-mhz MHZ` | the limit of the cards' graphics clock | `amd-smi metric --clock` |
+| `--node-power-management STATE` | the node's power management, enabled or disabled | `amd-smi node -p` |
+| `--node-power-limit-w W` | the limit firmware enforces under it | `amd-smi node -p` |
+| `--allow-shared-npm-node` | a permission, below | |
+
+- **Checked before anything is made.** A new run reads the machine first. For each declared value the
+  machine is not at, or that cannot be read, it says one line and exits 2: no session is left behind. An
+  operator sets the machine before the run, with `amd-smi`, or on the node's management controller for its
+  power management.
+- **Recorded with or without a flag.** What was read is kept in the manifest under 1.x's names:
+  `compute_partition` (the mode, its partitions, a partition's compute units and memory) and
+  `gpu_power_settings` (`declared`, `observed` for each card the session's visible-device mask names, `node`).
+  The breakdown carries the shape (`metadata.task_config.compute_partition`), `reports/final.json` carries
+  both (`compute_partition`, `platform.gpu.compute_partition`, `platform.gpu.power_settings`), and the report
+  for a person says so when the card is split. On a host with no `amd-smi` nothing is read and nothing is
+  refused, unless a flag declared something.
+- **Checked again at a resume.** A flag the resume leaves out stands as the session holds it: the power
+  settings a start declared, and the partition mode the session was measured in, declared or not. A flag
+  the resume gives takes the place of the session's, as in 1.x, and the machine is held to it.
+- **A node whose power management is on** shares one power budget among its cards, so work on the cards a
+  session does not use moves its numbers. When the session's visible-device mask leaves some of the node's
+  cards out, the run is refused, with or without a flag, unless `--allow-shared-npm-node` is given; the cards
+  left out are then recorded (`shared_npm_node`). The permission is not kept: give it again at a resume.
+- **A split card is recorded, and no more.** 2.0 places no work on single partitions, so it checks no memory
+  against one and says so in a line; `--streams-per-partition` is refused.
+- **Not carried:** `--apply-gpu-power-settings` (2.0 sets nothing), the power budgets `--max-power-w` and
+  `--max-per-gpu-power-w`, and `--max-latency-ms`, which 1.x takes for a scriptable framework only.
 
 ### The agent's credential and model
 

@@ -65,6 +65,11 @@ Hyperloom 2.0 is in development. This page says what holds today.
   snapshot.
 - **A campaign shares its records only when the environment names where to** (`HYPERLOOM_GLOBAL_KB_URL`).
 - **It serves `vllm` and `sglang`.** Another framework is refused.
+- **A machine's settings are checked and recorded, and never set.** `--compute-partition-mode`,
+  `--gpu-power-cap-w`, `--gpu-perf-level`, `--gpu-sclk-max-mhz`, `--node-power-management`,
+  `--node-power-limit-w` and `--allow-shared-npm-node` do what they did in Hyperloom 1.x: the run refuses to
+  start when the machine is not at a declared value. A card that is split is recorded, and no memory is
+  checked against a partition, since 2.0 places no streams on one.
 
 ## The flags of `hyperloom optimize`
 
@@ -109,7 +114,10 @@ A command line that gives one of these ends with exit code 2 and one line for ea
 | --- | --- |
 | `--quantize`, `--quantize-scheme` | A campaign does not quantize. Quantize the model first with `hyperloom quantize`, then pass it as `--model`. |
 | `--target-baseline-dir` | 2.0's targets are a throughput (`--target-tput`), a gain over the baseline (`--target-gain`) and a share of the roofline's ceiling (`--target-roofline`). |
-| `--compute-partition-mode`, `--streams-per-partition`, `--max-power-w`, `--max-per-gpu-power-w`, `--max-latency-ms`, `--gpu-power-cap-w`, `--gpu-perf-level`, `--gpu-sclk-max-mhz`, `--apply-gpu-power-settings`, `--node-power-management`, `--node-power-limit-w`, `--allow-shared-npm-node` | 2.0 has no power or partition settings. |
+| `--streams-per-partition` | 2.0 places no work on a card's partitions: it serves a model on the devices it is given. `--compute-partition-mode` still declares the mode the card is in. |
+| `--max-power-w`, `--max-per-gpu-power-w` | 2.0 holds a campaign to no power budget yet. It checks and records the cards' power settings (`--gpu-power-cap-w`, `--gpu-perf-level`, `--gpu-sclk-max-mhz`). |
+| `--max-latency-ms` | A latency budget is for a scriptable framework, as in Hyperloom 1.x, and 2.0 serves a model. |
+| `--apply-gpu-power-settings` | 2.0 sets nothing on a card. Set the power cap and the performance level with `amd-smi` before the run, and declare them with `--gpu-power-cap-w` and `--gpu-perf-level`. |
 | `--benchmark-scripts-dir`, `--xdit-model-name`, `--allow-mm-text-fallback`, `--no-allow-mm-text-fallback`, `--codex-model` | 2.0 runs a served text model on its own client, and its agent on Claude. |
 | `--skip-variants`, `--closing-grace-sec`, `--profile-osl`, `--force-resume`, `--model-class`, `--max-ticks`, `--tick-interval-sec`, `--enablement`, `--orch-prompt`, `--custom-specialist-prompt-file`, `--custom-specialist-description`, `--warm-replay-min-confidence`, `--research-lane-capacity`, `--gpu-specialist-capacity`, `--specialist-model`, `--specialist-mcp-config`, `--research-scout`, `--research-scout-interval`, `--static-recon`, `--recipe-sediment`, `--reset-state`, `--plateau-explore-keep-gain`, `--plateau-explore-empty-streak`, `--plateau-explore-lookback`, `--phase-budget-prelude-pct`, `--phase-budget-framework-pct`, `--phase-budget-kernel-pct`, `--phase-budget-close-pct` | Each tunes Hyperloom 1.x's own loop, which 2.0 does not run. Leave it out. |
 

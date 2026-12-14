@@ -25,6 +25,9 @@ from typing import Any
 
 from hyperloom.frontdoor import Refused, agentx, forge
 from hyperloom.host_setup import hostfile
+from hyperloom.power import gpu_partition
+from hyperloom.power.gpu_power_settings import PERF_LEVELS
+from hyperloom_common.amd_smi import NPM_STATES
 
 DEFAULT_FRAMEWORK = "sglang"
 FRAMEWORKS = ("sglang", "vllm")
@@ -85,7 +88,19 @@ _NO_AGENTX_CEILING = (
     "replay names no sequence lengths"
 )
 _LOOP = "it tunes Hyperloom 1.x's own loop, which 2.0 does not run"
-_POWER = "2.0 has no power or partition settings"
+_NO_STREAMS = (
+    "2.0 places no work on a card's partitions: it serves a model on the devices it is given "
+    "(--compute-partition-mode still declares the mode the card is in)"
+)
+_NO_POWER_BUDGET = (
+    "2.0 holds a campaign to no power budget yet: it checks and records the cards' power settings "
+    "(--gpu-power-cap-w, --gpu-perf-level, --gpu-sclk-max-mhz)"
+)
+_NO_LATENCY_BUDGET = "a latency budget is for a scriptable framework, as in Hyperloom 1.x, and 2.0 serves a model"
+_NO_APPLY = (
+    "2.0 sets nothing on a card: set the power cap and the performance level with amd-smi before the run, "
+    "and declare them with --gpu-power-cap-w and --gpu-perf-level"
+)
 
 # (why, ((flag, number of values), ...)). A flag is refused only when the command line gives it.
 REFUSED: tuple[tuple[str, tuple[tuple[str, int], ...]], ...] = (
@@ -98,23 +113,10 @@ REFUSED: tuple[tuple[str, tuple[tuple[str, int], ...]], ...] = (
         "roofline's ceiling (--target-roofline)",
         (("--target-baseline-dir", 1),),
     ),
-    (
-        _POWER,
-        (
-            ("--compute-partition-mode", 1),
-            ("--streams-per-partition", 1),
-            ("--max-power-w", 1),
-            ("--max-per-gpu-power-w", 2),
-            ("--max-latency-ms", 1),
-            ("--gpu-power-cap-w", 1),
-            ("--gpu-perf-level", 1),
-            ("--gpu-sclk-max-mhz", 1),
-            ("--apply-gpu-power-settings", 0),
-            ("--node-power-management", 1),
-            ("--node-power-limit-w", 1),
-            ("--allow-shared-npm-node", 0),
-        ),
-    ),
+    (_NO_STREAMS, (("--streams-per-partition", 1),)),
+    (_NO_POWER_BUDGET, (("--max-power-w", 1), ("--max-per-gpu-power-w", 2))),
+    (_NO_LATENCY_BUDGET, (("--max-latency-ms", 1),)),
+    (_NO_APPLY, (("--apply-gpu-power-settings", 0),)),
     (
         "2.0 runs a served text model on its own client and the Claude backend only",
         (
@@ -222,6 +224,17 @@ class Settings:
     extend_hours: float | None = None
     #: How many rounds of its plan the campaign works (0: no limit); a resume may give another number.
     max_rounds: int | None = None
+    #: What the command line declares of the machine: the card's compute-partition mode, the cards' power cap,
+    #: performance level and clock limit, the node's power management and its limit. Each is checked at a
+    #: start and at a resume, and nothing is set (``hyperloom.frontdoor.machine``).
+    compute_partition_mode: str | None = None
+    gpu_power_cap_w: float | None = None
+    gpu_perf_level: str | None = None
+    gpu_sclk_max_mhz: int | None = None
+    node_power_management: str | None = None
+    node_power_limit_w: float | None = None
+    #: Measure on a node whose power management is on though the session's mask leaves some of its cards out.
+    allow_shared_npm_node: bool = False
     launch_info_file: str | None = None
     benchmark_config: str | None = None
     verbose: int = 0
@@ -278,6 +291,35 @@ def _whole(text: str) -> int:
     if value < 0:
         raise argparse.ArgumentTypeError(f"{text!r} is not 0 or more")
     return value
+
+
+def _watts(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected a positive number of watts, got {text!r}") from None
+    if not value > 0 or value == float("inf"):
+        raise argparse.ArgumentTypeError(f"expected a positive number of watts, got {text!r}")
+    return value
+
+
+def _megahertz(text: str) -> int:
+    """A positive whole number of MHz, the only clock limit ``amd-smi set -L`` takes."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected a whole number of MHz, got {text!r}") from None
+    if value <= 0:
+        raise argparse.ArgumentTypeError(f"expected a positive number of MHz, got {text!r}")
+    return value
+
+
+def _partition_mode(text: str) -> str:
+    """A compute-partition mode by its name, in capitals."""
+    try:
+        return gpu_partition.parse_mode(text)
+    except gpu_partition.PartitionError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
 
 
 def _concs(text: str) -> tuple[int, ...]:
@@ -379,6 +421,45 @@ def build_parser() -> argparse.ArgumentParser:
         help="An AgentX campaign: do not score the launch it kept against the one it began with when it has finished",
     )  # fmt: skip
     add("--verbose", "-v", action="count", default=0, help="Say more")
+    machine = parser.add_argument_group(
+        "the machine's settings: each is checked at the start and at a resume, and recorded; none is set"
+    )
+    machine.add_argument(
+        "--compute-partition-mode", type=_partition_mode, default=None, metavar="MODE",
+        help="The compute-partition mode the card is already in: SPX (the whole card), DPX (2), QPX (4) or CPX "
+        "(8). The run refuses to start when the card is in another mode; the mode read is recorded with or "
+        "without the flag",
+    )  # fmt: skip
+    machine.add_argument(
+        "--gpu-power-cap-w", type=_watts, default=None, metavar="W",
+        help="The power cap the cards run at, in watts: set it with `amd-smi set --power-cap` before the run, "
+        "which refuses to start when a card it uses is at another cap",
+    )  # fmt: skip
+    machine.add_argument(
+        "--gpu-perf-level", type=str.lower, choices=PERF_LEVELS, default=None, metavar="LEVEL",
+        help=f"The performance level the cards run at, one of {', '.join(PERF_LEVELS)}; checked like the cap",
+    )  # fmt: skip
+    machine.add_argument(
+        "--gpu-sclk-max-mhz", type=_megahertz, default=None, metavar="MHZ",
+        help="The limit of the cards' graphics clock, in MHz, as `amd-smi metric --clock` reports it; set it "
+        "with `amd-smi set -L sclk max MHZ` before the run. A ceiling: under load a card may run below it",
+    )  # fmt: skip
+    machine.add_argument(
+        "--node-power-management", type=str.lower, choices=NPM_STATES, default=None, metavar="STATE",
+        help="Whether the node's power management is enabled or disabled, as `amd-smi node -p` reports it. It is "
+        "set on the node's management controller, never by a run",
+    )  # fmt: skip
+    machine.add_argument(
+        "--node-power-limit-w", type=_watts, default=None, metavar="W",
+        help="The power limit firmware enforces for the node under its power management, in watts, as "
+        "`amd-smi node -p` reports it; it can be below the limit the controller was asked for",
+    )  # fmt: skip
+    machine.add_argument(
+        "--allow-shared-npm-node", action="store_true", default=False,
+        help="Measure on a node whose power management is enabled though the visible-device mask leaves some "
+        "of its cards out. Without it such a run is refused: firmware shares one power budget across the "
+        "cards. Not kept by the session: give it again at a resume",
+    )  # fmt: skip
     recorded = parser.add_argument_group("recorded in the session, with no effect yet")
     recorded.add_argument("--gpu-type", type=str.lower, default=None, help=f"The GPU's label (or ${ENV_GPU_TYPE})")
     recorded.add_argument("--precision", default=None)
@@ -484,6 +565,13 @@ def parse(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Sett
         no_agentx_accuracy=bool(namespace.no_agentx_accuracy),
         extend_hours=namespace.extend_hours,
         max_rounds=namespace.max_rounds,
+        compute_partition_mode=namespace.compute_partition_mode or None,
+        gpu_power_cap_w=namespace.gpu_power_cap_w,
+        gpu_perf_level=namespace.gpu_perf_level,
+        gpu_sclk_max_mhz=namespace.gpu_sclk_max_mhz,
+        node_power_management=namespace.node_power_management,
+        node_power_limit_w=namespace.node_power_limit_w,
+        allow_shared_npm_node=bool(namespace.allow_shared_npm_node),
         launch_info_file=namespace.launch_info_file,
         benchmark_config=namespace.benchmark_config,
         verbose=namespace.verbose,

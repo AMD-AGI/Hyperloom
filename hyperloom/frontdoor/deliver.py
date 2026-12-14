@@ -369,6 +369,8 @@ def _metadata(records: Records, exported: str) -> dict[str, Any]:
             "gpu_type": manifest.get("gpu_type") or "",
             "tp": campaign.get("tp"),
             "ep": recorded.get("ep"),
+            # The card's partition shape the session was measured in, as its start read it.
+            "compute_partition": dict(manifest.get("compute_partition") or {}),
             "conc": campaign.get("conc"),
             "isl": campaign.get("isl"),
             "osl": campaign.get("osl"),
@@ -811,6 +813,44 @@ def roofline_progress(records: "Records") -> dict[str, Any]:
     return roofline.progress(_ceilings(records)[1], points, gain)
 
 
+def machine_record(records: Records) -> dict[str, Any]:
+    """What the session's start read of the machine, for ``reports/final.json``, where Hyperloom 1.x keeps it:
+    the card's partition shape, and under ``platform.gpu`` that shape and the power settings (declared, read
+    from each card, and the node's power management). ``platform`` is left out when neither was read."""
+    shape = dict(records.manifest.get("compute_partition") or {})
+    power = dict(records.manifest.get("gpu_power_settings") or {})
+    gpu: dict[str, Any] = {}
+    if shape:
+        gpu["compute_partition"] = {
+            key: shape[key] for key in ("mode", "partitions", "cu_per_partition") if key in shape
+        }
+    if power:
+        gpu["power_settings"] = power
+    return {"compute_partition": shape, **({"platform": {"gpu": gpu}} if gpu else {})}
+
+
+def _partition_lines(records: Records) -> list[str]:
+    """The report's section on a partitioned card: the session's numbers are those of the shape it names."""
+    shape = records.manifest.get("compute_partition") or {}
+    partitions = int(_number(shape.get("partitions")) or 0)
+    if not shape.get("mode") or partitions <= 1:
+        return []
+    lines = [
+        "",
+        "## Compute partitioning",
+        "",
+        f"The card was split into {partitions} partitions (`{shape['mode']}`), so these numbers are not "
+        "comparable with a run of the same launch on a card that is not split.",
+        "",
+        f"- mode: `{shape['mode']}` ({partitions} partitions)",
+    ]
+    if shape.get("cu_per_partition"):
+        lines.append(f"- compute units a partition: {shape['cu_per_partition']}")
+    if shape.get("gib_per_partition"):
+        lines.append(f"- memory a partition: {float(shape['gib_per_partition']):.0f} GiB")
+    return lines
+
+
 def final_json(records: Records, document: Mapping[str, Any]) -> dict[str, Any]:
     """The result in short, under the keys 1.x's ``reports/final.json`` always has."""
     outcome, final = document["outcome"], document["outcome"]["final"]
@@ -848,6 +888,8 @@ def final_json(records: Records, document: Mapping[str, Any]) -> dict[str, Any]:
         ),
         **_sweep_pointers(records.session_dir),
         **_accuracy_pointer(records.session_dir),
+        # What the session's start read of the machine: the partition shape, and the power settings.
+        **machine_record(records),
         # The session against its roofline ceiling; left out with no ceiling, as 1.x leaves it out with no snapshot.
         **({"roofline_comparison": roofline_comparison(records)} if roofline_comparison(records) else {}),
         # The whole stack measured again by the sweep's pair at the campaign's concurrency, when there is one.
@@ -943,6 +985,7 @@ def final_md(records: Records, document: Mapping[str, Any]) -> str:
     lines += _across(records.session_dir)
     if roofline_comparison(records):
         lines += roofline.comparison_lines(roofline_comparison(records))
+    lines += _partition_lines(records)
     lines += _considered(records.directions())
     lines += [
         "",
