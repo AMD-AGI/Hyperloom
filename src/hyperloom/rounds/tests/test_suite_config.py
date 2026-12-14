@@ -461,7 +461,7 @@ _MLPERF_ENVS = {
     "CONC": "16",
     "PORT": "30000",
     "RUN_EVAL": "false",
-    "EXTRA_SGLANG_ARGS": "--context-length 8192 --served-model-name kimi-k3",
+    "EXTRA_SGLANG_ARGS": "--context-length 8192",
 }
 
 
@@ -491,7 +491,6 @@ def test_an_mlperf_point_runs_the_harness_against_a_server_serving_the_name_it_r
     assert not [name for name in env if name.startswith(("MLPERF_", "AGENTIC_", "AGENTX_"))]
     assert not {"HYPERLOOM_AGENTIC_BACKEND", "MODEL", "FRAMEWORK"} & set(env)
     assert env["SGLANG_TIMEOUT_KEEP_ALIVE"] == "900"
-    assert "--served-model-name" not in config.server.user.args_add
     launch = _launch(config, base)
     assert launch.argv[launch.argv.index("--served-model-name") + 1] == "kimi-k3"
 

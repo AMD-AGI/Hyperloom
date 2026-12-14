@@ -37,9 +37,7 @@ preflight rather than being silently completed from the other provider.
 
 No key, endpoint or header is ever taken from the other side, and none is derived for
 you under any other name. The DeepSeek Harness takes the OpenAI side's endpoint
-and key, and speaks the Anthropic Messages protocol to that gateway. GEAK runs on the
-Anthropic side: it takes that side's endpoint and key, and reads no
-`GEAK_BASE_URL` or `GEAK_API_KEY` (a retired spelling, see below).
+and key, and speaks the Anthropic Messages protocol to that gateway.
 
 ---
 
@@ -100,7 +98,7 @@ credentials in `.env` for root too. In a checkout another account can write,
 `install.sh` also removes those an earlier install, you or another account left
 in `.env`, with their retired spellings (`ANTHROPIC_AUTH_TOKEN`, retired only
 as a `.env` line and still read from the shell,
-`SAFE_API_KEY`, `AMD_LLM_API_KEY`, `LLM_GATEWAY_KEY`, `GEAK_API_KEY`), and every
+`SAFE_API_KEY`, `AMD_LLM_API_KEY`, `LLM_GATEWAY_KEY`), and every
 other line such a `.env` does not lend (below): it rebuilds `.env` from the
 assignments it lends alone, each written afresh as `NAME=VALUE`, and keeps no
 comment, blank line or other byte of the old file. Its own write leaves a `.env`
@@ -133,7 +131,7 @@ choices among values Hyperloom ships, each with one of its listed values:
 (`kernel-agent-env`).
 Every other line is skipped: the loader and interpreter variables (`LD_PRELOAD`,
 `PYTHONPATH`, `NODE_OPTIONS`, `BASH_ENV`, ...), the proxies, what an install
-fetches or runs (`GEAK_REPO`, `GEAK_REF`, `VLLM_ROCM_INDEX`, the `*_REPO` names,
+fetches or runs (`VLLM_REPO`, `VLLM_ROCM_INDEX`, the other `*_REPO` names,
 the interpreter and `*_ROOT` paths), where your key goes (`OPENAI_BASE_URL`,
 `OPENAI_CUSTOM_HEADERS`), the model names, the tuning knobs
 and `USER_DATA_PATH`. Each skipped key is named in a warning, never its value;
@@ -163,8 +161,8 @@ three shapes are accepted; anything else fails preflight.
 
 | Shape | Set | Effect |
 |-------|-----|--------|
-| OpenAI side only | `OPENAI_BASE_URL` + `OPENAI_API_KEY` | Codex runs; Claude and GEAK are disabled |
-| Anthropic side only | `ANTHROPIC_BASE_URL` + `ANTHROPIC_API_KEY` | Claude and GEAK run; Codex (OpenAI-protocol) is disabled |
+| OpenAI side only | `OPENAI_BASE_URL` + `OPENAI_API_KEY` | Codex runs; Claude is disabled |
+| Anthropic side only | `ANTHROPIC_BASE_URL` + `ANTHROPIC_API_KEY` | Claude runs; Codex (OpenAI-protocol) is disabled |
 | Both sides | all four, each side self-consistent | Everything runs |
 
 One gateway serving both providers is the third shape: point both base URLs at
@@ -179,8 +177,6 @@ it and set both keys, even when the key value is the same.
 
 Downstream tooling reads the side it belongs to:
 
-* GEAK runs Claude Code, so it uses the Anthropic-side base URL + key plus
-  `GEAK_CLAUDE_MODEL`. An OpenAI-only deployment cannot start it.
 * Kernel tools inherit the OpenAI-side credential under its own name,
   `OPENAI_API_KEY`.
 * `claude` specialists and the judge on Claude use the Anthropic-side base URL
@@ -227,7 +223,7 @@ Set each side explicitly.
 Preflight resolves `(anthropic_base_url, openai_base_url)` independently: each
 side is its own explicit base URL, or the official SDK endpoint implied by that
 side's own key, or empty. Claude CLI auth uses `ANTHROPIC_API_KEY` (or
-`ANTHROPIC_AUTH_TOKEN`); GEAK uses the same Anthropic-side URL and key. Neither
+`ANTHROPIC_AUTH_TOKEN`). Neither
 side is ever completed from the other.
 
 To pin models in split mode:
@@ -329,12 +325,12 @@ loads them and derives `PATH` / `LD_LIBRARY_PATH` from `ROCM_PATH` /
 | `USER_DATA_PATH`       | recommended      | `/workspace/hyperloom` if `/workspace` is writable, else `<cwd>/session` | Writable root for session dirs, `runtime/` and `logs/`. Bare-metal hosts without a writable `/workspace` take the second form, which is also what setup offers. |
 | `REPO_ROOT`            | rarely           | auto-detected from script location               | This Hyperloom checkout. Locates `.env`, skills, scripts.                                                        |
 | `KERNEL_AGENT_ENV`     | rarely           | `${TMPDIR:-/tmp}/hyperloom-<uid>-<key>/kernel-agent.env.sh` | Output of `install.sh`; exports resolved paths, LLM aliases and the Anthropic credentials. Kept on the container's own disk in a mode-`0700` directory, never under `USER_DATA_PATH`; see [Environment variables](environment-variables.md). |
-| `HYPERLOOM_RUNTIME_DIR`| rarely           | `$USER_DATA_PATH/runtime`                        | Shared runtime tree (GEAK config, Recipe KB bookkeeping); no credentials.                                        |
+| `HYPERLOOM_RUNTIME_DIR`| rarely           | `$USER_DATA_PATH/runtime`                        | Shared runtime tree (Recipe KB bookkeeping); no credentials.                                                     |
 
 ### Dependency checkout variables
 
 Open-source dependencies default under `HYPERLOOM_CACHE_DIR`
-(`$REPO_ROOT/.cache`), cloned per revision as `<name>@<sha>`. The cache is
+(`$REPO_ROOT/.cache`). The cache is
 repo-local and writable, so open-source runs need no privileged `/opt` mount.
 
 Leave these variables unset unless you maintain your own checkouts. An
@@ -342,7 +338,7 @@ explicit path pointing at a missing directory fails preflight.
 
 | Variable                     | Set by operator? | Default / auto-clone target                                | Description                                                                                                         |
 |------------------------------|------------------|------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------|
-| `HYPERLOOM_CACHE_DIR`        | rarely           | `$REPO_ROOT/.cache`                                        | Writable, repo-local root for open-source deps: GEAK, cloned per revision as `<name>@<sha>`, and the InferenceSuite tool cache. |
+| `HYPERLOOM_CACHE_DIR`        | rarely           | `$REPO_ROOT/.cache`                                        | Writable, repo-local root for open-source deps and the InferenceSuite tool cache. |
 | `INFERENCEX_PATH`            | optional         | unset                                                      | An [SemiAnalysisAI/InferenceX](https://github.com/SemiAnalysisAI/InferenceX) checkout of your own, read for reference launch scripts. Benchmark rounds run the client staged in `INFERENCE_SUITE_TOOL_CACHE` instead; nothing clones it. |
 | `INFERENCE_SUITE_TOOL_CACHE` | rarely            | `${HYPERLOOM_CACHE_DIR:-$REPO_ROOT/.cache}/inference-suite-tools`| Tool cache holding the pinned InferenceX client, GSM8K task and AgentX harness that every benchmark round reads; `install.sh` stages it.                |
 
@@ -350,7 +346,7 @@ explicit path pointing at a missing directory fails preflight.
 
 ## Direct upstream wiring
 
-Claude, Codex, and GEAK talk to the configured upstream gateway directly.
+Claude and Codex talk to the configured upstream gateway directly.
 The AMD primus-safe gateway accepts both header styles natively.
 
 A session checks the credentials and writes nothing. `install.sh` (not with
@@ -362,8 +358,8 @@ A session checks the credentials and writes nothing. `install.sh` (not with
   itself, and `primaryApiKey` to
   `ANTHROPIC_API_KEY`, else `ANTHROPIC_AUTH_TOKEN`. A `CLAUDE_CODE_OAUTH_TOKEN`
   is never written here.
-- Fills no other key or endpoint: the per-provider primary keys and the GEAK
-  aliases all stay as the operator left them.
+- Fills no other key or endpoint: the per-provider primary keys stay as the
+  operator left them.
 
 **401 recovery:**
 
@@ -373,8 +369,6 @@ A session checks the credentials and writes nothing. `install.sh` (not with
    rewrites `~/.claude/config.json`; `--check-only` checks without writing it.
 3. Inspect `~/.claude/config.json` — `customApiUrl` must point at the
    resolved Anthropic-side upstream gateway.
-
-GEAK uses the generated runtime configuration directly.
 
 ---
 

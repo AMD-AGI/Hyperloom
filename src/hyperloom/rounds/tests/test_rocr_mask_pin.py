@@ -10,6 +10,7 @@ import dataclasses
 import pytest
 
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
+from hyperloom.rounds.gpu.gpu_pin import _is_autofilled_rocr
 from hyperloom.rounds.workload.benchmark_runtime import apply_runtime_benchmark_overrides
 from hyperloom.launch.tests._frozen_base import freeze_base, session_base
 from inference_suite.contracts import Topology
@@ -52,13 +53,6 @@ def test_point_mask_outside_the_host_mask_is_refused(tmp_path, monkeypatch):
 def test_widening_a_narrow_point_mask_stays_on_host_cards(tmp_path, monkeypatch):
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "4,5,6,7")
     assert _materialized_mask(tmp_path, TP=2, ROCR_VISIBLE_DEVICES="7") == "4,5"
-
-
-def test_autofill_without_any_mask_is_recorded_as_a_fill(tmp_path):
-    """The recipe's ``0..tp-1`` autofill is recorded, so a later pass does not read it as the point's own pin."""
-    src = write_config(tmp_path / "point.yaml", envs={"TP": 2})
-    envs = materialize(src, tmp_path / "out")["envs"]
-    assert (envs["ROCR_VISIBLE_DEVICES"], envs["HYPERLOOM_ROCR_AUTOFILL"]) == ("0,1", "0,1")
 
 
 def _freeze_tp2_base(session, monkeypatch, *args: str) -> None:
@@ -133,3 +127,18 @@ def test_a_config_materialized_before_the_fill_record_is_refused_with_a_way_out(
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "0")
     with pytest.raises(ValueError, match="re-materialize it from its source config"):
         materialize(legacy, tmp_path / "o")
+
+
+def test_a_real_recipe_rocr_pin_survives_the_autofill_check() -> None:
+    assert not _is_autofilled_rocr(value="4,5", recipe_envs={"TP": 2})
+    assert _is_autofilled_rocr(value="0,1", recipe_envs={"TP": 2})
+    # A recipe that records no TP still gets the materializer's mask written
+    # into it, so fall back to the SHAPE of the autofill (0..n-1). Requiring a
+    # recipe TP here left the synthetic mask posing as a pin for exactly the
+    # recipes that never recorded one.
+    assert _is_autofilled_rocr(value="0,1", recipe_envs={})
+    assert _is_autofilled_rocr(value="0", recipe_envs={"TP": "not-a-number"})
+    # A real pin is still a pin, with or without a TP to compare against.
+    assert not _is_autofilled_rocr(value="4,5", recipe_envs={})
+    assert not _is_autofilled_rocr(value="6", recipe_envs={})
+    assert not _is_autofilled_rocr(value="1,0", recipe_envs={})

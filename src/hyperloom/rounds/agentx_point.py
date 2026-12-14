@@ -224,7 +224,6 @@ def materialize_agentx(
     envs["RUN_EVAL"] = "false"
     bench.pop("server_lifecycle", None)
     bench.pop("benchmark_script", None)
-    bench.pop("workload_spec", None)
     atomic_write_text(output, yaml.safe_dump(config, sort_keys=False), options=shared_options(config))
     return output
 

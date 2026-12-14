@@ -66,15 +66,15 @@ class TestUnselected:
     """An operator who selects no gateway must observe no change at all."""
 
     def test_call_headers_empty_without_a_selection(self) -> None:
-        assert llm_attribution.call_headers(component="geak", env={_CLAW: "claw-abc"}) == {}
+        assert llm_attribution.call_headers(component="tuner", env={_CLAW: "claw-abc"}) == {}
 
     def test_inject_env_leaves_environment_untouched(self) -> None:
         env = {_ANTHROPIC: "Ocp-Apim-Subscription-Key: secret"}
-        llm_attribution.inject_env(env, component="geak", source={_CLAW: "claw-abc"})
+        llm_attribution.inject_env(env, component="tuner", source={_CLAW: "claw-abc"})
         assert env == {_ANTHROPIC: "Ocp-Apim-Subscription-Key: secret"}
 
     def test_unknown_gateway_emits_nothing(self) -> None:
-        assert llm_attribution.call_headers(component="geak", env=_env(**{_ATTR: "nope"})) == {}
+        assert llm_attribution.call_headers(component="tuner", env=_env(**{_ATTR: "nope"})) == {}
 
 
 class TestValueShapes:
@@ -82,20 +82,20 @@ class TestValueShapes:
 
     def test_combined_renders_field_value_pairs(self, shapes: dict[str, str]) -> None:
         llm_attribution.set_current_phase("KERNEL_AGENT")
-        headers = llm_attribution.call_headers(component="geak", env=shapes)
-        assert headers["x-combined"] == "session=claw-abc,component=geak,phase=KERNEL_AGENT"
+        headers = llm_attribution.call_headers(component="tuner", env=shapes)
+        assert headers["x-combined"] == "session=claw-abc,component=tuner,phase=KERNEL_AGENT"
 
     def test_raw_omits_the_field_prefix(self, shapes: dict[str, str]) -> None:
         # An identifier slot wants the value itself, not "session=<id>".
-        assert llm_attribution.call_headers(component="geak", env=shapes)["x-raw"] == "claw-abc"
+        assert llm_attribution.call_headers(component="tuner", env=shapes)["x-raw"] == "claw-abc"
 
     def test_raw_falls_through_to_the_first_field_with_a_value(self, shapes: dict[str, str]) -> None:
         shapes[_CLAW] = ""
-        assert llm_attribution.call_headers(component="geak", env=shapes)["x-raw"] == "geak"
+        assert llm_attribution.call_headers(component="tuner", env=shapes)["x-raw"] == "tuner"
 
     def test_empty_fields_are_dropped(self, shapes: dict[str, str]) -> None:
-        headers = llm_attribution.call_headers(component="geak", phase="", env=shapes)
-        assert headers["x-combined"] == "session=claw-abc,component=geak"
+        headers = llm_attribution.call_headers(component="tuner", phase="", env=shapes)
+        assert headers["x-combined"] == "session=claw-abc,component=tuner"
 
     def test_a_header_with_no_values_is_not_emitted(self, shapes: dict[str, str]) -> None:
         shapes[_CLAW] = ""
@@ -107,15 +107,15 @@ class TestValueShapes:
             "extras",
             (AttributionHeader("x-tags", "combined", ("component", "kernel_id")),),
         )
-        headers = llm_attribution.call_headers(component="geak", kernel_id="k-7", env={_ATTR: "extras"})
-        assert headers == {"x-tags": "component=geak,kernel_id=k-7"}
+        headers = llm_attribution.call_headers(component="tuner", kernel_id="k-7", env={_ATTR: "extras"})
+        assert headers == {"x-tags": "component=tuner,kernel_id=k-7"}
 
 
 class TestValueHygiene:
     """A field value must not be able to break out of the header encoding."""
 
     def test_newlines_cannot_split_the_header_record(self) -> None:
-        headers = llm_attribution.call_headers(component="geak\nX-Injected: 1", env=_env())
+        headers = llm_attribution.call_headers(component="tuner\nX-Injected: 1", env=_env())
         assert "\n" not in headers["x-litellm-tags"]
 
     def test_dollar_is_stripped_so_values_cannot_be_re_expanded(self) -> None:
@@ -126,8 +126,8 @@ class TestValueHygiene:
     def test_a_value_cannot_forge_extra_tags(self) -> None:
         # The gateway splits this header on "," and "=": a value carrying either would arrive as tags nobody wrote,
         # under keys nobody chose.
-        headers = llm_attribution.call_headers(component="geak,team=other", env=_env())
-        assert "component=geak_team_other" in headers["x-litellm-tags"]
+        headers = llm_attribution.call_headers(component="tuner,team=other", env=_env())
+        assert "component=tuner_team_other" in headers["x-litellm-tags"]
 
     def test_separators_are_replaced_so_distinct_values_stay_distinct(self) -> None:
         # Dropping them instead would collapse "a,b" and "ab" onto one tag, and merge two producers' spend into a
@@ -142,8 +142,8 @@ class TestPresets:
 
     def test_litellm_emits_tags_and_a_trace_id(self) -> None:
         llm_attribution.set_current_phase("KERNEL_AGENT")
-        assert llm_attribution.call_headers(component="geak", env=_env()) == {
-            "x-litellm-tags": ("application=hyperloom,session=claw-abc,component=geak,phase=KERNEL_AGENT"),
+        assert llm_attribution.call_headers(component="tuner", env=_env()) == {
+            "x-litellm-tags": ("application=hyperloom,session=claw-abc,component=tuner,phase=KERNEL_AGENT"),
             "x-litellm-trace-id": "claw-abc",
         }
 
@@ -172,30 +172,30 @@ class TestMergePreservesExistingSetting:
 
     def test_existing_line_form_header_is_kept(self) -> None:
         env = {_ANTHROPIC: "Ocp-Apim-Subscription-Key: secret"}
-        llm_attribution.inject_env(env, component="geak", source=_env())
+        llm_attribution.inject_env(env, component="tuner", source=_env())
         parsed = parse_custom_headers(env[_ANTHROPIC], env={})
         assert parsed["Ocp-Apim-Subscription-Key"] == "secret"
-        assert parsed["x-litellm-tags"] == "application=hyperloom,session=claw-abc,component=geak"
+        assert parsed["x-litellm-tags"] == "application=hyperloom,session=claw-abc,component=tuner"
 
     def test_env_reference_is_not_expanded(self) -> None:
         # codex_session matches ${VAR} against the raw text to forward the variable name instead of materializing the
         # secret.
         env = {_ANTHROPIC: "Ocp-Apim-Subscription-Key: ${GATEWAY_KEY}"}
-        llm_attribution.inject_env(env, component="geak", source=_env())
+        llm_attribution.inject_env(env, component="tuner", source=_env())
         assert "${GATEWAY_KEY}" in env[_ANTHROPIC]
 
     def test_json_form_stays_json_and_keeps_its_reference(self) -> None:
         env = {_ANTHROPIC: json.dumps({"Ocp-Apim-Subscription-Key": "${GATEWAY_KEY}"})}
-        llm_attribution.inject_env(env, component="geak", source=_env())
+        llm_attribution.inject_env(env, component="tuner", source=_env())
         decoded = json.loads(env[_ANTHROPIC])
         assert decoded["Ocp-Apim-Subscription-Key"] == "${GATEWAY_KEY}"
-        assert decoded["x-litellm-tags"] == "application=hyperloom,session=claw-abc,component=geak"
+        assert decoded["x-litellm-tags"] == "application=hyperloom,session=claw-abc,component=tuner"
 
     def test_reinjection_replaces_instead_of_stacking(self) -> None:
         # The env hooks run once per turn, so this happens on every retry.
         env = {_ANTHROPIC: "Ocp-Apim-Subscription-Key: secret"}
-        llm_attribution.inject_env(env, component="geak", phase="A", source=_env())
-        llm_attribution.inject_env(env, component="geak", phase="B", source=_env())
+        llm_attribution.inject_env(env, component="tuner", phase="A", source=_env())
+        llm_attribution.inject_env(env, component="tuner", phase="B", source=_env())
         assert env[_ANTHROPIC].count("x-litellm-tags") == 1
         assert parse_custom_headers(env[_ANTHROPIC], env={})["x-litellm-tags"].endswith("phase=B")
 
@@ -205,20 +205,20 @@ class TestBothSidesCarryAttribution:
 
     def test_the_openai_variable_is_created_beside_an_anthropic_one(self) -> None:
         env = {_ANTHROPIC: "Ocp-Apim-Subscription-Key: secret"}
-        llm_attribution.inject_env(env, component="geak", source=_env())
+        llm_attribution.inject_env(env, component="tuner", source=_env())
         assert "x-litellm-tags" in parse_custom_headers(env[_OPENAI], env={})
         assert "Ocp-Apim-Subscription-Key" not in parse_custom_headers(env[_OPENAI], env={})
 
     def test_existing_openai_variable_is_still_enriched(self) -> None:
         env = {_ANTHROPIC: "Ocp-Apim-Subscription-Key: secret", _OPENAI: "X-Other: 1"}
-        llm_attribution.inject_env(env, component="geak", source=_env())
+        llm_attribution.inject_env(env, component="tuner", source=_env())
         parsed = parse_custom_headers(env[_OPENAI], env={})
         assert parsed["X-Other"] == "1"
         assert "x-litellm-tags" in parsed
 
     def test_openai_variable_is_created_when_neither_is_set(self) -> None:
         env: dict[str, str] = {}
-        llm_attribution.inject_env(env, component="geak", source=_env())
+        llm_attribution.inject_env(env, component="tuner", source=_env())
         assert "x-litellm-tags" in parse_custom_headers(env[_OPENAI], env={})
 
 
@@ -227,7 +227,7 @@ class TestPublishedPhase:
 
     def test_published_phase_is_used_when_the_call_site_omits_it(self) -> None:
         llm_attribution.set_current_phase("KERNEL_AGENT")
-        headers = llm_attribution.call_headers(component="geak", env=_env())
+        headers = llm_attribution.call_headers(component="tuner", env=_env())
         assert headers["x-litellm-tags"].endswith("phase=KERNEL_AGENT")
 
     def test_explicit_phase_overrides_the_published_one(self) -> None:
@@ -243,7 +243,7 @@ class TestPublishedPhase:
     def test_published_phase_reaches_a_spawned_child(self) -> None:
         llm_attribution.set_current_phase("KERNEL_AGENT")
         child: dict[str, str] = {}
-        llm_attribution.inject_env(child, component="geak", source=_env())
+        llm_attribution.inject_env(child, component="tuner", source=_env())
         tags = parse_custom_headers(child[_ANTHROPIC], env={})["x-litellm-tags"]
         assert tags.endswith("phase=KERNEL_AGENT")
 
@@ -507,9 +507,9 @@ class TestConfigurationIsReadFromTheParent:
     def test_a_process_the_specialist_spawns_keeps_the_task(self) -> None:
         child: dict[str, str] = {}
         llm_attribution.inject_env(child, component="specialist", task="t-42", source=_env())
-        llm_attribution.inject_env(child, component="geak", source={_ATTR: "litellm"})
+        llm_attribution.inject_env(child, component="tuner", source={_ATTR: "litellm"})
         tags = parse_custom_headers(child[_ANTHROPIC], env={})["x-litellm-tags"]
-        assert "component=geak" in tags
+        assert "component=tuner" in tags
         assert "task=t-42" in tags
 
 
@@ -518,7 +518,7 @@ class TestActionScope:
 
     def test_the_action_labels_calls_made_inside_it(self, every_field: dict[str, str]) -> None:
         with llm_attribution.current_action_scope("kernel_opt"):
-            headers = llm_attribution.call_headers(component="geak", env=every_field)
+            headers = llm_attribution.call_headers(component="tuner", env=every_field)
         assert "type=kernel_opt" in headers["x-all"]
 
     def test_no_action_label_outside_an_action(self, every_field: dict[str, str]) -> None:
@@ -529,13 +529,13 @@ class TestActionScope:
     def test_the_label_is_dropped_once_the_action_returns(self, every_field: dict[str, str]) -> None:
         with llm_attribution.current_action_scope("baseline"):
             pass
-        assert "type=" not in llm_attribution.call_headers(component="geak", env=every_field)["x-all"]
+        assert "type=" not in llm_attribution.call_headers(component="tuner", env=every_field)["x-all"]
 
     def test_a_nested_action_restores_the_enclosing_one(self, every_field: dict[str, str]) -> None:
         with llm_attribution.current_action_scope("kernel_opt"):
             with llm_attribution.current_action_scope("integrate"):
                 pass
-            headers = llm_attribution.call_headers(component="geak", env=every_field)
+            headers = llm_attribution.call_headers(component="tuner", env=every_field)
         assert "type=kernel_opt" in headers["x-all"]
 
     async def test_concurrent_actions_never_see_each_others_label(self, every_field: dict[str, str]) -> None:
@@ -554,11 +554,11 @@ class TestActionScope:
         assert "type=kernel_opt" in seen["kernel_opt"]
 
     async def test_a_child_environment_carries_the_running_action(self, every_field: dict[str, str]) -> None:
-        # GEAK and the specialists are spawned as children, so the label has to survive the env hand-off rather than
+        # The specialists are spawned as children, so the label has to survive the env hand-off rather than
         # only the in-process path.
         child: dict[str, str] = {}
         with llm_attribution.current_action_scope("kernel_opt"):
-            llm_attribution.inject_env(child, component="geak", source=every_field)
+            llm_attribution.inject_env(child, component="tuner", source=every_field)
         assert "type=kernel_opt" in parse_custom_headers(child[_ANTHROPIC], env={})["x-all"]
 
 
@@ -576,17 +576,17 @@ class TestOperation:
         llm_attribution.set_current_phase("KERNEL_AGENT")
         with llm_attribution.current_action_scope("kernel_opt"):
             headers = llm_attribution.call_headers(
-                component="geak",
+                component="tuner",
                 operation="optimize_kernel",
                 env=every_field,
             )
         assert headers["x-all"] == (
-            "application=hyperloom,session=claw-abc,component=geak,"
+            "application=hyperloom,session=claw-abc,component=tuner,"
             "phase=KERNEL_AGENT,type=kernel_opt,operation=optimize_kernel"
         )
 
     def test_the_litellm_preset_carries_application(self) -> None:
-        headers = llm_attribution.call_headers(component="geak", env=_env())
+        headers = llm_attribution.call_headers(component="tuner", env=_env())
         assert headers["x-litellm-tags"].startswith("application=hyperloom,")
 
     def test_the_litellm_preset_carries_both_new_fields(self) -> None:

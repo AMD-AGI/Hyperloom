@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""install.sh resolves ``python3`` to the image's own Python, and the kernel-agent steps to the one it selected."""
+"""install.sh resolves ``python3`` to the image's own Python, and the agent-tool steps to the one it selected."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from pathlib import Path
 
 _ASSETS = Path(__file__).resolve().parents[1] / "assets"
 _INSTALL_SH = _ASSETS / "install.sh"
-_KERNEL_TOOLS_SH = _ASSETS / "install_kernel_tools.sh"
+_AGENT_TOOLS_SH = _ASSETS / "install_agent_tools.sh"
 
 
 _PARENT_PYTHON_GUARD = 'if [ -n "${PYTHON:-}" ] && [ -x "$PYTHON" ]; then\n'
@@ -62,7 +62,7 @@ def test_no_image_python_leaves_path_unchanged(tmp_path: Path) -> None:
 def test_kernel_agent_steps_keep_the_python_install_sh_selected(tmp_path: Path) -> None:
     _make_pythons(tmp_path, ["/custom/venv/bin", "/opt/python/bin"])
     path_line = next(
-        line for line in _KERNEL_TOOLS_SH.read_text(encoding="utf-8").splitlines() if line.startswith("export PATH=")
+        line for line in _AGENT_TOOLS_SH.read_text(encoding="utf-8").splitlines() if line.startswith("export PATH=")
     )
     env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
     env["PATH"] = f"{tmp_path}/opt/python/bin:/usr/bin:/bin"

@@ -12,12 +12,10 @@ from collections.abc import Mapping
 from typing import Any
 
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
-from hyperloom_common.visible_devices import (
-    effective_devices,
-    mask_tokens,
-)
+from hyperloom_common.visible_devices import effective_devices, mask_tokens
 
 log = logging.getLogger(__name__)
+
 
 #: Records the ROCR mask the materializer filled in, so a later pass tells it from a point's own pin.
 ROCR_AUTOFILL_ENV = "HYPERLOOM_ROCR_AUTOFILL"

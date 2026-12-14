@@ -184,12 +184,8 @@ A session has no kernel phase. A kernel-level change is a specialist's, made on
 its branch as a source patch or as a `knob_tune` sweep of a compile-time kernel
 parameter, and measured end to end like any other change. GEMM row tuning is
 removed. KernelForge (`forge-fuse`, `forge-loop`) is offered to the specialists
-only when `--dev-leases N` lends them dev sandboxes to run it in. GEAK runs only
-as a third-party agent, through `--autonomous-agent`, with `--no-review-gate`
-when the session runs unattended (see
-[GEAK on an autonomous branch](../how-to/run-multibranch.md#geak-on-an-autonomous-branch)). `KERNEL_OPT_BACKEND_ORDER` selects no
-backend: the session sets it from `--kernel-optimizer` (default `forge`), which
-names the Recipe KB scope of the session's recipes.
+only when `--dev-leases N` lends them dev sandboxes to run it in. GEAK is removed
+(see [Required: GEAK is removed](#required-geak-is-removed)).
 
 #### Session files and exit codes
 
@@ -381,8 +377,8 @@ These variables are no longer documented or listed in `.env.template`: only
 `hyperloom optimize` read them, and a `hyperloom run` session ignores them, so
 drop them:
 
-* the kernel phase's GEAK budget: `GEAK_E2E_TIMEOUT_S`, `GEAK_BUDGET_MARGIN_S`
-  and `GEAK_MIN_RUN_S`;
+* the kernel phase's GEAK budget: `GEAK_E2E_TIMEOUT_S`, `GEAK_BUDGET_MARGIN_S`,
+  `GEAK_MIN_RUN_S` and `GEAK_FLUSH_GRACE_S`;
 * its GEMM tuning: `HYPERLOOM_GEMM_SHAPE_CAPTURE`,
   `HYPERLOOM_GEMM_SHAPE_CAPTURE_TIMEOUT_SEC` and `HYPERLOOM_GEMM_PAIRED_PAIRS`;
 * its fusion lane: `HYPERLOOM_SKIP_FUSION`, `FORGE_FUSION_TIMEOUT`,
@@ -423,7 +419,7 @@ source checkout (`src/` in front) alike:
 |---|---|
 | `hyperloom/inference_optimizer/assets/install.sh` | `hyperloom/host_setup/assets/install.sh` |
 | `hyperloom/inference_optimizer/assets/install_baremetal.sh` | `hyperloom/host_setup/assets/install_baremetal.sh` |
-| `hyperloom/inference_optimizer/assets/install_kernel_tools.sh` | `hyperloom/host_setup/assets/install_kernel_tools.sh` |
+| `hyperloom/inference_optimizer/assets/install_kernel_tools.sh` | `hyperloom/host_setup/assets/install_agent_tools.sh` |
 | `hyperloom/inference_optimizer/assets/runtime_env.sh` | `hyperloom/host_setup/assets/runtime_env.sh` |
 | `hyperloom/inference_optimizer/assets/local_setup.sh` | `hyperloom/host_setup/assets/local_setup.sh` |
 | `hyperloom/inference_optimizer/assets/setup_env.sh.example` | `hyperloom/host_setup/assets/setup_env.sh.example` |
@@ -553,11 +549,8 @@ passes or reads a removed parameter or attribute fails with `TypeError` or
   `apply_runtime_dtype` takes the bytes per weight.
 - `hyperloom.sandbox`: `OutputSinks` and the `sinks` parameter of
   `Sandbox.run`; a command's output is in its `CommandResult`.
-- `hyperloom.trace_analysis`: `_trace_reader.analyze_trace` returns only
-  `truncated`, `stream_errors`, `graph_coverage` (without `busy_fraction`) and
-  `truncation_reason`; `hl_trace.digest.workload_summary` and
-  `DEGRADING_WARNINGS`; `tracelens.tracelens_report.system_finding_summary` and
-  `tracelens.tracelens_skill_runner.write_multi_trace_run_config`.
+- `hyperloom.trace_analysis.hl_trace.digest`: `workload_summary` and
+  `DEGRADING_WARNINGS`.
 - `hyperloom.repo.isolated_git.pinned_git`,
   `hyperloom.rounds.profile_setup.profile_writes_graph_captures` and
   `hyperloom.rounds.spec_decode_golden.synthetic_draft_refusal` (the toolbox
@@ -708,20 +701,60 @@ or reading a removed attribute fails with `TypeError` or `AttributeError`.
   that answers `open: 0` leaves it empty, where before the scheduler also
   refilled it while a built-in direction had not been held.
 
-### Required: a kernel phase on a gfx1100 card needs a GEAK that names it
+### Required: GEAK is removed
 
-With the kernel phase on, a start or resume on a gfx1100 card now exits with
-code 2, before a new session's directory is created or a resumed session's next
-leg opens, unless the GEAK checkout's `scripts/gpu_identity.py` names the card
-`w7900` on `gfx1100`, as GEAK's own kernel phase requires:
+GEAK is no longer installed or run, and nothing selects a kernel backend:
+KernelForge is the only one.
 
-* On a Radeon PRO W7900 with a GEAK from before AMD-AGI/GEAK#629, which names it
-  `unknown`: re-run `install.sh` so it fetches GEAK `main`, or set
-  `GEAK_E2E_RUNNER` to a newer checkout's `interface/run_e2e.py` (it takes
-  precedence over `GEAK_ROOT`).
-* On any other gfx1100 card, which GEAK does not take: pass `--no-kernel`.
-* When the helper itself stops (cards of two kinds, no `rocminfo`): fix what it
-  reports, or pass `--no-kernel`.
+- `install.sh` no longer clones or pip-installs GEAK, fetches Node for it, or
+  writes `GEAK_*` into the kernel-agent env file or `.env`. Drop `GEAK_REPO`,
+  `GEAK_REF`, `GEAK_ROOT`, `GEAK_E2E_RUNNER`, `GEAK_CLAUDE_MODEL`,
+  `GEAK_CLAUDE_BIN`, `GEAK_NODE_BIN`, `GEAK_CODEX_BIN`, `GEAK_AGENT_BACKEND`,
+  `GEAK_AGENT_PROFILE`, `GEAK_AGENT_AUTO`, `GEAK_BASE_URL` and `GEAK_API_KEY`
+  from `.env` and your shell: nothing reads them, a `.env` no longer lends a
+  `GEAK_*` name, and `GEAK_API_KEY` is no longer treated as a retired
+  credential. A `GEAK@<sha>` or `InferenceX@<sha>` checkout an earlier
+  install left under `HYPERLOOM_CACHE_DIR` is no longer pruned; delete it by
+  hand.
+- `HYPERLOOM_CLAUDE_CLI_PATH` is not read: drop it.
+- No command takes `--kernel-optimizer`; passing it is a usage error.
+  `KERNEL_OPT_BACKEND_ORDER` is neither exported nor lent from `.env`: drop it.
+- The Recipe KB scope is `tp`, `conc`, `isl` and `osl`; `kernel_optimizer` is
+  gone from the scope and from a record's provenance. Records filed under the
+  old scope (a local champion file such as
+  `champions/conc=64,isl=1024,kernel_optimizer=forge,osl=1024,tp=8.json`) are
+  not read; a new session files its records under the new scope.
+- `--autonomous-agent` with a GEAK checkout onboards it as any other source:
+  the onboarding model reads the checkout and writes its manifest, and
+  Hyperloom no longer sets GEAK's handoff, launch, budget or result reading. A
+  manifest's `config_source` no longer takes `where` or `unparsed`.
+- `--reference geak=DIR` is plain reference material, given with no
+  description of what it holds.
+- A rendered MLPerf point no longer carries `--served-model-name kimi-k3` in
+  its server arguments, which only GEAK's handoff launched from; the round
+  still serves the name `MLPERF_AGENTIC_MODEL` gives.
+- **Removed modules.** `hyperloom.common.agent_cli` and
+  `hyperloom_multibranch.specialist.geak_interface` are removed, and with them
+  these names: `KernelOptimizer` in `hyperloom_multibranch.scheduling.settings`;
+  `forge_explicitly_enabled` in `hyperloom_common.env`; `is_rocr_level` in
+  `hyperloom_common.visible_devices`; `resolve_e2e_runner` in
+  `hyperloom.common.dep_checkouts`; `overlay_is_loadable` and
+  `validate_overlay_pythonpath` in `hyperloom.common.overlay`;
+  `resolve_gpu_pin`, `coerce_tp`, `resolve_handoff_gpu_ids`,
+  `resolve_handoff_gpu_ids_space`, `resolve_handoff_physical_gpus`,
+  `resolve_handoff_tp` and `resolve_serving_fidelity` in
+  `hyperloom.rounds.gpu.gpu_pin`; `GpuHandoff`, `free_gpus_for_handoff` and
+  `reap_orphaned_servers` in `hyperloom.rounds.serving.server_lifecycle`;
+  `MLPERF_CORPUS` in `hyperloom.common.agentx_workload`; `replayed_trace` in
+  `hyperloom.rounds.workload.agentx_report`; and `GEAK_METRIC_INTVTY`,
+  `GEAK_METRIC_OUTPUT`, `build_agentx_workload_spec`, `geak_acceptance`,
+  `geak_grading_fields` and `geak_metric_axis` in
+  `hyperloom.rounds.workload.agentx_switch`. The fields
+  `Workload.kernel_optimizer`, `SessionProfile.kernel_optimizer`,
+  `MaterializeOptions.grading` and `BenchmarkPoint.workload_spec` are gone too.
+  Out-of-tree Python that imports any of them fails with `ImportError`, and
+  passing or reading a removed field fails with `TypeError` or
+  `AttributeError`.
 
 ### Required: unread result-manifest and resource fields and duplicate Python contracts are removed
 
@@ -1035,24 +1068,16 @@ old ones.
 
 ### Required: the trace analysis package is `hyperloom.trace_analysis`
 
-`hyperloom.orchestrator.trace_analysis` (the trace readers, the `hl_trace`
-digest and the optional TraceLens report) moved to `hyperloom.trace_analysis`,
-with the same modules beneath it. No flag, environment variable or artifact
-changes.
+`hyperloom.orchestrator.trace_analysis` (the trace readers and the `hl_trace`
+digest) moved to `hyperloom.trace_analysis`, with the same modules beneath it.
+No flag, environment variable or artifact changes.
 
-* Run TraceLens's analysis by hand with
-  `python -m hyperloom.trace_analysis.tracelens.tracelens_analysis`; the old
-  `python -m hyperloom.orchestrator.trace_analysis.tracelens.tracelens_analysis`
-  fails with `No module named`. The `command` a report records in
-  `tracelens/status.json` names the new module.
 * A log line of these modules names the logger
   `hyperloom.trace_analysis.<module>` instead of
   `hyperloom.orchestrator.trace_analysis.<module>`: change a log filter that
   matches the old names.
 * Out-of-tree Python that imports the old path fails with
-  `ModuleNotFoundError`. `tracelens_arch_json` and `tracelens_root` moved from
-  `hyperloom.inference_optimizer.session.paths` to
-  `hyperloom.common.dep_checkouts`.
+  `ModuleNotFoundError`.
 
 ### Required: an enablement no longer writes replay scripts, a replay recipe or a byte snapshot
 
@@ -1116,39 +1141,61 @@ The enablement mandate tells the specialist how to ask for either, and says noth
 of its session, and still escalates a compiled-code failure to a build by itself. That an install is made in place
 and is not undone is told to the command's specialist alone, in its own instructions.
 
-### Required: TraceLens is no longer the trace analysis
+### Required: TraceLens is removed
 
-Hyperloom's own trace digest now reads the profile's trace in process, with no
-model; see [Trace analysis](kernel-execution-path.md#trace-analysis). No
-session needs [TraceLens](https://github.com/AMD-AGI/TraceLens), and none
-installs or runs it unless asked to.
+Hyperloom's own trace digest reads the profile's trace in process, with no
+model; see [Trace analysis](kernel-execution-path.md#trace-analysis).
+[TraceLens](https://github.com/AMD-AGI/TraceLens) is no longer installed, run
+or read, and there is no switch that brings it back.
 
-* **Install.** `install.sh` clones and installs TraceLens only with
-  `HYPERLOOM_TRACELENS_REPORT=1`, and preflight no longer checks for its CLI or
-  its checkout.
-* **Optional TraceLens report.** To keep TraceLens's analysis, set
-  `HYPERLOOM_TRACELENS_REPORT=1` before `install.sh` and the session: each
-  digest then also starts TraceLens's analysis of the same trace in the
-  background, into `tracelens/` beside the digest. A single-branch session's
-  takes the `agent` route by default, as its analysis did before, so GEAK's
-  profiler again finds an `analysis.md` once the report has written it; see
-  [Optional TraceLens report](environment-variables/env-vars-tracelens-report.md).
-* **Moved modules.** TraceLens's analysis moved from
-  `hyperloom.orchestrator.trace_analysis.<module>` to
-  `hyperloom.trace_analysis.tracelens.<module>`
-  (`python -m hyperloom.trace_analysis.tracelens.tracelens_analysis`),
-  and `hyperloom.common.kernel_source_contract` and
-  `hyperloom.common.tracelens_report` moved into that package too.
-* **Environment variables read only by that report.** `TRACELENS_ROOT`,
-  `TRACELENS_INTERNAL_ROOT`, `TL_EXTENSION`, `TRACELENS_MIRROR_DIR`,
-  `HYPERLOOM_TRACE_ANALYSIS_ROUTE`,
+* **Install.** `install.sh` no longer clones or installs TraceLens or
+  TraceLens-internal, pins `pandas<3` for them, or checks for TraceLens's perf
+  report CLI. It no longer writes `TRACELENS_ROOT`, `TRACELENS_INTERNAL_ROOT`
+  or `TL_EXTENSION` into `.env` or the kernel-agent env file, and no longer
+  prunes `TraceLens@<sha>` checkouts under `$HYPERLOOM_CACHE_DIR`: delete one an
+  earlier install left there by hand.
+* **No TraceLens report.** The optional report beside the digest is gone with
+  `HYPERLOOM_TRACELENS_REPORT`. The multi-branch `trace` tool's result no
+  longer carries `tracelens_report_dir`, its summary no longer names a
+  TraceLens report, and no `tracelens/` directory is written beside the
+  digest's files. A reader of `tracelens_report_dir`, or of anything that
+  directory held, reads the digest's `digest.md`, `ops.csv` and
+  `trace_digest.json` instead. Nothing writes `kernel_candidates.json`, and the
+  kernel rewrite opportunity analysis no longer looks for it.
+* **Removed modules.** `hyperloom.trace_analysis.tracelens` is removed
+  (`python -m hyperloom.trace_analysis.tracelens.tracelens_analysis` fails with
+  `No module named`), and with it the helpers only it used:
+  `hyperloom.trace_analysis._trace_reader`,
+  `hyperloom.trace_analysis.count_gpu_kernel_events` (with `is_kernel_event`,
+  `open_json` and `UNREADABLE_TRACE_ERRORS` in
+  `hyperloom.trace_analysis._trace_inputs`), `first_str` in
+  `hyperloom_common.coerce`,
+  `tracelens_root` and `tracelens_arch_json` in
+  `hyperloom.common.dep_checkouts`, `tracelens_analysis_mode` in
+  `hyperloom.frameworks.framework_registry`, `resolve_known_source_prefixes` in
+  `hyperloom.frameworks.framework_paths`, and `PEAK_PRECISIONS` in
+  `hyperloom_common.gpu_card`. `hyperloom.common.codex_session` keeps only the
+  Codex SDK loader and gateway settings the multi-branch Codex specialists use:
+  `CodexSession`, `CodexSessionConfig`, `CodexTurnRequest`, `run_codex_turn`,
+  `codex_sandbox`, `resolve_codex_sandbox_mode`,
+  `probe_codex_sandbox_capability`, `normalize_codex_result`,
+  `normalize_codex_usage`, `CodexSessionResult`, `CodexSessionError`,
+  `CodexSessionTimeoutError`, `CodexHomeCleanupError`, `CODEX_SANDBOX_MODES`,
+  `CODEX_SANDBOX_MODE_ENV`, `DEFAULT_CODEX_SANDBOX_MODE` and
+  `HYPERLOOM_RUNTIME_DIR_ENV` are removed.
+  `hyperloom.trace_analysis.rocprofv3_analysis`, which nothing called, is
+  removed too. Out-of-tree Python that imports any of them fails with
+  `ImportError`.
+* **Environment variables no longer read.** Drop `HYPERLOOM_TRACELENS_REPORT`,
+  `TRACELENS_ROOT`, `TRACELENS_INTERNAL_ROOT`, `TL_EXTENSION`,
+  `TRACELENS_MIRROR_DIR`, `HYPERLOOM_TRACE_ANALYSIS_ROUTE`,
   `HYPERLOOM_TRACELENS_STREAM_IDLE_TIMEOUT_SEC`,
   `HYPERLOOM_TRACELENS_TOOL_IDLE_TIMEOUT_SEC`,
-  `HYPERLOOM_STRICT_GATEWAY_MARKERS` and
-  `HYPERLOOM_COLLECTIVE_ALLOW_INFERRED_SHAPES` no longer change the session's
-  analysis; with the report off, nothing reads them. The TraceLens split,
-  capture-folder, benchmark-timeout, threshold and repository variables are
-  not read at all (see
+  `HYPERLOOM_STRICT_GATEWAY_MARKERS`,
+  `HYPERLOOM_COLLECTIVE_ALLOW_INFERRED_SHAPES` and
+  `HYPERLOOM_CODEX_SANDBOX_MODE` from `.env` and your launchers. The TraceLens
+  split, capture-folder, benchmark-timeout, threshold and repository variables
+  are not read either (see
   [Recommended: drop variables Hyperloom no longer reads](#recommended-drop-variables-hyperloom-no-longer-reads)).
 * **Environment variables no longer read.** Drop these from `.env` and your
   launchers: `HYPERLOOM_MN_PD_GATE_POLICY`, `HYPERLOOM_ENABLE_PATCH`,
@@ -1186,39 +1233,12 @@ installs or runs it unless asked to.
   `--mark-trace`: on gfx942 it faults the first warmup forward of a dense FP8
   model, so ATOM graph replays are labelled by kernel name only. A multi-node roofline whose
   trace is GPU-idle is no longer profiled again with DP attention stripped.
-* **Single-branch analysis files.** A roofline writes `digest.md`, `ops.csv`,
-  `trace_digest.json` and `kernel_candidates.json` under
-  `kernel-agent/runs/trace_digest/<timestamp>_<id>/`. `analysis.md`,
-  `analysis.json`, `perf_report.xlsx`, the `tracelens/` directory (with
-  `summary.json`, `tracelens_report.json`, `perf_report_csvs/`,
-  `category_findings/` and `system_findings/`) and
-  `kernel_source_resolution.json` are no longer written.
-  `last_trace_analyze.analysis_md_path` names
-  `digest.md`. A candidate row's `source_file` is empty: the agent that
-  rewrites a kernel locates its source. A trace with high GPU idle or low
-  compute still lists its hot kernels.
-* **Candidate rows.** A `kernel_candidates.json` row and its
-  `last_trace_analyze.hot_kernels_top15` projection no longer carry
-  `tracelens_pitem_rank`, `impact_score`, `bottleneck`, `suggestion`,
-  `recommended_backends`, `recommended_actions`, `is_multigpu` or
-  `candidate_source`. They gain `kernel_name`, `module`, `op` and `phase`, and
-  a candidate row also `phase_pct`, its share of its phase. `gpu_pct` is a
-  share of the stepped kernel time of all phases together. Dtypes are the
-  trace's raw tokens (`c10::BFloat16`, not `bf16`), and
-  `reusable_native_kernel` follows the kernel-name rule. A candidate row's
-  `input_shapes` holds one entry per distinct call shape,
-  `{"inputs": [...], "call_num": n}`, its tensors in argument order.
-  `last_trace_analyze` no longer has `kernel_roofline_top15`; the roofline
-  fields are on the `hot_kernels_top15` rows.
-* **Fusion and system findings are gone.** `last_trace_analyze` no longer has
-  `fusion_findings` or `system_findings`, the specialist evidence section no
-  longer shows them, and forge-fuse is no longer given fusion hints.
+* **No fusion hints.** forge-fuse is no longer given fusion hints.
 * **Lower efficiencies.** A GEMM's efficiency, and every roofline ceiling, is
   computed against the card's vendor peak, not TraceLens' measured achievable
-  peak, so the same kernel reads a lower efficiency than before. A roofline
-  snapshot's `perfmodel_breakdown.peak_achievable_tflops` is now
-  `peak_tflops`, and a multi-branch session's `roofline_ceiling` rests on
-  vendor peaks. The `gpu_arch_json_vendor_peak` warning no longer occurs.
+  peak, so the same kernel reads a lower efficiency than before. A
+  multi-branch session's `roofline_ceiling` rests on vendor peaks. The
+  `gpu_arch_json_vendor_peak` warning no longer occurs.
 * **Warnings.** The digest's warnings reach `trace_health_warnings` under
   their own codes: `no_step_annotations`, `no_graph_captures`, `speculative_decoding` and
   `low_<coverage>` (`low_stepped`, `low_graph_labelled`, `low_with_shapes`,
@@ -1517,7 +1537,6 @@ the default.
 | `AITER_LOG_TUNED_CONFIG` (Forge GEMM-tune demand parse) | off | any value but blank and `0` meant on | any off value means off; an unrecognised one too |
 | `HYPERLOOM_VLLM_IMAGE_SOURCE` | off | only `1` turned it on | any on value turns it on; an unrecognised value is refused |
 | `HYPERLOOM_QUANT_STRICT_VALIDATION` | on | `off` and any unrecognised value meant on | `off` turns it off; an unrecognised value is refused |
-| `HYPERLOOM_TRACELENS_REPORT` and `HYPERLOOM_COLLECTIVE_ALLOW_INFERRED_SHAPES` | off | an unrecognised value meant off | an unrecognised value is refused |
 | `INFERENCE_OPTIMIZER_REQUIRE_KERNEL_ACCURACY` and `HYPERLOOM_GPU_POWER_SAMPLING` | on | an unrecognised value meant on | an unrecognised value is refused |
 
 A refused value raises an `EnvValueError` naming the variable (`FORGE_FUSION_SERVING_CHECK='y' is not a boolean;
@@ -1532,8 +1551,6 @@ a blank number means the default. Check the launchers and environment files that
 
 * `HYPERLOOM_AGENTIC_BACKEND`: `mlperf`, `inferencex`, or unset/blank (`inferencex`); 1.2.1 ran InferenceX for any
   other value. The `aiperf` value that releases before #2614 recorded in session state is refused too.
-* `GEAK_FLUSH_GRACE_S`: an integer; `0` now means no flush grace (1.2.1 used 180 for a non-integer or non-positive
-  value).
 * `KNOWLEDGE_STORE_MODE`: `local` or `remote`, case-insensitive, in every reader (Hyperloom, Forge, the PR-monitor URL,
   the keep column; some treated another value as `local`). A blank `KNOWLEDGE_LOCAL_ROOT=` now means unset (in 1.2.1
   every Forge controller exited 1).
@@ -1597,11 +1614,8 @@ a blank number means the default. Check the launchers and environment files that
 * A `CLAUDE_CODE_USE_BEDROCK`-only host passes the credential preflight (it exited 2). `install.sh` and
   `install_baremetal.sh` apply the CLI's credential rules, so a key for the provider's own endpoint, or Bedrock, needs no
   `*_BASE_URL` there either; `install.sh` checks once it has found Python.
-* Forge and TraceLens run the model a known gateway host serves (`deepseek-v4-pro` on `api.deepseek.com`) when
-  `CLAUDE_MODEL` / `CODEX_MODEL` is unset. `ANTHROPIC_MODEL` no longer names TraceLens's model: set `CLAUDE_MODEL`.
-* `install.sh` writes `GEAK_CLAUDE_MODEL` to `.env` and `kernel-agent.env.sh` only when you set it; preflight derives it
-  per run. Delete a `GEAK_CLAUDE_MODEL=claude-opus-5-5` line an earlier install wrote (on a DeepSeek host it pins a model
-  the gateway does not serve).
+* Forge runs the model a known gateway host serves (`deepseek-v4-pro` on `api.deepseek.com`) when
+  `CLAUDE_MODEL` / `CODEX_MODEL` is unset.
 * `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0` in `kernel-agent.env` is honoured (`install.sh` no longer resets it).
 * A `CLAUDE_MODEL` / `CODEX_MODEL` or provider side set only in `.env` reaches orchestration and the specialists (they
   read only the shell's).
@@ -1624,7 +1638,7 @@ a blank number means the default. Check the launchers and environment files that
 * A confined or remote multi-branch sandbox gets the specialist's names: now also the AWS credentials and profile,
   `CLAW_SESSION_ID` and `CLAUDE_CODE_*PROMPT_CACHE_TTL`, and `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0` withholds every
   provider and gateway credential from it; a confined one still gets `HF_TOKEN` from its lease, as a measured child
-  does. A specialist also gets `GEAK_CLAUDE_MODEL`, `CURL_CA_BUNDLE` and `GIT_SSL_CAINFO`.
+  does. A specialist also gets `CURL_CA_BUNDLE` and `GIT_SSL_CAINFO`.
 * A hosted runner no longer passes `LOCAL_RANK`, `LOCAL_WORLD_SIZE`, `NODE_RANK`, `GROUP_RANK`, `ROLE_RANK`, `SLURM_*`,
   `OMPI_*`, `PMIX_*`, `PMI_*` or `TORCHELASTIC_*` to its benchmark children; a confined sandbox drops the scheduler
   prefixes too.
@@ -1641,14 +1655,12 @@ that slice, in every reader:
 * Preflight no longer rewrites `HIP_VISIBLE_DEVICES` to `0..N-1`. A HIP mask naming physical cards beside a ROCr mask
   (`ROCR=3` + `HIP=3`) leaves no GPU and the launch refuses: set HIP to positions inside the ROCr mask, or unset it.
 * A mask naming a card twice (`1,1`) is no card. A blank mask (`ROCR_VISIBLE_DEVICES=`) leaves the session no card
-  (`GPU card        : none (...)`, identified by `--gpu-type`; 1.2.1 read every card), and the TraceLens arch
-  microbenchmark finds no candidate GPU.
+  (`GPU card        : none (...)`, identified by `--gpu-type`; 1.2.1 read every card).
 * A child pinned to cards (GPU specialist, multi-branch sandbox, a round's server or script, a partition-sweep
   process) gets only `ROCR_VISIBLE_DEVICES` (its cards) and `HIP_VISIBLE_DEVICES` (`0..N-1`); other masks are dropped.
 * Preflight no longer warns about `$TP` against `rocm-smi`'s count, and `check_gpu_visibility` is gone from the install
   record; the base launch refuses a base the visible cards cannot hold, now also when a mask leaves none.
-* `HSA_VISIBLE_DEVICES` and `GPU_DEVICE_ORDINAL` select no card on current ROCm and no longer count as a GEAK handoff
-  pin.
+* `HSA_VISIBLE_DEVICES` and `GPU_DEVICE_ORDINAL` select no card on current ROCm.
 * Forge's `gemm-tune --mp 0`, rewrite-dispatcher rank check and split-K trial compose the same way: a blank HIP mask is
   no card (it fell through to `CUDA_VISIBLE_DEVICES`, which the tuner copied into HIP), and a generated tuner script
   pins its own card only when it inherits no HIP or CUDA mask.
@@ -1951,8 +1963,7 @@ Nothing reads these; each setting keeps its unset default. Drop them from launch
 * Optimizer and preflight: `INFERENCE_OPTIMIZER_{CATALOG_PROBE_URL,CATALOG_PROBE_TIMEOUT_SEC,EXPECTED_FRAMEWORK,RUN_LOG,SATURATION_WITHIN_PCT}`,
   `EXPECTED_FRAMEWORK`, `MN_BACKEND`, `HYPERLOOM_DUAL_CHUNK_BACKEND`, `SGLANG_WATCHDOG_TIMEOUT`, `SGLANG_CONTEXT_*`,
   `INFERENCEX_{BASE_URL,TIMEOUT_SEC,MAX_ATTEMPTS}`, `GEAK_CONFIG`, `GEAK_BASE_URL`, `FRAMEWORK_EXPLORER_DISK_MIN_GB`,
-  `GEAK_{RUN_MODE,SCORE_TARGET,SKIP_PROFILE,MAX_BENCHMARK_SHAPES}` (GEAK no longer reads them; the installer stops
-  writing them).
+  `GEAK_{RUN_MODE,SCORE_TARGET,SKIP_PROFILE,MAX_BENCHMARK_SHAPES}`.
 * Profiling and TraceLens: `HYPERLOOM_PROFILE_{MAX_ITERS,DELAY_ITERS,DISABLE_CUDA_GRAPH}`, `HYPERLOOM_RECIPE_SITES`,
   `HYPERLOOM_HOST_PROBE_{MAX_SITES,ARG_SAMPLES}`,
   `TRACELENS_SPLIT_*`, `TRACELENS_{CAPTURE_FOLDER,ARCH_BENCHMARK_TIMEOUT_SEC,REPO,REF}`, `HYPERLOOM_TRACELENS_*_THRESHOLD`,
@@ -1971,7 +1982,7 @@ Nothing reads these; each setting keeps its unset default. Drop them from launch
   `HYPERLOOM_PR_MONITOR_ENABLED` (always on), `HYPERLOOM_{GRAPH_MODE,SERVER_ARGS,GIT_SHA,IMAGE}`, `GRAPH_MODE`,
   `SERVER_ARGS`, `MODEL_REVISION`, `CONTAINER_IMAGE` (the breakdown `image` now comes from `HYPERLOOM_ACTIVE_IMAGE_REF`).
 * Install and Slurm: `HYPERLOOM_DEPS_ROOT` (set `HYPERLOOM_CACHE_DIR` or pass `--deps-root`; `local-setup.env.sh` no
-  longer exports it), `HYPERLOOM_ROOT`, `HYPERLOOM_GEAK_SRC` (`install-geak` uses `--geak-src`, else `$GEAK_ROOT`),
+  longer exports it), `HYPERLOOM_ROOT`, `HYPERLOOM_GEAK_SRC`,
   `HYPERLOOM_{CACHE_KEEP,CLAUDE_CODE_VERSION,GEAK_NODE_VERSION}`, `HL_EXTRA_MOUNTS`, `HL_CODEX_WIRE_API` (codex
   speaks only `responses`), and `LLM_MODEL`, `CURSOR_DEFAULT_MODEL`, `GBRAIN_*` in the Slurm `proxy.env`.
 
@@ -2210,11 +2221,7 @@ fact, and no longer writes the trajectory ledger that only Langfuse read.
   `session`, `phase`, `intent`, `task`, `task.retry`, `llm.call`,
   `llm.request`, `tool`, `prompt.snapshot` and `context.compaction` events).
   A failed orchestration call is still a `status=error` row in
-  `llm_calls.jsonl` and a warning in the coordinator log. The token usage of
-  the TraceLens agent run was recorded only there and is no longer recorded.
-  The TraceLens analysis CLI no longer takes `--trajectory-session-dir`,
-  `--trajectory-phase`, `--trajectory-tick`, `--trajectory-task-id` or
-  `--trajectory-parent-span-id`; passing one now fails with an argparse error.
+  `llm_calls.jsonl` and a warning in the coordinator log.
 * In Python, `hyperloom.inference_optimizer.trace.trajectory_trace`,
   `tool_events`, `context_events` and `request_events`,
   `hyperloom.orchestrator.roles.claude_requests`,

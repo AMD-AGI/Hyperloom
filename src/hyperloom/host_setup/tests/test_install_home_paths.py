@@ -19,10 +19,10 @@ import pytest
 
 import hyperloom_common
 
-from .kernel_tools_harness import sourceable_kernel_tools
+from .agent_tools_harness import sourceable_agent_tools
 
 
-INSTALL_SH = Path(__file__).resolve().parents[1] / "assets" / "install_kernel_tools.sh"
+INSTALL_SH = Path(__file__).resolve().parents[1] / "assets" / "install_agent_tools.sh"
 _BASE_PATH = os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")
 _PACKAGE_ROOT = Path(hyperloom_common.__file__).resolve().parents[1]
 
@@ -178,7 +178,7 @@ def test_installs_claude_into_home_and_puts_it_on_path(tmp_path: Path) -> None:
 
 
 def test_reuses_the_copy_already_in_home_instead_of_installing_again(tmp_path: Path) -> None:
-    """GEAK's earlier ~/.local/bin copy sits in the install location itself, so it goes on PATH as it is."""
+    """An earlier ~/.local/bin copy sits in the install location itself, so it goes on PATH as it is."""
     _write_executable(tmp_path / "home" / ".local" / "bin" / "claude", _FAKE_CLAUDE)
     proc = _run_claude_cli(tmp_path)
     combined = proc.stdout + proc.stderr
@@ -254,7 +254,7 @@ def _write_env_file(
     tmp_path: Path, *, path: str, prelude: str = "", home: Path | None = None
 ) -> subprocess.CompletedProcess[str]:
     """Source the installer's functions and run write_env_file()."""
-    sourceable = sourceable_kernel_tools(tmp_path)
+    sourceable = sourceable_agent_tools(tmp_path)
     repo_root = tmp_path / "repo"
     repo_root.mkdir()
     runtime = tmp_path / "runtime"
@@ -282,17 +282,9 @@ def test_write_env_file_survives_unset_home(tmp_path: Path) -> None:
     assert (tmp_path / "runtime" / "kernel-agent.env.sh").is_file(), f"env file missing:\n{detail}"
 
 
-def test_env_file_points_geak_and_later_shells_at_the_claude_on_path(tmp_path: Path) -> None:
-    """GEAK and every sourcing shell resolve the claude on PATH, never a second copy beside it."""
-    stubs = tmp_path / "stubs"
-    _write_executable(stubs / "claude", _FAKE_CLAUDE)
-    home = tmp_path / "home"
-    _write_executable(home / ".local" / "bin" / "claude", _FAKE_CLAUDE)
-    # After sourcing: the installer prepends the system bin dirs to PATH, where a host claude may live.
-    proc = _write_env_file(
-        tmp_path, path=_BASE_PATH, prelude=f'PATH="{stubs}:$PATH"\n_claude_path_dir=/opt/claude/bin', home=home
-    )
+def test_env_file_points_later_shells_at_the_claude_on_path(tmp_path: Path) -> None:
+    """Every sourcing shell resolves the claude ensure_claude_cli put first on PATH."""
+    proc = _write_env_file(tmp_path, path=_BASE_PATH, prelude="_claude_path_dir=/opt/claude/bin")
     assert proc.returncode == 0, proc.stdout + proc.stderr
     text = (tmp_path / "runtime" / "kernel-agent.env.sh").read_text(encoding="utf-8")
-    assert f"export GEAK_CLAUDE_BIN='{stubs / 'claude'}'" in text, text
     assert "export PATH='/opt/claude/bin':\"$PATH\"" in text, text

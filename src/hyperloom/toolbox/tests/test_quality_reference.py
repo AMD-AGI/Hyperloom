@@ -20,7 +20,6 @@ from hyperloom.measure.points import QualityGate
 from hyperloom.contracts.toolbox import RequestRejected
 from hyperloom.session.settings import (
     InferenceXShape,
-    KernelOptimizer,
     OperatorScript,
     ScriptableShape,
     Workload,
@@ -34,9 +33,9 @@ from hyperloom.toolbox.quality_reference import (
 )
 from hyperloom.toolbox.tests.helpers import req
 
-_INFERENCEX = Workload("m", "vllm", 1, 1, "bf16", "mi355x", KernelOptimizer.FORGE, InferenceXShape(1024, 1024))
-_AGENTX = Workload("m", "vllm", 1, 1, "bf16", "mi355x", KernelOptimizer.FORGE, None)
-_SHIPPED = Workload("m", "xdit", 1, 1, "bf16", "mi355x", KernelOptimizer.FORGE, None, scriptable=ScriptableShape("f"))
+_INFERENCEX = Workload("m", "vllm", 1, 1, "bf16", "mi355x", InferenceXShape(1024, 1024))
+_AGENTX = Workload("m", "vllm", 1, 1, "bf16", "mi355x", None)
+_SHIPPED = Workload("m", "xdit", 1, 1, "bf16", "mi355x", None, scriptable=ScriptableShape("f"))
 _OPERATOR = Workload(
     "m",
     "custom",
@@ -44,7 +43,6 @@ _OPERATOR = Workload(
     1,
     "bf16",
     "mi355x",
-    KernelOptimizer.FORGE,
     None,
     scriptable=ScriptableShape(operator=OperatorScript("/f", "/s")),
 )

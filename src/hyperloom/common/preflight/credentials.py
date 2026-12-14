@@ -49,7 +49,7 @@ def resolve_llm_endpoints() -> tuple[str, str]:
 def write_claude_config() -> None:
     """Point ``~/.claude/config.json`` at the Anthropic side this environment configures.
 
-    The one writer of that file: preflight runs it, and so does ``install_kernel_tools.sh``.
+    The one writer of that file: preflight runs it, and so does ``install_agent_tools.sh``.
     """
     _reset_claude_config_to_upstream(anthropic_synthesizable_key(), resolve_llm_endpoints()[0])
 
@@ -204,9 +204,9 @@ def check_credentials() -> None:
         "Each provider side needs BOTH its own base URL and its own key; a side\n"
         "you leave unset just disables the features that speak its protocol.\n"
         "Configure ONE of:\n"
-        "  1. OpenAI side only (Codex / GEAK; Claude-side features disabled):\n"
+        "  1. OpenAI side only (Codex; Claude-side features disabled):\n"
         "       export OPENAI_BASE_URL=https://gateway.example.com/v1  OPENAI_API_KEY=ak-your-key\n"
-        "  2. Anthropic side only (Claude; Codex / GEAK disabled):\n"
+        "  2. Anthropic side only (Claude; Codex disabled):\n"
         "       export ANTHROPIC_BASE_URL=https://api.anthropic.com  ANTHROPIC_API_KEY=sk-ant-xxx\n"
         "  3. Both sides, each with its own base URL and key. One gateway serving\n"
         "     both providers is this shape: point both URLs at it and set both\n"

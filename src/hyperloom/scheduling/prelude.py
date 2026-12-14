@@ -450,7 +450,6 @@ def _session_profile(
         architectures=tuple(model_config.get("architectures", ())),
         isl=None if shape is None else shape.isl,
         osl=None if shape is None else shape.osl,
-        kernel_optimizer=workload.kernel_optimizer.value,
         agentx_objective=workload.agentx_objective,
         dataset="" if shape is None else shape.dataset,
         partition_mode=workload.declared.partition_mode,

@@ -15,9 +15,9 @@
 #      AgentX harness at the commit inference_suite.pins pins, in
 #      INFERENCE_SUITE_TOOL_CACHE
 #   3. Benchmark client and scriptable quality-gate deps in $PYTHON
-#   4. Kernel-agent tools: TraceLens (HYPERLOOM_TRACELENS_REPORT=1), GEAK, the
-#      Claude CLI and the LLM gateway env, from the steps in the sibling
-#      install_kernel_tools.sh (sourced, not run on its own).
+#   4. Agent tools: the Claude CLI and the LLM gateway env, from
+#      the steps in the sibling install_agent_tools.sh (sourced, not run on its
+#      own).
 
 set -euo pipefail
 
@@ -45,7 +45,7 @@ done
 
 # Single artefact root: everything writable defaults to $USER_DATA_PATH so
 # operators can monitor a run end-to-end by tailing one directory. Source
-# mirrors and GEAK config derive from $HYPERLOOM_RUNTIME_DIR; the
+# mirrors derive from $HYPERLOOM_RUNTIME_DIR; the
 # kernel-agent env file, which carries credentials, does not (see
 # runtime_env_derive_runtime_paths).
 # Removed envs: WORKSPACE_ROOT / WORKSPACE_PATH (collapsed into USER_DATA_PATH).
@@ -76,8 +76,8 @@ VLLM_IMAGE_SOURCE_ROOT="/app/vllm"
 VLLM_IMAGE_SOURCE_COMMIT="f46a9dfe2c5f57bebbd29556cbbb25eabd874226"
 VLLM_IMAGE_REPO="${VLLM_IMAGE_REPO:-https://github.com/vllm-project/vllm.git}"
 VLLM_IMAGE_SOURCE_ACTIVE=0
-# Writable, repo-local base for auto-cloned deps, cloned per revision (<name>@<sha>). Not /tmp (a reaper can
-# wipe it mid-run, leaving TRACELENS_ROOT dangling — #722).
+# Writable, repo-local base for auto-cloned deps. Not /tmp (a reaper can
+# wipe it mid-run, leaving a checkout path dangling — #722).
 _open_source_root="$(runtime_env_deps_root)"
 # The kernel tools ship inside the hyperloom package tree.
 # A missing pyproject at REPO_ROOT means setup is running from a pip --target
@@ -87,43 +87,6 @@ HYPERLOOM_PACKAGED_INSTALL=0
 if [ ! -f "${REPO_ROOT}/pyproject.toml" ] && [ -f "${_hyperloom_pkg_root}/__init__.py" ]; then
   HYPERLOOM_PACKAGED_INSTALL=1
 fi
-# Resolve a git ref to a commit SHA: 7-40 hex passes through; branch/tag via
-# ls-remote (falls back to the raw ref). The SHA keys the per-revision cache.
-_resolve_ref_sha() {
-  local repo="$1" ref="$2" sha=""
-  if [[ "$ref" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
-    printf '%s' "$ref"
-    return 0
-  fi
-  sha="$(git ls-remote "$repo" "$ref" 2>/dev/null | awk 'NR==1{print $1}')"
-  if [ -z "$sha" ]; then
-    # Loud, not silent: a raw-ref cache key drops the per-revision guarantee.
-    echo "[inference-optimizer WARN] could not resolve '$ref' at $repo to a commit SHA (network or bad ref); using '$ref' as the per-revision cache key -- stale-checkout guard weakened. Pin *_REF to a 40-hex SHA or restore network access." >&2
-    sha="$ref"
-  fi
-  printf '%s' "$sha"
-}
-
-# Bound cache growth: keep the newest 3 <name>@<sha> checkouts per dep, prune
-# older ones. A moving branch ref (GEAK `main`) resolves to a new SHA each HEAD
-# bump, so the cache would grow unbounded.
-# Lock-held; the just-installed revision is newest, so always retained.
-_prune_dep_cache() {
-  local keep=3
-  local name stale listing
-  for name in "$@"; do
-    # `|| true`: no-match glob fails `ls` under `set -euo pipefail`. Collect, then act.
-    listing="$(ls -dt "${_open_source_root}/${name}@"* 2>/dev/null | tail -n +"$((keep + 1))" || true)"
-    [ -n "$listing" ] || continue
-    while IFS= read -r stale; do
-      [ -n "$stale" ] && [ -d "$stale" ] || continue
-      log "pruning stale dep cache (keeping newest ${keep} ${name}@*): ${stale}"
-      rm -rf -- "$stale" 2>/dev/null || true
-    done <<EOF
-$listing
-EOF
-  done
-}
 
 INFERENCEX_REPO="${INFERENCEX_REPO:-https://github.com/SemiAnalysisAI/InferenceX.git}"
 
@@ -141,7 +104,7 @@ Installs:
   - Stages the InferenceSuite tools (InferenceX client, GSM8K task, AgentX
     harness) at the pinned commit into INFERENCE_SUITE_TOOL_CACHE
   - Benchmark client deps and scriptable quality-gate deps (SSIM/LPIPS)
-  - TraceLens (only with HYPERLOOM_TRACELENS_REPORT=1), GEAK, and LLM gateway env for the kernel agent.
+  - LLM gateway env for the kernel agent.
   - src/hyperloom/agents/framework/ is part of this editable install (candidate records, pull-request search, isolation helpers).
 
 Options:
@@ -152,10 +115,7 @@ Options:
 Env overrides:
   REPO_ROOT, INFERENCEX_REPO (where the pinned InferenceX commit is fetched
     from), INFERENCE_SUITE_TOOL_CACHE,
-  PYTHON, HYPERLOOM_TRACELENS_REPORT, TRACELENS_ROOT,
-  TRACELENS_INTERNAL_ROOT (set to enable the optional internal extension;
-    unset => open-source-only),
-  USER_DATA_PATH,
+  PYTHON, USER_DATA_PATH,
   HYPERLOOM_RUNTIME_DIR, KERNEL_AGENT_ENV
 EOF
 }
@@ -192,8 +152,7 @@ run() {
   fi
 }
 
-# Clone a dependency pinned to $ref into $dir, mirroring the GEAK pin in
-# install_kernel_tools.sh. `git clone --branch` only accepts
+# Clone a dependency pinned to $ref into $dir. `git clone --branch` only accepts
 # tags/branches, not raw SHAs, so a 7-40 hex char ref triggers a shallow
 # fetch-checkout dance instead (GitHub serves shallow SHA fetches via
 # uploadpack.allowReachableSHA1InWant=true). DRY_RUN / CHECK_ONLY are honoured
@@ -422,9 +381,8 @@ persist_vllm_image_source_env() {
 }
 
 # Serialize concurrent installs that share one open-source checkout root
-# (the InferenceSuite staging fetch, plus GEAK / TraceLens for the kernel agent). With no lock, two installs race and corrupt each
-# other's half-cloned checkouts (observed: GEAK src/minisweagent/... missing,
-# repeated install failures). The lock lives in $_open_source_root (pod-local)
+# (the InferenceSuite staging fetch). With no lock, two installs race and corrupt each
+# other's half-cloned checkouts (repeated install failures). The lock lives in $_open_source_root (pod-local)
 # so it tracks exactly what it guards.
 # We hold an flock on $_open_source_root/.install.lock via fd 9 from the first
 # mirror-mutating step until this process exits (fd closes on exit), so it
@@ -520,7 +478,7 @@ preflight_validate_credentials() {
   if [ "$CHECK_ONLY" -eq 1 ] || [ "$DRY_RUN" -eq 1 ]; then
     warn "missing credential(s): ${missing[*]} (.env=${env_file_status}); " \
          "continuing because --check-only / --dry-run is active. The " \
-         "kernel-agent steps will still fail later unless " \
+         "agent-tool steps will still fail later unless " \
          "these are set before a real install."
     return 0
   fi
@@ -617,8 +575,8 @@ resolve_python() {
 resolve_python
 log "PYTHON=${PYTHON}"
 preflight_validate_credentials
-# Export PYTHON + prepend its bin dir so the kernel-agent steps'
-# bare `python3 -m pip ...` calls (install_kernel_tools.sh) land in
+# Export PYTHON + prepend its bin dir so the agent-tool steps'
+# bare `python3 -m pip ...` calls (install_agent_tools.sh) land in
 # the same interpreter. Otherwise PATH-only resolution can split the
 # installation across two different pythons.
 export PYTHON
@@ -725,7 +683,7 @@ log "open_source_root=${_open_source_root}"
 log "KERNEL_AGENT_ENV=${KERNEL_AGENT_ENV}"
 log "INFERENCEX_REPO=${INFERENCEX_REPO}"
 export USER_DATA_PATH HYPERLOOM_RUNTIME_DIR KERNEL_AGENT_ENV
-# Pre-create the writable roots so install_kernel_agent_tools never races on
+# Pre-create the writable roots so ensure_agent_tools never races on
 # missing parents.
 if [ "$DRY_RUN" -eq 0 ] && [ "$CHECK_ONLY" -eq 0 ]; then
   mkdir -p "${HYPERLOOM_RUNTIME_DIR}" "${_open_source_root}"
@@ -1158,9 +1116,9 @@ _ensure_pandas_lt3_for_rocpc() {
   fi
 
   # rc==1 (pandas>=3) OR rc==3 (pandas absent): pin pandas<3 in the interpreter
-  # that runs rocprof-compute. This runs LAST in install.sh (after
-  # install_kernel_agent_tools — the final pip-installing step), so no later step can
-  # re-pull pandas>=3, and the re-check below is the final, truthful state.
+  # that runs rocprof-compute. This runs LAST in install.sh (after every
+  # pip-installing step), so no later step can re-pull pandas>=3, and the re-check
+  # below is the final, truthful state.
   if [ "$rc" -eq 3 ]; then
     why="pandas not yet installed"
   else
@@ -1192,19 +1150,13 @@ _ensure_pandas_lt3_for_rocpc() {
 }
 
 ensure_rocprof_compute() {
-  # UNCONDITIONAL, not gated on KERNEL_OPT_BACKEND_ORDER: install.sh runs at
-  # setup time under the default geak backend — a launch sets
-  # KERNEL_OPT_BACKEND_ORDER=forge only later on the optimize command, AFTER
-  # install.sh has finished — so a backend gate here would skip
-  # the install and a later forge session would still profile on the PMC path.
-  # rocprof-compute (~11 MB) + pandas<3 are only useful for forge but harmless
-  # otherwise (pandas<3 is conflict-free), so running always is the safe,
-  # ordering-independent choice. The backend value is logged for context only.
+  # Unconditional: rocprof-compute (~11 MB) + pandas<3 are only useful for
+  # forge but harmless otherwise (pandas<3 is conflict-free).
   #
   # This used to be gated on the presence of a KernelForge checkout. Vendoring
   # forge in removed the checkout, which would have turned the gate into a
   # permanent skip: roofline profiling silently uninstalled on every pod.
-  log "rocprof-compute: ensuring roofline profiling deps (KERNEL_OPT_BACKEND_ORDER='${KERNEL_OPT_BACKEND_ORDER:-}')"
+  log "rocprof-compute: ensuring roofline profiling deps"
 
   local rocm_root libexec rocm_ver
   rocm_root="${ROCM_PATH:-/opt/rocm}"
@@ -1580,33 +1532,21 @@ ensure_scriptable_quality_deps() {
   done
 }
 
-# --- 4. Kernel-agent tools ---
-install_kernel_agent_tools() {
+# --- 4. Agent tools ---
+ensure_agent_tools() {
   if [ "$DRY_RUN" -eq 1 ]; then
-    log "would install GEAK + LLM gateway env (and TraceLens with HYPERLOOM_TRACELENS_REPORT=1)"
+    log "would install agent tools and env file"
     return 0
   fi
-  log "installing GEAK + LLM gateway env (and TraceLens with HYPERLOOM_TRACELENS_REPORT=1)"
-  local stale_keys_file key
-  stale_keys_file="$(mktemp)"
-  # A subshell keeps the steps' variables and PATH out of the steps that follow;
-  # the pins it finds stale come back through a file, as its _STALE_KEYS ends with it.
+  log "installing agent tools and env file"
+  # A subshell keeps the steps' variables and PATH out of the steps that follow.
   (
     export REPO_ROOT
     [ -n "${INFERENCEX_PATH:-}" ] && export INFERENCEX_PATH
-    [ -n "${TRACELENS_INTERNAL_ROOT:-}" ] && export TRACELENS_INTERNAL_ROOT
-    _STALE_KEYS=()
-    # shellcheck source=install_kernel_tools.sh
-    . "${_script_dir}/install_kernel_tools.sh"
-    install_kernel_tools
-    if [ "${#_STALE_KEYS[@]}" -gt 0 ]; then
-      printf '%s\n' "${_STALE_KEYS[@]}" > "$stale_keys_file"
-    fi
+    # shellcheck source=install_agent_tools.sh
+    . "${_script_dir}/install_agent_tools.sh"
+    install_agent_tools
   )
-  while IFS= read -r key; do
-    _STALE_KEYS+=("$key")
-  done < "$stale_keys_file"
-  rm -f "$stale_keys_file"
 }
 
 
@@ -1614,21 +1554,19 @@ ensure_inference_optimizer
 ensure_hosted_extra
 ensure_forge_gemm_tune
 # Hold the install lock for the whole mirror-mutating region (the
-# InferenceSuite staging fetch + the kernel-agent GEAK/TraceLens clones).
+# InferenceSuite staging fetch).
 acquire_install_lock
 ensure_inference_suite_staging
 ensure_bench_serving_deps
 ensure_scriptable_quality_deps
 activate_vllm_image_source
-install_kernel_agent_tools
+ensure_agent_tools
 persist_vllm_image_source_env
 ensure_bubblewrap
 # rocprof-compute + pandas<3 pin runs LAST — strictly AFTER every pip-installing
-# step (install_kernel_agent_tools included; nothing below installs packages). This makes
+# step (nothing below installs packages). This makes
 # the pandas<3 pin the final word (no later `pip install` can re-pull pandas>=3)
 # and its own re-check the truthful end state, not a premature false-positive.
-# Unconditional (not gated on the backend): the default-geak install a later
-# forge session inherits still gets rocprof-compute + pandas<3.
 ensure_rocprof_compute
 
 # Runtime caches a framework checkout writes into itself without ignoring them.
@@ -1728,7 +1666,6 @@ PY
 _probe_framework_source_roots
 pin_framework_image_baselines
 
-_prune_dep_cache "InferenceX"
 if [ "${#_STALE_KEYS[@]}" -gt 0 ]; then
   die "behind the pinned revisions: ${_STALE_KEYS[*]}. Rerun install.sh without --check-only to update them."
 fi

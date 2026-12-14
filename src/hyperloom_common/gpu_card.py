@@ -23,7 +23,6 @@ __all__ = [
     "GFX_ARCH_ENV",
     "GFX_TARGET_RE",
     "GPU_TYPE_BY_ARCH",
-    "PEAK_PRECISIONS",
     "PROBES",
     "SESSION_CARD_ENV",
     "GpuCard",
@@ -55,8 +54,6 @@ GPU_TYPE_BY_ARCH = {
 _ARCH_BY_GPU_TYPE = {gpu_type: arch for arch, gpu_type in GPU_TYPE_BY_ARCH.items()}
 #: A concrete gfx target only: rocminfo also lists generic ISAs such as ``gfx12-generic`` beside the chip's own.
 GFX_TARGET_RE = re.compile(r"\bgfx[0-9a-f]+\b(?!-)", re.IGNORECASE)
-
-PEAK_PRECISIONS = ("fp32", "fp16", "bf16", "fp8", "fp4")
 
 _FP32_RATE = 256
 #: Dense matrix FLOPs per compute unit per engine-clock cycle. BF16 runs at the FP16 rate.

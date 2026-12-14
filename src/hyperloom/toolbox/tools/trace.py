@@ -34,7 +34,6 @@ from hyperloom.measure.second_tracer import OUTPUT_DIR as TRACER_DIR
 from hyperloom.trace_analysis.hl_trace.digest import TraceInputError, analyse, write_digest
 from hyperloom.trace_analysis.hl_trace.kernel_shares import KERNEL_SHARES_FILE
 from hyperloom.trace_analysis.hl_trace.phase_mix import MEASURED_LENGTH_KEYS, Workload, mix_fields
-from hyperloom.trace_analysis.tracelens.report import ReportRequest, report_enabled, start_report
 from hyperloom_common.gpu_card import session_card
 from hyperloom.toolbox.tools.base import ToolOutput, ToolRequest
 from hyperloom.toolbox.tools.executor_tool import ScratchHandlerTool
@@ -153,25 +152,8 @@ async def trace_handler(payload: dict, *, session_dir: Path) -> dict[str, Any]:
 
 
 class _TraceTool(ScratchHandlerTool):
-    """The tool's pointer carries the analysed profile's op shares, when the request names its commit, the raw trace to
-    read when the digest warns, and where the optional TraceLens report is."""
-
-    async def run(self, request: ToolRequest, workdir: Path) -> ToolOutput:
-        """The digest, then the optional TraceLens report started beside its copy in ``workdir``: the handler's own
-        directory is scratch, removed once the handler returns."""
-        output = await super().run(request, workdir)
-        if not (output.ok and report_enabled()):
-            return output
-        result = output.result
-        capture = str(result.get("capture_folder") or "")
-        trace, digest_dir = Path(result["analysed_trace"]), Path(result["digest_md_path"]).parent
-        # TraceLens's report alone, as the multi-branch tool ran it before: no model session per profile.
-        read = ReportRequest(trace, Path(capture) if capture else None, _workload(request.params)[1])
-        report = start_report(read, digest_dir)
-        note = f"TraceLens's report of the same trace, reference only, is in {report}"
-        return replace(
-            output, result={**result, "tracelens_report_dir": str(report)}, summary=f"{output.summary} | {note}"
-        )
+    """The tool's pointer carries the analysed profile's op shares, when the request names its commit, and the raw trace
+    to read when the digest warns."""
 
     def output(self, result: Mapping[str, Any], request: ToolRequest) -> ToolOutput:
         output = with_op_shares(super().output(result, request), request)

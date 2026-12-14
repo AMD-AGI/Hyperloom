@@ -11,12 +11,10 @@ The profile is the probe's two eager prefill steps followed by its four decode s
 from __future__ import annotations
 
 import asyncio
-import json
 from pathlib import Path
 
 import pytest
 
-from hyperloom.trace_analysis.tracelens import report as tl
 from hyperloom.trace_analysis.hl_trace.tests import final_probe as probe
 from hyperloom.toolbox.tools.base import ToolRequest
 from hyperloom.toolbox.tools.trace import trace_handler, trace_tool
@@ -57,21 +55,3 @@ def test_a_trace_input_that_is_not_there_fails_by_name(tmp_path: Path) -> None:
 
     assert (result["status"], result["error_class"]) == ("failed", "trace_input_missing")
     assert not trace_tool().output(result, ToolRequest("trace", "b1", {"trace_input": "/nowhere"})).ok
-
-
-def test_the_optional_tracelens_report_runs_on_the_digests_trace_and_lands_in_the_jobs_directory(
-    profile: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The handler runs in scratch that is removed once it returns, so the report starts beside the digest's copy."""
-    monkeypatch.setenv(tl.TRACELENS_REPORT_ENV, "1")
-    monkeypatch.setenv("TRACELENS_ROOT", str(tmp_path / "no-checkout"))
-    job = tmp_path / "job"
-    job.mkdir()
-
-    output = asyncio.run(trace_tool().run(ToolRequest("trace", "b1", {"trace_input": str(profile)}), job))
-
-    report = Path(output.result["tracelens_report_dir"])
-    assert report.is_relative_to(job) and str(report) in output.summary
-    command = json.loads((report / tl.STATUS_FILE).read_text())["command"]
-    assert command[command.index("--trace-input") + 1] == output.result["analysed_trace"]
-    assert command[command.index("--capture-folder") + 1] == output.result["capture_folder"]

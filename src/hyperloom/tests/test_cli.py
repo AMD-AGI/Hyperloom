@@ -150,7 +150,6 @@ from hyperloom.session.settings import (
     DOSSIER_MINUTES,
     SHARE_MINUTES,
     InferenceXShape,
-    KernelOptimizer,
     OperatorScript,
     PlaybookMode,
     RosterCaps,
@@ -255,7 +254,6 @@ def test_run_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
             16,
             "fp8",
             "mi300x",
-            KernelOptimizer.FORGE,
             InferenceXShape(1024, 512, max_model_len=1024 + 512 + 4096),
         ),
         max_hours=MB_DEFAULT_MAX_HOURS,
@@ -304,7 +302,7 @@ def test_a_llamacpp_session_runs_on_w7900d() -> None:
 def test_an_agentx_run_has_no_sequence_lengths_and_is_graded_on_p50_interactivity_at_its_conc_alone() -> None:
     workload = _settings(workload=AGENTX_ARGS).workload
 
-    assert workload == Workload("/models/Llama-3-8B", "vllm", 2, 16, "fp8", "mi300x", KernelOptimizer.FORGE, None)
+    assert workload == Workload("/models/Llama-3-8B", "vllm", 2, 16, "fp8", "mi300x", None)
     assert (workload.kind, workload.metric, workload.final_sweep_concs) == (WorkloadKind.AGENTX, GRADED_INTVTY_P50, ())
 
 
@@ -782,10 +780,6 @@ def test_an_agentx_model_directory_is_recorded_by_its_resolved_path(
     assert _settings(workload=inferencex).workload.model == "llama"
 
 
-def test_kernel_optimizer_can_be_geak() -> None:
-    assert _settings("--kernel-optimizer", "geak").workload.kernel_optimizer is KernelOptimizer.GEAK
-
-
 def test_parallel_tests_default_fills_the_machine() -> None:
     settings = cli_options.settings_from(
         cli_options.build_parser().parse_args(["run", *WORKLOAD_ARGS[:5], "8", *WORKLOAD_ARGS[6:]])
@@ -820,7 +814,6 @@ def test_parallel_tests_default_fills_the_machine() -> None:
         ["run", *WORKLOAD_ARGS, "--agent-share-minutes", "nan"],
         ["run", *WORKLOAD_ARGS, "--agent-share-minutes", "inf"],
         ["run", *WORKLOAD_ARGS, "--conc", "many"],
-        ["run", *WORKLOAD_ARGS, "--kernel-optimizer", "triton"],
         ["run", *WORKLOAD_ARGS, "--workload", "sharegpt"],
         ["run", *WORKLOAD_ARGS, "--isl", "0"],
         ["run", *AGENTX_ARGS, "--isl", "1024"],
@@ -1217,22 +1210,22 @@ def test_dev_leases_lend_specialists_dev_sandboxes_and_default_to_none() -> None
 
 
 def test_each_reference_is_a_named_directory_pinned_at_the_commit_it_was_taken_from(tmp_path: Path) -> None:
-    commit = knowledge_checkout(tmp_path / "GEAK", "gemm.md")
+    commit = knowledge_checkout(tmp_path / "notes-repo", "gemm.md")
 
-    settings = _settings("--reference", f"geak-tuning={tmp_path / 'GEAK'}")
+    settings = _settings("--reference", f"kernel-notes={tmp_path / 'notes-repo'}")
 
-    assert settings.references == (ReferenceSource("geak-tuning", str(tmp_path / "GEAK"), commit),)
+    assert settings.references == (ReferenceSource("kernel-notes", str(tmp_path / "notes-repo"), commit),)
     assert _settings().references == ()
 
 
 def test_the_same_reference_name_twice_exits_two_before_creating_anything(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    knowledge_checkout(tmp_path / "GEAK", "gemm.md")
+    knowledge_checkout(tmp_path / "notes-repo", "gemm.md")
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     monkeypatch.setenv("USER_DATA_PATH", str(workspace))
-    spec = f"geak-tuning={tmp_path / 'GEAK'}"
+    spec = f"kernel-notes={tmp_path / 'notes-repo'}"
 
     with pytest.raises(SystemExit) as exc:
         cli.main(["run", *WORKLOAD_ARGS, "--reference", spec, "--reference", spec])
@@ -1539,7 +1532,7 @@ def test_a_run_takes_what_the_shell_leaves_unset_from_the_checkouts_dotenv_and_t
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
-    for name in ("ANTHROPIC_API_KEY", "KB_STORE_URL", "KB_STORE_TOKEN", "GITHUB_TOKEN", "TRACELENS_ROOT"):
+    for name in ("ANTHROPIC_API_KEY", "KB_STORE_URL", "KB_STORE_TOKEN", "GITHUB_TOKEN", "KERNELFORGE_PROJECT_ROOT"):
         monkeypatch.delenv(name, raising=False)
     dotenv = {
         "ANTHROPIC_API_KEY": "dotenv-key",
@@ -1549,16 +1542,18 @@ def test_a_run_takes_what_the_shell_leaves_unset_from_the_checkouts_dotenv_and_t
         "GITHUB_TOKEN": "gh-token",
     }
     _private_file(operator_env / ".env", "".join(f"{name}={value}\n" for name, value in dotenv.items()))
-    kernel_env = _private_file(operator_env / "kernel-agent.env.sh", "export TRACELENS_ROOT=/opt/tracelens\n")
+    kernel_env = _private_file(
+        operator_env / "kernel-agent.env.sh", "export KERNELFORGE_PROJECT_ROOT=/opt/kernelforge\n"
+    )
     monkeypatch.setenv("KERNEL_AGENT_ENV", str(kernel_env))
 
     assert cli.main(["run", *WORKLOAD_ARGS]) == 0
 
     assert len(agent_cli) == 1
-    assert {name: os.environ.get(name) for name in (*dotenv, "TRACELENS_ROOT")} == {
+    assert {name: os.environ.get(name) for name in (*dotenv, "KERNELFORGE_PROJECT_ROOT")} == {
         **dotenv,
         "CLAUDE_MODEL": DEFAULT_CLAUDE_MODEL,
-        "TRACELENS_ROOT": "/opt/tracelens",
+        "KERNELFORGE_PROJECT_ROOT": "/opt/kernelforge",
     }
     captured = capsys.readouterr()
     assert captured.out == "", "stdout carries the session directory alone"
@@ -1581,7 +1576,9 @@ def test_every_local_command_reads_the_operator_environment_before_anything_else
 ) -> None:
     """A kernel-agent env file another account can write is refused before the session directory is even read."""
     monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
-    kernel_env = _private_file(operator_env / "kernel-agent.env.sh", "export TRACELENS_ROOT=/opt/tracelens\n")
+    kernel_env = _private_file(
+        operator_env / "kernel-agent.env.sh", "export KERNELFORGE_PROJECT_ROOT=/opt/kernelforge\n"
+    )
     kernel_env.chmod(0o620)
     monkeypatch.setenv("KERNEL_AGENT_ENV", str(kernel_env))
     argv = [str(tmp_path / "no-such-session") if word == "SESSION" else word for word in command]

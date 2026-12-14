@@ -34,13 +34,11 @@ from hyperloom.scheduling.conc_sweep.points import (
 from hyperloom.scheduling import final
 from hyperloom.scheduling.final import CandidateCheck, FinalCandidate, FinalChoice
 from hyperloom.session.layout import SessionLayout
-from hyperloom.session.settings import InferenceXShape, KernelOptimizer, RosterCaps, RunSettings, Workload
+from hyperloom.session.settings import InferenceXShape, RosterCaps, RunSettings, Workload
 from hyperloom.scheduling.stops import SessionStopReason
 from inference_suite.contracts import SourceKind
 
-WORKLOAD = Workload(
-    "/models/Llama-3.1-8B-Instruct", "sglang", 2, 16, "fp8", "mi355x", KernelOptimizer.FORGE, InferenceXShape(1024, 512)
-)
+WORKLOAD = Workload("/models/Llama-3.1-8B-Instruct", "sglang", 2, 16, "fp8", "mi355x", InferenceXShape(1024, 512))
 AGENTX = replace(WORKLOAD, inferencex=None)
 CHOSEN = FinalCandidate("integration", "integration", "c0ffee", 130.0)
 

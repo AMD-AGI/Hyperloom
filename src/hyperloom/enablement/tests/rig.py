@@ -25,7 +25,7 @@ from hyperloom.enablement.grading import Records, TestRun
 from hyperloom.enablement.in_place import Replaced
 from hyperloom.enablement.installs import Installer
 from hyperloom.enablement.setup_commands import SetupRunner
-from hyperloom.session.settings import InferenceXShape, KernelOptimizer, Workload
+from hyperloom.session.settings import InferenceXShape, Workload
 from inference_suite import INFERENCEX_CLIENT_COMMIT
 from inference_suite.contracts import (
     BaseLaunch,
@@ -139,7 +139,7 @@ class Shell:
 
 def workload(model: str = "org/model") -> Workload:
     """An InferenceX workload of sglang at TP 1 and the rig's concurrency."""
-    return Workload(model, "sglang", 1, CONC, "bf16", "mi355x", KernelOptimizer.FORGE, InferenceXShape(1024, 1024))
+    return Workload(model, "sglang", 1, CONC, "bf16", "mi355x", InferenceXShape(1024, 1024))
 
 
 def base_launch() -> BaseLaunch:

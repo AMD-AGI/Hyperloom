@@ -48,29 +48,29 @@ def _restore_environ(tmp_path):
 def test_runtime_loader_fills_missing_values_and_drops_raw_paths(monkeypatch, tmp_path):
     runtime = tmp_path / "runtime.env.sh"
     runtime.write_text(
-        "GEAK_ROOT=/installed/GEAK\nGEAK_CLAUDE_MODEL=file-model\nPYTHONPATH=/untrusted/raw/path\nPATH=/untrusted/raw/bin\n",
+        "KERNELFORGE_PROJECT_ROOT=/installed/forge\nINFERENCEX_PATH=/file/InferenceX\nPYTHONPATH=/untrusted/raw/path\nPATH=/untrusted/raw/bin\n",
         encoding="utf-8",
     )
     monkeypatch.setenv("KERNEL_AGENT_ENV", str(runtime))
-    monkeypatch.delenv("GEAK_ROOT", raising=False)
-    monkeypatch.setenv("GEAK_CLAUDE_MODEL", "shell-model")
+    monkeypatch.delenv("KERNELFORGE_PROJECT_ROOT", raising=False)
+    monkeypatch.setenv("INFERENCEX_PATH", "/shell/InferenceX")
     monkeypatch.delenv("PYTHONPATH", raising=False)
     path_before = os.environ.get("PATH")
 
     cli_preflight_env.load_kernel_agent_env_fallback()
 
-    assert os.environ["GEAK_ROOT"] == "/installed/GEAK"
-    assert os.environ["GEAK_CLAUDE_MODEL"] == "shell-model"
+    assert os.environ["KERNELFORGE_PROJECT_ROOT"] == "/installed/forge"
+    assert os.environ["INFERENCEX_PATH"] == "/shell/InferenceX"
     assert "PYTHONPATH" not in os.environ
     assert os.environ.get("PATH") == path_before
     child = subprocess.run(
-        [sys.executable, "-c", "import os; print(os.environ['GEAK_ROOT'])"],
+        [sys.executable, "-c", "import os; print(os.environ['KERNELFORGE_PROJECT_ROOT'])"],
         capture_output=True,
         text=True,
         timeout=20,
     )
     assert child.returncode == 0, child.stderr
-    assert child.stdout.splitlines() == ["/installed/GEAK"]
+    assert child.stdout.splitlines() == ["/installed/forge"]
 
 
 def test_runtime_loader_rejects_a_missing_env_file(monkeypatch, tmp_path):
@@ -102,7 +102,7 @@ def test_dotenv_model_reaches_every_backend(monkeypatch, tmp_path, backend):
 @pytest.fixture
 def credential_emitter():
     """Read the production emitter without running the installer or sourcing its output."""
-    script = ASSETS_DIR / "install_kernel_tools.sh"
+    script = ASSETS_DIR / "install_agent_tools.sh"
     source = script.read_text(encoding="utf-8")
     match = re.search(r"^  _emit_credential_fallback\(\) \{\n.*?^  \}", source, re.MULTILINE | re.DOTALL)
     assert match, "production credential emitter not found"

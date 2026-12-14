@@ -67,7 +67,7 @@ from hyperloom.scheduling.prelude import (
 from hyperloom.session.prelude_reader import MB_FRAMEWORK_REPO_ENV, MB_FRAMEWORK_VERSION_ENV
 from hyperloom.session.processes import ProcessRegistry
 from hyperloom.session.requests import SessionTests, integration_test_request
-from hyperloom.session.settings import InferenceXShape, KernelOptimizer, RosterCaps, Workload
+from hyperloom.session.settings import InferenceXShape, RosterCaps, Workload
 from hyperloom.session.tests.framework_checkout import framework_checkout, head_of
 from hyperloom.scheduling.tests.model_checkout import model_checkout
 from hyperloom.scheduling.tests.peer_fakes import (
@@ -94,7 +94,6 @@ WORKLOAD = Workload(
     conc=16,
     precision="bf16",
     gpu_type="mi355x",
-    kernel_optimizer=KernelOptimizer.GEAK,
     inferencex=InferenceXShape(isl=1024, osl=1024),
 )
 AGENTX = replace(WORKLOAD, inferencex=None)
@@ -318,7 +317,6 @@ async def test_prelude_starts_no_process_and_roots_on_the_checkout_with_root_tes
     assert session_profile == result.profile
     assert (session_profile.session_id, session_profile.hardware) == (layout.session_id, "mi355x")
     assert (session_profile.isl, session_profile.osl, dict(session_profile.roofline_ceiling)) == (1024, 1024, {})
-    assert session_profile.kernel_optimizer == "geak"
     assert (session_profile.model_type, session_profile.architectures) == ("", ())
     shares = await _blackboard(layout).op_shares(root)
     assert shares is not None and (dict(shares.shares), shares.profile_request_id) == (ROOT_SHARES, profile)

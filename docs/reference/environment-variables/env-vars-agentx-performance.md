@@ -122,8 +122,8 @@ Search runs the 150-trajectory smoke set. The canonical 613-trajectory
 submission is not run by Hyperloom: run `run_agentic.sh full` and upstream
 `check_compliance.py` on the published recipe.
 
-The AgentX switch pins `PORT=30000`, `MLPERF_AGENTIC_MODEL=kimi-k3` and
-`--served-model-name kimi-k3`, and settles `MLPERF_AGENTIC_FLOW`,
+The AgentX switch pins `PORT=30000` and `MLPERF_AGENTIC_MODEL=kimi-k3`, and
+settles `MLPERF_AGENTIC_FLOW`,
 `AGENTIC_NUM_TRAJECTORIES` and `AGENTIC_CONCURRENCY` (from the round's `CONC`)
 into the recipe. The round's server serves under `kimi-k3`, the name the
 harness requests, on the round's `PORT`, which the harness is given.

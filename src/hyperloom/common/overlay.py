@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Whether one ``PYTHONPATH`` entry names a single literal directory."""
+"""Whether a PATH-style entry is one safe literal path."""
 
 from __future__ import annotations
 

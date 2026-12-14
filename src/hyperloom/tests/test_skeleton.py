@@ -162,7 +162,7 @@ from hyperloom.session.prelude_reader import MB_FRAMEWORK_REPO_ENV
 from hyperloom.scheduling.policy import SCHEDULING_POLICY, policy_version
 from hyperloom.scheduling.roster import BranchOrigin, BranchStatus, StopCause, final_quota
 from hyperloom.session.reference import ReferenceSource
-from hyperloom.session.settings import InferenceXShape, KernelOptimizer, RosterCaps, RunSettings, Workload
+from hyperloom.session.settings import InferenceXShape, RosterCaps, RunSettings, Workload
 from hyperloom.scheduling.stops import (
     COMPLETED_REASONS,
     STOP_OVERRAN,
@@ -234,9 +234,7 @@ START = 1_700_000_000.0
 CONC = 16
 #: An ownership scope of a pod that is gone: another boot, so none of its pids is a process of this environment.
 ANOTHER_POD = "0" * 32 + ":1:1"
-WORKLOAD = Workload(
-    "/models/Llama-3-8B", "sglang", 1, CONC, "bf16", "mi355x", KernelOptimizer.FORGE, InferenceXShape(1024, 1024)
-)
+WORKLOAD = Workload("/models/Llama-3-8B", "sglang", 1, CONC, "bf16", "mi355x", InferenceXShape(1024, 1024))
 #: The same workload as an AgentX trace replay.
 AGENTX = replace(WORKLOAD, inferencex=None)
 #: How the session's peers launch its agents and tests: all unconfined, as no account is configured and no bubblewrap
@@ -1044,10 +1042,10 @@ async def test_a_manifest_written_with_a_setting_the_session_no_longer_has_still
 
 
 async def test_a_session_copies_the_reference_material_it_was_given_and_its_manifest_pins_it(tmp_path: Path) -> None:
-    knowledge = tmp_path / "GEAK" / "tuning"
+    knowledge = tmp_path / "notes-repo" / "tuning"
     knowledge.mkdir(parents=True)
     (knowledge / "gemm.md").write_text("pad M to the next multiple of 64", encoding="utf-8")
-    source = ReferenceSource("geak-tuning", str(knowledge), "c" * 40)
+    source = ReferenceSource("kernel-notes", str(knowledge), "c" * 40)
     stage = _stage(tmp_path)
     stage.settings = replace(stage.settings, references=(source,))
     _script(stage)
@@ -1055,12 +1053,12 @@ async def test_a_session_copies_the_reference_material_it_was_given_and_its_mani
     outcome = await stage.run()
 
     assert outcome.exit_code == 0
-    copied = stage.layout.reference / "geak-tuning" / "gemm.md"
+    copied = stage.layout.reference / "kernel-notes" / "gemm.md"
     assert copied.read_text(encoding="utf-8") == "pad M to the next multiple of 64"
     assert json.loads(stage.layout.manifest.read_text())["settings"]["references"] == [
-        {"name": "geak-tuning", "path": str(knowledge), "revision": "c" * 40}
+        {"name": "kernel-notes", "path": str(knowledge), "revision": "c" * 40}
     ]
-    assert stage.setup.references == {"geak-tuning": stage.layout.reference / "geak-tuning"}
+    assert stage.setup.references == {"kernel-notes": stage.layout.reference / "kernel-notes"}
 
 
 async def test_a_run_given_the_inferencex_checkout_briefs_its_launches_for_the_session_model_and_one_without_none(

@@ -98,7 +98,6 @@ DOTENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
         "DATASET_PATH",
         "DSH_MODEL",
         "FRAMEWORK",
-        "GEAK_CLAUDE_MODEL",
         # The pull-request search's token, either spelling the GitHub CLI reads.
         "GH_TOKEN",
         "GITHUB_TOKEN",
@@ -117,7 +116,6 @@ DOTENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
         # The Recipe KB: its service and token, or the root of a local one.
         "KB_STORE_TOKEN",
         "KB_STORE_URL",
-        "KERNEL_OPT_BACKEND_ORDER",
         "KNOWLEDGE_LOCAL_ROOT",
         "OPENAI_API_KEY",
         "OPENAI_BASE_URL",
@@ -138,21 +136,19 @@ DOTENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
 DOTENV_PREFIX_ALLOWLIST: tuple[str, ...] = (
     "AITER_",
     "FORGE_",
-    "GEAK_",
     # Not covered by "FORGE_": KernelForge's own knobs (writable-state root, rewrite handshake, mori KB opt-in) are
     # spelled KERNELFORGE_*, and now that forge ships inside this distribution an operator configures them here.
     "KERNELFORGE_",
     "HF_",
     "HYPERLOOM_",
     "INFERENCE_OPTIMIZER_",
-    "KERNEL_OPT_",
     "SGLANG_",
     "VLLM_",
 )
 
 # What a ``.env`` another account can write (a checkout on shared storage) lends: each name with the values it may carry,
 # choices among what this account ships, none naming a program, package, path, host, model or credential. Every other
-# allowed name picks what an install fetches or runs (GEAK_REPO, VLLM_ROCM_INDEX, *_ROOT), where this account's traffic
+# allowed name picks what an install fetches or runs (VLLM_REPO, VLLM_ROCM_INDEX, *_ROOT), where this account's traffic
 # or key goes (the proxies, OPENAI_BASE_URL) or is written unquoted into a file this account sources
 # (model names), so only a private ``.env`` lends it. A listed name with an unlisted value is refused too (FRAMEWORK
 # names a script path); each value is compared whole. The shell's copy is RUNTIME_ENV_DOTENV_NOT_PRIVATE_LENT in
@@ -177,23 +173,16 @@ KERNEL_AGENT_ENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
         # header-authenticated gateway loses its credential on the way back in.
         "ANTHROPIC_CUSTOM_HEADERS",
         "CLAUDE_CODE_OAUTH_TOKEN",
-        "GEAK_CLAUDE_BIN",
-        "GEAK_CLAUDE_MODEL",
-        "GEAK_E2E_RUNNER",
-        "GEAK_ROOT",
         "HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV",
         "INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS",
         "INFERENCEX_PATH",
         # KernelForge's writable-state root.
         "KERNELFORGE_PROJECT_ROOT",
-        "KERNEL_OPT_BACKEND_ORDER",
         "OPENAI_API_KEY",
         "OPENAI_BASE_URL",
         # install.sh never writes the OpenAI side itself, but the URL and key are already accepted from an
         # operator-supplied env file; the header that authenticates the same endpoint is read on the same terms.
         "OPENAI_CUSTOM_HEADERS",
-        "TRACELENS_INTERNAL_ROOT",
-        "TRACELENS_ROOT",
         "USER_DATA_PATH",
         *_RUNTIME_PATH_ENV_NAMES,
     }
@@ -215,7 +204,6 @@ AGENT_CLI_ENV_NAMES: frozenset[str] = frozenset(
         "CLAW_SESSION_ID",
         "CODEX_MODEL",
         "CURL_CA_BUNDLE",
-        "GEAK_CLAUDE_MODEL",
         "GIT_SSL_CAINFO",
         "HF_ENDPOINT",
         "HF_HUB_OFFLINE",
@@ -491,7 +479,7 @@ def filter_untrusted_env_mapping(
 # Env vars whose value names the config files the serving stack reads unconditionally: aiter's tuned-GEMM loader
 # skips its merge default and reads exactly the AITER_CONFIG_* list when one is set, so a value with nothing loadable
 # in it kills the server at config load instead of falling back to the default table. Values that are not file paths
-# (e.g. geak's JSON-payload AITER_CONFIG) do not carry the trailing underscore and stay untouched. PyTorch's TunableOp
+# do not carry the trailing underscore and stay untouched. PyTorch's TunableOp
 # results file is one more such table, named by one exact variable.
 FILE_REFERENCING_ENV_PREFIXES: tuple[str, ...] = ("AITER_CONFIG_",)
 FILE_REFERENCING_ENV_NAMES: frozenset[str] = frozenset({TUNABLEOP_TABLE_ENV})

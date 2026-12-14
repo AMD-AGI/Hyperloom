@@ -857,7 +857,6 @@ class MaterializeOptions:
     establish_quality_ref: bool = False
     quality_ref: str | None = None
     flydsl_source_dirs: bool = False
-    grading: Mapping[str, Any] | None = None
     server_base: ServerBase | None = None
 
 
@@ -962,7 +961,7 @@ def materialize_config_with_envs(
         bench, envs, gpu_type=target.gpu_type, explicit_benchmark_script=bool(target.benchmark_script)
     )
     _pin_workload_shape_envs(envs, shape, in_session=options.server_base is None)
-    apply_agentx_switch(bench, target.model_path, active=agentx_run, grading=options.grading)
+    apply_agentx_switch(bench, target.model_path, active=agentx_run)
     _refuse_framework_script_mismatch(bench)
     framework_env = server_args_env_name(bench.get("framework"))
     window = _shape_request_window(bench, shape.profile_osl)

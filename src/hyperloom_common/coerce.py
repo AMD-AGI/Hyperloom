@@ -63,19 +63,11 @@ def to_str_list(value: Any) -> list[str]:
     return [text] if text else []
 
 
-def first_str(*values: Any) -> str:
-    for value in values:
-        if value:
-            return str(value)
-    return ""
-
-
 def to_mapping(value: Any) -> dict[str, Any]:
     return dict(value) if isinstance(value, Mapping) else {}
 
 
 __all__ = [
-    "first_str",
     "optional_positive_float",
     "optional_positive_int",
     "to_float",

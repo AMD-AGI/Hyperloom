@@ -109,7 +109,7 @@ _HOST_PYTHON_ENV_KEYS = frozenset({"PYTHON", "VIRTUAL_ENV", "INFERENCE_OPTIMIZER
 # RUNTIME_ENV_WORKSPACE_DERIVED_KEYS in assets/runtime_env.sh). The kernel-agent.env.sh loaded next carries them.
 _WORKSPACE_DERIVED_ENV_KEYS = frozenset({"HYPERLOOM_RUNTIME_DIR", "KERNEL_AGENT_ENV"})
 _KERNEL_AGENT_ENV_NAME = "kernel-agent.env.sh"
-# The credentials install_kernel_tools.sh write_env_file keeps in a private checkout's .env and, on a checkout another
+# The credentials install_agent_tools.sh write_env_file keeps in a private checkout's .env and, on a checkout another
 # account can write (_dotenv_not_private), in the kernel-agent env file alone (RUNTIME_ENV_DOTENV_CREDENTIAL_KEYS in
 # assets/runtime_env.sh; test_dotenv_credentials_private.py holds the two equal).
 _DOTENV_CREDENTIAL_KEYS: tuple[str, ...] = (
@@ -126,7 +126,6 @@ _DOTENV_RETIRED_CREDENTIAL_KEYS: tuple[str, ...] = (
     "SAFE_API_KEY",
     "AMD_LLM_API_KEY",
     "LLM_GATEWAY_KEY",
-    "GEAK_API_KEY",
 )
 # The line write_env_file leaves in a .env it kept them out of (see _dotenv_credentials_elsewhere).
 _DOTENV_CREDENTIALS_MARKER = "HYPERLOOM_DOTENV_CREDENTIALS"
@@ -241,7 +240,7 @@ def _allowed_dotenv_vars(env_file: Path, parsed: Mapping[str, str]) -> dict[str,
 def _load_moved_dotenv_credentials(env_file: Path, elsewhere: str) -> dict[str, Any]:
     """Fill the credentials ``env_file`` no longer carries, ``elsewhere`` saying why, from the kernel-agent env file.
 
-    install_kernel_tools.sh ``write_env_file`` keeps them out of a ``.env`` another account can write
+    install_agent_tools.sh ``write_env_file`` keeps them out of a ``.env`` another account can write
     (``_dotenv_credentials_elsewhere``) and writes them into this container's kernel-agent env file alone. They are
     read from there here, with ``.env``, so the provider intent preflight takes from what ``.env`` supplied
     (``provider_only_mode``) still counts them, as it did when ``.env`` held them. install.sh's
@@ -575,7 +574,7 @@ def _dotenv_not_private(env_file: Path) -> str | None:
 
     The checkout directory and the file, when there is one, are held to ``_kernel_agent_env_problem``'s rule for a
     directory and for a regular file: a link, another account's, or writable by its group or others. A copy of
-    ``runtime_env_dotenv_not_private`` in assets/runtime_env.sh, which install_kernel_tools.sh ``write_env_file`` asks
+    ``runtime_env_dotenv_not_private`` in assets/runtime_env.sh, which install_agent_tools.sh ``write_env_file`` asks
     before it writes credentials to ``.env``, in the same words; test_dotenv_credentials_private.py holds the two to the
     same answer. The checkout is judged where it resolves to, as the shell does (``cd -P``), so one reached through a
     link gets one answer whether ``REPO_ROOT`` or this file named it; ``.env`` itself is never followed. Root accepts

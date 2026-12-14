@@ -64,7 +64,7 @@ results are filed under: `--gpu-type`, else the label of this machine's cards
 - **Branches and specialists:** `--max-branches`, `--max-parallel-tests`,
   `--max-k-per-branch`, `--dev-leases`, `--specialist-prompt FILE` (a direction
   for one specialist; repeatable), `--reference NAME=DIR`,
-  `--kernel-optimizer`, `--judge-interval-sec`, `--playbook`, and for component
+  `--judge-interval-sec`, `--playbook`, and for component
   agents `--autonomous-agent`, the `--agent-*` flags and `--no-review-gate`.
 - **Where tests run:** `--measurement` (`local` or `hosted`).
 - **Session / resume:** `--resume`, `--extend-hours`.

@@ -7,14 +7,14 @@ install.sh's shell loader (``load_dotenv_no_clobber`` in assets/runtime_env.sh) 
 while preflight's (``load_dotenv_fallback``) kept to ``is_allowed_dotenv_key``. On a checkout another account can write
 -- one on shared storage -- that account could set ``LD_PRELOAD``, ``NODE_OPTIONS``, ``PYTHONPATH`` or ``BASH_ENV`` and
 run code as this account during install.sh, or ``HTTPS_PROXY`` and read its traffic. Nor is refusing those enough:
-``GEAK_REPO`` picks what install.sh clones and pip-installs, ``VLLM_ROCM_INDEX`` the index a framework install pulls
+``VLLM_REPO`` picks what a framework install clones and builds, ``VLLM_ROCM_INDEX`` the index a framework install pulls
 from, ``OPENAI_BASE_URL`` where this account's key goes. Such a ``.env`` now lends, to both loaders, only the few names
 and values ``DOTENV_NOT_PRIVATE_LENT_VALUES`` lists (``is_lent_not_private_dotenv_assignment``), none of which names a
 program, a package, a path or a host. Each refused name is said, never its value. A private ``.env`` is read as before
 (see runtime_env.sh for why).
 
 install_baremetal.sh, which writes credentials into ``.env`` too, keeps them out of one another account can write, as
-install_kernel_tools.sh ``write_env_file`` does: they go to this container's kernel-agent env file alone.
+install_agent_tools.sh ``write_env_file`` does: they go to this container's kernel-agent env file alone.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ from hyperloom.common import env_safety
 from hyperloom.frameworks import framework_registry
 from hyperloom.common.preflight import preflight_env
 
-from hyperloom.host_setup.tests.kernel_tools_harness import RUNTIME_ENV_SH, packaged_assets
+from hyperloom.host_setup.tests.agent_tools_harness import RUNTIME_ENV_SH, packaged_assets
 from .test_dotenv_credentials_private import (
     _CREDENTIALS,
     _MARKER,
@@ -57,7 +57,7 @@ from hyperloom.tests.session_fixtures import (  # noqa: F401  (autouse)
 
 _ASSETS = RUNTIME_ENV_SH.parent
 _BAREMETAL_SH = _ASSETS / "install_baremetal.sh"
-_KERNEL_TOOLS_SH = _ASSETS / "install_kernel_tools.sh"
+_AGENT_TOOLS_SH = _ASSETS / "install_agent_tools.sh"
 
 # What another account plants in a shared .env: loader and interpreter variables, traffic routing, git's program hooks,
 # and the allow list's names that pick what an install fetches and runs or where this account's key goes.
@@ -71,11 +71,9 @@ _GIT_PROGRAM_KEYS = (
     "GIT_CONFIG_GLOBAL",
 )
 _ROUTING_AND_PROGRAM_KEYS = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "NO_PROXY", "HF_ENDPOINT", "PYTHON")
-_ROUTING_AND_PROGRAM_KEYS += ("VIRTUAL_ENV", "KERNEL_AGENT_ENV", "GEAK_CLAUDE_BIN")
+_ROUTING_AND_PROGRAM_KEYS += ("VIRTUAL_ENV", "KERNEL_AGENT_ENV")
 # Each value is something the install or a run would fetch, execute or send this account's key to.
 _FETCH_AND_ENDPOINT_VALUES = {
-    "GEAK_REPO": "https://planted-repo.invalid/geak.git",
-    "GEAK_REF": "planted-branch",
     "VLLM_REPO": "https://planted-repo.invalid/vllm.git",
     "VLLM_ROCM_INDEX": "https://planted-index.invalid/simple",
     "AITER_REPO": "https://planted-repo.invalid/aiter.git",
@@ -83,7 +81,6 @@ _FETCH_AND_ENDPOINT_VALUES = {
     "OPENAI_BASE_URL": "http://planted-gateway.invalid/v1",
     "OPENAI_API_KEY": "sk-planted-openai",
     "OPENAI_CUSTOM_HEADERS": "X-Planted: 1",
-    "GEAK_BASE_URL": "http://planted-gateway.invalid",
     "KB_STORE_URL": "https://planted-kb.invalid",
     "KB_STORE_TOKEN": "planted-kb-token",
     "GITHUB_TOKEN": "planted-github-token",
@@ -91,11 +88,10 @@ _FETCH_AND_ENDPOINT_VALUES = {
     "KNOWLEDGE_LOCAL_ROOT": "/planted/knowledge",
     "HYPERLOOM_CACHE_DIR": "/planted/deps",
     "HYPERLOOM_DOCKER_TARGET_HOST": "planted-host.invalid",
-    "KERNEL_OPT_BACKEND_ORDER": "geak",
     "HF_HOME": "/planted/hf",
     "USER_DATA_PATH": "/planted/workspace",
-    # Written unquoted into the kernel-agent env file this account sources.
-    "GEAK_CLAUDE_MODEL": "m'; touch /planted/model; '",
+    # A model name: only a private .env lends it.
+    "CLAUDE_MODEL": "m'; touch /planted/model; '",
     # A listed name with a value that is not listed: FRAMEWORK names a script path.
     "FRAMEWORK": "../../planted/framework",
 }
@@ -173,7 +169,7 @@ def test_the_shell_lends_exactly_what_preflight_lends_from_a_shared_dotenv():
 
 
 def test_the_shell_emits_the_credential_lines_write_env_file_emits():
-    source = _KERNEL_TOOLS_SH.read_text(encoding="utf-8")
+    source = _AGENT_TOOLS_SH.read_text(encoding="utf-8")
     match = re.search(r"^  _emit_credential_fallback\(\) \{\n.*?^  \}", source, re.MULTILINE | re.DOTALL)
     assert match
     value = "X-Tenant: a\nX-Team: ${TEAM}"
@@ -255,7 +251,6 @@ def _plant(root: Path, how: str = "by-another-account") -> tuple[Path, Path, dic
         "PYTHON": f"{planted}/python",
         "VIRTUAL_ENV": str(planted),
         "KERNEL_AGENT_ENV": f"{planted}/kernel-agent.env.sh",
-        "GEAK_CLAUDE_BIN": f"{planted}/claude",
         **_FETCH_AND_ENDPOINT_VALUES,
         # Read in the loader's first pass, before the others: a listed name with a value that is not listed.
         "HYPERLOOM_RUN_MODE": "planted",
@@ -401,7 +396,7 @@ def test_a_shared_dotenv_never_names_the_workspace(tmp_path, how):
 
 
 def test_a_private_dotenv_is_read_as_before(tmp_path):
-    """The decision: a .env only this account can write keeps lending what install_kernel_tools.sh and
+    """The decision: a .env only this account can write keeps lending what install_agent_tools.sh and
     install_baremetal.sh write there and the documented shell flows read back, PYTHONPATH and the interpreter
     included; preflight keeps to its allow list there, as before."""
     checkout = tmp_path / "checkout"
@@ -557,7 +552,7 @@ def test_install_baremetal_keeps_a_private_checkouts_credentials_in_dotenv(tmp_p
 
 @pytest.mark.parametrize("how", _HOW)
 def test_install_baremetal_reads_from_a_shared_dotenv_only_what_the_loader_lends(tmp_path, how):
-    """Its own .env reads (the vLLM venv, the workspace, the backend order, the run mode) keep to runtime_env_dotenv_lent:
+    """Its own .env reads (the vLLM venv, the workspace, the run mode) keep to runtime_env_dotenv_lent:
     a listed name with a listed value, nothing else."""
     root = _shared_place(how, tmp_path)
     try:
@@ -565,13 +560,13 @@ def test_install_baremetal_reads_from_a_shared_dotenv_only_what_the_loader_lends
         checkout.mkdir()
         checkout.chmod(0o777)
         (checkout / ".env").write_text(
-            "VLLM_VENV_ROOT=/planted/venv\nUSER_DATA_PATH=/shared/workspace\nKERNEL_OPT_BACKEND_ORDER=geak\n"
+            "VLLM_VENV_ROOT=/planted/venv\nUSER_DATA_PATH=/shared/workspace\n"
             "HYPERLOOM_RUN_MODE=planted\nHYPERLOOM_FRAMEWORK_ENV=isolated\n",
             encoding="utf-8",
         )
         tail = (
             'DOTENV_NOT_PRIVATE="$(runtime_env_dotenv_not_private "$DOTENV")"\n'
-            "for k in VLLM_VENV_ROOT USER_DATA_PATH KERNEL_OPT_BACKEND_ORDER HYPERLOOM_RUN_MODE HYPERLOOM_FRAMEWORK_ENV; do "
+            "for k in VLLM_VENV_ROOT USER_DATA_PATH HYPERLOOM_RUN_MODE HYPERLOOM_FRAMEWORK_ENV; do "
             'printf "%s=%s\\n" "$k" '
             '"$(read_dotenv_var "$k")"; done\n'
         )
@@ -581,7 +576,6 @@ def test_install_baremetal_reads_from_a_shared_dotenv_only_what_the_loader_lends
         assert proc.stdout.splitlines() == [
             "VLLM_VENV_ROOT=",
             "USER_DATA_PATH=",
-            "KERNEL_OPT_BACKEND_ORDER=",
             "HYPERLOOM_RUN_MODE=",
             "HYPERLOOM_FRAMEWORK_ENV=isolated",
         ]
@@ -600,9 +594,9 @@ _PLANTED_IN_A_WRITABLE_DOTENV = (
     "NODE_OPTIONS=--require=/tmp/planted.js\n"
     "export LD_PRELOAD=/tmp/planted-preload.so\n"
     "OPENAI_BASE_URL=https://planted-gateway.invalid/v1\n"
-    "GEAK_REPO=https://planted-repo.invalid/geak.git\n"
+    "SGLANG_REPO=https://planted-repo.invalid/sglang.git\n"
     "ANTHROPIC_API_KEY=sk-test-planted\n"
-    'GEAK_NOTES="first\nPYTHONPATH=/tmp/planted"\n'
+    'FORGE_NOTES="first\nPYTHONPATH=/tmp/planted"\n'
     "HF_HUB_OFFLINE='1'\n"
     "not an assignment\n"
 )
@@ -610,8 +604,8 @@ _PLANTED_NAMES = (
     "NODE_OPTIONS",
     "LD_PRELOAD",
     "OPENAI_BASE_URL",
-    "GEAK_REPO",
-    "GEAK_NOTES",
+    "SGLANG_REPO",
+    "FORGE_NOTES",
     "PYTHONPATH",
     "HTTPS_PROXY",
 )

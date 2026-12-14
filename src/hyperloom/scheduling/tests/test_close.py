@@ -92,7 +92,7 @@ from hyperloom.session.launch_isolation import LaunchIsolation
 from hyperloom.session.layout import SessionLayout, create_session
 from hyperloom.session.manifest import CodeVersion, SessionManifest
 from hyperloom.session.image import record_stack
-from hyperloom.session.settings import InferenceXShape, KernelOptimizer, RosterCaps, RunSettings, Workload
+from hyperloom.session.settings import InferenceXShape, RosterCaps, RunSettings, Workload
 from hyperloom.session.processes import SCHEDULER_BRANCH, ProcessRecord
 from hyperloom.scheduling.stops import SessionStopReason, StopReport
 
@@ -127,7 +127,7 @@ KB_URL = "HYPERLOOM_KB_URL"
 #: The source revision the manifest of these sessions records, which the breakdown reports the session as having run on.
 RAN_ON = "7c1d9a204"
 SETTINGS = RunSettings(
-    Workload("org/model", "vllm", 8, 16, "fp8", "mi355x", KernelOptimizer.FORGE, InferenceXShape(1024, 1024)),
+    Workload("org/model", "vllm", 8, 16, "fp8", "mi355x", InferenceXShape(1024, 1024)),
     max_hours=BUDGET_SECONDS / 3600.0,
     max_gpu_hours=0.0,
     max_llm_usd=0.0,

@@ -43,13 +43,10 @@ deployments.
 
 Only an agent launched through the chooser is isolated: every specialist (the dispatcher and the
 agent runner), and what runs as a command of a branch's agent sandbox (`specialist/agent_sandbox.py`), which
-`choose_sandbox_isolation()` isolates: an autonomous branch's agent, GEAK included (`specialist/geak_interface.py`), and
+`choose_sandbox_isolation()` isolates: an autonomous branch's agent, and
 the `python -m kernelforge.cli` commands a specialist runs in its leased sandbox (`specialist/dev_sandbox.py`). Agents
 started elsewhere run as the app and can read what it can, in a hosted run too:
 
-- the TraceLens skill runner's agent, run only by the TraceLens analysis's `agent` route, which the optional
-  TraceLens report does not take (`trace_analysis/tracelens/tracelens_skill_runner.py`): Claude with `Bash`
-  (`DEFAULT_ALLOWED_TOOLS`), Codex (`_run_tracelens_skill_codex`) or the DeepSeek Harness;
 - the quantization agent (`agents/quantization/driver/runner.py`: Claude with `Bash`, or the DeepSeek Harness), which
   runs only under `hyperloom quantize`, which a hosted run does not start.
 
@@ -90,8 +87,7 @@ bound read-only. Its own login file is not shown, since that would show it to th
 that must be isolated (below) is refused, and any other runs unconfined, as on a host without bubblewrap, with the
 WARNING and the session report's line below naming why (`a claude CLI with no login in its environment runs
 unconfined: ...`). `codex` runs with its
-own sandbox off whatever `HYPERLOOM_CODEX_SANDBOX_MODE` says, since bubblewrap confines it and codex's own sandbox
-cannot map a user namespace inside. bubblewrap ends a sandbox on a SIGTERM of its own without passing it on, so a
+own sandbox off, since bubblewrap confines it and codex's own sandbox cannot map a user namespace inside. bubblewrap ends a sandbox on a SIGTERM of its own without passing it on, so a
 deadline, stale-heartbeat, done-file or cancel kill first TERMs the sandbox's processes that carry the launch's reap
 mark and waits for them, then kills what is left. A sandbox bubblewrap could not set up fails the task with
 bubblewrap's line (`specialist sandbox could not be set up: bwrap: ...`) rather than as the agent's exit, read from

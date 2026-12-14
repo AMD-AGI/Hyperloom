@@ -133,7 +133,7 @@ def recipe_identity(profile: SessionProfile) -> tuple[str, RecipeScope]:
 
     if profile.dataset:
         raise RemoteRecipeValidationError("the Recipe scope keys on isl/osl and files no prompt-dataset session")
-    scope = RecipeScope(profile.kernel_optimizer, profile.tp, profile.conc, profile.isl, profile.osl)
+    scope = RecipeScope(profile.tp, profile.conc, profile.isl, profile.osl)
     scope.validate()
     return recipe_canonical_id(serving_identity(profile), scheme=scope.identity_scheme), scope
 
@@ -176,7 +176,7 @@ def knowledge_document(
             "knowledge_schema_version": CURRENT_KNOWLEDGE_SCHEMA_VERSION,
             "record_kind": RECORD_KIND_HYPERLOOM_RECIPE,
             **metrics,
-            "workload_shape": {key: item for key, item in scope.as_dict().items() if key != "kernel_optimizer"},
+            "workload_shape": scope.as_dict(),
             # A reader borrowing across GPU labels compares this; the KB Store cannot filter on it.
             "gfx_arch": gpu_card.session_gfx(),
             "value": to_recipe_kb_value(final.recipe),
@@ -187,7 +187,6 @@ def knowledge_document(
             "pitfalls": list(lessons.pitfalls),
             "provenance": {
                 "producer": PRODUCER,
-                "kernel_optimizer": scope.kernel_optimizer,
                 "phase": "CLOSE",
                 "session_id": profile.session_id,
                 "commit_id": final.commit_id,

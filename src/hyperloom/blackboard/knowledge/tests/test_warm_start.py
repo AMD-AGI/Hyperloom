@@ -124,7 +124,6 @@ def _single_lineage_knowledge() -> dict[str, Any]:
         "lessons": ["expert parallelism pays at conc 64"],
         "pitfalls": ["fp8 kv cache fails accuracy"],
         "what_failed": ["block size 32 regressed"],
-        "provenance": {"kernel_optimizer": "forge"},
     }
 
 
@@ -213,7 +212,7 @@ def test_a_session_on_divided_cards_searches_under_the_gpu_type_with_their_mode(
 
 
 def test_a_scope_the_kb_cannot_file_reads_nothing(store: FakeRecipeStore) -> None:
-    assert warm_leads(RemoteRecipeClient(store), profile(kernel_optimizer="")) == ()
+    assert warm_leads(RemoteRecipeClient(store), profile(tp=0)) == ()
     assert store.searches == []
 
 
@@ -515,7 +514,7 @@ def test_only_the_best_leads_get_a_replay_and_one_that_changes_nothing_gets_none
 
     assert [lead.replay is not None for lead in replayed] == [True, False, False]
     assert replayed[0].describe().endswith(f"; replay on your head with {REPLAY_TOOL}: the whole recipe")
-    assert replay_leads(_downloads(snapshot, tmp_path), profile(kernel_optimizer=""), leads, _target(tmp_path)) == leads
+    assert replay_leads(_downloads(snapshot, tmp_path), profile(tp=0), leads, _target(tmp_path)) == leads
 
 
 def test_a_replay_acceptance_refuses_is_named_with_its_code_in_place_of_the_replay(

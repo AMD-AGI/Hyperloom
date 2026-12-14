@@ -2,13 +2,13 @@
 myst:
     html_meta:
         "description": "Understand who runs kernel optimization in a Hyperloom session. Covers the specialists and KernelForge, communication operators, trace analysis, toolkit installation and where the trace digest is written."
-        "keywords": "Hyperloom, kernel optimization, GEAK, Forge, kernel execution, AMD GPU, ROCm, specialist, trace digest, rewrite controller"
+        "keywords": "Hyperloom, kernel optimization, Forge, kernel execution, AMD GPU, ROCm, specialist, trace digest, rewrite controller"
 ---
 
 # Hyperloom kernel optimization execution path
 
 Kernel work in Hyperloom is done by the agents a session runs: its
-specialists, with KernelForge's tools, and GEAK on an autonomous branch.
+specialists, with KernelForge's tools.
 Hyperloom's own part is the trace digest they read and the measurement their
 patches are judged by.
 
@@ -20,8 +20,7 @@ and `forge-rewrite-by-flydsl`, each as `python -m kernelforge.cli <command>`
 on a copy of its worktree, as its prompt (`specialist/prompts.py`) tells it.
 It applies the patch Forge publishes to its worktree and submits a test;
 Forge's own timings never enter the gate. A trace reaches it through the
-toolbox's `trace` tool (see [Trace analysis](#trace-analysis)). GEAK runs only
-as the agent of an autonomous branch (see [GEAK](../components/geak.md)).
+toolbox's `trace` tool (see [Trace analysis](#trace-analysis)).
 
 ## Communication operators
 
@@ -42,9 +41,8 @@ across ranks before reporting.
 
 The toolbox's `trace` tool (`toolbox/tools/trace.py`) digests the trace a
 profile test left, in process with no LLM
-(`trace_analysis/hl_trace/digest.py`). `trace_analysis/` holds the trace-file reading
-both analyses share, with `hl_trace/` (the digest) and `tracelens/` (the
-optional TraceLens report) beneath it.
+(`trace_analysis/hl_trace/digest.py`). `trace_analysis/` holds the trace-file reading,
+with `hl_trace/` (the digest) beneath it.
 
 - **What it reads.** One rank trace: the first trace of the profile that holds
   GPU kernels, never a graph-capture sidecar. Beside it, the framework's
@@ -77,13 +75,6 @@ optional TraceLens report) beneath it.
 - **Raw-trace fallback.** Every output names the raw trace it read. When the
   digest warns, or lacks what a reader needs, the model reading it (a
   specialist or Forge) reads the raw trace itself.
-- **Optional TraceLens report.** With `HYPERLOOM_TRACELENS_REPORT` on, each
-  digest also starts TraceLens's analysis of the same trace in the background,
-  into `tracelens/` beside the digest's files, on its `non-llm` route, so no
-  model session runs for it. No Hyperloom
-  decision reads the report, and its `status.json` records a timeout or
-  failure without affecting the digest. See
-  [Optional TraceLens report](environment-variables/env-vars-tracelens-report.md).
 
 ## Toolkit installation
 
@@ -102,7 +93,7 @@ export USER_DATA_PATH="${USER_DATA_PATH:-$REPO_ROOT/session}"
 bash "$REPO_ROOT/hyperloom/host_setup/assets/install.sh"
 ```
 
-`install.sh` is idempotent. It sets up GEAK and writes the
+`install.sh` is idempotent. It writes the
 env file. The session loads that file in process; do not source it over
 the launching shell's selections. Re-run installation after a venv rebuild or
 when the prepared runtime is no longer valid.
@@ -111,11 +102,10 @@ Required env vars:
 
 | Variable | Set by | Purpose |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | operator | Anthropic-side key; GEAK runs Claude Code |
+| `ANTHROPIC_API_KEY` | operator | Anthropic-side key |
 | `ANTHROPIC_BASE_URL` | operator | Anthropic-side endpoint (point it at your gateway) |
-| `OPENAI_API_KEY`, `OPENAI_BASE_URL` | operator | OpenAI-side key and endpoint; with only this side configured, Forge runs on Codex and GEAK cannot start. The DeepSeek Harness (`INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek`) authenticates on this side too |
+| `OPENAI_API_KEY`, `OPENAI_BASE_URL` | operator | OpenAI-side key and endpoint; with only this side configured, Forge runs on Codex. The DeepSeek Harness (`INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek`) authenticates on this side too |
 | `INFERENCE_OPTIMIZER_AGENT_BACKEND` | operator | `claude`, `codex` or `deepseek`: the agent CLI specialists and Forge run on, instead of the credential-ranked choice. Quantization honours only `deepseek`. With `deepseek`, specialists run on the `dsh` CLI with `DSH_PERMISSION_MODE=danger-full-access` |
-| `KERNEL_OPT_BACKEND_ORDER` | the session, from `--kernel-optimizer` | `forge` or `geak`: the backend of the kernel tuning the toolbox runs |
 
 Forge needs no path variable: it ships inside the Hyperloom wheel. The
 optional dev override is `KERNELFORGE_PROJECT_ROOT` (a writable root whose
@@ -133,7 +123,6 @@ trace/
   ops.csv
   trace_digest.json
   kernel_shares.csv             # only when the graded wave's shares are not degraded
-  tracelens/                    # only with HYPERLOOM_TRACELENS_REPORT on
 ```
 
 The tool's result names each file (`digest_md_path`, `ops_csv_path`,

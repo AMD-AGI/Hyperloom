@@ -76,7 +76,7 @@ from hyperloom.scheduling.judge_prompt import (
 from hyperloom.scheduling.forks import PendingBranch
 from hyperloom.contracts.llm import CompletionFailed, CompletionReply
 from hyperloom.scheduling.roster import BranchEntry, BranchOrigin, BranchStop, StopCause
-from hyperloom.session.settings import BranchKind, InferenceXShape, KernelOptimizer, RosterCaps, Workload
+from hyperloom.session.settings import BranchKind, InferenceXShape, RosterCaps, Workload
 from hyperloom.scheduling.similarity import SimilarBranch
 from hyperloom.scheduling.widening import WideningSignals
 from hyperloom.toolbox.tests.fake import FakeToolbox, FakeWiring
@@ -126,7 +126,7 @@ WIDENING = WideningSignals(
     running_by_branch={"b01": 1},
     queued_by_branch={"b01": 4},
 )
-AGENTX = Workload("org/model", "sglang", 4, 10, "fp4", "mi355x", KernelOptimizer.FORGE, None)
+AGENTX = Workload("org/model", "sglang", 4, 10, "fp4", "mi355x", None)
 INFERENCEX = replace(AGENTX, inferencex=InferenceXShape(1024, 1024))
 
 

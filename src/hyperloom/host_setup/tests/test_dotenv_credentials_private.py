@@ -3,7 +3,7 @@
 
 """A checkout another account can write keeps no credentials in its ``.env``.
 
-install_kernel_tools.sh ``write_env_file`` upserts the Anthropic key, the gateway URL and the subscription token into
+install_agent_tools.sh ``write_env_file`` upserts the Anthropic key, the gateway URL and the subscription token into
 ``$REPO_ROOT/.env``. A checkout bind-mounted from shared storage keeps that
 file where other accounts read and rewrite it. On a checkout another account can write -- its directory or ``.env``
 group- or other-writable, another account's, or a link -- the credentials go to the container-local kernel-agent env
@@ -30,17 +30,16 @@ import pytest
 from hyperloom.common.env_safety import is_lent_not_private_dotenv_assignment as is_lent
 from hyperloom.common.preflight import preflight_env
 
-from hyperloom.host_setup.tests.kernel_tools_harness import (
+from hyperloom.host_setup.tests.agent_tools_harness import (
     INSTALL_SH,
     RUNTIME_ENV_SH,
     install_sh_function,
     packaged_assets,
-    sourceable_kernel_tools,
+    sourceable_agent_tools,
 )
 from .test_install_session_paths import (
     _DERIVATION_END,
     _GATEWAY,
-    _PINNED_GEAK_REF,
     _give_another_group,
     _kernel_env,
 )
@@ -80,7 +79,7 @@ _CREDENTIAL_LINES = (
 _OTHER_LINES = (
     b"# shared checkout settings\n",
     b"HF_HOME=/models/hf\n",
-    b"KERNEL_OPT_BACKEND_ORDER=geak\r\n",
+    b"SGLANG_USE_AITER=1\r\n",
     b"# ANTHROPIC_API_KEY=only-a-comment\n",
     b"OPENAI_BASE_URL=https://gateway.invalid/v1\n",
     b"OPENAI_API_KEY=ak-test-openai-side",
@@ -97,7 +96,7 @@ _EXISTING = b"".join(
 )
 _SECRETS = (b"sk-test-", b"sk-ant-oat01-test", b"-tenant", b"-team", b"old-gateway")
 _CREDENTIAL_KEYS = tuple(_CREDENTIALS)
-# install.sh's credential preflight, run before the kernel-agent steps are sourced, as install.sh runs it.
+# install.sh's credential preflight, run before the agent-tool steps are sourced, as install.sh runs it.
 _CREDENTIAL_PREFLIGHT = (
     "log",
     "warn",
@@ -119,23 +118,23 @@ def _write_installer(where: Path, before_write: str = "") -> Path:
     head = text[: text.index(_DERIVATION_END) + len(_DERIVATION_END)]
     where = packaged_assets(where)
     shutil.copyfile(RUNTIME_ENV_SH, where / "runtime_env.sh")
-    kernel_tools = sourceable_kernel_tools(where)
+    agent_tools = sourceable_agent_tools(where)
     # The steps source runtime_env.sh from this tree, which a second account may not be able to enter: the copy here.
-    kernel_text = kernel_tools.read_text(encoding="utf-8")
+    agent_text = agent_tools.read_text(encoding="utf-8")
     sourced = f". {shlex.quote(RUNTIME_ENV_SH.as_posix())}\n"
-    assert sourced in kernel_text
-    kernel_tools.write_text(
-        kernel_text.replace(sourced, f". {shlex.quote((where / 'runtime_env.sh').as_posix())}\n", 1), encoding="utf-8"
+    assert sourced in agent_text
+    agent_tools.write_text(
+        agent_text.replace(sourced, f". {shlex.quote((where / 'runtime_env.sh').as_posix())}\n", 1), encoding="utf-8"
     )
     preflight = "\n".join(install_sh_function(name) for name in _CREDENTIAL_PREFLIGHT)
     script = where / "install.sh"
     script.write_text(
         f"{head}\nCHECK_ONLY=0\nDRY_RUN=0\n{preflight}\npreflight_validate_credentials\n"
-        f". {shlex.quote(kernel_tools.as_posix())}\n{before_write}\nwrite_env_file\n",
+        f". {shlex.quote(agent_tools.as_posix())}\n{before_write}\nwrite_env_file\n",
         encoding="utf-8",
         newline="\n",
     )
-    for entry in (where, script, where / "runtime_env.sh", kernel_tools):
+    for entry in (where, script, where / "runtime_env.sh", agent_tools):
         entry.chmod(0o755)
     return script
 
@@ -143,7 +142,7 @@ def _write_installer(where: Path, before_write: str = "") -> Path:
 def _run(script: Path, checkout: Path, shell: dict[str, str], uid: int | None = None) -> subprocess.CompletedProcess:
     """Run ``script`` from the checkout with only what this shell exports, as ``uid`` when given."""
     env = {key: os.environ[key] for key in ("PATH", "HOME", "TMPDIR") if key in os.environ}
-    env.update(REPO_ROOT=str(checkout), GEAK_REF=_PINNED_GEAK_REF, **shell)
+    env.update(REPO_ROOT=str(checkout), **shell)
     argv = ["bash", script.as_posix()]
     if uid is not None:
         argv = ["setpriv", f"--reuid={uid}", f"--regid={uid}", "--clear-groups", "--", *argv]
@@ -173,7 +172,7 @@ def _openai_side_only() -> dict[str, str]:
 def _launch_env(checkout: Path, workspace: Path, **exported: str) -> dict[str, str]:
     """This process's environment without any credential, workspace, provider or framework variable, plus a launch
     shell's."""
-    dropped = ("ANTHROPIC_", "OPENAI_", "CLAUDE_", "GEAK_", "HYPERLOOM_", "KERNEL_AGENT_", "LLM_")
+    dropped = ("ANTHROPIC_", "OPENAI_", "CLAUDE_", "HYPERLOOM_", "KERNEL_AGENT_", "LLM_")
     env = {key: value for key, value in os.environ.items() if not key.startswith(dropped)}
     env.pop("USER_DATA_PATH", None)
     env.pop("FRAMEWORK", None)
@@ -551,7 +550,7 @@ def test_removal_keeps_every_other_byte_and_the_mode_and_replaces_the_file(conta
     checkout, _ = container
     dotenv = checkout / ".env"
     # A continuation line that reads like a credential belongs to the value above it and stays.
-    other_value = b'GEAK_NOTES="first\nANTHROPIC_API_KEY=part-of-the-note"\n'
+    other_value = b'FORGE_NOTES="first\nANTHROPIC_API_KEY=part-of-the-note"\n'
     dotenv.write_bytes(other_value + _EXISTING)
     dotenv.chmod(0o664)
     before = dotenv.stat().st_ino
@@ -778,7 +777,7 @@ def test_shell_and_preflight_load_the_same_from_a_private_checkout_reached_throu
     link.symlink_to(checkout)
     kept = {
         "HF_HOME": "/models/hf",
-        "KERNEL_OPT_BACKEND_ORDER": "geak",
+        "SGLANG_USE_AITER": "1",
         "OPENAI_BASE_URL": "https://gateway.invalid/v1",
     }
     names = [*kept, *_CREDENTIAL_KEYS]

@@ -457,7 +457,7 @@ def test_each_prompt_is_versioned_by_its_own_text(monkeypatch):
         ("_REFERENCES", lambda text: text + " One more rule.", "specialist_role"),
         ("_BASE", lambda text: text + " One more rule.", "specialist_role"),
         ("_LAUNCH_CONFIG_ONLY", lambda text: text + " One more rule.", "specialist_role"),
-        ("_HOLDS", lambda holds: {**holds, "geak": holds["geak"] + " more"}, "specialist_role"),
+        ("_HOLDS", lambda holds: {**holds, "inferencex": holds["inferencex"] + " more"}, "specialist_role"),
         ("_INFERENCEX_GRADING", lambda grading: replace(grading, trade_off=", more"), "specialist_role"),
         ("_scriptable_grading", lambda grade: lambda cap: replace(grade(cap), trade_off=", more"), "specialist_role"),
         ("_LATENCY_CAP", lambda text: text + " One more rule.", "specialist_role"),
@@ -525,20 +525,20 @@ def test_a_launch_shows_the_latest_entries_cut_to_size_and_how_the_last_session_
 
 
 def test_the_role_names_the_session_s_reference_material_only_when_it_has_some(tmp_path):
-    geak = tmp_path / "MB-reference" / "geak"
+    inferencex = tmp_path / "MB-reference" / "inferencex"
 
-    prompt = role_prompt(WORKLOAD, references={"geak": geak})
+    prompt = role_prompt(WORKLOAD, references={"inferencex": inferencex})
 
-    assert f"geak at {geak}" in prompt and "read-only" in prompt
+    assert f"inferencex at {inferencex}" in prompt and "read-only" in prompt
     assert "name the file you used in your branch log" in prompt
     assert "Reference material for this session" not in role_prompt(WORKLOAD)
 
 
 def test_a_reference_the_role_knows_is_described_and_another_is_not(tmp_path):
-    described = role_prompt(WORKLOAD, references={"geak": tmp_path / "geak"})
+    described = role_prompt(WORKLOAD, references={"inferencex": tmp_path / "inferencex"})
     plain = role_prompt(WORKLOAD, references={"notes": tmp_path / "notes"})
 
-    assert "perf_knowledge" in described and "perf_knowledge" not in plain
+    assert "benchmarks/single_node" in described and "benchmarks/single_node" not in plain
 
 
 def _logged(entry_id: str, kind: BranchLogType, content: str, supersedes: str | None = None) -> BranchLogRecord:

@@ -47,14 +47,12 @@ from hyperloom.scheduling.hosted_peers import (
 from hyperloom.scheduling.budget import MB_CLOSE_GRACE_CAP_SECONDS
 from hyperloom.session.layout import SessionLayout
 from hyperloom.session.peers import PeersUnavailable
-from hyperloom.session.settings import InferenceXShape, KernelOptimizer, Workload
+from hyperloom.session.settings import InferenceXShape, Workload
 from hyperloom.session.tests.conftest import RECORDED_MI325X
 from hyperloom.toolbox import hosted_toolbox
 from hyperloom.toolbox.tests.test_hosted_toolbox import _toolbox
 
-WORKLOAD = Workload(
-    "/models/Llama-3-8B", "sglang", 2, 16, "bf16", "mi355x", KernelOptimizer.FORGE, InferenceXShape(1024, 512)
-)
+WORKLOAD = Workload("/models/Llama-3-8B", "sglang", 2, 16, "bf16", "mi355x", InferenceXShape(1024, 512))
 #: The runner's interpreter, which the rig's pure-Python wheels serve whatever the test runs on.
 RUNNER_TAG = "cp310-manylinux_2_28_x86_64"
 TARGET = runner_wheel_target({RUNNER_TARGET_ENV: RUNNER_TAG})

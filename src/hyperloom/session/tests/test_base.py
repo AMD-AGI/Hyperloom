@@ -23,7 +23,6 @@ from hyperloom.session.peers import PeersUnavailable
 from hyperloom.session.base import freeze_session_base, served_launch
 from hyperloom.session.settings import (
     InferenceXShape,
-    KernelOptimizer,
     OperatorScript,
     ScriptableShape,
     Workload,
@@ -37,12 +36,10 @@ from inference_suite.contracts import Workload as LaunchWorkload
 from inference_suite.recipe import sources
 from inference_suite.recipe.resolve import UnreadSource
 
-WORKLOAD = Workload(
-    "/models/Llama-3.1-8B-Instruct", "sglang", 2, 16, "fp8", "mi355x", KernelOptimizer.FORGE, InferenceXShape(1024, 512)
-)
+WORKLOAD = Workload("/models/Llama-3.1-8B-Instruct", "sglang", 2, 16, "fp8", "mi355x", InferenceXShape(1024, 512))
 AGENTX = replace(WORKLOAD, inferencex=None, ep=2)
 #: The AgentX workload the record of :func:`base_record` serves.
-RECORDED = Workload(MODEL_ID, "vllm", 2, 8, "fp8", "mi355x", KernelOptimizer.FORGE, None)
+RECORDED = Workload(MODEL_ID, "vllm", 2, 8, "fp8", "mi355x", None)
 
 
 @pytest.fixture
@@ -271,7 +268,6 @@ SCRIPTABLE = Workload(
     1,
     "bf16",
     "mi355x",
-    KernelOptimizer.FORGE,
     None,
     scriptable=ScriptableShape("black-forest-labs/FLUX.2-dev"),
 )

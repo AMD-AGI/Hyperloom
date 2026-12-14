@@ -1,0 +1,426 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+# Agent-tool steps of install.sh: the Claude CLI and the kernel-agent
+# env file. install.sh sources this file in a
+# subshell after its own setup (paths, .env, credentials, install lock) and
+# calls install_agent_tools; the file has no entry point of its own.
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  echo "install_agent_tools.sh is sourced by install.sh; run src/hyperloom/host_setup/assets/install.sh" >&2
+  exit 2
+fi
+
+# K8s subprocesses may inherit a minimal PATH; prepend the standard system
+# bins, then the interpreter install.sh selected.
+export PATH="$(dirname -- "$PYTHON"):/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH}"
+
+# Join PYTHONPATH-style entries in order, dropping empties and duplicates so
+# repeated composition stays idempotent. Earlier arguments win their position.
+_compose_pythonpath() {
+  local out="" entry part
+  for entry in "$@"; do
+    [ -n "$entry" ] || continue
+    # Split each argument on ':' so a passed-in PYTHONPATH is de-duplicated too.
+    local _ifs="$IFS"
+    IFS=':'
+    for part in $entry; do
+      [ -n "$part" ] || continue
+      case ":${out}:" in
+        *":${part}:"*) ;;
+        *) out="${out:+${out}:}${part}" ;;
+      esac
+    done
+    IFS="$_ifs"
+  done
+  printf '%s' "$out"
+}
+# Keep REPO_ROOT on PYTHONPATH so subprocesses can ``import hyperloom`` under a
+# ``pip install --target $REPO_ROOT`` layout (the target dir is not on the
+# default sys.path). Put REPO_ROOT first, then any pre-existing PYTHONPATH,
+# including one install.sh loaded from .env.
+PYTHONPATH="$(_compose_pythonpath "${REPO_ROOT:-}" "${PYTHONPATH:-}")"
+INFERENCEX_PATH="${INFERENCEX_PATH:-}"
+
+# Some GPU tooling ctypes-loads $ROCM_PATH/lib/librocm_smi64.so and defaults to
+# /opt/rocm, which a rocm-sdk wheel venv never populates. No-op on a system ROCm
+# install or an operator-set ROCM_PATH.
+_resolve_rocm_path() {
+  if [ -n "${ROCM_PATH:-}" ]; then
+    printf '%s' "$ROCM_PATH"
+    return 0
+  fi
+  local root
+  root="$("$PYTHON" -m rocm_sdk path --root 2>/dev/null)" || return 0
+  [ -n "$root" ] && [ -d "$root" ] && printf '%s' "$root"
+}
+ROCM_PATH="$(_resolve_rocm_path)"
+# Mirror Path.home() (posixpath.expanduser) so paths written here land where the
+# Python readers look: a *present* HOME wins even when empty, else the uid's passwd entry.
+_home_dir() {
+  local h
+  if [ -n "${HOME+x}" ]; then
+    h="${HOME}"
+  else
+    h="$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6 || true)"
+    # Nothing left to resolve; Path.home() raises on this same input.
+    [ -n "$h" ] || return 1
+  fi
+  while [ -n "$h" ] && [ "${h%/}" != "$h" ]; do h="${h%/}"; done
+  printf '%s' "${h:-/}"
+}
+
+DOTENV="${REPO_ROOT}/.env"
+
+# Split-provider aware per-side credentials: each protocol side keeps its own
+# base URL/key. A dual-protocol gateway simply has both pointed at one host.
+_ANTHROPIC_BASE_URL_VAL="${ANTHROPIC_BASE_URL:-}"
+# API-credits credentials only. CLAUDE_CODE_OAUTH_TOKEN must never reach this
+# variable: it is persisted as ANTHROPIC_API_KEY, which would move a
+# subscription run onto API billing.
+_ANTHROPIC_KEY_VAL="${ANTHROPIC_API_KEY:-${ANTHROPIC_AUTH_TOKEN:-}}"
+# Part of the Anthropic-side credential for a header-authenticated gateway, and
+# not derivable from the key, so it is persisted alongside the URL and key.
+_ANTHROPIC_CUSTOM_HEADERS_VAL="${ANTHROPIC_CUSTOM_HEADERS:-}"
+upsert_dotenv_var() {
+  local key="$1" value="$2" tmp found=0 line stripped
+  [ -n "$key" ] || return 0
+  # write_env_file's dotenv_not_private: a .env another account can write lends only what runtime_env_dotenv_lent
+  # allows, so nothing else is written there (the kernel-agent env file carries it).
+  [ -z "${dotenv_not_private:-}" ] || runtime_env_dotenv_lent "$key" "$value" || return 0
+  tmp="$(mktemp)"
+  if [ -f "$DOTENV" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      stripped="${line#"${line%%[![:space:]]*}"}"
+      stripped="${stripped#export }"
+      case "$stripped" in
+        "${key}="*) printf '%s=%s\n' "$key" "$value" >> "$tmp"; found=1 ;;
+        *) printf '%s\n' "$line" >> "$tmp" ;;
+      esac
+    done < "$DOTENV"
+  fi
+  [ "$found" -eq 0 ] && printf '%s=%s\n' "$key" "$value" >> "$tmp"
+  mkdir -p "$(dirname "$DOTENV")"
+  mv "$tmp" "$DOTENV"
+  chmod 600 "$DOTENV" 2>/dev/null || true
+}
+
+remove_dotenv_var() {
+  local key="$1" tmp line stripped
+  [ -n "$key" ] || return 0
+  [ -f "$DOTENV" ] || return 0
+  tmp="$(mktemp)"
+  while IFS= read -r line || [ -n "$line" ]; do
+    stripped="${line#"${line%%[![:space:]]*}"}"
+    stripped="${stripped#export }"
+    case "$stripped" in
+      "${key}="*) ;;
+      *) printf '%s\n' "$line" >> "$tmp" ;;
+    esac
+  done < "$DOTENV"
+  mv "$tmp" "$DOTENV"
+  chmod 600 "$DOTENV" 2>/dev/null || true
+}
+
+# Remove $1 from .env when its value ends in $2, the shape install.sh derives
+# from a USER_DATA_PATH; an operator's value of any other shape is kept.
+remove_derived_dotenv_path() {
+  local key="$1" suffix="$2" line stripped value
+  [ -f "$DOTENV" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    stripped="${line#"${line%%[![:space:]]*}"}"
+    stripped="${stripped#export }"
+    case "$stripped" in
+      "${key}="*)
+        value="${stripped#*=}"
+        value="${value%$'\r'}"
+        value="${value%\"}"; value="${value#\"}"
+        value="${value%\'}"; value="${value#\'}"
+        value="${value%/}"
+        case "$value" in
+          *"$suffix") remove_dotenv_var "$key"; return 0 ;;
+        esac
+        ;;
+    esac
+  done < "$DOTENV"
+}
+
+# Pin `git` and `patch`: applying a kernel or recipe patch to a framework tree
+# runs `git apply`. Stripped upstream runtime images sometimes ship without one
+# or both.
+ensure_patch_tools() {
+  log "ensuring git + patch (required to apply kernel and recipe patches)"
+  local need_git=0 need_patch=0
+  command -v git >/dev/null 2>&1   || need_git=1
+  command -v patch >/dev/null 2>&1 || need_patch=1
+  if [ "$need_git" -eq 0 ] && [ "$need_patch" -eq 0 ]; then
+    log "git: $(command -v git) ($(git --version 2>/dev/null | head -1))"
+    log "patch: $(command -v patch) ($(patch --version 2>/dev/null | head -1))"
+    return 0
+  fi
+  if [ "$CHECK_ONLY" -eq 1 ]; then
+    [ "$need_git" -eq 1 ]   && warn "git missing; patches to a git checkout cannot be applied"
+    [ "$need_patch" -eq 1 ] && warn "patch missing; patches to a tree that is not a git checkout cannot be applied"
+    return 0
+  fi
+  if [ "$DRY_RUN" -eq 1 ]; then
+    log "would apt-get install git/patch because: git=$([ $need_git -eq 1 ] && echo missing || echo present), patch=$([ $need_patch -eq 1 ] && echo missing || echo present)"
+    return 0
+  fi
+  if ! command -v apt-get >/dev/null 2>&1; then
+    [ "$need_git" -eq 1 ]   && warn "git missing and apt-get unavailable; install \`git\` manually"
+    [ "$need_patch" -eq 1 ] && warn "patch missing and apt-get unavailable; install \`patch\` manually"
+    return 0
+  fi
+  local pkgs=()
+  [ "$need_git" -eq 1 ]   && pkgs+=("git")
+  [ "$need_patch" -eq 1 ] && pkgs+=("patch")
+  log "apt-get installing: ${pkgs[*]}"
+  apt-get update >/dev/null 2>&1 || warn "apt-get update failed; install may pull stale package indices"
+  if ! apt-get -y install "${pkgs[@]}" >/dev/null; then
+    warn "apt-get install of ${pkgs[*]} failed; patches may not apply on this host"
+    return 0
+  fi
+  command -v git >/dev/null 2>&1   || warn "git still missing after apt-get install"
+  command -v patch >/dev/null 2>&1 || warn "patch still missing after apt-get install"
+}
+
+# Pin `ts` (from the `moreutils` Debian/Ubuntu package) so timestamp-prefixed
+# logging in downstream benchmark wrappers (any
+# `cmd 2>&1 | ts '[%H:%M:%S]'` shim a session fork-execs) doesn't blow
+# up with `ts: command not found`.
+#
+# Background: stripped upstream runtime images (minimal SGLang/vLLM serving
+# images, as opposed to the `rocm/hyperloom` ones) ship without moreutils.
+# When a wrapper pipes its stdout/stderr through `ts` for per-line timestamps
+# and `ts` is missing, bash propagates exit code 127 up through the pipeline.
+# The session sees `subprocess_nonzero` and classifies the run as a baseline
+# failure, over a one-line apt fix. moreutils itself is a
+# tiny perl-only package (<1 MB with deps), so this is a strict win over the
+# retry cost.
+#
+# Same shape as ensure_patch_tools(): cheap apt-install with dry-run /
+# check-only / no-apt-get fail-soft semantics. fail-soft on install error
+# rather than die so that operators on truly air-gapped hosts can still get
+# the rest of the toolchain up (the wrapper's `| ts` is a logging nicety,
+# not a correctness requirement; the run itself can still produce results).
+ensure_moreutils() {
+  log "ensuring moreutils (provides \`ts\`; required by benchmark wrappers' timestamped logging shims)"
+  if command -v ts >/dev/null 2>&1; then
+    log "ts: $(command -v ts)"
+    return 0
+  fi
+  if [ "$CHECK_ONLY" -eq 1 ]; then
+    warn "ts missing; benchmark wrappers that pipe through \`| ts\` will fail with exit 127 (\`ts: command not found\`)"
+    return 0
+  fi
+  if [ "$DRY_RUN" -eq 1 ]; then
+    log "would apt-get install moreutils because ts is missing"
+    return 0
+  fi
+  if ! command -v apt-get >/dev/null 2>&1; then
+    warn "ts missing and apt-get unavailable; install \`moreutils\` manually (apt-get install moreutils, or distro equivalent)"
+    return 0
+  fi
+  log "apt-get installing: moreutils"
+  apt-get update >/dev/null 2>&1 || warn "apt-get update failed; install may pull stale package indices"
+  if ! apt-get -y install moreutils >/dev/null; then
+    warn "apt-get install of moreutils failed; benchmark wrappers' \`| ts\` timestamping will fail-soft on this host"
+    return 0
+  fi
+  command -v ts >/dev/null 2>&1 || warn "ts still missing after apt-get install moreutils"
+}
+
+# Write the container-local kernel-agent env file users should source so subsequent CLI calls
+# pick up the upstream gateway URLs.
+write_env_file() {
+  if [ "$CHECK_ONLY" -eq 1 ] || [ "$DRY_RUN" -eq 1 ]; then
+    return 0
+  fi
+  # Emit one credential into the env file as a fallback, not an override.
+  #
+  # Credentials are runtime input owned by .env / the caller; the paths beside
+  # them in that file are install-time results owned by this script. Every
+  # documented launch sources .env first and the env file second, and only the
+  # first install runs install.sh -- so a credential re-exported unconditionally
+  # outranks a key the operator just rotated, on every later launch, with nothing
+  # to show for it (#1169). Assigning only when unset keeps the snapshot useful
+  # for a shell whose .env lends no credential, and announces a
+  # mismatch (never a value) so a rotation that has not reached this file stays
+  # visible at launch. Defined here so the emitted block travels with the
+  # function body.
+  _emit_credential_fallback() {
+    local _name="$1"
+    local _value="$2"
+    echo "if [ -n \"\${${_name}:-}\" ]; then"
+    echo "  [ \"\${${_name}}\" = '${_value}' ] || \\"
+    echo "    echo '[kernel-agent] ${_name} differs from the install-time snapshot in this file; keeping the value already in the environment (re-run install.sh to refresh it)' >&2"
+    echo "else"
+    echo "  export ${_name}='${_value}'"
+    echo "fi"
+  }
+  # Strict protocol-side separation: each side keeps its own canonical values.
+  local _anthropic_url="${_ANTHROPIC_BASE_URL_VAL:-}"
+  local _anthropic_key="${_ANTHROPIC_KEY_VAL:-}"
+  local _anthropic_headers="${_ANTHROPIC_CUSTOM_HEADERS_VAL:-}"
+  # Warn loudly if the Anthropic endpoint is unresolved — kernel-agent env would
+  # silently lack a base URL and CLIs would resort to whatever was in the
+  # operator's shell rc, defeating the point of this file.
+  if [ -z "${_anthropic_url:-}" ]; then
+    warn "LLM gateway URL empty; kernel-agent env will lack ANTHROPIC_BASE_URL"
+  fi
+  runtime_env_remove_legacy_kernel_agent_env
+  local env_file="${KERNEL_AGENT_ENV}" env_dir written
+  env_dir="$(dirname "$env_file")"
+  runtime_env_private_kernel_agent_env "$env_file" write || die "kernel-agent env file not written"
+  # Written beside the file (mktemp makes it 0600) and renamed over it, so an earlier copy is replaced whoever owns
+  # it, never rewritten in place or chmod-ed.
+  written="$(mktemp "${env_dir}/.kernel-agent.env.XXXXXX")"
+  {
+    echo '#!/bin/sh'
+    echo "# kernel-agent runtime env (regenerated by install.sh)"
+    [ -n "${USER_DATA_PATH:-}" ] && echo "export USER_DATA_PATH='${USER_DATA_PATH}'"
+    [ -n "${HYPERLOOM_RUNTIME_DIR:-}" ] && echo "export HYPERLOOM_RUNTIME_DIR='${HYPERLOOM_RUNTIME_DIR}'"
+    [ -n "${KERNEL_AGENT_ENV:-}" ] && echo "export KERNEL_AGENT_ENV='${KERNEL_AGENT_ENV}'"
+    [ -n "${PYTHONPATH:-}" ] && echo "export PYTHONPATH='${PYTHONPATH}'"
+    [ -n "${INFERENCEX_PATH:-}" ] && echo "export INFERENCEX_PATH='${INFERENCEX_PATH}'"
+    [ -n "${ROCM_PATH:-}" ] && echo "export ROCM_PATH='${ROCM_PATH}'"
+    # The kernel-agent drives Claude Code, so only the Anthropic side is
+    # exported here; gateway/OpenAI credentials are never persisted.
+    [ -n "${_anthropic_url}" ] && _emit_credential_fallback ANTHROPIC_BASE_URL "${_anthropic_url}"
+    [ -n "${_anthropic_key}" ] && _emit_credential_fallback ANTHROPIC_API_KEY "${_anthropic_key}"
+    # A header-authenticated gateway rejects the CLI without this, and it cannot
+    # be re-derived from the key, so it is a credential in its own right. The
+    # single quotes _emit_credential_fallback writes keep any ${VAR} reference
+    # intact for parse_custom_headers to expand.
+    [ -n "${_anthropic_headers}" ] && _emit_credential_fallback ANTHROPIC_CUSTOM_HEADERS "${_anthropic_headers}"
+    # A subscription token is the Anthropic side on its own: an oauth-only host
+    # resolves neither URL nor key, so without this line sourcing the file
+    # leaves the kernel-agent with no Anthropic credential at all.
+    [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && _emit_credential_fallback CLAUDE_CODE_OAUTH_TOKEN "${CLAUDE_CODE_OAUTH_TOKEN}"
+    [ -n "${_claude_path_dir:-}" ] && echo "export PATH='${_claude_path_dir}':\"\$PATH\""
+  } > "$written"
+  mv -f -- "$written" "$env_file"
+  log "wrote ${env_file} (source it before running kernel-agent tools)"
+
+  # A checkout another account can write -- a group- or other-writable checkout or .env, one of another account's, or a
+  # link, as a checkout bind-mounted from shared storage is -- keeps no credentials in .env, where that account could
+  # read or rewrite them: they are in the file above alone, and the ones an earlier install or the operator left in .env
+  # (with their retired spellings) are removed first, before any write below copies .env; a link there is replaced, or
+  # removed when it points at anything but a regular file. They were never loaded (load_dotenv_no_clobber skips them
+  # in such a .env), so none of them, another account's included, reached the file above. Readers that took them from
+  # .env take them from that file instead (install.sh preflight_load_dotenv, preflight's load_dotenv_fallback).
+  # Asked before the first write below, which replaces .env with a file of this account's.
+  # Every other line such a .env would not lend goes with them (runtime_env_keep_lent_dotenv_lines): the writes below
+  # leave a file of this account's, which the next reader may find private, so a line another account planted
+  # (NODE_OPTIONS, OPENAI_BASE_URL) would be lent from then on.
+  local dotenv_not_private
+  dotenv_not_private="$(runtime_env_dotenv_not_private "$DOTENV")"
+  if [ -n "$dotenv_not_private" ]; then
+    runtime_env_keep_lent_dotenv_lines "$DOTENV" ||
+      die "the credentials in ${DOTENV} could not be removed, and another account can write it (${dotenv_not_private}); remove them by hand"
+    log "credentials kept out of ${DOTENV}, which another account can write (${dotenv_not_private}): they are in ${env_file} alone"
+  fi
+
+  # .env is shared by every session run from this checkout, so it keeps only the
+  # workspace root: a later run without USER_DATA_PATH in its shell still finds
+  # this workspace, and the paths below derive from that root again. They are not
+  # persisted (the env file above carries them to this workspace's runtime), and
+  # a copy an earlier install wrote is purged, or it would pair another
+  # workspace's runtime dir with this root. A value of another shape is an
+  # operator's own and stays.
+  [ -n "${USER_DATA_PATH:-}" ] && upsert_dotenv_var USER_DATA_PATH "$USER_DATA_PATH"
+  remove_derived_dotenv_path HYPERLOOM_RUNTIME_DIR /runtime
+  remove_derived_dotenv_path KERNEL_AGENT_ENV /runtime/kernel-agent.env.sh
+  [ -n "${PYTHONPATH:-}" ] && upsert_dotenv_var PYTHONPATH "$PYTHONPATH"
+  [ -n "${ROCM_PATH:-}" ] && upsert_dotenv_var ROCM_PATH "$ROCM_PATH"
+  remove_dotenv_var INFERENCEX_PATH
+  # Persist each provider's own canonical vars (write when present, clear when
+  # absent) so an operator's .env creds survive a re-install. Never cross-write
+  # and never persist gateway aliases, so the two providers stay separated.
+  # Only in a private checkout (see dotenv_not_private above).
+  if [ -z "$dotenv_not_private" ]; then
+    if [ -n "${_anthropic_url}" ]; then
+      upsert_dotenv_var ANTHROPIC_BASE_URL "$_anthropic_url"
+    else
+      remove_dotenv_var ANTHROPIC_BASE_URL
+    fi
+    if [ -n "${_anthropic_key}" ]; then
+      upsert_dotenv_var ANTHROPIC_API_KEY "$_anthropic_key"
+    else
+      remove_dotenv_var ANTHROPIC_API_KEY
+    fi
+    # The subscription token is a credential form of its own, not another
+    # spelling of the API key, so it is persisted beside the slot above rather
+    # than folded into it. Write-only: an unset token means the operator
+    # authenticates some other way this run, not that a stored one should go.
+    if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+      upsert_dotenv_var CLAUDE_CODE_OAUTH_TOKEN "$CLAUDE_CODE_OAUTH_TOKEN"
+    fi
+    [ -z "${HYPERLOOM_DOTENV_CREDENTIALS:-}" ] || remove_dotenv_var HYPERLOOM_DOTENV_CREDENTIALS
+  else
+    # The writes above leave a .env of this account's even where another account could write the one they replaced,
+    # and a later reader would take it for a private .env that holds the credentials. This line, no secret, says they
+    # are in the kernel-agent env file (runtime_env_dotenv_credentials_elsewhere).
+    upsert_dotenv_var HYPERLOOM_DOTENV_CREDENTIALS kernel-agent-env
+  fi
+  # Only the Anthropic side is persisted here. The OpenAI-side entries in the
+  # shared .env are owned elsewhere and left untouched -- which is also what
+  # keeps the OpenAI half of a dual-protocol gateway alive across a re-install.
+  # Retired provider vars never survive one.
+  remove_dotenv_var ANTHROPIC_AUTH_TOKEN
+  # Legacy gateway key: not read, purged if present.
+  remove_dotenv_var SAFE_API_KEY
+  remove_dotenv_var AMD_LLM_API_KEY
+  remove_dotenv_var LLM_GATEWAY_KEY
+  log "updated ${DOTENV} with kernel-agent runtime env"
+}
+
+# The claude CLI on PATH is the single copy every consumer runs: specialists
+# resolve it through PATH, and Forge resolves PATH before its fallback locations.
+# Claude Code's native installer places the CLI in ~/.local/bin, so that
+# directory goes first on PATH: a pinned install wins over an image's claude,
+# and an existing copy there is reused rather than downloaded again.
+ensure_claude_cli() {
+  local _claude_home _claude_bin_dir
+  _claude_home="$(_home_dir || true)"
+  if [ -n "$_claude_home" ]; then
+    _claude_bin_dir="${_claude_home}/.local/bin"
+    export PATH="${_claude_bin_dir}:${PATH}"
+    # write_env_file carries it to every shell that sources the runtime env.
+    _claude_path_dir="${_claude_bin_dir}"
+  fi
+  if [ "$CHECK_ONLY" -eq 1 ]; then
+    command -v claude >/dev/null 2>&1 || warn "claude CLI not on PATH; specialists and Forge cannot run it"
+    return 0
+  fi
+  if [ "$DRY_RUN" -eq 1 ]; then
+    log "would ensure the claude CLI on PATH and write ~/.claude/config.json"
+    return 0
+  fi
+  if ! command -v claude >/dev/null 2>&1; then
+    [ -n "$_claude_home" ] || die "no home directory for uid $(id -u); the claude CLI installs under ~/.local/bin"
+    command -v curl >/dev/null 2>&1 || die "curl missing; the claude CLI cannot be installed"
+    log "installing the claude CLI (latest) into ${_claude_bin_dir}"
+    curl -fsSL --connect-timeout 20 https://claude.ai/install.sh | HOME="$_claude_home" bash -s -- latest \
+      || die "the claude CLI installer failed"
+  fi
+  command -v claude >/dev/null 2>&1 || die "claude CLI is not on PATH after the install"
+  # ~/.claude authenticates the Claude Code CLI for Anthropic-compatible flows; preflight's writer owns it. Its
+  # readers resolve Path.home(), so ~ must come from _home_dir here too.
+  if [ -z "$_claude_home" ]; then
+    warn "no home directory for uid $(id -u) (HOME unset, no passwd entry); ~/.claude/config.json not written"
+    return 0
+  fi
+  HOME="$_claude_home" "${PYTHON:-python3}" -c \
+    'from hyperloom.common.preflight.credentials import write_claude_config; write_claude_config()' \
+    || warn "~/.claude/config.json not written"
+}
+
+install_agent_tools() {
+  ensure_patch_tools
+  ensure_moreutils
+  ensure_claude_cli
+  write_env_file
+  log "agent tools installed"
+}

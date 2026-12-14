@@ -902,7 +902,6 @@ class SessionProfile:
     architectures: tuple[str, ...] = ()
     isl: int | None = None
     osl: int | None = None
-    kernel_optimizer: str = ""
     roofline_ceiling: Mapping[str, float] = field(default_factory=dict)
     agentx_objective: AgentXObjective = AgentXObjective.P50_INTERACTIVITY
     dataset: str = ""

@@ -1,18 +1,16 @@
 ---
 myst:
     html_meta:
-        "description": "Kernel optimization backend variables for Hyperloom: backend selection ladder, GPU-time share gate, aiter hit logging, the GEAK agent switch, and KernelForge settings."
-        "keywords": "Hyperloom, environment variables, kernel backend, KERNEL_OPT_BACKEND_ORDER, AITER_LOG_TUNED_CONFIG, forge, geak"
+        "description": "Kernel optimization variables for Hyperloom: aiter tuned-config hit logging and KernelForge settings."
+        "keywords": "Hyperloom, environment variables, kernel optimization, AITER_LOG_TUNED_CONFIG, forge"
 ---
-# Hyperloom kernel backend selection
+# Hyperloom kernel optimization variables
 
-The following variables control the kernel optimization backend ladder.
+The following variable controls aiter's tuned-config hit logging.
 
 | Variable                       | Default                       | Description                                                                                                                                                                                       |
 |--------------------------------|-------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `KERNEL_OPT_BACKEND_ORDER`     | Unset (resolves to `geak`) | Selects the kernel-opt backend. An unset or blank value resolves to `geak` for every framework, ATOM included; no framework overrides it at launch. Setup never writes it; a value already in `.env` stays. Existing `.env` values, including `geak`, are not automatically migrated; remove that assignment and unset the shell variable to use the shared default. Only an exact, case-insensitive `forge` enables the per-kernel Forge backend (`forge_explicitly_enabled` in `hyperloom_common/env.py`). Read once when a session is created and recorded as the session's `kernel_optimizer`; a resumed session keeps that backend and does not re-read the variable. Despite the historical name, a comma list is not parsed: `forge,geak` stays on `geak`, as does any other nonblank value, legacy alias, or payload override. |
 | `AITER_LOG_TUNED_CONFIG`       | `1` (set for every serving run) | Makes aiter log each tuned-config lookup it *hits*, not only the ones it misses. Two checks have no input without it: the GEMM demand list, which learns the shapes the runtime actually asks for (config-derived shapes covered 0.4% of them), and the apply verdict, which cannot tell "the tuned table was never read" from "it was read and did not help". A scan of 60 production logs found it set in none of them, so it is now injected by default. In a single-branch run an operator value wins — set `0` to turn hit logging off, at the cost of both checks going inconclusive. A multi-branch session runs every measured point with `1` and refuses a recipe that launches with any other value. Every miss already prints a line regardless of this setting; hit logging adds roughly one line per lookup that succeeds. |
-| `GEAK_AGENT_AUTO` | `1` | GEAK's own switch, mirrored by the installer and the preflight: `0` / `false` / `no` stops an OpenAI-only configuration from selecting GEAK's Codex backend, so Node and the Codex CLI are not required. |
 
 ## KernelForge
 

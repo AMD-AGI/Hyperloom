@@ -50,7 +50,7 @@ from hyperloom.scheduling.events import (
 )
 from hyperloom.scheduling.integrator import MergeReport
 from hyperloom.session.requests import SessionTests, integration_test_request
-from hyperloom.session.settings import InferenceXShape, KernelOptimizer, Workload
+from hyperloom.session.settings import InferenceXShape, Workload
 from hyperloom.toolbox.analysis import CODE_NO_EXECUTOR, CODE_PROFILE_UNVERIFIED
 from hyperloom.toolbox.tests.fake import FakeToolbox, FakeWiring
 from hyperloom.toolbox.tests import fake_model
@@ -59,7 +59,7 @@ from hyperloom.toolbox.tools.base import JobStatus
 
 METRIC = "output_throughput"
 BAR = 2.0
-INFERENCEX = Workload("org/model", "vllm", 1, 16, "fp8", "mi355x", KernelOptimizer.FORGE, InferenceXShape(1024, 1024))
+INFERENCEX = Workload("org/model", "vllm", 1, 16, "fp8", "mi355x", InferenceXShape(1024, 1024))
 AGENTX = replace(INFERENCEX, inferencex=None)
 
 

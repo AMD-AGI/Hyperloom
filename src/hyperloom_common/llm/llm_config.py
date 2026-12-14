@@ -131,7 +131,7 @@ def gateway_headers(name: str, env: Mapping[str, str] | None = None) -> dict[str
 def expand_custom_header_env_refs() -> None:
     """Resolve the credential ``${VAR}`` references in the ``*_CUSTOM_HEADERS`` settings in place.
 
-    Child processes (specialists, GEAK) forward these verbatim, and an agent CLI sends them
+    Child processes (specialists) forward these verbatim, and an agent CLI sends them
     verbatim, so an unexpanded ``${ANTHROPIC_API_KEY}`` reaches the gateway as literal text and is rejected.
     References resolve against the same view ``claude_sdk_env_options`` uses, so a key it would fill in from the
     other Anthropic credential is not erased here. A reference outside :data:`HEADER_REF_ALLOWLIST` is left as
@@ -415,15 +415,12 @@ def endpoint_default_model(base_url: str | None) -> str:
 
 
 def provider_model_defaults(env: Mapping[str, str] | None = None) -> dict[str, str]:
-    """Return the model variables to set where unset: those a known gateway host implies, and, where the Anthropic
-    side GEAK runs on is configured, GEAK's Claude model."""
+    """Return the model variables to set where unset: those a known gateway host implies."""
     source = env if env is not None else os.environ
     candidates = {
         model_env: endpoint_default_model(source.get(base_url_env))
         for model_env, base_url_env, _ in (_MODEL_LADDERS[AGENT_BACKEND_CLAUDE], _MODEL_LADDERS[AGENT_BACKEND_CODEX])
     }
-    if has_anthropic_side(source):
-        candidates["GEAK_CLAUDE_MODEL"] = resolve_forge_llm_model(AGENT_BACKEND_CLAUDE, env=source)
     return {key: value for key, value in candidates.items() if value and not (source.get(key) or "").strip()}
 
 
