@@ -1545,7 +1545,7 @@ def test_a_run_takes_what_the_shell_leaves_unset_from_the_checkouts_dotenv_and_t
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
-    for name in ("ANTHROPIC_API_KEY", "KB_STORE_URL", "KB_STORE_TOKEN", "GITHUB_TOKEN", "TRACELENS_ROOT"):
+    for name in ("ANTHROPIC_API_KEY", "KB_STORE_URL", "KB_STORE_TOKEN", "GITHUB_TOKEN", "KERNELFORGE_PROJECT_ROOT"):
         monkeypatch.delenv(name, raising=False)
     dotenv = {
         "ANTHROPIC_API_KEY": "dotenv-key",
@@ -1555,16 +1555,18 @@ def test_a_run_takes_what_the_shell_leaves_unset_from_the_checkouts_dotenv_and_t
         "GITHUB_TOKEN": "gh-token",
     }
     _private_file(operator_env / ".env", "".join(f"{name}={value}\n" for name, value in dotenv.items()))
-    kernel_env = _private_file(operator_env / "kernel-agent.env.sh", "export TRACELENS_ROOT=/opt/tracelens\n")
+    kernel_env = _private_file(
+        operator_env / "kernel-agent.env.sh", "export KERNELFORGE_PROJECT_ROOT=/opt/kernelforge\n"
+    )
     monkeypatch.setenv("KERNEL_AGENT_ENV", str(kernel_env))
 
     assert cli.main(["run", *WORKLOAD_ARGS]) == 0
 
     assert len(agent_cli) == 1
-    assert {name: os.environ.get(name) for name in (*dotenv, "TRACELENS_ROOT")} == {
+    assert {name: os.environ.get(name) for name in (*dotenv, "KERNELFORGE_PROJECT_ROOT")} == {
         **dotenv,
         "CLAUDE_MODEL": DEFAULT_CLAUDE_MODEL,
-        "TRACELENS_ROOT": "/opt/tracelens",
+        "KERNELFORGE_PROJECT_ROOT": "/opt/kernelforge",
     }
     captured = capsys.readouterr()
     assert captured.out == "", "stdout carries the session directory alone"
@@ -1587,7 +1589,9 @@ def test_every_local_command_reads_the_operator_environment_before_anything_else
 ) -> None:
     """A kernel-agent env file another account can write is refused before the session directory is even read."""
     monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
-    kernel_env = _private_file(operator_env / "kernel-agent.env.sh", "export TRACELENS_ROOT=/opt/tracelens\n")
+    kernel_env = _private_file(
+        operator_env / "kernel-agent.env.sh", "export KERNELFORGE_PROJECT_ROOT=/opt/kernelforge\n"
+    )
     kernel_env.chmod(0o620)
     monkeypatch.setenv("KERNEL_AGENT_ENV", str(kernel_env))
     argv = [str(tmp_path / "no-such-session") if word == "SESSION" else word for word in command]

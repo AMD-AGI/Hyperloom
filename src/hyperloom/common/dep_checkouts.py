@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Where install.sh put the open-source dependency checkouts (GEAK, TraceLens, the InferenceSuite tools)."""
+"""Where install.sh put the open-source dependency checkouts (GEAK, the InferenceSuite tools)."""
 
 from __future__ import annotations
 
@@ -67,13 +67,3 @@ def resolve_e2e_runner() -> str:
         "<GEAK checkout>/interface/run_e2e.py (the installer exports it), "
         "or set GEAK_ROOT/HYPERLOOM_CACHE_DIR."
     )
-
-
-def tracelens_root() -> Path:
-    """TraceLens checkout root, via :func:`resolve_dep_dir` (``$TRACELENS_ROOT`` else newest ``TraceLens@<sha>`` else bare)."""
-    return resolve_dep_dir("TraceLens", "TRACELENS_ROOT")
-
-
-def tracelens_arch_json(tracelens_root: Path, platform: str) -> Path:
-    """The arch JSON a TraceLens checkout keeps for ``platform``, named by the upper-case GPU label."""
-    return tracelens_root / "TraceLens" / "Agent" / "Analysis" / "utils" / "arch" / f"{platform.strip().upper()}.json"
