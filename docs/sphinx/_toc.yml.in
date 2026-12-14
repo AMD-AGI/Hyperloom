@@ -74,6 +74,8 @@ subtrees:
     title: Quantize a model with AMD Quark before a session
   - file: how-to/hosted-multibranch-new-cluster.md
     title: Run hosted multi-branch on a new cluster
+  - file: how-to/engine-branch.md
+    title: Run a session with an engine branch
   - file: how-to/multibranch-review-gate.md
     title: Review the agent map before the agent branches open
   - file: how-to/framework-from-checkout.md

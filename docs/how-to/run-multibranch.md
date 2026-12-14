@@ -62,6 +62,9 @@ hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
 - **Several commands as one flow:** `hyperloom workflow run FLOW` runs the steps a JSON file lists, each one
   Hyperloom command (an enablement, a quantization, a session, a sweep), in their order; see
   [A flow of steps](#a-flow-of-steps-hyperloom-workflow).
+- **A branch for the engine:** `--autonomous-agent engine` gives a branch to the engine this tree holds, an
+  optimizer with a loop of its own, and `hyperloom engine ARGS...` runs one of the engine's own commands; see
+  [Run a session with an engine branch](engine-branch.md).
 
 ## Environment
 
@@ -407,7 +410,8 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
 - **Concurrency sweep:** `--[no-]enable-conc-sweep` (on by default), `--conc-sweep-concs C1,C2,...` and
   `--conc-sweep-parallel N` (see [Concurrency sweep after CLOSE](#concurrency-sweep-after-close)).
 - **Directions:** `--specialist-prompt FILE` and `--reference NAME=DIR`, each repeatable.
-- **Third-party agents:** `--autonomous-agent SOURCE` (repeatable; a URL carrying credentials is refused),
+- **Third-party agents:** `--autonomous-agent SOURCE` (repeatable; a git URL, a local path, or the word `engine` for
+  the engine this tree holds; a URL carrying credentials is refused),
   `--agent-directions`, `--agent-dossier-minutes`, `--agent-share-minutes`, `--agent-pack`, `--agent-launch`,
   `--agent-port`, `--stop-after-map`, `--agent-dossier`, `--no-review-gate`, `--max-rounds N`.
   An agent's keep imports the server arguments and environment it accepted, the kernel tables that environment loads
@@ -425,10 +429,10 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   on `agentx`, `report.json` and for example `agentx.throughput.total_tokens_per_second`; on `inferencex`,
   `inferencex_result.json` and `output_throughput`), and on `agentx` the trace window each test replays
   (`workload.duration_s`), which the onboarding hands the agent as its workload's length.
-  A component agent is a source whose checkout an adapter recognises. An adapter is a package of its own, installed
-  beside Hyperloom and declared under the entry-point group `hyperloom_multibranch.component_agents`; Hyperloom ships
-  none. With none installed, every source is onboarded by a model, and the map, pack, launch and dossier options have
-  no agent to act on.
+  A component agent is a source whose checkout an adapter recognises. An adapter is declared under the entry-point
+  group `hyperloom_multibranch.component_agents`, by Hyperloom or by a package installed beside it; Hyperloom
+  declares one, for the engine (see [Run a session with an engine branch](engine-branch.md)). A source no adapter
+  recognises is onboarded by a model, and the map, pack, launch and dossier options act on component agents only.
   `--max-rounds N` (default 1) gives the component agents N map rounds. One map round is one map, split into a share
   for each agent, each share a branch that runs until its agent ends. A further round opens once every agent's
   branch of the round before has ended: a mapping branch maps again from the integration head, where the merges of

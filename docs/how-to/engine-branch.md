@@ -1,0 +1,94 @@
+---
+myst:
+    html_meta:
+        "description": "Run a Hyperloom session with a branch the engine runs: how to ask for it with --autonomous-agent engine, where the engine is found, what the session does and what the engine does, how many engine branches fit, and the hyperloom engine command."
+        "keywords": "Hyperloom, engine, Arbor, autonomous agent, component agent, multi-branch, map rounds, dossier, hyperloom engine, HYPERLOOM_ENGINE_ROOT"
+---
+# Run a session with an engine branch
+
+A Hyperloom session can give a branch to the engine: [Arbor](https://github.com/AMD-AGI/Arbor), an optimizer with
+a loop of its own. The session stays in charge of the machine and of every number it reports; the engine works
+inside the cards and the time the session gives it, and hands each change it keeps to the session, which measures
+it again before it counts.
+
+```bash
+git submodule update --init arbor        # once, in a clone of Hyperloom: the engine's checkout
+hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
+  --workload inferencex --tp 2 --conc 16 --isl 1024 --osl 512 --precision fp8 --max-hours 6 \
+  --autonomous-agent engine
+```
+
+`hyperloom run` opens one branch, and here the engine's is that branch. The other options are those of any session;
+see [Run a Hyperloom session](run-multibranch.md).
+
+## Asking for the engine
+
+- **The word `engine`** after `--autonomous-agent` asks for the engine this tree holds. It is found at the path
+  `HYPERLOOM_ENGINE_ROOT` names, else in the folder `arbor/` at the root of a clone of Hyperloom, where it is a git
+  submodule. An installed wheel carries none: set the variable to a checkout of the engine. A session asked for the
+  engine where none is found is refused as a usage error, before anything runs, and the message says both ways.
+- **The session keeps the word,** not the path it stood for, so a session can be carried on from another checkout
+  of the same commit.
+- **A path or a git URL** of an engine checkout works too, as for any `--autonomous-agent`; `URL@ref` names a ref.
+- **What makes it the engine's branch** is an adapter, which Hyperloom declares for the engine (the entry-point
+  group `hyperloom_multibranch.component_agents`). The adapter writes the engine's config from the session's own
+  settings, with no model in between. A setting that changes what the engine runs, which the checkout lacks, refuses
+  the branch's start and names the release that has it; an input the engine can run without is left out, with a
+  note in the branch's log.
+
+## What the session does, and what the engine does
+
+| Concern | The session | The engine |
+|---|---|---|
+| Machine and cards | Owns them. Leases `--tp` cards to each engine branch for the branch's life. | Serves on the cards it is given. |
+| Clock | Owns the deadline, and gives the branch its own: the engine may run until the import of what it keeps last can still be measured and judged in EXPLORE, or, when the branch starts later than that, until EXPLORE ends. | Starts an iteration only when it fits, and ends at its deadline. |
+| Operating point | One per session: `--conc`, the lengths, and the gate's client. | Measures with that client against its own server. |
+| Root, baseline, profile | PRELUDE's. | None: it starts from the session's root and reads the session's profile. |
+| The map of directions | Has it made, shows it for review, splits it into a share for each engine branch. | Writes it, with a dossier, in a pass of its own on a mapping branch. |
+| The optimization loop | None on this branch. | Agent turns, its server, its measurements, and its own keep or revert. |
+| A kept change | Imports it, tests it on its own cards, judges it by the session's rule, lands it on the branch and offers it to the integration branch. | Writes each keep as a snapshot the session reads. |
+| Accuracy | Gives the engine its absolute floor and the allowed drop under the root's score, and still judges accuracy itself when it measures a keep. | On InferenceX, measures the root's full GSM8K itself and holds a change to the numerics to it. On AgentX the rule is the request error rate. |
+| Numbers of record | The session's own tests, always. | Its measurements decide only what it keeps. |
+| FINAL | Validates the integration head and the best branch head, and chooses. | None. |
+
+## The steps of such a session
+
+1. **PRELUDE** commits the root, measures the baseline and profiles it, as in any session.
+2. **A mapping branch** opens as EXPLORE starts, when the session has two or more engine branches, or one with the
+   review on. The engine runs a dossier pass there (`--agent-dossier-minutes`, 90 by default, out of EXPLORE's
+   time): it studies the workload and writes a map of directions. A single engine branch with the review off maps
+   its own directions and opens at once. With a map of yours (`--agent-directions`) no mapping branch runs: every
+   engine branch opens on its share of that map, and the review, when on, is of that map.
+3. **A person reviews the map,** unless `--no-review-gate`; only the mapping branch waits. See
+   [Review the agent map](multibranch-review-gate.md).
+4. **The map is split,** a share for each engine branch, and each share opens as a branch while it still has
+   `--agent-share-minutes` (63 by default) before its cutoff: the time one iteration of the engine may need.
+5. **Each engine branch runs its loop.** Every keep is imported, tested and judged by the session, and a keep that
+   passes lands on the branch and is merged into the integration branch after the integrator's own test. A keep
+   that changes the server's prefix cache switch is refused by the session, and the engine's agent is told so.
+6. **The branch ends** when the engine ends at its deadline; the session waits for its last keep to settle.
+7. **Further map rounds,** with `--max-rounds N`: once every engine branch of a round has ended, the engine maps
+   again from the integration head and new shares open, while EXPLORE has time for it.
+8. **FINAL and CLOSE** are the session's, as in any session.
+
+A map you already have is given with `--agent-directions` (and its dossier with `--agent-dossier`); a session that
+should stop once the map is made, for a review offline, takes `--stop-after-map`. All of these are described under
+[Options of `run`](run-multibranch.md#options-of-run).
+
+## How many engine branches
+
+Give `--autonomous-agent engine` once for each branch, and make room with `--max-branches`. The limit is cards: each
+engine branch holds `--tp` cards for its whole life, taken from the cards the session measures on, and the session
+still needs `--tp` free cards for its own tests. On eight cards at TP 4 that is one engine branch; at TP 1 it is up
+to seven, within `--max-branches`. Sessions that share a machine each need their own `--agent-port`.
+
+## The engine's own commands
+
+`hyperloom engine ARGS...` runs a command of the engine's own in the checkout the session would use
+(`python -m arbor ARGS...` there, on this interpreter):
+
+```bash
+hyperloom engine --help
+```
+
+It exits with the engine's exit code, and with 2 when no engine is found.
