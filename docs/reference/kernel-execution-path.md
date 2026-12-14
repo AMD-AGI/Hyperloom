@@ -207,12 +207,9 @@ FlyDSL kernels (`source_type=flydsl`) are handled by Forge when it is enabled.
 ### Communication operators
 
 Collectives are ordinary rewrite targets. The trace digest lists a collective
-kernel in `kernel_candidates.json` like any other op row, in the
-`Communication` category. A vendor RCCL/NCCL kernel carries
-`reusable_native_kernel: false`, because the library is an opaque binary with no
-rewritable source. The controller's opportunity analysis reads the other rows
-like any candidate, locates their source itself, and decides whether to publish
-a task for them.
+kernel in its op table like any other op row, in the `Communication` category.
+The controller's opportunity analysis reads those rows like any other, locates
+their source itself, and decides whether to publish a task for them.
 
 What separates such a task is only its measurement harness: it declares
 `world_size`, the controller forwards `--nproc-per-node` to forge-loop, and the
@@ -226,9 +223,8 @@ The `roofline` action profiles the server and hands the trace to
 `trace_analyze_handler` (`orchestrator/actions/executors/trace_analyze.py`),
 which digests it in process with no LLM
 (`trace_analysis/hl_trace/digest.py`). The multi-branch `trace` tool runs
-the same digest. `trace_analysis/` holds the trace-file reading
-both analyses share, with `hl_trace/` (the digest) and `tracelens/` (the
-optional TraceLens report) beneath it.
+the same digest. `trace_analysis/` holds the trace-file reading, with
+`hl_trace/` (the digest) beneath it.
 
 - **What it reads.** One rank trace: the first trace of the profile that holds
   GPU kernels, never a graph-capture sidecar. Beside it, the framework's
@@ -246,10 +242,8 @@ optional TraceLens report) beneath it.
   exposed copies; coverage; warnings; GEMM shapes), `ops.csv` (each phase's op
   table: kernel, label, module, host op, shapes, count, time, share, category,
   and a GEMM's roofline against the card's vendor peaks) and `digest.md` (an
-  Executive Summary and the top of each table, for a model to read). The
-  handler adds `kernel_candidates.json`, one row per op row ranked by its share
-  of all stepped kernel time, and `reports/kernel_roofline*.json`. No row names
-  a source file; the agent that rewrites a kernel locates its source.
+  Executive Summary and the top of each table, for a model to read). No row
+  names a source file; the agent that rewrites a kernel locates its source.
 - **Coverage warnings.** The digest measures the share of kernel time it could
   place in a step (`stepped`), of the graph-replayed time it could label from
   a capture or an unambiguous kernel name (`graph_labelled`), give shapes
@@ -262,14 +256,6 @@ optional TraceLens report) beneath it.
 - **Raw-trace fallback.** Every output names the raw trace it read. When the
   digest warns, or lacks what a reader needs, the model reading it
   (orchestration, a specialist or Forge) reads the raw trace itself.
-- **Optional TraceLens report.** With `HYPERLOOM_TRACELENS_REPORT` on, each
-  digest also starts TraceLens's analysis of the same trace in the background,
-  into `tracelens/` beside the digest's files: on its `agent` route for a
-  single-branch session, unless `HYPERLOOM_TRACE_ANALYSIS_ROUTE` says
-  `non-llm`, so GEAK's profiler finds the `analysis.md` it reads. No Hyperloom
-  decision reads the report, and its `status.json` records a timeout or
-  failure without affecting the digest. See
-  [Optional TraceLens report](environment-variables/env-vars-tracelens-report.md).
 
 ## Toolkit installation
 
@@ -340,9 +326,7 @@ kernel-agent/runs/trace_digest/<timestamp>_<id>/
   digest.md
   ops.csv
   trace_digest.json
-  kernel_candidates.json
   kernel_shares.csv             # only when the graded wave's shares are not degraded
-reports/kernel_roofline*.json
 ```
 
 Cross-task GEAK artifacts keyed by `kernel_id` live at

@@ -19,7 +19,7 @@ handlers and integrating external components.
 |---|---|
 | Optimization loop, phase chain, orchestration model | [`docs/conceptual/optimization-loop.md`](docs/conceptual/optimization-loop.md) |
 | Profiling → trace digest → kernel value chain | [`docs/reference/kernel-execution-path.md`](docs/reference/kernel-execution-path.md) |
-| Components (TraceLens, GEAK, KernelForge) | [`docs/components/`](docs/components/) |
+| Components (GEAK, KernelForge) | [`docs/components/`](docs/components/) |
 | Benchmark rounds: base launch resolution, server lifecycle, run directory, `report.json` | [`docs/reference/inference-suite.md`](docs/reference/inference-suite.md) |
 | Agent instructions: launching and watching a session | [`src/hyperloom/skills/hyperloom-run/SKILL.md`](src/hyperloom/skills/hyperloom-run/SKILL.md) |
 | Workflow & PR process | [`CONTRIBUTING.md`](CONTRIBUTING.md) |
@@ -103,8 +103,8 @@ doc is the authority on where that boundary lives.
   and what the old behaviour cost them. Refactors with nothing observable, and test- or
   docs-only changes, are exempt — say which in the PR description rather than leaving
   the omission to be guessed at.
-- **Fix upstream, not around it.** When the root cause is inside a component (GEAK,
-  TraceLens) or a framework, fix it there and pin the fix — don't paper over it
+- **Fix upstream, not around it.** When the root cause is inside a component (GEAK)
+  or a framework, fix it there and pin the fix — don't paper over it
   with a local workaround.
 - **New framework or platform?** Work bring-up through the owning components before
   integration code lands — see [`CONTRIBUTING.md`](CONTRIBUTING.md) § *Proposing a new

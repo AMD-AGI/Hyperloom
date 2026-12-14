@@ -751,24 +751,16 @@ old ones.
 
 ### Required: the trace analysis package is `hyperloom.trace_analysis`
 
-`hyperloom.orchestrator.trace_analysis` (the trace readers, the `hl_trace`
-digest and the optional TraceLens report) moved to `hyperloom.trace_analysis`,
-with the same modules beneath it. No flag, environment variable or artifact
-changes.
+`hyperloom.orchestrator.trace_analysis` (the trace readers and the `hl_trace`
+digest) moved to `hyperloom.trace_analysis`, with the same modules beneath it.
+No flag, environment variable or artifact changes.
 
-* Run TraceLens's analysis by hand with
-  `python -m hyperloom.trace_analysis.tracelens.tracelens_analysis`; the old
-  `python -m hyperloom.orchestrator.trace_analysis.tracelens.tracelens_analysis`
-  fails with `No module named`. The `command` a report records in
-  `tracelens/status.json` names the new module.
 * A log line of these modules names the logger
   `hyperloom.trace_analysis.<module>` instead of
   `hyperloom.orchestrator.trace_analysis.<module>`: change a log filter that
   matches the old names.
 * Out-of-tree Python that imports the old path fails with
-  `ModuleNotFoundError`. `tracelens_arch_json` and `tracelens_root` moved from
-  `hyperloom.inference_optimizer.session.paths` to
-  `hyperloom.common.dep_checkouts`.
+  `ModuleNotFoundError`.
 
 ### Required: an enablement no longer writes replay scripts, a replay recipe or a byte snapshot
 
@@ -832,39 +824,56 @@ The enablement mandate tells the specialist how to ask for either, and says noth
 of its session, and still escalates a compiled-code failure to a build by itself. That an install is made in place
 and is not undone is told to the command's specialist alone, in its own instructions.
 
-### Required: TraceLens is no longer the trace analysis
+### Required: TraceLens is removed
 
-Hyperloom's own trace digest now reads the profile's trace in process, with no
-model; see [Trace analysis](kernel-execution-path.md#trace-analysis). No
-session needs [TraceLens](https://github.com/AMD-AGI/TraceLens), and none
-installs or runs it unless asked to.
+Hyperloom's own trace digest reads the profile's trace in process, with no
+model; see [Trace analysis](kernel-execution-path.md#trace-analysis).
+[TraceLens](https://github.com/AMD-AGI/TraceLens) is no longer installed, run
+or read, and there is no switch that brings it back.
 
-* **Install.** `install.sh` clones and installs TraceLens only with
-  `HYPERLOOM_TRACELENS_REPORT=1`, and preflight no longer checks for its CLI or
-  its checkout.
-* **Optional TraceLens report.** To keep TraceLens's analysis, set
-  `HYPERLOOM_TRACELENS_REPORT=1` before `install.sh` and the session: each
-  digest then also starts TraceLens's analysis of the same trace in the
-  background, into `tracelens/` beside the digest. A single-branch session's
-  takes the `agent` route by default, as its analysis did before, so GEAK's
-  profiler again finds an `analysis.md` once the report has written it; see
-  [Optional TraceLens report](environment-variables/env-vars-tracelens-report.md).
-* **Moved modules.** TraceLens's analysis moved from
-  `hyperloom.orchestrator.trace_analysis.<module>` to
-  `hyperloom.trace_analysis.tracelens.<module>`
-  (`python -m hyperloom.trace_analysis.tracelens.tracelens_analysis`),
-  and `hyperloom.common.kernel_source_contract` and
-  `hyperloom.common.tracelens_report` moved into that package too.
-* **Environment variables read only by that report.** `TRACELENS_ROOT`,
-  `TRACELENS_INTERNAL_ROOT`, `TL_EXTENSION`, `TRACELENS_MIRROR_DIR`,
-  `HYPERLOOM_TRACE_ANALYSIS_ROUTE`,
+* **Install.** `install.sh` no longer clones or installs TraceLens or
+  TraceLens-internal, pins `pandas<3` for them, or checks for TraceLens's perf
+  report CLI. It no longer writes `TRACELENS_ROOT`, `TRACELENS_INTERNAL_ROOT`
+  or `TL_EXTENSION` into `.env` or the kernel-agent env file, and no longer
+  prunes `TraceLens@<sha>` checkouts under `$HYPERLOOM_CACHE_DIR`: delete one an
+  earlier install left there by hand.
+* **No TraceLens report.** The optional report beside the digest is gone with
+  `HYPERLOOM_TRACELENS_REPORT`. The multi-branch `trace` tool's result no
+  longer carries `tracelens_report_dir`, its summary no longer names a
+  TraceLens report, and no `tracelens/` directory is written beside the
+  digest's files. A reader of `tracelens_report_dir`, or of anything that
+  directory held, reads the digest's `digest.md`, `ops.csv` and
+  `trace_digest.json` instead. Nothing writes `kernel_candidates.json`, and the
+  kernel rewrite opportunity analysis no longer looks for it.
+* **Removed modules.** `hyperloom.trace_analysis.tracelens` is removed
+  (`python -m hyperloom.trace_analysis.tracelens.tracelens_analysis` fails with
+  `No module named`), and with it the helpers only it used:
+  `hyperloom.trace_analysis._trace_reader`,
+  `hyperloom.trace_analysis.count_gpu_kernel_events`,
+  `tracelens_root` and `tracelens_arch_json` in
+  `hyperloom.common.dep_checkouts`, `tracelens_analysis_mode` in
+  `hyperloom.frameworks.framework_registry`, `resolve_known_source_prefixes` in
+  `hyperloom.frameworks.framework_paths`, and `PEAK_PRECISIONS` in
+  `hyperloom_common.gpu_card`. `hyperloom.common.codex_session` keeps only the
+  Codex SDK loader and gateway settings the multi-branch Codex specialists use:
+  `CodexSession`, `CodexSessionConfig`, `CodexTurnRequest`, `run_codex_turn`,
+  `codex_sandbox`, `resolve_codex_sandbox_mode`,
+  `probe_codex_sandbox_capability`, `normalize_codex_result`,
+  `normalize_codex_usage`, `CodexSessionResult`, `CodexSessionError`,
+  `CodexSessionTimeoutError` and `CodexHomeCleanupError` are removed.
+  `hyperloom.trace_analysis.rocprofv3_analysis`, which nothing called, is
+  removed too. Out-of-tree Python that imports any of them fails with
+  `ImportError`.
+* **Environment variables no longer read.** Drop `HYPERLOOM_TRACELENS_REPORT`,
+  `TRACELENS_ROOT`, `TRACELENS_INTERNAL_ROOT`, `TL_EXTENSION`,
+  `TRACELENS_MIRROR_DIR`, `HYPERLOOM_TRACE_ANALYSIS_ROUTE`,
   `HYPERLOOM_TRACELENS_STREAM_IDLE_TIMEOUT_SEC`,
   `HYPERLOOM_TRACELENS_TOOL_IDLE_TIMEOUT_SEC`,
-  `HYPERLOOM_STRICT_GATEWAY_MARKERS` and
-  `HYPERLOOM_COLLECTIVE_ALLOW_INFERRED_SHAPES` no longer change the session's
-  analysis; with the report off, nothing reads them. The TraceLens split,
-  capture-folder, benchmark-timeout, threshold and repository variables are
-  not read at all (see
+  `HYPERLOOM_STRICT_GATEWAY_MARKERS`,
+  `HYPERLOOM_COLLECTIVE_ALLOW_INFERRED_SHAPES` and
+  `HYPERLOOM_CODEX_SANDBOX_MODE` from `.env` and your launchers. The TraceLens
+  split, capture-folder, benchmark-timeout, threshold and repository variables
+  are not read either (see
   [Recommended: drop variables Hyperloom no longer reads](#recommended-drop-variables-hyperloom-no-longer-reads)).
 * **Environment variables no longer read.** Drop these from `.env` and your
   launchers: `HYPERLOOM_MN_PD_GATE_POLICY`, `HYPERLOOM_ENABLE_PATCH`,
@@ -1235,7 +1244,6 @@ the default.
 | `AITER_LOG_TUNED_CONFIG` (Forge GEMM-tune demand parse) | off | any value but blank and `0` meant on | any off value means off; an unrecognised one too |
 | `HYPERLOOM_VLLM_IMAGE_SOURCE` | off | only `1` turned it on | any on value turns it on; an unrecognised value is refused |
 | `HYPERLOOM_QUANT_STRICT_VALIDATION` | on | `off` and any unrecognised value meant on | `off` turns it off; an unrecognised value is refused |
-| `HYPERLOOM_TRACELENS_REPORT` and `HYPERLOOM_COLLECTIVE_ALLOW_INFERRED_SHAPES` | off | an unrecognised value meant off | an unrecognised value is refused |
 | `INFERENCE_OPTIMIZER_REQUIRE_KERNEL_ACCURACY` and `HYPERLOOM_GPU_POWER_SAMPLING` | on | an unrecognised value meant on | an unrecognised value is refused |
 
 A refused value raises an `EnvValueError` naming the variable (`FORGE_FUSION_SERVING_CHECK='y' is not a boolean;
@@ -1315,8 +1323,8 @@ a blank number means the default. Check the launchers and environment files that
 * A `CLAUDE_CODE_USE_BEDROCK`-only host passes the credential preflight (it exited 2). `install.sh` and
   `install_baremetal.sh` apply the CLI's credential rules, so a key for the provider's own endpoint, or Bedrock, needs no
   `*_BASE_URL` there either; `install.sh` checks once it has found Python.
-* Forge and TraceLens run the model a known gateway host serves (`deepseek-v4-pro` on `api.deepseek.com`) when
-  `CLAUDE_MODEL` / `CODEX_MODEL` is unset. `ANTHROPIC_MODEL` no longer names TraceLens's model: set `CLAUDE_MODEL`.
+* Forge runs the model a known gateway host serves (`deepseek-v4-pro` on `api.deepseek.com`) when
+  `CLAUDE_MODEL` / `CODEX_MODEL` is unset.
 * `install.sh` writes `GEAK_CLAUDE_MODEL` to `.env` and `kernel-agent.env.sh` only when you set it; preflight derives it
   per run. Delete a `GEAK_CLAUDE_MODEL=claude-opus-5-5` line an earlier install wrote (on a DeepSeek host it pins a model
   the gateway does not serve).
@@ -1359,8 +1367,7 @@ that slice, in every reader:
 * Preflight no longer rewrites `HIP_VISIBLE_DEVICES` to `0..N-1`. A HIP mask naming physical cards beside a ROCr mask
   (`ROCR=3` + `HIP=3`) leaves no GPU and the launch refuses: set HIP to positions inside the ROCr mask, or unset it.
 * A mask naming a card twice (`1,1`) is no card. A blank mask (`ROCR_VISIBLE_DEVICES=`) leaves the session no card
-  (`GPU card        : none (...)`, identified by `--gpu-type`; 1.2.1 read every card), and the TraceLens arch
-  microbenchmark finds no candidate GPU.
+  (`GPU card        : none (...)`, identified by `--gpu-type`; 1.2.1 read every card).
 * A child pinned to cards (GPU specialist, multi-branch sandbox, a round's server or script, a partition-sweep
   process) gets only `ROCR_VISIBLE_DEVICES` (its cards) and `HIP_VISIBLE_DEVICES` (`0..N-1`); other masks are dropped.
 * Preflight no longer warns about `$TP` against `rocm-smi`'s count, and `check_gpu_visibility` is gone from the install
@@ -1928,11 +1935,7 @@ fact, and no longer writes the trajectory ledger that only Langfuse read.
   `session`, `phase`, `intent`, `task`, `task.retry`, `llm.call`,
   `llm.request`, `tool`, `prompt.snapshot` and `context.compaction` events).
   A failed orchestration call is still a `status=error` row in
-  `llm_calls.jsonl` and a warning in the coordinator log. The token usage of
-  the TraceLens agent run was recorded only there and is no longer recorded.
-  The TraceLens analysis CLI no longer takes `--trajectory-session-dir`,
-  `--trajectory-phase`, `--trajectory-tick`, `--trajectory-task-id` or
-  `--trajectory-parent-span-id`; passing one now fails with an argparse error.
+  `llm_calls.jsonl` and a warning in the coordinator log.
 * In Python, `hyperloom.inference_optimizer.trace.trajectory_trace`,
   `tool_events`, `context_events` and `request_events`,
   `hyperloom.orchestrator.roles.claude_requests`,
