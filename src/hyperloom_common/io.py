@@ -132,7 +132,7 @@ class JsonFormat:
 
 @dataclass(frozen=True)
 class JsonLineFormat:
-    """How :func:`append_jsonl` serializes one row onto its line."""
+    """How :func:`append_shared_jsonl` serializes one row onto its line."""
 
     ensure_ascii: bool = True
     sort_keys: bool = False
@@ -219,24 +219,8 @@ def atomic_write_json(
     atomic_write_text(path, text, options=options)
 
 
-def append_jsonl(
-    path: Path,
-    row: Any,
-    *,
-    make_parents: bool = False,
-    fsync: bool = False,
-    fmt: JsonLineFormat = JsonLineFormat(),
-) -> None:
-    """Append one JSON object as a line to a JSONL file."""
-    path = Path(path)
-    if make_parents:
-        path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding=_UTF8) as fh:
-        _write_line(fh, row, fsync, fmt)
-
-
 def append_shared_jsonl(path: Path, row: Any, *, fsync: bool = False, fmt: JsonLineFormat = JsonLineFormat()) -> None:
-    """:func:`append_jsonl` to a file the accounts of one group append to in turn: below shared storage a new file is
+    """Append one JSON object as a line to a file the accounts of one group append to in turn: below shared storage a new file is
     ``664`` and the parents it creates ``2775``, whatever the umask, elsewhere as a plain append leaves them; the file is
     reached as :func:`~hyperloom_common.shared_storage.open_shared_append` reaches it, never through a link a member of
     the group could have put on the way."""
@@ -250,22 +234,6 @@ def _write_line(fh: Any, row: Any, fsync: bool, fmt: JsonLineFormat) -> None:
         _fsync_handle(fh)
 
 
-def safe_mtime(path: Path) -> float:
-    """Return ``path``'s modification time, or ``0.0`` when ``stat()`` fails."""
-    try:
-        return path.stat().st_mtime
-    except OSError:
-        return 0.0
-
-
-def safe_size(path: Path) -> int:
-    """Return ``path``'s size in bytes, or ``0`` when ``stat()`` fails."""
-    try:
-        return path.stat().st_size
-    except OSError:
-        return 0
-
-
 __all__ = [
     "DURABLE",
     "SHARED",
@@ -275,12 +243,9 @@ __all__ = [
     "atomic_write_bytes",
     "atomic_write_text",
     "atomic_write_json",
-    "append_jsonl",
     "append_shared_jsonl",
     "fsync_directory",
     "fsync_tree",
     "fsync_tree_directories",
     "group_read_mode",
-    "safe_mtime",
-    "safe_size",
 ]

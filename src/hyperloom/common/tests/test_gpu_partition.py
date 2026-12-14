@@ -134,36 +134,3 @@ class TestPartitionDevicePredicate:
         is_partition = gp.partition_device_predicate(32)
         assert is_partition(32) is True
         assert is_partition(256) is False
-
-
-class TestPublishedShape:
-    def test_reads_back_what_a_launch_published(self):
-        env = {
-            gp.PARTITION_MODE_ENV: "CPX",
-            gp.PARTITION_COUNT_ENV: "8",
-            gp.PARTITION_CU_ENV: "32",
-            gp.PARTITION_STREAMS_ENV: "2",
-        }
-        assert gp.published_shape(env) == {
-            "mode": "CPX",
-            "partitions": 8,
-            "cu_per_partition": 32,
-            "streams_per_partition": 2,
-        }
-
-    def test_no_published_mode_is_none(self):
-        """Distinct from an unpartitioned card, which is a known SPX."""
-        assert gp.published_shape({}) is None
-
-    def test_unparseable_numbers_are_omitted_not_zeroed(self):
-        env = {gp.PARTITION_MODE_ENV: "DPX", gp.PARTITION_COUNT_ENV: "lots"}
-        assert gp.published_shape(env) == {"mode": "DPX"}
-
-    def test_it_reads_no_device(self, monkeypatch):
-        """This runs on the crash path, where spawning a probe is unacceptable."""
-
-        def explode(*args, **kwargs):
-            raise AssertionError("published_shape must not run amd-smi")
-
-        monkeypatch.setattr(gp, "_amd_smi_json", explode)
-        assert gp.published_shape({gp.PARTITION_MODE_ENV: "SPX"}) == {"mode": "SPX"}

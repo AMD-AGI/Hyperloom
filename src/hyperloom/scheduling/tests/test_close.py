@@ -23,7 +23,7 @@ from typing import Any
 
 import pytest
 
-from hyperloom_common.io import append_jsonl, atomic_write_json
+from hyperloom_common.io import append_shared_jsonl, atomic_write_json
 from hyperloom.common.owner_scope import local_owner_scope
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.contracts.recipe import LaunchConfig, Recipe
@@ -724,7 +724,7 @@ def _written(layout: SessionLayout, stop_reason: SessionStopReason, final: Final
 def _recorded(layout: SessionLayout, record: ProcessRecord) -> SessionLayout:
     """``MB-pids.jsonl`` as a session leaves it, holding ``record`` alone."""
 
-    append_jsonl(layout.pids, asdict(record))
+    append_shared_jsonl(layout.pids, asdict(record))
     return layout
 
 

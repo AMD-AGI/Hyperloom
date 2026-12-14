@@ -52,15 +52,13 @@ def test_common_atomic_writes_and_cleanup(tmp_path: Path, monkeypatch: pytest.Mo
     assert not list(tmp_path.glob(".will_fail.txt.*.tmp"))
 
 
-def test_common_io_bytes_and_safe_mtime_edges(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_common_io_bytes_edges(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     from hyperloom_common import io
 
     path = tmp_path / "nested" / "payload.bin"
     io.atomic_write_bytes(path, b"abc", options=io.WriteOptions(make_parents=True, fsync=True))
     assert path.read_bytes() == b"abc"
     assert path.stat().st_mode & 0o777 == 0o600
-
-    assert io.safe_mtime(tmp_path / "missing") == 0.0
 
     def _boom_replace(*_args, **_kwargs):
         raise OSError("replace failed")

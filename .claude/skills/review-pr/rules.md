@@ -936,7 +936,7 @@ precedence list, parser or client constructor that the owner already exports: LL
 client, API key, base URL or header resolution anywhere but `src/hyperloom_common/llm/llm_config.py`;
 backend registration outside `agent_backends/registry.py`; tier, path or schema constants beside
 the code that reads them; a private re-implementation of a `hyperloom_common` or `hyperloom.common` helper --
-`hyperloom_common/io.py` (`atomic_write_*`, `safe_mtime`, `append_jsonl`), `hyperloom_common/jsonio.py`
+`hyperloom_common/io.py` (`atomic_write_*`, `append_shared_jsonl`), `hyperloom_common/jsonio.py`
 (`read_json`, `read_jsonl`), `hyperloom_common/timeutil.py` (`now_iso`), `hyperloom_common/proctree.py`
 (`group_members`, `kill_tree`). The shape is an `os.environ` read, a hardcoded tuple of names, or a
 second `def` whose body matches an exported one.

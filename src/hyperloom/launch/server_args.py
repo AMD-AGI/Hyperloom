@@ -296,20 +296,6 @@ _VLLM_SINGLE_VALUE_FLAGS = frozenset(
 )
 
 
-def server_arg_value(args: str | None, flag: str) -> str:
-    """Value of the last ``flag`` occurrence (space or ``=`` form), else ``""``.
-
-    Whitespace-split, so a quoted or malformed token elsewhere in ``args`` does not void the lookup the way it voids
-    :func:`~inference_suite.argv.tokenize_server_args_preserving_json`.
-    """
-    toks = str(args or "").replace("=", " ").split()
-    value = ""
-    for i, tok in enumerate(toks):
-        if tok == flag and i + 1 < len(toks):
-            value = toks[i + 1]
-    return value
-
-
 def dedup_vllm_server_args(
     server_args: str | None,
     framework: str | None,

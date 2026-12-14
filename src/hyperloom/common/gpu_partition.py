@@ -6,11 +6,9 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
-from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Sequence
+from typing import Sequence
 
 
 #: Compute-partition mode -> partitions per card. Both gfx942 and gfx950 boards
@@ -133,31 +131,6 @@ def layout_for(mode: str, *, cu_per_partition: int, gib_per_partition: float | N
     )
 
 
-def published_shape(env: Mapping[str, str] | None = None) -> dict[str, Any] | None:
-    """Read the partition shape a launch published, without touching the device."""
-    source = os.environ if env is None else env
-    mode = str(source.get(PARTITION_MODE_ENV, "") or "").strip().upper()
-    if not mode:
-        return None
-
-    def _int(key: str) -> int | None:
-        try:
-            return int(str(source.get(key, "")).strip())
-        except (TypeError, ValueError):
-            return None
-
-    shape: dict[str, Any] = {"mode": mode}
-    for key, name in (
-        (PARTITION_COUNT_ENV, "partitions"),
-        (PARTITION_CU_ENV, "cu_per_partition"),
-        (PARTITION_STREAMS_ENV, "streams_per_partition"),
-    ):
-        value = _int(key)
-        if value is not None:
-            shape[name] = value
-    return shape
-
-
 def partition_device_predicate(cu_per_partition: int):
     """Return the partition CU predicate; No caller in this repository uses it directly."""
 
@@ -194,6 +167,5 @@ __all__ = [
     "layout_for",
     "parse_mode",
     "partition_device_predicate",
-    "published_shape",
     "read_partition_modes",
 ]

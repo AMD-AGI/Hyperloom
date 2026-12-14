@@ -16,7 +16,7 @@ from hyperloom_common.io import (
     JsonFormat,
     JsonLineFormat,
     WriteOptions,
-    append_jsonl,
+    append_shared_jsonl,
     atomic_write_bytes,
     atomic_write_json,
     atomic_write_text,
@@ -186,25 +186,20 @@ def test_group_read_mode_follows_the_directory(directory_mode, expected):
     assert group_read_mode(stat.S_IFDIR | directory_mode) == expected
 
 
-class TestAppendJsonl:
+class TestAppendSharedJsonl:
     def test_appends_lines(self, tmp_path):
         p = tmp_path / "log.jsonl"
-        append_jsonl(p, {"i": 1})
-        append_jsonl(p, {"i": 2})
+        append_shared_jsonl(p, {"i": 1})
+        append_shared_jsonl(p, {"i": 2})
         lines = p.read_text().splitlines()
         assert lines == ['{"i": 1}', '{"i": 2}']
 
-    def test_make_parents(self, tmp_path):
-        p = tmp_path / "deep" / "log.jsonl"
-        append_jsonl(p, {"x": 1}, make_parents=True)
-        assert p.exists()
-
     def test_fsync(self, tmp_path):
         p = tmp_path / "log.jsonl"
-        append_jsonl(p, [1, 2], fsync=True)
+        append_shared_jsonl(p, [1, 2], fsync=True)
         assert p.read_text() == "[1, 2]\n"
 
     def test_line_format(self, tmp_path):
         p = tmp_path / "log.jsonl"
-        append_jsonl(p, {"b": 1, "a": "café"}, fmt=JsonLineFormat(ensure_ascii=False, sort_keys=True))
+        append_shared_jsonl(p, {"b": 1, "a": "café"}, fmt=JsonLineFormat(ensure_ascii=False, sort_keys=True))
         assert p.read_text(encoding="utf-8") == '{"a": "café", "b": 1}\n'
