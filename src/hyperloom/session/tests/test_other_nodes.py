@@ -19,6 +19,7 @@ from hyperloom.contracts.blackboard.vocab import LeaseKind
 from hyperloom.contracts.toolbox import LeaseCharge
 from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.session import other_nodes
+from hyperloom.session.local_peers import BranchSandboxes, other_node_sandboxes
 from hyperloom.session.nodes import NODES_ENV
 from hyperloom.sandbox.launch_line import LaunchLineSandbox, NodeUnreached
 from hyperloom.sandbox.socket import SandboxGone
@@ -27,6 +28,8 @@ from hyperloom.session.other_nodes import (
     NODES_RECORD,
     LegSession,
     NodePlaces,
+    bench_reads,
+    branch_needs,
     join_other_nodes,
     sweep_then_prove,
 )
@@ -44,7 +47,7 @@ from hyperloom.toolbox.tests.test_branch_leases import Make
 local = test_branch_leases.local
 DIGEST = "sha256:" + "a" * 64
 DECLARED = DeclaredHardware(DeclaredPowerSettings(power_cap_w=600.0))
-WORKLOAD = SimpleNamespace(framework="vllm", tp=1, declared=DECLARED)
+WORKLOAD = SimpleNamespace(framework="vllm", tp=1, declared=DECLARED, model="org/model")
 
 
 def _environ(tmp_path: Path, *nodes: dict) -> dict[str, str]:
@@ -245,3 +248,111 @@ def test_a_node_that_is_not_reached_for_its_sweep_fails_its_proof_with_why(tmp_p
     found = sweep_then_prove(LaunchLineSandbox("node-b", NO_NODE), request, DIGEST)
 
     assert len(found) == 1 and found[0].startswith("it was not reached: node-b was not reached")
+
+
+async def test_each_node_is_asked_for_what_a_branch_reads_and_holds_there_a_credential_by_its_name_alone(
+    local: Make, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A branch's commands are given the session's credentials by name, and read the model and the bench's tools on
+    the node: a node that lacks one is found at the leg's start, not by a branch that is then withdrawn for good."""
+    box = await local(cards=2)
+    proofs = _Proofs()
+    model, tools = tmp_path / "model", tmp_path / "tools"
+    model.mkdir()
+    tools.mkdir()
+    bench = (("the staged tools the gate's client runs from", str(tools)), ("its prompts", str(tmp_path / "absent")))
+    directory = tmp_path / "session-0"
+    workload = SimpleNamespace(**{**vars(WORKLOAD), "model": str(model)})
+    session = LegSession(directory, directory / "toolbox", workload, DIGEST, lambda: bench)
+    gateway = {"ANTHROPIC_API_KEY": "a-value", "ANTHROPIC_BASE_URL": "https://gateway", "OPENAI_API_KEY": ""}
+    gateway["OPENAI_BASE_URL"] = "https://team:a-password@other-gateway"
+    gateway["HF_TOKEN"] = "a-lent-value"
+
+    join_other_nodes(session, box, environ={**_environ(tmp_path, _node("node-b", 4)), **gateway}, prove=proofs)
+
+    request = proofs.asked["node-b"][1]
+    assert request.reads == (("the model", str(model)), bench[0]), "what is not there at home is asked of no node"
+    held = ("ANTHROPIC_API_KEY", "HF_TOKEN", "OPENAI_BASE_URL")
+    assert request.credentials == held, "also a URL with a password, and what a measured server is lent"
+    assert not any(value in request.to_json() for value in ("a-value", "a-password", "a-lent-value"))
+    record = (directory / "toolbox" / NODES_DIR / NODES_RECORD).read_text()
+    assert json.loads(record)["asked"] == {
+        "reads": [list(read) for read in request.reads],
+        "credentials": list(held),
+    }
+    assert json.loads(record)["not_asked"] == [list(bench[1])], "and the record says which, and that it was not asked"
+    assert not any(value in record for value in ("a-value", "a-password", "a-lent-value"))
+
+
+def test_a_model_that_is_no_path_here_is_asked_of_no_node_and_a_leg_without_nodes_reads_no_bench(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def never() -> tuple:
+        raise AssertionError("a leg that is given no other node does not read the gate's client for them")
+
+    directory = tmp_path / "session-0"
+    named = LegSession(directory, directory / "toolbox", WORKLOAD, DIGEST)
+    absent = replace(named, workload=SimpleNamespace(model=str(tmp_path / "no-such-model")))
+
+    assert branch_needs(named, {}) == other_nodes.BranchNeeds()
+    assert branch_needs(absent, {}) == other_nodes.BranchNeeds(absent=(("the model", absent.workload.model),))
+    assert join_other_nodes(replace(named, reads=never), object(), environ={}) is None
+
+
+def test_what_the_bench_reads_is_what_the_gate_s_client_says_and_nothing_for_one_that_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said = (("the staged tools the gate's client runs from", "/cache/infx"),)
+    asked = []
+
+    def read(canonical: Path, toolbox_dir: Path, timeout_sec: float) -> SimpleNamespace:
+        asked.append((canonical, toolbox_dir, timeout_sec))
+        return SimpleNamespace(reads=lambda: said)
+
+    def refused(*_: object) -> SimpleNamespace:
+        raise other_nodes.SuiteRoundRefused("config_invalid", "the session froze no base launch to run on")
+
+    monkeypatch.setattr(other_nodes, "read_gate_client", read)
+    assert bench_reads(tmp_path / "canonical.yaml", tmp_path, 7200.0) == said
+    assert asked == [(tmp_path / "canonical.yaml", tmp_path, 7200.0)]
+    monkeypatch.setattr(other_nodes, "read_gate_client", refused)
+    assert bench_reads(tmp_path / "canonical.yaml", tmp_path, 7200.0) == ()
+
+
+async def test_a_session_asks_its_nodes_for_what_its_gate_s_client_reads_only_when_it_has_agents(
+    local: Make, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The session's own wiring of its leg: the proof it uses unless told, the reads of the client its agents are
+    given, the agents' sandboxes over the home's, and what the scheduler is handed."""
+    proofs = _Proofs()
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    said = (("the staged tools the gate's client runs from", str(tools)),)
+    read: list[tuple[str, Path, float]] = []
+
+    def client(canonical: Path, toolbox_dir: Path, timeout_sec: float) -> SimpleNamespace:
+        read.append((canonical.name, toolbox_dir, timeout_sec))
+        return SimpleNamespace(reads=lambda: said)
+
+    monkeypatch.setattr(other_nodes, "read_gate_client", client)
+    monkeypatch.setattr(other_nodes, "sweep_then_prove", proofs)
+    monkeypatch.setenv(NODES_ENV, _environ(tmp_path, _node("node-b", 4))[NODES_ENV])
+    workload = SimpleNamespace(**vars(WORKLOAD), agentx=False, boot_budget_sec=None)
+    host = SimpleNamespace(image=SimpleNamespace(digest=DIGEST))
+    home = BranchSandboxes(dev=lambda lease: None, dev_cards=1, agents=SimpleNamespace())
+
+    def joined(directory: Path, agents: tuple[str, ...], box: object) -> tuple:
+        toolbox_dir = directory / "toolbox"
+        layout = SimpleNamespace(root=directory, toolbox=toolbox_dir, branch_dir=lambda branch: directory / branch)
+        setup = SimpleNamespace(layout=layout, workload=workload, agents=agents)
+        sandboxes, places = other_node_sandboxes(host, setup, box, home)
+        return sandboxes, places, proofs.asked.pop("node-b")[1]
+
+    sandboxes, places, request = joined(tmp_path / "session-0", ("engine",), await local(cards=2))
+    _, _, alone = joined(tmp_path / "session-1", (), await local(cards=2))
+
+    assert request.reads == said and alone.reads == ()
+    assert read == [("canonical.yaml", tmp_path / "session-0" / "toolbox", read[0][2])] and read[0][2] > 0
+    assert sandboxes.agents.home is home.agents and sandboxes.dev is home.dev
+    assert await places.node_for_agent() == "node-b"
+    assert places.root_of("b03") == tmp_path / "session-0" / "b03" / "session" / "sandbox"

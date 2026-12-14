@@ -12,6 +12,12 @@ answers where the next agent's branch can start.
 
 A node executes scripts the session writes below its directory, so a session with other nodes must be in a directory
 no other account can reach; one that is not is refused before any node is asked.
+
+A branch also reads there what the session reads at home outside that directory: the model, and what the gate's
+client reads, which the branch's agent runs as its bench (:func:`bench_reads`). And its commands are given the
+session's credentials by name alone. So each node is asked for both (:func:`branch_needs`), and the record says what
+was asked, and what was not because it is not there at home either: a node refused later is then told from one that
+was never asked.
 """
 
 from __future__ import annotations
@@ -21,17 +27,20 @@ import logging
 import os
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from hyperloom.common.path_segment import fs_safe_id
-from hyperloom.sandbox.launch_line import LaunchLineSandbox, NodeUnreached
+from hyperloom.rounds.suite.rounds import SuiteRoundRefused
+from hyperloom.sandbox.launch_line import LaunchLineSandbox, NodeUnreached, held_on_node
 from hyperloom.sandbox.node import node_name
 from hyperloom.sandbox.socket import Sandbox, SandboxError, SandboxGone
 from hyperloom.session.nodes import NODES_ENV, GivenNode, given_nodes
 from hyperloom.session.peers import PeersUnavailable
 from hyperloom.session.settings import Workload
-from hyperloom.specialist.remote_sandbox import end_marked, end_under
+from hyperloom.specialist.gate_client import read_gate_client
+from hyperloom.specialist.remote_sandbox import end_marked, end_under, forwarded_env
+from hyperloom_common.credential_names import LENT_CREDENTIAL_ENV_NAMES
 from hyperloom.toolbox.local_hosted import LocalHostedToolbox
 from hyperloom.toolbox.node_cards import NodeCards
 from hyperloom.toolbox.node_check import NodeRequest, private_to, prove_node
@@ -41,9 +50,13 @@ __all__ = [
     "END_GRACE_SECONDS",
     "NODES_DIR",
     "NODES_RECORD",
+    "BranchNeeds",
     "LegSession",
     "NodePlaces",
     "OtherNodes",
+    "Reads",
+    "bench_reads",
+    "branch_needs",
     "join_other_nodes",
 ]
 
@@ -56,6 +69,8 @@ NODES_RECORD = "nodes.json"
 
 #: How long what a branch has on a node is given to end before it is killed, when the scheduler ends it there.
 END_GRACE_SECONDS = 10.0
+#: Paths a branch reads on its node as the session reads them at home, each after what it is.
+Reads = tuple[tuple[str, str], ...]
 
 #: Asks one node for its facts and holds them to the session's: :func:`sweep_then_prove`.
 Prove = Callable[[Sandbox, NodeRequest, str], list[str]]
@@ -111,12 +126,14 @@ class NodePlaces:
 @dataclass(frozen=True)
 class LegSession:
     """What a leg's other nodes are held to: the session's ``directory``, its toolbox's directory ``toolbox_dir``, the
-    ``workload`` the session declares and the image ``image_digest`` it runs on."""
+    ``workload`` the session declares and the image ``image_digest`` it runs on. ``reads`` gives what an agent's bench
+    reads besides (:func:`bench_reads`); it is asked only for a leg that has other nodes."""
 
     directory: Path
     toolbox_dir: Path
     workload: Workload
     image_digest: str
+    reads: Callable[[], Reads] = tuple
 
 
 def join_other_nodes(
@@ -153,7 +170,8 @@ def join_other_nodes(
             f"a session with other nodes must be in a directory no other account can reach, since the nodes execute"
             f" what it writes there: make {session.directory}, or a directory above it, this account's alone (mode 700)"
         )
-    found = _proofs(session, home, nodes, prove or sweep_then_prove)
+    needs = branch_needs(session, os.environ if environ is None else environ)
+    found = _proofs(session, home, nodes, (prove or sweep_then_prove, needs))
     joined = [node for node in nodes if not found[node.name]]
     if not joined:
         logger.warning("none of the session's other nodes can take a branch: every branch runs on %s", home)
@@ -181,19 +199,63 @@ def sweep_then_prove(sandbox: Sandbox, request: NodeRequest, image_digest: str) 
     return prove_node(sandbox, request, image_digest)
 
 
-def _proofs(session: LegSession, home: str, nodes: Sequence[GivenNode], prove: Prove) -> dict[str, list[str]]:
+@dataclass(frozen=True)
+class BranchNeeds:
+    """What a branch needs of a node beside the session's directory: ``reads``, the paths it reads there as the
+    session reads them at home, each after what it is, and ``credentials``, the names of the credentials its commands
+    are given by name. ``absent`` are the paths the session names that are not there at home, which no node is asked
+    for."""
+
+    reads: Reads = ()
+    credentials: tuple[str, ...] = ()
+    absent: Reads = ()
+
+
+def bench_reads(canonical: Path, toolbox_dir: Path, timeout_sec: float) -> Reads:
+    """What the gate's client of the session reads, which an agent's bench runs on the agent's node: the client says
+    it itself (:meth:`~hyperloom.specialist.gate_client.GateClient.reads`), read as the agents' sessions read it. None
+    for a session whose client cannot be read, which is refused for that where its agents are built."""
+
+    try:
+        return read_gate_client(canonical, toolbox_dir, timeout_sec).reads()
+    except SuiteRoundRefused:
+        return ()
+
+
+def branch_needs(session: LegSession, environ: Mapping[str, str]) -> BranchNeeds:
+    """What a branch of ``session`` needs of another node, read from this machine: the model where it is a path here
+    and what the session's bench reads, each asked only where it is there at home and kept as absent where it is
+    not; and, by name, the credentials ``environ`` gives an agent's commands
+    (:func:`~hyperloom.specialist.remote_sandbox.forwarded_env`) and those it holds that a measured server is lent
+    (:data:`~hyperloom_common.credential_names.LENT_CREDENTIAL_ENV_NAMES`), which an agent's server on a node takes
+    from the node's own environment."""
+
+    model = session.workload.model
+    places = (*((("the model", model),) if Path(model).is_absolute() else ()), *session.reads())
+    here = tuple(read for read in places if Path(read[1]).exists())
+    held = {name for name, value in forwarded_env(environ).items() if value and held_on_node(name, value)}
+    lent = {name for name in LENT_CREDENTIAL_ENV_NAMES if environ.get(name)}
+    return BranchNeeds(here, tuple(sorted(held | lent)), tuple(read for read in places if read not in here))
+
+
+def _proofs(
+    session: LegSession, home: str, nodes: Sequence[GivenNode], asked: tuple[Prove, BranchNeeds]
+) -> dict[str, list[str]]:
     """What keeps each of ``nodes`` from taking a branch of ``session``, by name, empty for one that may: every node
-    is asked at once, and the answers are kept in :data:`NODES_RECORD` and said in the log."""
+    is asked at once, by the proof and for the needs of ``asked``, and the answers are kept in :data:`NODES_RECORD`
+    and said in the log."""
 
     proofs = session.toolbox_dir / NODES_DIR
     proofs.mkdir(parents=True, exist_ok=True)
     workload = session.workload
+    prove, needs = asked
 
     def proved(node: GivenNode) -> list[str]:
         probe = proofs / f"{fs_safe_id(node.name)}.probe"
         request = NodeRequest(
             node.name, node.cards, workload.framework, str(session.directory), str(probe), workload.declared
         )
+        request = replace(request, reads=needs.reads, credentials=needs.credentials)
         return prove(LaunchLineSandbox(node.name, node.launch), request, session.image_digest)
 
     with ThreadPoolExecutor(max_workers=len(nodes), thread_name_prefix="hl-prove-node") as pool:
@@ -201,6 +263,8 @@ def _proofs(session: LegSession, home: str, nodes: Sequence[GivenNode], prove: P
     record = {
         "home": home,
         "nodes": [{"name": node.name, "cards": list(node.cards), "problems": found[node.name]} for node in nodes],
+        "asked": {"reads": [list(read) for read in needs.reads], "credentials": list(needs.credentials)},
+        "not_asked": [list(read) for read in needs.absent],
     }
     (proofs / NODES_RECORD).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     for name, problems in found.items():

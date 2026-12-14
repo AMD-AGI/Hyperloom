@@ -545,12 +545,15 @@ def other_node_sandboxes(
     (:func:`~hyperloom.session.other_nodes.join_other_nodes`, which proves the nodes and raises
     :class:`PeersUnavailable`)."""
 
-    from hyperloom.session.other_nodes import LegSession, NodePlaces, join_other_nodes
+    from hyperloom.session.other_nodes import LegSession, NodePlaces, bench_reads, join_other_nodes
     from hyperloom.specialist.agent_sessions import SANDBOX_DIR, NodeAgentSandboxes
     from hyperloom.specialist.model_sessions import SESSION_DIR
 
     layout = setup.layout
-    others = join_other_nodes(LegSession(layout.root, layout.toolbox, setup.workload, host.image.digest), toolbox)
+    rendered = layout.toolbox / CANONICAL_DIR / RENDERED_CANONICAL
+    reads = partial(bench_reads, rendered, layout.toolbox, attempt_timeout_sec(setup.workload))
+    leg = LegSession(layout.root, layout.toolbox, setup.workload, host.image.digest, reads if setup.agents else tuple)
+    others = join_other_nodes(leg, toolbox)
     if others is None:
         return sandboxes, None
     agents = NodeAgentSandboxes(sandboxes.agents, others.lines, on_gone=others.places.leave_out)
