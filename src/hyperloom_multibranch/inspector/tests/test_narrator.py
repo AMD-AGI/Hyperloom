@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import http.client
 import json
+import subprocess
 import threading
+import time
 
 import pytest
 
@@ -23,9 +25,9 @@ from hyperloom_multibranch.inspector.narrator import (
     Operation,
 )
 from hyperloom_multibranch.inspector.server import NARRATOR_OFF, InspectorServer
-from hyperloom_multibranch.inspector.tests.conftest import FAKE_KEY
+from hyperloom_multibranch.inspector.tests.conftest import FAKE_KEY, copy_of
 from hyperloom_multibranch.inspector.tests.test_server import _stop
-from hyperloom_multibranch.inspector.tests.test_watcher import _live, _replay_at
+from hyperloom_multibranch.inspector.tests.test_watcher import _live, _replay_at, record_scheduler
 from hyperloom_multibranch.specialist.backends import SingleCall
 
 MODEL = "a-model"
@@ -78,6 +80,17 @@ def test_the_digest_at_a_replay_clock_names_nothing_that_happened_after_it(ran_s
     assert len(later) > 5 and [x for x in later if x in text] == []
     assert "In flight" in text or "Ended" in text
     assert all(f"branch {b['branch']} " in text for b in live["graph"]["branches"] if b["opened_at"] <= clock)
+
+
+def test_the_digest_says_a_run_whose_scheduler_exited_without_a_stop_ended_at_no_recorded_time(ran_session, tmp_path):
+    session = copy_of(ran_session, tmp_path)
+    exited = subprocess.Popen(["true"])
+    exited.wait()
+    record_scheduler(session, exited.pid, time.time())
+
+    text = digest.build(_live(session).snapshot())
+
+    assert "The run ended at a time not recorded; its last activity was " in text
 
 
 def test_the_digest_says_when_an_open_branch_s_specialist_last_wrote_its_log():

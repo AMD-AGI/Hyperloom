@@ -109,8 +109,11 @@ def _run(view: Mapping) -> list[str]:
         ]
     if run["scheduler"] is not None:
         lines.append(f"Scheduler: {run['scheduler']['state']}")
-    if run["ended_at"] is not None:
-        lines.append(f"The run ended {ago(run['ended_at'], clock['now'])}")
+    end = run["end"]
+    if end is not None and end["recorded"]:
+        lines.append(f"The run ended {ago(end['at'], clock['now'])}")
+    elif end is not None:
+        lines.append(f"The run ended at a time not recorded; its last activity was {ago(end['at'], clock['now'])}")
     if run["report"] is not None:
         lines.append(f"Report written {ago(run['report']['closed_at'], clock['now'])}")
     return lines
