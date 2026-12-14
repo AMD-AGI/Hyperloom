@@ -85,6 +85,7 @@ A run uses the cards its own process sees. Set a mask in the shell that starts t
 | `HIP_VISIBLE_DEVICES` | `hyperloom/frontdoor/launch.py` | The same. |
 | `CUDA_VISIBLE_DEVICES` | `hyperloom/frontdoor/launch.py` | The same. |
 | `HYPERLOOM_PARTITION_GPU` | `hyperloom/power/checks.py` | The card whose compute-partition state describes the session, when it is not card 0. A run reads that card's mode at its start, records it, and holds it to `--compute-partition-mode`. |
+| `HYPERLOOM_GPU_POWER_SAMPLING` | `hyperloom/power/gpu_power_settings.py` | `0` turns the recorder of a measured round's GPU power off. The round still measures; its record then holds no watts and says why. Unset, a round records the power of the server's cards wherever `amd-smi` is. |
 
 ## An AgentX workload's corpus
 
@@ -166,8 +167,8 @@ from the shell is replaced.
 ## Carried with the readers of the machine's settings
 
 `hyperloom/power/` carries Hyperloom 1.x's two readers of a machine's settings as they are. They name variables
-1.x published for a benchmark script that spread its work over a card's partitions, and the switch of its power
-sampler. 2.0 sets none of them and nothing in it reads them yet.
+1.x published for a benchmark script that spread its work over a card's partitions. 2.0 sets none of them and
+nothing in it reads them.
 
 | Variable | Read in | What it does |
 | --- | --- | --- |
@@ -176,7 +177,6 @@ sampler. 2.0 sets none of them and nothing in it reads them yet.
 | `HYPERLOOM_PARTITION_CU` | `hyperloom/power/gpu_partition.py` | A partition's compute units. Not set by 2.0. |
 | `HYPERLOOM_PARTITION_STREAMS_PER_PARTITION` | `hyperloom/power/gpu_partition.py` | The streams 1.x placed on each partition. 2.0 places none. |
 | `HYPERLOOM_PARTITION_TOTAL_STREAMS` | `hyperloom/power/gpu_partition.py` | The streams in all. 2.0 places none. |
-| `HYPERLOOM_GPU_POWER_SAMPLING` | `hyperloom/power/gpu_power_settings.py` | `0` turned 1.x's power sampler off. No sampler of a campaign's runs in 2.0 yet. |
 
 ## The carried packages
 

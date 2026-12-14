@@ -315,6 +315,38 @@ flags of 1.x declare them, and none sets anything (`machine.py`, on `hyperloom/p
 - **Not carried:** `--apply-gpu-power-settings` (2.0 sets nothing), the power budgets `--max-power-w` and
   `--max-per-gpu-power-w`, and `--max-latency-ms`, which 1.x takes for a scriptable framework only.
 
+### The watts
+
+A measured round records the power of the server's cards over its measured window: the suite's own recorder,
+turned on in the round's config (`telemetry.gpu`), for a campaign's rounds, a reading's and a sweep point's,
+fixed load and AgentX alike (`bench.measure`, on `hyperloom/power/watts.py`).
+
+- **Where it runs.** Wherever `amd-smi` is, as in 1.x; `HYPERLOOM_GPU_POWER_SAMPLING=0` turns it off. It is
+  asked at each measurement, so a session carried to another host follows that host. A start says once when
+  no round can be sampled.
+- **What `bench.json` holds,** each a number of its own:
+
+  | Name | What it is |
+  | --- | --- |
+  | `gpu_power_total_w` | the mean power of the server's cards over the window, summed over the cards |
+  | `gpu_power_avg_w` | the same for one card on average (1.x's name) |
+  | `gpu_power_gpu<N>_w` | card N's own mean power, by its `amd-smi` index; `gpu_power_by_gpu_w` holds them all |
+  | `gpu_energy_j` | the window's energy |
+  | `joules_per_output_token`, `output_tokens_per_joule` | the energy for each token served, and its inverse |
+  | `power_throttle_fraction_max` | the largest share of the window a card spent throttled by its power limit |
+  | `power_valid` | 1 when the figures are measured; 0 when not, and then `power_unmeasured` says why |
+
+- **Never made up.** A round whose power could not be measured is still a measurement: it has `power_valid`
+  0, the reason, and no watts. A round that failed says nothing of power.
+- **In the reports.** The baseline's and the kept launch's readings carry a `power` block
+  (`session_breakdown.json`, under `outcome.baseline` and `outcome.final`); `reports/final.json` has `power`
+  with both and each one's output throughput for each watt (`output_throughput_per_watt`, which is tokens for
+  each joule) and the change between them; `reports/final.md` has a table. A session whose rounds recorded no
+  power has none of it.
+- **The engine reads the same keys as before.** The watts are in the file for the reports; no kept change is
+  held to them yet, and the power budgets stay refused.
+- **Not run through the front door on a GPU yet:** the figures in the tests are stand-ins.
+
 ### The agent's credential and model
 
 - **A campaign needs a credential for its agent** in the environment: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`

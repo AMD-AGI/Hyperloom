@@ -11,7 +11,9 @@ the campaign the engine runs that command for each measurement, against the serv
 
 The command runs ``python -m inference_suite run`` with the server as an external one, so the round starts and
 stops nothing, and then writes ``<dir>/bench.json`` under the names the engine's pack reads: the output throughput
-for each GPU, with the whole server's and the latencies beside it.
+for each GPU, with the whole server's and the latencies beside it. The round records the power of the server's
+cards over its measured window, where this host can be sampled, and ``bench.json`` carries the watts too
+(``hyperloom.power.watts``).
 
 A round needs the suite's tools staged once (``python -m inference_suite stage --tool-cache <dir>``). Without them
 a run is refused before anything is made. ``HYPERLOOM_BENCH=engine`` keeps the engine pack's own bench instead, for
@@ -36,6 +38,7 @@ if __name__ == "__main__":  # run by its path, from any working directory and an
 from hyperloom.frontdoor import Refused, agentx, pathenv
 from hyperloom.frontdoor.flags import Campaign, is_secret
 from hyperloom.frontdoor.launch import GPU_MASKS, Launch, split_words
+from hyperloom.power import watts
 
 ENV_BENCH = "HYPERLOOM_BENCH"
 SUITE, ENGINE = "suite", "engine"
@@ -132,7 +135,7 @@ def round_config(
                 "concurrency": campaign.conc,
                 "probe": {"enabled": False, "min_samples": 128, "length_ratio": 0.75},
             },
-            "telemetry": {"gpu": {"enabled": False, "interval_sec": 1.0}, "kv": {"enabled": False}},
+            "telemetry": {"gpu": {"enabled": True, "interval_sec": 1.0}, "kv": {"enabled": False}},
             "lifecycle": {"mode": "external", "pid_dir": None},
             "deadlines": {
                 "boot_sec": 600,
@@ -178,7 +181,7 @@ def round_config(
             "concurrency": campaign.conc,
             "probe": {"enabled": False, "min_samples": 128, "length_ratio": 0.75},
         },
-        "telemetry": {"gpu": {"enabled": False, "interval_sec": 1.0}, "kv": {"enabled": False}},
+        "telemetry": {"gpu": {"enabled": True, "interval_sec": 1.0}, "kv": {"enabled": False}},
         "lifecycle": {"mode": "external", "pid_dir": None},
         "deadlines": {"boot_sec": 600, "round_sec": ROUND_SECONDS, "eval_sec": 600, "silence_sec": 600},
         "paths": {
@@ -289,11 +292,15 @@ def result(report: Mapping[str, Any] | None, exit_code: int, cards: int) -> dict
 
 def measure(config_path: Path, port: int, out: Path, environ: Mapping[str, str]) -> dict[str, Any]:
     """One measurement: the session's round config with this port and this environment, run into ``out``, and its
-    result written to ``out/bench.json``."""
+    result written to ``out/bench.json``. The round records its cards' power where this host can be sampled
+    (``watts.unavailable``: it is asked here, at each measurement, since a session may be carried to another
+    host), and a measured round's ``bench.json`` holds the watts, or why it has none."""
     config = json.loads(config_path.read_text(encoding="utf-8"))
     config["server"]["port"] = port
     of_agentx = config.get("workload", {}).get("kind") == agentx.AGENTX
     config["server"]["env"] = {"inherit": inherited(environ, hub_token=from_the_hub(config))}
+    unsampled = watts.unavailable()
+    config["telemetry"] = watts.telemetry(config.get("telemetry"), unsampled)
     out.mkdir(parents=True, exist_ok=True)
     this_round = out / "round_config.yaml"
     this_round.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
@@ -304,6 +311,9 @@ def measure(config_path: Path, port: int, out: Path, environ: Mapping[str, str])
         report = None
     measure_ = agentx.result if of_agentx else result
     measured = measure_(report if isinstance(report, dict) else None, exit_code, len(config["server"]["gpus"]))
+    if measured.get("status") == "ok":
+        # A round whose power could not be measured is still a measurement: it says so, and has no watts.
+        measured.update(watts.figures(report if isinstance(report, dict) else None, unsampled))
     (out / BENCH_FILE).write_text(json.dumps(measured, indent=2) + "\n", encoding="utf-8")
     return measured
 

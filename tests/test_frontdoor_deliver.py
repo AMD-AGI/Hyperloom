@@ -40,6 +40,10 @@ def _row(iteration: int, decision: str, metric: float, change: str) -> dict:
 
 @pytest.fixture
 def finished(tmp_path) -> Path:
+    return finished_session(tmp_path)
+
+
+def finished_session(tmp_path) -> Path:
     """A session of a campaign at TP2 that kept two changes of five benched, and ended at its deadline."""
     session_dir = tmp_path / "workspace" / "my-model" / "20270115T000000Z-abcd1234"
     engine = session_dir / "engine"

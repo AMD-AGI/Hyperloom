@@ -65,6 +65,9 @@ Hyperloom 2.0 is in development. This page says what holds today.
   snapshot.
 - **A campaign shares its records only when the environment names where to** (`HYPERLOOM_GLOBAL_KB_URL`).
 - **It serves `vllm` and `sglang`.** Another framework is refused.
+- **A measured round records the power of the server's cards,** wherever `amd-smi` is, and the reports give
+  the watts beside the throughput, with the tokens for each joule (`HYPERLOOM_GPU_POWER_SAMPLING=0` turns it
+  off). The power budgets `--max-power-w` and `--max-per-gpu-power-w` are still refused.
 - **A machine's settings are checked and recorded, and never set.** `--compute-partition-mode`,
   `--gpu-power-cap-w`, `--gpu-perf-level`, `--gpu-sclk-max-mhz`, `--node-power-management`,
   `--node-power-limit-w` and `--allow-shared-npm-node` do what they did in Hyperloom 1.x: the run refuses to

@@ -47,6 +47,7 @@ from hyperloom.frontdoor import (
     session,
     tree,
 )
+from hyperloom.power import watts
 from hyperloom.roofline import ceiling as roofline
 
 
@@ -240,6 +241,9 @@ def _new(
             "the engine's own kernel work runs"
         )
     given = None
+    if staged and watts.unavailable():
+        # Said once, here: every round's bench.json then says the same and carries no watts.
+        _say(f"the rounds' GPU power is not measured: {watts.unavailable()}")
     if staged:
         round_config = bench.round_config(
             campaign, base, session_dir=session_dir, cache=staged[0], manifest_sha256=staged[1], digest=str(digest),

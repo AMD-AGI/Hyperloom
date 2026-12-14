@@ -36,6 +36,7 @@ from hyperloom.frontdoor import launch as launch_module
 from hyperloom.frontdoor.flags import masked
 from hyperloom.frontdoor.session import BASE_LAUNCH as BASE_LAUNCH_FILE
 from hyperloom.frontdoor.session import BENCH_ENV, ENGINE_CONFIG, ENGINE_DIR, MANIFEST
+from hyperloom.power import watts
 from hyperloom.roofline import ceiling as roofline
 
 SCHEMA_VERSION = "hyperloom.session_breakdown.v6.1"
@@ -158,6 +159,8 @@ class Records:
             # 90th percentile only, and then these two are not measured.
             "ttft_mean_ms": _number(bench.get("ttft_mean_ms")),
             "e2el_mean_ms": _number(bench.get("e2el_mean_ms")),
+            # The watts of the server's cards over the measured window, where the round recorded them; else none.
+            "power": watts.of_reading(bench),
             "measured": {
                 "by": bench.get("source") or ("engine" if bench else None),
                 "output_throughput_per_gpu": each,
@@ -851,6 +854,57 @@ def _partition_lines(records: Records) -> list[str]:
     return lines
 
 
+def _per_watt(reading: Mapping[str, Any]) -> float | None:
+    """A reading's output throughput for each watt of the server's cards (tokens a second for each watt, which is
+    tokens for each joule); ``None`` without both figures."""
+    power = reading.get("power") if isinstance(reading.get("power"), Mapping) else {}
+    throughput, total = _number(reading.get("output_throughput")), _number(power.get(watts.TOTAL_W))
+    return round(throughput / total, 4) if throughput and total else None
+
+
+def power_report(document: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The session's watts beside its throughput: the baseline's and the kept launch's, each with its throughput
+    for each watt, and the change of that from one to the other. ``None`` when neither reading has watts: a
+    session whose rounds recorded no power says nothing of it."""
+    outcome = document["outcome"]
+    sides = {}
+    for name, reading in (("baseline", outcome["baseline"]), ("final", outcome["final"])):
+        power = reading.get("power")
+        sides[name] = (
+            {**power, "output_throughput_per_watt": _per_watt(reading)} if isinstance(power, Mapping) else None
+        )
+    if not any(sides.values()):
+        return None
+    before = (sides["baseline"] or {}).get("output_throughput_per_watt")
+    after = (sides["final"] or {}).get("output_throughput_per_watt")
+    return {
+        **sides,
+        "output_throughput_per_watt_gain_pct": round((after / before - 1.0) * 100.0, 3) if before and after else None,
+        "basis": "the mean power of the server's cards over each measured window, summed over the cards",
+    }
+
+
+def _power_lines(document: Mapping[str, Any]) -> list[str]:
+    """The watts for a person: a small table, when a reading has them."""
+    report = power_report(document)
+    if not report:
+        return []
+    lines = ["", "## Power", "", "| | GPU power, W | Output tokens per joule |", "| --- | --- | --- |"]
+    for label, name in (("Baseline", "baseline"), ("The kept launch", "final")):
+        side = report[name] or {}
+        lines.append(
+            f"| {label} | {_figure(side.get(watts.TOTAL_W))} | {_figure(side.get('output_throughput_per_watt'), 3)} |"
+        )
+    gain = report["output_throughput_per_watt_gain_pct"]
+    lines += [
+        "",
+        "The power is the mean of the server's cards over each measured window, summed over the cards; tokens per "
+        "joule is the output throughput for each of those watts."
+        + (f" The kept launch serves {gain:+.1f}% tokens for each joule." if gain is not None else ""),
+    ]
+    return lines
+
+
 def final_json(records: Records, document: Mapping[str, Any]) -> dict[str, Any]:
     """The result in short, under the keys 1.x's ``reports/final.json`` always has."""
     outcome, final = document["outcome"], document["outcome"]["final"]
@@ -890,6 +944,8 @@ def final_json(records: Records, document: Mapping[str, Any]) -> dict[str, Any]:
         **_accuracy_pointer(records.session_dir),
         # What the session's start read of the machine: the partition shape, and the power settings.
         **machine_record(records),
+        # The watts beside the throughput, at both ends; left out when no round recorded any.
+        **({"power": power_report(document)} if power_report(document) else {}),
         # The session against its roofline ceiling; left out with no ceiling, as 1.x leaves it out with no snapshot.
         **({"roofline_comparison": roofline_comparison(records)} if roofline_comparison(records) else {}),
         # The whole stack measured again by the sweep's pair at the campaign's concurrency, when there is one.
@@ -982,6 +1038,7 @@ def final_md(records: Records, document: Mapping[str, Any]) -> str:
             f"Measured again as a pair, the launch the campaign began with and then the one it kept: {again:+.1f}%.",
             "",
         ]
+    lines += _power_lines(document)
     lines += _across(records.session_dir)
     if roofline_comparison(records):
         lines += roofline.comparison_lines(roofline_comparison(records))

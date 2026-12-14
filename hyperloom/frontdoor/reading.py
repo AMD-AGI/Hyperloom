@@ -421,6 +421,8 @@ def round_config(
             "concurrency": conc,
             "probe": {"enabled": False, "min_samples": 128, "length_ratio": 0.75},
         },
+        # Off as written: an accuracy round has no measured window. A measured round's recorder is turned on
+        # where it is run (``bench.measure``).
         "telemetry": {"gpu": {"enabled": False, "interval_sec": 1.0}, "kv": {"enabled": False}},
         "lifecycle": dict(lifecycle) if lifecycle else {"mode": "own", "pid_dir": None},
         "deadlines": {"boot_sec": BOOT_SECONDS, "round_sec": bench.ROUND_SECONDS, "eval_sec": 600, "silence_sec": 600},

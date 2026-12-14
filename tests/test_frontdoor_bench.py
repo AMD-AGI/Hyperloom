@@ -94,7 +94,7 @@ def test_the_round_s_config_is_a_fixed_round_against_an_external_server(suite, t
         "profile": {"enabled": False},
         "eval": {"enabled": False, "num_fewshot": 5, "concurrency": 8,
                  "probe": {"enabled": False, "min_samples": 128, "length_ratio": 0.75}},
-        "telemetry": {"gpu": {"enabled": False, "interval_sec": 1.0}, "kv": {"enabled": False}},
+        "telemetry": {"gpu": {"enabled": True, "interval_sec": 1.0}, "kv": {"enabled": False}},
         "lifecycle": {"mode": "external", "pid_dir": None},
         "deadlines": {"boot_sec": 600, "round_sec": 3600, "eval_sec": 600, "silence_sec": 600},
         "paths": {"run_dir": str(tmp_path / "s" / "suite_runs"), "tool_cache": str(tmp_path / "tools"),
