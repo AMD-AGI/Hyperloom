@@ -14,45 +14,31 @@ import shutil
 import sys
 import tempfile
 from dataclasses import dataclass, replace
-from enum import Enum
 from pathlib import Path
 
 from hyperloom.contracts.recipe import PATCH_ROOT, ComponentPatches, PatchRef
 from hyperloom.measure.compile import CompileError, CompiledEnvironment
 from hyperloom.measure.farm import FarmError, build_farm, built_roots
 from hyperloom.measure.jit.native.laying import NativeLayError, sheet_builds
-from hyperloom.measure.runner.native.session import NativeBuildSession
+from hyperloom.measure.runner.native.session import BuildStatus, NativeBuildSession
 from hyperloom.measure.spec import EnvRoot as SpecEnvRoot
 
-__all__ = ["SessionNativeBuilds", "TreeBuild", "TreeBuildStatus", "lay_executables"]
+__all__ = ["SessionNativeBuilds", "TreeBuild", "lay_executables"]
 
 logger = logging.getLogger(__name__)
 
 _UTF8 = "utf-8"
 
 
-class TreeBuildStatus(Enum):
-    """What a build of a tree came to: built, the candidate's compile error, or the machine's failure."""
-
-    BUILT = "built"
-    COMPILE_ERROR = "compile_error"
-    INFRA = "infra"
-
-
 @dataclass(frozen=True)
 class TreeBuild:
-    """One build of a tree: what it came to, its key (none for a tree no build may take), whether another request built
-    it first, the compile's failure or the machine's reason, and the directory of its executables once it is built."""
+    """One build of a tree: what it came to, its key (none for a tree no build may take), the compile's failure or the
+    machine's reason, and the directory of its executables once it is built."""
 
-    status: TreeBuildStatus
+    status: BuildStatus
     key: str = ""
-    reused: bool = False
     detail: str = ""
     bin: Path | None = None
-
-    def to_record(self) -> dict[str, object]:
-        """The build as a round's record names it."""
-        return {"status": self.status.value, "key": self.key, "reused": self.reused, "detail": self.detail[-2000:]}
 
 
 class SessionNativeBuilds:
@@ -77,7 +63,7 @@ class SessionNativeBuilds:
         return (sources / self.component / self.base_commit / path).read_text(encoding=_UTF8)
 
     def _laid(self, found: TreeBuild, stack: ComponentPatches) -> TreeBuild:
-        if found.status is not TreeBuildStatus.BUILT:
+        if found.status is not BuildStatus.BUILT:
             return found
         environment = (
             self.session.environment(stack) if stack.patches else self.session.base_environment(self.component)
@@ -86,7 +72,7 @@ class SessionNativeBuilds:
             return replace(found, bin=self._lay(found.key, environment))
         except (FarmError, NativeLayError, OSError) as unlaid:
             logger.warning("the %s build %s cannot be laid: %s", self.component, found.key, unlaid)
-            return replace(found, status=TreeBuildStatus.INFRA, detail=f"the build cannot be laid: {unlaid}")
+            return replace(found, status=BuildStatus.INFRA, detail=f"the build cannot be laid: {unlaid}")
 
     def _stack(self, patch: bytes) -> ComponentPatches:
         base = self.session.planner.base_stack(self.component)
@@ -99,8 +85,8 @@ class SessionNativeBuilds:
         try:
             outcome = self.session.build(stack) if stack.patches else self.session.base(self.component)
         except CompileError as refused:
-            return TreeBuild(TreeBuildStatus.COMPILE_ERROR, detail=str(refused))
-        return TreeBuild(TreeBuildStatus(outcome.status.value), outcome.inputs.key, outcome.reused, outcome.detail)
+            return TreeBuild(BuildStatus.COMPILE_ERROR, detail=str(refused))
+        return TreeBuild(outcome.status, outcome.inputs.key, outcome.detail)
 
     def _lay(self, key: str, environment: CompiledEnvironment) -> Path:
         return lay_executables(self.session, self.component, key, environment, self.root / "farms")

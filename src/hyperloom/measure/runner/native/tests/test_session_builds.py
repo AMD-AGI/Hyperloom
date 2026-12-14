@@ -14,7 +14,8 @@ import pytest
 
 from hyperloom.measure.runner.native import recipes as recipes_module
 from hyperloom.measure.runner.native import session_builds
-from hyperloom.measure.runner.native.session_builds import SessionNativeBuilds, TreeBuildStatus
+from hyperloom.measure.runner.native.session import BuildStatus
+from hyperloom.measure.runner.native.session_builds import SessionNativeBuilds
 from hyperloom.measure.tests import _native_llamacpp as stand_in
 from hyperloom.measure.tests._native_llamacpp import SOURCE, git, llama_checkout, stand_in_session
 
@@ -43,7 +44,7 @@ def test_a_sweep_builds_patches_over_the_base_laid_below_its_own_root(
     base = tunes.build_patch(b"")
 
     assert tunes.read_upstream(SOURCE) == base_source
-    assert base.status is changed.status is TreeBuildStatus.BUILT
+    assert base.status is changed.status is BuildStatus.BUILT
     assert base.bin.is_relative_to(tmp_path / "sweep" / "farms")
     assert changed.bin.is_relative_to(tmp_path / "sweep" / "farms")
     assert _server(changed.bin) != _server(base.bin)
@@ -56,7 +57,7 @@ def test_a_patch_that_does_not_compile_is_its_compile_error_and_lays_nothing(tun
         f"diff --git a/{SOURCE} b/{SOURCE}\n--- a/{SOURCE}\n+++ b/{SOURCE}\n@@ -1 +1 @@\n-{base_source}+#error\n".encode()
     )
 
-    assert (failed.status, failed.bin) == (TreeBuildStatus.COMPILE_ERROR, None)
+    assert (failed.status, failed.bin) == (BuildStatus.COMPILE_ERROR, None)
     assert "the compile exited 1" in failed.detail
 
 
@@ -77,6 +78,6 @@ def test_a_build_another_caller_laid_while_this_one_staged_it_is_that_copy_and_t
 
     base = tunes.build_patch(b"")
 
-    assert base.status is TreeBuildStatus.BUILT
+    assert base.status is BuildStatus.BUILT
     assert base.bin == farms / key / "llamacpp" / "bin" and os.access(base.bin / "llama-server", os.X_OK)
     assert [entry.name for entry in farms.iterdir()] == [key]
