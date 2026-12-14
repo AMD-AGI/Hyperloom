@@ -22,6 +22,9 @@ Hyperloom 2.0 is in development. This page says what holds today.
 - **The `HYPERLOOM_LAUNCH` line** a launcher reads, and the exit codes.
 - **`hyperloom check`** before a launch, with one `name=value` line for each thing it looked at.
 - **`hyperloom session breakdown`, `hyperloom session state`, `hyperloom session events` and `hyperloom recover`.**
+- **`hyperloom conc-sweep SESSION`,** with a new meaning: in Hyperloom 1.x it swept a session of several
+  branches, and in 2.0 it sweeps a finished campaign's session over concurrencies, or carries on a sweep
+  that was cut.
 - **The base launch,** resolved from your own launch file, else from the recipe sources for the model, the
   framework and the card.
 - **Every measurement is a round of InferenceSuite,** and an AgentX workload is asked for with the same
@@ -51,8 +54,8 @@ Hyperloom 2.0 is in development. This page says what holds today.
 
 - **One exit code is new:** 75, when a campaign is handed over to the next job of a scheduler
   (`HYPERLOOM_JOB_MINUTES`). The next job resumes it with `--resume-from`.
-- **The concurrency sweep runs when it is asked for,** with `--enable-conc-sweep` or `--conc-sweep-concs`.
-  Hyperloom 1.x swept after every campaign.
+- **The concurrency sweep runs when it is asked for,** with `--enable-conc-sweep` or `--conc-sweep-concs`, or
+  afterwards with `hyperloom conc-sweep SESSION`. Hyperloom 1.x swept after every campaign.
 - **An AgentX campaign's accuracy is scored after the campaign,** not at each change.
 - **`--target-roofline` is one throughput for the whole campaign.** A session works out the roofline's ceiling
   once, at its start, and the target is that share of it. Hyperloom 1.x compared the share at each roofline
@@ -118,7 +121,6 @@ the Hyperloom that has the command: `pip install "hyperloom-inference-optimizer<
 | `hyperloom run` | runs several branches of work at once |
 | `hyperloom final-only` | the last step of such a run |
 | `hyperloom review` | the review between a run's map and its branches |
-| `hyperloom conc-sweep` | sweeps a session of several branches over concurrencies. In 2.0 a campaign's sweep is asked for with a flag of `hyperloom optimize`, and `python -m hyperloom.frontdoor.sweep <session>` sweeps a finished session |
 | `hyperloom quantize` | quantizes a model |
 | `hyperloom hosted` | the hosted entry |
 | `hyperloom-multibranch` | the console script of the runs with several branches |

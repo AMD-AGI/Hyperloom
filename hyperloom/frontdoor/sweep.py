@@ -554,9 +554,18 @@ def _swept(
 def main(argv: Sequence[str] | None = None) -> int:
     import argparse
 
-    parser = argparse.ArgumentParser(prog="hyperloom-sweep", description="Sweep a session's two arms over concurrencies.")
-    parser.add_argument("session_dir", type=Path, help="The session of a campaign that has ended")
-    parser.add_argument("--conc-sweep-concs", default="", help="Concurrencies to sweep beside the campaign's own: C1,C2,...")
+    parser = argparse.ArgumentParser(
+        prog="hyperloom conc-sweep",
+        description="Sweep the launch a finished campaign began with and the one it kept over concurrencies, or "
+        "carry on a sweep that was cut. The summary goes into the session's reports.",
+        epilog="Exit codes: 0 the sweep is settled (succeeded, partial or skipped); 1 it is not (failed or "
+        "cancelled); 2 refused; 3 another sweep or check holds the session; 75 handed over at the job's hand-off time.",
+    )
+    parser.add_argument("session_dir", type=Path, metavar="SESSION", help="The session of a campaign that has ended")
+    parser.add_argument(
+        "--conc-sweep-concs", default="", metavar="C1,C2,...",
+        help="Concurrencies to sweep beside the campaign's own; without it, the ones the base launch's recipe publishes",
+    )  # fmt: skip
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     try:
         concs = [int(word) for word in args.conc_sweep_concs.split(",") if word.strip()]
@@ -566,6 +575,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     got = sweep(args.session_dir, concs=concs)
     for line in got.refused:
         print(line, file=sys.stderr)
+    if got.report is not None:
+        # The reports again, with the sweep in them, as after a campaign's own sweep. What the sweep found stands
+        # whatever their writing does.
+        try:
+            from hyperloom.frontdoor import deliver
+
+            deliver.write(Path(args.session_dir))
+        except Exception as error:  # noqa: BLE001
+            _say(f"the session's reports were not written again ({type(error).__name__}: {error})")
     return got.exit_code
 
 

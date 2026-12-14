@@ -80,12 +80,22 @@ def test_no_command_and_an_unknown_command_print_the_usage_and_exit_2(capsys):
         assert out.out == "" and out.err.startswith("usage: hyperloom <command>")
 
 
-@pytest.mark.parametrize("command", ["run", "final-only", "review", "conc-sweep", "quantize", "hosted"])
+@pytest.mark.parametrize("command", ["run", "final-only", "review", "quantize", "hosted"])
 def test_a_command_2_0_leaves_out_says_so_and_exits_2(command, capsys):
     assert cli.main([command, "--session-dir", "/x"]) == 2
     err = capsys.readouterr().err
     assert err == not_carried.line(f"hyperloom {command}") + "\n"
     assert "yet" not in err
+
+
+def test_conc_sweep_is_a_command_of_2_0_and_takes_a_session(tmp_path, capsys):
+    """In 1.x the command swept a session of several branches. In 2.0 it sweeps a finished campaign's session."""
+    assert "conc-sweep" in cli._usage().split("Commands of Hyperloom 1.x")[0]
+    assert cli.main(["conc-sweep", str(tmp_path / "nothing")]) == 2
+    assert "no Hyperloom 2.0 session" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as shown:
+        cli.main(["conc-sweep", "--help"])
+    assert shown.value.code == 0 and "75 handed over" in capsys.readouterr().out
 
 
 def test_a_command_2_0_will_carry_says_not_yet_and_exits_2(monkeypatch, capsys):

@@ -540,7 +540,13 @@ def test_the_reading_a_sweep_makes_can_be_another_s(session_dir):
 
 
 def test_the_command_takes_a_session_and_concurrencies_and_ends_with_the_sweep_s_code(session_dir, rounds, capsys):
-    assert sweep.main([str(session_dir), "--conc-sweep-concs", "4, 16"]) == 0
+    from hyperloom import cli
+
+    assert cli.main(["conc-sweep", str(session_dir), "--conc-sweep-concs", "4, 16"]) == 0
+    # the session's reports are written again, with the sweep in them
+    final = json.loads((session_dir / "reports" / "final.json").read_text())
+    assert final["conc_sweep_summary"]["status"] == "succeeded" and final["conc_sweep_curve_png"] == "reports/conc_sweep_curve.png"
+    assert "## Across concurrencies" in (session_dir / "reports" / "final.md").read_text()
     assert "[hyperloom] sweep: succeeded: 3 of 3 concurrencies have both arms" in capsys.readouterr().out
     assert sweep.main([str(session_dir), "--conc-sweep-concs", "four"]) == 2
     assert "whole numbers" in capsys.readouterr().err
