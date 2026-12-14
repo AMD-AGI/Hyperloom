@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from hyperloom.agent_runtime.dsh_launch import dsh_home
 from hyperloom.agent_runtime.reap_watch import PROCESS_LOG_NAME
 from hyperloom.contracts.measurement import FailureClass, RoundValue, Validity
 from hyperloom_multibranch.blackboard.local.blackboard import SEGMENTS_DIR
@@ -25,7 +26,6 @@ from hyperloom_multibranch.contracts.llm_prices import TokenCounts
 from hyperloom_multibranch.inspector.session import GradedGain, JsonlTail, RunSession, TestHealth
 from hyperloom_multibranch.inspector.watcher import NO_CLAIMS_IN_REPLAY, Watcher, WatchOptions
 from hyperloom_multibranch.scheduling.layout import SessionLayout
-from hyperloom_multibranch.specialist.agent_session import SPECIALIST_LOST_AFTER_S
 from hyperloom_multibranch.specialist.model_sessions import SESSION_DIR
 
 
@@ -146,26 +146,24 @@ def test_a_test_s_health_says_whose_failure_it_was(withdrawn_at, validity, failu
     assert TestHealth.of(SimpleNamespace(withdrawn_at=withdrawn_at, result=result)) is health
 
 
-def test_an_open_branch_whose_specialist_log_stays_still_past_the_runtime_s_patience_is_silent(tmp_path):
+def test_an_open_branch_says_when_its_specialist_last_wrote_its_process_log_or_dsh_session_log(tmp_path):
     session = _blackboard_only(tmp_path)
-    logs = {}
+    now = float(round(time.time()))
     for branch in ("s1", "s2"):
-        logs[branch] = SessionLayout(session).branch_dir(branch) / SESSION_DIR / PROCESS_LOG_NAME
-        logs[branch].parent.mkdir(parents=True)
-        logs[branch].write_text("turn\n", encoding="utf-8")
-        quiet = time.time() - SPECIALIST_LOST_AFTER_S - 30
-        os.utime(logs[branch], (quiet, quiet))
+        workspace = SessionLayout(session).branch_dir(branch) / SESSION_DIR
+        for path, at in (
+            (workspace / PROCESS_LOG_NAME, now - 900),
+            (dsh_home(workspace) / "sessions/a.jsonl", now - 60),
+        ):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("turn\n", encoding="utf-8")
+            os.utime(path, (at, at))
 
-    def silent(watcher):
-        return {b["branch"]: b["silent"] for b in watcher.snapshot()["graph"]["branches"]}
+    def last_output(watcher):
+        return {b["branch"]: b["last_output_at"] for b in watcher.snapshot()["graph"]["branches"]}
 
-    watcher = _polled(session)
-    assert silent(watcher) == {"integration": False, "s1": True, "s2": False}, "s2 stopped: it is not waited on"
-    assert not any(silent(_polled(session, replay=True)).values())
-    almost = time.time() - SPECIALIST_LOST_AFTER_S + 30
-    os.utime(logs["s1"], (almost, almost))
-    watcher.poll()
-    assert not any(silent(watcher).values())
+    assert last_output(_polled(session)) == {"integration": None, "s1": now - 60, "s2": None}, "s2 stopped"
+    assert not any(last_output(_polled(session, replay=True)).values())
 
 
 def test_each_measured_round_of_a_test_that_succeeded_is_a_point_on_its_branch(tmp_path):

@@ -14,7 +14,7 @@ const branch = (name: string, over: Partial<Branch> = {}): Branch => ({
   crashed_out: false,
   probations: 0,
   head_commit: "c0",
-  silent: false,
+  last_output_at: null,
   ...over,
 });
 const fork = (source: string, target: string): BranchEdge => ({ source, target, kind: "fork", commit: "c", at: 0 });
@@ -22,6 +22,7 @@ const test = (branch: string, over: Partial<Test> = {}) =>
   ({ branch, judged_at: null, measured_at: 1, ...over }) as Test;
 
 const view = {
+  clock: { now: 100 },
   tests: [test("integration", { judged_at: 2 }), test("b01", { judged_at: 2 }), test("b01"), test("b03")],
   judge_calls: [{ call_id: 0, at: 0, failed: false }],
   graph: {
@@ -42,11 +43,11 @@ describe("graph nodes", () => {
     expect(rows).toMatchObject({ "writer:gate": 0, "branch:integration": 1, "branch:b01": 2, "branch:b03": 3 });
   });
   it("shows a branch's stop reason, probations and tests", () => {
-    expect(branchLine(view.graph.branches[2], view.tests.slice(1, 3))).toBe(
+    expect(branchLine(view.graph.branches[2], view.tests.slice(1, 3), 100)).toBe(
       "stopped: no progress · 2 probations · 2 tests",
     );
-    expect(branchLine(branch("b04", { silent: true }), [])).toBe("silent · 0 tests");
-    expect(branchLine(branch("b05", { stopped_at: 1, crashed_out: true }), [])).toBe("crashed out · 0 tests");
+    expect(branchLine(branch("b04", { last_output_at: 20 }), [], 395)).toBe("open · log quiet for 6m15s · 0 tests");
+    expect(branchLine(branch("b05", { stopped_at: 1, crashed_out: true }), [], 100)).toBe("crashed out · 0 tests");
   });
   it("counts what each writer wrote: judgements on the root are the integrator's, the others the gate's", () => {
     expect(writerFacts("gate", view, 3)).toBe("1 judged");

@@ -173,8 +173,8 @@ export interface Branch {
   /** How many stalls it was held through. */
   probations: number;
   head_commit: string;
-  /** Live, its specialist's log has been quiet longer than the runtime gives a session. */
-  silent: boolean;
+  /** Live and while it is open, when its specialist last wrote its process log or its dsh session log. */
+  last_output_at: number | null;
 }
 
 /** `target` forked from `source` at `commit`, or `source`'s `commit` merged into `target`. */

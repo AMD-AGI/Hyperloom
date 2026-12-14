@@ -16,13 +16,12 @@ import asyncio
 import json
 import logging
 import os
-import time
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
-from hyperloom.agent_runtime.reap_watch import PROCESS_LOG_NAME
+from hyperloom.agent_runtime.reap_watch import newest_activity, specialist_activity_paths
 from hyperloom.contracts.measurement import FailureClass, Validity
 from hyperloom_common.jsonio import read_json_strict
 from hyperloom_multibranch.blackboard import LocalBlackboard
@@ -48,7 +47,6 @@ from hyperloom_multibranch.scheduling.decisions import DecisionKind, stopped_at
 from hyperloom_multibranch.scheduling.layout import SessionLayout
 from hyperloom_multibranch.scheduling.manifest import SessionManifest, read_manifest
 from hyperloom_multibranch.scheduling.processes import SchedulerState, SchedulerStatus, newest_scheduler
-from hyperloom_multibranch.specialist.agent_session import SPECIALIST_LOST_AFTER_S
 from hyperloom_multibranch.specialist.model_sessions import SESSION_DIR
 
 log = logging.getLogger(__name__)
@@ -214,8 +212,8 @@ WRITERS = (Role.SCHEDULER, Role.GATE, Role.INTEGRATOR, Role.TOOLBOX)
 @dataclass(frozen=True)
 class BranchEntry:
     """A branch as the page draws it, its lane and its health: whether and why it stopped, whether its specialist gave
-    up after crashing again and again, how many stalls it was held through, and, live, whether its specialist's log has
-    been silent longer than the runtime gives a session before it counts as lost."""
+    up after crashing again and again, how many stalls it was held through, and, live while it is open, when its
+    specialist last wrote its process log or its ``dsh`` session log."""
 
     branch: str
     origin: str
@@ -225,10 +223,10 @@ class BranchEntry:
     crashed_out: bool
     probations: int
     head_commit: str
-    silent: bool
+    last_output_at: float | None
 
     @classmethod
-    def of(cls, node: BranchNode, silent: frozenset[str]) -> BranchEntry:
+    def of(cls, node: BranchNode, last_output: Mapping[str, float]) -> BranchEntry:
         return cls(
             branch=node.branch,
             origin=node.origin.value,
@@ -238,7 +236,7 @@ class BranchEntry:
             crashed_out=node.crashed_out,
             probations=len(node.probations),
             head_commit=node.head_commit,
-            silent=node.branch in silent,
+            last_output_at=last_output.get(node.branch),
         )
 
 
@@ -396,22 +394,22 @@ class BoardView:
     held_card_hours: float
 
     @classmethod
-    def now(cls, snapshot: BlackboardSnapshot, silent: frozenset[str]) -> BoardView:
-        return cls._of(snapshot, tuple(ClaimEntry.of(claim) for claim in snapshot.claims), silent)
+    def now(cls, snapshot: BlackboardSnapshot, last_output: Mapping[str, float]) -> BoardView:
+        return cls._of(snapshot, tuple(ClaimEntry.of(claim) for claim in snapshot.claims), last_output)
 
     @classmethod
     def past(cls, snapshot: BlackboardSnapshot) -> BoardView:
-        return cls._of(snapshot, None, frozenset())
+        return cls._of(snapshot, None, {})
 
     @classmethod
     def _of(
-        cls, snapshot: BlackboardSnapshot, claims: tuple[ClaimEntry, ...] | None, silent: frozenset[str]
+        cls, snapshot: BlackboardSnapshot, claims: tuple[ClaimEntry, ...] | None, last_output: Mapping[str, float]
     ) -> BoardView:
         return cls(
             at=snapshot.taken_at,
             tests=tuple(TestEntry.of(record) for record in snapshot.records),
             claims=claims,
-            branches=tuple(BranchEntry.of(node, silent) for node in snapshot.lineage.branches),
+            branches=tuple(BranchEntry.of(node, last_output) for node in snapshot.lineage.branches),
             edges=branch_edges(snapshot.lineage, snapshot.committed),
             baseline=snapshot.baseline,
             commits=snapshot.committed,
@@ -529,23 +527,20 @@ class RunSession:
         return read_json_strict(self.layout.report, require_dict=True)
 
     def board_now(self) -> BoardView:
-        """The blackboard as it stands, claims and silent branches included."""
+        """The blackboard as it stands, claims and the open branches' last output included."""
 
         snapshot = asyncio.run(self._board.snapshot())
-        return BoardView.now(snapshot, self._silent(snapshot.lineage.branches))
+        return BoardView.now(snapshot, self._last_output(snapshot.lineage.branches))
 
-    def _silent(self, branches: Sequence[BranchNode]) -> frozenset[str]:
-        """The open branches whose specialist's log has not grown for longer than a session may stay silent."""
-        now, silent = time.time(), set()
+    def _last_output(self, branches: Sequence[BranchNode]) -> dict[str, float]:
+        """When each open branch's specialist last wrote what the runtime reads as its activity."""
+        found = {}
         for node in branches:
-            log_path = self.layout.branch_dir(node.branch) / SESSION_DIR / PROCESS_LOG_NAME
-            try:
-                quiet = now - log_path.stat().st_mtime
-            except FileNotFoundError:
-                continue
-            if node.stopped_at is None and quiet > SPECIALIST_LOST_AFTER_S:
-                silent.add(node.branch)
-        return frozenset(silent)
+            if node.stopped_at is None:
+                workspace = self.layout.branch_dir(node.branch) / SESSION_DIR
+                if (at := newest_activity(specialist_activity_paths(workspace))) is not None:
+                    found[node.branch] = at
+        return found
 
     def scheduler(self) -> SchedulerStatus | None:
         """The newest scheduler the session recorded, as this environment can answer for it."""
