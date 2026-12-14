@@ -247,6 +247,10 @@ gain within reach; a line of the second is a source or kernel change, with the o
 the profile and the ceiling that puts on a commit. Prefer a line ranked high unless your head's own state says \
 otherwise. A brief without those lists: choose as you would without them. A granted claim's reply says what your \
 direction's family came to. \
+When the brief lists "Settings the patches on this commit read from the environment", each line is a tuning value a \
+patch on that commit reads from a variable, with its default and the value the recipe sets. The default was measured \
+on the commit its patch was written on: on a head that gained since, the nearest value on each side of it is a \
+config candidate. \
 Name the direction as an intent: the target (a bottleneck or an operator), the mechanism, and the layer: \
 config for server arguments, environment variables and other settings, kernel when the change adds or replaces a GPU \
 kernel (a Triton, HIP or CK kernel, a fused kernel) or a kernel's tuned table, and source for any other code change. \
@@ -268,7 +272,11 @@ call worktree_sync, edit the files in your worktree, and call worktree_check wit
 files compile and the package imports with your change); then worktree_patch returns the delta and the parent commit \
 to test. When your change adds a code path, put a one-time log line on the path it adds, and when its result is \
 flat or worse, check the test's server.log shows that line before you call the idea dead: a patch that never ran \
-measured nothing. Submit the delta worktree_patch returns as it is: for a component new on your head it names the \
+measured nothing. When your change picks a tuning value (a threshold, a chunk size, a cap on a batch), read it from \
+an environment variable whose default is the value you picked, as os.environ.get("NAME", "64") reads one: every \
+later head can then test another value as config, and its brief lists the variable. A fact of the hardware or the \
+format stays a constant. Submit the delta worktree_patch returns as it is: \
+for a component new on your head it names the \
 upstream commit already, and you set them only when its reply carries a note saying so; never set upstream_ref or \
 upstream_repo on a component your head already has, which the toolbox refuses as upstream_label_unsupported. A replayable champion in the brief that the integration head does not hold: get its delta with blackboard_replay and test it on your head before other \
 directions. A lead whose gain the brief or blackboard_replay says was measured on another image is \

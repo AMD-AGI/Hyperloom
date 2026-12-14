@@ -106,6 +106,10 @@ CODE_TITLE = (
     "Source and kernel changes (a draw of each family's commit odds x the ceiling of what it acts on / the cost of "
     "a test):"
 )
+PATCH_SETTINGS_TITLE = (
+    "Settings the patches on this commit read from the environment (each runs at its default unless the recipe sets "
+    "it; another value is a config test, the variable in extra_envs):"
+)
 MAP_TITLE = (
     "The agent map, binding: do not work a direction a running agent branch holds, and reopen a set-aside one only if "
     "your intent answers its reason, saying how:"
@@ -414,6 +418,7 @@ def render_brief(brief: StartupBrief) -> str:
         ("Ceilings (largest ops; claim with target_share_pct):", _ceilings(brief.op_shares)),
         ("Tried:", [_tried(item) for item in brief.tried]),
         (UNFINISHED_TITLE, [_unfinished(item) for item in brief.unfinished]),
+        (PATCH_SETTINGS_TITLE, [f"- {text}" for text in brief.patch_settings]),
         (SETTINGS_TITLE, _menu(brief.settings_menu)),
         (CODE_TITLE, _menu(brief.code_menu)),
         ("Lessons:", [f"- {text}" for text in brief.lessons]),
@@ -847,6 +852,7 @@ __all__ = [
     "MAX_LINES",
     "MAX_REPLY_CHARS",
     "PATCH_PAGE_CHARS",
+    "PATCH_SETTINGS_TITLE",
     "RELATED_TITLE",
     "RELATED_WORK",
     "SETTINGS_TITLE",
