@@ -290,6 +290,12 @@ def test_the_upgrade_page_names_every_command_2_0_leaves_out_and_the_way_to_1_x(
     assert not_carried.ONE_X in section, "the line a command answers with names this install; the page gives it too"
 
 
+def test_a_command_the_upgrade_page_says_2_0_adds_is_one_the_front_door_has():
+    section = _section(UPGRADE.read_text(encoding="utf-8"), "## A command 2.0 adds")
+    added = set(re.findall(r"`hyperloom ([a-z][a-z-]*)", section))
+    assert "arbor" in added and added <= set(cli._COMMANDS), sorted(added - set(cli._COMMANDS))
+
+
 def test_the_upgrade_page_names_the_frameworks_2_0_serves():
     text = UPGRADE.read_text(encoding="utf-8")
     assert [name for name in flags.FRAMEWORKS if f"`{name}`" not in text] == []
