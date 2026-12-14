@@ -117,12 +117,20 @@ def argv_of(spec: dict, job: dict) -> list[str]:
 
 def command_of(spec: dict, state: dict, job: dict) -> str:
     """A step's command: its job, by the Python that runs this and from this tree, its output in the step's
-    ``job.log`` and its exit code in ``rc``."""
+    ``job.log`` and its exit code in ``rc``.
+
+    The shell that runs it outlives SIGTERM and SIGINT: a stop is sent to the step's whole process group, and a
+    job that ends in its own way (a sweep reads its point to the end and stops its server) must still have its
+    code written. A shell with a handler runs it only once its command has ended, and the job is the shell's own
+    command, with no shell between them that the signal would end."""
     q = shlex.quote(str(job_dir(spec, job)))
     root = shlex.quote(str(Path(__file__).resolve().parents[2]))
     words = " ".join(shlex.quote(word) for word in (sys.executable, "-m", MODULE, *argv_of(spec, job)))
     run = f"PYTHONPATH={root}${{PYTHONPATH:+:$PYTHONPATH}} {words}"
-    return f"mkdir -p {q} && ( {run} ) > {q}/job.log 2>&1; echo $? > {q}/rc.tmp && mv {q}/rc.tmp {q}/rc"
+    return (
+        f"trap : TERM INT; mkdir -p {q} && {{ {run} ; }} > {q}/job.log 2>&1; "
+        f"echo $? > {q}/rc.tmp && mv {q}/rc.tmp {q}/rc"
+    )
 
 
 def collect(spec: dict, job: dict) -> dict:

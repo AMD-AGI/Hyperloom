@@ -9,7 +9,10 @@ The engine is the front door's stand-in and a round of the suite is stood in for
 from __future__ import annotations
 
 import json
+import os
+import signal
 import subprocess
+import time
 
 import pytest
 
@@ -124,6 +127,47 @@ def test_a_step_s_own_command_runs_its_job_from_this_tree(tmp_path, environ):
     out = flow.workdir / "run" / "s0-lost"
     assert "no Hyperloom 2.0 session" in (out / "job.log").read_text()
     assert json.loads((out / "result.json").read_text())["refused"]
+
+
+def test_a_step_s_launch_line_outlives_a_signal_and_writes_the_code_its_job_ended_with(tmp_path, monkeypatch):
+    """A stop is sent to the step's process group. The job ends in its own way, some time after the signal; the
+    shell that runs it must still be there to write its exit code, or the runner would take the launch for one
+    that failed and start the step again."""
+    (tmp_path / "slowjob.py").write_text(
+        "import signal, sys, time\n"
+        "got = []\n"
+        "signal.signal(signal.SIGTERM, lambda number, frame: got.append(number))\n"
+        "print('started', flush=True)\n"
+        "while not got:\n"
+        "    time.sleep(0.05)\n"
+        "time.sleep(0.5)  # what it still has to do: a point read to its end, a server stopped\n"
+        "print('ended in its own way', flush=True)\n"
+        "sys.exit(7)\n"
+    )
+    monkeypatch.setattr(fixed, "MODULE", "slowjob")
+    listed = [{"id": "slow", "kind": "sweep", "config": {"session_dir": "s"}}]
+    flow = steps.load(_spec(tmp_path, listed), fixed)
+    job = fixed.plan_block(flow.spec, fixed.new_state(flow.spec), 0)[0]
+    out = fixed.job_dir(flow.spec, job)
+    fixed.note_file(flow.spec, job)
+    line = steps.launch_line(flow.spec, "here", fixed.command_of(flow.spec, {}, job))
+    shell = subprocess.Popen(
+        ["bash", "-c", line], stdin=subprocess.DEVNULL, start_new_session=True,
+        env={**os.environ, "PYTHONPATH": str(tmp_path)},
+    )  # fmt: skip
+    try:
+        until = time.time() + 30
+        while "started" not in ((out / "job.log").read_text() if (out / "job.log").is_file() else ""):
+            assert time.time() < until, "the job did not start"
+            time.sleep(0.05)
+        os.killpg(shell.pid, signal.SIGTERM)
+        assert shell.wait(timeout=30) == 0  # the shell ended after its job, not with the signal
+    finally:
+        if shell.poll() is None:
+            os.killpg(shell.pid, signal.SIGKILL)
+    assert (out / "rc").read_text().strip() == "7" and "ended in its own way" in (out / "job.log").read_text()
+    # the step run in the caller's process reads the same line
+    assert fixed.command_of(flow.spec, {}, job).split().count("slowjob") == 1
 
 
 def test_a_step_that_has_started_is_not_changed(tmp_path, session_dir, capsys):
