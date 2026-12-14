@@ -121,6 +121,10 @@ test = [
     "psutil>=5.9",
     # The inference_suite contract tests run the `.importlinter` contracts; same pin as lint.yml.
     "import-linter==2.15",
+    # xdit.sh's quality-gate test drives a stand-in xdit that writes its image with Pillow.
+    "pillow",
+    # The conc_sweep curve test renders a real PNG.
+    "matplotlib",
 ]
 # Coverage job deps: ``pip install -e ".[test,ci]"``.
 ci = [
