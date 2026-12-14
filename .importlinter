@@ -56,6 +56,7 @@ layers =
     hyperloom.roofline | hyperloom.trace_analysis | hyperloom.recipe_kb | hyperloom.experience_kb_service | hyperloom.agent_runtime
     hyperloom.launch
     hyperloom.frameworks | hyperloom.model_facts
+    hyperloom.workflow
     hyperloom.common
 ignore_imports =
     hyperloom.**.tests.** -> **
