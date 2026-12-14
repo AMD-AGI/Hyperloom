@@ -76,6 +76,9 @@ class SessionStopReason(str, Enum):
     #: start left before FINAL and FINAL chose a commit: the run finished, after a restart, and counts as one that ran
     #: its course. Only ``hosted run`` ends a session for it; ``final-only`` keeps the reason the session ended for.
     FINISHED_AFTER_RESTART = "finished_after_restart"
+    #: The time of the leg the session ran in was used up before the session ended: EXPLORE ended for it, or a later
+    #: phase was cut. The session is handed over to its next leg (``run --resume``) and has not run its course.
+    LEG_TIME_EXHAUSTED = "leg_time_exhausted"
 
 
 #: Stop reasons a session ends with when it ran its course, a budget spent as set included.
