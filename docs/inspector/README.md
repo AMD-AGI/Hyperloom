@@ -20,7 +20,7 @@ environment `hyperloom run` checks. The source of its page (Svelte 5, Vite 6) is
 
 ## Build
 
-The server serves the page at `/`, compiled into `src/hyperloom_multibranch/inspector/static/modern/` (gitignored). In
+The server serves the page at `/`, compiled into `src/hyperloom/inspector/static/modern/` (gitignored). In
 a tree or an install without that build, `/` answers with an error that says how to get it, and `hyperloom inspect`
 says so when it starts.
 
@@ -29,7 +29,7 @@ Build the page with Node 18.19 or later:
 ```bash
 cd frontend/inspector
 npm ci
-npm run build    # writes ../../src/hyperloom_multibranch/inspector/static/modern/
+npm run build    # writes ../../src/hyperloom/inspector/static/modern/
 ```
 
 Wheels and sdists run `npm ci && npm run build` themselves, through the build backend in `build_backend/`; the

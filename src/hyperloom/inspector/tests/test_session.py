@@ -16,17 +16,17 @@ import pytest
 from hyperloom.agent_runtime.dsh_launch import dsh_home
 from hyperloom.agent_runtime.reap_watch import PROCESS_LOG_NAME
 from hyperloom.contracts.measurement import FailureClass, RoundValue, Validity
-from hyperloom_multibranch.blackboard.local.blackboard import SEGMENTS_DIR
-from hyperloom_multibranch.blackboard.tests.factories import FakeClock, delta, intent, result
-from hyperloom_multibranch.blackboard.tests.sessions import METRIC, Writers, scripted_session
-from hyperloom_multibranch.contracts.blackboard import Role
-from hyperloom_multibranch.contracts.blackboard.records import LlmUsage
-from hyperloom_multibranch.contracts.blackboard.vocab import UsageSource
-from hyperloom_multibranch.contracts.llm_prices import TokenCounts
-from hyperloom_multibranch.inspector.session import GradedGain, JsonlTail, RunSession, TestHealth
-from hyperloom_multibranch.inspector.watcher import NO_CLAIMS_IN_REPLAY, Watcher, WatchOptions
-from hyperloom_multibranch.scheduling.layout import SessionLayout
-from hyperloom_multibranch.specialist.model_sessions import SESSION_DIR
+from hyperloom.blackboard.local.blackboard import SEGMENTS_DIR
+from hyperloom.blackboard.tests.factories import FakeClock, delta, intent, result
+from hyperloom.blackboard.tests.sessions import METRIC, Writers, scripted_session
+from hyperloom.contracts.blackboard import Role
+from hyperloom.contracts.blackboard.records import LlmUsage
+from hyperloom.contracts.blackboard.vocab import UsageSource
+from hyperloom.contracts.llm_prices import TokenCounts
+from hyperloom.inspector.session import GradedGain, JsonlTail, RunSession, TestHealth
+from hyperloom.inspector.watcher import NO_CLAIMS_IN_REPLAY, Watcher, WatchOptions
+from hyperloom.session.layout import SessionLayout
+from hyperloom.specialist.model_sessions import SESSION_DIR
 
 
 def _blackboard_only(tmp_path: Path) -> Path:

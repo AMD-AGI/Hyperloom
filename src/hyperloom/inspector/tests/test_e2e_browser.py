@@ -19,10 +19,10 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom_multibranch.inspector import server as server_mod
-from hyperloom_multibranch.inspector.tests.conftest import FAKE_KEY, copy_of
-from hyperloom_multibranch.inspector.tests.test_server import CONFIGS, LOG, _start, _stop, _write
-from hyperloom_multibranch.scheduling.layout import SessionLayout
+from hyperloom.inspector import server as server_mod
+from hyperloom.inspector.tests.conftest import FAKE_KEY, copy_of
+from hyperloom.inspector.tests.test_server import CONFIGS, LOG, _start, _stop, _write
+from hyperloom.session.layout import SessionLayout
 
 sync_api = pytest.importorskip("playwright.sync_api")
 expect = sync_api.expect

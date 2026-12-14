@@ -24,12 +24,12 @@ from pathlib import Path
 from hyperloom.agent_runtime.reap_watch import newest_activity, specialist_activity_paths
 from hyperloom.contracts.measurement import FailureClass, Validity
 from hyperloom_common.jsonio import read_json_strict
-from hyperloom_multibranch.blackboard import LocalBlackboard
-from hyperloom_multibranch.blackboard.knowledge.breakdown import agent_resources
-from hyperloom_multibranch.blackboard.local.blackboard import CLAIMS_DIR, SEGMENTS_DIR
-from hyperloom_multibranch.blackboard.local.segments import SEGMENT_SUFFIX
-from hyperloom_multibranch.contracts.blackboard import Role, Writer
-from hyperloom_multibranch.contracts.blackboard.records import (
+from hyperloom.blackboard import LocalBlackboard
+from hyperloom.blackboard.knowledge.breakdown import agent_resources
+from hyperloom.blackboard.local.blackboard import CLAIMS_DIR, SEGMENTS_DIR
+from hyperloom.blackboard.local.segments import SEGMENT_SUFFIX
+from hyperloom.contracts.blackboard import Role, Writer
+from hyperloom.contracts.blackboard.records import (
     BaselineRecord,
     BlackboardSnapshot,
     BranchNode,
@@ -41,13 +41,13 @@ from hyperloom_multibranch.contracts.blackboard.records import (
     TestRecord,
     priced_usd,
 )
-from hyperloom_multibranch.contracts.blackboard.vocab import UsageSource
-from hyperloom_multibranch.contracts.llm_prices import TokenCounts
-from hyperloom_multibranch.scheduling.decisions import DecisionKind, stopped_at
-from hyperloom_multibranch.scheduling.layout import SessionLayout
-from hyperloom_multibranch.scheduling.manifest import SessionManifest, read_manifest
-from hyperloom_multibranch.scheduling.processes import SchedulerState, SchedulerStatus, newest_scheduler
-from hyperloom_multibranch.specialist.model_sessions import SESSION_DIR
+from hyperloom.contracts.blackboard.vocab import UsageSource
+from hyperloom.contracts.llm_prices import TokenCounts
+from hyperloom.scheduling.decisions import DecisionKind, stopped_at
+from hyperloom.session.layout import SessionLayout
+from hyperloom.session.manifest import SessionManifest, read_manifest
+from hyperloom.session.processes import SchedulerState, SchedulerStatus, newest_scheduler
+from hyperloom.specialist.model_sessions import SESSION_DIR
 
 log = logging.getLogger(__name__)
 
@@ -424,7 +424,7 @@ class PhaseBand:
 @dataclass(frozen=True)
 class AgentResources:
     """What the agent runner sampled: a row per specialist run, and the container's last reading (``None`` while there
-    is none), as :func:`~hyperloom_multibranch.blackboard.knowledge.breakdown.agent_resources` reads them."""
+    is none), as :func:`~hyperloom.blackboard.knowledge.breakdown.agent_resources` reads them."""
 
     specialists: tuple[Mapping, ...] = ()
     container: Mapping | None = None

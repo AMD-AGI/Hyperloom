@@ -93,7 +93,7 @@ def _commit(repo: Path, rel: str) -> None:
         ("docs/guide.md", ["code=false", "inspector=false"]),
         ("src/b.py", ["code=true", "inspector=false"]),
         ("frontend/inspector/src/App.svelte", ["code=true", "inspector=true"]),
-        ("src/hyperloom_multibranch/inspector/watcher.py", ["code=true", "inspector=true"]),
+        ("src/hyperloom/inspector/watcher.py", ["code=true", "inspector=true"]),
         (".editorconfig", ["code=true", "inspector=true"]),
         (".github/workflows/lint.yml", ["code=true", "inspector=true"]),
     ],

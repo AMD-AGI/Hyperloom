@@ -17,13 +17,13 @@ import pytest
 from hyperloom.agent_runtime.resources import RESOURCES_RELATIVE_PATH
 from hyperloom.common.owner_scope import local_owner_scope
 from hyperloom_common.amd_smi import AmdSmiError
-from hyperloom_multibranch.inspector import artifacts, host
-from hyperloom_multibranch.inspector import server as server_mod
-from hyperloom_multibranch.inspector import watcher as watcher_mod
-from hyperloom_multibranch.inspector.server import InspectorServer, ServeOptions
-from hyperloom_multibranch.inspector.session import RunSession
-from hyperloom_multibranch.inspector.tests.conftest import FAKE_KEY, copy_of
-from hyperloom_multibranch.inspector.watcher import (
+from hyperloom.inspector import artifacts, host
+from hyperloom.inspector import server as server_mod
+from hyperloom.inspector import watcher as watcher_mod
+from hyperloom.inspector.server import InspectorServer, ServeOptions
+from hyperloom.inspector.session import RunSession
+from hyperloom.inspector.tests.conftest import FAKE_KEY, copy_of
+from hyperloom.inspector.watcher import (
     BOARD_PENDING,
     DECISION,
     METRICS,
@@ -33,8 +33,8 @@ from hyperloom_multibranch.inspector.watcher import (
     Watcher,
     WatchOptions,
 )
-from hyperloom_multibranch.scheduling.layout import SessionLayout
-from hyperloom_multibranch.scheduling.processes import SCHEDULER_BRANCH, ProcessRecord
+from hyperloom.session.layout import SessionLayout
+from hyperloom.session.processes import SCHEDULER_BRANCH, ProcessRecord
 
 SAMPLES = 8
 

@@ -30,7 +30,7 @@ _UNPACKAGED_ASSETS = (
 _BUILD_OUTPUT_GLOBS = frozenset(
     {
         # The Inspector UI (build_backend/hyperloom_build.py); scripts/check_wheel_contents.py checks the wheel has it.
-        ("hyperloom_multibranch.inspector", "static/modern/**/*"),
+        ("hyperloom.inspector", "static/modern/**/*"),
     }
 )
 

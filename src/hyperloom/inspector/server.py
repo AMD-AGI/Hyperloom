@@ -77,7 +77,7 @@ _NO_BUILD = (
 
 def _modern_root() -> Traversable:
     """Where ``npm run build`` in frontend/inspector writes the UI; absent in a tree where it never ran."""
-    return resources.files("hyperloom_multibranch.inspector").joinpath("static", "modern")
+    return resources.files("hyperloom.inspector").joinpath("static", "modern")
 
 
 def _modern_page() -> bytes | None:
