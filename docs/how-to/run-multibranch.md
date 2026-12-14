@@ -813,7 +813,12 @@ hyperloom run ... --autonomous-agent engine --autonomous-agent engine --max-bran
 - **`cards`** are numbered as that node numbers them. A node may be given with some of its cards only.
 - **`launch`** is a list of words that runs a command in the session's container on that node. It is run as it is,
   with `bash -s` added and no shell on this machine reading it, and it must pass its standard input on: a command
-  and its environment reach the node that way.
+  and its environment reach the node that way, a credential's value excepted.
+- **A credential is never sent to a node.** A variable whose name is a credential's, or whose value is a URL with
+  a password in it (a proxy's address), is named to the node and its value stays at home. The node's container
+  must hold it in its own environment, given by whoever starts the container there; a command that names one the
+  node lacks is refused there, with the missing names. `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0` does not
+  withhold a credential on a node: a command there has what the node's container was given.
 - **The home node** is not in the file: its cards are the session's own.
 - **Where an agent's branch is placed:** on another node first, while that node has the lease's cards free (a lease
   is `--tp` cards); then at home, when home's cards can take the lease and still leave one test's cards; else it
@@ -827,8 +832,13 @@ hyperloom run ... --autonomous-agent engine --autonomous-agent engine --max-bran
   earlier leg of the session left running on the node is ended. The proof: the node answers to its name, runs
   commands as the session's account, runs the session's image, sees the session's directory with what the session
   just wrote there, has no process on the cards it was given with, and those cards read as the session declares its
-  own. A node with a problem is left out, with the problem in the log and in `MB-toolbox/nodes/nodes.json`, which
-  names the home node too. With no node that passes, the log says so once and every branch runs at home.
+  own. It also holds each credential the session names, and `HF_TOKEN` when this environment holds it for a
+  measured server; it can read the model where that is a path, and what the gate's client reads (the staged tools,
+  a dataset's prompts, an AgentX round's trace corpus, the packages its command runs with); and its clock is
+  within 30 s of the home's. A node with a problem is left out, with the problem in the log and in
+  `MB-toolbox/nodes/nodes.json`, which names the home node too and says what each node was asked (`asked`: the
+  paths and the credentials' names) and what none was (`not_asked`: paths the session names that are not there at
+  home). With no node that passes, the log says so once and every branch runs at home.
 - **A node that stops answering** takes no further branch in that leg: one that answers no call for ten minutes,
   or on which a branch's processes could not be confirmed ended.
 - **What a node needs and the session does not prove:** its own way out to the LLM gateway and, unless the image
