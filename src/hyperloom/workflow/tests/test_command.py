@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.workflow import command, fixed, kinds
+from hyperloom.workflow import command, fixed, kinds, steps
 
 JOB = "hyperloom.workflow.tests.toy_job"
 POLL = ["--poll", "0.02"]
@@ -63,6 +63,22 @@ def test_the_exit_code_is_that_of_the_first_step_that_failed(tmp_path, capsys):
     # Started again, the flow runs nothing a second time and ends the same way.
     assert command.main(["run", flow, *POLL]) == 3
     assert _calls(tmp_path) == ["s0-a", "s1-b", "s3-d"]
+
+
+def test_a_flow_that_stops_where_a_step_hands_itself_over_exits_75_and_is_carried_on(tmp_path, capsys):
+    """A flow over several jobs: each job runs the same command on the same flow file."""
+    hand = {"id": "long", "kind": "hand", "config": {"times": 1}}
+    flow = _flow(tmp_path, [_say("a"), hand, {**_say("c"), "needs": "long"}], handover="stop")
+    assert command.main(["run", flow, *POLL]) == steps.HANDED_OVER
+    assert _calls(tmp_path) == ["s0-a", "s1-long"]
+    assert command.main(["status", flow]) == 0
+    out = capsys.readouterr().out
+    assert "a: exit 0, a said" in out and "long: not run yet" in out
+    # Started again, as the next job starts it: what ended is not run again, the step that handed itself over goes
+    # on, and the step that needs it follows.
+    assert command.main(["run", flow, *POLL]) == 0
+    assert _calls(tmp_path) == ["s0-a", "s1-long", "s1-long", "s2-c"]
+    assert "long: exit 0, ended in run 2" in capsys.readouterr().out
 
 
 def test_status_and_go_are_the_runner_s_own_with_the_planner_of_fixed_steps(tmp_path, capsys):
