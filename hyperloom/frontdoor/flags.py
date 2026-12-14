@@ -88,7 +88,7 @@ _POWER = "2.0 has no power or partition settings"
 REFUSED: tuple[tuple[str, tuple[tuple[str, int], ...]], ...] = (
     ("a campaign that keeps to settings alone is not in 2.0 yet", (("--no-source-changes", 0),)),
     (
-        "2.0 does not quantize; quantize the model first, then pass it as --model",
+        "a campaign does not quantize; quantize the model first (hyperloom quantize), then pass it as --model",
         (("--quantize", 1), ("--quantize-scheme", 1)),
     ),
     (
