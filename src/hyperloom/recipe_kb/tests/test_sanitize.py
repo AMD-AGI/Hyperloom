@@ -15,8 +15,8 @@ def test_publish_sanitizer_allows_only_safe_replay_envs_and_args() -> None:
         {
             "VLLM_ROCM_USE_AITER": "1",
             "SGLANG_SAFE_TOGGLE": "true",
+            "HIPDNN_TOKEN_MAJOR_GQA_WMMA": "1",
             "OPENAI_API_KEY": "openai-secret",
-            "VLLM_API_TOKEN": "vllm-secret",
             "UNKNOWN_TOGGLE": "1",
             "HIP_VISIBLE_DEVICES": "0,1",
             "VLLM_CONFIG_PATH": "/workspace/session/config.json",
@@ -26,6 +26,7 @@ def test_publish_sanitizer_allows_only_safe_replay_envs_and_args() -> None:
     assert envs == {
         "VLLM_ROCM_USE_AITER": "1",
         "SGLANG_SAFE_TOGGLE": "true",
+        "HIPDNN_TOKEN_MAJOR_GQA_WMMA": "1",
     }
 
     assert (

@@ -44,6 +44,7 @@ class FakeServer:
 
     usage: bool = True
     refused: str = ""
+    prefill_sec: float = 0.0
     bodies: list[dict] = field(default_factory=list)
 
     def handler(self) -> type[BaseHTTPRequestHandler]:
@@ -72,6 +73,7 @@ class FakeServer:
 
     def chunks(self) -> Iterator[dict]:
         yield {"choices": [{"delta": {"role": "assistant", "content": None}}]}
+        time.sleep(self.prefill_sec)
         for index, token in enumerate(_TOKENS):
             yield {"choices": [{"delta": {"reasoning_content" if index >= 2 else "content": token}}]}
         yield {"choices": [{"delta": {}, "finish_reason": "stop"}]}
@@ -131,6 +133,71 @@ def test_the_client_streams_chat_requests_and_saves_the_result_a_fixed_round_rea
     assert (saved["completed"], saved["total_input_tokens"], saved["total_output_tokens"]) == (6, 42, 24)
     assert saved["benchmark_outcome"]["status"] == "passed"
     assert 0 < saved["mean_ttft_ms"] < saved["mean_e2el_ms"] and saved["mean_tpot_ms"] > 0
+
+
+def test_time_to_first_token_ends_at_the_first_generated_text_not_at_an_empty_role_chunk(tmp_path, server, dataset):
+    fake, base_url = server
+    fake.prefill_sec = 0.2
+    result = tmp_path / "result.json"
+
+    assert _run_client(base_url, dataset, result) == 0
+    assert json.loads(result.read_text())["median_ttft_ms"] >= 200
+
+
+class _CharTokenizer:
+    """One token per character of a 64-letter alphabet; a letter outside it encodes as two tokens."""
+
+    vocab_size = 64
+    _ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ."
+
+    def decode(self, ids: list[int]) -> str:
+        return "".join(self._ALPHABET[i] for i in ids)
+
+    def encode(self, text: str, add_special_tokens: bool = True) -> list[int]:
+        return [self._ALPHABET.index(c) for c in text]
+
+
+def test_random_prompts_encode_to_lengths_between_the_ratio_and_the_input_length():
+    prompts = dataset_client.random_prompts(_CharTokenizer(), 512, 0.5, 40, seed=3)
+    lengths = [len(_CharTokenizer().encode(prompt.text)) for prompt in prompts]
+
+    assert len(prompts) == 40 and all(256 <= length <= 512 for length in lengths) and len(set(lengths)) > 1
+    assert [prompt.line for prompt in prompts] == list(range(1, 41))
+
+
+def test_random_prompts_at_ratio_one_are_exactly_the_input_length_and_one_seed_gives_one_set():
+    first = dataset_client.random_prompts(_CharTokenizer(), 128, 1.0, 10, seed=0)
+
+    assert {len(prompt.text) for prompt in first} == {128}
+    assert first == dataset_client.random_prompts(_CharTokenizer(), 128, 1.0, 10, seed=0)
+    assert first != dataset_client.random_prompts(_CharTokenizer(), 128, 1.0, 10, seed=1)
+
+
+def test_a_random_prompt_pass_sends_its_count_with_the_model_s_tokenizer(tmp_path, server, monkeypatch):
+    fake, base_url = server
+    monkeypatch.setattr(dataset_client, "_load_tokenizer", lambda path: _CharTokenizer())
+    result = tmp_path / "result.json"
+    argv = [
+        *("--base-url", base_url, "--served-model-name", "m", "--random-input-len", "32", "--tokenizer", "/m"),
+        *("--num-prompts", "5", "--max-concurrency", "2", "--max-tokens", "8", "--seed", "0"),
+        *("--metric-percentiles", "90,99", "--result", str(result)),
+    ]
+
+    assert dataset_client.main(argv) == 0
+    assert json.loads(result.read_text())["completed"] == 5
+    assert [len(body["messages"][0]["content"]) for body in fake.bodies] == [32] * 5
+
+
+def test_a_random_prompt_pass_without_a_tokenizer_is_a_usage_error(server):
+    _fake, base_url = server
+    argv = [
+        *("--base-url", base_url, "--served-model-name", "m", "--random-input-len", "32"),
+        *("--num-prompts", "1", "--max-concurrency", "1", "--max-tokens", "8", "--seed", "0"),
+        *("--metric-percentiles", "90"),
+    ]
+
+    with pytest.raises(SystemExit, match="needs --tokenizer"):
+        dataset_client.main(argv)
 
 
 def test_a_measured_pass_with_fewer_prompts_than_its_concurrency_says_the_level_is_not_filled(

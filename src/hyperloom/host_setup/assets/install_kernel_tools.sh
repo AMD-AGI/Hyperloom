@@ -249,9 +249,8 @@ ensure_python() {
 }
 
 # Pin `git` and `patch`: applying a kernel or recipe patch to a framework tree
-# runs `git apply`, and `patch` where the tree is not a git checkout
-# (hyperloom_common/patch_apply.py). Stripped upstream runtime images
-# sometimes ship without one or both.
+# runs `git apply`. Stripped upstream runtime images sometimes ship without one
+# or both.
 ensure_patch_tools() {
   log "ensuring git + patch (required to apply kernel and recipe patches)"
   local need_git=0 need_patch=0
@@ -627,7 +626,7 @@ write_env_file() {
       echo "export TL_EXTENSION='TraceLens_internal'"
     fi
     # e2e optimizer ("geak") checkout + runner (GEAK_ROOT / GEAK_E2E_RUNNER),
-    # consumed by src/hyperloom/orchestrator/kernel/geak_runner.py.
+    # consumed by src/hyperloom/common/dep_checkouts.py.
     [ -n "${GEAK_E2E_RUNNER}" ] && echo "export GEAK_E2E_RUNNER='${GEAK_E2E_RUNNER}'"
     [ -n "${GEAK_ROOT}" ] && echo "export GEAK_ROOT='${GEAK_ROOT}'"
     [ -n "${GEAK_CLAUDE_MODEL:-}" ] && echo "export GEAK_CLAUDE_MODEL='${GEAK_CLAUDE_MODEL}'"

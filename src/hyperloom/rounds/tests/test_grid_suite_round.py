@@ -32,16 +32,15 @@ from hyperloom.rounds.suite import held_test
 from hyperloom.rounds.suite.held_test import HeldPass, HeldTest, RoundPurpose
 from hyperloom.rounds.suite import rounds as suite_rounds
 from hyperloom.rounds.failed_step import failed_step_error_class
-from hyperloom.orchestrator.actions.executors.tests.test_baseline_suite_round import _CAPACITY_SERVER_LOG
 from hyperloom.rounds.grid.grid_runner import GridLaunch, GridRecipe, GridStop, GridVariant
 from hyperloom.rounds.grid.grid_runner import run_grid
 from hyperloom.rounds.suite.config import MEASURED_SEED
 from hyperloom.rounds.suite.rounds import RUN_DIR_PREFIX, TOOL_CACHE_ENV
 from hyperloom.rounds.suite.config import WARMUP_SEED
 from hyperloom.rounds.tests.test_suite_config import _MODEL, _base
-from hyperloom.orchestrator.rehearsal import READY, STAGE_FAILED, LaunchAttempt, LaunchScenario, ScriptedRounds
-from hyperloom.orchestrator.rehearsal import VirtualClock, installed_clock
-from hyperloom.orchestrator.rehearsal.scenario import ScenarioError
+from hyperloom.rounds.rehearsal import READY, STAGE_FAILED, LaunchAttempt, LaunchScenario, ScriptedRounds
+from hyperloom.rounds.rehearsal import VirtualClock, installed_clock
+from hyperloom.rounds.rehearsal.scenario import ScenarioError
 from hyperloom.rounds.failure_evidence import ARGV_INVALID, ENGINE_CAPACITY
 from hyperloom.rounds.stop_attribution import ORCHESTRATOR_CANCELLED_CLASS, SESSION_TIME_EXHAUSTED_CLASS
 from inference_suite.contracts import FailedStep, LifecycleMode, RunLayout, WorkloadKind
@@ -51,6 +50,13 @@ from inference_suite.tests.test_compose import _launch
 _HOT = {"output_throughput": 4701.6, "completed_requests": 64}
 _COLD = {"output_throughput": 270.9, "completed_requests": 64}
 _SCRUBBED_ENV = "GRID_SUITE_TEST_UNSET"
+_CAPACITY_SERVER_LOG = (
+    "(EngineCore pid=7) ERROR core.py:1349] EngineCore failed to start.\n"
+    "(EngineCore pid=7) Traceback (most recent call last):\n"
+    + "".join(f"(EngineCore pid=7)     frame {i}\n" for i in range(55))
+    + "(EngineCore pid=7) ValueError: max_num_seqs (256) exceeds available Mamba cache blocks (237).\n"
+    "(APIServer pid=1) RuntimeError: Engine core initialization failed. Failed core proc(s): {}\n"
+)
 
 
 def _point(path: Path) -> Path:

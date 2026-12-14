@@ -10,31 +10,15 @@ that refuses such a candidate before it runs, and the eval-start marker that ope
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import patch
 
 import pytest
-import yaml
 
-from hyperloom.orchestrator.actions.executors.integrate import _integrate_bench as integrate_bench
-from hyperloom.rounds.grid.grid_runner import VariantResult, build_variant_yaml
-from hyperloom.rounds.workload.launch_evidence import RequestedLaunch, build_launch_evidence
-from hyperloom.orchestrator.actions.executors.explore import ExploreExecutor
-from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
 from hyperloom.rounds.spec_decode_context_copy import (
     CONTEXT_COPY_REFUSAL,
     context_copy_method,
     context_copy_refusal,
 )
-from hyperloom.orchestrator.bus.resource_lock import SqliteLeaseBackend
-from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
-from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext, SubAgentRunner
-from hyperloom.orchestrator.state.round_store import RoundStore
-from hyperloom.orchestrator.state.shared_state import EnablementRound, SharedState
-from hyperloom.orchestrator.state.task_registry import Task, TaskRegistry, TaskSpec
-from hyperloom.orchestrator.tests._helpers import integrate_extra
 
 
 # --------------------------------------------------------------------------
@@ -144,17 +128,6 @@ def test_a_copying_draft_switched_through_llama_server_s_environment_is_a_change
     )
 
 
-# --------------------------------------------------------------------------
-# explore
-# --------------------------------------------------------------------------
-@pytest.fixture
-def sub_agent_runner(tmp_path):
-    db = SqliteConnection(tmp_path / "db.db")
-    runner = SubAgentRunner(SqliteLeaseBackend(db), TaskRegistry(db), RoundStore(db))
-    yield runner, TaskRegistry(db)
-    db.close()
-
-
 @pytest.fixture(autouse=True)
 def _isolate(monkeypatch):
     monkeypatch.delenv("HYPERLOOM_AGENTX", raising=False)
@@ -164,27 +137,6 @@ def _isolate(monkeypatch):
         "hyperloom.rounds.serving.server_lifecycle.resolve_lifecycle_params",
         lambda _config_path: {"eligible": False, "framework": "vllm", "port": 30000, "reason": "test"},
     )
-
-
-def _base_yaml(path: Path) -> Path:
-    cfg = {
-        "benchmark": {
-            "framework": "vllm",
-            "model": "/path/models/Qwen-Qwen3-14B-FP8",
-            "precision": "fp8",
-            "run_mode": "local",
-            "envs": {"TP": 1, "CONC": 64, "ISL": 1024, "OSL": 1024},
-            "benchmark_script": "vllm_mi355x.sh",
-            "timeout_seconds": 600,
-            "profiler": {
-                "torch_profiler": {"enabled": False},
-                "system_profiler": {"enabled": False},
-            },
-            "gpu_selection": {"auto": False},
-        },
-    }
-    path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
-    return path
 
 
 def _write_round(slot: Path, tput: float) -> None:
@@ -220,152 +172,7 @@ _ARGS = {
     "drop_draft": "--max-num-seqs 64",
 }
 _ENTRIES = {"drop_draft": {"remove_args": ["--speculative-config"]}}
-_BASE_TPUT = 3909.10
-
-
-async def _explore(sub_agent_runner, tmp_path, names: list[str], *, entry: dict | None = None, **params):
-    """Run one explore over the named variants (args from ``_ARGS``), each measuring +95.7%; return (launched, result)."""
-    sub, tr = sub_agent_runner
-    state = SharedState(framework="vllm")
-    state.baseline_tput = _BASE_TPUT
-    state.benchmark_mode = params.pop("benchmark_mode", "synthetic")
-    sub.shared_state = state
-    launched: list[str] = []
-
-    def _fake_run(cmd, *args, **kwargs):
-        slot = Path(cmd[cmd.index("--output-dir") + 1])
-        name = next(n for n in names if slot.parent.name.endswith(n))
-        launched.append(name)
-        _write_round(slot, 7648.85)
-        return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="ok", stderr="")
-
-    task, _ = await tr.create_or_return_existing(
-        TaskSpec(
-            kind="explore",
-            params={
-                "config_path": str(_base_yaml(tmp_path / "base.yaml")),
-                "output_dir": str(tmp_path / "explore"),
-                "base_tput": _BASE_TPUT,
-                "grid": [
-                    {"name": name, "extra_args": _ARGS[name], **_ENTRIES.get(name, {}), **(entry or {})}
-                    for name in names
-                ],
-                **params,
-            },
-            idempotency_key="ex-spec",
-        ),
-    )
-    sub.register_executor("explore", ExploreExecutor(session_dir=tmp_path))
-    with patch(
-        "hyperloom.rounds.grid.grid_runner.run_with_session_kill",
-        side_effect=_fake_run,
-    ):
-        res = await sub.run_task(task)
-    return launched, res.result
 
 
 def _refused(out: dict) -> dict[str, str]:
     return {sd["name"]: sd["detail"] for sd in out["skipped_dup"] if sd["reason"] == CONTEXT_COPY_REFUSAL}
-
-
-# --------------------------------------------------------------------------
-# integrate_patch
-# --------------------------------------------------------------------------
-_STACK_ARGS = "--max-num-seqs 128 --kv-cache-dtype fp8"
-_NGRAM_GPU = (
-    '--speculative-config {"method":"ngram_gpu","num_speculative_tokens":2,"prompt_lookup_min":1,"prompt_lookup_max":5}'
-)
-_MTP = '--speculative-config {"method":"mtp","num_speculative_tokens":1}'
-
-
-async def _integrate(
-    tmp_path: Path,
-    monkeypatch,
-    extra_server_args: str,
-    *,
-    benchmark_mode: str = "synthetic",
-    stack_args: str = _STACK_ARGS,
-    enablement: bool = False,
-):
-    """Run one integrate_patch round (an enablement round when ``enablement``) of a deliverable that only adds
-    ``extra_server_args`` over a kept stack launching ``stack_args``; return (result, benched)."""
-    session_dir = tmp_path / "session"
-    workspace = session_dir / "runs" / "specialist" / "t-spec"
-    workspace.mkdir(parents=True)
-    (workspace / "specialist_done.json").write_text(json.dumps({"proposal_set": [], "patches_written": []}))
-    config_path = _base_yaml(tmp_path / "base.yaml")
-    benched: list[str] = []
-
-    async def fake_run_grid(*, grid, recipe, output_root, **_kwargs):
-        benched.extend(variant.name for variant in grid)
-        slot = output_root / grid[0].name
-        launched = build_variant_yaml(recipe, grid[0], output_subdir=slot)
-        evidence = build_launch_evidence(RequestedLaunch(launched, "vllm"), actual_server_log=None, slot=slot)
-        return [
-            VariantResult(
-                name=grid[0].name, extra_server_args="", extra_envs={}, status="failed", launch_evidence=evidence
-            )
-        ]
-
-    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
-    monkeypatch.setattr(integrate_bench, "run_grid", fake_run_grid)
-    monkeypatch.setattr(integrate_bench, "prepare_grid_benchmark_config", lambda *_args, **_kwargs: config_path)
-    params = {
-        "specialist_task_id": "t-spec",
-        "config_path": str(config_path),
-        "framework": "vllm",
-        "base_tput": _BASE_TPUT,
-        "base_extra_args": stack_args,
-        "extra_server_args": extra_server_args,
-        **({"enablement": True} if enablement else {}),
-    }
-    task = Task(
-        task_id="t-int",
-        kind="integrate_patch",
-        state="queued",
-        params=params,
-        idempotency_key="t-int",
-        requires_lanes=(),
-    )
-    ctx = RunnerContext(task=task, lease=None, extra=integrate_extra(params))
-    ctx.extra["shared_state"] = SimpleNamespace(
-        phase="ENABLEMENT" if enablement else "FRAMEWORK_AGENT",
-        enablement=EnablementRound(),
-        framework="vllm",
-        benchmark_mode=benchmark_mode,
-        current_best={"tput": _BASE_TPUT, "extra_server_args": stack_args},
-        save=lambda _path: None,
-    )
-    return await IntegratePatchExecutor(session_dir=session_dir)(ctx), benched
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("enablement", [False, True], ids=["perf", "enablement"])
-async def test_integrate_patch_refuses_a_copying_draft_on_the_synthetic_benchmark(tmp_path, monkeypatch, enablement):
-    result, benched = await _integrate(tmp_path, monkeypatch, _NGRAM_GPU, enablement=enablement)
-
-    assert benched == []
-    assert result["status"] == "reverted"
-    assert result["reason"].startswith(f"{CONTEXT_COPY_REFUSAL}: ")
-    assert result["error_class"] == "filtered_before_bench"
-    assert result["benched"] is False
-    assert result.get("enablement") is (True if enablement else None)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("extra_server_args", "benchmark_mode", "stack_args"),
-    [
-        pytest.param(_MTP, "synthetic", _STACK_ARGS, id="model-based-draft"),
-        pytest.param(_NGRAM_GPU, "agentx", _STACK_ARGS, id="agentx"),
-        pytest.param(_NGRAM_GPU, "synthetic", f"{_STACK_ARGS} {_NGRAM_GPU}", id="draft-the-kept-stack-runs"),
-    ],
-)
-async def test_integrate_patch_benches_a_draft_the_rule_does_not_cover(
-    tmp_path, monkeypatch, extra_server_args, benchmark_mode, stack_args
-):
-    _, benched = await _integrate(
-        tmp_path, monkeypatch, extra_server_args, benchmark_mode=benchmark_mode, stack_args=stack_args
-    )
-
-    assert benched

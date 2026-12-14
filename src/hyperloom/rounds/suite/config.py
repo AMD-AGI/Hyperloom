@@ -63,6 +63,7 @@ from hyperloom.common.outside_facts import (
 )
 from hyperloom.frameworks.framework_paths import KERNEL_LIBRARY_PACKAGES
 from hyperloom.frameworks.framework_registry import extra_args_env
+from hyperloom.launch.server_pins import ServerPins
 from hyperloom.rounds.shipped_configs import shipped_config
 from inference_suite.argv import (
     argv_flag_occurrences,
@@ -102,7 +103,7 @@ from inference_suite.contracts import (
     Telemetry,
     WorkloadKind,
 )
-from inference_suite.frameworks import Framework, FrameworkKind, framework_facts
+from inference_suite.frameworks import Framework, FrameworkKind, ModelFileError, framework_facts
 from inference_suite.golden import real_acceptance
 
 from ..gpu.gpu_pin import ROCR_AUTOFILL_ENV
@@ -202,7 +203,8 @@ class RoundSettings:
     ``server_url`` is the server a client-only round measures, which a point's own ``BENCHMARK_BASE_URL`` overrides.
     ``server_cpus`` are the CPUs the round's server is pinned to (empty: the round's own).
     ``boot_budget_sec`` is the boot budget of the test the round belongs to (``Deadlines.boot_budget_sec``), ``None``
-    for none.
+    for none. ``pins`` are the server flags the session holds fixed; the round's launch is refused when its layers
+    change one.
     """
 
     base_path: str
@@ -216,6 +218,7 @@ class RoundSettings:
     server_url: str | None = None
     server_cpus: tuple[int, ...] = ()
     boot_budget_sec: float | None = None
+    pins: ServerPins = ServerPins()
 
 
 @dataclass(frozen=True)
@@ -377,10 +380,14 @@ def _server(
 ) -> ServerConfig:
     if not point.model:
         raise ConfigError("the point names no model")
+    try:
+        served_model_name = framework_facts(point.framework).served_name(point.model)
+    except ModelFileError as error:
+        raise ConfigError(str(error)) from error
     return ServerConfig(
         base=BaseRef(settings.base_path, base.digest()),
         model_path=point.model,
-        served_model_name=point.model,
+        served_model_name=served_model_name,
         host=SERVER_HOST if external is None else external.host,
         port=point.integer(_PORT_ENV, _LAUNCHER_PORT) if external is None else external.port,
         gpus=_gpus(point, base.cards),
@@ -389,7 +396,18 @@ def _server(
         import_packages=KERNEL_LIBRARY_PACKAGES,
         env_inherit=settings.env_inherit,
         cpus=settings.server_cpus,
+        pinned_args=settings.pins.args,
+        pinned_unset=settings.pins.unset,
     )
+
+
+def flags_every_round_sets(framework: Framework) -> frozenset[str]:
+    """The canonical names of the flags the launcher passes on every round of ``framework``, which no pin may hold
+    unset: the context length of the frameworks whose launcher always passes it."""
+    if framework not in _LAUNCHER_CONTEXT_LENGTH:
+        return frozenset()
+    aliases = framework_facts(framework).server_flags.context_length.aliases
+    return frozenset(canonical_flag_name(alias) for alias in aliases)
 
 
 def fixed_workload(document: Mapping[str, object]) -> FixedWorkload:
@@ -451,11 +469,31 @@ def _steps(value: object, what: str) -> int:
         raise ConfigError(f"the profile point's {what} is not a step count: {value!r}") from None
 
 
+def _rocprofv3_profiler(bench: Mapping[str, Any]) -> Mapping[str, Any]:
+    profiler = bench.get("profiler")
+    block = profiler.get("rocprofv3") if isinstance(profiler, Mapping) else None
+    return block if isinstance(block, Mapping) else {}
+
+
 def _fixed_profile(bench: Mapping[str, Any], point: _Point) -> ProfileConfig:
     """The capture window of a fixed point: the steps SGLang's start body or vLLM's profiler flags bound it to.
 
     ATOM bounds no steps, so its capture is the profiled pass, which the window's step fields then count in prompts.
+    llama.cpp is wrapped under rocprofv3 with no step window flags; its measured pass timestamps bound the trace.
     """
+    if _rocprofv3_profiler(bench).get("enabled"):
+        if point.framework is not Framework.LLAMACPP:
+            raise ConfigError(
+                f"profiler.rocprofv3.enabled is supported for llamacpp only, not {point.framework.value!r}"
+            )
+        raw_prompts = point.text(ENV_NUM_PROMPTS)
+        num_prompts = None if raw_prompts is None else point.integer(ENV_NUM_PROMPTS)
+        return ProfileConfig(
+            enabled=True,
+            num_prompts=num_prompts,
+            delay_iters=0,
+            max_iters=num_prompts if num_prompts is not None else 1,
+        )
     if not torch_profiler(bench).get("enabled"):
         if point.flag(_PROFILE_ENV, default=False):
             raise ConfigError(f"the point sets {_PROFILE_ENV} without profiler.torch_profiler.enabled")
@@ -938,6 +976,7 @@ __all__ = [
     "agentx_client_config",
     "RoundSettings",
     "fixed_workload",
+    "flags_every_round_sets",
     "suite_config",
     "scriptable_workload",
 ]

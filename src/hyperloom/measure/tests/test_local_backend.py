@@ -17,6 +17,7 @@ import yaml
 
 from hyperloom_common.env import is_truthy
 from hyperloom.contracts.measurement import AccuracyValue, AttachmentRef
+from hyperloom.launch.server_pins import ServerPins, read_server_pins, server_pins_path
 from hyperloom.measure import log_causes
 from hyperloom.measure import local
 from hyperloom.measure.local import LocalMeasurementBackend, TestCallRefused
@@ -884,6 +885,30 @@ def test_the_test_session_holds_the_calls_frozen_base_and_never_the_applications
     (frozen,) = seen
     assert frozen.launch == base_launch() and frozen.path.parent != real
     assert not frozen.path.exists(), "the test session is removed with the test"
+
+
+@pytest.mark.parametrize(
+    "pins",
+    [ServerPins(("--max-num-seqs", "128"), ("--max-model-len",)), ServerPins()],
+    ids=["pins", "no pins"],
+)
+def test_the_test_session_holds_the_server_pins_the_call_carries(tmp_path, monkeypatch, pins):
+    """The rounds read the session's pins from the test's own session, so a call carrying pins has them frozen there
+    beside its base, and a call carrying none leaves no pins file."""
+    from hyperloom.measure.tests.bundle_factory import STAGING, base_launch
+
+    seen = []
+
+    async def probe(**kwargs):
+        session = Path(os.environ["INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR"])
+        seen.append((read_server_pins(session), server_pins_path(session).exists()))
+        return [VariantResult(name="test", extra_server_args="", extra_envs={}, status="succeeded", returncode=0)]
+
+    monkeypatch.setattr(local, "run_grid", probe)
+
+    _run(_call(tmp_path, session_facts=SessionFacts(staging=STAGING, base_launch=base_launch(), server_pins=pins)))
+
+    assert seen == [(pins, bool(pins))]
 
 
 def test_the_per_round_cap_comes_from_the_call(grid, tmp_path, monkeypatch):

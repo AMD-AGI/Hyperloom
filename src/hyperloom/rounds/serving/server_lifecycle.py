@@ -60,6 +60,10 @@ def resolve_lifecycle_params(materialized_config_path: Path) -> dict[str, Any]:
         info["reason"] = "torch_profiler enabled (incompatible with reuse)"
         return info
 
+    if point.rocprofv3_profiler:
+        info["reason"] = "rocprofv3 profiler enabled (incompatible with reuse)"
+        return info
+
     # A per-session free port rather than the fixed default: a server a prior attempt left up, or a co-tenant job,
     # may hold the default.
     info["port"] = pick_server_port()

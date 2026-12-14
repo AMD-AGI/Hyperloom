@@ -24,6 +24,7 @@ from hyperloom.common.launch_credentials import (
 from hyperloom.common.model_paths import hf_repo_id
 from hyperloom.model_facts.model_config_utils import load_model_config_dict
 from hyperloom_common import gpu_card
+from hyperloom_common.credential_names import CREDENTIAL_PLACE
 from inference_suite import (
     InferencexCommitRefused,
     LaunchQuery,
@@ -115,15 +116,13 @@ class BaseLaunchUnresolved(Exception):
 
 
 def _frozen_form(base: BaseLaunch) -> BaseLaunch:
-    """``base`` with its credential-named env frozen as sha256s; raises :class:`BaseLaunchUnresolved` for a credential
-    it holds anywhere else, or an env no launch may take from a source, which every server of the session would run."""
+    """``base`` with the env a measured child is lent frozen as its sha256; raises :class:`BaseLaunchUnresolved` for
+    any other credential it holds, or an env no launch may take from a source, which every server of the session would
+    run."""
     redacted = redact_credential_env(base)
     found = credentials_in_the_clear(redacted)
     if found:
-        raise BaseLaunchUnresolved(
-            f"the base launch holds a credential in {', '.join(found)}; pass it through the environment instead, "
-            "which is frozen as its sha256 and read from the runner host's variable of the same name"
-        )
+        raise BaseLaunchUnresolved(f"the base launch holds a credential in {', '.join(found)}; {CREDENTIAL_PLACE}")
     refused = env_no_source_may_set(redacted)
     if refused:
         raise BaseLaunchUnresolved(
@@ -163,14 +162,13 @@ def _apply_qwen35_rocm_model_default(base: BaseLaunch) -> BaseLaunch:
 
 def resolve_server_base(launch: SessionLaunch) -> BaseLaunch:
     """The base launch of a server session: the operator's launch file when it names one, else the first recipe source
-    that serves it, else, for a fixed workload with InferenceX unpinned, the default table; its credential-named env
-    frozen as sha256s.
+    that serves it, else, for a fixed workload with InferenceX unpinned, the default table; the env a measured child
+    is lent frozen as its sha256.
 
     Raises:
         BaseLaunchUnresolved: The launch file cannot serve as the base, the query is malformed, the InferenceX commit
             is refused, no source and no default serves the session (an AgentX session, or one under a pinned
-            InferenceX, has no default), or the base holds a credential outside its env or an env no launch may take
-            from a source.
+            InferenceX, has no default), or the base holds a credential or an env no launch may take from a source.
     """
     try:
         query = launch.query()

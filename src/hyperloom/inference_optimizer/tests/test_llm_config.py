@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import ast
 import json
 import logging
 import sys
@@ -14,7 +13,6 @@ from typing import Any
 
 import pytest
 
-import hyperloom
 from hyperloom_common.llm import llm_config
 from hyperloom_common.llm.llm_config import (
     ANTHROPIC_CREDENTIAL_ENV_ORDER,
@@ -1046,52 +1044,6 @@ def test_chat_completion_does_not_request_a_stream():
     client = _SyncStubClient(types.SimpleNamespace(choices=[choice]))
     chat_completion(client, model="m", messages=[])
     assert "stream" not in client.completions.calls[0]
-
-
-# ---- client-ownership guard ----
-_MIGRATED_CALL_SITES = ("orchestrator/roles/codex.py",)
-
-# ``a.b.create`` attribute chains that only llm_config may call directly.
-_SANCTIONED_ONLY_ENDPOINTS = ("chat.completions.create", "responses.create")
-
-
-def _call_site_trees() -> list[tuple[str, ast.Module]]:
-    root = Path(hyperloom.__file__).resolve().parent
-    return [(rel, ast.parse((root / rel).read_text(encoding="utf-8"))) for rel in _MIGRATED_CALL_SITES]
-
-
-def _dotted_attribute_chain(node: ast.AST) -> str:
-    """Render the trailing attribute chain of a call target, e.g. ``responses.create``."""
-    parts: list[str] = []
-    while isinstance(node, ast.Attribute):
-        parts.append(node.attr)
-        node = node.value
-    return ".".join(reversed(parts))
-
-
-def test_migrated_call_sites_do_not_import_the_openai_sdk():
-    """Client ownership is llm_config's; these call sites ask it for a client."""
-    offenders: list[str] = []
-    for rel, tree in _call_site_trees():
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                offenders += [f"{rel}:{node.lineno}" for a in node.names if a.name.split(".")[0] == "openai"]
-            elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "openai":
-                offenders.append(f"{rel}:{node.lineno}")
-    assert not offenders, f"OpenAI clients must come from llm_config.get_*_openai_client(): {offenders}"
-
-
-def test_migrated_call_sites_make_no_bare_llm_api_calls():
-    """No call site may reach an LLM endpoint itself; llm_config owns every call."""
-    offenders: list[str] = []
-    for rel, tree in _call_site_trees():
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            chain = _dotted_attribute_chain(node.func)
-            if any(chain.endswith(endpoint) for endpoint in _SANCTIONED_ONLY_ENDPOINTS):
-                offenders.append(f"{rel}:{node.lineno} calls .{chain}(")
-    assert not offenders, f"LLM calls must go through llm_config's entry points: {offenders}"
 
 
 # ---- anthropic_completion / aanthropic_completion: transport selection ----

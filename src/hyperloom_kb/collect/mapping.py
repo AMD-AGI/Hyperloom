@@ -365,7 +365,7 @@ def _code_field(item: Any, index: int, declaration: ExperienceDeclaration) -> st
 
 
 def load_mapping(reference: str | Path) -> CollectMapping:
-    """Load a mapping by packaged name (for example ``hyperloom-sbd-v6``) or file path."""
+    """Load a mapping by packaged name (for example ``kernelforge-v1``) or file path."""
 
     text = str(reference)
     path = packaged_path("mappings", text) if isinstance(reference, str) else None

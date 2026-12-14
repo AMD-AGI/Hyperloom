@@ -22,7 +22,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--mapping",
         required=True,
-        help="Packaged mapping name (for example hyperloom-sbd-v6) or mapping file path.",
+        help="Packaged mapping name (for example kernelforge-v1) or mapping file path.",
     )
     parser.add_argument("--document", required=True, type=Path, help="Source JSON document.")
     parser.add_argument(

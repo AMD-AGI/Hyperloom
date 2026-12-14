@@ -14,17 +14,14 @@ and a baseline launching the backend it was given.
 
 from __future__ import annotations
 
-import asyncio
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 import yaml
 
 from hyperloom.model_facts import model_config_utils
 from hyperloom.launch.server_args import remove_moe_runner_backend_arg
-from hyperloom.orchestrator.actions.executors.baseline import BaselineExecutor
 from hyperloom.rounds.workload.workload_envs import (
     LaunchLayer,
     materialize_config_with_envs,
@@ -280,38 +277,6 @@ def test_materialize_does_not_double_user_backend(tmp_path, moe_model, monkeypat
     assert sglang_args.count("--moe-runner-backend") == 1
     assert "ck" in sglang_args
     assert "triton" not in sglang_args
-
-
-_MISSING_RUNNER_TRACEBACK = (
-    'File ".../quark/schemes/quark_w4a4_mxfp4_moe.py", line 295, in apply_weights\n'
-    "    return self.runner.run(dispatch_output, quant_info)\n"
-    "AttributeError: 'QuarkW4A4MXFp4MoE' object has no attribute 'runner'\n"
-)
-
-
-def test_a_baseline_killed_by_its_pinned_backend_fails_as_launched(tmp_path, quark_mxfp4_moe_model):
-    pinned = "--moe-runner-backend triton"
-    base = tmp_path / "base.yaml"
-    write_benchmark_yaml(base, model=quark_mxfp4_moe_model, framework="sglang", benchmark_script=None)
-    executor = BaselineExecutor(default_config_path=base, session_dir=tmp_path, shared_state=None)
-    launches: list[str] = []
-
-    async def _server_dies(attempt, output_dir):
-        envs = yaml.safe_load(attempt.materialized_config_path.read_text())["benchmark"]["envs"]
-        launches.append(envs["EXTRA_SGLANG_ARGS"])
-        return {"status": "failed", "error_class": "server_init_dead", "error": _MISSING_RUNNER_TRACEBACK}
-
-    executor._run_attempt_rounds = _server_dies  # type: ignore[method-assign]
-    params = {"output_dir": str(tmp_path / "ws"), "model_path": quark_mxfp4_moe_model, "extra_server_args": pinned}
-    task = SimpleNamespace(task_id="t-moe", kind="baseline", params=params)
-
-    result = asyncio.run(executor(SimpleNamespace(task=task, extra={})))
-
-    assert [pinned in args for args in launches] == [True]
-    assert result["status"] == "failed"
-    assert result["error_class"] == "server_init_dead"
-    assert result["error"] == _MISSING_RUNNER_TRACEBACK
-    assert task.params["extra_server_args"] == pinned
 
 
 @pytest.mark.parametrize(

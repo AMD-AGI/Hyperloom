@@ -10,11 +10,12 @@ is kept while a bearer token or an sk- key inside a log is not.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Collection, Mapping
 from pathlib import Path
 
-from hyperloom_common.credential_names import is_credential_env_name
+from hyperloom_common.credential_names import KNOWN_CREDENTIAL_ENV_NAMES, is_credential_env_name
 from hyperloom_kb.schema import JsonValue
 
 _TOKEN_FORMATS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -25,6 +26,7 @@ _TOKEN_FORMATS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("bearer token", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}")),
     ("api key", re.compile(r"\b(?:ak|sk|pk)-(?:lf-)?[A-Za-z0-9_-]{6,}")),
     ("github token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9_]{3,}|github_pat_[A-Za-z0-9_]{10,})")),
+    ("hugging face token", re.compile(r"\bhf_[A-Za-z0-9]{30,}")),
     ("aws access key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b")),
     (
@@ -64,6 +66,9 @@ _CONFIGURATION_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 _EMBEDDED_KEY = re.compile(r"\"([A-Za-z_][A-Za-z0-9_.-]*)\"\s*:")
 
+#: The field of a configuration delta whose keys are the env names its producer declared.
+DECLARED_ENV_FIELD = "extra_envs"
+
 #: The fields screened as prose: the reasoning and the alternatives weighed, how the outcome reads, labelled notes,
 #: and the top-level raw logs that produced the Experience. A raw log is not prose, but it is full of benchmark key
 #: names, so it gets the same token-format screen. Preconditions are not prose: they may restate the configuration
@@ -79,6 +84,21 @@ FREE_TEXT_FIELDS = frozenset(
 )
 
 
+def _names_credential(document: object, *, declared_env: bool = False) -> bool:
+    """Whether a key of the JSON ``document`` names a credential. A key of a :data:`DECLARED_ENV_FIELD` mapping is one
+    only as a :data:`~hyperloom_common.credential_names.KNOWN_CREDENTIAL_ENV_NAMES` name; any other key is guessed at."""
+
+    if isinstance(document, list):
+        return any(_names_credential(item) for item in document)
+    if not isinstance(document, dict):
+        return False
+    return any(
+        (key in KNOWN_CREDENTIAL_ENV_NAMES if declared_env else is_credential_env_name(key))
+        or _names_credential(item, declared_env=key == DECLARED_ENV_FIELD)
+        for key, item in document.items()
+    )
+
+
 def _text_finding(text: str, *, free_text: bool) -> str | None:
     for kind, pattern in _TOKEN_FORMATS:
         if pattern.search(text):
@@ -88,10 +108,15 @@ def _text_finding(text: str, *, free_text: bool) -> str | None:
     for kind, pattern in _CONFIGURATION_RULES:
         if pattern.search(text):
             return kind
-    for match in _EMBEDDED_KEY.finditer(text):
-        if is_credential_env_name(match.group(1)):
-            return "credential-shaped key"
-    return None
+    try:
+        document = json.loads(text)
+    except ValueError:
+        document = None
+    if isinstance(document, (dict, list)):
+        named = _names_credential(document)
+    else:
+        named = any(is_credential_env_name(match.group(1)) for match in _EMBEDDED_KEY.finditer(text))
+    return "credential-shaped key" if named else None
 
 
 def _is_free_text(path: str, free_text: Collection[str]) -> bool:

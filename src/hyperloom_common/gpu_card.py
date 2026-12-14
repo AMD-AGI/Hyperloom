@@ -10,8 +10,9 @@ import os
 import re
 import shlex
 import subprocess  # nosec B404 - fixed probe commands.
-from collections.abc import Iterable, Mapping
-from dataclasses import asdict, dataclass
+from collections import Counter, defaultdict
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 from hyperloom_common import amd_smi
@@ -163,42 +164,57 @@ def cards_of(document: Any) -> dict[int, GpuCard]:
     return {row["gpu"]: _card(row) for row in amd_smi.gpu_rows(document)}
 
 
-def probed_cards(output: str) -> list[GpuCard]:
+def probed_cards(output: str, *, torch_output: Callable[[], str] | None = None) -> list[GpuCard]:
     """The cards in the first JSON document of ``output`` that describes any: what one of :data:`PROBES` printed,
     possibly among other lines. rocm-smi's and torch's are in ROCm order, amd-smi's in its own.
+    When a rocm-smi card has no product name, ``torch_output`` can supply the same machine's unmasked torch probe.
 
     Raises:
         AmdSmiError: no document describes a card, or one describes a card without its arch or memory size.
     """
+    for document in _probe_documents(output):
+        cards = _document_cards(document, torch_output)
+        if cards:
+            return cards
+    raise AmdSmiError(f"no GPU is described in {output.strip()[-300:]!r}")
+
+
+def _probe_documents(output: str) -> Iterable[Any]:
     decoder = json.JSONDecoder()
     for start in re.finditer(r"[\[{]", output):
         try:
             document, _ = decoder.raw_decode(output, start.start())
         except ValueError:
             continue
-        cards = _document_cards(document)
-        if cards:
-            return cards
-    raise AmdSmiError(f"no GPU is described in {output.strip()[-300:]!r}")
+        yield document
 
 
 def read_cards() -> list[GpuCard]:
-    """This machine's cards, indexed by ROCm device number, from the first of :data:`PROBES` that describes any.
+    """Read this machine's cards in ROCm device order using :data:`PROBES`.
+
+    The first probe that describes the cards supplies their hardware facts. If SMI leaves a product name
+    unusable, ask PyTorch for that name only. A recovered name is the card's own when callers resolve
+    the GPU type. Keep the SMI record when no matching name can be recovered.
 
     Raises:
         AmdSmiError: no probe describes a card; the message gives each one's reason.
     """
     reasons = []
+
+    def torch_output() -> str:
+        return _probe_output(PROBES[-1])
+
     try:
         cards = cards_of(amd_smi.read_amd_smi_json("static"))
         if cards:
-            return [cards[index] for index in amd_smi.gpus_in_rocm_order()]
+            ordered = [cards[index] for index in amd_smi.gpus_in_rocm_order()]
+            return _with_torch_names(ordered, torch_output, rocm_order=True)
         reasons.append("amd-smi static reports no GPU")
     except AmdSmiError as exc:
         reasons.append(str(exc))
     for probe in PROBES[1:]:
         try:
-            return probed_cards(_probe_output(probe))
+            return probed_cards(_probe_output(probe), torch_output=torch_output)
         except AmdSmiError as exc:
             reasons.append(str(exc))
     raise AmdSmiError("; ".join(reasons))
@@ -264,13 +280,60 @@ def _probe_output(probe: str) -> str:
     return done.stdout
 
 
-def _document_cards(document: Any) -> list[GpuCard]:
+def _document_cards(document: Any, torch_output: Callable[[], str] | None) -> list[GpuCard]:
     if isinstance(document, dict) and "torch" in document:
-        return [_torch_card(facts) for facts in document["torch"]]
+        return _torch_cards(document["torch"])
     if isinstance(document, dict) and "gpu_data" not in document:
         rows = [row for key, row in document.items() if re.fullmatch(r"card\d+", key) and isinstance(row, dict)]
-        return [_rocm_smi_card(row) for row in sorted(rows, key=lambda row: int(row.get("Node ID") or 0))]
+
+        def node_id(row: dict[str, Any]) -> int:
+            value = str(row.get("Node ID", "")).strip()
+            return int(value) if value.isdecimal() else -1
+
+        nodes = {node_id(row) for row in rows}
+        cards = [_rocm_smi_card(row) for row in sorted(rows, key=node_id)]
+        return _with_torch_names(cards, torch_output, rocm_order=-1 not in nodes and len(nodes) == len(rows))
     return list(cards_of(document).values())
+
+
+def _product_name(card: GpuCard) -> str:
+    """A usable model name. Some runtimes use the architecture itself as the device name."""
+    model = board_label(card.name.partition(":")[0])
+    return card.name if model and not re.fullmatch(r"gfx[0-9a-f]+(?:generic)?", model) else ""
+
+
+def _with_torch_names(
+    cards: list[GpuCard], torch_output: Callable[[], str] | None, *, rocm_order: bool
+) -> list[GpuCard]:
+    if torch_output is None or all(_product_name(card) for card in cards):
+        return cards
+    try:
+        torch_cards = next(
+            (
+                _torch_cards(doc["torch"])
+                for doc in _probe_documents(torch_output())
+                if isinstance(doc, dict) and "torch" in doc
+            ),
+            [],
+        )
+    except AmdSmiError:
+        return cards
+
+    def keys(inventory: list[GpuCard]) -> list[tuple[str, int | None]]:
+        return [(card.gfx, index if rocm_order else None) for index, card in enumerate(inventory)]
+
+    smi_keys, torch_keys = keys(cards), keys(torch_cards)
+    if Counter(smi_keys) != Counter(torch_keys):
+        return cards
+    # Without ROCm ordinals, only a name shared by all possible matches is safe.
+    names: defaultdict[tuple[str, int | None], set[str]] = defaultdict(set)
+    for key, card in zip(torch_keys, torch_cards, strict=True):
+        names[key].add(_product_name(card))
+    agreed = {key: next(iter(options)) for key, options in names.items() if len(options) == 1}
+    return [
+        replace(card, name=agreed[key]) if not _product_name(card) and agreed.get(key) else card
+        for key, card in zip(smi_keys, cards, strict=True)
+    ]
 
 
 def _rocm_smi_card(row: dict[str, Any]) -> GpuCard:
@@ -286,6 +349,12 @@ def _rocm_smi_card(row: dict[str, Any]) -> GpuCard:
         memory_bandwidth_gbps=None,
         engine_clock_mhz=None,
     )
+
+
+def _torch_cards(facts: Any) -> list[GpuCard]:
+    if not isinstance(facts, list) or not all(isinstance(card, dict) for card in facts):
+        raise AmdSmiError("torch reports invalid device properties")
+    return [_torch_card(card) for card in facts]
 
 
 def _torch_card(facts: dict[str, Any]) -> GpuCard:

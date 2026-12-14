@@ -18,6 +18,7 @@ import importlib
 import json
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from hyperloom.measure.jit.native.store import BuildInfraError
@@ -36,7 +37,7 @@ def _recipe(factory: str) -> NativeRecipe:
 def _laid(job: dict) -> LaidTree:
     machine = job["machine"]
     return LaidTree(
-        recipe=_recipe(job["factory"]),
+        recipe=replace(_recipe(job["factory"]), configure_args=tuple(job["configure_args"])),
         machine=BuildMachine(
             machine["image_digest"], machine["builder_image_digest"], machine["gfx_arch"], machine["python"]
         ),

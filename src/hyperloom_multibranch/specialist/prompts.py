@@ -7,7 +7,8 @@ The role says how a long-running specialist works through the session's tools, t
 what has found gains on ROCm before, how its candidates are judged, what its profile and settings steps mean on a
 server built from its checkout or run under no profiler, how it
 declares a correctness fix with its repro case, and which gains the toolbox refuses as fake (main's ``FAKE_GAINS``
-catalog, so a new row reaches the role). The
+catalog, so a new row reaches the role); in a session that keeps launch configuration only it ends by saying so, and
+that this overrides what it says of source work before. The
 launch prompt opens, on a branch log longer than it shows, with a summary of what was tried, its results and the
 latest plan; then the repair a repair branch was opened for, the direction the user wrote for the
 branch and the startup brief; then the branch, its head, K and the branch's latest memory, so a new session goes
@@ -32,6 +33,7 @@ from typing import TYPE_CHECKING
 
 from hyperloom.common.outside_facts import UPSTREAM_PR_REPO_OF, kernel_knobs
 from hyperloom.common.outside_facts.component_layout import CHECKOUT_BASE, TREE_BASE
+from hyperloom.launch.server_pins import ServerPins
 from hyperloom.measure.compile import COMPONENT_LAYOUTS
 from hyperloom.measure.runner.native.recipes import NATIVE_BUILD_REFUSE
 from hyperloom.measure.runner.native.server_options import inventory_path, read_inventory
@@ -46,7 +48,7 @@ from hyperloom_multibranch.contracts.branch_log import BranchLogType
 from hyperloom_multibranch.contracts.fork import RepairRequest
 from hyperloom_multibranch.contracts.blackboard.records import BranchLogRecord, InboxItem
 from hyperloom_multibranch.contracts.sources import NativeTree
-from hyperloom_multibranch.contracts.toolbox import WorkloadKind
+from hyperloom_multibranch.contracts.toolbox import LAUNCH_CONFIG_ONLY_CODE, WorkloadKind
 from hyperloom_multibranch.rulegate.agentx import DECODE_SPEED_BELOW_ROOT, DECODE_SPEED_FLOOR_PCT, AgentXObjective
 from hyperloom_multibranch.rulegate.fix_case import CASE_SCRIPT
 from hyperloom_multibranch.rulegate.power import (
@@ -687,7 +689,8 @@ class RoleWorkload:
     """What a session optimizes, as its specialists' role tells it: the workload in words, its kind, the objective
     an AgentX session is graded on (given for an AgentX session alone), a scriptable session's latency cap in ms
     (0 for none), whether its script is the operator's own (``--framework custom``) rather than one a framework
-    ships, whose grading and levers name that framework's, and the power budget its tests are held to."""
+    ships, whose grading and levers name that framework's, the power budget its tests are held to, and whether the
+    session keeps source changes (off: the role ends with :data:`_LAUNCH_CONFIG_ONLY`)."""
 
     named: str
     kind: WorkloadKind = WorkloadKind.INFERENCEX
@@ -695,6 +698,7 @@ class RoleWorkload:
     latency_budget_ms: float = 0.0
     operator_script: bool = False
     power_budget: PowerBudget = PowerBudget()
+    source_changes: bool = True
 
     @property
     def grading(self) -> _Grading:
@@ -723,12 +727,14 @@ class RoleServer:
     (each one built from its checkout, or laid out from the operator's own checkout, has a section of its own),
     ``test_outputs`` the directory a test result's ``output_dir`` is relative to, which a role with a component built
     from its checkout names, ``profiled`` whether the server runs under a profiler: one that does not is told that its
-    profile steps read the step budget instead."""
+    profile steps read the step budget instead, ``pins`` the server flags the session holds fixed, which a role is told
+    so that it spends no test on a recipe that changes one."""
 
     base: ServerBase | None = None
     components: Sequence[str] = ()
     test_outputs: Path | None = None
     profiled: bool = True
+    pins: ServerPins = ServerPins()
 
 
 def role_prompt(
@@ -770,6 +776,8 @@ def role_prompt(
         "" if server.profiled else _UNPROFILED,
         _references(references or {}),
         _base(server.base),
+        _pins(server.pins),
+        "" if workload.source_changes else _LAUNCH_CONFIG_ONLY,
     )
     return role + "".join(sections)
 
@@ -781,6 +789,33 @@ def _laid_over(components: Sequence[str], base: str) -> tuple[str, ...]:
 
 _TREE = """
 {component}'s source: your worktree's root holds the operator's own checkout of the framework, at the commit the session took its snapshot of, as the component named {component}: every file there outside another component's tree is {component}'s, so pass component "{component}" to worktree_check and worktree_patch. Each test runs a copy of that snapshot with your change laid over it, and no build of the checkout exists, so only Python takes effect: a change to a compiled file, a C, C++, CUDA, HIP or Cython source or a build definition is refused."""
+
+
+_LAUNCH_CONFIG_ONLY = f"""
+Launch configuration only. This session was started with --no-source-changes: the recipe it hands on goes where no \
+patch and no kernel file can follow, so it may hold nothing but server arguments and environment variables. This \
+overrides everything above, and every direction, brief and runtime message, that tells you to change code:
+- The toolbox refuses, as {LAUNCH_CONFIG_ONLY_CODE}, every test whose recipe holds a patch or a kernel artifact, \
+whoever submits it. A patch, a fused or rewritten kernel, a tuned table, a port of a PR and a Forge run can never \
+land here: spend nothing of your branch on one. start_analysis offers no knob_tune in this session.
+- Claim config intents only, and submit deltas that change only config.
+- Your direction and the brief's focus still say where the time goes: answer them with settings. Read the code on \
+the top operator's path, server.log and the profile for the flags and environment variables that path reads (a \
+backend or kernel family switch, a fused path or a feature the engine leaves off, a scheduler or cache setting, a \
+model feature set with --hf-overrides), and test those. Where a direction says to write a patch or a kernel, take the \
+question it asks (which operator, which path) and look for the setting that moves it.
+- A "left out:" patch or kernel of a replayed champion stays out: read a patch for the settings it relies on, never \
+to port it.
+- A setting that names a file you wrote (a table, a module on PYTHONPATH, a template) carries that file, which the \
+recipe cannot hold: a test whose settings name a path under the session's directory is refused the same way.
+- The messages that say source work does not run out, or to test the next source change, are written for a session \
+that keeps source changes: here, test the next setting.
+- When your direction has no setting left to test on your head, take another; the one you leave, once you tested it, \
+you record EXHAUSTED with why all_tested_or_claimed and reopen_if "the session keeps source changes". When no \
+direction has one, say so in your branch log and end your turn, and every turn you are woken for after it: a branch \
+whose turns keep ending with nothing to test is stopped, and a session that has tested its settings ends early, which \
+is its result.
+"""
 
 
 _NATIVE = """
@@ -900,13 +935,28 @@ recipe on top of it (a flag set again takes the recipe's value). Server argument
 recipe holds only what it changes on this launch: an empty extra_server_args means this launch as it is, so read a \
 flag's state here before you call a change to it a no-op.
 """
+#: What the base and the pins sections say of an empty list.
+_NONE = "none"
 
 
 def _base(base: ServerBase | None) -> str:
     if base is None:
         return ""
     env = " ".join(f"{name}={value}" for name, value in sorted(base.env.items()))
-    return _BASE.format(args=base.args or "none", env=env or "none")
+    return _BASE.format(args=base.args or _NONE, env=env or _NONE)
+
+
+_PINS = """
+Pinned server flags: the operator holds these on every test of the session. Held at their value: {args}. Held unset, \
+which no recipe may set: {unset}. A recipe that changes, removes or negates a pinned flag, or sets one held unset, in \
+whatever spelling the server accepts, is refused before its server starts, so a test on it is wasted.
+"""
+
+
+def _pins(pins: ServerPins) -> str:
+    if not pins:
+        return ""
+    return _PINS.format(args=" ".join(pins.args) or _NONE, unset=" ".join(pins.unset) or _NONE)
 
 
 def _references(references: Mapping[str, Path]) -> str:
@@ -1067,11 +1117,11 @@ def prompt_versions() -> dict[str, str]:
     checkout = (_CHECKOUT, _CHECKOUT_KERNELS, _CHECKOUT_KNOBS, _CHECKOUT_UPSTREAM, _CHECKOUT_REVIEW)
     checkout = (*checkout, _FIRST_IDEA_CHECKOUT, _UNPROFILED)
     discovery = (_CHECKOUT_CARRIED, _CHECKOUT_LOGS, *DISCOVERY_TEXTS)
-    settings = (_DEV_SANDBOX, _NATIVE, *checkout, *discovery, _REFERENCES, _BASE, *_HOLDS.values(), *agentx)
+    settings = (_DEV_SANDBOX, _NATIVE, *checkout, *discovery, _REFERENCES, _BASE, _PINS, *_HOLDS.values(), *agentx)
     settings += (*astuple(_scriptable_grading(0.0)), _LATENCY_CAP, _SCRIPTABLE_LEVERS, _POWER_BAR, _POWER_BLOCKED)
     settings += astuple(_operator_script_grading(0.0))
     texts = {
-        "specialist_role": "\n".join((role, *settings)),
+        "specialist_role": "\n".join((role, *settings, _LAUNCH_CONFIG_ONLY)),
         "specialist_launch": "\n".join((*_LAUNCH, _LEASE_WAKE, _WAIT_WAKE)),
     }
     return {name: hashlib.sha256(text.encode()).hexdigest()[:VERSION_HEX] for name, text in texts.items()}

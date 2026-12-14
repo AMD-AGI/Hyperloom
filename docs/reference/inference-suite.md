@@ -29,12 +29,22 @@ holds a launch for the session's model, board, workload, concurrency, TP and EP
 gives the base:
 
 1. the operator's `--reference-script`: a shell launch script, or a
-   `base_launch.json` frozen by an earlier session; a script's credential exports
-   (`HF_TOKEN`, `*_API_KEY`, ...) are recorded as their sha256 only, and a round
-   takes `HF_TOKEN` from its host, which must hold the value the script set, and
-   no other credential (a measured child inherits none but `HF_TOKEN`); a
-   script that passes a value to a launch flag named like a credential
-   (`--hf-token`, `--api-key`, ...) is refused, to be exported instead;
+   `base_launch.json` frozen by an earlier session; a script's exports are
+   recorded as written, whatever their names, so a secret belongs in the shell,
+   or in the workspace `.env` a Hyperloom session loads (the standalone
+   `inference-suite` command loads none), never in the script. Three things
+   are known exactly and kept out: `HF_TOKEN` is recorded as its sha256 only,
+   and a round takes it from its host, which must hold the value the script
+   set; one of Hyperloom's own credentials (`OPENAI_API_KEY`,
+   `ANTHROPIC_API_KEY`, ...) and a value that is recognisably a token
+   (`hf_...`, `ghp_...`, `sk-...`, `Bearer ...`) are refused when the base is
+   resolved, by a session and by `inference-suite resolve --user-file` alike,
+   naming the export and writing no base. A measured child inherits no
+   variable named like a credential but `HF_TOKEN`, so a knob with such a name
+   (`FOO_TOKEN_LAYOUT`) reaches the server only when the script exports it. A
+   script that passes a value to a
+   launch flag named like a credential (`--hf-token`, `--api-key`, ...) is
+   refused;
 2. InferenceX's AMD single-node master entries;
 3. the framework's cookbook: the SGLang cookbook, the vLLM recipes site, or
    ATOM's catalog (fixed workloads only);
@@ -136,7 +146,9 @@ the installed framework:
   take only as a prefix of an option (`--por` for `--port`) is refused the same way,
   naming the option to spell in full; SGLang's `--tp` is the one prefix that passes.
   A candidate's flag fails the candidate; a flag from the base or the operator stops
-  the session.
+  the session. A flag in `server.pinned_unset` that the parser has no option for is
+  refused too (`pinned_arg_changed`, charged to the base layer), since such a pin,
+  most likely a misspelt name, holds nothing.
 - **Import roots.** The same probe records, under `framework.import_roots` in
   `launch.json`, the directory the interpreter imports the framework package from,
   and each package the server config names in `import_packages` that it can import.
@@ -160,13 +172,55 @@ llama.cpp (`llamacpp`) is a native server: the round runs `llama-server` as the
 launch environment's `PATH` resolves it, records the version its `--version`
 prints, and holds its flags to the ones its `--help` lists, read once per binary:
 a flag it does not list, or lists as removed, is refused (`flag_unknown`) before
-the server starts. A `llama-server` missing from `PATH` or whose `--help` fails
+the server starts, and a flag pinned unset that it does not list as `pinned_arg_changed`. A `llama-server` missing from `PATH` or whose `--help` fails
 stops the round (`framework_version_unknown`). Its model directory holds the one `.gguf` the server loads,
 which the guard passes as `--model`, beside the
 Hugging Face tokenizer files the load client reads. No recipe source knows it, so
 its base is the operator's launch script. An eval reads the context the server
 serves from the launch's `-c` / `--ctx-size`, else from the model directory's
 `config.json`; a round with neither stops as `eval_context_too_short`.
+
+AMD Loom (`loom`) is a native server too: the round runs `loom-serve` from the
+installed `hrx-loom` SDK, records the version its `--version` banner prints
+(`loom-serve 0.3.0 (commit ...)`), and holds its flags to the ones `--help=all`
+lists. It reads a flag's value only joined to it, so `launch.json` records flags
+and values apart as for any framework and the argv it runs spells each one
+`--flag=value`. Its model directory is a Loom model package (`model.json`, its
+`.loom` programs and the weights its card names, as `loom-fetch` writes it)
+beside the Hugging Face tokenizer files (`config.json`, `tokenizer_config.json`)
+the load client and the eval read. The guard passes the package as `--model` and
+the address as one `--listen=<host>:<port>`, and passes no served name: the
+server answers to the package's `model.id`, which the round sends as the model.
+HRX opens the GPU through its own driver layer, not ROCr, so `ROCR_VISIBLE_DEVICES`
+does not confine it: the guard also sets `HAL_AMD_GPU_ASSIGNMENT` to the round's
+cards by DRM render node (`linux_device:226:<minor>`, read from each card's KFD
+topology node), and a round that cannot read them stops as `gpus_unavailable`.
+The server does not inherit HRX's `HAL_VISIBLE_AMDGPU_DEVICES`,
+`HAL_VISIBLE_RDNA_DEVICES`, or `HAL_VISIBLE_CDNA_DEVICES`: those selectors could
+narrow the guard's assignment.
+`loom-serve` has no `/v1/completions`, so a fixed round runs
+`inference_suite.load.dataset_client` in place of InferenceX: it builds the
+random prompts as InferenceX does (`ISL` tokens of the model's tokenizer, from
+the round's seed, lengths from `RANDOM_RANGE_RATIO`) and sends each as one user
+message to `/v1/chat/completions`. The server applies the chat template, `OSL`
+caps the output rather than fixing it, and the token counts are the server's
+`usage`. A point with `DATASET_PATH` sends the file on its measured pass and these
+random prompts on its warmup, through the same client. Its time to first token ends at the first chunk that carries text:
+`loom-serve` opens each stream with an empty assistant-role chunk at admission,
+before its prefill, which InferenceX's chat backend would time instead.
+Its context and request rows are the package preset's; no flag sets them, so the
+eval reads the context from `config.json`. With the model's default
+`pending_requests` (32), 32 of 64 concurrent requests are served and the rest
+answered 503 `pending request queue is full`; `--connections` does not change
+that. A Loom deployment document in the package, `deployment.json` (for example
+`{"name": "Qwen/Qwen3.5-9B", "model": {"path": "model.json"}, "definition":
+{"kind": "text", "pending_requests": 128}}`), does: when the package holds one,
+the guard passes it as `--model` in place of the directory and the round sends
+its `name` as the model.
+A package that fails to prepare leaves the server up with `/health` at 503 and
+nothing in its log, so once the server has logged its ready line the round asks
+`GET /v1/status` every 5 s and stops as `server_model_failed` on a model it
+reports `failed`, with the server's own error.
 
 ## Launch layers
 
@@ -456,7 +510,7 @@ One round writes one run directory and leaves it unchanged once the round ends.
 | `weight_prefetch.json` | What the checkpoint prefetch did while the server booted, only when `HYPERLOOM_WEIGHT_PREFETCH=1` turned it on: the chosen files, the skip reason, the totals, the bytes read and the unreadable file count; one entry per pass (`pass_log`: why it was read, `first`, `collapse` or `level` with the wait before it (`settle_sec`, `settle_capped`), or `gap` with `gap_bytes`, what it read, whether a drop ended it), one per drop found (`drops`: the rule, `collapse` or `level`, and the sampled cache before and after), the most the sampled cache held (`cache_peak_bytes`, `cache_peak_at`), while no drop was found, its recent samples (`cache_samples_gib`), and the gap rule's last look between passes (`gap`: `fired`, `last_check_at`, `last_reason` one of `already_used`, `no_cgroup_limit`, `gap_below_threshold`, `cache_falling` or `headroom_low`, `gap_bytes`, `headroom_bytes`, and `counts` per reason), and why and when the reads were stopped (`stopped_by`: `weights_loaded` when the log said every rank had ended all the weight loads the launch runs, a speculative server's draft loads included where the launch says how many (which launches do, and which read until ready, is under [Checkpoint prefetch](environment-variables/env-vars-checkpoint-prefetch.md)), `ready`, or `boot_stopped` when the boot ended without ready; `stopped_at`). See [Checkpoint prefetch](environment-variables/env-vars-checkpoint-prefetch.md). |
 | `client/` | `stdout.log`, `stderr.log`, `agentx_client.log`, `agentx_prep.log` (and, only while the round runs, `agentx_prep/` and `aiperf_dataset_cache/`), `inferencex_result.json`, `aiperf_artifacts/` (`profile_export.jsonl`, `profile_export_aiperf.json`, `logs/aiperf.log`, and aiperf's diagnostic exports `server_metrics_export.json` and `profile_export_aiperf_timeslices.csv` / `.json`, which a hosted test's result carries gzipped as `<name>.gz`) and, on an MLPerf round, `mlperf_artifacts/` (the harness's `result_summary.json` and `scores.json`). |
 | `eval/` | `stdout.log`, `stderr.log`, lm-eval's `results_<time>.json`, `hyperloom_eval_probe.json` and `definition.json`. |
-| `profile/` | `torch_trace/`, `capture_traces/`, `graph_capture_profile/` and `capture.json`. |
+| `profile/` | `torch_trace/`, `rocprof_trace/`, `capture_traces/`, `graph_capture_profile/` and `capture.json`. |
 
 Hyperloom writes `gpu_metrics.json` from `report.json` into its own round
 directory, never into the run directory.
@@ -544,7 +598,7 @@ A round that did not complete names one `failed_step`:
 | Stage | `failed_step` |
 |---|---|
 | Before start | `config_invalid`, `base_digest_mismatch`, `framework_version_too_old`, `framework_version_unknown`, `reuse_not_owned`, `eval_context_too_short`, `staging_missing`, `source_files_changed`, `flag_unknown`, `golden_owned_touched`, `pinned_arg_changed`, `port_in_use`, `gpus_unavailable` |
-| Server | `server_exited_before_ready`, `server_silent_before_ready`, `server_boot_timeout`, `server_stalled`, `server_died` |
+| Server | `server_exited_before_ready`, `server_model_failed`, `server_silent_before_ready`, `server_boot_timeout`, `server_stalled`, `server_died` |
 | Client | `client_failed`, `client_output_missing` |
 | Eval | `eval_failed` |
 | Profile | `profile_refused` |

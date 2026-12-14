@@ -14,15 +14,17 @@ the legacy entry validated, a multi-branch session needs ``multibranch.workload`
 ``--conc-sweep-parallel``, ``multibranch.agentx_duration_sec`` ``--agentx-duration-sec`` and
 ``multibranch.agentx_objective`` ``--agentx-objective`` (an ``agentx`` workload only), ``multibranch.xdit_model_name``
 ``--xdit-model-name`` (a ``scriptable`` workload only), ``multibranch.boot_budget_sec``
-``--boot-budget-sec``, what the spec declares the cards run at (``multibranch.gpu_power_cap_w``, ``gpu_perf_level``,
-``gpu_sclk_max_mhz``, ``node_power_management``, ``node_power_limit_w`` and ``compute_partition_mode``) the options of
-those names, ``multibranch.allow_shared_npm_node`` ``--allow-shared-npm-node`` when ``true``, the session's power
+``--boot-budget-sec``, ``multibranch.pin_server_args`` ``--pin-server-args``, ``options.source_changes`` ``false``
+``--no-source-changes``, what the spec declares the
+cards run at (``multibranch.gpu_power_cap_w``, ``gpu_perf_level``, ``gpu_sclk_max_mhz``, ``node_power_management``,
+``node_power_limit_w`` and ``compute_partition_mode``) the options of those names,
+``multibranch.allow_shared_npm_node`` ``--allow-shared-npm-node`` when ``true``, the session's power
 budget (``multibranch.max_power_w`` and ``max_per_gpu_power_w``) the options of those names, and
 ``placement.max_parallel_tests`` is ``--max-parallel-tests``, at most what runs at once where the session measures.
 The fields ``run`` has no option for --
-``objective``, ``options``, ``placement.profile`` and ``placement.specialist_capacity`` -- are not read. A spec that
-sets ``launch.server_args`` or ``launch.extra_env`` is refused rather than run without them: a multi-branch session's
-base launch, its flags and its environment, is the shell script ``multibranch.reference_script`` names.
+``objective``, the other ``options``, ``placement.profile`` and ``placement.specialist_capacity`` -- are not read. A
+spec that sets ``launch.server_args`` or ``launch.extra_env`` is refused rather than run without them: a multi-branch
+session's base launch, its flags and its environment, is the shell script ``multibranch.reference_script`` names.
 
 With ``placement.measurement`` ``hosted`` (the default), every test, PRELUDE's included, runs in a measurement sandbox
 of the grant, so the application's container needs no card: ``hosted-cpu`` serves as ``hosted-gpu`` does. Dev
@@ -216,14 +218,17 @@ def run_argv(spec: CampaignSpec, max_hours: float, parallel_tests: int) -> list[
         "boot-budget-sec": _whole_seconds(section, "boot_budget_sec"),
         "conc-sweep-concs": _conc_sweep_concs(section.get("conc_sweep_concs")),
         "conc-sweep-parallel": section.get("conc_sweep_parallel"),
+        "pin-server-args": _pin_server_args(section.get("pin_server_args")),
     }
     agents = [f"--autonomous-agent={source}" for source in _agent_sources(section.get("autonomous_agents"))]
     switches = _switches(section)
+    held = ["--no-source-changes"] if spec.source_changes is False else []
     return [
         "run",
         *(f"--{option}={value}" for option, value in values.items() if value is not None),
         *agents,
         *switches,
+        *held,
     ]
 
 
@@ -302,6 +307,21 @@ def _conc_sweep_concs(concs: object) -> str | None:
     if not isinstance(concs, list) or not all(isinstance(c, int) and not isinstance(c, bool) and c > 0 for c in concs):
         raise HostedRefused("multibranch.conc_sweep_concs must be a list of positive whole concurrencies")
     return ",".join(map(str, concs))
+
+
+def _pin_server_args(names: object) -> str | None:
+    """``multibranch.pin_server_args``, a list of server flag names, as ``run``'s ``FLAG[,FLAG...]``; ``run`` checks
+    each name."""
+
+    if names is None:
+        return None
+    if not isinstance(names, list) or not names or not all(_flag_name(name) for name in names):
+        raise HostedRefused("multibranch.pin_server_args must be a list of server flag names")
+    return ",".join(names)
+
+
+def _flag_name(name: object) -> bool:
+    return isinstance(name, str) and bool(name.strip()) and "," not in name
 
 
 def _switches(section: Mapping[str, Any]) -> list[str]:

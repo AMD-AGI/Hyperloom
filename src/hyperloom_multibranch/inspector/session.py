@@ -568,6 +568,12 @@ class RunSession:
         return BoardView.past(asyncio.run(self._board.snapshot_at(at)))
 
     @property
+    def board_last_entry_at(self) -> float | None:
+        """When the blackboard's latest entry was written; ``None`` while it holds none."""
+
+        return self._board.last_entry_at
+
+    @property
     def skipped_rows(self) -> int:
         """Rows of the blackboard and of the two logs that could not be read and are not shown."""
 

@@ -107,8 +107,8 @@ One line per changed non-test `src/` file, Tier 3 included — check the list ag
 ```
 
 Tiers come from [`references/tiers.md`](references/tiers.md): its table, then its Q1–Q4 for any other file, new ones
-included. Q1b bites hardest: a `Coordinator` attribute rename passes imports, lint and collection and fails hours into
-a session — grep the class name, not just the symbol. A lower tier than it gives is no route past the real tier's
+included. Q1b bites hardest: a rename behind a name-resolved entry passes imports, lint and collection and fails hours
+into a session — grep the class name, not just the symbol. A lower tier than it gives is no route past the real tier's
 checks. `COVERED`: this PR's tests exercise the blast radius, or the change cannot reach it. `GAP`: they do not, and
 it goes on the card. `N/A`: the change cannot reach it. A reason naming nothing this PR changed is worthless — "core
 file, large blast radius" is true of every PR against it. A docs-, CI- or test-only diff writes one

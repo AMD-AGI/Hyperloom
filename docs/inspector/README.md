@@ -122,7 +122,8 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
 `GET /api/snapshot` returns the whole view at the clock; `GET /api/stream` sends the same as Server-Sent Events.
 
 - **Run facts**: the manifest as the session wrote it (the build it ran on, its settings, metric, start and deadline),
-  and the report once CLOSE has written it.
+  and the report once CLOSE has written it. While a decision or judge call is later than the report's `closed_at`, the
+  report is that of an earlier leg of a session resumed since, and `run.report` is `null` until the resumed leg closes.
 - **Tests**: one entry per test on the blackboard, with its branch, kind, purpose, parent commit and state:
   `in_flight` (requested, not yet measured), `measured`, `judged` (with the gate's conclusion and the commit it made)
   or `withdrawn`; the times it was requested, measured, judged or withdrawn; and its validity and failure reason once
@@ -165,22 +166,25 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
     until the Inspector is restarted after the permissions are fixed;
   - a warning with the number of rows of the blackboard, the decision log and the judge's log that could not be read
     (a line that is no JSON object, or an entry this build cannot decode);
-  - an error when the manifest cannot be read, and when a poll of the session fails: the failure is logged at WARNING
-    with its traceback once per distinct error and appears as `run.watcher_error` until a poll succeeds, and what is
-    shown meanwhile is the last good poll.
+  - an error when the manifest cannot be read, and when a poll of the session fails, the first one at start-up
+    included: the failure is logged at WARNING with its traceback once per distinct error and appears as
+    `run.watcher_error` until a poll succeeds, and what is shown meanwhile is the last good poll (nothing, before the
+    first). The server starts all the same; `inspect` ends with "cannot serve" only when it cannot listen.
 
 ### Replay
 
-`--replay` runs a clock from the manifest's start to the session's last record (a decision, a judge call or the
-report's close); `POST /api/replay?t=&speed=&paused=` moves it. At the clock it shows the blackboard as it stood then,
-the decisions and judge calls up to then, and files whose modification time has passed. Its limits:
+`--replay` runs a clock from the manifest's start to the session's last record (a decision, a judge call, a
+blackboard entry or the report's close); `POST /api/replay?t=&speed=&paused=` moves it. At the clock it shows the
+blackboard as it stood then, the decisions and judge calls up to then, and files whose modification time has passed.
+Its limits:
 
 - It shows no claims: the session keeps only each claim's current state, not its history. A badge says so.
 - It shows no scheduler state and no run end: whether a process runs can only be read now, not at a past time.
 - It samples no host metrics: they would be this machine's now, not the run's then.
 - Agent resources show what the agent runner had written by the clock, and the phase bands the phases entered by then.
 - Points, gains and spend count only the blackboard rows written by the clock.
-- The report is hidden until the clock passes its `closed_at`.
+- The report is hidden until the clock passes its `closed_at`, and from the first later decision or judge call on, as
+  in the live view.
 - A seek moves only the clock; the blackboard is read at the new time on the next poll, and until then the view
   shows no blackboard (a badge says it is being read) rather than one later than the clock.
 - A file copied without its modification time, or written after the last record, appears only at the end.

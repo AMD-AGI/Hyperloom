@@ -92,6 +92,7 @@ REFUSALS = [
     (_with(MINIMAL, "launch", {"extra_env": {"A": 1}}), "launch.extra_env must be an object of string values"),
     (_with(MINIMAL, "launch", {"extra_env": {"A=B": "1"}}), "launch.extra_env has the invalid name 'A=B'"),
     (_with(MINIMAL, "launch", {"server_args": ["x"]}), "launch.server_args must be a string"),
+    (_with(MINIMAL, "options", {"source_changes": "no"}), "options.source_changes must be true or false"),
     (_with(MINIMAL, "options", {"eval": False}), "options.eval must be one of True, got False"),
     (_with(MINIMAL, "placement.profile", _DELETE), "placement.profile is required"),
     (_with(MINIMAL, "placement.profile", "local"), "placement.profile must be one of 'hosted-gpu', 'hosted-cpu'"),

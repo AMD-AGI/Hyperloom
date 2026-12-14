@@ -11,8 +11,17 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from enum import Enum
 
 from inference_suite.frameworks import Framework, FrameworkFacts, FrameworkKind, framework_facts
+
+
+class ProfilerBackend(str, Enum):
+    """Which profiler backend captures GPU traces for a framework."""
+
+    TORCH = "torch"
+    ROCPROF_V3 = "rocprofv3"
+    NONE = "none"
 
 
 @dataclass(frozen=True)
@@ -28,6 +37,9 @@ class FrameworkSpec:
     # The native component the session builds the server from out of the framework checkout; ``None`` when the server
     # is the image's.
     native_component: str | None = None
+    # Whether the framework checkout is the model the server loads (a Loom package), so the source patches a session
+    # keeps there are the optimized model and the checkout at the session's base is the baseline one.
+    serves_framework_source: bool = False
     # The point variables, and the CLI options appended from ``extra_args_env``, that fix what a scriptable framework's
     # shipped script measures, which no test may change.
     workload_envs: tuple[str, ...] = ()
@@ -106,6 +118,16 @@ FRAMEWORKS: dict[str, FrameworkSpec] = {
         source_root=None,
         throughput_unit="tok/s",
         native_component="llamacpp",
+    ),
+    # The server is the installed hrx-loom SDK's loom-serve; what a session changes lives in the model package, which
+    # ``--framework-path`` names as the checkout to patch.
+    Framework.LOOM.value: FrameworkSpec(
+        name=Framework.LOOM.value,
+        extra_args_env="EXTRA_LOOM_ARGS",
+        repo_url="https://github.com/ROCm/hrx-system.git",
+        source_root=None,
+        throughput_unit="tok/s",
+        serves_framework_source=True,
     ),
     Framework.CUSTOM.value: FrameworkSpec(
         name=Framework.CUSTOM.value,
@@ -187,10 +209,12 @@ def source_root(framework: str) -> str | None:
     return _registered_spec(framework).source_root
 
 
-def loads_model_file(framework: str | None) -> bool:
-    """Return whether ``framework`` loads a model file itself (llama.cpp's GGUF) rather than a checkpoint an HF loader
-    reads."""
-    return _facts(_spec_or_default(framework)).model_file is not None
+def reads_hf_checkpoint(framework: str | None) -> bool:
+    """Return whether ``framework``'s server reads its checkpoint through an HF loader, so the loader's flags (such as
+    ``--trust-remote-code``) apply: not when it loads a model file itself (llama.cpp's GGUF) or a model card (a Loom
+    package's ``model.json``)."""
+    facts = _facts(_spec_or_default(framework))
+    return facts.model_file is None and facts.model_card is None
 
 
 def served_model(framework: str | None, model_path: str) -> str:
@@ -218,16 +242,36 @@ def native_component(framework: str) -> str | None:
     return None if spec is None else spec.native_component
 
 
+def serves_framework_source(framework: str | None) -> bool:
+    """Return whether ``framework``'s server loads its framework checkout as the model."""
+    spec = FRAMEWORKS.get(str(framework or "").strip().lower())
+    return spec is not None and spec.serves_framework_source
+
+
 def repo_url(framework: str) -> str:
     """Return ``framework``'s upstream repo URL, or ``""`` when it has none."""
     return _registered_spec(framework).repo_url or ""
 
 
 def torch_profiled(framework: str | None) -> bool:
-    """Return whether ``framework`` can be profiled: Hyperloom ships a profile configuration only for a framework that
-    runs under the torch profiler, which a native server does not."""
+    """Return whether ``framework`` runs under the torch profiler (a native server does not)."""
     command = _facts(_spec_or_default(framework)).server_command
     return command is None or not command.native
+
+
+def profiler_backend(framework: str | None) -> ProfilerBackend:
+    """Derive the profiler backend for ``framework`` from ``inference_suite.frameworks``."""
+    facts = _facts(_spec_or_default(framework))
+    if facts.profiler is not None and facts.profiler.wrapper == "rocprofv3":
+        return ProfilerBackend.ROCPROF_V3
+    if facts.server_command is None or not facts.server_command.native:
+        return ProfilerBackend.TORCH
+    return ProfilerBackend.NONE
+
+
+def is_profiled(framework: str | None) -> bool:
+    """Return whether Hyperloom ships a profile configuration for ``framework`` (torch or rocprofv3)."""
+    return profiler_backend(framework) is not ProfilerBackend.NONE
 
 
 def shipped_config_name(kind: str, framework: str) -> str:

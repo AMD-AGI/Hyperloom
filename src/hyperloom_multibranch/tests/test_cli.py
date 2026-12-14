@@ -32,6 +32,7 @@ import logging
 import os
 import re
 import shlex
+import signal
 import stat
 import subprocess
 import sys
@@ -69,7 +70,7 @@ from hyperloom_common.llm.llm_config import (
     DEFAULT_CODEX_MODEL,
     DEFAULT_DEEPSEEK_HARNESS_MODEL,
 )
-from hyperloom.common.gpu_power_settings import GPU_POWER_SAMPLING_ENV, DeclaredPowerSettings
+from hyperloom.common.gpu_power_settings import GPU_POWER_SAMPLING_ENV, DeclaredPowerSettings, GpuPowerSettingsError
 from hyperloom.common.owner_scope import local_owner_scope
 from hyperloom.common.perf_metric import GRADED_INTVTY_P50, GRADED_OUTPUT, TOTAL_TOKEN_THROUGHPUT
 from hyperloom.hosted.campaign import CampaignSpec, parse_campaign
@@ -95,12 +96,13 @@ from hyperloom.measure.user_tree import USER_TREE_DIR, USER_TREE_ENV, load_snaps
 from hyperloom_multibranch import cli
 from hyperloom_multibranch import cli_options
 from hyperloom_multibranch.inspector import cli as inspector_cli
+from hyperloom_multibranch import gpu_power_apply
 from hyperloom_multibranch import run_defaults
 from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom_multibranch.contracts.blackboard.records import BaselineRecord
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
-from hyperloom_multibranch.blackboard.codec import encode
+from hyperloom_multibranch.blackboard.codec import decode, encode
 from hyperloom_multibranch.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
 from hyperloom_multibranch.blackboard.rsi.archive import ARCHIVE_ENV, TreeArchive
 from hyperloom_multibranch.scheduling.budget import (
@@ -207,19 +209,8 @@ SCRIPTABLE_ARGS = [
 ]  # fmt: skip
 
 
-#: Main-flow runtime packages the scheduler must not load; it shares no process state with the main flow.
-MAIN_FLOW_RUNTIME = (
-    "hyperloom.orchestrator.loop",
-    "hyperloom.orchestrator.phases",
-    "hyperloom.orchestrator.state",
-    "hyperloom.orchestrator.bus",
-    "hyperloom.orchestrator.actions.executors",
-    "hyperloom.orchestrator.specialists.subprocess_",
-    "hyperloom.orchestrator.specialists.runner",
-    "hyperloom.orchestrator.kernel.patch_conflict_merge",
-)
-#: The round library is main-flow runtime too, but for the module that says why a round is stopped and the server-log
-#: readers a specialist prompt takes its rule names from; none of them holds process state.
+#: The round library the scheduler must not load, but for the module that says why a round is stopped and the
+#: server-log readers a specialist prompt takes its rule names from; none of them holds process state.
 ROUND_LIBRARY = "hyperloom.rounds."
 ROUND_STATELESS_MODULES = (
     "hyperloom.rounds.stop_attribution",
@@ -229,8 +220,7 @@ ROUND_STATELESS_MODULES = (
 IMPORT_PROBE = (
     "import sys, hyperloom_multibranch.cli, hyperloom_multibranch.scheduling.lifecycle, "
     "hyperloom_multibranch.scheduling.exports; "
-    f"print([m for m in sys.modules if m.startswith({MAIN_FLOW_RUNTIME!r})"
-    f" or m.startswith({ROUND_LIBRARY!r}) and m not in {ROUND_STATELESS_MODULES!r}])"
+    f"print([m for m in sys.modules if m.startswith({ROUND_LIBRARY!r}) and m not in {ROUND_STATELESS_MODULES!r}])"
 )
 
 
@@ -395,6 +385,7 @@ def test_a_scriptable_run_asks_its_script_for_the_model_by_its_registry_name() -
             "--agentx-objective is not taken by a scriptable workload",
         ),
         ([*SCRIPTABLE_ARGS, "--conc-sweep-concs", "1,2"], "--conc-sweep-concs are a server's"),
+        ([*SCRIPTABLE_ARGS, "--no-source-changes"], "--no-source-changes keeps a server's launch"),
     ],
 )
 def test_a_scriptable_run_refuses_what_its_script_does_not_take(args: list[str], message: str) -> None:
@@ -422,12 +413,16 @@ def _custom_args(tmp_path: Path, *extra: str) -> list[str]:
 
 
 def test_a_custom_run_records_the_operators_checkout_scripts_directory_and_pins_in_order(tmp_path: Path) -> None:
-    workload = _settings(workload=_custom_args(tmp_path, "--extra-env", "STEPS=4", "--extra-env", "OUT=a=b")).workload
+    workload = _settings(
+        workload=_custom_args(tmp_path, "--extra-env", "TOKEN_LAYOUT=4", "--extra-env", "OUT=a=b")
+    ).workload
 
     assert workload.kind is WorkloadKind.SCRIPTABLE and workload.scriptable is not None
     assert workload.scriptable == ScriptableShape(
         operator=OperatorScript(
-            str((tmp_path / "tree").resolve()), str((tmp_path / "scripts").resolve()), (("STEPS", "4"), ("OUT", "a=b"))
+            str((tmp_path / "tree").resolve()),
+            str((tmp_path / "scripts").resolve()),
+            (("TOKEN_LAYOUT", "4"), ("OUT", "a=b")),
         )
     )
 
@@ -461,7 +456,8 @@ def test_a_custom_run_records_its_pins_as_given_even_a_link_whose_name_matters(t
         (["--extra-env", "1X=1"], "--extra-env: "),
         (["--extra-env", "ISL=1024"], "--extra-env sets ISL, which the measurement or the options own"),
         (["--extra-env", "CUSTOM_DIR=/x"], "--extra-env sets CUSTOM_DIR, which the measurement or the options own"),
-        (["--extra-env", "HF_TOKEN=hf_x"], "--extra-env sets HF_TOKEN, a credential"),
+        (["--extra-env", "HF_TOKEN=hf_x"], "--extra-env sets HF_TOKEN, a credential; keep a credential in the shell"),
+        (["--extra-env", "STEPS=ghp_" + "q" * 36], "--extra-env sets STEPS, a credential"),
     ],
 )
 def test_a_custom_run_refuses_what_its_script_may_not_be_given(tmp_path: Path, extra: list[str], message: str) -> None:
@@ -1221,6 +1217,33 @@ def test_an_agent_directions_map_without_an_agent_or_directions_is_a_usage_error
         _settings(*agents, "--agent-directions", str(path))
 
 
+def test_source_changes_are_kept_unless_the_command_line_holds_the_session_to_launch_configuration() -> None:
+    assert _settings().source_changes is True
+    assert _settings("--no-source-changes").source_changes is False
+
+
+def test_a_session_held_to_launch_configuration_takes_no_autonomous_agent() -> None:
+    with pytest.raises(ValueError, match="--no-source-changes is not taken with --autonomous-agent"):
+        _settings("--no-source-changes", "--autonomous-agent", "/agents/a")
+
+
+def test_a_session_held_to_launch_configuration_lends_no_dev_sandbox() -> None:
+    with pytest.raises(ValueError, match="--no-source-changes is not taken with --dev-leases"):
+        _settings("--no-source-changes", "--dev-leases", "1")
+    assert _settings("--no-source-changes", "--dev-leases", "0").dev_leases == 0
+
+
+def test_the_manifest_keeps_a_session_held_to_launch_configuration() -> None:
+    held = replace(_settings(), source_changes=False)
+    assert decode(RunSettings, encode(held)).source_changes is False
+
+
+def test_a_resume_takes_its_sessions_setting_and_no_source_changes_option_beside_it() -> None:
+    args = cli_options.build_parser().parse_args(["run", "--resume", "MB-session", "--no-source-changes"])
+    with pytest.raises(ValueError, match="and no other option but .*; given: source_changes"):
+        cli_options.refuse_options_beside_resume(args)
+
+
 def test_dev_leases_lend_specialists_dev_sandboxes_and_default_to_none() -> None:
     assert _settings().dev_leases == 0
     assert _settings("--dev-leases", "2").dev_leases == 2
@@ -1357,9 +1380,11 @@ def operator_env(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempP
 
 
 @pytest.fixture(autouse=True)
-def eight_cards(monkeypatch: pytest.MonkeyPatch) -> None:
-    """This machine shows eight cards, and the operator names no AgentX switch or benchmark YAML."""
+def eight_cards(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """This machine shows eight cards, none of them left at power settings a killed command applied (the records are
+    looked for in an empty directory, not this host's), and the operator names no AgentX switch or benchmark YAML."""
 
+    monkeypatch.setattr(gpu_power_apply, "GPU_POWER_LEDGER_DIR", tmp_path_factory.mktemp("gpu-power-records"))
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "0,1,2,3,4,5,6,7")
     monkeypatch.delenv(AGENTX_ENV, raising=False)
     monkeypatch.delenv(BENCHMARK_CONFIG_ENV, raising=False)
@@ -2468,7 +2493,7 @@ def test_an_rsi_archive_that_is_not_a_writable_directory_fails_loudly_before_cre
     assert not any(tmp_path.iterdir())
 
 
-def test_importing_the_command_and_the_session_loads_no_main_flow_runtime() -> None:
+def test_importing_the_command_and_the_session_loads_no_stateful_round_module() -> None:
     probe = subprocess.run([sys.executable, "-c", IMPORT_PROBE], capture_output=True, text=True, check=True)
     assert probe.stdout.strip() == "[]"
 
@@ -2659,6 +2684,54 @@ def test_a_session_that_still_runs_is_busy_not_a_usage_error_and_changes_nothing
     assert f"is still running as [{os.getpid()}]" in captured.err and "usage:" not in captured.err
     assert captured.out == ""
     assert agent_cli == [] and _tree(layout.root) == before
+
+
+@pytest.mark.parametrize(
+    "command", [["final-only"], ["run", "--resume"], ["conc-sweep"]], ids=["final-only", "run --resume", "conc-sweep"]
+)
+@pytest.mark.usefixtures("ready_environment")
+def test_a_session_another_run_holds_is_busy_before_the_command_sets_its_cards(
+    command: list[str], setting_cards: CardsSet, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    layout = _ended_before_final(tmp_path / "MB-20300102T030405Z-0123abcd")
+    layout.final_only_lock.write_text("4242\n", encoding="utf-8")
+    before = _tree(layout.root)
+
+    assert cli.main([*command, str(layout.root), "--apply-gpu-power-settings"]) == cli.EXIT_BUSY
+
+    assert setting_cards == [], "a busy session answers 3 having changed nothing, its cards included"
+    assert f"{layout.final_only_lock} is held, by the pid it names" in capsys.readouterr().err
+    assert _tree(layout.root) == before
+
+
+@pytest.mark.parametrize(
+    "command", [["final-only"], ["run", "--resume"], ["conc-sweep"]], ids=["final-only", "run --resume", "conc-sweep"]
+)
+@pytest.mark.usefixtures("ready_environment")
+def test_a_session_this_account_cannot_search_is_a_usage_error_not_a_traceback(
+    command: list[str], setting_cards: CardsSet, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The account cannot stat a path in the session's directory or open its manifest, as for a 0700 directory of
+    another account's; tests may run as root, which no mode keeps out, so the denials are stood in for."""
+    layout = _ended_before_final(tmp_path / "MB-20300102T030405Z-0123abcd")
+    stat = os.stat
+
+    def denied_inside(path: str | os.PathLike[str] | int, **kwargs: bool) -> os.stat_result:
+        if not isinstance(path, int) and Path(path).parent == layout.root:
+            raise PermissionError(13, "Permission denied", os.fspath(path))
+        return stat(path, **kwargs)
+
+    def unreadable(path: Path) -> NoReturn:
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(os, "stat", denied_inside)
+    monkeypatch.setattr(resumption, "read_manifest", unreadable)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main([*command, str(layout.root), "--apply-gpu-power-settings"])
+
+    assert exc.value.code == cli.EXIT_USAGE
+    assert setting_cards == []
 
 
 def _launch_line(out: str) -> dict[str, str]:
@@ -2863,9 +2936,8 @@ def test_a_resume_takes_no_other_run_option(
         cli.main(["run", "--resume", str(layout.root), "--tp", "2", "--max-hours", "3"])
 
     assert exc.value.code == cli.EXIT_USAGE
-    assert "no other option but --extend-hours, -v, --launch-info-file and --degraded-kb; given: tp, max_hours" in (
-        capsys.readouterr().err
-    )
+    beside_resume = "--extend-hours, -v, --launch-info-file, --degraded-kb and --apply-gpu-power-settings"
+    assert f"no other option but {beside_resume}; given: tp, max_hours" in capsys.readouterr().err
     beside = ["--tp", "2", "--launch-info-file", str(tmp_path / "launch.json"), "-v", "--extend-hours", "1"]
     with pytest.raises(SystemExit):
         cli.main(["run", "--resume", str(layout.root), *beside])
@@ -3205,6 +3277,21 @@ def test_a_resume_continues_the_session_on_the_settings_its_manifest_holds(
     assert not any(workspace.iterdir())
     [deadline] = RESUMED_TO
     assert 3600.0 + before <= deadline <= 3600.0 + time.time(), "the first deadline, moved by the time it was down"
+
+
+@pytest.mark.parametrize("command", [["run", "--resume"], ["final-only"]], ids=["run --resume", "final-only"])
+@pytest.mark.usefixtures("ready_environment")
+def test_a_leg_over_a_session_held_to_launch_configuration_runs_held_to_it(
+    command: list[str], agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "workspace"))
+    layout = _ended_before_final(tmp_path / "session")
+    held = replace(_settings(), source_changes=False)
+    _manifest(layout, settings=encode(held))
+
+    assert cli.main([*command, str(layout.root)]) == 0
+
+    assert agent_cli == [held], "the manifest's setting, which no option of the leg names"
 
 
 @pytest.mark.usefixtures("ready_environment")
@@ -4575,6 +4662,77 @@ def test_a_restart_of_a_spec_measured_locally_finishes_the_session_on_this_conta
     assert host.exit_document() == {"final": True, "returncode": 0, "stop_reason": "time_exhausted"}
 
 
+# -- run --pin-server-args --------------------------------------------------------------------------------------------
+
+
+def test_a_run_without_pin_server_args_pins_nothing() -> None:
+    assert _settings().pin_server_args == ()
+
+
+def test_pin_server_args_are_the_names_of_the_flags_to_hold() -> None:
+    settings = _settings("--pin-server-args", "max-model-len,--enable_prefix_caching")
+
+    assert settings.pin_server_args == ("max-model-len", "enable-prefix-caching")
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("m", "one-letter"),
+        ("max-model-len,max-model-len", "more than once"),
+        ("max-model-len=4096", "not a flag name"),
+    ],
+)
+def test_pin_server_args_that_name_no_whole_long_flag_exit_with_a_usage_error(
+    value: str, message: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run", *WORKLOAD_ARGS, "--pin-server-args", value])
+
+    assert exc.value.code == 2
+    assert message in capsys.readouterr().err
+
+
+def test_pin_server_args_are_refused_for_a_scriptable_workload() -> None:
+    with pytest.raises(
+        ValueError, match="--pin-server-args holds a server's flags; a scriptable workload launches none"
+    ):
+        _settings("--pin-server-args", "max-num-seqs", workload=SCRIPTABLE_ARGS)
+
+
+@pytest.mark.parametrize("measurement", ["local", "hosted"])
+def test_pin_server_args_are_held_wherever_the_session_measures(measurement: str) -> None:
+    settings = _settings("--pin-server-args", "max-num-seqs", "--measurement", measurement)
+
+    assert settings.pin_server_args == ("max-num-seqs",)
+
+
+def test_pin_server_args_are_not_given_beside_resume(tmp_path: Path) -> None:
+    args = cli_options.build_parser().parse_args(
+        ["run", "--resume", str(tmp_path), "--pin-server-args", "max-num-seqs"]
+    )
+
+    with pytest.raises(ValueError, match="given: pin_server_args"):
+        cli_options.refuse_options_beside_resume(args)
+
+
+def test_a_resumed_session_keeps_the_pins_its_manifest_recorded(tmp_path: Path) -> None:
+    settings = _settings("--pin-server-args", "max-num-seqs")
+    manifest = SessionManifest(
+        code_version=code_version(),
+        rule_pack=dict(rule_pack_identity()),
+        session_id="MB-x",
+        started_at=0.0,
+        deadline=3600.0,
+        settings=settings,
+        metric=settings.workload.metric,
+        policy_versions={},
+    )
+    manifest.write(tmp_path / "MB-manifest.json")
+
+    assert read_manifest(tmp_path / "MB-manifest.json").settings.pin_server_args == ("max-num-seqs",)
+
+
 # -- run --measurement hosted -----------------------------------------------------------------------------------------
 #: A grant handed to a session started by hand: the sandbox group, the measurement key, the limits and the source.
 HANDED = {
@@ -5128,6 +5286,148 @@ def test_a_run_on_cards_that_are_not_at_the_settings_it_declares_starts_no_sessi
     assert agent_cli == [] and not any(tmp_path.iterdir())
     assert cli.main(["run", *WORKLOAD_ARGS, "--gpu-power-cap-w", "1400"]) == 0
     assert [run.workload.declared.power.power_cap_w for run in agent_cli] == [1400.0]
+
+
+# -- the declared power cap and performance level a command may set itself -----------------------------------------
+
+#: What a command did about its cards, in order: ``("applied", settings, sessions)`` with the power settings it was to
+#: set and how many sessions it had run by then, and ``("restored", sessions)`` once what it set was put back.
+CardsSet = list[tuple[object, ...]]
+
+
+@pytest.fixture
+def setting_cards(monkeypatch: pytest.MonkeyPatch, agent_cli: list[RunSettings]) -> Iterator[CardsSet]:
+    """A stand-in for what sets this machine's cards, its restore held by a guard of the test's own; yields what the
+    command did of it (:data:`CardsSet`)."""
+
+    done: CardsSet = []
+    guard = gpu_power_apply._RestoreGuard()
+    handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGHUP)}
+
+    def apply_for_session(declared: DeclaredPowerSettings, *, owner: str) -> None:
+        done.append(("applied", declared, len(agent_cli)))
+        guard.arm(lambda: done.append(("restored", len(agent_cli))) or [])
+
+    monkeypatch.setattr(gpu_power_apply, "_GUARD", guard)
+    monkeypatch.setattr(gpu_power_apply, "apply_for_session", apply_for_session)
+    yield done
+    for sig, handler in handlers.items():
+        signal.signal(sig, handler)
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_run_given_the_permission_sets_what_it_declares_before_its_session_and_puts_it_back_after(
+    setting_cards: CardsSet, agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+
+    assert cli.main(["run", *WORKLOAD_ARGS, *DECLARED_ARGS, "--apply-gpu-power-settings"]) == 0
+
+    assert setting_cards == [("applied", DECLARED.power, 0), ("restored", 1)]
+    assert agent_cli == [_settings(*DECLARED_ARGS)], "the permission is the command's: no setting of the session"
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_run_whose_cards_do_not_read_as_it_set_them_starts_no_session_and_puts_them_back(
+    setting_cards: CardsSet,
+    agent_cli: list[RunSettings],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """This machine's eight cards read 1400 W each whatever was set, as a set that exits 0 and does not take leaves
+    them."""
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    monkeypatch.setattr(runner_hardware, "check_settings", check_settings)
+    monkeypatch.setattr(subprocess, "run", answering(node_amd_smi(range(8))))
+    asked = ["--gpu-power-cap-w", "1000", "--apply-gpu-power-settings"]
+
+    assert cli.main(["run", *WORKLOAD_ARGS, *asked]) == cli.EXIT_FAILED
+
+    assert setting_cards == [("applied", DeclaredPowerSettings(power_cap_w=1000.0), 0), ("restored", 0)]
+    refusal = capsys.readouterr().err
+    assert "sets only as --apply-gpu-power-settings permits: GPU 0 power cap is 1400.0 W, declared 1000 W" in refusal
+    assert agent_cli == [] and not any(tmp_path.iterdir())
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_run_that_may_not_set_its_cards_starts_no_session_and_says_why(
+    agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def refused(declared: DeclaredPowerSettings, *, owner: str) -> NoReturn:
+        raise GpuPowerSettingsError("--apply-gpu-power-settings needs root, as amd-smi set does")
+
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    monkeypatch.setattr(gpu_power_apply, "apply_for_session", refused)
+
+    assert cli.main(["run", *WORKLOAD_ARGS, "--gpu-perf-level", "high", "--apply-gpu-power-settings"]) == 1
+
+    said = "cannot run a session, the GPU power settings the session declares cannot be applied: "
+    assert f"{cli_options.PROG}: {said}--apply-gpu-power-settings needs root" in capsys.readouterr().err
+    assert agent_cli == [] and not any(tmp_path.iterdir())
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_a_run_without_the_permission_sets_nothing_and_warns_of_cards_a_killed_command_left_set(
+    setting_cards: CardsSet,
+    agent_cli: list[RunSettings],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    monkeypatch.setattr(gpu_power_apply, "orphaned_power_settings_warning", lambda: "GPU 4 at cap 900 W from pid 7")
+
+    with caplog.at_level(logging.WARNING, logger=gpu_power_apply.__name__):
+        assert cli.main(["run", *WORKLOAD_ARGS, *DECLARED_ARGS]) == 0
+
+    assert setting_cards == [] and agent_cli == [_settings(*DECLARED_ARGS)]
+    assert caplog.messages == ["GPU 4 at cap 900 W from pid 7"]
+
+
+@pytest.mark.usefixtures("ready_environment")
+def test_the_permission_is_a_usage_error_for_a_run_measured_in_hosted_sandboxes(
+    handed: Started, capsys: pytest.CaptureFixture[str]
+) -> None:
+    asked = ["--measurement", "hosted", "--gpu-power-cap-w", "1400", "--apply-gpu-power-settings"]
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run", *WORKLOAD_ARGS, *asked])
+
+    assert exc.value.code == cli.EXIT_USAGE
+    assert "--apply-gpu-power-settings is not taken with --measurement hosted" in capsys.readouterr().err
+    assert handed.sessions == []
+
+
+@pytest.mark.parametrize("leg", [["final-only"], ["run", "--resume"]], ids=["final-only", "resume"])
+@pytest.mark.usefixtures("ready_environment")
+def test_a_command_over_a_session_sets_what_its_manifest_declares_only_when_it_is_given_the_permission_again(
+    leg: list[str], setting_cards: CardsSet, agent_cli: list[RunSettings], tmp_path: Path
+) -> None:
+    layout = _ended_before_final(tmp_path / "session")
+    document = json.loads(layout.manifest.read_text(encoding="utf-8"))
+    document["settings"]["workload"]["declared"] = DECLARED_IN_THE_MANIFEST
+    _write(layout.manifest, document)
+
+    assert cli.main([*leg, str(layout.root)]) == 0
+    assert setting_cards == [], "what the first command set it put back, and no session keeps the permission"
+    assert cli.main([*leg, str(layout.root), "--apply-gpu-power-settings"]) == 0
+
+    assert setting_cards == [("applied", DECLARED.power, 1), ("restored", 2)]
+    assert [run.workload.declared for run in agent_cli] == [DECLARED, DECLARED]
+
+
+def test_a_conc_sweep_takes_the_permission_and_an_enablement_does_not(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    parser = cli_options.build_parser()
+    sweep = ["conc-sweep", str(tmp_path)]
+
+    assert parser.parse_args(sweep).apply_gpu_power_settings is False
+    assert parser.parse_args([*sweep, "--apply-gpu-power-settings"]).apply_gpu_power_settings is True
+    with pytest.raises(SystemExit):
+        parser.parse_args(["enablement", *WORKLOAD_ARGS, "--gpu-power-cap-w", "1400", "--apply-gpu-power-settings"])
+    assert "unrecognized arguments: --apply-gpu-power-settings" in capsys.readouterr().err
 
 
 # -- the power budget a session holds its tests to -----------------------------------------------------------------

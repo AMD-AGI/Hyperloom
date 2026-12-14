@@ -1,0 +1,24 @@
+# Profile benchmark point for $FRAMEWORK=llamacpp: baseline_llamacpp.yaml with rocprofv3 kernel tracing on,
+# so the round wraps llama-server under rocprofv3 and writes a rocprof_trace dir that rocprofv3_analysis and
+# KernelForge read. `benchmark.model` is a placeholder: the executor replaces it with --model / $MODEL_PATH.
+
+benchmark:
+  framework: llamacpp
+  model: /models/Qwen-Qwen3-8B
+  precision: q8_0
+
+  envs:
+    TP: 1
+    CONC: 15
+    ISL: 512
+    OSL: 128
+    RANDOM_RANGE_RATIO: 1
+    PROFILE: "1"
+
+  timeout_seconds: 3600
+
+  profiler:
+    torch_profiler:
+      enabled: false
+    rocprofv3:
+      enabled: true

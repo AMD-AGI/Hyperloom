@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import bisect
 import logging
+import math
 import threading
 import time
 from dataclasses import dataclass
@@ -145,12 +146,13 @@ class Stream:
 @dataclass(frozen=True)
 class SessionFiles:
     """What the session's own files said at the last poll: its manifest, or why it could not be read, its report once
-    written, and why parts of its blackboard cannot be read."""
+    written, why parts of its blackboard cannot be read, and when the blackboard's latest entry was written."""
 
     manifest: SessionManifest | None = None
     manifest_error: str | None = None
     report: dict | None = None
     unreadable: tuple[str, ...] = ()
+    board_last_entry_at: float | None = None
 
 
 @dataclass(frozen=True)
@@ -185,7 +187,8 @@ class Watcher:
         self.gpu_problem: str | None = None
         self.watcher_error: str | None = None
         self.artifact_index = artifacts_mod.ArtifactIndex()
-        self._last_index = 0.0
+        self._last_index = -math.inf
+        self._index_stale = True
         self._last_sample = 0.0
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -193,7 +196,7 @@ class Watcher:
     # ----- polling -------------------------------------------------------------------------------------------
 
     def start(self) -> None:
-        self.poll()
+        self._tick()
         self._thread = threading.Thread(target=self._run, name="inspector-watcher", daemon=True)
         self._thread.start()
 
@@ -205,8 +208,9 @@ class Watcher:
             self._tick()
 
     def _tick(self) -> None:
-        """One poll of the watcher thread. A poll that fails is logged with its traceback once per distinct error and
-        shown as :attr:`watcher_error` (``run.watcher_error`` and an error badge) until a poll succeeds."""
+        """One poll, the first one at :meth:`start` included. A poll that fails is logged with its traceback once per
+        distinct error and shown as :attr:`watcher_error` (``run.watcher_error`` and an error badge) until a poll
+        succeeds."""
         error = None
         try:
             self.poll()
@@ -251,10 +255,13 @@ class Watcher:
             facts = (board, skipped, scheduler, run_end, resources)
             changed |= facts != (self.board, self.skipped_rows, self.scheduler, self.run_end, self.agent_resources)
             self.board, self.skipped_rows, self.scheduler, self.run_end, self.agent_resources = facts
+            # The index stays stale until a rebuild on a poll that saw no change: the last files a session writes (the
+            # report's Markdown right after its JSON) come with no later change to rebuild on.
+            self._index_stale |= changed
             now = time.monotonic()
-            if not self._last_index or (changed and now - self._last_index > _INDEX_EVERY_SEC):
+            if self._index_stale and now - self._last_index > _INDEX_EVERY_SEC:
                 self.artifact_index = artifacts_mod.index(self.session_dir)
-                self._last_index = now
+                self._last_index, self._index_stale = now, changed
             if changed:
                 self.version += 1
 
@@ -268,20 +275,24 @@ class Watcher:
         self.version += 1
 
     def _read_files(self) -> SessionFiles:
-        report, unreadable = self.session.report(), self.session.unreadable()
+        session = self.session
+        report, unreadable, last_entry = session.report(), session.unreadable(), session.board_last_entry_at
         try:
-            return SessionFiles(self.session.manifest(), None, report, unreadable)
+            return SessionFiles(session.manifest(), None, report, unreadable, last_entry)
         except (OSError, ValueError, TypeError, KeyError) as exc:
-            why = f"cannot read the run's manifest {self.session.layout.manifest}: {type(exc).__name__}: {exc}"
-            return SessionFiles(None, why, report, unreadable)
+            why = f"cannot read the run's manifest {session.layout.manifest}: {type(exc).__name__}: {exc}"
+            return SessionFiles(None, why, report, unreadable, last_entry)
 
     def _update_range(self) -> None:
-        """The replay runs from the run's start to its last record: a decision, a judge call or the report's close."""
+        """The replay runs from the run's start to its last record: a decision, a judge call, a blackboard entry or the
+        report's close."""
         decisions = self.streams[DECISION].times
         ends = [*decisions[-1:], *(float(c["at"]) for c in self.judge_calls[-1:])]
-        report, manifest = self.files.report, self.files.manifest
+        report, manifest, last_entry = self.files.report, self.files.manifest, self.files.board_last_entry_at
         if report is not None:
             ends.append(float(report["closed_at"]))
+        if last_entry is not None:
+            ends.append(last_entry)
         start = manifest.started_at if manifest is not None else (decisions[0] if decisions else None)
         self.clock.set_range(start, max(ends, default=start))
 
@@ -294,11 +305,20 @@ class Watcher:
         return self.board
 
     def _report_at(self, clock: float) -> dict | None:
-        """The report; in replay only once the clock has passed its close."""
+        """The report once *clock* has passed its close, unless a decision or judge call by then is later than it: that
+        record belongs to a leg resumed since, which has not closed yet."""
         report = self.files.report
-        if report is None or (self.clock.replay and float(report["closed_at"]) > clock):
+        if report is None:
             return None
-        return report
+        closed_at = float(report["closed_at"])
+        return report if closed_at <= clock and self._last_record_at(clock) <= closed_at else None
+
+    def _last_record_at(self, clock: float) -> float:
+        """The time of the latest decision or judge call at or before *clock*."""
+        decisions = self.streams[DECISION].times
+        released = bisect.bisect_right(decisions, clock)
+        calls = (float(call["at"]) for call in self.judge_calls if float(call["at"]) <= clock)
+        return max([*decisions[released - 1 : released], *calls], default=-math.inf)
 
     def _judge_calls_at(self, clock: float) -> list[dict]:
         return [

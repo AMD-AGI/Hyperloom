@@ -12,9 +12,6 @@ import subprocess
 from pathlib import Path
 
 from hyperloom.host_setup import INSTALL_SCRIPT
-from hyperloom.orchestrator.delivery.change import Undone, Written, open_window
-from hyperloom.orchestrator.delivery.checkout import checkout_of
-from hyperloom.orchestrator.specialists.worktrees import _setup_worktree
 
 _INSTALL = INSTALL_SCRIPT
 _FUNCTIONS = (
@@ -158,31 +155,3 @@ def test_untracked_content_over_the_limit_is_refused(tmp_path: Path) -> None:
 
     assert result.returncode != 0
     assert _git(repo, "rev-parse", "HEAD") == head
-
-
-_CANDIDATE = "--- a/pkg/edited.py\n+++ b/pkg/edited.py\n@@ -1 +1 @@\n-edited = 2\n+edited = candidate\n"
-
-
-def test_a_candidate_reverts_to_the_served_tree(tmp_path: Path) -> None:
-    repo = _pinned(tmp_path)
-
-    window = open_window(tmp_path / "session", "test", "candidate")
-
-    assert window.set_aside_uncommitted(checkout_of(repo)).files == ()
-    landed = window.land(repo, _CANDIDATE, "candidate")
-    assert isinstance(landed, Written), landed
-    assert (repo / "pkg" / "edited.py").read_text() == "edited = candidate\n"
-    assert isinstance(window.undo(), Undone)
-
-    assert (repo / "pkg" / "edited.py").read_text() == "edited = 2\n"
-    assert (repo / "pkg" / "shipped.py").read_text() == "shipped = 1\n"
-
-
-def test_a_specialist_worktree_is_cut_from_the_served_tree(tmp_path: Path) -> None:
-    repo = _pinned(tmp_path)
-
-    worktree, error = _setup_worktree(repo, tmp_path / "specialist", "specialist/branch")
-
-    assert error == ""
-    assert (worktree / "pkg" / "edited.py").read_text() == "edited = 2\n"
-    assert (worktree / "pkg" / "shipped.py").read_text() == "shipped = 1\n"
