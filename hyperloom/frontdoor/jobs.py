@@ -38,7 +38,7 @@ import math
 import os
 import subprocess
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -93,6 +93,19 @@ def flags(environ: Mapping[str, str], now: float | None = None) -> list[str]:
         if not out:
             raise Refused(f"${ENV_SUCCESSOR} needs this job's hand-off time: ${ENV_MINUTES} or ${ENV_UNTIL}")
         out += ["--successor", successor]
+    return out
+
+
+def as_a_time(environ: Mapping[str, str], job: Sequence[str]) -> Mapping[str, str]:
+    """The environment for what this command starts after the engine: this job's hand-off time as a time
+    (``$HYPERLOOM_JOB_UNTIL``), where the environment gave it as minutes. ``job`` is what ``flags`` made of the
+    environment at this command's start. Minutes count from a process's own start, so a step started hours
+    into the job (the accuracy check, the sweep) would count them again from there, and run past the job's
+    end. An environment that names a time, or no hand-off time, is given back as it is."""
+    if not environ.get(ENV_MINUTES, "").strip() or "--until" not in job:
+        return environ
+    out = {name: value for name, value in environ.items() if name != ENV_MINUTES}
+    out[ENV_UNTIL] = job[list(job).index("--until") + 1]
     return out
 
 
@@ -383,6 +396,7 @@ __all__ = [
     "ENV_MINUTES",
     "ENV_SUCCESSOR",
     "ENV_UNTIL",
+    "as_a_time",
     "GONE",
     "HANDED_OVER",
     "LAID_IN",

@@ -574,6 +574,8 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
     engine_root = engine.root(environ)
     _credentialed(environ)
     job = jobs.flags(environ)  # before a resume waits for the last job: the minutes of this job count from here
+    # What follows the campaign is started hours later, each step a process of its own: it is given the time.
+    environ = jobs.as_a_time(environ, job)
     clock: list[str] = []
     if settings.resume_from:
         session_dir, document = session.resume(settings, argv)

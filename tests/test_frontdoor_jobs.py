@@ -520,3 +520,29 @@ def test_a_reader_does_not_take_apart_the_repository_of_a_campaign_that_runs(tmp
     with pytest.raises(Refused, match="this session's campaign still runs"):
         jobs.lay_in(session_dir)
     assert tree.unfinished(served) and (served / ".git").is_dir()
+
+
+def test_a_job_s_minutes_are_given_on_as_a_time_to_what_follows_the_campaign(tmp_path, served, environ, monkeypatch):
+    """Minutes count from a process's own start. The flow after a campaign starts hours into the job, each step a
+    process of its own: it must be told the job's end as a time, or it would count the minutes again from there."""
+    from hyperloom.workflow import after
+
+    given = {"A": "1", jobs.ENV_MINUTES: "30"}
+    made = jobs.flags(given, now=1_000.0)
+    assert made == ["--until", "2800"]
+    assert jobs.as_a_time(given, made) == {"A": "1", jobs.ENV_UNTIL: "2800"}
+    timed = {"A": "1", jobs.ENV_UNTIL: "5000"}
+    assert jobs.as_a_time(timed, jobs.flags(timed)) is timed and jobs.as_a_time({"A": "1"}, []) == {"A": "1"}
+
+    seen = {}
+
+    def flow(session_dir, listed, *, environ=None, **_):
+        seen.update(environ or {})
+        return after.Followed(exit_code=0)
+
+    monkeypatch.setattr(after, "after", flow)
+    monkeypatch.setenv(jobs.ENV_MINUTES, "30")
+    began = time.time()
+    assert optimize.main(_argv(served, "--enable-conc-sweep")) == 0
+    assert jobs.ENV_MINUTES not in seen
+    assert began + 1795 <= float(seen[jobs.ENV_UNTIL]) <= time.time() + 1800
