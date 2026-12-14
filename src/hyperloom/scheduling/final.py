@@ -840,7 +840,10 @@ def kept_arms(points: Mapping[str, Mapping[str, Any]], arms: int, here: str) -> 
 
 @dataclass
 class ConcSweep:
-    """One sweep's inputs and the points its arms have measured so far, by arm and concurrency."""
+    """One sweep's inputs and the points its arms have measured so far, by arm and concurrency.
+
+    ``deadline_unix`` is when the sweep's last test must have ended, read against ``now``: the wall clock, or the
+    clock of the session the sweep runs in, when the deadline was taken from that clock."""
 
     plan: SweepPlan
     root: str
@@ -854,6 +857,7 @@ class ConcSweep:
     started_at: float = field(default_factory=time.time)
     measured: dict[str, dict[int, dict[str, Any]]] = field(default_factory=lambda: {BASELINE: {}, OPTIMIZED: {}})
     cancel_reason: str = ""
+    now: Callable[[], float] = field(default=lambda: time.time())
 
     @property
     def arms(self) -> tuple[tuple[str, str], ...]:
@@ -976,7 +980,7 @@ class ConcSweep:
         """How many of ``wanted`` points, each priced at the session's longest root test, end before the deadline."""
         if self.deadline_unix is None or self.per_point_sec <= 0:
             return wanted
-        return max(0, min(wanted, int((self.deadline_unix - time.time()) // self.per_point_sec)))
+        return max(0, min(wanted, int((self.deadline_unix - self.now()) // self.per_point_sec)))
 
     def _record(self, rows: list[dict[str, Any]]) -> None:
         for row in rows:
@@ -1031,7 +1035,7 @@ class ConcSweep:
         )
         if self.deadline_unix is None:
             return
-        left = self.deadline_unix - time.time()
+        left = self.deadline_unix - self.now()
         logger.info("conc_sweep: the sweep must end within %.1fh", left / 3600.0)
         if self.estimated_sec > left:
             logger.warning(

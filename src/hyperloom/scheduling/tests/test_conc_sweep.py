@@ -552,6 +552,22 @@ def test_a_point_that_would_end_past_the_deadline_is_skipped_and_not_started(
     assert final.points_left_for_time(later) == 0, "a run with the time measures what the first one left"
 
 
+def test_a_sweep_given_a_clock_reads_its_deadline_against_it_and_not_the_wall_clock(
+    tmp_path: Path, inferencex_base: None
+):
+    """A session's hand-off is a time on the session's own clock, which is not the wall clock's in every caller.
+    Each point is priced at 600 s; 1,900 s of that clock fit three, where the wall clock would fit none."""
+
+    clock = [1000.0]
+    tests = _Counting(clock)
+    sweep = _sweep(_layout(tmp_path), _settings(AGENTX, sweep_parallel=1), tests, deadline_unix=2900.0)
+    sweep.now = lambda: clock[0]
+
+    payload = asyncio.run(sweep.run(_never()))
+
+    assert len(tests.requests) == 3 and final.points_left_for_time(payload) == 3
+
+
 def test_only_a_point_no_test_ended_for_is_left_for_time(tmp_path: Path, inferencex_base: None):
     """A sweep that ran out of time and one whose points failed can both end without every point measured. What
     tells them apart is whether a later run has anything it could still measure."""
