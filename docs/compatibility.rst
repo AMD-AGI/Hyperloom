@@ -10,10 +10,6 @@ Hyperloom compatibility matrix
 
    <i class="fab fa-github"></i>
 
-.. |geak-github| raw:: html
-
-   <a href="https://github.com/AMD-AGI/GEAK"><i class="fab fa-github"></i></a>
-
 .. |kernelforge-github| raw:: html
 
    <a href="https://github.com/AMD-AGI/Hyperloom/tree/main/src/kernelforge"><i class="fab fa-github"></i></a>
@@ -83,15 +79,8 @@ The following table lists the validated Hyperloom version and component combinat
 +-------------------+---------------------------+------------------------+------------------------------------+---------------+-------------+-----------------------------+
 | Hyperloom version | Component                 | GPU                    | ROCm version                       | Ubuntu        | Python      | GitHub                      |
 +===================+===========================+========================+====================================+===============+=============+=============================+
-| 1.2.1             | `GEAK 4.3.0`_ or later    | MI300X, MI325X, MI355X | 6.4.x, 7.0.x, 7.1.x, 7.2.x, 10.0.0 | 22.04, 24.04  | 3.8, 3.12   | |geak-github|               |
-|                   | (installed from main)     | Radeon AI PRO R9700,   |                                    |               |             |                             |
-|                   |                           | Radeon AI PRO R9600D,  |                                    |               |             |                             |
-|                   |                           | Strix Halo             |                                    |               |             |                             |
-+                   +---------------------------+------------------------+------------------------------------+---------------+-------------+-----------------------------+
-|                   | KernelForge 1.2.1         | MI300X, MI325X, MI355X | 7.2.x, 10.0.0                      | 22.04, 24.04  | >= 3.10     | |kernelforge-github|        |
+| 1.2.1             | KernelForge 1.2.1         | MI300X, MI325X, MI355X | 7.2.x, 10.0.0                      | 22.04, 24.04  | >= 3.10     | |kernelforge-github|        |
 +-------------------+---------------------------+------------------------+------------------------------------+---------------+-------------+-----------------------------+
-
-.. _GEAK 4.3.0: https://rocm.docs.amd.com/projects/geak/en/docs-4.3.0/
 
 .. note::
 
