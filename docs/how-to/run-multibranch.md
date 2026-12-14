@@ -787,6 +787,54 @@ server arguments and environment variables: one that fits where no patch and no 
   that a test can read (on a host that cannot confine its specialists or its tests, or in a store its tests share),
   and a file of another session's directory that the launch of a replayed Recipe KB champion names.
 
+## A session on several nodes
+
+A session allocates no node. Whoever starts it may start the session's container on other nodes too, with the
+session's directory at the path it has at home, and name those nodes in a file. The branch of an
+`--autonomous-agent` may then run on one of them, on that node's cards, where the agent measures inside its lease.
+Every test the session runs itself (the baseline, every gate and integration test, FINAL) stays on the cards of the
+node the session runs on, and so do a specialist's branch and the mapping branch.
+
+```bash
+export HYPERLOOM_NODES=/runs/nodes.json
+hyperloom run ... --autonomous-agent engine --autonomous-agent engine --max-branches 3
+```
+
+```json
+{"nodes": [
+  {"name": "node-b", "cards": [0, 1, 2, 3], "launch": ["ssh", "node-b", "docker", "exec", "-i", "session"]}
+]}
+```
+
+- **`name`** is the name the node answers to: `NODE_NAME` in that container's environment when it is set, else the
+  container's hostname. A container's hostname is its own unless it was started with the host's, so set `NODE_NAME`
+  when you start the container there. The session's records name the node by it, and a node that answers to another
+  name is left out.
+- **`cards`** are numbered as that node numbers them. A node may be given with some of its cards only.
+- **`launch`** is a list of words that runs a command in the session's container on that node. It is run as it is,
+  with `bash -s` added and no shell on this machine reading it, and it must pass its standard input on: a command
+  and its environment reach the node that way.
+- **The home node** is not in the file: its cards are the session's own.
+- **Where an agent's branch is placed:** on another node first, while that node has the lease's cards free (a lease
+  is `--tp` cards); then at home, when home's cards can take the lease and still leave one test's cards; else it
+  waits. With the file above, at `--tp 1` both engine branches go to `node-b`; at `--tp 4` the first goes to
+  `node-b`, and the second runs at home when home has eight cards, or waits.
+- **The variable is a leg's:** the file is read each time a session starts or is carried on, so a
+  `hyperloom run --resume` names the nodes it has, which need not be those the session began with. A leg without
+  the variable runs on one node, as before.
+- **Each node is proved once,** when the leg starts, before a branch is placed on it: it answers to its name, runs
+  commands as the session's account, runs the session's image, sees the session's directory with what the session
+  just wrote there, has no process on the cards it was given with, and those cards read as the session declares its
+  own. A node with a problem is left out, with the problem in the log and in `MB-toolbox/nodes/nodes.json`, which
+  names the home node too; nothing on it is changed. With no node that passes, the log says so once and every
+  branch runs at home.
+- **The session's directory must be this account's alone** (mode 700, on it or on a directory above it): a node
+  executes scripts the session writes there.
+- **Three refusals, before any node is asked,** in this order: the file cannot be read as a nodes file; the
+  session's tests run elsewhere than on this machine's cards; another account can reach the session's directory.
+  Each ends the leg at its start, a `--resume` too, before PRELUDE measures anything, with
+  `hyperloom: cannot run a session, <why>` on standard error and exit code 1.
+
 ## Resuming a stopped session
 
 `hyperloom-multibranch run --resume SESSION_DIR` continues a session that stopped before FINAL (signal, kill, crash,
