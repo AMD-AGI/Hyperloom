@@ -1,0 +1,232 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""What another node must show before a session places a branch on it, read on the node itself.
+
+A branch on another node is judged at home: its keeps are measured again by the session's toolbox, merged as patches on
+the files of the installed package, and read from its worktree by path. That holds only where the node runs the
+session's image and sees the session's directory at the path it has at home. And nothing at home reads another node's
+cards: a node can be given with a card another process holds, or at another power setting than the session declares.
+
+So each node is proved once, when the session starts (:func:`prove_node`), by one command run in its container: this
+module, by the interpreter the session itself runs on, which is at the same path there if the image is the same. The
+command answers on its standard output, in JSON, with what it read (:func:`facts`), and :func:`problems` holds the
+answer to the session's own:
+
+- the node answers to the name it was given under (:func:`~hyperloom.sandbox.node.node_name`);
+- its commands run as the session's account;
+- its image is the session's (:func:`~hyperloom.measure.pins.pin_session_image`, read there as the session read it);
+- it sees the session's directory: a file the session wrote there a moment before reads the same;
+- no other account can reach that directory (:func:`private_to`): the node executes scripts the session writes there;
+- no process holds any of the cards the node was given with;
+- those cards read as the session declares its own (:func:`~hyperloom.measure.runner.hardware.check_settings`).
+
+A node with a problem is left out of the session's account of cards, with the problem said; nothing there is changed.
+A branch's own measurements on a node are the agent's and judge nothing, so the rule that keeps a test off part of a
+node whose power management is enabled is not asked of another node.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import shlex
+import stat
+import sys
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+from hyperloom.common.gpu_power_settings import DeclaredPowerSettings
+from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
+from hyperloom.measure.declared_hardware import DeclaredHardware
+from hyperloom.sandbox.node import node_name
+from hyperloom.sandbox.socket import RunSettings, Sandbox, SandboxError
+
+__all__ = ["PROVE_SECONDS", "NodeRequest", "facts", "main", "private_to", "problems", "prove_node"]
+
+#: How long a node has to answer.
+PROVE_SECONDS = 180.0
+_ENCODING = "utf-8"
+#: The bits of a directory's mode that give its group or everyone else anything.
+_OTHERS = stat.S_IRWXG | stat.S_IRWXO
+
+
+@dataclass(frozen=True)
+class NodeRequest:
+    """What a node is asked to show: ``node`` is the name it was given under, ``cards`` the cards it was given with,
+    ``framework`` the session's, ``directory`` the session's directory, ``probe`` a file below it the session wrote
+    for this check, and ``declared`` the hardware settings the session declares."""
+
+    node: str
+    cards: tuple[int, ...]
+    framework: str
+    directory: str
+    probe: str
+    declared: DeclaredHardware = DeclaredHardware()
+
+    def to_json(self) -> str:
+        return json.dumps(asdict(self), sort_keys=True)
+
+    @classmethod
+    def from_json(cls, text: str) -> NodeRequest:
+        document = json.loads(text)
+        declared = document.pop("declared")
+        hardware = DeclaredHardware(**{**declared, "power": DeclaredPowerSettings(**declared["power"])})
+        return cls(**{**document, "cards": tuple(document["cards"]), "declared": hardware})
+
+
+def facts(request: NodeRequest) -> dict[str, Any]:
+    """What this machine reads of itself for ``request``; nothing is changed. Each reading that fails says why in the
+    place of its value, so one that cannot be made does not hide the others."""
+
+    return {
+        "node": node_name(),
+        "uid": os.getuid(),
+        "image": _image(request.framework),
+        "directory": _directory(Path(request.directory)),
+        "probe": _probe(Path(request.probe)),
+        "cards": _holders(request.cards),
+        "settings": _settings(request),
+    }
+
+
+def _image(framework: str) -> dict[str, str]:
+    from hyperloom.measure.pins import ImagePinError, pin_session_image
+
+    try:
+        return {"digest": pin_session_image(framework, dict(os.environ)).image.digest}
+    except ImagePinError as error:
+        return {"unread": str(error)}
+
+
+def private_to(directory: Path, uid: int) -> bool:
+    """Whether no account but ``uid`` can reach ``directory``: it, or a directory above it, is ``uid``'s and gives its
+    group and everyone else nothing. Then whatever lies below is that account's alone, whatever its own mode says.
+    A directory that cannot be read is not private."""
+
+    try:
+        resolved = directory.resolve(strict=True)
+        for place in (resolved, *resolved.parents):
+            found = place.stat()
+            if found.st_uid == uid and not found.st_mode & _OTHERS:
+                return True
+    except OSError:
+        return False
+    return False
+
+
+def _directory(directory: Path) -> dict[str, Any]:
+    if not directory.is_dir():
+        return {"unread": "no directory"}
+    return {"private": private_to(directory, os.getuid())}
+
+
+def _probe(probe: Path) -> dict[str, str]:
+    try:
+        return {"text": probe.read_text(encoding=_ENCODING)}
+    except OSError as error:
+        return {"unread": str(error)}
+
+
+def _holders(cards: Sequence[int]) -> dict[str, Any]:
+    from hyperloom.sandbox.card_occupancy import read_holders
+
+    reading = read_holders(cards)
+    if reading.unavailable is not None:
+        return {"unread": reading.unavailable}
+    return {"holders": [{"card": h.card, "pid": h.pid, "command": h.command} for h in reading.holders]}
+
+
+def _settings(request: NodeRequest) -> dict[str, Any]:
+    from hyperloom.measure.runner.hardware import check_settings
+
+    mask = {ROCR_VISIBLE_DEVICES_ENV: ",".join(map(str, request.cards))}
+    return {"problems": list(check_settings(request.declared, mask).problems)}
+
+
+def problems(request: NodeRequest, answer: Mapping[str, Any], *, uid: int, image_digest: str, probe: str) -> list[str]:
+    """Where ``answer``, a node's :func:`facts`, is not what a session needs of the node: the session runs as ``uid`` on
+    the image ``image_digest`` and wrote ``probe`` into the request's file. Empty when a branch may be placed there."""
+
+    found: list[str] = []
+    if answer["node"] != request.node:
+        found.append(f"it answers to the name {answer['node']}")
+    if answer["uid"] != uid:
+        found.append(f"its commands run as account {answer['uid']}, the session as {uid}")
+    image = answer["image"]
+    if "unread" in image:
+        found.append(f"its image cannot be told: {image['unread']}")
+    elif image["digest"] != image_digest:
+        found.append(f"its image is {image['digest']}, the session's {image_digest}")
+    found.extend(_directory_problems(request, answer, probe))
+    cards = answer["cards"]
+    if "unread" in cards:
+        found.append(f"who holds its cards cannot be read: {cards['unread']}")
+    for holder in cards.get("holders", ()):
+        said = f" ({holder['command']})" if holder["command"] else ""
+        found.append(f"its card {holder['card']} is held by process {holder['pid']}{said}")
+    found.extend(f"its cards are not as the session declares: {problem}" for problem in answer["settings"]["problems"])
+    return found
+
+
+def _directory_problems(request: NodeRequest, answer: Mapping[str, Any], probe: str) -> list[str]:
+    directory, read = answer["directory"], answer["probe"]
+    if "unread" in directory:
+        return [f"it does not see the session's directory {request.directory}: {directory['unread']}"]
+    found = []
+    if read.get("text") != probe:
+        found.append(
+            f"{request.directory} is another directory there: {read.get('unread', 'the file the session wrote reads otherwise')}"
+        )
+    if not directory["private"]:
+        found.append(
+            f"another account can reach {request.directory}, from which the node executes what the session writes"
+        )
+    return found
+
+
+def prove_node(
+    sandbox: Sandbox,
+    request: NodeRequest,
+    image_digest: str,
+    *,
+    python: str = sys.executable,
+    timeout_sec: float = PROVE_SECONDS,
+) -> list[str]:
+    """Ask the node behind ``sandbox`` for its :func:`facts` and hold them to this session's (:func:`problems`): the
+    session runs on the image ``image_digest`` and as this process's account. Writes the request's probe file first;
+    its directory must exist. Empty when a branch may be placed on the node. Blocks."""
+
+    probe = secrets.token_hex(16)
+    Path(request.probe).write_text(probe, encoding=_ENCODING)
+    command = f"{shlex.quote(python)} -m hyperloom.toolbox.node_check {shlex.quote(request.to_json())}"
+    try:
+        done = sandbox.run(command, settings=RunSettings(timeout_sec=timeout_sec))
+    except SandboxError as error:
+        return [f"it was not reached: {error}"]
+    if done.exit_code != 0:
+        said = done.stderr.strip().splitlines()[-1:] or ["nothing"]
+        return [f"the check did not run there with {python} (exit {done.exit_code}): {said[0][:300]}"]
+    try:
+        answer = json.loads(done.stdout)
+        return problems(request, answer, uid=os.getuid(), image_digest=image_digest, probe=probe)
+    except (ValueError, KeyError, TypeError) as error:
+        return [f"its answer cannot be read: {error!r}"]
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """``python -m hyperloom.toolbox.node_check REQUEST``: print this machine's :func:`facts` for the request, in JSON."""
+
+    arguments = sys.argv[1:] if argv is None else list(argv)
+    if len(arguments) != 1:
+        print("usage: python -m hyperloom.toolbox.node_check REQUEST", file=sys.stderr)
+        return 2
+    print(json.dumps(facts(NodeRequest.from_json(arguments[0])), sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
