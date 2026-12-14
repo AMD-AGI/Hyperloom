@@ -365,11 +365,17 @@ def test_a_scheduler_that_exited_without_a_stop_or_report_ended_the_run_at_no_re
     phase = {"at": started + 5, "kind": "phase", "reason": "explore", "branch": "", "detail": {}}
     with SessionLayout(session).decisions.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(phase) + "\n")
+    judge = SessionLayout(session).judge
+    [first, *_] = [json.loads(line) for line in judge.read_text(encoding="utf-8").splitlines()]
+    with judge.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps({**first, "at": started + 8}) + "\n")
 
     run = _live(session).snapshot()["run"]
 
     assert run["scheduler"] == {"started_at": started, "state": "ended"}
-    assert run["end"] == {"at": started + 5, "recorded": False}, "its last decision is its last known activity"
+    assert run["end"] == {"at": started + 8, "recorded": False}, (
+        "a judge call after its last decision is its last activity"
+    )
 
 
 def test_a_scheduler_of_another_environment_ends_nothing_and_this_machine_is_not_sampled(
