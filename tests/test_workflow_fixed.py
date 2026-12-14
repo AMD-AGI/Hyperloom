@@ -1,0 +1,147 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""The planner of the tree's own (``hyperloom/workflow/fixed.py``): a flow of the steps a spec lists, under the runner.
+
+The engine is the front door's stand-in and a round of the suite is stood in for, so nothing here needs a GPU.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+
+import pytest
+
+from frontdoor_run import argv as _argv
+from hyperloom.frontdoor import api, bench
+from hyperloom.workflow import driver, fixed, planner, steps
+
+
+@pytest.fixture
+def session_dir(tmp_path, served, environ, monkeypatch):
+    """The session of a campaign that kept a flag and a commit, the suite's tools as staged, and a stand-in for a
+    round: a measured one answers 100 tokens a second for each request in flight, doubled for the kept launch, and
+    an eval-only one scores 0.88 for the launch the campaign began with and 0.87 for the one it kept."""
+    run = api.campaign(_argv(served, "--conc", "8", "--extra-env", "A=1"))
+    assert run.finished
+    kept = {
+        "server_flags": "--base-flag 1 --max-num-seqs 256 --kv-cache-dtype fp8",
+        "server_env": {"BASE": "1", "A": "1"},
+    }
+    (run.session_dir / "engine" / "workspace_config.json").write_text(json.dumps({"workspace_config": kept}))
+    (served / "__init__.py").write_text("# the framework, changed\n")
+    subprocess.run(
+        ["git", "-C", str(served), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-am", "iter-1"],
+        check=True,
+    )
+    cache = tmp_path / "workspace" / "runtime" / "tool-cache"
+    cache.mkdir(parents=True)
+    (cache / "staging_manifest.json").write_text("{}")
+
+    def run_round(config, run_dir, log, environ_):
+        document = json.loads(config.read_text())
+        is_kept = bool(document["server"]["candidate"]["args"]["add"])
+        run_dir.mkdir()
+        if document["workload"]["kind"] == "none":
+            scores = {"exact_match,strict-match": 0.87 if is_kept else 0.88}
+            report = {"run_status": "completed", "eval": {"task": "gsm8k", "scores": scores, "definition_digest": "d",
+                                                           "probe": {"tripped": False}}}  # fmt: skip
+        else:
+            conc = document["fixed"]["concurrency"]
+            report = {"run_status": "completed", "fixed": {
+                "output_throughput": 100.0 * conc * (2 if is_kept else 1), "tpot_p90_ms": 10.0,
+                "completed_requests": 10, "requested_requests": 10}}  # fmt: skip
+        (run_dir / "report.json").write_text(json.dumps(report))
+        return 0
+
+    monkeypatch.setattr(bench, "run_round", run_round)
+    monkeypatch.setattr("hyperloom.frontdoor.reading.stop_held", lambda pid_dir, environ_: 0)
+    return run.session_dir
+
+
+def _spec(tmp_path, listed, **more):
+    path = tmp_path / "flow" / "spec.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps({"nodes": ["here"], "steps": listed, **more}))
+    return path
+
+
+def _steps(session_dir):
+    return [
+        {"id": "accuracy", "kind": "accuracy", "config": {"session_dir": str(session_dir), "limit": 100}},
+        {"id": "sweep", "kind": "sweep", "config": {"session_dir": str(session_dir), "concs": [4]}},
+    ]
+
+
+def test_it_is_a_planner_the_runner_takes():
+    module = planner.load("hyperloom.workflow.fixed")
+    assert module is fixed and all(callable(getattr(fixed, name)) for name in planner.REQUIRED)
+    assert set(fixed.JOB_HOURS) == set(fixed.KINDS)
+
+
+def test_a_flow_of_fixed_steps_runs_each_once_in_its_order_and_says_how_each_ended(tmp_path, session_dir, capsys):
+    flow = steps.load(_spec(tmp_path, _steps(session_dir)), fixed)
+    assert [(block["id"], block["block"]) for block in flow.blocks] == [("accuracy", "accuracy"), ("sweep", "sweep")]
+    assert driver.run(flow, 0.01, spawn_fn=fixed.inline) == 0
+    _, state = steps.latest_state(flow)
+    assert [(job["id"], job["state"]) for job in state["jobs"]] == [("s0-accuracy", "ended"), ("s1-sweep", "ended")]
+    assert state["steps"]["accuracy"]["status"] == "passed" and state["steps"]["accuracy"]["passed"] is True
+    assert state["steps"]["sweep"]["status"] == "succeeded" and state["steps"]["sweep"]["rc"] == 0
+    # what each step left is in its folder, and the session has both reports
+    left = json.loads((flow.workdir / "run" / "s1-sweep" / "result.json").read_text())
+    assert left["document"]["concs"] == [8, 4] and (session_dir / "reports" / "accuracy.json").is_file()
+    assert json.loads((flow.workdir / "run" / "s0-accuracy" / "config.json").read_text())["limit"] == 100
+    # a run that is done is not run again
+    marks = sorted(p.stat().st_mtime_ns for p in (session_dir / "readings").iterdir())
+    assert driver.run(steps.load(_spec(tmp_path, _steps(session_dir)), fixed), 0.01, spawn_fn=fixed.inline) == 0
+    assert sorted(p.stat().st_mtime_ns for p in (session_dir / "readings").iterdir()) == marks
+    assert steps.status(flow) == 0
+    said = capsys.readouterr().out
+    assert "2 of 2 steps booked" in said and "sweep: exit 0, succeeded" in said
+
+
+def test_a_step_that_fails_does_not_stop_the_steps_after_it(tmp_path, session_dir):
+    listed = [
+        {"id": "lost", "kind": "sweep", "config": {"session_dir": str(tmp_path / "nothing")}},
+        *_steps(session_dir),
+    ]
+    flow = steps.load(_spec(tmp_path, listed), fixed)
+    assert driver.run(flow, 0.01, spawn_fn=fixed.inline) == 0
+    _, state = steps.latest_state(flow)
+    assert [job["state"] for job in state["jobs"]] == ["failed", "ended", "ended"]
+    assert state["steps"]["lost"]["rc"] == 2 and state["steps"]["sweep"]["status"] == "succeeded"
+
+
+def test_a_step_s_own_command_runs_its_job_from_this_tree(tmp_path, environ):
+    """The launch line as the runner starts it, in a process of its own: a sweep of what is no session is refused
+    by the job itself, and the step is booked with the job's exit code and its words."""
+    listed = [{"id": "lost", "kind": "sweep", "config": {"session_dir": str(tmp_path / "nothing")}}]
+    flow = steps.load(_spec(tmp_path, listed), fixed)
+    assert driver.run(flow, 0.05) == 0
+    _, state = steps.latest_state(flow)
+    assert state["steps"]["lost"]["rc"] == 2 and state["jobs"][0]["state"] == "failed"
+    out = flow.workdir / "run" / "s0-lost"
+    assert "no Hyperloom 2.0 session" in (out / "job.log").read_text()
+    assert json.loads((out / "result.json").read_text())["refused"]
+
+
+def test_a_step_that_has_started_is_not_changed(tmp_path, session_dir, capsys):
+    flow = steps.load(_spec(tmp_path, _steps(session_dir)), fixed)
+    assert driver.run(flow, 0.01, spawn_fn=fixed.inline) == 0
+    listed = _steps(session_dir)
+    listed[1]["config"]["concs"] = [4, 16]
+    again = steps.load(_spec(tmp_path, listed), fixed)
+    assert driver.run(again, 0.01, spawn_fn=fixed.inline) == steps.EXIT_CHANGED
+    assert "block sweep (number 2) has started, and the spec changed it" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("listed,words", [
+    ([], "lists them"),
+    ([{"id": "a", "kind": "sweep", "config": {}}, {"id": "a", "kind": "sweep", "config": {}}], "an `id` of its own"),
+    ([{"id": "a", "kind": "merge", "config": {}}], "a step is one of campaign, reading, sweep, accuracy"),
+    ([{"id": "a", "kind": "sweep"}], "has no `config`"),
+])  # fmt: skip
+def test_a_spec_that_is_no_flow_of_fixed_steps_is_refused_with_why(tmp_path, listed, words):
+    with pytest.raises(SystemExit, match=words):
+        steps.load(_spec(tmp_path, listed), fixed)

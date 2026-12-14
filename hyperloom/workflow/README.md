@@ -15,14 +15,17 @@ Arranges campaigns into a workflow.
 
 The runner is built: it starts jobs, keeps the record of a run and carries on after a stop. It runs on fake nodes
 in the tests. A job that is a campaign, a reading, a sweep over concurrencies or an accuracy check goes through
-the front door (`job.py`), on the front door's stand-in engine in the tests. The description of a workflow and every decision about the work belong to a planner,
-and no planner is in this package yet. The merge across campaigns is not built.
+the front door (`job.py`), on the front door's stand-in engine in the tests. The description of a workflow and every decision about the work belong to a planner.
+One planner is in this package, `fixed.py`: a flow of the steps a spec lists, each one job. A planner that
+searches (which campaigns to run next, from what the last ones taught) is not here. The merge across campaigns
+is not built.
 
 ## The parts
 
 | File | What it is |
 | --- | --- |
 | `planner.py` | what a planner is, and how the runner finds one |
+| `fixed.py` | the planner of the tree's own: a flow is the steps its spec lists, each one job of `job.py`, in their order |
 | `steps.py` | the steps of a run: `init`, `gate`, `plan`, `job`, `book`, `status` |
 | `driver.py` | the built-in driver: one process that goes through the blocks and, in passes, looks at every running job and starts every job that can start |
 | `__main__.py` | `python -m hyperloom.workflow run`, `status`, `go` |
@@ -38,6 +41,11 @@ and no planner is in this package yet. The merge across campaigns is not built.
   `.py` file.
 - **A spec without blocks of its own** runs the planner's fixed list of steps, when the planner has one (`steps`
   and `plan`). Each fixed step is then a block.
+- **The planner of the tree's own** (`--planner hyperloom.workflow.fixed`) plans nothing and learns nothing. Its
+  spec is a JSON file that lists the steps: `{"steps": [{"id": ..., "kind": ..., "config": {...}}]}`. A step's
+  kind is a job of `job.py` (a campaign, a reading, a sweep, an accuracy check) and its config is that job's.
+  The steps run one after the other; a step that failed does not stop the ones after it, and the run's state
+  says how each ended.
 
 ## A run
 
