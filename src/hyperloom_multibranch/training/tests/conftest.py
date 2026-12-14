@@ -36,6 +36,7 @@ def cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
     monkeypatch.setenv("FAKE_FIXTURES", str(HERE / "fixtures"))
     monkeypatch.setattr("hyperloom_multibranch.training.transport.RELEASE_PAUSE", 0)
     monkeypatch.setattr("hyperloom_multibranch.training.windows.RETRY_PAUSE", 0)
+    monkeypatch.setattr("hyperloom_multibranch.training.runner.RETRY_PAUSE", 0)
     root = tmp_path / "root"
     (root / "primus").mkdir(parents=True)
     (root / "primus" / "step.py").write_text("x = 1\n")

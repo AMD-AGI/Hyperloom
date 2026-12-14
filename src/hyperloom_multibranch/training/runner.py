@@ -30,6 +30,7 @@ root's estimate: a change may use memory the target has, and may not make a targ
 from __future__ import annotations
 
 import argparse
+import logging
 import hashlib
 import json
 import shlex
@@ -44,6 +45,7 @@ from typing import Any
 
 from hyperloom.common.perf_metric import GRADED_OUTPUT
 from hyperloom.contracts.measurement import FailureClass
+from hyperloom.measure.failures import TEST_TIMEOUT_REASON
 from hyperloom.contracts.recipe import RecipeError
 from hyperloom_multibranch.rulegate.training import GLOBAL_BATCH, TrainingBaseline
 from hyperloom_multibranch.training.backends import training_backend
@@ -69,6 +71,8 @@ from hyperloom_multibranch.training.transport import (
     Transport,
 )
 
+logger = logging.getLogger(__name__)
+
 #: The candidate's launch, in the tree: its framework overrides and environment.
 LAUNCH_FILE = "hyperloom/launch.json"
 #: Where each run's copy of the bench script directory is laid in the tree; never part of a candidate.
@@ -80,6 +84,8 @@ RGPU_TREE = "arbor"
 #: How far a measured peak moves between runs of the same tree (the allocator's caching): within it, a candidate needs
 #: no more memory than the root.
 MEMORY_NOISE_GB = 0.5
+#: The seconds before a run the nodes failed is run again.
+RETRY_PAUSE = 30
 #: Where the memory projections of a campaign's candidates are kept, by their overrides, beside the runner's config.
 MEMORY_CACHE = "memory"
 #: Paths of the tree a candidate's patch leaves out: the harness's own files.
@@ -153,8 +159,20 @@ class Runner:
 
     def run(self, tree: Path, mode: str, job: TrainingJob, out: Path, args: Sequence[str] = ()) -> Mapping[str, Any]:
         """One run of the bench script in ``mode`` on ``tree``, its outputs copied to ``out``; returns its result.
+        A run the nodes failed (a node fault, a port left held, collectives that broke between ranks; not a run that
+        ran out its time) is run once more after :data:`RETRY_PAUSE`: the change is not judged on a node's fault.
         Raises :class:`RunFailed` as the executor reads a run."""
 
+        try:
+            return self._run_once(tree, mode, job, out, args)
+        except RunFailed as failed:
+            if failed.failure is FailureClass.CANDIDATE or failed.reason.startswith(TEST_TIMEOUT_REASON):
+                raise
+            logger.warning("the %s run failed on the nodes (%s): once more", mode, failed.reason)
+            time.sleep(RETRY_PAUSE)
+            return self._run_once(tree, mode, job, out / "again", args)
+
+    def _run_once(self, tree: Path, mode: str, job: TrainingJob, out: Path, args: Sequence[str]) -> Mapping[str, Any]:
         shutil.copytree(self.config.bench, tree / BENCH_DIR, dirs_exist_ok=True)
         self._transport.start()
         envs = {**self.config.envs, **job.envs}

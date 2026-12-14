@@ -28,7 +28,7 @@ import math
 import multiprocessing
 import shutil
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
@@ -88,11 +88,35 @@ TRAINING_FAILED = "training_failed"
 PATCH_FAILED = "patch_does_not_apply"
 #: What a log line of a run that ran out of device memory says.
 _OOM_MARKERS = ("out of memory", "OutOfMemoryError", "HIP error: out of memory", "RESOURCE_EXHAUSTED: Out of memory")
-#: What a log line of a run that could not start because of what the node holds says: a port an earlier run's process
-#: still binds. The node's failure, not the candidate's.
-_NODE_MARKERS = ("EADDRINUSE", "address already in use")
-#: The failure reason of a run the node could not start.
+#: The failure reason of a run the node could not start: a port an earlier run's process still binds.
 NODE_BUSY = "node_busy"
+#: The failure reason of a run a node's hardware failed (a GPU exception, an uncorrectable memory error, a reset).
+NODE_FAULT = "node_fault"
+#: The failure reason of a run whose collectives failed between ranks: the network's or the change's, unclear.
+COMM_FAILED = "comm_failed"
+
+
+@dataclass(frozen=True)
+class _Kind:
+    """A kind of failed run: its reason, whose failure it is, and what a line of its logs says."""
+
+    reason: str
+    failure: FailureClass
+    markers: tuple[str, ...]
+
+
+#: The kinds a failed run's logs are read for, the first found winning: what the nodes did before what the change did,
+#: so that a node's fault is never booked as the change's.
+_KINDS = (
+    _Kind(NODE_BUSY, FailureClass.INFRA, ("EADDRINUSE", "address already in use")),
+    _Kind(
+        NODE_FAULT,
+        FailureClass.INFRA,
+        ("HSA_STATUS_ERROR_HW_EXCEPTION", "uncorrectable ECC", "uncorrectable error", "GPU reset", "amdgpu: GPU hang"),
+    ),
+    _Kind(TRAINING_FAILED, FailureClass.CANDIDATE, _OOM_MARKERS),
+    _Kind(COMM_FAILED, FailureClass.UNCLEAR, ("NCCL error", "RCCL error", "ncclRemoteError", "ncclSystemError")),
+)
 #: The metrics a throughput run's result carries into the test's measure round, by the key it writes them under.
 _ROUND_METRICS = {
     "output_throughput": GRADED_OUTPUT,
@@ -144,29 +168,33 @@ class RunFailed(Exception):
         self.validity, self.failure, self.reason = validity, failure, reason
 
 
-def _log_hint(out_dir: Path | None) -> str:
-    """What the run's logs say went wrong: what the node held that the run needed, an out-of-memory, else the last
-    error or non-empty line."""
-
-    if out_dir is None:
-        return "no output"
+def _log_lines(dirs: Sequence[Path]) -> list[str]:
     lines: list[str] = []
-    for name in LOG_FILES:
-        path = out_dir / name
-        if path.is_file():
-            lines += path.read_text(errors="replace").splitlines()[-400:]
-    busy = [line.strip() for line in lines if any(marker in line for marker in _NODE_MARKERS)]
-    if busy:
-        return busy[-1][-300:]
-    if any(marker in line for line in lines for marker in _OOM_MARKERS):
-        return "out of memory"
+    for directory in dirs:
+        for name in LOG_FILES:
+            path = directory / name
+            if path.is_file():
+                lines += path.read_text(errors="replace").splitlines()[-400:]
+    return lines
+
+
+def classify(dirs: Sequence[Path]) -> tuple[_Kind | None, str]:
+    """What a failed run's logs (every node's) say went wrong: the first :data:`_KINDS` kind a line shows, with that
+    line (an out-of-memory as just that), else no kind and the last error or non-empty line."""
+
+    lines = _log_lines(dirs)
+    for kind in _KINDS:
+        found = [line.strip() for line in lines if any(marker in line for marker in kind.markers)]
+        if found:
+            return kind, "out of memory" if kind.markers is _OOM_MARKERS else found[-1][-300:]
     errors = [line.strip() for line in lines if "Error" in line or "error:" in line]
     tail = errors[-1] if errors else next((line.strip() for line in reversed(lines) if line.strip()), "no output")
-    return tail[-300:]
+    return None, tail[-300:]
 
 
 def result_of(outcome: RunOutcome, mode: str) -> Mapping[str, Any]:
-    """The complete result a run wrote; raises :class:`RunFailed` for a run that wrote none, saying whose failure it is."""
+    """The complete result a run wrote; raises :class:`RunFailed` for a run that wrote none, saying whose failure it
+    is (:func:`classify`)."""
 
     if outcome.lost:
         raise RunFailed(Validity.MEASUREMENT_FAILED, FailureClass.INFRA, f"{RUNNER_LOST}: {outcome.lost}")
@@ -180,10 +208,11 @@ def result_of(outcome: RunOutcome, mode: str) -> Mapping[str, Any]:
         except ValueError:
             result = {}
     if outcome.exit_code != 0 or not result.get("completed"):
-        hint = _log_hint(outcome.out_dir)
-        if any(marker in hint for marker in _NODE_MARKERS):
-            raise RunFailed(Validity.MEASUREMENT_FAILED, FailureClass.INFRA, f"{NODE_BUSY}: {mode} run: {hint}")
-        raise RunFailed(Validity.CANDIDATE_FAILED, FailureClass.CANDIDATE, f"{TRAINING_FAILED}: {mode} run: {hint}")
+        dirs = [outcome.out_dir] if outcome.out_dir is not None else []
+        kind, line = classify([*dirs, *outcome.node_dirs])
+        if kind is None or kind.failure is FailureClass.CANDIDATE:
+            raise RunFailed(Validity.CANDIDATE_FAILED, FailureClass.CANDIDATE, f"{TRAINING_FAILED}: {mode} run: {line}")
+        raise RunFailed(Validity.MEASUREMENT_FAILED, kind.failure, f"{kind.reason}: {mode} run: {line}")
     return result
 
 

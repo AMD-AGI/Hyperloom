@@ -110,12 +110,13 @@ def test_a_window_needs_the_root_and_another_arm_and_two_rounds(tmp_path):
         WindowPlan("w", 2, "c", (Arm("root", tmp_path), Arm("a", tmp_path)), repeats=1)
 
 
-def test_a_run_that_fails_is_run_again_once_and_its_round_still_pairs(cluster, tmp_path, monkeypatch):
+def test_a_run_the_nodes_failed_is_run_again_and_its_round_still_pairs(cluster, tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_FAIL_ONCE", str(tmp_path / "failed-once"))
     record = run_window(_plan(cluster, loss_check=False), cluster["config"], cluster["state"], tmp_path / "w5")
-    # The root's first measured run failed; run again, its round still has every arm.
+    # The root's first measured run found its port held (the node's failure): the runner ran it once more, and its
+    # round still has every arm.
     assert record["status"] == MEASURED and all(None not in values for values in record["readings"].values())
-    assert list(record["failures"]) == ["root"] and len(record["failures"]["root"]) == 1
+    assert record["failures"] == {} and _perf_runs(cluster["home"]) == 1 + 9 + 1
 
 
 def _perf_runs(home: Path) -> int:
@@ -130,12 +131,12 @@ def test_a_root_that_fails_its_warm_up_stops_the_window_before_any_measured_run(
     assert _perf_runs(cluster["home"]) == 2 and "readings" not in record
 
 
-def test_an_arm_that_fails_twice_is_measured_no_more_and_the_window_goes_on(cluster, tmp_path):
+def test_an_arm_that_fails_is_measured_no_more_and_the_window_goes_on(cluster, tmp_path):
     arms = (Arm("root", cluster["root"]), Arm("kept", cluster["kept"], {"FAKE_PERF_FAIL": "oom"}))
     plan = WindowPlan(name="w", nodes=2, cluster="cluster-b", arms=arms, loss_check=False)
     record = run_window(plan, cluster["config"], cluster["state"], tmp_path / "w7")
-    # The warm-up, the root's three runs, and the kept arm's failed run and its one retry.
-    assert record["dropped"] == ["kept"] and _perf_runs(cluster["home"]) == 1 + 3 + 2
+    # The warm-up, the root's three runs, and the kept arm's one run: an out-of-memory is the arm's, not run again.
+    assert record["dropped"] == ["kept"] and _perf_runs(cluster["home"]) == 1 + 3 + 1
     assert record["status"] == MEASURED and record["verdicts"] == {"kept": None}
 
 

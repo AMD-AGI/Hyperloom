@@ -16,7 +16,7 @@ A window measures its arms, the root first, on the same nodes (:func:`run_window
 3. **Warm-up.** One short throughput run of the root, discarded: the container's first run compiles. A root that
    fails it twice (out of memory, a layout the framework refuses) stops the window: every run would fail the same way.
 4. **Measure.** :attr:`WindowPlan.repeats` rounds of one throughput run of every arm, each round's order rotated so no
-   arm always runs first, a failed run run again once unless it ran out its time; an arm that fails both is measured
+   arm always runs first; an arm whose run failed (a run the nodes failed is run once more by the runner) is measured
    no more, and the root's doing so, or the window's charged GPU-hours reaching its cap, stops the window; an arm's gain is the mean of its paired ratios to the root's run in the same round, and the
    bar is the training rule's, from the spread of the root's runs (:func:`~.rulegate.training.training_bar_pct`).
 5. **Loss check.** With :attr:`WindowPlan.loss_check`, two loss runs of the root and one of each other arm: a change
@@ -47,7 +47,6 @@ from typing import Any
 from hyperloom_multibranch.rulegate.inferencex import DispersionThreshold
 from hyperloom_multibranch.rulegate.training import TrainingBaseline, training_bar_pct
 from hyperloom.contracts.measurement import FailureClass
-from hyperloom.measure.failures import TEST_TIMEOUT_REASON
 from hyperloom.contracts.measurement import LossCurve
 from hyperloom_multibranch.training.executor import LOSS, NETCHECK, PERF, SMOKE, RunFailed, loss_curve
 from hyperloom_multibranch.training.planner import TrainingJob
@@ -204,18 +203,14 @@ class _Stop(Exception):
     """The window measures no more: its reason."""
 
 
-def _timed_out(summary: Mapping[str, Any]) -> bool:
-    return str(summary.get("error", "")).startswith(TEST_TIMEOUT_REASON)
-
-
 def measure(
     runners: Mapping[str, Runner], arms: Sequence[Arm], plan: WindowPlan, out: Path, started: float
 ) -> dict[str, Any]:
     """The arms' throughput and peak memory, :func:`rounds` of one run each; the root's runs set the bar.
 
-    A failed run is run again once, unless it ran out its time. An arm whose run failed both times is measured no
-    more; when that arm is the root, or the window's charged GPU-hours reach :attr:`WindowPlan.max_gpu_hours`, the
-    window stops (``stopped`` says why)."""
+    An arm whose run failed (the runner having run once more a run the nodes failed) is measured no more; when that
+    arm is the root, or the window's charged GPU-hours reach :attr:`WindowPlan.max_gpu_hours`, the window stops
+    (``stopped`` says why)."""
 
     trees = {arm.name: arm.tree for arm in arms}
     readings: dict[str, list[float | None]] = {arm.name: [None] * plan.repeats for arm in arms}
@@ -227,13 +222,8 @@ def measure(
     def run(name: str, r: int) -> None:
         if plan.max_gpu_hours is not None and plan.charged(time.time() - started) >= plan.max_gpu_hours:
             raise _Stop(f"the window reached its cap of {plan.max_gpu_hours:g} charged GPU-hours")
+        # The runner runs once more a run the nodes failed: a failure here is the arm's own, or the nodes' twice.
         summary = perf(runners[name], trees[name], out / f"r{r + 1}-{name}", None)
-        if summary["status"] != "ok" and not _timed_out(summary):
-            # A run's failure on a node a failed run left behind (its port still bound, its memory not yet
-            # freed) passes with the next: once.
-            failures.setdefault(name, []).append(f"{summary.get('blame')}: {summary.get('error')}")
-            time.sleep(RETRY_PAUSE)
-            summary = perf(runners[name], trees[name], out / f"r{r + 1}-{name}-again", None)
         if summary["status"] == "ok":
             readings[name][r] = float(summary["tokens_per_sec_per_gpu"])
             if "peak_mem_gb" in summary:
