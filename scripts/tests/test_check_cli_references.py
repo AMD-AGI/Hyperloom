@@ -72,5 +72,17 @@ def test_unresolvable_references_are_reported(root: Path) -> None:
     assert main([str(root)]) == 1
 
 
+def test_the_engine_s_own_skills_are_not_read(root: Path) -> None:
+    """The engine is a submodule at ``arbor/`` with skills of its own, whose commands are the engine's: checked out,
+    they would each be reported as no module of this tree; on a runner that does not fetch it the folder is empty."""
+    theirs = "python3 -m arbor status --session s\n"
+    (root / "arbor" / "skills" / "one").mkdir(parents=True)
+    (root / "arbor" / "skills" / "one" / "SKILL.md").write_text(theirs, encoding="utf-8")
+    assert check(root) == []
+    (root / "examples" / "one").mkdir(parents=True)
+    (root / "examples" / "one" / "SKILL.md").write_text(theirs, encoding="utf-8")
+    assert check(root) == ["examples/one/SKILL.md:1: module arbor is not a hyperloom/kernelforge module"]
+
+
 def test_repository_references_resolve() -> None:
     assert check(REPO_ROOT) == []

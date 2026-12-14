@@ -36,7 +36,8 @@ _EXTERNAL_MODULES = frozenset({"pip"})
 # Framework entrypoints installed outside the Hyperloom tree (e.g. ATOM in setup).
 _EXTERNAL_MODULE_PREFIXES = ("atom.entrypoints.",)
 _RUNNABLE_TOP_LEVEL = frozenset({"hyperloom", "kernelforge", "hyperloom_kb"})
-_SKIPPED_TOP_DIRS = frozenset({".git", ".venv", "build", "node_modules"})
+# ``arbor`` is the engine, a submodule with skills of its own: its commands are not this tree's to check.
+_SKIPPED_TOP_DIRS = frozenset({".git", ".venv", "arbor", "build", "node_modules"})
 
 
 def _doc_files(root: Path) -> list[Path]:
