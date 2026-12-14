@@ -50,6 +50,10 @@ A session that runs in a leg, one scheduler job of several, is told when that le
 (:attr:`ExploreWindow.hand_off`). EXPLORE then ends no later than that time, and when it is the bound EXPLORE ended at,
 before the session's own end and a caller's cap, EXPLORE ends for the leg's time: no merge is waited for, FINAL does
 not run in this leg, and the session's next leg takes it up. A session told no hand-off time ends EXPLORE as above.
+
+In a session that runs as a flow, EXPLORE is one job of it, and the flow's record is told of what that job opens
+(:mod:`~hyperloom.scheduling.branch_jobs`): each branch, by the branch control, and the integrator, from its first
+merge round to the stop of its task.
 """
 
 from __future__ import annotations
@@ -75,6 +79,7 @@ from hyperloom.blackboard.rsi.playbook import PlaybookPlay
 from hyperloom.blackboard.rsi.session import judge_history, judge_open_areas
 from hyperloom.blackboard.rsi.stranded import stranded_leads
 from hyperloom.scheduling.agent_map import render_map
+from hyperloom.scheduling.branch_jobs import BranchJobs
 from hyperloom.scheduling.branches import (
     SPECIALIST_START_SECONDS,
     BatchStart,
@@ -122,6 +127,8 @@ OPEN_CUT_REASON = "branch slots taken"
 FORK_NOT_LANDED = "the rule gate did not land the fork"
 PLAYBOOK_FALLBACK_REASON = "the challenger playbook broke the safety envelope; the champion plays from now on"
 PLAYBOOK_OPEN_CUT_REASON = "the playbook opens no more branches now"
+#: How the flow's record says the integrator ended when EXPLORE did not end of itself: it was cancelled, or raised.
+EXPLORE_CUT = "EXPLORE was cut before it ended"
 #: The ends of EXPLORE that leave a merge no confirm: the GPU hours EXPLORE has are used, no card is left to measure on,
 #: or the time of the leg the session runs in is used up, whose next leg offers the merge again.
 ENDS_WITHOUT_CONFIRM = frozenset(
@@ -175,7 +182,9 @@ class ExploreWindow:
     (:mod:`~hyperloom.scheduling.map_rounds`): one, unless the session is given more. ``hand_off`` is the clock time
     EXPLORE must end at in the leg the session runs in, for the session to be handed over to its next leg
     (``math.inf`` in a session that is told none): EXPLORE ends no later (:func:`in_leg`), and when that is the
-    bound it ended at, it ends for the leg's time and not for its own (:func:`clock_end`).
+    bound it ended at, it ends for the leg's time and not for its own (:func:`clock_end`). ``record`` is the
+    folder of the job EXPLORE runs as in the session's flow, where the flow's record is told of the branches and
+    of the integrator (:mod:`~hyperloom.scheduling.branch_jobs`); ``None`` in a session with no flow under it.
     """
 
     root_commit: str
@@ -193,6 +202,7 @@ class ExploreWindow:
     source_changes: bool = True
     rounds: MapRounds = MapRounds()
     hand_off: float = math.inf
+    record: Path | None = None
 
 
 def in_leg(window: ExploreWindow) -> ExploreWindow:
@@ -321,20 +331,26 @@ class Explorer:
         """
 
         window = in_leg(window)
+        jobs = BranchJobs(window.record)
+        self._branches.record_in(jobs)
         merging: asyncio.Future[None] | None = None
+        ended = EXPLORE_CUT
         try:
             if window.start_commit != window.root_commit:
                 self._events.start_profiling(window.start_commit, window.root_commit)
             reason = await self._opened(window)
             if reason is None:
                 merging = asyncio.ensure_future(self._merge_forever())
+                jobs.integrator_opened()
                 reason = await self._steer(window, merging)
             await self._stopper.end_exploration(reason)
             if merging is not None:
                 await self._wait_for_confirm(window, reason)
+            ended = reason.value
             return reason
         finally:
             await self._stop_merging(merging)
+            jobs.integrator_ended(ended)
 
     async def _stop_merging(self, merging: asyncio.Future[None] | None) -> None:
         try:

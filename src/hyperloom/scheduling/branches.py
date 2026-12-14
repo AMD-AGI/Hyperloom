@@ -43,6 +43,10 @@ wait inside its start: it enters the roster admitted, holds its slot on the fork
 loop once a node has room, its time to start counted from there. A mapping branch is asked no place and runs on the
 session's own node: its pass leases cards there whatever a place would say, and holds none for the branch's life.
 Each of its shares is placed as it opens.
+
+In a session that runs as a flow, the flow's record is told of the branches
+(:mod:`~hyperloom.scheduling.branch_jobs`): a branch whose start is asked is a job opened, a new K is a word to it,
+and its stop is its end. The record decides nothing, and a branch that never started is no job.
 """
 
 from __future__ import annotations
@@ -59,6 +63,7 @@ from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.records import LineageEvent
 from hyperloom.contracts.blackboard.vocab import BranchDriver, LineageKind
 from hyperloom.contracts.repo import ExperimentRepo
+from hyperloom.scheduling.branch_jobs import BranchJobs
 from hyperloom.scheduling.context import SchedulerContext
 from hyperloom.scheduling.decisions import Decision, DecisionKind
 from hyperloom.scheduling.forks import DECISION_KINDS, AdmittedBranch, NamedAgent
@@ -129,6 +134,21 @@ class Launch:
     map_for: tuple[str, ...] = ()
 
 
+def _job_of(entry: BranchEntry, start_commit: str, launch: Launch) -> dict[str, object]:
+    """What the flow's record is told of a branch as its start is asked: where it comes from, who drives it, the
+    commit it starts at and its K; and, when it has them, the branch that asked for it, its agent and the node
+    it runs on."""
+
+    what: dict[str, object] = {
+        "origin": entry.origin.value,
+        "driver": entry.origin.driver.value,
+        "start_commit": start_commit,
+        "k": entry.k,
+    }
+    more = {"from_branch": entry.from_branch, "agent": launch.agent, "node": entry.node}
+    return {**what, **{key: value for key, value in more.items() if value}}
+
+
 def _admitted_launch(admitted: AdmittedBranch) -> Launch:
     """What an admitted branch starts on: a share's agent and plan, the agent the user named for a branch that waited
     for a node, else the repair a repair was admitted for (none, for a fork)."""
@@ -168,6 +188,14 @@ class BranchControl:
         self._finishing: set[str] = set()
         self._deadlines: dict[str, float] = {}
         self._map: SharedMap | None = None
+        self._jobs = BranchJobs()
+
+    def record_in(self, jobs: BranchJobs) -> None:
+        """Tell ``jobs``, the flow's record of the job EXPLORE runs as, of the branches from now on. The jobs an
+        earlier run of the session left open in it are ended first, each as the roster stopped its branch."""
+
+        self._jobs = jobs
+        jobs.settle(self._roster.entries())
 
     async def record_map(self, shared: SharedMap) -> None:
         """Keep ``shared`` on the blackboard as the session's map, whose shares the agent branches open on; each share
@@ -314,6 +342,7 @@ class BranchControl:
         ``deadline``, is stopped with the failure as the reason. The started decision records the launch's focus, when
         it has one, and a user branch's direction."""
 
+        self._jobs.opened(entry.branch, _job_of(entry, start_commit, launch))
         seconds = min(SPECIALIST_START_SECONDS, deadline - self._clock.now())
         started = await settled(self._clock.wait_for(self._launch(entry, start_commit, deadline, launch), seconds))
         if isinstance(started, BaseException):
@@ -348,6 +377,7 @@ class BranchControl:
             if self._roster.entry(branch).stop is not None:
                 continue
             entry = self._roster.set_k(branch, k)
+            self._jobs.told(branch, {"k": entry.k})
             failure = await self._send_k(entry) if branch in self._specialists else ""
             detail = {"asked": k, "failure": failure}
             self._decisions.record(Decision(DecisionKind.SET_K, f"K {entry.k}", branch, detail))
@@ -382,6 +412,7 @@ class BranchControl:
         if entry.stop is not None:
             return ()
         self._roster.stop(branch, stop)
+        self._jobs.ended(branch, {"cause": stop.cause.value, "reason": stop.reason})
         forks = await self._stop_admitted_forks(branch, stop)
         orphaned = f"parent {branch} stopped: {stop.reason}"
         steps = await self._settle_voided(self._desk.void_from(branch, orphaned), orphaned)
