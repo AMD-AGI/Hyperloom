@@ -2913,6 +2913,32 @@ def test_a_resume_of_a_path_that_is_no_directory_exits_two(
 
 
 @pytest.mark.usefixtures("ready_environment")
+def test_a_hand_off_time_that_is_no_time_is_a_usage_error_before_anything_runs(
+    agent_cli: list[RunSettings], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    monkeypatch.setenv("HYPERLOOM_LEG_UNTIL", "in an hour")
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run", *WORKLOAD_ARGS])
+
+    assert exc.value.code == cli.EXIT_USAGE and agent_cli == []
+    assert "HYPERLOOM_LEG_UNTIL='in an hour' is no time" in capsys.readouterr().err
+
+
+def test_no_conc_sweep_follows_a_session_its_leg_handed_over() -> None:
+    asked = replace(_settings(), conc_sweep=True)
+
+    def after(reason: SessionStopReason) -> bool:
+        return cli._sweeps_after(asked, SessionOutcome(reason, None, None, ""))
+
+    assert after(SessionStopReason.TIME_EXHAUSTED)
+    assert not after(SessionStopReason.LEG_TIME_EXHAUSTED) and not after(SessionStopReason.SIGNAL)
+    unasked = replace(asked, conc_sweep=False)
+    assert not cli._sweeps_after(unasked, SessionOutcome(SessionStopReason.TIME_EXHAUSTED, None, None, ""))
+
+
+@pytest.mark.usefixtures("ready_environment")
 def test_a_resume_refused_once_the_session_is_built_exits_one_with_its_reason(
     agent_cli: list[RunSettings], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

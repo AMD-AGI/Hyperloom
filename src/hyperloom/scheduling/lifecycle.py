@@ -19,7 +19,10 @@ before FINAL starts or an unhandled error skip straight to CLOSE, which always r
 stop if need be, and moves the hard stop to no sooner than one CLOSE grace from its end. The deadline plus the CLOSE
 grace bounds CLOSE itself; a stop signal brings that hard stop forward to the CLOSE grace from the signal, once, and the
 unwinding of the cancelled phases and CLOSE share it. An unhandled error brings it forward the same way when CLOSE
-starts, and so does a first signal that arrives during CLOSE; CLOSE is cut short if it still runs then. A second signal,
+starts, and so does a first signal that arrives during CLOSE; CLOSE is cut short if it still runs then. A session told
+when its leg's time is over (:attr:`~hyperloom.scheduling.session_types.SessionHost.hand_off`) hands itself over one
+CLOSE grace before it: EXPLORE ends itself then, any other phase is cut, CLOSE has the grace, and the session, which
+has not ended, is taken up by its next leg. A second signal,
 whenever it arrives, cuts the unwinding and CLOSE short at once. A CLOSE cut short releases what the session holds,
 closing the toolbox within its own short bound and killing every registered process, and writes the report.
 A session that ended before FINAL, killed with its machine before CLOSE included, is taken up again by
@@ -37,7 +40,7 @@ import os
 from collections.abc import Awaitable
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.measure.compile import LocalBlobStore
@@ -177,6 +180,15 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+class Watched(NamedTuple):
+    """What a running session waits for: its phases, a stop signal, its deadline, and the end of its leg's time."""
+
+    phases: asyncio.Future[SessionOutcome]
+    signal: asyncio.Future[int]
+    deadline: asyncio.Future[None]
+    leg: asyncio.Future[None]
+
+
 SCHEDULER_WRITER = "scheduler"
 INTEGRATOR_WRITER = "integrator"
 POLICY_VERSIONS = {
@@ -226,8 +238,8 @@ class Session(SessionPhases):
         self._test_points = test_points
         self._layout, self._processes, self._clock = host.layout, host.processes, host.clock
         self._open_records()
-        desk = ForkDesk(self._roster, self._decisions, self._clock)
-        self._desk = desk
+        desk = self._desk = ForkDesk(self._roster, self._decisions, self._clock)
+        self._hand_off = host.hand_off
         self._prelude: PreludeResult | None = None
         self._map_shares: tuple[RootShares | None] | None = None
         self._explore_end = math.inf
@@ -535,13 +547,13 @@ class Session(SessionPhases):
         phases = asyncio.ensure_future(work)
         signal = asyncio.ensure_future(self._signals.wait())
         deadline = asyncio.ensure_future(self._past_deadline())
+        leg = asyncio.ensure_future(self._leg_over(budget))
         try:
-            await asyncio.wait({phases, signal, deadline}, return_when=asyncio.FIRST_COMPLETED)
-            if self._in_final:
-                await asyncio.wait({phases, signal}, return_when=asyncio.FIRST_COMPLETED)
+            await self._stopped(Watched(phases, signal, deadline, leg))
         finally:
             signal.cancel()
             deadline.cancel()
+            leg.cancel()
         if self._in_final:
             hard_stop.follow_final()
         if phases.done():
@@ -549,12 +561,35 @@ class Session(SessionPhases):
         if self._signals.received is not None:
             ending = SessionOutcome(SessionStopReason.SIGNAL, None, None, f"stopped by signal {self._signals.received}")
             hard_stop.bring_forward()
+        elif leg.done() and (self._in_final or not deadline.done()):
+            ending = SessionOutcome(SessionStopReason.LEG_TIME_EXHAUSTED, None, None, "")
+            hard_stop.bring_forward()
         else:
             ending = SessionOutcome(
                 SessionStopReason.TIME_EXHAUSTED, None, None, "the session deadline passed before FINAL"
             )
         await self._unwind(phases, hard_stop.at)
         return ending
+
+    async def _stopped(self, watched: Watched) -> None:
+        """Return once the phases have ended, or have to be cut: by a stop signal; by the session's deadline, which
+        does not cut FINAL; or by the end of the leg's time, which does not cut EXPLORE, since EXPLORE ends itself
+        then."""
+
+        waiting = set(watched)
+        while not (watched.phases.done() or watched.signal.done()):
+            await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
+            if (watched.leg.done() and not self._exploring) or (watched.deadline.done() and not self._in_final):
+                return
+            waiting = {future for future in waiting if not future.done()}
+
+    async def _leg_over(self, budget: SessionBudget) -> None:
+        """Return one CLOSE grace before the leg's time is over (:attr:`SessionHost.hand_off`): what still runs then
+        is cut, and CLOSE has the grace. Never, for a session that is told no such time."""
+
+        if math.isinf(self._hand_off):
+            await asyncio.get_running_loop().create_future()
+        await self._clock.sleep(max(self._hand_off - budget.close_grace_seconds - self._clock.now(), 0.0))
 
     async def _past_deadline(self) -> None:
         """Return once the session's deadline passes: its budget's, never while a person's review is pending, and
@@ -988,8 +1023,8 @@ class Session(SessionPhases):
         return reference_leads(self._reference_dirs()[source.name], profile, source.revision)
 
     async def _close(self, ending: SessionOutcome, hard_stop: HardStop) -> SessionOutcome:
-        if ending.stop_reason is SessionStopReason.ABORTED:
-            hard_stop.bring_forward()
+        if ending.stop_reason in (SessionStopReason.ABORTED, SessionStopReason.LEG_TIME_EXHAUSTED):
+            hard_stop.bring_forward()  # a handed-over session closes inside the grace its leg has left
         close_by = hard_stop.at
         try:
             self._phase("close", stop_reason=ending.stop_reason.value, error=ending.error)

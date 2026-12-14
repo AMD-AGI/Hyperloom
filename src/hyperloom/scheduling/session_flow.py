@@ -15,6 +15,9 @@ nothing about a session. This module is the flow's planner.
   after it in its round get no job, and the round is over.
 - **A phase that a stop or an error cut has not ended.** The record says it started, and the session's next run
   goes on with it (:func:`standing`): the runner launches it again.
+- **A phase that the end of a leg's time ended has not ended either.** Its job hands itself over, and the drive
+  ends there (the spec says ``handover: stop``); the next leg's run launches it again. A session may run in any
+  number of legs.
 - **A session taken up again after its last round was over** runs the map, EXPLORE and FINAL again, as a round of
   their own (:func:`add_round`). So the record holds the session's whole course, however many runs it took.
 
@@ -47,6 +50,8 @@ RESULT = "result.json"
 ENDED, FAILED = "ended", "failed"
 #: A session bounds its phases itself, by its deadline: the runner stops none of them.
 JOB_HOURS = dict.fromkeys(PHASES, math.inf)
+#: A phase hands itself over once a leg, and a session has as many legs as its time takes.
+MAX_HANDOVERS = math.inf
 #: The keys of a phase's result that the flow's state keeps.
 _KEPT = ("ending", "error", "explored")
 _UTF8 = "utf-8"
@@ -66,7 +71,7 @@ def open_flow(directory: Path) -> steps.Flow:
     spec = directory / SPEC_FILE
     if not spec.is_file():
         directory.mkdir(parents=True, exist_ok=True)
-        steps.write(spec, {"rounds": 1, "nodes": [NODE]})
+        steps.write(spec, {"rounds": 1, "nodes": [NODE], "handover": "stop"})
     return steps.load(spec, sys.modules[__name__])
 
 

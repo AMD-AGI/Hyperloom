@@ -12,13 +12,17 @@ budget keeps FINAL its share (:data:`MB_FINAL_SHARE`): EXPLORE ends once the tes
 lease holds has used the rest of it. A session that runs inside a limit of its own caller, such as a hosted run's grant,
 may be given a cap (:data:`ExploreCap`): EXPLORE then ends no later than the cap says, so that FINAL ends inside that
 limit too.
+
+A session may run in legs, each a job of a scheduler that holds its node for a few hours. A leg is told when its
+time is over (:data:`LEG_UNTIL_ENV`, :func:`leg_hand_off`). One CLOSE grace before that time the session hands itself
+over: EXPLORE ends, or what else runs is cut, CLOSE has the grace, and the next leg takes the session up.
 """
 
 from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from hyperloom_common.timeutil import SECONDS_PER_HOUR
@@ -31,6 +35,9 @@ MB_EXPLORE_SHARE = 85
 MB_FINAL_SHARE = 5
 MB_CLOSE_GRACE_CAP_SECONDS = 120.0
 MB_CLOSE_GRACE_FRACTION = 0.02
+#: The environment variable that tells a session's process when the leg it runs in is over, in Unix seconds: the
+#: time its scheduler's job ends, less whatever the job needs after the session.
+LEG_UNTIL_ENV = "HYPERLOOM_LEG_UNTIL"
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +64,22 @@ class FinalWork:
 #: The latest time, clock seconds, EXPLORE may end at for FINAL to end inside a limit the session's caller has, given
 #: the validation FINAL would run; a hosted run's grant is such a limit.
 ExploreCap = Callable[[FinalWork], float]
+
+
+def leg_hand_off(environ: Mapping[str, str]) -> float:
+    """When the leg this process runs in is over, as ``environ`` says (:data:`LEG_UNTIL_ENV`), in clock seconds;
+    ``math.inf`` when it says nothing. Raises ValueError for a value that is no time."""
+
+    given = environ.get(LEG_UNTIL_ENV, "").strip()
+    if not given:
+        return math.inf
+    try:
+        at = float(given)
+    except ValueError:
+        at = math.nan
+    if not math.isfinite(at) or at <= 0:
+        raise ValueError(f"{LEG_UNTIL_ENV}={given!r} is no time: give the Unix seconds at which the leg is over")
+    return at
 
 
 def budget_seconds(max_hours: float) -> float:
@@ -168,10 +191,12 @@ __all__ = [
     "MB_EXPLORE_SHARE",
     "MB_FINAL_SHARE",
     "MB_UNLIMITED_HOURS",
+    "LEG_UNTIL_ENV",
     "ExploreCap",
     "FinalWork",
     "HardStop",
     "SessionBudget",
     "budget_seconds",
+    "leg_hand_off",
     "explore_gpu_seconds",
 ]

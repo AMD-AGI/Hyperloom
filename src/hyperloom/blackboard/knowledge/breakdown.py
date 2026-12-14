@@ -5,7 +5,8 @@
 RSI.
 
 * ``outcome``: why the session stopped, its ``status`` (``completed`` exactly when the session exits 0, ``aborted``
-  when it was stopped from outside the optimization, ``failed`` otherwise), the furthest of ``prelude``, ``explore``
+  when it was stopped from outside the optimization, ``handed_over`` when the time of the leg it ran in was used up
+  and its next leg takes it up, ``failed`` otherwise), the furthest of ``prelude``, ``explore``
   and ``final`` it entered (``stage_reached``), the root's baseline, and FINAL's reproduced value of the commit it
   chose on the session's metric with the value's gain and ``graded_on`` naming the axis it is on, each null when FINAL
   chose none. Both are laid out as a measurement is, the output axis under ``output_throughput`` and the graded axes

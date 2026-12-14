@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -17,7 +18,7 @@ from hyperloom.scheduling.close import CloseReport
 from hyperloom.scheduling.final import FinalChoice
 from hyperloom.session.layout import SessionLayout
 from hyperloom.session.processes import ProcessRegistry
-from hyperloom.scheduling.stops import SessionStatus, SessionStopReason, session_status
+from hyperloom.scheduling.stops import EXIT_HANDED_OVER, SessionStatus, SessionStopReason, session_status
 
 
 @dataclass(frozen=True)
@@ -42,17 +43,23 @@ class SessionOutcome:
 
     @property
     def exit_code(self) -> int:
+        """0 for a session that completed, :data:`~hyperloom.scheduling.stops.EXIT_HANDED_OVER` for one its leg
+        handed over, which goes on in its next leg, and 1 for any other."""
+        if self.status is SessionStatus.HANDED_OVER:
+            return EXIT_HANDED_OVER
         return 0 if self.completed else 1
 
 
 @dataclass(frozen=True)
 class SessionHost:
     """Where and when the session runs: its directory, the registry of every process it starts itself (production
-    passes a registry on ``layout.pids``) and its clock."""
+    passes a registry on ``layout.pids``) and its clock; and ``hand_off``, the clock time the leg this process runs
+    in is over, by which the session must have closed (``math.inf`` for a session that is told none)."""
 
     layout: SessionLayout
     processes: ProcessRegistry
     clock: Clock
+    hand_off: float = math.inf
 
 
 @dataclass(frozen=True)

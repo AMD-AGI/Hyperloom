@@ -18,10 +18,12 @@ from hyperloom.contracts.blackboard.vocab import LeaseEndReason, LeaseKind, Line
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.blackboard.tests.factories import START, FakeClock, intent, request, result
 from hyperloom.scheduling.budget import (
+    LEG_UNTIL_ENV,
     MB_UNLIMITED_HOURS,
     HardStop,
     SessionBudget,
     explore_gpu_seconds,
+    leg_hand_off,
 )
 from hyperloom.session.clock import Clock
 from hyperloom.scheduling.explore import ExploreWindow, confirm_seconds, spent_gpu_seconds
@@ -174,3 +176,16 @@ async def test_a_closed_lease_s_card_seconds_count_once_beside_the_tests_gpu_sec
     clock.advance(_HOUR)
 
     assert first == spent_gpu_seconds(await scheduler.progress()) == pytest.approx(90.0 + 2 * 100.0)
+
+
+def test_a_leg_s_hand_off_time_is_read_from_the_environment_and_none_is_no_leg() -> None:
+    assert leg_hand_off({}) == math.inf and leg_hand_off({LEG_UNTIL_ENV: "  "}) == math.inf
+    assert leg_hand_off({LEG_UNTIL_ENV: "1700003600"}) == 1_700_003_600.0
+    assert leg_hand_off({LEG_UNTIL_ENV: " 1700003600.5 "}) == 1_700_003_600.5
+    assert LEG_UNTIL_ENV == "HYPERLOOM_LEG_UNTIL"
+
+
+@pytest.mark.parametrize("given", ["soon", "12:30", "inf", "nan", "0", "-5"])
+def test_a_hand_off_time_that_is_no_time_is_refused(given: str) -> None:
+    with pytest.raises(ValueError, match="is no time: give the Unix seconds"):
+        leg_hand_off({LEG_UNTIL_ENV: given})

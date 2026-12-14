@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 
 """The session's status and exit code: completed, and 0, only for a session that ran its course, chose a commit and
-left nothing behind; any other ending exits 1, aborted when the session was stopped from outside and failed otherwise.
+left nothing behind; handed over, and 75, for one whose leg's time was used up and that stopped clean; any other
+ending exits 1, aborted when the session was stopped from outside and failed otherwise.
 
 A ``final-only`` carries the stop reason of the session it finishes, so a session that was stopped, or killed with
 the machine it ran on, stays a session that did not complete even when FINAL then chose for it.
@@ -20,7 +21,7 @@ from hyperloom.scheduling.close import CloseReport
 from hyperloom.scheduling.final import FinalCandidate, FinalChoice
 from hyperloom.scheduling.session_types import SessionOutcome
 from hyperloom.session.processes import ProcessRecord
-from hyperloom.scheduling.stops import SessionStatus, SessionStopReason, StopReport
+from hyperloom.scheduling.stops import EXIT_HANDED_OVER, SessionStatus, SessionStopReason, StopReport
 
 CHOSEN = FinalChoice(
     FinalCandidate("integration", INTEGRATION_BRANCH, "i1", 1041.0), (), "the higher value", "output_throughput", 64
@@ -98,3 +99,26 @@ def test_every_other_ending_exits_one_aborted_when_stopped_from_outside_and_fail
     outcome: SessionOutcome, status: SessionStatus
 ) -> None:
     assert (outcome.status, outcome.exit_code) == (status, 1)
+
+
+def test_a_session_whose_leg_s_time_was_used_up_and_that_stopped_clean_was_handed_over_and_exits_75() -> None:
+    outcome = _outcome(SessionStopReason.LEG_TIME_EXHAUSTED, None, CLEAN)
+
+    assert (outcome.status, outcome.exit_code) == (SessionStatus.HANDED_OVER, EXIT_HANDED_OVER)
+    assert EXIT_HANDED_OVER == 75 and not outcome.completed, "it has not ended, and its next leg takes it up"
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        _outcome(SessionStopReason.LEG_TIME_EXHAUSTED, None, UNCLEAN),
+        _outcome(SessionStopReason.LEG_TIME_EXHAUSTED, None, CLEAN, "RuntimeError: boom"),
+        SessionOutcome(SessionStopReason.LEG_TIME_EXHAUSTED, None, None, ""),
+        _outcome(SessionStopReason.LEG_TIME_EXHAUSTED, CHOSEN, CLEAN),
+    ],
+    ids=["process-left", "an-error", "close-never-ran", "finished-by-a-final-only"],
+)
+def test_a_hand_over_that_left_something_behind_ended_with_an_error_or_was_finished_failed(
+    outcome: SessionOutcome,
+) -> None:
+    assert (outcome.status, outcome.exit_code) == (SessionStatus.FAILED, 1)

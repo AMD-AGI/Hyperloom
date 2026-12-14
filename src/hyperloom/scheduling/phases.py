@@ -40,7 +40,7 @@ from hyperloom.scheduling.review import ReviewRejected
 from hyperloom.scheduling.roster import final_quota
 from hyperloom.scheduling.session_types import SessionOutcome
 from hyperloom.scheduling.stops import SessionStopReason
-from hyperloom.workflow import driver
+from hyperloom.workflow import driver, steps
 from hyperloom.workflow.awaited import Awaited
 
 if TYPE_CHECKING:
@@ -82,6 +82,8 @@ class SessionPhases:
     _rooted: PreludeResult
     _opening: AgentBranches | None = None
     _explored: SessionStopReason
+    #: Whether EXPLORE runs: at the end of the leg's time it ends itself, and is not cut.
+    _exploring = False
 
     async def _phases(self, budget: SessionBudget) -> SessionOutcome:
         """The phases of a session's first run, from PRELUDE on."""
@@ -167,20 +169,25 @@ class SessionPhases:
         jobs = Awaited({name: partial(self._as_job, name, entry, ended) for name, entry in entries.items()})
         # The session holds its directory by its own rules, so the flow's driver takes no lock of its own.
         code = await jobs.drive(partial(driver.more, driver.passes(flow, jobs)))
-        if code or not ended:
+        if code not in (0, steps.HANDED_OVER) or not ended:
             raise RuntimeError(f"the session's flow ended with {code} before a phase ended the session")
         return ended[-1]
 
     async def _as_job(self, name: str, entry: Entry, ended: list[SessionOutcome], out: Path) -> int:
         """Run a phase as a job of the session's flow. A phase that ended the session leaves the reason in its
-        folder, and its outcome in ``ended``; EXPLORE leaves why it ended, for a FINAL that a later run runs."""
+        folder, and its outcome in ``ended``; EXPLORE leaves why it ended, for a FINAL that a later run runs. A phase
+        that the end of the leg's time ended has not ended: its job hands itself over, the drive ends there, and
+        the session's next run goes on with it."""
 
         outcome = await entry()
-        if outcome is not None:
-            ended.append(outcome)
-            session_flow.leave_ending(out, outcome.stop_reason.value, outcome.error)
-        elif name == session_flow.EXPLORE:
-            session_flow.leave_explored(out, self._explored.value)
+        if outcome is None:
+            if name == session_flow.EXPLORE:
+                session_flow.leave_explored(out, self._explored.value)
+            return 0
+        ended.append(outcome)
+        if outcome.stop_reason is SessionStopReason.LEG_TIME_EXHAUSTED:
+            return steps.HANDED_OVER
+        session_flow.leave_ending(out, outcome.stop_reason.value, outcome.error)
         return 0
 
     async def _landed(self) -> None:
@@ -224,8 +231,9 @@ class SessionPhases:
         return None
 
     async def _enter_explore(self, budget: SessionBudget) -> SessionOutcome | None:
-        """EXPLORE, up to the end the budget and the cap give it. An EXPLORE that ran out of cards to measure on
-        ends the session; any other leaves why it ended for FINAL."""
+        """EXPLORE, up to the end the budget and the cap give it, and no later than one CLOSE grace before the
+        leg's time is over. An EXPLORE that ran out of cards to measure on ends the session, and one that the leg's
+        time ended hands the session over; any other leaves why it ended for FINAL."""
 
         if self._opening is None:  # the map is an earlier run's: the agents open again, as in every run taken up
             rejected = await self._mapped(self._rooted)
@@ -236,13 +244,16 @@ class SessionPhases:
         final_cap = partial(self._final_cap, prelude.longest_root_test)
         cap = await final_cap()
         now = self._clock.now()
-        explore_end = self._explore_end = budget.explore_end(now, prelude.longest_root_test, cap)
+        own_end, hand_off = budget.explore_end(now, prelude.longest_root_test, cap), self._hand_off
+        hand_off -= budget.close_grace_seconds
+        explore_end = self._explore_end = min(own_end, hand_off)
         detail = {"explore_cap": cap} if math.isfinite(cap) else {}
+        detail.update({"hand_off": hand_off} if math.isfinite(hand_off) else {})
         self._phase(session_flow.EXPLORE, explore_end=explore_end, **detail)
         window = ExploreWindow(
             prelude.root_commit,
             prelude.start_commit,
-            explore_end,
+            own_end,
             budget.deadline,
             prelude.longest_root_test,
             explore_gpu_seconds(self._settings.max_gpu_hours),
@@ -254,10 +265,17 @@ class SessionPhases:
             final_cap,
             source_changes=self._settings.source_changes,
             rounds=await self._map_rounds(),
+            hand_off=hand_off,
         )
-        reason = await self._explorer().run(window)
+        self._exploring = True
+        try:
+            reason = await self._explorer().run(window)
+        finally:
+            self._exploring = False
         if reason is SessionStopReason.NO_MEASUREMENT_CARDS:
             return SessionOutcome(reason, None, None, NO_CARDS_LEFT)
+        if reason is SessionStopReason.LEG_TIME_EXHAUSTED:
+            return SessionOutcome(reason, None, None, "")
         self._explored = reason
         return None
 

@@ -127,7 +127,7 @@ async def test_the_spec_is_written_once_and_the_record_can_be_read_by_the_runner
     flow = session_flow.open_flow(tmp_path)
     spec = tmp_path / session_flow.SPEC_FILE
     written = spec.read_text()
-    assert json.loads(written) == {"rounds": 1, "nodes": [session_flow.NODE]}
+    assert json.loads(written) == {"rounds": 1, "nodes": [session_flow.NODE], "handover": "stop"}
 
     assert await _drive(flow, _Phases(ends=EXPLORE)) == 0
     assert session_flow.open_flow(tmp_path).spec["_flow"] == flow.spec["_flow"] and spec.read_text() == written

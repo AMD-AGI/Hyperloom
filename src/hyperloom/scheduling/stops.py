@@ -104,6 +104,12 @@ class SessionStatus(str, Enum):
     COMPLETED = "completed"
     FAILED = "failed"
     ABORTED = "aborted"
+    #: The session has not ended: the leg it ran in handed it over, and the next leg takes it up (``run --resume``).
+    HANDED_OVER = "handed_over"
+
+
+#: The exit code of a session's process whose leg handed the session over: the session goes on in its next leg.
+EXIT_HANDED_OVER = 75
 
 
 def session_status(reason: SessionStopReason, chose: bool, error: str, clean: bool) -> SessionStatus:
@@ -114,8 +120,15 @@ def session_status(reason: SessionStopReason, chose: bool, error: str, clean: bo
     an error and the stop left nothing behind; or when a person rejected its agent map at its review and the stop left
     nothing behind. Any other ending was aborted when it stopped for one of :data:`ABORTED_REASONS`, and failed when it
     stopped for any other reason, :attr:`SessionStopReason.ABORTED` included.
+
+    A session whose leg's time was used up (:attr:`SessionStopReason.LEG_TIME_EXHAUSTED`) was handed over, when it
+    chose nothing, stopped without an error and left nothing behind: it has not ended, and its process exits
+    :data:`EXIT_HANDED_OVER`. With an error, or with something left behind, it failed; and so did one that a
+    ``final-only`` finished after the hand-over, which chose a commit for a session that did not run its course.
     """
 
+    if reason is SessionStopReason.LEG_TIME_EXHAUSTED and not (chose or error) and clean:
+        return SessionStatus.HANDED_OVER
     unoptimized = reason in (SessionStopReason.MAPPED, SessionStopReason.REVIEW_REJECTED)
     if not error and clean and (unoptimized or (chose and reason in COMPLETED_REASONS)):
         return SessionStatus.COMPLETED
@@ -321,6 +334,7 @@ __all__ = [
     "STOP_SIGNALS",
     "TOOLBOX_CLOSE_OVERRAN",
     "TOOLBOX_CLOSE_SECONDS",
+    "EXIT_HANDED_OVER",
     "SessionStatus",
     "SessionStopReason",
     "SessionStopper",

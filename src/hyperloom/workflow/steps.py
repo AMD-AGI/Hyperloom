@@ -75,7 +75,8 @@ STOP_GRACE_S = 30.0
 AGAIN = {"again": True}
 #: The ``rc`` of a job that handed itself over at its hand-off time: it has not ended, and its command carries it on.
 HANDED_OVER = 75
-#: How often one job may hand itself over before the runner books it failed.
+#: How often one job may hand itself over before the runner books it failed. A planner may give its own number
+#: (``MAX_HANDOVERS``).
 MAX_HANDOVERS = 16
 
 
@@ -794,8 +795,9 @@ def handover(flow: Flow, job: dict, rec: dict) -> dict:
     had = tries(flow, job)
     count = int(had.get("handed_over", 0)) + 1
     write(jdir / TRIES, {**had, "handed_over": count, "handed_over_on": [*(had.get("handed_over_on") or []), node]})
-    if count > MAX_HANDOVERS:
-        return {"rc": HANDED_OVER, "why": f"it handed itself over {count} times, and {MAX_HANDOVERS} is the most"}
+    most = getattr(flow.planner, "MAX_HANDOVERS", MAX_HANDOVERS)
+    if count > most:
+        return {"rc": HANDED_OVER, "why": f"it handed itself over {count} times, and {most} is the most"}
     os.replace(jdir / STARTED, jdir / f"handover-{count}.json")  # that launch's record is set aside
     os.replace(jdir / "rc", jdir / f"handover-{count}.rc")
     if not job.get("of"):  # a closing job keeps its node, as when its launch failed

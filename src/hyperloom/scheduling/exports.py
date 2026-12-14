@@ -14,6 +14,10 @@ curates the RSI lesson pool the knowledge steps published the session's learning
 that never stop CLOSE; a CLOSE whose knowledge steps archived no tree asks neither. A later CLOSE of a session whose
 earlier CLOSE archived its tree (:func:`archived_before`), a resumed session's or a ``final-only``'s, runs none of these steps and reports each as :data:`ARCHIVED_BEFORE`; ``session_breakdown.json``, which also records how the session ended and counts how the merges went and how each met a
 conflicting patch from the integrator's merge log, and the knowledge steps' receipts land in ``MB-reports/``.
+
+The CLOSE of a session its leg handed over runs none of the knowledge steps either, and reports each as
+:data:`NOT_ENDED`: the session goes on in its next leg, and the leg that ends it archives what the whole session
+found. The archive keeps what one session wrote once, so a first leg that archived would leave the rest unwritten.
 """
 
 from __future__ import annotations
@@ -67,6 +71,8 @@ KB_FAILED = "failed"
 #: Why a CLOSE writes no knowledge step: an earlier CLOSE of the session archived its search tree, and the archive, the
 #: playbook trials and the RSI pools keep what one session wrote once.
 ARCHIVED_BEFORE = "an earlier CLOSE of this session archived its search tree"
+#: Why the CLOSE of a session its leg handed over writes no knowledge step: the session has not ended.
+NOT_ENDED = "the session has not ended: its leg handed it over, and the leg that ends it archives"
 #: The merge-log fields that name the patches a merge recovered a conflict with, by their key in
 #: ``close.merges.conflicts``.
 _RECOVERED_CONFLICTS = {"rebased": "rebased_patches", "replaced": "replaced_patches", "resolved": "resolved_patches"}
@@ -233,8 +239,11 @@ class SessionExports:
         snapshot = await self._blackboard.snapshot()
         chosen = await self._final_recipe(final)
         kb_write_back = await self._publish(snapshot, chosen)
-        if await asyncio.to_thread(archived_before, snapshot):
-            skipped = CloseStep(STEP_SKIPPED, ARCHIVED_BEFORE)
+        skip = NOT_ENDED if status is SessionStatus.HANDED_OVER else None
+        if skip is None and await asyncio.to_thread(archived_before, snapshot):
+            skip = ARCHIVED_BEFORE
+        if skip is not None:
+            skipped = CloseStep(STEP_SKIPPED, skip)
             knowledge = KnowledgeClose(**{step.name: skipped for step in fields(KnowledgeClose)})
             playbook = curation = skipped
         else:
@@ -335,6 +344,7 @@ __all__ = [
     "KB_DISABLED",
     "KB_FAILED",
     "ARCHIVED_BEFORE",
+    "NOT_ENDED",
     "CloseExports",
     "ExportServices",
     "CloseAuthoring",

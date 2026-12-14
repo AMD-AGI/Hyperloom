@@ -162,6 +162,7 @@ import asyncio
 import contextlib
 import io
 import logging
+import math
 import os
 import shutil
 import sys
@@ -281,6 +282,7 @@ from hyperloom.session.environment import (
 )
 from hyperloom.scheduling.session_types import SessionHost, SessionOutcome, SessionServices
 from hyperloom.session.specialist_reach import require_specialist_reach
+from hyperloom.scheduling.budget import leg_hand_off
 from hyperloom.scheduling.stops import SessionStopReason
 from hyperloom.session.settings import (
     RunSettings,
@@ -289,6 +291,8 @@ from hyperloom.session.settings import (
 
 EXIT_FAILED = 1
 EXIT_USAGE = 2
+#: The stop reasons after which a session's conc sweep does not run.
+_NO_SWEEP_AFTER = (SessionStopReason.SIGNAL, SessionStopReason.LEG_TIME_EXHAUSTED)
 #: Another process holds the session: its lock file is taken, or a process the session recorded still runs here.
 EXIT_BUSY = 3
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
@@ -382,7 +386,9 @@ async def _run_session(
     logging.getLogger().addHandler(_file_handler(layout.scheduler_log))
     if not settings.stop_after_map:
         require_specialist_reach(layout.branches)
-    host = SessionHost(layout, ProcessRegistry(layout.pids, clock), clock)
+    # A hosted run does not run in legs: its grant bounds it, and its host restarts it.
+    hand_off = leg_hand_off(os.environ) if grant is None else math.inf
+    host = SessionHost(layout, ProcessRegistry(layout.pids, clock), clock, hand_off)
     session = Session(settings, peer_factory, host, services)
     outcome = await session.run(None if grant is None else grant.explore_cap)
     if _sweeps_after(settings, outcome):
@@ -401,9 +407,10 @@ def _with_sweep_options(settings: RunSettings, concs: tuple[int, ...] | None, pa
 
 
 def _sweeps_after(settings: RunSettings, outcome: SessionOutcome) -> bool:
-    """Whether the session's conc sweep runs once it closed: asked for, and the session was not stopped by a signal."""
+    """Whether the session's conc sweep runs once it closed: asked for, and the session was not stopped by a signal
+    nor handed over by its leg, which has no time left for a sweep and whose session has not ended."""
 
-    return settings.conc_sweep and outcome.stop_reason is not SessionStopReason.SIGNAL
+    return settings.conc_sweep and outcome.stop_reason not in _NO_SWEEP_AFTER
 
 
 async def sweep_closed(
@@ -524,7 +531,8 @@ async def _run_leg(
     handler = _file_handler(layout.scheduler_log)
     logging.getLogger().addHandler(handler)
     try:  # a hosted run that closes this session goes on to start another, which logs to its own directory
-        host = SessionHost(layout, ProcessRegistry(layout.pids, clock), clock)
+        hand_off = leg_hand_off(os.environ) if deadline_unix is None else math.inf
+        host = SessionHost(layout, ProcessRegistry(layout.pids, clock), clock, hand_off)
         session = Session(persisted.settings, ready.peer_factory, host, ready.services)
         outcome = await leg(session, persisted.ended)
         if _sweeps_after(persisted.settings, outcome):
@@ -860,6 +868,7 @@ def main(argv: list[str] | None = None) -> int:
     persisted = grant = swept = pinned = None
     try:
         load_operator_env()
+        leg_hand_off(os.environ)  # a leg's hand-off time that is no time is refused here, as a usage error
         if args.command == CONC_SWEEP_COMMAND:
             swept = SessionLayout(args.session_dir)
             settings = _with_sweep_options(
