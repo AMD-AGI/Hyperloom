@@ -41,6 +41,9 @@ ENV_BACKEND = "INFERENCE_OPTIMIZER_AGENT_BACKEND"
 #: Hyperloom 1.x sweeps by default; a sweep costs a server and a round for each concurrency and arm, after the
 #: campaign's own hours, so 2.0 sweeps when it is asked to.
 SWEEP_BY_DEFAULT = False
+#: How many rounds of its plan a campaign works unless ``--max-rounds`` says otherwise. A campaign plans a list
+#: of directions and works them; a round ends when every one is closed. 0 stands for no limit.
+DEFAULT_MAX_ROUNDS = 1
 #: The agent's model, when no ``--claude-model`` names one: the variable Hyperloom 1.x read.
 ENV_CLAUDE_MODEL = "CLAUDE_MODEL"
 
@@ -215,6 +218,8 @@ class Settings:
     no_agentx_accuracy: bool = False
     #: Hours a resume adds to the campaign's time.
     extend_hours: float | None = None
+    #: How many rounds of its plan the campaign works (0: no limit); a resume may give another number.
+    max_rounds: int | None = None
     launch_info_file: str | None = None
     benchmark_config: str | None = None
     verbose: int = 0
@@ -260,6 +265,16 @@ def _positive_int(text: str) -> int:
         raise argparse.ArgumentTypeError(f"{text!r} is not a whole number") from None
     if value < 1:
         raise argparse.ArgumentTypeError(f"{text!r} is not 1 or more")
+    return value
+
+
+def _whole(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number") from None
+    if value < 0:
+        raise argparse.ArgumentTypeError(f"{text!r} is not 0 or more")
     return value
 
 
@@ -336,6 +351,12 @@ def build_parser() -> argparse.ArgumentParser:
     add("--session-dir", default=None, metavar="DIR", help="Use DIR as the session directory")
     add("--resume-from", default=None, metavar="DIR", help="Carry on the session in DIR")
     add("--extend-hours", type=_positive_float, default=None, help="With --resume-from: give the campaign more hours")
+    add(
+        "--max-rounds", type=_whole, default=None, metavar="N",
+        help="How many rounds of its plan the campaign works. It plans a list of directions, and a round ends "
+        f"when every one is closed (default {DEFAULT_MAX_ROUNDS}: the campaign then ends, also with hours left). "
+        "0: it plans again, round after round, until its hours are spent. A resume may give another number",
+    )  # fmt: skip
     add("--launch-info-file", default=None, help="Also write the launch line's keys as JSON to this file")
     add(
         "--enable-conc-sweep", dest="conc_sweep", action=argparse.BooleanOptionalAction, default=None,
@@ -454,6 +475,7 @@ def parse(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> Sett
         conc_sweep_concs=namespace.conc_sweep_concs,
         no_agentx_accuracy=bool(namespace.no_agentx_accuracy),
         extend_hours=namespace.extend_hours,
+        max_rounds=namespace.max_rounds,
         launch_info_file=namespace.launch_info_file,
         benchmark_config=namespace.benchmark_config,
         verbose=namespace.verbose,

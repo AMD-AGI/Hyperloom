@@ -230,7 +230,7 @@ package.
 
 | Class | What happens | Examples |
 | --- | --- | --- |
-| Mapped | goes into the engine's config or the session | `--model`, `--framework`, `--tp`, `--conc`, `--isl`, `--osl`, `--max-hours`, `--target-tput`, `--target-gain`, `--target-roofline`, `--enable-roofline`, `--server-args`, `--extra-env`, `--reference-script`, `--no-kernel`, `--session-dir`, `--resume-from`, `--benchmark-config`, `--no-agentx-accuracy` |
+| Mapped | goes into the engine's config or the session | `--model`, `--framework`, `--tp`, `--conc`, `--isl`, `--osl`, `--max-hours`, `--target-tput`, `--target-gain`, `--target-roofline`, `--enable-roofline`, `--server-args`, `--extra-env`, `--reference-script`, `--no-kernel`, `--session-dir`, `--resume-from`, `--benchmark-config`, `--no-agentx-accuracy`, `--max-rounds` |
 | Recorded | kept in the manifest, with no effect yet | `--gpu-type`, `--precision`, `--ep`, `--framework-version`, `--docker-image` |
 | Accepted | a switch that turns off a part of 1.x that 2.0 does not run; noted in one line | `--no-research-scout`, `--no-warm-replay` |
 | Refused | 2.0 cannot do what it asks: one line that says why, and exit code 2 | `--quantize`, the power flags, 1.x's loop tuning |
@@ -248,6 +248,24 @@ target). They are three ways to say one target: give one. When the campaign's be
 figure reaches it, the campaign ends, as in 1.x, with the hours it has left unspent. The figure is the kept
 change's own reading, one replay: nothing measures the pair again at that moment. A sweep after the campaign
 does (`--enable-conc-sweep`), and the reports then give the gain measured again.
+
+### How many rounds a campaign works
+
+A campaign plans before it works: it reads the model, the framework and a profile, and writes a list of
+directions, each a change it expects to pay. A round ends when every direction is closed, kept or given up.
+
+- **One round by default.** When its plan is worked through the campaign ends, also with hours left: what it has
+  to show is one plan, worked to its end. The engine's last line of its end says so, and the reports are written.
+- **`--max-rounds N`** lets it work N rounds: after a round it reads what the round found, plans again and goes
+  on. `--max-rounds 0` sets no limit, and the campaign plans round after round until its hours are spent. 1.x has
+  no such flag: it is 2.0's own.
+- **A resume may give another number.** A campaign that ended at its rounds goes on when `--resume-from` comes
+  with a greater `--max-rounds`, or 0, and with `--extend-hours` when its hours are spent too. With the same
+  number the campaign stays ended, and the command says why.
+- **A target and the hours still end a campaign first** when they are reached first.
+
+The manifest keeps the number (`rounds.max`), and the engine's config carries it as its policy's
+`map_max_rounds`.
 
 ### The agent's credential and model
 

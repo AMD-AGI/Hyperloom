@@ -872,3 +872,60 @@ def test_a_campaign_that_measured_nothing_fails_the_command_and_the_reports_say_
 def test_a_session_with_no_engine_record_says_nothing_of_what_was_measured(tmp_path, served, environ):
     assert optimize.main(_argv(served)) == 0  # the stand-in leaves no session record: no proof of anything
     assert json.loads((_session(tmp_path) / "reports" / "final.json").read_text())["status"] == "completed"
+
+
+# -- how many rounds of its plan a campaign works ----------------------------------------------------------------------
+
+STOPPED_AT_ITS_ROUNDS = (
+    "map-stop: map round 1 closed every direction (2 KEEPs over 9 iterations), "
+    "and the campaign runs 1 map round (`map_max_rounds`)\n"
+)
+
+
+def _rounds(session_dir) -> tuple[object, object]:
+    """The engine's policy for the campaign's rounds, and what the manifest keeps of it."""
+    config = json.loads((session_dir / "engine_config.json").read_text())
+    return (config.get("policy") or {}).get("map_max_rounds"), json.loads((session_dir / "manifest.json").read_text())[
+        "rounds"
+    ]
+
+
+def test_a_campaign_works_one_round_of_its_plan_unless_the_command_line_says_otherwise(tmp_path, served, environ):
+    assert optimize.main(_argv(served)) == 0
+    assert _rounds(_session(tmp_path)) == (1, {"max": 1})
+    shutil.rmtree(tmp_path / "workspace")
+    shutil.rmtree(served / ".git")
+
+    assert optimize.main(_argv(served, "--max-rounds", "0")) == 0  # no limit: round after round
+    assert _rounds(_session(tmp_path)) == (0, {"max": 0})
+    with pytest.raises(SystemExit):
+        flags.parse(_argv(served, "--max-rounds", "-1"))
+
+
+def test_a_campaign_that_ended_at_its_rounds_goes_on_only_when_a_resume_allows_another(
+    tmp_path, served, environ, capfd
+):
+    assert optimize.main(_argv(served)) == 0
+    session_dir = _session(tmp_path)
+    stop = session_dir / "engine" / "STOP"
+    stop.write_text(STOPPED_AT_ITS_ROUNDS)  # as the engine leaves it when the rounds are worked through
+
+    assert optimize.main(["--resume-from", str(session_dir)]) == 0  # the same number: the stop stands
+    assert stop.exists() and _rounds(session_dir) == (1, {"max": 1})
+    assert "worked its rounds through and ended there (--max-rounds 1)" in capfd.readouterr().out
+
+    assert optimize.main(["--resume-from", str(session_dir), "--max-rounds", "3"]) == 0
+    assert not stop.exists() and _rounds(session_dir) == (3, {"max": 3})
+    assert "it plans again and goes on (--max-rounds 3)" in capfd.readouterr().out
+
+    assert optimize.main(["--resume-from", str(session_dir)]) == 0  # a later resume keeps the session's number
+    assert _rounds(session_dir) == (3, {"max": 3})
+
+
+def test_a_stop_that_is_not_the_rounds_is_never_taken_away(tmp_path, served, environ):
+    assert optimize.main(_argv(served)) == 0
+    session_dir = _session(tmp_path)
+    stop = session_dir / "engine" / "STOP"
+    stop.write_text("map-stop: map rounds 1 and 2 both ended without a KEEP\n")
+    assert optimize.main(["--resume-from", str(session_dir), "--max-rounds", "0"]) == 0
+    assert stop.exists() and _rounds(session_dir) == (0, {"max": 0})

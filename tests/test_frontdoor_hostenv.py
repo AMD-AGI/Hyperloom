@@ -78,7 +78,7 @@ def test_a_kernel_agent_setup_made_ready_is_asked_of_the_campaign(tmp_path, serv
     hostfile.write(host, {"KERNEL_OPT_BACKEND_ORDER": "forge"})
     assert optimize.main(_argv(served)) == 0
     config = json.loads((session_of(tmp_path) / "engine_config.json").read_text())
-    assert config["policy"] == {"kernel_lane": "turns", "kernel_forge": "auto"}
+    assert config["policy"] == {"kernel_lane": "turns", "kernel_forge": "auto", "map_max_rounds": 1}
     assert "asks for KernelForge" in capfd.readouterr().out
 
 

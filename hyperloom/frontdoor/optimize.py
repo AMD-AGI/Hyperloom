@@ -23,6 +23,7 @@ new container, where the served tree is as installed, lays the campaign's tree i
 from __future__ import annotations
 
 import dataclasses
+import json
 import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -249,6 +250,7 @@ def _new(
             bench=given,
             target_tput=target,
             root=root,
+            max_rounds=_rounds_asked(document, settings),
         ),  # fmt: skip
         session_dir,
     )
@@ -310,6 +312,55 @@ def _sweep_asked(document: dict, settings: flags.Settings) -> None:
     if asked is None:
         asked = True if settings.conc_sweep_concs else held.get("asked", flags.SWEEP_BY_DEFAULT)
     document[SWEEP] = {**held, "asked": bool(asked), "concs": concs}
+
+
+ROUNDS = "rounds"
+#: The engine's policy key for it, and what its stop says in the engine's own words.
+ROUNDS_KEY = "map_max_rounds"
+
+
+def _rounds_asked(document: dict, settings: flags.Settings) -> int:
+    """Keep in the manifest how many rounds of its plan the campaign works: what this command line says, else
+    what the session held, else the default. 0 stands for no limit."""
+    held = document.get(ROUNDS) if isinstance(document.get(ROUNDS), dict) else {}
+    most = settings.max_rounds if settings.max_rounds is not None else held.get("max", flags.DEFAULT_MAX_ROUNDS)
+    document[ROUNDS] = {**held, "max": int(most)}
+    return int(most)
+
+
+def _rounds_of_a_resume(session_dir: Path, document: dict) -> None:
+    """Give the engine the session's number of rounds at a resume, which may be another than the last job's. A
+    campaign that ended because it had worked its rounds through left the engine's stop in its session: with a
+    number that allows another round the stop is taken away, as the engine's own note on it says to, and the
+    campaign plans again; else this says why the campaign will not go on."""
+    most = int(document[ROUNDS]["max"])
+    path = session_dir / session.ENGINE_CONFIG
+    try:
+        held = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return  # a session whose config cannot be read is the engine's to refuse
+    before = (held.get("policy") or {}).get(ROUNDS_KEY)
+    if before != most:
+        held.setdefault("policy", {})[ROUNDS_KEY] = most
+        config.write(held, session_dir)
+    stop = session_dir / session.ENGINE_DIR / "STOP"
+    try:
+        said = stop.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return
+    if f"`{ROUNDS_KEY}`" not in said:
+        return  # another stop: not this command's to take away
+    if most == 0 or (isinstance(before, int) and most > before):
+        stop.unlink()
+        _say(
+            "the campaign had worked its rounds through and ended there: it plans again and goes on "
+            f"(--max-rounds {most}{', no limit' if most == 0 else ''})"
+        )
+    else:
+        _say(
+            f"the campaign worked its rounds through and ended there (--max-rounds {most}): a greater number, "
+            "or 0 for no limit, lets it plan again and go on"
+        )
 
 
 ACCURACY = "agentx_accuracy"
@@ -542,10 +593,12 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
     if settings.resume_from:
         _accuracy_asked(document, settings)  # may refuse: before anything is made or laid in
         _sweep_asked(document, settings)
+        _rounds_asked(document, settings)
         _tree_of_a_resume(
             session_dir, document, environ, lambda: engine.run(engine.restore_command(config_path), env, log)
         )
         clock = _time_of_a_resume(session_dir, document, settings)
+        _rounds_of_a_resume(session_dir, document)
         # The campaign finished in an earlier job, and what follows it was handed over: this job carries that on.
         cut = any(document[key].get("state") in (HANDED, NOT_ENDED) for key, _, _ in AFTER) and bool(_owed(document))
         if not cut:
@@ -598,6 +651,8 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
     result = engine.exit_code(code, end)
     outcome = (end or {}).get("outcome") or "no record of its end"
     reason = (end or {}).get("reason")
+    if reason and (end or {}).get("detail"):
+        reason = f"{reason}: {end['detail']}"  # what stopped it, in the engine's words
     what = "this job's part of the campaign ended" if result == engine.HANDED_OVER else "the campaign ended"
     _say(f"{what}: {outcome}{f' ({reason})' if reason else ''}; the engine exited {code}")
     try:

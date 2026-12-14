@@ -76,6 +76,7 @@ def build(
     bench: Mapping[str, Any] | None = None,
     target_tput: float | None = None,
     root: str | None = None,
+    max_rounds: int | None = None,
 ) -> dict[str, Any]:
     """The config of ``campaign`` on ``launch``. ``bench`` is the bench the front door gives the engine (its
     ``component`` keys); without it the engine's pack measures with its own. ``target_tput`` is the campaign's
@@ -146,6 +147,9 @@ def build(
         config["component"] = dict(bench)
     if root:
         config.setdefault("component", {})["root"] = root
+    if max_rounds is not None:
+        # How many rounds of its plan the campaign works; 0 is the engine's own default, no limit.
+        config.setdefault("policy", {})["map_max_rounds"] = max_rounds
     total = campaign.target_tput if campaign.target_tput is not None else target_tput
     if total is not None:
         # 1.x's figure is the whole server's; the pack's metric is for each GPU.

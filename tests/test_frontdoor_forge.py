@@ -152,7 +152,7 @@ def test_a_run_that_asks_tells_the_engine_and_puts_kernelforge_on_its_path(
     assert optimize.main(_argv(served)) == 0
     session_dir = session_of(tmp_path)
     seen = json.loads((session_dir / "engine" / "seen-1.json").read_text())
-    assert seen["config"]["policy"] == {"kernel_lane": "turns", "kernel_forge": "auto"}
+    assert seen["config"]["policy"] == {"kernel_lane": "turns", "kernel_forge": "auto", "map_max_rounds": 1}
     assert seen["config"]["forge"] == {"minutes": 120}
     # The engine's own root comes first, then this tree's, where `kernelforge` is, then what was there.
     parts = seen["PYTHONPATH"].split(os.pathsep)
@@ -174,7 +174,8 @@ def test_a_run_that_asks_tells_the_engine_and_puts_kernelforge_on_its_path(
 def test_a_run_that_does_not_ask_says_nothing_of_it(tmp_path, served, environ, capfd):
     assert optimize.main(_argv(served)) == 0
     seen = json.loads((session_of(tmp_path) / "engine" / "seen-1.json").read_text())
-    assert "forge" not in seen["config"] and "policy" not in seen["config"]
+    # The policy says only how many rounds the campaign works: nothing of a lane or a forge.
+    assert "forge" not in seen["config"] and seen["config"]["policy"] == {"map_max_rounds": 1}
     assert str(ROOT) not in seen["PYTHONPATH"].split(os.pathsep)[1:]
     assert "KernelForge" not in capfd.readouterr().out
 
