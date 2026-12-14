@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The two jobs a flow runs before a session, held to the commands they run: what each command leaves, by the
-command's own names, and the command lines the commands' own parsers take."""
+"""The jobs of a flow that are Hyperloom commands, held to the commands they run: what each command leaves, by the
+command's own names, the command lines the commands' own parsers take, and the jobs as steps of a flow."""
 
 from __future__ import annotations
 
@@ -14,9 +14,12 @@ import pytest
 
 from hyperloom.agents.quantization import cli as quantization_cli
 from hyperloom.cli.options import build_parser
+from hyperloom.common.launch_info import LaunchInfo, emit_launch_info
 from hyperloom.enablement import handover, rebuild
 from hyperloom.enablement.bringup import launch
 from hyperloom.enablement.verdict import Origin, StopReason, Verdict
+from hyperloom.scheduling.conc_sweep import report as sweep_report
+from hyperloom.session import layout
 from hyperloom.workflow import driver, fixed, kinds, steps
 
 
@@ -286,3 +289,151 @@ def test_in_a_flow_a_step_that_needs_a_failed_enablement_never_runs_its_command(
     assert booked["repair"]["rc"] == 1 and booked["quantize"]["rc"] == 1
     left = json.loads((Path(booked["quantize"]["out"]) / "result.json").read_text(encoding="utf-8"))
     assert "ended with 1" in left["not_run"] and not (tmp_path / "model").exists()
+
+
+class _Session:
+    """Stands in for ``hyperloom run``: makes a session's directory, writes the command's own launch record where
+    it was told to, and the session's report."""
+
+    def __init__(self, root: Path, code: int, *, starts: bool = True) -> None:
+        self.root, self.code, self.starts = root, code, starts
+        self.argv: list[list[str]] = []
+
+    def __call__(self, argv, *, stdout=None, environ=None) -> int:
+        self.argv.append(list(argv))
+        if not self.starts:
+            return self.code
+        resumed = "--resume" in argv
+        session_dir = Path(argv[argv.index("--resume") + 1]) if resumed else self.root / "MB-session"
+        (session_dir / layout.REPORTS_DIR).mkdir(parents=True, exist_ok=True)
+        info = LaunchInfo(
+            pid=1,
+            session_dir=session_dir,
+            session_id="s",
+            run_log="log",
+            manifest=session_dir / "MB-manifest.json",
+            gpu_type="g",
+            framework="vllm",
+            model="m",
+        )
+        emit_launch_info(info, launch_info_file=argv[argv.index("--launch-info-file") + 1])
+        report = {"stop_reason": "deadline" if self.code == 0 else "handed_over", "final": {"commit": "abc"}}
+        (session_dir / layout.REPORTS_DIR / layout.REPORT_FILE).write_text(json.dumps(report), encoding="utf-8")
+        return self.code
+
+
+class _Recorded:
+    """Stands in for a command that leaves nothing the job reads: it notes its line and ends with a code."""
+
+    def __init__(self, code: int) -> None:
+        self.code = code
+        self.argv: list[str] = []
+
+    def __call__(self, argv, *, stdout=None, environ=None) -> int:
+        self.argv = list(argv)
+        return self.code
+
+
+def test_the_session_s_names_are_the_session_s_own():
+    assert kinds.REPORTS_DIR == layout.REPORTS_DIR and kinds.REPORT_FILE == layout.REPORT_FILE
+    assert kinds.SWEEP_SUMMARY_FILE == sweep_report.SUMMARY_FILE
+
+
+def test_a_session_step_runs_the_session_and_leaves_where_it_is_and_how_it_ended(tmp_path):
+    ran, out = _Session(tmp_path, 0), tmp_path / "job"
+    assert kinds.session({"argv": ["--model", "/m"]}, out, run=ran) == 0
+    result = _result(out)
+    assert result["session_dir"] == str(tmp_path / "MB-session") and result["status"] == "deadline"
+    assert result["final"] == {"commit": "abc"} and result["exit_code"] == 0
+    # The command line is one the command's own parser takes.
+    args = build_parser().parse_args(ran.argv[0][ran.argv[0].index("run") :])
+    assert args.launch_info_file == out / kinds.LAUNCH_INFO and args.resume is None
+
+
+def test_a_session_step_launched_again_carries_its_session_on_and_starts_no_second_one(tmp_path):
+    ran, out = _Session(tmp_path, 75), tmp_path / "job"
+    assert kinds.session({"argv": ["--model", "/m"]}, out, run=ran) == 75
+    assert _result(out)["status"] == "handed_over"
+    ran.code = 0
+    assert kinds.session({"argv": ["--model", "/m"]}, out, run=ran) == 0
+    again = ran.argv[1][ran.argv[1].index("run") :]
+    assert again[:3] == ["run", "--resume", str(tmp_path / "MB-session")] and "--model" not in again
+    args = build_parser().parse_args(again)
+    assert args.resume == tmp_path / "MB-session" and args.launch_info_file == out / kinds.LAUNCH_INFO
+    assert _result(out)["session_dir"] == str(tmp_path / "MB-session") and _result(out)["status"] == "deadline"
+
+
+def test_a_session_that_was_refused_leaves_no_directory(tmp_path):
+    out = tmp_path / "job"
+    assert kinds.session({"argv": ["--model", "/m"]}, out, run=_Session(tmp_path, 2, starts=False)) == 2
+    result = _result(out)
+    assert result["session_dir"] is None and result["status"] == "no report" and result["final"] is None
+
+
+@pytest.mark.parametrize("option", ["--resume", "--launch-info-file=/x"])
+def test_a_session_s_config_does_not_give_what_the_step_gives(tmp_path, option):
+    with pytest.raises(SystemExit, match="the step gives it"):
+        kinds.session({"argv": ["--model", "/m", option, "/y"]}, tmp_path / "job", run=_Session(tmp_path, 0))
+
+
+def test_a_sweep_takes_its_session_from_its_config_or_from_the_step_it_needs(tmp_path):
+    session_dir = tmp_path / "MB-session"
+    (session_dir / layout.REPORTS_DIR).mkdir(parents=True)
+    ran, out = _Recorded(0), tmp_path / "job"
+    assert kinds.sweep({"session_dir": str(session_dir), "concs": [16, 8]}, out, run=ran) == 0
+    words = ran.argv[ran.argv.index("conc-sweep") :]
+    assert words == ["conc-sweep", str(session_dir), "--conc-sweep-concs", "16,8"]
+    args = build_parser().parse_args(words)
+    assert args.session_dir == session_dir and args.conc_sweep_concs == (8, 16)
+    assert _result(out)["summary"] is None and _result(out)["status"] == "swept"
+    # Without a session of its own, the one the step it needs left; and the summary the sweep wrote there.
+    needed = tmp_path / "needed"
+    needed.mkdir()
+    (needed / "result.json").write_text(json.dumps({"session_dir": str(session_dir)}), encoding="utf-8")
+    (session_dir / layout.REPORTS_DIR / sweep_report.SUMMARY_FILE).write_text("{}", encoding="utf-8")
+    assert kinds.sweep({"_needs": str(needed)}, tmp_path / "other", run=ran) == 0
+    result = _result(tmp_path / "other")
+    assert result["session_dir"] == str(session_dir)
+    assert result["summary"] == str(session_dir / layout.REPORTS_DIR / sweep_report.SUMMARY_FILE)
+    with pytest.raises(SystemExit, match="session"):
+        kinds.sweep({}, tmp_path / "none", run=ran)
+    assert kinds.sweep({"session_dir": str(session_dir)}, tmp_path / "failed", run=_Recorded(1)) == 1
+    assert _result(tmp_path / "failed")["status"] == "not swept"
+
+
+def _session_flow(tmp_path: Path) -> steps.Flow:
+    """A flow of two fixed steps: a session, and the sweep that needs it."""
+    spec = {
+        "workdir": "run",
+        "nodes": ["here"],
+        "launch": "{command}",
+        "job": "hyperloom.workflow.kinds",
+        "keep": ["status", "session_dir"],
+        "steps": [
+            {"id": "session", "kind": "session", "config": {"argv": ["--model", "/m"]}},
+            {"id": "sweep", "kind": "sweep", "config": {"concs": [8]}, "needs": "session"},
+        ],
+    }
+    path = tmp_path / "flow.json"
+    path.write_text(json.dumps(spec), encoding="utf-8")
+    return steps.load(path, fixed)
+
+
+def test_in_a_flow_a_sweep_reads_the_session_of_the_step_it_needs(tmp_path, monkeypatch):
+    commands = _Commands(**{"run": _Session(tmp_path, 0), "conc-sweep": _Recorded(0)})
+    monkeypatch.setattr(kinds, "run_command", commands)
+    flow = _session_flow(tmp_path)
+    assert driver.run(flow, 0.02, spawn_fn=fixed.inline) == 0
+    booked = steps.latest_state(flow)[1]["steps"]
+    assert commands.ran == ["run", "conc-sweep"]
+    assert booked["session"]["rc"] == 0 and booked["sweep"]["rc"] == 0 and booked["sweep"]["status"] == "swept"
+    assert booked["sweep"]["session_dir"] == booked["session"]["session_dir"] == str(tmp_path / "MB-session")
+
+
+def test_in_a_flow_a_session_that_failed_is_not_swept(tmp_path, monkeypatch):
+    commands = _Commands(**{"run": _Session(tmp_path, 1), "conc-sweep": _Recorded(0)})
+    monkeypatch.setattr(kinds, "run_command", commands)
+    flow = _session_flow(tmp_path)
+    assert driver.run(flow, 0.02, spawn_fn=fixed.inline) == 0
+    booked = steps.latest_state(flow)[1]["steps"]
+    assert commands.ran == ["run"] and booked["session"]["rc"] == 1 and booked["sweep"]["rc"] == 1

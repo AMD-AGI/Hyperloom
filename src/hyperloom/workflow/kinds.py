@@ -1,18 +1,21 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Two jobs a flow runs before a session: an enablement and a quantization.
+"""The jobs of a flow that are Hyperloom commands: an enablement or a quantization before a session, the session,
+and its sweep.
 
 A flow of fixed steps names this module as its job (``"job": "hyperloom.workflow.kinds"``, ``fixed.py``), and a
-step's ``kind`` is ``enablement`` or ``quantize``. Each is one Hyperloom command, run as that command and not
-imported, so a step is what a person would type:
+step's ``kind`` is ``enablement``, ``quantize``, ``session`` or ``sweep``. Each is one Hyperloom command, run as
+that command and not imported, so a step is what a person would type:
 
     python -m hyperloom.workflow.kinds enablement --config C --out DIR
     python -m hyperloom.workflow.kinds quantize   --config C --out DIR
+    python -m hyperloom.workflow.kinds session    --config C --out DIR
+    python -m hyperloom.workflow.kinds sweep      --config C --out DIR
 
 The job leaves ``result.json`` in its folder ``DIR`` and ends with the command's own exit code. The step that
-follows reads what it needs from a path the config named, so a flow can be written before any of its steps has
-run; a session that ``needs`` one of these steps does not start when the step failed.
+follows reads what it needs from a path the config named, or from the folder of the step it ``needs``, so a flow
+can be written before any of its steps has run; a step that needs a failed one does not start.
 
 **An enablement's config** is a JSON object:
 
@@ -46,6 +49,27 @@ audit was complete), 1 failed, 2 usage.
 **Neither job is carried on.** A cut enablement or quantization starts over when its job is launched again: both
 commands begin a new run each time. An enablement may install into the environment it runs in, so the session
 after it runs there, or after the rebuild.
+
+**A session's config:**
+
+| Key | What it is |
+| --- | --- |
+| ``argv`` | the arguments of ``hyperloom run``, without ``--resume`` and ``--launch-info-file`` |
+
+It leaves ``session_dir``, ``status`` (the stop reason the session's report gives) and what FINAL chose
+(``final``). Its exit code is the command's: 0 the session ran its course, 1 it failed or was stopped, 2 usage, 3
+another process holds it. **A session is carried on:** the step keeps the command's launch record in its folder,
+and a step launched again continues the session that record names (``hyperloom run --resume``) and starts no
+second one.
+
+**A sweep's config:**
+
+| Key | What it is |
+| --- | --- |
+| ``session_dir`` | the closed session to sweep; without it, the one the step it needs left |
+| ``concs`` | the concurrencies, in place of those the session's recipe publishes |
+
+It leaves ``session_dir``, ``status`` and the sweep's summary file when the session has one.
 """
 
 from __future__ import annotations
@@ -74,6 +98,19 @@ EXIT_FAILED = 1
 ENABLED = "enabled"
 NOT_ENABLED = "not enabled"
 _WITHOUT_VERDICT = {2: "refused", 3: "busy"}
+#: Where a session keeps how it ended and what its sweep found, relative to its directory. The session's own
+#: names; a test holds these to them.
+REPORTS_DIR = "MB-reports"
+REPORT_FILE = "MB-report.json"
+SWEEP_SUMMARY_FILE = "conc_sweep_summary.json"
+#: In a session step's folder: the launch record `hyperloom run` writes, which names the session.
+LAUNCH_INFO = "launch.json"
+#: The key of a session's directory, in a launch record, in a config and in a result.
+SESSION_DIR = "session_dir"
+#: The key of the folder of the step a step needs, as the planner of fixed steps hands it in a config.
+NEEDS = "_needs"
+EXIT_CODE = "exit_code"
+STATUS = "status"
 
 #: Runs a command and returns its exit code; with ``stdout`` given, the command's output goes to that file.
 Run = Callable[..., int]
@@ -142,8 +179,8 @@ def enablement(
     _write(
         out / RESULT,
         {
-            "exit_code": code,
-            "status": ENABLED if enabled else _why_not(code, verdict),
+            EXIT_CODE: code,
+            STATUS: ENABLED if enabled else _why_not(code, verdict),
             "enabled": enabled,
             "verdict": verdict,
             "handover": str(handover) if handover.is_dir() else None,
@@ -173,7 +210,7 @@ def _summary(text: str) -> dict[str, Any]:
         except ValueError:
             at = text.find("{", at + 1)
             continue
-        if isinstance(document, dict) and "status" in document:
+        if isinstance(document, dict) and STATUS in document:
             found = document
         at = text.find("{", end)
     return found
@@ -216,7 +253,7 @@ def quantize(
         summary = _summary(kept.read_text(encoding=UTF8, errors="replace"))
     except OSError:
         summary = {}
-    status = summary.get("status")
+    status = summary.get(STATUS)
     model = summary.get("quantized_model_dir")
     wrote = status in WROTE_A_MODEL and isinstance(model, str) and Path(model).is_dir()
     partial = status == "partial"
@@ -226,8 +263,8 @@ def quantize(
     _write(
         out / RESULT,
         {
-            "exit_code": code,
-            "status": status,
+            EXIT_CODE: code,
+            STATUS: status,
             # The model the session after this job is given as --model: there only when the command wrote one.
             "quantized_model_dir": model if wrote else None,
             "model_link": str(link) if link is not None else None,
@@ -247,7 +284,83 @@ def quantize(
     return code
 
 
-KINDS: dict[str, Callable[..., int]] = {"enablement": enablement, "quantize": quantize}
+def _begun(out: Path) -> Path | None:
+    """The session an earlier launch of this step began, by the launch record in the step's folder; ``None``
+    when there is none, or its directory is gone."""
+    record = _document(out / LAUNCH_INFO) or {}
+    named = record.get(SESSION_DIR)
+    return Path(str(named)) if named and Path(str(named)).is_dir() else None
+
+
+def _ended(code: int, session_dir: Path | None) -> dict[str, Any]:
+    """What a step over a session leaves: where the session is and how it ended, by the session's own report."""
+    report = (_document(session_dir / REPORTS_DIR / REPORT_FILE) if session_dir is not None else None) or {}
+    return {
+        EXIT_CODE: code,
+        STATUS: str(report.get("stop_reason") or "no report"),
+        SESSION_DIR: str(session_dir) if session_dir is not None else None,
+        # The commit FINAL chose, as the report holds it; none for a session that ended before FINAL.
+        "final": report.get("final"),
+    }
+
+
+def session(
+    config: dict[str, Any], out: Path, *, run: Run | None = None, environ: Mapping[str, str] | None = None
+) -> int:
+    """Run the config's session, or carry on the one an earlier launch of this step began; leave where it is and
+    how it ended."""
+    out.mkdir(parents=True, exist_ok=True)
+    begun = _begun(out)
+    if begun is not None:
+        argv = ["--resume", str(begun)]
+    else:
+        argv = [str(word) for word in config.get("argv") or []]
+        for option in ("--resume", "--launch-info-file"):
+            if any(word == option or word.startswith(option + "=") for word in argv):
+                raise SystemExit(f"a session's config does not give {option}: the step gives it")
+    code = (run or run_command)(_command("run", *argv, "--launch-info-file", str(out / LAUNCH_INFO)), environ=environ)
+    _write(out / RESULT, _ended(code, _begun(out)))
+    return code
+
+
+def _session_of(config: dict[str, Any]) -> Path:
+    """The session a step reads: the one its config names, else the one the step it needs left."""
+    named = config.get(SESSION_DIR)
+    if not named and config.get(NEEDS):
+        named = (_document(Path(str(config[NEEDS])) / RESULT) or {}).get(SESSION_DIR)
+    if not named:
+        raise SystemExit("a sweep's config names its session (`session_dir`), or the step needs the one that ran it")
+    return Path(str(named))
+
+
+def sweep(
+    config: dict[str, Any], out: Path, *, run: Run | None = None, environ: Mapping[str, str] | None = None
+) -> int:
+    """Sweep the config's closed session over concurrencies; leave how the sweep ended and where its summary is."""
+    session_dir = _session_of(config)
+    argv = [str(session_dir)]
+    if config.get("concs"):
+        argv += ["--conc-sweep-concs", ",".join(str(int(conc)) for conc in config["concs"])]
+    code = (run or run_command)(_command("conc-sweep", *argv), environ=environ)
+    summary = session_dir / REPORTS_DIR / SWEEP_SUMMARY_FILE
+    _write(
+        out / RESULT,
+        {
+            EXIT_CODE: code,
+            STATUS: "swept" if code == 0 else "not swept",
+            SESSION_DIR: str(session_dir),
+            "summary": str(summary) if summary.is_file() else None,
+        },
+    )
+    return code
+
+
+KINDS: dict[str, Callable[..., int]] = {
+    "enablement": enablement,
+    "quantize": quantize,
+    "session": session,
+    "sweep": sweep,
+}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
