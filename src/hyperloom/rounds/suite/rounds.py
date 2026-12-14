@@ -19,7 +19,7 @@ import os
 import re
 import shutil
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -46,7 +46,6 @@ from inference_suite.contracts import (
 )
 
 from hyperloom.common.deadline import cancel_scope_listener
-from ..accuracy_gate import ACCURACY_DIR
 from ..workload.agentx_checkpoint import AgentxCheckpoint, SuiteRoundCheckpoint
 from ..benchmark_interpreter import resolve_probe_python
 from ..failed_step import failed_step_error_class
@@ -77,6 +76,8 @@ from .config import (
 TOOL_CACHE_DIR = "inference-suite-tools"
 TOOL_CACHE_ENV = "INFERENCE_SUITE_TOOL_CACHE"
 RUN_DIR_PREFIX = "suite_run_"
+#: The directory of its slot an accuracy round writes its run_dir to.
+ACCURACY_DIR = "accuracy"
 #: The CPUs every server a round starts is pinned to, a list such as ``32-63``; unset, a server runs on the round's
 #: own. Only the server is pinned: other work on the host stays off them only when it is confined to the others.
 SERVER_CPUS_ENV = "HYPERLOOM_SERVER_CPUS"
@@ -304,8 +305,8 @@ def _server_cpus() -> tuple[int, ...]:
         raise _refused_at(FailedStep.CONFIG_INVALID, f"{SERVER_CPUS_ENV}: {exc}") from None
 
 
-def run_suite_round(route: SuiteRoute, request: SuiteRound, *, on_poll: Callable[[], None]) -> RoundResult:
-    """Run ``request`` on inference_suite; ``on_poll`` is called each time the round asks whether to stop.
+def run_suite_round(route: SuiteRoute, request: SuiteRound) -> RoundResult:
+    """Run ``request`` on inference_suite.
 
     The action's cancel scope, when one is published, cancels the round.
 
@@ -332,7 +333,7 @@ def run_suite_round(route: SuiteRoute, request: SuiteRound, *, on_poll: Callable
     if request.checkpoint is not None:
         checkpoint = SuiteRoundCheckpoint(request.checkpoint, slot=request.round_dir, run_dir=Path(run_dir))
         checkpoint.clear()
-    return _run_config(config, on_poll, checkpoint)
+    return _run_config(config, checkpoint)
 
 
 def external_agentx_config(
@@ -366,7 +367,7 @@ class AccuracyRound:
     deadline_unix: int | None = None
 
 
-def run_accuracy_suite_round(route: SuiteRoute, request: AccuracyRound, *, on_poll: Callable[[], None]) -> RoundResult:
+def run_accuracy_suite_round(route: SuiteRoute, request: AccuracyRound) -> RoundResult:
     """Run the accuracy round ``request`` names into ``<slot>/accuracy``, as :func:`run_suite_round` runs a round.
 
     Readers find the round at that fixed path, so a slot run again replaces the round an earlier attempt left there.
@@ -388,19 +389,16 @@ def run_accuracy_suite_round(route: SuiteRoute, request: AccuracyRound, *, on_po
         )
     except ConfigError as exc:
         raise _refused_at(FailedStep.CONFIG_INVALID, str(exc)) from exc
-    return _run_config(config, on_poll)
+    return _run_config(config)
 
 
-def _run_config(
-    config: SuiteConfig, on_poll: Callable[[], None], checkpoint: SuiteRoundCheckpoint | None = None
-) -> RoundResult:
+def _run_config(config: SuiteConfig, checkpoint: SuiteRoundCheckpoint | None = None) -> RoundResult:
     judge = None if checkpoint is None else checkpoint.judge()
     stopped_by_checkpoint = ""
     with cancel_scope_listener() as scope:
 
         def cancel() -> str:
             nonlocal stopped_by_checkpoint
-            on_poll()
             if judge is not None and not stopped_by_checkpoint:
                 try:
                     judge.tick(time.monotonic())
@@ -412,6 +410,7 @@ def _run_config(
 
 
 __all__ = [
+    "ACCURACY_DIR",
     "RUN_DIR_PREFIX",
     "TOOL_CACHE_DIR",
     "TOOL_CACHE_ENV",

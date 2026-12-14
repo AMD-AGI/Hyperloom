@@ -23,7 +23,7 @@ from typing import Any
 
 import yaml
 
-from hyperloom.common.benchmark_config import BenchmarkPoint
+from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_point
 from hyperloom.common.env_safety import filter_untrusted_env_mapping, is_allowed_variant_env_key
 from hyperloom.common.session_files import shared_options
 from hyperloom_common.io import atomic_write_text
@@ -65,7 +65,7 @@ from hyperloom.rounds.workload.workload_envs import (
     default_baseline_config,
     materialize_benchmark_config,
 )
-from hyperloom.rounds.agentx_point import enable_profile, native_config
+from hyperloom.rounds.agentx_point import enable_profile
 from hyperloom.launch.server_pins import ServerPins
 from hyperloom.launch.session_base import ServerBase, launch_change, server_base, server_base_at
 from inference_suite.argv import argv_flag_occurrences, canonical_flag_name, flag_occurrences
@@ -150,7 +150,7 @@ class CanonicalMeasurement:
         """Whether the base configuration is a native AgentX benchmark, the round library's own test for its
         workload."""
 
-        return native_config(self.config_path)
+        return read_benchmark_point(self.config_path).agentx
 
 
 def _render(canonical: CanonicalMeasurement, out_dir: Path, name: str, **overrides: Any) -> dict[str, Any]:

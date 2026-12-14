@@ -16,13 +16,15 @@ import pytest
 _DELETED = ("hyperloom.inference_optimizer", "hyperloom.orchestrator")
 #: Every name the move retired, in code and in text: the old package, the process pattern that matched its command
 #: line beside the console script's (``hyperloom[-_]multibranch``), the modules that moved out of ``hyperloom`` and
-#: ``hyperloom_common``, and the deleted packages.
+#: ``hyperloom_common``, the deleted packages, and the round-library modules only the Coordinator reached.
 _PATTERN = re.compile(
     r"\bhyperloom_multibranch\b"
     r"|\[-_\]multibranch"
     r"|\bhyperloom\.(bringup|specialist_prompts|orchestrator|inference_optimizer)\b"
     r"|\bhyperloom/specialist_prompts\b"
     r"|\bhyperloom_common\.(bwrap|hf_cache|proxy_names|kb_store_local|llm\.token_usage)\b"
+    r"|\bhyperloom\.rounds\.(accuracy_gate|task_progress|benchmark_config|aiter_shape_lookups)\b"
+    r"|\bhyperloom\.rounds\.workload\.(agentx_preflight|agentx_report)\b"
 )
 
 # Occurrences that are deliberate. Each entry is (path glob, line regex, why).

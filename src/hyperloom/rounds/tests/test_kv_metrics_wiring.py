@@ -1,10 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Tests for KV collection and for the checkpoint judge riding the watchdog loop.
-
-Covers the phase split, the recorder itself, and the ``finally`` that closes the judge on every exit path.
-"""
+"""Tests for KV collection: the phase split and the recorder itself."""
 
 from __future__ import annotations
 
@@ -13,7 +10,6 @@ import math
 
 import pytest
 
-from hyperloom.rounds import subprocess_kill as sk
 from inference_suite.contracts.layout import KV_METRICS
 from inference_suite.telemetry.kv_poll import KvSample
 from inference_suite.telemetry.kv_record import KvMetricsRecorder, counter_delta
@@ -319,91 +315,6 @@ def test_close_never_raises_on_an_unwritable_path(tmp_path):
 
     payload = rec.close()
     assert payload["schema_version"] == 1
-
-
-# --------------------------------------------------------------------------
-# the round's checkpoint judge in the watchdog loop
-# --------------------------------------------------------------------------
-class _Judge:
-    """Minimal stand-in for the judge a round's checkpoint builds."""
-
-    def __init__(self):
-        self.ticks = 0
-        self.closed_aborted: bool | None = None
-
-    def tick(self, mono):
-        self.ticks += 1
-
-    def close(self, *, aborted=False):
-        self.closed_aborted = aborted
-
-
-class _Checkpoint:
-    def __init__(self, judge):
-        self._judge = judge
-
-    def judge(self):
-        return self._judge
-
-
-class _DoneProc:
-    args = ["x"]
-
-    def poll(self):
-        return None
-
-    def wait(self, timeout=None):
-        return 0
-
-
-class _HangingProc:
-    args = ["x"]
-
-    def poll(self):
-        return None
-
-    def wait(self, timeout=None):
-        raise sk.subprocess.TimeoutExpired(self.args, timeout)
-
-
-class _Capture:
-    """A capture holding what the child wrote, with no pipe activity of its own."""
-
-    def finish(self):
-        return ("out", "err")
-
-
-def _watch(proc, watch):
-    return sk._communicate_with_watchdog(proc, sk._WatchedRound(watch), capture=_Capture())
-
-
-def test_the_judge_rules_from_the_first_poll_and_is_closed_on_the_normal_return_path():
-    judge = _Judge()
-    out = _watch(_DoneProc(), sk.RoundWatch(timeout=5, checkpoint=_Checkpoint(judge)))
-
-    assert out == ("out", "err")
-    assert judge.ticks >= 1
-    assert judge.closed_aborted is False
-
-
-def test_the_judge_is_closed_as_aborted_when_a_gate_raises():
-    """The failure a consumer cannot recover from is a window that never closed."""
-    judge = _Judge()
-    with pytest.raises(sk.subprocess.TimeoutExpired):
-        _watch(_HangingProc(), sk.RoundWatch(timeout=0.01, checkpoint=_Checkpoint(judge)))
-
-    assert judge.closed_aborted is True
-
-
-def test_a_failing_judge_fails_the_round():
-    """A judge absorbs its own read and write failures, so anything else it raises is a defect that surfaces."""
-
-    class _Exploding(_Judge):
-        def tick(self, mono):
-            raise RuntimeError("boom")
-
-    with pytest.raises(RuntimeError, match="^boom$"):
-        _watch(_DoneProc(), sk.RoundWatch(timeout=5, checkpoint=_Checkpoint(_Exploding())))
 
 
 # ---------------------------------------------------------------------------

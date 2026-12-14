@@ -560,7 +560,7 @@ def _scriptable_grading(latency_budget_ms: float) -> _Grading:
     """How a scriptable session is graded, ``latency_budget_ms`` its latency cap (0 for none); the round
     library's executors are imported here, not by the session's command."""
 
-    from hyperloom.rounds.accuracy_gate import SCRIPTABLE_QUALITY_LIMITS
+    from hyperloom.measure.accuracy import SCRIPTABLE_QUALITY_LIMITS
 
     limits = ", ".join(
         f"{key.rsplit('_', 1)[0].upper()} {'at least' if key.endswith('_min') else 'at most'} {limit:g}"

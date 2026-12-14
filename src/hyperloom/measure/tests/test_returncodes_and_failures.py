@@ -546,6 +546,21 @@ def test_a_probe_that_says_nothing_of_the_framework_leaves_the_verdict_to_the_lo
         assert verdict == classify_test_failure(returncode=1, evidence=FailureEvidence()), detail
 
 
+@pytest.mark.parametrize(
+    ("detail", "unimportable"),
+    [
+        pytest.param("the probe ran\n/opt/py/bin/python cannot import sglang", True, id="last-line"),
+        pytest.param("/opt/py/bin/python cannot import sglang\n", True, id="trailing-newline"),
+        pytest.param("/opt/py/bin/python cannot import sglang\nthen the probe ran past 60 s", False, id="mid-line"),
+    ],
+)
+def test_the_probe_answer_counts_only_at_the_end_of_the_detail(detail: str, unimportable: bool) -> None:
+    """The probe says ``<python> cannot import <package>`` as the whole detail, so a line inside it that ends so is no
+    answer of the probe."""
+    verdict = _unknown_framework(detail, framework_changed=True)
+    assert (verdict.failure_class is FailureClass.CANDIDATE) is unimportable
+
+
 def test_a_stalled_server_is_unclear_and_does_not_settle_the_test_whatever_its_log_says() -> None:
     verdict = classify_test_failure(
         returncode=1,

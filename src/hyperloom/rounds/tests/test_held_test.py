@@ -98,7 +98,7 @@ class _Held:
 
     def run(self, test: HeldTest, purpose: RoundPurpose, point: Path):
         round_ = HeldRound(point, self.slot / f"{purpose.value}_round")
-        return test.run(purpose, self.route, round_, on_poll=lambda: None)
+        return test.run(purpose, self.route, round_)
 
 
 def _sequence(rounds: ScriptedRounds) -> list[tuple]:

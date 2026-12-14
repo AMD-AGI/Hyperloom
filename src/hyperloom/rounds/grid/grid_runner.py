@@ -25,7 +25,6 @@ from hyperloom.common.deadline import Deadline
 from hyperloom.common.env_safety import redact_secret_values
 
 from hyperloom.rounds import failure_evidence
-from hyperloom.rounds.task_progress import heartbeat_while_output_flows, report_progress
 from ..stop_attribution import (
     ORCHESTRATOR_CANCELLED_CLASS,
     PHASE_TIME_EXHAUSTED_CLASS,
@@ -40,11 +39,11 @@ from ..subprocess_kill import (
     AGENTX_EARLY_STOP_RETURNCODE,
     ORCHESTRATOR_CANCELLED_RETURNCODE,
     SESSION_TIME_EXHAUSTED_RETURNCODE,
+    composed_benchmark_timeout_sec,
 )
 from ..benchmark_result import round_succeeded
 from ..suite.held_test import HeldPass, HeldTest, RoundPurpose, warms_up
 from ..suite.rounds import SuiteRoundRefused, suite_route
-from ..benchmark_config import composed_benchmark_timeout_sec
 from ..workload.launch_evidence import (
     RequestedLaunch,
     build_launch_evidence,
@@ -187,23 +186,6 @@ class GridStop:
         )
 
 
-def _variant_progress_note(
-    grid: list[GridVariant],
-    results: list[VariantResult],
-    idx: int,
-) -> dict[str, Any]:
-    """Build the progress note for the variant at ``idx`` from that variant's own row."""
-    landed = results[idx] if idx < len(results) else None
-    return {
-        "unit": "variant",
-        "label": grid[idx].name,
-        "index": idx + 1,
-        "total": len(grid),
-        "status": getattr(landed, "status", None),
-        "output_throughput": getattr(landed, "output_throughput", None),
-    }
-
-
 # The returncode side of :mod:`hyperloom.rounds.stop_attribution`: the same two causes, keyed by the sentinel a subprocess comes
 # back with.
 _STOPPED_BY_THE_RUN: dict[int, StoppedByTheRun] = {
@@ -317,47 +299,22 @@ def _warn_budget_cannot_admit(run: _GridRun, idx: int, *, rounds_left: int, spen
     return True
 
 
-async def _unit_started(grid: list[GridVariant], idx: int, label: str) -> None:
-    """Report that a unit of variant ``idx`` is about to start."""
-    await report_progress(
-        unit="variant_step",
-        label=f"{grid[idx].name}:{label}",
-        index=idx + 1,
-        total=len(grid),
-        status="started",
-    )
-
-
-async def _reported_round(run: _GridRun, at: _VariantSlot, label: str, bench_round: GridRound) -> SuiteRoundExit:
-    """Run one benchmark pass, announced on entry and kept alive by its progress."""
-    await _unit_started(run.grid, at.idx, label)
-    async with heartbeat_while_output_flows(
-        unit="variant_step",
-        label=f"{at.variant.name}:{label}",
-        index=at.idx + 1,
-        total=len(run.grid),
-    ) as activity:
-        unset = frozenset(at.variant.unset_envs)
-        try:
-            route = await asyncio.to_thread(suite_route, session_dir())
-            ended = await asyncio.to_thread(
-                run_grid_suite_round, route, bench_round, env_drop=unset, on_poll=activity.note
-            )
-        except SuiteRoundRefused as exc:
-            log.warning(
-                "grid_runner: variant %s %s round refused before it ran: %s",
-                _variant_tag(run, at),
-                label,
-                exc,
-                exc_info=True,
-            )
-            _abort_variant(at, _VariantFailure(exc.error_class, exc.detail))
+async def _run_round(run: _GridRun, at: _VariantSlot, label: str, bench_round: GridRound) -> SuiteRoundExit:
+    """Run one benchmark pass of the variant at ``at``."""
+    unset = frozenset(at.variant.unset_envs)
+    try:
+        route = await asyncio.to_thread(suite_route, session_dir())
+        ended = await asyncio.to_thread(run_grid_suite_round, route, bench_round, env_drop=unset)
+    except SuiteRoundRefused as exc:
+        log.warning(
+            "grid_runner: variant %s %s round refused before it ran: %s",
+            _variant_tag(run, at),
+            label,
+            exc,
+            exc_info=True,
+        )
+        _abort_variant(at, _VariantFailure(exc.error_class, exc.detail))
     return ended
-
-
-async def _report_finished_variant(grid: list[GridVariant], results: list[VariantResult], idx: int) -> None:
-    """Report the variant that just landed."""
-    await report_progress(**_variant_progress_note(grid, results, idx))
 
 
 def _sweep_stale_aiter_locks() -> None:
@@ -443,7 +400,7 @@ async def _run_warmup_round(run: _GridRun, at: _VariantSlot, rounds: _VariantRou
     """Run and discard the bench that boots ``test``'s server, so the measured round starts on a warm one."""
     warmup_slot = at.path / WARMUP_ROUND_DIR
     started_unix = time.time()
-    proc = await _reported_round(
+    proc = await _run_round(
         run,
         at,
         "warmup",
@@ -525,7 +482,7 @@ async def _run_measured_round(
     held = run.launch.held or (None if test is None else HeldPass(test, RoundPurpose.MEASURE))
     started_unix = time.time()
     try:
-        proc = await _reported_round(
+        proc = await _run_round(
             run,
             at,
             "benchmark",
@@ -709,20 +666,13 @@ async def run_grid(
                 run, i, rounds_left=run.rounds_per_variant, spent_on="the variants before this one"
             ):
                 _abandon_rest_of_grid(run, at)
-            # Reported on entry, not on completion: the finished-variant note only follows a row, so a first
-            # variant that hangs — or a branch that raises before reaching it — would emit nothing at all, which
-            # is exactly the silence the heartbeat exists to break.
-            await _unit_started(grid, i, "variant")
             results.append(await _measure_variant(run, at))
         except _VariantAborted as abort:
             results.append(abort.result)
-            await _report_finished_variant(grid, results, i)
             if abort.abandoned is not None:
                 results.extend(_not_run_skip_result(rest, abort.abandoned) for rest in grid[i + 1 :])
             if abort.halt is _Halt.STOP or (abort.halt is _Halt.ON_FAILURE and not stop.keep_going_on_failure):
                 break
-        else:
-            await _report_finished_variant(grid, results, i)
     held_reuses_server = launch.held is not None and launch.held.reuses_server
     await asyncio.to_thread(
         _attach_grid_launch_evidence,

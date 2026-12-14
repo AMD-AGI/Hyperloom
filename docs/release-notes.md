@@ -35,6 +35,10 @@ it.
   process, so its command line stays `hyperloom run …`; a hosted leg runs `python -m hyperloom.cli.session hosted
   run`. Reinstall (`pip install -e .` or the new wheel) to regenerate the `hyperloom` and `hyperloom-multibranch`
   commands: one an earlier editable install generated fails with `TypeError: 'module' object is not callable`. See [Upgrade](reference/upgrade.md#required-the-multi-branch-modules-moved-into-hyperloom).
+  The round-library code only `hyperloom optimize` reached is deleted with it (`hyperloom.rounds.accuracy_gate`,
+  `.task_progress`, `.benchmark_config`, `.aiter_shape_lookups`, `.workload.agentx_preflight`,
+  `.workload.agentx_report`, the subprocess watchdog, the GEAK handoff resolvers and the session reap); see
+  [Upgrade](reference/upgrade.md#required-the-modules-only-hyperloom-optimize-ran-are-removed).
 
 - **A multi-branch command can set the power cap and the performance level its session declares, and puts them
   back.** `hyperloom-multibranch run`, `run --resume`, `final-only` and `conc-sweep` take

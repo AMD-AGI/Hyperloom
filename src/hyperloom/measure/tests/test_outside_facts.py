@@ -152,7 +152,7 @@ _PROBE = textwrap.dedent(
         "local": [sorted(local._BOOT_CLIENT_ENVS), sorted(local._BENCH_ENVS), sorted(local._EVAL_ENVS)],
         "compile": [compiled.IMAGE_SOURCE_ROOTS, sorted(compiled.PER_DEVICE_TABLE_ENVS)],
         "configs": framework_base.DEFAULT_CONFIGS,
-        "context": [eval_context.EVAL_CONTEXT_ENV, eval_context.CONTEXT_FLAGS],
+        "context": [eval_context.ENV_MAX_MODEL_LEN, eval_context.CONTEXT_LENGTH_FLAGS],
         "reason": acceptance.ONLINE_TUNING_REASON,
         "tool": mcp_tools._PUT_KERNEL_ARTIFACT["properties"]["env"]["description"],
         "hints": [trace.WORKLOAD_HINTS],

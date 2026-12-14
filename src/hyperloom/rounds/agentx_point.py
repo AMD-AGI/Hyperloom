@@ -15,7 +15,7 @@ from typing import Any, Mapping
 
 import yaml
 
-from hyperloom.common.benchmark_config import BenchmarkPoint, is_agentx, read_benchmark_point
+from hyperloom.common.benchmark_config import BenchmarkPoint, is_agentx
 from hyperloom.common.outside_facts import AITER_LOG_TUNED_CONFIG_ENV
 from hyperloom.common.session_files import shared_options
 from hyperloom_common.io import atomic_write_text
@@ -46,10 +46,6 @@ class LaunchChanges:
 
 
 REPLACE = "replace"
-
-
-def native_config(path: Path) -> bool:
-    return read_benchmark_point(path).agentx
 
 
 def _inherited_server_args(argv: list[str]) -> str:
@@ -352,20 +348,6 @@ def apply_native_runtime(config_path: Path, runtime: Mapping[str, Any], overlay:
     executable = runtime_executable(runtime)
     if executable:
         launch["executable"] = executable
-    config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding=_ENCODING)
-
-
-def activate_runtime(config_path: Path, runtime: Mapping[str, str]) -> None:
-    """Activate a candidate in the boundary owned by its benchmark backend."""
-    if not runtime:
-        return
-    if native_config(config_path):
-        apply_native_runtime(config_path, runtime)
-        return
-    from hyperloom.rounds.runtime_environment import apply_runtime_override
-
-    config = yaml.safe_load(config_path.read_text(encoding=_ENCODING))
-    apply_runtime_override(config["benchmark"].setdefault("envs", {}), dict(runtime))
     config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding=_ENCODING)
 
 

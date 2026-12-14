@@ -16,7 +16,6 @@ from hyperloom.rounds.workload.workload_envs import (
     LaunchLayer,
     materialize_benchmark_config,
     MaterializeOptions,
-    prepare_grid_benchmark_config,
     WorkloadShape,
 )
 from hyperloom.rounds.agentx_point import bind_source_evidence, enable_profile
@@ -107,7 +106,7 @@ def test_pre_baseline_candidate_carries_operator_server_args(source, tmp_path, m
         config["benchmark"]["agentx"]["launch_overrides"] = {"version": 1}
         source.write_text(yaml.safe_dump(config))
     monkeypatch.setenv("INFERENCE_OPTIMIZER_SERVER_ARGS", "--max-num-seqs 16")
-    base = prepare_grid_benchmark_config(
+    base = materialize_benchmark_config(
         source, tmp_path / "integrate", options=MaterializeOptions(shape=WorkloadShape())
     )
     candidate = build_variant_yaml(
@@ -117,10 +116,6 @@ def test_pre_baseline_candidate_carries_operator_server_args(source, tmp_path, m
     )
     argv = load_benchmark(candidate)["agentx"]["launch_overrides"]["append_args"]
     assert argv == ["--max-num-seqs", "16", "--language-model-only"]
-    assert (
-        prepare_grid_benchmark_config(base, tmp_path / "next", options=MaterializeOptions(shape=WorkloadShape()))
-        == base
-    )
 
 
 @pytest.mark.parametrize("option", ["--cuda-graph-max-bs", "-tp"])

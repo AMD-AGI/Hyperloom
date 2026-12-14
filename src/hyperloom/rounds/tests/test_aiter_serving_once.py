@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The launch preflight reads only the rows aiter compiles for this card and leaves what it moves aside to the boot's
-servers; the check of the image's own tables for this card builds what it moves aside once per container.
+"""The preflight reads only the rows aiter compiles for this card; the check of the image's own tables for this card
+builds what it moves aside once per container.
 
 The image is the stand-in aiter of the measure tests with its GEMM module named as aiter's ``module_gemm_a8w8``, which is
 generated from ``AITER_CONFIG_GEMM_A8W8``'s table. The table has a row tuned for this card (gfx950, 256 CUs) and one
@@ -142,12 +142,9 @@ def test_a_prewarmed_module_is_kept_only_for_the_card_it_was_built_for(image, mo
     assert once.build_image_own_once(runner).outcome["action"] == "skip"
 
     monkeypatch.setattr(aiter_jit, "card_target", lambda: None)
-    unknown = once.prepare_serving_so_once({}, {})
+    unknown = aiter_jit.prepare_serving_so_for_csvs({}, environ={})
 
-    assert unknown.outcome["action"] == "invalidate" and unknown.outcome["removed"] == [
-        str(image / "jit" / f"{MODULE}.so")
-    ]
-    assert unknown.rebuild == once.Rebuild(left=(MODULE,), why="the launch leaves them to its servers")
+    assert unknown["action"] == "invalidate" and unknown["removed"] == [str(image / "jit" / f"{MODULE}.so")]
 
 
 def test_two_sessions_at_once_build_it_once(image, monkeypatch) -> None:
@@ -301,11 +298,12 @@ def test_a_lock_planted_as_a_link_is_not_followed(image, tmp_path, caplog) -> No
     (once.HOST_DIR / "preflight.lock").symlink_to(victim)
     caplog.set_level(logging.WARNING)
 
-    once.prepare_serving_so_once({}, {})
+    result = once.build_image_own_once(Prewarm())
 
     assert victim.read_text(encoding="utf-8") == "a file the lock points at"
-    assert unlocked_warnings(caplog, "the launch preflight of a boot")
+    assert unlocked_warnings(caplog, "the prewarm of the image's own serving modules")
     assert not (image / "jit" / f"{MODULE}.so").exists(), "moved aside all the same: the boot builds it"
+    assert result.rebuild == once.Rebuild(left=(MODULE,), why="this host's lock cannot be used")
 
 
 @pytest.mark.parametrize("planted", ["group-writable", "others-writable", "another-account"])
@@ -365,14 +363,17 @@ def test_a_preflight_that_waits_for_the_lock_says_who_holds_it_and_what_it_does(
     monkeypatch.setattr(fcntl, "flock", held_by_another)
     caplog.set_level(logging.WARNING)
 
-    once.prepare_serving_so_once({}, {})
+    once.build_image_own_once(Prewarm())
 
     lines = [record.getMessage() for record in caplog.records if record.name == once.log.name]
     assert lines[0] == (
-        f"aiter serving preflight: the launch preflight of a boot waits for this host's lock {host / 'preflight.lock'}, "
-        "held by pid 4242 since 2026-11-03T00:00:00Z: building module_gemm_a8w8 for gfx950/256"
+        "aiter serving preflight: the prewarm of the image's own serving modules waits for this host's lock "
+        f"{host / 'preflight.lock'}, held by pid 4242 since 2026-11-03T00:00:00Z: building module_gemm_a8w8 for "
+        "gfx950/256"
     )
-    assert lines[1].startswith("aiter serving preflight: the launch preflight of a boot got this host's lock after")
+    assert lines[1].startswith(
+        "aiter serving preflight: the prewarm of the image's own serving modules got this host's lock after"
+    )
     assert (host / "preflight.lock").read_text(encoding="utf-8") == "", "the holder's word goes with its lock"
 
 
@@ -392,7 +393,7 @@ def test_a_wait_for_the_lock_that_is_interrupted_lets_its_descriptor_go(image, m
     monkeypatch.setattr(fcntl, "flock", interrupted)
 
     with pytest.raises(_Interrupted):
-        once.prepare_serving_so_once({}, {})
+        once.build_image_own_once(Prewarm())
 
     with pytest.raises(OSError):
         os.fstat(waited[0])

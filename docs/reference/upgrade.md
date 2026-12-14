@@ -285,6 +285,30 @@ modules fails with `ModuleNotFoundError`.
   (`hyperloom/inference_optimizer/breakdown/SKILL.md`) and its JSON contracts,
   the Coordinator's prompt fragments (`hyperloom/orchestrator/prompts/`), or the
   host-side evidence probe (`hyperloom/inference_optimizer/assets/host_probe/`).
+* The round-library code only the Coordinator reached is removed too: the
+  modules `hyperloom.rounds.accuracy_gate`, `.task_progress`,
+  `.benchmark_config`, `.aiter_shape_lookups`, `.workload.agentx_preflight` and
+  `.workload.agentx_report`; the subprocess watchdog of
+  `hyperloom.rounds.subprocess_kill` (`run_with_session_kill`,
+  `kill_my_spawned_server`, `RoundWatch`); the GEAK handoff resolvers of
+  `hyperloom.rounds.gpu.gpu_pin` (`resolve_gpu_pin`, `resolve_handoff_*`,
+  `coerce_tp`, `resolve_serving_fidelity`); the session reap and GPU handoff of
+  `hyperloom.rounds.serving.server_lifecycle` (`reap_orphaned_servers`,
+  `free_gpus_for_handoff`) and the config readers of `.server_argv`
+  (`config_point`, `config_server_argv`, `config_launch_env`); the cache probe,
+  baton scan and registry-mismatch recovery of `hyperloom.rounds.aiter_jit`, and
+  `prepare_serving_so_once` and `under_host_lock` of `.aiter_serving_once`; the
+  failure attribution of `.failure_evidence`; the readers and correctness-fix
+  rules of `.runtime_findings`, whose `runtime_findings.json` a round still
+  writes as before; `is_valid_measurement` of `.benchmark_result`;
+  `prepare_grid_benchmark_config` of `.workload.workload_envs`; and the grid's
+  progress notes. `SCRIPTABLE_QUALITY_LIMITS` and `quality_gate_passed` are in
+  `hyperloom.measure.accuracy` (`quality_gate_passed` takes the gate alone and
+  fails a missing one), `ACCURACY_DIR` in `hyperloom.rounds.suite.rounds` and
+  `composed_benchmark_timeout_sec` in `hyperloom.rounds.subprocess_kill`;
+  `run_suite_round`, `run_accuracy_suite_round` and `run_grid_suite_round` take no
+  `on_poll`. The wheel no longer ships `hyperloom/rounds/configs/agentx_sglang.yaml`,
+  an AgentX sample nothing read.
 
 ### Required: agents load the `hyperloom-run` skill; the optimize skill, the forge demo and optimize's variables are removed
 

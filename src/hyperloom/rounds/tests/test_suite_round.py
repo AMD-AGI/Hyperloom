@@ -113,7 +113,7 @@ def test_a_client_only_session_runs_external_rounds_against_its_server(session, 
     route = suite_route(session)
     assert route is not None and route.server_url == "http://10.0.0.2:30000"
 
-    ran = run_suite_round(route, SuiteRound(point, point.parent, Lifecycle(LifecycleMode.OWN)), on_poll=lambda: None)
+    ran = run_suite_round(route, SuiteRound(point, point.parent, Lifecycle(LifecycleMode.OWN)))
 
     assert ran.report.run_status is RunStatus.COMPLETED
     (config,) = [call.config for call in rounds.calls]
@@ -132,9 +132,7 @@ def _seeded_point(path: Path, **envs: str) -> Path:
 def _round_config(session: Path, point: Path, monkeypatch: pytest.MonkeyPatch) -> SuiteConfig:
     rounds = _rounds()
     monkeypatch.setattr(suite_rounds, "run_round", rounds.run_round)
-    run_suite_round(
-        suite_route(session), SuiteRound(point, point.parent, Lifecycle(LifecycleMode.OWN)), on_poll=lambda: None
-    )
+    run_suite_round(suite_route(session), SuiteRound(point, point.parent, Lifecycle(LifecycleMode.OWN)))
     (call,) = rounds.calls
     return call.config
 
@@ -196,8 +194,8 @@ def test_each_round_writes_a_fresh_run_dir_so_a_retry_in_the_same_directory_runs
     point = _write_point(tmp_path / "slot" / "point.yaml")
     request = SuiteRound(point, tmp_path / "slot", Lifecycle(LifecycleMode.OWN))
 
-    first = run_suite_round(route, request, on_poll=lambda: None)
-    second = run_suite_round(route, request, on_poll=lambda: None)
+    first = run_suite_round(route, request)
+    second = run_suite_round(route, request)
 
     assert [first.layout.root.name, second.layout.root.name] == [f"{RUN_DIR_PREFIX}0", f"{RUN_DIR_PREFIX}1"]
     assert second.report.run_status is RunStatus.COMPLETED
@@ -210,7 +208,7 @@ def test_a_discarded_warmup_round_draws_its_prompts_with_the_warmup_seed(session
     point = _write_point(tmp_path / "slot" / "point.yaml")
     lifecycle = Lifecycle(LifecycleMode.BOOT, str(point.parent)) if warmup else Lifecycle(LifecycleMode.OWN)
 
-    run_suite_round(suite_route(session), SuiteRound(point, point.parent, lifecycle, warmup), on_poll=lambda: None)
+    run_suite_round(suite_route(session), SuiteRound(point, point.parent, lifecycle, warmup))
 
     (config,) = [call.config for call in rounds.calls]
     assert config.fixed.seed == seed
@@ -226,7 +224,7 @@ def test_a_discarded_warmup_round_of_a_dataset_point_sends_random_prompts(
     point = _write_point(tmp_path / "slot" / "point.yaml", DATASET_PATH="/data/prompts.jsonl")
     lifecycle = Lifecycle(LifecycleMode.BOOT, str(point.parent)) if warmup else Lifecycle(LifecycleMode.OWN)
 
-    run_suite_round(suite_route(session), SuiteRound(point, point.parent, lifecycle, warmup), on_poll=lambda: None)
+    run_suite_round(suite_route(session), SuiteRound(point, point.parent, lifecycle, warmup))
 
     (config,) = [call.config for call in rounds.calls]
     assert (config.fixed.dataset and config.fixed.dataset.path) == dataset
@@ -249,7 +247,7 @@ def test_a_point_without_a_gpu_mask_runs_on_the_first_cards_of_the_sessions_mask
     monkeypatch.setattr(suite_rounds, "run_round", rounds.run_round)
     request = _maskless_round(tmp_path / "slot" / "point.yaml")
 
-    run_suite_round(suite_route(session), request, on_poll=lambda: None)
+    run_suite_round(suite_route(session), request)
 
     (config,) = [call.config for call in rounds.calls]
     assert config.server.gpus == gpus
@@ -260,7 +258,7 @@ def test_a_session_mask_narrower_than_the_launch_refuses_a_point_without_one(ses
     request = _maskless_round(tmp_path / "slot" / "point.yaml")
 
     with pytest.raises(SuiteRoundRefused) as refused:
-        run_suite_round(suite_route(session), request, on_poll=lambda: None)
+        run_suite_round(suite_route(session), request)
 
     assert refused.value.error_class == failed_step_error_class(FailedStep.CONFIG_INVALID)
     assert "ROCR_VISIBLE_DEVICES='7' holds 1 GPUs; the launch needs 2" in refused.value.detail
@@ -295,7 +293,7 @@ def test_each_round_of_a_point_without_a_port_boots_on_a_free_port_of_its_own(se
 
     for point in points:
         request = SuiteRound(point, point.parent, Lifecycle(LifecycleMode.OWN))
-        run_suite_round(suite_route(session), request, on_poll=lambda: None)
+        run_suite_round(suite_route(session), request)
 
     assert [call.config.server.port for call in rounds.calls] == [23001, 23002]
     assert [point.read_text(encoding="utf-8") for point in points] == written, (
@@ -313,7 +311,6 @@ def test_a_point_that_names_its_port_keeps_it(session, tmp_path, monkeypatch) ->
     run_suite_round(
         suite_route(session),
         SuiteRound(point, point.parent, Lifecycle(LifecycleMode.OWN)),
-        on_poll=lambda: None,
     )
 
     (config,) = [call.config for call in rounds.calls]
@@ -332,7 +329,7 @@ def test_a_round_given_a_port_runs_on_it_whatever_its_point_names(session, tmp_p
 
     for point in points:
         request = SuiteRound(point, point.parent, Lifecycle(LifecycleMode.OWN), port=23007)
-        run_suite_round(suite_route(session), request, on_poll=lambda: None)
+        run_suite_round(suite_route(session), request)
 
     assert [call.config.server.port for call in rounds.calls] == [23007, 23007]
     assert [point.read_text(encoding="utf-8") for point in points] == written
@@ -355,7 +352,6 @@ def test_a_rounds_framework_ready_timeout_follows_the_boot_budget_of_its_test(
     run_suite_round(
         suite_route(session),
         SuiteRound(point, point.parent, Lifecycle(LifecycleMode.OWN)),
-        on_poll=lambda: None,
     )
 
     (config,) = [call.config for call in rounds.calls]
@@ -371,7 +367,7 @@ def test_a_boot_budget_that_is_not_a_positive_number_refuses_the_round(session, 
     lifecycle = Lifecycle(LifecycleMode.OWN)
 
     with pytest.raises(SuiteRoundRefused) as refused:
-        run_suite_round(suite_route(session), SuiteRound(point, point.parent, lifecycle), on_poll=lambda: None)
+        run_suite_round(suite_route(session), SuiteRound(point, point.parent, lifecycle))
 
     assert refused.value.error_class == failed_step_error_class(FailedStep.CONFIG_INVALID)
     assert BOOT_BUDGET_ENV in refused.value.detail
@@ -389,7 +385,7 @@ def test_a_cache_with_nothing_staged_refuses_the_round_as_staging_missing(sessio
     lifecycle = Lifecycle(LifecycleMode.OWN)
 
     with pytest.raises(SuiteRoundRefused) as refused:
-        run_suite_round(suite_route(session), SuiteRound(point, point.parent, lifecycle), on_poll=lambda: None)
+        run_suite_round(suite_route(session), SuiteRound(point, point.parent, lifecycle))
 
     assert refused.value.error_class == failed_step_error_class(FailedStep.STAGING_MISSING)
 
@@ -401,29 +397,25 @@ def test_a_point_that_does_not_translate_refuses_the_round_as_config_invalid(ses
     lifecycle = Lifecycle(LifecycleMode.OWN)
 
     with pytest.raises(SuiteRoundRefused) as refused:
-        run_suite_round(route, SuiteRound(point, point.parent, lifecycle), on_poll=lambda: None)
+        run_suite_round(route, SuiteRound(point, point.parent, lifecycle))
 
     assert refused.value.error_class == failed_step_error_class(FailedStep.CONFIG_INVALID)
     assert "TP 4" in refused.value.detail
 
 
-def test_the_actions_cancel_scope_cancels_the_round_and_each_poll_is_heard(session, tmp_path, monkeypatch) -> None:
+def test_the_actions_cancel_scope_cancels_the_round(session, tmp_path, monkeypatch) -> None:
     rounds = _rounds()
     monkeypatch.setattr(suite_rounds, "run_round", rounds.run_round)
     point = _write_point(tmp_path / "slot" / "point.yaml")
     lifecycle = Lifecycle(LifecycleMode.OWN)
     scope = CancelScope()
     scope.cancel(reason="the session stopped the action")
-    polls: list[None] = []
 
     with use_cancel_scope(scope):
-        result = run_suite_round(
-            suite_route(session), SuiteRound(point, point.parent, lifecycle), on_poll=lambda: polls.append(None)
-        )
+        result = run_suite_round(suite_route(session), SuiteRound(point, point.parent, lifecycle))
 
     assert result.report.failed_step is FailedStep.CANCELLED
     assert result.report.failure_detail == "the session stopped the action"
-    assert polls
 
 
 def test_a_point_naming_an_unknown_framework_runs_on_the_suite_and_is_refused_there(session, tmp_path) -> None:
@@ -435,7 +427,7 @@ def test_a_point_naming_an_unknown_framework_runs_on_the_suite_and_is_refused_th
     lifecycle = Lifecycle(LifecycleMode.OWN)
 
     with pytest.raises(SuiteRoundRefused) as refused:
-        run_suite_round(route, SuiteRound(point, point.parent, lifecycle), on_poll=lambda: None)
+        run_suite_round(route, SuiteRound(point, point.parent, lifecycle))
 
     assert refused.value.error_class == failed_step_error_class(FailedStep.CONFIG_INVALID)
 
@@ -473,7 +465,7 @@ def test_a_round_trailing_its_checkpoint_is_stopped_and_exits_as_an_early_stop(
         monkeypatch.setattr(held_test, "warms_up", lambda config_path: False)
         round_ = replace(round_, held=HeldPass(HeldTest(point.parent), RoundPurpose.MEASURE))
 
-    ended = run_grid_suite_round(suite_route(session), round_, env_drop=frozenset(), on_poll=lambda: None)
+    ended = run_grid_suite_round(suite_route(session), round_, env_drop=frozenset())
 
     ruling = read_checkpoint(point.parent)
     assert ended.returncode == AGENTX_EARLY_STOP_RETURNCODE
@@ -491,7 +483,6 @@ def test_a_shadow_checkpoint_records_the_ruling_and_lets_the_round_finish(
         suite_route(session),
         _grid_round(point, AgentxCheckpoint(100.0, enforce=False)),
         env_drop=frozenset(),
-        on_poll=lambda: None,
     )
 
     ruling = read_checkpoint(point.parent)
@@ -514,7 +505,6 @@ def test_an_earlier_rounds_stop_ruling_does_not_turn_a_cancel_into_an_early_stop
             suite_route(session),
             _grid_round(point, AgentxCheckpoint(100.0, enforce=True)),
             env_drop=frozenset(),
-            on_poll=lambda: None,
         )
 
     assert ended.returncode == ORCHESTRATOR_CANCELLED_RETURNCODE

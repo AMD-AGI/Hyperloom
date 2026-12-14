@@ -246,62 +246,6 @@ def test_a_tree_without_a_configs_dir_still_checks_what_the_round_named(tmp_path
     assert (Path(record["modules_backup_path"]) / record["module_names"][0]).read_bytes() == b"\x7fELFbuilt"
 
 
-def test_the_error_names_the_module_when_the_env_cannot(tmp_path):
-    """A round's env does not always reach the module at fault.
-
-    fmoe_ck tunes AITER_CONFIG_FMOE, which maps to no serving module, yet it boots
-    against every CSV aiter merges -- so the missing kernel can belong to bpreshuffle.
-    An env-keyed drop unlinks nothing there and the retry repeats the failure.
-    """
-    from hyperloom.rounds.aiter_jit import registry_mismatch_modules
-
-    observed = (
-        "RuntimeError: gemm_a8w8_blockscale_bpreshuffle kernel "
-        "'a8w8_blockscale_bpreshuffle_1x128x128_256x32x128x256_16x16_16x16_16x16x1"
-        "_16x16x1_1x32x1x8_8_2x1_intrawave_v1' is not present in the compiled registry. "
-        "The tuned CSV references a kernel that was not built into aiter."
-    )
-
-    assert registry_mismatch_modules(observed) == ("module_gemm_a8w8_blockscale_bpreshuffle",)
-    # A cktile kernel carries its libtype in its own name, but not its table: both blockscale
-    # tables name their cktile rows a8w8_blockscale_cktile_*.
-    assert registry_mismatch_modules("kernel 'a8w8_blockscale_cktile_x' is not present") == (
-        "module_gemm_a8w8_blockscale_cktile",
-        "module_gemm_a8w8_blockscale_bpreshuffle_cktile",
-    )
-    # Nothing named, nothing to unlink — the env-keyed drop stays the only behaviour.
-    assert registry_mismatch_modules("Capture cuda graph failed: HIP error") == ()
-
-
-def test_named_modules_are_unlinked_on_top_of_the_env_s_own(tmp_path, monkeypatch):
-    """The two sources add up; neither replaces the other."""
-    from hyperloom.rounds import aiter_jit
-
-    jit = tmp_path / "jit"
-    jit.mkdir()
-    for stem in ("module_gemm_a8w8", "module_gemm_a8w8_blockscale_bpreshuffle", "module_attention"):
-        (jit / f"{stem}.so").write_bytes(b"\x7fELF")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", str(jit))
-
-    outcome = aiter_jit.drop_serving_so_for_envs(
-        {"AITER_CONFIG_GEMM_A8W8": "/tuned/a8w8.csv"},
-        backup_dir=tmp_path / "backup",
-        also_modules=("module_gemm_a8w8_blockscale_bpreshuffle",),
-    )
-
-    assert not (jit / "module_gemm_a8w8.so").exists()
-    assert not (jit / "module_gemm_a8w8_blockscale_bpreshuffle.so").exists()
-    assert outcome["action"] == "invalidate"
-    assert (jit / "module_attention.so").read_bytes() == b"\x7fELF"
-    record = outcome["jit_build"]
-    assert record["status"] == "ok"
-    assert record["module_scope"] == ["module_gemm_a8w8", "module_gemm_a8w8_blockscale_bpreshuffle"]
-    assert record["module_names"] == ["module_gemm_a8w8.so", "module_gemm_a8w8_blockscale_bpreshuffle.so"]
-    assert outcome["removed"] == [str(jit / name) for name in record["module_names"]]
-    for name in record["module_names"]:
-        assert (Path(record["modules_backup_path"]) / name).read_bytes() == b"\x7fELF"
-
-
 def _fake_aiter_tree(root, *, csv_rows: str, so_contains: bytes) -> object:
     """A minimal aiter package: jit/ beside configs/, one shipped table."""
     jit = root / "aiter" / "jit"

@@ -65,8 +65,16 @@ def test_a_missing_directory_has_no_accuracy(tmp_path: Path) -> None:
     [
         ({"lpips": 0.05, "ssim": 0.95, "mse": 0.001}, 1.0),
         ({"lpips": 0.40, "ssim": 0.95, "mse": 0.001}, 0.0),
+        ({"lpips": None, "ssim": 0.80, "mse": 0.001}, 0.0),
+        ({"lpips": 0.10, "lpips_max": 0.05}, 0.0),
+        ({"lpips": 0.01, "lpips_max": 0.05}, 1.0),
+        ({"passed": True}, 1.0),
+        ({"passed": False}, 0.0),
         ({"skipped": True, "reason": "reference_established"}, 1.0),
         ({"skipped": True, "reason": "no_image"}, 0.0),
+        ({"passed": True, "skipped": True, "reason": "reference_missing"}, 0.0),
+        ({"note": "n/a"}, 0.0),
+        ({}, 0.0),
         (None, 0.0),
     ],
 )

@@ -28,7 +28,7 @@ from typing import Any, ClassVar, Mapping, NamedTuple
 
 import yaml
 
-from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_point
+from hyperloom.common.benchmark_config import BenchmarkPoint
 from hyperloom.common.outside_facts import (
     ENV_CONC,
     ENV_EP,
@@ -860,29 +860,6 @@ class MaterializeOptions:
     flydsl_source_dirs: bool = False
     grading: Mapping[str, Any] | None = None
     server_base: ServerBase | None = None
-
-
-def prepare_grid_benchmark_config(
-    config_path: Path,
-    output_dir: Path,
-    *,
-    launch: LaunchLayer = LaunchLayer(),
-    target: BenchmarkTarget = BenchmarkTarget(),
-    options: MaterializeOptions,
-) -> Path:
-    """Keep the verified native baseline intact until the grid composes its candidate.
-
-    A native workload YAML that was never materialized (the pre-baseline fallback) is
-    materialized first, so the operator ``--server-args`` reach every candidate.
-    """
-    point = read_benchmark_point(config_path)
-    if point.agentx:
-        if point.agentx_launch.composed:
-            return config_path
-        return materialize_benchmark_config(
-            config_path, output_dir, launch=LaunchLayer(args_mode=launch.args_mode), target=target, options=options
-        )
-    return materialize_config_with_envs(config_path, output_dir, launch=launch, target=target, options=options)
 
 
 def materialize_benchmark_config(

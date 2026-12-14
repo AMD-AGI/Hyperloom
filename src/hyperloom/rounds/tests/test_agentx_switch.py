@@ -6,9 +6,6 @@
 from __future__ import annotations
 
 import json
-import os
-import subprocess
-import sys
 
 import yaml
 
@@ -113,66 +110,6 @@ def test_runtime_overrides_off_keeps_the_point_script(monkeypatch):
     bench = {"framework": "vllm", "benchmark_script": "vllm_custom.sh"}
     apply_runtime_benchmark_overrides(bench, model_path="/m", gpu_type="mi300x")
     assert bench["benchmark_script"] == "vllm_custom.sh"
-
-
-# ── A2: OFF path never imports the AgentX harness modules (lazy-import guarantee) ─────
-_PROBE_OFF = """
-import sys
-from pathlib import Path
-from hyperloom.rounds.grid import grid_runner  # noqa: F401
-from hyperloom.common.perf_metric import agentx_enabled
-from hyperloom.rounds.workload import workload_envs as we
-
-assert not agentx_enabled()
-we.materialize_config_with_envs(
-    Path(sys.argv[1]),
-    Path(sys.argv[2]),
-    target=we.BenchmarkTarget(gpu_type="mi300x", model_path="/m"),
-    options=we.MaterializeOptions(shape=we.WorkloadShape()),
-)
-leaked = [m for m in sys.modules if m.startswith(("hyperloom.rounds.workload.agentx_preflight", "hyperloom.rounds.workload.agentx_report"))]
-assert not leaked, "AgentX harness modules imported on OFF path: %r" % (leaked,)
-print("OFF_OK")
-"""
-
-
-def test_agentx_package_not_imported_on_off_path(tmp_path):
-    """A2: the default (OFF) benchmark path must never import the AgentX preflight or report reader."""
-    src = tmp_path / "base.yaml"
-    out = tmp_path / "out"
-    src.write_text("benchmark:\n  framework: vllm\n  model: /m\n  envs: {}\n", encoding="utf-8")
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("HYPERLOOM_AGENTX", "AGENTX_", "AIPERF"))}
-    r = subprocess.run(
-        [sys.executable, "-c", _PROBE_OFF, str(src), str(out)],
-        env=env,
-        capture_output=True,
-        text=True,
-    )
-    assert r.returncode == 0, "stdout=%s\nstderr=%s" % (r.stdout, r.stderr)
-    assert "OFF_OK" in r.stdout
-
-
-_PROBE_CONTRAST = """
-import sys
-
-assert "hyperloom.rounds.workload.agentx_preflight" not in sys.modules
-from hyperloom.rounds.workload.agentx_preflight import check_mlperf_harness  # noqa: F401
-
-assert "hyperloom.rounds.workload.agentx_preflight" in sys.modules
-print("CONTRAST_OK")
-"""
-
-
-def test_agentx_package_importable_contrast():
-    """Contrast: the preflight module is real and importable (the ON branch does exactly this lazy import), so the OFF assertion is not vacuous."""
-    r = subprocess.run(
-        [sys.executable, "-c", _PROBE_CONTRAST],
-        env=dict(os.environ),
-        capture_output=True,
-        text=True,
-    )
-    assert r.returncode == 0, "stdout=%s\nstderr=%s" % (r.stdout, r.stderr)
-    assert "CONTRAST_OK" in r.stdout
 
 
 # ── Finding 1: framework injected so the wrapper delegates to the right builtin ─

@@ -158,6 +158,3 @@ class CheckpointJudge:
         )
         if ruling["stopped"]:
             raise AgentxCheckpointMissed(checkpoint_summary(ruling))
-
-    def close(self, *, aborted: bool = False) -> None:
-        """Nothing to flush: the ruling is written when it is made."""

@@ -3,8 +3,8 @@
 
 """A test whose server does not report ready within its boot limit ends there, as the candidate's failure.
 
-The rounds run a real child under the launcher's own watchdog (``run_with_session_kill``), so the cancellation the
-boot guard raises and the reaping are the ones a sandbox sees; ``run_grid`` is a stand-in whose server writes the ready
+The rounds run a real child that stops, as a round does, when the action's cancel scope is cancelled, so the
+cancellation the boot guard raises and the reaping are the ones a sandbox sees; ``run_grid`` is a stand-in whose server writes the ready
 stamp a round writes when its server reports ready.
 """
 
@@ -30,12 +30,8 @@ from hyperloom.measure.boot_watch import BOOT_SHARE, boot_limit_sec, boot_second
 from hyperloom.measure.local import LocalMeasurementBackend
 from hyperloom.measure.returncodes import SERVER_BOOT_TIMEOUT_RC
 from hyperloom.measure.socket import TestCall
-from hyperloom.rounds.subprocess_kill import (
-    ORCHESTRATOR_CANCELLED_RETURNCODE,
-    SESSION_TIME_EXHAUSTED_RETURNCODE,
-    RoundWatch,
-    run_with_session_kill,
-)
+from hyperloom.rounds.subprocess_kill import ORCHESTRATOR_CANCELLED_RETURNCODE, SESSION_TIME_EXHAUSTED_RETURNCODE
+from hyperloom.rounds.tests.cancellable_child import run_until_cancelled
 from hyperloom.rounds.grid.grid_base import VariantResult
 from hyperloom.rounds.stop_attribution import ORCHESTRATOR_CANCELLED_CLASS
 
@@ -90,19 +86,17 @@ class _ServerGrid:
         slot = Path(kwargs["output_root"]) / f"variant_00_{name}"
         slot.mkdir(parents=True, exist_ok=True)
         log = slot / "server.log"
-        proc = await asyncio.to_thread(
-            run_with_session_kill,
-            [sys.executable, "-c", self.script, str(log)],
-            watch=RoundWatch(timeout=30),
+        returncode = await asyncio.to_thread(
+            run_until_cancelled, [sys.executable, "-c", self.script, str(log)], timeout_sec=30
         )
-        stopped = proc.returncode == ORCHESTRATOR_CANCELLED_RETURNCODE
+        stopped = returncode == ORCHESTRATOR_CANCELLED_RETURNCODE
         return [
             VariantResult(
                 name=name,
                 extra_server_args="",
                 extra_envs={},
-                status="skipped" if stopped else "failed" if proc.returncode else "succeeded",
-                returncode=proc.returncode,
+                status="skipped" if stopped else "failed" if returncode else "succeeded",
+                returncode=returncode,
                 workspace=str(slot),
                 server_log_path=str(log),
                 error_class=ORCHESTRATOR_CANCELLED_CLASS if stopped else "",

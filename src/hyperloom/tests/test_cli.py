@@ -208,7 +208,6 @@ ROUND_LIBRARY = "hyperloom.rounds."
 ROUND_STATELESS_MODULES = (
     "hyperloom.rounds.stop_attribution",
     "hyperloom.rounds.runtime_findings",
-    "hyperloom.rounds.aiter_shape_lookups",
 )
 IMPORT_PROBE = (
     "import sys, hyperloom.cli.session, hyperloom.scheduling.lifecycle, "

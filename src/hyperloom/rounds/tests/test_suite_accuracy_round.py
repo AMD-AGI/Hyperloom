@@ -18,9 +18,9 @@ import yaml
 
 from hyperloom.rounds.suite import rounds as suite_rounds
 from hyperloom.rounds.failed_step import failed_step_error_class
-from hyperloom.rounds.accuracy_gate import ACCURACY_DIR
 from hyperloom.rounds.suite.config import accuracy_config
 from hyperloom.rounds.suite.rounds import (
+    ACCURACY_DIR,
     TOOL_CACHE_ENV,
     AccuracyRound,
     SuiteRoundRefused,
@@ -250,7 +250,7 @@ def test_the_round_writes_its_run_dir_into_the_slots_accuracy_dir(session, tmp_p
     route = session_route(session)
     assert route is not None
 
-    ran = run_accuracy_suite_round(route, AccuracyRound(point, slot, 900.0), on_poll=lambda: None)
+    ran = run_accuracy_suite_round(route, AccuracyRound(point, slot, 900.0))
 
     assert ran == "ran"
     (config,) = configs
@@ -267,7 +267,7 @@ def test_a_slot_run_again_replaces_the_accuracy_round_an_earlier_attempt_left(se
     route = session_route(session)
     assert route is not None
 
-    run_accuracy_suite_round(route, AccuracyRound(point, slot, 900.0), on_poll=lambda: None)
+    run_accuracy_suite_round(route, AccuracyRound(point, slot, 900.0))
 
     assert claimed == [slot / ACCURACY_DIR]
     assert not (slot / ACCURACY_DIR / "leftover").exists()
@@ -280,6 +280,6 @@ def test_a_point_off_the_session_base_refuses_the_accuracy_round_as_config_inval
     assert route is not None
 
     with pytest.raises(SuiteRoundRefused) as refused:
-        run_accuracy_suite_round(route, AccuracyRound(point, slot, 900.0), on_poll=lambda: None)
+        run_accuracy_suite_round(route, AccuracyRound(point, slot, 900.0))
 
     assert refused.value.error_class == failed_step_error_class(FailedStep.CONFIG_INVALID)

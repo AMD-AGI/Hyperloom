@@ -138,7 +138,6 @@ def test_enforced_judge_stops_a_trailing_round(tmp_path):
     with pytest.raises(AgentxCheckpointMissed) as stopped:
         judge.tick(1_800.0)
     assert str(stopped.value) == _SUMMARY
-    assert stopped.value.returncode == AGENTX_EARLY_STOP_RETURNCODE
     assert _ruling(tmp_path)["stopped"] is True
 
 

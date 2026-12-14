@@ -7,7 +7,7 @@ from __future__ import annotations
 
 
 from inference_suite import server_log
-from inference_suite.server_log import READY_MARKERS, LogCursor
+from inference_suite.server_log import READY_MARKERS, LogCursor, death_excerpt
 
 
 def test_the_ready_table_is_the_only_one_the_launcher_reads() -> None:
@@ -234,3 +234,247 @@ def test_the_cursor_reports_each_sglang_rank_s_weight_load_lines_once_and_in_ord
         fh.write("d. elapsed=600.00 s, type=DeepseekV4ForCausalLM\n")
     assert cursor.advance(str(log_path)).weight_loads == (("TP0", True),)
     assert cursor.advance(str(log_path)).weight_loads == ()
+
+
+def test_death_excerpt_surfaces_root_cause(tmp_path):
+    """The excerpt helper returns the engine/worker-init root-cause line (with a
+    little context) for the failure classifier; a healthy / missing log returns ``None``."""
+    log_path = tmp_path / "server.log"
+    assert death_excerpt(str(log_path)) is None  # missing → None
+    log_path.write_text("INFO loading shards 50%\nINFO graph capture\n")
+    assert death_excerpt(str(log_path)) is None  # healthy → None
+    log_path.write_text(
+        "(APIServer pid=16160)   File '.../vllm/v1/engine/utils.py', line 1057, "
+        "in wait_for_engine_startup\n"
+        "(APIServer pid=16160)     raise RuntimeError(\n"
+        "(APIServer pid=16160) RuntimeError: Engine core initialization failed. "
+        "See root cause above. Failed core proc(s): {}\n"
+    )
+    excerpt = death_excerpt(str(log_path))
+    assert excerpt is not None
+    assert "Engine core initialization failed" in excerpt
+
+
+def test_death_excerpt_surfaces_config_validation_arch_miss(tmp_path):
+    """A config-validation-stage failure (brand-new checkpoint ``model_type``
+    unknown to the installed transformers/vLLM) dies BEFORE the engine starts and
+    must still be surfaced as a fatal excerpt. Without this the enablement failure
+    classifier only sees the round's ``subprocess_nonzero`` stdout tail, classifies
+    ``unknown``, and never seeds the ``pip install -U transformers`` bridge —
+    starving every enablement round of the real root cause (DeepSeek-V4 repro)."""
+    from hyperloom.common.failure_signature import classify_failure
+
+    log_path = tmp_path / "server.log"
+    # A healthy INFO banner naming architectures must NOT trip the markers.
+    log_path.write_text("INFO [registry] Model architectures ['Qwen3ForCausalLM'] loaded\n")
+    assert death_excerpt(str(log_path)) is None
+    # The real DeepSeek-V4 config-validation failure.
+    log_path.write_text(
+        "(APIServer pid=1046234) Traceback (most recent call last):\n"
+        "(APIServer pid=1046234) pydantic_core._pydantic_core.ValidationError: "
+        "1 validation error for ModelConfig\n"
+        "(APIServer pid=1046234)   Value error, The checkpoint you are trying to "
+        "load has model type `deepseek_v4` but Transformers does not recognize "
+        "this architecture.\n"
+    )
+    excerpt = death_excerpt(str(log_path))
+    assert excerpt is not None
+    assert "does not recognize this architecture" in excerpt
+    # The extracted excerpt must classify as missing_model_arch (not unknown),
+    # which is what seeds the deterministic pip-install enablement bridge.
+    sig = classify_failure(excerpt)
+    assert sig.kind == "missing_model_arch"
+    assert sig.offending_symbol == "deepseek_v4"
+
+
+def _engine_death_log(tmp_path, *, downstream_errors: int = 4000):
+    """A server that served, then died: the cause, then the cascade it caused.
+
+    Mirrors the shape a real run produces -- a multi-megabyte log whose last
+    megabyte is one downstream error per rejected request, with the scheduler
+    state dumped just above the fatal line.
+    """
+    log = tmp_path / "server.log"
+    lines = [
+        "(APIServer pid=1) INFO:     Application startup complete.",
+        "(EngineCore pid=2) ERROR [dump_input.py:79] Dumping scheduler output: " + "x=1, " * 6000,
+        "(EngineCore pid=2) ERROR [core.py:1138] EngineCore encountered a fatal error.",
+        "(EngineCore pid=2) ERROR [core.py:1138] Traceback (most recent call last):",
+    ]
+    lines += [f'(EngineCore pid=2) ERROR [core.py:1138]   File "/vllm/x{i}.py", line {i}, in step' for i in range(22)]
+    lines.append(
+        "(EngineCore pid=2) ERROR [core.py:1138] RuntimeError: Worker failed with error "
+        "'HIP out of memory. Tried to allocate 10.54 GiB. GPU 0 has a total capacity of 255.98 GiB'"
+    )
+    lines += [
+        "(APIServer pid=1) ERROR [serving.py:448] vllm.v1.engine.exceptions.EngineDeadError: "
+        "EngineCore encountered an issue."
+    ]
+    lines += [
+        '(APIServer pid=1) INFO:     127.0.0.1:5 - "POST /v1/completions HTTP/1.1" 500 Internal Server Error'
+    ] * downstream_errors
+    log.write_text("\n".join(lines), encoding="utf-8")
+    return log
+
+
+def test_a_server_that_dies_after_serving_yields_a_classifiable_excerpt(tmp_path):
+    """The defect this closes: no excerpt at all, so the failure read as unknown.
+
+    The fatal markers only named pre-serving bootstrap failures, and the search
+    only read the log's tail -- which an engine that dies mid-serving fills with
+    one downstream error per rejected request. The cause sits at the head of
+    that cascade, so nothing was ever returned and the specialist was handed
+    ``failure_kind: unknown``.
+    """
+    from hyperloom.common.failure_signature import classify_failure
+
+    excerpt = death_excerpt(str(_engine_death_log(tmp_path)))
+
+    assert excerpt is not None
+    assert "EngineCore encountered a fatal error" in excerpt
+    assert "HIP out of memory" in excerpt
+    assert classify_failure(excerpt).kind == "resource_constraint"
+
+
+def test_the_excerpt_leads_with_the_marker_not_the_scheduler_dump(tmp_path):
+    """vLLM dumps its whole scheduler state on the line above the fatal error."""
+    excerpt = death_excerpt(str(_engine_death_log(tmp_path)))
+
+    assert excerpt is not None
+    assert excerpt.splitlines()[0].endswith("EngineCore encountered a fatal error.")
+    assert "Dumping scheduler output" not in excerpt
+
+
+def test_the_cause_outranks_the_consequence_it_triggered(tmp_path):
+    """`EngineDeadError` is what the API server saw; the OOM is why."""
+    excerpt = death_excerpt(str(_engine_death_log(tmp_path)))
+
+    assert excerpt is not None
+    assert "HIP out of memory" in excerpt
+    lines = excerpt.splitlines()
+    oom = next(i for i, line in enumerate(lines) if "HIP out of memory" in line)
+    dead = next((i for i, line in enumerate(lines) if "EngineDeadError" in line), len(lines))
+    assert oom < dead, "the cause must reach the classifier ahead of the consequence"
+
+
+def test_a_log_with_no_fatal_marker_still_yields_nothing(tmp_path):
+    """Unchanged: a healthy log must not produce a death excerpt."""
+    log = tmp_path / "server.log"
+    log.write_text("(APIServer pid=1) INFO:     Application startup complete.\n" * 50, encoding="utf-8")
+
+    assert death_excerpt(str(log)) is None
+
+
+def test_a_bootstrap_wrapper_keeps_the_root_cause_above_it(tmp_path):
+    """The legacy markers wrap a cause that sits *above* them.
+
+    "Engine core initialization failed ... See root cause above" names nothing
+    a classifier can act on; the exception on the preceding line does. Extracting
+    only the marker and what follows -- right for a post-startup engine death --
+    would drop that cause and classify the failure as unknown.
+    """
+    from hyperloom.common.failure_signature import classify_failure
+
+    log = tmp_path / "server.log"
+    log.write_text(
+        "\n".join(
+            [
+                "(VllmWorker pid=3) INFO starting engine",
+                "(VllmWorker pid=3) ERROR torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.00 GiB",
+                "(EngineCore pid=2) ERROR RuntimeError: Engine core initialization failed. "
+                "See root cause above. Failed core proc(s): {}",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    excerpt = death_excerpt(str(log))
+
+    assert excerpt is not None
+    assert "out of memory" in excerpt.lower(), "the cause above the wrapper must survive"
+    assert classify_failure(excerpt).kind == "resource_constraint"
+
+
+def test_a_death_past_any_head_bound_and_outside_the_tail_is_still_found(tmp_path):
+    """Streaming, not sampling: a bounded head read leaves the middle unsearched.
+
+    A server healthy for a long while, then dead, then flooding the log with
+    downstream errors puts its fatal marker beyond any fixed head window and
+    before any fixed tail window.
+    """
+    from hyperloom.common.failure_signature import classify_failure
+
+    log = tmp_path / "server.log"
+    filler = "(APIServer pid=1) INFO:     healthy request served fine and produced ordinary output\n"
+    with log.open("w", encoding="utf-8") as fh:
+        written = 0
+        while written < 17 * 1024 * 1024:  # past a 16 MiB head bound
+            fh.write(filler)
+            written += len(filler)
+        fh.write("(EngineCore pid=2) ERROR [core.py:1138] EngineCore encountered a fatal error.\n")
+        fh.write(
+            "(EngineCore pid=2) ERROR [core.py:1138] RuntimeError: Worker failed with error "
+            "'HIP out of memory. Tried to allocate 10.54 GiB'\n"
+        )
+        trailing = '(APIServer pid=1) INFO:     "POST /v1/completions HTTP/1.1" 500 Internal Server Error\n'
+        for _ in range(4000):  # past a 64 KiB tail window
+            fh.write(trailing)
+
+    excerpt = death_excerpt(str(log))
+
+    assert excerpt is not None
+    assert "HIP out of memory" in excerpt
+    assert classify_failure(excerpt).kind == "resource_constraint"
+
+
+def test_a_legacy_marker_that_contains_a_fatal_one_keeps_legacy_handling(tmp_path):
+    """``EngineDeadError`` is a substring of ``AsyncEngineDeadError``.
+
+    Classing by substring without ordering sends a legacy line down the
+    post-startup path, which keeps no leading context -- and for these markers
+    the actionable cause is exactly the line above.
+    """
+    from hyperloom.common.failure_signature import classify_failure
+
+    for legacy in ("AsyncEngineDeadError", "raise EngineDeadError"):
+        log = tmp_path / f"server-{legacy.replace(' ', '_')}.log"
+        log.write_text(
+            "\n".join(
+                [
+                    "(VllmWorker pid=3) ERROR torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.00 GiB",
+                    f"(APIServer pid=1) ERROR {legacy}: the engine is gone",
+                ]
+            ),
+            encoding="utf-8",
+        )
+
+        excerpt = death_excerpt(str(log))
+
+        assert excerpt is not None, legacy
+        assert "out of memory" in excerpt.lower(), f"{legacy} must keep the cause above it"
+        assert classify_failure(excerpt).kind == "resource_constraint", legacy
+
+
+def test_death_excerpt_keeps_the_exception_below_the_marker(tmp_path):
+    """``EngineCore failed to start`` precedes its traceback; on Python 3.14 the cause sits 62 lines below it."""
+    from hyperloom.common.failure_signature import is_engine_capacity_error
+
+    err = "(EngineCore pid=14353) ERROR 11-09 16:41:10 [core.py:1349]"
+    marker = f"{err} EngineCore failed to start."
+    cause = f"{err} ValueError: max_num_seqs (256) exceeds available Mamba cache blocks (237)."
+    lines = [f"(EngineCore pid=14353) INFO 11-09 16:41:10 [kv_cache_utils.py:2235] line {i}" for i in range(56)]
+    lines += [marker, f"{err} Traceback (most recent call last):"]
+    lines += [f"{err}     frame {i}" if i % 2 else f"{err}     ~~~^^^ {i}" for i in range(60)]
+    lines += [
+        cause,
+        "(EngineCore pid=14353) Process EngineCore:",
+        "(EngineCore pid=14353) Traceback (most recent call last):",
+    ]
+    lines += ["(APIServer pid=13758) RuntimeError: Engine core initialization failed. See root cause above."]
+    assert lines.index(cause) - lines.index(marker) == 62
+    log_path = tmp_path / "server.log"
+    log_path.write_text("\n".join(lines) + "\n")
+    excerpt = death_excerpt(str(log_path))
+    assert excerpt is not None
+    assert "EngineCore failed to start" in excerpt
+    assert is_engine_capacity_error(excerpt)

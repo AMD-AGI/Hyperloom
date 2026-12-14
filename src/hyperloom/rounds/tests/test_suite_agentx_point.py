@@ -111,7 +111,7 @@ def test_an_agentx_server_runs_on_the_first_cards_of_the_sessions_mask(
     freeze_base(session, _base())
     _stage(tmp_path, monkeypatch)
     ran = []
-    monkeypatch.setattr(suite_rounds, "_run_config", lambda config, lease, on_poll, checkpoint=None: ran.append(config))
+    monkeypatch.setattr(suite_rounds, "_run_config", lambda config, checkpoint=None: ran.append(config))
     point = tmp_path / "slot" / "point.yaml"
     point.parent.mkdir()
     point.write_text(yaml.safe_dump(_point()), encoding="utf-8")
@@ -119,7 +119,7 @@ def test_an_agentx_server_runs_on_the_first_cards_of_the_sessions_mask(
     route = suite_route(session)
     assert route is not None
 
-    run_suite_round(route, SuiteRound(point, point.parent, Lifecycle(LifecycleMode.OWN)), on_poll=lambda: None)
+    run_suite_round(route, SuiteRound(point, point.parent, Lifecycle(LifecycleMode.OWN)))
 
     (config,) = ran
     assert config.server.gpus == tuple(range(4, 4 + _base().cards))
@@ -191,14 +191,14 @@ def test_a_discarded_warmup_replay_draws_its_trajectories_with_the_warmup_seed(
     freeze_base(session, _base())
     _stage(tmp_path, monkeypatch)
     ran = []
-    monkeypatch.setattr(suite_rounds, "_run_config", lambda config, lease, on_poll, checkpoint=None: ran.append(config))
+    monkeypatch.setattr(suite_rounds, "_run_config", lambda config, checkpoint=None: ran.append(config))
     point = tmp_path / "slot" / "point.yaml"
     point.parent.mkdir()
     point.write_text(yaml.safe_dump(_point()), encoding="utf-8")
     route = suite_route(session)
     assert route is not None
 
-    run_suite_round(route, SuiteRound(point, point.parent, Lifecycle(LifecycleMode.OWN), warmup), on_poll=lambda: None)
+    run_suite_round(route, SuiteRound(point, point.parent, Lifecycle(LifecycleMode.OWN), warmup))
 
     (config,) = ran
     assert (config.agentx.seed, config.agentx.warmup_seed) == (seed, seed)

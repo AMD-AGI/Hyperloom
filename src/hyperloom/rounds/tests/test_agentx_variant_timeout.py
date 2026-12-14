@@ -19,7 +19,7 @@ from hyperloom.rounds.grid.grid_runner import (
     variant_conc,
 )
 from hyperloom.rounds.grid.grid_base import sync_benchmark_timeout
-from hyperloom.rounds.benchmark_config import composed_benchmark_timeout_sec
+from hyperloom.rounds.subprocess_kill import composed_benchmark_timeout_sec
 from hyperloom.rounds.subprocess_kill import (
     resolve_benchmark_timeouts,
     sync_agentx_phase_wait,

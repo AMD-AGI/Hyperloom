@@ -43,84 +43,6 @@ def isolated_home(tmp_path, monkeypatch):
     return home
 
 
-# probe_aiter_jit_cache
-
-
-def test_probe_measures_the_runtime_cache_not_the_package(tmp_path, monkeypatch, serving_package):
-    """``AITER_JIT_DIR`` relocates the cache the next start reads, so it decides cold vs warm."""
-    runtime = tmp_path / "runtime"
-    runtime.mkdir()
-    for index in range(aj.COLD_START_KERNEL_THRESHOLD):
-        (serving_package / "jit" / f"module_{index}.so").write_bytes(b"x")
-    monkeypatch.setenv("AITER_JIT_DIR", str(runtime))
-
-    assert aj.probe_aiter_jit_cache() == {
-        "path": str(runtime),
-        "kernel_count": 0,
-        "size_mb": 0,
-        "is_cold": True,
-        "probe_status": "found",
-    }
-
-
-def test_probe_counts_the_whole_readonly_package_home_cache(tmp_path, monkeypatch, serving_package):
-    """A read-only package serves out of ``~/.aiter/jit``; its top-level modules count too."""
-    cache = tmp_path / "home" / ".aiter" / "jit"
-    (cache / "build" / "module_a").mkdir(parents=True)
-    (cache / "module_gemm.so").write_bytes(b"x" * (3 * 1024 * 1024))
-    (cache / "build" / "module_a" / "module_a.so").write_bytes(b"y")
-    real_access = os.access
-    monkeypatch.setattr(
-        os, "access", lambda path, mode: False if Path(path) == serving_package / "jit" else real_access(path, mode)
-    )
-
-    assert aj.probe_aiter_jit_cache() == {
-        "path": str(cache),
-        "kernel_count": 2,
-        "size_mb": 3,
-        "is_cold": True,
-        "probe_status": "found",
-    }
-
-
-def test_probe_keeps_an_unavailable_cache_out_of_the_cold_verdict(monkeypatch, serving_package):
-    """An empty ``AITER_JIT_DIR`` leaves no runtime cache at all, which is not a cold one."""
-    monkeypatch.setenv("AITER_JIT_DIR", "")
-
-    assert aj.probe_aiter_jit_cache() == {
-        "path": None,
-        "kernel_count": 0,
-        "size_mb": 0,
-        "is_cold": None,
-        "probe_status": "not_found",
-    }
-
-
-def test_probe_reports_an_unreadable_cache_as_an_error(monkeypatch, serving_package):
-    def _boom(*_args, **_kwargs):
-        raise OSError("cache unreadable")
-
-    monkeypatch.setattr(Path, "rglob", _boom)
-
-    probe = aj.probe_aiter_jit_cache()
-
-    assert probe["probe_status"] == "error"
-    assert probe["is_cold"] is None
-
-
-def test_probe_keeps_the_explicit_wrapper_override(tmp_path, monkeypatch, serving_package):
-    selected = tmp_path / "manual" / "jit"
-    selected.mkdir(parents=True)
-    (selected / "module_gemm.so").write_bytes(b"z")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", f"  {selected}  ")
-
-    probe = aj.probe_aiter_jit_cache()
-
-    assert probe["path"] == str(selected)
-    assert probe["kernel_count"] == 1
-    assert probe["is_cold"] is True
-
-
 # clean_stale_aiter_locks
 
 
@@ -305,21 +227,6 @@ def test_unreadable_fallback_tree_does_not_raise(tmp_path, monkeypatch):
     # was never looked at.
     assert stats["errors"] >= 1
     assert any(str(denied) in entry for entry in stats["unreadable"])
-
-
-def test_find_aiter_baton_wait_returns_bounded_evidence(tmp_path):
-    server_log = tmp_path / "warmup" / "server.log"
-    server_log.parent.mkdir()
-    server_log.write_text(
-        "model loaded\n[aiter] waiting for baton release at /root/.aiter/build/pa_ragged/lock\n",
-        encoding="utf-8",
-    )
-
-    evidence = aj.find_aiter_baton_wait(tmp_path)
-
-    assert evidence is not None
-    assert evidence["log_path"] == str(server_log)
-    assert "waiting for baton release" in evidence["excerpt"]
 
 
 # _any_live_compiler
@@ -913,50 +820,7 @@ def test_prepare_serving_so_drops_so_when_registry_is_narrow(tmp_path, monkeypat
     assert (Path(record["backup_path"]) / "stamp").read_text(encoding="utf-8") == "x"
 
 
-@pytest.mark.parametrize(
-    "envs",
-    [None, {}, {"AITER_CONFIG_GEMM_A8W8": "tuned.csv"}, {"AITER_CONFIG_FMOE": "fmoe.csv"}],
-    ids=["all-known", "empty-env", "selected-env", "no-matching-env"],
-)
-@pytest.mark.parametrize("build_exists", [False, True], ids=["modules-only", "with-build"])
-def test_drop_serving_so_preserves_modules_outside_the_requested_scope(tmp_path, monkeypatch, envs, build_exists):
-    jit = tmp_path / "jit"
-    jit.mkdir()
-    known = tuple(dict.fromkeys(module for modules in aj.AITER_ENV_TO_SERVING_MODULES.values() for module in modules))
-    for module in (*known, "module_attention"):
-        (jit / f"{module}.so").write_bytes(module.encode())
-    build = jit / "build"
-    if build_exists:
-        build.mkdir()
-        (build / "stamp").write_bytes(b"build cache")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", str(jit))
-
-    result = aj.drop_serving_so_for_envs(envs, backup_dir=tmp_path / "backup")
-
-    expected = known if not envs else ("module_gemm_a8w8",) if "AITER_CONFIG_GEMM_A8W8" in envs else ()
-    record = result["jit_build"]
-    assert result["action"] == "invalidate"
-    assert result["jit_dir"] == str(jit)
-    assert record["status"] == ("ok" if expected or build_exists else "clean")
-    assert record["src"] == str(build)
-    assert record["build_existed"] is build_exists
-    assert record["module_scope"] == list(expected)
-    assert sorted(record["module_names"]) == sorted(f"{module}.so" for module in expected)
-    assert sorted(result["removed"]) == sorted(str(jit / f"{module}.so") for module in expected)
-    assert not build.exists()
-    for module in (*known, "module_attention"):
-        module_path = jit / f"{module}.so"
-        if module in expected:
-            assert not module_path.exists()
-            assert (Path(record["modules_backup_path"]) / module_path.name).read_bytes() == module.encode()
-        else:
-            assert module_path.read_bytes() == module.encode()
-    if build_exists:
-        assert (Path(record["backup_path"]) / "stamp").read_bytes() == b"build cache"
-
-
-@pytest.mark.parametrize("entrypoint", ["prepare_serving_so_for_csvs", "drop_serving_so_for_envs"])
-def test_serving_so_invalidation_failure_preserves_the_cache(tmp_path, monkeypatch, entrypoint):
+def test_serving_so_invalidation_failure_preserves_the_cache(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     jit = tmp_path / "jit"
     build = jit / "build"
@@ -972,7 +836,7 @@ def test_serving_so_invalidation_failure_preserves_the_cache(tmp_path, monkeypat
     monkeypatch.setenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", str(jit))
 
     with pytest.raises(OSError, match="JIT cache invalidation failed"):
-        getattr(aj, entrypoint)({"AITER_CONFIG_GEMM_A8W8": "tuned.csv"}, backup_dir=backup)
+        aj.prepare_serving_so_for_csvs({"AITER_CONFIG_GEMM_A8W8": "tuned.csv"}, backup_dir=backup)
 
     assert so.read_bytes() == b"kernel_old"
     assert unrelated.read_bytes() == b"unrelated"
@@ -1001,8 +865,7 @@ def test_serving_dir_uses_the_runtime_override_verbatim(tmp_path, monkeypatch, s
     )
 
 
-@pytest.mark.parametrize("entrypoint", ["prepare_serving_so_for_csvs", "drop_serving_so_for_envs"])
-def test_runtime_cache_named_build_does_not_invalidate_its_parent(tmp_path, monkeypatch, serving_package, entrypoint):
+def test_runtime_cache_named_build_does_not_invalidate_its_parent(tmp_path, monkeypatch, serving_package):
     monkeypatch.chdir(tmp_path)
     jit = tmp_path / "runtime" / "build"
     build = jit / "build"
@@ -1014,7 +877,7 @@ def test_runtime_cache_named_build_does_not_invalidate_its_parent(tmp_path, monk
     Path("tuned.csv").write_text("kernelName\nkernel_new\n", encoding="utf-8")
     monkeypatch.setenv("AITER_JIT_DIR", str(jit))
 
-    result = getattr(aj, entrypoint)({"AITER_CONFIG_GEMM_A8W8": "tuned.csv"}, backup_dir=tmp_path / "backup")
+    result = aj.prepare_serving_so_for_csvs({"AITER_CONFIG_GEMM_A8W8": "tuned.csv"}, backup_dir=tmp_path / "backup")
 
     assert result["action"] == "invalidate"
     assert result["jit_dir"] == str(jit)
@@ -1025,24 +888,6 @@ def test_runtime_cache_named_build_does_not_invalidate_its_parent(tmp_path, monk
     assert not (jit / name).exists()
     assert (jit.parent / name).read_bytes() == b"parent module"
     assert (Path(result["jit_build"]["modules_backup_path"]) / name).read_bytes() == b"kernel_old"
-
-
-def test_drop_keeps_the_explicit_build_directory_override(tmp_path, monkeypatch):
-    jit = tmp_path / "jit"
-    build = jit / "build"
-    build.mkdir(parents=True)
-    name = "module_gemm_a8w8.so"
-    (jit / name).write_bytes(b"kernel_old")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", str(build))
-
-    result = aj.drop_serving_so_for_envs({"AITER_CONFIG_GEMM_A8W8": "tuned.csv"}, backup_dir=tmp_path / "backup")
-
-    assert result["action"] == "invalidate"
-    assert result["jit_dir"] == str(jit)
-    assert result["jit_build"]["src"] == str(build)
-    assert result["removed"] == [str(jit / name)]
-    assert not build.exists()
-    assert not (jit / name).exists()
 
 
 @pytest.mark.parametrize("leaf", ["jit", "jit/build"])
@@ -1097,23 +942,13 @@ def test_serving_dir_ignores_a_missing_wrapper_override(monkeypatch, serving_pac
     }
 
 
-@pytest.mark.parametrize("entrypoint", ["prepare_serving_so_for_csvs", "drop_serving_so_for_envs"])
-def test_serving_dir_unavailable_without_a_package_or_override(monkeypatch, entrypoint):
+def test_serving_dir_unavailable_without_a_package_or_override(monkeypatch):
     monkeypatch.delenv("INFERENCE_OPTIMIZER_AITER_JIT_DIR", raising=False)
     monkeypatch.delenv("AITER_JIT_DIR", raising=False)
     monkeypatch.delenv("VLLM_VENV_ROOT", raising=False)
     monkeypatch.setattr(importlib.util, "find_spec", lambda _: None)
     monkeypatch.setattr(aj, "AITER_JIT_PROBE_PATHS", ())
-    assert getattr(aj, entrypoint)({}) == {"action": "noop", "reason": "aiter jit dir not found"}
-
-
-def test_is_aiter_jit_registry_mismatch_inside_cuda_graph_blob():
-    blob = (
-        "Exception: Capture cuda graph failed: "
-        "gemm_a8w8_blockscale_bpreshuffle kernel 'k' is not present in the compiled registry."
-    )
-    assert aj.is_aiter_jit_registry_mismatch(blob)
-    assert not aj.is_aiter_jit_registry_mismatch("Capture cuda graph failed: HIP error")
+    assert aj.prepare_serving_so_for_csvs({}) == {"action": "noop", "reason": "aiter jit dir not found"}
 
 
 _BP_VAR = "AITER_CONFIG_GEMM_A8W8_BLOCKSCALE_BPRESHUFFLE"
@@ -1231,15 +1066,6 @@ def test_prepare_without_a_manifest_moves_the_same_modules_aside(prewarmed, tmp_
     assert sorted(result["removed"]) == sorted(str(prewarmed / f"{m}.so") for m in _BP_MODULES)
 
 
-def test_drop_keeps_the_prewarm_s_modules_unless_a_registry_mismatch_names_them(prewarmed, tmp_path):
-    aj.drop_serving_so_for_envs(None, backup_dir=tmp_path / "backup0")
-    assert all((prewarmed / f"{m}.so").is_file() for m in _BP_MODULES)
-
-    result = aj.drop_serving_so_for_envs(None, backup_dir=tmp_path / "backup1", also_modules=(_BP_CK,))
-    assert result["removed"] == [str(prewarmed / f"{_BP_CK}.so")]
-    assert (prewarmed / f"{_BP_CKTILE}.so").is_file()
-
-
 #: A row of aiter's own bpreshuffle table: ``model_configs/a8w8_blockscale_bpreshuffle_tuned_gemm_dsv3.csv``,
 #: sha256 8ec8ffce..., the same file the image ships.
 _DSV3_BPRESHUFFLE_CKTILE_ROW = (
@@ -1282,11 +1108,6 @@ def test_prepare_reads_a_bpreshuffle_cktile_row_from_the_bpreshuffle_cktile_modu
     else:
         assert result["action"] == "invalidate"
         assert result["removed"] == [str(jit / f"{_BP_CKTILE}.so")]
-
-
-def test_a_shared_cktile_name_in_a_registry_mismatch_names_both_blockscale_cktile_modules():
-    observed = f"gemm_a8w8_blockscale_cktile kernel '{_DSV3_CKTILE_KERNEL.decode()}' is not present"
-    assert set(aj.registry_mismatch_modules(observed)) == {"module_gemm_a8w8_blockscale_cktile", _BP_CKTILE}
 
 
 #: aiter's ``jit/utils/build_targets.py`` at e7d2453f, the part the targets are read from.

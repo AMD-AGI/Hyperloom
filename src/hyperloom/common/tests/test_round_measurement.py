@@ -17,7 +17,6 @@ from hyperloom.common.round_measurement import (
     agentx_report_field,
     round_measurement,
 )
-from hyperloom.rounds.benchmark_result import is_valid_measurement
 from inference_suite.contracts import (
     FIXED_METRIC_KEYS,
     AgentxResult,
@@ -327,5 +326,4 @@ def test_the_harness_submission_verdict_reaches_the_measurement_gate(result: dic
     measurement = round_measurement(_mlperf(**result), None)
 
     assert measurement["valid_measurement"] is valid
-    assert is_valid_measurement(measurement) is valid
     assert measurement["submission_invalid_reasons"] == result.get("submission_invalid_reasons", [])

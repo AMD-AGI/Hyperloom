@@ -60,7 +60,7 @@ from hyperloom.contracts.recipe import LaunchConfig, Recipe, RecipeDelta, Recipe
 from hyperloom.launch.server_args import INJECTED_LAUNCH_FLAGS, merge_server_args
 from hyperloom.recipe_kb.identity import recipe_canonical_id
 from hyperloom.measure.compile import LOADABLE_KERNEL_KINDS, BlobError, BlobStore
-from hyperloom.measure.eval_context import CONTEXT_FLAGS
+from hyperloom.common.outside_facts import CONTEXT_LENGTH_FLAGS
 from hyperloom.recipe_kb.models import (
     CONFIG_SECTION,
     RecipeScope,
@@ -83,7 +83,7 @@ MAX_CANDIDATES = 20
 PAGE_SIZE = 50
 #: The flags a replay leaves to the head: the context length a server serves (``--context-length`` on SGLang,
 #: ``--max-model-len`` on vLLM), and what the launch guards add for the run they launch.
-HEAD_FLAGS = tuple(dict.fromkeys((*CONTEXT_FLAGS, *INJECTED_LAUNCH_FLAGS)))
+HEAD_FLAGS = tuple(dict.fromkeys((*CONTEXT_LENGTH_FLAGS, *INJECTED_LAUNCH_FLAGS)))
 #: How many of the best leads get a replay; each whole one downloads the champion's files.
 REPLAY_LEADS = 3
 #: The waits before each new ask of a read that failed transiently; one more ask follows the last wait.

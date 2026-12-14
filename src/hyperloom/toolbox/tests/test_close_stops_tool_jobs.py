@@ -3,7 +3,7 @@
 
 """``Toolbox.close()`` ends the tool jobs it started and the child processes their threads own.
 
-A tool that runs its child in a worker thread (through ``run_with_session_kill``) is not stopped by
+A tool that runs its child in a worker thread (one that listens to the job's cancel scope) is not stopped by
 cancelling the task that awaits the thread: the child outlives the cancelled job, and the interpreter then waits for
 the thread at exit.
 """
@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.rounds.subprocess_kill import RoundWatch, run_with_session_kill
+from hyperloom.rounds.tests.cancellable_child import run_until_cancelled
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.toolbox.tests.helpers import build
 from hyperloom.toolbox.tools import JobStatus, ToolJobs, ToolOutput, ToolRequest
@@ -36,10 +36,8 @@ class _LongAnalysis:
 
     async def run(self, request: ToolRequest, workdir: Path) -> ToolOutput:
         script = f"sleep {LIFETIME_SECONDS} & echo $! > {workdir / GRANDCHILD}; echo $$ > {workdir / CHILD}; wait"
-        done = await asyncio.to_thread(
-            run_with_session_kill, ["sh", "-c", script], watch=RoundWatch(timeout=LIFETIME_SECONDS)
-        )
-        return ToolOutput(result={"returncode": done.returncode}, summary="analysed")
+        returncode = await asyncio.to_thread(run_until_cancelled, ["sh", "-c", script], timeout_sec=LIFETIME_SECONDS)
+        return ToolOutput(result={"returncode": returncode}, summary="analysed")
 
 
 def _running(pid: int) -> bool:

@@ -12,18 +12,15 @@ import pytest
 import yaml
 
 import hyperloom
+from hyperloom.common.benchmark_config import read_benchmark_point
 from hyperloom.frameworks.framework_registry import names, server_args_env_name
 from hyperloom.rounds.grid import grid_runner
 from hyperloom.rounds import profile_setup
 from hyperloom.rounds.workload import workload_envs
 from hyperloom.rounds.grid.grid_base import GridVariant
 from hyperloom.rounds.serving.server_argv import (
-    ConfigUnreadable,
     ServerArgv,
     add_server_arg_unless_pinned,
-    config_launch_env,
-    config_point,
-    config_server_argv,
     seal_server_argv,
     server_trusts_remote_code,
 )
@@ -33,6 +30,13 @@ from hyperloom.rounds.workload.workload_envs import (
     MaterializeOptions,
     WorkloadShape,
 )
+
+
+def _launch_argv(config: Path) -> tuple[str, ...]:
+    """The server argv the materialised point at ``config`` launches with."""
+    point = read_benchmark_point(config)
+    return tuple(str(point.envs.get(server_args_env_name(point.framework)) or "").split())
+
 
 #: The name every composer ends on.
 SEAL = "seal_server_argv"
@@ -257,11 +261,7 @@ def test_what_the_preflight_reads_back_is_what_the_launch_exports(tmp_path):
         options=MaterializeOptions(shape=WorkloadShape()),
     )
 
-    sealed = config_server_argv(config)
-    exported = config_launch_env(config, {})[server_args_env_name("sglang")]
-    assert sealed.text == exported
-    assert sealed.argv == tuple(exported.split())
-    assert "--attention-backend" in sealed.argv
+    assert "--attention-backend" in _launch_argv(config)
 
 
 def test_an_injection_never_overwrites_a_flag_the_caller_pinned():
@@ -403,7 +403,7 @@ def test_a_replacing_grid_variant_keeps_the_expert_parallel_flag(tmp_path, varia
         output_subdir=tmp_path / "v",
     )
 
-    argv = config_server_argv(config).argv
+    argv = _launch_argv(config)
     assert "--block-size" not in argv
     assert argv.count("--enable-expert-parallel") == 1
 
@@ -430,25 +430,5 @@ def test_a_grid_variant_ep_that_does_not_divide_tp_adds_no_flag(tmp_path, caplog
             grid_runner.GridRecipe(base_yaml_path=base), variant, output_subdir=tmp_path / "v"
         )
 
-    assert "--ep-size" not in config_server_argv(config).argv
+    assert "--ep-size" not in _launch_argv(config)
     assert "EP=3 does not divide the launched TP=8" in caplog.text
-
-
-def test_the_config_point_is_the_benchmark_block(tmp_path):
-    cfg = tmp_path / "point.yaml"
-    cfg.write_text(yaml.safe_dump({"benchmark": {"framework": "sglang", "envs": {"TP": 2}}}), encoding="utf-8")
-
-    point = config_point(cfg)
-
-    assert (point.framework, dict(point.envs)) == ("sglang", {"TP": 2})
-
-
-@pytest.mark.parametrize("document", [{"other": {}}, {"benchmark": {"envs": "x"}}, ["benchmark"]])
-def test_a_config_without_a_benchmark_mapping_is_unreadable(tmp_path, document):
-    cfg = tmp_path / "point.yaml"
-    cfg.write_text(yaml.safe_dump(document), encoding="utf-8")
-
-    with pytest.raises(ConfigUnreadable, match=str(cfg)):
-        config_server_argv(cfg)
-    with pytest.raises(ConfigUnreadable):
-        config_launch_env(cfg, {})
