@@ -21,7 +21,7 @@ import logging
 import signal
 from dataclasses import dataclass, replace
 from enum import Enum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from hyperloom_multibranch.contracts.toolbox import QueueState
 from hyperloom_multibranch.scheduling.branches import BranchControl
@@ -129,20 +129,29 @@ class StopSignals:
     def __init__(self) -> None:
         self._first: asyncio.Future[int] | None = None
         self._second: asyncio.Future[int] | None = None
+        self._taken_from: dict[signal.Signals, Any] = {}
 
     def install(self) -> None:
-        """Register the handlers on the running loop."""
+        """Register the handlers on the running loop, remembering the ones they take the signals from."""
 
         loop = asyncio.get_running_loop()
         self._first = loop.create_future()
         self._second = loop.create_future()
         for sig in STOP_SIGNALS:
+            self._taken_from[sig] = signal.getsignal(sig)
             loop.add_signal_handler(sig, self._on_signal, sig)
 
     def uninstall(self) -> None:
+        """Hand each signal back to the handler it was taken from. The loop alone leaves SIGTERM and SIGHUP at the
+        default, which kills: a process that armed a handler before the session, as the one that restores the cards
+        a run set does, would lose it for whatever it still does once the session closed."""
+
         loop = asyncio.get_running_loop()
         for sig in STOP_SIGNALS:
             loop.remove_signal_handler(sig)
+            taken_from = self._taken_from.pop(sig, None)
+            if taken_from is not None:  # None is a handler Python did not install, which it cannot put back
+                signal.signal(sig, taken_from)
 
     @property
     def received(self) -> int | None:

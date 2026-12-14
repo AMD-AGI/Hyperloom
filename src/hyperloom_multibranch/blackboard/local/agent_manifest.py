@@ -14,6 +14,10 @@ command). Three shapes it does not read are replaced here as well: a name one of
 ``max_tokens`` and ``tokenizer`` stay; the value of such a name assigned (``NAME=value``) or passed as a flag
 (``--name value``) in a command; and the user and password of a URL. The ``source`` URL loses its user and password
 altogether.
+
+The names are a guess, which suits an agent's own keys and commands. The ``config``'s own :data:`SEEDED_ENV_FIELD` is
+not the agent's: the session seeds it with the env it serves, so an entry is masked only when
+:func:`~hyperloom_common.credential_names.is_declared_credential` says so, and a knob named like a credential keeps its value.
 """
 
 from __future__ import annotations
@@ -23,12 +27,16 @@ from collections.abc import Mapping
 from urllib.parse import urlsplit, urlunsplit
 
 from hyperloom.common.env_safety import redact_secret_env_values, redact_secret_values
+from hyperloom_common.credential_names import is_declared_credential
 
 CREDENTIAL_WORDS = frozenset({"key", "apikey", "token", "secret", "password", "passwd", "credential"})
 #: The mask :mod:`~hyperloom.common.env_safety` writes, so a value it masked and one masked here read alike.
 REDACTED = "[REDACTED]"
 COMMAND_FIELDS = ("install", "launch", "resume")
 SOURCE_FIELD = "source"
+CONFIG_FIELD = "config"
+#: The :data:`CONFIG_FIELD` entry a component agent's server env is seeded in (its launch's ``server_env``).
+SEEDED_ENV_FIELD = "server_env"
 _WORDS = re.compile(r"[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])")
 _VALUE = r"(?P<value>\"[^\"]*\"|'[^']*'|\S+)"
 _ASSIGNED = re.compile(r"(?P<name>-{0,2}[A-Za-z_][\w.-]*)=" + _VALUE)
@@ -91,6 +99,16 @@ def sanitized_manifest(document: Mapping[str, object]) -> dict[str, object]:
     """``document`` with every credential dropped, as the blackboard keeps an agent's manifest."""
 
     kept = _redacted_mapping(document)
+    config = document.get(CONFIG_FIELD)
+    seeded = config.get(SEEDED_ENV_FIELD) if isinstance(config, Mapping) else None
+    if isinstance(seeded, Mapping):
+        kept[CONFIG_FIELD] = {
+            **_redacted_mapping(config),
+            SEEDED_ENV_FIELD: {
+                str(name): REDACTED if is_declared_credential(str(name), str(item)) else _redacted(item)
+                for name, item in seeded.items()
+            },
+        }
     for name in COMMAND_FIELDS:
         value = document.get(name)
         if isinstance(value, str):

@@ -40,6 +40,7 @@ CLIENT_DIR = "client"
 EVAL_DIR = "eval"
 PROFILE_DIR = "profile"
 TORCH_TRACE_DIR = "torch_trace"
+ROCPROF_TRACE_DIR = "rocprof_trace"
 CAPTURE_TRACES_DIR = "capture_traces"
 GRAPH_CAPTURE_DIR = "graph_capture_profile"
 #: Where ATOM (``capture_traces``) and SGLang (``graph_capture_profile``) write the CUDA-graph capture traces of boot:
@@ -245,6 +246,10 @@ class RunLayout:
     @property
     def profile_torch_trace(self) -> Path:
         return self.profile_dir / TORCH_TRACE_DIR
+
+    @property
+    def profile_rocprof_trace(self) -> Path:
+        return self.profile_dir / ROCPROF_TRACE_DIR
 
     def profile_trace_dirs(self) -> tuple[Path, ...]:
         return tuple(self.profile_dir / name for name in PROFILE_TRACE_DIRS)

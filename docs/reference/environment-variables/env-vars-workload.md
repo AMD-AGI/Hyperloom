@@ -42,11 +42,13 @@ label of the card the session reads when the card names its model; otherwise
 - **GPU power settings:** `--gpu-power-cap-w`, `--gpu-perf-level`,
   `--gpu-sclk-max-mhz`. By default asserted: set them with `amd-smi set` before
   launch; the session refuses to start or resume if a card it uses differs, and
-  records what the cards report either way. `--apply-gpu-power-settings` lets
-  the session set the cap and perf level itself (never the clock limit) on
-  the cards of its integer visible-device mask for the whole session, and
-  restore the originals when it ends; it needs root (records under
-  `/var/tmp/hyperloom/gpu_power_settings/`).
+  records what the cards report either way. `--apply-gpu-power-settings` is the
+  command's, not the session's: `run`, `run --resume`, `final-only` and
+  `conc-sweep` each take it again to set the declared cap and perf level (never
+  the clock limit) on the cards of that command's integer visible-device mask,
+  and put the originals back when the command ends; it needs root (records under
+  `/var/tmp/hyperloom/gpu_power_settings/`). See
+  [Letting the command set the cards](../../how-to/run-multibranch.md#letting-the-command-set-the-cards).
 - **Node power management (MI350 series):** `--node-power-management`
   (`enabled` / `disabled`), `--node-power-limit-w`. Always asserted against
   `amd-smi node -p`, never set by the session: NPM is set on the BMC. The

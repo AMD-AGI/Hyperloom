@@ -5,8 +5,8 @@
 #
 # One Experience per specialist test the rule gate judged, or that failed by the candidate's own fault. The blackboard
 # export derives the decision, the values, the consequence interval and the identity; this mapping projects them. A
-# config change is fingerprinted exactly as hyperloom-sbd-v6 does, so the same change measured by either flow lands
-# in the same Repeat Group.
+# config change is fingerprinted exactly as the retired hyperloom-sbd-v6 mapping did, so a change the single-lineage
+# flow already measured lands in the same Repeat Group.
 format: hyperloom-kb.collect.v2
 description: multi-branch notebook test records
 declaration: inference-recipe-v1

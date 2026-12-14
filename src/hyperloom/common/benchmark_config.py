@@ -71,6 +71,7 @@ class BenchmarkPoint:
     agentx_launch: AgentxLaunch
     torch_profiler: bool
     server_ready_timeout_s: float | None
+    rocprofv3_profiler: bool = False
 
     @classmethod
     def from_document(cls, document: object, *, source: str = "the point") -> BenchmarkPoint:
@@ -82,7 +83,9 @@ class BenchmarkPoint:
         """Read a ``benchmark`` block already taken out of its point YAML."""
         agentx = block.get(_AGENTX)
         launch = _mapping(agentx.get("launch_overrides") if isinstance(agentx, Mapping) else None, source)
-        torch_profiler = _mapping(_mapping(block.get("profiler"), source).get("torch_profiler"), source)
+        profiler = _mapping(block.get("profiler"), source)
+        torch_profiler = _mapping(profiler.get("torch_profiler"), source)
+        rocprofv3_profiler = _mapping(profiler.get("rocprofv3"), source)
         ready = _mapping(block.get("server_lifecycle"), source).get("server_ready_timeout_s")
         return cls(
             framework=_text(block, "framework"),
@@ -109,6 +112,7 @@ class BenchmarkPoint:
             ),
             torch_profiler=torch_profiler.get("enabled") is True,
             server_ready_timeout_s=_number(ready),
+            rocprofv3_profiler=rocprofv3_profiler.get("enabled") is True,
         )
 
     @property

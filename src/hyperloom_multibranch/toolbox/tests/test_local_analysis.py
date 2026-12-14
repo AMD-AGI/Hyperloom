@@ -172,6 +172,36 @@ async def test_the_default_options_serve_every_analysis_tool(tmp_path: Path) -> 
         await toolbox.close()
 
 
+@pytest.mark.parametrize("source_changes", [True, False], ids=["source-changes-kept", "launch-config-only"])
+async def test_a_session_held_to_launch_configuration_is_served_no_knob_tune(
+    tmp_path: Path, source_changes: bool
+) -> None:
+    """``run --no-source-changes``: what ``knob_tune`` returns, a patch, could not be kept, and it would hold a card
+    while it runs, so ``start_analysis`` does not offer it; a session that keeps source changes is served it."""
+    blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
+    session = tmp_path / "session"
+    toolbox = build_local_toolbox(
+        LocalSession(session, "run-1", range(2)),
+        blackboard,
+        AcceptanceSetup(
+            FakeRepo(), PointPlanner(_point(tmp_path)), IMAGE, WorkloadKind.AGENTX, source_changes=source_changes
+        ),
+        spec_context(tmp_path, blob_root=str(session / "hosted" / "blobs")),
+        options=LocalOptions(tools=[_Analysis("trace"), _Analysis("knob_tune")]),
+    )
+    try:
+        assert toolbox._tools is not None
+        served = {"trace", "knob_tune"} if source_changes else {"trace"}
+        assert set(toolbox._tools.tool_names) == served
+        assert set(toolbox.analysis_tools) == served
+        if not source_changes:
+            with pytest.raises(RequestRejected) as refused:
+                await toolbox.submit_analysis("b1", "knob_tune", {})
+            assert refused.value.code == "tool_unavailable_on_backend"
+    finally:
+        await toolbox.close()
+
+
 async def test_the_fake_toolbox_still_accepts_a_profile_test() -> None:
     fake = FakeToolbox()
     try:

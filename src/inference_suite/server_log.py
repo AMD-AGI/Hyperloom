@@ -68,7 +68,7 @@ _MARKER_CONTEXT_LINES: int = 2
 
 
 #: Lines that mean the server finished startup and accepts traffic: the uvicorn frontend (vLLM, sglang), vLLM's Rust
-#: frontend, sglang's own banner and llama-server's.
+#: frontend, sglang's own banner, llama-server's and loom-serve's.
 READY_MARKERS: tuple[str, ...] = (
     "Application startup complete",
     "Uvicorn running on",
@@ -78,6 +78,9 @@ READY_MARKERS: tuple[str, ...] = (
     # llama-server words it by release: "main: server is listening on http://..." and, from 1.0,
     # "srv  server_on_li: listening on http://...".
     "listening on http://",
+    # loom-serve's JSONL event once it listens, {"event":"ready","address":"127.0.0.1:8080","models":1}; its /health
+    # answers 200 only once a model is prepared.
+    '{"event":"ready"',
 )
 
 #: SGLang's per-rank lines around a model's weight load. Every rank logs both, under its own prefix (``[<time> TP3]``),

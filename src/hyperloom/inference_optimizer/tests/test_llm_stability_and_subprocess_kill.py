@@ -6,20 +6,13 @@
 from __future__ import annotations
 
 import io
-import os
-import signal
 import subprocess
 import sys
 import threading
-import time
 
 import pytest
 
 from hyperloom_common.llm.llm_stability_env import apply_llm_stability_env
-from hyperloom.orchestrator.actions.executors._kernel_agent_tool import _run_subprocess, _tool_label
-from hyperloom.rounds.task_progress import progress_scope
-
-from .conftest import chatty_child
 
 
 def test_apply_llm_stability_env_sets_defaults():
@@ -38,67 +31,6 @@ def test_apply_llm_stability_env_respects_operator_override():
     # Must not clobber an operator-set value.
     assert env["API_TIMEOUT_MS"] == "60000"
     assert env["DISABLE_AUTOUPDATER"] == "1"
-
-
-async def test_run_subprocess_returns_output_normally():
-    rc, stdout, stderr = await _run_subprocess(
-        [sys.executable, "-c", "print('hello-stdout')"],
-        timeout_sec=30,
-    )
-    assert rc == 0
-    assert "hello-stdout" in stdout
-
-
-_ECHO_UNBUFFERED = [sys.executable, "-c", "import os; print(os.environ['PYTHONUNBUFFERED'])"]
-
-
-async def test_run_subprocess_unbuffers_its_child(monkeypatch):
-    """A block-buffered child would look dead between flushes."""
-    monkeypatch.delenv("PYTHONUNBUFFERED", raising=False)
-    rc, stdout, _stderr = await _run_subprocess(_ECHO_UNBUFFERED, timeout_sec=30)
-    assert rc == 0
-    assert stdout.strip() == "1"
-
-
-async def test_run_subprocess_leaves_an_operator_chosen_buffering_alone(monkeypatch):
-    """Defaulting is help; overriding an explicit setting is a surprise."""
-    monkeypatch.setenv("PYTHONUNBUFFERED", "0")
-    rc, stdout, _stderr = await _run_subprocess(_ECHO_UNBUFFERED, timeout_sec=30)
-    assert rc == 0
-    assert stdout.strip() == "0"
-
-
-async def test_run_subprocess_reports_activity_for_its_child_output(monkeypatch):
-    """The heartbeat above it reports only when this tally moves."""
-    from hyperloom.rounds import subprocess_kill
-
-    counted: list[int] = []
-    real = subprocess_kill.run_with_session_kill
-
-    def _spy(cmd, **kwargs):
-        calls = 0
-        reported = kwargs.pop("on_output")
-
-        def _count() -> None:
-            nonlocal calls
-            calls += 1
-            reported()
-
-        try:
-            return real(cmd, on_output=_count, **kwargs)
-        finally:
-            counted.append(calls)
-
-    monkeypatch.setattr(subprocess_kill, "run_with_session_kill", _spy)
-    rc, stdout, _stderr = await _run_subprocess(
-        [sys.executable, "-c", "print('a')\nprint('b')"],
-        timeout_sec=30,
-    )
-
-    assert rc == 0
-    assert stdout.splitlines() == ["a", "b"]
-    assert len(counted) == 1
-    assert counted[0] > 0
 
 
 @pytest.mark.parametrize("stream_name", ["stdout", "stderr"])
@@ -149,81 +81,3 @@ def test_stream_capture_tees_partial_output_before_child_exit(monkeypatch, strea
                 proc.kill()
                 proc.wait(timeout=5)
             capture.finish()
-
-
-async def test_a_kernel_tool_keeps_reporting_while_its_child_works(monkeypatch, progress_cadence):
-    """A trace analysis blocks for the better part of an hour behind one ``await``."""
-    from hyperloom.rounds import subprocess_kill
-
-    def _done(cmd, **_kwargs) -> subprocess.CompletedProcess:
-        return subprocess.CompletedProcess(cmd, 0, "", "")
-
-    monkeypatch.setattr(
-        subprocess_kill,
-        "run_with_session_kill",
-        chatty_child(progress_cadence, _done, blocks_for_s=600.0, line_every_s=30.0),
-    )
-
-    with progress_scope(progress_cadence.sink()):
-        rc, _stdout, _stderr = await _run_subprocess([sys.executable, "-c", "pass"], timeout_sec=30)
-
-    assert rc == 0
-    running = [note for note in progress_cadence.notes if note["status"] == "running"]
-    assert len(running) >= 3
-    assert all(note["output_lines"] > 0 for note in running)
-    assert progress_cadence.widest_silence() <= 150.0
-
-
-def test_a_tool_is_named_after_the_module_it_runs():
-    """``kernel_tool:geak_runner`` is what an operator has to recognize."""
-    cmd = [sys.executable, "-m", "hyperloom.orchestrator.kernel.geak_runner", "--x"]
-    assert _tool_label(cmd) == "geak_runner"
-    assert _tool_label(["ls", "-l"]) == "ls"
-    assert _tool_label([]) == "subprocess"
-
-
-@pytest.mark.skipif(os.name != "posix", reason="process-group kill is POSIX-only")
-async def test_run_subprocess_kills_grandchild_on_timeout(tmp_path):
-    """A timed-out child that spawned a long-lived grandchild must have the grandchild reaped too (process-group kill), not orphaned."""
-    pidfile = tmp_path / "grandchild.pid"
-    # Parent spawns a grandchild `sleep 300`, records its pid, then blocks.
-    script = (
-        "import subprocess, sys, time\n"
-        "gc = subprocess.Popen(['sleep', '300'])\n"
-        "open(sys.argv[1], 'w').write(str(gc.pid))\n"
-        "time.sleep(300)\n"
-    )
-
-    with pytest.raises(Exception) as excinfo:
-        await _run_subprocess(
-            [sys.executable, "-c", script, str(pidfile)],
-            timeout_sec=2,
-        )
-    # A hard timeout surfaces as TimeoutExpired.
-    assert isinstance(excinfo.value, subprocess.TimeoutExpired)
-
-    assert pidfile.exists(), "grandchild never recorded its pid"
-    gc_pid = int(pidfile.read_text().strip())
-
-    # Poll briefly for the grandchild to be reaped by the process-group kill.
-    deadline = time.monotonic() + 10.0
-    alive = True
-    while time.monotonic() < deadline:
-        try:
-            os.kill(gc_pid, 0)
-        except ProcessLookupError:
-            alive = False
-            break
-        except PermissionError:
-            alive = False
-            break
-        time.sleep(0.1)
-
-    if alive:
-        # Best-effort cleanup so a regression doesn't leak a 300s sleep.
-        try:
-            os.kill(gc_pid, signal.SIGKILL)
-        except OSError:
-            # Process may already have disappeared; nothing to clean up.
-            pass
-        pytest.fail(f"grandchild pid={gc_pid} survived the timeout reap (orphaned)")

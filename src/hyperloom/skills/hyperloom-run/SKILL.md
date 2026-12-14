@@ -245,6 +245,7 @@ or `FRAMEWORK`.
 | LLM spend | `--max-llm-usd` | Dollars; default none. |
 | Branches | `--max-branches` | Default 1 under `hyperloom run`. |
 | Baseline launch script | `--reference-script` | A shell launch script, or a base launch record another session froze. |
+| A result of launch configuration only | `--no-source-changes` | Only when the user asks for a result that holds nothing but server arguments and environment variables: "no patches", or one that goes where no patch and no kernel file can follow. Every test whose recipe holds a patch or a kernel artifact is refused. Not taken with `--autonomous-agent`, `--dev-leases` or `--workload scriptable`. |
 | A direction for the work | `--specialist-prompt` | Write the user's text verbatim to a file and pass its path; repeatable, one branch each, so give `--max-branches` at least as many. |
 | Concurrency sweep | `--no-enable-conc-sweep`, `--conc-sweep-concs` | The sweep after CLOSE is on by default. Its points default to the concurrencies of the InferenceX recipe; a `--reference-script` base has none, so without `--conc-sweep-concs` that sweep is skipped. |
 | Kernel work in a dev sandbox | `--dev-leases` | Cards lent to the specialists at once for kernel work (KernelForge among their tools); taken from the cards tests run on. Default 0. |
@@ -495,8 +496,10 @@ above it:
 
   `--extend-hours 2` moves the deadline two hours later, on top of the time the session
   was down; leave it out for a session started with `--max-hours 0`, which has no
-  deadline to move and refuses it. It takes no other option but `--extend-hours`, `-v`, `--launch-info-file` and
-  `--degraded-kb`; anything else is a usage error. Without `--extend-hours` it has only
+  deadline to move and refuses it. It takes no other option but `--extend-hours`, `-v`, `--launch-info-file`,
+  `--degraded-kb` and `--apply-gpu-power-settings`; anything else is a usage error. Give
+  `--apply-gpu-power-settings` again when the session ran with it: the command that set the cards put them back as
+  it ended. Without `--extend-hours` it has only
   the time that was left when the session stopped, and a session past its deadline ends
   at once as `time_exhausted`. GPU hours and LLM dollars already spent are not given
   back.

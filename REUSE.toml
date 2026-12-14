@@ -89,3 +89,10 @@ SPDX-FileCopyrightText = [
     "Authors of the npm packages listed in static/modern/THIRD_PARTY_LICENSES.txt",
 ]
 SPDX-License-Identifier = "MIT AND ISC AND BSD-3-Clause"
+
+# The --help=all text of loom-serve 0.3.0 (hrx-system e2c41a72), which the native server flag check is tested against.
+[[annotations]]
+path = "src/inference_suite/tests/fixtures/loom/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Advanced Micro Devices, Inc."
+SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception"

@@ -642,76 +642,9 @@ def _last_index(items: Sequence[_T], matches: Callable[[_T], bool]) -> int | Non
     return next((index for index in reversed(range(len(items))) if matches(items[index])), None)
 
 
-@dataclass(frozen=True)
-class PinBreak:
-    """A pin a change breaks: ``by`` is the group the change sets it with, ``None`` when it removes it. ``unset`` says
-    the pin holds the flag ``pin`` names unset, which only a group that sets it breaks."""
-
-    pin: tuple[str, ...]
-    by: tuple[str, ...] | None
-    unset: bool = False
-
-    def __str__(self) -> str:
-        change = f"removes {self.pin[0]}" if self.by is None else f"sets {shlex.join(self.by)}"
-        return f"{shlex.join(self.pin)} is pinned{' unset' if self.unset else ''}; the change {change}"
-
-
-def pin_touch(
-    pinned: Sequence[str],
-    unset: Sequence[str],
-    added: Sequence[str],
-    removed: Sequence[str],
-    aliases: Collection[Collection[str]],
-) -> PinBreak | None:
-    """The first pin that a change breaks: a group of ``pinned`` it sets to another value, negates or removes, else a
-    flag of ``unset`` (long flags pinned unset) it sets.
-
-    ``added`` is argv the change adds and ``removed`` its removal specs; each collection in ``aliases`` holds the
-    spellings of one option. :func:`decide_pin` reads the added groups, so a change that restates a pin keeps it even
-    when it also removes the flag. With no added group deciding it, the change breaks the pin when it removes the
-    flag, unscoped or scoped to the pinned values. :func:`unset_pin_setter` reads the added groups for an unset pin,
-    which a removal keeps.
-
-    Raises:
-        ValueError: When ``pinned`` or ``added`` starts with a value.
-    """
-    added_groups = flag_groups(normalize_argv(added))
-    removals = [
-        (canonical_flag_name(flag), None if value is None else normalize_argv((value,)))
-        for flag, value in parse_removal_specs(list(removed))
-    ]
-    for pin in flag_groups(normalize_argv(pinned)):
-        broken = _pin_break(pin, decide_pin(pin, added_groups, aliases), added_groups, removals)
-        if broken is not None:
-            return broken
-    for flag in unset:
-        index = unset_pin_setter(flag, added_groups, aliases)
-        if index is not None:
-            return PinBreak((flag,), (added_groups[index][0], *added_groups[index][1]), unset=True)
-    return None
-
-
-def _pin_break(
-    pin: FlagGroup,
-    decision: PinDecision,
-    added: Sequence[FlagGroup],
-    removals: Sequence[tuple[str, tuple[str, ...] | None]],
-) -> PinBreak | None:
-    """How a change breaks ``pin``, given the ``decision`` its ``added`` groups make; ``None`` when it keeps or
-    leaves it. ``removals`` are its removal specs, each a canonical name and the values it is scoped to."""
-    flag, values = pin
-    if decision.keeps:
-        return None
-    if decision.index is not None:
-        return PinBreak((flag, *values), (added[decision.index][0], *added[decision.index][1]))
-    removes = any(name in decision.removed_under and scope in (None, values) for name, scope in removals)
-    return PinBreak((flag, *values), None) if removes else None
-
-
 __all__ = [
     "DP_ATTENTION_SWITCH",
     "OptionOccurrence",
-    "PinBreak",
     "PinDecision",
     "SGLANG_ATTENTION_DP_FLAGS",
     "SPECULATIVE_CONFIG_FLAG",
@@ -731,7 +664,6 @@ __all__ = [
     "normalize_argv",
     "option_occurrences",
     "parse_removal_specs",
-    "pin_touch",
     "removal_option_names",
     "remove_server_args",
     "reserialize_json_blobs",

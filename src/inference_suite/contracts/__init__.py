@@ -29,6 +29,7 @@ from inference_suite.contracts.base_launch import (
     UpstreamSource,
     VersionBasis,
     Workload,
+    frozen_env,
     held_env,
 )
 from inference_suite.contracts.config import (
@@ -194,6 +195,7 @@ __all__ = [
     "WorkloadKind",
     "answered_with_status",
     "format_ready_stamp",
+    "frozen_env",
     "held_env",
     "parse_ready_stamp",
 ]

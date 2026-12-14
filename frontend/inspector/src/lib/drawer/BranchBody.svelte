@@ -54,15 +54,18 @@
     >
   {/if}
 </p>
-<p><b class={toneClass(branchTone(branch))}>{branchLine(branch, rel.tests)}</b></p>
+<p><b class={toneClass(branchTone(branch))}>{branchLine(branch, rel.tests, store.view!.clock.now)}</b></p>
 <p class="muted">
   {branch.origin} branch, opened {fmtTime(branch.opened_at)}{#if branch.stopped_at != null}, stopped {fmtTime(
       branch.stopped_at,
     )}{/if}; head <span class="mono">{shortId(branch.head_commit)}</span>
 </p>
 {#if branch.crashed_out}<p class="h-crashed">Its specialist gave up after crashing again and again.</p>{/if}
-{#if branch.silent}
-  <p class="h-stalled">Its specialist's log has been silent longer than the runtime lets a session stay quiet.</p>
+{#if branch.last_output_at != null}
+  <p class="muted">
+    The log quiet time is how long its specialist has written neither its process log nor its dsh session log; a
+    specialist waiting for a test or on a long tool call writes nothing meanwhile.
+  </p>
 {/if}
 {#if branch.probations}<p>Held through {branch.probations} stall(s) on probation.</p>{/if}
 <Section title="Record" open={false} testid="dr-record"><JsonTree value={branch} /></Section>

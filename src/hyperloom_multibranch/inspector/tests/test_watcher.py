@@ -18,7 +18,9 @@ from hyperloom.common.owner_scope import local_owner_scope
 from hyperloom_common.amd_smi import AmdSmiError
 from hyperloom_multibranch.inspector import artifacts, host
 from hyperloom_multibranch.inspector import server as server_mod
+from hyperloom_multibranch.inspector import watcher as watcher_mod
 from hyperloom_multibranch.inspector.server import InspectorServer, ServeOptions
+from hyperloom_multibranch.inspector.session import RunSession
 from hyperloom_multibranch.inspector.tests.conftest import FAKE_KEY, copy_of
 from hyperloom_multibranch.inspector.watcher import (
     BOARD_PENDING,
@@ -73,6 +75,43 @@ def test_a_replay_shows_nothing_later_than_its_clock_and_the_report_once_the_ses
         assert snap["claims"] is None and {"level": "info", "text": NO_CLAIMS_IN_REPLAY} in snap["badges"]
         counts.append(len(snap["tests"]))
     assert counts[0] < counts[SAMPLES] == len(_live(ran_session).snapshot()["tests"])
+
+
+def test_a_replay_of_a_session_without_a_report_ends_at_its_last_blackboard_entry(ran_session, tmp_path):
+    session = copy_of(ran_session, tmp_path)
+    layout = SessionLayout(session)
+    layout.report.unlink()
+    last_measured = max(t["measured_at"] for t in _live(session).snapshot()["tests"] if t["measured_at"] is not None)
+    for log in (layout.decisions, layout.judge):
+        rows = [row for row in log.read_text(encoding="utf-8").splitlines() if json.loads(row)["at"] < last_measured]
+        log.write_text("".join(f"{row}\n" for row in rows), encoding="utf-8")
+    live = _live(session).snapshot()
+
+    replay = _replay_at(session, float("inf")).snapshot()
+
+    assert replay["tests"] == live["tests"]
+    assert replay["summary"]["gpu_hours"] == live["summary"]["gpu_hours"]
+    assert replay["clock"]["now"] == replay["clock"]["end"] >= last_measured
+
+
+def test_a_report_is_hidden_live_and_in_replay_while_a_resumed_leg_records_after_its_close(ran_session, tmp_path):
+    session = copy_of(ran_session, tmp_path)
+    layout = SessionLayout(session)
+    report = json.loads(layout.report.read_text(encoding="utf-8"))
+    resumed = report["closed_at"] + 60
+    last = json.loads(layout.decisions.read_text(encoding="utf-8").splitlines()[-1])
+    with layout.decisions.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps({**last, "kind": "phase", "reason": "resume", "at": resumed}) + "\n")
+    live = _live(session)
+
+    assert live.snapshot()["run"]["report"] is None
+    assert _replay_at(session, resumed - 1).snapshot()["run"]["report"] == report
+    assert _replay_at(session, resumed).snapshot()["run"]["report"] is None
+
+    closed_again = {**report, "closed_at": resumed + 60}
+    layout.report.write_text(json.dumps(closed_again), encoding="utf-8")
+    live.poll()
+    assert live.snapshot()["run"]["report"] == closed_again
 
 
 def test_a_replay_seek_back_shows_no_blackboard_until_the_watcher_has_read_it_at_the_clock(ran_session):
@@ -173,6 +212,43 @@ def test_snapshot_says_where_the_artifact_list_is_cut(ran_session, monkeypatch):
     assert (snap["artifact_count"], snap["artifacts_cut_at"]) == (2, 2)
 
 
+def test_a_file_written_inside_the_index_window_is_listed_by_the_first_poll_after_it(
+    ran_session, tmp_path, monkeypatch
+):
+    session = copy_of(ran_session, tmp_path)
+    watcher = _live(session)
+    decisions = SessionLayout(session).decisions
+    last = decisions.read_text(encoding="utf-8").splitlines()[-1]
+    with decisions.open("a", encoding="utf-8") as handle:
+        handle.write(last + "\n")
+    (session / "late.json").write_text("{}", encoding="utf-8")
+    watcher.poll()
+    assert "late.json" not in [a["path"] for a in watcher.artifacts_at()]
+
+    monkeypatch.setattr(watcher_mod, "_INDEX_EVERY_SEC", 0.0)
+    watcher.poll()
+
+    assert "late.json" in [a["path"] for a in watcher.artifacts_at()]
+
+
+def test_a_file_written_just_after_a_rebuild_on_a_change_is_listed_by_the_next_rebuild(
+    ran_session, tmp_path, monkeypatch
+):
+    session = copy_of(ran_session, tmp_path)
+    watcher = _live(session)
+    monkeypatch.setattr(watcher_mod, "_INDEX_EVERY_SEC", 0.0)
+    decisions = SessionLayout(session).decisions
+    last = decisions.read_text(encoding="utf-8").splitlines()[-1]
+    with decisions.open("a", encoding="utf-8") as handle:
+        handle.write(last + "\n")
+    watcher.poll()
+    (session / "late.md").write_text("# report\n", encoding="utf-8")
+
+    watcher.poll()
+
+    assert "late.md" in [a["path"] for a in watcher.artifacts_at()]
+
+
 def test_a_poll_that_fails_is_logged_once_and_shown_until_one_succeeds(ran_session, caplog, monkeypatch):
     watcher = _live(ran_session)
 
@@ -190,6 +266,25 @@ def test_a_poll_that_fails_is_logged_once_and_shown_until_one_succeeds(ran_sessi
     monkeypatch.undo()
     watcher._tick()
     assert watcher.snapshot(include_streams=False)["run"]["watcher_error"] is None
+
+
+def test_a_first_poll_that_fails_is_a_badge_of_a_server_that_starts(ran_session, monkeypatch):
+    def unreadable(self):
+        raise PermissionError(13, "Permission denied", "MB-decisions.jsonl")
+
+    served: list[dict] = []
+    monkeypatch.setattr(RunSession, "new_decisions", unreadable)
+    monkeypatch.setattr(
+        InspectorServer,
+        "serve_forever",
+        lambda self, poll_interval=0.5: served.append(self.watcher.snapshot(include_streams=False)),
+    )
+
+    server_mod.serve(ran_session, ServeOptions(port=0))
+
+    [snap] = served
+    error = snap["run"]["watcher_error"]
+    assert "PermissionError" in error and {"level": "error", "text": error} in snap["badges"]
 
 
 def test_clock_range_speed_and_pause():

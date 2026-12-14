@@ -567,6 +567,11 @@ def test_a_store_configured_without_what_the_service_needs_is_refused_naming_it(
         native_builds(_configured(tmp_path, **{missing: ""}), LocalBlobStore(tmp_path), IMAGE)
 
 
+def test_cmake_arguments_that_are_not_shell_words_are_refused_naming_the_variable(tmp_path: Path) -> None:
+    with pytest.raises(BuildStoreConfigError, match="HYPERLOOM_BUILD_CMAKE_ARGS"):
+        native_builds(_configured(tmp_path, HYPERLOOM_BUILD_CMAKE_ARGS="'-DX=1"), LocalBlobStore(tmp_path), IMAGE)
+
+
 def test_a_trust_file_that_lists_no_key_is_refused(tmp_path: Path) -> None:
     (tmp_path / "trust.json").write_text('{"min_epoch": 1, "keys": []}')
 

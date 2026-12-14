@@ -59,7 +59,11 @@ beats the scope's champion. `close.kb_write_back` in
 with its reason, `failed`, or `disabled` under `--degraded-kb`. A recipe is
 skipped when it names anything as unexpressed (`incomplete_recipe`), when it is
 not the recipe the blackboard recorded for the chosen commit
-(`recipe_digest_mismatch`), and for an AgentX session graded on
+(`recipe_digest_mismatch`), when the record would not carry one of its launch
+envs as the recipe has it (`env_not_publishable: NAME, ...`: a name outside
+the reviewed runtime and framework prefixes, a GPU mask, a host path, or a
+credential, which is `HF_TOKEN`, one of Hyperloom's own or a value that is
+recognisably a token, never a guess at the name), and for an AgentX session graded on
 `total_token_throughput` (`objective_not_partitioned`), since the KB partitions by
 workload, not objective. A session that sends a `DATASET_PATH` file is neither
 warm-started nor written back: `ISL` and `OSL` do not describe its requests.

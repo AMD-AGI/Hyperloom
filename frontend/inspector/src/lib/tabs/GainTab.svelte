@@ -15,7 +15,7 @@
 
   let width = $state(0);
   const gain = $derived(store.view!.gain);
-  const rows = $derived(gain ? gainRows(gain, ui.filter) : []);
+  const rows = $derived(gain ? gainRows(store.view!, ui.filter) : []);
   const [lo, hi] = $derived(gainRange(rows));
   const W = $derived(Math.max(300, width));
   const slot = $derived((W - LEFT - RIGHT) / Math.max(rows.length, 1));

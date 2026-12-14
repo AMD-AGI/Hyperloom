@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,7 +27,7 @@ from hyperloom_multibranch.contracts.blackboard import Role, Writer
 from hyperloom_multibranch.contracts.blackboard.interfaces import NotRecorded
 from hyperloom_multibranch.contracts.blackboard.records import BaselineRecord
 from hyperloom_multibranch.scheduling.budget import MB_SECONDS_PER_HOUR, SessionBudget, explore_gpu_seconds
-from hyperloom_multibranch.scheduling.close import ended_before_final
+from hyperloom_multibranch.scheduling.close import SessionBusy, ended_before_final
 from hyperloom_multibranch.scheduling.decisions import downtime_until
 from hyperloom_multibranch.scheduling.explore import spent_gpu_seconds
 from hyperloom_multibranch.scheduling.layout import SessionLayout
@@ -77,9 +78,27 @@ def persisted_run(root: Path) -> PersistedRun:
     return PersistedRun(layout, manifest.settings, ended_before_final(layout))
 
 
-def manifest_of_run(layout: SessionLayout) -> SessionManifest:
-    """The manifest of the session in ``layout``; raises ValueError where no multi-branch session ran there."""
+def held_lock(lock: Path) -> str:
+    """What a run over a session says of its lock file ``lock`` when another run holds it."""
 
+    return f"{lock} is held, by the pid it names; delete it if that run is gone"
+
+
+def refuse_held(layout: SessionLayout) -> None:
+    """Raise :class:`SessionBusy` while another run over the session in ``layout`` holds its lock file."""
+
+    # Not Path.exists: it raises where this account cannot search the session directory, and the manifest read after
+    # this check has to be the one that refuses such a directory, as a usage error.
+    if os.path.exists(layout.final_only_lock):
+        raise SessionBusy(held_lock(layout.final_only_lock))
+
+
+def manifest_of_run(layout: SessionLayout) -> SessionManifest:
+    """The manifest of the session in ``layout`` for a run over it; raises ValueError where no multi-branch session ran
+    there, and :class:`SessionBusy` while another run over it holds its lock file (:func:`refuse_held`), so that run is
+    refused before it changes anything, the cards it would set included."""
+
+    refuse_held(layout)
     try:
         return read_manifest(layout.manifest)
     except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -201,9 +220,11 @@ __all__ = [
     "PersistedRun",
     "ResumeDeadline",
     "ResumeRefused",
+    "held_lock",
     "manifest_of_run",
     "persisted_run",
     "recorded_baseline",
+    "refuse_held",
     "refuse_other_tree",
     "require_resumable",
     "resumable_run",

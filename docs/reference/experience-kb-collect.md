@@ -11,22 +11,22 @@ myst:
 **mapping**: a YAML file that says which parts of the document are units, how
 each unit's fields map onto an Experience declaration, and which units are not
 fit to publish. The producer keeps one call site; changing the log shape or the
-declaration means editing the mapping, not the producer. Hyperloom itself
-collects every session through the packaged `hyperloom-sbd-v6` mapping (see
-[Framework Experience publication](../experience-kb-framework.md)).
+declaration means editing the mapping, not the producer. A multi-branch
+session publishes its Experiences itself, through its own
+`multibranch-notebook-v1` mapping.
 
 ```python
 from hyperloom_kb.collect import collect
 
 report = collect(
-    "hyperloom-sbd-v6",  # packaged mapping name or a mapping file path
-    session_dir / "session_breakdown.json",  # or the already-loaded document
-    receipt=session_dir / "reports" / "experience_collect.json",
+    "kernelforge-v1",  # packaged mapping name or a mapping file path
+    "runs.json",  # or the already-loaded document
+    receipt="experience_collect.json",
 )
 ```
 
 ```bash
-hyperloom-kb-collect --mapping hyperloom-sbd-v6 --document session_breakdown.json --dry-run
+hyperloom-kb-collect --mapping kernelforge-v1 --document runs.json --dry-run
 # from a pip --target workspace: python -m hyperloom_kb.collect.cli ...
 ```
 
@@ -172,7 +172,11 @@ A mapping cannot turn these off:
   Hyperloom record uses: a name containing `SECRET`, `PASSWORD`, `PASSWD`,
   `CREDENTIAL`, `API_KEY`, `ACCESS_KEY`, `PRIVATE_KEY`, `AUTH`, `HEADERS` or
   `SIGNATURE`, ending in a `KEY` segment, or with a word ending in `TOKEN`, so
-  `max_tokens` and `PER_TOKEN` knobs are not credentials). The prose fields, `rationale.reasoning`, `rationale.alternatives`,
+  `max_tokens` and `PER_TOKEN` knobs are not credentials). In a field that carries a JSON
+  document, as `change.content` does a configuration delta, a key of its
+  `extra_envs` is an env name the producer declared, so there only `HF_TOKEN`
+  and Hyperloom's own credentials count and a knob such as `FOO_TOKEN_LAYOUT`
+  is collected; its value is screened like any other. The prose fields, `rationale.reasoning`, `rationale.alternatives`,
   every `reflection` field, `notes`, `raw_logs`, and the change field with the
   `summary` role, get only the token formats, so prose and raw logs are not
   mistaken for an assignment. A file field the mapping lists in `code_fields` is screened the
@@ -197,32 +201,6 @@ receipt) has `format: hyperloom-kb.collect-report.v1`, `counts` (with
 `unchanged`, `spooled`, or `dry_run`), `skipped` (with the reason), or `errors`
 (a publish failure). The CLI exits 1 when any unit errored and 2 when the
 mapping, document, or configuration is invalid.
-
-## Packaged mapping: `hyperloom-sbd-v6`
-
-Maps Hyperloom `session_breakdown.json` (SBD V6) to the packaged
-`inference-recipe-v1` declaration: one Experience per
-`timeline[type=framework_agent].ext.attempts[]` row, joined to its
-`ext.proposals[]` row by `proposal_ref`. It reads:
-
-- identity from `metadata.task_config` (including `ep` and `compute_partition`);
-- the measured-against stack, measurement, config delta, gates, accuracy, and
-  failure attribution from the attempt;
-- `reasoning`/`reasoning_origin` from the attempt, falling back to the
-  proposal's `reasoning`, and publishing only reasoning traceable to the
-  action-time proposal;
-- `kb_read_id`/`rendered_refs` from the proposal;
-- source-arm patches from `attempts[].patch_material: [{path, sha256, content}]`,
-  ordered as `patch_path`, `patches_applied`, `patches_reverted` without
-  duplicates, into the text field `change.content`; an attempt whose change
-  content is over 32 KiB is skipped with `schema validation failed`;
-- `attempts[].log_files`, a list of local file paths, into the top-level `raw_logs`.
-  A path that is not a file, including a directory, skips the attempt; an
-  attempt that names no log file is recorded without raw logs.
-
-AgentX sessions are skipped until their Experience identity is supported, and a
-session whose `metadata.grading.objective` is not `output_throughput` is
-skipped because every Experience records `e2e_throughput@v1`.
 
 ## Packaged mapping: `kernelforge-v1`
 

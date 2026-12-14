@@ -36,8 +36,7 @@ from hyperloom_multibranch.specialist.backends.base import CHAT_COMPLETIONS, MES
 logger = logging.getLogger(__name__)
 
 COMPLETION_MAX_TOKENS = 8192
-# src/hyperloom/orchestrator/kernel/patch_conflict_merge.py _LLM_CONNECT_TIMEOUT_S / _LLM_TIMEOUT_S: httpx's
-# default 5 s read timeout ends a long reply before it arrives.
+# httpx's default 5 s read timeout ends a long reply before it arrives.
 MB_LLM_CONNECT_TIMEOUT_SECONDS = 15.0
 MB_LLM_READ_TIMEOUT_SECONDS = 120.0
 # A patch resolver's reply carries a whole unified diff, far longer than a judgement: under the judge's 8192-token cap

@@ -173,8 +173,8 @@ export interface Branch {
   /** How many stalls it was held through. */
   probations: number;
   head_commit: string;
-  /** Live, its specialist's log has been quiet longer than the runtime gives a session. */
-  silent: boolean;
+  /** Live and while it is open, when its specialist last wrote its process log or its dsh session log. */
+  last_output_at: number | null;
 }
 
 /** `target` forked from `source` at `commit`, or `source`'s `commit` merged into `target`. */
@@ -253,22 +253,10 @@ export interface RoundPoint {
   metrics: Record<string, number>;
 }
 
-/** A commit and the gain over its parent commit, in percent, the gate graded its test with at `at`. */
-export interface CommitGain {
-  commit_id: string;
-  branch: string;
-  parent_commit: string;
-  request_id: string;
-  gain_pct: number;
-  merged_into: string | null;
-  at: number;
-}
-
 /** What the gate grades on: the session's metric, the root's baseline in it (null until PRELUDE measured it). */
 export interface GradedGain {
   metric: string;
   baseline: number | null;
-  commits: CommitGain[];
 }
 
 /** Tokens by how they are billed; `input` is the uncached prompt only. */

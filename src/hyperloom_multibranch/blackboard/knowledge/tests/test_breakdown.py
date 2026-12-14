@@ -39,6 +39,7 @@ from hyperloom_multibranch.blackboard.knowledge.breakdown import (
     SessionPlace,
     build_breakdown,
     carry_conc_sweep,
+    workload_signature,
     write_breakdown,
 )
 from hyperloom_multibranch.blackboard.knowledge.recipe_writeback import FinalRecipe
@@ -191,6 +192,22 @@ def test_the_metadata_reports_where_the_frozen_base_came_from_its_image_and_topo
 def test_no_frozen_base_gives_no_base_launch(snapshot: BlackboardSnapshot, tmp_path: Path) -> None:
     assert "base_launch" not in build_breakdown(snapshot)["metadata"]
     assert "base_launch" not in build_breakdown(snapshot, place=SessionPlace(toolbox_dir=tmp_path))["metadata"]
+
+
+def test_the_workload_digest_keys_on_the_sessions_benchmark_mode_and_never_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The breakdown persists the digest and readers compare it across sessions, so its value is fixed. An AgentX and a
+    synthetic session at one shape never share it; the shell's AgentX switch is not read."""
+    monkeypatch.setenv("HYPERLOOM_AGENTX", "1")
+    workload = {"conc": 8, "isl": 1024, "osl": 1024, "precision": "bf16", "tp": 8}
+
+    assert workload_signature(workload, "synthetic") == workload_signature(workload, "") == "99c9f98e06e9"
+    assert workload_signature(workload, "agentx") == "e103c75327e1"
+
+
+def test_a_workload_left_at_its_unrecorded_defaults_has_no_signature() -> None:
+    assert workload_signature({"conc": 0, "isl": 0, "osl": 0, "precision": "", "tp": 0}, "synthetic") == ""
 
 
 def test_a_base_that_fails_its_digest_check_is_logged_and_left_out(

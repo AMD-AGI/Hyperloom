@@ -49,6 +49,7 @@ from hyperloom_multibranch.scheduling.roster import (
 )
 from hyperloom_multibranch.scheduling.stops import (
     STOP_OVERRAN,
+    STOP_SIGNALS,
     TOOLBOX_CLOSE_SECONDS,
     SessionStopper,
     SessionStopReason,
@@ -419,6 +420,24 @@ async def test_a_second_signal_is_remembered_before_anyone_waits_for_it() -> Non
         assert signals.received == signal.SIGTERM
     finally:
         signals.uninstall()
+
+
+async def test_the_stop_signals_are_handed_back_to_the_handlers_they_were_taken_from() -> None:
+    """A handler armed before the session, as the restore of the cards a run set is, has the signals again once the
+    session is done with them: the event loop alone leaves SIGTERM and SIGHUP at the default, which kills."""
+
+    def armed(signum: int, frame: object) -> None:
+        raise AssertionError("no signal is sent")
+
+    before = {sig: signal.signal(sig, armed) for sig in STOP_SIGNALS}
+    signals = StopSignals()
+    try:
+        signals.install()
+        signals.uninstall()
+        assert {sig: signal.getsignal(sig) for sig in STOP_SIGNALS} == dict.fromkeys(STOP_SIGNALS, armed)
+    finally:
+        for sig, handler in before.items():
+            signal.signal(sig, handler)
 
 
 async def test_waiting_before_install_is_an_error() -> None:

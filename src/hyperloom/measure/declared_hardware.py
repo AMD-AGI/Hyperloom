@@ -5,7 +5,9 @@
 
 An operator sets a power cap, a performance level, a clock limit or a compute-partition mode with ``amd-smi`` before
 the session, and Node Power Management on the BMC; the session is told what was set, and every test's sheet carries
-that declaration. Nothing is set from it: a runner holds its own cards to it before the test.
+that declaration. A runner sets nothing from it: it holds its own cards to it before the test. Only the command that
+runs a session on this machine's cards may set the declared cap and level, when it is given
+``--apply-gpu-power-settings``.
 """
 
 from __future__ import annotations

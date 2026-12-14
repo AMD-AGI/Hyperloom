@@ -14,14 +14,14 @@ const branch = (over: Partial<Branch> = {}): Branch => ({
   crashed_out: false,
   probations: 0,
   head_commit: "c0",
-  silent: false,
+  last_output_at: null,
   ...over,
 });
 
 describe("branch status", () => {
-  it("says crashed out over stopped, and silent only while open", () => {
+  it("says crashed out over stopped, and a quiet log does not change the status", () => {
     expect(branchStatus(branch())).toBe("open");
-    expect(branchStatus(branch({ silent: true }))).toBe("silent");
+    expect(branchTone(branch({ last_output_at: 0 }))).toBe(branchTone(branch()));
     expect(branchStatus(branch({ stopped_at: 5, stop_reason: "no progress" }))).toBe("stopped");
     expect(branchStatus(branch({ stopped_at: 5, crashed_out: true }))).toBe("crashed out");
     expect(branchTone(branch({ crashed_out: true }))).toBe("crashed");

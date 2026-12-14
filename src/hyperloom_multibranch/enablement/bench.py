@@ -54,7 +54,6 @@ from hyperloom_multibranch.scheduling.local_peers import (
     MeasuredSession,
     MeasurementHost,
     measured_session,
-    served_base,
     specialist_env,
     specialist_readable,
 )
@@ -135,7 +134,8 @@ with the environment changed. So:
 @dataclass(frozen=True)
 class BenchSetup:
     """What the bench's session is built on: its directory, its workload, its blob store and where its base launch
-    comes from. It lends no dev sandbox and runs no third-party agent."""
+    comes from. It lends no dev sandbox, runs no third-party agent and keeps source changes: a repair is made of
+    them."""
 
     layout: SessionLayout
     workload: Workload
@@ -146,6 +146,8 @@ class BenchSetup:
     dev_leases: int = 0
     agents: tuple[str, ...] = ()
     test_points: int = 1
+    pin_server_args: tuple[str, ...] = ()
+    source_changes: bool = True
 
 
 @dataclass(frozen=True)
@@ -202,7 +204,7 @@ class LocalBench:
         self._compiler = EnvironmentCompiler(setup.blobs, root.base_image_digest, locate_source)
         self._runner = local_runner(layout.logs)
         self._readable = (
-            *specialist_readable({}, setup.workload, served_base(measured.canonical), layout.root),
+            *specialist_readable({}, setup.workload, measured.canonical.served_base(), layout.root),
             layout.toolbox / OUTPUTS_DIR,
         )
         await measured.toolbox.start()

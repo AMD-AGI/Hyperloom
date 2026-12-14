@@ -1,12 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A frozen base keeps every credential out: a credential-named env is redacted, any other place is reported."""
+"""A frozen base keeps every known credential out, reported by place; which names and flags read as credentials."""
 
 from __future__ import annotations
 
 import gzip
-import hashlib
 import json
 import re
 from pathlib import Path
@@ -16,9 +15,9 @@ import pytest
 
 from hyperloom.common.env_safety import credential_arg_indices
 from hyperloom_common.credential_names import is_credential_env_name
-from hyperloom.common.launch_credentials import credentials_in_the_clear, redact_credential_env
+from hyperloom.common.launch_credentials import credentials_in_the_clear
 from hyperloom.measure.tests.bundle_factory import base_launch
-from inference_suite.contracts import GoldenAcceptance, GoldenCurve, Redacted
+from inference_suite.contracts import GoldenAcceptance, GoldenCurve
 
 PROBE_ENV_NAMES = (
     "AWS_ACCESS_KEY_ID",
@@ -32,16 +31,8 @@ PROBE_ENV_NAMES = (
     "HF_TOKEN",
 )
 
-# Named a credential by the old substring rule too, so a rule that drops them would let a base freeze them in the clear.
+# Named a credential by the old substring rule too.
 RUN_TOGETHER_CREDENTIAL_NAMES = ("HFTOKEN", "GITHUBTOKEN", "SERVICE_TOKEN_CACHE", "GITHUB_TOKEN_BACKUP", "DB_KEY")
-
-
-@pytest.mark.parametrize("name", PROBE_ENV_NAMES + RUN_TOGETHER_CREDENTIAL_NAMES)
-def test_a_credential_named_env_is_frozen_as_its_sha256_and_never_reported_in_the_clear(name):
-    base = redact_credential_env(replace(base_launch(), env={**base_launch().env, name: "plain-value"}))
-
-    assert base.env[name] == Redacted(hashlib.sha256(b"plain-value").hexdigest())
-    assert credentials_in_the_clear(base) == []
 
 
 @pytest.mark.parametrize(
@@ -156,7 +147,7 @@ _GOLDEN = GoldenAcceptance(
     draft_length=3,
     curve=GoldenCurve("r", "a" * 40, "p", "b" * 64),
     args=("--hf-token", "x"),
-    env={"GOLDEN_SECRET": "x"},
+    env={"GOLDEN_SECRET": "ghp_" + "q" * 36},
 )
 
 
@@ -167,12 +158,11 @@ _GOLDEN = GoldenAcceptance(
         (lambda b: replace(b, args=(*b.args, "--api-key=X")), "arg"),
         (lambda b: replace(b, entrypoint=(*b.entrypoint, "--api-key=sk-" + "q" * 20)), "entrypoint word"),
         (lambda b: replace(b, client=replace(b.client, args=(*b.client.args, "--api-key=X"))), "client arg"),
-        (lambda b: replace(b, client=replace(b.client, env={"HF_AUTH": "x"})), "client env HF_AUTH"),
-        (lambda b: replace(b, env={**b.env, "DB_PASSWD": "x"}), "env DB_PASSWD"),
+        (lambda b: replace(b, client=replace(b.client, env={"HF_TOKEN": "X"})), "client env HF_TOKEN"),
         (lambda b: replace(b, golden_al=_GOLDEN), "golden arg 1, golden env GOLDEN_SECRET"),
     ],
 )
-def test_a_credential_outside_the_base_env_is_reported_by_place(unredacted, named):
+def test_a_credential_in_a_base_is_reported_by_place(unredacted, named):
     found = ", ".join(credentials_in_the_clear(unredacted(base_launch())))
 
     assert named in found and "X" not in found and "q" not in found

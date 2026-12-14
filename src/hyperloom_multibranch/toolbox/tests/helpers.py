@@ -228,6 +228,7 @@ def build(
     tests_end_by: float | None = None,
     kind: type[RealToolbox] = RealToolbox,
     golden: GoldenLookup | None = None,
+    source_changes: bool = True,
 ) -> Rig:
     """A toolbox of class ``kind`` over a blackboard directory and a submit log under ``tmp_path``; building again over
     the same ``tmp_path`` is a restart. ``builds`` drives the native builds a test waits for. Infrastructure retries wait
@@ -253,7 +254,13 @@ def build(
         stores,
         executor,
         AcceptanceSetup(
-            repo, planner, active_image, workload_kind, aiter_builds_missing=aiter_builds_missing, golden=golden
+            repo,
+            planner,
+            active_image,
+            workload_kind,
+            aiter_builds_missing=aiter_builds_missing,
+            golden=golden,
+            source_changes=source_changes,
         ),
         tools=tools(blackboard) if tools else None,  # type: ignore[arg-type]
         tuning=ToolboxTuning(

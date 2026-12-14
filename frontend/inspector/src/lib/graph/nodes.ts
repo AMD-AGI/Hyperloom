@@ -4,7 +4,7 @@
 // The graph's nodes: the four roles that write the blackboard, on the top row, and one node per branch below them,
 // the root branch (the integration line) first and each fork a row below the branch it forked from.
 
-import { fmtTime } from "../format";
+import { fmtDur, fmtTime } from "../format";
 import { branchStatus, branchTone, type Tone } from "../health";
 import type { Branch, Graph, Test, View, Writer } from "../types";
 import type { LayoutNode } from "./layout";
@@ -66,11 +66,17 @@ export function writerFacts(writer: Writer, view: View, decisions: number): stri
   }
 }
 
-/** A branch node's line: how it stands (with the stop reason once stopped), its probations and its tests. */
-export function branchLine(b: Branch, tests: Test[]): string {
+/** How long, at *now*, an open branch's specialist has written neither its process log nor its dsh session log. */
+export const logQuiet = (b: Branch, now: number): string =>
+  b.last_output_at == null ? "" : `log quiet for ${fmtDur(now - b.last_output_at)}`;
+
+/** A branch node's line at *now*: how it stands (with the stop reason once stopped), how long its specialist's log
+ *  has been quiet, its probations and its tests. */
+export function branchLine(b: Branch, tests: Test[], now: number): string {
   const status = branchStatus(b);
   return [
     status === "stopped" ? `stopped: ${b.stop_reason ?? ""}` : status,
+    logQuiet(b, now),
     b.probations ? plural(b.probations, "probation") : "",
     plural(tests.length, "test"),
   ]
@@ -78,13 +84,13 @@ export function branchLine(b: Branch, tests: Test[]): string {
     .join(" · ");
 }
 
-function branchTip(b: Branch, tests: Test[]): string {
+function branchTip(b: Branch, tests: Test[], now: number): string {
   return [
     `${b.branch} (${b.origin})`,
     `opened ${fmtTime(b.opened_at)}`,
     b.stopped_at != null ? `stopped ${fmtTime(b.stopped_at)}: ${b.stop_reason ?? ""}` : "",
     b.crashed_out ? "its specialist gave up after crashing again and again" : "",
-    b.silent ? "its specialist's log has been silent longer than a session may stay quiet" : "",
+    logQuiet(b, now),
     b.probations ? `held through ${plural(b.probations, "stall")}` : "",
     `head ${b.head_commit}`,
     plural(tests.length, "test"),
@@ -111,8 +117,8 @@ export function graphNodes(view: View, decisions: number): RunNode[] {
       id: branchId(b.branch),
       row: 1 + (depth.get(b.branch) ?? 1),
       label: b.branch,
-      sub: branchLine(b, tests),
-      tip: branchTip(b, tests),
+      sub: branchLine(b, tests, view.clock.now),
+      tip: branchTip(b, tests, view.clock.now),
       tone: branchTone(b),
       pick: { kind: "branch", branch: b.branch },
     };

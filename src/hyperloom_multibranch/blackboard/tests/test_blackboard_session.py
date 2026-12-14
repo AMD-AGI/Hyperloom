@@ -197,6 +197,19 @@ async def test_a_snapshot_at_a_past_time_holds_the_entries_written_by_then_and_n
     assert observer._state() is folded
 
 
+async def test_the_last_entry_time_is_when_the_latest_entry_was_written(open_as: Open, clock: FakeClock) -> None:
+    toolbox, observer = open_as(Role.TOOLBOX), open_as(Role.OBSERVER)
+    assert observer.last_entry_at is None
+
+    await toolbox.write_request(request("r1", intent("s1", "c0")))
+    clock.advance(TTL)
+    await toolbox.write_result(result("r1"))
+    written = clock.now
+    clock.advance(TTL)
+
+    assert observer.last_entry_at == written == (await observer.snapshot()).records[0].measured_at
+
+
 async def test_an_empty_blackboard_has_an_empty_snapshot(open_as: Open) -> None:
     snap = await open_as(Role.OBSERVER).snapshot()
 

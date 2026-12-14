@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 from typing import Any, Mapping, TypeGuard
 
-from hyperloom_common.amd_smi import AmdSmiError, gpu_rows, metric_value, read_amd_smi_json, run_amd_smi
+from hyperloom_common.amd_smi import AmdSmiError, run_amd_smi
 
 from hyperloom.common.gpu_power_settings import PERF_LEVEL, POWER_CAP_W, GpuPowerSettingsError, normalize_perf_level
 
@@ -35,7 +35,7 @@ __all__ = [
     "apply_gpu_power_settings",
     "current_boot_id",
     "orphaned_power_records",
-    "read_resident_vram_mb",
+    "restore_command_lines",
     "restore_gpu_power_settings",
 ]
 
@@ -61,18 +61,6 @@ def current_boot_id() -> str:
         return _BOOT_ID_PATH.read_text(encoding=_UTF8).strip()
     except OSError:
         return ""
-
-
-def read_resident_vram_mb() -> dict[int, float]:
-    """``{gpu: used VRAM in MB}``; how a launch tells a card someone else has a model resident on."""
-    out: dict[int, float] = {}
-    for row in gpu_rows(read_amd_smi_json("metric", "--mem-usage")):
-        mem_usage = row.get("mem_usage")
-        mem = mem_usage if isinstance(mem_usage, dict) else {}
-        used = metric_value(mem.get("used_vram"))
-        if used is not None:
-            out[row["gpu"]] = used
-    return out
 
 
 def _set_commands(settings: Mapping[int, Mapping[str, Any]]) -> list[list[str]]:
@@ -108,6 +96,12 @@ def restore_gpu_power_settings(originals: Mapping[int, Mapping[str, Any]]) -> li
         except AmdSmiError as exc:
             problems.append(str(exc))
     return problems
+
+
+def restore_command_lines(originals: Mapping[int, Mapping[str, Any]]) -> list[str]:
+    """The ``amd-smi set`` command lines :func:`restore_gpu_power_settings` runs for ``originals``, for an operator to
+    run by hand when the session that recorded them could not."""
+    return [" ".join(("amd-smi", *args)) for args in _set_commands(originals)]
 
 
 def apply_gpu_power_settings(settings: Mapping[int, Mapping[str, Any]]) -> None:
@@ -288,7 +282,7 @@ def _read_record(fd: int) -> dict[str, Any]:
     return payload
 
 
-def orphaned_power_records(directory: Path | str, gpus: set[int] | None = None) -> dict[int, dict[str, Any]]:
+def orphaned_power_records(directory: Path | str) -> dict[int, dict[str, Any]]:
     """Records left by sessions that died without restoring, without taking ownership of the cards.
 
     A launch that is not permitted to set anything still has to say that a card was left at a value another session
@@ -307,8 +301,6 @@ def orphaned_power_records(directory: Path | str, gpus: set[int] | None = None) 
         try:
             gpu = int(path.stem[3:])
         except ValueError:
-            continue
-        if gpus is not None and gpu not in gpus:
             continue
         try:
             fd = _open_record(path, os.O_RDONLY)

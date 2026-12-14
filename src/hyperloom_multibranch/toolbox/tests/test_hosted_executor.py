@@ -26,6 +26,7 @@ from hyperloom.contracts.measurement import (
     TestResult,
     Validity,
 )
+from hyperloom.launch.server_pins import ServerPins, write_server_pins
 from hyperloom.measure import sandboxes
 from hyperloom.measure.boot_watch import boot_seconds
 from hyperloom.measure.checkpoint import CheckpointPlan, read_ruling
@@ -613,6 +614,27 @@ async def test_every_call_carries_the_sessions_frozen_base_and_the_staging_of_th
     (call,) = backend.calls
     assert call.session_facts is not None
     assert (call.session_facts.staging, call.session_facts.base_launch) == (STAGING, base_launch())
+    assert call.session_facts.server_pins == ServerPins()
+
+
+async def test_every_call_carries_the_server_pins_the_session_froze_beside_its_base(tmp_path: Path) -> None:
+    pins = ServerPins(("--max-num-seqs", "128"), ("--max-model-len",))
+    write_server_pins(tmp_path / "session", pins)
+    backend = _Stub(_outcome(1, FailureClass.UNCLEAR.value, "no_known_signature"))
+
+    await HostedExecutor(backend, tmp_path / "session").run(_job(point_yaml(tmp_path)))  # type: ignore[arg-type]
+
+    (call,) = backend.calls
+    assert call.session_facts is not None and call.session_facts.server_pins == pins
+
+
+async def test_a_session_whose_server_pins_cannot_be_read_is_refused_before_anything_is_sent(tmp_path: Path) -> None:
+    (tmp_path / "session" / "server_pins.json").write_text("{}", encoding="utf-8")
+    backend = _Stub(_outcome())
+
+    with pytest.raises(MeasurementRefused, match="server pins"):
+        await HostedExecutor(backend, tmp_path / "session").run(_job(point_yaml(tmp_path)))  # type: ignore[arg-type]
+    assert backend.calls == []
 
 
 async def test_a_session_that_froze_no_base_is_refused_before_anything_is_sent(tmp_path: Path) -> None:

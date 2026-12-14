@@ -8,7 +8,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from hyperloom_common.credential_names import CONTROL_PLANE_CREDENTIAL_ENV_NAMES, is_credential_env_name
+from hyperloom_common.credential_names import (
+    CONTROL_PLANE_CREDENTIAL_ENV_NAMES,
+    LENT_CREDENTIAL_ENV_NAMES,
+    is_credential_env_name,
+)
 
 __all__ = [
     "BLOCKED_CHILD_ENV_NAMES",
@@ -35,9 +39,6 @@ BLOCKED_CHILD_ENV_NAMES: frozenset[str] = frozenset(
 #: The optimizer's ``--extra-env`` handoff blob: it repeats every pin's value, credentials included.
 OPERATOR_EXTRA_ENV_VAR = "INFERENCE_OPTIMIZER_EXTRA_ENV"
 
-#: The one credential a measured child is lent: a gated model's download needs it.
-_LENT_CREDENTIAL_ENV_NAMES: frozenset[str] = frozenset({"HF_TOKEN"})
-
 
 def _is_withheld(name: str) -> bool:
     return name in BLOCKED_CHILD_ENV_NAMES or name == OPERATOR_EXTRA_ENV_VAR
@@ -59,5 +60,5 @@ def without_credentials(env: Mapping[str, str]) -> dict[str, str]:
     return {
         name: value
         for name, value in env.items()
-        if not _is_withheld(name) and (name in _LENT_CREDENTIAL_ENV_NAMES or not is_credential_env_name(name))
+        if not _is_withheld(name) and (name in LENT_CREDENTIAL_ENV_NAMES or not is_credential_env_name(name))
     }

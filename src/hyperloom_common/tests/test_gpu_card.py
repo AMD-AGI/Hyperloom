@@ -274,3 +274,84 @@ def test_a_machine_no_probe_describes_cannot_be_read_and_gives_each_reason(monke
         AmdSmiError, match="amd-smi static could not run; rocm-smi could not run; python3 could not run"
     ):
         read_cards()
+
+
+def _torch_mi300(*names):
+    return {
+        "torch": [{"name": name, "gcnArchName": "gfx942:sramecc+:xnack-", "total_memory": 100 << 30} for name in names]
+    }
+
+
+def _mi300a_row(name="AMD Instinct MI300A"):
+    """A synthetic SMI inventory with the MI300A identity observed on hardware."""
+    return _row(
+        asic={"market_name": name, "device_id": "0x74a0", "num_compute_units": 228},
+        vram={"size": 128 << 10, "max_bandwidth": 5300},
+    )
+
+
+def test_read_cards_fills_only_the_missing_name_in_rocm_order(monkeypatch):
+    static = [
+        _mi300a_row("0x74a0"),
+        _row(1, asic={"market_name": "AMD Instinct MI300X", "device_id": "0x74a1", "num_compute_units": 304}),
+    ]
+    _amd_smi_answers(monkeypatch, static=static, listed=[{"gpu": 0, "node_id": 8}, {"gpu": 1, "node_id": 2}])
+    requests = []
+
+    def torch_output(probe):
+        requests.append(probe)
+        return json.dumps(_torch_mi300("alternate runtime name", "AMD Instinct MI300A"))
+
+    monkeypatch.setattr(gpu_card, "_probe_output", torch_output)
+    original = cards_of(static)
+    assert read_cards() == [original[1], dataclasses.replace(original[0], name="AMD Instinct MI300A")]
+    assert requests == [gpu_card.PROBES[-1]]
+
+
+def test_a_branded_mi300a_reports_228_cus_without_calling_torch(monkeypatch):
+    static = [_mi300a_row()]
+    _amd_smi_answers(monkeypatch, static=static, listed=[{"gpu": 0, "node_id": 1}])
+    monkeypatch.setattr(gpu_card, "_probe_output", lambda _: pytest.fail("unnecessary fallback"))
+    (card,) = read_cards()
+    assert (board_label(card.name), card.gfx, card.compute_units) == ("mi300a", "gfx942", 228)
+
+
+def test_rocm_smi_recovers_the_name_and_keeps_unreported_cus_unknown(monkeypatch):
+    row = {**_ROCM_SMI["card0"], "Card Series": "N/A", "Card Model": "0x74a0"}
+    _probes_answer(monkeypatch, {"rocm-smi": {"card0": row}, "python3": _torch_mi300("AMD Instinct MI300A")})
+    (original,) = probed_cards(json.dumps({"card0": row}))
+    (card,) = read_cards()
+    assert card == dataclasses.replace(original, name="AMD Instinct MI300A")
+    assert card.compute_units is None
+
+
+@pytest.mark.parametrize("fallback", [None, "0x74a0", "AMD Radeon Graphics", "gfx950", "gfx942:sramecc+:xnack-"])
+def test_unavailable_or_unbranded_torch_preserves_the_smi_card(monkeypatch, fallback):
+    row = {**_ROCM_SMI["card0"], "Card Series": "N/A"}
+    answers = {"rocm-smi": {"card0": row}}
+    if fallback is not None:
+        answers["python3"] = _torch_mi300(fallback)
+    _probes_answer(monkeypatch, answers)
+    assert read_cards() == probed_cards(json.dumps({"card0": row}))
+
+
+@pytest.mark.parametrize("advisory", [{"torch": None}, {"torch": [None]}, {"torch": [{}]}, [_row()]])
+def test_malformed_or_unrelated_optional_output_keeps_the_valid_smi_card(advisory):
+    output = json.dumps({"card0": {**_ROCM_SMI["card0"], "Card Series": "N/A"}})
+    assert probed_cards(output, torch_output=lambda: json.dumps(advisory)) == probed_cards(output)
+
+
+@pytest.mark.parametrize("node_ids", [("N/A", "2"), ("2", "2")])
+def test_ambiguous_rocm_ordinals_require_agreement_on_the_name(node_ids):
+    rows = {
+        f"card{index}": {**_ROCM_SMI["card0"], "Card Series": "N/A", "Node ID": node}
+        for index, node in enumerate(node_ids)
+    }
+    output = json.dumps(rows)
+    original = probed_cards(output)
+    for names in [("AMD Instinct MI300A", "AMD Instinct MI300X"), ("AMD Instinct MI300A",)]:
+        assert probed_cards(output, torch_output=lambda: json.dumps(_torch_mi300(*names))) == original
+    same_models = _torch_mi300("AMD Instinct MI300A", "AMD Instinct MI300A")
+    assert probed_cards(output, torch_output=lambda: json.dumps(same_models)) == [
+        dataclasses.replace(card, name="AMD Instinct MI300A") for card in original
+    ]
