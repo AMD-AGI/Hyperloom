@@ -108,12 +108,13 @@ their own `HYPERLOOM_KB_HOME`, or the second gets no service of its own. Record
 files and files need only a file and an atomic rename; a directory is flushed
 after each rename where its file system can flush one.
 
-Only an optimize launch and `ensure` restart a service. Every other workspace
+Only `ensure` restarts a service; a session launch starts one when nothing
+serves the URL and otherwise leaves it as it runs. Every other workspace
 command uses the service as it runs and warns when its settings differ from
 its own, so a command from a shell never stops the service a running session
 reads from.
 
-No Experience KB problem stops a run. An optimize launch whose service cannot
+No Experience KB problem stops a run. A session launch whose service cannot
 start, whose `.env` names the service without its token, or whose packaged
 mapping cannot load logs a warning and continues: reads return nothing,
 and writes wait in the spool until a later launch finds the service serving.

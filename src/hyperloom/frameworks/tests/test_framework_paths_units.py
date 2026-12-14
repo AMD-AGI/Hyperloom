@@ -282,8 +282,8 @@ class TestScriptableRepoRootDiscovery:
     """A scriptable framework runs from a checkout, not an installed package.
 
     A live session probed the framework as ``missing`` with the checkout
-    checkout on disk, so PolicyGate would have rejected any patch against
-    ``hyvideo/`` and framework-agent had no source to work on.
+    checkout on disk, so a patch against ``hyvideo/`` was rejected and the agent
+    had no source to work on.
     """
 
     def test_repo_path_env_lands_in_allowlist(self, tmp_path, monkeypatch):

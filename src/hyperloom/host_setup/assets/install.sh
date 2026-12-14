@@ -1657,7 +1657,7 @@ PY
   else
     {
       echo ""
-      echo "# Framework source roots for PolicyGate + flag discovery (auto-probed)"
+      echo "# Framework source roots for patch application + flag discovery (auto-probed)"
       echo "export INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS=${roots}"
     } >> "$KERNEL_AGENT_ENV"
   fi

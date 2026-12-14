@@ -111,7 +111,7 @@ def resolve_trees(roots: Sequence[str] | None = None) -> tuple[TreeIdentity, ...
 
     Args:
         roots: Package directories to pin, defaulting to the framework source
-            roots in the order PolicyGate and patch application resolve them.
+            roots in the order patch application resolves them.
 
     Returns:
         tuple[TreeIdentity, ...]: One entry per distinct directory, in discovery

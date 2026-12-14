@@ -148,8 +148,8 @@ class TestEntrypointAndCheckout:
         fr.apply_scriptable_runtime_defaults(bench, {}, gpu_type="mi355x", explicit_benchmark_script=True)
         assert bench["benchmark_script"] == "/chosen/by/operator.sh"
 
-    def test_the_checkout_reaches_the_orchestrator_env(self, tmp_path, monkeypatch):
-        """PolicyGate reads os.environ; a path only in the YAML is invisible."""
+    def test_the_checkout_reaches_the_process_env(self, tmp_path, monkeypatch):
+        """The source-root lookup reads os.environ; a path only in the YAML is invisible."""
         from hyperloom.rounds.workload import framework_runtime as fr
 
         repo = tmp_path / "my-framework"
