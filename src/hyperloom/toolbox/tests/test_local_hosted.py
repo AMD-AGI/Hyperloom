@@ -61,6 +61,7 @@ from hyperloom.toolbox.local_hosted import (
 )
 from hyperloom.toolbox.acceptance import AcceptanceSetup
 from hyperloom.toolbox.queue import QueuePolicy
+from hyperloom.toolbox.resume_guard import MeasuredOn
 from hyperloom.toolbox.tests.helpers import (
     IMAGE,
     FakeRepo,
@@ -815,6 +816,23 @@ async def test_a_toolbox_names_what_this_machine_runs_its_base_server_build_with
     await toolbox.close()
 
     assert toolbox.base_probe_env == ({**base_bins, "ROCR_VISIBLE_DEVICES": "0"} if base_bins else {})
+
+
+async def test_a_toolbox_names_what_its_baseline_is_measured_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """This node, the session's image and how many cards its pool holds: what it records when it accepts the first
+    root test, and what a resume on this machine's cards asks."""
+    commit = "0" * 40
+    pin_inferencex_at(commit, monkeypatch)
+    monkeypatch.setenv("NODE_NAME", "node-a")
+    session = tmp_path / "session"
+    blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
+    toolbox = _toolbox_of(blackboard, tmp_path, session, commit)
+    await toolbox.close()
+
+    image = spec_context(tmp_path, blob_root=str(session / "hosted" / "blobs")).image_digest
+    assert toolbox.measured_on == MeasuredOn(session, "node-a", image, 8)
 
 
 async def test_a_confined_test_reads_the_directory_the_native_builds_read(

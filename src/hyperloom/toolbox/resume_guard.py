@@ -130,17 +130,21 @@ def check_local_baseline(toolbox_dir: Path, node: str, cards: int) -> bool:
     (:func:`hyperloom.sandbox.node.node_name`) and ``cards`` how many cards the resumed session's pool holds. What
     refuses is what refuses a hosted restart (:data:`HOSTED_COMPARED`), compared the same way. ``False`` is no
     refusal: the session may go on once the caller has measured its root and its integration head again on this
-    node and recorded it (:meth:`MeasuredOn.replace`). Reads only; takes no lock and writes nothing. Blocks.
+    node and recorded it (:meth:`MeasuredOn.replace`). A session that has no record is told the same: nothing says
+    where its baseline was measured, and measuring it here is what makes it this node's. Reads only; takes no lock
+    and writes nothing. Blocks.
 
     Raises:
-        BaselineNotReusable: With a one-line reason: the record is missing or unreadable, differs from now on a
-            field that refuses, or a file the comparison reads is refused to this account.
+        BaselineNotReusable: With a one-line reason: the record is unreadable, differs from now on a field that
+            refuses, or a file the comparison reads is refused to this account.
     """
 
     try:
         now = _environment_now(toolbox_dir, node, cards)
     except OSError as exc:
         raise BaselineNotReusable(f"the session's frozen base launch cannot be read: {exc}") from exc
+    if not (toolbox_dir / BASELINE_ENVIRONMENT_FILE).is_file():
+        return False
     recorded = _recorded(toolbox_dir)
     _compare(recorded, now, HOSTED_COMPARED)
     return recorded.get("node") == now.node

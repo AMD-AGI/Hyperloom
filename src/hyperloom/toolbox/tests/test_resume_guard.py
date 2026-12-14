@@ -266,13 +266,24 @@ async def test_a_resume_on_its_own_cards_is_refused_on_what_refuses_a_hosted_res
     assert image.value.reason.startswith("the baseline was measured with image_digest ")
 
 
-def test_a_session_that_recorded_nothing_is_refused_on_its_own_cards_too(tmp_path: Path) -> None:
+def test_a_session_on_its_own_cards_that_recorded_nothing_measures_its_baseline_here(tmp_path: Path) -> None:
+    """A hosted restart refuses a session with no record. On its own cards the session can do what the record
+    would have spared it: nothing says where its baseline was measured, so it is measured on this node."""
+
     freeze_base(tmp_path, base_launch())
 
-    with pytest.raises(BaselineNotReusable) as missing:
+    assert check_local_baseline(tmp_path, NODE, len(CARDS)) is False
+    assert not (tmp_path / BASELINE_ENVIRONMENT_FILE).exists()
+
+
+def test_a_record_that_cannot_be_read_refuses_a_resume_on_its_own_cards(tmp_path: Path) -> None:
+    freeze_base(tmp_path, base_launch())
+    (tmp_path / BASELINE_ENVIRONMENT_FILE).write_text("not a record")
+
+    with pytest.raises(BaselineNotReusable) as unreadable:
         check_local_baseline(tmp_path, NODE, len(CARDS))
 
-    assert BASELINE_ENVIRONMENT_FILE in missing.value.reason
+    assert BASELINE_ENVIRONMENT_FILE in unreadable.value.reason
 
 
 async def test_a_baseline_measured_again_on_another_node_is_recorded_as_that_node_s(tmp_path: Path) -> None:
