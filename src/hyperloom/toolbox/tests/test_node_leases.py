@@ -192,3 +192,18 @@ async def test_the_home_nodes_cards_are_not_leased_here(tmp_path: Path) -> None:
 
     with pytest.raises(RequestRejected, match="the toolbox's own pool"):
         await leases.lease("agent", HOME, 1, charge=LeaseCharge(LeaseKind.DEV, "agent"))
+
+
+async def test_a_node_that_takes_no_branch_refuses_a_lease_at_once_and_not_as_cards_that_will_come_free(
+    local: Make,
+) -> None:
+    """A branch's preflight asks again for cards that are busy, for as long as its agent would still run; a node that
+    was left out never gives them."""
+    box = await local(cards=2)
+    account = box.attach_nodes({"node-b": (4,)}, 1)
+    account.leave_out("node-b", "what a1 ran there is not known to have ended")
+
+    with pytest.raises(RequestRejected) as refused:
+        await box.lease_placed_sandbox("agent", "node-b", 1, charge=LeaseCharge(LeaseKind.AUTONOMOUS, "agent"))
+
+    assert refused.value.code == "invalid_request" and "node-b was left out of the session" in str(refused.value)

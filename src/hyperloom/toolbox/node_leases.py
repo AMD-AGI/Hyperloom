@@ -31,7 +31,7 @@ from hyperloom.contracts.toolbox import BranchLease, LeaseCharge, RequestRejecte
 from hyperloom.sandbox.launch_line import TEMPLATE
 from hyperloom.sandbox.socket import SandboxUnavailable
 from hyperloom.toolbox.lease_ledger import LeaseLedger
-from hyperloom.toolbox.node_cards import HOME, NodeCards
+from hyperloom.toolbox.node_cards import HOME, NodeCards, NodeLeftOut
 
 __all__ = ["NodeBranchLease", "NodeLeases", "lease_of", "lease_record"]
 
@@ -95,8 +95,9 @@ class NodeLeases:
 
         Raises:
             RequestRejected: ``lease_exists`` when the holder holds a lease here, ``invalid_request`` for the home
-                node, whose cards are the toolbox's, or a node the session was not given.
-            SandboxUnavailable: When the node was left out or has not the cards free, or the toolbox is closing.
+                node, whose cards are the toolbox's, a node the session was not given, or one that was left out:
+                a caller that waits for cards to come free must not wait for these.
+            SandboxUnavailable: When the node has not the cards free, or the toolbox is closing.
             RequestRejected, SandboxUnavailable: When the blackboard did not record the grant; the cards go back.
         """
 
@@ -109,7 +110,7 @@ class NodeLeases:
                 raise RequestRejected(f"{holder!r} already holds a lease", "lease_exists")
             try:
                 gpu_ids = self._account.take(node, cards)
-            except ValueError as error:
+            except (ValueError, NodeLeftOut) as error:
                 raise RequestRejected(str(error), "invalid_request") from None
             lease_id = f"lease-{uuid.uuid4().hex[:12]}"
             directory = self._area / fs_safe_id(holder) / lease_id

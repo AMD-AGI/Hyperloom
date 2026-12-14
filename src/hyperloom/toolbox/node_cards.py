@@ -31,7 +31,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from hyperloom.sandbox.gpu_pool import GpuPool
 from hyperloom.sandbox.socket import SandboxUnavailable
 
-__all__ = ["HOME", "PLACE_HOLD_SEC", "NodeCards"]
+__all__ = ["HOME", "PLACE_HOLD_SEC", "NodeCards", "NodeLeftOut"]
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +39,10 @@ logger = logging.getLogger(__name__)
 HOME = ""
 #: How long an answer is counted against its node while no lease has been taken for it: a branch's start limit.
 PLACE_HOLD_SEC = 300.0
+
+
+class NodeLeftOut(SandboxUnavailable):
+    """A node was left out of the session: it takes no branch, however long a lease waits for its cards."""
 
 
 class NodeCards:
@@ -90,14 +94,15 @@ class NodeCards:
 
         Raises:
             ValueError: When ``node`` is not a node of the account.
-            SandboxUnavailable: When the node was left out, or has not that many cards free.
+            NodeLeftOut: When the node was left out: no wait will give its cards.
+            SandboxUnavailable: When the node has not that many cards free.
         """
 
         with self._guard:
             pool = self._pool(node)
             self._forget_note(node)
             if node in self._left_out:
-                raise SandboxUnavailable(f"{node} was left out of the session: {self._left_out[node]}")
+                raise NodeLeftOut(f"{node} was left out of the session: {self._left_out[node]}")
             return pool.acquire(cards, 0)
 
     def taken_at_home(self) -> None:
@@ -117,7 +122,8 @@ class NodeCards:
             self._pool(node).release(gpu_ids)
 
     def leave_out(self, node: str, why: str) -> None:
-        """Place no branch on ``node`` from now on, because of ``why``; what runs there keeps its cards.
+        """Place no branch on ``node`` from now on, because of ``why``; what runs there keeps its cards. The first
+        reason given stands.
 
         Raises:
             ValueError: When ``node`` is not a node of the account.
@@ -125,8 +131,10 @@ class NodeCards:
 
         with self._guard:
             self._pool(node)
+            if node in self._left_out:
+                return
             self._left_out[node] = why
-        logger.warning("no branch is placed on %s: %s", node, why)
+        logger.warning("no branch is placed on %s from now on: %s", node, why)
 
     def nodes(self) -> tuple[str, ...]:
         """The nodes a branch may still be placed on, in the order they were given."""

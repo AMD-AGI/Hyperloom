@@ -6,7 +6,7 @@
 import pytest
 
 from hyperloom.sandbox import SandboxUnavailable
-from hyperloom.toolbox.node_cards import HOME, PLACE_HOLD_SEC, NodeCards
+from hyperloom.toolbox.node_cards import HOME, PLACE_HOLD_SEC, NodeCards, NodeLeftOut
 
 
 class _Clock:
@@ -103,7 +103,8 @@ async def test_a_node_left_out_is_answered_no_more_and_gives_no_lease():
     assert account.nodes() == ("node-c",)
     assert [await account.node_for_agent() for _ in range(2)] == ["node-c", None]
     account.give_back("node-b", held)
-    with pytest.raises(SandboxUnavailable, match="node-b was left out of the session: another process holds card 0"):
+    account.leave_out("node-b", "a later reason")
+    with pytest.raises(NodeLeftOut, match="node-b was left out of the session: another process holds card 0"):
         account.take("node-b", 1)
 
 
