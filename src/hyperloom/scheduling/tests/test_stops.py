@@ -38,6 +38,7 @@ from hyperloom.session.layout import SessionLayout
 from hyperloom.scheduling.decisions import DecisionLog
 from hyperloom.scheduling.explore import gave_up_reason
 from hyperloom.scheduling.forks import ForkDesk
+from hyperloom.scheduling.placement import HomeOnly, Places
 from hyperloom.session.processes import ProcessRegistry
 from hyperloom.scheduling.roster import BranchOrigin, BranchStop, Roster, RosterFull, StopCause
 from hyperloom.session.settings import RosterCaps
@@ -54,6 +55,7 @@ from hyperloom.scheduling.tests.peer_fakes import (
     SPECIALIST_POLL_SECONDS,
     TOOLBOX_DOWN,
     DownToolbox,
+    GivenPlaces,
     RecordedReservations,
     RecordedSessions,
     specialist_runtime,
@@ -136,6 +138,7 @@ class Stage:
         refusing: frozenset[str] = frozenset(),
         hanging: frozenset[str] = frozenset(),
         toolbox_type: type[DownToolbox] = DownToolbox,
+        places: Places | None = None,
     ) -> None:
         clock = Clock(now=lambda: NOW)
         self.roster = Roster(RosterCaps(4, 2, 8), tmp_path / "MB-roster.json", clock)
@@ -166,6 +169,7 @@ class Stage:
             clock,
             self.desk,
             self.reserved,
+            places if places is not None else HomeOnly(),
         )
         self.branches = BranchControl(context, self.runtime, self.toolbox, self.repo, SessionBriefs(self.blackboard))
         self.mcp = McpServer(McpServerConfig(), campaign="stops")
@@ -321,6 +325,26 @@ async def test_a_specialist_that_did_not_stop_at_the_end_of_explore_is_asked_aga
 
     assert session.sessions.stopped == ["b01"] and session.sessions.running == {"b01"}
     assert report.failures == ("the specialist of b01 did not confirm its stop",) and not report.clean
+
+
+async def test_what_a_branch_has_on_a_node_that_did_not_confirm_its_end_is_asked_for_once_more_and_reported(
+    tmp_path: Path,
+) -> None:
+    places = GivenPlaces("node-b")
+    places.unreached = {"node-b"}
+    session = await Stage(tmp_path, places=places).opened()
+    [placed] = await session.branches.open_agent_branches(("/agents/component",), session.root, HARD_STOP)
+    assert (placed.branch, placed.node) == ("b04", "node-b")
+
+    report = await session.stopper.stop_everything(SessionStopReason.SIGNAL, HARD_STOP)
+
+    assert report.failures == (
+        "RuntimeError: node-b was not reached",
+        "what b04 has on node-b was not confirmed ended",
+    )
+    assert not report.clean
+    assert places.ended == [("b04", "node-b")] * 2, "at the branch's stop, and once more as the session stops"
+    assert session.stops()["b04"] is not None and "b04" in session.sessions.stopped
 
 
 async def test_a_stop_that_overruns_the_hard_stop_is_cut_and_every_process_killed(tmp_path: Path) -> None:
