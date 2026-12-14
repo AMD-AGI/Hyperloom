@@ -88,7 +88,9 @@ async def test_a_stop_cuts_the_phase_in_flight_which_is_left_started_and_not_end
     assert _phase_rows(stage) == [PRELUDE, EXPLORE, CLOSE]
 
 
-async def test_a_phase_s_error_is_the_session_s_and_the_record_says_the_phase_failed(tmp_path: Path) -> None:
+async def test_a_phase_s_error_is_the_session_s_and_the_record_keeps_it_with_a_phase_that_has_not_ended(
+    tmp_path: Path,
+) -> None:
     stage = _stage(tmp_path)
     stage.repo_type = NoObjectStore
 
@@ -96,7 +98,8 @@ async def test_a_phase_s_error_is_the_session_s_and_the_record_says_the_phase_fa
         await stage.run()
 
     flow = _flow(stage)
-    failed = _folder(flow, 0)
-    assert (failed / awaited.RC).read_text() == "1\n" and "no object store" in (failed / awaited.ERROR).read_text()
+    raised = _folder(flow, 0)
+    assert (raised / steps.STARTED).is_file() and not (raised / awaited.RC).exists()
+    assert "no object store" in (raised / awaited.ERROR).read_text()
     assert steps.latest_state(flow)[0] == 0, "nothing is booked: the session ended with the error"
     assert _phase_rows(stage) == [PRELUDE, CLOSE]

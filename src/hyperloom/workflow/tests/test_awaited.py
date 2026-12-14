@@ -5,7 +5,8 @@
 
 The planner is the one of fixed steps with one function changed: a step's command names a job to await. The tests
 hold that each job runs in the caller's own task, once, in the flow's order; that its folder gets what a launch
-line leaves; and that an entry that raises, is cancelled or hands itself over ends as the module says.
+line leaves; that an entry that raises or is cancelled has not ended and is awaited again by the next driver; and
+that one that hands itself over is awaited again by the same one.
 """
 
 from __future__ import annotations
@@ -106,21 +107,24 @@ async def test_the_jobs_run_in_the_caller_s_own_task_in_order_each_once_and_thei
     assert (_folder(flow, 1) / "rc").read_text() == "3\n"
     record = steps.read(_folder(flow, 0) / steps.STARTED)
     assert record["command"] == awaited.command("a", _folder(flow, 0)) and "pid" not in record
+    assert record["awaited"] is True  # the launch record says the job ran in its driver's own process
     assert await _drive(flow, _jobs(a=entries.raising, b=entries.raising, c=entries.raising)) == 0  # nothing is left
     assert entries.ran == ["a", "b", "c"]
 
 
-async def test_an_entry_that_raises_has_failed_and_its_error_goes_on_to_the_caller(tmp_path):
+async def test_an_entry_that_raises_has_not_ended_its_error_goes_on_and_the_next_driver_awaits_it_again(tmp_path):
     flow, entries = _flow(tmp_path, ["a", "b"]), _Entries()
     with pytest.raises(KeyError, match="what the entry could not find"):
         await _drive(flow, _jobs(a=entries.raising, b=entries.well))
     assert entries.ran == ["a"]  # the drive was over with it
     out = _folder(flow, 0)
-    assert (out / "rc").read_text() == "1\n"
+    assert not (out / "rc").exists() and (out / steps.STARTED).is_file()
     assert "KeyError" in (out / awaited.ERROR).read_text() and "raising" in (out / awaited.ERROR).read_text()
-    # The workdir is free again, and the next drive books the job as it ended: failed, and not run again.
-    assert await _drive(flow, _jobs(a=entries.well, b=entries.well)) == 0
-    assert entries.ran == ["a", "b"] and [_booked(flow)[kind]["rc"] for kind in "ab"] == [1, 0]
+    # The workdir is free again. The next driver finds the job cut, awaits it again and books it as it ends now.
+    assert await _drive(flow, _jobs(a=entries.badly, b=entries.well)) == 0
+    assert entries.ran == ["a", "a", "b"] and [_booked(flow)[kind]["rc"] for kind in "ab"] == [3, 0]
+    assert not (out / awaited.ERROR).exists() and (out / "cut-1.json").is_file()
+    assert steps.read(steps.done_file(flow, "s0-a"))["cut"] == 1  # the job's record keeps that it was cut once
 
 
 async def test_an_entry_that_is_cancelled_has_not_ended_and_leaves_no_code(tmp_path):
@@ -134,6 +138,10 @@ async def test_an_entry_that_is_cancelled_has_not_ended_and_leaves_no_code(tmp_p
     out = _folder(flow, 0)
     assert (out / steps.STARTED).is_file() and not (out / "rc").exists() and not (out / awaited.ERROR).exists()
     assert not _booked(flow) and entries.ran == ["a"]
+    # The next driver awaits it again, at once: it does not wait for a job that ended with the driver before it.
+    assert await _drive(flow, _jobs(a=entries.well, b=entries.well)) == 0
+    assert entries.ran == ["a", "a", "b"] and [_booked(flow)[kind]["rc"] for kind in "ab"] == [0, 0]
+    assert (out / "cut-1.json").is_file() and steps.read(out / steps.STARTED)["awaited"] is True
 
 
 async def test_an_entry_that_hands_itself_over_is_awaited_again_or_ends_the_drive_when_the_spec_says_so(tmp_path):

@@ -18,9 +18,11 @@ launch line leaves there: the job's ``rc`` once it has ended.
   it.
 - **The jobs run one at a time, in the caller's task,** in the order the passes launched them. So an entry that is
   cancelled, or that raises, is cancelled or raises in the caller as if the caller had awaited it directly.
-- **An entry that raises** has failed: its ``rc`` is 1, and its folder holds the error with its traceback
-  (``error.txt``). The error then goes on to the caller, and the drive is over.
-- **An entry that is cancelled** has not ended, and leaves no ``rc``.
+- **An entry that is cancelled, or that raises,** has not ended, and leaves no ``rc``. One that raised leaves
+  the error with its traceback in its folder (``error.txt``); the error then goes on to the caller, and the drive
+  is over.
+- **A job that has not ended is pending again** when a driver next starts on the flow: it is awaited again
+  (``steps.cut``). An entry that means to fail returns an exit code that is not 0.
 - **An entry that returns 75** handed itself over, as any job may: the runner launches it again, or ends the
   drive there when the spec says so (``handover: stop``).
 
@@ -63,6 +65,9 @@ class _Noted:
     """The handle of a noted job: its launch is over once its ``rc`` is there."""
 
     pid = None
+    #: The job runs in the driver's own process: the launch record says so, and a job cut with its driver is
+    #: pending again for the next one.
+    awaited = True
 
     def __init__(self, out: Path) -> None:
         self._rc = out / RC
@@ -104,11 +109,11 @@ class Awaited:
 
     async def _run(self, kind: str, out: Path) -> None:
         out.mkdir(parents=True, exist_ok=True)
+        (out / ERROR).unlink(missing_ok=True)  # of an earlier run of this job, which this run replaces
         try:
             code = int(await self._entries[kind](out) or 0)
         except Exception:
             (out / ERROR).write_text(traceback.format_exc(), encoding=steps.UTF8)
-            _leave_rc(out, 1)
             raise
         _leave_rc(out, code)
 

@@ -427,7 +427,8 @@ def out_nodes(flow: Flow) -> list[str]:
 
 
 def tries(flow: Flow, job: dict) -> dict:
-    """How often a job's launch failed, and on which nodes: ``launches_failed`` and ``failed_on``; empty when never."""
+    """How often a job's launch failed, and on which nodes (``launches_failed``, ``failed_on``), how often it handed
+    itself over (``handed_over``) and how often it was cut with its driver (``cut``); empty when never."""
     f = flow.planner.job_dir(flow.spec, job) / TRIES
     return read(f) if f.is_file() else {}
 
@@ -635,6 +636,9 @@ def launch(flow: Flow, job: dict, state: dict, spawn_fn=None, note: bool = True)
     if pid is not None:
         rec = {**rec, "pid": pid}
         write(started, rec)
+    if getattr(handle, "awaited", False):  # it runs in this driver's own process, and is cut when the driver ends
+        rec = {**rec, "awaited": True}
+        write(started, rec)
     return rec, handle
 
 
@@ -798,6 +802,28 @@ def handover(flow: Flow, job: dict, rec: dict) -> dict:
         release(flow, node, str(jdir))
     event(flow, k, f"{job['id']}: handed over on {node} (exit {HANDED_OVER}), not ended; its next launch carries it on")
     return AGAIN
+
+
+def cut(flow: Flow, k: int) -> None:
+    """Before a driver's first pass over block ``k``: a job that ran in an earlier driver's own process (its launch
+    record says ``awaited``) and left no ``rc`` was cut when that driver ended. It has not ended, so nothing is
+    booked: its launch record is set aside, its node goes back to the pool, and it is pending again."""
+    if k >= len(flow.blocks) or not pinned(flow, k).is_file():
+        return
+    for job in plan_of(flow, k)["jobs"]:
+        jdir = flow.planner.job_dir(flow.spec, job)
+        if done_file(flow, job["id"]).is_file() or not (jdir / STARTED).is_file() or (jdir / "rc").is_file():
+            continue
+        rec = read(jdir / STARTED)
+        if not rec.get("awaited"):
+            continue
+        had = tries(flow, job)
+        count = int(had.get("cut", 0)) + 1
+        write(jdir / TRIES, {**had, "cut": count})
+        os.replace(jdir / STARTED, jdir / f"cut-{count}.json")  # that launch's record is set aside
+        if not job.get("of"):  # a closing job keeps its node, as when its launch failed
+            release(flow, rec["node"], str(jdir))
+        event(flow, k, f"{job['id']}: cut with the driver that awaited it, not ended; its next launch carries it on")
 
 
 def good_launch(flow: Flow, node: str) -> None:

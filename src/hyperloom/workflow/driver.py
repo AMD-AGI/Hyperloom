@@ -17,6 +17,8 @@ by one can be carried on by the other.
 
 A driver can be killed at any time. The jobs it started go on, and a driver started again finds every record:
 a booked block is not run again, a planned block keeps its plan, and a started job is looked at, not launched.
+The one exception is a job that ran in the killed driver's own process (``awaited.py``): it was cut with the
+driver, and the next driver launches it again.
 """
 
 from __future__ import annotations
@@ -169,6 +171,7 @@ def passes(flow: Flow, spawn_fn=None, max_loops: int | None = None, stop=None):
     if booked == 0 and not steps.state_before(flow, 0).is_file():
         steps.init(flow, steps.state_before(flow, 0))
     steps.resumed(flow, booked)  # a new run of the driver: every node gets its launches again
+    steps.cut(flow, booked)  # and a job that ran in the last driver's own process is pending again
     handles: dict[str, object] = {}
     made = itertools.count(1)
 

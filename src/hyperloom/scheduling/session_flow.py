@@ -9,7 +9,8 @@ The runner keeps the record, in the session's directory (:attr:`SessionLayout.fl
 nothing about a session. This module is the flow's planner: one job a phase, in the phases' order, and no job for
 the phases after the one that ended the session. A phase ends the session by leaving the stop reason as its result
 (:func:`leave_ending`): a failed PRELUDE, a map that was asked for alone or was rejected, an EXPLORE with no card
-left to measure on, and FINAL. A phase that raised ends it too.
+left to measure on, and FINAL. A phase that a stop or an error cut has not ended: the record says it started, and
+the runner would launch it again.
 
 The PHASE rows of the decision log stay the session's own log: each phase writes its row itself.
 """
