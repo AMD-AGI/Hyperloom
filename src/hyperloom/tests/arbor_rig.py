@@ -3,7 +3,7 @@
 
 """Fakes for the tests of Arbor's adapter (:mod:`hyperloom.specialist.arbor_adapter`): a fake Arbor checkout, run by
 the fakes of the agent rig (:mod:`agent_rig`), the adapter as the one this install has, and the real engine a test
-that runs one finds, or is skipped without."""
+that runs one is given, where the tree finds one (:mod:`hyperloom.common.engine_location`), or is skipped without."""
 
 from __future__ import annotations
 
@@ -17,9 +17,9 @@ from pathlib import Path
 
 import pytest
 
-import hyperloom
+from hyperloom.common.engine_location import EngineNotFound, engine_root
 from hyperloom.specialist import component_agent
-from hyperloom.specialist.arbor_adapter import ADAPTER, ARBOR_PYTHON, COMPONENT_MODULE, SETTINGS_ENV
+from hyperloom.specialist.arbor_adapter import ADAPTER, ARBOR_PYTHON, SETTINGS_ENV
 from hyperloom.tests.agent_rig import (
     COMPONENT_AGENT,
     CONFIG_FILE,
@@ -54,8 +54,6 @@ GATED_COMPONENT = (
 LAUNCH = f"{ARBOR_PYTHON} -m arbor run --config {CONFIG_FILE}"
 REASONS = ["component.plan[0]: m-attn: no title", "component mode needs a deadline"]
 
-#: The variable that names a checkout of the real engine, for the tests that run one.
-ENGINE_ROOT_ENV = "HYPERLOOM_TEST_ENGINE_ROOT"
 #: Set for an interpreter a test runs in the real engine's checkout, which is not the test's to write: it leaves no
 #: bytecode there.
 NO_BYTECODE_ENV = "PYTHONDONTWRITEBYTECODE"
@@ -76,22 +74,15 @@ def install_arbor(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(component_agent, "installed", lambda: (ADAPTER,))
 
 
-def engine_root() -> Path | None:
-    """The checkout of the real engine: the one :data:`ENGINE_ROOT_ENV` names, then the repository's own ``arbor``
-    directory, the first of them that holds the engine's component module; ``None`` when neither does."""
-
-    named = os.environ.get(ENGINE_ROOT_ENV, "").strip()
-    places = [*([Path(named)] if named else []), Path(hyperloom.__file__).resolve().parents[2] / "arbor"]
-    return next((place for place in places if (place / COMPONENT_MODULE).is_file()), None)
-
-
 def real_engine() -> Path:
-    """:func:`engine_root`, the test that asks skipped where there is none. A test asks where its checks against the
-    engine begin, so what it holds of the adapter alone has run by then."""
+    """The real engine's checkout, where the tree finds it (:func:`~hyperloom.common.engine_location.engine_root`);
+    the test that asks is skipped where there is none. A test asks where its checks against the engine begin, so what
+    it holds of the adapter alone has run by then."""
 
-    root = engine_root()
-    if root is None:
-        pytest.skip(f"no checkout of the engine: {ENGINE_ROOT_ENV} names none and the repository holds none")
+    try:
+        root = engine_root()
+    except EngineNotFound as error:
+        pytest.skip(str(error))
     return root
 
 
