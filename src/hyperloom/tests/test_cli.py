@@ -47,6 +47,7 @@ from typing import NoReturn
 import pytest
 
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
+from hyperloom.common.engine_location import ENV_ENGINE_ROOT, agent_source
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_ISL, DEFAULT_OSL
 from hyperloom.launch.resolve import SessionLaunch
 from hyperloom.common.preflight import model_catalog
@@ -870,6 +871,30 @@ def test_each_autonomous_agent_is_one_agent_branch_in_order() -> None:
 def test_an_agent_source_with_credentials_or_one_too_many_is_a_usage_error(extra: list[str]) -> None:
     with pytest.raises(ValueError, match="--autonomous-agent"):
         _settings(*extra)
+
+
+def test_the_word_engine_asks_for_the_engine_this_tree_holds_and_is_kept_as_the_word(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The word stands for a path of this machine. The session keeps the word, so that it can be carried on from
+    another checkout; whoever takes the agent's checkout asks for the path then."""
+    engine = tmp_path / "engine"
+    (engine / "arbor").mkdir(parents=True)
+    (engine / "arbor" / "__main__.py").write_text("", encoding="utf-8")
+    monkeypatch.setenv(ENV_ENGINE_ROOT, str(engine))
+
+    settings = _settings("--autonomous-agent", "engine", "--autonomous-agent", "/agents/b")
+
+    assert settings.agents == ("engine", "/agents/b")
+    assert agent_source("engine") == str(engine)
+    assert agent_source("/agents/b") == "/agents/b"
+
+
+def test_the_word_engine_with_no_engine_here_is_a_usage_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(ENV_ENGINE_ROOT, str(tmp_path / "nothing"))
+
+    with pytest.raises(ValueError, match="--autonomous-agent engine: .* is not the engine's checkout"):
+        _settings("--autonomous-agent", "engine")
 
 
 @pytest.mark.parametrize("source", ["ssh://git@github.com/acme/agent.git", "git@github.com:acme/agent.git@v1"])

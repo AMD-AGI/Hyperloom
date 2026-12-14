@@ -15,6 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import NamedTuple
 
+from hyperloom.common.engine_location import ENGINE_WORD, EngineNotFound, engine_root
 from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom.frameworks.framework_registry import is_scriptable, is_supported, model_name_env
 from hyperloom.frameworks.framework_registry import names as framework_names
@@ -544,6 +545,7 @@ def _add_agent_options(run: argparse.ArgumentParser) -> None:
         metavar="SOURCE",
         help=(
             "A third-party agent to run end to end on one branch, a git URL (URL@ref for a ref) or a local path;"
+            f" or the word `{ENGINE_WORD}`, for the engine this tree holds (a folder of that name is ./{ENGINE_WORD});"
             " repeatable, each opens one branch where EXPLORE starts, within --max-branches."
         ),
     )
@@ -782,11 +784,17 @@ SSH_SCHEMES = frozenset({"ssh", "git+ssh", "svn+ssh"})
 
 
 def _agents(sources: list[str], free: int) -> tuple[str, ...]:
-    """The agent sources; refused when one carries credentials, which come from the sandbox's environment only, or
-    when there are more than the ``free`` branches the user's directions leave."""
+    """The agent sources, the word for the engine kept as the word; refused when one carries credentials, which come
+    from the sandbox's environment only, when the word is given and no engine is here, or when there are more than
+    the ``free`` branches the user's directions leave."""
 
     if len(sources) > free:
         raise ValueError(f"--autonomous-agent is given {len(sources)} times, more than the {free} branches left")
+    if ENGINE_WORD in sources:
+        try:
+            engine_root()
+        except EngineNotFound as exc:
+            raise ValueError(f"--autonomous-agent {ENGINE_WORD}: {exc}") from None
     for source in sources:
         credentialed = CREDENTIALED_URL_RE.match(source)
         if credentialed is None:

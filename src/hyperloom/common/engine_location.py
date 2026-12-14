@@ -18,6 +18,8 @@ ENV_ENGINE_ROOT = "HYPERLOOM_ENGINE_ROOT"
 ENGINE_DIR = "arbor"
 #: The engine's package, in its checkout.
 ENGINE_PACKAGE = "arbor"
+#: The word that asks for the engine where an agent's source is given (``--autonomous-agent engine``).
+ENGINE_WORD = "engine"
 
 
 class EngineNotFound(Exception):
@@ -48,4 +50,22 @@ def is_engine(root: Path) -> bool:
     return (root / ENGINE_PACKAGE / "__main__.py").is_file()
 
 
-__all__ = ["ENGINE_DIR", "ENGINE_PACKAGE", "ENV_ENGINE_ROOT", "EngineNotFound", "engine_root", "is_engine"]
+def agent_source(source: str, environ: Mapping[str, str] | None = None) -> str:
+    """Where an agent given as ``source`` is taken from: the engine's checkout for the word :data:`ENGINE_WORD`, and
+    any other source as it is given. Raises :class:`EngineNotFound` for the word when no engine is here.
+
+    A session keeps the word, not the path it stands for: the path is this machine's, and the session may be carried
+    on from another checkout of the same commit."""
+    return str(engine_root(environ)) if source == ENGINE_WORD else source
+
+
+__all__ = [
+    "ENGINE_DIR",
+    "ENGINE_PACKAGE",
+    "ENGINE_WORD",
+    "ENV_ENGINE_ROOT",
+    "EngineNotFound",
+    "agent_source",
+    "engine_root",
+    "is_engine",
+]
