@@ -2675,6 +2675,36 @@ def test_a_session_another_run_holds_is_busy_before_the_command_sets_its_cards(
     assert _tree(layout.root) == before
 
 
+@pytest.mark.parametrize(
+    "command", [["final-only"], ["run", "--resume"], ["conc-sweep"]], ids=["final-only", "run --resume", "conc-sweep"]
+)
+@pytest.mark.usefixtures("ready_environment")
+def test_a_session_this_account_cannot_search_is_a_usage_error_not_a_traceback(
+    command: list[str], setting_cards: CardsSet, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The account cannot stat a path in the session's directory or open its manifest, as for a 0700 directory of
+    another account's; tests may run as root, which no mode keeps out, so the denials are stood in for."""
+    layout = _ended_before_final(tmp_path / "MB-20300102T030405Z-0123abcd")
+    stat = os.stat
+
+    def denied_inside(path: str | os.PathLike[str] | int, **kwargs: bool) -> os.stat_result:
+        if not isinstance(path, int) and Path(path).parent == layout.root:
+            raise PermissionError(13, "Permission denied", os.fspath(path))
+        return stat(path, **kwargs)
+
+    def unreadable(path: Path) -> NoReturn:
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(os, "stat", denied_inside)
+    monkeypatch.setattr(resumption, "read_manifest", unreadable)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main([*command, str(layout.root), "--apply-gpu-power-settings"])
+
+    assert exc.value.code == cli.EXIT_USAGE
+    assert setting_cards == []
+
+
 def _launch_line(out: str) -> dict[str, str]:
     """The keys of the one ``HYPERLOOM_LAUNCH`` line in ``out``, as a shell reads them."""
 

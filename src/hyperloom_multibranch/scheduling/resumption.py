@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -86,7 +87,9 @@ def held_lock(lock: Path) -> str:
 def refuse_held(layout: SessionLayout) -> None:
     """Raise :class:`SessionBusy` while another run over the session in ``layout`` holds its lock file."""
 
-    if layout.final_only_lock.exists():
+    # Not Path.exists: it raises where this account cannot search the session directory, and the manifest read after
+    # this check has to be the one that refuses such a directory, as a usage error.
+    if os.path.exists(layout.final_only_lock):
         raise SessionBusy(held_lock(layout.final_only_lock))
 
 
