@@ -76,7 +76,20 @@ A refusal is one line and exit code 2, and nothing has been made: no session, no
 | `holds no session of Hyperloom 2.0` | `hyperloom/frontdoor/jobs.py` | `--resume-from` names a directory that is not a session of 2.0. |
 | `the session's served tree` | `hyperloom/frontdoor/jobs.py` | A session is resumed where the framework is installed on the same path: another container of the same image. |
 
+## A finished campaign has no result to deliver
+
+The campaign ran to its end, and the command still exits with code 1: the reports' status is `failed`, and the
+second line of `reports/final.md` says which of the two it was. A launcher that reads the exit code, or the
+status, must not take such a session for a result.
+
+| The line says | Printed by | What to do |
+| --- | --- | --- |
+| `the campaign measured nothing: its baseline was not counted` | `hyperloom/frontdoor/deliver.py` | Every measurement failed, the first among them: a server that does not start, a benchmark that cannot run. The engine's log, under `optimizer_runs/` in the session, has its own words for why. Mend that and start a new campaign. |
+| `the launch the campaign kept failed the accuracy check` | `hyperloom/frontdoor/deliver.py` | The kept launch scores below the starting launch by more than the check allows, so it is not delivered. The session's reports and `patches/landed.patch` still say what was kept, for a person to read. |
+
 ## A campaign ends another way than expected
+
+These four are not faults.
 
 - **It ends before its hours are spent, with `deadline`.** The engine starts no iteration it estimates would end
   after the deadline, so the last part of the time may go unused. Nothing is wrong.
