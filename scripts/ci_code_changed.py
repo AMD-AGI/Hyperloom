@@ -7,8 +7,8 @@ changed the Inspector.
 Tests with Coverage and Lint start on every event so that their required checks always report; their expensive jobs
 then run only when this prints ``code=true``, and Lint's Inspector frontend job only when it prints ``inspector=true``.
 The documentation-only patterns are the canonical list in CONTRIBUTING.md; the Inspector's are its page, its server
-package and the ``.editorconfig`` the page's formatter reads. Both are matched as GitHub path filters match them
-(``*`` stays within one directory, ``**`` crosses them).
+package, the ``.editorconfig`` the page's formatter reads, and the Lint workflow that holds the frontend job. Both
+are matched as GitHub path filters match them (``*`` stays within one directory, ``**`` crosses them).
 """
 
 from __future__ import annotations
@@ -20,7 +20,12 @@ import sys
 from collections.abc import Iterable
 
 DOCS_ONLY_PATTERNS = ("**/*.md", "docs/**", "LICENSE*", "COPYRIGHT", "**/CODEOWNERS", ".gitattributes")
-INSPECTOR_PATTERNS = ("frontend/inspector/**", "src/hyperloom_multibranch/inspector/**", ".editorconfig")
+INSPECTOR_PATTERNS = (
+    "frontend/inspector/**",
+    "src/hyperloom_multibranch/inspector/**",
+    ".editorconfig",
+    ".github/workflows/lint.yml",
+)
 
 # A push that creates a branch reports this as its ``before`` commit.
 _NO_COMMIT = "0" * 40

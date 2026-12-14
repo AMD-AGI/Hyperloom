@@ -95,6 +95,7 @@ def _commit(repo: Path, rel: str) -> None:
         ("frontend/inspector/src/App.svelte", ["code=true", "inspector=true"]),
         ("src/hyperloom_multibranch/inspector/watcher.py", ["code=true", "inspector=true"]),
         (".editorconfig", ["code=true", "inspector=true"]),
+        (".github/workflows/lint.yml", ["code=true", "inspector=true"]),
     ],
 )
 def test_main_classifies_the_commits_it_is_given(tmp_path, monkeypatch, capsys, rel, expected):

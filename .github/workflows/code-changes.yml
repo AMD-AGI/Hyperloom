@@ -15,7 +15,7 @@ on:
         description: "'true' unless every changed path is documentation-only"
         value: ${{ jobs.classify.outputs.code }}
       inspector:
-        description: "'true' when a changed path is the Inspector's page, its server package or .editorconfig"
+        description: "'true' when a changed path is the Inspector's page, its server package, .editorconfig or lint.yml"
         value: ${{ jobs.classify.outputs.inspector }}
 
 permissions:
