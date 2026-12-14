@@ -93,6 +93,20 @@ def test_the_digest_says_a_run_whose_scheduler_exited_without_a_stop_ended_at_no
     assert "The run ended at a time not recorded; its last activity was " in text
 
 
+def test_the_digest_says_a_test_in_flight_may_be_queued_and_one_the_run_left_is_unfinished():
+    test = {"request_id": "r9", "branch": "b01", "kind": "test", "purpose": "explore", "state": "in_flight"}
+    test |= {"health": "in_flight", "requested_at": 1000.0, "measured_at": None, "withdrawn_at": None}
+    test |= {"conclusion": None, "commit_id": None, "failure_reason": None, "withdrawal_reason": ""}
+
+    assert digest.test_line(test, 1600.0) == (
+        "test r9 on b01 (test, explore): in_flight, queued or running (the session does not record which), "
+        "requested 10m ago"
+    )
+    assert ", unfinished: the run ended before it was measured," in digest.test_line(
+        {**test, "health": "unfinished"}, 1600.0
+    )
+
+
 def test_the_digest_says_when_an_open_branch_s_specialist_last_wrote_its_log():
     branch = {"branch": "b01", "origin": "open", "opened_at": 0.0, "head_commit": "c1", "stopped_at": None}
     branch |= {"stop_reason": None, "crashed_out": False, "probations": 0, "last_output_at": 1000.0}

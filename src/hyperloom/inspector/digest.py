@@ -22,7 +22,14 @@ MAX_CHARS = 24_000
 LINE = 240
 _DECISIONS, _FINISHED, _EARLIER_TEXT = 25, 12, 1500
 _REPLAY = "replay"
-_IN_FLIGHT = "in_flight"
+_IN_FLIGHT, _UNFINISHED = "in_flight", "unfinished"
+#: What a test's health adds to its state; a test in flight may still wait in the queue, so the time since its request
+#: is not how long it has run.
+_HEALTH = {
+    "ok": "",
+    _IN_FLIGHT: ", queued or running (the session does not record which)",
+    _UNFINISHED: ", unfinished: the run ended before it was measured",
+}
 
 
 def hms(t: float | None) -> str:
@@ -57,7 +64,7 @@ def test_line(test: Mapping, clock: float) -> str:
     """One test: where it ran, what it was for, how it went and when."""
     end = test["measured_at"] or test["withdrawn_at"]
     line = f"test {short(test['request_id'])} on {test['branch']} ({test['kind']}, {test['purpose']}): {test['state']}"
-    line += f", {test['health']}" if test["health"] not in ("ok", "running") else ""
+    line += _HEALTH.get(test["health"], f", {test['health']}")
     line += f", requested {ago(test['requested_at'], clock)}" + (f", ended {ago(end, clock)}" if end else "")
     if test["conclusion"]:
         line += f", concluded {test['conclusion']}" + (f" as {short(test['commit_id'])}" if test["commit_id"] else "")
@@ -142,7 +149,8 @@ def _tests(view: Mapping) -> list[str]:
     tests, clock = view["tests"], clock_of(view)
     counts = Counter(f"{t['state']}/{t['health']}" for t in tests)
     lines = ["Tests: " + (", ".join(f"{key} {n}" for key, n in sorted(counts.items())) or "none")]
-    lines += ["In flight: " + test_line(t, clock) for t in tests if t["state"] == _IN_FLIGHT]
+    lines += ["In flight: " + test_line(t, clock) for t in tests if t["health"] == _IN_FLIGHT]
+    lines += ["Unfinished: " + test_line(t, clock) for t in tests if t["health"] == _UNFINISHED]
     done = sorted(
         (t for t in tests if t["state"] != _IN_FLIGHT), key=lambda t: t["measured_at"] or t["withdrawn_at"] or 0
     )

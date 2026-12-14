@@ -245,8 +245,9 @@ the gateway's attribution; it is not recorded on the session's blackboard, so it
 which holds nothing later than the clock: the session id, workload, metric, start, deadline and caps; the scheduler's
 state and the run's end; the phase, the spend, the baseline and the badges; each branch (origin, head, stop and its
 reason, crashes, stalls, and when its specialist last wrote its process or `dsh` session log); the tests by state and
-health, those in flight and the last 12 ended (branch, kind, purpose, health, failure or withdrawal reason,
-conclusion); each commit's graded gain and merge; the last 25 decisions; the judge calls and the LLM spend by branch
+health, those in flight (said to be queued or running, which the session does not record), those the run's end left
+unfinished, and the last 12 ended (branch, kind, purpose, health, failure or withdrawal reason, conclusion); each
+commit's graded gain and merge; the last 25 decisions; the judge calls and the LLM spend by branch
 and source; the last five narrations and answers; the focus and the question. An explanation adds the item's facts:
 
 - a test: its record, its measured rounds, the commit it made, the decisions that name it, and the files with a path
