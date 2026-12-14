@@ -14,6 +14,8 @@ export const GAP_PX = 28;
 export const GAP_MIN = 300;
 /** Narrowest zoom, in seconds. */
 export const MIN_SPAN = 20;
+/** Least room between axis ticks: a label such as `13:02:06 UTC` is about 70 px wide at the axis's 10 px. */
+export const TICK_PX = 80;
 
 export interface Range {
   t0: number;
@@ -112,18 +114,16 @@ export function niceTicks(t0: number, t1: number, n: number, active = t1 - t0): 
   return out;
 }
 
-/** Axis ticks: round times plus the start of each active stretch, none inside a gap, at least 60 px apart. */
+/** Axis ticks: the start of each active stretch, then round times where they fit, none inside a gap, at least TICK_PX
+ *  apart. */
 export function axisTicks(r: Range, W: number, sc: Scale): number[] {
   const n = Math.max(2, Math.floor((W - LABEL) / 90));
-  const all = [...new Set([r.t0, ...sc.gaps.map((g) => g.b), ...niceTicks(r.t0, r.t1, n, sc.active)])];
-  let lastX = -1e9;
-  return all
-    .sort((a, b) => a - b)
-    .filter((t) => {
-      if (sc.gaps.some((g) => t > g.a && t < g.b) || sc.X(t) - lastX < 60) return false;
-      lastX = sc.X(t);
-      return true;
-    });
+  const kept: number[] = [];
+  for (const t of [r.t0, ...sc.gaps.map((g) => g.b), ...niceTicks(r.t0, r.t1, n, sc.active)]) {
+    const inGap = sc.gaps.some((g) => t > g.a && t < g.b);
+    if (!inGap && kept.every((k) => Math.abs(sc.X(t) - sc.X(k)) >= TICK_PX)) kept.push(t);
+  }
+  return kept.sort((a, b) => a - b);
 }
 
 /**

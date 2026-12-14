@@ -76,6 +76,8 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
 
 ### The page
 
+- **Times** are in UTC, and say so: `13:22:36 UTC`, with the month and day before a time more than a day from now
+  (`12-14 13:22:36 UTC`). Run information shows the manifest's start and deadline and the report's close the same way.
 - **Header**: the session id, the furthest phase, the scheduler's state, the run's end, the spend and the badges.
   "Run information" unfolds the manifest, the baseline, the report and the agent resources.
   - **Scheduler state**: `running since <time>` or `ended`, read from the newest scheduler the session's pid file

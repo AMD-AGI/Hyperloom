@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import { fmtTime } from "./format";
-import { runEnd, schedulerStatus } from "./run";
+import { runEnd, runFacts, schedulerStatus } from "./run";
 import type { RunEnd, RunInfo, SchedulerState } from "./types";
 
 const run = (state: SchedulerState | null, end: RunEnd | null = null): RunInfo => ({
@@ -40,5 +40,24 @@ describe("scheduler status and run end", () => {
     expect(schedulerStatus(run(null), true).text).toBe("not read in a replay");
     expect(runEnd(run(null), true).text).toBe("not reached at the clock");
     expect(runEnd({ ...run(null), report: { closed_at: 50 } }, true).text).toMatch(/^report closed /);
+  });
+});
+
+describe("run facts", () => {
+  it("shows the manifest's and the report's times as times, the rest as written", () => {
+    const facts = new Map(
+      runFacts(
+        {
+          ...run("ended"),
+          manifest: { started_at: 1000, deadline: 4600, metric: "output_throughput" },
+          report: { closed_at: 4000, stop_reason: "time_exhausted" },
+        },
+        null,
+      ),
+    );
+    expect([facts.get("started_at"), facts.get("deadline"), facts.get("report closed_at")]).toEqual(
+      [1000, 4600, 4000].map((t) => fmtTime(t)),
+    );
+    expect([facts.get("metric"), facts.get("report stop_reason")]).toEqual(["output_throughput", "time_exhausted"]);
   });
 });

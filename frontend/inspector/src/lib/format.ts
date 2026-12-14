@@ -6,13 +6,6 @@
 // toLocale*String builds an Intl formatter on every call, which cost a replay at x600 a tenth of its frame time;
 // the formatters are built once and reused.
 const numFormats = new Map<number, Intl.NumberFormat>();
-const timeFormat = new Intl.DateTimeFormat([], {
-  hour12: false,
-  hour: "numeric",
-  minute: "numeric",
-  second: "numeric",
-});
-const dateFormat = new Intl.DateTimeFormat([], { month: "2-digit", day: "2-digit" });
 
 export function fmtNum(n: number | null | undefined, digits = 1): string {
   if (n == null) return "–";
@@ -59,12 +52,15 @@ export function fmtBytes(b: number | null | undefined): string {
   return b + " B";
 }
 
-/** Local time of day; the date is added when *t* is more than a day from *wall*. */
+const two = (n: number): string => String(n).padStart(2, "0");
+
+/** Time of day in UTC, the zone named, as the narrator gives it: `13:22:36 UTC`; the month and day lead it when *t* is
+ *  more than a day from *wall*: `12-14 13:22:36 UTC`. */
 export function fmtTime(t: number | null | undefined, wall = Date.now() / 1000): string {
   if (t == null) return "–";
   const d = new Date(t * 1000);
-  const time = timeFormat.format(d);
-  return Math.abs(wall - t) > 86400 ? `${time} ${dateFormat.format(d)}` : time;
+  const time = `${two(d.getUTCHours())}:${two(d.getUTCMinutes())}:${two(d.getUTCSeconds())} UTC`;
+  return Math.abs(wall - t) > 86400 ? `${two(d.getUTCMonth() + 1)}-${two(d.getUTCDate())} ${time}` : time;
 }
 
 export function fmtDur(sec: number | null | undefined): string {

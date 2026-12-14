@@ -14,6 +14,7 @@ import {
   lanes,
   MIN_SPAN,
   niceTicks,
+  TICK_PX,
   tlScale,
   zoomAbout,
 } from "./scale";
@@ -105,7 +106,7 @@ describe("ticks", () => {
     expect(ticks[0]).toBe(10);
     expect(ticks).toContain(9000);
     expect(ticks.some((t) => t > 1000 && t < 9000)).toBe(false);
-    ticks.slice(1).forEach((t, i) => expect(sc.X(t) - sc.X(ticks[i])).toBeGreaterThanOrEqual(60));
+    ticks.slice(1).forEach((t, i) => expect(sc.X(t) - sc.X(ticks[i])).toBeGreaterThanOrEqual(TICK_PX));
   });
 });
 
