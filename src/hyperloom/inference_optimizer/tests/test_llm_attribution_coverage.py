@@ -18,7 +18,6 @@ _COMPONENTS = frozenset(
         "orchestration",
         "kernel_agent",
         "specialist",
-        "geak",
         "forge",
         "breakdown",
         # Framework-side reasoning (agent ranker, audit refinement, KB synthesis) and the quantization agent.
