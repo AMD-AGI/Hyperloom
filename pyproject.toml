@@ -114,6 +114,9 @@ exclude = [
 ".agents/skills/hyperloom-qwen3-8b-3h" = ["hyperloom/skills/hyperloom-qwen3-8b-3h/SKILL.md"]
 ".claude/skills/hyperloom-qwen3-8b-3h" = ["hyperloom/skills/hyperloom-qwen3-8b-3h/SKILL.md"]
 ".cursor/skills/hyperloom-qwen3-8b-3h" = ["hyperloom/skills/hyperloom-qwen3-8b-3h/SKILL.md"]
+".agents/skills/hyperloom-qwen3-14b-fp8-12h" = ["hyperloom/skills/hyperloom-qwen3-14b-fp8-12h/SKILL.md"]
+".claude/skills/hyperloom-qwen3-14b-fp8-12h" = ["hyperloom/skills/hyperloom-qwen3-14b-fp8-12h/SKILL.md"]
+".cursor/skills/hyperloom-qwen3-14b-fp8-12h" = ["hyperloom/skills/hyperloom-qwen3-14b-fp8-12h/SKILL.md"]
 # The skill that operates an Experience KB service with the hyperloom-kb command, under each agent's skills folder.
 ".agents/skills/hyperloom-kb" = ["hyperloom_kb/skills/hyperloom-kb/SKILL.md"]
 ".claude/skills/hyperloom-kb" = ["hyperloom_kb/skills/hyperloom-kb/SKILL.md"]

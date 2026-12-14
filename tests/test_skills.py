@@ -38,9 +38,29 @@ DEMOS = {
         "no_kernel": True,
         "target_gain": 30.0,
     },
+    "hyperloom-qwen3-14b-fp8-12h": {
+        "tp": 1,
+        "conc": 64,
+        "isl": 1024,
+        "osl": 1024,
+        "max_hours": 12.0,
+        "no_kernel": False,
+        "target_gain": 50.0,
+    },
 }
 #: The recorded flags each demo gives (the manifest's keys).
-RECORDED = {"hyperloom-qwen3-8b-3h": {"precision": "bf16"}}
+RECORDED = {"hyperloom-qwen3-8b-3h": {"precision": "bf16"}, "hyperloom-qwen3-14b-fp8-12h": {"precision": "fp8"}}
+#: The flags of 1.x's demo that 2.0's does not pass: each is said under "What differs", and nowhere else.
+NOT_PASSED = {
+    "hyperloom-qwen3-8b-3h": ("--phase-budget-framework-pct", "--no-enable-conc-sweep", "--no-enable-roofline"),
+    "hyperloom-qwen3-14b-fp8-12h": ("--phase-budget-framework-pct", "--phase-budget-kernel-pct"),
+}
+#: Of those, the ones 2.0 refuses by name, with the value 1.x's demo gave.
+REFUSED = [
+    ("hyperloom-qwen3-8b-3h", ["--phase-budget-framework-pct", "0.50"]),
+    ("hyperloom-qwen3-14b-fp8-12h", ["--phase-budget-framework-pct", "0.43"]),
+    ("hyperloom-qwen3-14b-fp8-12h", ["--phase-budget-kernel-pct", "0.42"]),
+]
 #: What stands in for the shell's variables in a skill's launch block.
 SHELL = {"MODEL_PATH": "/models/Qwen3-8B", "FRAMEWORK": "vllm"}
 #: A campaign setting the launch must give as a flag, so that nothing rests on a default or on the environment.
@@ -65,8 +85,13 @@ def test_every_command_a_skill_names_is_one_the_front_door_has(skill):
 
 
 def _launch(skill: str) -> list[str]:
-    """The arguments of the skill's one ``hyperloom optimize`` launch, with the shell's variables filled in."""
-    blocks = [block for block in re.findall(r"```bash\n(.*?)```", _text(skill), re.S) if "-m hyperloom optimize" in block]
+    """The arguments of the skill's one ``hyperloom optimize`` launch, with the shell's variables filled in. A
+    block that carries a session on (``--resume-from``) is no launch: it starts no campaign."""
+    blocks = [
+        block
+        for block in re.findall(r"```bash\n(.*?)```", _text(skill), re.S)
+        if "-m hyperloom optimize" in block and "--resume-from" not in block
+    ]
     assert len(blocks) == 1, f"{skill}: one launch block is expected, found {len(blocks)}"
     command = blocks[0].replace("\\\n", " ").split("-m hyperloom optimize", 1)[1].split(">", 1)[0]
     for name, value in SHELL.items():
@@ -94,13 +119,23 @@ def test_a_demo_gives_every_campaign_setting_as_a_flag(skill):
     assert [flag for flag in GIVEN if flag not in argv] == []
 
 
-@pytest.mark.parametrize("more", [["--phase-budget-framework-pct", "0.50"]])
-def test_a_flag_of_1_x_s_demo_that_2_0_refuses_would_fail_the_launch(more):
+@pytest.mark.parametrize(("skill", "more"), REFUSED)
+def test_a_flag_of_1_x_s_demo_that_2_0_refuses_would_fail_the_launch(skill, more):
     """What the first test rests on: the parser refuses, by name, the flag 1.x's demo passed and 2.0's does not.
-    1.x's other one, ``--target-gain 30``, is a flag of 2.0's since the engine takes a target as a gain."""
+    1.x's other one, ``--target-gain``, is a flag of 2.0's since the engine takes a target as a gain."""
     with pytest.raises(Refused) as refused:
-        flags.parse([*_launch("hyperloom-qwen3-8b-3h"), *more], {})
+        flags.parse([*_launch(skill), *more], {})
     assert more[0] in str(refused.value)
+
+
+def test_the_line_that_carries_a_demo_over_a_scheduler_s_jobs_is_one_2_0_takes():
+    """The 12-hour demo is longer than many a scheduler's job: its skill gives the line the next job runs."""
+    text = _text("hyperloom-qwen3-14b-fp8-12h")
+    lines = [line for line in text.splitlines() if "-m hyperloom optimize" in line and "--resume-from" in line]
+    assert len(lines) == 1
+    words = shlex.split(lines[0].split("-m hyperloom optimize", 1)[1].split("#", 1)[0].replace('"$SESSION_DIR"', "/a/session"))
+    assert flags.parse(words, {}).resume_from == "/a/session"
+    assert "HYPERLOOM_JOB_MINUTES" in text and "exits with code 75" in text
 
 
 @pytest.mark.parametrize("skill", DEMOS)
@@ -116,10 +151,11 @@ def test_a_demo_skill_names_itself_and_only_what_2_0_has(skill):
     assert not re.search(r"(?<!\w)\.env\b", body) and "state.json" not in body
     for command in NOT_IN_2_0:
         assert f"hyperloom {command}" not in text and command not in body
-    for flag in ("--phase-budget-framework-pct", "--no-enable-conc-sweep", "--no-enable-roofline"):
+    for flag in NOT_PASSED[skill]:
         assert flag not in body and flag in text, f"{flag}: said under what differs, and nowhere else"
     # The target is the demo's own, as in 1.x: in the launch, and said to the user before it.
-    assert body.count("--target-gain 30") == 2, "the settings' table and the launch each give the target"
+    target = f"--target-gain {DEMOS[skill]['target_gain']:g}"
+    assert body.count(target) == 2, "the settings' table and the launch each give the target"
 
 
 @pytest.mark.parametrize("skill", DEMOS)

@@ -125,6 +125,6 @@ the Hyperloom that has the command: `pip install "hyperloom-inference-optimizer<
 
 ## Skills
 
-The package installs four skills into a workspace: `hyperloom-setup`, `hyperloom-optimize`, `hyperloom-kb` and
-the three-hour demo, `hyperloom-qwen3-8b-3h`. The twelve-hour demos and the demo for a custom workload are not
-carried yet.
+The package installs five skills into a workspace: `hyperloom-setup`, `hyperloom-optimize`, `hyperloom-kb` and
+two demos, the three-hour `hyperloom-qwen3-8b-3h` and the twelve-hour `hyperloom-qwen3-14b-fp8-12h`. The
+twelve-hour demo with KernelForge and the demo for a custom workload are not carried yet.

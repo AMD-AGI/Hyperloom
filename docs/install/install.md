@@ -33,9 +33,10 @@ python3 -m hyperloom --version
 - **Not settled yet:** what stands for `<the Hyperloom 2.0 wheel>`, the distribution's name and version, and
   where pip fetches it from.
 - **Use the Python that serves the model** for every command on this page.
-- **What the directory then holds:** the package, with the engine that runs a campaign inside it, and four skills
+- **What the directory then holds:** the package, with the engine that runs a campaign inside it, and five skills
   for a coding agent under `.claude/skills/`, `.agents/skills/` and `.cursor/skills/`: `hyperloom-setup`,
-  `hyperloom-optimize`, `hyperloom-kb` and the three-hour demo, `hyperloom-qwen3-8b-3h`.
+  `hyperloom-optimize`, `hyperloom-kb` and two demos, the three-hour `hyperloom-qwen3-8b-3h` and the
+  twelve-hour `hyperloom-qwen3-14b-fp8-12h`.
 
 ## Make the host ready, once
 
@@ -73,8 +74,8 @@ framework, the engine, git, the credential by name, and the staged tools.
 
 The skills the install puts in the workspace do the steps of this page. Ask the agent to set up Hyperloom, and it
 follows `hyperloom-setup`; `hyperloom-optimize` then checks the host for a model and starts a campaign, and
-`hyperloom-qwen3-8b-3h` is a three-hour demo. An agent is never given a credential in the chat: export it in the
-shell.
+`hyperloom-qwen3-8b-3h` is a three-hour demo, a first campaign for a new host. `hyperloom-qwen3-14b-fp8-12h` is
+a twelve-hour one. An agent is never given a credential in the chat: export it in the shell.
 
 ## A host with no serving framework
 

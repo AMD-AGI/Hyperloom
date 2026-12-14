@@ -29,13 +29,16 @@ CREDENTIAL = "stand-in-credential-7f3a-not-a-real-one"
 LEGS = {
     "docker-sglang-3h": ("setup-image-sglang.md", "demo-3h.md", "Qwen3-8B"),
     "docker-vllm-3h": ("setup-image-vllm.md", "demo-3h.md", "Qwen3-8B"),
+    "docker-sglang-12h": ("setup-image-sglang.md", "demo-12h.md", "Qwen3-14B-FP8"),
+    "docker-vllm-12h": ("setup-image-vllm.md", "demo-12h.md", "Qwen3-14B-FP8"),
 }
 #: Legs of 1.x's matrix that 2.0 does not run yet, each with words of the one line that refuses it.
 NOT_YET = {
     "docker-atom-3h": "sglang and vllm only",
     "baremetal-atom-forge-12h": "sglang and vllm only",
-    "docker-vllm-12h": "no 12-hour demo skill",
-    "docker-sglang-forge-12h": "no 12-hour demo skill",
+    "docker-vllm-forge-12h": "no demo skill runs KernelForge",
+    "docker-sglang-forge-12h": "no demo skill runs KernelForge",
+    "baremetal-vllm-12h": "hyperloom setup --install-framework",
     "baremetal-vllm-3h": "hyperloom setup --install-framework",
     "baremetal-sglang-3h": "hyperloom setup --install-framework",
 }
@@ -55,7 +58,7 @@ prompt="$(cat)"
 echo "bg=${CLAUDE_CODE_DISABLE_BACKGROUND_TASKS:-unset} framework=${FRAMEWORK:-unset} model=${MODEL_PATH:-unset} user_data=${USER_DATA_PATH:-unset} agent_model=${ANTHROPIC_MODEL:-unset} engine=${HYPERLOOM_ENGINE_ROOT:-unset} args=$*" >> turns.log
 printf '%s\n-----\n' "$prompt" >> prompts.log
 case "$(printf '%s\n' "$prompt" | head -n1)" in
-  "# Pre-release leg: the 3-hour demo"|"Your previous turn ended without"*)
+  "# Pre-release leg: the "*"-hour demo"|"Your previous turn ended without"*)
     [ "${STUB_SESSION:-}" = none ] && { echo "nothing launched"; exit 0; }
     d="$USER_DATA_PATH/Qwen3-8B/20260101T000000Z-abcdefgh"
     mkdir -p "$d/engine" "$d/reports" "$d/optimizer_runs"
@@ -96,8 +99,9 @@ def leg_env(tmp_path: Path) -> dict[str, str]:
     bin_dir.mkdir()
     _exe(bin_dir / "claude", STUB_CLAUDE)
     _exe(bin_dir / "stand-in-pip", STUB_PIP)
-    (tmp_path / "models" / "Qwen3-8B").mkdir(parents=True)
-    (tmp_path / "models" / "Qwen3-8B" / "config.json").write_text("{}", encoding="utf-8")
+    for model in ("Qwen3-8B", "Qwen3-14B-FP8"):
+        (tmp_path / "models" / model).mkdir(parents=True)
+        (tmp_path / "models" / model / "config.json").write_text("{}", encoding="utf-8")
     (tmp_path / "engine" / "arbor").mkdir(parents=True)
     (tmp_path / "engine" / "arbor" / "__init__.py").write_text("", encoding="utf-8")
     (tmp_path / "a.whl").write_text("", encoding="utf-8")
@@ -222,6 +226,18 @@ def test_reports_written_while_the_campaign_runs_are_no_verdict(leg_env, end):
     assert "the campaign had not ended within 3s" in done.stdout and "PASS" not in done.stdout
 
 
+@pytest.mark.parametrize("leg", ["docker-vllm-12h", "docker-sglang-12h"])
+def test_a_12_hour_leg_gives_the_agent_its_own_demo_and_model(leg_env, leg):
+    done = _run([leg], leg_env)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "demo 12h turn" in done.stdout and "PASS: the campaign completed (deadline)" in done.stdout
+    workspace = _workspace(leg_env, leg)
+    turns = (workspace / "turns.log").read_text().splitlines()
+    assert all(f"model={leg_env['LEG_MODELS_DIR']}/Qwen3-14B-FP8 " in turn for turn in turns)
+    prompts = (workspace / "prompts.log").read_text()
+    assert "`hyperloom-qwen3-14b-fp8-12h`" in prompts and "`hyperloom-qwen3-8b-3h`" not in prompts
+
+
 def test_a_manifest_that_is_no_session_s_is_not_taken_for_the_campaign(leg_env):
     """Setup stages the benchmark tools under the same root, and they hold files named manifest.json."""
     done = _run(["docker-vllm-3h"], {**leg_env, "STUB_STAGED": "1", "LEG_DEADLINE_S": "5"})
@@ -323,6 +339,9 @@ def test_every_prompt_belongs_to_a_leg_and_says_how_its_turn_ends():
     for backend in ("sglang", "vllm"):
         assert f"`setup complete: docker/{backend}`" in (PROMPTS / f"setup-image-{backend}.md").read_text(encoding="utf-8")
     assert "`hyperloom-qwen3-8b-3h`" in (PROMPTS / "demo-3h.md").read_text(encoding="utf-8")
+    twelve = (PROMPTS / "demo-12h.md").read_text(encoding="utf-8")
+    # The runner carries no campaign over a scheduler's jobs: the prompt keeps the agent off the skill's step for it.
+    assert "`hyperloom-qwen3-14b-fp8-12h`" in twelve and "Do not set a hand-off time" in twelve
 
 
 def test_the_runner_is_a_script_a_host_can_run():

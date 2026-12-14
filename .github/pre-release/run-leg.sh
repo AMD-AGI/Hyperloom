@@ -19,9 +19,11 @@
 #   run-leg.sh --resolve <leg-id>    print what the leg resolves to and exit; needs no environment
 #
 # Leg id: (baremetal|docker)-(sglang|vllm|atom)[-forge]-(3h|12h), as in 1.x. `docker-*` means the framework's
-# image is the container this runs in, not a container the leg starts. 2.0 runs the 3-hour legs on an image today:
-# docker-sglang-3h and docker-vllm-3h (Qwen3-8B, bf16, no kernel work). Every other id of 1.x's matrix is refused
-# by --resolve, by name, with what it waits for.
+# image is the container this runs in, not a container the leg starts. 2.0 runs the legs on an image:
+# docker-sglang-3h and docker-vllm-3h (Qwen3-8B, bf16, no kernel work), and docker-sglang-12h and docker-vllm-12h
+# (Qwen3-14B-FP8, kernel work too). A 12-hour leg needs an environment that lasts the whole demo: the runner
+# carries no campaign from one scheduler's job to the next. Every other id of 1.x's matrix is refused by
+# --resolve, by name, with what it waits for.
 #
 # Required environment (no defaults: every location, model and credential comes from the caller):
 #   CI_VERSION       unique id of this attempt; it keys the workspace and the agent's session, so a new attempt
@@ -30,7 +32,7 @@
 #   USER_DATA_PATH   where Hyperloom's sessions go. It must be this leg's alone: the runner judges the newest
 #                    session written under it since the leg began
 #   LEG_MODEL_PATH   the model's directory for this leg, or
-#   LEG_MODELS_DIR   a directory that holds Qwen3-8B/
+#   LEG_MODELS_DIR   a directory that holds Qwen3-8B/ (the 3-hour legs) and Qwen3-14B-FP8/ (the 12-hour legs)
 #   CLAUDE_MODEL     the model of the coding agent and of the campaign's own agent
 #   a credential     ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN or CLAUDE_CODE_OAUTH_TOKEN (a gateway also needs
 #                    ANTHROPIC_BASE_URL)
@@ -76,10 +78,13 @@ resolve_leg() {
   HOURS="${BASH_REMATCH[4]%h}"
   # What 2.0 cannot run yet, each by name. The order is the order a reader fixes them in.
   [ "$BACKEND" != atom ] || die_usage "leg '$LEG' is not in 2.0: Hyperloom 2.0 serves sglang and vllm only"
-  [ "$HOURS" = 3 ] || die_usage "leg '$LEG' is not in 2.0 yet: there is no 12-hour demo skill"
-  [ "$FORGE" = 0 ] || die_usage "leg '$LEG' is not in 2.0 yet: the 3-hour demo leaves kernels alone, so it has no -forge leg"
-  [ "$SCENARIO" = docker ] || die_usage "leg '$LEG' is not in 2.0 yet: a bare-metal leg waits for 'hyperloom setup --install-framework'"
-  MODEL_NAME=Qwen3-8B
+  [ "$FORGE" = 0 ] || die_usage "leg '$LEG' is not in 2.0 yet: no demo skill runs KernelForge"
+  [ "$SCENARIO" = docker ] || die_usage "leg '$LEG' is not in 2.0 yet: a bare-metal leg waits for a setup prompt that runs 'hyperloom setup --install-framework'"
+  # Each demo has its model, as in 1.x.
+  case "$HOURS" in
+    3) MODEL_NAME=Qwen3-8B ;;
+    12) MODEL_NAME=Qwen3-14B-FP8 ;;
+  esac
   SETUP_PROMPT="$PROMPTS_DIR/setup-image-${BACKEND}.md"
   DEMO_PROMPT="$PROMPTS_DIR/demo-${HOURS}h.md"
   [ -f "$SETUP_PROMPT" ] || die_usage "leg '$LEG' has no setup prompt ($SETUP_PROMPT)"
