@@ -821,13 +821,22 @@ hyperloom run ... --autonomous-agent engine --autonomous-agent engine --max-bran
   `node-b`, and the second runs at home when home has eight cards, or waits.
 - **The variable is a leg's:** the file is read each time a session starts or is carried on, so a
   `hyperloom run --resume` names the nodes it has, which need not be those the session began with. A leg without
-  the variable runs on one node, as before.
-- **Each node is proved once,** when the leg starts, before a branch is placed on it: it answers to its name, runs
+  the variable runs on one node, as before. A branch that ran on a node the next leg is not given is not carried
+  on there.
+- **Each node is proved once,** when the leg starts, before a branch is placed on it, and before that what an
+  earlier leg of the session left running on the node is ended. The proof: the node answers to its name, runs
   commands as the session's account, runs the session's image, sees the session's directory with what the session
   just wrote there, has no process on the cards it was given with, and those cards read as the session declares its
   own. A node with a problem is left out, with the problem in the log and in `MB-toolbox/nodes/nodes.json`, which
-  names the home node too; nothing on it is changed. With no node that passes, the log says so once and every
-  branch runs at home.
+  names the home node too. With no node that passes, the log says so once and every branch runs at home.
+- **A node that stops answering** takes no further branch in that leg: one that answers no call for ten minutes,
+  or on which a branch's processes could not be confirmed ended.
+- **What a node needs and the session does not prove:** its own way out to the LLM gateway and, unless the image
+  has them, to the package index; and the ports of a branch's block free, since a branch's ports are the session's
+  numbering (`--agent-port`), used on the node it runs on.
+- **Not after an enablement that installed into the environment:** give no other nodes to a session whose
+  environment `hyperloom enablement` installed into. The proof compares the image as it was built, so what the
+  enablement installed at home afterwards is not on the node, and nothing refuses such a session.
 - **The session's directory must be this account's alone** (mode 700, on it or on a directory above it): a node
   executes scripts the session writes there.
 - **Three refusals, before any node is asked,** in this order: the file cannot be read as a nodes file; the
