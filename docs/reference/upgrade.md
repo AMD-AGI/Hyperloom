@@ -925,15 +925,12 @@ or read, and there is no switch that brings it back.
   `--mark-trace`: on gfx942 it faults the first warmup forward of a dense FP8
   model, so ATOM graph replays are labelled by kernel name only. A multi-node roofline whose
   trace is GPU-idle is no longer profiled again with DP attention stripped.
-* **Fusion and system findings are gone.** `last_trace_analyze` no longer has
-  `fusion_findings` or `system_findings`, the specialist evidence section no
-  longer shows them, and forge-fuse is no longer given fusion hints.
+* **No fusion hints.** forge-fuse is no longer given fusion hints.
 * **Lower efficiencies.** A GEMM's efficiency, and every roofline ceiling, is
   computed against the card's vendor peak, not TraceLens' measured achievable
-  peak, so the same kernel reads a lower efficiency than before. A roofline
-  snapshot's `perfmodel_breakdown.peak_achievable_tflops` is now
-  `peak_tflops`, and a multi-branch session's `roofline_ceiling` rests on
-  vendor peaks. The `gpu_arch_json_vendor_peak` warning no longer occurs.
+  peak, so the same kernel reads a lower efficiency than before. A
+  multi-branch session's `roofline_ceiling` rests on vendor peaks. The
+  `gpu_arch_json_vendor_peak` warning no longer occurs.
 * **Warnings.** The digest's warnings reach `trace_health_warnings` under
   their own codes: `no_step_annotations`, `no_graph_captures`, `speculative_decoding` and
   `low_<coverage>` (`low_stepped`, `low_graph_labelled`, `low_with_shapes`,
