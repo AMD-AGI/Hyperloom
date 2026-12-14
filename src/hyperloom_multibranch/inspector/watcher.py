@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import bisect
 import logging
+import math
 import threading
 import time
 from dataclasses import dataclass
@@ -165,7 +166,8 @@ class Watcher:
         self.skipped_rows = 0
         self.watcher_error: str | None = None
         self.artifact_index = artifacts_mod.ArtifactIndex()
-        self._last_index = 0.0
+        self._last_index = -math.inf
+        self._index_stale = True
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -215,10 +217,13 @@ class Watcher:
         with self.lock:
             changed |= (board, skipped) != (self.board, self.skipped_rows)
             self.board, self.skipped_rows = board, skipped
+            # A change seen inside the window keeps the index stale until the first poll after it: the last files a
+            # session writes come with no later change to rebuild on.
+            self._index_stale |= changed
             now = time.monotonic()
-            if not self._last_index or (changed and now - self._last_index > _INDEX_EVERY_SEC):
+            if self._index_stale and now - self._last_index > _INDEX_EVERY_SEC:
                 self.artifact_index = artifacts_mod.index(self.session_dir)
-                self._last_index = now
+                self._last_index, self._index_stale = now, False
             if changed:
                 self.version += 1
 

@@ -11,6 +11,7 @@ from pathlib import Path
 
 from hyperloom_multibranch.inspector import artifacts
 from hyperloom_multibranch.inspector import server as server_mod
+from hyperloom_multibranch.inspector import watcher as watcher_mod
 from hyperloom_multibranch.inspector.server import InspectorServer, ServeOptions
 from hyperloom_multibranch.inspector.tests.conftest import FAKE_KEY, copy_of
 from hyperloom_multibranch.inspector.watcher import (
@@ -162,6 +163,25 @@ def test_snapshot_says_where_the_artifact_list_is_cut(ran_session, monkeypatch):
     monkeypatch.setattr(artifacts, "MAX_FILES", 2)
     snap = _live(ran_session).snapshot()
     assert (snap["artifact_count"], snap["artifacts_cut_at"]) == (2, 2)
+
+
+def test_a_file_written_inside_the_index_window_is_listed_by_the_first_poll_after_it(
+    ran_session, tmp_path, monkeypatch
+):
+    session = copy_of(ran_session, tmp_path)
+    watcher = _live(session)
+    decisions = SessionLayout(session).decisions
+    last = decisions.read_text(encoding="utf-8").splitlines()[-1]
+    with decisions.open("a", encoding="utf-8") as handle:
+        handle.write(last + "\n")
+    (session / "late.json").write_text("{}", encoding="utf-8")
+    watcher.poll()
+    assert "late.json" not in [a["path"] for a in watcher.artifacts_at()]
+
+    monkeypatch.setattr(watcher_mod, "_INDEX_EVERY_SEC", 0.0)
+    watcher.poll()
+
+    assert "late.json" in [a["path"] for a in watcher.artifacts_at()]
 
 
 def test_a_poll_that_fails_is_logged_once_and_shown_until_one_succeeds(ran_session, caplog, monkeypatch):
