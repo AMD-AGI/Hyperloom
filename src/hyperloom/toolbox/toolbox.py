@@ -384,6 +384,22 @@ class RealToolbox:
 
         raise RequestRejected("this toolbox's backend has no cards to lease", "unsupported_kind")
 
+    async def lease_placed_sandbox(
+        self, branch_id: str, node: str, cards: int, *, charge: LeaseCharge, lifetime_sec: float | None = None
+    ) -> BranchLease:
+        """The lease of a branch the scheduler placed on ``node``: ``""`` is the home node, whose lease is
+        :meth:`lease_branch_sandbox`'s, waiting as it waits; any other is a node the session was given, whose cards a
+        toolbox that has an account of them leases in place of its own, and every other toolbox refuses.
+
+        Raises:
+            RequestRejected: ``invalid_request`` for another node this toolbox has no cards on, and what
+                :meth:`lease_branch_sandbox` raises.
+        """
+
+        if node:
+            raise RequestRejected(f"this toolbox has no cards on {node} to lease", "invalid_request")
+        return await self.lease_branch_sandbox(branch_id, cards, charge=charge, lifetime_sec=lifetime_sec)
+
     async def release_branch_sandbox(self, lease_id: str) -> None:
         """Return the cards of a lease; idempotent, and safe to call from several tasks at once."""
 
