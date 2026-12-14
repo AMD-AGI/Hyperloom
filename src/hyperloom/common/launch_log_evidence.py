@@ -10,7 +10,6 @@ import hashlib
 import logging
 import re
 import shlex
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -65,27 +64,11 @@ _PROFILING_LAUNCH_FLAGS: frozenset[str] = frozenset(
     }
 )
 
-#: Spellings of one knob, folded to the name SGLang reports: it accepts
-#: ``--tensor-parallel-size`` but reports ``tp_size``.
-_SGLANG_FLAG_ALIASES: dict[str, str] = {
-    "--tp": "--tp-size",
-    "--tensor-parallel-size": "--tp-size",
-    "--dp": "--dp-size",
-    "--data-parallel-size": "--dp-size",
-    "--attention-data-parallel-size": "--attn-dp-size",
-    "--pipeline-parallel-size": "--pp-size",
-}
-
 #: Per-backend marker for the start of a captured launch argv.
 _LAUNCH_ARGV_MARKERS: dict[str, str] = {
     "sglang": "launch_server",
     "vllm": "vllm",
 }
-
-
-def split_launch_flags(argv_tail: str) -> str:
-    """Remove run-specific and profiling flags from a captured launch argv."""
-    return " ".join(_kept_launch_tokens(_launch_tokens(argv_tail)))
 
 
 def _launch_tokens(tail: str) -> list[str]:
@@ -145,17 +128,6 @@ def _reads_as_argv(tokens: list[str]) -> bool:
         else:
             operands += 1
     return True
-
-
-def launch_flag_setting_name(flag: str, framework: str) -> str:
-    """The setting key a launch flag sets under ``framework``.
-
-    Under SGLang ``--dp`` and ``--dp-size`` both set ``dp_size``; an engine with
-    no record folds nothing, which is the spelling the flag already carries.
-    """
-    spec = _LAUNCH_RECORDS.get(str(framework or "").strip().lower())
-    aliases = spec.flag_aliases if spec else {}
-    return aliases.get(flag, flag).lstrip("-").replace("-", "_")
 
 
 def launch_argv_from_log(path: str, framework: str) -> str:
@@ -262,7 +234,7 @@ def _binding_from_tokens(tokens: list[str]) -> dict[str, Any]:
 def observed_model_binding_from_log(path: str, framework: str) -> dict[str, Any]:
     """Read the model and parallelism the server was actually launched with.
 
-    Read from the raw launch line, before :func:`split_launch_flags` removes
+    Read from the raw launch line, before :func:`launch_argv_from_log` drops
     those operands as run-local: without it the evidence carries only the
     *requested* model, and a server that resolved a different one yields
     evidence that is non-empty and wrong.
@@ -329,9 +301,6 @@ _SGLANG_OBSERVED_IDENTITY_FIELDS = frozenset(
 #: requested setting is judged unconfirmed for want of an observed side.
 _VLLM_NON_DEFAULT_ARGS_RE = re.compile(r"non[-_]default args:\s*\{", re.IGNORECASE)
 
-#: vLLM's flag names are the keys it reports, so nothing needs folding.
-_VLLM_FLAG_ALIASES: dict[str, str] = {}
-
 
 @dataclass(frozen=True)
 class _LaunchRecord:
@@ -348,8 +317,6 @@ class _LaunchRecord:
     #: Keys the identity read keeps; ``None`` keeps the whole record, as the
     #: config read always does.
     identity_fields: frozenset[str] | None
-    #: Launch-flag spellings folded to the names this engine reports.
-    flag_aliases: Mapping[str, str]
     #: Whether an unreadable value in an allowlisted field voids the record.
     #: SGLang's is all literals, so one that is not means the record is not the
     #: one we think; vLLM routinely prints object reprs, where skipping the key
@@ -361,7 +328,6 @@ _LAUNCH_RECORDS: dict[str, _LaunchRecord] = {
     "sglang": _LaunchRecord(
         marker=_SGLANG_SERVER_ARGS_LOG_RE,
         identity_fields=_SGLANG_OBSERVED_IDENTITY_FIELDS,
-        flag_aliases=_SGLANG_FLAG_ALIASES,
         identity_rejects_unreadable_values=True,
     ),
     "vllm": _LaunchRecord(
@@ -372,7 +338,6 @@ _LAUNCH_RECORDS: dict[str, _LaunchRecord] = {
         # the parsers, ``async_scheduling`` -- and every such requested flag was
         # then judged unconfirmed however plainly the record showed it.
         identity_fields=None,
-        flag_aliases=_VLLM_FLAG_ALIASES,
         identity_rejects_unreadable_values=False,
     ),
 }
@@ -584,12 +549,6 @@ _ENGINE_ADJUSTED_RE = re.compile(
 )
 _ENGINE_ADJUSTED_MAX = 64
 
-#: Setting-name prefixes SGLang derives from other settings once DP attention is
-#: on: it divides ``chunked_prefill_size`` by the attention-DP size and re-clamps
-#: the CUDA-graph batch sizes to it. The resolved value is then not the value a
-#: flag would pass, so "the record equals my flag" proves nothing for these.
-_SGLANG_DERIVED_UNDER_DP_ATTENTION = ("chunked_prefill_size", "cuda_graph_max_bs", "cuda_graph_bs")
-
 
 def engine_adjusted_settings_from_log(path: str, framework: str) -> dict[str, dict[str, str]]:
     """Settings the engine says it rewrote, as ``{name: {"requested": old, "resolved": new}}``.
@@ -619,19 +578,6 @@ def engine_adjusted_settings_from_log(path: str, framework: str) -> dict[str, di
     except OSError:
         return {}
     return adjusted
-
-
-def settings_the_engine_rewrote(config: Mapping[str, Any], adjusted: Mapping[str, Any] | None = None) -> frozenset[str]:
-    """Names in ``config`` whose resolved value is not the value a launch flag would pass.
-
-    The engine's own report (``adjusted``) is authoritative. The DP-attention
-    rule backs it for logs that predate the report or never carried it.
-    """
-    names = {str(name) for name in (adjusted or {})}
-    attn_dp_size = config.get("attn_dp_size")
-    if config.get("enable_dp_attention") is True or (isinstance(attn_dp_size, int) and attn_dp_size > 1):
-        names.update(key for key in config if str(key).startswith(_SGLANG_DERIVED_UNDER_DP_ATTENTION))
-    return frozenset(names)
 
 
 def _read_launch_record(path: str, spec: _LaunchRecord) -> str:

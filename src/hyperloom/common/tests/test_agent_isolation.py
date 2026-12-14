@@ -27,10 +27,7 @@ from hyperloom.common.isolation.agent_isolation import (
     AccountIsolation,
     BwrapIsolation,
     IsolationRefused,
-    IsolationReport,
     NoIsolation,
-    agent_isolation_report,
-    announce_agent_isolation,
     bwrap_isolation,
     choose_agent_isolation,
     choose_sandbox_isolation,
@@ -38,7 +35,6 @@ from hyperloom.common.isolation.agent_isolation import (
     isolation_required,
     layer_bwrap,
     require_agent_isolation,
-    session_isolation_lines,
     unconfined_launch,
 )
 from hyperloom.common.env_safety import SPECIALIST_USER_ENV, RunAs, RunAsError
@@ -404,133 +400,25 @@ def test_bubblewrap_alone_names_its_probe_s_reasons_where_it_finds_a_problem(pro
     assert probe.asked == [LAYER]
 
 
-# ---- the report and the start-up line ----
+# ---- an unconfined launch says so ----
 
 
-def test_the_report_of_an_unconfined_local_run_names_both_tiers(probe):
-    probe.answer = DENIED
-    report = agent_isolation_report()
-    reasons = (
-        NOT_SET,
-        "bubblewrap (/usr/bin/bwrap, 0.11.1): bwrap: setting up uid map: Permission denied",
-        f"running them as an account: {SANDBOX_ACCOUNT}",
-    )
-    assert report == IsolationReport("none", "none", False, None, reasons)
-    assert report.line() == "agent isolation: specialists none, sandboxes none: " + "; ".join(reasons)
-
-
-def test_the_report_names_the_bubblewrap_in_use(probe):
-    probe.answer = ON_PATH
-    report = agent_isolation_report()
-    assert (report.specialists, report.sandboxes, report.bwrap) == ("bwrap", "bwrap", "0.13.1 /usr/bin/bwrap")
-    assert report.line().startswith(
-        "agent isolation: specialists bwrap, sandboxes bwrap (bubblewrap 0.13.1 /usr/bin/bwrap): "
-    )
-
-
-def test_the_report_records_a_refusal_instead_of_raising(account, probe):
-    account(["CAP_KILL"])
-    probe.answer = DENIED
-    report = agent_isolation_report()
-    assert (report.specialists, report.sandboxes, report.required) == ("refused", "none", True)
-
-
-def test_an_account_for_specialists_and_a_bubblewrap_sandbox_report_both(account, probe):
-    probe.answer = ON_PATH
-    report = agent_isolation_report()
-    assert (report.specialists, report.sandboxes, report.required) == ("account", "bwrap", True)
-    assert report.bwrap == "0.13.1 /usr/bin/bwrap"
-    assert report.reasons == (f"running them as an account: {SANDBOX_ACCOUNT}",)
-
-
-def test_start_up_says_once_with_a_warning_that_agents_run_unconfined(caplog, probe):
-    probe.answer = MISSING
+def test_an_unconfined_launch_warns_once_then_says_a_new_reason_at_info(caplog, probe: Probes):
+    unconfined = "agents run unconfined on this host, as before: they can read this account's files and credentials"
     with caplog.at_level(logging.INFO, logger=agent_isolation.__name__):
-        report = announce_agent_isolation()
-        announce_agent_isolation()
-    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
-    assert warnings == [
-        "agents run unconfined on this host, as before: they can read this account's files and credentials "
-        f"({'; '.join(report.reasons)})"
-    ]
-
-
-def test_start_up_names_only_the_unconfined_sandboxes_when_specialists_have_an_account(account, caplog, probe):
-    probe.answer = MISSING
-    with caplog.at_level(logging.WARNING, logger=agent_isolation.__name__):
-        announce_agent_isolation()
-    assert [r.getMessage().split(",")[0] for r in caplog.records] == ["agent sandboxes run unconfined on this host"]
-
-
-def test_start_up_says_one_info_line_when_every_agent_is_confined(caplog, probe):
-    probe.answer = ON_PATH
-    with caplog.at_level(logging.INFO, logger=agent_isolation.__name__):
-        report = announce_agent_isolation()
-    assert [(r.levelno, r.getMessage()) for r in caplog.records] == [(logging.INFO, report.line())]
-
-
-def test_start_up_warns_once_naming_specialists_that_would_be_refused(account, caplog, probe):
-    account(["CAP_KILL"])
-    probe.answer = DENIED
-    with caplog.at_level(logging.WARNING, logger=agent_isolation.__name__):
-        report = announce_agent_isolation()
-    assert [r.getMessage() for r in caplog.records] == [
-        "agent sandboxes run unconfined on this host, as before: they can read this account's files and credentials; "
-        f"specialists will be refused: they must be isolated here, and no tier can ({'; '.join(report.reasons)})"
-    ]
-
-
-def test_start_up_of_a_hosted_run_that_cannot_isolate_warns_that_every_agent_would_be_refused(caplog, probe):
-    probe.answer = LAYER_DENIED
-    with pytest.raises(IsolationRefused):
-        require_agent_isolation(bwrap=LAYER)
-    with caplog.at_level(logging.WARNING, logger=agent_isolation.__name__):
-        report = announce_agent_isolation()
-    assert (report.specialists, report.sandboxes, report.required) == ("refused", "refused", True)
-    assert [r.getMessage().split(" (")[0] for r in caplog.records] == [
-        "specialists and agent sandboxes will be refused: they must be isolated here, and no tier can"
-    ]
-
-
-def test_a_launch_that_runs_unconfined_after_start_up_found_bubblewrap_warns_once_and_the_report_counts_it(
-    caplog, probe: Probes
-):
-    """A probe that passed at start-up and gave no answer in time at a launch: nothing said agents run unconfined."""
-    with caplog.at_level(logging.INFO, logger=agent_isolation.__name__):
-        probe.answer = ON_PATH
-        report = announce_agent_isolation()
+        probe.answer = MISSING
+        first = choose_agent_isolation()
+        unconfined_launch(first)
+        unconfined_launch(first)
         probe.answer = NO_ANSWER
         later = choose_agent_isolation()
-        assert isinstance(later, NoIsolation)
+        assert isinstance(later, NoIsolation) and later.why != first.why
         unconfined_launch(later)
-        unconfined_launch(later)
-    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
-    assert warnings == [
-        f"agents run unconfined on this host, as before: they can read this account's files and credentials "
-        f"({later.why})"
+    said = [(r.levelno, r.getMessage()) for r in caplog.records if r.getMessage().startswith("agents run unconfined")]
+    assert said == [
+        (logging.WARNING, f"{unconfined} ({first.why})"),
+        (logging.INFO, f"{unconfined} ({later.why})"),
     ]
-    assert session_isolation_lines() == (
-        report.line(),
-        f"agent isolation: 2 agent launches ran unconfined: {later.why}",
-    )
-
-
-def test_a_launch_after_start_up_warned_that_agents_run_unconfined_adds_no_second_warning(caplog, probe: Probes):
-    probe.answer = MISSING
-    with caplog.at_level(logging.INFO, logger=agent_isolation.__name__):
-        report = announce_agent_isolation()
-        unconfined_launch(choose_agent_isolation())
-    assert [r.levelno for r in caplog.records].count(logging.WARNING) == 1
-    assert session_isolation_lines() == (
-        report.line(),
-        f"agent isolation: 1 agent launch ran unconfined: {NOT_SET}; bubblewrap: not found on PATH",
-    )
-
-
-def test_a_process_that_announced_nothing_and_launched_nothing_unconfined_reports_nothing(probe: Probes):
-    probe.answer = ON_PATH
-    choose_agent_isolation()
-    assert session_isolation_lines() == ()
 
 
 # ---- the launch command line ----

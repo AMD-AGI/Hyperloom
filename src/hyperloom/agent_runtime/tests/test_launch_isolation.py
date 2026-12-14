@@ -29,7 +29,6 @@ from hyperloom.common.isolation.agent_isolation import (
     BwrapIsolation,
     IsolationRefused,
     NoIsolation,
-    session_isolation_lines,
 )
 from hyperloom.common.env_safety import RunAs
 from hyperloom_common.proctree import REAP_MARK_ENV, running
@@ -313,15 +312,12 @@ def test_a_sandbox_launch_with_no_policy_is_refused_never_run_unconfined(tmp_pat
     assert prepared.status is None
 
 
-def test_an_unconfined_launch_is_counted_for_the_session_report_and_said_once(tmp_path, caplog):
+def test_an_unconfined_launch_is_said_once(tmp_path, caplog):
     with caplog.at_level(logging.WARNING, logger="hyperloom.common.isolation.agent_isolation"):
         for _ in range(2):
             prepare_launch(NoIsolation(("no tier here",)), _place(tmp_path), ["claude"], _env())
 
     assert len(caplog.records) == 1 and caplog.records[0].getMessage().endswith("(no tier here)")
-    assert session_isolation_lines() == ("agent isolation: 2 agent launches ran unconfined: no tier here",)
-    prepare_launch(_bwrap(), _place(tmp_path), ["claude"], _env()).release()
-    assert session_isolation_lines() == ("agent isolation: 2 agent launches ran unconfined: no tier here",)
 
 
 def test_the_parents_copy_of_the_status_pipe_is_closed_once_the_launch_holds_its_own(tmp_path):

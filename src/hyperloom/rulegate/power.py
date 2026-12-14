@@ -18,8 +18,7 @@ from typing import Any
 GPU_POWER_TOTAL_W = "gpu_power_total_w"
 GPU_POWER_MAX_W = "gpu_power_max_w"
 
-#: Why a budget refuses a test, by the names :func:`hyperloom.common.perf_metric.power_veto_reason` gives them: no
-#: usable reading, a card over the per-card ceiling, the cards' sum over the total one.
+#: Why a budget refuses a test: no usable reading, a card over the per-card ceiling, the cards' sum over the total one.
 POWER_UNMEASURED = "power_unmeasured"
 GPU_POWER_BUDGET_EXCEEDED = "gpu_power_budget_exceeded"
 POWER_BUDGET_EXCEEDED = "power_budget_exceeded"

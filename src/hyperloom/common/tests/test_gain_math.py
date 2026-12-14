@@ -16,12 +16,6 @@ def test_gain_math_branches() -> None:
     assert gain_math.gain_pct(120.0, 0.0) is None
     assert gain_math.gain_pct(110.0, 100.0) == pytest.approx(10.0)
 
-    assert gain_math.gain_pct_or_zero(120.0, 0.0) == 0.0
-    assert gain_math.gain_pct_or_zero(90.0, 100.0) == pytest.approx(-10.0)
-
-    assert gain_math.incremental_gain_pct(120.0, 0.0) is None
-    assert gain_math.incremental_gain_pct(110.0, 100.0) == pytest.approx(10.0)
-
 
 @pytest.mark.parametrize(
     ("baseline", "candidate", "threshold", "passed"),

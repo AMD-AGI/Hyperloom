@@ -442,37 +442,37 @@ def test_codex_sandbox_rejects_an_unresolved_mode():
 
 def test_resolve_codex_sandbox_mode_defaults_to_workspace_write():
     """An omitted setting must never silently grant full filesystem access."""
-    assert cs.resolve_codex_sandbox_mode(env={}) == "workspace-write"
+    assert cs._resolve_codex_sandbox_mode(sandbox_mode="", source={}) == "workspace-write"
 
 
 def test_resolve_codex_sandbox_mode_reads_the_operator_variable():
     """A deployment may explicitly select a contained preset."""
-    assert cs.resolve_codex_sandbox_mode(env={_SANDBOX_MODE_ENV: " Read-Only "}) == "read-only"
+    assert cs._resolve_codex_sandbox_mode(sandbox_mode="", source={_SANDBOX_MODE_ENV: " Read-Only "}) == "read-only"
 
 
 def test_resolve_codex_sandbox_mode_allows_bypass_with_mode_opt_in():
     """Explicit bypass in the deployment environment permits full access."""
-    assert cs.resolve_codex_sandbox_mode(env={_SANDBOX_MODE_ENV: "bypass"}) == "bypass"
+    assert cs._resolve_codex_sandbox_mode(sandbox_mode="", source={_SANDBOX_MODE_ENV: "bypass"}) == "bypass"
 
 
 def test_resolve_codex_sandbox_mode_requires_the_environment_mode_opt_in_for_bypass():
     """A caller argument cannot replace the operator-owned mode opt-in."""
     with pytest.raises(cs.CodexSessionUnavailableError, match=_SANDBOX_MODE_ENV):
-        cs.resolve_codex_sandbox_mode(sandbox_mode="bypass", env={})
+        cs._resolve_codex_sandbox_mode(sandbox_mode="bypass", source={})
 
 
 def test_resolve_codex_sandbox_mode_reads_the_process_environment(monkeypatch):
     """Callers that pass no environment inherit the app-server's own."""
     monkeypatch.setenv(_SANDBOX_MODE_ENV, "read-only")
 
-    assert cs.resolve_codex_sandbox_mode() == "read-only"
+    assert cs._resolve_codex_sandbox_mode(sandbox_mode="", source=cs._effective_env()) == "read-only"
 
 
 def test_resolve_codex_sandbox_mode_prefers_an_explicit_mode():
     """A caller that states its mode outranks the deployment-wide setting."""
-    resolved = cs.resolve_codex_sandbox_mode(
+    resolved = cs._resolve_codex_sandbox_mode(
         sandbox_mode=" Read-Only ",
-        env={_SANDBOX_MODE_ENV: "workspace-write"},
+        source={_SANDBOX_MODE_ENV: "workspace-write"},
     )
 
     assert resolved == "read-only"
@@ -481,7 +481,7 @@ def test_resolve_codex_sandbox_mode_prefers_an_explicit_mode():
 def test_resolve_codex_sandbox_mode_rejects_an_unknown_value():
     """A typo must name the variable and every accepted mode, not degrade silently."""
     with pytest.raises(cs.CodexSessionUnavailableError) as excinfo:
-        cs.resolve_codex_sandbox_mode(env={_SANDBOX_MODE_ENV: "full-access"})
+        cs._resolve_codex_sandbox_mode(sandbox_mode="", source={_SANDBOX_MODE_ENV: "full-access"})
 
     message = str(excinfo.value)
     assert _SANDBOX_MODE_ENV in message

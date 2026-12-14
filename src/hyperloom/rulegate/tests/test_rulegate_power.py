@@ -3,7 +3,6 @@
 
 import pytest
 
-from hyperloom.common.perf_metric import power_veto_reason
 from hyperloom.rulegate.power import (
     GPU_POWER_BUDGET_EXCEEDED,
     GPU_POWER_MAX_W,
@@ -111,23 +110,6 @@ def test_a_test_with_no_reading_is_unmeasured_under_any_ceiling(budget):
 )
 def test_a_reading_over_a_ceiling_is_refused_a_card_before_the_sum_and_one_at_a_ceiling_is_not(budget, defect):
     assert budget.defect(READING) == defect
-
-
-@pytest.mark.parametrize(
-    ("total", "per_gpu"),
-    [(4000.0, None), (3000.0, None), (None, 900.0), (None, 800.0), (3000.0, 900.0), (4000.0, 800.0), (3000.0, 800.0)],
-)
-def test_a_budget_refuses_what_the_power_veto_refuses_for_the_same_ceilings_with_the_same_reason(total, per_gpu):
-    """The budget refuses what :func:`power_veto_reason` vetoes for the same ceilings, one ceiling here holding for
-    every serving card."""
-    budget = PowerBudget(total, per_gpu)
-    ceilings = {"total_budget_w": total or 0.0, "per_gpu_budget_w": dict.fromkeys(BY_GPU, per_gpu) if per_gpu else None}
-    assert budget.defect(PowerReading.of(round_power_metrics({BY_GPU_FIELD: BY_GPU}))) == power_veto_reason(
-        BY_GPU, **ceilings
-    )
-    assert budget.defect(PowerReading.of(round_power_metrics({BY_GPU_FIELD: None}))) == power_veto_reason(
-        None, **ceilings
-    )
 
 
 @pytest.mark.parametrize("watts", [0.0, -1.0, NAN, INF, True, "900"], ids=str)

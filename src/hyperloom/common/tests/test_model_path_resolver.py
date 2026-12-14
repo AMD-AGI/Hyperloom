@@ -111,13 +111,3 @@ def test_resolve_serving_model_path_prefers_hl_model_base(tmp_path, monkeypatch)
 
     resolved = resolve_serving_model_path("amd/DeepSeek-V4-Pro")
     assert resolved == str(local)
-
-
-def test_resolve_session_model_path_honors_params_then_state_then_env(monkeypatch):
-    from hyperloom.common.model_paths import resolve_session_model_path
-
-    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
-    monkeypatch.setenv("MODEL_PATH", "/env/model")
-    assert resolve_session_model_path(params={"model_path": "/params/model"}) == "/params/model"
-    assert resolve_session_model_path(state_model_path="/state/model") == "/state/model"
-    assert resolve_session_model_path() == "/env/model"

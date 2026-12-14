@@ -54,21 +54,6 @@ def resolve_dep_dir(name: str, env_var: str | None = None) -> Path:
     return root / name
 
 
-def resolve_e2e_runner() -> str:
-    """GEAK's ``run_e2e.py``: ``$GEAK_E2E_RUNNER``, else ``interface/run_e2e.py`` in the GEAK checkout."""
-    runner = os.environ.get("GEAK_E2E_RUNNER", "").strip()
-    if runner and Path(runner).is_file():
-        return runner
-    candidate = resolve_dep_dir("GEAK", "GEAK_ROOT") / "interface" / "run_e2e.py"
-    if candidate.is_file():
-        return str(candidate)
-    raise FileNotFoundError(
-        "e2e runner not found. Set GEAK_E2E_RUNNER to "
-        "<GEAK checkout>/interface/run_e2e.py (the installer exports it), "
-        "or set GEAK_ROOT/HYPERLOOM_CACHE_DIR."
-    )
-
-
 def tracelens_root() -> Path:
     """TraceLens checkout root, via :func:`resolve_dep_dir` (``$TRACELENS_ROOT`` else newest ``TraceLens@<sha>`` else bare)."""
     return resolve_dep_dir("TraceLens", "TRACELENS_ROOT")

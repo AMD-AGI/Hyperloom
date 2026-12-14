@@ -173,7 +173,7 @@ def _log(tmp_path, name, text):
 
 
 def test_observed_model_binding_is_read_for_sglang_and_vllm(tmp_path):
-    from hyperloom.common.launch_log_evidence import observed_model_binding_from_log, split_launch_flags
+    from hyperloom.common.launch_log_evidence import launch_argv_from_log, observed_model_binding_from_log
 
     sglang = _log(
         tmp_path,
@@ -192,8 +192,8 @@ def test_observed_model_binding_is_read_for_sglang_and_vllm(tmp_path):
         assert binding["tp"] == tp
         assert "/models/" not in str(binding)
     # The forwarded flags still carry no model or parallelism operand.
-    forwarded = split_launch_flags("--model /models/b --tensor-parallel-size 4 --mem-fraction-static 0.9")
-    assert forwarded == "--mem-fraction-static 0.9"
+    assert launch_argv_from_log(sglang, "sglang") == "--mem-fraction-static 0.9"
+    assert launch_argv_from_log(vllm_serve, "vllm") == launch_argv_from_log(vllm_module, "vllm") == ""
 
 
 def test_framework_outside_the_marker_table_has_no_observable_binding(tmp_path):

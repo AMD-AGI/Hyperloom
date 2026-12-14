@@ -547,8 +547,8 @@ def prepare_launch(
     identity variables are its. In a bubblewrap sandbox: ``HOME``, the CLI state and compiler caches named outside
     the trees it writes, and the temporary directory, are pointed inside it (:data:`SANDBOX_DIRECTORIES`), its
     confinement is derived (:func:`specialist_confinement`), and what it reaches from its own network is served
-    (:func:`_network`). Unconfined: nothing is changed, and the launch is said and
-    counted for the session report (:func:`~hyperloom.common.isolation.agent_isolation.unconfined_launch`).
+    (:func:`_network`). Unconfined: nothing is changed, and the launch is said
+    (:func:`~hyperloom.common.isolation.agent_isolation.unconfined_launch`).
 
     Raises:
         IsolationRefused: The sandbox's confinement cannot be built: a path it reads is reached through a tree it

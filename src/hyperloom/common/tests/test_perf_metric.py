@@ -17,10 +17,8 @@ from hyperloom.common.perf_metric import (
     holds_within_band,
     incomparability_reason,
     intvty_grading_enabled,
-    output_tput_of,
     parse_intvty_noise_pct,
     perf_snapshot_from_mapping,
-    total_tput_of,
 )
 
 # Shaped like a measured AgentX round: prefill dominates the token budget (~114k prompt / ~806 output tokens), so
@@ -41,33 +39,6 @@ def _measured(**pct: float) -> dict[str, float]:
     for axis, delta in pct.items():
         out[axis] = _BASELINE[axis] * (1.0 + delta / 100.0)
     return out
-
-
-@pytest.mark.parametrize(
-    "mode,env,expected",
-    [
-        ("", "", False),
-        ("synthetic", "0", False),
-        ("agentx", "0", True),
-        (" AgentX ", "", True),
-        ("synthetic", "true", True),
-        (None, "1", True),
-    ],
-)
-def test_agentx_active_uses_workload_identity_not_grading_override(monkeypatch, mode, env, expected):
-    from hyperloom.common.perf_metric import agentx_active
-
-    monkeypatch.setenv("HYPERLOOM_AGENTX", env)
-    monkeypatch.setenv("HYPERLOOM_PERF_METRIC", "output_throughput")
-    assert agentx_active(benchmark_mode=mode) is expected
-
-
-def test_agentx_active_reads_the_bound_benchmark_config(monkeypatch, native_benchmark):
-    from hyperloom.common.perf_metric import agentx_active
-
-    monkeypatch.delenv("HYPERLOOM_AGENTX", raising=False)
-    monkeypatch.setenv("HYPERLOOM_BENCHMARK_CONFIG", str(native_benchmark))
-    assert agentx_active() is True
 
 
 def test_snapshot_carries_both_graded_axes():
@@ -92,7 +63,7 @@ def test_total_falls_back_to_input_plus_output(total):
     data = {k: v for k, v in _BASELINE.items() if k != "total_throughput"}
     snap = perf_snapshot_from_mapping({**data, **total})
     assert snap is not None
-    assert total_tput_of(snap) == pytest.approx(_BASELINE["input_throughput"] + _BASELINE["output_throughput"])
+    assert snap[GRADED_TOTAL] == pytest.approx(_BASELINE["input_throughput"] + _BASELINE["output_throughput"])
 
 
 def test_snapshot_requires_both_graded_axes():
@@ -184,53 +155,6 @@ def test_an_explicit_metric_still_outranks_the_persisted_marker(monkeypatch):
     monkeypatch.delenv("HYPERLOOM_AGENTX", raising=False)
     monkeypatch.setenv("HYPERLOOM_PERF_METRIC", "output_throughput")
     assert intvty_grading_enabled(benchmark_mode="agentx") is False
-
-
-# --- output_tput_of ---
-
-
-def test_output_tput_of_prefers_the_measurement_field_over_tput():
-    assert output_tput_of({**_BASELINE, "tput": 1.0}) == pytest.approx(_BASELINE["output_throughput"])
-
-
-def test_output_tput_of_falls_back_to_tput():
-    assert output_tput_of({"tput": 183.0}) == pytest.approx(183.0)
-
-
-def test_output_tput_of_reports_zero_when_absent():
-    assert output_tput_of({}) == 0.0
-    assert output_tput_of(None) == 0.0
-
-
-def test_output_per_gpu_is_stamped_from_the_session_chip_count():
-    """The frontier's y axis is derived here so consumers read one figure, not a division they each repeat."""
-    from hyperloom.common.perf_metric import GRADED_OUTPUT_PER_GPU, stamp_output_per_gpu
-
-    measurement = dict(_BASELINE)
-    stamp_output_per_gpu(measurement, 8)
-    assert measurement[GRADED_OUTPUT_PER_GPU] == pytest.approx(_BASELINE["output_throughput"] / 8)
-
-
-def test_output_per_gpu_is_left_unstamped_without_a_chip_count():
-    """A missing or zero chip count must not publish the aggregate as if it were per GPU."""
-    from hyperloom.common.perf_metric import GRADED_OUTPUT_PER_GPU, stamp_output_per_gpu
-
-    for chips in (None, 0, "", -1):
-        measurement = dict(_BASELINE)
-        stamp_output_per_gpu(measurement, chips)
-        assert GRADED_OUTPUT_PER_GPU not in measurement, f"chips={chips!r} should leave the axis unstamped"
-
-
-def test_a_stamped_copy_carries_the_per_gpu_output_and_leaves_its_source_alone():
-    from hyperloom.common.perf_metric import with_output_per_gpu
-
-    source = {"output_throughput": 1120.0, "ttft_mean_ms": 100.0}
-    assert with_output_per_gpu(source, 8) == {
-        "output_throughput": 1120.0,
-        "ttft_mean_ms": 100.0,
-        "output_tput_per_gpu": 140.0,
-    }
-    assert source == {"output_throughput": 1120.0, "ttft_mean_ms": 100.0}
 
 
 def test_graded_axes_publish_the_display_figures():

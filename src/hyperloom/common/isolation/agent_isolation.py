@@ -7,11 +7,8 @@ There is no switch. :func:`choose_agent_isolation` takes the account tier (:clas
 ``HYPERLOOM_SPECIALIST_USER`` names an account this process can start a child as and later signal, else bubblewrap
 (:class:`BwrapIsolation`) when its probe passes. When neither works, a launch that must be isolated refuses with
 :class:`IsolationRefused`, naming the reasons of both; any other launch runs unconfined as before
-(:class:`NoIsolation`, carrying both reasons), which :func:`announce_agent_isolation` says once at start-up with a
-WARNING and :func:`agent_isolation_report` records for the session report. A launch that runs unconfined says so
-itself (:func:`unconfined_launch`): with the process's one WARNING when start-up did not say it already (a probe that
-passed then and gave no answer in time at the launch), and in the session report's lines
-(:func:`session_isolation_lines`).
+(:class:`NoIsolation`, carrying both reasons). A launch that runs unconfined says so itself
+(:func:`unconfined_launch`): the process's one WARNING the first time, then one INFO line for each new reason.
 
 Isolation is required in a hosted run (its entry calls :func:`require_agent_isolation` once at start-up, which marks
 the process) and, for a specialist, wherever ``HYPERLOOM_SPECIALIST_USER`` is set. An agent sandbox's commands
@@ -41,7 +38,7 @@ import dataclasses
 import logging
 import os
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -70,10 +67,7 @@ __all__ = [
     "AgentIsolation",
     "BwrapIsolation",
     "IsolationRefused",
-    "IsolationReport",
     "NoIsolation",
-    "agent_isolation_report",
-    "announce_agent_isolation",
     "bwrap_isolation",
     "choose_agent_isolation",
     "choose_sandbox_isolation",
@@ -81,7 +75,6 @@ __all__ = [
     "isolation_required",
     "layer_bwrap",
     "require_agent_isolation",
-    "session_isolation_lines",
     "unconfined_launch",
 ]
 
@@ -195,37 +188,15 @@ class NoIsolation:
 AgentIsolation = AccountIsolation | BwrapIsolation | NoIsolation
 
 
-@dataclass(frozen=True)
-class IsolationReport:
-    """How this process's agents are isolated: ``specialists`` and ``sandboxes`` are each :data:`ACCOUNT`,
-    :data:`BWRAP`, :data:`NONE` or :data:`REFUSED`; ``required`` whether a specialist must be isolated here;
-    ``bwrap`` the bubblewrap in use (``X.Y.Z PATH``); ``reasons`` why a launch is not as another account."""
-
-    specialists: str
-    sandboxes: str
-    required: bool
-    bwrap: str | None
-    reasons: tuple[str, ...]
-
-    def line(self) -> str:
-        """The report as one line, for a session report."""
-        text = f"agent isolation: specialists {self.specialists}, sandboxes {self.sandboxes}"
-        if self.bwrap:
-            text += f" (bubblewrap {self.bwrap})"
-        return text + (": " + "; ".join(self.reasons) if self.reasons else "")
-
-
 @dataclass
 class _Process:
-    """What this process was told at start-up, what it has logged (``warned_unconfined``: the WARNING that agents run
-    unconfined), the report start-up announced, and the agent launches that ran unconfined since, by their reasons."""
+    """What this process was told at start-up and what it has logged (``warned_unconfined``: the WARNING that agents
+    run unconfined)."""
 
     hosted: bool = False
     layer_bwrap: str | None = None
     logged: set[str] = field(default_factory=set)
     warned_unconfined: bool = False
-    announced: IsolationReport | None = None
-    unconfined: dict[str, int] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
@@ -387,84 +358,7 @@ def require_agent_isolation(*, bwrap: str | None) -> AgentIsolation:
     return choose_agent_isolation()
 
 
-@dataclass(frozen=True)
-class _Decision:
-    """One choice as the report names it, its reasons, and the bubblewrap it uses."""
-
-    how: str
-    reasons: tuple[str, ...] = ()
-    bwrap: BwrapProbe | None = None
-
-
-def _decided(choose: Callable[[], AgentIsolation]) -> _Decision:
-    """What ``choose`` gives now; a refusal is a decision too."""
-    try:
-        found = choose()
-    except IsolationRefused as refused:
-        return _Decision(REFUSED, refused.reasons)
-    if isinstance(found, AccountIsolation):
-        return _Decision(ACCOUNT)
-    if isinstance(found, BwrapIsolation):
-        return _Decision(BWRAP, found.notes, found.probe)
-    return _Decision(NONE, found.reasons)
-
-
-def agent_isolation_report() -> IsolationReport:
-    """How a specialist and an agent sandbox launched now would be isolated, and why not as an account; never
-    raises."""
-    specialists = _decided(choose_agent_isolation)
-    sandboxes = _decided(choose_sandbox_isolation)
-    in_use = specialists.bwrap or sandboxes.bwrap
-    return IsolationReport(
-        specialists=specialists.how,
-        sandboxes=sandboxes.how,
-        required=isolation_required(),
-        bwrap=BwrapIsolation(in_use).shown if in_use else None,
-        reasons=tuple(dict.fromkeys((*specialists.reasons, *sandboxes.reasons))),
-    )
-
-
-def announce_agent_isolation() -> IsolationReport:
-    """Say once at start-up how this process's agents are isolated: one WARNING when some run unconfined or would be
-    refused, naming which and why, else one INFO line. Returns the report."""
-    report = agent_isolation_report()
-    decisions = (("specialists", report.specialists), ("agent sandboxes", report.sandboxes))
-    unconfined = [name for name, how in decisions if how == NONE]
-    refused = [name for name, how in decisions if how == REFUSED]
-    said = []
-    if unconfined:
-        what = "agents" if len(unconfined) == len(decisions) else unconfined[0]
-        said.append(f"{what} {UNCONFINED}")
-    if refused:
-        said.append(f"{' and '.join(refused)} will be refused: they must be isolated here, and no tier can")
-    message = f"{'; '.join(said)} ({'; '.join(report.reasons)})"
-    if unconfined:
-        _warn_unconfined(message)
-    elif refused:
-        _log_once(logging.WARNING, message)
-    else:
-        _log_once(logging.INFO, report.line())
-    with _STATE.lock:
-        _STATE.announced = report
-    return report
-
-
 def unconfined_launch(isolation: NoIsolation) -> None:
-    """Record that an agent was just launched unconfined, as ``isolation`` says why, for the session report, and say
-    so: this process's one WARNING that agents run unconfined when nothing said it yet, else one INFO line for each
-    reason."""
-    with _STATE.lock:
-        _STATE.unconfined[isolation.why] = _STATE.unconfined.get(isolation.why, 0) + 1
+    """Say that an agent was just launched unconfined, as ``isolation`` says why: this process's one WARNING that agents
+    run unconfined when nothing said it yet, else one INFO line for each reason."""
     _warn_unconfined(f"agents {UNCONFINED} ({isolation.why})")
-
-
-def session_isolation_lines() -> tuple[str, ...]:
-    """What a session report says of how its agents were isolated: the report start-up announced
-    (:func:`announce_agent_isolation`), and how many agent launches ran unconfined since, for each reason; none when
-    neither happened in this process."""
-    with _STATE.lock:
-        announced, unconfined = _STATE.announced, dict(_STATE.unconfined)
-    lines = [announced.line()] if announced is not None else []
-    for why, count in unconfined.items():
-        lines.append(f"agent isolation: {count} agent launch{'' if count == 1 else 'es'} ran unconfined: {why}")
-    return tuple(lines)

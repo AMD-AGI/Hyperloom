@@ -133,10 +133,10 @@ directory, and none is read while the path names another.
 Where neither works, a launch that must be isolated refuses, naming the reasons of both tiers: every launch through the
 chooser in a hosted run (its entry calls `require_agent_isolation()` once at start-up, so a host where neither works refuses before
 anything runs), and a specialist's wherever `HYPERLOOM_SPECIALIST_USER` is set. Any other launch runs unconfined as
-before; `announce_agent_isolation()`, which a session calls when its first agent sandbox finds no isolation, then logs
-one WARNING (`agents run unconfined on this host, as before: they can read this account's files and credentials
-(<reasons>)`). A launch that runs unconfined although bubblewrap was found usable (its probe gave no answer in time on
-a loaded host, say, or a `claude` CLI with no login in its environment) logs that WARNING itself, once per process.
+before, and says so as it launches: the first such launch logs one WARNING per process (`agents run unconfined on this
+host, as before: they can read this account's files and credentials (<reasons>)`), a later one with other reasons an
+INFO line. That includes a launch that runs unconfined although bubblewrap was found usable (its probe gave no answer
+in time on a loaded host, say, or a `claude` CLI with no login in its environment).
 
 A multi-branch session's local agent sandboxes (autonomous branches, the dossier pass, dev leases) run every command
 of one sandbox in one bubblewrap sandbox whose user and pid namespaces all its commands share, so a server one command

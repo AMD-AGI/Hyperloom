@@ -309,6 +309,37 @@ modules fails with `ModuleNotFoundError`.
   `run_suite_round`, `run_accuracy_suite_round` and `run_grid_suite_round` take no
   `on_poll`. The wheel no longer ships `hyperloom/rounds/configs/agentx_sglang.yaml`,
   an AgentX sample nothing read.
+* Names in `hyperloom.common` that nothing but their tests called are removed:
+  the modules `hyperloom.common.subprocess_bridge` and
+  `.agent_runtime_requirements`; `agent_cli.resolve_claude_executable`;
+  `deadline.seconds_until`, `.stop_was_asked_for` and `Deadline.tightened_to`;
+  `dep_checkouts.resolve_e2e_runner`; `gain_math.graded_gate_row`,
+  `.gain_pct_or_zero` and `.incremental_gain_pct`;
+  `failure_signature.runnable_decision`, `.is_targeted_build_candidate` and
+  `.DEVICE_MEMORY_SHORTFALL_LINE`; `env_safety.is_allowed_external_env_key` and
+  `.redact_file_in_place`; `codex_session.resolve_codex_sandbox_mode` and
+  `.probe_codex_sandbox_capability`; `gpu_partition.PartitionModel`,
+  `.read_partition_mode` and `.observe_partition`;
+  `model_paths.model_identity_candidates`, `.model_identities_match` and
+  `.resolve_session_model_path`; `perf_metric.agentx_active`,
+  `.output_tput_of`, `.total_tput_of`, `.stamp_output_per_gpu`,
+  `.with_output_per_gpu`, `.power_veto_reason`, `GradedComparison`,
+  `GradingAnchor`, `VERDICT_KEEP` and `VERDICT_REVERT`;
+  `provenance.build_provenance`, `.detect_stack_fingerprint`, `.detect_image`,
+  `.server_args_hash`, `.detect_kineto_backend` and `PROVENANCE_VERSION`;
+  `launch_log_evidence.split_launch_flags`, `.launch_flag_setting_name` and
+  `.settings_the_engine_rewrote`; `overlay.overlay_is_loadable` and
+  `.validate_overlay_pythonpath`; `workload_defaults.DEFAULT_PRECISION`;
+  `DeclaredPowerSettings.as_record`; and the session-report half of
+  `hyperloom.common.isolation.agent_isolation` (`IsolationReport`,
+  `agent_isolation_report`, `announce_agent_isolation`,
+  `session_isolation_lines`). `HYPERLOOM_CLAUDE_CLI_PATH` was documented but
+  read only by the removed resolver, so it never chose the Claude CLI; drop it
+  from `.env`. An agent sandbox that runs unconfined now logs the same one
+  WARNING per process an unconfined specialist launch does (`agents run
+  unconfined on this host, as before: ... (<reasons>)`), in place of a line
+  naming specialists and sandboxes apart; the session's own start-up WARNING
+  and its `agent_isolation` record are unchanged.
 
 * The detached targeted-build driver and the single-branch native-build entry
   are removed: `python -m hyperloom.build_runtime.targeted_build` (and its

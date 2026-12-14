@@ -164,14 +164,6 @@ def _validated_sandbox_mode(mode: str) -> str:
     return mode
 
 
-def resolve_codex_sandbox_mode(*, sandbox_mode: str = "", env: dict[str, str] | None = None) -> str:
-    """Resolve which Codex sandbox preset family a session may use."""
-    return _resolve_codex_sandbox_mode(
-        sandbox_mode=sandbox_mode,
-        source=_effective_env(env),
-    )
-
-
 def _resolve_codex_sandbox_mode(*, sandbox_mode: str, source: Mapping[str, str]) -> str:
     """Resolve sandbox policy from one already-effective environment."""
     stated = sandbox_mode.strip().lower()
@@ -251,11 +243,6 @@ def _run_bwrap_probe(bwrap: str, *, source: Mapping[str, str], roots: Sequence[P
     except (OSError, subprocess.SubprocessError):
         return False
     return completed.returncode == 0
-
-
-def probe_codex_sandbox_capability(*, env: dict[str, str] | None = None) -> bool:
-    """Return whether bubblewrap can create the sandbox Codex needs."""
-    return _probe_codex_sandbox_capability(source=_effective_env(env))
 
 
 def _probe_codex_sandbox_capability(*, source: Mapping[str, str], roots: Sequence[Path] = ()) -> bool:
@@ -709,9 +696,7 @@ __all__ = [
     "load_codex_sdk",
     "normalize_codex_result",
     "normalize_codex_usage",
-    "probe_codex_sandbox_capability",
     "reasoning_effort_overrides",
     "resolve_codex_provider_config",
-    "resolve_codex_sandbox_mode",
     "run_codex_turn",
 ]

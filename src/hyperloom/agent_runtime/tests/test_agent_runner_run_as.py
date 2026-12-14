@@ -7,6 +7,7 @@ wraps the CLI, and a launch that must be isolated and cannot be is refused."""
 from __future__ import annotations
 
 import errno
+import logging
 import os
 import stat
 from pathlib import Path
@@ -198,17 +199,20 @@ async def test_a_sandboxed_sessions_liveness_looks_below_the_agents_own_process(
 
 
 async def test_a_claude_without_a_login_a_sandbox_can_show_starts_unconfined_where_it_need_not_be_isolated(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setattr(agent_runner, "_launch_isolation", lambda: _tier("bwrap"))
 
-    _workspace, calls = await _launch(tmp_path)
+    with caplog.at_level(logging.WARNING, logger=agent_isolation.__name__):
+        _workspace, calls = await _launch(tmp_path)
 
     [(argv, kwargs)] = calls
     assert _FAKE_BWRAP not in argv and "pass_fds" not in kwargs  # the CLI itself, not a sandbox
-    assert agent_isolation.session_isolation_lines() == (
-        f"agent isolation: 1 agent launch ran unconfined: {CLAUDE_LOGIN_UNCONFINED}",
-    )
+    said = [r.getMessage() for r in caplog.records if r.name == agent_isolation.__name__]
+    assert said == [
+        f"agents run unconfined on this host, as before: they can read this account's files and credentials "
+        f"({CLAUDE_LOGIN_UNCONFINED})"
+    ]
 
 
 async def test_a_claude_without_a_login_a_sandbox_can_show_is_refused_before_anything_starts_where_it_must_be_isolated(

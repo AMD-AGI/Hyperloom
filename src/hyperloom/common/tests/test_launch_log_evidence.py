@@ -13,7 +13,6 @@ from hyperloom.common import launch_log_evidence as evidence
 from hyperloom.common.launch_log_evidence import (
     launch_argv_from_log,
     observed_model_binding_from_log,
-    split_launch_flags,
 )
 
 
@@ -263,23 +262,6 @@ def test_the_config_read_keeps_the_settings_identity_discards(tmp_path: Path) ->
         assert evidence.observed_server_identity_from_log(str(log), framework) == identity, framework
 
 
-def test_flag_spellings_fold_to_the_name_the_engine_reports() -> None:
-    """chaojhou 1: parallelism is compared, so ``--dp`` must meet ``dp_size`` and not slip past it.
-
-    One flag, two keys: SGLang reports ``tp_size`` and vLLM ``tensor_parallel_size``,
-    so folding to SGLang's name would hide the setting from a vLLM record.
-    """
-    for flag in ("--dp", "--dp-size", "--data-parallel-size"):
-        assert evidence.launch_flag_setting_name(flag, "sglang") == "dp_size", flag
-    assert evidence.launch_flag_setting_name("--tensor-parallel-size", "sglang") == "tp_size"
-    assert evidence.launch_flag_setting_name("--tensor-parallel-size", "vllm") == "tensor_parallel_size"
-
-
-def test_the_attention_dp_size_flag_meets_the_setting_the_engine_reports() -> None:
-    for flag in ("--attn-dp-size", "--attention-data-parallel-size"):
-        assert evidence.launch_flag_setting_name(flag, "sglang") == "attn_dp_size", flag
-
-
 def test_the_attention_dp_size_is_part_of_the_observed_identity(tmp_path: Path) -> None:
     log = tmp_path / "server.log"
     log.write_text("server_args={'tp_size': 8, 'dp_size': 1, 'attn_dp_size': 8}\n", encoding="utf-8")
@@ -291,45 +273,31 @@ def test_the_attention_dp_size_is_part_of_the_observed_identity(tmp_path: Path) 
     }
 
 
-@pytest.mark.parametrize(
-    ("config", "rewritten"),
-    [
-        ({"enable_dp_attention": True, "chunked_prefill_size": 8192}, True),
-        ({"attn_dp_size": 8, "chunked_prefill_size": 8192, "cuda_graph_max_bs": 32}, True),
-        ({"attn_dp_size": 1, "chunked_prefill_size": 8192}, False),
-        ({"chunked_prefill_size": 8192}, False),
-    ],
-)
-def test_dp_attention_rewrites_the_settings_it_derives(config: dict, rewritten: bool) -> None:
-    names = evidence.settings_the_engine_rewrote(config)
-
-    assert ("chunked_prefill_size" in names) is rewritten
+def _forwarded(tmp_path: Path, argv: str) -> str:
+    """The flags :func:`launch_argv_from_log` keeps of an SGLang launch line carrying ``argv``."""
+    log = tmp_path / "server.log"
+    log.write_text(f"+ python3 -m sglang.launch_server --model-path /models/x {argv}\n", encoding="utf-8")
+    return launch_argv_from_log(str(log), "sglang")
 
 
-def test_split_launch_flags_strips_run_specific_space_form() -> None:
-    argv = "--model-path /models/x --tensor-parallel-size 8 --mem-fraction-static 0.9"
-    assert split_launch_flags(argv) == "--mem-fraction-static 0.9"
+def test_the_forwarded_flags_drop_run_specific_space_form(tmp_path: Path) -> None:
+    assert _forwarded(tmp_path, "--tensor-parallel-size 8 --mem-fraction-static 0.9") == "--mem-fraction-static 0.9"
 
 
-def test_split_launch_flags_strips_equals_form() -> None:
-    argv = "--host=0.0.0.0 --port=30000 --disable-radix-cache"
-    assert split_launch_flags(argv) == "--disable-radix-cache"
+def test_the_forwarded_flags_drop_equals_form(tmp_path: Path) -> None:
+    assert _forwarded(tmp_path, "--host=0.0.0.0 --port=30000 --disable-radix-cache") == "--disable-radix-cache"
 
 
-def test_split_launch_flags_strips_profiling_flags() -> None:
-    argv = "--enable-profile --chunked-prefill-size 2048"
-    assert split_launch_flags(argv) == "--chunked-prefill-size 2048"
+def test_the_forwarded_flags_drop_profiling_flags(tmp_path: Path) -> None:
+    assert _forwarded(tmp_path, "--enable-profile --chunked-prefill-size 2048") == "--chunked-prefill-size 2048"
 
 
-def test_split_launch_flags_handles_valueless_run_specific_flag() -> None:
-    # ``--pid`` followed by another flag: the run-specific flag is dropped without eating the next flag.
-    argv = "--pid --disable-radix-cache"
-    assert split_launch_flags(argv) == "--disable-radix-cache"
+def test_a_valueless_run_specific_flag_does_not_eat_the_next_flag(tmp_path: Path) -> None:
+    assert _forwarded(tmp_path, "--pid --disable-radix-cache") == "--disable-radix-cache"
 
 
-def test_split_launch_flags_falls_back_on_shlex_error() -> None:
-    out = split_launch_flags('--mem-fraction-static 0.9 "unterminated')
-    assert "--mem-fraction-static" in out
+def test_the_forwarded_flags_fall_back_on_a_shlex_error(tmp_path: Path) -> None:
+    assert "--mem-fraction-static" in _forwarded(tmp_path, '--mem-fraction-static 0.9 "unterminated')
 
 
 def test_launch_argv_from_log_extracts_and_strips(tmp_path: Path) -> None:

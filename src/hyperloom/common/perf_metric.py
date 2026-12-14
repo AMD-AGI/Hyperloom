@@ -10,7 +10,6 @@ from hyperloom_common.coerce import optional_positive_float
 
 import argparse
 import os
-from dataclasses import dataclass
 from math import isfinite
 from typing import Any, Iterable, Mapping
 
@@ -109,9 +108,6 @@ GRADED_INTVTY_P50_CHECKPOINT = "e2e_norm_intvty_p50_1800s"
 AGENTX_CHECKPOINT_SEC = 1800.0
 AGENTX_CHECKPOINT_MAX_DROP_PCT = 2.0
 
-VERDICT_KEEP = "KEEP"
-VERDICT_REVERT = "REVERT"
-
 
 def agentx_enabled(env: Mapping[str, str] | None = None) -> bool:
     """Return whether CLI workload translation or a bound YAML selects AgentX."""
@@ -137,11 +133,6 @@ def request_lengths_from_data(env: Mapping[str, str] | None = None) -> bool:
 def is_agentx_mode(benchmark_mode: Any) -> bool:
     """Whether a ``benchmark_mode`` names the agentic workload."""
     return str(benchmark_mode or "").strip().lower() == _AGENTX_MODE
-
-
-def agentx_active(*, benchmark_mode: Any = "") -> bool:
-    """Whether either persisted workload identity or the environment enables AgentX."""
-    return agentx_enabled() or is_agentx_mode(benchmark_mode)
 
 
 def intvty_grading_enabled(*, benchmark_mode: str = "") -> bool:
@@ -235,15 +226,6 @@ def perf_snapshot_from_mapping(source: Mapping[str, Any] | None) -> dict[str, fl
     return snap
 
 
-def output_tput_of(source: Mapping[str, Any] | None) -> float:
-    """Output throughput from a measurement or a ``current_best``; 0.0 when absent."""
-    if not isinstance(source, Mapping):
-        return 0.0
-    return float(
-        optional_positive_float(source.get(GRADED_OUTPUT)) or optional_positive_float(source.get("tput")) or 0.0
-    )
-
-
 def axis_of(snapshot: Mapping[str, float] | None, key: str) -> float:
     """One axis from a perf snapshot; 0.0 when unavailable."""
     if not isinstance(snapshot, Mapping):
@@ -254,11 +236,6 @@ def axis_of(snapshot: Mapping[str, float] | None, key: str) -> float:
 def snapshot_axis(metric: str) -> str:
     """The key a perf snapshot carries round metric *metric* under: the snapshot normalises total token throughput."""
     return GRADED_TOTAL if metric == TOTAL_TOKEN_THROUGHPUT else metric
-
-
-def total_tput_of(snapshot: Mapping[str, float] | None) -> float:
-    """Total token throughput from a perf snapshot; 0.0 when unavailable."""
-    return axis_of(snapshot, GRADED_TOTAL)
 
 
 def graded_axes_of(source: Mapping[str, Any] | None) -> dict[str, float]:
@@ -306,29 +283,6 @@ def _within_band(candidate: float, anchor: float, band_pct: float) -> bool:
     if anchor <= 0:
         return True
     return candidate >= anchor * (1.0 - band_pct / _PERCENT)
-
-
-def stamp_output_per_gpu(measurement: Any, tp: Any) -> None:
-    """Derive the frontier's y axis onto *measurement* in place; a non-positive chip count leaves it unstamped.
-
-    The chip count is the tensor-parallel degree, the same stand-in the roofline ceiling already divides by. It
-    undercounts a deployment that spreads over data or pipeline parallelism; correcting it belongs with those callers,
-    since a second denominator here would publish two different per-GPU figures for one session.
-    """
-    if not isinstance(measurement, dict):
-        return
-    chips = optional_positive_float(tp)
-    out = optional_positive_float(measurement.get(GRADED_OUTPUT)) or optional_positive_float(measurement.get("tput"))
-    if chips is None or out is None:
-        return
-    measurement[GRADED_OUTPUT_PER_GPU] = out / chips
-
-
-def with_output_per_gpu(measurement: Mapping[str, Any], tp: Any) -> dict[str, Any]:
-    """A copy of *measurement* carrying the per-GPU output, for a record written before its owner stamps it."""
-    stamped = dict(measurement)
-    stamp_output_per_gpu(stamped, tp)
-    return stamped
 
 
 def _unserved_rate_pct(side: Mapping[str, Any]) -> float | None:
@@ -482,44 +436,6 @@ def add_latency_budget_argument(parser: argparse._ActionsContainer, frameworks: 
     )
 
 
-_POWER_UNMEASURED = "power_unmeasured"
-_POWER_BUDGET_EXCEEDED = "power_budget_exceeded"
-_GPU_POWER_BUDGET_EXCEEDED = "gpu_power_budget_exceeded"
-_POWER_VETO_REASONS = frozenset({_POWER_UNMEASURED, _POWER_BUDGET_EXCEEDED, _GPU_POWER_BUDGET_EXCEEDED})
-
-
-def power_veto_reason(
-    by_gpu_w: Any,
-    *,
-    total_budget_w: float = 0.0,
-    per_gpu_budget_w: Mapping[str, float] | None = None,
-) -> str:
-    """Why the power budgets refuse this candidate, or "" when they do not.
-
-    *by_gpu_w* is each serving card's mean power over the measured round, keyed by physical GPU id. *total_budget_w*
-    caps their sum (``--max-power-w``); *per_gpu_budget_w* caps individual cards (``--max-per-gpu-power-w``). A card
-    with no limit of its own is bound only by the total, and a limited card that did not serve this round is not
-    judged on it. Off entirely when neither budget is set. Fails closed on a candidate with no per-card reading: a
-    constraint nobody measured is not one anybody satisfied.
-    """
-    limits = {str(gpu): float(watts) for gpu, watts in (per_gpu_budget_w or {}).items() if watts and watts > 0}
-    total = float(total_budget_w or 0.0)
-    if total <= 0 and not limits:
-        return ""
-    if not isinstance(by_gpu_w, Mapping) or not by_gpu_w:
-        return _POWER_UNMEASURED
-    readings: dict[str, float] = {}
-    for gpu, watts in by_gpu_w.items():
-        if isinstance(watts, bool) or not isinstance(watts, (int, float)) or not isfinite(watts) or watts <= 0:
-            return _POWER_UNMEASURED
-        readings[str(gpu)] = float(watts)
-    if any(gpu in readings and readings[gpu] > limit for gpu, limit in limits.items()):
-        return _GPU_POWER_BUDGET_EXCEEDED
-    if total > 0 and sum(readings.values()) > total:
-        return _POWER_BUDGET_EXCEEDED
-    return ""
-
-
 #: Every measurement field a session constraint reads, with the mean power reported beside the per-card figures. A
 #: carrier that hands a measurement to a KEEP decision copies them together, so no lane drops one.
 CONSTRAINT_FIELDS = (
@@ -539,57 +455,6 @@ def constraint_fields(source: Any) -> dict[str, Any]:
     return {name: getattr(source, name, None) for name in CONSTRAINT_FIELDS}
 
 
-@dataclass(frozen=True)
-class GradedComparison:
-    """A candidate, the figure it must beat, and the verdict on that pair.
-
-    ``candidate`` and ``reference`` are both read on ``objective``. ``tput_*`` carry total throughput and are 0.0 off
-    AgentX. ``degrade_reason`` names why the interactivity axis did not apply on a session that asked for it.
-    ``veto_reason`` names a constraint that refused a candidate its throughput would otherwise have kept.
-    ``refused_by`` names, comma-joined, every interactivity gate the candidate failed.
-    """
-
-    objective: str
-    candidate: float
-    reference: float
-    verdict: str
-    tput_candidate: float = 0.0
-    tput_reference: float = 0.0
-    degrade_reason: str = ""
-    veto_reason: str = ""
-    refused_by: str = ""
-
-    @property
-    def comparable(self) -> bool:
-        """Whether both sides supplied the axes the session asked to be graded on.
-
-        A degraded pair still carries an output-axis figure, which is a useful diagnostic but not the objective the
-        session was configured for. Lanes that must not promote on a substitute axis read this rather than the
-        verdict, so an axis-less measurement fails closed instead of scoring as an output win.
-        """
-        return not self.degrade_reason
-
-    @property
-    def vetoed_by(self) -> str:
-        """The session constraint behind ``veto_reason``: ``power_budget`` or ``latency_budget``; ``""`` when none."""
-        if not self.veto_reason:
-            return ""
-        return "power_budget" if self.veto_reason in _POWER_VETO_REASONS else "latency_budget"
-
-    @property
-    def graded_on_intvty(self) -> bool:
-        """Whether the interactivity objective actually applied."""
-        return self.objective in INTVTY_OBJECTIVES
-
-
-@dataclass(frozen=True)
-class GradingAnchor:
-    """The reference a candidate is graded against in place of the session anchor; ``None`` keeps the session's."""
-
-    perf: Mapping[str, float] | None = None
-    tput: float | None = None
-
-
 __all__ = [
     "AGENTX_CHECKPOINT_MAX_DROP_PCT",
     "AGENTX_CHECKPOINT_SEC",
@@ -601,8 +466,6 @@ __all__ = [
     "DURATION_DRIFT_PCT",
     "E2EL_MEAN_MS",
     "ERROR_RATE_SLACK_PCT",
-    "GradedComparison",
-    "GradingAnchor",
     "GRADED_AXIS_KEYS",
     "GRADED_DURATION",
     "GRADED_ERROR_RATE",
@@ -621,10 +484,7 @@ __all__ = [
     "LATENCY_BUDGET_EXCEEDED",
     "LATENCY_UNMEASURED",
     "LATENCY_VETO_REASONS",
-    "VERDICT_KEEP",
-    "VERDICT_REVERT",
     "add_latency_budget_argument",
-    "agentx_active",
     "axis_of",
     "decode_speed_of",
     "graded_axes_of",
@@ -635,14 +495,9 @@ __all__ = [
     "is_agentx_mode",
     "constraint_fields",
     "latency_veto_reason",
-    "power_veto_reason",
     "prompt_dataset",
     "request_lengths_from_data",
-    "output_tput_of",
     "parse_intvty_noise_pct",
     "perf_snapshot_from_mapping",
     "snapshot_axis",
-    "stamp_output_per_gpu",
-    "with_output_per_gpu",
-    "total_tput_of",
 ]

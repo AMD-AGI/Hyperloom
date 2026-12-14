@@ -1,28 +1,18 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Shared provenance builder."""
+"""The version of a serving framework: its operator pin, else the one installed where it is served."""
 
 from __future__ import annotations
 
 import functools
-import hashlib
-import os
-import gzip
-import re
 import subprocess  # nosec B404 - best-effort, guarded provenance probes only.
 import sys
 from importlib import metadata as _im
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Mapping
 
-from hyperloom_common.coerce import to_int
 from hyperloom_common.fs_utils import VENV_MARKER
-from hyperloom_common.gpu_card import session_gfx
-
-from hyperloom.common.outside_facts import ENV_CONC, ENV_EP, ENV_ISL, ENV_MAX_MODEL_LEN, ENV_OSL, ENV_TP
-
-PROVENANCE_VERSION = 1
 
 # Env var priority per stack component (operator pins beat auto-detect).
 _STACK_FINGERPRINT_ENVS: dict[str, tuple[str, ...]] = {
@@ -33,8 +23,7 @@ _STACK_FINGERPRINT_ENVS: dict[str, tuple[str, ...]] = {
     "aiter": ("AITER_COMMIT", "AITER_VERSION", "AITER_REF"),
     "sglang": ("SGLANG_VERSION", "SGL_VERSION"),
     "vllm": ("VLLM_VERSION",),
-    # Probe-only: no env var pins torch, and inventing one nothing writes would be a pin that never fires. It is
-    # recorded because the torch build selects Kineto's GPU backend, which decides whether a trace has any kernel.
+    # Probe-only: no env var pins torch, and inventing one nothing writes would be a pin that never fires.
     "torch": (),
 }
 
@@ -68,11 +57,6 @@ RESOLVED_FRAMEWORK_PYTHON_ENV: str = "HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON"
 #: vLLM answer reports "unknown" for a vLLM this process can see.
 RESOLVED_FRAMEWORK_ENV: str = "HYPERLOOM_RESOLVED_FRAMEWORK"
 
-_IMAGE_ENVS = ("IMAGE",)
-
-_CONTAINER_ID_RE = re.compile(r"[0-9a-f]{12,64}")
-_PID1_CGROUP = Path("/proc/1/cgroup")
-
 
 def _env_first(env: Mapping[str, str], *names: str) -> str | None:
     """Return the first set, non-empty (stripped) env value among ``names``."""
@@ -83,31 +67,6 @@ def _env_first(env: Mapping[str, str], *names: str) -> str | None:
     return None
 
 
-def _arg_first(args: Any, *names: str) -> Any:
-    """Return the first present, non-empty attribute of ``args`` among ``names``."""
-    if args is None:
-        return None
-    for n in names:
-        v = getattr(args, n, None)
-        if v is not None and v != "":
-            return v
-    return None
-
-
-def _read_first_line(path: Path) -> str:
-    """First non-empty stripped line of a file, or ``""`` when unreadable."""
-    try:
-        if not path.exists():
-            return ""
-        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-            s = line.strip()
-            if s:
-                return s
-    except OSError:
-        return ""
-    return ""
-
-
 def pinned_framework_version(env: Mapping[str, str], framework: str) -> str:
     """The version pinned for ``framework``: ``FRAMEWORK_VERSION`` when it is the session's (``FRAMEWORK``), then its
     own ``<FW>_VERSION``; ``""`` for no pin."""
@@ -115,24 +74,6 @@ def pinned_framework_version(env: Mapping[str, str], framework: str) -> str:
     session = (_env_first(env, "FRAMEWORK") or "").strip().lower()
     names = ("FRAMEWORK_VERSION",) if name and session == name else ()
     return _env_first(env, *names, *_STACK_FINGERPRINT_ENVS.get(name, ())) or ""
-
-
-def detect_stack_fingerprint(env: Mapping[str, str], *, probe: bool = True) -> dict[str, str]:
-    """Best-effort stack fingerprint: env -> rocm marker -> installed pkg. A framework's pin is
-    :func:`pinned_framework_version`, the one ``framework_version`` reads too."""
-    out: dict[str, str] = {}
-    for component in _STACK_FINGERPRINT_ENVS:
-        val = pinned_framework_version(env, component)
-        if not val and probe and component == "rocm":
-            for marker in ("/opt/rocm/.info/version", "/opt/rocm/.info/version-utils"):
-                v = _read_first_line(Path(marker))
-                if v:
-                    val = v
-                    break
-        if not val and probe:
-            val = _probe_pkg_version(component, _framework_site_packages(env, component))
-        out[component] = val or "unknown"
-    return out
 
 
 def _framework_site_packages(env: Mapping[str, str], component: str) -> list[str] | None:
@@ -184,35 +125,6 @@ def framework_distribution_version(env: Mapping[str, str], framework: str) -> st
     return _probe_pkg_version(framework, _framework_site_packages(env, framework))
 
 
-#: Kineto names its GPU backend in the trace's top-level metadata, which PyTorch writes ahead of ``traceEvents``, so
-#: only the head of the file is read rather than the whole (often multi-hundred-MB) event array.
-_KINETO_BACKEND_RE = re.compile(r"\"(rocprofiler-sdk|roctracer)_version\"\s*:\s*\"?([0-9][0-9.]*)\"?")
-_TRACE_HEAD_BYTES = 65536
-
-
-def detect_kineto_backend(trace_path: str | Path) -> str:
-    """The GPU backend Kineto recorded a trace with, e.g. ``rocprofiler-sdk 1.3``, or ``""`` when unreadable.
-
-    The torch build selects this backend and the trace is the only place that states it outright; an unreadable trace
-    yields empty rather than a guess, because this is recorded as provenance.
-    """
-    path = Path(trace_path)
-    if path.is_dir():
-        # Profile executors record the workspace, not the file; the backend is named inside the trace.
-        traces = sorted(path.glob("*.trace.json.gz")) or sorted(path.glob("*.trace.json"))
-        if not traces:
-            return ""
-        path = traces[-1]
-    try:
-        opener = gzip.open if path.suffix == ".gz" else open
-        with opener(path, "rb") as handle:
-            head = handle.read(_TRACE_HEAD_BYTES)
-    except (OSError, EOFError, gzip.BadGzipFile):
-        return ""
-    found = _KINETO_BACKEND_RE.search(head.decode("utf-8", errors="replace"))
-    return f"{found.group(1)} {found.group(2)}" if found else ""
-
-
 def _probe_pkg_version(component: str, venv_path: list[str] | None = None) -> str:
     """Best-effort installed-package version for a stack component."""
     # AITER renamed its distribution from ``aiter`` to ``amd-aiter`` at v0.1.8, so ``aiter`` was simply the wrong
@@ -261,107 +173,10 @@ def detect_code_revision(env: Mapping[str, str], *, probe: bool = True) -> str:
     return _env_first(env, "HYPERLOOM_CODE_REVISION") or ""
 
 
-def _cgroup_container_image() -> str | None:
-    """``unknown@<12 hex>`` from the docker/containerd container id in PID 1's cgroup, else ``None``."""
-    try:
-        lines = _PID1_CGROUP.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return None
-    for line in lines:
-        if "docker" in line or "containerd" in line:
-            m = _CONTAINER_ID_RE.search(line)
-            if m:
-                return f"unknown@{m.group(0)[:12]}"
-    return None
-
-
-def detect_image(env: Mapping[str, str], *, probe: bool = True) -> str | None:
-    """Container image from env vars or (when ``probe``) marker files, then the container id in PID 1's cgroup."""
-    val = _env_first(env, *_IMAGE_ENVS)
-    if val:
-        return val
-    if not probe:
-        return None
-    for marker in ("/etc/podinfo/image", "/etc/hyperloom-image"):
-        v = _read_first_line(Path(marker))
-        if v:
-            return v
-    return _cgroup_container_image()
-
-
-def _server_args_list(args: Any) -> list[str]:
-    """Normalize the server args attribute of ``args`` into a list of tokens."""
-    raw = _arg_first(args, "server_args", "extra_server_args")
-    if raw is None:
-        return []
-    if isinstance(raw, (list, tuple)):
-        return [str(x) for x in raw]
-    return str(raw).split()
-
-
-def server_args_hash(server_args: list[str]) -> str:
-    """Stable sha256 over the ordered server-arg tokens (``""`` when empty)."""
-    if not server_args:
-        return ""
-    joined = "\n".join(str(x) for x in server_args)
-    return hashlib.sha256(joined.encode("utf-8")).hexdigest()
-
-
-def build_provenance(
-    args: Any = None,
-    *,
-    env: Mapping[str, str] | None = None,
-    probe: bool = True,
-) -> dict[str, Any]:
-    """Assemble the shared provenance block."""
-    env = os.environ if env is None else env
-
-    model_path = _arg_first(args, "model_path", "model")
-    model_path = str(model_path) if model_path else None
-    model_name = _arg_first(args, "model_display_name", "model_name")
-    if not model_name and model_path:
-        model_name = Path(model_path).name
-    model_name = str(model_name) if model_name else None
-
-    server_args = _server_args_list(args)
-    gpu_type = _arg_first(args, "gpu_type") or _env_first(env, "GPU_TYPE")
-
-    return {
-        "provenance_version": PROVENANCE_VERSION,
-        # model identity
-        "model_name": model_name,
-        "model_path": model_path,
-        # framework / stack
-        "framework": (_arg_first(args, "framework") or _env_first(env, "FRAMEWORK")),
-        "code_revision": detect_code_revision(env, probe=probe),
-        "stack_fingerprint": detect_stack_fingerprint(env, probe=probe),
-        "image": detect_image(env, probe=probe),
-        # hardware / parallelism
-        "gpu_type": gpu_type,
-        "gfx_arch": session_gfx(env) or None,
-        "tp": to_int(_arg_first(args, "tp") or _env_first(env, ENV_TP)),
-        "ep": to_int(_arg_first(args, "ep") or _env_first(env, ENV_EP)),
-        # dtype / workload
-        "dtype": (_arg_first(args, "precision", "dtype") or _env_first(env, "PRECISION")),
-        "concurrency": to_int(_arg_first(args, "conc", "concurrency") or _env_first(env, ENV_CONC, "CONCURRENCY")),
-        "isl": to_int(_arg_first(args, "isl") or _env_first(env, ENV_ISL)),
-        "osl": to_int(_arg_first(args, "osl") or _env_first(env, ENV_OSL)),
-        "max_model_len": to_int(_arg_first(args, "max_model_len") or _env_first(env, ENV_MAX_MODEL_LEN)),
-        # full server args + fingerprint
-        "server_args": server_args,
-        "server_args_hash": server_args_hash(server_args),
-    }
-
-
 __all__ = [
-    "PROVENANCE_VERSION",
     "RESOLVED_FRAMEWORK_ENV",
     "RESOLVED_FRAMEWORK_PYTHON_ENV",
-    "build_provenance",
-    "server_args_hash",
-    "detect_stack_fingerprint",
     "framework_distribution_version",
     "pinned_framework_version",
     "detect_code_revision",
-    "detect_image",
 ]

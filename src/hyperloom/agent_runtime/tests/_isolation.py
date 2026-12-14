@@ -7,8 +7,8 @@ from __future__ import annotations
 
 
 def isolate_agent_isolation(monkeypatch) -> None:
-    """Launch every specialist, and announce at start-up, as on a host without bubblewrap, unless a test picks a tier
-    itself; each test starts with nothing said or counted for the session report.
+    """Launch every specialist as on a host without bubblewrap, unless a test picks a tier itself; each test starts
+    with nothing said.
 
     The tests of the launch paths run fake CLIs that read and write where a sandbox would not let them, so where
     bubblewrap works (CI installs it) they would run sandboxed. The account tier and the refusals are unchanged.
@@ -36,7 +36,4 @@ def isolate_agent_isolation(monkeypatch) -> None:
         return decided
 
     monkeypatch.setattr(launch_env, "choose_agent_isolation", without_bwrap(agent_isolation.choose_agent_isolation))
-    monkeypatch.setattr(
-        agent_isolation, "announce_agent_isolation", without_bwrap(agent_isolation.announce_agent_isolation)
-    )
     monkeypatch.setattr(agent_isolation, "_STATE", agent_isolation._Process())

@@ -43,6 +43,12 @@ it.
   native-build entry (`hyperloom.frameworks.native_builds`, `hyperloom.measure.runner.native.session_engine`,
   `hyperloom.rounds.candidate_builds`) are deleted too; `hyperloom enablement` builds and installs as before.
 
+- **Dead helpers in `hyperloom.common` are removed.** `hyperloom.common.subprocess_bridge` and
+  `.agent_runtime_requirements` are deleted, with about fifty names nothing but their tests called;
+  `HYPERLOOM_CLAUDE_CLI_PATH`, which nothing read, is no longer documented; an unconfined agent sandbox logs the same
+  one WARNING an unconfined specialist launch does. See
+  [Upgrade](reference/upgrade.md#required-the-modules-only-hyperloom-optimize-ran-are-removed).
+
 - **A multi-branch command can set the power cap and the performance level its session declares, and puts them
   back.** `hyperloom-multibranch run`, `run --resume`, `final-only` and `conc-sweep` take
   `--apply-gpu-power-settings`, the option `hyperloom optimize` had. On the cards of the command's integer

@@ -18,8 +18,6 @@ __all__ = [
     "Deadline",
     "cancel_scope_listener",
     "current_cancel_scope",
-    "seconds_until",
-    "stop_was_asked_for",
     "use_cancel_scope",
 ]
 
@@ -52,41 +50,6 @@ class Deadline:
     def expired(self) -> bool:
         """Whether no time is left."""
         return self.remaining() <= 0.0
-
-    def tightened_to(self, other: "Deadline | None") -> "Deadline":
-        """Return whichever of the two stops sooner.
-
-        Args:
-            other: A second bound, or ``None`` for unbounded.
-
-        Returns:
-            Deadline: The earlier of ``self`` and ``other``.
-        """
-        if other is None:
-            return self
-        return self if self.at <= other.at else other
-
-
-def seconds_until(deadline: "Deadline | None", *, unbounded_cap: float) -> float:
-    """Convert a bound into the finite, non-negative wait a poller may use.
-
-    Args:
-        deadline: The bound, or ``None`` for unbounded.
-        unbounded_cap: Finite seconds to allow when nothing bounds the work.
-
-    Returns:
-        float: ``unbounded_cap`` when ``deadline`` is ``None``, otherwise the
-            time left, floored at ``0.0``.
-
-    Raises:
-        ValueError: If ``unbounded_cap`` is not a positive finite number.
-    """
-    cap = float(unbounded_cap)
-    if not cap > 0.0 or cap == float("inf"):
-        raise ValueError(f"unbounded_cap must be a positive finite number, got {unbounded_cap!r}")
-    if deadline is None:
-        return cap
-    return max(0.0, deadline.remaining())
 
 
 class CancelScope:
@@ -144,12 +107,6 @@ _CURRENT_SCOPE: ContextVar[CancelScope | None] = ContextVar(
 def current_cancel_scope() -> CancelScope | None:
     """Return the cancel scope of the action running in this context."""
     return _CURRENT_SCOPE.get()
-
-
-def stop_was_asked_for() -> bool:
-    """Whether the action running in this context has already been asked to stop."""
-    scope = _CURRENT_SCOPE.get()
-    return scope is not None and scope.cancelled
 
 
 @contextmanager

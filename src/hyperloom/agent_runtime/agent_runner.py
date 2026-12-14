@@ -745,8 +745,7 @@ class LocalAgentRunner:
     @staticmethod
     def _scrub_log(process_log: Path, secrets: tuple[str, ...]) -> None:
         """Take the session's tokens, and every value :func:`redact_secret_values` recognises, out of the log in one
-        rewrite, as :func:`~hyperloom.common.env_safety.redact_file_in_place` does with the patterns alone: the copy
-        is staged in a file created fresh at ``PRIVATE_FILE_MODE``, and a link at the log is refused. A token holds no
+        rewrite: the copy is staged in a file created fresh at ``PRIVATE_FILE_MODE``, and a link at the log is refused. A token holds no
         line break (the launch refuses one), so a line-by-line replacement misses none. A log that cannot be
         rewritten is left as it is, and said so.
         """

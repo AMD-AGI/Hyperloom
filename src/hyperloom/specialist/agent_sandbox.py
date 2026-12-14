@@ -77,8 +77,8 @@ from typing import BinaryIO
 from hyperloom.common.isolation.agent_isolation import (
     BwrapIsolation,
     NoIsolation,
-    announce_agent_isolation,
     choose_sandbox_isolation,
+    unconfined_launch,
 )
 from hyperloom.common.isolation.confinement import Confinement, credential_paths, toolchain_paths
 from hyperloom.common.env_safety import is_launch_provided_env_name
@@ -932,15 +932,15 @@ def mount_namespaces() -> bool:
 
 def sandbox_isolation() -> SandboxIsolation:
     """How this host's agent sandboxes run their commands
-    (:func:`~hyperloom.common.isolation.agent_isolation.choose_sandbox_isolation`); unconfined is said once, at WARNING, with
-    the reasons (:func:`~hyperloom.common.isolation.agent_isolation.announce_agent_isolation`).
+    (:func:`~hyperloom.common.isolation.agent_isolation.choose_sandbox_isolation`); unconfined is said with the reasons
+    (:func:`~hyperloom.common.isolation.agent_isolation.unconfined_launch`).
 
     Raises:
         IsolationRefused: In a hosted run, where bubblewrap cannot sandbox an agent.
     """
     isolation = choose_sandbox_isolation()
     if isinstance(isolation, NoIsolation):
-        announce_agent_isolation()
+        unconfined_launch(isolation)
     return isolation
 
 

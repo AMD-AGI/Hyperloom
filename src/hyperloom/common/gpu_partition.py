@@ -6,17 +6,12 @@
 from __future__ import annotations
 
 import json
-import logging
 import os
 import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Sequence
 
-from hyperloom_common.amd_smi import AmdSmiError
-from hyperloom_common.gpu_card import GpuCard, cards_of
-
-log = logging.getLogger(__name__)
 
 #: Compute-partition mode -> partitions per card. Both gfx942 and gfx950 boards
 #: carry eight XCDs, so the ladder is the same width on each. Used to interpret a
@@ -66,15 +61,6 @@ class PartitionLayout:
         """Return a one-line summary for logs and reports."""
         mem = f", {self.gib_per_partition:.0f} GiB" if self.gib_per_partition else ""
         return f"{self.mode} ({self.partitions} x {self.cu_per_partition} CU{mem})"
-
-
-@dataclass(frozen=True)
-class PartitionModel:
-    """The model a partition shape must fit: its path and precision, and the session state holding its identity."""
-
-    model_path: str | None = None
-    precision: str | None = None
-    shared_state: Any = None
 
 
 def parse_mode(raw: str | None) -> str:
@@ -134,14 +120,6 @@ def read_partition_modes() -> dict[int, str]:
     return modes
 
 
-def read_partition_mode(gpu_id: int = 0) -> str:
-    """Read one GPU's compute-partition mode."""
-    modes = read_partition_modes()
-    if gpu_id not in modes:
-        raise PartitionError(f"amd-smi partition reported no state for GPU {gpu_id}")
-    return modes[gpu_id]
-
-
 def layout_for(mode: str, *, cu_per_partition: int, gib_per_partition: float | None = None) -> PartitionLayout:
     """Describe what ``mode`` means; a partitioned card's device is one partition."""
     canonical = parse_mode(mode)
@@ -153,33 +131,6 @@ def layout_for(mode: str, *, cu_per_partition: int, gib_per_partition: float | N
         cu_per_partition=int(cu_per_partition),
         gib_per_partition=gib_per_partition,
     )
-
-
-def observe_partition(gpu_id: int = 0) -> PartitionLayout | None:
-    """Read the live partition topology of one card, sized by the device amd-smi reports as ``gpu_id``; ``None`` when
-    either is unknown."""
-    try:
-        mode = read_partition_mode(gpu_id)
-    except PartitionError as exc:
-        log.debug("no compute-partition state for GPU %d: %s", gpu_id, exc)
-        return None
-    if mode not in MODE_PARTITION_COUNTS:
-        log.warning("GPU %d reports compute-partition mode %r, which this build does not know", gpu_id, mode)
-        return None
-    card = _device_card(gpu_id)
-    if card is None or card.compute_units is None:
-        log.warning("GPU %d is in %s, but amd-smi gave no compute-unit count to size its partitions by", gpu_id, mode)
-        return None
-    return layout_for(mode, cu_per_partition=card.compute_units, gib_per_partition=card.memory_mib / 1024)
-
-
-def _device_card(gpu_id: int) -> GpuCard | None:
-    """The device amd-smi reports as ``gpu_id``, which in a partitioned mode is one partition."""
-    try:
-        return cards_of(_amd_smi_json(["static", "-g", str(gpu_id)])).get(gpu_id)
-    except (PartitionError, AmdSmiError) as exc:
-        log.debug("amd-smi static describes no GPU %d: %s", gpu_id, exc)
-        return None
 
 
 def published_shape(env: Mapping[str, str] | None = None) -> dict[str, Any] | None:
@@ -230,9 +181,6 @@ def fits_in_partition(
     return required_gib * max(1, int(streams_per_partition)) <= capacity_gib
 
 
-# The probe helpers behind observe_partition -- read_partition_mode(s) -- are
-# deliberately absent. observe_partition's docstring calls itself "the single entry point a caller needs", and listing
-# the steps it takes here would contradict that: they are the call graph, not the interface.
 __all__ = [
     "MODE_PARTITION_COUNTS",
     "PARTITION_COUNT_ENV",
@@ -242,11 +190,10 @@ __all__ = [
     "PARTITION_TOTAL_STREAMS_ENV",
     "PartitionError",
     "PartitionLayout",
-    "PartitionModel",
     "fits_in_partition",
     "layout_for",
-    "observe_partition",
     "parse_mode",
     "partition_device_predicate",
     "published_shape",
+    "read_partition_modes",
 ]
