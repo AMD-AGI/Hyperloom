@@ -910,6 +910,66 @@ the profile and the root commit are the ones the first PRELUDE recorded.
 A session that cannot be resumed but stopped before FINAL can still be finished with `final-only SESSION_DIR`, by the
 tree that wrote it.
 
+## A session across several legs
+
+Where a machine is held for a few hours at a time, one session runs as a chain of legs, a scheduler job each: the
+first leg is `hyperloom run ...`, every later one `hyperloom run --resume SESSION_DIR`. A leg is told when it is over,
+hands the session over before that time, and says so with exit code 75.
+
+```bash
+export HYPERLOOM_LEG_UNTIL=$(( $(date +%s) + 3*3600 ))   # this job ends in 3 h 10 min; 10 min are the job's own
+export HYPERLOOM_LEG="$JOB_ID"                           # this leg's name
+export HYPERLOOM_LEG_BEFORE="$JOB_ID_BEFORE"             # the name of the leg before it; the first leg sets none
+hyperloom run --resume "$SESSION_DIR"
+case $? in
+  75) echo "handed over: submit the next leg" ;;
+  0)  echo "the session ended" ;;
+  *)  echo "stop the chain and read MB-reports/MB-report.json" ;;
+esac
+```
+
+- **`HYPERLOOM_LEG_UNTIL`** is the Unix seconds at which the leg is over: when the job ends, less what the job itself
+  needs after the session. It is read from the environment and is not an option of `run`. A value that is no time
+  (words, `inf`, `nan`, 0, a negative number) is a usage error, exit 2, before anything runs:
+  `HYPERLOOM_LEG_UNTIL='in an hour' is no time: give the Unix seconds at which the leg is over`. An empty value is
+  no leg. A session told no time runs as one without legs, and a hosted run ignores the variable.
+- **`HYPERLOOM_LEG` and `HYPERLOOM_LEG_BEFORE`** name the leg a process runs in and the leg before it. What starts
+  the legs chooses the names (a scheduler's job id is the natural one), and the first leg has no leg before it. A
+  name is letters, digits, dots, dashes and underscores, starting with a letter or a digit; anything else is a usage
+  error, exit 2: `HYPERLOOM_LEG='a leg' is no leg's name: letters, digits, dots, dashes and underscores`. They are
+  for a session run as a chain of jobs on this machine's cards, not for a hosted run, whose host restarts it and
+  removes an earlier start's lock itself.
+- **The lock a killed leg leaves:** a run over a session holds the session's lock file `MB-final-only.lock` while it
+  works, and a named leg writes its name into it. With `HYPERLOOM_LEG` set, a session's first leg holds the lock too
+  while it runs, so a resume started on another node while the first leg still runs is refused. A leg that ends by
+  itself, a hand-over included, leaves no lock. A leg that was killed (the scheduler's kill, a lost node) leaves it,
+  and the next leg, told that leg's name in `HYPERLOOM_LEG_BEFORE`, takes the lock over; the old one is kept beside
+  it as `MB-final-only.lock.left-by-<name>`. Without the names, or with another name, the next leg is refused as any
+  run over a held session: exit 3, with a message that names the leg that holds the lock and says what takes it over.
+- **The hand-over:** one CLOSE grace before that time the session hands itself over. EXPLORE ends for the leg's
+  time, with no merge waited for; any other phase is cut, FINAL included; CLOSE runs inside the grace; the process
+  exits 75. A time already past is not refused: the leg hands over at once.
+- **What it leaves:** `MB-reports/MB-report.json` with `stop_reason` `leg_time_exhausted` and `final` null, and
+  `outcome.status` `handed_over` in `MB-reports/session_breakdown.json`. The session has not ended: a report and no
+  process no longer mean an ended session when the reason is `leg_time_exhausted`. No concurrency sweep follows a
+  hand-over; the sweep runs after the leg that ends the session.
+- **The next leg** is a `run --resume` with its own `HYPERLOOM_LEG_UNTIL` and names. It goes on where the session stood:
+  EXPLORE again when the hand-over was in EXPLORE, FINAL alone when EXPLORE had ended and FINAL was cut. The
+  deadline moves by the time the session was down, as at any resume, so the wait between two legs is not spent:
+  `--extend-hours` is allowed and is only for giving the session more time than `--max-hours` gave it. A session has
+  as many legs as its time takes.
+- **Exit 75 means the next leg and nothing else.** A leg that failed, or whose stop left a process or a test
+  behind, exits 1: stop the chain.
+- **The first leg must be long enough for PRELUDE.** A leg whose time is over before the baseline is recorded exits
+  75 as well, and the resume after it is refused, exit 2: `recorded no baseline to resume from; start a new
+  session`, or, when the leg was over before PRELUDE had committed the root, `committed no root, so FINAL has nothing
+  to validate`.
+- **`final-only` on a handed-over session** runs FINAL and CLOSE as on any session stopped before FINAL, and so ends
+  it. The report keeps `stop_reason` `leg_time_exhausted`. When FINAL chose a commit the exit code is 1 and
+  `outcome.status` is `failed`, as for a session a signal stopped and a `final-only` finished: it did not run its
+  course, and the commit is chosen and reported. When FINAL chose nothing the session stays handed over (exit 75),
+  and a later `run --resume` explores again.
+
 ## Concurrency sweep after CLOSE
 
 `run` (on by default; `--no-enable-conc-sweep`, hosted `multibranch.conc_sweep: false`, turns it off) sweeps the closed session's root and the commit
@@ -1004,6 +1064,7 @@ two.
 | 1 | The session failed or was stopped, or the environment kept it from starting |
 | 2 | A usage error |
 | 3 | Another process holds the session |
+| 75 | The session handed itself over when its leg's time was used up, and has not ended; the next leg resumes it (see [A session across several legs](#a-session-across-several-legs)) |
 
 Exit 3 is what `run --resume`, `final-only` and `conc-sweep` return, having changed nothing, when another run holds
 the session's lock file `MB-final-only.lock`: a `run --resume`, a `final-only`, a `conc-sweep`, or the sweep a

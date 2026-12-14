@@ -432,7 +432,7 @@ results come from the report at the end; do not compute gains from the log.
 |---|---|---|
 | alive | absent | Running. |
 | alive | present | CLOSE has run; the concurrency sweep is running in the same process. |
-| gone | present | Ended. Read `stop_reason`, `error`, `final.chosen` and `stop.clean`. |
+| gone | present | Ended, or handed over. Read `stop_reason`, `error`, `final.chosen` and `stop.clean`. With `stop_reason` `leg_time_exhausted` and no FINAL the session has not ended: see [A session across several legs](#a-session-across-several-legs). |
 | gone | absent | Killed before CLOSE: read the end of `$RUN_LOG`, then [resume or finish it](#resume-or-finish-a-stopped-session). |
 
 A caller that waits for the process itself can use its exit code: 0 the session ran
@@ -440,7 +440,9 @@ its course (a spent budget included), FINAL chose a commit and the stop left not
 behind (`stop.clean`), or a `mapped` or `review_rejected` session stopped cleanly; 1 it
 failed, was stopped, or the environment kept it from starting; 2 a usage error, or a
 resume or `final-only` the session refuses, except for an image that differs from the
-one its root was committed on, which exits 1; 3 another process holds the session.
+one its root was committed on, which exits 1; 3 another process holds the session; 75
+the session handed itself over when its leg's time was used up, and has not ended
+(only in a leg told its time, see [A session across several legs](#a-session-across-several-legs)).
 
 ```bash
 RUN_ENV="${RUN_ENV:-${USER_DATA_PATH:?USER_DATA_PATH missing}/run-launches/run_env_${CLAW_SESSION_ID:-$(hostname)}.sh}"
@@ -459,6 +461,8 @@ sed -n '1,/^## Close/p' "$SESSION_DIR/MB-reports/MB-report.md"
 | `signal`, `aborted` with `final=ran` | Stopped by a signal or an error before FINAL; `final-only` ran FINAL over it later. | Report the result. The original error, if it matters, is in `MB-logs/MB-scheduler.log`. |
 | `signal` with `final=none` | Stopped by a signal before FINAL. | Ask the user; [resume or finish it](#resume-or-finish-a-stopped-session). |
 | `aborted` with `final=none` | The session raised an error before FINAL; `error` says which. | Fix the cause, then resume or finish it. |
+| `leg_time_exhausted` with `final=none` | The time of the leg the session ran in was used up. The session handed itself over (exit 75) and has not ended. | Do not report it as ended. In a chain of jobs the next leg resumes it; with no next leg, ask the user. See [A session across several legs](#a-session-across-several-legs). |
+| `leg_time_exhausted` with `final=ran` | `final-only` ran FINAL over a handed-over session, and FINAL chose a commit. | Report the result. |
 | `killed` | Reported by `final-only` for a session that died without a report. | Already finished. |
 | `prelude_baseline_failed` | The baseline never came up, so there is no root to build on. | Fix the environment, then start a new session. A resume and `final-only` are refused. |
 | `no_measurement_cards` | Fewer usable cards than one test needs. | Free the cards (step 2 above), then resume. |
@@ -522,6 +526,54 @@ Exit 3 means another process holds the session. If stderr names a process the se
 recorded that is still alive, the session is still running: stop it or wait for it, and
 delete nothing. If it names the lock file `MB-final-only.lock` and the pid in that file
 is gone, delete the file and run the command again.
+
+## A session across several legs
+
+Where a machine is held for a few hours at a time, one session runs as a chain of legs,
+a scheduler job each: the first leg is the launch, every later one a resume. Do this
+only when the user asked for a session that runs as such a chain; a session told no
+hand-off time behaves as the sections above say.
+
+- **Tell each leg when it is over:** export `HYPERLOOM_LEG_UNTIL` in the leg's
+  environment, before the launch block: the Unix seconds at which the leg is over, which
+  is when the job ends less what the job itself needs after the session. It is not an
+  option of `run`. A value that is no time (words, `inf`, `nan`, 0, a negative number)
+  is a usage error, exit 2, before anything runs. A time already past is taken: the
+  session hands over at once.
+- **Name each leg:** export `HYPERLOOM_LEG`, the name of the leg (the scheduler's job id
+  is the natural one), and from the second leg on `HYPERLOOM_LEG_BEFORE`, the name the
+  leg before it was given. A name is letters, digits, dots, dashes and underscores,
+  starting with a letter or a digit; anything else is a usage error, exit 2. A named leg
+  holds the session's lock file `MB-final-only.lock` under its name while it runs, the
+  first leg included, and leaves none when it ends by itself, a hand-over included. A
+  leg that was killed leaves the lock: the next leg takes it over when
+  `HYPERLOOM_LEG_BEFORE` names that leg. Without the names, or with another name, it is
+  refused as any run over a held session (exit 3), and stderr names the leg that holds
+  the lock. So in a chain do not delete a killed leg's lock file by hand: name the legs.
+- **The hand-over:** one CLOSE grace before that time the session hands itself over.
+  EXPLORE ends, any other phase is cut, FINAL included, CLOSE runs, and the process
+  exits 75. The report reads `stop_reason` `leg_time_exhausted` with no FINAL, and
+  `outcome.status` in `MB-reports/session_breakdown.json` reads `handed_over`. No
+  concurrency sweep follows a hand-over; it runs after the leg that ends the session.
+- **The next leg** is the resume of
+  [Resume or finish a stopped session](#resume-or-finish-a-stopped-session), with its
+  own `HYPERLOOM_LEG_UNTIL` and names, and without `--extend-hours`: the deadline moves by the time
+  the session was down, so the wait between two legs costs it nothing. It goes on where
+  the session stood: EXPLORE again, or FINAL alone when EXPLORE had ended and FINAL was
+  cut. Give `--apply-gpu-power-settings` again when the session ran with it. In a chain
+  the user asked for, the next leg's resume needs no further question.
+- **What the exit code tells the chain:** 75 run the next leg; 0 the session ended in
+  this leg; anything else stop the chain and read the report. A leg that failed, or
+  whose stop left something behind, exits 1 and never 75.
+- **The first leg must be long enough for PRELUDE.** A leg whose time is over before the
+  baseline is recorded exits 75 too, and the resume after it is refused (exit 2): the
+  session recorded no baseline to resume from, so start a new session with a longer
+  first leg.
+- **`final-only` on a handed-over session** runs FINAL and CLOSE and so ends it before
+  its time. When FINAL chose a commit, report it: the exit code is 1, as for any session
+  finished before it ran its course, and `stop_reason` stays `leg_time_exhausted`. When
+  FINAL chose nothing the session stays handed over (exit 75), and a later resume
+  explores again.
 
 ## Agent map review
 

@@ -117,6 +117,7 @@ The following table describes the key lifecycle events for a Hyperloom session.
 | Session start   | API call / Job creation                            | `hyperloom run` creates `$SESSION_DIR`, prints the launch line and writes `MB-manifest.json`. |
 | Progress        | While the session runs                             | The scheduler appends to `MB-logs/MB-scheduler.log` and `MB-scheduling/MB-decisions.jsonl`. |
 | Session end     | `time_exhausted` / `gpu_hours_exhausted` / `llm_budget_exhausted` / `judge_stopped` / a stop signal | CLOSE writes `MB-reports/MB-report.json`, `MB-report.md` and `session_breakdown.json`; exit 0 when the session ran its course, 1 otherwise. |
+| Hand-over       | The leg's time is used up (`HYPERLOOM_LEG_UNTIL`, in a session that runs as a chain of jobs) | CLOSE writes the same reports with `stop_reason` `leg_time_exhausted` and `outcome.status` `handed_over`; exit 75. The session has not ended: the next job runs `hyperloom run --resume "$SESSION_DIR"` ([A session across several legs](../how-to/run-multibranch.md#a-session-across-several-legs)). |
 | Crash recovery  | Pod OOM / preemption                               | `hyperloom run --resume "$SESSION_DIR"` continues a session that stopped before FINAL; `hyperloom final-only "$SESSION_DIR"` finishes it ([Scenario A](#scenario-a-pod-was-oom-killed-mid-session)). |
 
 ---
@@ -198,6 +199,7 @@ Launchers can rely on these outputs of `hyperloom run`, `hyperloom run --resume`
 | 1 | The session failed or was stopped, or the environment kept it from starting |
 | 2 | A usage error |
 | 3 | Another process holds the session: a lock file `MB-final-only.lock`, or a process the session recorded that still runs |
+| 75 | The session handed itself over when its leg's time (`HYPERLOOM_LEG_UNTIL`) was used up; it has not ended, and `hyperloom run --resume` carries it on |
 
 ### Launch line
 
