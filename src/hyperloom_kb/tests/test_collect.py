@@ -355,11 +355,14 @@ def test_credentials_are_never_collected() -> None:
             _attempt("env-secret", config_delta={"extra_envs": {"HF_TOKEN": "hf-abc"}}),
             _attempt("flag-secret", config_delta={"extra_server_args": "--api-key abc123"}),
             _attempt("bearer", reasoning=f"{REASONING} Bearer abcdefghijklmnop"),
+            _attempt("declared-knob", config_delta={"extra_envs": {"HIPDNN_TOKEN_MAJOR_GQA_WMMA": "1"}}),
         )
     )
     skipped = _skipped(report)
     assert set(skipped) == {"env-secret", "flag-secret", "bearer"}
     assert all(reason.startswith("sensitive content in") for reason in skipped.values())
+    assert set(_collected(report)) == {"declared-knob"}
+    assert find_sensitive({"content": '{"settings":{"FOO_TOKEN_LAYOUT":"1"}}'}) is not None
 
 
 def test_prose_is_not_mistaken_for_a_credential_assignment() -> None:
@@ -368,6 +371,7 @@ def test_prose_is_not_mistaken_for_a_credential_assignment() -> None:
     assert find_sensitive({"reflection": {"text": reasoning}}) is None
     assert find_sensitive({"notes": {"decode": reasoning}}) is None
     assert find_sensitive({"notes": {"header": "Bearer abcdefghijklmnop"}}) == "notes.header: bearer token"
+    assert find_sensitive({"notes": {"hub": "hf_" + "q" * 34}}) == "notes.hub: hugging face token"
     assert find_sensitive({"rationale": {"preconditions": [f"note={reasoning}"]}}) is not None
     assert find_sensitive({"change": {"content": f"note={reasoning}"}}) is not None
     assert find_sensitive({"change": {"summary": f"note={reasoning}"}}, free_text={"change.summary"}) is None

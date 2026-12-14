@@ -19,13 +19,12 @@ golden layer, which takes the draft and simulation settings out of the launch's 
 from __future__ import annotations
 
 import dataclasses
-import hashlib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TypeVar
 
 from hyperloom_common.contract_fields import ContractFields
-from hyperloom_common.credential_names import is_credential_env_name
+from hyperloom_common.credential_names import CREDENTIAL_PLACE, is_declared_credential
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from inference_suite.argv import (
     SPECULATIVE_CONFIG_FLAG,
@@ -51,6 +50,7 @@ from inference_suite.contracts.base_launch import (
     UpstreamRevision,
     UpstreamSource,
     Workload,
+    frozen_env,
 )
 from inference_suite.frameworks import HRX_GPU_SCHEME_MASK_ENVS, Cookbook, framework_facts, framework_named
 from inference_suite.golden import GOLDEN_OWNED_ENV_PREFIXES, GOLDEN_OWNED_SPEC_CONFIG_KEYS, is_golden_owned_flag
@@ -326,12 +326,14 @@ def _without_runner_env(env: Mapping[str, str]) -> dict[str, str]:
 
 
 def _operator_env(env: Mapping[str, str]) -> dict[str, EnvValue]:
-    """An operator file's exports as the base records them: each credential as its sha256 alone, so the file's secret
-    stays on the host that holds it and a round takes the value from its own host."""
-    return {
-        name: Redacted(hashlib.sha256(value.encode()).hexdigest()) if is_credential_env_name(name) else value
-        for name, value in _without_runner_env(env).items()
-    }
+    """An operator file's exports as the base records them (:func:`~inference_suite.contracts.base_launch.frozen_env`),
+    without the ones the runner owns."""
+    return frozen_env(_without_runner_env(env))
+
+
+def _credential_exports(env: Mapping[str, EnvValue]) -> list[str]:
+    """The exports a base would record in the clear though they are credentials."""
+    return [name for name, value in env.items() if isinstance(value, str) and is_declared_credential(name, value)]
 
 
 def _entrypoint(framework: str) -> tuple[str, ...]:
@@ -434,7 +436,8 @@ def _rebound(query: LaunchQuery, frozen: BaseLaunch, location: str) -> str | Non
 
 
 def _user_file_base(query: LaunchQuery, snapshot: SourceSnapshot, user_file: UserFile) -> BaseLaunch | Miss:
-    """The operator's file as the base: a frozen base as it was resolved, a shell launch as it is written."""
+    """The operator's file as the base: a frozen base as it was resolved, a shell launch as it is written. A shell
+    launch that exports a credential is a :class:`Miss` naming the export: the base would record its value."""
     if isinstance(user_file.launch, BaseLaunch):
         rebound = _rebound(query, user_file.launch, user_file.location)
         if rebound is not None:
@@ -443,6 +446,9 @@ def _user_file_base(query: LaunchQuery, snapshot: SourceSnapshot, user_file: Use
     shell = user_file.launch
     spelling = _topology(query.framework)
     env = _operator_env(shell.env)
+    if credentials := _credential_exports(env):
+        exported = f"{user_file.location} exports {', '.join(credentials)}, a credential; {CREDENTIAL_PLACE}"
+        return Miss((SourceMiss(SourceKind.USER_FILE, exported),))
     warnings: list[str] = []
     if shell.unresolved_env:
         warnings.append(
@@ -547,7 +553,8 @@ def resolve_base(query: LaunchQuery, snapshot: SourceSnapshot, *, gpus: int) -> 
 
     A :class:`Miss` names why each source holds no launch: always for an AgentX query no recipe serves or whose
     snapshot could not read a source, for a fixed one the default table has no row for either or InferenceX is pinned,
-    and for a user file or default row that needs more than ``gpus`` GPUs.
+    for a user file or default row that needs more than ``gpus`` GPUs, and for a shell user file that exports a
+    credential.
 
     When ``snapshot`` read its sources by the id InferenceX names a checkpoint by (``model_id``), the base is resolved
     for that id and names the model by it, and keeps ``query`` as asked.

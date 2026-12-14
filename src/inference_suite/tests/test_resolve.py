@@ -173,16 +173,14 @@ def test_a_shell_user_file_wins_over_every_recipe():
 
 def test_a_shell_user_file_records_a_literal_credential_export_as_its_sha256_only():
     token = "hf_" + "x" * 34
-    script = (
-        f"export HF_TOKEN={token}\nexport SGLANG_MAX_NUM_BATCHED_TOKENS=8192\npython3 -m sglang.launch_server --tp 4\n"
-    ).encode()
+    script = (f"export HF_TOKEN={token}\nexport FOO_TOKEN_LAYOUT=1\npython3 -m sglang.launch_server --tp 4\n").encode()
     user_file = parse_user_file("launch.sh", script, framework="sglang")
     base = _base(_fixed(), dataclasses.replace(_snapshot(), user_file=user_file))
 
     assert token not in json.dumps(base.to_document())
     assert base.env == {
         "HF_TOKEN": Redacted(hashlib.sha256(token.encode()).hexdigest()),
-        "SGLANG_MAX_NUM_BATCHED_TOKENS": "8192",
+        "FOO_TOKEN_LAYOUT": "1",
     }
     assert any("HF_TOKEN" in warning and "host" in warning for warning in base.warnings)
 
