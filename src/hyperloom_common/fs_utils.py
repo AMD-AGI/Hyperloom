@@ -10,6 +10,7 @@ import errno
 import hashlib
 import os
 import stat
+import urllib.parse
 from pathlib import Path
 from typing import IO, Callable, Sequence
 
@@ -197,3 +198,15 @@ def path_aliases(path: str | os.PathLike[str]) -> tuple[Path, ...]:
 def lies_within(path: str | os.PathLike[str], tree: str | os.PathLike[str]) -> bool:
     """Whether ``path``, by either of its names (:func:`path_aliases`), is ``tree`` or lies below it, by either of its."""
     return any(alias.is_relative_to(root) for alias in path_aliases(path) for root in path_aliases(tree))
+
+
+#: The scheme of a URL that names a path on this machine.
+FILE_URL = "file://"
+
+
+def local_path(value: str) -> str | None:
+    """The absolute path ``value`` names on this machine: an absolute path as written, or the path of a ``file://`` URL
+    with its ``%`` escapes decoded (``file:///srv/a%20b`` is ``/srv/a b``); ``None`` for anything else, such as a remote
+    URL or a relative path."""
+    path = urllib.parse.unquote(value.removeprefix(FILE_URL)) if value.startswith(FILE_URL) else value
+    return path if os.path.isabs(path) else None

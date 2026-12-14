@@ -49,7 +49,7 @@ from typing import Final
 
 from hyperloom.agents.framework.sources.github import token_configured
 from hyperloom.common import hf_cache
-from hyperloom_common.fs_utils import VENV_MARKER, lies_within, path_aliases
+from hyperloom_common.fs_utils import VENV_MARKER, lies_within, local_path, path_aliases
 from hyperloom.common.isolation.confinement import credential_paths
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV
 from hyperloom.common.outside_facts.rule_pack import PACK_ENV, rule_pack_identity
@@ -170,7 +170,6 @@ RUNNER_READS: Final = (
     BUILD_TRUST_ENV,
     *HOST_TOOL_REPO_ENVS,
 )
-_FILE_URL = "file://"
 #: A Hugging Face hub repository's directory starts so; its snapshots' files, nested ones too, link into its ``blobs``.
 _HUB_REPOS = ("models--", "datasets--", "spaces--")
 _BLOBS = "blobs"
@@ -476,9 +475,10 @@ def hub_cache(environ: Mapping[str, str] | None = None) -> Path | None:
 
 
 def _named_path(value: str) -> Path | None:
-    """The local path a variable's value names (an absolute path, or a ``file://`` URL); ``None`` for anything else."""
-    path = value.removeprefix(_FILE_URL) if value.startswith(_FILE_URL) else value
-    return Path(path) if os.path.isabs(path) else None
+    """The local path a variable's value names (:func:`~hyperloom_common.fs_utils.local_path`); ``None`` for anything
+    else."""
+    path = local_path(value)
+    return None if path is None else Path(path)
 
 
 def _real(path: str | os.PathLike[str]) -> Path:

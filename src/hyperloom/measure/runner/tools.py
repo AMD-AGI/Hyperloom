@@ -27,10 +27,10 @@ import signal
 import subprocess
 import tempfile
 import time
-import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 
+from hyperloom_common.fs_utils import local_path
 from hyperloom_common.shared_storage import make_shared_dirs
 from inference_suite import (
     CLIENT_FILE,
@@ -84,7 +84,6 @@ _STALE_LOCK_SEC = _FETCH_TIMEOUT_SEC + 300
 _LOCK_WAIT_SEC = 2 * _STALE_LOCK_SEC
 #: The longest pause between two attempts of a fill that waits for another.
 _LOCK_PAUSE_SEC = 15.0
-_FILE_URL = "file://"
 #: The global git configuration a fetch from a repository on this machine runs with, in the new repository's ``.git``
 #: while it lasts (:func:`_trusting`).
 _TRUST_CONFIG = "fetch-trust.gitconfig"
@@ -227,8 +226,8 @@ def _fetch(repo: str, commit: str, scratch: Path, timeout: int = _FETCH_TIMEOUT_
 def _local_directory(repo: str) -> str | None:
     """Where the directory ``repo`` names on this machine (an absolute path, or a ``file://`` URL) resolves to; ``None``
     for a remote, or for what is no directory here, which the fetch refuses as before."""
-    path = urllib.parse.unquote(repo[len(_FILE_URL) :]) if repo.startswith(_FILE_URL) else repo
-    if not os.path.isabs(path) or not os.path.isdir(path):
+    path = local_path(repo)
+    if path is None or not os.path.isdir(path):
         return None
     return os.path.realpath(path)
 

@@ -25,6 +25,7 @@ from hyperloom.common.outside_facts import ENV_CONC, ENV_ISL, ENV_NUM_PROMPTS, E
 from hyperloom.common.outside_facts.rule_pack import PACK_ENV, load_pack
 from hyperloom.contracts.measurement import FailureClass, Purpose, TestResult, Validity
 from hyperloom.measure.archive import DirResultArchive
+from hyperloom.measure.runner import tools as runner_tools
 from hyperloom.measure.framework.base import FRAMEWORK_BASE_FILE, SNAPSHOT_ENV, load_snapshot, take_snapshot
 from hyperloom.measure.hosted_log import STATE_FINISHED, STATE_SENT, MeasurementJournal, Record
 from hyperloom.measure import live_log
@@ -247,6 +248,23 @@ def test_the_runner_plan_names_what_a_runner_reads_and_never_the_session_whole(
         hf / "hub",
     )
     assert plan.app_only == (session,)
+
+
+def test_a_repository_named_by_a_file_url_is_bound_at_the_directory_its_runner_fetches_from(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A ``file://`` URL's ``%`` escapes are decoded for the bind as the runner decodes them for its fetch: a mirror
+    whose path has a space is bound where the runner looks for it, not at the escaped name."""
+    mirror = tmp_path / "my mirrors" / "inferencex.git"
+    mirror.mkdir(parents=True)
+    url = mirror.as_uri()
+    assert "%20" in url
+    _app_environ(monkeypatch, {})
+
+    plan = runner_plan(tmp_path / "session", None, {"INFERENCEX_REPO": url}, "/usr/bin/python3")
+
+    assert mirror in plan.readable
+    assert runner_tools._local_directory(url) == str(mirror.resolve())
 
 
 def test_a_model_entry_linking_out_of_the_hub_binds_what_it_links_to_and_never_the_directory_it_is_in(
