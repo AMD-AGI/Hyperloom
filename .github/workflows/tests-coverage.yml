@@ -415,6 +415,33 @@ jobs:
           echo "::error title=shard-failed::This shard's tests did not pass (see 'Report shard failures' above)."
           exit 1
 
+  # The script workload harness runs a real model, and the shards above install no torch, so
+  # its end-to-end tests skip there. This job runs them on the CPU wheel.
+  script-harness:
+    name: script workload harness (torch, CPU)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: 'pip'
+          cache-dependency-path: pyproject.toml
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -e ".[test]"
+          # The CPU index explicitly: a bare specifier resolves to the CUDA wheel.
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+
+      - name: Run harness tests
+        run: |
+          python -m pytest scripts/tests/test_script_workload.py -v --no-header -rs
+
   # ---------------------------------------------------------------------------
   # Combine + gate: one job per Python version. Downloads all shard artifacts
   # for its version, ``coverage combine``-s them, renders the Job Summary, and

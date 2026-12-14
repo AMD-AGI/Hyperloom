@@ -260,6 +260,128 @@ cache hit measures flat on its own; a greedy accept/reject loop rejects it and
 then measures every dependent rewrite against a permanently cold cache, losing
 the bundle rather than the lever.
 
+## Optimize a single script
+
+If what you have is one script and no checkout, `scripts/script_workload/`
+builds the three things a session takes from it. It runs from a clone rather
+than an installed Hyperloom, and it must run on a host with the model's own
+environment and GPU, because it runs the model once to record references.
+
+Your script needs one change: import the module the session will optimize, and
+pass your model through it.
+
+```python
+from model_run_opt import apply
+
+model = apply(model)
+```
+
+Call the model through the object `apply()` returned. If the script compiles
+the model itself, compile a piece and assign it back
+(`model.forward = torch.compile(model.forward)`), or leave compilation to the
+session. `prepare` refuses a script that wraps the returned object in
+`torch.compile` (`model = torch.compile(apply(model))`), because the gate
+measures the returned object and would miss the wrapper.
+
+Then prepare the workspace:
+
+```bash
+python3 scripts/script_workload/script_workload.py prepare \
+  --workspace /path/to/ws \
+  --script /path/to/model_run.py \
+  --cwd /path/to/script-dir \
+  --python /path/to/model-venv/bin/python \
+  --error-limit 0.02
+```
+
+| Path | What it is | Given to the session as |
+|------|------------|-------------------------|
+| `<ws>/optimization/` | A git checkout whose only file is the identity module | `--framework-path` |
+| `<ws>/benchmark/` | `benchmark.sh`, the harness, and the recorded references | `--benchmark-scripts-dir` |
+| `<ws>/script/` | A copy of your script, as a git checkout | `--reference script=...` |
+| `<ws>/launch.sh` | The command that starts a session with those three | |
+
+The layout is what limits the session. A session changes only files of its
+checkout, and this one holds the module alone. Its specialists read the copy of
+your script and not the benchmark directory, so they see neither the held-out
+inputs nor the references. Each test is shown the benchmark directory, your
+script's directory and its `--cwd`, which `launch.sh` names in the pin
+`SCRIPT_WORKLOAD_READS`, and the model's interpreter, which `launch.sh` puts
+first on `PATH`. A session refuses to show a test a path under a hidden entry
+of a home directory, so keep the script and its `--cwd` out of those.
+
+Specialists are kept from the benchmark directory by bubblewrap. On a host
+without it they run unconfined and could read the references; `prepare` and
+`check` warn when `bwrap` is not on `PATH`.
+
+Start the session with `launch.sh`, adding `--model` and your other options of
+`hyperloom run`:
+
+```bash
+/path/to/ws/launch.sh --model /path/to/weights --precision bf16 --max-hours 12
+```
+
+`launch.sh` also names the measurement image when the shell does not
+(`HYPERLOOM_ACTIVE_IMAGE_REF` and `HYPERLOOM_ACTIVE_IMAGE_DIGEST`), from the
+packages of the model's environment: a new session of an operator's checkout is
+refused without one.
+
+### Use the result
+
+A session never changes the workspace. Its result is a commit in the session's
+own repository, and `result` writes the module that commit holds:
+
+```bash
+python3 scripts/script_workload/script_workload.py result \
+  --workspace /path/to/ws --session /path/to/MB-session-dir
+```
+
+It writes `<ws>/result/<module>.py`; copy that beside your script in place of
+the identity one. When the session also kept launch settings, such as
+environment variables, `result` prints them: the module does not carry them, so
+set them before you run the script or the gain can be much smaller than the
+session reported.
+
+### What `prepare` settles before you spend a budget
+
+`prepare` records references with the identity module, then measures that same
+module against them. The identity module changes nothing, so whatever error it
+still shows is the model's own run-to-run variation. If that variation is at or
+above the error limit you asked for, the gate cannot tell a correct candidate
+from a broken one, and `prepare` refuses rather than let a session spend its
+budget grading noise. Raise `--error-limit`, or give `--scorer` a metric that
+tolerates it.
+
+`prepare` refuses on the same grounds if the model writes each result into a
+buffer it reuses, because a captured output then changes under the comparison.
+Warning instead would only defer the failure: the gate applies that check to
+every later measurement, so the baseline and every candidate would fail it too.
+Return a clone from the entry point, or point `--function` at a wrapper that
+clones, and record again.
+
+The same run catches a recorded argument the harness cannot replay. Anything
+that is not a tensor is stored as the object itself, so a KV cache or a
+generator is mutated by the calls that follow and the recorded input stops
+matching the output recorded beside it. The refusal names the argument.
+
+With `--calibrate-autocast`, `prepare` also refuses when the calibration
+measures no error, which happens when the model already runs under that dtype.
+The limit would fall to its floor, the identity module would pass it, and every
+real candidate would then fail. Pass `--error-limit` or `--scorer` instead.
+
+The references stay in the benchmark directory, and the session is given their
+digest: the baseline leaves it where the session keeps its quality reference,
+and a later test whose references no longer match it fails instead of grading.
+
+```{warning}
+Integer and boolean tensors are copied unchanged when held-out inputs are
+derived, because noise on a token id or a mask yields an out-of-vocabulary value
+or a differently shaped valid region. For a model whose inputs are all
+non-floating, the held-out inputs equal the recorded ones, and a candidate that
+memoises on input identity passes the gate. Use `--scorer` with a task metric
+for those models.
+```
+
 ## Other requirements
 
 **GPU type.** A local `hyperloom run` uses the workload's GPU label to find
@@ -325,6 +447,11 @@ denominator. For the full artifact schema, see
 | Whole budget spent in `PRELUDE` | Credentials not exported from the launching shell; every orchestration turn returns 401 |
 | Specialist patches never land | `--framework-path` not given, so PolicyGate does not recognize the tree |
 | Baseline higher than expected | `--extra-env` pins optimization switches, so the search is incrementing on already-optimized code |
+| `prepare` refuses with `output_buffer_reuse` | The model returns a buffer it overwrites on the next call; return a clone from the entry point |
+| `prepare` refuses, naming an error against a limit | The limit is tighter than the model's own run-to-run variation, or a recorded argument carries state that cannot be replayed |
+| `prepare` refuses "from inside torch.compile" | The script wraps the object `apply()` returned in `torch.compile`; assign the compiled piece back onto the model, or remove the script's own compile |
+| A prepared script fails every baseline with a HIP error | The test's sandbox lacks the directory `TMPDIR` names; the generated `benchmark.sh` falls back to `/tmp`, so an entrypoint of your own must too |
+| The module alone is slower than the session reported | The session kept launch settings the module does not carry; `result` prints them |
 
 For failures unrelated to this path, see [Troubleshooting
 Hyperloom](../reference/troubleshooting.md).
