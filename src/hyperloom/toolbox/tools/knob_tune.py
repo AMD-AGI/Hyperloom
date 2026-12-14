@@ -211,10 +211,5 @@ def knob_tune_tool(leases: BranchLeases, session: NativeBuildSession, root: Path
     components = sorted({knob.component for knob in kernel_knobs().values() if gfx in knob.archs} & set(site.commits))
     if not components:
         return None
-    builds = {
-        component: SessionNativeBuilds(
-            root / component, component, site.sources / component / site.commits[component], session
-        )
-        for component in components
-    }
+    builds = {component: SessionNativeBuilds(root / component, component, session) for component in components}
     return KnobTuneTool(leases, builds)

@@ -839,7 +839,7 @@ _CHECKOUT = """
 as the repository lays it out: {trees}. Only these trees are yours to change, and every file in them is compiled into \
 the server each test runs: worktree_patch returns a delta that names that commit, and the toolbox builds the change \
 before the test, which waits as pending_build. A build your change breaks ends compile_error with the compiler's \
-lines; worktree_check does not apply, and there is no build_check here: the build of a test you submit is the compile \
+lines; worktree_check does not apply: the build of a test you submit is the compile \
 check. A change to {refused}, to a cmake/ directory or to any file outside those trees (the other tools, vendored \
 code, scripts, docs) is refused: the build definition stays as the commit has it. A change to these sources is what \
 this session expects of you, not only server settings{kernels}.{knobs}{upstream}{discovery}{review}"""

@@ -21,9 +21,7 @@ build makes executables.
 A component whose recipe builds a checkout the operator pinned (:attr:`~hyperloom.measure.runner.native.recipes.
 CommitSource.PINNED_CHECKOUT`) is built at the ``HEAD`` of the framework checkout the session names, when that checkout
 is the component's (:func:`~hyperloom.measure.compile.locate_source`): :func:`pinned_checkouts`. A checkout whose
-tracked files differ from its ``HEAD`` is refused there, since its builds would not be of what the operator sees; a
-session that already pinned its commit finds the checkout again with :func:`component_checkout`, whatever it changed in
-it since.
+tracked files differ from its ``HEAD`` is refused there, since its builds would not be of what the operator sees.
 """
 
 from __future__ import annotations
@@ -72,7 +70,6 @@ __all__ = [
     "BuildStatus",
     "NativeBuildSession",
     "PinnedCheckout",
-    "component_checkout",
     "open_session",
     "pinned_checkouts",
 ]
@@ -245,13 +242,13 @@ def pinned_checkouts(
     for component, recipe in recipes.items():
         if recipe.commit_source is not CommitSource.PINNED_CHECKOUT:
             continue
-        checkout = component_checkout(component, environ)
+        checkout = _component_checkout(component, environ)
         if checkout is not None:
             found.append(PinnedCheckout(component, _clean_head(checkout), checkout))
     return found
 
 
-def component_checkout(component: str, environ: Mapping[str, str] = os.environ) -> Path | None:
+def _component_checkout(component: str, environ: Mapping[str, str] = os.environ) -> Path | None:
     """The framework checkout ``environ`` names, when it is a checkout of ``component``."""
     try:
         return locate_checkout(COMPONENT_LAYOUTS[component], environ).path

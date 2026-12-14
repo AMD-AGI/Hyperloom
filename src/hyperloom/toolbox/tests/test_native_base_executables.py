@@ -8,19 +8,15 @@ a stand-in llama.cpp compile."""
 from __future__ import annotations
 
 import os
-from functools import partial
 from pathlib import Path
 
 import pytest
 
-from hyperloom.measure.runner.native import session_builds
 from hyperloom.measure.jit.native.config import BuildStoreConfigError
 from hyperloom.measure.runner.native import recipes as recipes_module
-from hyperloom.measure.runner.native.isolated import Isolation
-from hyperloom.measure.runner.native.session import NativeBuildSession, open_session
-from hyperloom.measure.runner.native.session_builds import open_native_builds
+from hyperloom.measure.runner.native.session import NativeBuildSession
 from hyperloom.measure.tests import _native_llamacpp as stand_in
-from hyperloom.measure.tests._native_llamacpp import IMAGE, SOURCE, llama_checkout
+from hyperloom.measure.tests._native_llamacpp import SOURCE, llama_checkout, stand_in_session
 from hyperloom.toolbox.native_builds import base_executables
 
 
@@ -29,13 +25,7 @@ def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> NativeBuildSessi
     monkeypatch.setitem(
         recipes_module.RECIPE_FACTORIES, "llamacpp", f"{stand_in.__name__}:{stand_in.stand_in_recipe.__name__}"
     )
-    monkeypatch.setattr(session_builds, "native_recipes", lambda: {"llamacpp": stand_in.stand_in_recipe()})
-    monkeypatch.setattr(session_builds, "open_session", partial(open_session, isolation=lambda: Isolation((), None)))
-    checkout = llama_checkout(tmp_path / "llama.cpp")
-    environ = {"FRAMEWORK_REPO_PATH": str(checkout), **IMAGE, "HYPERLOOM_GFX_ARCH": "gfx1100"}
-    native = open_native_builds(tmp_path / "session", "llamacpp", environ)
-    assert native is not None
-    return native.session
+    return stand_in_session(tmp_path / "session", llama_checkout(tmp_path / "llama.cpp"))
 
 
 def test_the_base_build_of_a_pinned_checkout_is_laid_for_every_test_to_run(

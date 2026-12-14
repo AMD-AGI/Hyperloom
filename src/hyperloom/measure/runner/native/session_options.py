@@ -4,7 +4,7 @@
 """A session's option list: what the server it built takes, kept once for its specialists.
 
 When a session starts, the build first on ``PATH`` is its base
-(:func:`~hyperloom.measure.runner.native.session_builds.start_native_builds`), so that is when the server's ``--help``
+(:func:`~hyperloom.toolbox.native_builds.base_executables`), so that is when the server's ``--help``
 is read against the frozen base launch and kept in the directory the base is frozen in: the session directory, or a
 multi-branch session's toolbox directory (:mod:`~hyperloom.measure.runner.native.server_options`). A later leg keeps
 the file it finds: by then the build first on ``PATH`` may be a candidate's.

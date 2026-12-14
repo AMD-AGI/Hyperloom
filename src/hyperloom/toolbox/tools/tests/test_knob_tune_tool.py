@@ -11,7 +11,6 @@ import asyncio
 import contextlib
 import json
 import re
-from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,9 +18,6 @@ import pytest
 
 from hyperloom.common.outside_facts import LLAMACPP_BACKEND_OPS, kernel_knobs
 from hyperloom.measure.runner.native import recipes as recipes_module
-from hyperloom.measure.runner.native import session_builds
-from hyperloom.measure.runner.native.isolated import Isolation
-from hyperloom.measure.runner.native.session import open_session
 from hyperloom.measure.tests import _native_llamacpp as stand_in
 from hyperloom.measure.tests._recipes import write_tree
 from hyperloom.common.deadline import CancelScope, use_cancel_scope
@@ -204,15 +200,12 @@ async def test_a_value_s_patch_is_built_by_the_session_whose_blob_store_is_not_b
     monkeypatch.setitem(
         recipes_module.RECIPE_FACTORIES, "llamacpp", f"{stand_in.__name__}:{stand_in.stand_in_recipe.__name__}"
     )
-    monkeypatch.setattr(session_builds, "native_recipes", lambda: {"llamacpp": stand_in.stand_in_recipe()})
-    monkeypatch.setattr(session_builds, "open_session", partial(open_session, isolation=lambda: Isolation((), None)))
     checkout = stand_in.llama_checkout(tmp_path / "llama.cpp")
     write_tree(checkout, {kernel_knobs()[_PARAMS["knob"]].file: _MMVQ, LLAMACPP_BACKEND_OPS["enum_header"]: _HEADER})
     stand_in.git(checkout, "add", "-A")
     stand_in.git(checkout, "commit", "-qm", "kernel")
-    environ = {"FRAMEWORK_REPO_PATH": str(checkout), **stand_in.IMAGE, "HYPERLOOM_GFX_ARCH": "gfx1100"}
-    native = session_builds.open_native_builds(tmp_path / "session", "llamacpp", environ)
-    tool = knob_tune.knob_tune_tool(_Leases(), native.session, tmp_path / "knob-tune")
+    session = stand_in.stand_in_session(tmp_path / "session", checkout)
+    tool = knob_tune.knob_tune_tool(_Leases(), session, tmp_path / "knob-tune")
 
     output = await tool.run(ToolRequest(knob_tune.KNOB_TUNE_TOOL, "b1", _PARAMS), tmp_path / "job")
 
