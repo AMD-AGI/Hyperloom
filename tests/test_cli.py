@@ -81,7 +81,7 @@ def test_no_command_and_an_unknown_command_print_the_usage_and_exit_2(capsys):
         assert out.out == "" and out.err.startswith("usage: hyperloom <command>")
 
 
-@pytest.mark.parametrize("command", ["run", "final-only", "review", "hosted"])
+@pytest.mark.parametrize("command", ["final-only", "review", "hosted"])
 def test_a_command_2_0_leaves_out_says_so_and_exits_2(command, capsys):
     assert cli.main([command, "--session-dir", "/x"]) == 2
     err = capsys.readouterr().err
@@ -127,8 +127,19 @@ def test_quantize_is_a_command_of_2_0_with_1_x_s_flags(tmp_path, monkeypatch, ca
     assert refused.value.code == 2
 
 
+def test_run_is_a_command_2_0_will_have_and_says_not_yet(capsys):
+    """Several branches of work at once come to 2.0 as a flow of the workflow: until then the command says
+    "yet", names 1.x, and stands among the commands in the usage."""
+    assert cli.main(["run", "--session-dir", "/x"]) == 2
+    err = capsys.readouterr().err
+    assert err == not_carried.line("hyperloom run", yet=True) + "\n" and " yet;" in err
+    usage = cli._usage()
+    assert "  run         " in usage.split("Commands of Hyperloom 1.x")[0] and "(not in 2.0 yet)" in usage
+    assert "run" not in cli._NOT_CARRIED
+
+
 def test_a_command_2_0_will_carry_says_not_yet_and_exits_2(monkeypatch, capsys):
-    """No command is in that state now; the answer is kept for the next one that is."""
+    """The answer of any command in that state."""
     monkeypatch.setitem(cli._LATER, "later", "A command that is not built")
     assert cli.main(["later", "--yes"]) == 2
     err = capsys.readouterr().err

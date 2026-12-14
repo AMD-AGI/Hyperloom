@@ -27,11 +27,12 @@ _COMMANDS: dict[str, tuple[str, str]] = {
     "engine": ("hyperloom.frontdoor.passthrough", "Run a command of the engine's own (its check, status, pause, ...)"),
 }
 
-# Carried from 1.x, and not built in this tree yet: command -> one-line help. None is left.
-_LATER: dict[str, str] = {}
+# Commands of 1.x that 2.0 will have, and that are not built in this tree yet: command -> one-line help.
+# `run` is one: 2.0 runs several branches of work as a flow of the workflow, not as 1.x's session of branches.
+_LATER: dict[str, str] = {"run": "Run several branches of work at once, as a flow of the workflow"}
 
 # Commands of 1.x that 2.0 leaves out.
-_NOT_CARRIED: tuple[str, ...] = ("run", "final-only", "review", "hosted")
+_NOT_CARRIED: tuple[str, ...] = ("final-only", "review", "hosted")
 
 # ``hyperloom session <command>``: the same three cases.
 _SESSION_COMMANDS: dict[str, tuple[str, str]] = {

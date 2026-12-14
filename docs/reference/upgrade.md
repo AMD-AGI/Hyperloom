@@ -113,6 +113,12 @@ A command line that gives one of these ends with exit code 2 and one line for ea
 | `--benchmark-scripts-dir`, `--xdit-model-name`, `--allow-mm-text-fallback`, `--no-allow-mm-text-fallback`, `--codex-model` | 2.0 runs a served text model on its own client, and its agent on Claude. |
 | `--skip-variants`, `--closing-grace-sec`, `--profile-osl`, `--force-resume`, `--model-class`, `--max-ticks`, `--tick-interval-sec`, `--enablement`, `--orch-prompt`, `--custom-specialist-prompt-file`, `--custom-specialist-description`, `--warm-replay-min-confidence`, `--research-lane-capacity`, `--gpu-specialist-capacity`, `--specialist-model`, `--specialist-mcp-config`, `--research-scout`, `--research-scout-interval`, `--static-recon`, `--recipe-sediment`, `--reset-state`, `--plateau-explore-keep-gain`, `--plateau-explore-empty-streak`, `--plateau-explore-lookback`, `--phase-budget-prelude-pct`, `--phase-budget-framework-pct`, `--phase-budget-kernel-pct`, `--phase-budget-close-pct` | Each tunes Hyperloom 1.x's own loop, which 2.0 does not run. Leave it out. |
 
+## A command 2.0 does not have yet
+
+`hyperloom run` runs several branches of work at once. 2.0 will have it, as a flow of its workflow, and it is
+not built yet: the command answers with one line that says so and exit code 2, and the line names how to get
+the Hyperloom that has it.
+
 ## Commands 2.0 does not have
 
 Each answers with one line and exit code 2, so a script that calls one stops at once. The line names how to get
@@ -120,8 +126,7 @@ the Hyperloom that has the command: `pip install "hyperloom-inference-optimizer<
 
 | Command | In Hyperloom 1.x |
 | --- | --- |
-| `hyperloom run` | runs several branches of work at once |
-| `hyperloom final-only` | the last step of such a run |
+| `hyperloom final-only` | the last step of a run of several branches |
 | `hyperloom review` | the review between a run's map and its branches |
 | `hyperloom hosted` | the hosted entry |
 | `hyperloom-multibranch` | the console script of the runs with several branches |
