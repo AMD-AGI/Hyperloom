@@ -25,7 +25,10 @@ fork and repair voided that way, stopped before it started, or whose start faile
 records its candidate as only recorded unless it already landed the fork; the blackboard gets the ``STOP`` lineage of a
 branch that started, the integration branch included, which only the end of the session stops. A specialist counts
 as possibly running from the moment its start is asked for until the runtime confirms its stop; only a start the
-runtime itself failed leaves nothing to stop. A call to a specialist gets
+runtime itself failed leaves nothing to stop. What a branch placed on another node has there is ended through the
+session's places as well (:meth:`~hyperloom.scheduling.placement.Places.end_on_node`), beside the kill of what this
+host's registry holds for it: an end the node did not confirm is a failed step of the stop, and the session stop
+asks for it once more. A call to a specialist gets
 :data:`SPECIALIST_CALL_SECONDS`; a stop or a new K that overruns them, or fails, is recorded as a failed step, the rest
 of the stop still runs, and the session stop asks once more for every stop that was not confirmed. The commits a
 specialist already made stay in the blackboard, so the integrator may still merge them. The roster entry is stopped
@@ -189,6 +192,7 @@ class BranchControl:
         self._deadlines: dict[str, float] = {}
         self._map: SharedMap | None = None
         self._jobs = BranchJobs()
+        self._unended: dict[str, str] = {}
 
     def record_in(self, jobs: BranchJobs) -> None:
         """Tell ``jobs``, the flow's record of the job EXPLORE runs as, of the branches from now on. The jobs an
@@ -428,6 +432,8 @@ class BranchControl:
             steps.append(await self._stop_specialist(branch, finish_tests=stop.cause.lets_tests_finish))
         withdrawn = await settled(self._withdraw(branch, stop))
         steps.append(await settled(self._processes.kill_branch(branch)))
+        if entry.node:
+            steps.append(await self._end_on_node(branch, entry.node))
         released = await settled(self._blackboard.release_branch(branch))
         if entry.start_commit:
             event = LineageEvent(LineageKind.STOP, branch, reason=stop.summary)
@@ -478,6 +484,27 @@ class BranchControl:
 
         await asyncio.gather(*map(self._stop_specialist, sorted(self._specialists | self._finishing)))
         return tuple(sorted(self._specialists | self._finishing))
+
+    async def end_unconfirmed_on_nodes(self) -> tuple[tuple[str, str], ...]:
+        """Ask again, concurrently, for the end of what each branch has on another node whose end there was not
+        confirmed; returns the branches it is still not confirmed for, each with its node."""
+
+        unended = sorted(self._unended.items())
+        await asyncio.gather(*(self._end_on_node(branch, node) for branch, node in unended))
+        return tuple(sorted(self._unended.items()))
+
+    async def _end_on_node(self, branch: str, node: str) -> None | BaseException:
+        """End what ``branch`` has on ``node``, another node than the session's, through the session's places,
+        within :data:`SPECIALIST_CALL_SECONDS`: asked by the scheduler itself, whatever became of the stop of the
+        branch's specialist. A branch whose end there was not confirmed is kept, to be asked again."""
+
+        ending = self._places.end_on_node(branch, node)
+        ended = await settled(self._clock.wait_for(ending, SPECIALIST_CALL_SECONDS))
+        if isinstance(ended, BaseException):
+            self._unended[branch] = node
+        else:
+            self._unended.pop(branch, None)
+        return ended
 
     async def _stop_specialist(self, branch: str, *, finish_tests: bool = False) -> None | BaseException:
         stopping = self._lifecycle.stop(branch, finish_tests=finish_tests)
