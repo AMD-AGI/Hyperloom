@@ -54,13 +54,6 @@ def sweep_concs(conc: int) -> tuple[int, ...]:
     return tuple(sorted({max(round(conc * factor), 1) for factor in SWEEP_FACTORS} - {conc}))
 
 
-class KernelOptimizer(str, Enum):
-    """The kernel optimizer a session's recipes are scoped to in the Recipe KB."""
-
-    FORGE = "forge"
-    GEAK = "geak"
-
-
 class PlaybookMode(str, Enum):
     """Which scheduling playbook a session plays once the RSI archive is configured: the champion of the pool beside
     it, or, in a challenger session, the oldest playbook on trial, the champion while none is; ``auto`` makes it a
@@ -124,8 +117,7 @@ class ScriptableShape:
 
 @dataclass(frozen=True)
 class Workload:
-    """The fixed workload, spelled as the single-lineage command line spells it, and the kernel optimizer its recipes
-    are scoped to. ``inferencex`` is the request shape of an InferenceX workload and ``None`` for an AgentX trace
+    """The fixed workload, spelled as the single-lineage command line spells it. ``inferencex`` is the request shape of an InferenceX workload and ``None`` for an AgentX trace
     replay, whose shape the trace fixes; ``conc`` is the primary operating point of either. ``ep`` is the
     expert-parallel size either is served at. ``scriptable`` is what a scriptable workload's script is asked for.
     ``agentx_duration_sec`` is an AgentX workload's trace window, ``None`` for the measuring harness's default.
@@ -147,7 +139,6 @@ class Workload:
     conc: int
     precision: str
     gpu_type: str
-    kernel_optimizer: KernelOptimizer
     inferencex: InferenceXShape | None
     ep: int = DEFAULT_EP
     agentx_duration_sec: int | None = None
@@ -353,7 +344,6 @@ __all__ = [
     "SHARE_MINUTES",
     "SWEEP_FACTORS",
     "InferenceXShape",
-    "KernelOptimizer",
     "OperatorScript",
     "PlaybookMode",
     "RunSettings",

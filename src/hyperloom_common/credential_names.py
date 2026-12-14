@@ -31,7 +31,6 @@ CONTROL_PLANE_CREDENTIAL_ENV_NAMES: frozenset[str] = frozenset(
         "CLAUDE_CODE_OAUTH_TOKEN",
         "CLAW_API_KEY",
         "DEEPSEEK_API_KEY",
-        "GEAK_API_KEY",
         "KB_STORE_TOKEN",
         "LLM_API_KEY",
         "LLM_GATEWAY_KEY",

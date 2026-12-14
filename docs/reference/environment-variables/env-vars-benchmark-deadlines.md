@@ -26,5 +26,5 @@ Historical stop reasons remain interpretable and are not restart requests.
 `PYTHONUNBUFFERED=1` affects Python output only, not shell/native buffering or
 upstream subprocess capture. Active logs do not prove useful progress.
 
-Profile, KernelForge, GEAK, LLM-call, and SGLang's own watchdog budgets are separate
+Profile, KernelForge, LLM-call, and SGLang's own watchdog budgets are separate
 from these benchmark limits and retain their existing contracts.

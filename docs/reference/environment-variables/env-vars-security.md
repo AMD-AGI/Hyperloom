@@ -51,10 +51,6 @@ agent runner). Agents started elsewhere run as the app and can read what it can,
   named only by `INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek`) the harness's read-only mode likewise limits writes; on Claude it
   has no shell, but its `Read` (`orchestrator/mcp_tool_names.py`, `ORCHESTRATION_BUILTIN_TOOL_NAMES`) is limited to
   no tree;
-- the TraceLens skill runner's agent, run only by the `agent` route of the optional TraceLens report
-  (`trace_analysis/tracelens/tracelens_skill_runner.py`): Claude with `Bash`
-  (`DEFAULT_ALLOWED_TOOLS`), Codex (`_run_tracelens_skill_codex`) or the DeepSeek Harness;
-- GEAK's agents (`orchestrator/kernel/geak_runner.py`, which starts GEAK's `run_e2e`);
 - kernelforge's agents, each in a `python -m kernelforge.cli` child: `kernel-rewrite-controller`'s forge loops
   (`orchestrator/kernel/controller_submit.py`), `forge-fuse`'s kernel author (`orchestrator/kernel/forge_fusion.py`)
   and `gemm-tune`'s generated-tuner author (`orchestrator/kernel/forge_gemm_tuning.py`; `kernelforge/workflows/gemm_tune/tier3`);
@@ -98,8 +94,7 @@ bound read-only. Its own login file is not shown, since that would show it to th
 that must be isolated (below) is refused, and any other runs unconfined, as on a host without bubblewrap, with the
 WARNING and the session report's line below naming why (`a claude CLI with no login in its environment runs
 unconfined: ...`). `codex` runs with its
-own sandbox off whatever `HYPERLOOM_CODEX_SANDBOX_MODE` says, since bubblewrap confines it and codex's own sandbox
-cannot map a user namespace inside. bubblewrap ends a sandbox on a SIGTERM of its own without passing it on, so a
+own sandbox off, since bubblewrap confines it and codex's own sandbox cannot map a user namespace inside. bubblewrap ends a sandbox on a SIGTERM of its own without passing it on, so a
 deadline, stale-heartbeat, done-file or cancel kill first TERMs the sandbox's processes that carry the launch's reap
 mark and waits for them, then kills what is left. A sandbox bubblewrap could not set up fails the task with
 bubblewrap's line (`specialist sandbox could not be set up: bwrap: ...`) rather than as the agent's exit, read from

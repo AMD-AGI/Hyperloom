@@ -147,7 +147,6 @@ def _run(
     *,
     forge_path: str | None = None,
     repo_root: str | None = None,
-    backend_order: str | None = "geak",
     tool_present: bool = False,
     apt_available: bool = True,
     apt_creates_tool: bool = False,
@@ -206,12 +205,6 @@ def _run(
     apt_stub = _fake_apt(tmp_path, tool_base)
     bindir = _curated_bindir(tmp_path, with_apt=apt_available, apt_stub=apt_stub)
 
-    backend_line = (
-        f'export KERNEL_OPT_BACKEND_ORDER="{backend_order}"'
-        if backend_order is not None
-        else "unset KERNEL_OPT_BACKEND_ORDER || true"
-    )
-
     harness = f"""#!/usr/bin/env bash
 set -euo pipefail
 log() {{ echo "[log] $*"; }}
@@ -236,7 +229,6 @@ export ROCPC_VENV="{venv_dir}"
 export ROCM_SDK_ROOT="{sdk_root}"
 export ROCPC_WHEEL_LIBEXEC="{wheel_libexec if wheel_tool_present else ""}"
 {f'export TMPDIR="{tmpdir}"' if tmpdir is not None else "true"}
-{backend_line}
 {forge_line}
 {f'export SKIP_FORGE_PROFILING="{skip_forge_profiling}"' if skip_forge_profiling is not None else "unset SKIP_FORGE_PROFILING || true"}
 
@@ -295,30 +287,15 @@ echo "[harness] reached-end rc=$?"
     }
 
 
-# --- Gate: none. Runs unconditionally (the ordering fix) ------------------
+# --- Gate: none. Runs unconditionally -------------------------------------
 
 
-def test_installs_under_default_geak(tmp_path: Path) -> None:
-    # THE key regression: install.sh runs under geak (forge is set only later at optimize time), so a geak install
-    # MUST still set forge's profiling up.
-    r = _run(
-        tmp_path,
-        backend_order="geak",
-        tool_present=False,
-        apt_creates_tool=True,
-        pandas_state="v3",
-        pip_fixes=True,
-    )
-    assert r["rc"] == 0 and r["reached_end"], r["out"]
-    assert r["apt_called"], f"tool must install even under geak:\n{r['out']}"
-    assert r["pandas_pinned"], f"pandas pin must run even under geak:\n{r['out']}"
-    assert "forge backend not selected" not in r["out"]
-
-
-def test_installs_when_backend_unset(tmp_path: Path) -> None:
-    r = _run(tmp_path, backend_order=None, tool_present=True, pandas_state="v2")
+def test_installs_unconditionally(tmp_path: Path) -> None:
+    r = _run(tmp_path, tool_present=False, apt_creates_tool=True, pandas_state="v3", pip_fixes=True)
     assert r["rc"] == 0 and r["reached_end"], r["out"]
     assert "ensuring roofline profiling deps" in r["out"]
+    assert r["apt_called"], r["out"]
+    assert r["pandas_pinned"], r["out"]
 
 
 def test_runs_with_forge_path_unset(tmp_path: Path) -> None:
@@ -718,11 +695,6 @@ def test_static_call_ordered_after_all_pip_steps() -> None:
         body = _extract_fn(name)
         if "pip install" in body:
             pip_steps_before.append((pos, name))
-
-    # install_kernel_agent_tools installs INDIRECTLY (its pip installs live in install_kernel_tools.sh), so it has no
-    # literal "pip install" in its body — include it explicitly as a pip step that must precede the pin.
-    kernel = text.rindex("\ninstall_kernel_agent_tools\n") + 1
-    pip_steps_before.append((kernel, "install_kernel_agent_tools"))
 
     assert pip_steps_before, "expected to find pip-installing steps to order against"
     latest_pos, latest_name = max(pip_steps_before)

@@ -11,10 +11,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from .kernel_tools_harness import sourceable_kernel_tools
+from .agent_tools_harness import sourceable_agent_tools
 
 
-INSTALL_SCRIPT = Path(__file__).resolve().parents[1] / "assets" / "install_kernel_tools.sh"
+INSTALL_SCRIPT = Path(__file__).resolve().parents[1] / "assets" / "install_agent_tools.sh"
 
 
 class WriteEnvFilePythonPathTest(unittest.TestCase):
@@ -28,7 +28,7 @@ class WriteEnvFilePythonPathTest(unittest.TestCase):
         preexisting_pythonpath: str | None = None,
     ) -> tuple[str, str]:
         """Source the installer and invoke ``write_env_file`` in isolation."""
-        sourceable = sourceable_kernel_tools(workdir)
+        sourceable = sourceable_agent_tools(workdir)
         runtime_dir = workdir / "runtime"
         kernel_agent_env = runtime_dir / "kernel-agent.env.sh"
         # The installer persists .env at ``$REPO_ROOT/.env`` (single .env source), so read it back from there.

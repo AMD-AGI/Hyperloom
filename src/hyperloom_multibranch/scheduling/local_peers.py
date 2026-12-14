@@ -296,9 +296,8 @@ class MeasurementHost:
 
 def workload_environment(workload: Workload) -> Mapping[str, str]:
     """The workload as the process environment carries it to the main flow's config renderer, which the toolbox
-    renders the canonical measurement and every test's points with, and to the kernel tuning the toolbox runs, which
-    takes its backend from ``KERNEL_OPT_BACKEND_ORDER``; ``hyperloom optimize`` exports the same, the model resolved to
-    the directory a server loads it from, and ``GPU_TYPE`` the board. An InferenceX workload carries the prompt dataset
+    renders the canonical measurement and every test's points with, and to the kernel tuning the toolbox runs: the model
+    resolved to the directory a server loads it from, and ``GPU_TYPE`` the board. An InferenceX workload carries the prompt dataset
     it names; an AgentX one carries :data:`AGENTX_ENV` instead; a scriptable one of the script its framework ships the
     model's registry name. The shape the points run at reaches the renderer as :func:`workload_shape`."""
 
@@ -315,7 +314,6 @@ def workload_environment(workload: Workload) -> Mapping[str, str]:
         "MODEL_PATH": resolve_serving_model_path(workload.model),
         **workload_specific,
         "GPU_TYPE": workload.gpu_type,
-        "KERNEL_OPT_BACKEND_ORDER": workload.kernel_optimizer.value,
     }
 
 

@@ -89,7 +89,7 @@ def build_peers(workspace: str, root: str | None, agentx: bool) -> dict[str, str
         ProcessRegistry(layout.pids, clock),
         LocalBlobStore(layout.blobs),
         RefusingCritic(),
-        {"geak": layout.reference / "geak"},
+        {"notes": layout.reference / "notes"},
         0,
         (),
         "",

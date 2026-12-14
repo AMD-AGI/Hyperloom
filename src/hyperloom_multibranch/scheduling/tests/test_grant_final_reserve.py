@@ -38,7 +38,7 @@ from hyperloom_multibranch.scheduling.hosted_run import (
 )
 from hyperloom_multibranch.scheduling.final import FinalCandidate, FinalCandidates, FinalSelector
 from hyperloom_multibranch.scheduling.requests import SessionChecks
-from hyperloom_multibranch.scheduling.settings import InferenceXShape, KernelOptimizer, Workload
+from hyperloom_multibranch.scheduling.settings import InferenceXShape, Workload
 from hyperloom_multibranch.scheduling.tests.peer_fakes import FakeRegressionCheck, VirtualClock, judged
 from hyperloom_multibranch.toolbox.attempts import INFRA_BACKOFF_SECONDS, TestJob
 from hyperloom_multibranch.toolbox.tests.helpers import ScriptedExecutor, build, failed, ok, req
@@ -176,7 +176,7 @@ async def test_final_s_infra_retries_shorten_their_backoff_so_the_last_attempt_s
 
 
 #: A Workload's sweep of InferenceX: three concs around the primary one.
-WORKLOAD = Workload("org/model", "vllm", 8, 64, "fp8", "mi355x", KernelOptimizer.FORGE, InferenceXShape(1024, 1024))
+WORKLOAD = Workload("org/model", "vllm", 8, 64, "fp8", "mi355x", InferenceXShape(1024, 1024))
 INTEGRATION = FinalCandidate("integration", INTEGRATION_BRANCH, "i1", 1040.0)
 BRANCH = FinalCandidate("best_branch", "b02", "c7", 1060.0)
 ROOT = "c0"

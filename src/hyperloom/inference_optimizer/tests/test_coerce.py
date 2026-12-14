@@ -11,7 +11,6 @@ import pytest
 from hyperloom_common.coerce import (
     dict_rows,
     first_float,
-    first_str,
     optional_positive_float,
     optional_positive_int,
     recorded_float,
@@ -201,22 +200,6 @@ class TestToUnix:
 
     def test_custom_default(self):
         assert to_unix("bad", default=0.0) == 0.0
-
-
-class TestFirstStr:
-    def test_returns_first_truthy_as_text(self):
-        assert first_str(None, "", "a", "b") == "a"
-
-    def test_coerces_a_non_string(self):
-        assert first_str(None, 42) == "42"
-
-    @pytest.mark.parametrize("values", [(None, "", 0, False, []), ()], ids=["all_falsy", "no_values"])
-    def test_nothing_truthy_is_empty(self, values):
-        assert first_str(*values) == ""
-
-    def test_zero_is_skipped_not_returned(self):
-        """0 is falsy, so a numeric id of 0 never wins; callers pass ids as strings."""
-        assert first_str(0, "fallback") == "fallback"
 
 
 class TestToMapping:

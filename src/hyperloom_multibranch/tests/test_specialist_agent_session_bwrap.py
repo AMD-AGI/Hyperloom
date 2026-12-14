@@ -103,14 +103,14 @@ async def test_a_sandboxed_specialist_reads_its_references_model_and_lease_and_n
     key = tmp_path / "operator" / ".ssh" / "id_rsa"
     key.parent.mkdir(parents=True)
     key.write_text("PRIVATE-KEY", encoding="utf-8")
-    source = tmp_path / "GEAK"
+    source = tmp_path / "notes-repo"
     source.mkdir()
     (source / "tuning.md").write_text("tune the GEMMs", encoding="utf-8")
     (source / "alias.md").symlink_to("tuning.md")
     (source / "innocent.md").symlink_to(key)
     (tmp_path / "MB-reference").mkdir()
-    copy_references((ReferenceSource("geak", str(source), "c" * 40),), tmp_path / "MB-reference")
-    reference = tmp_path / "MB-reference" / "geak"
+    copy_references((ReferenceSource("notes", str(source), "c" * 40),), tmp_path / "MB-reference")
+    reference = tmp_path / "MB-reference" / "notes"
     area = tmp_path / "MB-toolbox" / "branch-sandboxes"
     lease_root = area / BRANCH / "lease-mine"
     lease_root.mkdir(parents=True)

@@ -106,7 +106,7 @@ from hyperloom_multibranch.tests.agent_rig import (
 #: An agent that, every ``gap`` seconds, writes each of ``keeps`` to its workspace's config.py and to the config it
 #: runs with, commits it when ``commits`` is set, and records and prints the keep; it ends with ``exit``
 #: after ``tail`` more seconds of silence. With ``table`` it also writes that kernel table, for the keep, to its workspace's tuned.csv,
-#: or to ``table_at`` in its checkout. It reports ``envs`` as NAME=VALUE words in run/result.json, as GEAK does.
+#: or to ``table_at`` in its checkout. It reports ``envs`` as NAME=VALUE words in run/result.json.
 #: Before each keep it appends that keep's entries of ``ledger`` to its ledger, run/ledger.jsonl.
 #: With a keep file, it keeps nothing until ``after`` exists, the session's watch file: the preflight reads the keep
 #: file's baseline once the agent started, and a keep made before that read would be taken for one it had before.
@@ -407,7 +407,7 @@ async def test_an_agent_s_keeps_are_imported_one_at_a_time_against_the_branch_he
 async def test_an_agent_that_ends_on_its_time_budget_without_its_result_has_the_tables_it_left_imported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, keep_file: str
 ) -> None:
-    """GEAK cut by its own time budget writes result.json with status timeout and no workflow_return.json, which its
+    """An agent cut by its own time budget writes result.json with status timeout and no workflow_return.json, which its
     manifest reads the accepted launch from, and may count keeps in; the tables it accepted stay where it put them."""
 
     monkeypatch.setattr(autonomous_session, "component_upstream", lambda _component: AITER_UPSTREAM)
@@ -469,7 +469,7 @@ class AITER_CONFIG:
 """
 
 
-#: Where GEAK's result reports the launch it accepted, beside the one it was started with.
+#: Where an agent's result reports the launch it accepted, beside the one it was started with.
 ACCEPTED = {"path": "run/result.json", "root": "checkout", "server_args": "accepted_config.flags",
             "envs": "accepted_config.env", "adds": True}  # fmt: skip
 
@@ -1312,7 +1312,7 @@ TUNED_ENV = "AITER_CONFIG_GEMM_A8W8_BLOCKSCALE_BPRESHUFFLE"
 
 async def _result_file_import(tmp_path: Path, table: str, **envs: str) -> tuple[Rig, TestRequest]:
     """The import of the one keep of an agent that tunes its checkout's run/tuned.csv and reports ``TUNED_ENV`` set to
-    ``table`` and ``envs`` as the environment it accepted in its result file, as GEAK does."""
+    ``table`` and ``envs`` as the environment it accepted in its result file."""
 
     source = {"path": "run/result.json", "root": "checkout", "server_args": "accepted_config.flags",
               "envs": "accepted_config.env", "adds": True}  # fmt: skip
@@ -1352,15 +1352,15 @@ async def test_a_table_an_agent_reports_in_its_result_file_is_imported_as_rows_o
 async def test_a_variable_naming_a_file_in_the_agent_s_checkout_is_not_imported_and_the_branch_log_says_why(
     tmp_path: Path,
 ) -> None:
-    """GEAK accepts a variable only its own code reads, naming a file in its checkout, beside the table it tuned."""
+    """An agent accepts a variable only its own code reads, naming a file in its checkout, beside the table it tuned."""
 
     tuned = str(tmp_path / CHECKOUT_DIR / "run" / "tuned.json")
     rig, request = await _result_file_import(
-        tmp_path, str(tmp_path / CHECKOUT_DIR / "run" / "tuned.csv"), GEAK_A8W8_BS_TUNED_JSON=tuned, TMPDIR="/tmp"
+        tmp_path, str(tmp_path / CHECKOUT_DIR / "run" / "tuned.csv"), AGENT_A8W8_BS_TUNED_JSON=tuned, TMPDIR="/tmp"
     )
 
     assert request.delta.config.envs == {"TMPDIR": "/tmp"}
-    said = f"keep 1 is imported without GEAK_A8W8_BS_TUNED_JSON={tuned}: it names a file in the agent's own"
+    said = f"keep 1 is imported without AGENT_A8W8_BS_TUNED_JSON={tuned}: it names a file in the agent's own"
     assert any(notice.endswith(said + " directories, which a recipe does not carry") for notice in await rig.notices())
 
 

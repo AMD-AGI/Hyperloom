@@ -6,14 +6,12 @@
 from __future__ import annotations
 
 import json
-import stat
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from hyperloom_common.llm import llm_config
-from hyperloom.common import agent_cli
 
 import hyperloom.agent_runtime.agent_cli_config as agent_cli_config
 
@@ -34,7 +32,6 @@ _PROVIDER_ENV_KEYS: tuple[str, ...] = (
     "OPENAI_API_KEY",
     "OPENAI_BASE_URL",
     "OPENAI_CUSTOM_HEADERS",
-    "HYPERLOOM_CODEX_SANDBOX_MODE",
 )
 
 _OPENAI_ONLY_ENV: dict[str, str] = {
@@ -54,14 +51,6 @@ def _pin_provider_env(monkeypatch: pytest.MonkeyPatch, shape: dict[str, str]) ->
         monkeypatch.delenv(key, raising=False)
     for key, value in shape.items():
         monkeypatch.setenv(key, value)
-
-
-def _write_executable(path: Path, body: str) -> Path:
-    """Write an executable shell script at ``path``."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(body, encoding="utf-8")
-    path.chmod(path.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
-    return path
 
 
 # Backend selection per credential shape
@@ -89,69 +78,6 @@ def test_agent_backend_follows_the_credential_shape(
     monkeypatch.setattr(llm_config, "claude_agent_sdk_installed", lambda: True)
     monkeypatch.setattr(llm_config, "codex_agent_sdk_installed", lambda: True)
     assert preferred_agent_backend() == expected, shape_name
-
-
-# Codex runtime resolution
-
-
-def test_resolve_codex_executable_prefers_explicit_then_path(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Explicit config wins, then ``codex`` on PATH, then the SDK's runtime."""
-    assert agent_cli.resolve_codex_executable("/opt/custom/codex") == "/opt/custom/codex"
-
-    bin_dir = tmp_path / "bin"
-    on_path = _write_executable(bin_dir / "codex", "#!/usr/bin/env bash\nexit 0\n")
-    monkeypatch.setenv("PATH", str(bin_dir))
-    assert agent_cli.resolve_codex_executable() == str(on_path)
-
-
-def test_resolve_claude_executable_prefers_the_pin_then_the_record_then_path(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """HYPERLOOM_CLAUDE_CLI_PATH wins, then the installer's GEAK_CLAUDE_BIN record, then ``claude`` on PATH."""
-    pinned = _write_executable(tmp_path / "pin" / "claude", "#!/usr/bin/env bash\nexit 0\n")
-    recorded = _write_executable(tmp_path / "local" / "claude", "#!/usr/bin/env bash\nexit 0\n")
-    on_path = _write_executable(tmp_path / "bin" / "claude", "#!/usr/bin/env bash\nexit 0\n")
-    monkeypatch.setenv("PATH", str(on_path.parent))
-    monkeypatch.setenv("HYPERLOOM_CLAUDE_CLI_PATH", str(pinned))
-    monkeypatch.setenv("GEAK_CLAUDE_BIN", str(recorded))
-    assert agent_cli.resolve_claude_executable() == str(pinned)
-
-    monkeypatch.delenv("HYPERLOOM_CLAUDE_CLI_PATH")
-    assert agent_cli.resolve_claude_executable() == str(recorded)
-
-    monkeypatch.delenv("GEAK_CLAUDE_BIN")
-    assert agent_cli.resolve_claude_executable() == str(on_path)
-
-
-def test_resolve_claude_executable_reports_absence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A missing or non-executable pin resolves to nothing rather than a name that cannot run."""
-    monkeypatch.setenv("PATH", "/nonexistent")
-    monkeypatch.delenv("HYPERLOOM_CLAUDE_CLI_PATH", raising=False)
-    monkeypatch.delenv("GEAK_CLAUDE_BIN", raising=False)
-    assert agent_cli.resolve_claude_executable() == ""
-
-    not_executable = tmp_path / "claude"
-    not_executable.write_text("", encoding="utf-8")
-    monkeypatch.setenv("HYPERLOOM_CLAUDE_CLI_PATH", str(not_executable))
-    monkeypatch.setenv("GEAK_CLAUDE_BIN", str(not_executable))
-    assert agent_cli.resolve_claude_executable() == ""
-
-
-def test_resolve_codex_executable_falls_back_to_the_sdk_runtime(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A pod that never ran the npm install still finds the pinned runtime."""
-    monkeypatch.setenv("PATH", "/nonexistent")
-    resolved = agent_cli.resolve_codex_executable()
-    # The SDK runtime is an install-time dependency of ``openai-codex``; when it is absent the resolver reports that
-    # rather than guessing a name.
-    if resolved:
-        assert Path(resolved).exists()
-        assert Path(resolved).name == "codex"
 
 
 # Codex JSONL parsers

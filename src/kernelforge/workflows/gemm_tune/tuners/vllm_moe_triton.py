@@ -18,7 +18,7 @@ from ..shapes import compute_vllm_moe_batch_sizes
 
 log = logging.getLogger(__name__)
 
-# Known-good configs carried over from GEAK results.
+# Known-good seed configs.
 _SEED_CONFIGS: list[dict[str, int]] = [
     {
         "BLOCK_SIZE_M": 16,

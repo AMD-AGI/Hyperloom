@@ -31,7 +31,7 @@ from hyperloom_multibranch.enablement.tests.rig import FakeBench, dies, rig, ser
 from hyperloom_multibranch.enablement.verdict import StopReason
 from hyperloom_multibranch.scheduling.budget import MB_DEFAULT_MAX_HOURS
 from hyperloom_multibranch.scheduling.peers import PeersUnavailable
-from hyperloom_multibranch.scheduling.settings import InferenceXShape, KernelOptimizer, Workload
+from hyperloom_multibranch.scheduling.settings import InferenceXShape, Workload
 
 WORKLOAD_ARGS = [
     "--model", "/models/Llama-3-8B", "--framework", "vllm", "--tp", "2", "--isl", "1024", "--osl", "512",
@@ -57,7 +57,7 @@ def _settings(*extra: str, workload: list[str] = WORKLOAD_ARGS) -> EnablementSet
 
 def test_the_settings_are_the_workload_of_run_two_hours_and_a_new_directory_by_default() -> None:
     shape = InferenceXShape(1024, 512, max_model_len=1024 + 512 + 4096)
-    workload = Workload("/models/Llama-3-8B", "vllm", 2, 16, "fp8", "mi300x", KernelOptimizer.FORGE, shape)
+    workload = Workload("/models/Llama-3-8B", "vllm", 2, 16, "fp8", "mi300x", shape)
 
     assert _settings() == EnablementSettings(workload, MB_DEFAULT_MAX_HOURS, None)
     assert _settings("--max-hours", "0.5", "--out", "/runs/e1") == EnablementSettings(workload, 0.5, Path("/runs/e1"))

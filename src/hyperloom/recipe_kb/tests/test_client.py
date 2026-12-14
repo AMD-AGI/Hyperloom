@@ -177,9 +177,7 @@ def test_view_rejects_a_different_recipe_scope() -> None:
 
 def test_view_accepts_scope_dimensions_echoed_as_strings() -> None:
     store = FakeStore()
-    store.envelope["scope"] = {
-        key: str(value) if key != "kernel_optimizer" else value for key, value in SCOPE.as_dict().items()
-    }
+    store.envelope["scope"] = {key: str(value) for key, value in SCOPE.as_dict().items()}
     store.envelope["knowledge"]["workload_shape"] = {
         key: str(value) for key, value in store.envelope["knowledge"]["workload_shape"].items()
     }
@@ -258,7 +256,7 @@ def test_empty_replay_material_skips_even_when_throughput_beats_champion(
 
 def test_agentx_warm_replay_accepts_three_dimension_scope() -> None:
     store = FakeStore(metric="interactivity_gain_pct")
-    scope = RecipeScope("forge", 8, 64)
+    scope = RecipeScope(8, 64)
     store.envelope["canonical_id"] = "agentx:m:h:f:mt:a:v:p"
     store.envelope["scope"] = {
         **scope.as_dict(),
@@ -275,7 +273,7 @@ def test_agentx_warm_replay_accepts_three_dimension_scope() -> None:
     assert selected is not None
     assert selected["scope"]["tp"] == 8
     call = next(call for call in store.calls if call[0] == "get_hyperloom_recipe_view")
-    assert call[-1] == {"kernel_optimizer": "forge", "tp": 8, "conc": 64}
+    assert call[-1] == {"tp": 8, "conc": 64}
 
 
 def test_read_sequence_writes_flat_recipe_and_files_only(tmp_path: Path) -> None:

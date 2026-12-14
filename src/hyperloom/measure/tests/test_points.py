@@ -438,7 +438,7 @@ def test_an_agentx_canonical_is_what_the_main_flow_renders_for_the_workload(tmp_
     assert rendered == load(main_flow)
     bench = rendered["benchmark"]
     assert bench["envs"]["RUN_EVAL"] == "false"
-    assert not {"benchmark_script", "workload_spec"} & bench.keys()
+    assert "benchmark_script" not in bench
     assert agentx_canonical.surface.fields["benchmark.benchmark_script"] is None
     assert json.loads(agentx_canonical.surface.fields["model_files"]) == {"config.json": sha(b"{}")}
 

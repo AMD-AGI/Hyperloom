@@ -9,16 +9,14 @@ AST discovery, install.sh, and ``apply_kernel_patch`` all agree. First-class
 frameworks: atom, sglang, vllm, xdit (``xfuser`` package); aiter is discovered
 as a shared kernel library.
 
-Three resolvers, three questions, not interchangeable.
+Two resolvers, two questions, not interchangeable.
 :func:`resolve_framework_tree` names *the* tree a session is optimising, from
 what the framework registry declares about it. :func:`resolve_kernel_search_roots`
-lists the trees worth searching, filtered to what exists here.
-:func:`resolve_known_source_prefixes` matches a path string against every layout
-that could hold source, including those absent from this host. None is a
+lists the trees worth searching, filtered to what exists here. Neither is a
 permission set: what may be written is decided by the integration step that
 applies the patch.
 
-:func:`served_source_trees` answers a fourth question: which trees the server
+:func:`served_source_trees` answers a third question: which trees the server
 imports rewritable source from, and where an edit to each lands. A kernel
 rewrite is written against these only. Where the server imports from is the
 serving interpreter's answer, which each round records; :func:`head_import_roots`
@@ -633,30 +631,6 @@ def resolve_framework_tree(framework: str) -> str:
     return ""
 
 
-#: Wheel layouts on the serving images that the orchestrator process cannot
-#: import, so discovery never finds them. String prefixes, not directories.
-_STATIC_SOURCE_LAYOUTS: tuple[str, ...] = (
-    "/opt/venv/lib/python3.10/site-packages/aiter/",
-    "/opt/venv/lib/python3.10/site-packages/sglang/",
-    "/opt/venv/lib/python3.10/site-packages/vllm/",
-    "/opt/venv/lib/python3.10/site-packages/atom/",
-    "/opt/venv/lib/python3.12/site-packages/aiter/",
-    "/opt/venv/lib/python3.12/site-packages/sglang/",
-    "/opt/venv/lib/python3.12/site-packages/vllm/",
-    "/opt/venv/lib/python3.12/site-packages/atom/",
-    "/usr/local/lib/python3.12/dist-packages/aiter/",
-    "/usr/local/lib/python3.12/dist-packages/sglang/",
-    "/usr/local/lib/python3.12/dist-packages/vllm/",
-    "/usr/local/lib/python3.12/dist-packages/atom/",
-    "/usr/local/lib/python3.10/dist-packages/aiter/",
-    "/usr/local/lib/python3.10/dist-packages/sglang/",
-    "/usr/local/lib/python3.10/dist-packages/vllm/",
-    "/usr/local/lib/python3.10/dist-packages/atom/",
-    # aiter device sources often live in the sibling ``aiter_meta`` package.
-    "/aiter_meta/csrc/",
-)
-
-
 def _discovered_source_roots() -> tuple[str, ...]:
     """Installed, editable, explicit, env-supplied and image-default roots, in that order."""
     return _merge_roots(
@@ -666,23 +640,6 @@ def _discovered_source_roots() -> tuple[str, ...]:
         _env_source_roots(),
         _DEFAULT_SOURCE_ROOTS,
     )
-
-
-def resolve_known_source_prefixes() -> tuple[str, ...]:
-    """Root prefixes for recognising a path *string* as framework source.
-
-    Not existence-filtered, unlike :func:`resolve_kernel_search_roots`: the paths
-    classified here come from traces and patch manifests produced on a serving
-    pod, so a root absent from this host still names real source on that one.
-
-    Membership permits nothing; a path that matches no prefix is reported as
-    unrecognised.
-
-    Returns:
-        tuple[str, ...]: Discovered roots, image defaults, static wheel layouts
-            and FlyDSL roots, de-duplicated in that order.
-    """
-    return _merge_roots(_discovered_source_roots(), _STATIC_SOURCE_LAYOUTS, resolve_flydsl_source_roots())
 
 
 def resolve_kernel_search_roots() -> tuple[str, ...]:
@@ -770,7 +727,6 @@ __all__ = [
     "probe_framework_source_roots_for_env",
     "resolve_framework_tree",
     "resolve_kernel_search_roots",
-    "resolve_known_source_prefixes",
     "resolve_session_framework_root",
     "resolved_within",
     "served_source_trees",

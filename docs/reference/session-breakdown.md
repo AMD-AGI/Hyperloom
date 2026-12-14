@@ -58,11 +58,9 @@ disposition `removed in 6.1, never populated`:
 - `framework_agent` `policy.force_exit_budget_pct`, `policy.variant_timeout_sec`
   and `policy.overtime_kill_ratio`
 - `kernel_agent` `trace_analyze_runs[].trace_validate_ref`
-- `kernel_agent` `geak.product.cfg_hash` and `geak.product.final_overlay_digest`
 - `kernel_agent` `entry.budget_remaining_sec`
 - `roofline` event `ext.actions[].kernel_roofline.kernels[].rocprof_roofline`
 - `framework_agent` `policy.source.authoring_enabled`
-- `kernel_agent` `geak.rebench.max_attempts`
 - `kernel_agent` `rebench[].source_ref`, `rebench[].dispatched_at` and
   `rebench[].settled_at`
 - `conc_sweep` `budget.session_soft_deadline_sec`
@@ -281,7 +279,7 @@ session built rather than on its results, and a session that ran no
 enablement has none.
 
 V5 was the preceding cutover, for optimization results: consumers read only
-`optimizations`; the old `optimization_stack`, attribution, GEAK invocation,
+`optimizations`; the old `optimization_stack`, attribution,
 Forge invocation, and GEMM-tuning result projections are no longer emitted.
 Archived V2/V3/V4/V5 documents require a downstream migration before V6 readers
 consume them.
@@ -333,7 +331,7 @@ is `{}` or `[]` rather than absent.
 
 A reader of an older export will look for the flat per-topic sections
 (`baseline`, `final`, `phase_timeline`, `capability_summary`,
-`kernel_lifecycle`, `param_search`, `geak`, `telemetry`, `optimizations`,
+`kernel_lifecycle`, `param_search`, `telemetry`, `optimizations`,
 `source_files` and the optional tail) and not find them:
 each was a projection of the run rather than a fact of it, and they now come
 out of `timeline`, whose events carry the same facts attached to the stage
@@ -658,10 +656,9 @@ refused there.
 | `sequence_schema_version`, `source` | The close sequence's version (`hyperloom.close.v1`), and whether the sequencer (`normal_close`) or the safety-net export (`safety_net`) recorded the close-out; absent when nothing did. |
 | `final_recipe` | The configuration the session ended on, where `outcome.final` takes its throughput, `action_path` and launch overrides from: `throughput`, `ttft_mean_ms`, `e2el_mean_ms`, `action_path`, `extra_server_args`, `extra_envs`. |
 | `baseline_progress` | The session's baseline failure tally: `failure_streak`, `total_failures`. |
-| `roofline_progress`, `geak_candidate`, `kb_write_back` | Where the roofline work, the unsettled GEAK candidate and the Recipe KB write-back stood at close. |
+| `roofline_progress`, `kb_write_back` | Where the roofline work and the Recipe KB write-back stood at close. |
 
-The last three rows are present only once the close-out recorded them, and
-`geak_candidate` only when a candidate was still unsettled.
+Both are present only once the close-out recorded them.
 
 `V6Outcome`, `V6TimelineEvent` and `V6Close` in
 `src/hyperloom/inference_optimizer/breakdown/schema.py` are the authority on
@@ -724,9 +721,7 @@ The following example shows a complete `session_breakdown.json` for a finished G
     "versions": {
       "framework": "sglang",
       "framework_version": "1.0.0",
-      "tools": {
-        "geak": { "tool": "geak", "root_dir": "/opt/geak", "commit": "9f8e7d6", "version": "0.4.2" }
-      }
+      "tools": {}
     },
     "session": {
       "session_id": "sess-20260517-1130",
@@ -906,8 +901,7 @@ The following example shows a complete `session_breakdown.json` for a finished G
           "kernel": {
             "total_gain_pct": 9.0, "keep_count": 1, "unmeasured_keep_count": 0,
             "by_backend": {
-              "geak": { "total_gain_pct": 9.0, "keep_count": 1, "unmeasured_keep_count": 0 },
-              "forge": { "total_gain_pct": 0.0, "keep_count": 0, "unmeasured_keep_count": 0 }
+              "forge": { "total_gain_pct": 9.0, "keep_count": 1, "unmeasured_keep_count": 0 }
             }
           }
         }
