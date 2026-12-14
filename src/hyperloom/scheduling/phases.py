@@ -153,6 +153,7 @@ class SessionPhases:
             opening.map_for,
             final_cap,
             source_changes=self._settings.source_changes,
+            rounds=await self._map_rounds(),
         )
         reason = await self._explorer().run(window)
         if reason is SessionStopReason.NO_MEASUREMENT_CARDS:

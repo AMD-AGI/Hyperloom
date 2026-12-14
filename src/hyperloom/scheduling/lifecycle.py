@@ -109,6 +109,7 @@ from hyperloom.scheduling.judge_prompt import (
     JUDGE_PROMPT_VERSION,
     PLAYBOOK_JUDGE_PROMPT_VERSION,
 )
+from hyperloom.scheduling.map_rounds import MapRounds
 from hyperloom.scheduling.phases import NO_CARDS_LEFT, AgentBranches, SessionPhases
 from hyperloom.scheduling.placement import HomeOnly
 from hyperloom.session.launch_isolation import LaunchIsolation
@@ -827,6 +828,20 @@ class Session(SessionPhases):
             detail = {"error": str(exc)}
             self._decisions.record(Decision(DecisionKind.PRELUDE, AGENT_SOURCES_UNREAD, INTEGRATION_BRANCH, detail))
             return {}
+
+    async def _map_rounds(self) -> MapRounds:
+        """How many map rounds the session's component agents run, and what a further one takes: the agents it maps
+        for, the time of its dossier pass and the least a share must have left. A session of one round, which is
+        every session that is not given more, asks for no agent."""
+
+        settings = self._settings
+        if settings.map_rounds <= 1:
+            return MapRounds()
+        adapted = await self._component_agents()
+        agents = tuple(settings.agents[index] for index in sorted(adapted))
+        return MapRounds(
+            settings.map_rounds, agents, settings.agent_dossier_minutes * MINUTE, settings.agent_share_minutes * MINUTE
+        )
 
     async def _dossier_map(self, source: str, start_commit: str, shares: RootShares | None) -> DossierOutcome | None:
         """How the dossier pass of the component agent ``source`` on ``start_commit``, given ``shares`` as its profile,
