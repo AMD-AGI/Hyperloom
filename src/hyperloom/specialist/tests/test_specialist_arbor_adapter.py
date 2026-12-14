@@ -98,6 +98,7 @@ from hyperloom.tests.arbor_rig import (
     CHECKOUT_FILES,
     GATED_COMPONENT,
     LAUNCH,
+    NO_BYTECODE_ENV,
     REASONS,
     _arbor_repo,
     engine_config_errors,
@@ -1269,9 +1270,12 @@ async def test_arbor_s_directions_command_reads_no_settings_file_of_the_user_run
     assert len(shares) == 2
 
 
-async def test_a_map_is_split_by_a_real_arbor_into_shares_each_a_plan_it_accepts(tmp_path: Path) -> None:
+async def test_a_map_is_split_by_a_real_arbor_into_shares_each_a_plan_it_accepts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # Arbor's split runs offline, on the standard library alone.
     checkout = real_engine()
+    monkeypatch.setenv(NO_BYTECODE_ENV, "1")
     assert is_arbor(checkout)
     map_file = _write(tmp_path / "pass", {"directions.json": json.dumps(MAP)}) / "directions.json"
 
@@ -1283,8 +1287,11 @@ async def test_a_map_is_split_by_a_real_arbor_into_shares_each_a_plan_it_accepts
         await split_directions(checkout, map_file, 4, tmp_path / "four")
 
 
-async def test_a_real_arbor_generates_from_the_root_s_profile_a_map_it_splits(tmp_path: Path) -> None:
+async def test_a_real_arbor_generates_from_the_root_s_profile_a_map_it_splits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     checkout = real_engine()
+    monkeypatch.setenv(NO_BYTECODE_ENV, "1")
     ops = {"mla_decode_fwd": 38.0, "fused_moe_kernel": 31.0, "rccl_all_reduce": 12.0, "rmsnorm": 0.5}
     profile = root_profile(OpShares("c0ffee", "prelude-1", "p1", ops), tmp_path / "root")
     small = root_profile(OpShares("c0ffee", "prelude-1", "p1", {"rmsnorm": 0.5}), tmp_path / "small")

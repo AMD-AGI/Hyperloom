@@ -56,6 +56,9 @@ REASONS = ["component.plan[0]: m-attn: no title", "component mode needs a deadli
 
 #: The variable that names a checkout of the real engine, for the tests that run one.
 ENGINE_ROOT_ENV = "HYPERLOOM_TEST_ENGINE_ROOT"
+#: Set for an interpreter a test runs in the real engine's checkout, which is not the test's to write: it leaves no
+#: bytecode there.
+NO_BYTECODE_ENV = "PYTHONDONTWRITEBYTECODE"
 
 
 def _arbor_repo(tmp_path: Path, agent: Component = Component(), refuse: tuple[str, ...] = ()) -> Path:
@@ -94,13 +97,14 @@ def real_engine() -> Path:
 
 def engine_python(script: str, *argv: str, given: object = None) -> str:
     """What ``script`` prints, run by this interpreter in the real engine's checkout (:func:`real_engine`), whose
-    package it imports, with ``argv``, ``given`` as JSON on its input, and no settings file of the user running it."""
+    package it imports, with ``argv``, ``given`` as JSON on its input, and no settings file of the user running it;
+    it writes no bytecode into that checkout."""
 
     run = subprocess.run(
         [sys.executable, "-c", script, *argv],
         input=json.dumps(given),
         cwd=real_engine(),
-        env={**os.environ, SETTINGS_ENV: os.devnull},
+        env={**os.environ, SETTINGS_ENV: os.devnull, NO_BYTECODE_ENV: "1"},
         capture_output=True,
         text=True,
     )
