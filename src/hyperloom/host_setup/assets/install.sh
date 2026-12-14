@@ -87,43 +87,6 @@ HYPERLOOM_PACKAGED_INSTALL=0
 if [ ! -f "${REPO_ROOT}/pyproject.toml" ] && [ -f "${_hyperloom_pkg_root}/__init__.py" ]; then
   HYPERLOOM_PACKAGED_INSTALL=1
 fi
-# Resolve a git ref to a commit SHA: 7-40 hex passes through; branch/tag via
-# ls-remote (falls back to the raw ref). The SHA keys the per-revision cache.
-_resolve_ref_sha() {
-  local repo="$1" ref="$2" sha=""
-  if [[ "$ref" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
-    printf '%s' "$ref"
-    return 0
-  fi
-  sha="$(git ls-remote "$repo" "$ref" 2>/dev/null | awk 'NR==1{print $1}')"
-  if [ -z "$sha" ]; then
-    # Loud, not silent: a raw-ref cache key drops the per-revision guarantee.
-    echo "[inference-optimizer WARN] could not resolve '$ref' at $repo to a commit SHA (network or bad ref); using '$ref' as the per-revision cache key -- stale-checkout guard weakened. Pin *_REF to a 40-hex SHA or restore network access." >&2
-    sha="$ref"
-  fi
-  printf '%s' "$sha"
-}
-
-# Bound cache growth: keep the newest 3 <name>@<sha> checkouts per dep, prune
-# older ones. A moving branch ref resolves to a new SHA each HEAD
-# bump, so the cache would grow unbounded.
-# Lock-held; the just-installed revision is newest, so always retained.
-_prune_dep_cache() {
-  local keep=3
-  local name stale listing
-  for name in "$@"; do
-    # `|| true`: no-match glob fails `ls` under `set -euo pipefail`. Collect, then act.
-    listing="$(ls -dt "${_open_source_root}/${name}@"* 2>/dev/null | tail -n +"$((keep + 1))" || true)"
-    [ -n "$listing" ] || continue
-    while IFS= read -r stale; do
-      [ -n "$stale" ] && [ -d "$stale" ] || continue
-      log "pruning stale dep cache (keeping newest ${keep} ${name}@*): ${stale}"
-      rm -rf -- "$stale" 2>/dev/null || true
-    done <<EOF
-$listing
-EOF
-  done
-}
 
 INFERENCEX_REPO="${INFERENCEX_REPO:-https://github.com/SemiAnalysisAI/InferenceX.git}"
 
@@ -1153,9 +1116,9 @@ _ensure_pandas_lt3_for_rocpc() {
   fi
 
   # rc==1 (pandas>=3) OR rc==3 (pandas absent): pin pandas<3 in the interpreter
-  # that runs rocprof-compute. This runs LAST in install.sh (after
-  # install_kernel_agent_tools — the final pip-installing step), so no later step can
-  # re-pull pandas>=3, and the re-check below is the final, truthful state.
+  # that runs rocprof-compute. This runs LAST in install.sh (after every
+  # pip-installing step), so no later step can re-pull pandas>=3, and the re-check
+  # below is the final, truthful state.
   if [ "$rc" -eq 3 ]; then
     why="pandas not yet installed"
   else
@@ -1572,29 +1535,18 @@ ensure_scriptable_quality_deps() {
 # --- 4. Kernel-agent tools ---
 install_kernel_agent_tools() {
   if [ "$DRY_RUN" -eq 1 ]; then
-    log "would install LLM gateway env"
+    log "would install kernel-agent tools and env file"
     return 0
   fi
-  log "installing LLM gateway env"
-  local stale_keys_file key
-  stale_keys_file="$(mktemp)"
-  # A subshell keeps the steps' variables and PATH out of the steps that follow;
-  # the pins it finds stale come back through a file, as its _STALE_KEYS ends with it.
+  log "installing kernel-agent tools and env file"
+  # A subshell keeps the steps' variables and PATH out of the steps that follow.
   (
     export REPO_ROOT
     [ -n "${INFERENCEX_PATH:-}" ] && export INFERENCEX_PATH
-    _STALE_KEYS=()
     # shellcheck source=install_kernel_tools.sh
     . "${_script_dir}/install_kernel_tools.sh"
     install_kernel_tools
-    if [ "${#_STALE_KEYS[@]}" -gt 0 ]; then
-      printf '%s\n' "${_STALE_KEYS[@]}" > "$stale_keys_file"
-    fi
   )
-  while IFS= read -r key; do
-    _STALE_KEYS+=("$key")
-  done < "$stale_keys_file"
-  rm -f "$stale_keys_file"
 }
 
 
@@ -1612,7 +1564,7 @@ install_kernel_agent_tools
 persist_vllm_image_source_env
 ensure_bubblewrap
 # rocprof-compute + pandas<3 pin runs LAST — strictly AFTER every pip-installing
-# step (install_kernel_agent_tools included; nothing below installs packages). This makes
+# step (nothing below installs packages). This makes
 # the pandas<3 pin the final word (no later `pip install` can re-pull pandas>=3)
 # and its own re-check the truthful end state, not a premature false-positive.
 ensure_rocprof_compute
@@ -1714,7 +1666,6 @@ PY
 _probe_framework_source_roots
 pin_framework_image_baselines
 
-_prune_dep_cache "InferenceX"
 if [ "${#_STALE_KEYS[@]}" -gt 0 ]; then
   die "behind the pinned revisions: ${_STALE_KEYS[*]}. Rerun install.sh without --check-only to update them."
 fi

@@ -2608,7 +2608,7 @@ def _kernel_env_writer_sources() -> tuple[str, str, str]:
     install_script = Path(setup.__file__).resolve().parent / "assets" / "install_kernel_tools.sh"
     script_text = install_script.read_text(encoding="utf-8")
     upsert_start = script_text.index("upsert_dotenv_var() {")
-    upsert_end = script_text.index("\nensure_python() {")
+    upsert_end = script_text.index("\n# Pin `git` and `patch`")
     compose_start = script_text.index("_compose_pythonpath() {")
     compose_end = script_text.index("\n# Keep REPO_ROOT on PYTHONPATH")
     env_start = script_text.index("write_env_file() {")

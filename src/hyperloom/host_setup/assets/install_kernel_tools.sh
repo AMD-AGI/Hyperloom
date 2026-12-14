@@ -12,8 +12,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 fi
 
 # K8s subprocesses may inherit a minimal PATH; prepend the standard system
-# bins, then the interpreter install.sh selected, so the bare python3 calls
-# below install into its environment.
+# bins, then the interpreter install.sh selected.
 export PATH="$(dirname -- "$PYTHON"):/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH}"
 
 # Join PYTHONPATH-style entries in order, dropping empties and duplicates so
@@ -56,16 +55,6 @@ _resolve_rocm_path() {
   [ -n "$root" ] && [ -d "$root" ] && printf '%s' "$root"
 }
 ROCM_PATH="$(_resolve_rocm_path)"
-# Canonicalize a path (resolve symlinks/.. , strip trailing slash) so the
-# override comparison matches the Python side's Path.resolve();
-# unresolvable paths fall back to the trimmed literal so a not-yet-cloned
-# default still compares correctly (#722 / PR#789).
-# Keep in lockstep with Python-side path canonicalization helpers.
-_canonicalize_path() {
-  local p="${1:-}"
-  [ -z "$p" ] && return 0
-  readlink -f -- "$p" 2>/dev/null || printf '%s' "${p%/}"
-}
 # Mirror Path.home() (posixpath.expanduser) so paths written here land where the
 # Python readers look: a *present* HOME wins even when empty, else the uid's passwd entry.
 _home_dir() {
@@ -154,11 +143,6 @@ remove_derived_dotenv_path() {
         ;;
     esac
   done < "$DOTENV"
-}
-
-ensure_python() {
-  python3 --version >/dev/null || die "python3 is required"
-  python3 -m pip --version >/dev/null || die "pip is required"
 }
 
 # Pin `git` and `patch`: applying a kernel or recipe patch to a framework tree
@@ -390,8 +374,6 @@ write_env_file() {
   remove_dotenv_var SAFE_API_KEY
   remove_dotenv_var AMD_LLM_API_KEY
   remove_dotenv_var LLM_GATEWAY_KEY
-  # A pinned cache path written here would read back as an override after the pin moves. The
-  # kernel-agent env file carries it to the runtime; an operator's own path is left as written.
   log "updated ${DOTENV} with kernel-agent runtime env"
 }
 
@@ -436,23 +418,10 @@ ensure_claude_cli() {
     || warn "~/.claude/config.json not written"
 }
 
-report_status() {
-  for tool in git patch; do
-    if command -v "$tool" >/dev/null 2>&1; then
-      log "found ${tool}: $(command -v "$tool")"
-    else
-      warn "${tool} not found (kernel and recipe patches need it)"
-    fi
-  done
-}
-
 install_kernel_tools() {
-  ensure_python
   ensure_patch_tools
   ensure_moreutils
   ensure_claude_cli
   write_env_file
-
-  report_status
   log "kernel-agent tools installed"
 }

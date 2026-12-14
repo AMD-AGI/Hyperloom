@@ -19,7 +19,7 @@ RUNTIME_ENV_SH = ASSETS / "runtime_env.sh"
 _HYPERLOOM_COMMON = Path(hyperloom_common.__file__).resolve().parent
 
 # Defined by install.sh and called by the kernel-agent steps.
-_INSTALL_SH_HELPERS = ("log", "warn", "die", "run", "acquire_install_lock", "_resolve_ref_sha", "_prune_dep_cache")
+_INSTALL_SH_HELPERS = ("log", "warn", "die")
 
 
 def install_sh_function(name: str) -> str:
@@ -43,7 +43,6 @@ def kernel_tools_preamble() -> str:
         ': "${CHECK_ONLY:=0}"\n'
         ': "${DRY_RUN:=0}"\n'
         ': "${PYTHON:=$(command -v python3)}"\n'
-        ': "${_open_source_root:=${HYPERLOOM_CACHE_DIR:-${REPO_ROOT}/.cache}}"\n'
     )
 
 
