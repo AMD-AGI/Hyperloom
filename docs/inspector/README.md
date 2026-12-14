@@ -58,7 +58,8 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
 `GET /api/snapshot` returns the whole view at the clock; `GET /api/stream` sends the same as Server-Sent Events.
 
 - **Run facts**: the manifest as the session wrote it (the build it ran on, its settings, metric, start and deadline),
-  and the report once CLOSE has written it.
+  and the report once CLOSE has written it. While a decision or judge call is later than the report's `closed_at`, the
+  report is that of an earlier leg of a session resumed since, and `run.report` is `null` until the resumed leg closes.
 - **Tests**: one entry per test on the blackboard, with its branch, kind, purpose, parent commit and state:
   `in_flight` (requested, not yet measured), `measured`, `judged` (with the gate's conclusion and the commit it made)
   or `withdrawn`; the times it was requested, measured, judged or withdrawn; and its validity and failure reason once
@@ -103,7 +104,8 @@ blackboard as it stood then, the decisions and judge calls up to then, and files
 Its limits:
 
 - It shows no claims: the session keeps only each claim's current state, not its history. A badge says so.
-- The report is hidden until the clock passes its `closed_at`.
+- The report is hidden until the clock passes its `closed_at`, and from the first later decision or judge call on, as
+  in the live view.
 - A seek moves only the clock; the blackboard is read at the new time on the next poll, and until then the view
   shows no blackboard (a badge says it is being read) rather than one later than the clock.
 - A file copied without its modification time, or written after the last record, appears only at the end.

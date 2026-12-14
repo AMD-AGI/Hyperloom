@@ -84,6 +84,26 @@ def test_a_replay_of_a_session_without_a_report_ends_at_its_last_blackboard_entr
     assert replay["clock"]["now"] == replay["clock"]["end"] >= last_measured
 
 
+def test_a_report_is_hidden_live_and_in_replay_while_a_resumed_leg_records_after_its_close(ran_session, tmp_path):
+    session = copy_of(ran_session, tmp_path)
+    layout = SessionLayout(session)
+    report = json.loads(layout.report.read_text(encoding="utf-8"))
+    resumed = report["closed_at"] + 60
+    last = json.loads(layout.decisions.read_text(encoding="utf-8").splitlines()[-1])
+    with layout.decisions.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps({**last, "kind": "phase", "reason": "resume", "at": resumed}) + "\n")
+    live = _live(session)
+
+    assert live.snapshot()["run"]["report"] is None
+    assert _replay_at(session, resumed - 1).snapshot()["run"]["report"] == report
+    assert _replay_at(session, resumed).snapshot()["run"]["report"] is None
+
+    closed_again = {**report, "closed_at": resumed + 60}
+    layout.report.write_text(json.dumps(closed_again), encoding="utf-8")
+    live.poll()
+    assert live.snapshot()["run"]["report"] == closed_again
+
+
 def test_a_replay_seek_back_shows_no_blackboard_until_the_watcher_has_read_it_at_the_clock(ran_session):
     watcher = _replay_at(ran_session, float("inf"))
     watcher.clock.seek(watcher.clock.start, paused=True)

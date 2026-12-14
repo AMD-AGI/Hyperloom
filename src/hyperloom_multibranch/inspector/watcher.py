@@ -259,11 +259,20 @@ class Watcher:
         return self.board
 
     def _report_at(self, clock: float) -> dict | None:
-        """The report; in replay only once the clock has passed its close."""
+        """The report once *clock* has passed its close, unless a decision or judge call by then is later than it: that
+        record belongs to a leg resumed since, which has not closed yet."""
         report = self.files.report
-        if report is None or (self.clock.replay and float(report["closed_at"]) > clock):
+        if report is None:
             return None
-        return report
+        closed_at = float(report["closed_at"])
+        return report if closed_at <= clock and self._last_record_at(clock) <= closed_at else None
+
+    def _last_record_at(self, clock: float) -> float:
+        """The time of the latest decision or judge call at or before *clock*."""
+        decisions = self.streams[DECISION].times
+        released = bisect.bisect_right(decisions, clock)
+        calls = (float(call["at"]) for call in self.judge_calls if float(call["at"]) <= clock)
+        return max([*decisions[released - 1 : released], *calls], default=-math.inf)
 
     def _judge_calls_at(self, clock: float) -> list[dict]:
         return [
