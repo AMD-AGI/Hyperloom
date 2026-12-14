@@ -41,7 +41,7 @@ from hyperloom.contracts.toolbox import QueueState
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.blackboard.knowledge.breakdown import workload_signature
 from hyperloom.blackboard.knowledge.recipe_writeback import FinalRecipe
-from hyperloom.launch.session_base import freeze_base
+from hyperloom.launch.frozen_base import freeze_base
 from hyperloom.blackboard.knowledge.tests.fakes import FakeRecipeStore
 from hyperloom.blackboard.knowledge.tests.test_breakdown import frozen_base_launch
 from hyperloom.blackboard.knowledge.tests.test_recipe_writeback import final

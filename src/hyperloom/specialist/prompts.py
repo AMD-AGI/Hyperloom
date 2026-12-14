@@ -64,7 +64,7 @@ from hyperloom.specialist.judging import NOTICE
 from hyperloom.specialist.runtime import SessionStart, restart_notice
 
 if TYPE_CHECKING:
-    from hyperloom.launch.session_base import ServerBase
+    from hyperloom.launch.frozen_base import ServerBase
 
 #: Branch-log entries a launch prompt shows; the specialist reads further back with blackboard_branch_log.
 RECENT_ENTRIES = 20

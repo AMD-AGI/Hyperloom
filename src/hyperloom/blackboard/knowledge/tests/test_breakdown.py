@@ -13,7 +13,7 @@ import pytest
 
 from hyperloom.contracts.measurement import BuildCharge, BuildPayment
 from hyperloom.contracts.recipe import LaunchConfig, Recipe
-from hyperloom.launch.session_base import freeze_base
+from hyperloom.launch.frozen_base import freeze_base
 from hyperloom.measure.pins import ImageSource
 from hyperloom.recipe_kb.models import RemoteWriteResult
 from inference_suite import LaunchQuery, SourceSnapshot, resolve_base

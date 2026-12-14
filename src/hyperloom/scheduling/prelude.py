@@ -249,7 +249,7 @@ class Prelude:
         return root
 
     def _read_root(self, framework: str, base_image_digest: str) -> Recipe:
-        from hyperloom.launch.session_base import frozen_base
+        from hyperloom.launch.frozen_base import frozen_base
 
         frozen = frozen_base(self._layout.toolbox)
         unexpressed = () if frozen is None else frozen.launch.unexpressed

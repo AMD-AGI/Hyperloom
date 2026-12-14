@@ -14,13 +14,13 @@ from pathlib import Path
 import pytest
 
 from hyperloom.launch.server_pins import SERVER_PINS_FILE, ServerPins, read_server_pins
-from hyperloom.launch.session_base import server_base_at
+from hyperloom.launch.frozen_base import server_base_at
 from hyperloom.measure import points
 from hyperloom.measure.points import CanonicalMeasurement, default_canonical
 from hyperloom.measure.surface import MeasurementSurface
 from hyperloom.measure.tests._recipes import clear_workload_env
 from hyperloom.measure.tests.test_points import agentx_source
-from hyperloom.launch.tests._session_base import session_base
+from hyperloom.launch.tests._frozen_base import session_base
 from hyperloom.rounds.suite.config import suite_config
 from hyperloom.rounds.tests.test_suite_config import _base, _point, _settings
 from hyperloom.rounds.workload.workload_envs import WorkloadShape, default_baseline_config

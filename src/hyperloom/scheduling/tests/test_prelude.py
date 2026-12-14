@@ -21,7 +21,7 @@ from hyperloom.contracts.measurement import Purpose, TestKind, TestResult
 from hyperloom.roofline.roofline_ceiling import DecodeShape, compute_roofline_breakdown
 from hyperloom.contracts.recipe import PATCH_ROOT, LaunchConfig, PatchRef, RecipeDelta
 from hyperloom.measure.compile import LocalBlobStore
-from hyperloom.launch.tests._session_base import freeze_base, session_base
+from hyperloom.launch.tests._frozen_base import freeze_base, session_base
 from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.tests.session_fixtures import MI355X_CARD, publish_card
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer

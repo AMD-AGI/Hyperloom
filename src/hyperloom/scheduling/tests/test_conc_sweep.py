@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 
 from hyperloom.contracts.measurement import RoundValue, TestRequest, TestResult, Validity
-from hyperloom.launch import session_base
+from hyperloom.launch import frozen_base
 from hyperloom.launch.server_pins import SERVER_PINS_FILE, ServerPins, write_server_pins
 from hyperloom.cli import session as cli
 from hyperloom.blackboard.codec import encode
@@ -93,7 +93,7 @@ def inferencex_base(monkeypatch: pytest.MonkeyPatch) -> None:
     source = SimpleNamespace(kind=SourceKind.INFERENCEX, repo="InferenceX", commit="c22b4b2", entry="e", locator="l")
     image = SimpleNamespace(run="sglang:v0.5", recipe=None)
     launch = SimpleNamespace(source=source, point=point, image=image, args=(), env={}, golden_al=None, cards=2)
-    monkeypatch.setattr(session_base, "frozen_base", lambda _toolbox: SimpleNamespace(launch=launch))
+    monkeypatch.setattr(frozen_base, "frozen_base", lambda _toolbox: SimpleNamespace(launch=launch))
 
 
 class _Tests:
@@ -195,7 +195,7 @@ def test_a_base_no_inferencex_arm_gave_sweeps_the_operators_points_or_none(
     source = SimpleNamespace(kind=SourceKind.USER_FILE, repo="", commit="", entry="", locator="")
     point = SimpleNamespace(source_concs=(), source_launches=())
     launch = SimpleNamespace(source=source, point=point, args=(), env={}, golden_al=None, cards=2)
-    monkeypatch.setattr(session_base, "frozen_base", lambda _toolbox: SimpleNamespace(launch=launch))
+    monkeypatch.setattr(frozen_base, "frozen_base", lambda _toolbox: SimpleNamespace(launch=launch))
     layout = _layout(tmp_path)
 
     assert final.sweep_plan(layout, _settings(concs=(64, 4))) == final.SweepPlan(
@@ -368,7 +368,7 @@ def test_a_skip_sets_aside_an_earlier_report_that_measured_points(
     source = SimpleNamespace(kind=SourceKind.INFERENCEX, repo="InferenceX", commit="c22b4b2", entry="e", locator="l")
     image = SimpleNamespace(run="sglang:v0.5", recipe=None)
     launch = SimpleNamespace(source=source, point=unfilled, image=image, args=(), env={}, golden_al=None, cards=2)
-    monkeypatch.setattr(session_base, "frozen_base", lambda _toolbox: SimpleNamespace(launch=launch))
+    monkeypatch.setattr(frozen_base, "frozen_base", lambda _toolbox: SimpleNamespace(launch=launch))
 
     reason = final.sweep_plan(layout, _settings())
     payload = final.write_skipped(layout, WORKLOAD, reason)
@@ -551,7 +551,7 @@ def _per_conc_base(monkeypatch: pytest.MonkeyPatch, by_conc: dict[int, str]) -> 
     launch = SimpleNamespace(
         source=source, point=point, image=image, args=args, env={}, golden_al=None, cards=2, framework="sglang"
     )
-    monkeypatch.setattr(session_base, "frozen_base", lambda _toolbox: SimpleNamespace(launch=launch))
+    monkeypatch.setattr(frozen_base, "frozen_base", lambda _toolbox: SimpleNamespace(launch=launch))
 
 
 def test_an_inferencex_sweep_runs_one_test_per_launch_its_recipe_caps_requests_with_included(
@@ -639,18 +639,18 @@ def test_an_inferencex_base_frozen_before_it_recorded_its_launches_is_not_swept(
     point = SimpleNamespace(source_concs=(4, 32), source_launches=())
     source = SimpleNamespace(kind=SourceKind.INFERENCEX, repo="InferenceX", commit="c22b4b2", entry="e", locator="l")
     launch = SimpleNamespace(source=source, point=point, args=(), env={}, golden_al=None, cards=2)
-    monkeypatch.setattr(session_base, "frozen_base", lambda _toolbox: SimpleNamespace(launch=launch))
+    monkeypatch.setattr(frozen_base, "frozen_base", lambda _toolbox: SimpleNamespace(launch=launch))
 
     assert final.sweep_plan(_layout(tmp_path), _settings()) == NO_SOURCE_LAUNCHES
 
 
 def test_a_frozen_base_that_no_longer_loads_refuses_the_sweep(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    from hyperloom.launch.session_base import BaseLaunchMismatch
+    from hyperloom.launch.frozen_base import BaseLaunchMismatch
 
     def mismatch(_toolbox: Path) -> None:
         raise BaseLaunchMismatch("digest differs")
 
-    monkeypatch.setattr(session_base, "frozen_base", mismatch)
+    monkeypatch.setattr(frozen_base, "frozen_base", mismatch)
 
     with pytest.raises(final.FrozenBaseUnusable, match="digest differs"):
         final.sweep_plan(_layout(tmp_path), _settings())
@@ -660,9 +660,9 @@ def test_a_report_header_names_no_base_where_the_frozen_base_fails_its_checks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     def mismatch(_toolbox: Path) -> None:
-        raise session_base.BaseLaunchMismatch("digest differs")
+        raise frozen_base.BaseLaunchMismatch("digest differs")
 
-    monkeypatch.setattr(session_base, "frozen_base", mismatch)
+    monkeypatch.setattr(frozen_base, "frozen_base", mismatch)
 
     header = final._header(_layout(tmp_path), WORKLOAD)
 

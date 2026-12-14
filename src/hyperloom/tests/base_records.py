@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.common.launch_credentials import redact_credential_env
-from hyperloom.launch.session_base import FrozenBase
+from hyperloom.launch.frozen_base import FrozenBase
 from hyperloom.session import base as scheduling_session_base
 from hyperloom.session.base import freeze_session_base
 from hyperloom.session.settings import KernelOptimizer, Workload as SessionWorkload

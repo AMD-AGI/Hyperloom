@@ -61,7 +61,7 @@ from hyperloom.common.perf_metric import GRADED_AXIS_KEYS, GRADED_OUTPUT, graded
 from hyperloom.common.benchmark_config import is_agentx_mode
 from hyperloom.contracts.measurement import BuildPayment, SandboxFacts
 from hyperloom.recipe_kb.models import RemoteWriteResult
-from hyperloom.launch.session_base import base_launch_metadata
+from hyperloom.launch.frozen_base import base_launch_metadata
 from hyperloom.agent_runtime.resources import (
     CONTAINER_RECORD_KIND,
     RESOURCES_RELATIVE_PATH,

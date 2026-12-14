@@ -11,7 +11,7 @@ import pytest
 
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 from hyperloom.rounds.workload.benchmark_runtime import apply_runtime_benchmark_overrides
-from hyperloom.launch.tests._session_base import freeze_base, session_base
+from hyperloom.launch.tests._frozen_base import freeze_base, session_base
 from inference_suite.contracts import Topology
 
 from ._workload_envs_helpers import clear_env, materialize, write_config

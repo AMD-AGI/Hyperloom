@@ -461,6 +461,7 @@ The reinstall regenerates the `hyperloom` and `hyperloom-multibranch` commands.
 | `hyperloom_multibranch.blackboard`, `.repo`, `.rulegate`, `.toolbox`, `.specialist`, `.enablement`, `.scheduling` | `hyperloom.blackboard`, `.repo`, `.rulegate`, `.toolbox`, `.specialist`, `.enablement`, `.scheduling` |
 | `hyperloom_multibranch.scheduling.settings`, `.reference`, `.layout`, `.clock`, `.manifest`, `.processes`, `.launch_isolation`, `.specialist_reach`, `.peers`, `.local_peers`, `.llm`, `.experience_kb`, `.prelude_reader`, `.requests` | `hyperloom.session.settings` and the same module names under `hyperloom.session` |
 | `hyperloom_multibranch.scheduling.session_base`, `.session_image`, `.session_environment` | `hyperloom.session.base`, `.image`, `.environment` |
+| `hyperloom.launch.session_base` | `hyperloom.launch.frozen_base`: it owns the frozen `base_launch.json`, and `hyperloom.session.base` freezes it |
 | `hyperloom_multibranch.scheduling.roster.RosterCaps`, `.BranchKind` | `hyperloom.session.settings.RosterCaps`, `.BranchKind` |
 | `hyperloom_multibranch.cli` | `hyperloom.cli.session` |
 | `hyperloom_multibranch.cli_options`, `.cli_pin_options`, `.cli_power_options` | `hyperloom.cli.options`, `.pin_options`, `.power_options` |

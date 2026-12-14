@@ -90,7 +90,7 @@ from hyperloom.measure.runner.cache_build_lock import CacheBuildError
 from hyperloom.measure.runner.hardware import check_settings
 from hyperloom.measure.runner.tests.test_hardware import answering, node_amd_smi
 from hyperloom.measure.stack_identity import StackIdentity
-from hyperloom.launch.session_base import base_launch_path, frozen_base
+from hyperloom.launch.frozen_base import base_launch_path, frozen_base
 from hyperloom.measure.tests._user_trees import operator_checkout
 from hyperloom.measure.user_tree import USER_TREE_DIR, USER_TREE_ENV, load_snapshot
 from hyperloom.cli import session as cli, options as cli_options, gpu_power_apply, run_defaults

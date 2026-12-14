@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from hyperloom.launch import session_base as launch_session_base
+from hyperloom.launch import frozen_base
 from inference_suite import INFERENCEX_CLIENT_COMMIT
 from inference_suite.contracts import (
     BaseLaunch,
@@ -69,4 +69,4 @@ def freeze_session_base(
 
 def freeze_base(session_dir: Path, base: BaseLaunch) -> BaseLaunch:
     """Freeze ``base`` in ``session_dir``; returns it."""
-    return launch_session_base.freeze_base(session_dir, base).launch
+    return frozen_base.freeze_base(session_dir, base).launch

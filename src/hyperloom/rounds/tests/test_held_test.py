@@ -34,7 +34,7 @@ from hyperloom.rounds.suite.rounds import (
 from hyperloom.rounds.tests.test_suite_config import _base, _point
 from hyperloom.rounds.rehearsal import READY, STAGE_FAILED, LaunchAttempt, LaunchScenario, ScriptedRounds
 from hyperloom.rounds.rehearsal import VirtualClock
-from hyperloom.launch.tests._session_base import freeze_base
+from hyperloom.launch.tests._frozen_base import freeze_base
 from inference_suite.contracts import FailedStep, LifecycleMode
 from inference_suite.runtime.process import Reaped
 

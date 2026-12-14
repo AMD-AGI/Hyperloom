@@ -18,7 +18,7 @@ import pytest
 from hyperloom.launch import resolve as launch_resolve
 from hyperloom.measure.tests.bundle_factory import base_launch
 from hyperloom.frameworks.framework_paths import OPERATOR_SCRIPTS_DIR_ENV
-from hyperloom.launch.session_base import BASE_LAUNCH_FILE, FrozenBase, freeze_base, frozen_base
+from hyperloom.launch.frozen_base import BASE_LAUNCH_FILE, FrozenBase, freeze_base, frozen_base
 from hyperloom.session.peers import PeersUnavailable
 from hyperloom.session.base import freeze_session_base, served_launch
 from hyperloom.session.settings import (

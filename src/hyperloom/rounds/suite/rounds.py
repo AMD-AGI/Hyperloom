@@ -32,7 +32,7 @@ from hyperloom.common.outside_facts import ENV_RUN_EVAL
 from hyperloom.common.ports import pick_server_port
 from hyperloom.common.dep_checkouts import resolve_dep_dir
 from hyperloom.launch.server_pins import ServerPins, read_server_pins
-from hyperloom.launch.session_base import frozen_base
+from hyperloom.launch.frozen_base import frozen_base
 from inference_suite import RoundResult, manifest_sha256, run_round
 from inference_suite.contracts import (
     BaseLaunch,

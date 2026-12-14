@@ -21,7 +21,7 @@ from inference_suite.contracts.base_launch import GoldenCurve
 
 from hyperloom.rounds import golden_lookup
 from hyperloom.rounds.golden_lookup import session_golden_lookup
-from hyperloom.launch.tests._session_base import freeze_session_base
+from hyperloom.launch.tests._frozen_base import freeze_session_base
 from hyperloom.rounds.spec_decode_context_copy import context_copy_refusal
 from hyperloom.rounds.spec_decode_pin import (
     declared_acceptance_reason,

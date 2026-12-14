@@ -11,7 +11,7 @@ import pytest
 import yaml
 
 from hyperloom.rounds.workload import workload_envs as we
-from hyperloom.launch.tests._session_base import freeze_session_base
+from hyperloom.launch.tests._frozen_base import freeze_session_base
 
 from ._workload_envs_helpers import clear_env, materialize, write_config
 from hyperloom.launch.server_args import validate_server_args_shell_safe

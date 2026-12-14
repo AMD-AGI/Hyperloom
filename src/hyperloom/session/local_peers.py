@@ -103,7 +103,7 @@ if TYPE_CHECKING:
     from hyperloom.measure.hosted_spec import SpecContext
     from hyperloom.measure.pins import ActiveImage
     from hyperloom.measure.points import CanonicalMeasurement
-    from hyperloom.launch.session_base import FrozenBase, ServerBase
+    from hyperloom.launch.frozen_base import FrozenBase, ServerBase
     from hyperloom.specialist.agent_session import AgentCommand
     from hyperloom.specialist.agent_sessions import AgentSandboxes
     from hyperloom.specialist.dev_sandbox import DevLeases, SandboxFor

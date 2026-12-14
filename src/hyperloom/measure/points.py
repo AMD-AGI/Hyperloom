@@ -67,7 +67,7 @@ from hyperloom.rounds.workload.workload_envs import (
 )
 from hyperloom.rounds.agentx_point import enable_profile
 from hyperloom.launch.server_pins import ServerPins
-from hyperloom.launch.session_base import ServerBase, launch_change, server_base, server_base_at
+from hyperloom.launch.frozen_base import ServerBase, launch_change, server_base, server_base_at
 from inference_suite.argv import argv_flag_occurrences, canonical_flag_name, flag_occurrences
 from inference_suite import runner_owned
 from inference_suite.contracts import BaseLaunch

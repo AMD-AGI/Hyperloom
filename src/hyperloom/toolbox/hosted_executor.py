@@ -79,7 +79,7 @@ from hyperloom.rounds.round_folder import is_round_folder
 from hyperloom.rounds.suite.rounds import staged_tool_cache
 from hyperloom.rounds.benchmark_result import extract_benchmark_measurement
 from hyperloom.launch.server_pins import read_server_pins
-from hyperloom.launch.session_base import BaseLaunchMismatch, frozen_base
+from hyperloom.launch.frozen_base import BaseLaunchMismatch, frozen_base
 from hyperloom.contracts.gate import ResultUnverified
 from hyperloom.contracts.toolbox import WorkloadKind
 from hyperloom.rulegate.power import round_power_metrics

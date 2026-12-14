@@ -16,7 +16,7 @@ import pytest
 
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 from hyperloom.launch.server_pins import ServerPins
-from hyperloom.launch.session_base import (
+from hyperloom.launch.frozen_base import (
     BASE_LAUNCH_DIGEST_FILE,
     BASE_LAUNCH_FILE,
     BaseLaunchMismatch,
@@ -30,7 +30,7 @@ from hyperloom.launch.session_base import (
 from inference_suite import INFERENCEX_CLIENT_COMMIT
 from inference_suite.contracts import ClientLaunch, GoldenAcceptance, GoldenCurve, Redacted, SourcePointLaunch
 
-from ._session_base import freeze_base, freeze_session_base, session_base
+from ._frozen_base import freeze_base, freeze_session_base, session_base
 
 _SRC = Path(__file__).resolve().parents[3]
 _REFERENCE_FIELDS = {"reference_server_args", "reference_envs", "reference_launch_controls", "reference_model"}

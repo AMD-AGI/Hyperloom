@@ -16,7 +16,7 @@ from hyperloom.common.tests.handed_names import (
 from hyperloom.contracts.recipe import ConfigDelta, RecipeDelta
 from hyperloom.measure.runner.native.server_options import OptionInventory, ServerOption, write_inventory
 from hyperloom.launch.server_pins import ServerPins
-from hyperloom.launch.session_base import ServerBase
+from hyperloom.launch.frozen_base import ServerBase
 from hyperloom.specialist.prompt_rules import BASH_KILL_SAFETY_PREAMBLE
 from hyperloom.contracts.branch_log import BranchLogEntry, BranchLogType
 from hyperloom.contracts.fork import RepairRequest

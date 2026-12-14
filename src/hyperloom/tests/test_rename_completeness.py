@@ -17,7 +17,7 @@ _DELETED = ("hyperloom.inference_optimizer", "hyperloom.orchestrator")
 #: Every name the move retired, in code and in text: the old package, the process pattern that matched its command
 #: line beside the console script's (``hyperloom[-_]multibranch``), the modules that moved out of ``hyperloom`` and
 #: ``hyperloom_common``, the deleted packages, the round-library modules only the Coordinator reached, and the
-#: single-branch native-build entry.
+#: single-branch native-build entry, and ``launch.session_base``, which shared ``session.base``'s name.
 _PATTERN = re.compile(
     r"\bhyperloom_multibranch\b"
     r"|\[-_\]multibranch"
@@ -27,6 +27,7 @@ _PATTERN = re.compile(
     r"|\bhyperloom\.rounds\.(accuracy_gate|task_progress|benchmark_config|aiter_shape_lookups)\b"
     r"|\bhyperloom\.rounds\.workload\.(agentx_preflight|agentx_report)\b"
     r"|\bhyperloom\.(frameworks\.native_builds|measure\.runner\.native\.session_engine|rounds\.candidate_builds)\b"
+    r"|\bhyperloom[./]launch[./]session_base\b"
 )
 
 # Occurrences that are deliberate. Each entry is (path glob, line regex, why).

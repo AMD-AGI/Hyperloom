@@ -27,7 +27,7 @@ from typing import Any
 import pytest
 
 from hyperloom.measure.tests.bundle_factory import base_launch
-from hyperloom.launch.session_base import freeze_base
+from hyperloom.launch.frozen_base import freeze_base
 from hyperloom_common.tests.shared_accounts import Accounts, other_accounts
 from hyperloom.cli import session as cli
 from hyperloom.common.isolation.agent_isolation import AccountIsolation

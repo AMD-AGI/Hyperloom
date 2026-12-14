@@ -25,7 +25,7 @@ it.
 - **The multi-branch modules are part of `hyperloom`; module paths changed.** **Breaking:** the
   `hyperloom_multibranch` package is gone and its modules are `hyperloom`'s (`hyperloom_multibranch.scheduling` is
   `hyperloom.scheduling`, but the modules a session is built from are `hyperloom.session`'s, `hyperloom_multibranch.cli` is `hyperloom.cli.session`, the former `hyperloom.cli` module
-  is `hyperloom.cli.main`); `hyperloom.inference_optimizer`, `hyperloom.orchestrator` and
+  is `hyperloom.cli.main`, and `hyperloom.launch.session_base` is `hyperloom.launch.frozen_base`); `hyperloom.inference_optimizer`, `hyperloom.orchestrator` and
   `hyperloom.multibranch_entry` are deleted, and the bubblewrap probe is
   `python -I -m hyperloom.common.isolation.bwrap probe`. No old module path is forwarded:
   `python -m hyperloom_multibranch` prints `No module named hyperloom_multibranch`, and a `rebuild.sh` an earlier

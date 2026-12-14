@@ -20,7 +20,7 @@ from hyperloom.rounds.workload.workload_envs import (
 )
 from hyperloom.rounds.agentx_point import bind_source_evidence, enable_profile
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
-from hyperloom.launch.tests._session_base import freeze_session_base
+from hyperloom.launch.tests._frozen_base import freeze_session_base
 
 
 def load_benchmark(path: Path) -> dict:

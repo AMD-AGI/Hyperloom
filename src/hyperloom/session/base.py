@@ -4,7 +4,7 @@
 """The base launch every test of a session runs on, frozen once in the toolbox's session directory.
 
 Every inference_suite round refuses a session that froze no base launch
-(:func:`hyperloom.launch.session_base.frozen_base`). A fresh session resolves its base with
+(:func:`hyperloom.launch.frozen_base.frozen_base`). A fresh session resolves its base with
 :func:`~hyperloom.launch.resolve.resolve_server_base` for its workload, on the cards one test runs on, InferenceX read
 at the operator's commit when one is given; a session that froze one, a resumed one, keeps it. The operator's
 ``--reference-script`` is the base as given: a base launch record is frozen without reading any recipe source. The
@@ -49,7 +49,7 @@ from inference_suite.contracts import Workload as LaunchWorkload
 from inference_suite.frameworks import Framework, framework_facts
 
 if TYPE_CHECKING:
-    from hyperloom.launch.session_base import FrozenBase
+    from hyperloom.launch.frozen_base import FrozenBase
     from hyperloom.measure.points import CanonicalMeasurement
     from inference_suite.contracts import BaseLaunch
 
@@ -75,7 +75,7 @@ def freeze_session_base(
     for the head of its ``main``). Returns the frozen one; raises :class:`PeersUnavailable` when the frozen one is not
     what the session recorded, or none can be resolved."""
 
-    from hyperloom.launch.session_base import BaseLaunchMismatch, freeze_base, frozen_base
+    from hyperloom.launch.frozen_base import BaseLaunchMismatch, freeze_base, frozen_base
 
     try:
         frozen = frozen_base(toolbox)
@@ -163,7 +163,7 @@ def pins_from_base(names: Sequence[str], base: BaseLaunch, served: str = "") -> 
             more than one way a pin could not hold as one value, an unset pin names a flag the launcher passes on
             every round, or ``served`` sets a flag pinned unset or gives a pinned one another value.
     """
-    from hyperloom.launch.session_base import server_argv
+    from hyperloom.launch.frozen_base import server_argv
     from hyperloom.rounds.suite.config import flags_every_round_sets
 
     framework = Framework(base.framework)

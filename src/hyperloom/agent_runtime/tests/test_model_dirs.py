@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.launch.session_base import freeze_base
+from hyperloom.launch.frozen_base import freeze_base
 from hyperloom.measure.tests.bundle_factory import base_launch
 from hyperloom.agent_runtime.launch_env import LaunchPlace, specialist_confinement
 from hyperloom.agent_runtime.model_dirs import launch_model_reads
