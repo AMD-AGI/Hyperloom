@@ -1,0 +1,219 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""The planner of fixed steps (``hyperloom/workflow/fixed.py``), driven by the runner on one local node.
+
+The job is a toy (``toy_job.py``), so these tests hold the planner alone to what it promises: the steps run in
+their order, each once, whatever the ones before them did; a step that needs a failed one does not run and ends
+as that one did; a step's command leaves the job's code when the step was stopped; a started step is not changed;
+and a step may run in the caller's own process.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+from hyperloom.workflow import driver, fixed, steps
+
+JOB = "hyperloom.workflow.tests.toy_job"
+POLL = 0.02
+
+
+def _spec(tmp_path: Path, listed: list[dict], **over) -> Path:
+    """A spec of fixed steps for the toy job; every step's config names the one file the job's runs are noted in."""
+    log = str(tmp_path / "calls.log")
+    spec = {
+        "workdir": "run",
+        "nodes": ["here"],
+        "launch": "{command}",
+        "job": JOB,
+        "steps": [{**step, "config": {"log": log, **step.get("config", {})}} for step in listed],
+        **over,
+    }
+    path = tmp_path / "flow.json"
+    path.write_text(json.dumps(spec))
+    return path
+
+
+def _flow(path: Path) -> steps.Flow:
+    return steps.load(path, fixed)
+
+
+def _run(path: Path, **how) -> int:
+    return driver.run(_flow(path), POLL, **how)
+
+
+def _calls(tmp_path: Path) -> list[str]:
+    """The steps whose job ran, by their folder, in the order of the runs."""
+    f = tmp_path / "calls.log"
+    return [line.split()[0] for line in f.read_text().splitlines()] if f.is_file() else []
+
+
+def _booked(path: Path) -> dict:
+    return steps.latest_state(_flow(path))[1]["steps"]
+
+
+def _say(name: str, **config) -> dict:
+    return {"id": name, "kind": "say", "config": {"say": f"{name} said", **config}}
+
+
+def _wait_for(path: Path, seconds: float = 20.0) -> None:
+    end = time.time() + seconds
+    while not path.exists():
+        assert time.time() < end, f"{path} did not appear"
+        time.sleep(0.01)
+
+
+def test_the_steps_run_in_their_order_each_once_and_a_failed_one_does_not_stop_the_rest(tmp_path, capsys):
+    spec = _spec(tmp_path, [_say("a"), _say("b", code=3), _say("c")])
+    assert _run(spec) == 0
+    assert _calls(tmp_path) == ["s0-a", "s1-b", "s2-c"]
+    booked = _booked(spec)
+    assert [booked[name]["rc"] for name in ("a", "b", "c")] == [0, 3, 0]
+    assert booked["a"]["status"] == "a said" and booked["a"]["out"].endswith("run/run/s0-a")
+    state = steps.latest_state(_flow(spec))[1]
+    assert [job["state"] for job in state["jobs"]] == ["ended", "failed", "ended"]
+    assert _run(spec) == 0 and len(_calls(tmp_path)) == 3  # run again: nothing is left to do
+    capsys.readouterr()
+    assert steps.status(_flow(spec)) == 0
+    said = capsys.readouterr().out
+    assert "3 of 3 steps booked" in said and "b: exit 3, b said" in said
+
+
+def test_a_step_that_needs_a_failed_one_does_not_run_and_ends_as_that_one_did(tmp_path):
+    spec = _spec(
+        tmp_path,
+        [
+            _say("a"),
+            _say("b", code=3),
+            {**_say("c"), "needs": "b"},
+            {**_say("d"), "needs": "c"},
+            {**_say("e"), "needs": "a"},
+        ],
+    )
+    assert _run(spec) == 0
+    assert _calls(tmp_path) == ["s0-a", "s1-b", "s4-e"]  # the job of c and of d was never called
+    booked = _booked(spec)
+    assert [booked[name]["rc"] for name in "abcde"] == [0, 3, 3, 3, 0]
+    run = tmp_path / "run" / "run"
+    left = json.loads((run / "s2-c" / "result.json").read_text())
+    assert left["status"] == "b said" and left["not_run"] == "the step it needs (s1-b) ended with 3"
+    assert "the step it needs (s2-c) ended with 3" in json.loads((run / "s3-d" / "result.json").read_text())["not_run"]
+    assert "not run: the step it needs (s1-b) ended with 3" in (run / "s2-c" / "job.log").read_text()
+    # a step that runs is told the folder of the step it needs
+    assert json.loads((run / "s4-e" / "result.json").read_text())["needed"] == str(run / "s0-a")
+
+
+def test_the_state_keeps_the_keys_of_a_result_that_the_spec_lists(tmp_path):
+    spec = _spec(tmp_path, [_say("a", more={"count": 4, "long": ["x"] * 9})], keep=["count"])
+    assert _run(spec) == 0
+    assert _booked(spec)["a"] == {"rc": 0, "count": 4, "out": str(tmp_path / "run" / "run" / "s0-a")}
+
+
+def test_a_step_s_command_outlives_a_stop_and_leaves_the_code_its_job_ended_with(tmp_path):
+    spec = _spec(tmp_path, [{"id": "w", "kind": "wait", "config": {"until": str(tmp_path / "never")}}])
+    flow = _flow(spec)
+    job = fixed.plan_block(flow.spec, {}, 0)[0]
+    out = fixed.job_dir(flow.spec, job)
+    fixed.note_file(flow.spec, job)
+    step = subprocess.Popen(["bash", "-c", fixed.command_of(flow.spec, {}, job)], start_new_session=True)
+    try:
+        _wait_for(out / "ready")
+        os.killpg(step.pid, signal.SIGTERM)  # a stop goes to the step's whole group: its shell, and its job
+        assert step.wait(timeout=20) == 0
+    finally:
+        if step.poll() is None:
+            os.killpg(step.pid, signal.SIGKILL)
+    assert (out / "rc").read_text().strip() == "7"  # the job ended in its own way, and its shell was still there
+    assert fixed.collect(flow.spec, job) == {"rc": 7, "status": "stopped"}
+
+
+def test_a_started_step_that_the_spec_changed_is_refused_and_one_not_started_may_change(tmp_path, capsys):
+    until = tmp_path / "go-on"
+    listed = [{"id": "w", "kind": "wait", "config": {"until": str(until)}}, _say("b")]
+    spec = _spec(tmp_path, listed)
+    try:
+        assert _run(spec, max_loops=1) == driver.EXIT_PASSES  # w runs, b has not started
+        _spec(tmp_path, [listed[0], _say("b", say="another word")])
+        assert _run(spec, max_loops=1) == driver.EXIT_PASSES  # a step that has not started may change
+        _spec(tmp_path, [{**listed[0], "config": {"until": str(until), "more": 1}}, _say("b")])
+        assert _run(spec) == steps.EXIT_CHANGED
+        assert "block w (number 1) has started, and the spec changed it" in capsys.readouterr().err
+        _spec(tmp_path, listed, job="hyperloom.workflow.tests.another_job")
+        assert _run(spec) == steps.EXIT_CHANGED  # another job is another step
+    finally:
+        until.write_text("")
+    _spec(tmp_path, [listed[0], _say("b", say="another word")])
+    assert _run(spec) == 0
+    assert _booked(spec)["w"]["status"] == "waited" and _booked(spec)["b"]["status"] == "another word"
+    assert _calls(tmp_path) == ["s0-w", "s1-b"]  # each once, through three drivers
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        ({"steps": []}, "lists them"),
+        ({"steps": [{"id": "a", "kind": "say", "config": {}}] * 2}, "an `id` of its own"),
+        ({"steps": [{"kind": "say", "config": {}}]}, "an `id` of its own"),
+        ({"steps": [{"id": "a", "config": {}}]}, "has no `kind`"),
+        ({"steps": [{"id": "a", "kind": "say"}]}, "has no `config`"),
+        (
+            {
+                "steps": [
+                    {"id": "a", "kind": "say", "config": {}, "needs": "b"},
+                    {"id": "b", "kind": "say", "config": {}},
+                ]
+            },
+            "needs 'b', which is no step before it",
+        ),
+        ({"job": None}, "names the module"),
+        ({"job": "not a module"}, "names the module"),
+        ({"keep": "status"}, "`keep` lists"),
+    ],
+)
+def test_a_spec_that_is_no_flow_of_fixed_steps_is_refused_with_why(tmp_path, change, why):
+    spec = {"workdir": "run", "nodes": ["here"], "launch": "{command}", "job": JOB, "steps": [_say("a")], **change}
+    path = tmp_path / "flow.json"
+    path.write_text(json.dumps(spec))
+    with pytest.raises(SystemExit) as refused:
+        fixed.load_spec(path)
+    assert why in str(refused.value)
+
+
+def test_a_step_that_hands_itself_over_is_launched_again_and_booked_once(tmp_path):
+    spec = _spec(tmp_path, [{"id": "h", "kind": "hand", "config": {"times": 2}}, _say("b")])
+    assert _run(spec) == 0
+    assert _calls(tmp_path) == ["s0-h", "s0-h", "s0-h", "s1-b"]
+    assert _booked(spec)["h"] == {"rc": 0, "status": "ended in run 3", "out": str(tmp_path / "run" / "run" / "s0-h")}
+    assert len(steps.latest_state(_flow(spec))[1]["jobs"]) == 2
+
+
+def test_with_handover_stop_the_driver_ends_where_a_step_hands_over_and_the_next_one_carries_on(tmp_path):
+    spec = _spec(tmp_path, [{"id": "h", "kind": "hand", "config": {"times": 1}}, _say("b")], handover="stop")
+    assert _run(spec) == steps.HANDED_OVER
+    assert _calls(tmp_path) == ["s0-h"] and not _booked(spec)
+    assert _run(spec) == 0
+    assert _calls(tmp_path) == ["s0-h", "s0-h", "s1-b"] and _booked(spec)["h"]["rc"] == 0
+
+
+def test_inline_runs_each_step_in_the_caller_s_own_process(tmp_path):
+    spec = _spec(tmp_path, [_say("a", code=5), {**_say("b"), "needs": "a"}, _say("c")])
+    assert _run(spec, spawn_fn=fixed.inline) == 0
+    ran_by = [line.split()[1] for line in (tmp_path / "calls.log").read_text().splitlines()]
+    assert ran_by == [str(os.getpid())] * 2 and _calls(tmp_path) == ["s0-a", "s2-c"]
+    assert [_booked(spec)[name]["rc"] for name in "abc"] == [5, 5, 0]
+
+
+def test_a_step_whose_job_does_not_load_ends_with_2_and_says_which(tmp_path, capsys):
+    config = tmp_path / "config.json"
+    config.write_text("{}")
+    out = tmp_path / "out"
+    assert fixed.main(["hyperloom.workflow.tests.no_such_job", "say", "--config", str(config), "--out", str(out)]) == 2
+    assert "the job hyperloom.workflow.tests.no_such_job does not load" in capsys.readouterr().err

@@ -1,0 +1,110 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# A workflow's steps as Snakemake rules: a second driver for hyperloom/workflow/steps.py, beside the built-in one.
+#
+# A block of the workflow is three steps: plan its jobs from the state before it, run each job, book the results
+# into the state after it. The jobs of a block are known only when the block before it has been booked, so `plan`
+# is a checkpoint: Snakemake reads its output, then adds the jobs to its graph.
+#
+#   state0 -> [gate] -> plan 0 -> job, job, ... -> book 0 -> [gate] -> plan 1 -> ... -> book N-1
+#
+# Every step is one call of steps.py. Run it through flow.sh, which passes the flags a resume needs.
+
+import json
+import os
+import shlex
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(workflow.basedir).resolve().parents[2]))  # the tree this file is in
+from hyperloom.workflow import planner as planners, steps
+
+SPEC_PATH = str(Path(config["spec"]).resolve())
+PLANNER = config.get("planner") or os.environ.get(planners.ENV) or ""
+FLOW = steps.load(SPEC_PATH, PLANNER or None)
+W = str(FLOW.workdir)
+N = len(FLOW.blocks)
+POLL = config.get("poll", 30)
+STEP = (
+    f"{shlex.quote(sys.executable)} -m hyperloom.workflow.steps --spec {shlex.quote(SPEC_PATH)}"
+    + (f" --planner {shlex.quote(PLANNER)}" if PLANNER else "")
+)
+
+
+wildcard_constraints:
+    k=r"\d+",
+    r=r"\d+",
+    jid=r"s\d+-[A-Za-z0-9_.-]+",
+
+
+def before(k):
+    return str(steps.state_before(FLOW, int(k)))
+
+
+def gate_of(wc):
+    r = steps.gate_round(FLOW, int(wc.k))
+    return [f"{W}/gates/round{r}.passed"] if r else []
+
+
+def job_inputs(wc):
+    plan = checkpoints.plan.get(k=steps.block_of(wc.jid)).output[0]
+    return [plan] + [f"{W}/done/{j}.json" for j in steps.after(plan, wc.jid)]
+
+
+def done_files(wc):
+    plan = checkpoints.plan.get(k=wc.k).output[0]
+    return [f"{W}/done/{j['id']}.json" for j in json.load(open(plan))["jobs"]]
+
+
+rule all:
+    input:
+        f"{W}/blocks/{N - 1}/state_after.json",
+
+
+rule init:
+    output:
+        f"{W}/state0.json",
+    shell:
+        "{STEP} init --out {output}"
+
+
+# A person's go-ahead before a round: the step fails (exit 3) until <workdir>/go/round<r> is there.
+rule gate:
+    input:
+        lambda wc: before(steps.first_block(FLOW, int(wc.r))),
+    output:
+        f"{W}/gates/round{{r}}.passed",
+    shell:
+        "{STEP} gate --round {wildcards.r} --out {output}"
+
+
+checkpoint plan:
+    input:
+        state=lambda wc: before(wc.k),
+        gate=gate_of,
+    output:
+        f"{W}/blocks/{{k}}/plan.json",
+    shell:
+        "{STEP} plan --block {wildcards.k} --out {output}"
+
+
+# One job on one node: start it (once), wait for its rc file, write what its folder says.
+rule job:
+    input:
+        job_inputs,
+    output:
+        f"{W}/done/{{jid}}.json",
+    shell:
+        "{STEP} job --id {wildcards.jid} --poll {POLL} --out {output}"
+
+
+rule book:
+    input:
+        state=lambda wc: before(wc.k),
+        plan=f"{W}/blocks/{{k}}/plan.json",
+        done=done_files,
+    output:
+        f"{W}/blocks/{{k}}/state_after.json",
+    shell:
+        "{STEP} book --block {wildcards.k} --out {output}"
