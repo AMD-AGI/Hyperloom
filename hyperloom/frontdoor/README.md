@@ -645,6 +645,15 @@ hyperloom conc-sweep <session> --conc-sweep-concs 4,16,32
 - **Each point is a reading,** one round, and an arm's points share a server: the baseline arm is booted once
   and read at every concurrency, then the optimized one (`api.readings` is that for one launch). A round that
   does not measure ends its server, and the next point boots one.
+- **An arm's server is held in the session** from the arm's first point to its stop
+  (`readings/sweep-<launch>-held-<arm>/`, with the suite's record of the server and `held.json`), and the
+  served tree stays at the arm's commit for as long. So a point may be read by another process than the one
+  before it. A sweep that is cut stops the server and puts the tree back; a point that finds its arm's server
+  gone boots one.
+- **A sweep is steps:** `sweep.begin` (which arms can be read here, a skip, the summary begun with what an
+  earlier sweep left), `sweep.point` (one arm at one concurrency), `sweep.arm_stop` and `sweep.end` (the
+  status and the curve). `sweep.steps(session_dir, concs)` lists them in their order. What one step leaves
+  for the next is in the session, in the summary. `api.sweep` runs them in one process.
 - **A point's launch** is the one the recipe publishes for its concurrency, with the arm's changes on top;
   where the recipe publishes none at that concurrency, the nearest higher one. A point whose launch is not
   the one before it boots a server of its own. A base that is no recipe's (a launch file of yours) is swept

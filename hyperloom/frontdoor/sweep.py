@@ -14,10 +14,11 @@ the tree it kept. Each point is a reading (``reading.py``): one round of the ben
   one). A base whose source publishes no launch for each concurrency, as a launch file of the operator's, is
   swept with the session's own launch at every point. The summary's ``point_launches`` says which: ``source``
   or ``session``.
-- **An arm's points share a server** (``reading.series``): the baseline arm first, then the optimized one, each
-  booted once, and once more where a point's launch is not the one before it. With ``held=False`` every point
-  boots a server of its own, and a concurrency's two arms are read one after the other, so a sweep that stops
-  leaves pairs.
+- **An arm's points share a server** (``reading.held_reading``): the baseline arm first, then the optimized one,
+  each booted once, and once more where a point's launch is not the one before it. The server is held in a
+  folder of the session from the arm's first point to its stop, and the served tree stays at the arm's commit
+  for as long. With ``held=False`` every point boots a server of its own, and a concurrency's two arms are read
+  one after the other, so a sweep that stops leaves pairs.
 - **An AgentX session** is swept by replays: each point replays the campaign's corpus for the campaign's own
   window, on a server of its own, a concurrency's two arms one after the other. Every point sends the same
   requests, so none is read on a server another point fed. The comparison is on the figure the campaign is
@@ -41,7 +42,13 @@ the tree it kept. Each point is a reading (``reading.py``): one round of the ben
 - **A stop.** SIGINT or SIGTERM cancels the sweep between two points; what was measured stays. With a hand-off time
   in the environment (``jobs.py``), a point that would not end before it is not started, and the sweep ends as
   handed over: the same call in the next job carries it on. A point is taken to last as long as the longest so
-  far, and a replay never less than its window.
+  far, and a replay never less than its window. A sweep that is cut holds no server and leaves the served tree
+  as it found it.
+- **A sweep is steps,** and what one step leaves for the next is in the session: ``begin`` (which arms can be
+  read here, a skip, the summary begun with the points an earlier sweep left), ``point`` (one arm at one
+  concurrency), ``arm_stop`` (an arm's server stopped and the tree put back) and ``end`` (the status, the
+  curve). ``steps`` lists them for a session in the order they run. ``sweep`` runs them in one process; each is
+  also a call of its own, for a caller that runs every step as a job (``hyperloom/workflow``).
 """
 
 from __future__ import annotations
@@ -380,6 +387,67 @@ def _say(line: str) -> None:
     print(f"[hyperloom] sweep: {line}", flush=True)
 
 
+def _arm_folder(session_dir: Path, arm: str) -> Path:
+    """Where an arm's server is held, from the arm's first point to its stop."""
+    launch = readings.START if arm == BASELINE else readings.KEPT
+    return session_dir / readings.READINGS_DIR / f"sweep-{launch}-held-{arm}"
+
+
+def _release(session_dir: Path, environ: Mapping[str, str]) -> None:
+    """Nothing of the sweep stays held: each arm's server is stopped, and the served tree is as it was."""
+    for arm in ARMS:
+        readings.release(_arm_folder(session_dir, arm), environ)
+
+
+def _order(concs: Sequence[int], one_server: bool) -> list[tuple]:
+    """A sweep's points in the order they are read, and where an arm's server is stopped."""
+    if not concs:
+        return []
+    if one_server:  # an arm's points together, on one server, which is stopped after them
+        return [step for arm in ARMS for step in (*(("point", arm, conc) for conc in concs), ("stop", arm))]
+    # a concurrency's two arms one after the other, each point on a server of its own
+    return [("point", arm, conc) for conc in concs for arm in ARMS]
+
+
+def _one_server(held: Mapping[str, Any], asked: bool) -> bool:
+    """Whether an arm's points share a server. Every point of a replay sends the same requests, so none is read on
+    a server another point fed."""
+    return asked and held["campaign"].get("workload") != agentx.AGENTX
+
+
+def steps(session_dir: Path | str, concs: Sequence[int] = (), *, held: bool = True) -> list[tuple]:
+    """The steps of a sweep of this session, in the order they run: ``("begin",)``, a ``("point", arm, conc)`` for
+    every point of the ladder, a ``("stop", arm)`` after the points of an arm that holds a server, ``("end",)``.
+    The list is of the session's records alone, so it is the same at every call. Raises ``Refused`` for what is no
+    session, and for concurrencies that are none."""
+    records = readings.records(Path(session_dir))
+    ladder_, _ = _points(records, list(concs))
+    return [("begin",), *_order(ladder_, _one_server(records, held)), ("end",)]
+
+
+def _locked(session_dir: Path, run: Callable[[], Sweep]) -> Sweep:
+    """``run`` while this process holds the session's sweep lock. Never raises for what ``run`` refuses."""
+    reports = session_dir / REPORTS
+    reports.mkdir(parents=True, exist_ok=True)
+    with open(reports / LOCK, "a", encoding="utf-8") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return Sweep(exit_code=HELD, refused=(f"another sweep holds {session_dir} (the lock is {reports / LOCK})",))
+        try:
+            return run()
+        except Refused as refused:
+            return Sweep(exit_code=REFUSED, refused=tuple(refused.lines))
+
+
+def _records(session_dir: Path, environ: Mapping[str, str]) -> tuple[dict[str, Any], float | None] | Sweep:
+    """The session's records and this job's hand-off time; the refusal, for what cannot be swept at all."""
+    try:
+        return readings.records(session_dir), hand_off(environ, time.time())
+    except Refused as refused:
+        return Sweep(exit_code=REFUSED, refused=tuple(refused.lines))
+
+
 def sweep(
     session_dir: Path | str,
     *,
@@ -394,27 +462,84 @@ def sweep(
     ``held``: an arm's points share one server. ``read`` stands for ``reading.reading`` when given, and then
     every point is read by it, on its own: it is called with ``launch``, ``conc``, ``environ`` and
     ``point_launch``.
+
+    Every step of the sweep runs in this process, in the order ``steps`` gives them.
     """
     environ = os.environ if environ is None else environ
     session_dir = Path(session_dir)
-    held = held and read is None
-    read = read or readings.reading
-    reports = session_dir / REPORTS
-    try:
-        records = readings.records(session_dir)
-        until = hand_off(environ, time.time())
-    except Refused as refused:
-        return Sweep(exit_code=REFUSED, refused=tuple(refused.lines))
-    reports.mkdir(parents=True, exist_ok=True)
-    with open(reports / LOCK, "a", encoding="utf-8") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return Sweep(exit_code=HELD, refused=(f"another sweep holds {session_dir} (the lock is {reports / LOCK})",))
-        try:
-            return _swept(session_dir, records, list(concs), until, environ, read, held)
-        except Refused as refused:
-            return Sweep(exit_code=REFUSED, refused=tuple(refused.lines))
+    found = _records(session_dir, environ)
+    if isinstance(found, Sweep):
+        return found
+    records, until = found
+    one_server = _one_server(records, held and read is None)
+    return _locked(
+        session_dir,
+        lambda: _swept(session_dir, records, list(concs), until, environ, read or readings.reading, one_server),
+    )
+
+
+def begin(session_dir: Path | str, *, concs: Sequence[int] = (), environ: Mapping[str, str] | None = None) -> Sweep:
+    """A sweep's first step: which arms can be read here, and the summary begun with the points an earlier sweep
+    of the same arms left. ``status`` is ``in_progress``, or ``skipped`` for a sweep that has nothing to compare,
+    and then its other steps do nothing. Never raises for a refused sweep."""
+    environ = os.environ if environ is None else environ
+    session_dir = Path(session_dir)
+    found = _records(session_dir, environ)
+    if isinstance(found, Sweep):
+        return found
+    return _locked(session_dir, lambda: _begun(session_dir, found[0], list(concs), environ))
+
+
+def point(
+    session_dir: Path | str,
+    arm: str,
+    conc: int,
+    *,
+    environ: Mapping[str, str] | None = None,
+    held: bool = True,
+    cancelled: Callable[[], str] | None = None,
+) -> Sweep:
+    """One point of a sweep that ``begin`` began: the arm read at the concurrency, and its row in the summary.
+
+    ``exit_code`` is 0 when the sweep goes on: the point was read (measured or not: a point that did not measure is
+    a failed row), the summary held it already, or the sweep is skipped. It is 75 for a point that would not end
+    before the job's hand-off time, and 1 when ``cancelled`` named a reason (a signal's name) before the point or
+    while it was read: the sweep is then cut, with nothing held. ``held`` is ``sweep``'s.
+    """
+    environ = os.environ if environ is None else environ
+    session_dir = Path(session_dir)
+    found = _records(session_dir, environ)
+    if isinstance(found, Sweep):
+        return found
+    records, until = found
+    return _locked(
+        session_dir,
+        lambda: _measured(
+            session_dir, records, arm, conc, environ=environ, read=readings.reading,
+            one_server=_one_server(records, held), until=until, cancelled=cancelled or (lambda: ""),
+        ),
+    )  # fmt: skip
+
+
+def arm_stop(session_dir: Path | str, arm: str, *, environ: Mapping[str, str] | None = None) -> Sweep:
+    """After an arm's points: its server is stopped and the served tree put back. Nothing to do for an arm that
+    holds none."""
+    environ = os.environ if environ is None else environ
+    session_dir = Path(session_dir)
+    found = _records(session_dir, environ)
+    if isinstance(found, Sweep):
+        return found
+    return _locked(session_dir, lambda: _stopped(session_dir, arm, environ))
+
+
+def end(session_dir: Path | str, *, environ: Mapping[str, str] | None = None) -> Sweep:
+    """A sweep's last step: its status from the points the summary holds, and the curve. What ``sweep`` returns."""
+    environ = os.environ if environ is None else environ
+    session_dir = Path(session_dir)
+    found = _records(session_dir, environ)
+    if isinstance(found, Sweep):
+        return found
+    return _locked(session_dir, lambda: _ended(session_dir, found[0], environ))
 
 
 def _skipped(
@@ -439,24 +564,15 @@ def _skipped(
     return Sweep(exit_code=DONE, status=SKIPPED, report=reports / SUMMARY, document=document)
 
 
-def _swept(
-    session_dir: Path,
-    held: Mapping[str, Any],
-    given: Sequence[int],
-    until: float | None,
-    environ: Mapping[str, str],
-    read: Callable[..., readings.Reading],
-    one_server: bool = False,
-) -> Sweep:
+def _metric(held: Mapping[str, Any]) -> str:
+    return agentx.GRADED_ON if held["campaign"].get("workload") == agentx.AGENTX else METRIC
+
+
+def _begun(session_dir: Path, held: Mapping[str, Any], given: Sequence[int], environ: Mapping[str, str]) -> Sweep:
     reports = session_dir / REPORTS
-    campaign = held["campaign"]
-    of_agentx = campaign.get("workload") == agentx.AGENTX
-    metric = agentx.GRADED_ON if of_agentx else METRIC
-    # Every point of a replay sends the same requests, so none is read on a server another point fed.
-    one_server = one_server and not of_agentx
-    # What a point lasts at the least, before one has been measured: a replay runs for the campaign's window.
-    least = float(campaign.get("duration_sec") or agentx.DEFAULT_DURATION_SEC) if of_agentx else 0.0
     header = _header(session_dir, held)
+    # What a sweep that was killed left held: the arms are read off the served tree as it stands.
+    _release(session_dir, environ)
     arms, why_not, detail = arms_here(session_dir, held, environ, _say)
     if why_not:
         return _skipped(session_dir, header, why_not, arms, detail)
@@ -484,81 +600,170 @@ def _swept(
         "elapsed_sec": 0.0,
         "cancel_reason": "",
     }
-    missing = {arm: [c for c in concs if c not in {p["conc"] for p in carried[arm]}] for arm in ARMS}
-    if one_server:  # an arm's points together, on one server
-        groups = [(arm, missing[arm]) for arm in ARMS if missing[arm]]
-    else:  # a concurrency's two arms one after the other, each point on a server of its own
-        groups = [(arm, [conc]) for conc in concs for arm in ARMS if conc in missing[arm]]
-    pending = [(conc, arm) for arm, group in groups for conc in group]
-    began, longest, cancel = time.time(), 0.0, []
-    moved = header["point_launches"]
+    metric = _metric(held)
+    document["comparison"] = _comparison(document, metric)
+    document["summary"] = _summary(document["comparison"], metric)
+    _write(reports, document)
+    kept = sum(len(points) for points in carried.values())
+    _say(f"{len(ARMS) * len(concs) - kept} point(s) to measure at {concs} (from {source}), {kept} carried")
+    return Sweep(exit_code=DONE, status=IN_PROGRESS, report=reports / SUMMARY, document=document)
 
-    def stop(number, _frame):
+
+def _begun_summary(session_dir: Path) -> dict[str, Any]:
+    """The summary of a sweep that was begun and is not settled; refuses where there is none."""
+    document = _json(session_dir / REPORTS / SUMMARY)
+    if document.get("schema_version") != SCHEMA or document.get("status") not in (IN_PROGRESS, CANCELLED, SKIPPED):
+        raise Refused(
+            f"the sweep of {session_dir} is not begun: its first step leaves the summary the others go on from"
+        )
+    return document
+
+
+def _closed(session_dir: Path, held: Mapping[str, Any], document: dict[str, Any], code: int | None = None) -> Sweep:
+    """The summary as a sweep leaves it when it stops: written, said, and drawn."""
+    reports = session_dir / REPORTS
+    _write(reports, document)
+    pairs, total = document["summary"]["successful_pairs"], len(document["concs"])
+    _say(f"{document['status']}: {pairs} of {total} concurrencies have both arms; {reports / SUMMARY}")
+    curve = _curve(reports, document, str(held["campaign"].get("model") or ""))
+    if code is None:
+        code = DONE if document["status"] in SETTLED else NOT_SETTLED
+    return Sweep(exit_code=code, status=document["status"], report=reports / SUMMARY, document=document, curve=curve)
+
+
+def _cut(
+    session_dir: Path, held: Mapping[str, Any], document: dict[str, Any], reason: str, code: int,
+    environ: Mapping[str, str],
+) -> Sweep:  # fmt: skip
+    """A sweep that stops before its last point: nothing stays held, and what was measured stays in the summary."""
+    _release(session_dir, environ)
+    document["status"], document["cancel_reason"] = CANCELLED, reason
+    return _closed(session_dir, held, document, code)
+
+
+def _measured(
+    session_dir: Path,
+    held: Mapping[str, Any],
+    arm: str,
+    conc: int,
+    *,
+    environ: Mapping[str, str],
+    read: Callable[..., readings.Reading],
+    one_server: bool,
+    until: float | None,
+    cancelled: Callable[[], str],
+) -> Sweep:
+    reports = session_dir / REPORTS
+    document = _begun_summary(session_dir)
+    if document["status"] == SKIPPED:
+        return Sweep(exit_code=DONE, status=SKIPPED, report=reports / SUMMARY, document=document)
+    concs = document["concs"]
+    if arm not in ARMS or conc not in concs:
+        raise Refused(f"{arm} at C{conc} is no point of the sweep of {session_dir}: its arms are read at {concs}")
+    if jobs.state(session_dir / session.ENGINE_DIR) == jobs.RUNNING:
+        raise Refused("this session's campaign still runs: what it kept is read once it has ended or handed over")
+    if any(p["conc"] == conc for p in document[arm]["points"]):  # an earlier sweep's, or read before a cut
+        return Sweep(exit_code=DONE, status=document["status"], report=reports / SUMMARY, document=document)
+    campaign = held["campaign"]
+    of_agentx = campaign.get("workload") == agentx.AGENTX
+    metric = _metric(held)
+    # What a point lasts at the least, before one has been measured: a replay runs for the campaign's window.
+    least = float(campaign.get("duration_sec") or agentx.DEFAULT_DURATION_SEC) if of_agentx else 0.0
+    left = sum(1 for a in ARMS for c in concs if all(p["conc"] != c for p in document[a]["points"]))
+    # A point is taken to last as long as the longest so far, which the summary's estimate holds for each point left.
+    each = max(float(document.get("estimated_sec") or 0.0) / left, least)
+    why = cancelled()
+    if why:
+        return _cut(session_dir, held, document, why, NOT_SETTLED, environ)
+    if until is not None and time.time() + each > until:
+        return _cut(session_dir, held, document, "the job's hand-off time", HANDED_OVER, environ)
+    launch = readings.START if arm == BASELINE else readings.KEPT
+    moved = document["point_launches"]
+    started = time.time()
+    if one_server:
+        got = readings.held_reading(
+            session_dir, _arm_folder(session_dir, arm), launch=launch, conc=conc, environ=environ, point_launch=moved
+        )
+    else:
+        got = read(session_dir, launch=launch, conc=conc, environ=environ, point_launch=moved)
+    took = time.time() - started
+    points = [*document[arm]["points"], _row(arm, conc, got)]
+    document[arm]["points"] = sorted(points, key=lambda p: concs.index(p["conc"]))
+    document["status"], document["cancel_reason"] = IN_PROGRESS, ""
+    document["comparison"] = _comparison(document, metric)
+    document["summary"] = _summary(document["comparison"], metric)
+    document["elapsed_sec"] = round(float(document.get("elapsed_sec") or 0.0) + took, 1)
+    document["estimated_sec"] = round(max(each, took) * (left - 1))
+    _write(reports, document)
+    total = len(ARMS) * len(concs)
+    _say(f"{arm} at C{conc}: {'measured' if got.measured else 'not measured'} ({total - left + 1} of {total})")
+    why = cancelled()
+    if why:
+        return _cut(session_dir, held, document, why, NOT_SETTLED, environ)
+    return Sweep(exit_code=DONE, status=IN_PROGRESS, report=reports / SUMMARY, document=document)
+
+
+def _stopped(session_dir: Path, arm: str, environ: Mapping[str, str]) -> Sweep:
+    if arm not in ARMS:
+        raise Refused(f"a sweep's arms are {' and '.join(ARMS)}, not {arm!r}")
+    readings.release(_arm_folder(session_dir, arm), environ)
+    document = _json(session_dir / REPORTS / SUMMARY)
+    return Sweep(
+        exit_code=DONE, status=str(document.get("status") or ""), report=session_dir / REPORTS / SUMMARY,
+        document=document,
+    )  # fmt: skip
+
+
+def _ended(session_dir: Path, held: Mapping[str, Any], environ: Mapping[str, str]) -> Sweep:
+    document = _begun_summary(session_dir)
+    if document["status"] == SKIPPED:
+        return Sweep(exit_code=DONE, status=SKIPPED, report=session_dir / REPORTS / SUMMARY, document=document)
+    _release(session_dir, environ)
+    pairs, total = document["summary"]["successful_pairs"], len(document["concs"])
+    document["status"] = SUCCEEDED if pairs == total else PARTIAL if pairs else FAILED
+    document["cancel_reason"] = ""
+    return _closed(session_dir, held, document)
+
+
+def _swept(
+    session_dir: Path,
+    held: Mapping[str, Any],
+    given: Sequence[int],
+    until: float | None,
+    environ: Mapping[str, str],
+    read: Callable[..., readings.Reading],
+    one_server: bool = False,
+) -> Sweep:
+    """Every step of a sweep in this process, in their order."""
+    got = _begun(session_dir, held, given, environ)
+    if got.status == SKIPPED:
+        return got
+    cancel: list[str] = []
+
+    def on_signal(number, _frame):
         cancel.append(signal.Signals(number).name)
 
     before = {}
     try:
-        before = {number: signal.signal(number, stop) for number in (signal.SIGINT, signal.SIGTERM)}
+        before = {number: signal.signal(number, on_signal) for number in (signal.SIGINT, signal.SIGTERM)}
     except ValueError:  # not the main thread: the caller owns the signals
         pass
-    handed_over = False
     try:
-        _say(
-            f"{len(pending)} point(s) to measure at {concs} (from {source}), {sum(len(v) for v in carried.values())} carried"
-        )
-        document["comparison"] = _comparison(document, metric)
-        document["summary"] = _summary(document["comparison"], metric)
-        _write(reports, document)
-        index = 0
-        for arm, group in groups:
-            launch = readings.START if arm == BASELINE else readings.KEPT
-            server = None
-            if one_server:
-                server = readings.series(session_dir, launch=launch, concs=group, environ=environ, point_launch=moved)
-            try:
-                for conc in group:
-                    if cancel:
-                        break
-                    if until is not None and time.time() + max(longest, least) > until:
-                        handed_over = True
-                        break
-                    started = time.time()
-                    if server is None:
-                        got = read(session_dir, launch=launch, conc=conc, environ=environ, point_launch=moved)
-                    else:  # a series that was refused gives one reading that says why, and then no more
-                        got = next(server, readings.Reading(exit_code=readings.REFUSED, refused=("its series ended",)))
-                    longest = max(longest, time.time() - started)
-                    index += 1
-                    points = [p for p in document[arm]["points"] if p["conc"] != conc] + [_row(arm, conc, got)]
-                    document[arm]["points"] = sorted(points, key=lambda p: concs.index(p["conc"]))
-                    document["comparison"] = _comparison(document, metric)
-                    document["summary"] = _summary(document["comparison"], metric)
-                    document["elapsed_sec"] = round(time.time() - began, 1)
-                    document["estimated_sec"] = round(max(longest, least) * (len(pending) - index))
-                    _write(reports, document)
-                    _say(
-                        f"{arm} at C{conc}: {'measured' if got.measured else 'not measured'} ({index} of {len(pending)})"
-                    )
-            finally:
-                if server is not None:
-                    server.close()  # the arm's server is stopped here, also when the sweep is
-            if cancel or handed_over:
-                break
+        for step in _order(got.document["concs"], one_server):
+            if step[0] == "stop":
+                _stopped(session_dir, step[1], environ)
+                continue
+            got = _measured(
+                session_dir, held, step[1], step[2], environ=environ, read=read, one_server=one_server,
+                until=until, cancelled=lambda: cancel[0] if cancel else "",
+            )  # fmt: skip
+            if got.exit_code != DONE:  # cut: cancelled, or handed over
+                return got
+        return _ended(session_dir, held, environ)
     finally:
+        _release(session_dir, environ)  # no server outlives the call, whatever ended it
         for number, handler in before.items():
             signal.signal(number, handler)
-    pairs, total = document["summary"]["successful_pairs"], len(concs)
-    if cancel or handed_over:
-        document["status"] = CANCELLED
-        document["cancel_reason"] = cancel[0] if cancel else "the job's hand-off time"
-    else:
-        document["status"] = SUCCEEDED if pairs == total else PARTIAL if pairs else FAILED
-    document["elapsed_sec"] = round(time.time() - began, 1)
-    _write(reports, document)
-    _say(f"{document['status']}: {pairs} of {total} concurrencies have both arms; {reports / SUMMARY}")
-    curve = _curve(reports, document, str(campaign.get("model") or ""))
-    code = HANDED_OVER if handed_over and not cancel else DONE if document["status"] in SETTLED else NOT_SETTLED
-    return Sweep(exit_code=code, status=document["status"], report=reports / SUMMARY, document=document, curve=curve)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -613,8 +818,13 @@ __all__ = [
     "SCHEMA",
     "SETTLED",
     "Sweep",
+    "arm_stop",
+    "begin",
+    "end",
     "ladder",
     "main",
+    "point",
+    "steps",
     "sweep",
 ]
 

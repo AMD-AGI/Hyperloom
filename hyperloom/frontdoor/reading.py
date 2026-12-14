@@ -728,20 +728,24 @@ def _hold(folder: Path, state: Mapping[str, Any]) -> None:
 
 def release(folder: Path | str, environ: Mapping[str, str] | None = None) -> int:
     """Stop the server ``folder`` holds, and put its tree back as it was before the first reading there. Nothing to
-    do for a folder that is not there. Returns the stop's exit code: 0 when nothing of the server is left.
+    do for a folder that records no hold. Returns the stop's exit code: 0 when nothing of the server is left.
 
     The tree is put back only from where the folder's readings left it: a tree that has moved since is left as it is.
+    While a process of the server outlives the stop, the folder keeps its record, and a later release stops it again.
     """
     environ = os.environ if environ is None else environ
     folder = Path(folder)
-    if not folder.is_dir():
-        return 0
     state = _held(folder)
+    if not state:
+        return 0
     code = stop_held(folder, environ)
     served = Path(str(state.get("served") or ""))
     if state.get("back") and _head(served) == state.get("commit"):
         _git(served, "checkout", "--quiet", str(state["back"]))
-    (folder / HELD_FILE).unlink(missing_ok=True)
+    if code:
+        _hold(folder, {**state, "back": "", "runs": None})
+    else:
+        (folder / HELD_FILE).unlink(missing_ok=True)
     return code
 
 
