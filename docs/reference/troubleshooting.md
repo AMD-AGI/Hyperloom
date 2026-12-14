@@ -73,6 +73,7 @@ A refusal is one line and exit code 2, and nothing has been made: no session, no
 | `is not writable by this account, and a campaign changes the framework's files there` | `hyperloom/frontdoor/tree.py` | A campaign changes the framework's files and commits what it keeps. Run as the account that owns the framework's tree, or give a tree you own with `--framework-path`. |
 | `the cards a run sees are the ones its process sees` | `hyperloom/frontdoor/launch.py` | `--extra-env` sets a mask of the GPUs. Set it in the shell that starts the command. |
 | `differs from the launch's tensor-parallel size` | `hyperloom/frontdoor/launch.py` | `--tp` and the base launch disagree. Give the launch's size. |
+| `--no-source-changes needs an engine that holds a campaign to its settings` | `hyperloom/frontdoor/optimize.py` | The engine this Hyperloom runs on cannot hold a campaign to server arguments and environment variables alone: it would only ask its agent to. Use a Hyperloom whose engine has the rule, or leave the flag out. |
 | `holds no session of Hyperloom 2.0` | `hyperloom/frontdoor/jobs.py` | `--resume-from` names a directory that is not a session of 2.0. |
 | `the session's served tree` | `hyperloom/frontdoor/jobs.py` | A session is resumed where the framework is installed on the same path: another container of the same image. |
 
