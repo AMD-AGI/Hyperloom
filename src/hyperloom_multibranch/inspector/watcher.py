@@ -219,13 +219,13 @@ class Watcher:
         with self.lock:
             changed |= (board, skipped) != (self.board, self.skipped_rows)
             self.board, self.skipped_rows = board, skipped
-            # A change seen inside the window keeps the index stale until the first poll after it: the last files a
-            # session writes come with no later change to rebuild on.
+            # The index stays stale until a rebuild on a poll that saw no change: the last files a session writes (the
+            # report's Markdown right after its JSON) come with no later change to rebuild on.
             self._index_stale |= changed
             now = time.monotonic()
             if self._index_stale and now - self._last_index > _INDEX_EVERY_SEC:
                 self.artifact_index = artifacts_mod.index(self.session_dir)
-                self._last_index, self._index_stale = now, False
+                self._last_index, self._index_stale = now, changed
             if changed:
                 self.version += 1
 

@@ -222,6 +222,24 @@ def test_a_file_written_inside_the_index_window_is_listed_by_the_first_poll_afte
     assert "late.json" in [a["path"] for a in watcher.artifacts_at()]
 
 
+def test_a_file_written_just_after_a_rebuild_on_a_change_is_listed_by_the_next_rebuild(
+    ran_session, tmp_path, monkeypatch
+):
+    session = copy_of(ran_session, tmp_path)
+    watcher = _live(session)
+    monkeypatch.setattr(watcher_mod, "_INDEX_EVERY_SEC", 0.0)
+    decisions = SessionLayout(session).decisions
+    last = decisions.read_text(encoding="utf-8").splitlines()[-1]
+    with decisions.open("a", encoding="utf-8") as handle:
+        handle.write(last + "\n")
+    watcher.poll()
+    (session / "late.md").write_text("# report\n", encoding="utf-8")
+
+    watcher.poll()
+
+    assert "late.md" in [a["path"] for a in watcher.artifacts_at()]
+
+
 def test_a_poll_that_fails_is_logged_once_and_shown_until_one_succeeds(ran_session, caplog, monkeypatch):
     watcher = _live(ran_session)
 
