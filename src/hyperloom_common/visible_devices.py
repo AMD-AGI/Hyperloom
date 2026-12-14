@@ -27,7 +27,6 @@ __all__ = [
     "detect_gpu_count",
     "effective_devices",
     "effective_mask_tokens",
-    "is_rocr_level",
     "mask_tokens",
     "parse_device_list",
     "pin_cards",
@@ -44,19 +43,6 @@ VISIBLE_DEVICE_VARS: tuple[str, ...] = ROCR_LEVEL_VARS + HIP_LEVEL_VARS
 
 #: Every name that has selected hardware, the legacy ones included, for env scrubbing and hiding.
 GPU_MASK_ENV_NAMES: tuple[str, ...] = VISIBLE_DEVICE_VARS + ("HSA_VISIBLE_DEVICES", "GPU_DEVICE_ORDINAL")
-
-
-def is_rocr_level(var: str) -> bool:
-    """Does ``var`` slice and renumber the device set (rather than index it)?
-
-    Args:
-        var: A visible-devices env var name.
-
-    Returns:
-        ``True`` for the ROCr-level mask, whose member ids are logical
-        positions from the child's point of view.
-    """
-    return str(var or "") in ROCR_LEVEL_VARS
 
 
 def mask_tokens(raw: Any) -> list[str]:

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Where install.sh put the open-source dependency checkouts (GEAK, the InferenceSuite tools)."""
+"""Where install.sh put the open-source dependency checkouts (the InferenceSuite tools)."""
 
 from __future__ import annotations
 
@@ -52,18 +52,3 @@ def resolve_dep_dir(name: str, env_var: str | None = None) -> Path:
     if pinned:
         return max(pinned, key=_dir_mtime)
     return root / name
-
-
-def resolve_e2e_runner() -> str:
-    """GEAK's ``run_e2e.py``: ``$GEAK_E2E_RUNNER``, else ``interface/run_e2e.py`` in the GEAK checkout."""
-    runner = os.environ.get("GEAK_E2E_RUNNER", "").strip()
-    if runner and Path(runner).is_file():
-        return runner
-    candidate = resolve_dep_dir("GEAK", "GEAK_ROOT") / "interface" / "run_e2e.py"
-    if candidate.is_file():
-        return str(candidate)
-    raise FileNotFoundError(
-        "e2e runner not found. Set GEAK_E2E_RUNNER to "
-        "<GEAK checkout>/interface/run_e2e.py (the installer exports it), "
-        "or set GEAK_ROOT/HYPERLOOM_CACHE_DIR."
-    )

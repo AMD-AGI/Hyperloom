@@ -11,7 +11,6 @@ import pytest
 
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 from hyperloom.rounds.workload.benchmark_runtime import apply_runtime_benchmark_overrides
-from hyperloom.rounds.gpu.gpu_pin import resolve_gpu_pin
 from hyperloom.launch.tests._session_base import freeze_base, session_base
 from inference_suite.contracts import Topology
 
@@ -53,14 +52,6 @@ def test_point_mask_outside_the_host_mask_is_refused(tmp_path, monkeypatch):
 def test_widening_a_narrow_point_mask_stays_on_host_cards(tmp_path, monkeypatch):
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "4,5,6,7")
     assert _materialized_mask(tmp_path, TP=2, ROCR_VISIBLE_DEVICES="7") == "4,5"
-
-
-def test_autofill_without_any_mask_is_not_a_geak_pin(tmp_path):
-    """The recipe's ``0..tp-1`` autofill must read as "unpinned" to the GEAK handoff."""
-    src = write_config(tmp_path / "point.yaml", envs={"TP": 2})
-    envs = materialize(src, tmp_path / "out")["envs"]
-    assert envs["ROCR_VISIBLE_DEVICES"] == "0,1"
-    assert resolve_gpu_pin(recipe_envs=envs, environ={}) == {}
 
 
 def _freeze_tp2_base(session, monkeypatch, *args: str) -> None:
@@ -117,31 +108,6 @@ def test_a_point_mask_stays_the_points_own_through_rematerialization(tmp_path, m
     again = write_config(tmp_path / "again.yaml", envs=first["envs"])
     with pytest.raises(ValueError, match="outside"):
         materialize(again, tmp_path / "o2")
-
-
-def test_geak_pin_is_the_session_mask_geak_inherits(tmp_path, monkeypatch):
-    """GEAK's servers run under the process's ROCR mask, so that mask, not the point's subset, is the pin."""
-    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", _HOST_MASK)
-    envs = materialize(
-        write_config(tmp_path / "point.yaml", envs={"TP": 1, "ROCR_VISIBLE_DEVICES": "7"}), tmp_path / "o"
-    )["envs"]
-    pin = resolve_gpu_pin(recipe_envs=envs, environ={"ROCR_VISIBLE_DEVICES": _HOST_MASK})
-    assert (pin["value"], pin["source"]) == (_HOST_MASK, "process_env")
-
-
-def test_geak_pin_is_the_points_own_mask_without_a_session_mask(tmp_path):
-    envs = materialize(
-        write_config(tmp_path / "point.yaml", envs={"TP": 1, "ROCR_VISIBLE_DEVICES": "7"}), tmp_path / "o"
-    )["envs"]
-    pin = resolve_gpu_pin(recipe_envs=envs, environ={})
-    assert (pin["value"], pin["count"], pin["source"]) == ("7", 1, "baseline_recipe")
-
-
-def test_geak_pin_ignores_a_session_fill(tmp_path, monkeypatch):
-    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "4,5,6,7")
-    envs = materialize(write_config(tmp_path / "point.yaml", envs={"TP": 2}), tmp_path / "o")["envs"]
-    pin = resolve_gpu_pin(recipe_envs=envs, environ={"ROCR_VISIBLE_DEVICES": "4,5"})
-    assert (pin["value"], pin["source"]) == ("4,5", "process_env")
 
 
 def test_no_hip_mask_is_written_into_the_config(tmp_path, monkeypatch):

@@ -37,17 +37,3 @@ def measured_corpus_shape(workspace: Path | None) -> dict[str, Any]:
             return {}
         shape[key] = {p: int(metric[p]) for p in _SHAPE_PERCENTILES if isinstance(metric.get(p), (int, float))}
     return {**shape, "source": "measured"} if all(shape.values()) else {}
-
-
-def replayed_trace(workspace: Path | None) -> dict[str, Any]:
-    """The corpus the round replayed and its entry count, under the ``workload_spec`` keys GEAK reads, with the mean
-    request shape when aiperf measured one; ``{}`` when aiperf's export names no corpus."""
-    dataset = (_aiperf_summary(workspace).get("metadata") or {}).get("dataset") or {}
-    corpus, entries = dataset.get("loader"), dataset.get("num_dataset_entries")
-    if not isinstance(corpus, str) or not corpus or isinstance(entries, bool) or not isinstance(entries, int):
-        return {}
-    trace = {"corpus": corpus, "canonical_corpus": corpus, "num_entries": entries, "canonical_num_entries": entries}
-    shape = measured_corpus_shape(workspace)
-    if "avg" in shape.get("isl", {}) and "avg" in shape.get("osl", {}):
-        trace.update(observed_isl=shape["isl"]["avg"], observed_osl=shape["osl"]["avg"])
-    return trace

@@ -695,8 +695,7 @@ def _mlperf_workload(point: _Point) -> MlperfWorkload:
 def _mlperf_server_point(point: _Point) -> _Point:
     """The point as its server reads it: no client knob, no served name of its own, an agentic turn's keep-alive.
 
-    The round's config names the served model, and the AgentX switch's ``--served-model-name`` stays in the point for
-    GEAK's handoff, which launches the builtin server script.
+    The round's config names the served model, so the AgentX switch's ``--served-model-name`` is taken out here.
     """
     envs = {
         name: value
