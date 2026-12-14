@@ -675,8 +675,8 @@ assertions.
   performance level when the level is to change (a restore could not bring its clock limits back), cannot be read,
   or has its settings held by another running command. Where a set fails, what was set before it is put back.
 - **Nothing to set:** the option sets a power cap that is a whole number of watts, which is all `amd-smi set`
-  takes, and a performance level. `run` given it with neither `--gpu-power-cap-w` nor `--gpu-perf-level`, or with
-  a fractional cap, is a usage error (exit 2); a command over a session that declared so is refused (exit 1).
+  takes, and a performance level. A command given it with neither `--gpu-power-cap-w` nor `--gpu-perf-level`, or with
+  a fractional cap, is refused (exit 1).
 - **Not taken:** with `--measurement hosted`, whose tests run on cards the command does not hold (a usage error,
   exit 2), and by `hyperloom enablement`.
 - **A setting a card is already at** is neither set nor put back.

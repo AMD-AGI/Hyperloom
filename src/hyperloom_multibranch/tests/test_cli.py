@@ -5227,10 +5227,9 @@ def setting_cards(monkeypatch: pytest.MonkeyPatch, agent_cli: list[RunSettings])
     guard = gpu_power_apply._RestoreGuard()
     handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGHUP)}
 
-    def apply_for_session(declared: DeclaredPowerSettings, *, owner: str) -> dict[str, object]:
+    def apply_for_session(declared: DeclaredPowerSettings, *, owner: str) -> None:
         done.append(("applied", declared, len(agent_cli)))
         guard.arm(lambda: done.append(("restored", len(agent_cli))) or [])
-        return {}
 
     monkeypatch.setattr(gpu_power_apply, "_GUARD", guard)
     monkeypatch.setattr(gpu_power_apply, "apply_for_session", apply_for_session)
@@ -5307,31 +5306,6 @@ def test_a_run_without_the_permission_sets_nothing_and_warns_of_cards_a_killed_c
 
     assert setting_cards == [] and agent_cli == [_settings(*DECLARED_ARGS)]
     assert caplog.messages == ["GPU 4 at cap 900 W from pid 7"]
-
-
-@pytest.mark.parametrize(
-    ("declared", "said"),
-    [
-        ([], "needs --gpu-power-cap-w or --gpu-perf-level, the two settings it sets"),
-        (["--gpu-sclk-max-mhz", "2400", "--compute-partition-mode", "SPX"], "needs --gpu-power-cap-w or"),
-        (["--gpu-power-cap-w", "1000.5"], "sets a whole number of watts, and --gpu-power-cap-w is 1000.5"),
-    ],
-    ids=["nothing declared", "only what is never set", "a fractional cap"],
-)
-@pytest.mark.usefixtures("ready_environment")
-def test_the_permission_to_set_what_a_run_does_not_declare_is_a_usage_error(
-    declared: list[str],
-    said: str,
-    setting_cards: CardsSet,
-    agent_cli: list[RunSettings],
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    with pytest.raises(SystemExit) as exc:
-        cli.main(["run", *WORKLOAD_ARGS, *declared, "--apply-gpu-power-settings"])
-
-    assert exc.value.code == cli.EXIT_USAGE
-    assert f"--apply-gpu-power-settings {said}" in capsys.readouterr().err
-    assert setting_cards == [] and agent_cli == []
 
 
 @pytest.mark.usefixtures("ready_environment")

@@ -123,9 +123,8 @@ on this machine's cards set the power cap and the performance level its session 
 visible-device mask, before it holds them to the declaration
 (:func:`~hyperloom_multibranch.cli_power_options.establish_declared_power`), and puts back what they were at as it
 leaves, on a refusal or a stop signal too. Cards it may not set fail the command, exit 1, with nothing set, as does a
-session that declares neither when a command over it is given the option; ``run`` given it with
-``--measurement hosted``, or declaring neither, is a usage error. No session keeps it: each command over a session
-takes it again.
+session that declares neither setting, or a fractional cap, when a command over it is given the option; ``run`` given
+it with ``--measurement hosted`` is a usage error. No session keeps it: each command over a session takes it again.
 
 ``final-only SESSION_DIR`` is the emergency recovery of a session that ended before FINAL ran, and takes nothing but
 that directory, ``-v``, ``--launch-info-file``, ``--degraded-kb`` and ``--apply-gpu-power-settings``: it runs FINAL

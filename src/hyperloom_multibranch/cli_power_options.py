@@ -138,21 +138,17 @@ def add_apply_option(parser: argparse.ArgumentParser) -> None:
 
 def apply_errors(args: argparse.Namespace, *, hosted: bool) -> list[str]:
     """What is wrong with ``--apply-gpu-power-settings`` as ``run`` is given it: the session's tests run in hosted
-    sandboxes (``hosted``), on cards this process does not hold; it declares neither a power cap nor a performance
-    level for the option to set; or its power cap is no whole number of watts, which is all ``amd-smi set`` takes. A
-    command over an existing session is told the last two when it comes to set the cards
-    (:func:`establish_declared_power`)."""
+    sandboxes (``hosted``), on cards this process does not hold. Whether the session declares a cap or level, and
+    whether a cap is a whole number of watts, is refused when the command comes to set the cards
+    (:func:`~hyperloom_multibranch.gpu_power_apply.apply_declared_gpu_power_settings`)."""
 
     if not args.apply_gpu_power_settings:
         return []
-    option, cap, errors = "--apply-gpu-power-settings", args.gpu_power_cap_w, []
     if hosted:
-        errors.append(f"{option} is not taken with --measurement hosted, whose tests run on cards it does not hold")
-    if cap is None and not args.gpu_perf_level:
-        errors.append(f"{option} needs --gpu-power-cap-w or --gpu-perf-level, the two settings it sets")
-    if cap is not None and not float(cap).is_integer():
-        errors.append(f"{option} sets a whole number of watts, and --gpu-power-cap-w is {cap:g}")
-    return errors
+        return [
+            "--apply-gpu-power-settings is not taken with --measurement hosted, whose tests run on cards it does not hold"
+        ]
+    return []
 
 
 def establish_declared_power(args: argparse.Namespace, declared: DeclaredPowerSettings) -> None:

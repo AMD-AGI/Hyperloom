@@ -22,6 +22,7 @@ import logging
 import os
 import signal
 from contextlib import contextmanager
+from dataclasses import dataclass
 from types import FrameType
 from typing import Any, Callable, Iterator, Mapping
 
@@ -50,6 +51,7 @@ from hyperloom.common.gpu_power_settings import (
 )
 
 __all__ = [
+    "AppliedPowerSettings",
     "apply_for_session",
     "orphaned_power_settings_warning",
     "restore_applied_settings",
@@ -266,12 +268,22 @@ def _recover_orphans(lease: PowerSettingsLease) -> list[int]:
     return sorted(live)
 
 
-def apply_declared_gpu_power_settings(declared: DeclaredPowerSettings, *, owner: str) -> dict[str, Any]:
-    """Set the declared cap / perf level on the session's masked cards, recording the originals first; the record.
+@dataclass(frozen=True)
+class AppliedPowerSettings:
+    """What :func:`apply_for_session` logs: the masked cards, their recorded originals, and orphans put back first."""
+
+    gpus: tuple[int, ...]
+    originals: Mapping[int, Mapping[str, Any]]
+    recovered: tuple[int, ...] = ()
+
+
+def apply_declared_gpu_power_settings(declared: DeclaredPowerSettings, *, owner: str) -> AppliedPowerSettings:
+    """Set the declared cap / perf level on the session's masked cards, recording the originals first.
 
     The restore is handed to the session's guard before the first set.
 
-    The read-back check is still the caller's :func:`resolve_gpu_power_settings`, so an applied value is verified the
+    The read-back check is still the caller's
+    :func:`~hyperloom_multibranch.scheduling.peers.require_declared_settings`, so an applied value is verified the
     same way an operator-set one is.
 
     Raises:
@@ -337,14 +349,7 @@ def apply_declared_gpu_power_settings(declared: DeclaredPowerSettings, *, owner:
         _GUARD.disarm()
         suffix = f" (restoring the originals also failed: {'; '.join(leftover)})" if leftover else ""
         raise GpuPowerSettingsError(f"{exc}{suffix}") from exc
-    record: dict[str, Any] = {
-        "by": "hyperloom",
-        "gpus": sorted(gpus),
-        "originals": {str(gpu): row for gpu, row in originals.items()},
-    }
-    if recovered:
-        record["recovered_from_orphan"] = recovered
-    return record
+    return AppliedPowerSettings(gpus=tuple(sorted(gpus)), originals=originals, recovered=tuple(recovered))
 
 
 def _describe(values: Mapping[str, Any]) -> str:
@@ -402,13 +407,7 @@ def orphaned_power_settings_warning() -> str:
 @contextmanager
 def _stop_signals_held() -> Iterator[None]:
     """Ignore the stop signals while a restore runs, so one cannot cut it short; give them back after."""
-    held = {}
-    for sig in (*_RESTORE_SIGNALS, signal.SIGINT):
-        try:
-            held[sig] = signal.signal(sig, signal.SIG_IGN)
-        except ValueError:
-            # Off the main thread signal handlers cannot change, and signals are delivered to the main thread anyway.
-            pass
+    held = {sig: signal.signal(sig, signal.SIG_IGN) for sig in (*_RESTORE_SIGNALS, signal.SIGINT)}
     try:
         yield
     finally:
@@ -450,12 +449,10 @@ class _RestoreGuard:
         held = {sig: signal.signal(sig, signal.SIG_IGN) for sig in (*_RESTORE_SIGNALS, signal.SIGINT)}
         try:
             restore, self._restore = self._restore, None
-            problems = restore() if restore is not None else None
+            problems = restore()
         finally:
             for sig, handler in held.items():
                 signal.signal(sig, self._previous.pop(sig, handler))
-        if problems is None:
-            return []
         if problems:
             log.warning(
                 "could not restore the GPU power settings this session applied: %s. The record is kept, so the next "
@@ -484,8 +481,8 @@ def warn_about_orphaned_cards() -> None:
         log.warning("%s", warning)
 
 
-def apply_for_session(declared: DeclaredPowerSettings, *, owner: str) -> dict[str, Any]:
-    """Apply the declared settings, their restore held by the session's guard; the ``applied`` record to archive.
+def apply_for_session(declared: DeclaredPowerSettings, *, owner: str) -> None:
+    """Apply the declared settings, their restore held by the session's guard, and log what was set.
 
     Raises:
         AmdSmiError: the settings could not be applied. Nothing was left changed, unless the message says that
@@ -498,15 +495,22 @@ def apply_for_session(declared: DeclaredPowerSettings, *, owner: str) -> dict[st
             "--apply-gpu-power-settings needs root, as amd-smi set does: relaunch as root, or drop the flag and set "
             "the cards with amd-smi set before launch"
         )
-    record = apply_declared_gpu_power_settings(declared, owner=owner)
-    gpus = ", ".join(map(str, record["gpus"]))
+    applied = apply_declared_gpu_power_settings(declared, owner=owner)
+    gpus = ", ".join(map(str, applied.gpus))
     # Said before the session runs: a process killed outright restores nothing, and its launch log is then the one
     # place the way back is written down.
-    by_hand = restore_command_lines({int(gpu): row for gpu, row in record["originals"].items()})
+    by_hand = restore_command_lines(dict(applied.originals))
+    recovered = f"; first put back GPU(s) {', '.join(map(str, applied.recovered))} a dead command left"
     if by_hand:
         log.info(
-            "GPU power settings applied to GPU(s) %s; restored at exit, or by hand with: %s", gpus, "; ".join(by_hand)
+            "GPU power settings applied to GPU(s) %s%s; restored at exit, or by hand with: %s",
+            gpus,
+            recovered if applied.recovered else "",
+            "; ".join(by_hand),
         )
     else:
-        log.info("GPU(s) %s were already at the declared power settings; nothing was set", gpus)
-    return record
+        log.info(
+            "GPU(s) %s were already at the declared power settings; nothing was set%s",
+            gpus,
+            recovered if applied.recovered else "",
+        )

@@ -29,8 +29,9 @@ it.
   cards to the declaration, and puts back what they were at when it ends, on SIGINT, SIGTERM or SIGHUP too. It
   needs root and cards it may write: a container that is not privileged has them read-only. Nothing is set, and the
   command exits 1, without such a mask or on a card that is partitioned, holds a resident model, cannot be read or
-  is held by another running command; `run` given the option with `--measurement hosted`, or declaring neither
-  setting, is a usage error (exit 2). The clock limit, the partition mode and Node Power Management are never set.
+  is held by another running command, or when it declares neither setting or a fractional cap; `run` given the option
+  with `--measurement hosted` is a usage error (exit 2). The clock limit, the partition mode and Node Power Management
+  are never set.
   The option is the command's, not the session's: each command over a session takes it again. A command killed
   outright leaves the cards as it set them, with a record under `/var/tmp/hyperloom/gpu_power_settings/` that the
   next command given the option puts them back from, and its log names the `amd-smi set` commands that do so by

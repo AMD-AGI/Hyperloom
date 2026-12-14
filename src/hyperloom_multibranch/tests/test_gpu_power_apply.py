@@ -23,12 +23,12 @@ from hyperloom.common.gpu_power_control import (
     PowerSettingsLease,
     apply_gpu_power_settings,
     orphaned_power_records,
-    restore_command_lines,
     restore_gpu_power_settings,
 )
 from hyperloom.common.gpu_power_settings import DeclaredPowerSettings, GpuPowerSettingsError
 from hyperloom_multibranch import gpu_power_apply
 from hyperloom_multibranch.gpu_power_apply import (
+    AppliedPowerSettings,
     _RestoreGuard,
     apply_declared_gpu_power_settings,
     apply_for_session,
@@ -109,8 +109,8 @@ def _warning(monkeypatch, ledger, cards, mask=_MASK) -> str:
 class TestApplyDeclared:
     def test_sets_only_the_masked_cards_and_restores_them(self, tmp_path, monkeypatch, guard):
         record, smi = _apply(monkeypatch, tmp_path)
-        assert record["gpus"] == [4, 5, 6, 7]
-        assert record["originals"]["4"] == {"power_cap_w": 1400.0}, "only what is changed is recorded"
+        assert record.gpus == (4, 5, 6, 7)
+        assert record.originals[4] == {"power_cap_w": 1400.0}, "only what is changed is recorded"
         assert smi.calls == [["amd-smi", "set", "-g", "4", "5", "6", "7", "-o", "ppt0", "1000"]]
         assert orphaned_power_records(tmp_path) == {}, "held while the session lives"
         assert guard.run() == []
@@ -197,9 +197,9 @@ class TestApplyDeclared:
         dead.record({4: {"power_cap_w": 1400, "perf_level": "auto"}}, applied={"power_cap_w": 900}, owner="dead")
         dead.release()
         record, smi = _apply(monkeypatch, tmp_path, observed=[_cards(cap=900.0), _cards(cap=900.0), _cards()])
-        assert record["recovered_from_orphan"] == [4]
+        assert record.recovered == (4,)
         assert smi.calls[0] == ["amd-smi", "set", "-g", "4", "-o", "ppt0", "1400"]
-        assert record["originals"]["4"]["power_cap_w"] == 1400.0
+        assert record.originals[4]["power_cap_w"] == 1400.0
         guard.run()
 
     def test_a_stop_signal_cannot_cut_an_orphans_restore_short(self, tmp_path, monkeypatch):
@@ -215,7 +215,7 @@ class TestApplyDeclared:
         smi = _install(monkeypatch, tmp_path, observed=[_cards(cap=900.0), _cards(cap=900.0), _cards()])
         monkeypatch.setattr(gpu_power_apply, "restore_gpu_power_settings", _signal_then_restore)
         record = apply_declared_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0), owner="s")
-        assert record["recovered_from_orphan"] == [4]
+        assert record.recovered == (4,)
         assert smi.calls[0] == ["amd-smi", "set", "-g", "4", "-o", "ppt0", "1400"]
 
     def test_a_card_held_by_a_live_session_is_refused(self, tmp_path, monkeypatch):
@@ -243,12 +243,12 @@ class TestApplyDeclared:
     def test_a_declared_clock_limit_is_never_set(self, tmp_path, monkeypatch, guard):
         record, smi = _apply(monkeypatch, tmp_path, sclk_max_mhz=1500)
         assert all("-L" not in call for call in smi.calls)
-        assert record["originals"]["4"] == {"power_cap_w": 1400.0}
+        assert record.originals[4] == {"power_cap_w": 1400.0}
         guard.run()
 
     def test_both_declared_are_both_restored(self, tmp_path, monkeypatch, guard):
         record, smi = _apply(monkeypatch, tmp_path, perf_level="determinism")
-        assert record["originals"]["4"] == {"power_cap_w": 1400.0, "perf_level": "auto"}, "auto resets the limit"
+        assert record.originals[4] == {"power_cap_w": 1400.0, "perf_level": "auto"}, "auto resets the limit"
         assert ["amd-smi", "set", "-g", "4", "5", "6", "7", "-l", "DETERMINISM"] in smi.calls
         guard.run()
         assert smi.calls[-1] == ["amd-smi", "set", "-g", "4", "5", "6", "7", "-l", "AUTO"]
@@ -303,9 +303,9 @@ class TestApplyDeclared:
         operator_set = _cards()
         operator_set[4] = {**operator_set[4], "power_cap_w": 1200.0}
         record, smi = _apply(monkeypatch, tmp_path, observed=[operator_set, operator_set])
-        assert "recovered_from_orphan" not in record
+        assert record.recovered == ()
         assert ["amd-smi", "set", "-g", "4", "-o", "ppt0", "1400"] not in smi.calls
-        assert record["originals"]["4"] == {"power_cap_w": 1200.0}, "the operator's value is what comes back"
+        assert record.originals[4] == {"power_cap_w": 1200.0}, "the operator's value is what comes back"
         guard.run()
 
     def test_a_partly_restored_card_gets_the_rest_put_back(self, tmp_path, monkeypatch, guard):
@@ -322,7 +322,7 @@ class TestApplyDeclared:
         warning = _warning(monkeypatch, tmp_path, half_back)
         assert "GPU 4 at perf level high from session dead, originally perf level auto" in warning, "the cap is back"
         record, smi = _apply(monkeypatch, tmp_path, observed=[half_back, half_back, _cards()])
-        assert record["recovered_from_orphan"] == [4]
+        assert record.recovered == (4,)
         assert smi.calls[0] == ["amd-smi", "set", "-g", "4", "-l", "AUTO"], "only the setting still applied is restored"
         guard.run()
 
@@ -330,7 +330,7 @@ class TestApplyDeclared:
         """Asking a manual card to stay manual changes nothing, so it needs no refusal, set or restore."""
         manual = _cards(level="manual")
         record, smi = _apply(monkeypatch, tmp_path, perf_level="manual", observed=[manual, manual])
-        assert record["originals"]["4"] == {"power_cap_w": 1400.0}
+        assert record.originals[4] == {"power_cap_w": 1400.0}
         assert all("-l" not in call for call in smi.calls)
         guard.run()
         assert all("-l" not in call for call in smi.calls)
@@ -340,7 +340,7 @@ class TestApplyDeclared:
         dead.record({4: {"power_cap_w": 1400, "sclk_max_mhz": 2400}}, applied={"power_cap_w": 900}, owner="dead")
         dead.release()
         record, _ = _apply(monkeypatch, tmp_path, observed=[_cards(cap=900.0), _cards(cap=900.0), _cards()])
-        assert record["recovered_from_orphan"] == [4]
+        assert record.recovered == (4,)
         guard.run()
 
     def test_a_record_whose_card_cannot_be_read_is_kept_and_reported(self, tmp_path, monkeypatch):
@@ -362,7 +362,7 @@ class TestApplyDeclared:
         at_cap = _cards(cap=1000.0)
         record, smi = _apply(monkeypatch, tmp_path, observed=[at_cap, at_cap])
         assert smi.calls == []
-        assert record["originals"]["4"] == {}
+        assert record.originals[4] == {}
 
     def test_a_record_that_cannot_be_written_refuses_cleanly(self, tmp_path, monkeypatch):
         def _full_disk(*args):
@@ -586,10 +586,10 @@ class TestApplyForSession:
     def test_the_way_back_by_hand_is_logged_and_nothing_is_printed(self, tmp_path, monkeypatch, guard, caplog, capsys):
         """A session killed outright restores nothing: its launch log is where the originals are written down."""
         record, _ = _apply(monkeypatch, tmp_path, perf_level="high", mask={4, 5})
-        assert record["gpus"] == [4, 5]
+        assert record.gpus == (4, 5)
         self._as_root_handed(monkeypatch, record)
         with caplog.at_level(logging.INFO, logger=gpu_power_apply.__name__):
-            assert apply_for_session(DeclaredPowerSettings(power_cap_w=1000.0, perf_level="high"), owner="s") == record
+            assert apply_for_session(DeclaredPowerSettings(power_cap_w=1000.0, perf_level="high"), owner="s") is None
             guard.run()
         applied, restored = caplog.messages
         assert applied == (
@@ -608,10 +608,17 @@ class TestApplyForSession:
         assert caplog.messages == ["GPU(s) 4 were already at the declared power settings; nothing was set"]
         assert smi.calls == []
 
-    def test_the_commands_by_hand_are_the_ones_a_restore_runs(self, monkeypatch):
-        originals = {4: {"power_cap_w": 1400.0, "perf_level": "auto"}, 5: {"power_cap_w": 1400.0}}
-        smi = _AmdSmi()
-        monkeypatch.setattr(amd_smi.subprocess, "run", smi)
-        assert restore_gpu_power_settings(originals) == []
-        assert restore_command_lines(originals) == [" ".join(call) for call in smi.calls]
-        assert restore_command_lines({4: {}}) == []
+    def test_a_recovered_orphan_is_named_in_the_apply_log(self, monkeypatch, caplog):
+        """A root-level put-back of cards this command did not set is in the same log as the apply."""
+        applied = AppliedPowerSettings(
+            gpus=(4, 5),
+            originals={4: {"power_cap_w": 1400.0}, 5: {"power_cap_w": 1400.0}},
+            recovered=(4,),
+        )
+        self._as_root_handed(monkeypatch, applied)
+        with caplog.at_level(logging.INFO, logger=gpu_power_apply.__name__):
+            apply_for_session(DeclaredPowerSettings(power_cap_w=1000.0), owner="s")
+        assert caplog.messages == [
+            "GPU power settings applied to GPU(s) 4, 5; first put back GPU(s) 4 a dead command left; "
+            "restored at exit, or by hand with: amd-smi set -g 4 5 -o ppt0 1400"
+        ]
