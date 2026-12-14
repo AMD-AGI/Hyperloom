@@ -92,9 +92,10 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
     until the Inspector is restarted after the permissions are fixed;
   - a warning with the number of rows of the blackboard, the decision log and the judge's log that could not be read
     (a line that is no JSON object, or an entry this build cannot decode);
-  - an error when the manifest cannot be read, and when a poll of the session fails: the failure is logged at WARNING
-    with its traceback once per distinct error and appears as `run.watcher_error` until a poll succeeds, and what is
-    shown meanwhile is the last good poll.
+  - an error when the manifest cannot be read, and when a poll of the session fails, the first one at start-up
+    included: the failure is logged at WARNING with its traceback once per distinct error and appears as
+    `run.watcher_error` until a poll succeeds, and what is shown meanwhile is the last good poll (nothing, before the
+    first). The server starts all the same; `inspect` ends with "cannot serve" only when it cannot listen.
 
 ### Replay
 

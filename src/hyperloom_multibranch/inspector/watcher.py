@@ -175,7 +175,7 @@ class Watcher:
     # ----- polling -------------------------------------------------------------------------------------------
 
     def start(self) -> None:
-        self.poll()
+        self._tick()
         self._thread = threading.Thread(target=self._run, name="inspector-watcher", daemon=True)
         self._thread.start()
 
@@ -187,8 +187,9 @@ class Watcher:
             self._tick()
 
     def _tick(self) -> None:
-        """One poll of the watcher thread. A poll that fails is logged with its traceback once per distinct error and
-        shown as :attr:`watcher_error` (``run.watcher_error`` and an error badge) until a poll succeeds."""
+        """One poll, the first one at :meth:`start` included. A poll that fails is logged with its traceback once per
+        distinct error and shown as :attr:`watcher_error` (``run.watcher_error`` and an error badge) until a poll
+        succeeds."""
         error = None
         try:
             self.poll()

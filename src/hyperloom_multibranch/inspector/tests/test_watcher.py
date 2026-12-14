@@ -13,6 +13,7 @@ from hyperloom_multibranch.inspector import artifacts
 from hyperloom_multibranch.inspector import server as server_mod
 from hyperloom_multibranch.inspector import watcher as watcher_mod
 from hyperloom_multibranch.inspector.server import InspectorServer, ServeOptions
+from hyperloom_multibranch.inspector.session import RunSession
 from hyperloom_multibranch.inspector.tests.conftest import FAKE_KEY, copy_of
 from hyperloom_multibranch.inspector.watcher import (
     BOARD_PENDING,
@@ -238,6 +239,25 @@ def test_a_poll_that_fails_is_logged_once_and_shown_until_one_succeeds(ran_sessi
     monkeypatch.undo()
     watcher._tick()
     assert watcher.snapshot(include_streams=False)["run"]["watcher_error"] is None
+
+
+def test_a_first_poll_that_fails_is_a_badge_of_a_server_that_starts(ran_session, monkeypatch):
+    def unreadable(self):
+        raise PermissionError(13, "Permission denied", "MB-decisions.jsonl")
+
+    served: list[dict] = []
+    monkeypatch.setattr(RunSession, "new_decisions", unreadable)
+    monkeypatch.setattr(
+        InspectorServer,
+        "serve_forever",
+        lambda self, poll_interval=0.5: served.append(self.watcher.snapshot(include_streams=False)),
+    )
+
+    server_mod.serve(ran_session, ServeOptions(port=0))
+
+    [snap] = served
+    error = snap["run"]["watcher_error"]
+    assert "PermissionError" in error and {"level": "error", "text": error} in snap["badges"]
 
 
 def test_clock_range_speed_and_pause():
