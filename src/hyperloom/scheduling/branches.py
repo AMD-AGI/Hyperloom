@@ -268,11 +268,14 @@ class BranchControl:
         the roster entries issued before the roster first refuses one. An agent's branch that no node has room for is
         among them admitted: it waits on the fork desk, holding its slot, and no start clock runs for it until the
         explore loop finds it a place (:meth:`start_admitted`). A mapping branch is asked no place: its pass leases
-        cards of the session's own node, so it is issued there at once."""
+        cards of the session's own node, so it is issued there at once. The roster is asked before the place: an
+        answer may be held against its node for a while, and a branch the roster refuses needs none."""
 
         start = BatchStart(origin, start_commit, deadline)
         opened = []
         for launch in launches:
+            if self._roster.open_refusal(origin):
+                break
             node = HOME if launch.map_for else await self.place(origin)
             if node is None:
                 waiting = self._desk.wait_for_node(start_commit, NamedAgent(launch.agent, launch.plan))

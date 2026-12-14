@@ -435,6 +435,17 @@ async def test_a_waiting_branch_the_roster_has_no_slot_for_takes_no_branch_id(tm
     assert bench.roster.next_branch_id() == "b04"
 
 
+async def test_a_branch_the_roster_refuses_is_asked_no_place(tmp_path: Path) -> None:
+    places = GivenPlaces(NODE_B)
+    bench = await Bench(tmp_path, places=places).rooted()
+    await bench.control.open_branches(2, BatchStart(BranchOrigin.FIRST_BATCH, bench.root, OPEN_BY))
+
+    opened = await bench.control.open_agent_branches((AGENT, AGENT), bench.root, OPEN_BY)
+
+    assert [(entry.branch, entry.node) for entry in opened] == [("b03", NODE_B)]
+    assert places.asked == 1, "the second agent's branch found the roster full: its node keeps no answer for it"
+
+
 async def test_each_user_branchs_specialist_runs_on_its_own_direction_in_every_launch_and_a_judge_opened_one_on_none(
     tmp_path: Path,
 ) -> None:
