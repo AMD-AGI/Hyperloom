@@ -9,7 +9,8 @@ once at each job that runs, and starts each job that can start: one whose earlie
 job holds. Between two passes it sleeps. So one process watches every job, however long the jobs run.
 
 ``run`` is that driver for a caller with nothing else to do, and ``arun`` is the same driver as a coroutine, for a
-caller that has an event loop: between two passes it awaits, and the loop's other tasks run.
+caller that has an event loop: between two passes it awaits, and the loop's other tasks run. A caller whose jobs
+are its own coroutines makes the passes itself and awaits its jobs between them (``awaited.py``).
 
 The Snakemake rules in ``snakemake/`` are a second driver for the same steps and the same files, so a run started
 by one can be carried on by the other.
@@ -184,8 +185,9 @@ def passes(flow: Flow, spawn_fn=None, max_loops: int | None = None, stop=None):
     return 0
 
 
-def _more(drive) -> int | None:
-    """One pass more of a drive: its exit code when it is over, else ``None`` (wait, then ask again)."""
+def more(drive) -> int | None:
+    """One pass more of a drive (``passes``): its exit code when it is over, else ``None`` (wait, then ask
+    again)."""
     try:
         next(drive)
     except StopIteration as over:
@@ -210,7 +212,7 @@ def driving(flow: Flow, spawn_fn=None, max_loops: int | None = None, stop=None):
             return
         drive = passes(flow, spawn_fn, max_loops, stop)
         try:
-            yield functools.partial(_more, drive)
+            yield functools.partial(more, drive)
         finally:
             drive.close()
 
@@ -252,6 +254,7 @@ __all__ = [
     "arun",
     "changed",
     "driving",
+    "more",
     "one_pass",
     "passes",
     "run",
