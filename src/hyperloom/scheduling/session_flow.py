@@ -6,11 +6,17 @@ session awaits in its own process.
 
 The runner keeps the record, in the session's directory (:attr:`SessionLayout.flow
 <hyperloom.session.layout.SessionLayout.flow>`): which phase the session is in, and how each one ended. It decides
-nothing about a session. This module is the flow's planner: one job a phase, in the phases' order, and no job for
-the phases after the one that ended the session. A phase ends the session by leaving the stop reason as its result
-(:func:`leave_ending`): a failed PRELUDE, a map that was asked for alone or was rejected, an EXPLORE with no card
-left to measure on, and FINAL. A phase that a stop or an error cut has not ended: the record says it started, and
-the runner would launch it again.
+nothing about a session. This module is the flow's planner.
+
+- **A round** is the phases a run of the session goes through: PRELUDE, the map, EXPLORE and FINAL in the first,
+  and the map, EXPLORE and FINAL in each round after it. One job a phase, in the phases' order.
+- **A phase ends the session** by leaving the stop reason as its result (:func:`leave_ending`): a failed PRELUDE, a
+  map that was asked for alone or was rejected, an EXPLORE with no card left to measure on, and FINAL. The phases
+  after it in its round get no job, and the round is over.
+- **A phase that a stop or an error cut has not ended.** The record says it started, and the session's next run
+  goes on with it (:func:`standing`): the runner launches it again.
+- **A session taken up again after its last round was over** runs the map, EXPLORE and FINAL again, as a round of
+  their own (:func:`add_round`). So the record holds the session's whole course, however many runs it took.
 
 The PHASE rows of the decision log stay the session's own log: each phase writes its row itself.
 """
@@ -22,32 +28,64 @@ import json
 import math
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 from hyperloom.workflow import awaited, steps
 
 PRELUDE, MAP, EXPLORE, FINAL = "prelude", "map", "explore", "final"
-#: The phases a session's flow runs, in their order. CLOSE is not among them: it ends every run of the session's
-#: process, whichever phase that run reached.
+#: The phases of a session's first round, in their order. CLOSE is not among them: it ends every run of the
+#: session's process, whichever phase that run reached.
 PHASES = (PRELUDE, MAP, EXPLORE, FINAL)
+#: The phases of each round after the first: PRELUDE is the session's, once.
+LATER = (MAP, EXPLORE, FINAL)
 #: The flow's spec, in the folder of its record.
 SPEC_FILE = "flow.json"
 #: The one node of a session's flow: the session's own process.
 NODE = "session"
-#: What a phase that ended the session leaves in its folder: the stop reason, and the error when it has one.
+#: What a phase leaves in its folder: that it ended the session, or why EXPLORE ended.
 RESULT = "result.json"
 ENDED, FAILED = "ended", "failed"
 #: A session bounds its phases itself, by its deadline: the runner stops none of them.
 JOB_HOURS = dict.fromkeys(PHASES, math.inf)
+#: The keys of a phase's result that the flow's state keeps.
+_KEPT = ("ending", "error", "explored")
 _UTF8 = "utf-8"
 
 
+class Standing(NamedTuple):
+    """Where a session's flow stands, for a run that takes the session up again: the phase that is next (``None``
+    once the last round is over), and why EXPLORE of that round ended (``None`` while it has not)."""
+
+    next: str | None
+    explored: str | None
+
+
 def open_flow(directory: Path) -> steps.Flow:
-    """The flow of the session whose record is, or is to be, in ``directory``. Its spec is written there once."""
+    """The flow of the session whose record is, or is to be, in ``directory``. Its spec is written there once, with
+    one round."""
     spec = directory / SPEC_FILE
     if not spec.is_file():
         directory.mkdir(parents=True, exist_ok=True)
-        spec.write_text(json.dumps({"phases": list(PHASES), "nodes": [NODE]}, indent=1) + "\n", encoding=_UTF8)
+        steps.write(spec, {"rounds": 1, "nodes": [NODE]})
     return steps.load(spec, sys.modules[__name__])
+
+
+def add_round(flow: steps.Flow) -> steps.Flow:
+    """``flow`` with one round more, for a session taken up again after its last round was over."""
+    spec = flow.workdir / SPEC_FILE
+    steps.write(spec, {**json.loads(spec.read_text(encoding=_UTF8)), "rounds": flow.spec["rounds"] + 1})
+    return steps.load(spec, sys.modules[__name__])
+
+
+def standing(flow: steps.Flow) -> Standing:
+    """Where ``flow`` stands (:class:`Standing`), read from its record."""
+    booked, state = steps.latest_state(flow)
+    blocks = flow.blocks
+    if booked >= len(blocks) or _over(state, blocks, blocks[booked]["round"]):
+        return Standing(None, None)
+    block = blocks[booked]
+    explore = state["phases"].get(_block_id(EXPLORE, block["round"])) or {}
+    return Standing(block["block"], explore.get("explored"))
 
 
 def leave_ending(out: Path, reason: str, error: str = "") -> None:
@@ -55,21 +93,56 @@ def leave_ending(out: Path, reason: str, error: str = "") -> None:
     (out / RESULT).write_text(json.dumps({"ending": reason, "error": error}) + "\n", encoding=_UTF8)
 
 
+def leave_explored(out: Path, reason: str) -> None:
+    """Leave in EXPLORE's folder why EXPLORE ended (a stop reason's value), for a FINAL that a later run of the
+    session's process runs."""
+    (out / RESULT).write_text(json.dumps({"explored": reason}) + "\n", encoding=_UTF8)
+
+
+def _block_id(name: str, number: int) -> str:
+    return name if number == 1 else f"{name}-{number}"
+
+
+def _ends(how: dict | None) -> bool:
+    """Whether a phase that ended as ``how`` ended the session: it left an ending, or it failed."""
+    return how is not None and (how["rc"] != 0 or "ending" in how)
+
+
+def _over(state: dict, blocks: list[dict], number: int) -> bool:
+    """Whether round ``number`` is over: a phase of it ended the session."""
+    phases = state.get("phases") or {}
+    return any(_ends(phases.get(block["id"])) for block in blocks if block["round"] == number)
+
+
 def load_spec(path) -> dict:
     path = Path(path)
     spec = json.loads(path.read_text(encoding=_UTF8))
     spec["_workdir"] = str(path.parent.resolve())
-    spec["_flow"] = [{"id": name, "block": name, "round": 1} for name in spec["phases"]]
+    spec["_flow"] = [
+        {"id": _block_id(name, number), "block": name, "round": number}
+        for number in range(1, int(spec["rounds"]) + 1)
+        for name in (PHASES if number == 1 else LATER)
+    ]
     return spec
 
 
 def new_state(spec: dict) -> dict:
-    return {"step": 0, "jobs": [], "log": [], "candidate": None, "phases": {}, "ending": None}
+    return {"step": 0, "jobs": [], "log": [], "candidate": None, "phases": {}}
 
 
 def plan_block(spec: dict, state: dict, k: int) -> list[dict]:
-    name = spec["_flow"][k]["id"]
-    return [{"id": f"s{k}-{name}", "kind": name, "point": name, "name": name, "round": 1}]
+    block = spec["_flow"][k]
+    if _over(state, spec["_flow"], block["round"]):
+        return []
+    return [
+        {
+            "id": f"s{k}-{block['id']}",
+            "kind": block["block"],
+            "point": block["id"],
+            "name": block["id"],
+            "round": block["round"],
+        }
+    ]
 
 
 def block_hash(block: dict) -> str:
@@ -99,15 +172,12 @@ def collect(spec: dict, job: dict) -> dict:
 
 
 def book(spec: dict, state: dict, job: dict, got: dict) -> None:
-    """How a phase ended. One that left an ending, or that failed, ended the session: the phases after it get no
-    job."""
+    """How a phase ended, by its block's name."""
     code = got.get("rc", 1)
-    how = {"rc": code, **{key: got[key] for key in ("ending", "error") if key in got}}
+    how = {"rc": code, **{key: got[key] for key in _KEPT if key in got}}
     job["state"] = ENDED if code == 0 else FAILED
     job["result"] = how
     state["phases"][job["point"]] = how
-    if code != 0 or "ending" in got:
-        state["ending"] = {"phase": job["point"], **how}
 
 
 def accept_merge(spec: dict, state: dict, k: int) -> str:
@@ -127,20 +197,24 @@ def notes(spec: dict, state: dict, k: int, extra: str = "", name: str | None = N
 
 
 def status(spec: dict, state: dict) -> dict:
-    """How far the session is. The run is over once a phase ended the session: the runner then plans no job for
-    the phases after it."""
+    """How far the session is: how each phase ended, and the phase that ended its last round, when one did. For
+    the runner the flow is never over before its last block: a session taken up again may go on, or add a round."""
+    phases, blocks = state.get("phases") or {}, spec["_flow"]
+    last = [block["id"] for block in blocks if block["round"] == blocks[-1]["round"]]
+    ended = next((name for name in last if _ends(phases.get(name))), None)
     return {
         "of": 1,
-        "beaten_or_on_par": 1 if state.get("ending") else 0,
-        "phases": {name: (state.get("phases") or {}).get(name) for name in spec["phases"]},
-        "ending": state.get("ending"),
+        "beaten_or_on_par": 0,
+        "phases": {block["id"]: phases.get(block["id"]) for block in blocks},
+        "ending": None if ended is None else {"phase": ended, **phases[ended]},
     }
 
 
 def render(st: dict, title: str = "") -> str:
     lines = [title] if title else []
     for name, how in st["phases"].items():
-        lines.append(f"  {name}: " + ("not ended" if how is None else how.get("ending") or f"exit {how['rc']}"))
+        said = "not ended" if how is None else how.get("ending") or how.get("explored") or f"exit {how['rc']}"
+        lines.append(f"  {name}: {said}")
     ending = st["ending"]
     lines.append("the session has not ended" if ending is None else f"ended in {ending['phase']}")
     return "\n".join(lines)
@@ -152,6 +226,10 @@ __all__ = [
     "MAP",
     "PHASES",
     "PRELUDE",
+    "Standing",
+    "add_round",
     "leave_ending",
+    "leave_explored",
     "open_flow",
+    "standing",
 ]

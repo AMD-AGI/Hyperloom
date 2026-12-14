@@ -44,9 +44,9 @@ from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.measure.runner.native.server_options import inventory_path, read_inventory
 from hyperloom.contracts.fork import ShareRequest
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
-from hyperloom.contracts.blackboard.records import LineageEvent, ManifestFingerprint
+from hyperloom.contracts.blackboard.records import ManifestFingerprint
 from hyperloom.contracts.blackboard.records import SessionProfile
-from hyperloom.contracts.blackboard.vocab import LineageKind, UsageSource
+from hyperloom.contracts.blackboard.vocab import UsageSource
 from hyperloom.contracts.repo import ExperimentRepo
 from hyperloom.contracts.toolbox import WorkloadKind
 from hyperloom.blackboard import LocalBlackboard
@@ -455,8 +455,9 @@ class Session(SessionPhases):
     async def resume(
         self, ended: SessionStopReason, deadline: ResumeDeadline, explore_cap: ExploreCap | None = None
     ) -> SessionOutcome:
-        """Continue the session an earlier run left here, which ended for ``ended`` before FINAL, with EXPLORE, FINAL
-        and CLOSE and no PRELUDE (:meth:`Prelude.landed`), up to ``deadline``, which the manifest keeps: the caller
+        """Continue the session an earlier run left here, which ended for ``ended`` before FINAL, from where its flow
+        stands (:mod:`.phases`): with EXPLORE, FINAL and CLOSE and no PRELUDE (:meth:`Prelude.landed`), or with FINAL
+        and CLOSE when EXPLORE had ended; up to ``deadline``, which the manifest keeps: the caller
         decides whether the time the session was down is given back and ``--extend-hours`` added
         (:func:`~hyperloom.scheduling.resumption.resume_deadline`) or not, so that its budget counts
         from the original start (:func:`~hyperloom.scheduling.hosted_run.hosted_resume_deadline`). That run's tests are withdrawn and its
@@ -468,7 +469,7 @@ class Session(SessionPhases):
         self._processes.record_scheduler()
         hard_stop = HardStop(budget, self._clock)
         aborted = SessionOutcome(SessionStopReason.ABORTED, None, None, "")
-        return await self._run_and_close(self._resumed_phases(budget, ended), aborted, budget, hard_stop)
+        return await self._run_and_close(self._taken_up(budget, ended), aborted, budget, hard_stop)
 
     def _resumed_budget(self, ended: SessionStopReason, deadline: ResumeDeadline) -> SessionBudget:
         """The session's budget up to ``deadline``, written to the manifest and recorded as a ``resume`` phase with the
@@ -583,19 +584,6 @@ class Session(SessionPhases):
             logger.error("the cancelled phases did not unwind in time; CLOSE goes ahead without them")
         elif not phases.cancelled():
             phases.result()
-
-    async def _resumed_phases(self, budget: SessionBudget, ended: SessionStopReason) -> SessionOutcome:
-        await self._take_up(ended)
-        await self._stopper.end_exploration(ended)
-        if self._roster.reopen():
-            reopen = LineageEvent(LineageKind.REOPEN, INTEGRATION_BRANCH, reason=f"resumed after {ended.value}")
-            await self._blackboard.record_lineage(reopen)
-        await self._branches.push_quota()
-        prelude = await self._prelude.landed()
-        self._briefs.references = await asyncio.to_thread(self._reference_leads, prelude.profile)
-        await self._adopt_playbook()
-        await self._record_versions()
-        return await self._explore_and_final(prelude, budget)
 
     async def _record_versions(self) -> None:
         """The policy versions the session runs, once PRELUDE settled its playbook: in the manifest, and with the

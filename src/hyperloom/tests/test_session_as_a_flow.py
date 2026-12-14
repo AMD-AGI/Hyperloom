@@ -6,21 +6,35 @@ session's phases, held to the session's own PHASE rows.
 
 The two records have one writer each. The runner's says which phase the session is in and how each ended; the
 decision log's PHASE rows are written by the phases themselves. These tests run whole sessions on the skeleton's
-stage and read both."""
+stage and read both: a first run, and a session taken up again, which goes on from where its flow stands."""
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import pytest
 
+from hyperloom.contracts.measurement import Purpose
 from hyperloom.scheduling import session_flow
+from hyperloom.scheduling.resumption import resumable_run
+from hyperloom.scheduling.session_types import SessionOutcome
 from hyperloom.scheduling.stops import SessionStopReason
-from hyperloom.tests.test_skeleton import NoObjectStore, Stage, UnmeasuredRootToolbox, _decisions, _signalling, _stage
+from hyperloom.tests.test_skeleton import (
+    FailingRegressionSet,
+    NoObjectStore,
+    Stage,
+    UnmeasuredRootToolbox,
+    _decisions,
+    _resumed,
+    _signalling,
+    _slow_final,
+    _stage,
+)
 from hyperloom.workflow import awaited, steps
 
 PRELUDE, MAP, EXPLORE, FINAL = session_flow.PHASES
-CLOSE = "close"
+CLOSE, RESUME = "close", "resume"
 
 
 def _phase_rows(stage: Stage) -> list[str]:
@@ -37,6 +51,18 @@ def _folder(flow: steps.Flow, k: int) -> Path:
     return session_flow.job_dir(flow.spec, steps.plan_of(flow, k)["jobs"][0])
 
 
+def _ending(flow: steps.Flow) -> dict | None:
+    """The phase that ended the flow's last round, and how; ``None`` while none has."""
+    return session_flow.status(flow.spec, steps.latest_state(flow)[1])["ending"]
+
+
+async def _taken_up(stage: Stage, **how: float) -> tuple[Stage, SessionOutcome]:
+    """The session of ``stage`` taken up again as ``run --resume`` takes it, on a stage of its own."""
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+    resumed = _resumed(stage, persisted.settings)
+    return resumed, await resumed.resume(persisted.ended, **how)
+
+
 async def test_a_session_that_ran_its_course_has_every_phase_booked_and_its_own_log_names_the_same(
     tmp_path: Path,
 ) -> None:
@@ -44,18 +70,21 @@ async def test_a_session_that_ran_its_course_has_every_phase_booked_and_its_own_
 
     outcome = await stage.run()
 
-    booked, state = steps.latest_state(_flow(stage))
+    flow = _flow(stage)
+    booked, state = steps.latest_state(flow)
     assert booked == len(session_flow.PHASES)
     assert list(state["phases"]) == [PRELUDE, MAP, EXPLORE, FINAL]
     assert [job["state"] for job in state["jobs"]] == ["ended"] * 4
-    assert state["phases"][EXPLORE] == {"rc": 0}, "a phase that did not end the session leaves no ending"
-    assert state["ending"] == {"phase": FINAL, "rc": 0, "ending": outcome.stop_reason.value, "error": ""}
+    assert state["phases"][MAP] == {"rc": 0}, "a phase that did not end the session leaves no ending"
+    assert state["phases"][EXPLORE] == {"rc": 0, "explored": outcome.stop_reason.value}, "EXPLORE leaves why it ended"
+    assert _ending(flow) == {"phase": FINAL, "rc": 0, "ending": outcome.stop_reason.value, "error": ""}
+    assert session_flow.standing(flow) == (None, None), "the round is over"
     # The session's own log: a row from each phase that writes one, in the flow's order, and CLOSE after them. The map
     # writes no row, and CLOSE is no phase of the flow.
     assert _phase_rows(stage) == [PRELUDE, EXPLORE, FINAL, CLOSE]
 
 
-async def test_a_phase_that_ends_the_session_is_the_last_one_with_a_job(tmp_path: Path) -> None:
+async def test_a_phase_that_ends_the_session_is_the_last_one_of_its_round_with_a_job(tmp_path: Path) -> None:
     stage = _stage(tmp_path)
     stage.toolbox_type = UnmeasuredRootToolbox
 
@@ -67,8 +96,9 @@ async def test_a_phase_that_ends_the_session_is_the_last_one_with_a_job(tmp_path
     assert booked == len(session_flow.PHASES), "the phases after it are booked too, each with no job"
     assert [len(steps.plan_of(flow, k)["jobs"]) for k in range(booked)] == [1, 0, 0, 0]
     assert list(state["phases"]) == [PRELUDE]
-    assert state["ending"]["ending"] == SessionStopReason.PRELUDE_FAILED.value
-    assert state["ending"]["error"] and state["ending"]["error"] in outcome.error
+    ending = _ending(flow)
+    assert ending is not None and ending["ending"] == SessionStopReason.PRELUDE_FAILED.value
+    assert ending["error"] and ending["error"] in outcome.error
     assert _phase_rows(stage) == [PRELUDE, CLOSE]
 
 
@@ -81,10 +111,11 @@ async def test_a_stop_cuts_the_phase_in_flight_which_is_left_started_and_not_end
     assert outcome.stop_reason is SessionStopReason.SIGNAL
     flow = _flow(stage)
     booked, state = steps.latest_state(flow)
-    assert booked == 2 and list(state["phases"]) == [PRELUDE, MAP] and state["ending"] is None
+    assert booked == 2 and list(state["phases"]) == [PRELUDE, MAP] and _ending(flow) is None
     cut = _folder(flow, booked)
     assert cut.name.endswith(EXPLORE) and (cut / steps.STARTED).is_file()
     assert not (cut / awaited.RC).exists() and not (cut / awaited.ERROR).exists()
+    assert session_flow.standing(flow) == (EXPLORE, None)
     assert _phase_rows(stage) == [PRELUDE, EXPLORE, CLOSE]
 
 
@@ -103,3 +134,67 @@ async def test_a_phase_s_error_is_the_session_s_and_the_record_keeps_it_with_a_p
     assert "no object store" in (raised / awaited.ERROR).read_text()
     assert steps.latest_state(flow)[0] == 0, "nothing is booked: the session ended with the error"
     assert _phase_rows(stage) == [PRELUDE, CLOSE]
+
+
+async def test_a_session_cut_in_explore_and_taken_up_again_goes_on_with_explore_in_the_same_round(
+    tmp_path: Path,
+) -> None:
+    stage = _stage(tmp_path)
+    stage.steps = _signalling(stage)
+    await stage.run()
+
+    _, outcome = await _taken_up(stage)
+
+    assert outcome.final is not None and outcome.final.chosen is not None
+    flow = _flow(stage)
+    booked, state = steps.latest_state(flow)
+    assert booked == len(session_flow.PHASES) == len(flow.blocks), "one round: nothing was added"
+    assert list(state["phases"]) == [PRELUDE, MAP, EXPLORE, FINAL]
+    explore = session_flow.job_dir(flow.spec, steps.plan_of(flow, 2)["jobs"][0])
+    assert (explore / "cut-1.json").is_file(), "the first run's EXPLORE was cut, and this run launched it again"
+    assert steps.read(steps.done_file(flow, explore.name))["cut"] == 1
+    assert _ending(flow) == {"phase": FINAL, "rc": 0, "ending": outcome.stop_reason.value, "error": ""}
+    # PRELUDE ran once. The run that took the session up wrote its own rows: the resume, EXPLORE, FINAL and CLOSE.
+    assert _phase_rows(stage) == [PRELUDE, EXPLORE, CLOSE, RESUME, EXPLORE, FINAL, CLOSE]
+
+
+async def test_a_session_cut_in_final_and_taken_up_again_enters_at_final(tmp_path: Path) -> None:
+    stage = _stage(tmp_path)
+    stage.toolbox_type = _slow_final(stage, interrupt=True)
+    stopped = await stage.run()
+    assert stopped.stop_reason is SessionStopReason.SIGNAL and stopped.final is None
+    flow = _flow(stage)
+    explored = steps.latest_state(flow)[1]["phases"][EXPLORE]["explored"]
+    assert session_flow.standing(flow) == (FINAL, explored), "EXPLORE had ended, and FINAL was cut"
+
+    resumed, outcome = await _taken_up(stage)
+
+    # No EXPLORE again: the run went to FINAL, which the passed deadline does not cut, and every test it asked for
+    # was FINAL's.
+    assert _phase_rows(stage) == [PRELUDE, EXPLORE, FINAL, CLOSE, RESUME, FINAL, CLOSE]
+    asked = [test for rid, test in resumed.toolbox.requests.items() if rid not in stage.toolbox.requests]
+    assert asked and {test.purpose for test in asked} == {Purpose.FINAL}
+    assert outcome.stop_reason.value == explored, "the session ends for the reason its EXPLORE ended"
+    assert outcome.final is not None and outcome.final.chosen is not None and outcome.exit_code == 0
+    booked, state = steps.latest_state(_flow(stage))
+    assert booked == len(session_flow.PHASES) and list(state["phases"]) == [PRELUDE, MAP, EXPLORE, FINAL]
+
+
+async def test_a_session_whose_final_chose_nothing_and_is_taken_up_again_runs_a_round_of_its_own(
+    tmp_path: Path,
+) -> None:
+    stage = _stage(tmp_path)
+    stage.regression = FailingRegressionSet()
+    first = await stage.run()
+    assert first.final is not None and first.final.chosen is None
+    assert session_flow.standing(_flow(stage)) == (None, None), "FINAL ran: the round is over"
+
+    _, outcome = await _taken_up(stage, extend_hours=1.0)
+
+    assert outcome.final is not None and outcome.final.chosen is not None
+    flow = _flow(stage)
+    assert [block["id"] for block in flow.blocks] == [PRELUDE, MAP, EXPLORE, FINAL, "map-2", "explore-2", "final-2"]
+    booked, state = steps.latest_state(flow)
+    assert booked == len(flow.blocks) and list(state["phases"]) == [block["id"] for block in flow.blocks]
+    assert _ending(flow) == {"phase": "final-2", "rc": 0, "ending": outcome.stop_reason.value, "error": ""}
+    assert _phase_rows(stage) == [PRELUDE, EXPLORE, FINAL, CLOSE, RESUME, EXPLORE, FINAL, CLOSE]
