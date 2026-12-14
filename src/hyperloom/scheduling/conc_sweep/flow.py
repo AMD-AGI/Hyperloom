@@ -223,47 +223,80 @@ class _Task:
         return 0 if self.task.done() else None
 
 
+class _Passes:
+    """The passes of one drive over a flow's jobs, each made where it is asked for.
+
+    A job asks for a pass in the turn of the loop its test ended in (:func:`_job`), so the test that ended is booked
+    and the next one started in that same turn: a slot is handed straight on, as a semaphore hands it. What else
+    the loop has ready then, a stop of the sweep among it, comes after the start and not before it, whatever order
+    the loop wakes its waiters in.
+    """
+
+    def __init__(self) -> None:
+        self.more: Callable[[], int | None] | None = None
+        self.code: int | None = None
+        self.failure: Exception | None = None
+        self.over = asyncio.Event()
+
+    def make(self) -> None:
+        """Make a pass, unless the drive is over or not begun; it is over once a pass gives the driver's exit code,
+        or fails."""
+        if self.more is None or self.over.is_set():
+            return
+        try:
+            self.code = self.more()
+        except Exception as failure:  # raised by the drive's own task (run_tests), not in the job that asked
+            logger.exception("conc_sweep: the flow's driver failed")
+            self.failure = failure
+        if self.code is not None or self.failure is not None:
+            self.over.set()
+
+
 async def run_tests(flow: Flow, run_test: RunTest) -> int:
     """Drive ``flow`` on the caller's loop until every test has ended or one was cut, each job a task that awaits
     ``run_test`` for its test; the driver's exit code (:func:`hyperloom.workflow.driver.run`): 0 when every test
     ended, 75 when one was cut.
 
-    Between two passes over the jobs the drive awaits the end of a job, so a test that ends is booked, and the next
-    one started, at once. When it returns, no task of it is left: a cancelled drive takes its tests' tasks with it,
-    and each leaves the ``rc`` of a job that was cut.
+    A pass over the jobs is made when a job ends, in that turn of the loop (:class:`_Passes`), and every
+    :data:`LOOK_AGAIN_S` anyway. When it returns, no task of it is left: a cancelled drive takes its tests' tasks
+    with it, and each leaves the ``rc`` of a job that was cut.
     """
 
-    ended = asyncio.Event()
+    passes = _Passes()
     tasks: set[asyncio.Task[None]] = set()
 
     def start(spec: dict[str, Any], node: str, command: str) -> _Task:
         out = Path(shlex.split(command)[-1])
         test = SweepTest.from_document(json.loads((out / "test.json").read_text(encoding=UTF8)))
-        task = asyncio.get_running_loop().create_task(_job(out, test, run_test, ended))
+        task = asyncio.get_running_loop().create_task(_job(out, test, run_test, passes.make))
         tasks.add(task)
         task.add_done_callback(tasks.discard)
         return _Task(task)
 
     try:
         with driver.driving(flow, start) as more:
-            while (code := more()) is None:
-                ended.clear()
+            passes.more = more
+            passes.make()
+            while not passes.over.is_set():
                 try:
-                    await asyncio.wait_for(ended.wait(), LOOK_AGAIN_S)
+                    await asyncio.wait_for(passes.over.wait(), LOOK_AGAIN_S)
                 except asyncio.TimeoutError:
-                    pass
-        return int(code)
+                    passes.make()
+        if passes.failure is not None:
+            raise passes.failure
+        return int(passes.code or 0)
     except BaseException:  # the drive was cancelled, or failed: its tests end with it
         for task in list(tasks):
             task.cancel()
         raise
     finally:
+        passes.more = None  # a test that ends from here on asks for no pass: the drive is over
         await asyncio.gather(*list(tasks), return_exceptions=True)
 
 
-async def _job(out: Path, test: SweepTest, run_test: RunTest, ended: asyncio.Event) -> None:
-    """One job: the test, then what it leaves in its folder. The ``rc`` is left however the test ends, since a job
-    without one is a job that still runs."""
+async def _job(out: Path, test: SweepTest, run_test: RunTest, ended: Callable[[], None]) -> None:
+    """One job: the test, then what it leaves in its folder, then ``ended``, which makes the drive's next pass. The
+    ``rc`` is left however the test ends, since a job without one is a job that still runs."""
     code = 1
     try:
         result = await run_test(test)
@@ -281,7 +314,7 @@ async def _job(out: Path, test: SweepTest, run_test: RunTest, ended: asyncio.Eve
         tmp = out / "rc.tmp"
         tmp.write_text(f"{code}\n", encoding=UTF8)
         os.replace(tmp, out / "rc")
-        ended.set()
+        ended()
 
 
 __all__ = ["BLOCK", "MODULE", "RESULT", "SPEC_FILE", "TEST", "RunTest", "SweepTest", "new_flow", "run_tests"]

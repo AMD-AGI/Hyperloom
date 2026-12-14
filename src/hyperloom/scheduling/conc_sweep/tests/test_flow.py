@@ -62,6 +62,24 @@ async def test_the_tests_start_in_their_order_as_many_at_once_as_the_flow_has_sl
     assert {job["ran_on"] for job in _state(flow)["jobs"]} == {"slot-1", "slot-2"}
 
 
+async def test_the_next_test_is_started_in_the_turn_of_the_loop_the_one_before_it_ended_in(tmp_path: Path):
+    """A slot is handed straight on: whatever the loop has ready as a test ends, a stop of the sweep among it, finds
+    the next test started. A drive that woke for the end a turn later would start it after that, or not at all."""
+
+    flow = new_flow(tmp_path / "runs", TESTS[:2], 1)
+    second = flow.workdir / "run" / f"s0-{TESTS[1].name}" / steps.STARTED
+    started_by_the_next_turn: list[bool] = []
+
+    async def run_test(test: SweepTest) -> Mapping[str, Any]:
+        if test == TESTS[0]:  # made ready before this test ends, so it runs first thing in the loop's next turn
+            asyncio.get_running_loop().call_soon(lambda: started_by_the_next_turn.append(second.is_file()))
+        return _measured(test)
+
+    assert await asyncio.wait_for(run_tests(flow, run_test), PATIENCE) == 0
+
+    assert started_by_the_next_turn == [True]
+
+
 async def test_a_test_that_was_cut_ends_the_run_and_nothing_starts_after_it(tmp_path: Path):
     flow = new_flow(tmp_path / "runs", TESTS, 1)
     started: list[str] = []
