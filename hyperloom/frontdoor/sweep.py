@@ -569,7 +569,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         description="Sweep the launch a finished campaign began with and the one it kept over concurrencies, or "
         "carry on a sweep that was cut. The summary goes into the session's reports.",
         epilog="Exit codes: 0 the sweep is settled (succeeded, partial or skipped); 1 it is not (failed or "
-        "cancelled); 2 refused; 3 another sweep or check holds the session; 75 handed over at the job's hand-off time.",
+        "cancelled); 2 refused; 3 another sweep or check holds the session; 4 another call drives the same run; "
+        "75 handed over at the job's hand-off time.",
     )
     parser.add_argument("session_dir", type=Path, metavar="SESSION", help="The session of a campaign that has ended")
     parser.add_argument(
@@ -582,10 +583,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ValueError:
         print(f"--conc-sweep-concs {args.conc_sweep_concs}: whole numbers, separated by commas", file=sys.stderr)
         return REFUSED
-    got = sweep(args.session_dir, concs=concs)
-    for line in got.refused:
+    # The sweep runs as a step of the flow that follows a campaign (``hyperloom/workflow/after.py``): the
+    # session keeps the run's record, and the same command carries on a run that was cut.
+    from hyperloom.workflow import after
+
+    followed = after.after(args.session_dir, after.steps_of(args.session_dir, sweep=True, concs=concs))
+    for line in followed.refused:
         print(line, file=sys.stderr)
-    if got.report is not None:
+    left = followed.steps.get("sweep") or {}
+    if followed.exit_code != after.DONE:
+        return followed.exit_code
+    code = followed.code_of("sweep")
+    if left.get("report"):
         # The reports again, with the sweep in them, as after a campaign's own sweep. What the sweep found stands
         # whatever their writing does.
         try:
@@ -594,7 +603,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             deliver.write(Path(args.session_dir))
         except Exception as error:  # noqa: BLE001
             _say(f"the session's reports were not written again ({type(error).__name__}: {error})")
-    return got.exit_code
+    return NOT_SETTLED if code is None else code
 
 
 __all__ = [

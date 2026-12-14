@@ -87,7 +87,11 @@ def _published(session_dir, at):
 
 @pytest.fixture(autouse=True)
 def chart(monkeypatch):
-    """Every sweep here draws through a stand-in for pyplot; what the chart asked of it."""
+    """Every sweep here draws through a stand-in for pyplot; what the chart asked of it. And a step of the flow
+    that follows a campaign runs in this process, where the stand-in for a round is."""
+    from hyperloom.workflow import after, fixed
+
+    monkeypatch.setattr(after, "SPAWN", fixed.inline)
     return fake_matplotlib(monkeypatch)
 
 
@@ -623,6 +627,9 @@ def test_the_command_takes_a_session_and_concurrencies_and_ends_with_the_sweep_s
     from hyperloom import cli
 
     assert cli.main(["conc-sweep", str(session_dir), "--conc-sweep-concs", "4, 16"]) == 0
+    # the command ran the sweep as a step of the flow that follows a campaign: the session has the run's record
+    left = json.loads((session_dir / "flows" / "after-1" / "run" / "s0-sweep" / "result.json").read_text())
+    assert left["status"] == "succeeded" and left["document"]["concs"] == [8, 4, 16]
     # the session's reports are written again, with the sweep in them
     final = json.loads((session_dir / "reports" / "final.json").read_text())
     assert (
