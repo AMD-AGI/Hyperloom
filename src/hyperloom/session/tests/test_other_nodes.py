@@ -7,6 +7,7 @@ the toolbox. The toolbox is the real local one of the toolbox's lease tests; a n
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,7 +20,10 @@ from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.session import other_nodes
 from hyperloom.session.nodes import NODES_ENV
 from hyperloom.session.other_nodes import NODES_DIR, NODES_RECORD, LegSession, join_other_nodes
+from hyperloom.scheduling.placement import HomeOnly
 from hyperloom.session.peers import PeersUnavailable
+from hyperloom.tests.test_skeleton import _stage
+from hyperloom.toolbox.node_cards import NodeCards
 from hyperloom.toolbox.tests import test_branch_leases
 from hyperloom.toolbox.tests.test_branch_leases import Make
 
@@ -141,3 +145,16 @@ async def test_a_session_another_account_can_reach_is_refused_before_any_node_is
 def test_other_nodes_are_for_a_session_whose_tests_run_on_this_machine_s_cards(tmp_path: Path) -> None:
     with pytest.raises(PeersUnavailable, match="whose tests run on this machine's cards"):
         _join(_environ(tmp_path, _node("node-b", 4)), tmp_path, object())
+
+
+async def test_a_session_hands_its_leg_s_places_to_the_scheduler_and_the_home_node_alone_without_them(
+    tmp_path: Path,
+) -> None:
+    """The scheduler asks its context where an agent's branch can start; a leg on one node answers the home node."""
+    alone, given = _stage(tmp_path / "alone"), _stage(tmp_path / "given")
+    places = NodeCards({"node-b": (0,)}, 1, lambda cards: True)
+    made = given.factory
+    given.factory = lambda setup: replace(made(setup), places=places)  # type: ignore[method-assign]
+
+    assert isinstance(alone._session()._context.places, HomeOnly)
+    assert given._session()._context.places is places

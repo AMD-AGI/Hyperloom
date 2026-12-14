@@ -110,6 +110,7 @@ from hyperloom.scheduling.judge_prompt import (
     PLAYBOOK_JUDGE_PROMPT_VERSION,
 )
 from hyperloom.scheduling.phases import NO_CARDS_LEFT, AgentBranches, SessionPhases
+from hyperloom.scheduling.placement import HomeOnly
 from hyperloom.session.launch_isolation import LaunchIsolation
 from hyperloom.session.llm import recorded
 from hyperloom.session.manifest import (
@@ -239,9 +240,9 @@ class Session(SessionPhases):
             self._clock,
             desk,
             peers.reserved,
+            peers.places or HomeOnly(),
         )
-        self._toolbox = peers.toolbox
-        self._dossier_pass = peers.dossier_pass
+        self._toolbox, self._dossier_pass = peers.toolbox, peers.dossier_pass
         self._briefs = peers.briefs
         self._base_image_digest = peers.base_image_digest
         tests = SessionTests(peers.toolbox, self._clock)
