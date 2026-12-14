@@ -28,6 +28,7 @@ from hyperloom.toolbox.resume_guard import (
     BaselineNotReusable,
     MeasuredOn,
     check_hosted_baseline_reusable,
+    check_local_baseline,
 )
 from hyperloom.toolbox.tests.helpers import (
     IMAGE,
@@ -226,3 +227,69 @@ async def test_a_record_that_cannot_be_written_leaves_the_baseline_test_accepted
         "the session recorded nothing of what its baseline was measured on"
         " (its tests did not run on this machine's cards, or the record could not be written)"
     )
+
+
+#: Another node of the same kind: the same image, as many cards, the same base launch.
+OTHER_NODE = "node-b"
+
+
+async def test_a_session_resumed_on_its_own_cards_on_the_node_of_its_baseline_has_its_baseline_there(
+    tmp_path: Path,
+) -> None:
+    await _baselined(tmp_path)
+
+    assert check_local_baseline(tmp_path, NODE, len(CARDS)) is True
+
+
+async def test_a_session_resumed_on_its_own_cards_on_another_node_is_told_so_and_not_refused(tmp_path: Path) -> None:
+    """A scheduler's next job lands on another node of the same kind. Nothing a hosted restart refuses differs, and
+    the baseline is still another node's: the caller measures it again before it judges anything."""
+
+    await _baselined(tmp_path)
+    before = list(_tree(tmp_path))
+
+    assert check_local_baseline(tmp_path, OTHER_NODE, len(CARDS)) is False
+    assert list(_tree(tmp_path)) == before
+
+
+async def test_a_resume_on_its_own_cards_is_refused_on_what_refuses_a_hosted_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _baselined(tmp_path)
+
+    with pytest.raises(BaselineNotReusable) as fewer:
+        check_local_baseline(tmp_path, OTHER_NODE, 4)
+    assert fewer.value.reason == "the baseline was measured with cards 8 and this run has 4"
+    monkeypatch.setenv(IMAGE_DIGEST_VAR, OTHER_IMAGE)
+    with pytest.raises(BaselineNotReusable) as image:
+        check_local_baseline(tmp_path, NODE, len(CARDS))
+    assert image.value.reason.startswith("the baseline was measured with image_digest ")
+
+
+def test_a_session_that_recorded_nothing_is_refused_on_its_own_cards_too(tmp_path: Path) -> None:
+    freeze_base(tmp_path, base_launch())
+
+    with pytest.raises(BaselineNotReusable) as missing:
+        check_local_baseline(tmp_path, NODE, len(CARDS))
+
+    assert BASELINE_ENVIRONMENT_FILE in missing.value.reason
+
+
+async def test_a_baseline_measured_again_on_another_node_is_recorded_as_that_node_s(tmp_path: Path) -> None:
+    """The record names what the latest baseline was measured on, so the leg after this one, on the same node, has
+    its baseline there, and one back on the first node does not."""
+
+    await _baselined(tmp_path)
+
+    MeasuredOn(tmp_path, OTHER_NODE, IMAGE, len(CARDS)).replace()
+
+    recorded = json.loads((tmp_path / BASELINE_ENVIRONMENT_FILE).read_text())
+    assert recorded == {
+        "node": OTHER_NODE,
+        "image_digest": IMAGE,
+        "cards": len(CARDS),
+        "base_launch_digest": base_launch().digest(),
+    }
+    assert check_local_baseline(tmp_path, OTHER_NODE, len(CARDS)) is True
+    assert check_local_baseline(tmp_path, NODE, len(CARDS)) is False
+    assert check_hosted_baseline_reusable(tmp_path, len(CARDS)) is None

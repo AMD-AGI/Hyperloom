@@ -189,6 +189,15 @@ class GateRecords(Protocol):
 
     async def write_baseline(self, record: BaselineRecord) -> None: ...
 
+    async def write_remeasured(self, value: RecordedValue) -> None:
+        """Record ``value`` as what its commit is worth where the session's tests run now: the commit's recorded value
+        from here on, in place of the one the judgement that made it recorded.
+
+        A session carried on to another node measures there the commits its next tests are judged against. The root
+        is measured again as a baseline (:meth:`write_baseline`, whose latest record is the root's value), so the root
+        is refused here (``ValueError``); a commit the blackboard does not hold raises ``NotRecorded``.
+        """
+
     async def add_regression_case(self, case: RegressionCase) -> None: ...
 
 

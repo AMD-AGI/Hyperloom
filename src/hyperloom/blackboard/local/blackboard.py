@@ -102,6 +102,7 @@ from hyperloom.contracts.blackboard.vocab import (
     BranchDriver,
     BuildOutcome,
     ClaimStatus,
+    CommitOrigin,
     Conclusion,
     DedupStatus,
     LeaseEndReason,
@@ -705,6 +706,18 @@ class LocalBlackboard(
         values = ", ".join(f"{metric} {value:g}" for metric, value in sorted(record.values.items()))
         summary = f"baseline of {record.root_commit}: {values}"
         self._append(EntryKind.BASELINE, record, branch=INTEGRATION_BRANCH, parent=record.root_commit, summary=summary)
+
+    async def write_remeasured(self, value: RecordedValue) -> None:
+        self._require(Role.GATE)
+        state = self._state()
+        node = views.lineage_view(state).commit(value.commit_id)
+        if node is None:
+            raise NotRecorded(f"no commit {value.commit_id}")
+        if node.origin is CommitOrigin.ROOT:
+            raise ValueError(f"{value.commit_id} is the root: its value is the baseline's, measured again as one")
+        values = ", ".join(f"{metric} {amount:g}" for metric, amount in sorted(value.values.items()))
+        summary = f"{value.commit_id} measured again: {values}"
+        self._append(EntryKind.REMEASURED, value, branch=node.branch, parent=value.commit_id, summary=summary)
 
     async def add_regression_case(self, case: RegressionCase) -> None:
         self._require(Role.GATE)

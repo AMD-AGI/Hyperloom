@@ -31,6 +31,7 @@ from hyperloom.contracts.blackboard.records import (
     MergeAttempt,
     OpShares,
     QuarantineEvent,
+    RecordedValue,
     RegressionCase,
     SessionProfile,
     TestRecord,
@@ -96,6 +97,7 @@ PAYLOADS: dict[EntryKind, type] = {
     EntryKind.LEASE_START: LeaseStart,
     EntryKind.LEASE_END: LeaseEnd,
     EntryKind.AGENT_MAP: AgentMapWrite,
+    EntryKind.REMEASURED: RecordedValue,
 }
 
 
@@ -114,6 +116,8 @@ class BlackboardState:
         self.merge_attempted_at: list[float] = []
         self.lineage: list[LineageEvent] = []
         self.baselines: list[BaselineRecord] = []
+        #: Per commit, its value as it was last measured again (``EntryKind.REMEASURED``).
+        self.remeasured: dict[str, RecordedValue] = {}
         self.regressions: list[RegressionCase] = []
         self.quarantine: list[QuarantineEvent] = []
         self.lease_starts: dict[str, LeaseStart] = {}
@@ -177,6 +181,7 @@ class BlackboardState:
             EntryKind.LEASE_START: lambda _entry, value: self.lease_starts.setdefault(value.lease_id, value),
             EntryKind.LEASE_END: lambda _entry, value: self.lease_ends.append(value),
             EntryKind.AGENT_MAP: self._agent_map,
+            EntryKind.REMEASURED: lambda _entry, value: self.remeasured.__setitem__(value.commit_id, value),
         }
 
     def _request(self, entry: Entry, request: TestRequest) -> None:
