@@ -13,8 +13,10 @@ whether to restart the run from that file's ``final`` field and nothing else:
 * no ``exit.json``, or ``final: false`` -- the process died.  Restarted.
 
 A spec may name its ``flow``: ``multibranch``, the default, or ``conc_sweep``, which the multi-branch command runs too.
-The retired ``single`` flow is refused, as is a spec with neither ``flow`` nor ``multibranch`` (written for the retired default) and any other spec the shared
-validation refuses (:func:`hyperloom.hosted.campaign.parse_campaign`).
+Any other ``flow``, ``single`` included, is refused here with any other problem the shared validation finds
+(:func:`hyperloom.hosted.campaign.parse_campaign`).  A spec with neither ``flow`` nor ``multibranch`` passes that
+validation as ``flow: multibranch`` and is refused only after the installer has run, by the command, which ends the
+run finally naming ``multibranch.workload``.
 
 Before the hand-over, on every leg, the entry runs the packaged ``install.sh`` -- the installer the legacy launchers run
 at every pod start -- with its output in ``$HYPERLOOM_STATE_DIR/install.log``; an installer that fails ends the run

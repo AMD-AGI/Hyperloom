@@ -52,9 +52,10 @@ hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
   name continues, finishes or sweeps a session the other started, on the branch count its manifest holds.
 - **The command behind it:** `hyperloom run`, `hyperloom final-only`, `hyperloom conc-sweep`, `hyperloom review`
   and `hyperloom enablement` run the session command (`hyperloom.cli.session`) in their own process, with the running
-  interpreter's `bin` directory first on `PATH`, so the process an operator started is the session's, help and error
-  messages are `hyperloom-multibranch`'s, and no console script needs to be on `PATH` (a `pip install --target`
-  workspace has its scripts in a `bin` no `PATH` names). `hyperloom run` adds `--max-branches 1` to the command line it
+  interpreter's `bin` directory first on `PATH`, so the process an operator started is the session's and no console
+  script needs to be on `PATH` (a `pip install --target` workspace has its scripts in a `bin` no `PATH` names). Its
+  help and usage, the prefix of its messages and the `component` tag of its judge and authoring LLM calls all say
+  `hyperloom`; the `hyperloom-multibranch` console script still exists and runs the same command. `hyperloom run` adds `--max-branches 1` to the command line it
   hands over unless that line gives `--max-branches` or `--resume`, in any
   spelling `hyperloom-multibranch` reads as one of them (`--max-b 2`, `--res=DIR`); `final-only`, `conc-sweep`,
   `review` and `enablement` are handed over as given.

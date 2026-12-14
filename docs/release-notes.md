@@ -31,7 +31,7 @@ it.
   `python -m hyperloom_multibranch` prints `No module named hyperloom_multibranch`, and a `rebuild.sh` an earlier
   `hyperloom enablement` wrote fails at its last line. The `hyperloom` and `hyperloom-multibranch` commands, their
   options and output, the files a session writes and the `hyperloom_multibranch.component_agents` entry-point group
-  are unchanged, except that their usage and usage errors name `hyperloom` (`usage: hyperloom run ...`, `hyperloom: error: ...`), under `hyperloom-multibranch` too. `hyperloom run`, `final-only`, `review`, `enablement` and `conc-sweep` run the session in their own
+  are unchanged, except that three outputs say `hyperloom` where they said `hyperloom-multibranch`, under either command: the usage and usage errors (`usage: hyperloom run ...`, `hyperloom: error: ...`), the prefix of the session's own messages (`hyperloom: cannot run a session, ...`), and the `component` tag of the session's judge and authoring LLM calls under `HYPERLOOM_LLM_ATTRIBUTION`. A hosted campaign spec that says `"flow": "single"` is refused as any unknown flow is, and one with neither `flow` nor `multibranch` passes the entry's check and is refused after the installer, naming `multibranch.workload`. `hyperloom run`, `final-only`, `review`, `enablement` and `conc-sweep` run the session in their own
   process, so its command line stays `hyperloom run …`; a hosted leg runs `python -m hyperloom.cli.session hosted
   run`. Reinstall (`pip install -e .` or the new wheel) to regenerate the `hyperloom` and `hyperloom-multibranch`
   commands: one an earlier editable install generated fails with `TypeError: 'module' object is not callable`. See [Upgrade](reference/upgrade.md#required-the-multi-branch-modules-moved-into-hyperloom).

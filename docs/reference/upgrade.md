@@ -354,9 +354,11 @@ modules fails with `ModuleNotFoundError`.
   `hyperloom.frameworks.native_builds`,
   `hyperloom.measure.runner.native.session_engine` and
   `hyperloom.rounds.candidate_builds`, and `tune_native_builds` of
-  `hyperloom.measure.runner.native.session_builds`. `TreeBuild` and
-  `TreeBuildStatus` are in
-  `hyperloom.measure.runner.native.session_builds`, and `OptionVerdict` in
+  `hyperloom.measure.runner.native.session_builds`. `TreeBuild` is in
+  `hyperloom.measure.runner.native.session_builds`; `TreeBuildStatus` is
+  removed, and a build's status is
+  `hyperloom.measure.runner.native.session.BuildStatus`, which has the same
+  three values. `OptionVerdict` is in
   `hyperloom.toolbox.option_reviews`. A runtime trial no longer refuses a
   venv whose interpreter reports no `site-packages` directory.
 
@@ -435,9 +437,13 @@ single-branch packages `hyperloom.inference_optimizer` and `hyperloom.orchestrat
 which held only tests by then, are deleted. The `hyperloom` and
 `hyperloom-multibranch` commands, their options, output and exit codes, the files a
 session writes and the `hyperloom_multibranch.component_agents` entry-point group
-are unchanged, except that the usage and usage errors of both commands name
-`hyperloom`: `usage: hyperloom run ...` and `hyperloom: error: ...`, where they said
-`hyperloom-multibranch`. What changed is every module path a script, a launcher or out-of-tree
+are unchanged, except for three outputs that said `hyperloom-multibranch` and now say
+`hyperloom`, under either command: the usage and usage errors (`usage: hyperloom run ...`
+and `hyperloom: error: ...`); the prefix of the session's own messages (`hyperloom: cannot
+run a session, ...`, `hyperloom: hosted run: ...`, `hyperloom: conc sweep ...`); and the
+`component` tag the session's judge and authoring LLM calls carry to the gateway under
+`HYPERLOOM_LLM_ATTRIBUTION` (in LiteLLM's `request_tags`). A filter or spend report that
+matches `hyperloom-multibranch` in those needs `hyperloom`. What changed is every module path a script, a launcher or out-of-tree
 code names. The old paths are gone, not forwarded: `python -m hyperloom_multibranch`
 prints `No module named hyperloom_multibranch`, and an import of an old path raises
 `ModuleNotFoundError`.
@@ -493,6 +499,17 @@ its command line matches these; `hyperloom check` already does.
 A `rebuild.sh` that `hyperloom enablement` wrote before this release ends with
 `python -m hyperloom_multibranch.enablement.environment` and fails there. Run
 `hyperloom enablement` again under this release for a new one.
+
+### Recommended: a campaign spec written for the single flow is refused later, with another error
+
+`hyperloom hosted run` no longer names the retired single flow when it refuses a
+spec. A spec that says `"flow": "single"` still ends the run before the installer,
+with `campaign spec refused: flow must be one of 'multibranch', 'conc_sweep', got 'single'`.
+A spec with neither `flow` nor `multibranch` passes the entry's check as
+`"flow": "multibranch"`: the installer runs, and the session command then ends the run
+with a final `exit.json` (return code 2) and `a multibranch run needs multibranch.workload`
+(and each other field it lacks). A host that
+matched the old errors needs the new ones; the fix to such a spec is unchanged.
 
 ### Required: Python names nothing in Hyperloom called are removed
 
