@@ -509,6 +509,13 @@ class LocalBlackboard(
         state = self._state()
         return self._reader.skipped_rows + state.undecodable
 
+    @property
+    def last_entry_at(self) -> float | None:
+        """When the latest entry was written; ``None`` while the blackboard holds none."""
+
+        entries = self._state().entries
+        return entries[-1].at if entries else None
+
     # --- plumbing -------------------------------------------------------------------------------------------------
 
     def _require(self, *roles: Role) -> None:
