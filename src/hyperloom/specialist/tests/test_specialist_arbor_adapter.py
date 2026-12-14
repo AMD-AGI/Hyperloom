@@ -24,6 +24,7 @@ from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.common.perf_metric import DECODE_SPEED_P50, GRADED_INTVTY_P50, TOTAL_TOKEN_THROUGHPUT
 from hyperloom.contracts.blackboard.records import OpShares
 from hyperloom.launch.frozen_base import FrozenBase, server_argv, server_base
+from hyperloom.launch.server_args import harness_flag_change_reason
 from hyperloom.measure.compile import (
     ComponentLayout,
     PackageBase,
@@ -738,6 +739,13 @@ def test_arbor_is_given_mb_s_rules_as_directives_the_dossier_copies(
     assert "inferencex at concurrency 8, isl 1024, osl 1024" in fixed
     owned = fixed.split("A change never sets ")[1].split(": MB owns them")[0].split(", ")
     assert measurement_envs(owned) == owned and {"ISL", "CONC", "DATASET_PATH"} <= set(owned)
+    harness = "the server's prefix cache off, or back on where the launch turns it off"
+    switch = "(--no-enable-prefix-caching, --enable-prefix-caching)"
+    refused = "MB refuses a keep that changes it when it imports the keep"
+    assert all(f"{harness} {switch}" in rule and refused in rule for rule in (fixed, agentx_rules[0]))
+    off, on = arbor_adapter.HARNESS_FLAGS
+    assert harness_flag_change_reason("", off), "MB's own check refuses the cache turned off"
+    assert harness_flag_change_reason(off, f"{off} {on}"), "and turned back on over a launch that turns it off"
     assert "output_throughput" in kept and "a second measurement confirms" in kept
     agentx_kept = agentx_rules[1]
     assert "in one measurement, which is final unless a guard" in agentx_kept and "second" not in agentx_kept

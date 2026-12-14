@@ -138,6 +138,9 @@ EVAL_ENVS = (ACCURACY_FLOOR_ENV, "GSM8K_LIMIT")
 #: How each of MB's rules starts among Arbor's ``directives``, which every agent reads in its program and the dossier
 #: copies into part 4's rules table (Arbor's docs/hosts.md, the config's ``directives``).
 HOST_RULE = "Host rule (MB)"
+#: The benchmark-harness flags of a launch, the prefix cache's switch off and on, the last of which in a launch
+#: decides it: MB's toolbox refuses the import of a keep that changes it from its parent's (``harness_flag_changed``).
+HARNESS_FLAGS = ("--no-enable-prefix-caching", "--enable-prefix-caching")
 #: The workload kind whose recipe the round resolves, the root's launch holding only what is added to it.
 AGENTX = "agentx"
 #: Arbor's key for the median time per output token of an AgentX round, in seconds as the round's report holds it.
@@ -713,19 +716,22 @@ def _operating_point(workload: Mapping[str, object]) -> dict[str, int]:
 
 
 def host_rules(spec: AgentSpec) -> list[str]:
-    """MB's rules for ``spec``'s runs, as Arbor's ``directives`` (:data:`HOST_RULE`): the workload it holds fixed and
-    the variables it owns, how it keeps a change, its accuracy rule and, when the spec says why, that no source change
-    can be kept. MB refuses or rejects a change that breaks one, whatever Arbor measured; the dossier lists them among
-    the benchmark's rules."""
+    """MB's rules for ``spec``'s runs, as Arbor's ``directives`` (:data:`HOST_RULE`): the workload it holds fixed, the
+    variables it owns and the benchmark-harness flags no keep may change (:data:`HARNESS_FLAGS`), how it keeps a
+    change, its accuracy rule and, when the spec says why, that no source change can be kept. MB refuses or rejects a
+    change that breaks one, whatever Arbor measured; the dossier lists them among the benchmark's rules."""
 
     point = ", ".join(f"{key} {value}" for key, value in _operating_point(spec.workload).items())
     owned = ", ".join(sorted({*SURFACE_ENV_KEYS, DATASET_PATH_ENV, *POINT_ENV_KEYS, *REQUEST_ENV_KEYS}))
+    harness = ", ".join(HARNESS_FLAGS)
     kind = str(spec.workload.get("kind") or "the session's workload")
     objective = _AGENTX_OBJECTIVES[spec.metric] if kind == AGENTX else None
     kept = _agentx_kept(objective) if objective is not None else "that a second measurement confirms"
     rules = [
         f"{HOST_RULE}: the workload is fixed: {kind}{f' at {point}' if point else ''}, measured by MB's client, the"
-        f" only bench of record. A change never sets {owned}: MB owns them and refuses a launch that does.",
+        f" only bench of record. A change never sets {owned}: MB owns them and refuses a launch that does. Nor does it"
+        f" turn the server's prefix cache off, or back on where the launch turns it off ({harness}): that switch is"
+        " the benchmark harness's and no lever, and MB refuses a keep that changes it when it imports the keep.",
         f"{HOST_RULE}: MB keeps a change only on its own measurement of {spec.metric} on its own cards, a gain above"
         f" its bar {kept}; Arbor's numbers decide only Arbor's own KEEPs.",
     ]
@@ -1060,6 +1066,7 @@ __all__ = [
     "DOSSIER_DIR",
     "DOSSIER_INDEX",
     "EVAL_ENVS",
+    "HARNESS_FLAGS",
     "HOST_RULE",
     "INSTALL",
     "KEY_SINCE",
