@@ -447,6 +447,11 @@ the `hyperloom` command an earlier install generated still calls `hyperloom.cli:
 which is now a package, and fails with `TypeError: 'module' object is not callable`.
 The reinstall regenerates the `hyperloom` and `hyperloom-multibranch` commands.
 
+Stop running sessions before upgrading in place: `hyperloom check` and the
+hyperloom-run skill's process scan no longer recognise the session module or the
+specialist children of a session a previous release started, whose command lines name
+`hyperloom_multibranch`.
+
 | Before | Now |
 |---|---|
 | `python -m hyperloom_multibranch <command>` | `python -m hyperloom.cli.session <command>`, the `hyperloom-multibranch` command; `python -m hyperloom <command>` is `hyperloom <command>`, whose `run` opens one branch |

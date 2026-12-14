@@ -305,9 +305,7 @@ above are known options, never read as prefixes. A config
 with none writes no `pinned_unset` key.
 
 The golden layer carries a base's golden acceptance length (speculative decoding
-draft and simulation settings) as its own record. An AgentX session runs a GSM8K
-accuracy round, on its own server and without the golden layer, at the baseline and
-at each candidate that passes the KEEP threshold.
+draft and simulation settings) as its own record.
 
 An AgentX round replays the trace corpus for a fixed profiling duration, as
 InferenceX does: the point's `DURATION` in seconds, 3600 when it sets none, passed
