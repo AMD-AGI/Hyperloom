@@ -175,7 +175,10 @@ Once the flow has ended:
 
 - **A step is booked when it has ended:** its line then gives its exit code and its `status`. Until then it reads
   `not run yet`, and the lines below the list name the step that runs now, its node and since when.
-- **`run` prints the same list when the flow has ended,** after the line `The workflow is done: 3 block(s) booked.`
+- **`run` prints the same list when the flow has ended.**
+- **A step that did not run for the step it needs** is listed with that step's exit code and that step's status
+  word: a sweep whose enablement was refused reads `exit 2, refused`. That it did not run is in its `result.json`
+  (`not_run`) and in its log, not in the list.
 - **`status` reads files only,** so it can be run while `run` is at work, from any place that sees the `workdir`.
 - **`--json`** prints the state: each step's exit code, the keys of its result the flow keeps, and its folder.
 
