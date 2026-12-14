@@ -232,7 +232,7 @@ package version and the commit), 1.2.0's included, before anything is written
 to it, exit 2:
 
 ```text
-hyperloom-multibranch: error: the session in SESSION_DIR was written by Hyperloom 1.2.0 at commit 'COMMIT' and this is VERSION at commit 'COMMIT'. A session is resumed only by the tree that wrote it: finish it under that tree, or start a new session.
+hyperloom: error: the session in SESSION_DIR was written by Hyperloom 1.2.0 at commit 'COMMIT' and this is VERSION at commit 'COMMIT'. A session is resumed only by the tree that wrote it: finish it under that tree, or start a new session.
 ```
 
 A restart of a hosted run that takes such a session over ends the run with the
@@ -440,7 +440,9 @@ single-branch packages `hyperloom.inference_optimizer` and `hyperloom.orchestrat
 which held only tests by then, are deleted. The `hyperloom` and
 `hyperloom-multibranch` commands, their options, output and exit codes, the files a
 session writes and the `hyperloom_multibranch.component_agents` entry-point group
-are unchanged. What changed is every module path a script, a launcher or out-of-tree
+are unchanged, except that the usage and usage errors of both commands name
+`hyperloom`: `usage: hyperloom run ...` and `hyperloom: error: ...`, where they said
+`hyperloom-multibranch`. What changed is every module path a script, a launcher or out-of-tree
 code names. The old paths are gone, not forwarded: `python -m hyperloom_multibranch`
 prints `No module named hyperloom_multibranch`, and an import of an old path raises
 `ModuleNotFoundError`.
@@ -605,7 +607,7 @@ FINAL chose (see [Concurrency sweep after CLOSE](../how-to/run-multibranch.md#co
 Before, it swept a finished `hyperloom optimize` session.
 
 - The directory of an optimize session is refused, exit 2:
-  `hyperloom-multibranch: error: SESSION_DIR is no multi-branch session that ran: ...`.
+  `hyperloom: error: SESSION_DIR is no multi-branch session that ran: ...`.
 - `--conc-sweep-concs` means what it did. `--conc-sweep-parallel`,
   `--launch-info-file`, `--degraded-kb` and `-v` are accepted as well.
 - A session another run holds exits 3; it exited 2.

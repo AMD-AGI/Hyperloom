@@ -94,7 +94,7 @@ ENABLEMENT_COMMAND = "enablement"
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog=PROG, description="Run a multi-branch optimization session.")
+    parser = argparse.ArgumentParser(prog="hyperloom", description="Run a multi-branch optimization session.")
     commands = parser.add_subparsers(dest="command", required=True)
     _add_run_options(commands.add_parser("run", help="Run one session: PRELUDE, EXPLORE, FINAL and CLOSE."))
     _add_enablement_options(

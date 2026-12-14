@@ -124,3 +124,11 @@ def test_python_dash_m_hyperloom_runs_the_dispatcher() -> None:
     )
     assert proc.returncode == 0
     assert proc.stdout.startswith("usage: hyperloom <command>")
+
+
+def test_run_help_names_the_hyperloom_command(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exited:
+        cli.main(["run", "--help"])
+
+    assert exited.value.code == 0
+    assert capsys.readouterr().out.startswith("usage: hyperloom run ")
