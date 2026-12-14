@@ -40,7 +40,9 @@ A branch runs on a node (:mod:`~hyperloom.scheduling.placement`): the session's 
 more and the branch is an agent's, whose agent serves on cards of its own. The node is found before the branch is
 issued, and goes to its roster entry and to its task. An agent's branch that no node has room for is not started to
 wait inside its start: it enters the roster admitted, holds its slot on the fork desk, and is started by the explore
-loop once a node has room, its time to start counted from there.
+loop once a node has room, its time to start counted from there. A mapping branch is asked no place and runs on the
+session's own node: its pass leases cards there whatever a place would say, and holds none for the branch's life.
+Each of its shares is placed as it opens.
 """
 
 from __future__ import annotations
@@ -134,8 +136,7 @@ def _admitted_launch(admitted: AdmittedBranch) -> Launch:
     if admitted.share is not None:
         return Launch(agent=admitted.share.agent, plan=admitted.share.plan)
     if admitted.named is not None:
-        named = admitted.named
-        return Launch(focus=UNFOCUSED, agent=named.agent, plan=named.plan, map_for=named.map_for)
+        return Launch(focus=UNFOCUSED, agent=admitted.named.agent, plan=admitted.named.plan)
     return Launch(repair=admitted.repair)
 
 
@@ -223,7 +224,7 @@ class BranchControl:
     ) -> tuple[BranchEntry, ...]:
         """Open one :attr:`BranchOrigin.AGENT` branch at ``start_commit`` that maps the directions the component agents
         ``map_for`` split, with the first one's dossier pass; each share then opens as a branch the fork desk admits, into
-        the slots the mapping branch holds for them meanwhile."""
+        the slots the mapping branch holds for them meanwhile. It runs on the session's own node (:meth:`_open_named`)."""
 
         launch = Launch(focus=UNFOCUSED, agent=map_for[0], map_for=map_for)
         opened = await self._open_named(BranchOrigin.AGENT, (launch,), start_commit, deadline)
@@ -238,15 +239,15 @@ class BranchControl:
         """Open one branch of ``origin`` for each of ``launches``, each on the node found for it before it is issued;
         the roster entries issued before the roster first refuses one. An agent's branch that no node has room for is
         among them admitted: it waits on the fork desk, holding its slot, and no start clock runs for it until the
-        explore loop finds it a place (:meth:`start_admitted`)."""
+        explore loop finds it a place (:meth:`start_admitted`). A mapping branch is asked no place: its pass leases
+        cards of the session's own node, so it is issued there at once."""
 
         start = BatchStart(origin, start_commit, deadline)
         opened = []
         for launch in launches:
-            node = await self.place(origin)
+            node = HOME if launch.map_for else await self.place(origin)
             if node is None:
-                named = NamedAgent(launch.agent, launch.plan, launch.map_for)
-                waiting = self._desk.wait_for_node(start_commit, named)
+                waiting = self._desk.wait_for_node(start_commit, NamedAgent(launch.agent, launch.plan))
                 if waiting is None:
                     break
                 opened.append(self._roster.entry(waiting.branch))

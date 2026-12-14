@@ -36,6 +36,7 @@ from hyperloom.scheduling.placement import HOME, HomeOnly, Places
 from hyperloom.session.processes import ProcessRegistry
 from hyperloom.scheduling.roster import BranchOrigin, BranchStatus, BranchStop, Roster, StopCause
 from hyperloom.session.settings import RosterCaps
+from hyperloom.specialist.map_session import MapCalls
 from hyperloom.scheduling.tests.peer_fakes import (
     BASE_IMAGE_DIGEST,
     SPECIALIST_POLL_SECONDS,
@@ -397,15 +398,31 @@ async def test_a_waiting_branch_starts_on_the_node_that_got_room_however_long_it
     assert _roster_records(tmp_path)["b01"]["node"] == NODE_B
 
 
-async def test_a_mapping_branch_that_waits_for_a_node_holds_the_slots_of_its_shares_meanwhile(tmp_path: Path) -> None:
-    bench = await Bench(tmp_path, places=GivenPlaces(None)).rooted()
+async def _no_pass(_source: str, _start_commit: str, _deadline: float) -> None:
+    return None
+
+
+async def _no_split(_branch: str, _start_commit: str, _map_for: tuple[str, ...], _outcome: object) -> str:
+    return "no share asked in this test"
+
+
+@pytest.mark.parametrize("answer", [NODE_B, None], ids=["another node has room", "no node has room"])
+async def test_a_mapping_branch_is_asked_no_place_and_runs_on_the_sessions_own_node(
+    tmp_path: Path, answer: str | None
+) -> None:
+    places = GivenPlaces(answer)
+    bench = await Bench(tmp_path, places=places).rooted()
+    bench.sessions.map_with(MapCalls(_no_pass, _no_split))
 
     opened = await bench.control.open_map_branch(("/agents/component", "/agents/other"), bench.root, OPEN_BY)
+    await _runs_started()
 
-    assert [(entry.branch, entry.status) for entry in opened] == [("b01", BranchStatus.ADMITTED)]
+    assert places.asked == 0, "its pass leases cards of the session's own node, whatever a place says"
+    assert [(entry.branch, entry.status, entry.node) for entry in opened] == [("b01", BranchStatus.RUNNING, HOME)]
+    assert bench.sessions.mapping == {"b01": ("/agents/component", "/agents/other")}
+    assert bench.sessions.nodes == {"b01": HOME} and "node" not in _roster_records(tmp_path)["b01"]
+    assert bench.desk.waiting() == (), "it does not wait for a node"
     assert bench.roster.free_slots() == 1, "its own slot and the one it holds for its second share are taken"
-    named = NamedAgent("/agents/component", map_for=("/agents/component", "/agents/other"))
-    assert bench.desk.waiting() == (AdmittedBranch("b01", bench.root, named=named),)
 
 
 async def test_a_waiting_branch_the_roster_has_no_slot_for_takes_no_branch_id(tmp_path: Path) -> None:

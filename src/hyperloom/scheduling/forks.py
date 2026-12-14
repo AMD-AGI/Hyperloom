@@ -62,12 +62,11 @@ WAITING_FOR_NODE = "waiting for a node with room for its agent"
 
 @dataclass(frozen=True)
 class NamedAgent:
-    """An agent the user named whose branch waits for a node: its source, the file of its share of the session's
-    directions (``""`` for none) and, for a mapping branch, the component agents whose directions it maps."""
+    """An agent the user named whose branch waits for a node: its source and the file of its share of the session's
+    directions (``""`` for none). A mapping branch never waits for one: it runs on the session's own node."""
 
     agent: str
     plan: str = ""
-    map_for: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -226,8 +225,6 @@ class ForkDesk:
         detail: dict[str, object] = {"status": "admitted", "start_commit": start_commit, "agent": named.agent}
         if named.plan:
             detail["plan"] = named.plan
-        if named.map_for:
-            detail["map_for"] = list(named.map_for)
         self._decisions.record(Decision(DecisionKind.OPEN, WAITING_FOR_NODE, branch, detail))
         return admitted
 
