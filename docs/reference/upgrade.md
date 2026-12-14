@@ -452,6 +452,28 @@ KernelForge is the only one.
 - A rendered MLPerf point no longer carries `--served-model-name kimi-k3` in
   its server arguments, which only GEAK's handoff launched from; the round
   still serves the name `MLPERF_AGENTIC_MODEL` gives.
+- **Removed modules.** `hyperloom.common.agent_cli` and
+  `hyperloom_multibranch.specialist.geak_interface` are removed, and with them
+  these names: `KernelOptimizer` in `hyperloom_multibranch.scheduling.settings`;
+  `forge_explicitly_enabled` in `hyperloom_common.env`; `is_rocr_level` in
+  `hyperloom_common.visible_devices`; `resolve_e2e_runner` in
+  `hyperloom.common.dep_checkouts`; `overlay_is_loadable` and
+  `validate_overlay_pythonpath` in `hyperloom.common.overlay`;
+  `resolve_gpu_pin`, `coerce_tp`, `resolve_handoff_gpu_ids`,
+  `resolve_handoff_gpu_ids_space`, `resolve_handoff_physical_gpus`,
+  `resolve_handoff_tp` and `resolve_serving_fidelity` in
+  `hyperloom.rounds.gpu.gpu_pin`; `GpuHandoff`, `free_gpus_for_handoff` and
+  `reap_orphaned_servers` in `hyperloom.rounds.serving.server_lifecycle`;
+  `MLPERF_CORPUS` in `hyperloom.common.agentx_workload`; `replayed_trace` in
+  `hyperloom.rounds.workload.agentx_report`; and `GEAK_METRIC_INTVTY`,
+  `GEAK_METRIC_OUTPUT`, `build_agentx_workload_spec`, `geak_acceptance`,
+  `geak_grading_fields` and `geak_metric_axis` in
+  `hyperloom.rounds.workload.agentx_switch`. The fields
+  `Workload.kernel_optimizer`, `SessionProfile.kernel_optimizer`,
+  `MaterializeOptions.grading` and `BenchmarkPoint.workload_spec` are gone too.
+  Out-of-tree Python that imports any of them fails with `ImportError`, and
+  passing or reading a removed field fails with `TypeError` or
+  `AttributeError`.
 
 ### Required: unread result-manifest and resource fields and duplicate Python contracts are removed
 
@@ -863,7 +885,10 @@ or read, and there is no switch that brings it back.
   (`python -m hyperloom.trace_analysis.tracelens.tracelens_analysis` fails with
   `No module named`), and with it the helpers only it used:
   `hyperloom.trace_analysis._trace_reader`,
-  `hyperloom.trace_analysis.count_gpu_kernel_events`,
+  `hyperloom.trace_analysis.count_gpu_kernel_events` (with `is_kernel_event`,
+  `open_json` and `UNREADABLE_TRACE_ERRORS` in
+  `hyperloom.trace_analysis._trace_inputs`), `first_str` in
+  `hyperloom_common.coerce`,
   `tracelens_root` and `tracelens_arch_json` in
   `hyperloom.common.dep_checkouts`, `tracelens_analysis_mode` in
   `hyperloom.frameworks.framework_registry`, `resolve_known_source_prefixes` in
@@ -874,7 +899,9 @@ or read, and there is no switch that brings it back.
   `codex_sandbox`, `resolve_codex_sandbox_mode`,
   `probe_codex_sandbox_capability`, `normalize_codex_result`,
   `normalize_codex_usage`, `CodexSessionResult`, `CodexSessionError`,
-  `CodexSessionTimeoutError` and `CodexHomeCleanupError` are removed.
+  `CodexSessionTimeoutError`, `CodexHomeCleanupError`, `CODEX_SANDBOX_MODES`,
+  `CODEX_SANDBOX_MODE_ENV`, `DEFAULT_CODEX_SANDBOX_MODE` and
+  `HYPERLOOM_RUNTIME_DIR_ENV` are removed.
   `hyperloom.trace_analysis.rocprofv3_analysis`, which nothing called, is
   removed too. Out-of-tree Python that imports any of them fails with
   `ImportError`.
