@@ -31,6 +31,12 @@ finds it running, and it is stopped at the end. A point's figures are then of a 
 points before it, as a sweep of a served model's are. Where a point's launch is not the one the server runs
 (the source launches that concurrency another way), the server is stopped and the point boots its own.
 
+A held reading is a series' round as a call of its own (``held_reading``): the server stays up after it, in a
+folder the caller names, and the tree stays at the reading's commit. The folder records both (``held.json``,
+beside the suite's record of the server), so the next reading there may be another process's, as when each
+point of a sweep is a job. ``release`` stops the server and puts the tree back. A reading that finds the
+server gone boots one.
+
 An accuracy reading is another round of the same launch on the same tree: no load, and the suite's eval alone
 (GSM8K), with every acceptance simulation taken out of the launch, so that the eval scores the model's own text.
 The base launch's golden layer is left out, and what the launch itself sets of a simulated acceptance is removed
@@ -42,6 +48,7 @@ directory and ``bench.json``.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -66,6 +73,10 @@ ACCURACY_METRICS = ("exact_match,strict-match", "exact_match,flexible-extract", 
 #: How long an accuracy round's eval may take, in seconds: the whole task, at the campaign's concurrency.
 EVAL_SECONDS = 3600
 READINGS_DIR = "readings"
+# What a held server's folder records of it, beside the suite's own record of the server.
+HELD_FILE = "held.json"
+# The suite's word, in a round's report, for a round that found no server of its own to run on.
+NO_SERVER = "reuse_not_owned"
 #: How long a reading's server may take to come up, in seconds.
 BOOT_SECONDS = 1800
 #: What the front door puts into the server's environment for the engine pack's own bench: no part of a launch.
@@ -293,24 +304,29 @@ def _git(tree: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", "-C", str(tree), *args], capture_output=True, text=True, check=False)
 
 
+def _head(tree: Path) -> str:
+    """The commit ``tree`` is at; "" for a tree that is in no repository."""
+    return _git(tree, "rev-parse", "--verify", "--quiet", "HEAD").stdout.strip()
+
+
 class _Tree:
     """The served tree at a commit for the length of a reading, then as it was."""
 
     def __init__(self, tree: Path, commit: str, began_on: str = "") -> None:
         self.tree, self.commit, self.began_on, self.back = tree, commit, began_on, ""
 
-    def __enter__(self) -> str:
-        """Check the commit out when it is not the one the tree is at; returns the commit the reading is of, or ""
-        for a tree that is in no repository."""
-        head = _git(self.tree, "rev-parse", "--verify", "--quiet", "HEAD").stdout.strip()
+    def resolve(self) -> tuple[str, str]:
+        """The commit the reading is of and the commit the tree is at, with nothing moved; "" twice for a tree that
+        is in no repository."""
+        head = _head(self.tree)
         if not head:
             # A tree as installed, as in another container of the same image: it is the tree a session begins on,
             # and it holds no commit to check out.
             if self.commit in (FIRST, STANDING):
-                return ""
+                return "", ""
             raise Refused(f"{self.tree} is no git repository here, so it has no commit {self.commit!r}")
         if self.commit == STANDING:
-            return head
+            return head, head
         wanted = self.commit
         if wanted == FIRST:
             # The commit the session's manifest recorded; for a session made before it recorded one, the root.
@@ -321,6 +337,12 @@ class _Tree:
         resolved = _git(self.tree, "rev-parse", "--verify", "--quiet", f"{wanted}^{{commit}}").stdout.strip()
         if not resolved:
             raise Refused(f"{self.tree} has no commit {self.commit!r}")
+        return resolved, head
+
+    def __enter__(self) -> str:
+        """Check the commit out when it is not the one the tree is at; returns the commit the reading is of, or ""
+        for a tree that is in no repository."""
+        resolved, head = self.resolve()
         if resolved == head:
             return head
         if _git(self.tree, "status", "--porcelain", "--untracked-files=no").stdout.strip():
@@ -688,6 +710,145 @@ def stop_held(pid_dir: Path, environ: Mapping[str, str]) -> int:
     return done.returncode
 
 
+def _held(folder: Path) -> dict[str, Any]:
+    """What ``folder`` records of the server it holds; nothing where it holds none."""
+    try:
+        state = json.loads((folder / HELD_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def _hold(folder: Path, state: Mapping[str, Any]) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    scratch = folder / f"{HELD_FILE}.tmp"
+    scratch.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    os.replace(scratch, folder / HELD_FILE)
+
+
+def release(folder: Path | str, environ: Mapping[str, str] | None = None) -> int:
+    """Stop the server ``folder`` holds, and put its tree back as it was before the first reading there. Nothing to
+    do for a folder that is not there. Returns the stop's exit code: 0 when nothing of the server is left.
+
+    The tree is put back only from where the folder's readings left it: a tree that has moved since is left as it is.
+    """
+    environ = os.environ if environ is None else environ
+    folder = Path(folder)
+    if not folder.is_dir():
+        return 0
+    state = _held(folder)
+    code = stop_held(folder, environ)
+    served = Path(str(state.get("served") or ""))
+    if state.get("back") and _head(served) == state.get("commit"):
+        _git(served, "checkout", "--quiet", str(state["back"]))
+    (folder / HELD_FILE).unlink(missing_ok=True)
+    return code
+
+
+def _taken(folder: Path, launch: str, ready: Mapping[str, Any], environ: Mapping[str, str]) -> dict[str, Any]:
+    """What ``folder`` holds, for a round of ``launch`` on ``ready``'s tree, with the tree at that round's commit.
+
+    The record of the rounds before it there stands when they were of this launch and this tree, and the tree is
+    where they left it. Anything else the folder holds is released first, and a hold is begun here."""
+    served = ready["served"]
+    state = _held(folder)
+    if state:
+        same = (state.get("launch"), state.get("tree"), state.get("served")) == (launch, ready["tree"], str(served))
+        if same and _head(served) == state.get("commit"):
+            return state
+        release(folder, environ)
+    tree_at = _Tree(served, ready["tree"], ready["began_on"])
+    commit = tree_at.__enter__()
+    state = {
+        "launch": launch,
+        "tree": ready["tree"],
+        "served": str(served),
+        "commit": commit,
+        "back": tree_at.back,
+        "runs": None,
+    }
+    _hold(folder, state)
+    return state
+
+
+def _no_server(got: Reading) -> bool:
+    """Whether a round that was to find a server found none: the suite refused it before any load."""
+    if got.run_dir is None:
+        return False
+    try:
+        report = json.loads((got.run_dir / bench.ROUND_DIR / "report.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(report, dict) and report.get("failed_step") == NO_SERVER
+
+
+def _on_held(
+    session_dir: Path, folder: Path, launch: str, ready: Mapping[str, Any], point: Mapping[str, int],
+    server_args: str, extra_env: Mapping[str, str] | None, environ: Mapping[str, str],
+) -> Reading:  # fmt: skip
+    """One round on the server ``folder`` holds. The folder's record says which launch the server it may hold was
+    booted with, so the round finds that server or boots one, in this process or in a later one."""
+    state = _taken(folder, launch, ready, environ)
+    moved = point["conc"] if ready["point_launch"] == SOURCE else None
+    launched = layers(ready["held"], launch, environ, server_args=server_args, extra_env=extra_env, conc=moved)
+    runs = hashlib.sha256(json.dumps(launched, sort_keys=True).encode("utf-8")).hexdigest()
+    live = bool(state.get("runs"))
+    if live and state["runs"] != runs:  # the source launches this concurrency another way
+        stop_held(folder, environ)
+        live = False
+    # Recorded before the round: a round that is cut leaves a server that the next one finds, or finds gone.
+    _hold(folder, {**state, "runs": runs})
+    got = None
+    for mode in ("reuse", "boot") if live else ("boot",):
+        lifecycle = {"mode": mode, "pid_dir": str(folder)}
+        got = _measure(session_dir, launch, ready, state["commit"], point, server_args, extra_env, environ, lifecycle)
+        if got.measured or mode == "boot" or not _no_server(got):
+            break
+        # The server went with the process, the job or the container that booted it: what is left of it is cleared.
+        stop_held(folder, environ)
+    if not got.measured:  # a round that did not measure leaves no server to trust
+        stop_held(folder, environ)
+        _hold(folder, {**state, "runs": None})
+    return got
+
+
+def held_reading(
+    session_dir: Path | str,
+    folder: Path | str,
+    *,
+    conc: int | None = None,
+    launch: str = KEPT,
+    tree: str | None = None,
+    isl: int | None = None,
+    osl: int | None = None,
+    server_args: str = "",
+    extra_env: Mapping[str, str] | None = None,
+    environ: Mapping[str, str] | None = None,
+    point_launch: str = SESSION,
+) -> Reading:
+    """One reading on the server ``folder`` holds, which outlives the call. Never raises for a refused reading.
+
+    The first reading there checks the reading's tree out, boots the server and leaves both as they are. A later
+    one, in this process or in another, finds the server and measures on it. ``release`` stops the server and puts
+    the tree back. What is held is on disk, in the folder:
+
+    - a reading of another launch, of another tree, or with the launch its concurrency's source gives when that
+      differs (``point_launch="source"``) has what the folder holds stopped, and boots its own;
+    - a reading that finds the server gone (it went with the job that booted it) boots one;
+    - a round that did not measure leaves no server to trust: it is stopped, and the next reading boots one.
+
+    The other arguments are a reading's. One folder holds one server: two processes do not read there at once.
+    """
+    environ = os.environ if environ is None else environ
+    session_dir, folder = Path(session_dir), Path(folder)
+    try:
+        ready = _ready(session_dir, launch, tree, environ, point_launch)
+        point = _point(ready, conc, isl, osl)
+        return _on_held(session_dir, folder, launch, ready, point, server_args, extra_env, environ)
+    except Refused as refused:
+        return Reading(exit_code=REFUSED, refused=tuple(refused.lines))
+
+
 def series(
     session_dir: Path | str,
     *,
@@ -704,47 +865,34 @@ def series(
     """One launch read at each of ``concs``, in that order, on one server: a reading at a time, as it is measured.
 
     The first round boots the server and leaves it running, each later round finds it, and it is stopped when the
-    series ends, is closed, or is dropped. A round that did not measure leaves no server to trust: it is stopped,
-    and the next round boots one. With ``point_launch="source"`` a point whose launch is not the one the server
-    runs has the server stopped and boots its own. A series that cannot be read at all gives one refused
-    reading, and so does one whose round is refused on the way, which ends it.
+    series ends, is closed, or is dropped: the readings are ``held_reading``'s, in a folder of the series' own,
+    released at its end. A round that did not measure leaves no server to trust: it is stopped, and the next round
+    boots one. With ``point_launch="source"`` a point whose launch is not the one the server runs has the server
+    stopped and boots its own. A series that cannot be read at all gives one refused reading, and so does one
+    whose round is refused on the way, which ends it.
     """
     environ = os.environ if environ is None else environ
     session_dir = Path(session_dir)
     try:
         ready = _ready(session_dir, launch, tree, environ, point_launch)
         points = [_point(ready, conc, isl, osl) for conc in concs]
-        tree_at = _Tree(ready["served"], ready["tree"], ready["began_on"])
-        commit = tree_at.__enter__()
+        commit, _ = _Tree(ready["served"], ready["tree"], ready["began_on"]).resolve()
     except Refused as refused:
         yield Reading(exit_code=REFUSED, refused=tuple(refused.lines))
         return
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    pid_dir = session_dir / READINGS_DIR / f"{stamp}-{launch}-held-{commit[:8] or 'tree'}"
-    pid_dir.mkdir(parents=True, exist_ok=True)
-    running, runs = False, None
+    folder = session_dir / READINGS_DIR / f"{stamp}-{launch}-held-{commit[:8] or 'tree'}"
+    folder.mkdir(parents=True, exist_ok=True)
     try:
         for point in points:
             try:
-                moved = point["conc"] if point_launch == SOURCE else None
-                launched = layers(
-                    ready["held"], launch, environ, server_args=server_args, extra_env=extra_env, conc=moved
-                )
-                if running and launched != runs:  # the source launches this concurrency another way
-                    stop_held(pid_dir, environ)
-                    running = False
-                lifecycle = {"mode": "reuse" if running else "boot", "pid_dir": str(pid_dir)}
-                got = _measure(session_dir, launch, ready, commit, point, server_args, extra_env, environ, lifecycle)
+                got = _on_held(session_dir, folder, launch, ready, point, server_args, extra_env, environ)
             except Refused as refused:  # what a round's config refuses, it refuses at every concurrency
                 yield Reading(exit_code=REFUSED, refused=tuple(refused.lines))
                 return
-            running, runs = got.measured, launched
-            if not running:
-                stop_held(pid_dir, environ)
             yield got
     finally:
-        stop_held(pid_dir, environ)
-        tree_at.__exit__(None, None, None)
+        release(folder, environ)
 
 
 def readings(session_dir: Path | str, **named: Any) -> list[Reading]:
@@ -784,11 +932,13 @@ __all__ = [
     "brief",
     "delta",
     "env_delta",
+    "held_reading",
     "layers",
     "pair",
     "point_launches",
     "reading",
     "readings",
+    "release",
     "round_config",
     "series",
     "source_launch",

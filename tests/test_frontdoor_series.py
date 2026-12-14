@@ -32,21 +32,29 @@ def session_dir(tmp_path, served, environ):
     return run.session_dir
 
 
+GONE = "the server is gone"
+
+
 @pytest.fixture
 def rounds(served, monkeypatch):
     """Stands in for the suite: a round records its concurrency, its lifecycle and the tree it ran on, and measures
-    unless its concurrency is in ``fails``; a stop of a held server is recorded with the tree it found."""
+    unless its concurrency is in ``fails``; a stop of a held server is recorded with the tree it found. With
+    ``GONE`` in ``fails``, the next round that is to find a server finds none, as the suite reports it."""
     seen, stops, fails = [], [], set()
 
     def run_round(config, run_dir, log, environ):
         document = json.loads(config.read_text())
         conc = document["fixed"]["concurrency"]
-        seen.append(
-            (conc, document["lifecycle"]["mode"], document["lifecycle"]["pid_dir"], _git(served, "rev-parse", "HEAD"))
-        )
+        mode = document["lifecycle"]["mode"]
+        seen.append((conc, mode, document["lifecycle"]["pid_dir"], _git(served, "rev-parse", "HEAD")))
         if conc in fails:
             return 1
         run_dir.mkdir()
+        if mode == "reuse" and GONE in fails:
+            fails.discard(GONE)
+            report = {"run_status": "failed", "failed_step": "reuse_not_owned", "failure_detail": "no such pid"}
+            (run_dir / "report.json").write_text(json.dumps(report))
+            return 1
         report = {
             "run_status": "completed",
             "fixed": {
@@ -131,6 +139,99 @@ def test_a_round_that_is_refused_on_the_way_ends_the_series_with_one_refused_rea
     assert got.exit_code == 2 and "CUDA_VISIBLE_DEVICES" in got.refused[0]
     # no round ran, whatever was held is stopped, and the tree is back where it was
     assert seen == [] and len(stops) == 1 and _git(served, "rev-parse", "HEAD") == head
+
+
+def test_a_held_reading_leaves_its_server_and_its_tree_for_the_next_call(session_dir, served, rounds):
+    """What is held is on disk: a second call, as a second process would make it, finds the server the first
+    booted, on the tree the first left checked out; a release stops it and puts the tree back."""
+    seen, stops, _ = rounds
+    head, first = _git(served, "rev-parse", "HEAD"), _git(served, "rev-list", "--max-parents=0", "HEAD")
+    folder = session_dir / "readings" / "an-arm"
+    got = reading.held_reading(session_dir, folder, launch="start", conc=8)
+    assert got.measured and got.output_throughput == 800.0 and got.of["tree"] == first
+    # nothing is stopped and the tree stays where the reading was made
+    assert stops == [] and _git(served, "rev-parse", "HEAD") == first
+    held = json.loads((folder / "held.json").read_text())
+    assert (held["launch"], held["commit"], held["served"]) == ("start", first, str(served)) and held["runs"]
+    again = reading.held_reading(session_dir, folder, launch="start", conc=2)
+    assert again.measured and again.of["tree"] == first
+    assert [(conc, mode, tree) for conc, mode, _, tree in seen] == [(8, "boot", first), (2, "reuse", first)]
+    assert {pid_dir for _, _, pid_dir, _ in seen} == {str(folder)} and stops == []
+    # the release: the server is stopped while its tree is still checked out, then the tree is as it was
+    reading.release(folder)
+    assert stops == [(str(folder), first)] and _git(served, "rev-parse", "HEAD") == head
+    assert _git(served, "symbolic-ref", "--short", "HEAD")  # back on its branch, not on a detached commit
+    assert not (folder / "held.json").exists()
+    # a reading after the release begins anew
+    reading.held_reading(session_dir, folder, launch="start", conc=2)
+    assert seen[-1][1] == "boot"
+    reading.release(folder)
+    assert reading.release(session_dir / "readings" / "never-held") == 0 and len(stops) == 2
+
+
+def test_a_held_reading_that_finds_its_server_gone_boots_one(session_dir, rounds):
+    """The job that booted the server ended, and the server with it: the folder still says one may be up."""
+    seen, stops, fails = rounds
+    folder = session_dir / "readings" / "an-arm"
+    assert reading.held_reading(session_dir, folder, conc=8).measured
+    fails.add(GONE)
+    got = reading.held_reading(session_dir, folder, conc=2)
+    assert got.measured and got.output_throughput == 200.0
+    # what was left of the old server is cleared before the new one is booted
+    assert [(conc, mode) for conc, mode, _, _ in seen] == [(8, "boot"), (2, "reuse"), (2, "boot")] and len(stops) == 1
+    assert reading.held_reading(session_dir, folder, conc=32).measured and seen[-1][:2] == (32, "reuse")
+    reading.release(folder)
+
+
+def test_a_held_round_that_does_not_measure_leaves_no_server_for_the_next_call(session_dir, rounds):
+    seen, stops, fails = rounds
+    folder = session_dir / "readings" / "an-arm"
+    assert reading.held_reading(session_dir, folder, conc=8).measured
+    fails.add(2)
+    assert not reading.held_reading(session_dir, folder, conc=2).measured
+    assert len(stops) == 1 and json.loads((folder / "held.json").read_text())["runs"] is None
+    assert reading.held_reading(session_dir, folder, conc=32).measured
+    assert [mode for _, mode, _, _ in seen] == ["boot", "reuse", "boot"]
+    reading.release(folder)
+
+
+def test_a_folder_holds_one_launch_on_one_tree_and_another_has_it_released_first(session_dir, served, rounds):
+    seen, stops, _ = rounds
+    head, first = _git(served, "rev-parse", "HEAD"), _git(served, "rev-list", "--max-parents=0", "HEAD")
+    folder = session_dir / "readings" / "an-arm"
+    assert reading.held_reading(session_dir, folder, launch="start", conc=8).measured
+    # the kept launch, on the tree as it stands: the start launch's server is stopped and its tree put back first
+    assert reading.held_reading(session_dir, folder, launch="kept", conc=8).measured
+    assert [(mode, tree) for _, mode, _, tree in seen] == [("boot", first), ("boot", head)]
+    assert stops == [(str(folder), first)]
+    assert json.loads((folder / "held.json").read_text())["launch"] == "kept"
+    reading.release(folder)
+    assert _git(served, "rev-parse", "HEAD") == head
+
+
+def test_a_tree_that_moved_under_a_held_server_is_not_put_back_and_the_server_is_not_trusted(
+    session_dir, served, rounds
+):
+    seen, stops, _ = rounds
+    head, first = _git(served, "rev-parse", "HEAD"), _git(served, "rev-list", "--max-parents=0", "HEAD")
+    folder = session_dir / "readings" / "an-arm"
+    assert reading.held_reading(session_dir, folder, launch="start", conc=8).measured
+    _git(served, "checkout", "-q", "--detach", head)  # someone else moved the tree
+    assert reading.held_reading(session_dir, folder, launch="start", conc=2).measured
+    # the server is stopped where the tree was found, a new one is booted on the reading's own tree
+    assert stops == [(str(folder), head)]
+    assert [(mode, tree) for _, mode, _, tree in seen] == [("boot", first), ("boot", first)]
+    reading.release(folder)
+    # back to where the second hold found the tree
+    assert _git(served, "rev-parse", "HEAD") == head
+
+
+def test_a_held_reading_that_is_refused_boots_nothing(tmp_path, session_dir, rounds):
+    folder = session_dir / "readings" / "an-arm"
+    got = reading.held_reading(tmp_path / "nothing", folder, conc=8)
+    assert got.exit_code == 2 and "no Hyperloom 2.0 session" in got.refused[0]
+    got = reading.held_reading(session_dir, folder, launch="best", conc=8)
+    assert got.exit_code == 2 and rounds[0] == [] and not folder.exists()
 
 
 def test_the_command_that_stops_a_held_server_finds_none_where_none_was_left(tmp_path):
