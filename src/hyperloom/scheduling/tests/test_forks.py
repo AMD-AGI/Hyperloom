@@ -24,7 +24,15 @@ from hyperloom.contracts.judgement import AccuracyVerdict, Judgement, Verdict
 from hyperloom.contracts.intent import Intent, IntentLayer
 from hyperloom.session.clock import Clock
 from hyperloom.scheduling.decisions import DecisionLog
-from hyperloom.scheduling.forks import QUEUE_FULL, WAITING, AdmittedBranch, ForkDesk, PendingBranch
+from hyperloom.scheduling.forks import (
+    QUEUE_FULL,
+    WAITING,
+    WAITING_FOR_NODE,
+    AdmittedBranch,
+    ForkDesk,
+    NamedAgent,
+    PendingBranch,
+)
 from hyperloom.scheduling.roster import BranchOrigin, BranchStatus, BranchStop, Roster, StopCause
 from hyperloom.session.settings import RosterCaps
 from hyperloom.scheduling.tests.peer_fakes import tagged
@@ -298,3 +306,46 @@ async def test_a_hold_survives_a_restart_of_the_roster_and_goes_with_its_branch_
     assert again.free_slots() == 1
     again.stop("b01", BranchStop(StopCause.GAVE_UP, "mapped", CLOCK.now()))
     assert again.free_slots() == 3
+
+
+def test_a_named_agents_branch_waits_for_a_node_as_a_fork_waits_admitted_at_the_highest_k_holding_a_slot(
+    tmp_path: Path,
+) -> None:
+    roster, desk = _desk(tmp_path, max_branches=3)
+    named = NamedAgent("/agents/component", "/shares/share-1.json")
+
+    admitted = desk.wait_for_node("c0", named)
+
+    assert admitted == AdmittedBranch("b02", "c0", named=named)
+    entry = roster.entry("b02")
+    assert (entry.status, entry.origin, entry.from_branch, entry.k, entry.node) == (
+        BranchStatus.ADMITTED,
+        BranchOrigin.AGENT,
+        "",
+        2,
+        "",
+    )
+    assert roster.free_slots() == 1
+    assert "b02" not in roster.quota_policy((), {}).branch_k
+    assert desk.waiting() == (admitted,) and desk.pending() == ()
+    [row] = _logged(tmp_path)
+    assert (row["kind"], row["reason"], row["branch"]) == ("open", WAITING_FOR_NODE, "b02")
+    assert row["detail"] == {
+        "status": "admitted",
+        "start_commit": "c0",
+        "agent": "/agents/component",
+        "plan": "/shares/share-1.json",
+    }
+
+
+def test_a_branch_that_would_wait_for_a_node_takes_no_id_when_the_roster_has_no_slot_or_is_closing(
+    tmp_path: Path,
+) -> None:
+    roster, desk = _desk(tmp_path, max_branches=1)
+
+    assert desk.wait_for_node("c0", NamedAgent("/agents/component")) is None
+    assert desk.waiting() == ()
+    roster.stop("b01", BranchStop(StopCause.JUDGE, "flat", CLOCK.now()))
+    roster.close()
+    assert desk.wait_for_node("c0", NamedAgent("/agents/component")) is None
+    assert roster.next_branch_id() == "b02"

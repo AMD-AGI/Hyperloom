@@ -176,3 +176,37 @@ def test_snapshot_follows_every_change(tmp_path: Path) -> None:
     assert record["branch"] == branch
     assert record["status"] == "stopped"
     assert record["stop"] == {"cause": "judge", "reason": NO_GAIN, "at": NOW}
+
+
+def test_a_branch_keeps_the_node_it_was_placed_on_across_a_restart_and_a_branch_at_home_writes_none(
+    tmp_path: Path,
+) -> None:
+    roster = _roster(tmp_path, max_branches=3)
+    home = _open(roster)
+    placed = roster.next_branch_id()
+    roster.open(placed, origin=BranchOrigin.AGENT, start_commit=ROOT, k=1)
+    roster.placed(placed, "node-b")
+    waiting = roster.next_branch_id()
+    roster.open(waiting, origin=BranchOrigin.AGENT, start_commit="", k=1)
+
+    roster.started(waiting, ROOT, "node-c")
+
+    records = {record["branch"]: record for record in json.loads((tmp_path / "MB-roster.json").read_text())["entries"]}
+    assert "node" not in records[home]
+    assert (records[placed]["node"], records[waiting]["node"]) == ("node-b", "node-c")
+    again = _roster(tmp_path, max_branches=3)
+    assert [(entry.branch, entry.node) for entry in again.entries()] == [
+        (home, ""),
+        (placed, "node-b"),
+        (waiting, "node-c"),
+    ]
+    assert again.entry(waiting).status is BranchStatus.RUNNING
+
+
+def test_a_roster_written_before_branches_had_a_node_reads_every_branch_at_home(tmp_path: Path) -> None:
+    roster = _roster(tmp_path)
+    branch = _open(roster)
+    snapshot = tmp_path / "MB-roster.json"
+    assert "node" not in json.loads(snapshot.read_text())["entries"][0], "the file as an earlier run left it"
+
+    assert _roster(tmp_path).entry(branch).node == ""

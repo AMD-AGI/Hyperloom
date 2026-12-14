@@ -602,6 +602,16 @@ def test_prompt_shows_idle_slots_apart_from_queued_tests_and_each_branchs_own() 
         assert field in JUDGE_SYSTEM_PROMPT and field in PLAYBOOK_JUDGE_PROMPT
 
 
+def test_prompt_names_the_node_of_a_branch_placed_on_another_one_and_none_for_a_branch_at_home() -> None:
+    placed = replace(_entry("b02", origin=BranchOrigin.AGENT), node="node-b")
+    at_home, on_another = _state(_view()), _state(_view(roster=(*ROSTER[:2], placed, ROSTER[3])))
+
+    rows = {row["branch"]: row for row in on_another["branches"]}
+    assert rows["b02"]["node"] == "node-b"
+    assert all("node" not in row for branch, row in rows.items() if branch != "b02")
+    assert all("node" not in row for row in at_home["branches"]), "a session on one node shows the judge no node"
+
+
 @pytest.mark.parametrize("system", [JUDGE_SYSTEM_PROMPT, PLAYBOOK_JUDGE_PROMPT])
 def test_prompt_names_k_as_the_judges_lever_and_when_to_raise_or_lower_a_branchs(system: str) -> None:
     prose = " ".join(system.split())

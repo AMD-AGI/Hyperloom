@@ -31,14 +31,16 @@ from hyperloom.session.clock import Clock
 from hyperloom.scheduling.context import SchedulerContext
 from hyperloom.session.layout import SessionLayout
 from hyperloom.scheduling.decisions import DecisionLog
-from hyperloom.scheduling.forks import AdmittedBranch, ForkDesk
+from hyperloom.scheduling.forks import WAITING_FOR_NODE, AdmittedBranch, ForkDesk, NamedAgent
+from hyperloom.scheduling.placement import HOME, HomeOnly, Places
 from hyperloom.session.processes import ProcessRegistry
-from hyperloom.scheduling.roster import BranchOrigin, BranchStop, Roster, StopCause
+from hyperloom.scheduling.roster import BranchOrigin, BranchStatus, BranchStop, Roster, StopCause
 from hyperloom.session.settings import RosterCaps
 from hyperloom.scheduling.tests.peer_fakes import (
     BASE_IMAGE_DIGEST,
     SPECIALIST_POLL_SECONDS,
     DownToolbox,
+    GivenPlaces,
     RecordedReservations,
     RecordedSessions,
     RecordingToolbox,
@@ -116,8 +118,10 @@ class Bench:
         runtime: type[RefusingRuntime] = RefusingRuntime,
         clock: Clock = CLOCK,
         steps: Mapping[str, SessionStep] | None = None,
+        places: Places | None = None,
     ) -> None:
         self.clock = clock
+        self.places = places
         self.blackboard = LocalBlackboard(tmp_path / "nb", Writer(Role.SCHEDULER, "scheduler"), clock=clock.now)
         self.gate_blackboard = LocalBlackboard(tmp_path / "nb", Writer(Role.GATE, "rule-gate"), clock=clock.now)
         self.roster = Roster(RosterCaps(3, 2, 8), tmp_path / "MB-roster.json", clock)
@@ -150,6 +154,7 @@ class Bench:
             self.clock,
             self.desk,
             self.reserved,
+            self.places if self.places is not None else HomeOnly(),
         )
 
     def controlling(self, toolbox: RecordingToolbox, tmp_path: Path) -> BranchControl:
@@ -295,6 +300,122 @@ async def test_the_blackboard_records_an_agent_branch_as_autonomous_and_a_user_b
 
     drivers = {node.branch: node.driver for node in (await bench.blackboard.snapshot()).lineage.branches}
     assert (drivers["b01"], drivers["b02"]) == (BranchDriver.SPECIALIST, BranchDriver.AUTONOMOUS)
+
+
+AGENT = "https://github.com/acme/agent@v1"
+NODE_B = "node-b"
+
+
+def _roster_records(tmp_path: Path) -> dict[str, dict[str, object]]:
+    document = json.loads((tmp_path / "MB-roster.json").read_text())
+    return {record["branch"]: record for record in document["entries"]}
+
+
+def _decisions(tmp_path: Path) -> list[dict[str, object]]:
+    return [json.loads(line) for line in (tmp_path / "MB-decisions.jsonl").read_text().splitlines()]
+
+
+async def test_a_session_on_one_node_runs_every_branch_at_home_and_its_roster_names_no_node(tmp_path: Path) -> None:
+    bench = await Bench(tmp_path).rooted()
+
+    await bench.control.open_user_branches(("Fuse the MoE gate.",), bench.root, OPEN_BY)
+    await bench.control.open_agent_branches((AGENT,), bench.root, OPEN_BY)
+    await _runs_started()
+
+    placed = [(entry.branch, entry.node, entry.status) for entry in bench.roster.entries()[1:]]
+    assert placed == [("b01", HOME, BranchStatus.RUNNING), ("b02", HOME, BranchStatus.RUNNING)]
+    assert bench.sessions.nodes == {"b01": HOME, "b02": HOME}
+    assert all("node" not in record for record in _roster_records(tmp_path).values())
+    assert all("node" not in row["detail"] for row in _decisions(tmp_path))
+    assert bench.desk.waiting() == ()
+
+
+async def test_an_agents_branch_runs_on_the_node_found_for_it_and_a_specialists_branch_is_never_placed(
+    tmp_path: Path,
+) -> None:
+    places = GivenPlaces(NODE_B)
+    bench = await Bench(tmp_path, places=places).rooted()
+
+    await bench.control.open_user_branches(("Fuse the MoE gate.",), bench.root, OPEN_BY)
+    await bench.control.open_branches(1, BatchStart(BranchOrigin.FIRST_BATCH, bench.root, OPEN_BY))
+    opened = await bench.control.open_agent_branches((AGENT,), bench.root, OPEN_BY)
+    await _runs_started()
+
+    assert places.asked == 1, "only an agent's branch holds cards of its own"
+    assert [(entry.branch, entry.node, entry.status) for entry in opened] == [("b03", NODE_B, BranchStatus.RUNNING)]
+    assert bench.sessions.nodes == {"b01": HOME, "b02": HOME, "b03": NODE_B}
+    records = _roster_records(tmp_path)
+    assert records["b03"]["node"] == NODE_B
+    assert "node" not in records["b01"] and "node" not in records["b02"]
+    started = [row for row in _decisions(tmp_path) if row["reason"] == "agent branch started"]
+    assert [(row["branch"], row["detail"]["node"]) for row in started] == [("b03", NODE_B)]
+    assert Roster(RosterCaps(3, 2, 8), tmp_path / "MB-roster.json", CLOCK).entry("b03").node == NODE_B
+
+
+async def test_an_agents_branch_no_node_has_room_for_waits_admitted_on_the_desk_and_holds_its_slot(
+    tmp_path: Path,
+) -> None:
+    bench = await Bench(tmp_path, places=GivenPlaces(None)).rooted()
+
+    opened = await bench.control.open_agent_branches((AGENT,), bench.root, OPEN_BY, ("/shares/share-1.json",))
+    await _runs_started()
+
+    waiting = [(entry.branch, entry.origin, entry.status, entry.k, entry.node) for entry in opened]
+    assert waiting == [("b01", BranchOrigin.AGENT, BranchStatus.ADMITTED, 2, HOME)]
+    assert bench.desk.waiting() == (AdmittedBranch("b01", bench.root, named=NamedAgent(AGENT, "/shares/share-1.json")),)
+    assert bench.roster.free_slots() == 2, "the waiting branch holds one of the three slots"
+    assert bench.sessions.started == {} and bench.sessions.nodes == {}, "nothing of it was started"
+    assert all("b01" not in policy.branch_k for policy in bench.toolbox.policies), "no quota while it waits"
+    assert [node.branch for node in (await bench.blackboard.snapshot()).lineage.branches] == [INTEGRATION_BRANCH]
+    logged = [(row["branch"], row["kind"], row["reason"]) for row in _decisions(tmp_path)]
+    assert logged == [("b01", "open", WAITING_FOR_NODE)]
+
+
+async def test_a_waiting_branch_starts_on_the_node_that_got_room_however_long_it_waited(tmp_path: Path) -> None:
+    times = [NOW]
+    clock = Clock(now=lambda: times[0])
+    bench = await Bench(tmp_path, clock=clock, places=GivenPlaces(None)).rooted()
+    await bench.control.open_agent_branches((AGENT,), bench.root, OPEN_BY, ("/shares/share-1.json",))
+    (admitted,) = bench.desk.waiting()
+
+    times[0] = NOW + 4 * branches.SPECIALIST_START_SECONDS
+    bench.desk.release(admitted.branch)
+    await bench.control.start_admitted(admitted, OPEN_BY, NODE_B)
+    await _runs_started()
+
+    entry = bench.roster.entry("b01")
+    assert (entry.status, entry.node, entry.start_commit, entry.stop) == (
+        BranchStatus.RUNNING,
+        NODE_B,
+        bench.root,
+        None,
+    )
+    assert bench.sessions.agents == {"b01": AGENT} and bench.sessions.plans == {"b01": "/shares/share-1.json"}
+    assert bench.sessions.nodes == {"b01": NODE_B} and bench.sessions.deadlines == {"b01": OPEN_BY}
+    drivers = {node.branch: node.driver for node in (await bench.blackboard.snapshot()).lineage.branches}
+    assert drivers["b01"] is BranchDriver.AUTONOMOUS
+    assert _roster_records(tmp_path)["b01"]["node"] == NODE_B
+
+
+async def test_a_mapping_branch_that_waits_for_a_node_holds_the_slots_of_its_shares_meanwhile(tmp_path: Path) -> None:
+    bench = await Bench(tmp_path, places=GivenPlaces(None)).rooted()
+
+    opened = await bench.control.open_map_branch(("/agents/component", "/agents/other"), bench.root, OPEN_BY)
+
+    assert [(entry.branch, entry.status) for entry in opened] == [("b01", BranchStatus.ADMITTED)]
+    assert bench.roster.free_slots() == 1, "its own slot and the one it holds for its second share are taken"
+    named = NamedAgent("/agents/component", map_for=("/agents/component", "/agents/other"))
+    assert bench.desk.waiting() == (AdmittedBranch("b01", bench.root, named=named),)
+
+
+async def test_a_waiting_branch_the_roster_has_no_slot_for_takes_no_branch_id(tmp_path: Path) -> None:
+    bench = await Bench(tmp_path, places=GivenPlaces(None)).rooted()
+    await bench.control.open_branches(3, BatchStart(BranchOrigin.FIRST_BATCH, bench.root, OPEN_BY))
+
+    opened = await bench.control.open_agent_branches((AGENT, AGENT), bench.root, OPEN_BY)
+
+    assert opened == () and bench.desk.waiting() == ()
+    assert bench.roster.next_branch_id() == "b04"
 
 
 async def test_each_user_branchs_specialist_runs_on_its_own_direction_in_every_launch_and_a_judge_opened_one_on_none(
