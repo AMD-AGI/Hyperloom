@@ -92,8 +92,14 @@ def scored(monkeypatch):
         report.write_text(json.dumps(document))
         return accuracy.Accuracy(exit_code=held["exit_code"], status=held["status"], report=report, document=document)
 
+    def one_step(session_dir, limit=None):
+        raise accuracy.Refused("this stand-in is the whole check")
+
     monkeypatch.setattr(accuracy, "accuracy", fake)
     monkeypatch.setattr(api, "accuracy", fake)  # what a flow's job calls
+    # The flow lists a check as steps of its own, each a job, and as one step where it cannot list them: the
+    # stand-in is that one step.
+    monkeypatch.setattr(api, "accuracy_steps", one_step)
     monkeypatch.setattr(after, "SPAWN", fixed.inline)  # the step runs here, where this stand-in is
     return SimpleNamespace(calls=calls, held=held)
 

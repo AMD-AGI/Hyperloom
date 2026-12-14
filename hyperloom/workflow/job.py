@@ -24,7 +24,7 @@ session itself.
 | ``launch``, ``tree``, ``server_args``, ``extra_env``, ``conc``, ``isl``, ``osl`` | a reading | which launch of the session, on which tree, with what added, at which point; all optional |
 | ``metrics`` | a reading | which of the reading's figures are its ``total`` and its ``intvty`` |
 | ``concs`` | a sweep | the concurrencies to sweep beside the campaign's own; none for the recipe's |
-| ``step`` | a sweep | one step of the sweep, as the front door names them (``["begin"]``, ``["point", arm, conc]``, ``["stop", arm]``, ``["end"]``); without it the job is the whole sweep |
+| ``step`` | a sweep, an accuracy check | one step of it, as the front door names them (a sweep's ``["begin"]``, ``["point", arm, conc]``, ``["stop", arm]``, ``["end"]``; a check's ``["begin"]``, ``["round", arm]``, ``["end"]``); without it the job is the whole sweep or check |
 | ``limit`` | an accuracy check | how many of the task's questions each round scores; none for all |
 
 A campaign's config is also a reading's: with nothing more said, the reading is of the launch the campaign kept,
@@ -52,10 +52,11 @@ wrote in the session and that report's content, and for a check its verdict (``p
 whose campaign has ended, change nothing, and may be cut at the job's hand-off time as a campaign is: exit 75
 with ``handed_over``, and the job launched again runs what is missing.
 
-**A sweep's step** is a job of its own: what one step leaves for the next is in the session, so the steps of one
-sweep may be different processes, in different jobs of a scheduler. A step's ``result.json`` is the sweep's as
-that step left it; the last step's (``["end"]``) is the sweep's result. A point's job that is sent SIGINT or
-SIGTERM reads its point to the end, cuts the sweep there, and exits 1.
+**A step of a sweep or of an accuracy check** is a job of its own: what one step leaves for the next is in the
+session, so the steps of one sweep may be different processes, in different jobs of a scheduler. A step's
+``result.json`` is the sweep's or the check's as that step left it; the last step's (``["end"]``) is its result.
+The job of a point or of a round that is sent SIGINT or SIGTERM reads it to the end, cuts the sweep or the
+check there, and exits 1.
 
 **A job that needs another** (``_needs`` in its config: the other job's folder, which the planner of fixed steps
 writes) does not run when that one did not end with 0. It leaves that job's result as its own, with ``not_run``
@@ -237,8 +238,14 @@ def sweep(config: dict[str, Any], out: Path, environ=None) -> int:
 
 
 def accuracy(config: dict[str, Any], out: Path, environ=None) -> int:
-    """Score what the config's session kept against what it began with; leave the verdict."""
-    got = api.accuracy(_session_of(config, "an accuracy check"), limit=config.get("limit"), environ=environ)
+    """Score what the config's session kept against what it began with, or run the one step of a check the
+    config names; leave how the check stands, and its verdict when it has one."""
+    session_dir, limit = _session_of(config, "an accuracy check"), config.get("limit")
+    if config.get("step"):
+        with _stop_asked() as asked:
+            got = api.accuracy_step(session_dir, config["step"], limit=limit, environ=environ, cancelled=asked)
+    else:
+        got = api.accuracy(session_dir, limit=limit, environ=environ)
     return _left(out, got, passed=got.passed)
 
 

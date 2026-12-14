@@ -393,8 +393,9 @@ def _arm_folder(session_dir: Path, arm: str) -> Path:
     return session_dir / readings.READINGS_DIR / f"sweep-{launch}-held-{arm}"
 
 
-def _release(session_dir: Path, environ: Mapping[str, str]) -> None:
-    """Nothing of the sweep stays held: each arm's server is stopped, and the served tree is as it was."""
+def release_held(session_dir: Path, environ: Mapping[str, str]) -> None:
+    """Nothing of a sweep stays held: each arm's server is stopped, and the served tree is as it was. Nothing to
+    do where no sweep left a hold; what reads the session's arms off the served tree calls it first."""
     for arm in ARMS:
         readings.release(_arm_folder(session_dir, arm), environ)
 
@@ -594,7 +595,7 @@ def _begun(session_dir: Path, held: Mapping[str, Any], given: Sequence[int], env
     reports = session_dir / REPORTS
     header = _header(session_dir, held)
     # What a sweep that was killed left held: the arms are read off the served tree as it stands.
-    _release(session_dir, environ)
+    release_held(session_dir, environ)
     arms, why_not, detail = arms_here(session_dir, held, environ, _say)
     if why_not:
         return _skipped(session_dir, header, why_not, arms, detail)
@@ -658,7 +659,7 @@ def _cut(
     environ: Mapping[str, str],
 ) -> Sweep:  # fmt: skip
     """A sweep that stops before its last point: nothing stays held, and what was measured stays in the summary."""
-    _release(session_dir, environ)
+    release_held(session_dir, environ)
     document["status"], document["cancel_reason"] = CANCELLED, reason
     return _closed(session_dir, held, document, code)
 
@@ -740,7 +741,7 @@ def _ended(session_dir: Path, held: Mapping[str, Any], environ: Mapping[str, str
     document = _begun_summary(session_dir)
     if document["status"] == SKIPPED:
         return Sweep(exit_code=DONE, status=SKIPPED, report=session_dir / REPORTS / SUMMARY, document=document)
-    _release(session_dir, environ)
+    release_held(session_dir, environ)
     pairs, total = document["summary"]["successful_pairs"], len(document["concs"])
     document["status"] = SUCCEEDED if pairs == total else PARTIAL if pairs else FAILED
     document["cancel_reason"] = ""
@@ -783,7 +784,7 @@ def _swept(
                 return got
         return _ended(session_dir, held, environ)
     finally:
-        _release(session_dir, environ)  # no server outlives the call, whatever ended it
+        release_held(session_dir, environ)  # no server outlives the call, whatever ended it
         for number, handler in before.items():
             signal.signal(number, handler)
 
@@ -847,6 +848,7 @@ __all__ = [
     "ladder",
     "main",
     "point",
+    "release_held",
     "step",
     "steps",
     "sweep",

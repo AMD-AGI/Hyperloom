@@ -715,12 +715,15 @@ python -m hyperloom.frontdoor.accuracy <session> [--limit 400]
   baseline's. Two scores compare only when the suite defined both evals alike; else there is no verdict.
 - **What it leaves:** `<session>/reports/accuracy.json`: `status` (`passed`, `dropped`, `not_scored`,
   `skipped`, `cancelled`), `passed`, the `tolerance`, the `drop`, and for `baseline` and `optimized` each its
-  `accuracy`, its round's status and its folder.
+  `accuracy`, its round's status, its folder and how long it took (`seconds`).
 - **A campaign that kept no change** has the launch it began with scored and no verdict (`skipped`,
   `no_optimization`). A session whose kept tree is not here is skipped as a sweep of it is.
 - **Carried on, one reader at a time, and a stop:** as the sweep. A round that scored is not run again; the
   check holds the sweep's lock; with a hand-off time in the environment it ends before a round that would not
-  fit, with exit code 75.
+  fit, with exit code 75. A round is taken to last as long as the one before it.
+- **A check is steps,** as a sweep is: `accuracy.begin`, `accuracy.arm_round` for each arm and `accuracy.end`,
+  which gives the verdict; `accuracy.steps` lists them, and what one leaves for the next is in the report.
+  `api.accuracy` runs them in one process, and the flow that follows a campaign runs each as a job.
 - **Its exit codes:** 0 when it ended `passed`, `dropped` or `skipped` (a verdict against the kept launch is
   a result, not a failure of the check); 1 when `not_scored` or `cancelled`; 2 refused; 3 the session is held;
   75 handed over.

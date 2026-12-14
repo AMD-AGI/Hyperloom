@@ -26,7 +26,7 @@ is not built.
 | --- | --- |
 | `planner.py` | what a planner is, and how the runner finds one |
 | `fixed.py` | the planner of the tree's own: a flow is the steps its spec lists, each one job of `job.py`, in their order |
-| `after.py` | what follows a campaign, as such a flow on the machine the call is made on: the session's accuracy check, and its sweep as steps of its own, a job a point |
+| `after.py` | what follows a campaign, as such a flow on the machine the call is made on: the session's accuracy check and its sweep, each as steps of its own, a job a round and a job a point |
 | `steps.py` | the steps of a run: `init`, `gate`, `plan`, `job`, `book`, `status` |
 | `driver.py` | the built-in driver: one process that goes through the blocks and, in passes, looks at every running job and starts every job that can start |
 | `__main__.py` | `python -m hyperloom.workflow run`, `status`, `go` |
@@ -145,8 +145,11 @@ python -m hyperloom.workflow.after <session> --accuracy --sweep --concs 16,128
   and a last one, `sweep`, which settles the sweep and whose result is the sweep's. What one leaves for the
   next is in the session: the summary, and the arm's server with the tree it serves. So the runner's record
   says which points are read, a stop comes between two points, and a point is the least that is read again.
-- **A step may need an earlier one** (`needs` in the spec; `fixed.py`). Every step of a sweep needs its first:
-  a sweep that is refused there ends every one of its steps with that refusal, and none of them runs.
+- **An accuracy check is steps too:** `accuracy-begin`, a step for each arm's round (`accuracy-baseline`,
+  `accuracy-optimized`), and a last one, `accuracy`, which gives the verdict and whose result is the check's.
+- **A step may need an earlier one** (`needs` in the spec; `fixed.py`). Every step of a sweep or of a check
+  needs its first: one that is refused there ends every one of its steps with that refusal, and none of them
+  runs.
 - **Carried on:** a call with the steps of the session's latest run, when that run is not over, carries it on.
   A step that ended is not run again; one that was cut is launched again and goes on from what it left in the
   session. Any other call begins a new run.
@@ -183,8 +186,9 @@ python -m hyperloom.workflow.job accuracy --config c32.json --out <the job's fol
   one it kept, over concurrencies, or scored by the bench's eval with a verdict. Each leaves its report in the
   session and how it ended in `result.json`. Cut at the job's hand-off time, the job exits 75 and, launched
   again, does what is missing.
-- **A sweep's job is the whole sweep, or one step of it** (`step` in its config): the steps of one sweep may be
-  different processes, since what one leaves for the next is in the session.
+- **A sweep's job is the whole sweep, or one step of it** (`step` in its config), and so is an accuracy
+  check's: the steps of one sweep may be different processes, since what one leaves for the next is in the
+  session.
 - **A job that needs another** (`_needs` in its config, written by `fixed.py`) does not run when that one did
   not end with 0: it leaves that job's result as its own and ends with its code.
 - **A campaign can go from job to job.** With a hand-off time in the job's environment, the campaign ends its

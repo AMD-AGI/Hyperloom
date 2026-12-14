@@ -305,6 +305,95 @@ def test_a_check_cut_at_the_job_s_hand_off_time_is_handed_over_and_carried_on(se
     assert api.accuracy(session_dir).status == "passed" and [arm for arm, _ in seen] == ["baseline", "optimized"]
 
 
+# -- the check's steps, each a call of its own ---------------------------------------------------------------------------
+
+
+def _step(session_dir, step, **named):
+    """One step, as a job of its own would run it."""
+    return accuracy.step(session_dir, step, **named)
+
+
+def test_a_check_s_steps_run_a_call_at_a_time_leave_what_one_call_of_the_check_leaves(session_dir, evals):
+    seen, _, _ = evals
+    assert accuracy.steps(session_dir, 200) == [("begin",), ("round", "baseline"), ("round", "optimized"), ("end",)]
+    whole = api.accuracy(session_dir, limit=200)
+    (session_dir / "reports" / "accuracy.json").unlink()
+    del seen[:]
+    for step in accuracy.steps(session_dir, 200):
+        got = _step(session_dir, step, **({"limit": 200} if step == ("begin",) else {}))
+        assert got.exit_code == 0, (step, got.refused)
+        assert got.status == ("passed" if step == ("end",) else "in_progress")
+    assert [arm for arm, _ in seen] == ["baseline", "optimized"] and got.passed is True
+
+    def same(document):  # without each round's folder and how long it took
+        sides = {arm: {**document[arm], "run_dir": None, "seconds": None} for arm in ("baseline", "optimized")}
+        return {**document, **sides}
+
+    assert same(got.document) == same(whole.document) and _held(session_dir) == got.document
+    # each side says how long its round took
+    assert isinstance(got.document["baseline"]["seconds"], float)
+
+
+def test_a_step_before_the_first_one_and_a_round_of_no_arm_are_refused(session_dir, evals):
+    got = _step(session_dir, ("round", "baseline"))
+    assert got.exit_code == 2 and "is not begun" in got.refused[0]
+    assert _step(session_dir, ("end",)).exit_code == 2
+    assert _step(session_dir, ("begin",), limit=10).status == "in_progress"
+    got = _step(session_dir, ("round", "best"))
+    assert got.exit_code == 2 and "arms are baseline and optimized" in got.refused[0]
+    assert _step(session_dir, ("middle",)).exit_code == 2 and evals[0] == []
+    with pytest.raises(accuracy.Refused, match="whole number of 1 or more"):
+        accuracy.steps(session_dir, 0)
+
+
+def test_a_round_the_report_holds_is_not_run_again_and_a_round_told_to_stop_cuts_the_check(session_dir, evals):
+    seen, _, _ = evals
+    _step(session_dir, ("begin",))
+    assert _step(session_dir, ("round", "baseline")).exit_code == 0 and len(seen) == 1
+    assert _step(session_dir, ("round", "baseline")).exit_code == 0 and len(seen) == 1
+    got = accuracy.arm_round(session_dir, "optimized", cancelled=lambda: "SIGTERM")
+    assert (got.exit_code, got.status, got.document["reason"]) == (1, "cancelled", "SIGTERM") and len(seen) == 1
+    # carried on by the same step again, and settled by the last
+    assert _step(session_dir, ("round", "optimized")).status == "in_progress" and len(seen) == 2
+    assert _step(session_dir, ("end",)).status == "passed"
+
+
+def test_a_second_round_is_taken_to_last_as_the_first_did_when_the_hand_off_time_is_near(
+    session_dir, evals, monkeypatch
+):
+    """Each round is a job of its own: how long the first took is in the report, for the second to read."""
+    seen, _, _ = evals
+    clock = [1_000_000.0]
+    monkeypatch.setattr(accuracy.time, "time", lambda: clock[0])
+    real = bench.run_round
+
+    def run_round(config, run_dir, log, environ):
+        clock[0] += 600.0  # a round takes ten minutes
+        return real(config, run_dir, log, environ)
+
+    monkeypatch.setattr(bench, "run_round", run_round)
+    monkeypatch.setenv("HYPERLOOM_JOB_UNTIL", str(int(clock[0] + 900)))  # room for one round, not for the second
+    _step(session_dir, ("begin",))
+    first = _step(session_dir, ("round", "baseline"))
+    assert first.exit_code == 0 and first.document["baseline"]["seconds"] == 600.0
+    got = _step(session_dir, ("round", "optimized"))
+    assert (got.exit_code, got.status, got.document["reason"]) == (75, "cancelled", "the job's hand-off time")
+    assert len(seen) == 1 and got.document["optimized"]["status"] == "pending"
+    monkeypatch.delenv("HYPERLOOM_JOB_UNTIL")
+    assert _step(session_dir, ("round", "optimized")).exit_code == 0 and _step(session_dir, ("end",)).passed is True
+
+
+def test_the_steps_of_a_check_of_a_campaign_that_kept_nothing_score_its_baseline_alone(session_dir, served, evals):
+    seen, _, _ = evals
+    (session_dir / "engine" / "workspace_config.json").unlink()
+    _git(served, "reset", "-q", "--hard", "HEAD~1")
+    for step in accuracy.steps(session_dir):
+        got = _step(session_dir, step)
+        assert got.exit_code == 0, (step, got.refused)
+    assert (got.status, got.passed, got.document["skip_reason"]) == ("skipped", None, "no_optimization")
+    assert [arm for arm, _ in seen] == ["baseline"] and got.document["baseline"]["accuracy"] == 0.88
+
+
 def test_a_check_and_a_sweep_do_not_read_one_session_at_once(session_dir, evals):
     reports = session_dir / "reports"
     reports.mkdir(exist_ok=True)

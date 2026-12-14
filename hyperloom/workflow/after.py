@@ -15,6 +15,8 @@ and one rule carries the work on after a stop.
   sweep's. What one leaves for the next is in the session, and each needs the first: a sweep that is refused
   there ends every step with that refusal. A session that cannot be read gets the sweep as one step, which
   says why.
+- **So is an accuracy check:** ``accuracy-begin``, a step for each arm's round (``accuracy-baseline``,
+  ``accuracy-optimized``), and a last one, ``accuracy``, which gives the verdict and whose result is the check's.
 - **Carried on.** A call with the same steps as the session's latest run, when that run is not over, carries that
   run on: a step that ended is not run again, and a step that was cut is launched again and goes on from what it
   left in the session. Any other call begins a new run.
@@ -82,12 +84,12 @@ def steps_of(
     concs: Sequence[int] = (),
     limit: int | None = None,
 ) -> list[dict[str, Any]]:
-    """The steps that follow a session's campaign, in their order: its accuracy check, then its sweep, which is
-    steps of its own. The list is of the session's records and the request alone: the same at every call."""
+    """The steps that follow a session's campaign, in their order: its accuracy check, then its sweep, each of
+    them steps of its own. The list is of the session's records and the request alone: the same at every call."""
     session = str(Path(session_dir))
     listed: list[dict[str, Any]] = []
     if accuracy:
-        listed.append({"id": "accuracy", "kind": "accuracy", "config": {"session_dir": session, "limit": limit}})
+        listed.extend(_accuracy_steps(session, limit))
     if sweep:
         listed.extend(_sweep_steps(session, [int(c) for c in concs]))
     return listed
@@ -95,6 +97,27 @@ def steps_of(
 
 #: The sweep's first step, which every other step of it needs, and its last, whose result is the sweep's.
 SWEEP_BEGIN, SWEEP = "sweep-begin", "sweep"
+#: The same of the accuracy check.
+ACCURACY_BEGIN, ACCURACY = "accuracy-begin", "accuracy"
+
+
+def _accuracy_steps(session: str, limit: int | None) -> list[dict[str, Any]]:
+    """An accuracy check as the flow's steps: the front door's list of them (``api.accuracy_steps``), each a job.
+    For a session that cannot be read, or a limit that is none, the check is one step, whose job says why."""
+    whole = {"id": ACCURACY, "kind": "accuracy", "config": {"session_dir": session, "limit": limit}}
+    try:
+        order = api.accuracy_steps(session, limit)
+    except (Refused, OSError, ValueError):
+        return [whole]
+    listed = []
+    for step in order:
+        config: dict[str, Any] = {"session_dir": session, "step": list(step)}
+        if step[0] == "begin":
+            listed.append({"id": ACCURACY_BEGIN, "kind": "accuracy", "config": {**config, "limit": limit}})
+            continue
+        name = f"accuracy-{step[1]}" if step[0] == "round" else ACCURACY
+        listed.append({"id": name, "kind": "accuracy", "config": config, "needs": ACCURACY_BEGIN})
+    return listed
 
 
 def _sweep_steps(session: str, concs: list[int]) -> list[dict[str, Any]]:

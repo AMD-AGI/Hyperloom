@@ -31,6 +31,8 @@ def test_the_steps_that_follow_a_campaign_are_its_accuracy_check_then_its_sweep(
     assert after.steps_of(tmp_path / "s") == [] and after.after(tmp_path / "s", []).exit_code == 0
 
 
+#: The steps of an accuracy check, as the run's folders name them.
+ACCURACY_STEPS = ["accuracy-begin", "accuracy-baseline", "accuracy-optimized", "accuracy"]
 #: The steps of a sweep of the fixture's session at 8 and 4, as the run's folders name them.
 SWEEP_STEPS = [
     "sweep-begin",
@@ -65,6 +67,26 @@ def test_a_sweep_is_listed_as_steps_of_its_own_each_a_job_that_needs_the_first(s
     assert after.steps_of(session_dir, sweep=True, concs=[4]) == listed
 
 
+def test_an_accuracy_check_is_listed_as_steps_of_its_own_a_job_a_round(session_dir):
+    listed = after.steps_of(session_dir, accuracy=True, limit=100)
+    assert [step["id"] for step in listed] == ACCURACY_STEPS and {step["kind"] for step in listed} == {"accuracy"}
+    session = str(session_dir)
+    assert listed[0] == {
+        "id": "accuracy-begin",
+        "kind": "accuracy",
+        "config": {"session_dir": session, "step": ["begin"], "limit": 100},
+    }
+    assert listed[1] == {
+        "id": "accuracy-baseline",
+        "kind": "accuracy",
+        "config": {"session_dir": session, "step": ["round", "baseline"]},
+        "needs": "accuracy-begin",
+    }
+    assert listed[-1]["config"]["step"] == ["end"] and listed[-1]["needs"] == "accuracy-begin"
+    # a limit that is none: the check is one step, whose job says why
+    assert [step["id"] for step in after.steps_of(session_dir, accuracy=True, limit=0)] == ["accuracy"]
+
+
 def test_what_follows_a_campaign_is_a_run_of_the_flow_in_the_session(session_dir):
     listed = after.steps_of(session_dir, accuracy=True, sweep=True, concs=[4], limit=100)
     got = after.after(session_dir, listed, spawn=fixed.inline, poll=0.01)
@@ -82,7 +104,9 @@ def test_what_follows_a_campaign_is_a_run_of_the_flow_in_the_session(session_dir
     ).is_file()
     spec = json.loads((got.run_dir / "spec.json").read_text())
     assert spec["steps"] == listed and spec["handover"] == "stop"
-    names = ["accuracy", *SWEEP_STEPS]
+    names = [*ACCURACY_STEPS, *SWEEP_STEPS]
+    assert got.steps["accuracy-baseline"]["status"] == "in_progress"
+    assert got.steps["accuracy-baseline"]["document"]["baseline"]["accuracy"] == 0.88
     assert sorted(p.name for p in (got.run_dir / "run").iterdir()) == sorted(f"s{k}-{n}" for k, n in enumerate(names))
     # every step left its result; a point's is the sweep as that point left it, and the last one's is the sweep's
     assert list(got.steps) == names and all(got.code_of(name) == 0 for name in names)
@@ -112,12 +136,13 @@ def test_a_step_that_hands_itself_over_ends_the_call_with_75_and_the_next_call_c
     listed = after.steps_of(session_dir, accuracy=True, sweep=True, concs=[4], limit=100)
     monkeypatch.setenv("HYPERLOOM_JOB_UNTIL", "1")  # this job's hand-off time has come
     got = after.after(session_dir, listed, spawn=fixed.inline, poll=0.01)
-    assert got.exit_code == 75 and got.run_dir.name == "after-1" and got.steps == {}
-    # the step was not launched again here: one hand-over, and nothing booked
-    step = got.run_dir / "run" / "s0-accuracy"
+    # the check's first step reads nothing and ran; its first round was not started
+    assert got.exit_code == 75 and got.run_dir.name == "after-1" and list(got.steps) == ["accuracy-begin"]
+    # the step was not launched again here: one hand-over, and it is not booked
+    step = got.run_dir / "run" / "s1-accuracy-baseline"
     assert json.loads((step / "tries.json").read_text())["handed_over"] == 1
     assert sorted(p.name for p in step.glob("handover-*")) == ["handover-1.json", "handover-1.rc"]
-    assert not (got.run_dir / "run" / "s1-sweep-begin").exists()
+    assert not (got.run_dir / "run" / "s2-accuracy-optimized").exists()
 
     monkeypatch.delenv("HYPERLOOM_JOB_UNTIL")
     again = after.after(session_dir, listed, spawn=fixed.inline, poll=0.01)
@@ -136,7 +161,8 @@ def test_a_stop_ends_the_run_before_its_next_step(session_dir):
         return len(asked) > 1  # yes before the second step
 
     assert driver.run(flow, 0.01, spawn_fn=fixed.inline, stop=stop) == driver.EXIT_STOPPED
-    assert list(after.results(run_dir)) == ["accuracy"] and not (run_dir / "run" / "s1-sweep-begin").exists()
+    assert list(after.results(run_dir)) == ["accuracy-begin"]
+    assert not (run_dir / "run" / "s1-accuracy-baseline").exists()
     # a later call carries the same run on, and runs the step that was not started
     got = after.after(session_dir, listed, spawn=fixed.inline, poll=0.01)
     assert got.run_dir == run_dir and got.exit_code == 0 and got.steps["sweep"]["status"] == "succeeded"

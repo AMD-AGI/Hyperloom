@@ -273,6 +273,33 @@ def test_a_point_s_job_that_is_sent_a_signal_reads_its_point_and_cuts_the_sweep_
         signal.signal(signal.SIGTERM, before)
 
 
+def test_an_accuracy_check_s_step_is_a_job_and_the_last_one_leaves_the_verdict(tmp_path, served, kept, monkeypatch):
+    def run_round(round_config, run_dir, log, environ):
+        document = json.loads(round_config.read_text())
+        run_dir.mkdir()
+        score = 0.86 if document["server"]["candidate"]["args"]["add"] else 0.9
+        report = {"run_status": "completed", "eval": {"task": "gsm8k", "scores": {"exact_match,strict-match": score},
+                                                       "definition_digest": "d", "probe": {"tripped": False}}}  # fmt: skip
+        (run_dir / "report.json").write_text(json.dumps(report))
+        return 0
+
+    monkeypatch.setattr(bench, "run_round", run_round)
+    session = str(tmp_path / "workspace" / "sessions" / "c8")
+    result = None
+    for number, step in enumerate(api.accuracy_steps(session, 50)):
+        config = tmp_path / f"step-{number}.json"
+        config.write_text(json.dumps({"session_dir": session, "limit": 50, "step": list(step)}))
+        out = tmp_path / f"step-{number}"
+        assert job.main(["accuracy", "--config", str(config), "--out", str(out)]) == 0, step
+        result = _result(out)
+        assert (result["status"], result["passed"]) == (("passed", True) if step == ("end",) else ("in_progress", None))
+    assert result["document"]["limit"] == 50 and result["document"]["drop"] == pytest.approx(0.04)
+    assert result["report"].endswith("reports/accuracy.json")
+    config.write_text(json.dumps({"session_dir": session, "step": ["middle"]}))
+    assert job.main(["accuracy", "--config", str(config), "--out", str(out)]) == 2
+    assert "is no step of an accuracy check" in _result(out)["refused"][0]
+
+
 def test_a_job_that_needs_another_runs_only_when_that_one_ended_with_0(tmp_path):
     needs, out = tmp_path / "s0-first", tmp_path / "s1-second"
     needs.mkdir()

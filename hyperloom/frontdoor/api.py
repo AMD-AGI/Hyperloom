@@ -19,7 +19,7 @@ A caller reads a session through this module and not through its files, whose la
 ladder and leaves the comparison in the session's reports (``hyperloom.frontdoor.sweep``); ``sweep_steps``
 lists a sweep's steps and ``sweep_step`` runs one, for a caller that runs each as a job.
 ``accuracy(session_dir)`` scores those two with the bench's eval and leaves a verdict there
-(``hyperloom.frontdoor.accuracy``).
+(``hyperloom.frontdoor.accuracy``); ``accuracy_steps`` and ``accuracy_step`` are its steps, as the sweep's.
 """
 
 from __future__ import annotations
@@ -32,6 +32,8 @@ from typing import Any
 
 from hyperloom.frontdoor import Refused, deliver, engine, optimize, session
 from hyperloom.frontdoor.accuracy import Accuracy, accuracy
+from hyperloom.frontdoor.accuracy import step as accuracy_step
+from hyperloom.frontdoor.accuracy import steps as accuracy_steps
 from hyperloom.frontdoor.reading import Pair, Reading, pair, reading, readings
 from hyperloom.frontdoor.sweep import Sweep, sweep
 from hyperloom.frontdoor.sweep import step as sweep_step
@@ -137,6 +139,7 @@ def campaign(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> R
 
 
 __all__ = [
-    "Accuracy", "Pair", "Reading", "Run", "Sweep", "accuracy", "campaign", "has_session", "pair", "prepare",
+    "Accuracy", "Pair", "Reading", "Run", "Sweep", "accuracy", "accuracy_step", "accuracy_steps", "campaign",
+    "has_session", "pair", "prepare",
     "reading", "readings", "sweep", "sweep_step", "sweep_steps",
 ]  # fmt: skip
