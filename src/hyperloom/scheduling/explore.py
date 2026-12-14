@@ -45,6 +45,11 @@ that, taking its test back. Under ``--max-gpu-hours`` EXPLORE also ends, at a ti
 hours FINAL's share leaves it, and under ``--max-llm-usd`` once the LLM spend recorded by the specialists, the judge
 and the patch resolver reaches it: FINAL runs no specialist and asks no judge, so it gets no share of that cap. EXPLORE
 ends at a tick as well once the toolbox has fewer usable cards than one test needs, and the session then skips FINAL.
+
+A session that runs in a leg, one scheduler job of several, is told when that leg hands it over
+(:attr:`ExploreWindow.hand_off`). EXPLORE then ends no later than that time, and when it is the bound EXPLORE ended at,
+before the session's own end and a caller's cap, EXPLORE ends for the leg's time: no merge is waited for, FINAL does
+not run in this leg, and the session's next leg takes it up. A session told no hand-off time ends EXPLORE as above.
 """
 
 from __future__ import annotations
@@ -117,8 +122,15 @@ OPEN_CUT_REASON = "branch slots taken"
 FORK_NOT_LANDED = "the rule gate did not land the fork"
 PLAYBOOK_FALLBACK_REASON = "the challenger playbook broke the safety envelope; the champion plays from now on"
 PLAYBOOK_OPEN_CUT_REASON = "the playbook opens no more branches now"
-#: The ends of EXPLORE that leave a merge no confirm: the GPU hours EXPLORE has are used, or no card is left to measure on.
-ENDS_WITHOUT_CONFIRM = frozenset({SessionStopReason.GPU_HOURS_EXHAUSTED, SessionStopReason.NO_MEASUREMENT_CARDS})
+#: The ends of EXPLORE that leave a merge no confirm: the GPU hours EXPLORE has are used, no card is left to measure on,
+#: or the time of the leg the session runs in is used up, whose next leg offers the merge again.
+ENDS_WITHOUT_CONFIRM = frozenset(
+    {
+        SessionStopReason.GPU_HOURS_EXHAUSTED,
+        SessionStopReason.NO_MEASUREMENT_CARDS,
+        SessionStopReason.LEG_TIME_EXHAUSTED,
+    }
+)
 
 
 def gave_up_reason(status: SpecialistStatus) -> str:
@@ -160,7 +172,10 @@ class ExploreWindow:
     validation FINAL would run grows; ``explore_end`` moves to it when it is sooner. ``source_changes`` is the
     session's ``RunSettings.source_changes``, which the judge is shown (``JudgeView.source_changes``). ``rounds`` is
     how many map rounds the session's component agents run and what a further one takes
-    (:mod:`~hyperloom.scheduling.map_rounds`): one, unless the session is given more.
+    (:mod:`~hyperloom.scheduling.map_rounds`): one, unless the session is given more. ``hand_off`` is the clock time
+    EXPLORE must end at in the leg the session runs in, for the session to be handed over to its next leg
+    (``math.inf`` in a session that is told none): EXPLORE ends no later (:func:`in_leg`), and when that is the
+    bound it ended at, it ends for the leg's time and not for its own (:func:`clock_end`).
     """
 
     root_commit: str
@@ -177,6 +192,25 @@ class ExploreWindow:
     final_cap: Callable[[], Awaitable[float]] = _uncapped
     source_changes: bool = True
     rounds: MapRounds = MapRounds()
+    hand_off: float = math.inf
+
+
+def in_leg(window: ExploreWindow) -> ExploreWindow:
+    """``window`` as the leg the session runs in has it: EXPLORE ends no later than the leg's hand-off, so every
+    reader of ``explore_end`` reads the end in this leg: the time the branches must have started by and their agents
+    stop at, the time left the judge is shown, and what a further map round has. As it is with no hand-off time."""
+
+    return window if window.hand_off >= window.explore_end else replace(window, explore_end=window.hand_off)
+
+
+def clock_end(window: ExploreWindow) -> SessionStopReason:
+    """Why EXPLORE is over once the clock reached ``window.explore_end``: the leg's time is used up when the leg's
+    hand-off is the bound EXPLORE ended at, the session then being handed over and FINAL not run; else EXPLORE's own
+    time is, which the session's own end and a caller's cap both are. An end that is both is the leg's: the leg ends
+    now, whatever the session has left."""
+
+    leg = window.hand_off <= window.explore_end
+    return SessionStopReason.LEG_TIME_EXHAUSTED if leg else SessionStopReason.TIME_EXHAUSTED
 
 
 @dataclass(frozen=True)
@@ -214,7 +248,8 @@ def spent_gpu_seconds(progress: Iterable[BranchProgress]) -> float:
 def confirm_seconds(window: ExploreWindow, ended: SessionStopReason, now: float, cap: float) -> float:
     """The clock seconds a round's merge tests waiting for their confirm get once EXPLORE ``ended`` at ``now``: one test
     of the workload, or none where that test would end past the session's deadline or past ``cap``, what the window's
-    :attr:`~ExploreWindow.final_cap` last said, or where EXPLORE ended out of GPU hours or of cards to measure on.
+    :attr:`~ExploreWindow.final_cap` last said, or where EXPLORE ended out of GPU hours, of cards to measure on or of
+    the leg's time.
 
     It bounds the merge tests only: a round with a merge whose test ended in it still runs its regression set and lands
     that merge, until one tick short of that deadline and ``cap``, so FINAL still starts before the deadline."""
@@ -278,8 +313,14 @@ class Explorer:
 
         A start commit PRELUDE moved off the root is profiled as the head a merge moved is, so that the refills read
         the op shares of the commit they open on rather than the root's, which PRELUDE analysed from another recipe.
+
+        In a leg that is told its hand-off time, EXPLORE ends no later than it (:func:`in_leg`). When that is the bound
+        it ended at, this returns :attr:`~SessionStopReason.LEG_TIME_EXHAUSTED`: the branches stop and their tests are
+        withdrawn as at any end of EXPLORE, no merge is waited for, and the caller hands the session over rather than
+        going on to FINAL.
         """
 
+        window = in_leg(window)
         merging: asyncio.Future[None] | None = None
         try:
             if window.start_commit != window.root_commit:
@@ -338,7 +379,7 @@ class Explorer:
             await self._open_batch(0 if specialist_open(self._roster.entries()) else 1, first_batch)
         elif await self._apply(opening, first_batch):
             return SessionStopReason.JUDGE_STOPPED
-        return SessionStopReason.TIME_EXHAUSTED if self._clock.now() >= window.explore_end else None
+        return clock_end(window) if self._clock.now() >= window.explore_end else None
 
     async def _open_named(self, window: ExploreWindow) -> None:
         self._rounds.begin()
@@ -376,7 +417,7 @@ class Explorer:
                 if decision is not None and await self._apply(decision, await self._refill(window)):
                     return SessionStopReason.JUDGE_STOPPED
             await self._clock.sleep(min(EXPLORE_TICK_SECONDS, window.explore_end - now))
-        return SessionStopReason.TIME_EXHAUSTED
+        return clock_end(window)
 
     async def _capped(self, window: ExploreWindow) -> ExploreWindow:
         """``window``, ending no later than its :attr:`~ExploreWindow.final_cap` now says, which is kept; the branches'
@@ -716,8 +757,10 @@ __all__ = [
     "ExploreWindow",
     "Explorer",
     "Steering",
+    "clock_end",
     "confirm_seconds",
     "gave_up_reason",
+    "in_leg",
     "integration_row",
     "spent_gpu_seconds",
 ]
