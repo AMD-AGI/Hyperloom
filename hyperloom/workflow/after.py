@@ -20,7 +20,7 @@ and one rule carries the work on after a stop.
 - **Carried on.** A call with the same steps as the session's latest run, when that run is not over, carries that
   run on: a step that ended is not run again, and a step that was cut is launched again and goes on from what it
   left in the session. Any other call begins a new run.
-- **A step's output** is printed as it comes.
+- **A step's output** is printed as it comes. A call that carries a run on prints what its own steps write.
 - **A stop.** SIGINT or SIGTERM is passed on to the step that runs, which ends in its own way (a sweep between two
   of its points), and no later step is started.
 - **This job's hand-off time.** A step that hands itself over (exit 75) ends the call with 75. It is not
@@ -222,14 +222,33 @@ def pass_on(run_dir: Path, number: int) -> int:
     return sent
 
 
-def _echo(run_dir: Path, over: threading.Event) -> None:
-    """Print what the run's steps write to their logs, as it comes, until the run is over."""
-    seen: dict[Path, int] = {}
+def _logs(run_dir: Path) -> list[Path]:
+    """The logs of the run's steps, in the steps' order."""
+
+    def number(log: Path) -> int:
+        digits = log.parent.name[1:].partition("-")[0]
+        return int(digits) if digits.isdigit() else 0
+
+    return sorted((run_dir / "run").glob("*/job.log"), key=number)
+
+
+def said_before(run_dir: Path) -> dict[Path, int]:
+    """How much of each step's log an earlier call has printed: the whole of it, for a step that has ended. A
+    call that carries a run on prints what its own steps write, and not the steps before them again."""
+    return {log: log.stat().st_size for log in _logs(run_dir) if (log.parent / "rc").is_file()}
+
+
+def _echo(run_dir: Path, over: threading.Event, seen: dict[Path, int] | None = None) -> None:
+    """Print what the run's steps write to their logs, as it comes, until the run is over. ``seen`` is how much
+    of each log was printed before (``said_before``)."""
+    seen = dict(seen or {})
     while True:
         last = over.is_set()
-        for log in sorted((run_dir / "run").glob("*/job.log")):
+        for log in _logs(run_dir):
             try:
                 with log.open("rb") as stream:
+                    if log.stat().st_size < seen.get(log, 0):  # a step launched again writes its log anew
+                        seen[log] = 0
                     stream.seek(seen.get(log, 0))
                     new = stream.read()
             except OSError:
@@ -296,7 +315,7 @@ def after(
     except ValueError:  # not the main thread: the caller owns the signals
         pass
     over = threading.Event()
-    echo = threading.Thread(target=_echo, args=(run_dir, over), daemon=True)
+    echo = threading.Thread(target=_echo, args=(run_dir, over, said_before(run_dir)), daemon=True)
     echo.start()
     inline = spawn or SPAWN
     try:

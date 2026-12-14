@@ -280,6 +280,34 @@ def test_minutes_to_the_hand_off_time_count_from_the_call_for_every_step():
     assert after._one_hand_off_time({}, 1_000.0) == {}
 
 
+def test_a_call_that_carries_a_run_on_prints_what_its_own_steps_write(tmp_path, capsys):
+    """The steps that ended in an earlier call were printed then. In the steps' order, the tenth after the second."""
+    import threading
+
+    run = tmp_path / "flows" / "after-1" / "run"
+    for name, text, ended in (
+        ("s0-sweep-begin", "begun\n", True),
+        ("s2-sweep-baseline-c8", "a point cut at the hand-off time\n", False),
+        ("s10-sweep", "the end\n", False),
+    ):
+        (run / name).mkdir(parents=True)
+        (run / name / "job.log").write_text(text)
+        if ended:
+            (run / name / "rc").write_text("0\n")
+    before = after.said_before(run.parent)
+    assert before == {run / "s0-sweep-begin" / "job.log": len("begun\n")}
+    # the step that was cut is launched again and writes its log anew, shorter than what was there
+    (run / "s2-sweep-baseline-c8" / "job.log").write_text("read\n")
+    over = threading.Event()
+    over.set()
+    after._echo(run.parent, over, before)
+    assert capsys.readouterr().out == "read\nthe end\n"
+    # a log that shrank below what was printed of it is printed from its start
+    (run / "s0-sweep-begin" / "job.log").write_text("x\n")
+    after._echo(run.parent, over, before)
+    assert capsys.readouterr().out.startswith("x\n")
+
+
 def test_a_signal_is_passed_on_to_the_step_that_runs(tmp_path):
     run_dir = tmp_path / "flows" / "after-1"
     step = run_dir / "run" / "s0-sweep"
