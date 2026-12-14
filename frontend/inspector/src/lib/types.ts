@@ -129,7 +129,10 @@ export interface Summary {
 }
 
 export type TestState = "in_flight" | "measured" | "judged" | "withdrawn";
-export type TestHealth = "running" | "ok" | "withdrawn" | "candidate_failed" | "infra_failed" | "unclear";
+/** `in_flight`: requested, not measured yet, queued or running (the session does not record which); `unfinished`: the
+ *  run ended before it was measured. */
+export type TestHealth =
+  "in_flight" | "unfinished" | "ok" | "withdrawn" | "candidate_failed" | "infra_failed" | "unclear";
 
 export interface Test {
   request_id: string;
@@ -139,6 +142,9 @@ export interface Test {
   parent_commit: string;
   state: TestState;
   requested_at: number;
+  /** When its measurement ran, as its result says; null before the result or when the result does not say. */
+  started_at: number | null;
+  finished_at: number | null;
   measured_at: number | null;
   judged_at: number | null;
   withdrawn_at: number | null;
@@ -199,10 +205,14 @@ export interface Graph {
   edges: BranchEdge[];
 }
 
-/** A test on its branch's lane, from its request to its measurement or withdrawal, or to the clock while it runs. */
+/** A test on its branch's lane, waiting from its request (`queued`) to `start`, then running to `end`: a measured test
+ *  from its measurement's start to its finish; one whose result does not say, or that was withdrawn, from its request
+ *  to its measurement or withdrawal; one without a result from its request to the clock, or to the run's end once the
+ *  run has ended. */
 export interface TestBar {
   request_id: string;
   branch: string;
+  queued: number;
   start: number;
   end: number;
   health: TestHealth;

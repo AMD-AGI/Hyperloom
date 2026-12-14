@@ -7,7 +7,7 @@
   import { fmtDur, fmtTime } from "../format";
   import { ms } from "../motion";
   import { phaseColor } from "../phase";
-  import { branchTone, testTone, toneColor } from "../health";
+  import { branchTone, healthLabel, testTone, toneColor } from "../health";
   import type { InspectorStore } from "../store.svelte";
   import type { TestBar } from "../types";
   import type { Selection, UiState } from "../ui.svelte";
@@ -16,6 +16,7 @@
     activityPoints,
     AXIS,
     axisTicks,
+    barSpans,
     fitRange,
     GAP_PX,
     idleGaps,
@@ -36,7 +37,7 @@
   const replay = $derived(view.clock.mode === "replay");
 
   // Two clocks: `tick` (1 s) moves the fitted range and the gaps; `now` (every frame) moves the now line and the
-  // running bars, so they glide instead of jumping.
+  // bars of tests in flight, so they glide instead of jumping.
   let tick = $state(untrack(() => store.now()));
   let now = $state(untrack(() => store.now()));
   const timer = setInterval(() => (tick = store.now()), 1000);
@@ -88,15 +89,18 @@
   const inRange = (t: number) => t >= r.t0 && t <= r.t1;
   const faded = (id: string) => !!ui.filter && ui.filter !== id;
 
-  // A running test's bar ends at the clock of the last view; it grows with `now` until the next one.
-  const running = (b: TestBar) => b.health === "running";
+  const inFlight = (b: TestBar) => b.health === "in_flight";
   const bar = (b: TestBar) => {
-    const x1 = clampX(b.start);
-    return { x1, x2: Math.max(x1 + 2, clampX(running(b) ? Math.max(b.end, now) : b.end)) };
+    const { wait, run } = barSpans(b, now);
+    const x1 = clampX(run.t0);
+    return { wait: wait && { x1: clampX(wait.t0), x2: x1 }, x1, x2: Math.max(x1 + 2, clampX(run.t1)) };
   };
-  const barTitle = (b: TestBar) =>
-    `test ${b.request_id} on ${b.branch}\n${b.health}\n${fmtTime(b.start)} → ${running(b) ? "…" : fmtTime(b.end)}` +
-    ` (${fmtDur((running(b) ? now : b.end) - b.start)})`;
+  const barTitle = (b: TestBar) => {
+    const { wait, run } = barSpans(b, now);
+    const span = `${fmtTime(run.t0)} → ${inFlight(b) ? "…" : fmtTime(run.t1)} (${fmtDur(run.t1 - run.t0)})`;
+    const waited = wait ? `\nwaited ${fmtDur(wait.t1 - wait.t0)} from its request at ${fmtTime(wait.t0)}` : "";
+    return `test ${b.request_id} on ${b.branch}\n${healthLabel(b.health)}\n${span}${waited}`;
+  };
   // The line marks only a recorded end; an end at no recorded time still bounds the range at its last activity.
   const ended = $derived(view.run.end?.recorded ? view.run.end.at : null);
 
@@ -189,6 +193,13 @@
         data-t0={r.t0}
         data-t1={r.t1}
       >
+        <!-- A test in flight may be queued or running; the session does not record which, so its bar is hatched. -->
+        <defs>
+          <pattern id="tl-in-flight" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <rect width="6" height="6" fill={toneColor(testTone("in_flight"))} opacity="0.25" />
+            <rect width="3" height="6" fill={toneColor(testTone("in_flight"))} />
+          </pattern>
+        </defs>
         {#each view.timeline.bands as p (p.phase + p.start)}
           {@const x1 = clampX(p.start)}
           {@const x2 = clampX(p.end ?? now)}
@@ -235,7 +246,22 @@
         {#each view.timeline.bars as b (b.request_id)}
           {@const y = laneY.get(b.branch)}
           {#if y != null}
-            {@const { x1, x2 } = bar(b)}
+            {@const { wait, x1, x2 } = bar(b)}
+            {@const tone = toneColor(testTone(b.health))}
+            {#if wait && wait.x2 > wait.x1}
+              <rect
+                class="wait"
+                x={wait.x1}
+                y={y + 8}
+                width={wait.x2 - wait.x1}
+                height={LANE - 16}
+                fill={tone}
+                opacity={faded(b.branch) ? 0.1 : 0.3}
+                data-testid="tl-wait"
+              >
+                <title>{barTitle(b)}</title>
+              </rect>
+            {/if}
             <!-- svelte-ignore a11y_click_events_have_key_events -->
             <rect
               class="bar"
@@ -245,7 +271,8 @@
               width={x2 - x1}
               height={LANE - 8}
               rx="3"
-              fill={toneColor(testTone(b.health))}
+              fill={inFlight(b) ? "url(#tl-in-flight)" : tone}
+              stroke={inFlight(b) ? tone : "none"}
               opacity={faded(b.branch) ? 0.3 : 0.85}
               data-testid="tl-bar"
               data-health={b.health}

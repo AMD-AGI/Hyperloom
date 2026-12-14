@@ -1,7 +1,7 @@
 <!-- SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc. -->
 <!-- SPDX-License-Identifier: MIT -->
 <script lang="ts">
-  import { testTone, toneClass } from "../health";
+  import { healthLabel, testTone, toneClass } from "../health";
   import { judgedBy, writerFacts } from "../graph/nodes";
   import type { InspectorStore } from "../store.svelte";
   import DataTable from "../tabs/DataTable.svelte";
@@ -25,7 +25,7 @@
   const cols: Col<Test>[] = [
     { head: "test", text: (t) => shortId(t.request_id), cls: "mono" },
     { head: "branch", text: (t) => t.branch },
-    { head: "health", text: (t) => t.health, cls: (t) => toneClass(testTone(t.health)) },
+    { head: "health", text: (t) => healthLabel(t.health), cls: (t) => toneClass(testTone(t.health)) },
     { head: "conclusion", text: (t) => t.conclusion },
   ];
 </script>

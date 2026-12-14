@@ -9,7 +9,8 @@ import type { Branch, TestHealth } from "./types";
 export type Tone = "ok" | "running" | "cancelled" | "failed" | "crashed" | "stalled" | "idle";
 
 const TEST_TONE: Record<TestHealth, Tone> = {
-  running: "running",
+  in_flight: "running",
+  unfinished: "stalled",
   ok: "ok",
   withdrawn: "cancelled",
   candidate_failed: "failed",
@@ -18,6 +19,14 @@ const TEST_TONE: Record<TestHealth, Tone> = {
 };
 
 export const testTone = (health: TestHealth): Tone => TEST_TONE[health];
+
+const TEST_LABEL: Partial<Record<TestHealth, string>> = {
+  in_flight: "in flight",
+  unfinished: "unfinished: run ended",
+};
+
+/** A test's health in words; a test in flight may be queued or running, which the session does not record. */
+export const healthLabel = (health: TestHealth): string => TEST_LABEL[health] ?? health;
 export const toneColor = (tone: Tone): string => `var(--${tone})`;
 export const toneClass = (tone: Tone): string => `h-${tone}`;
 

@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, it } from "vitest";
-import type { Branch, Timeline } from "../types";
+import type { Branch, TestBar, Timeline } from "../types";
 import {
   activityPoints,
   axisTicks,
+  barSpans,
   fitRange,
   GAP_PX,
   idleGaps,
@@ -19,7 +20,15 @@ import {
 
 const tl = (over: Partial<Timeline> = {}): Timeline => ({ bars: [], bands: [], ...over });
 const live = { mode: "live", now: 0, start: null, end: null, speed: 1, paused: false } as const;
-const bar = (start: number, end = start) => ({ request_id: "r", branch: "b", start, end, health: "ok" }) as const;
+const bar = (start: number, end = start, over: Partial<TestBar> = {}): TestBar => ({
+  request_id: "r",
+  branch: "b",
+  queued: start,
+  start,
+  end,
+  health: "ok",
+  ...over,
+});
 
 describe("fitRange", () => {
   it("uses the recording in replay and first activity to now live, with headroom", () => {
@@ -110,8 +119,13 @@ describe("lanes", () => {
 
 describe("helpers", () => {
   it("collects activity, sorted", () => {
-    const t = tl({ bars: [bar(5, 9)], bands: [{ phase: "explore", start: 3, end: null }] });
-    expect(activityPoints(t, [4, 1])).toEqual([1, 3, 4, 5, 9]);
+    const t = tl({ bars: [bar(5, 9, { queued: 2 })], bands: [{ phase: "explore", start: 3, end: null }] });
+    expect(activityPoints(t, [4, 1])).toEqual([1, 2, 3, 4, 5, 9]);
+  });
+  it("draws a measured test's wait apart from its run, and grows only a test in flight", () => {
+    expect(barSpans(bar(50, 80, { queued: 10 }), 999)).toEqual({ wait: { t0: 10, t1: 50 }, run: { t0: 50, t1: 80 } });
+    expect(barSpans(bar(10, 40, { health: "in_flight" }), 99)).toEqual({ wait: null, run: { t0: 10, t1: 99 } });
+    expect(barSpans(bar(10, 40, { health: "unfinished" }), 99)).toEqual({ wait: null, run: { t0: 10, t1: 40 } });
   });
   it("zooms about a point and keeps a minimum span", () => {
     expect(zoomAbout({ t0: 0, t1: 100 }, 25, 0.5)).toEqual({ t0: 12.5, t1: 62.5 });

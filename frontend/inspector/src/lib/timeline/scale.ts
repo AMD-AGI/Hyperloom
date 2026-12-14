@@ -4,7 +4,7 @@
 // Timeline geometry: the default range, idle-gap compression, the piecewise time <-> x scale, axis ticks and the lane
 // order. Pure functions, so the view can recompute them every animation frame while a zoom springs.
 
-import type { Branch, Clock, Timeline } from "../types";
+import type { Branch, Clock, TestBar, Timeline } from "../types";
 
 export const LANE = 22;
 export const AXIS = 22;
@@ -37,7 +37,7 @@ export interface Scale {
  * bars stay inside while *now* is a second behind; at most 5 minutes, for a long run.
  */
 export function fitRange(clock: Clock, tl: Timeline, endedAt: number | null, now: number): Range {
-  const ts = [...tl.bars.map((b) => b.start), ...tl.bands.map((p) => p.start)];
+  const ts = [...tl.bars.map((b) => b.queued), ...tl.bands.map((p) => p.start)];
   const replay = clock.mode === "replay";
   const start = replay && clock.start != null ? clock.start : ts.length ? Math.min(...ts) : now - 3600;
   const live = endedAt ?? now + Math.min(300, Math.max(2, (now - start) * 0.01));
@@ -47,7 +47,7 @@ export function fitRange(clock: Clock, tl: Timeline, endedAt: number | null, now
 
 /** Every time something happened, sorted; the idle gaps lie between them. */
 export function activityPoints(tl: Timeline, decisions: number[]): number[] {
-  return [...tl.bars.flatMap((b) => [b.start, b.end]), ...tl.bands.map((p) => p.start), ...decisions].sort(
+  return [...tl.bars.flatMap((b) => [b.queued, b.start, b.end]), ...tl.bands.map((p) => p.start), ...decisions].sort(
     (a, b) => a - b,
   );
 }
@@ -124,6 +124,16 @@ export function axisTicks(r: Range, W: number, sc: Scale): number[] {
       lastX = sc.X(t);
       return true;
     });
+}
+
+/**
+ * A test's bar at *now*: the wait from its request to its run (null when the bar has none to show) and its run. A test
+ * in flight runs to the clock of the last view and on to *now*, so it grows between views; every other bar ends where
+ * the server put its end, the run's end for a test the run left unfinished.
+ */
+export function barSpans(b: TestBar, now: number): { wait: Range | null; run: Range } {
+  const end = b.health === "in_flight" ? Math.max(b.end, now) : b.end;
+  return { wait: b.start > b.queued ? { t0: b.queued, t1: b.start } : null, run: { t0: b.start, t1: end } };
 }
 
 /** Lanes, one per branch: the root branch first, then by when they opened, then by name. */

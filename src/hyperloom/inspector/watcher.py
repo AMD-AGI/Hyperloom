@@ -42,6 +42,7 @@ from hyperloom.inspector.session import (
     RunEnd,
     RunSession,
     TestBar,
+    TestEntry,
     run_end,
 )
 from hyperloom.scheduling.decisions import DecisionKind
@@ -329,6 +330,14 @@ class Watcher:
         calls = (float(call["at"]) for call in self.judge_calls if float(call["at"]) <= clock)
         return max([*decisions[released - 1 : released], *calls], default=-math.inf)
 
+    def _ended_at(self, clock: float) -> float | None:
+        """When the run had ended by *clock*, ``None`` while it runs: live, its end (a stop, its report or, for a
+        scheduler that exited without either, its last activity); in replay, its report's close once that is shown."""
+        if not self.clock.replay:
+            return None if self.run_end is None else self.run_end.at
+        report = self._report_at(clock)
+        return None if report is None else float(report["closed_at"])
+
     def _judge_calls_at(self, clock: float) -> list[dict]:
         return [
             {"call_id": i, "at": call["at"], "failed": bool(call["error"])}
@@ -376,10 +385,10 @@ class Watcher:
             "edges": encode(board.edges) if board is not None else [],
         }
 
-    def _timeline(self, board: BoardView | None, decisions: list[dict], clock: float) -> dict:
-        tests = board.tests if board is not None else ()
+    def _timeline(self, tests: tuple[TestEntry, ...], decisions: list[dict], until: float) -> dict:
+        """The bars and phase bands; a test without a result runs to *until*, the clock or the run's end."""
         return {
-            "bars": encode(tuple(TestBar.at(test, clock) for test in tests)),
+            "bars": encode(tuple(TestBar.at(test, until) for test in tests)),
             "bands": encode(PhaseBand.all_of(decisions)),
         }
 
@@ -388,7 +397,9 @@ class Watcher:
         with self.lock:
             clock = self.clock.now()
             released = {name: s.released(clock) for name, s in self.streams.items()}
-            board = self._board_at(clock)
+            board, ended = self._board_at(clock), self._ended_at(clock)
+            # A test still without a result once the run has ended is unfinished, and its bar stops at the end.
+            tests = () if board is None else tuple(test.ended_by(ended) for test in board.tests)
             artifacts = self._artifacts_at(clock)
             decisions = self.streams[DECISION].upto(released[DECISION])
             view = {
@@ -396,10 +407,10 @@ class Watcher:
                 "clock": self.clock.info(),
                 "run": self.run_info(clock),
                 "summary": self._summary(board, decisions),
-                "tests": encode(board.tests) if board is not None else [],
+                "tests": encode(tests),
                 "claims": encode(board.claims) if board is not None else None,
                 "graph": self._graph(board),
-                "timeline": self._timeline(board, decisions, clock),
+                "timeline": self._timeline(tests, decisions, clock if ended is None else ended),
                 "points": encode(board.points) if board is not None else [],
                 "gain": self._gain(board),
                 "usage": encode(board.usage) if board is not None else [],

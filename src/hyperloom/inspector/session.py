@@ -17,7 +17,7 @@ import json
 import logging
 import os
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 
@@ -114,12 +114,14 @@ class RequestState(str, Enum):
 
 
 class TestHealth(str, Enum):
-    """How a test went: still running, measured the candidate, withdrawn, or failed, by the candidate or by the
-    measurement's infrastructure, or for a reason the toolbox could not tell."""
+    """How a test went: in flight (requested and not measured yet: queued or running, which the session does not
+    record), unfinished because the run ended before it was measured, measured the candidate, withdrawn, or failed, by
+    the candidate or by the measurement's infrastructure, or for a reason the toolbox could not tell."""
 
     __test__ = False
 
-    RUNNING = "running"
+    IN_FLIGHT = "in_flight"
+    UNFINISHED = "unfinished"
     OK = "ok"
     WITHDRAWN = "withdrawn"
     CANDIDATE_FAILED = "candidate_failed"
@@ -132,7 +134,7 @@ class TestHealth(str, Enum):
         if record.withdrawn_at is not None:
             return cls.WITHDRAWN
         if result is None:
-            return cls.RUNNING
+            return cls.IN_FLIGHT
         if result.validity is Validity.SUCCEEDED:
             return cls.OK
         if result.validity is Validity.CANDIDATE_FAILED:
@@ -142,7 +144,9 @@ class TestHealth(str, Enum):
 
 @dataclass(frozen=True)
 class TestEntry:
-    """One test as the page lists it."""
+    """One test as the page lists it. ``started_at`` and ``finished_at`` are when its measurement ran, as its result
+    says (``None`` before the result, or when the result does not say); nothing the session records tells when a test
+    in flight left the queue."""
 
     __test__ = False
 
@@ -153,6 +157,8 @@ class TestEntry:
     parent_commit: str
     state: RequestState
     requested_at: float
+    started_at: float | None
+    finished_at: float | None
     measured_at: float | None
     judged_at: float | None
     withdrawn_at: float | None
@@ -175,6 +181,8 @@ class TestEntry:
             parent_commit=request.parent_commit,
             state=RequestState.of(record),
             requested_at=record.requested_at,
+            started_at=None if result is None else result.started_at,
+            finished_at=None if result is None else result.finished_at,
             measured_at=record.measured_at,
             judged_at=record.judged_at,
             withdrawn_at=record.withdrawn_at,
@@ -186,6 +194,13 @@ class TestEntry:
             conclusion=None if record.conclusion is None else record.conclusion.value,
             commit_id=record.commit_id,
         )
+
+    def ended_by(self, run_ended_at: float | None) -> TestEntry:
+        """This test once the run has ended at *run_ended_at* (``None`` while it runs): one still in flight then is
+        unfinished, as no result will come for it."""
+        if run_ended_at is None or self.health is not TestHealth.IN_FLIGHT:
+            return self
+        return replace(self, health=TestHealth.UNFINISHED)
 
 
 @dataclass(frozen=True)
@@ -388,20 +403,26 @@ class BoardView:
 
 @dataclass(frozen=True)
 class TestBar:
-    """A test on its branch's lane, from its request to its measurement or withdrawal, or to ``clock`` while it runs."""
+    """A test on its branch's lane, waiting from its request (``queued``) to ``start``, then running to ``end``. A
+    measured test runs from its measurement's start to its finish; one whose result does not say, or that was
+    withdrawn, from its request to its measurement or withdrawal; one without a result from its request to *until*."""
 
     __test__ = False
 
     request_id: str
     branch: str
+    queued: float
     start: float
     end: float
     health: TestHealth
 
     @classmethod
-    def at(cls, test: TestEntry, clock: float) -> TestBar:
-        end = test.measured_at if test.measured_at is not None else test.withdrawn_at
-        return cls(test.request_id, test.branch, test.requested_at, clock if end is None else end, test.health)
+    def at(cls, test: TestEntry, until: float) -> TestBar:
+        """*until* is the clock while the run runs, and the run's end once it has ended."""
+        done = test.measured_at if test.measured_at is not None else test.withdrawn_at
+        end = test.finished_at if test.finished_at is not None else done
+        start = test.started_at if test.started_at is not None else test.requested_at
+        return cls(test.request_id, test.branch, test.requested_at, start, until if end is None else end, test.health)
 
 
 @dataclass(frozen=True)
