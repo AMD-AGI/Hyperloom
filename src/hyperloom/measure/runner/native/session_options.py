@@ -12,11 +12,10 @@ the file it finds: by then the build first on ``PATH`` may be a candidate's.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from hyperloom.frameworks.native_builds import OptionCoverage
 from hyperloom.measure.runner.native.server_options import (
     OptionInventory,
     inventory_path,
@@ -32,22 +31,10 @@ __all__ = ["SessionServerOptions", "record_session_options", "session_options"]
 
 @dataclass(frozen=True)
 class SessionServerOptions:
-    """The option list a session keeps, in ``file``; the entry point's
-    :class:`~hyperloom.frameworks.native_builds.ServerOptions`."""
+    """The option list a session keeps, in ``file``."""
 
     file: Path
     inventory: OptionInventory
-
-    def coverage(self, reviewed: Iterable[str]) -> OptionCoverage:
-        """How far ``reviewed``, the spellings a review gives a verdict on, covers the options the base leaves unset."""
-        named = {spelling: self.inventory.option(spelling) for spelling in dict.fromkeys(reviewed)}
-        covered = [option for option in named.values() if option is not None]
-        unset = self.inventory.unset
-        return OptionCoverage(
-            unset=len(unset),
-            missing=tuple(option.name for option in unset if option not in covered),
-            unknown=tuple(spelling for spelling, option in named.items() if option is None),
-        )
 
 
 def record_session_options(session_dir: Path, framework: str, environ: Mapping[str, str]) -> Path | None:

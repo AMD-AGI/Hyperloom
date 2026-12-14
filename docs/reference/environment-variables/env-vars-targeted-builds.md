@@ -6,7 +6,7 @@ myst:
 ---
 # Hyperloom Targeted builds (Rung 5)
 
-These variables control the Rung-5 off-loop compiled-component acquisition
+These variables control the Rung-5 compiled-component acquisition
 step (AITER FP4/MLA/NSA kernels, sgl-kernel, and vLLM from source).  All are
 optional; defaults are safe for standard single-node deployments.
 
@@ -14,7 +14,7 @@ optional; defaults are safe for standard single-node deployments.
 |---|---|---|
 | `INFERENCE_`<br>`OPTIMIZER_`<br>`AITER_JIT_DIR` | Aiter default | Per-attempt override set automatically to `<attempt_root>/aiter_jit` by each targeted build.  Override manually only when you need the global JIT cache to point at a pre-built location; leaving it unset lets each build use its own isolated directory. |
 | `PYTORCH_ROCM_ARCH` | Detected | Explicit GPU target architecture (e.g. `gfx942`, `gfx950`) injected into each compile.  Set automatically to the arch of the session's card; operator-override applies to bare-metal installs outside the session.  **Compile target only — it does not participate in architecture detection.**  It names the archs a wheel is *built* for, not the installed device, so provenance ignores it entirely and resolves `gfx_arch` from `HYPERLOOM_GFX_ARCH`, then the session's card (see [GPU card](env-vars-gpu-card.md)). |
-| `HYPERLOOM_`<br>`FRAMEWORK_PYTHON` | Unset | Explicit interpreter that launches the server for a from-source build (the venv Python the artifact was compiled against).  Set automatically from `FrameworkRuntime.runtime_python_exe` through `apply_runtime_override` into the per-variant YAML `benchmark.envs`.  Both backends export that mapping to the server env; the bypass backend additionally uses this value as the `python -m` interpreter.  Operators normally do not set this by hand. |
+| `HYPERLOOM_`<br>`FRAMEWORK_PYTHON` | Unset | Explicit interpreter that launches the server for a from-source build (the venv Python the artifact was compiled against).  Set automatically from a runtime override's `runtime_python_exe` through `apply_runtime_override` into the per-variant YAML `benchmark.envs`.  Both backends export that mapping to the server env; the bypass backend additionally uses this value as the `python -m` interpreter.  Operators normally do not set this by hand. |
 
 A multi-branch session's native builds read these from the `build.env` that
 `python -m hyperloom.toolbox.build_setup` writes; source it before

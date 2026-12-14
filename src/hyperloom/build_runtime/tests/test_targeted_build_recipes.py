@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import os
 import subprocess
 import sys
@@ -18,13 +17,11 @@ import pytest
 from hyperloom.build_runtime.build_actions import TargetedBuildAction
 from hyperloom.build_runtime.build_utils import ABI_PROBE_MARKER
 from hyperloom.build_runtime.targeted_build import (
-    _driver_main,
-    load_result_json,
+    AiterBuild,
+    SglKernelBuild,
+    VllmBuild,
     _read_build_system_requires,
     build_wheels,
-    run_aiter_build,
-    run_sgl_kernel_build,
-    run_vllm_source_build,
 )
 
 
@@ -257,79 +254,62 @@ def _make_rocm_run(
 # AITER success
 
 
-def test_run_aiter_build_success_pinned_ref(monkeypatch, tmp_path):
+def test_aiter_build_success_pinned_ref(monkeypatch, tmp_path):
     _patch_aiter_isolation(monkeypatch, tmp_path)
 
-    result = run_aiter_build(
+    result = AiterBuild(
         _aiter_action(ref="v0.1.0"),
         str(tmp_path / "attempt"),
         run=_make_aiter_run(),
         git=_make_git(),
         disk_preflight_fn=_noop_disk,
-    )
+    ).run()
 
     assert result.ok is True
     assert result.failure_class == "ok"
-    assert result.runtime.pythonpath_prefixes
     assert result.installed_versions["aiter_ref"] == "v0.1.0"
     assert result.installed_versions["arch"] == "gfx950"
-    assert "INFERENCE_OPTIMIZER_AITER_JIT_DIR" in result.runtime.runtime_env
-
-
-def test_run_aiter_build_success_runtime_paths_valid(monkeypatch, tmp_path):
-    _patch_aiter_isolation(monkeypatch, tmp_path)
-    result = run_aiter_build(
-        _aiter_action(ref="v0.1.0"),
-        str(tmp_path / "attempt"),
-        run=_make_aiter_run(),
-        git=_make_git(),
-        disk_preflight_fn=_noop_disk,
-    )
-    assert result.ok
-    jit = result.runtime.runtime_env["INFERENCE_OPTIMIZER_AITER_JIT_DIR"]
-    assert "attempt" in jit
-    assert ".aiter" not in jit or "attempt" in jit
 
 
 # AITER: failure branches
 
 
-def test_run_aiter_build_compile_error(monkeypatch, tmp_path):
+def test_aiter_build_compile_error(monkeypatch, tmp_path):
     _patch_aiter_isolation(monkeypatch, tmp_path)
-    result = run_aiter_build(
+    result = AiterBuild(
         _aiter_action(ref="v0.1.0"),
         str(tmp_path / "attempt"),
         run=_make_aiter_run(pip_ok=False),
         git=_make_git(),
         disk_preflight_fn=_noop_disk,
-    )
+    ).run()
     assert result.ok is False
     assert result.failure_class == "compile_error"
 
 
-def test_run_aiter_build_abi_mismatch(monkeypatch, tmp_path):
+def test_aiter_build_abi_mismatch(monkeypatch, tmp_path):
     _patch_aiter_isolation(monkeypatch, tmp_path)
-    result = run_aiter_build(
+    result = AiterBuild(
         _aiter_action(ref="v0.1.0"),
         str(tmp_path / "attempt"),
         run=_make_aiter_run(hip_ok=False),
         git=_make_git(),
         disk_preflight_fn=_noop_disk,
-    )
+    ).run()
     assert result.ok is False
     assert result.failure_class in ("abi_mismatch", "preflight_toolchain")
 
 
-def test_run_aiter_pinned_ref_import_probe_gate(monkeypatch, tmp_path):
+def test_aiter_pinned_ref_import_probe_gate(monkeypatch, tmp_path):
     """A pinned ref that installs but does not import is not a successful build."""
     _patch_aiter_isolation(monkeypatch, tmp_path)
-    result = run_aiter_build(
+    result = AiterBuild(
         _aiter_action(ref="v0.1.0"),
         str(tmp_path / "attempt"),
         run=_make_aiter_run(pip_ok=True, import_ok=False),
         git=_make_git(),
         disk_preflight_fn=_noop_disk,
-    )
+    ).run()
     assert result.ok is False
     assert result.failure_class == "boot_failed"
 
@@ -337,34 +317,34 @@ def test_run_aiter_pinned_ref_import_probe_gate(monkeypatch, tmp_path):
 # AITER: tag autoselect
 
 
-def test_run_aiter_build_autoselect_hit(monkeypatch, tmp_path):
+def test_aiter_build_autoselect_hit(monkeypatch, tmp_path):
     _patch_aiter_isolation(monkeypatch, tmp_path)
-    result = run_aiter_build(
+    result = AiterBuild(
         _aiter_action(ref=""),
         str(tmp_path / "attempt"),
         run=_make_aiter_run(aiter_tags="v0.2.0\nv0.1.0"),
         git=_make_git(aiter_tags="v0.2.0\nv0.1.0"),
         disk_preflight_fn=_noop_disk,
-    )
+    ).run()
     assert result.ok is True
     assert result.installed_versions["aiter_ref"] == "v0.2.0"
 
 
-def test_run_aiter_build_autoselect_exhaust(monkeypatch, tmp_path):
+def test_aiter_build_autoselect_exhaust(monkeypatch, tmp_path):
     _patch_aiter_isolation(monkeypatch, tmp_path)
-    result = run_aiter_build(
+    result = AiterBuild(
         _aiter_action(ref=""),
         str(tmp_path / "attempt"),
         run=_make_aiter_run(pip_ok=False, aiter_tags="v0.1.0"),
         git=_make_git(aiter_tags="v0.1.0"),
         disk_preflight_fn=_noop_disk,
-    )
+    ).run()
     assert result.ok is False
     assert result.failure_class == "compile_error"
     assert "no AITER tag" in result.failure_summary
 
 
-def test_run_aiter_build_no_live_tree_mutation(monkeypatch, tmp_path):
+def test_aiter_build_no_live_tree_mutation(monkeypatch, tmp_path):
     """Install-step env must use per-attempt AITER_ROOT_DIR and JIT dir."""
     install_envs: list[dict] = []
 
@@ -375,13 +355,13 @@ def test_run_aiter_build_no_live_tree_mutation(monkeypatch, tmp_path):
         return _make_aiter_run()(argv, **kw)
 
     _patch_aiter_isolation(monkeypatch, tmp_path)
-    result = run_aiter_build(
+    result = AiterBuild(
         _aiter_action(ref="v0.1.0"),
         str(tmp_path / "attempt"),
         run=_capturing_run,
         git=_make_git(),
         disk_preflight_fn=_noop_disk,
-    )
+    ).run()
     assert result.ok, result.failure_summary
     assert install_envs, "no install env captured"
     for env in install_envs:
@@ -398,15 +378,15 @@ def test_run_aiter_build_no_live_tree_mutation(monkeypatch, tmp_path):
                 assert attempt_root in val
 
 
-def test_run_aiter_build_reproducible_versions(monkeypatch, tmp_path):
+def test_aiter_build_reproducible_versions(monkeypatch, tmp_path):
     _patch_aiter_isolation(monkeypatch, tmp_path)
-    result = run_aiter_build(
+    result = AiterBuild(
         _aiter_action(ref="v0.1.0", gpu_arch="gfx950"),
         str(tmp_path / "attempt"),
         run=_make_aiter_run(torch_ver="2.10.0+git8514f05", git_sha="deadbeef"),
         git=_make_git(git_sha="deadbeef"),
         disk_preflight_fn=_noop_disk,
-    )
+    ).run()
     assert result.ok
     v = result.installed_versions
     assert "2.10.0" in v["torch"]
@@ -414,134 +394,30 @@ def test_run_aiter_build_reproducible_versions(monkeypatch, tmp_path):
     assert v["arch"] == "gfx950"
 
 
-def test_run_aiter_build_source_pr_url_in_installed_versions(monkeypatch, tmp_path):
+def test_aiter_build_source_pr_url_in_installed_versions(monkeypatch, tmp_path):
     _patch_aiter_isolation(monkeypatch, tmp_path)
-    result = run_aiter_build(
+    result = AiterBuild(
         _aiter_action(ref="v0.1.0", gpu_arch="gfx950", source_pr_url="https://github.com/ROCm/aiter/pull/77"),
         str(tmp_path / "attempt"),
         run=_make_aiter_run(),
         git=_make_git(),
         disk_preflight_fn=_noop_disk,
-    )
+    ).run()
     assert result.ok
     assert result.installed_versions.get("source_pr_url") == "https://github.com/ROCm/aiter/pull/77"
 
 
-def test_run_aiter_build_no_source_pr_url_when_empty(monkeypatch, tmp_path):
+def test_aiter_build_no_source_pr_url_when_empty(monkeypatch, tmp_path):
     _patch_aiter_isolation(monkeypatch, tmp_path)
-    result = run_aiter_build(
+    result = AiterBuild(
         _aiter_action(ref="v0.1.0", gpu_arch="gfx950"),
         str(tmp_path / "attempt"),
         run=_make_aiter_run(),
         git=_make_git(),
         disk_preflight_fn=_noop_disk,
-    )
+    ).run()
     assert result.ok
     assert "source_pr_url" not in result.installed_versions
-
-
-# AITER: result.json round-trip + driver
-
-
-def test_result_json_round_trip_through_classify_build_exit(tmp_path):
-    """Driver writes result.json; the classifier reads it as a rich BuildResult."""
-    from hyperloom.build_runtime.build_actions import BuildResult, FrameworkRuntime
-    from hyperloom.build_runtime.targeted_build import BuildHandle, classify_build_exit
-
-    root = tmp_path / "attempt"
-    root.mkdir()
-
-    rich = BuildResult(
-        ok=True,
-        attempt_root=str(root),
-        runtime=FrameworkRuntime(
-            pythonpath_prefixes=(str(root / "worktree"),),
-            runtime_env={"INFERENCE_OPTIMIZER_AITER_JIT_DIR": str(root / "jit")},
-            source_root=str(root / "worktree"),
-            attempt_root=str(root),
-        ),
-        installed_versions={"torch": "2.10.0+git8514f05", "aiter_ref": "v0.1.0"},
-        failure_class="ok",
-    )
-    (root / "result.json").write_text(json.dumps(rich.to_state()), encoding="utf-8")
-
-    proc = SimpleNamespace(returncode=0, poll=lambda: 0)
-    handle = BuildHandle(
-        action=_aiter_action(ref="v0.1.0"),
-        attempt_root=str(root),
-        aiter_jit_dir=str(root / "jit"),
-        build_log_path=str(root / "build.log"),
-        proc=proc,
-        pid=12345,
-        pgid=12345,
-    )
-
-    result = classify_build_exit(handle, 0)
-    assert result is not None
-    assert result.ok is True
-    assert result.installed_versions["aiter_ref"] == "v0.1.0"
-    assert result.runtime.pythonpath_prefixes == (str(root / "worktree"),)
-
-
-def test_driver_main_writes_result_json(monkeypatch, tmp_path):
-    root = tmp_path / "attempt"
-    root.mkdir()
-
-    action = _aiter_action(ref="v0.1.0")
-    (root / "plan.json").write_text(json.dumps(action.to_state()), encoding="utf-8")
-
-    from hyperloom.build_runtime import targeted_build as tb
-
-    def _fake_recipe(action, attempt_root, **kw):
-        from hyperloom.build_runtime.build_actions import BuildResult
-
-        return BuildResult(ok=True, attempt_root=attempt_root, failure_class="ok")
-
-    monkeypatch.setattr(tb, "run_aiter_build", _fake_recipe)
-
-    rc = _driver_main(["--attempt-root", str(root)])
-    assert rc == 0
-    data = json.loads((root / "result.json").read_text())
-    assert data["ok"] is True
-
-
-def test_driver_main_records_a_recipe_that_raises_in_result_json(monkeypatch, tmp_path, caplog):
-    root = tmp_path / "attempt"
-    root.mkdir()
-    (root / "plan.json").write_text(json.dumps(_aiter_action(ref="v0.1.0").to_state()), encoding="utf-8")
-
-    from hyperloom.build_runtime import targeted_build as tb
-
-    full = OSError(28, "No space left on device")
-
-    def _recipe_whose_log_write_fails(action, attempt_root, **kw):
-        raise full
-
-    monkeypatch.setattr(tb, "run_aiter_build", _recipe_whose_log_write_fails)
-    with caplog.at_level(logging.WARNING, logger=tb.log.name):
-        rc = _driver_main(["--attempt-root", str(root)])
-
-    assert rc == 1
-    data = json.loads((root / "result.json").read_text())
-    assert (data["ok"], data["attempt_root"], data["failure_class"], data["failure_summary"], data["error"]) == (
-        False,
-        str(root),
-        "compile_error",
-        "recipe raised: OSError(28, 'No space left on device')",
-        "OSError(28, 'No space left on device')",
-    )
-    (record,) = [r for r in caplog.records if r.getMessage().startswith("targeted build driver: recipe raised: ")]
-    assert record.exc_info[1] is full
-
-
-def test_driver_main_missing_plan_writes_error(tmp_path):
-    root = tmp_path / "attempt_no_plan"
-    root.mkdir()
-    rc = _driver_main(["--attempt-root", str(root)])
-    assert rc == 1
-    data = json.loads((root / "result.json").read_text())
-    assert data["ok"] is False
-    assert "plan.json" in data.get("failure_summary", "")
 
 
 # sgl-kernel
@@ -557,13 +433,13 @@ def _build_sgl_kernel_on_rocm(monkeypatch, tmp_path):
     (venv / "bin").mkdir(parents=True)
     _patch_isolation(monkeypatch, wt, venv)
 
-    return run_sgl_kernel_build(
+    return SglKernelBuild(
         _sgl_action(),
         str(tmp_path / "attempt"),
         run=_make_rocm_run(),
         git=_make_git(),
         disk_preflight_fn=_noop_disk,
-    )
+    ).run()
 
 
 def test_sgl_kernel_build_success(monkeypatch, tmp_path):
@@ -571,7 +447,6 @@ def test_sgl_kernel_build_success(monkeypatch, tmp_path):
     assert result.ok is True
     assert result.failure_class == "ok"
     assert result.installed_versions.get("arch") == "gfx950"
-    assert result.runtime.pythonpath_prefixes
 
 
 def test_sgl_kernel_build_missing_gpu_arch_fails(monkeypatch, tmp_path):
@@ -582,12 +457,13 @@ def test_sgl_kernel_build_missing_gpu_arch_fails(monkeypatch, tmp_path):
     (venv / "bin").mkdir(parents=True)
     _patch_isolation(monkeypatch, wt, venv)
 
-    result = run_sgl_kernel_build(
+    result = SglKernelBuild(
         _sgl_action(gpu_arch=""),
         str(tmp_path / "attempt"),
         run=_make_rocm_run(),
+        git=None,
         disk_preflight_fn=_noop_disk,
-    )
+    ).run()
     assert result.ok is False
     assert result.failure_class == "preflight_toolchain"
     assert "gpu_arch" in result.failure_summary
@@ -601,12 +477,13 @@ def test_sgl_kernel_build_compile_error(monkeypatch, tmp_path):
     (venv / "bin").mkdir(parents=True)
     _patch_isolation(monkeypatch, wt, venv)
 
-    result = run_sgl_kernel_build(
+    result = SglKernelBuild(
         _sgl_action(),
         str(tmp_path / "attempt"),
         run=_make_rocm_run(pip_ok=False),
+        git=None,
         disk_preflight_fn=_noop_disk,
-    )
+    ).run()
     assert result.ok is False
     assert result.failure_class == "compile_error"
 
@@ -619,12 +496,13 @@ def test_sgl_kernel_build_abi_mismatch(monkeypatch, tmp_path):
     (venv / "bin").mkdir(parents=True)
     _patch_isolation(monkeypatch, wt, venv)
 
-    result = run_sgl_kernel_build(
+    result = SglKernelBuild(
         _sgl_action(),
         str(tmp_path / "attempt"),
         run=_make_rocm_run(hip_ok=False),
+        git=None,
         disk_preflight_fn=_noop_disk,
-    )
+    ).run()
     assert result.ok is False
     assert result.failure_class in ("abi_mismatch", "preflight_toolchain")
 
@@ -645,7 +523,9 @@ def test_sgl_kernel_build_installs_sglang_with_its_rocm_extra(monkeypatch, tmp_p
             installed.append(argv[-1])
         return rocm_run(argv, **kw)
 
-    result = run_sgl_kernel_build(_sgl_action(), str(tmp_path / "attempt"), run=_run, disk_preflight_fn=_noop_disk)
+    result = SglKernelBuild(
+        _sgl_action(), str(tmp_path / "attempt"), run=_run, git=None, disk_preflight_fn=_noop_disk
+    ).run()
     assert result.ok
     assert installed == [f"{python_dir}[srt_hip]"]
 
@@ -665,22 +545,15 @@ def test_sgl_kernel_import_probe_gate(monkeypatch, tmp_path):
             return _completed(returncode=1, stderr="ModuleNotFoundError\n")
         return _make_rocm_run()(argv, **kw)
 
-    result = run_sgl_kernel_build(
+    result = SglKernelBuild(
         _sgl_action(),
         str(tmp_path / "attempt"),
         run=_run_no_import,
+        git=None,
         disk_preflight_fn=_noop_disk,
-    )
+    ).run()
     assert result.ok is False
     assert result.failure_class == "boot_failed"
-
-
-def test_sgl_kernel_runtime_python_exe_set(monkeypatch, tmp_path):
-    """sgl-kernel build must set runtime_python_exe and entrypoint_bin_dir."""
-    result = _build_sgl_kernel_on_rocm(monkeypatch, tmp_path)
-    assert result.ok is True
-    assert result.runtime.runtime_python_exe
-    assert result.runtime.entrypoint_bin_dir
 
 
 def test_sgl_kernel_source_pr_url_in_installed_versions(monkeypatch, tmp_path):
@@ -692,13 +565,13 @@ def test_sgl_kernel_source_pr_url_in_installed_versions(monkeypatch, tmp_path):
     (venv / "bin").mkdir(parents=True)
     _patch_isolation(monkeypatch, wt, venv)
 
-    result = run_sgl_kernel_build(
+    result = SglKernelBuild(
         _sgl_action(source_pr_url="https://github.com/sgl-project/sglang/pull/5"),
         str(tmp_path / "attempt"),
         run=_make_rocm_run(),
         git=_make_git(),
         disk_preflight_fn=_noop_disk,
-    )
+    ).run()
     assert result.ok is True
     assert result.installed_versions.get("source_pr_url") == "https://github.com/sgl-project/sglang/pull/5"
 
@@ -722,17 +595,16 @@ def test_vllm_source_build_success(monkeypatch, tmp_path):
         calls.append([str(a) for a in argv])
         return rocm_run(argv, **kw)
 
-    result = run_vllm_source_build(
+    result = VllmBuild(
         _vllm_action(),
         str(tmp_path / "attempt"),
         run=_run,
+        git=None,
         disk_preflight_fn=_noop_disk,
-    )
+    ).run()
     assert result.ok is True
     assert result.failure_class == "ok"
     assert result.installed_versions.get("arch") == "gfx950"
-    assert result.runtime.pythonpath_prefixes
-    assert result.runtime.entrypoint_bin_dir
     # The image's vLLM carries a ROCm label; pinning it would forbid the build it is replaced by.
     (pin_probe,) = [c for c in calls if any("named={'torch'" in a for a in c)]
     assert pin_probe[-1] == "vllm"
@@ -747,12 +619,13 @@ def test_vllm_source_build_missing_gpu_arch_fails(monkeypatch, tmp_path):
     (venv / "bin").mkdir(parents=True)
     _patch_isolation(monkeypatch, wt, venv)
 
-    result = run_vllm_source_build(
+    result = VllmBuild(
         _vllm_action(gpu_arch=""),
         str(tmp_path / "attempt"),
         run=_make_rocm_run(),
+        git=None,
         disk_preflight_fn=_noop_disk,
-    )
+    ).run()
     assert result.ok is False
     assert result.failure_class == "preflight_toolchain"
 
@@ -765,12 +638,13 @@ def test_vllm_source_build_abi_mismatch_refuses_silently(monkeypatch, tmp_path):
     (venv / "bin").mkdir(parents=True)
     _patch_isolation(monkeypatch, wt, venv)
 
-    result = run_vllm_source_build(
+    result = VllmBuild(
         _vllm_action(),
         str(tmp_path / "attempt"),
         run=_make_rocm_run(hip_ok=False),
+        git=None,
         disk_preflight_fn=_noop_disk,
-    )
+    ).run()
     assert result.ok is False
     assert result.failure_class in ("abi_mismatch", "preflight_toolchain")
 
@@ -789,7 +663,7 @@ def test_a_failed_torch_probe_names_its_stderr_in_the_preflight(monkeypatch, tmp
             return _completed(returncode=1, stderr="ImportError: libamdhip64.so.10: cannot open shared object file\n")
         return ok_run(argv, *args, **kwargs)
 
-    result = run_vllm_source_build(_vllm_action(), str(tmp_path / "attempt"), run=run, disk_preflight_fn=_noop_disk)
+    result = VllmBuild(_vllm_action(), str(tmp_path / "attempt"), run=run, git=None, disk_preflight_fn=_noop_disk).run()
     assert result.ok is False
     assert result.failure_class == "preflight_toolchain"
     assert "rc=1" in result.failure_summary
@@ -798,7 +672,7 @@ def test_a_failed_torch_probe_names_its_stderr_in_the_preflight(monkeypatch, tmp
 
 
 def test_vllm_source_python_version_abi_guard(monkeypatch, tmp_path):
-    """ABI mismatch on wrong Python version is advisory: build succeeds with runtime_python_exe set."""
+    """ABI mismatch on wrong Python version is advisory: the build succeeds."""
     wt = tmp_path / "wt"
     wt.mkdir()
     (wt / "vllm").mkdir()
@@ -827,14 +701,14 @@ def test_vllm_source_python_version_abi_guard(monkeypatch, tmp_path):
     if sys.version_info[:2] == (3, 8):
         pytest.skip("host is 3.8, no mismatch to detect")
 
-    result = run_vllm_source_build(
+    result = VllmBuild(
         _vllm_action(),
         str(tmp_path / "attempt"),
         run=_run_wrong_py,
+        git=None,
         disk_preflight_fn=_noop_disk,
-    )
+    ).run()
     assert result.ok is True
-    assert result.runtime.runtime_python_exe
 
 
 def test_vllm_source_compile_error(monkeypatch, tmp_path):
@@ -844,12 +718,13 @@ def test_vllm_source_compile_error(monkeypatch, tmp_path):
     (venv / "bin").mkdir(parents=True)
     _patch_isolation(monkeypatch, wt, venv)
 
-    result = run_vllm_source_build(
+    result = VllmBuild(
         _vllm_action(),
         str(tmp_path / "attempt"),
         run=_make_rocm_run(pip_ok=False),
+        git=None,
         disk_preflight_fn=_noop_disk,
-    )
+    ).run()
     assert result.ok is False
     assert result.failure_class == "compile_error"
 
@@ -863,38 +738,15 @@ def test_vllm_source_rocm_verify_fails_boot_failed(monkeypatch, tmp_path):
     (venv / "bin").mkdir(parents=True)
     _patch_isolation(monkeypatch, wt, venv)
 
-    result = run_vllm_source_build(
+    result = VllmBuild(
         _vllm_action(),
         str(tmp_path / "attempt"),
         run=_make_rocm_run(verify_ok=False),
+        git=None,
         disk_preflight_fn=_noop_disk,
-    )
+    ).run()
     assert result.ok is False
     assert result.failure_class == "boot_failed"
-
-
-def test_vllm_source_runtime_fields(monkeypatch, tmp_path):
-    """KEEP'd runtime must have pythonpath_prefixes, entrypoint_bin_dir, runtime_python_exe, PYTORCH_ROCM_ARCH."""
-    wt = tmp_path / "wt"
-    wt.mkdir()
-    (wt / "vllm").mkdir()
-    (wt / "vllm" / "_C.so").write_bytes(b"ELF")
-    venv = tmp_path / "venv"
-    (venv / "bin").mkdir(parents=True)
-    _patch_isolation(monkeypatch, wt, venv)
-
-    result = run_vllm_source_build(
-        _vllm_action(gpu_arch="gfx950"),
-        str(tmp_path / "attempt"),
-        run=_make_rocm_run(),
-        disk_preflight_fn=_noop_disk,
-    )
-    assert result.ok
-    rt = result.runtime
-    assert rt.pythonpath_prefixes
-    assert rt.entrypoint_bin_dir
-    assert rt.runtime_python_exe
-    assert rt.runtime_env.get("PYTORCH_ROCM_ARCH") == "gfx950"
 
 
 def test_vllm_source_load_probe_failure_returns_boot_failed(monkeypatch, tmp_path):
@@ -913,19 +765,20 @@ def test_vllm_source_load_probe_failure_returns_boot_failed(monkeypatch, tmp_pat
             return _completed(returncode=3, stdout="", stderr="wrong path\n")
         return _make_rocm_run()(argv, **kw)
 
-    result = run_vllm_source_build(
+    result = VllmBuild(
         _vllm_action(),
         str(tmp_path / "attempt"),
         run=_run_probe_fail,
+        git=None,
         disk_preflight_fn=_noop_disk,
-    )
+    ).run()
     assert result.ok is False
     assert result.failure_class == "boot_failed"
     assert "load probe" in result.failure_summary
 
 
 def test_vllm_source_probes_import_vllm_the_way_the_runtime_does(monkeypatch, tmp_path):
-    """The probes lead PYTHONPATH with the runtime's prefix, so a system-site vllm cannot shadow the build."""
+    """The probes lead PYTHONPATH with the worktree, so a system-site vllm cannot shadow the build."""
     wt = tmp_path / "wt"
     (wt / "vllm").mkdir(parents=True)
     venv = tmp_path / "venv"
@@ -939,15 +792,16 @@ def test_vllm_source_probes_import_vllm_the_way_the_runtime_does(monkeypatch, tm
             probe_envs.append(kw["env"])
         return _make_rocm_run()(argv, **kw)
 
-    result = run_vllm_source_build(
+    result = VllmBuild(
         _vllm_action(),
         str(tmp_path / "attempt"),
         run=_run,
+        git=None,
         disk_preflight_fn=_noop_disk,
-    )
+    ).run()
     assert result.ok is True
     assert len(probe_envs) == 2
-    expected = os.pathsep.join([*result.runtime.pythonpath_prefixes, "/site/fix"])
+    expected = os.pathsep.join([str(wt), "/site/fix"])
     assert all(env["PYTHONPATH"] == expected for env in probe_envs)
 
 
@@ -960,12 +814,13 @@ def test_vllm_source_pr_url_in_installed_versions(monkeypatch, tmp_path):
     (venv / "bin").mkdir(parents=True)
     _patch_isolation(monkeypatch, wt, venv)
 
-    result = run_vllm_source_build(
+    result = VllmBuild(
         _vllm_action(source_pr_url="https://github.com/ROCm/vllm/pull/42"),
         str(tmp_path / "attempt"),
         run=_make_rocm_run(),
+        git=None,
         disk_preflight_fn=_noop_disk,
-    )
+    ).run()
     assert result.ok is True
     assert result.installed_versions.get("source_pr_url") == "https://github.com/ROCm/vllm/pull/42"
 
@@ -979,57 +834,18 @@ def test_recipe_no_source_pr_url_when_empty(monkeypatch, tmp_path):
     (venv / "bin").mkdir(parents=True)
     _patch_isolation(monkeypatch, wt, venv)
 
-    result = run_vllm_source_build(
+    result = VllmBuild(
         _vllm_action(),
         str(tmp_path / "attempt2"),
         run=_make_rocm_run(),
+        git=None,
         disk_preflight_fn=_noop_disk,
-    )
+    ).run()
     assert result.ok is True
     assert "source_pr_url" not in result.installed_versions
 
 
 # Driver dispatch for sgl-kernel / vLLM
-
-
-def test_driver_main_routes_sgl_kernel(monkeypatch, tmp_path):
-    root = tmp_path / "attempt"
-    root.mkdir()
-    action = _sgl_action()
-    (root / "plan.json").write_text(json.dumps(action.to_state()), encoding="utf-8")
-
-    from hyperloom.build_runtime import targeted_build as tb
-
-    def _fake_sgl(action, attempt_root, **kw):
-        from hyperloom.build_runtime.build_actions import BuildResult
-
-        return BuildResult(ok=True, attempt_root=attempt_root, failure_class="ok")
-
-    monkeypatch.setattr(tb, "run_sgl_kernel_build", _fake_sgl)
-
-    rc = _driver_main(["--attempt-root", str(root)])
-    assert rc == 0
-    data = json.loads((root / "result.json").read_text())
-    assert data["ok"] is True
-
-
-def test_driver_main_routes_vllm_source(monkeypatch, tmp_path):
-    root = tmp_path / "attempt"
-    root.mkdir()
-    action = _vllm_action()
-    (root / "plan.json").write_text(json.dumps(action.to_state()), encoding="utf-8")
-
-    from hyperloom.build_runtime import targeted_build as tb
-
-    def _fake_vllm(action, attempt_root, **kw):
-        from hyperloom.build_runtime.build_actions import BuildResult
-
-        return BuildResult(ok=True, attempt_root=attempt_root, failure_class="ok")
-
-    monkeypatch.setattr(tb, "run_vllm_source_build", _fake_vllm)
-
-    rc = _driver_main(["--attempt-root", str(root)])
-    assert rc == 0
 
 
 # Opt-in real ROCm compile (excluded from CI via -m 'not targeted_build_e2e')
@@ -1046,8 +862,6 @@ def test_aiter_build_e2e_real_rocm(tmp_path):
     except ImportError:
         pytest.skip("torch not importable — skipping real AITER compile")
 
-    from hyperloom.build_runtime.targeted_build import run_aiter_build
-
     action = TargetedBuildAction(
         framework="vllm",
         component="aiter",
@@ -1056,7 +870,9 @@ def test_aiter_build_e2e_real_rocm(tmp_path):
         repo_url="https://github.com/ROCm/aiter",
         gpu_arch="gfx950",
     )
-    result = run_aiter_build(action, str(tmp_path / "e2e_attempt"))
+    result = AiterBuild(
+        action, str(tmp_path / "e2e_attempt"), run=subprocess.run, git=None, disk_preflight_fn=None
+    ).run()
     assert result.ok, f"e2e AITER build failed: {result.failure_class} - {result.failure_summary}"
     assert result.installed_versions.get("aiter_ref")
 
@@ -1081,9 +897,9 @@ def test_a_requirement_string_still_resolves_to_its_distribution():
 # Failure handling: expected conditions fail the build; anything else propagates
 
 _RECIPES = {
-    "aiter": (run_aiter_build, _aiter_action, _make_aiter_run),
-    "sgl_kernel": (run_sgl_kernel_build, _sgl_action, _make_rocm_run),
-    "vllm_source": (run_vllm_source_build, _vllm_action, _make_rocm_run),
+    "aiter": (AiterBuild, _aiter_action, _make_aiter_run),
+    "sgl_kernel": (SglKernelBuild, _sgl_action, _make_rocm_run),
+    "vllm_source": (VllmBuild, _vllm_action, _make_rocm_run),
 }
 
 # stage -> (failure_class, summary prefix, expected exception instances)
@@ -1152,7 +968,7 @@ def _run_recipe(recipe, monkeypatch, tmp_path, *, stage, exc):
         run = _failing_on("named={'torch'", exc, run)
     elif stage == "build_requires":
         run = _failing_on("pip install setuptools>=61", exc, run)
-    return build(make_action(), str(tmp_path / "attempt"), run=run, git=_make_git(), disk_preflight_fn=disk)
+    return build(make_action(), str(tmp_path / "attempt"), run=run, git=_make_git(), disk_preflight_fn=disk).run()
 
 
 @pytest.mark.parametrize("recipe", list(_RECIPES))
@@ -1181,23 +997,6 @@ def test_a_build_requires_pre_install_that_cannot_spawn_is_skipped(monkeypatch, 
     result = _run_recipe("vllm_source", monkeypatch, tmp_path, stage="build_requires", exc=OSError("no pip"))
     assert result.ok is True
     assert result.failure_class == "ok"
-
-
-# Build artifacts read back from disk
-
-
-@pytest.mark.parametrize("content", [None, b"{not json", b"\xff\xfe\x00"], ids=["missing", "corrupt", "not-utf8"])
-def test_load_result_json_is_none_when_the_result_cannot_be_read(tmp_path, content):
-    if content is not None:
-        (tmp_path / "result.json").write_bytes(content)
-    loaded = load_result_json(str(tmp_path))
-    assert loaded is None
-
-
-def test_load_result_json_propagates_a_result_of_the_wrong_shape(tmp_path):
-    (tmp_path / "result.json").write_text("[1]", encoding="utf-8")
-    with pytest.raises(AttributeError, match="'list' object has no attribute 'get'"):
-        load_result_json(str(tmp_path))
 
 
 _PINNED = b'[build-system]\nrequires = ["setuptools>=61", "torch==2.9", "torchvision"]\n'

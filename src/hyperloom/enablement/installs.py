@@ -233,7 +233,7 @@ class Installer:
         result = adapter.provision(action, directory)
         if not result.ok:
             raise InstallRefused(f"the trial install failed: {result.error} (log: {result.log_path})")
-        venv = result.runtime.python_path
+        venv = result.python_path
         ours, theirs = (
             adapter.resolved_packages(python, list(UNLABELLED_ROCM_DISTRIBUTIONS)) for python in (self.python, venv)
         )

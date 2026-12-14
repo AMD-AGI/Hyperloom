@@ -11,7 +11,6 @@ from pathlib import Path
 import pytest
 
 from hyperloom.contracts.recipe import ConfigDelta, RecipeDelta
-from hyperloom.frameworks.native_builds import OptionVerdict
 from hyperloom.measure.runner.native.server_options import (
     build_inventory,
 )
@@ -19,6 +18,7 @@ from hyperloom.contracts.toolbox import RequestRejected
 from hyperloom.toolbox.option_reviews import (
     OPTION_BY_ENV_CODE,
     OptionReviews,
+    OptionVerdict,
     ReviewEntry,
     ReviewRefused,
     ReviewStanding,

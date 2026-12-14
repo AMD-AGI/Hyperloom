@@ -27,11 +27,11 @@ import json
 import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from enum import Enum
 from pathlib import Path
 
 from hyperloom.contracts.measurement import TestKind, TestRequest
 from hyperloom.contracts.recipe import ConfigDelta, RecipeDelta
-from hyperloom.frameworks.native_builds import OptionVerdict
 from hyperloom.common.path_segment import fs_safe_id
 from hyperloom.measure.runner.native.server_options import OptionInventory
 from hyperloom_common.io import atomic_write_json
@@ -42,6 +42,7 @@ __all__ = [
     "OPTION_BY_ENV_CODE",
     "OPTIONS_UNREVIEWED_CODE",
     "OptionReviews",
+    "OptionVerdict",
     "ReviewEntry",
     "ReviewRefused",
     "ReviewStanding",
@@ -54,6 +55,19 @@ OPTION_BY_ENV_CODE = "option_set_by_env"
 _SCHEMA = 1
 #: How many of the options still without a verdict a refusal names; its count says how many there are.
 _FIRST_NAMED = 5
+
+
+class OptionVerdict(str, Enum):
+    """What a specialist concludes of one option the base launch leaves unset. ``CANDIDATE``: worth a measured
+    test. ``NO_EFFECT_ON_STEP``: it cannot change the time of a decode step of the workload.
+    ``DEFAULT_ALREADY``: the launch already gets this behaviour by default. ``CHANGES_WORKLOAD_OR_WEIGHTS``: it
+    would change what is served or measured. ``NOT_USABLE_HERE``: this build, card or launch cannot run it."""
+
+    CANDIDATE = "candidate"
+    NO_EFFECT_ON_STEP = "no_effect_on_step"
+    DEFAULT_ALREADY = "default_already"
+    CHANGES_WORKLOAD_OR_WEIGHTS = "changes_workload_or_weights"
+    NOT_USABLE_HERE = "not_usable_here"
 
 
 @dataclass(frozen=True)

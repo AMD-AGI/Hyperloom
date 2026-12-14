@@ -16,10 +16,11 @@ import pytest
 from hyperloom.measure.runner.native import recipes as recipes_module
 from hyperloom.measure.runner.native.isolated import Isolation
 from hyperloom.measure.runner.native.session import open_session
-from hyperloom.rounds.candidate_builds import TreeBuildStatus
 from hyperloom.measure.runner.native import session_builds
-from hyperloom.frameworks.native_builds import NativeBuildsRefused
 from hyperloom.measure.runner.native.session_builds import (
+    NativeBuildsRefused,
+    SessionNativeBuilds,
+    TreeBuildStatus,
     open_native_builds,
     start_native_builds,
 )
@@ -149,12 +150,20 @@ def test_a_checkout_with_changed_tracked_files_is_refused(tmp_path: Path, checko
         open_native_builds(tmp_path, "llamacpp", _environ(checkout))
 
 
-def test_a_sweep_builds_patches_over_the_recorded_base_into_a_store_of_its_own(tmp_path: Path, checkout: Path) -> None:
+def _sweep_builds(native: SessionNativeBuilds, root: Path) -> SessionNativeBuilds:
+    """The builds a kernel-knob sweep times over ``native``'s session, of its pinned upstream tree, laid below
+    ``root``."""
+    site = native.session.planner.site
+    upstream = site.sources / native.component / site.commits[native.component]
+    return SessionNativeBuilds(root, native.component, upstream, native.session)
+
+
+def test_a_sweep_builds_patches_over_the_base_laid_below_its_own_root(tmp_path: Path, checkout: Path) -> None:
     native = start_native_builds(tmp_path / "session", "llamacpp", _environ(checkout))
     base_source = git(checkout, "show", f"HEAD:{SOURCE}") + "\n"
     (checkout / SOURCE).write_text("int a = 9;\n")
 
-    tunes = session_builds.tune_native_builds(tmp_path / "session")
+    tunes = _sweep_builds(native, tmp_path / "sweep")
     patch = native.build_tree([SOURCE])
     changed = tunes.build_patch(
         f"diff --git a/{SOURCE} b/{SOURCE}\n--- a/{SOURCE}\n+++ b/{SOURCE}\n@@ -1 +1 @@\n-{base_source}+int a = 7;\n".encode()
@@ -162,8 +171,8 @@ def test_a_sweep_builds_patches_over_the_recorded_base_into_a_store_of_its_own(t
     base = tunes.build_patch(b"")
 
     assert tunes.read_upstream(SOURCE) == base_source
-    assert tunes.root == tmp_path / "session" / "native" / "tunes"
     assert base.status is changed.status is TreeBuildStatus.BUILT
+    assert base.bin.is_relative_to(tmp_path / "sweep" / "farms")
     assert _server(base.bin) == _server(native.current)
     assert _server(changed.bin) not in (_server(base.bin), _server(patch.bin))
 
@@ -171,8 +180,8 @@ def test_a_sweep_builds_patches_over_the_recorded_base_into_a_store_of_its_own(t
 def test_a_build_another_caller_laid_while_this_one_staged_it_is_that_copy_and_the_staged_one_is_gone(
     tmp_path: Path, checkout: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    start_native_builds(tmp_path / "session", "llamacpp", _environ(checkout))
-    tunes = session_builds.tune_native_builds(tmp_path / "session")
+    native = start_native_builds(tmp_path / "session", "llamacpp", _environ(checkout))
+    tunes = _sweep_builds(native, tmp_path / "sweep")
     farms = tunes.root / "farms"
     key = tunes.build_patch(b"").key
     shutil.rmtree(farms / key)

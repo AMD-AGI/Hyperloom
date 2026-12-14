@@ -310,6 +310,30 @@ modules fails with `ModuleNotFoundError`.
   `on_poll`. The wheel no longer ships `hyperloom/rounds/configs/agentx_sglang.yaml`,
   an AgentX sample nothing read.
 
+* The detached targeted-build driver and the single-branch native-build entry
+  are removed: `python -m hyperloom.build_runtime.targeted_build` (and its
+  `plan.json`/`result.json` attempt files), `BuildHandle`, `spawn_build`,
+  `classify_build_exit`, `ensure_build_dead`, `kill_build_pgroup`,
+  `load_result_json` and `run_aiter_build`, `run_sgl_kernel_build` and
+  `run_vllm_source_build` of `hyperloom.build_runtime.targeted_build` (run
+  `AiterBuild`, `SglKernelBuild` or `VllmBuild` with `.run()`, or
+  `build_wheels`); `FrameworkRuntime`, `build_novelty_key`,
+  `normalize_failure_class`, `COMPONENTS`, `FAILURE_CLASSES`, every
+  `to_state`/`from_state` of `hyperloom.build_runtime.build_actions` and
+  `.stack_actions`, and `BuildResult.runtime` (`ProvisionResult.runtime` and
+  `.installed_versions` are replaced by `ProvisionResult.python_path`); the
+  `AtomAdapter`, `LlamacppAdapter` and `LoomAdapter` of
+  `hyperloom.build_runtime.adapters` (`get_adapter` gives those frameworks
+  the `NullAdapter`), and `source_import_root`; the modules
+  `hyperloom.frameworks.native_builds`,
+  `hyperloom.measure.runner.native.session_engine` and
+  `hyperloom.rounds.candidate_builds`, and `tune_native_builds` of
+  `hyperloom.measure.runner.native.session_builds`. `NativeBuildsRefused`,
+  `TreeBuild` and `TreeBuildStatus` are in
+  `hyperloom.measure.runner.native.session_builds`, and `OptionVerdict` in
+  `hyperloom.toolbox.option_reviews`. A runtime trial no longer refuses a
+  venv whose interpreter reports no `site-packages` directory.
+
 ### Required: agents load the `hyperloom-run` skill; the optimize skill, the forge demo and optimize's variables are removed
 
 The agent instructions `hyperloom/inference_optimizer/SKILL.md` and that
@@ -1154,9 +1178,8 @@ variable, artifact, persisted key or log message changes.
 * The build runtime `hyperloom.orchestrator.enablement.runtime` (`adapters`,
   `build_actions`, `build_utils`, `stack_actions`, `targeted_build`) is
   `hyperloom.build_runtime`, with the same module names. Its log lines name
-  the logger `hyperloom.build_runtime.<module>`, and a detached targeted build
-  runs as `python -m hyperloom.build_runtime.targeted_build`: change a log
-  filter or a process match that names the old path.
+  the logger `hyperloom.build_runtime.<module>`: change a log filter that
+  names the old path.
 * The shipped baseline and profile configurations moved from
   `hyperloom/inference_optimizer/assets/configs/` to `hyperloom/rounds/configs/`,
   in the wheel as in a source checkout, with the same file names. Change a

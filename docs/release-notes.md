@@ -39,6 +39,9 @@ it.
   `.task_progress`, `.benchmark_config`, `.aiter_shape_lookups`, `.workload.agentx_preflight`,
   `.workload.agentx_report`, the subprocess watchdog, the GEAK handoff resolvers and the session reap); see
   [Upgrade](reference/upgrade.md#required-the-modules-only-hyperloom-optimize-ran-are-removed).
+  The detached targeted-build driver (`python -m hyperloom.build_runtime.targeted_build`) and the single-branch
+  native-build entry (`hyperloom.frameworks.native_builds`, `hyperloom.measure.runner.native.session_engine`,
+  `hyperloom.rounds.candidate_builds`) are deleted too; `hyperloom enablement` builds and installs as before.
 
 - **A multi-branch command can set the power cap and the performance level its session declares, and puts them
   back.** `hyperloom-multibranch run`, `run --resume`, `final-only` and `conc-sweep` take

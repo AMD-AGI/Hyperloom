@@ -66,7 +66,6 @@ from hyperloom.hosted.mcp_server import (
     ToolError,
     ToolForbidden,
 )
-from hyperloom.frameworks.native_builds import OptionVerdict
 from hyperloom.measure.compile import LOADABLE_KERNEL_KINDS
 from hyperloom.contracts.blackboard.interfaces import Blackboard, BlackboardError, StartupBriefProvider
 from hyperloom.contracts.blackboard.records import InboxItem
@@ -87,6 +86,7 @@ from hyperloom.toolbox.option_reviews import (
     NOTE_CHARS,
     OPTIONS_UNREVIEWED_CODE,
     OptionReviews,
+    OptionVerdict,
     ReviewEntry,
     ReviewRefused,
 )

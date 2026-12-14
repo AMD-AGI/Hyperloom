@@ -34,14 +34,14 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Iterator, Mapping, MutableMapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from enum import Enum
 from pathlib import Path
 
 from hyperloom_common.gpu_card import GFX_ARCH_ENV, session_gfx
 from hyperloom.contracts.recipe import PATCH_ROOT, ComponentPatches, PatchRef
 from hyperloom.frameworks import framework_registry
 from hyperloom.frameworks.framework_paths import GENERIC_FRAMEWORK_ROOT_ENV
-from hyperloom.frameworks.native_builds import NativeBuildsRefused
 from hyperloom.measure import signing
 from hyperloom.measure.compile import CompileError, CompiledEnvironment, LocalBlobStore
 from hyperloom.measure.jit.native.config import BuildStoreConfigError
@@ -61,15 +61,16 @@ from hyperloom.measure.runner.native.session import (
     pinned_checkouts,
 )
 from hyperloom.measure.spec import EnvRoot as SpecEnvRoot
-from hyperloom.rounds.candidate_builds import TreeBuild, TreeBuildStatus
 
 __all__ = [
+    "NativeBuildsRefused",
     "SessionNativeBuilds",
+    "TreeBuild",
+    "TreeBuildStatus",
     "check_native_tree",
     "lay_executables",
     "open_native_builds",
     "start_native_builds",
-    "tune_native_builds",
 ]
 
 logger = logging.getLogger(__name__)
@@ -80,15 +81,41 @@ _TRUST_FILE = "trust.json"
 _CURRENT = "current"
 _SOURCES = "sources"
 _CHECKS = "checks"
-_TUNES = "tunes"
 _KEY_EPOCH = 1
 _GIT_TIMEOUT_SEC = 120
 _UTF8 = "utf-8"
 
 
+class NativeBuildsRefused(RuntimeError):
+    """The session's framework cannot be built from its source here; the reason says what to change."""
+
+
+class TreeBuildStatus(Enum):
+    """What a build of a tree came to: built, the candidate's compile error, or the machine's failure."""
+
+    BUILT = "built"
+    COMPILE_ERROR = "compile_error"
+    INFRA = "infra"
+
+
+@dataclass(frozen=True)
+class TreeBuild:
+    """One build of a tree: what it came to, its key (none for a tree no build may take), whether another request built
+    it first, the compile's failure or the machine's reason, and the directory of its executables once it is built."""
+
+    status: TreeBuildStatus
+    key: str = ""
+    reused: bool = False
+    detail: str = ""
+    bin: Path | None = None
+
+    def to_record(self) -> dict[str, object]:
+        """The build as a round's record names it."""
+        return {"status": self.status.value, "key": self.key, "reused": self.reused, "detail": self.detail[-2000:]}
+
+
 class SessionNativeBuilds:
-    """The native builds of one session's server (see the module); integration's
-    :class:`~hyperloom.rounds.candidate_builds.CandidateBuilds`."""
+    """The native builds of one session's server (see the module)."""
 
     def __init__(self, root: Path, component: str, checkout: Path, session: NativeBuildSession) -> None:
         self.root, self.component, self.checkout, self.session = root, component, checkout, session
@@ -286,17 +313,6 @@ def check_native_tree(session_dir: Path, tree: Path, paths: Sequence[str] = ()) 
         NativeBuildsRefused: The session builds no framework server from source.
     """
     return _recorded(Path(session_dir), _CHECKS, Path(tree)).check_tree(paths)
-
-
-def tune_native_builds(session_dir: Path) -> SessionNativeBuilds:
-    """The builds of patches over the base of the session at ``session_dir`` (:meth:`SessionNativeBuilds.build_patch`)
-    that a sweep of a kernel knob times, on the build site the session recorded, into a store of the session's sweeps
-    (``native/tunes``), apart from the one its integration reads.
-
-    Raises:
-        NativeBuildsRefused: The session builds no framework server from source.
-    """
-    return _recorded(Path(session_dir), _TUNES, None)
 
 
 def _recorded(session_dir: Path, own: str, tree: Path | None) -> SessionNativeBuilds:

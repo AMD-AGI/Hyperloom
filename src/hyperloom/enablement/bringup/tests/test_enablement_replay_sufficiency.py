@@ -203,18 +203,6 @@ def test_framework_outside_the_marker_table_has_no_observable_binding(tmp_path):
     assert observed_model_binding_from_log(atom, "atom") == {}
 
 
-def test_provision_result_carries_the_resolved_identity_fields():
-    from hyperloom.build_runtime.stack_actions import ProvisionResult
-
-    state = ProvisionResult(
-        ok=True,
-        resolved_ref="c" * 40,
-        resolved_packages={"sglang": {"version": "0.4", "artifact_digest": "sha256:w"}},
-    ).to_state()
-    assert state["resolved_ref"] == "c" * 40
-    assert state["resolved_packages"]["sglang"]["artifact_digest"] == "sha256:w"
-
-
 def test_resolved_clone_ref_reads_the_commit_the_clone_landed_on():
     from hyperloom.build_runtime.adapters import _resolved_clone_ref
 

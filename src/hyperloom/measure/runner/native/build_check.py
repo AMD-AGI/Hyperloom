@@ -18,9 +18,7 @@ import sys
 from pathlib import Path
 
 from hyperloom.common.workspace import session_dir
-from hyperloom.frameworks.native_builds import NativeBuildsRefused
-from hyperloom.measure.runner.native.session_builds import check_native_tree
-from hyperloom.rounds.candidate_builds import TreeBuildStatus
+from hyperloom.measure.runner.native.session_builds import NativeBuildsRefused, TreeBuildStatus, check_native_tree
 
 _EXIT = {TreeBuildStatus.BUILT: 0, TreeBuildStatus.COMPILE_ERROR: 1, TreeBuildStatus.INFRA: 2}
 

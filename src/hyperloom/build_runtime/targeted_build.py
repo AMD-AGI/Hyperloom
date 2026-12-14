@@ -1,13 +1,12 @@
 # SPDX-FileCopyrightText: 2025 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Off-loop targeted-build runner."""
+"""Isolated builds of aiter, sgl-kernel and vLLM from source, and the wheels of what they built."""
 
 from __future__ import annotations
 
 import logging
 import os
-import signal
 import subprocess
 import sys
 
@@ -17,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from .build_actions import BuildResult, FrameworkRuntime, TargetedBuildAction
+from .build_actions import BuildResult, TargetedBuildAction
 from .build_utils import (
     ROCM_CONSTRAINTS_FILE,
     VLLM_ROCM_PROBE,
@@ -30,9 +29,6 @@ from .build_utils import (
 )
 
 log = logging.getLogger(__name__)
-
-# Upper bound on confirming a SIGKILLed process group is gone.
-_REAP_TIMEOUT_SEC = 5.0
 
 # Default per-component build budgets (upper bounds), in seconds.
 _DEFAULT_BUDGET_SEC: dict[str, int] = {
@@ -47,139 +43,6 @@ _DEFAULT_BUDGET_SEC: dict[str, int] = {
 def default_budget_sec(component: str) -> int:
     """Per-component wall-clock budget upper bound."""
     return _DEFAULT_BUDGET_SEC.get(component, 40 * 60)
-
-
-@dataclass
-class BuildHandle:
-    """In-memory handle for one in-flight detached build."""
-
-    action: TargetedBuildAction
-    attempt_root: str
-    aiter_jit_dir: str
-    build_log_path: str
-    proc: Any
-    pid: int
-    pgid: int
-
-    def to_sentinel(self, task_id: str) -> dict[str, Any]:
-        """Project onto the ``pending_targeted_build`` sentinel dict."""
-        return {
-            "task_id": task_id,
-            "pgid": self.pgid,
-            "attempt_root": self.attempt_root,
-            "aiter_jit_dir": self.aiter_jit_dir,
-        }
-
-
-def spawn_build(
-    action: TargetedBuildAction,
-    *,
-    attempt_root: str,
-    command: list[str],
-    run: Callable[..., Any] = subprocess.Popen,
-) -> BuildHandle:
-    """Spawn a targeted build as a detached process group."""
-    root = Path(attempt_root)
-    root.mkdir(parents=True, exist_ok=True)
-    jit_dir = root / "aiter_jit"
-    jit_dir.mkdir(parents=True, exist_ok=True)
-    build_log = root / "build.log"
-
-    env = dict(os.environ)
-    env["INFERENCE_OPTIMIZER_AITER_JIT_DIR"] = str(jit_dir)
-
-    log_fh = build_log.open("w", encoding="utf-8")
-    try:
-        proc = run(
-            command,
-            stdout=log_fh,
-            stderr=subprocess.STDOUT,
-            env=env,
-            cwd=str(root),
-            start_new_session=True,
-        )
-    except Exception:
-        log_fh.close()
-        raise
-
-    pid = int(getattr(proc, "pid", 0) or 0)
-    try:
-        pgid = os.getpgid(pid)
-    except (ProcessLookupError, PermissionError, OSError):
-        pgid = pid
-
-    log.info(
-        "targeted_build: spawned %s build pid=%d pgid=%d budget=%ds root=%s",
-        action.component,
-        pid,
-        pgid,
-        default_budget_sec(action.component),
-        attempt_root,
-    )
-    return BuildHandle(
-        action=action,
-        attempt_root=str(root),
-        aiter_jit_dir=str(jit_dir),
-        build_log_path=str(build_log),
-        proc=proc,
-        pid=pid,
-        pgid=pgid,
-    )
-
-
-def kill_build_pgroup(pgid: int, *, sig: int = signal.SIGTERM) -> None:
-    """Signal an entire build process group (best-effort, non-blocking)."""
-    if pgid <= 0:
-        return
-    try:
-        os.killpg(pgid, sig)
-    except (ProcessLookupError, PermissionError, OSError, OverflowError, ValueError):
-        # Best-effort: the group may already be gone or unsignalable.
-        pass
-
-
-def classify_build_exit(handle: BuildHandle, rc: int) -> BuildResult:
-    """Turn an exited build into a :class:`BuildResult`; the driver writes ``result.json`` before it exits 0."""
-    rich = load_result_json(handle.attempt_root)
-    if rich is not None:
-        return rich
-    summary = f"build command exited {int(rc)}"
-    return BuildResult(
-        ok=False,
-        attempt_root=handle.attempt_root,
-        build_log_path=handle.build_log_path,
-        failure_class="compile_error",
-        failure_summary=summary,
-        error=summary,
-    )
-
-
-def ensure_build_dead(handle: BuildHandle) -> bool:
-    """SIGKILL the build's process group unless it already exited."""
-    if handle.proc.poll() is not None:
-        return True
-    kill_build_pgroup(handle.pgid, sig=signal.SIGKILL)
-    try:
-        handle.proc.wait(timeout=_REAP_TIMEOUT_SEC)
-    except subprocess.TimeoutExpired:
-        log.warning(
-            "targeted_build: pgid=%d unreaped after SIGKILL; keeping the sentinel",
-            handle.pgid,
-        )
-        return False
-    return True
-
-
-def load_result_json(attempt_root: str) -> BuildResult | None:
-    """Try to load a ``result.json`` written by the driver; return None on miss."""
-    import json
-
-    result_path = Path(attempt_root) / "result.json"
-    try:
-        data = json.loads(result_path.read_text(encoding="utf-8"))
-        return BuildResult.from_state(data)
-    except (OSError, ValueError):
-        return None
 
 
 def _read_build_system_requires(worktree_dir: Any) -> list[str]:
@@ -362,7 +225,7 @@ class _TargetedRecipe:
         return versions
 
 
-class _AiterBuild(_TargetedRecipe):
+class AiterBuild(_TargetedRecipe):
     """Isolated AITER compile: shared setup, then pinned-ref or tag-descending install."""
 
     disk_gb = _AITER_DISK_PER_CANDIDATE_GB
@@ -418,12 +281,6 @@ class _AiterBuild(_TargetedRecipe):
         return BuildResult(
             ok=True,
             attempt_root=str(self.root),
-            runtime=FrameworkRuntime(
-                pythonpath_prefixes=(str(self.worktree_dir),),
-                runtime_env={"INFERENCE_OPTIMIZER_AITER_JIT_DIR": str(self.jit_dir)},
-                source_root=str(self.worktree_dir),
-                attempt_root=str(self.root),
-            ),
             installed_versions=self.installed_versions("aiter", selected_ref),
             build_log_path=str(self.build_log),
             failure_class="ok",
@@ -482,19 +339,6 @@ class _AiterBuild(_TargetedRecipe):
         return self._fail("compile_error", "no AITER tag installed and imported successfully")
 
 
-def run_aiter_build(
-    action: TargetedBuildAction,
-    attempt_root: str,
-    *,
-    run: Callable[..., Any] = subprocess.run,
-    git: Callable[..., Any] | None = None,
-    disk_preflight_fn: Callable[..., Any] | None = None,
-) -> BuildResult:
-    """Run a full isolated AITER targeted build."""
-    build = _AiterBuild(action, attempt_root, run=run, git=git, disk_preflight_fn=disk_preflight_fn)
-    return build.run()
-
-
 # sgl-kernel recipe
 
 SGLANG_DEFAULT_REPO = "https://github.com/sgl-project/sglang"
@@ -502,7 +346,7 @@ _SGLANG_DISK_PER_CANDIDATE_GB = 8.0
 SGLANG_DEFAULT_MAX_JOBS = 8
 
 
-class _SglKernelBuild(_TargetedRecipe):
+class SglKernelBuild(_TargetedRecipe):
     """Isolated sgl-kernel compile and SGLang ROCm install."""
 
     disk_gb = _SGLANG_DISK_PER_CANDIDATE_GB
@@ -562,14 +406,6 @@ class _SglKernelBuild(_TargetedRecipe):
         return BuildResult(
             ok=True,
             attempt_root=str(self.root),
-            runtime=FrameworkRuntime(
-                pythonpath_prefixes=(str(self.worktree_dir / "python"),),
-                entrypoint_bin_dir=str(self.venv_dir / "bin"),
-                runtime_python_exe=self.attempt_py,
-                runtime_env={"SGLANG_USE_AITER": "1"},
-                source_root=str(self.worktree_dir),
-                attempt_root=str(self.root),
-            ),
             installed_versions=self.installed_versions("sgl_kernel", self.ref),
             build_log_path=str(self.build_log),
             failure_class="ok",
@@ -594,23 +430,10 @@ class _SglKernelBuild(_TargetedRecipe):
         return sglang if sglang.error else WheelBuild(kernel.wheels + sglang.wheels, extras=sglang.extras)
 
 
-def run_sgl_kernel_build(
-    action: TargetedBuildAction,
-    attempt_root: str,
-    *,
-    run: Callable[..., Any] = subprocess.run,
-    git: Callable[..., Any] | None = None,
-    disk_preflight_fn: Callable[..., Any] | None = None,
-) -> BuildResult:
-    """Run an isolated sgl-kernel targeted build."""
-    build = _SglKernelBuild(action, attempt_root, run=run, git=git, disk_preflight_fn=disk_preflight_fn)
-    return build.run()
-
-
 # vLLM from source recipe
 
 
-class _VllmBuild(_TargetedRecipe):
+class VllmBuild(_TargetedRecipe):
     """Isolated vLLM-from-source compile: shared setup, then pip + ROCm probes."""
 
     disk_gb = _VLLM_DISK_PER_CANDIDATE_GB
@@ -677,11 +500,9 @@ class _VllmBuild(_TargetedRecipe):
         return collect_wheels(argv, dest, cwd=self.worktree_dir, env=self.build_env, run=self._run)
 
     def _probed_success(self) -> BuildResult:
-        gpu_arch = self.gpu_arch
         # The probes import vllm the way the runtime will: the editable finder runs
         # after sys.path, where the base image's system-site vllm would otherwise win.
-        pythonpath_prefixes = (str(self.worktree_dir),)
-        pythonpath = os.pathsep.join(p for p in (*pythonpath_prefixes, os.environ.get("PYTHONPATH", "")) if p)
+        pythonpath = os.pathsep.join(p for p in (str(self.worktree_dir), os.environ.get("PYTHONPATH", "")) if p)
         probe_env = {**os.environ, "PYTHONPATH": pythonpath}
 
         vllm_verify = self._run_argv(
@@ -714,40 +535,19 @@ class _VllmBuild(_TargetedRecipe):
         return BuildResult(
             ok=True,
             attempt_root=str(self.root),
-            runtime=FrameworkRuntime(
-                pythonpath_prefixes=pythonpath_prefixes,
-                entrypoint_bin_dir=str(self.venv_dir / "bin"),
-                runtime_python_exe=self.attempt_py,
-                runtime_env={"PYTORCH_ROCM_ARCH": gpu_arch},
-                source_root=str(self.worktree_dir),
-                attempt_root=str(self.root),
-            ),
             installed_versions=self.installed_versions("vllm", self.ref),
             build_log_path=str(self.build_log),
             failure_class="ok",
         )
 
 
-def run_vllm_source_build(
-    action: TargetedBuildAction,
-    attempt_root: str,
-    *,
-    run: Callable[..., Any] = subprocess.run,
-    git: Callable[..., Any] | None = None,
-    disk_preflight_fn: Callable[..., Any] | None = None,
-) -> BuildResult:
-    """Run an isolated vLLM-from-source targeted build."""
-    build = _VllmBuild(action, attempt_root, run=run, git=git, disk_preflight_fn=disk_preflight_fn)
-    return build.run()
-
-
 # A build with the wheels of what it built
 
-_RECIPES: dict[str, type[_AiterBuild] | type[_SglKernelBuild] | type[_VllmBuild]] = {
-    "aiter": _AiterBuild,
-    "framework_ext": _AiterBuild,
-    "sgl_kernel": _SglKernelBuild,
-    "vllm_source": _VllmBuild,
+_RECIPES: dict[str, type[AiterBuild] | type[SglKernelBuild] | type[VllmBuild]] = {
+    "aiter": AiterBuild,
+    "framework_ext": AiterBuild,
+    "sgl_kernel": SglKernelBuild,
+    "vllm_source": VllmBuild,
 }
 #: The components :func:`build_wheels` builds.
 BUILD_COMPONENTS: tuple[str, ...] = tuple(_RECIPES)
@@ -779,91 +579,12 @@ def build_wheels(
     return BuiltWheels(result, packaged.wheels, packaged.extras)
 
 
-# Off-loop driver entrypoint
-
-
-def _driver_main(argv: list[str] | None = None) -> int:
-    """Driver subprocess entry: load plan.json, run the component's recipe, write result.json."""
-    import argparse
-    import json
-
-    parser = argparse.ArgumentParser(description="Off-loop targeted-build driver")
-    parser.add_argument("--attempt-root", required=True, help="Attempt directory")
-    args = parser.parse_args(argv)
-
-    root = Path(args.attempt_root)
-    plan_path = root / "plan.json"
-    result_path = root / "result.json"
-
-    try:
-        action = TargetedBuildAction.from_state(json.loads(plan_path.read_text(encoding="utf-8")))
-    except (OSError, ValueError) as exc:
-        log.warning("targeted build driver: failed to load plan.json: %s", exc, exc_info=True)
-        result_path.write_text(
-            json.dumps(
-                BuildResult(
-                    ok=False,
-                    attempt_root=str(root),
-                    failure_class="compile_error",
-                    failure_summary=f"failed to load plan.json: {exc!r}",
-                    error=repr(exc),
-                ).to_state()
-            ),
-            encoding="utf-8",
-        )
-        return 1
-
-    dispatcher = {
-        "aiter": run_aiter_build,
-        "framework_ext": run_aiter_build,
-        "sgl_kernel": run_sgl_kernel_build,
-        "vllm_source": run_vllm_source_build,
-    }
-    recipe = dispatcher[action.component]
-    try:
-        result = recipe(action, str(root))
-    except Exception as exc:  # outermost process entry: the failure is written to result.json
-        log.warning("targeted build driver: recipe raised: %s", exc, exc_info=True)
-        result = BuildResult(
-            ok=False,
-            attempt_root=str(root),
-            failure_class="compile_error",
-            failure_summary=f"recipe raised: {exc!r}",
-            error=repr(exc),
-        )
-
-    result_path.write_text(json.dumps(result.to_state()), encoding="utf-8")
-    return 0 if result.ok else 1
-
-
-#: Public name of the aiter recipe, whose preflight and budgets the native build store reuses.
-AiterBuild = _AiterBuild
-#: Public name of the sgl-kernel recipe, whose preflight and budgets the native build store reuses.
-SglKernelBuild = _SglKernelBuild
-#: Public name of the vLLM-from-source recipe, whose preflight and budgets the native build store reuses.
-VllmBuild = _VllmBuild
-
-
-if __name__ == "__main__":
-    sys.exit(_driver_main())
-
-
 __all__ = [
     "BUILD_COMPONENTS",
     "AiterBuild",
-    "BuildHandle",
     "BuiltWheels",
     "SglKernelBuild",
     "VllmBuild",
-    "_driver_main",
     "build_wheels",
-    "classify_build_exit",
     "default_budget_sec",
-    "ensure_build_dead",
-    "kill_build_pgroup",
-    "load_result_json",
-    "run_aiter_build",
-    "run_sgl_kernel_build",
-    "run_vllm_source_build",
-    "spawn_build",
 ]

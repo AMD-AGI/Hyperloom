@@ -84,7 +84,7 @@ def test_the_guard_lets_the_owners_import_hosted_code() -> None:
     assert _hosted_import_violations("hyperloom/hosted/entry.py", "import hyperloom.sandbox.e2b") == []
     assert (
         _hosted_import_violations(
-            "hyperloom/measure/runner/native/session_engine.py", "import hyperloom.measure.runner"
+            "hyperloom/measure/runner/native/session_builds.py", "import hyperloom.measure.runner"
         )
         == []
     )
