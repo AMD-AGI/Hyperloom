@@ -28,7 +28,7 @@ REPO_ROOT="$(runtime_env_repo_root)"
 ENV_TEMPLATE="${REPO_ROOT}/.env.template"
 DOTENV="${REPO_ROOT}/.env"
 # Set in main, before .env is first read or written: why another account can write .env
-# (runtime_env_dotenv_not_private), why it keeps no credentials (that, or the marker install_kernel_tools.sh
+# (runtime_env_dotenv_not_private), why it keeps no credentials (that, or the marker install_agent_tools.sh
 # write_env_file leaves), and the kernel-agent env file that keeps them instead.
 DOTENV_NOT_PRIVATE=""
 DOTENV_CREDENTIALS_ELSEWHERE=""
@@ -2576,7 +2576,7 @@ resolve_credentials() {
 }
 
 # resolve_credentials' write for a checkout whose .env keeps no credentials (DOTENV_CREDENTIALS_ELSEWHERE), as
-# install_kernel_tools.sh write_env_file keeps them: the Anthropic key ($1), URL ($2) and subscription token ($3) go to
+# install_agent_tools.sh write_env_file keeps them: the Anthropic key ($1), URL ($2) and subscription token ($3) go to
 # this container's kernel-agent env file alone, those an earlier install or the operator left in .env (with their
 # retired spellings) are removed, and .env says where they are (HYPERLOOM_DOTENV_CREDENTIALS). The OpenAI key, which
 # the kernel-agent env file does not carry, is not written anywhere: the shell keeps it. $4 and $5 are

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Load ``install_kernel_tools.sh`` the way ``install.sh`` does, for tests that drive its steps."""
+"""Load ``install_agent_tools.sh`` the way ``install.sh`` does, for tests that drive its steps."""
 
 from __future__ import annotations
 
@@ -14,11 +14,11 @@ import hyperloom_common
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
 INSTALL_SH = ASSETS / "install.sh"
-KERNEL_TOOLS_SH = ASSETS / "install_kernel_tools.sh"
+AGENT_TOOLS_SH = ASSETS / "install_agent_tools.sh"
 RUNTIME_ENV_SH = ASSETS / "runtime_env.sh"
 _HYPERLOOM_COMMON = Path(hyperloom_common.__file__).resolve().parent
 
-# Defined by install.sh and called by the kernel-agent steps.
+# Defined by install.sh and called by the agent-tool steps.
 _INSTALL_SH_HELPERS = ("log", "warn", "die")
 
 
@@ -34,8 +34,8 @@ def install_sh_function(name: str) -> str:
     raise AssertionError(f"install.sh defines no function {name!r}")
 
 
-def kernel_tools_preamble() -> str:
-    """Shell text giving the kernel-agent steps what install.sh has set up before it sources them."""
+def agent_tools_preamble() -> str:
+    """Shell text giving the agent-tool steps what install.sh has set up before it sources them."""
     helpers = "\n".join(install_sh_function(name) for name in _INSTALL_SH_HELPERS)
     return (
         f". {shlex.quote(RUNTIME_ENV_SH.as_posix())}\n"
@@ -46,10 +46,10 @@ def kernel_tools_preamble() -> str:
     )
 
 
-def sourceable_kernel_tools(dest_dir: Path) -> Path:
-    """Write the preamble plus the kernel-agent steps to one file a test can ``source``."""
-    copy = dest_dir / "kernel_tools_sourceable.sh"
-    copy.write_text(kernel_tools_preamble() + KERNEL_TOOLS_SH.read_text(encoding="utf-8"), encoding="utf-8")
+def sourceable_agent_tools(dest_dir: Path) -> Path:
+    """Write the preamble plus the agent-tool steps to one file a test can ``source``."""
+    copy = dest_dir / "agent_tools_sourceable.sh"
+    copy.write_text(agent_tools_preamble() + AGENT_TOOLS_SH.read_text(encoding="utf-8"), encoding="utf-8")
     return copy
 
 

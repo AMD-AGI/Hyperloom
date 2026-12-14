@@ -341,7 +341,7 @@ source checkout (`src/` in front) alike:
 |---|---|
 | `hyperloom/inference_optimizer/assets/install.sh` | `hyperloom/host_setup/assets/install.sh` |
 | `hyperloom/inference_optimizer/assets/install_baremetal.sh` | `hyperloom/host_setup/assets/install_baremetal.sh` |
-| `hyperloom/inference_optimizer/assets/install_kernel_tools.sh` | `hyperloom/host_setup/assets/install_kernel_tools.sh` |
+| `hyperloom/inference_optimizer/assets/install_kernel_tools.sh` | `hyperloom/host_setup/assets/install_agent_tools.sh` |
 | `hyperloom/inference_optimizer/assets/runtime_env.sh` | `hyperloom/host_setup/assets/runtime_env.sh` |
 | `hyperloom/inference_optimizer/assets/local_setup.sh` | `hyperloom/host_setup/assets/local_setup.sh` |
 | `hyperloom/inference_optimizer/assets/setup_env.sh.example` | `hyperloom/host_setup/assets/setup_env.sh.example` |

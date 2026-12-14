@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-# Kernel-tool steps of install.sh: the Claude CLI and the kernel-agent
+# Agent-tool steps of install.sh: the Claude CLI and the kernel-agent
 # env file. install.sh sources this file in a
 # subshell after its own setup (paths, .env, credentials, install lock) and
-# calls install_kernel_tools; the file has no entry point of its own.
+# calls install_agent_tools; the file has no entry point of its own.
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
-  echo "install_kernel_tools.sh is sourced by install.sh; run src/hyperloom/host_setup/assets/install.sh" >&2
+  echo "install_agent_tools.sh is sourced by install.sh; run src/hyperloom/host_setup/assets/install.sh" >&2
   exit 2
 fi
 
@@ -418,10 +418,10 @@ ensure_claude_cli() {
     || warn "~/.claude/config.json not written"
 }
 
-install_kernel_tools() {
+install_agent_tools() {
   ensure_patch_tools
   ensure_moreutils
   ensure_claude_cli
   write_env_file
-  log "kernel-agent tools installed"
+  log "agent tools installed"
 }

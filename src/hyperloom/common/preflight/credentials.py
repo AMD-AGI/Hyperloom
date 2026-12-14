@@ -69,7 +69,7 @@ def resolve_llm_endpoints() -> tuple[str, str]:
 def write_claude_config() -> None:
     """Point ``~/.claude/config.json`` at the Anthropic side this environment configures.
 
-    The one writer of that file: preflight runs it, and so does ``install_kernel_tools.sh``.
+    The one writer of that file: preflight runs it, and so does ``install_agent_tools.sh``.
     """
     _reset_claude_config_to_upstream(anthropic_synthesizable_key(), resolve_llm_endpoints()[0])
 

@@ -19,10 +19,10 @@ import pytest
 
 import hyperloom_common
 
-from .kernel_tools_harness import sourceable_kernel_tools
+from .agent_tools_harness import sourceable_agent_tools
 
 
-INSTALL_SH = Path(__file__).resolve().parents[1] / "assets" / "install_kernel_tools.sh"
+INSTALL_SH = Path(__file__).resolve().parents[1] / "assets" / "install_agent_tools.sh"
 _BASE_PATH = os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")
 _PACKAGE_ROOT = Path(hyperloom_common.__file__).resolve().parents[1]
 
@@ -254,7 +254,7 @@ def _write_env_file(
     tmp_path: Path, *, path: str, prelude: str = "", home: Path | None = None
 ) -> subprocess.CompletedProcess[str]:
     """Source the installer's functions and run write_env_file()."""
-    sourceable = sourceable_kernel_tools(tmp_path)
+    sourceable = sourceable_agent_tools(tmp_path)
     repo_root = tmp_path / "repo"
     repo_root.mkdir()
     runtime = tmp_path / "runtime"

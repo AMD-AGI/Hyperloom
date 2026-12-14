@@ -15,8 +15,8 @@
 #      AgentX harness at the commit inference_suite.pins pins, in
 #      INFERENCE_SUITE_TOOL_CACHE
 #   3. Benchmark client and scriptable quality-gate deps in $PYTHON
-#   4. Kernel-agent tools: the Claude CLI and the LLM gateway env, from
-#      the steps in the sibling install_kernel_tools.sh (sourced, not run on its
+#   4. Agent tools: the Claude CLI and the LLM gateway env, from
+#      the steps in the sibling install_agent_tools.sh (sourced, not run on its
 #      own).
 
 set -euo pipefail
@@ -478,7 +478,7 @@ preflight_validate_credentials() {
   if [ "$CHECK_ONLY" -eq 1 ] || [ "$DRY_RUN" -eq 1 ]; then
     warn "missing credential(s): ${missing[*]} (.env=${env_file_status}); " \
          "continuing because --check-only / --dry-run is active. The " \
-         "kernel-agent steps will still fail later unless " \
+         "agent-tool steps will still fail later unless " \
          "these are set before a real install."
     return 0
   fi
@@ -575,8 +575,8 @@ resolve_python() {
 resolve_python
 log "PYTHON=${PYTHON}"
 preflight_validate_credentials
-# Export PYTHON + prepend its bin dir so the kernel-agent steps'
-# bare `python3 -m pip ...` calls (install_kernel_tools.sh) land in
+# Export PYTHON + prepend its bin dir so the agent-tool steps'
+# bare `python3 -m pip ...` calls (install_agent_tools.sh) land in
 # the same interpreter. Otherwise PATH-only resolution can split the
 # installation across two different pythons.
 export PYTHON
@@ -683,7 +683,7 @@ log "open_source_root=${_open_source_root}"
 log "KERNEL_AGENT_ENV=${KERNEL_AGENT_ENV}"
 log "INFERENCEX_REPO=${INFERENCEX_REPO}"
 export USER_DATA_PATH HYPERLOOM_RUNTIME_DIR KERNEL_AGENT_ENV
-# Pre-create the writable roots so install_kernel_agent_tools never races on
+# Pre-create the writable roots so ensure_agent_tools never races on
 # missing parents.
 if [ "$DRY_RUN" -eq 0 ] && [ "$CHECK_ONLY" -eq 0 ]; then
   mkdir -p "${HYPERLOOM_RUNTIME_DIR}" "${_open_source_root}"
@@ -1532,20 +1532,20 @@ ensure_scriptable_quality_deps() {
   done
 }
 
-# --- 4. Kernel-agent tools ---
-install_kernel_agent_tools() {
+# --- 4. Agent tools ---
+ensure_agent_tools() {
   if [ "$DRY_RUN" -eq 1 ]; then
-    log "would install kernel-agent tools and env file"
+    log "would install agent tools and env file"
     return 0
   fi
-  log "installing kernel-agent tools and env file"
+  log "installing agent tools and env file"
   # A subshell keeps the steps' variables and PATH out of the steps that follow.
   (
     export REPO_ROOT
     [ -n "${INFERENCEX_PATH:-}" ] && export INFERENCEX_PATH
-    # shellcheck source=install_kernel_tools.sh
-    . "${_script_dir}/install_kernel_tools.sh"
-    install_kernel_tools
+    # shellcheck source=install_agent_tools.sh
+    . "${_script_dir}/install_agent_tools.sh"
+    install_agent_tools
   )
 }
 
@@ -1560,7 +1560,7 @@ ensure_inference_suite_staging
 ensure_bench_serving_deps
 ensure_scriptable_quality_deps
 activate_vllm_image_source
-install_kernel_agent_tools
+ensure_agent_tools
 persist_vllm_image_source_env
 ensure_bubblewrap
 # rocprof-compute + pandas<3 pin runs LAST — strictly AFTER every pip-installing

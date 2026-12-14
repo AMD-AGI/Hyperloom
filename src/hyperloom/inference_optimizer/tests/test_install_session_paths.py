@@ -36,7 +36,7 @@ import pytest
 
 from hyperloom.common.preflight import preflight_env
 
-from hyperloom.host_setup.tests.kernel_tools_harness import ASSETS, INSTALL_SH, RUNTIME_ENV_SH, sourceable_kernel_tools
+from hyperloom.host_setup.tests.agent_tools_harness import ASSETS, INSTALL_SH, RUNTIME_ENV_SH, sourceable_agent_tools
 
 _DERIVATION_END = "\nruntime_env_derive_runtime_paths\n"
 _DERIVED_KEYS = ("HYPERLOOM_RUNTIME_DIR", "KERNEL_AGENT_ENV")
@@ -44,16 +44,16 @@ _GATEWAY = "https://gateway.invalid"
 
 
 def _installer(tmp_path: Path, *, print_env_file: bool = False) -> Path:
-    """install.sh's path setup, then the kernel-tools env step or (``print_env_file``) a print of the file it selected."""
+    """install.sh's path setup, then the agent-tools env step or (``print_env_file``) a print of the file it selected."""
     text = INSTALL_SH.read_text(encoding="utf-8")
     head = text[: text.index(_DERIVATION_END) + len(_DERIVATION_END)]
     assets = tmp_path / "assets"
     if not assets.is_dir():
         assets.mkdir()
         (assets / "runtime_env.sh").write_bytes((ASSETS / "runtime_env.sh").read_bytes())
-        kernel_tools = sourceable_kernel_tools(assets)
+        agent_tools = sourceable_agent_tools(assets)
         (assets / "install.sh").write_text(
-            f"{head}\nCHECK_ONLY=0\nDRY_RUN=0\n. {shlex.quote(kernel_tools.as_posix())}\nwrite_env_file\n",
+            f"{head}\nCHECK_ONLY=0\nDRY_RUN=0\n. {shlex.quote(agent_tools.as_posix())}\nwrite_env_file\n",
             encoding="utf-8",
             newline="\n",
         )

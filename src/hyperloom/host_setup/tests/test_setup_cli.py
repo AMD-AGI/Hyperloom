@@ -14,7 +14,7 @@ import pytest
 
 from hyperloom.host_setup import setup
 
-from .kernel_tools_harness import RUNTIME_ENV_SH
+from .agent_tools_harness import RUNTIME_ENV_SH
 
 
 class _Completed:
@@ -2603,9 +2603,9 @@ def test_install_sh_scrubs_stale_runtime_env_for_setup_dotenv(tmp_path: Path):
 
 
 def _kernel_env_writer_sources() -> tuple[str, str, str]:
-    """The .env upsert helpers, ``_compose_pythonpath`` and ``write_env_file`` cut out of install_kernel_tools.sh,
+    """The .env upsert helpers, ``_compose_pythonpath`` and ``write_env_file`` cut out of install_agent_tools.sh,
     the first after the ``runtime_env.sh`` install.sh sources before it."""
-    install_script = Path(setup.__file__).resolve().parent / "assets" / "install_kernel_tools.sh"
+    install_script = Path(setup.__file__).resolve().parent / "assets" / "install_agent_tools.sh"
     script_text = install_script.read_text(encoding="utf-8")
     upsert_start = script_text.index("upsert_dotenv_var() {")
     upsert_end = script_text.index("\n# Pin `git` and `patch`")

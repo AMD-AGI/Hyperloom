@@ -3,7 +3,7 @@
 
 """A checkout another account can write keeps no credentials in its ``.env``.
 
-install_kernel_tools.sh ``write_env_file`` upserts the Anthropic key, the gateway URL and the subscription token into
+install_agent_tools.sh ``write_env_file`` upserts the Anthropic key, the gateway URL and the subscription token into
 ``$REPO_ROOT/.env``. A checkout bind-mounted from shared storage keeps that
 file where other accounts read and rewrite it. On a checkout another account can write -- its directory or ``.env``
 group- or other-writable, another account's, or a link -- the credentials go to the container-local kernel-agent env
@@ -30,12 +30,12 @@ import pytest
 from hyperloom.common.env_safety import is_lent_not_private_dotenv_assignment as is_lent
 from hyperloom.common.preflight import preflight_env
 
-from hyperloom.host_setup.tests.kernel_tools_harness import (
+from hyperloom.host_setup.tests.agent_tools_harness import (
     INSTALL_SH,
     RUNTIME_ENV_SH,
     install_sh_function,
     packaged_assets,
-    sourceable_kernel_tools,
+    sourceable_agent_tools,
 )
 from .test_install_session_paths import (
     _DERIVATION_END,
@@ -90,7 +90,7 @@ _EXISTING = b"".join(
 )
 _SECRETS = (b"sk-test-", b"sk-ant-oat01-test", b"-tenant", b"-team", b"old-gateway")
 _CREDENTIAL_KEYS = tuple(_CREDENTIALS)
-# install.sh's credential preflight, run before the kernel-agent steps are sourced, as install.sh runs it.
+# install.sh's credential preflight, run before the agent-tool steps are sourced, as install.sh runs it.
 _CREDENTIAL_PREFLIGHT = (
     "log",
     "warn",
@@ -112,23 +112,23 @@ def _write_installer(where: Path, before_write: str = "") -> Path:
     head = text[: text.index(_DERIVATION_END) + len(_DERIVATION_END)]
     where = packaged_assets(where)
     shutil.copyfile(RUNTIME_ENV_SH, where / "runtime_env.sh")
-    kernel_tools = sourceable_kernel_tools(where)
+    agent_tools = sourceable_agent_tools(where)
     # The steps source runtime_env.sh from this tree, which a second account may not be able to enter: the copy here.
-    kernel_text = kernel_tools.read_text(encoding="utf-8")
+    agent_text = agent_tools.read_text(encoding="utf-8")
     sourced = f". {shlex.quote(RUNTIME_ENV_SH.as_posix())}\n"
-    assert sourced in kernel_text
-    kernel_tools.write_text(
-        kernel_text.replace(sourced, f". {shlex.quote((where / 'runtime_env.sh').as_posix())}\n", 1), encoding="utf-8"
+    assert sourced in agent_text
+    agent_tools.write_text(
+        agent_text.replace(sourced, f". {shlex.quote((where / 'runtime_env.sh').as_posix())}\n", 1), encoding="utf-8"
     )
     preflight = "\n".join(install_sh_function(name) for name in _CREDENTIAL_PREFLIGHT)
     script = where / "install.sh"
     script.write_text(
         f"{head}\nCHECK_ONLY=0\nDRY_RUN=0\n{preflight}\npreflight_validate_credentials\n"
-        f". {shlex.quote(kernel_tools.as_posix())}\n{before_write}\nwrite_env_file\n",
+        f". {shlex.quote(agent_tools.as_posix())}\n{before_write}\nwrite_env_file\n",
         encoding="utf-8",
         newline="\n",
     )
-    for entry in (where, script, where / "runtime_env.sh", kernel_tools):
+    for entry in (where, script, where / "runtime_env.sh", agent_tools):
         entry.chmod(0o755)
     return script
 

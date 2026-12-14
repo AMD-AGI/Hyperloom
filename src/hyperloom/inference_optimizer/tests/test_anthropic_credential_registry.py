@@ -126,7 +126,7 @@ def test_synthesizable_subset_is_a_reviewed_subset():
 
 
 def _install_scripts() -> list[Path]:
-    return [ASSETS_DIR / "install.sh", ASSETS_DIR / "install_baremetal.sh", ASSETS_DIR / "install_kernel_tools.sh"]
+    return [ASSETS_DIR / "install.sh", ASSETS_DIR / "install_baremetal.sh", ASSETS_DIR / "install_agent_tools.sh"]
 
 
 _HEREDOC_START = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")

@@ -261,7 +261,7 @@ _runtime_env_not_private() {
   fi
 }
 
-# The credentials install_kernel_tools.sh write_env_file keeps in a private checkout's .env. A checkout another account
+# The credentials install_agent_tools.sh write_env_file keeps in a private checkout's .env. A checkout another account
 # can write (runtime_env_dotenv_not_private), such as one bind-mounted from shared storage, keeps none there: they go to
 # this container's kernel-agent env file alone, write_env_file removes any left in .env
 # (runtime_env_remove_dotenv_credentials), and a reader that took them from .env takes them from that file
@@ -501,7 +501,7 @@ runtime_env_load_kernel_agent_credentials() {
 
 # Print the lines that export the credential $1 with the value $2 from a sourced kernel-agent env file as a fallback,
 # not an override: a value already in the environment is kept, and a different one is announced, never printed. The
-# same lines as install_kernel_tools.sh write_env_file's _emit_credential_fallback; test_dotenv_allow_list.py holds
+# same lines as install_agent_tools.sh write_env_file's _emit_credential_fallback; test_dotenv_allow_list.py holds
 # the two equal.
 runtime_env_emit_credential_fallback() {
   echo "if [ -n \"\${${1}:-}\" ]; then"
@@ -590,7 +590,7 @@ runtime_env_dotenv_lent() {
 # the credentials come from the shell or this container's kernel-agent env file alone. A .env another account can write
 # lends, besides, only the names and values runtime_env_dotenv_lent allows: every other line is skipped, its name (never
 # its value) in DOTENV_REFUSED_KEYS and in one warning on stderr, so another account's LD_PRELOAD, NODE_OPTIONS,
-# PYTHONPATH, HTTPS_PROXY, VLLM_REPO or OPENAI_BASE_URL never reaches this account's shell. A private .env is read as before: install_kernel_tools.sh and
+# PYTHONPATH, HTTPS_PROXY, VLLM_REPO or OPENAI_BASE_URL never reaches this account's shell. A private .env is read as before: install_agent_tools.sh and
 # install_baremetal.sh themselves keep names there (PYTHONPATH, VLLM_PYTHON)
 # that preflight's list does not carry and the documented shell flows read back. Preflight's copy of both skips is in
 # load_dotenv_fallback in common/preflight/preflight_env.py.

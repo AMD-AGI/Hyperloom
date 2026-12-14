@@ -9,10 +9,10 @@ import os
 import subprocess
 from pathlib import Path
 
-from .kernel_tools_harness import sourceable_kernel_tools
+from .agent_tools_harness import sourceable_agent_tools
 
 
-def _source_kernel_tools(tmp_path: Path, exports: dict[str, Path], then: str) -> str:
+def _source_agent_tools(tmp_path: Path, exports: dict[str, Path], then: str) -> str:
     repo_root = tmp_path / "repo"
     repo_root.mkdir(exist_ok=True)
     (tmp_path / "cache").mkdir(exist_ok=True)
@@ -22,7 +22,7 @@ def _source_kernel_tools(tmp_path: Path, exports: dict[str, Path], then: str) ->
         f"export REPO_ROOT={repo_root} USER_DATA_PATH={tmp_path} HYPERLOOM_CACHE_DIR={tmp_path / 'cache'}",
         f"export HYPERLOOM_RUNTIME_DIR={tmp_path / 'runtime'} KERNEL_AGENT_ENV={tmp_path / 'runtime' / 'env.sh'}",
         *(f"export {key}={value}" for key, value in exports.items()),
-        f"source {sourceable_kernel_tools(tmp_path)}",
+        f"source {sourceable_agent_tools(tmp_path)}",
         then,
     ]
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE_"))}
@@ -36,6 +36,6 @@ def test_the_inferencex_path_stays_out_of_dotenv(tmp_path: Path) -> None:
     dotenv.parent.mkdir()
     dotenv.write_text(f"INFERENCEX_PATH={tmp_path / 'old'}\n", encoding="utf-8")
 
-    _source_kernel_tools(tmp_path, {"INFERENCEX_PATH": tmp_path / "InferenceX"}, "write_env_file")
+    _source_agent_tools(tmp_path, {"INFERENCEX_PATH": tmp_path / "InferenceX"}, "write_env_file")
 
     assert "INFERENCEX_PATH=" not in dotenv.read_text(encoding="utf-8")

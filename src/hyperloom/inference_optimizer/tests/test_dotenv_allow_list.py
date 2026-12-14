@@ -14,7 +14,7 @@ program, a package, a path or a host. Each refused name is said, never its value
 (see runtime_env.sh for why).
 
 install_baremetal.sh, which writes credentials into ``.env`` too, keeps them out of one another account can write, as
-install_kernel_tools.sh ``write_env_file`` does: they go to this container's kernel-agent env file alone.
+install_agent_tools.sh ``write_env_file`` does: they go to this container's kernel-agent env file alone.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ from hyperloom.common import env_safety
 from hyperloom.frameworks import framework_registry
 from hyperloom.common.preflight import preflight_env
 
-from hyperloom.host_setup.tests.kernel_tools_harness import RUNTIME_ENV_SH, packaged_assets
+from hyperloom.host_setup.tests.agent_tools_harness import RUNTIME_ENV_SH, packaged_assets
 from .test_dotenv_credentials_private import (
     _CREDENTIALS,
     _MARKER,
@@ -51,7 +51,7 @@ from .test_install_session_paths import _kernel_env
 
 _ASSETS = RUNTIME_ENV_SH.parent
 _BAREMETAL_SH = _ASSETS / "install_baremetal.sh"
-_KERNEL_TOOLS_SH = _ASSETS / "install_kernel_tools.sh"
+_AGENT_TOOLS_SH = _ASSETS / "install_agent_tools.sh"
 
 # What another account plants in a shared .env: loader and interpreter variables, traffic routing, git's program hooks,
 # and the allow list's names that pick what an install fetches and runs or where this account's key goes.
@@ -163,7 +163,7 @@ def test_the_shell_lends_exactly_what_preflight_lends_from_a_shared_dotenv():
 
 
 def test_the_shell_emits_the_credential_lines_write_env_file_emits():
-    source = _KERNEL_TOOLS_SH.read_text(encoding="utf-8")
+    source = _AGENT_TOOLS_SH.read_text(encoding="utf-8")
     match = re.search(r"^  _emit_credential_fallback\(\) \{\n.*?^  \}", source, re.MULTILINE | re.DOTALL)
     assert match
     value = "X-Tenant: a\nX-Team: ${TEAM}"
@@ -390,7 +390,7 @@ def test_a_shared_dotenv_never_names_the_workspace(tmp_path, how):
 
 
 def test_a_private_dotenv_is_read_as_before(tmp_path):
-    """The decision: a .env only this account can write keeps lending what install_kernel_tools.sh and
+    """The decision: a .env only this account can write keeps lending what install_agent_tools.sh and
     install_baremetal.sh write there and the documented shell flows read back, PYTHONPATH and the interpreter
     included; preflight keeps to its allow list there, as before."""
     checkout = tmp_path / "checkout"

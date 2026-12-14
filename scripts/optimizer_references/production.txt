@@ -12,5 +12,5 @@ docs/reference/session-breakdown.md 18
 src/hyperloom/common/workload_defaults.py 1
 src/hyperloom/host_setup/assets/install.sh 7
 src/hyperloom/host_setup/assets/install_baremetal.sh 2
-src/hyperloom/host_setup/assets/install_kernel_tools.sh 1
+src/hyperloom/host_setup/assets/install_agent_tools.sh 1
 src/hyperloom/rounds/accuracy_gate.py 1

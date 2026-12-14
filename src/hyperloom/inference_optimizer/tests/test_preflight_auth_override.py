@@ -103,7 +103,7 @@ def test_dotenv_model_reaches_every_backend(monkeypatch, tmp_path, backend):
 @pytest.fixture
 def credential_emitter():
     """Read the production emitter without running the installer or sourcing its output."""
-    script = ASSETS_DIR / "install_kernel_tools.sh"
+    script = ASSETS_DIR / "install_agent_tools.sh"
     source = script.read_text(encoding="utf-8")
     match = re.search(r"^  _emit_credential_fallback\(\) \{\n.*?^  \}", source, re.MULTILINE | re.DOTALL)
     assert match, "production credential emitter not found"
