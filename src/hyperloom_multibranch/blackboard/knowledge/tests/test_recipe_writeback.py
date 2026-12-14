@@ -31,7 +31,7 @@ from hyperloom.measure.pins import ImageSource
 from hyperloom_common.kb_store import KBStoreError
 from hyperloom.recipe_kb.client import RemoteRecipeClient
 from hyperloom.recipe_kb.document import knowledge_to_warm_recipe
-from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, publish_card
+from hyperloom.tests.session_fixtures import MI355X_CARD, publish_card
 from hyperloom_common.kb_store_local import LocalKBStore
 from hyperloom_multibranch.contracts.blackboard.records import BlackboardSnapshot
 from hyperloom_multibranch.contracts.repo import ResolvedPatch

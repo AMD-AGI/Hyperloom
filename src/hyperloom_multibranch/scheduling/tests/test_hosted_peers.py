@@ -33,7 +33,7 @@ from hyperloom.measure.runner.cache_layout import manifest_from_json
 from hyperloom.measure.runner.cache_layout import MANIFEST_NAME, SOURCE_DIR
 from hyperloom.measure.runner.suite_publish import SuitePublishError
 from hyperloom.measure.runner.tests.bootstrap_rig import Rig, make_rig
-from hyperloom.orchestrator.tests._fixtures import MI325X_CARD
+from hyperloom.tests.session_fixtures import MI325X_CARD
 from hyperloom_multibranch.scheduling import hosted_peers
 from hyperloom_multibranch.scheduling.hosted_peers import (
     RUNNER_CARD_ENV,

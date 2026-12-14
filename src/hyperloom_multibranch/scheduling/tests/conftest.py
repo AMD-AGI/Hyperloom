@@ -18,7 +18,7 @@ from hyperloom.measure.tests.gpu_free_host import (  # noqa: F401  (autouse fixt
     idle_card_list,
     machine_without_readable_gpus,
 )
-from hyperloom.orchestrator.tests._fixtures import MI355X_CARD
+from hyperloom.tests.session_fixtures import MI355X_CARD
 from hyperloom_common import gpu_card
 from hyperloom_common.gpu_card import SESSION_CARD_ENV
 from hyperloom_multibranch.scheduling.hosted_peers import RUNNER_CARD_ENV

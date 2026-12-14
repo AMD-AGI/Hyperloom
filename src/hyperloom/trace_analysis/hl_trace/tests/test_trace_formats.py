@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from hyperloom.orchestrator.tests._fixtures import MI355X_CARD
+from hyperloom.tests.session_fixtures import MI355X_CARD
 from hyperloom.trace_analysis.hl_trace.digest import _labelled_by_name
 from hyperloom.trace_analysis.hl_trace.kernel_shares import GpuEvent
 from hyperloom.trace_analysis.hl_trace.ops import category, gemm_roofline, not_rewritable, op_rows

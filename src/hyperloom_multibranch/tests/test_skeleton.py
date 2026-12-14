@@ -54,7 +54,7 @@ from hyperloom.contracts.measurement import (
 from hyperloom.contracts.recipe import Recipe, RecipeDelta
 from hyperloom.hosted.mcp_server import McpServer, McpServerConfig
 from hyperloom.measure.runner.native.server_options import OptionInventory, ServerOption, write_inventory
-from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, publish_card
+from hyperloom.tests.session_fixtures import MI355X_CARD, publish_card
 from hyperloom_multibranch.contracts.fork import AdmissionStatus, ForkAdmission, ForkRequest, RepairRequest
 from hyperloom_multibranch.contracts.gate import RegressionOutcome
 from hyperloom_multibranch.contracts.intent import Intent, IntentLayer

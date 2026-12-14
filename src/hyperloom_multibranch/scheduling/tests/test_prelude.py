@@ -25,7 +25,7 @@ from hyperloom.contracts.recipe import PATCH_ROOT, LaunchConfig, PatchRef, Recip
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.launch.tests._session_base import freeze_base, session_base
 from hyperloom.measure.declared_hardware import DeclaredHardware
-from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, publish_card
+from hyperloom.tests.session_fixtures import MI355X_CARD, publish_card
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom_multibranch.contracts.blackboard.interfaces import NotRecorded
 from hyperloom_multibranch.contracts.blackboard.records import ToolResultPointer

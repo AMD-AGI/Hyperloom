@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Accuracy gate — GSM8K eval integration for hyperloom.inference_optimizer."""
+"""Accuracy gate — GSM8K eval integration for a round."""
 
 from __future__ import annotations
 

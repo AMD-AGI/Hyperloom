@@ -34,7 +34,6 @@
 /*.toml                                                         @AMD-AGI/SaFE
 
 # Hyperloom Core
-/src/hyperloom/inference_optimizer/                             @AMD-AGI/SaFE
 /src/hyperloom/trace_analysis/                                  @AMD-AGI/SaFE
 
 # InferenceSuite

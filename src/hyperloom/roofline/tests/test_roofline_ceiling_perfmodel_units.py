@@ -16,7 +16,7 @@ import pytest
 from hyperloom_common.gpu_card import GpuCard
 from hyperloom.roofline import roofline_ceiling as rc
 from hyperloom.roofline import roofline_model_meta as rmm
-from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD, publish_card
+from hyperloom.tests.session_fixtures import MI325X_CARD, MI355X_CARD, publish_card
 
 R9700_CARD = GpuCard("AMD Radeon AI PRO R9700", "7551", "gfx1201", 64, 32624, 640.0, 2920)
 

@@ -50,7 +50,7 @@ from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_ISL, DEFAULT_OSL
 from hyperloom.launch.resolve import SessionLaunch
 from hyperloom.common.preflight import model_catalog
-from hyperloom.orchestrator.tests._fixtures import MI355X_CARD
+from hyperloom.tests.session_fixtures import MI355X_CARD
 from hyperloom_common import bwrap as bwrap_module
 from hyperloom_common import gpu_card
 from hyperloom_common.gpu_card import SESSION_CARD_ENV

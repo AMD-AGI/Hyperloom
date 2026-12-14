@@ -12,7 +12,7 @@ import pytest
 
 from hyperloom_common.gpu_card import SESSION_CARD_ENV
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES as _VISIBLE_DEVICE_VARS
-from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD, publish_card
+from hyperloom.tests.session_fixtures import MI325X_CARD, MI355X_CARD, publish_card
 from hyperloom.trace_analysis.tracelens import tracelens_arch_benchmark as tab
 
 

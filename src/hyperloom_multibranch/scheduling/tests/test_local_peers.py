@@ -184,7 +184,7 @@ from hyperloom.agent_runtime.launch_env import LaunchPlace, specialist_confineme
 from hyperloom.agent_runtime.tests.test_model_dirs import shown
 from hyperloom.launch.server_pins import ServerPins, read_server_pins
 from hyperloom.launch.session_base import ServerBase, freeze_base, frozen_base, server_base
-from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD
+from hyperloom.tests.session_fixtures import MI325X_CARD, MI355X_CARD
 from hyperloom_common.proctree import REAP_MARK_ENV
 from inference_suite import SourceSnapshot
 from inference_suite.recipe.resolve import UnreadSource

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.roofline import roofline_ceiling as rc
-from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, publish_card
+from hyperloom.tests.session_fixtures import MI325X_CARD, publish_card
 
 
 @pytest.fixture(autouse=True)

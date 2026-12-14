@@ -10,6 +10,11 @@ from pathlib import Path
 import pytest
 
 from hyperloom.common import launch_log_evidence as evidence
+from hyperloom.common.launch_log_evidence import (
+    launch_argv_from_log,
+    observed_model_binding_from_log,
+    split_launch_flags,
+)
 
 
 @pytest.mark.parametrize("form", ["dictionary", "server_args"])
@@ -299,3 +304,227 @@ def test_dp_attention_rewrites_the_settings_it_derives(config: dict, rewritten: 
     names = evidence.settings_the_engine_rewrote(config)
 
     assert ("chunked_prefill_size" in names) is rewritten
+
+
+def test_split_launch_flags_strips_run_specific_space_form() -> None:
+    argv = "--model-path /models/x --tensor-parallel-size 8 --mem-fraction-static 0.9"
+    assert split_launch_flags(argv) == "--mem-fraction-static 0.9"
+
+
+def test_split_launch_flags_strips_equals_form() -> None:
+    argv = "--host=0.0.0.0 --port=30000 --disable-radix-cache"
+    assert split_launch_flags(argv) == "--disable-radix-cache"
+
+
+def test_split_launch_flags_strips_profiling_flags() -> None:
+    argv = "--enable-profile --chunked-prefill-size 2048"
+    assert split_launch_flags(argv) == "--chunked-prefill-size 2048"
+
+
+def test_split_launch_flags_handles_valueless_run_specific_flag() -> None:
+    # ``--pid`` followed by another flag: the run-specific flag is dropped without eating the next flag.
+    argv = "--pid --disable-radix-cache"
+    assert split_launch_flags(argv) == "--disable-radix-cache"
+
+
+def test_split_launch_flags_falls_back_on_shlex_error() -> None:
+    out = split_launch_flags('--mem-fraction-static 0.9 "unterminated')
+    assert "--mem-fraction-static" in out
+
+
+def test_launch_argv_from_log_extracts_and_strips(tmp_path: Path) -> None:
+    log = tmp_path / "server.log"
+    log.write_text(
+        "some preamble\n"
+        "+ python3 -m sglang.launch_server --model-path /models/x "
+        "--tensor-parallel-size 8 --mem-fraction-static 0.9\n",
+        encoding="utf-8",
+    )
+    flags = launch_argv_from_log(str(log), "sglang")
+    assert flags == "--mem-fraction-static 0.9"
+
+
+def test_launch_argv_from_log_returns_empty_when_marker_absent(
+    tmp_path: Path,
+) -> None:
+    log = tmp_path / "server.log"
+    log.write_text("no engine launch here\n", encoding="utf-8")
+    assert launch_argv_from_log(str(log), "sglang") == ""
+
+
+def test_launch_argv_from_log_returns_empty_for_missing_file(tmp_path: Path) -> None:
+    assert launch_argv_from_log(str(tmp_path / "nope.log"), "sglang") == ""
+
+
+def test_launch_argv_from_log_returns_empty_for_unmarked_framework(
+    tmp_path: Path,
+) -> None:
+    # A framework with no registered argv marker never reads the log.
+    log = tmp_path / "server.log"
+    log.write_text(
+        "+ python3 -m sglang.launch_server --model-path /models/x --mem-fraction-static 0.9\n",
+        encoding="utf-8",
+    )
+    assert launch_argv_from_log(str(log), "xdit") == ""
+    assert launch_argv_from_log(str(log), "") == ""
+
+
+def test_launch_argv_from_log_falls_back_to_double_dash_scan(
+    tmp_path: Path,
+) -> None:
+    # No regex match, but the line has a "--" run after the marker → the ``line.find("--")`` fallback path is
+    # exercised.
+    log = tmp_path / "server.log"
+    log.write_text(
+        "vllm serve --model-path /models/x --mem-fraction-static 0.9\n",
+        encoding="utf-8",
+    )
+    flags = launch_argv_from_log(str(log), "vllm")
+    assert "--mem-fraction-static 0.9" in flags
+
+
+def test_vllm_module_form_yields_observed_flags(tmp_path: Path) -> None:
+    """Keyed on ``--model-path``, this line could never pass the gate, so every
+    vLLM session produced empty observed flags and a verdict that was
+    insufficient by construction rather than by evidence."""
+    log = tmp_path / "server.log"
+    log.write_text(
+        "INFO 09-13 10:00:00 [api_server.py:1] python3 -m vllm.entrypoints.openai.api_server "
+        "--model /models/glm5 --max-num-seqs 256 --enable-chunked-prefill\n",
+        encoding="utf-8",
+    )
+    flags = launch_argv_from_log(str(log), "vllm")
+    assert flags == "--max-num-seqs 256 --enable-chunked-prefill"
+    assert "/models/glm5" not in flags
+
+
+def test_vllm_serve_form_yields_observed_flags_without_the_model(tmp_path: Path) -> None:
+    """``vllm serve <model>`` carries the model as a positional, which the
+    run-specific FLAG list cannot reach; left in it would put a host model path
+    in the durable record."""
+    log = tmp_path / "server.log"
+    log.write_text("INFO: vllm serve /models/glm5 --max-num-seqs 256 --tensor-parallel-size 8\n", encoding="utf-8")
+    flags = launch_argv_from_log(str(log), "vllm")
+    assert flags == "--max-num-seqs 256"
+    assert "/models/glm5" not in flags and "serve" not in flags
+
+
+def test_a_line_that_names_no_model_is_not_a_launch_line(tmp_path: Path) -> None:
+    """The gate still has to reject a passing mention of the marker; it was
+    widened to every model spelling, not removed."""
+    log = tmp_path / "server.log"
+    log.write_text("INFO: vllm is starting up --max-num-seqs 256\n", encoding="utf-8")
+    assert launch_argv_from_log(str(log), "vllm") == ""
+
+
+def test_a_model_prefixed_flag_does_not_pass_the_gate(tmp_path: Path) -> None:
+    """``--model`` is a prefix of ``--model-loader-extra-config``; a substring
+    test would read that as the model operand."""
+    log = tmp_path / "server.log"
+    log.write_text("INFO: vllm --model-loader-extra-config {} --max-num-seqs 256\n", encoding="utf-8")
+    assert launch_argv_from_log(str(log), "vllm") == ""
+
+
+#: vLLM 0.33 and 0.34 log this at INFO when started without ``--enable-scale-out``.
+_VLLM_SCALE_OUT_HINT = (
+    "(APIServer pid=157627) INFO 11-18 01:58:50 [factories.py:105] Scale-out endpoints are disabled. "
+    "Restart vllm serve with --enable-scale-out to enable them.\n"
+)
+
+
+def test_vllm_advice_that_names_its_own_command_is_not_a_launch_line(tmp_path: Path) -> None:
+    """``with`` passes the gate as the ``serve`` operand, and the rest of the
+    sentence is prose, not launch flags."""
+    log = tmp_path / "server.log"
+    log.write_text(_VLLM_SCALE_OUT_HINT, encoding="utf-8")
+    assert launch_argv_from_log(str(log), "vllm") == ""
+    assert observed_model_binding_from_log(str(log), "vllm") == {}
+
+
+def test_a_launch_line_after_vllm_advice_is_still_read(tmp_path: Path) -> None:
+    log = tmp_path / "server.log"
+    log.write_text(
+        _VLLM_SCALE_OUT_HINT + "INFO: vllm serve /models/glm5 --max-num-seqs 256 --enable-chunked-prefill\n",
+        encoding="utf-8",
+    )
+    assert launch_argv_from_log(str(log), "vllm") == "--max-num-seqs 256 --enable-chunked-prefill"
+
+
+def test_a_list_flag_keeps_its_numeric_operands(tmp_path: Path) -> None:
+    log = tmp_path / "server.log"
+    log.write_text(
+        "INFO: python3 -m sglang.launch_server --model-path /models/glm5 --cuda-graph-bs 1 2 4\n", encoding="utf-8"
+    )
+    assert launch_argv_from_log(str(log), "sglang") == "--cuda-graph-bs 1 2 4"
+
+
+def test_a_list_flag_with_word_operands_reads_as_prose(tmp_path: Path) -> None:
+    """The reader's stated limit: a plain word after a flag's first operand is
+    prose, so this launch is left to the engine's own record."""
+    log = tmp_path / "server.log"
+    log.write_text("INFO: vllm serve /models/glm5 --ignore-patterns README LICENSE\n", encoding="utf-8")
+    assert launch_argv_from_log(str(log), "vllm") == ""
+
+
+def test_sglang_model_path_still_passes_the_gate(tmp_path: Path) -> None:
+    log = tmp_path / "server.log"
+    log.write_text(
+        "INFO: python3 -m sglang.launch_server --model-path /models/glm5 --chunked-prefill-size 2048\n",
+        encoding="utf-8",
+    )
+    assert launch_argv_from_log(str(log), "sglang") == "--chunked-prefill-size 2048"
+
+
+_VLLM_NON_DEFAULT = (
+    "(APIServer pid=1) INFO 09-14 07:03:07 [utils.py:233] non-default args: "
+    "{'model_tag': '/models/m', 'port': 38035, 'model': '/models/m', "
+    "'trust_remote_code': True, 'max_model_len': 4096, 'tensor_parallel_size': 4, "
+    "'kv_cache_dtype': 'fp8', 'gpu_memory_utilization': 0.95, "
+    "'compilation_config': CompilationConfig(level=3, backend='inductor')}\n"
+)
+
+
+def test_vllm_identity_is_read_from_the_record_vllm_actually_writes(tmp_path: Path) -> None:
+    """vLLM prints no argv line in any log, successful or failed. It prints the
+    RESOLVED argument dict, which is a better observed record than a command
+    line -- it is what the parser produced rather than what was typed.
+
+    Without this reader ``observed_server_launch_flags`` and
+    ``observed_model_binding`` are empty for every vLLM session, and every
+    requested setting is judged unconfirmed by construction rather than by
+    evidence.
+    """
+    from hyperloom.common.launch_log_evidence import observed_server_identity_from_log
+
+    log = tmp_path / "server.log"
+    log.write_text(_VLLM_NON_DEFAULT, encoding="utf-8")
+    identity = observed_server_identity_from_log(str(log), "vllm")
+
+    assert identity["model"] == "/models/m"
+    assert identity["tensor_parallel_size"] == 4
+    assert identity["max_model_len"] == 4096
+    assert identity["kv_cache_dtype"] == "fp8"
+    # There is no argv line to find, and the argv reader must not invent one.
+    assert launch_argv_from_log(str(log), "vllm") == ""
+
+
+def test_a_non_literal_value_skips_its_key_rather_than_the_whole_record(tmp_path: Path) -> None:
+    """vLLM prints object reprs inside that dict -- ``CompilationConfig(...)``.
+    A single ``literal_eval`` of the dict raises on the first one and yields
+    nothing, which is what makes the whole record look unreadable."""
+    from hyperloom.common.launch_log_evidence import observed_server_identity_from_log
+
+    log = tmp_path / "server.log"
+    log.write_text(_VLLM_NON_DEFAULT, encoding="utf-8")
+    identity = observed_server_identity_from_log(str(log), "vllm")
+
+    assert "compilation_config" not in identity
+    assert identity["model"] == "/models/m", "the literal keys must survive the non-literal one"
+
+
+def test_a_log_with_no_such_record_yields_no_vllm_identity(tmp_path: Path) -> None:
+    from hyperloom.common.launch_log_evidence import observed_server_identity_from_log
+
+    log = tmp_path / "server.log"
+    log.write_text("(APIServer pid=1) INFO starting up\n", encoding="utf-8")
+    assert observed_server_identity_from_log(str(log), "vllm") == {}
