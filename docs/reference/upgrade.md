@@ -299,8 +299,8 @@ These variables are no longer documented or listed in `.env.template`: only
 `hyperloom optimize` read them, and a `hyperloom run` session ignores them, so
 drop them:
 
-* the kernel phase's GEAK budget: `GEAK_E2E_TIMEOUT_S`, `GEAK_BUDGET_MARGIN_S`
-  and `GEAK_MIN_RUN_S`;
+* the kernel phase's GEAK budget: `GEAK_E2E_TIMEOUT_S`, `GEAK_BUDGET_MARGIN_S`,
+  `GEAK_MIN_RUN_S` and `GEAK_FLUSH_GRACE_S`;
 * its GEMM tuning: `HYPERLOOM_GEMM_SHAPE_CAPTURE`,
   `HYPERLOOM_GEMM_SHAPE_CAPTURE_TIMEOUT_SEC` and `HYPERLOOM_GEMM_PAIRED_PAIRS`;
 * its fusion lane: `HYPERLOOM_SKIP_FUSION`, `FORGE_FUSION_TIMEOUT`,
@@ -432,8 +432,9 @@ KernelForge is the only one.
   `GEAK_AGENT_PROFILE`, `GEAK_AGENT_AUTO`, `GEAK_BASE_URL` and `GEAK_API_KEY`
   from `.env` and your shell: nothing reads them, a `.env` no longer lends a
   `GEAK_*` name, and `GEAK_API_KEY` is no longer treated as a retired
-  credential. A `GEAK@<sha>` checkout under `HYPERLOOM_CACHE_DIR` is no longer
-  pruned; delete it by hand.
+  credential. A `GEAK@<sha>` or `InferenceX@<sha>` checkout an earlier
+  install left under `HYPERLOOM_CACHE_DIR` is no longer pruned; delete it by
+  hand.
 - `HYPERLOOM_CLAUDE_CLI_PATH` is not read: drop it.
 - No command takes `--kernel-optimizer`; passing it is a usage error.
   `KERNEL_OPT_BACKEND_ORDER` is neither exported nor lent from `.env`: drop it.
@@ -448,21 +449,6 @@ KernelForge is the only one.
   manifest's `config_source` no longer takes `where` or `unparsed`.
 - `--reference geak=DIR` is plain reference material, given with no
   description of what it holds.
-
-### Required: a kernel phase on a gfx1100 card needs a GEAK that names it
-
-With the kernel phase on, a start or resume on a gfx1100 card now exits with
-code 2, before a new session's directory is created or a resumed session's next
-leg opens, unless the GEAK checkout's `scripts/gpu_identity.py` names the card
-`w7900` on `gfx1100`, as GEAK's own kernel phase requires:
-
-* On a Radeon PRO W7900 with a GEAK from before AMD-AGI/GEAK#629, which names it
-  `unknown`: re-run `install.sh` so it fetches GEAK `main`, or set
-  `GEAK_E2E_RUNNER` to a newer checkout's `interface/run_e2e.py` (it takes
-  precedence over `GEAK_ROOT`).
-* On any other gfx1100 card, which GEAK does not take: pass `--no-kernel`.
-* When the helper itself stops (cards of two kinds, no `rocminfo`): fix what it
-  reports, or pass `--no-kernel`.
 
 ### Required: unread result-manifest and resource fields and duplicate Python contracts are removed
 
@@ -936,30 +922,6 @@ or read, and there is no switch that brings it back.
   `--mark-trace`: on gfx942 it faults the first warmup forward of a dense FP8
   model, so ATOM graph replays are labelled by kernel name only. A multi-node roofline whose
   trace is GPU-idle is no longer profiled again with DP attention stripped.
-* **Single-branch analysis files.** A roofline writes `digest.md`, `ops.csv`,
-  `trace_digest.json` and `kernel_candidates.json` under
-  `kernel-agent/runs/trace_digest/<timestamp>_<id>/`. `analysis.md`,
-  `analysis.json`, `perf_report.xlsx`, the `tracelens/` directory (with
-  `summary.json`, `tracelens_report.json`, `perf_report_csvs/`,
-  `category_findings/` and `system_findings/`) and
-  `kernel_source_resolution.json` are no longer written.
-  `last_trace_analyze.analysis_md_path` names
-  `digest.md`. A candidate row's `source_file` is empty: the agent that
-  rewrites a kernel locates its source. A trace with high GPU idle or low
-  compute still lists its hot kernels.
-* **Candidate rows.** A `kernel_candidates.json` row and its
-  `last_trace_analyze.hot_kernels_top15` projection no longer carry
-  `tracelens_pitem_rank`, `impact_score`, `bottleneck`, `suggestion`,
-  `recommended_backends`, `recommended_actions`, `is_multigpu` or
-  `candidate_source`. They gain `kernel_name`, `module`, `op` and `phase`, and
-  a candidate row also `phase_pct`, its share of its phase. `gpu_pct` is a
-  share of the stepped kernel time of all phases together. Dtypes are the
-  trace's raw tokens (`c10::BFloat16`, not `bf16`), and
-  `reusable_native_kernel` follows the kernel-name rule. A candidate row's
-  `input_shapes` holds one entry per distinct call shape,
-  `{"inputs": [...], "call_num": n}`, its tensors in argument order.
-  `last_trace_analyze` no longer has `kernel_roofline_top15`; the roofline
-  fields are on the `hot_kernels_top15` rows.
 * **Fusion and system findings are gone.** `last_trace_analyze` no longer has
   `fusion_findings` or `system_findings`, the specialist evidence section no
   longer shows them, and forge-fuse is no longer given fusion hints.
@@ -1283,8 +1245,6 @@ a blank number means the default. Check the launchers and environment files that
 
 * `HYPERLOOM_AGENTIC_BACKEND`: `mlperf`, `inferencex`, or unset/blank (`inferencex`); 1.2.1 ran InferenceX for any
   other value. The `aiperf` value that releases before #2614 recorded in session state is refused too.
-* `GEAK_FLUSH_GRACE_S`: an integer; `0` now means no flush grace (1.2.1 used 180 for a non-integer or non-positive
-  value).
 * `KNOWLEDGE_STORE_MODE`: `local` or `remote`, case-insensitive, in every reader (Hyperloom, Forge, the PR-monitor URL,
   the keep column; some treated another value as `local`). A blank `KNOWLEDGE_LOCAL_ROOT=` now means unset (in 1.2.1
   every Forge controller exited 1).
@@ -1350,9 +1310,6 @@ a blank number means the default. Check the launchers and environment files that
   `*_BASE_URL` there either; `install.sh` checks once it has found Python.
 * Forge runs the model a known gateway host serves (`deepseek-v4-pro` on `api.deepseek.com`) when
   `CLAUDE_MODEL` / `CODEX_MODEL` is unset.
-* `install.sh` writes `GEAK_CLAUDE_MODEL` to `.env` and `kernel-agent.env.sh` only when you set it; preflight derives it
-  per run. Delete a `GEAK_CLAUDE_MODEL=claude-opus-5-5` line an earlier install wrote (on a DeepSeek host it pins a model
-  the gateway does not serve).
 * `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0` in `kernel-agent.env` is honoured (`install.sh` no longer resets it).
 * A `CLAUDE_MODEL` / `CODEX_MODEL` or provider side set only in `.env` reaches orchestration and the specialists (they
   read only the shell's).
@@ -1375,7 +1332,7 @@ a blank number means the default. Check the launchers and environment files that
 * A confined or remote multi-branch sandbox gets the specialist's names: now also the AWS credentials and profile,
   `CLAW_SESSION_ID` and `CLAUDE_CODE_*PROMPT_CACHE_TTL`, and `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=0` withholds every
   provider and gateway credential from it; a confined one still gets `HF_TOKEN` from its lease, as a measured child
-  does. A specialist also gets `GEAK_CLAUDE_MODEL`, `CURL_CA_BUNDLE` and `GIT_SSL_CAINFO`.
+  does. A specialist also gets `CURL_CA_BUNDLE` and `GIT_SSL_CAINFO`.
 * A hosted runner no longer passes `LOCAL_RANK`, `LOCAL_WORLD_SIZE`, `NODE_RANK`, `GROUP_RANK`, `ROLE_RANK`, `SLURM_*`,
   `OMPI_*`, `PMIX_*`, `PMI_*` or `TORCHELASTIC_*` to its benchmark children; a confined sandbox drops the scheduler
   prefixes too.
@@ -1397,8 +1354,7 @@ that slice, in every reader:
   process) gets only `ROCR_VISIBLE_DEVICES` (its cards) and `HIP_VISIBLE_DEVICES` (`0..N-1`); other masks are dropped.
 * Preflight no longer warns about `$TP` against `rocm-smi`'s count, and `check_gpu_visibility` is gone from the install
   record; the base launch refuses a base the visible cards cannot hold, now also when a mask leaves none.
-* `HSA_VISIBLE_DEVICES` and `GPU_DEVICE_ORDINAL` select no card on current ROCm and no longer count as a GEAK handoff
-  pin.
+* `HSA_VISIBLE_DEVICES` and `GPU_DEVICE_ORDINAL` select no card on current ROCm.
 * Forge's `gemm-tune --mp 0`, rewrite-dispatcher rank check and split-K trial compose the same way: a blank HIP mask is
   no card (it fell through to `CUDA_VISIBLE_DEVICES`, which the tuner copied into HIP), and a generated tuner script
   pins its own card only when it inherits no HIP or CUDA mask.
@@ -1701,8 +1657,7 @@ Nothing reads these; each setting keeps its unset default. Drop them from launch
 * Optimizer and preflight: `INFERENCE_OPTIMIZER_{CATALOG_PROBE_URL,CATALOG_PROBE_TIMEOUT_SEC,EXPECTED_FRAMEWORK,RUN_LOG,SATURATION_WITHIN_PCT}`,
   `EXPECTED_FRAMEWORK`, `MN_BACKEND`, `HYPERLOOM_DUAL_CHUNK_BACKEND`, `SGLANG_WATCHDOG_TIMEOUT`, `SGLANG_CONTEXT_*`,
   `INFERENCEX_{BASE_URL,TIMEOUT_SEC,MAX_ATTEMPTS}`, `GEAK_CONFIG`, `GEAK_BASE_URL`, `FRAMEWORK_EXPLORER_DISK_MIN_GB`,
-  `GEAK_{RUN_MODE,SCORE_TARGET,SKIP_PROFILE,MAX_BENCHMARK_SHAPES}` (GEAK no longer reads them; the installer stops
-  writing them).
+  `GEAK_{RUN_MODE,SCORE_TARGET,SKIP_PROFILE,MAX_BENCHMARK_SHAPES}`.
 * Profiling and TraceLens: `HYPERLOOM_PROFILE_{MAX_ITERS,DELAY_ITERS,DISABLE_CUDA_GRAPH}`, `HYPERLOOM_RECIPE_SITES`,
   `HYPERLOOM_HOST_PROBE_{MAX_SITES,ARG_SAMPLES}`,
   `TRACELENS_SPLIT_*`, `TRACELENS_{CAPTURE_FOLDER,ARCH_BENCHMARK_TIMEOUT_SEC,REPO,REF}`, `HYPERLOOM_TRACELENS_*_THRESHOLD`,
@@ -1721,7 +1676,7 @@ Nothing reads these; each setting keeps its unset default. Drop them from launch
   `HYPERLOOM_PR_MONITOR_ENABLED` (always on), `HYPERLOOM_{GRAPH_MODE,SERVER_ARGS,GIT_SHA,IMAGE}`, `GRAPH_MODE`,
   `SERVER_ARGS`, `MODEL_REVISION`, `CONTAINER_IMAGE` (the breakdown `image` now comes from `HYPERLOOM_ACTIVE_IMAGE_REF`).
 * Install and Slurm: `HYPERLOOM_DEPS_ROOT` (set `HYPERLOOM_CACHE_DIR` or pass `--deps-root`; `local-setup.env.sh` no
-  longer exports it), `HYPERLOOM_ROOT`, `HYPERLOOM_GEAK_SRC` (`install-geak` uses `--geak-src`, else `$GEAK_ROOT`),
+  longer exports it), `HYPERLOOM_ROOT`, `HYPERLOOM_GEAK_SRC`,
   `HYPERLOOM_{CACHE_KEEP,CLAUDE_CODE_VERSION,GEAK_NODE_VERSION}`, `HL_EXTRA_MOUNTS`, `HL_CODEX_WIRE_API` (codex
   speaks only `responses`), and `LLM_MODEL`, `CURSOR_DEFAULT_MODEL`, `GBRAIN_*` in the Slurm `proxy.env`.
 
