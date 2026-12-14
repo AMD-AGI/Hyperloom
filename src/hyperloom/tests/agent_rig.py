@@ -340,6 +340,7 @@ class Toolbox:
         self._blackboard, self.requests, self.refusals = blackboard, [], []
         self.refused_envs: set[str] = set()
         self.leases: list[tuple[str, int]] = []
+        self.placed: list[tuple[str, str]] = []
         self.lifetimes: list[float | None] = []
         self.charges: list[LeaseCharge | None] = []
         self.released: list[str] = []
@@ -381,6 +382,13 @@ class Toolbox:
         self.charges.append(charge)
         root = self._blackboard.root.parent / "lease"
         return BranchLease(f"L{len(self.leases)}", branch_id, (3,), root, {"HIP_VISIBLE_DEVICES": "3"}, 1)
+
+    async def lease_placed_sandbox(
+        self, branch_id: str, node: str, cards: int, *, charge: LeaseCharge, lifetime_sec: float | None = None
+    ) -> BranchLease:
+        """The lease of a branch placed on ``node``, which is kept in ``placed``; the cards are this toolbox's own."""
+        self.placed.append((branch_id, node))
+        return await self.lease_branch_sandbox(branch_id, cards, charge=charge, lifetime_sec=lifetime_sec)
 
     async def release_branch_sandbox(self, lease_id: str) -> None:
         self.released.append(lease_id)
