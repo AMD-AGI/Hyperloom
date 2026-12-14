@@ -551,16 +551,17 @@ hand-off time behaves as the sections above say.
   refused as any run over a held session (exit 3), and stderr names the leg that holds
   the lock. So in a chain do not delete a killed leg's lock file by hand: name the legs.
 - **The hand-over:** one CLOSE grace before that time the session hands itself over.
-  EXPLORE ends, any other phase is cut, FINAL included, CLOSE runs, and the process
-  exits 75. The report reads `stop_reason` `leg_time_exhausted` with no FINAL, and
+  EXPLORE ends, FINAL starts no step of its validation that it cannot end in time,
+  CLOSE runs, and the process exits 75. The report reads `stop_reason` `leg_time_exhausted` with no FINAL, and
   `outcome.status` in `MB-reports/session_breakdown.json` reads `handed_over`. No
   concurrency sweep follows a hand-over; it runs after the leg that ends the session.
 - **The next leg** is the resume of
   [Resume or finish a stopped session](#resume-or-finish-a-stopped-session), with its
   own `HYPERLOOM_LEG_UNTIL` and names, and without `--extend-hours`: the deadline moves by the time
   the session was down, so the wait between two legs costs it nothing. It goes on where
-  the session stood: EXPLORE again, or FINAL alone when EXPLORE had ended and FINAL was
-  cut. Give `--apply-gpu-power-settings` again when the session ran with it. In a chain
+  the session stood: EXPLORE again, or FINAL alone when EXPLORE had ended, carried on
+  from the steps that ended (on another node its tests are run again). A keep whose merge the hand-over
+  cut is merged by the next leg. Give `--apply-gpu-power-settings` again when the session ran with it. In a chain
   the user asked for, the next leg's resume needs no further question.
 - **What the exit code tells the chain:** 75 run the next leg; 0 the session ended in
   this leg; anything else stop the chain and read the report. A leg that failed, or

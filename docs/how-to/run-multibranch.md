@@ -956,14 +956,20 @@ esac
   it as `MB-final-only.lock.left-by-<name>`. Without the names, or with another name, the next leg is refused as any
   run over a held session: exit 3, with a message that names the leg that holds the lock and says what takes it over.
 - **The hand-over:** one CLOSE grace before that time the session hands itself over. EXPLORE ends for the leg's
-  time, with no merge waited for; any other phase is cut, FINAL included; CLOSE runs inside the grace; the process
-  exits 75. A time already past is not refused: the leg hands over at once.
+  time, with no merge waited for: a keep whose merge the hand-over cut is merged by the next leg. FINAL starts no
+  step of its validation that it cannot end by that same moment, one CLOSE grace before the leg's time is over. A
+  step is priced in tests as long as the session's longest root test: the reproduction is one, the sweep one for
+  each of its concurrencies, the regression set one for every run it has still to make. With steps left FINAL has
+  chosen nothing, records which are left, and the session is handed over; a step that overruns its price is cut
+  at that moment. CLOSE runs inside the grace, and the process exits 75. A time already past is not refused: the
+  leg hands over at once.
 - **What it leaves:** `MB-reports/MB-report.json` with `stop_reason` `leg_time_exhausted` and `final` null, and
   `outcome.status` `handed_over` in `MB-reports/session_breakdown.json`. The session has not ended: a report and no
   process no longer mean an ended session when the reason is `leg_time_exhausted`. No concurrency sweep follows a
   hand-over; the sweep runs after the leg that ends the session.
 - **The next leg** is a `run --resume` with its own `HYPERLOOM_LEG_UNTIL` and names. It goes on where the session stood:
-  EXPLORE again when the hand-over was in EXPLORE, FINAL alone when EXPLORE had ended and FINAL was cut. The
+  EXPLORE again when the hand-over was in EXPLORE, FINAL alone when EXPLORE had ended. That FINAL carries the same
+  validation on from the steps that ended, on the same node; on another node the tests are run again. The
   deadline moves by the time the session was down, as at any resume, so the wait between two legs is not spent:
   `--extend-hours` is allowed and is only for giving the session more time than `--max-hours` gave it. A session has
   as many legs as its time takes.
@@ -977,7 +983,8 @@ esac
   it. The report keeps `stop_reason` `leg_time_exhausted`. When FINAL chose a commit the exit code is 1 and
   `outcome.status` is `failed`, as for a session a signal stopped and a `final-only` finished: it did not run its
   course, and the commit is chosen and reported. When FINAL chose nothing the session stays handed over (exit 75),
-  and a later `run --resume` explores again.
+  and a later `run --resume` explores again. A `final-only` in a leg that is told its time starts no step it cannot
+  end either, and hands over with steps left.
 
 ## Concurrency sweep after CLOSE
 
