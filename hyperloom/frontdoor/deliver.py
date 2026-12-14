@@ -35,7 +35,7 @@ from hyperloom.frontdoor import agentx
 from hyperloom.frontdoor import launch as launch_module
 from hyperloom.frontdoor.flags import masked
 from hyperloom.frontdoor.session import BASE_LAUNCH as BASE_LAUNCH_FILE
-from hyperloom.frontdoor.session import ENGINE_CONFIG, ENGINE_DIR, MANIFEST
+from hyperloom.frontdoor.session import BENCH_ENV, ENGINE_CONFIG, ENGINE_DIR, MANIFEST
 from hyperloom.roofline import ceiling as roofline
 
 SCHEMA_VERSION = "hyperloom.session_breakdown.v6.1"
@@ -566,7 +566,8 @@ def breakdown(records: Records) -> dict[str, Any]:
 
 def current_setting(records: Records) -> str:
     """The launch the campaign ended on, as a script in 1.x's form. A variable whose name says it holds a secret is
-    named and not written out."""
+    named and not written out. A variable the front door added for the engine's bench (``BENCH_ENV``) is left
+    out, unless the session's base launch names it itself: it tells a server nothing."""
     campaign = records.campaign
     framework = str(campaign.get("framework") or "")
     flags, env = records.kept_launch()
@@ -577,7 +578,12 @@ def current_setting(records: Records) -> str:
         lines.append(f"export TP={int(campaign['tp'])}")
     if records.manifest.get("gpu_type"):
         lines.append(f"export GPU_TYPE={shlex.quote(str(records.manifest['gpu_type']))}")
+    base = _read(records.session_dir / BASE_LAUNCH_FILE)
+    golden = base.get("golden_al") if isinstance(base.get("golden_al"), dict) else {}
+    own = {str(k) for layer in (base.get("env"), golden.get("env")) if isinstance(layer, dict) for k in layer}
     for name, value in env.items():
+        if name in BENCH_ENV and name not in own:
+            continue
         if isinstance(masked(name, value), dict):
             lines.append(f"# export {name}=<redacted; supply manually>")
         else:

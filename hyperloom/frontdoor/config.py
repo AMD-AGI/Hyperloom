@@ -113,7 +113,7 @@ def build(
         # hold its skill to.
         "dossier": str(session_dir / DOSSIER_DIR),
         "server_flags": launch.flags,
-        # The pack's bench reads its operating point from the server's environment.
+        # The pack's bench reads its operating point from the server's environment (``session.BENCH_ENV``).
         "server_env": {**launch.env, "ISL": str(campaign.isl), "OSL": str(campaign.osl), "NUM_GPUS": str(tp)},
         "concurrency": campaign.conc,
         "num_prompts": prompts(campaign.conc, campaign.isl, campaign.osl),

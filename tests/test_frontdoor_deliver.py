@@ -269,7 +269,6 @@ def test_current_setting_is_the_kept_launch_in_1x_s_form(finished):
         "export GPU_TYPE=mi355x\n"
         "export A=2\n"
         "# export HF_TOKEN=<redacted; supply manually>\n"
-        "export ISL=1024\n"
         "export NEW='x y'\n"
         "\n"
         "vllm serve $MODEL --max-num-seqs 256 --block-size 32 --kv-cache-dtype fp8\n"
@@ -571,3 +570,22 @@ def test_the_report_says_which_points_of_a_sweep_could_not_be_read_and_why(finis
         "error in gemm_a16w16 / see the round's log." in report
     )
     assert "The launch the campaign kept could not be read" not in report
+
+
+def test_current_setting_keeps_a_bench_variable_that_the_base_launch_names_itself(finished):
+    """ISL, OSL and NUM_GPUS are in the server's environment for the engine's bench, and a delivered launch leaves
+    them out. One the session's base launch names is the launch's own, and stays."""
+    deliver.write(finished)
+    assert "export ISL=" not in (finished / "current_setting.sh").read_text()
+    base = finished / "base_launch.json"
+    record = json.loads(base.read_text()) if base.is_file() else {}
+    record["env"] = {**(record.get("env") or {}), "ISL": "1024"}
+    base.write_text(json.dumps(record))
+    deliver.write(finished)
+    assert "export ISL=1024\n" in (finished / "current_setting.sh").read_text()
+
+
+def test_the_names_the_front_door_adds_for_the_bench_are_the_ones_the_config_writes():
+    from hyperloom.frontdoor import session
+
+    assert session.BENCH_ENV == ("ISL", "OSL", "NUM_GPUS")

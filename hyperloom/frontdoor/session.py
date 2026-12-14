@@ -34,6 +34,9 @@ BASE_LAUNCH = "base_launch.json"
 BENCHMARK = "benchmark.yaml"
 ENGINE_CONFIG = "engine_config.json"
 ENGINE_DIR = "engine"
+#: What the front door adds to the server's environment for the engine's bench, which reads its operating point
+#: there. They are the harness's, not the launch's: a delivered launch does not carry them.
+BENCH_ENV: tuple[str, ...] = ("ISL", "OSL", "NUM_GPUS")
 DOSSIER_DIR = "dossier"
 RUNS_DIR = "optimizer_runs"
 ENV_WORKSPACE = "USER_DATA_PATH"
