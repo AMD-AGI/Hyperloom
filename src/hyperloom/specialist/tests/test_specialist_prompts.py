@@ -25,7 +25,7 @@ from hyperloom.contracts.judgement import AccuracyVerdict, Judgement, Verdict
 from hyperloom.contracts.lifecycle import BranchTask
 from hyperloom.contracts.blackboard.records import BranchLogRecord, InboxItem
 from hyperloom.contracts.blackboard.vocab import InboxKind
-from hyperloom.rulegate.agentx import DECODE_SPEED_BELOW_ROOT, DECODE_SPEED_FLOOR_PCT, AgentXObjective
+from hyperloom.common.agentx_objective import DECODE_SPEED_BELOW_ROOT, DECODE_SPEED_FLOOR_PCT, AgentXObjective
 from hyperloom.rulegate.power import PowerBudget
 from hyperloom.specialist import prompts
 from hyperloom.contracts.blackboard.exhausted import EXHAUSTED_PREFIX, ExhaustedWhy

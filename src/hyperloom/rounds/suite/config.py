@@ -43,9 +43,8 @@ from hyperloom.common.agentx_workload import (
     is_agentx_client_key,
     is_agentx_client_script,
 )
-from hyperloom.common.benchmark_config import AgentxLaunch, BenchmarkPoint, is_agentx
+from hyperloom.common.benchmark_config import DATASET_PATH_ENV, AgentxLaunch, BenchmarkPoint, is_agentx
 from hyperloom.common.gain_math import AGENTX_ERROR_RATE_THRESHOLD_PCT
-from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.common.outside_facts import (
     ENV_CONC,
     ENV_EP,

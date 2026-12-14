@@ -9,7 +9,7 @@ import dataclasses
 
 import pytest
 
-from hyperloom.contracts.blackboard.peers import IntentLayer
+from hyperloom.contracts.intent import IntentLayer
 from hyperloom.blackboard.families import Family, Mechanism
 from hyperloom.blackboard.rsi.archive import TreeDirection
 from hyperloom.blackboard.rsi.family_stats import (

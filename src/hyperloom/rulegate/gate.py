@@ -24,7 +24,7 @@ from hyperloom.contracts.gate import ResultUnverified, ResultVerifier
 from hyperloom.contracts.intent import Intent
 from hyperloom.contracts.judgement import AccuracyVerdict, Judgement, Verdict
 from hyperloom.contracts.blackboard.interfaces import JudgementSink, LineageSink
-from hyperloom.contracts.blackboard.peers import TestRequest
+from hyperloom.contracts.measurement import TestRequest
 from hyperloom.contracts.blackboard.records import JudgementWrite, LineageEvent, RetractionRef, TestRecord
 from hyperloom.contracts.blackboard.vocab import Conclusion, LineageKind
 from hyperloom.contracts.repo import BranchMoved, ExperimentRepo

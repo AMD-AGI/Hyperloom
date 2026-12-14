@@ -11,9 +11,10 @@ from pathlib import Path
 import pytest
 
 from hyperloom.contracts.recipe import LaunchConfig, Recipe
-from hyperloom.contracts.judgement import AccuracyVerdict
+from hyperloom.contracts.judgement import AccuracyVerdict, Verdict
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role
-from hyperloom.contracts.blackboard.peers import IntentLayer, Purpose, Verdict
+from hyperloom.contracts.intent import IntentLayer
+from hyperloom.contracts.measurement import Purpose
 from hyperloom.contracts.blackboard.records import (
     JudgementWrite,
     REPLAY_TARGET,

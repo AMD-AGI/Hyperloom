@@ -8,11 +8,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from hyperloom.contracts.measurement import RoundValue
+from hyperloom.contracts.measurement import Purpose, RoundValue
 from hyperloom.contracts.recipe import ComponentPatches, LaunchConfig, Recipe, RecipeDelta
 from hyperloom.contracts.branch_log import BranchLogEntry, BranchLogType
 from hyperloom.contracts.blackboard import Role, Writer
-from hyperloom.contracts.blackboard.peers import Purpose
 from hyperloom.contracts.blackboard.records import (
     BaselineRecord,
     BranchProgress,

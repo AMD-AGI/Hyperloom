@@ -173,9 +173,7 @@ from hyperloom.measure.runner.cache_layout import (
 
 __all__ = [
     "BuildOptions",
-    "build_lock",
     "RUNNER_TARGET_ENV",
-    "CacheBuildError",
     "CacheConflict",
     "CacheEntry",
     "WheelSource",
@@ -183,7 +181,6 @@ __all__ = [
     "RunnableEntry",
     "ensure_runner_cache",
     "ensure_runner_cache_with_suite",
-    "exclusive",
     "main",
     "runner_wheel_target",
 ]

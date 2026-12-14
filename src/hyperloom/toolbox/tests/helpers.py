@@ -46,7 +46,8 @@ from hyperloom.toolbox.attempts import MeasurementRefused, TestJob
 from hyperloom.toolbox.pending_builds import BuildDriver
 from hyperloom.toolbox.queue import QueuePolicy
 from hyperloom.toolbox.submission_log import SubmissionLog
-from hyperloom.toolbox.toolbox import AcceptanceSetup, RealToolbox, ToolboxStores, ToolboxTuning
+from hyperloom.toolbox.toolbox import RealToolbox, ToolboxStores, ToolboxTuning
+from hyperloom.toolbox.acceptance import AcceptanceSetup
 
 IMAGE = "sha256:" + "a" * 64
 OTHER_IMAGE = "sha256:" + "b" * 64

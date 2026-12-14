@@ -36,7 +36,7 @@ from hyperloom.toolbox.mcp_tools import (
 from hyperloom.contracts.recipe import apply
 from hyperloom.toolbox.tests.helpers import PARENT, Rig, build, delta, ok, req
 from inference_suite.contracts import RunLayout
-from hyperloom.toolbox.tools import ToolJobs, ToolOutput, ToolRequest
+from hyperloom.toolbox.tools.base import ToolJobs, ToolOutput, ToolRequest
 from hyperloom.toolbox.tools import op_shares as op_shares_module
 from hyperloom.toolbox.tools.op_shares import with_op_shares
 from hyperloom.toolbox.tools.baseline_lengths import measuring_run_dirs

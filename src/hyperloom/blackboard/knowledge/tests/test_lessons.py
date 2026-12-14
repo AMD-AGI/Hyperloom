@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import dataclasses
 
-from hyperloom.contracts.blackboard.peers import Validity, Verdict
+from hyperloom.contracts.measurement import Validity
+from hyperloom.contracts.judgement import Verdict
 from hyperloom.contracts.blackboard.records import BlackboardSnapshot, TestRecord
 from hyperloom.contracts.blackboard.vocab import Conclusion
 from hyperloom.blackboard.knowledge.lessons import (

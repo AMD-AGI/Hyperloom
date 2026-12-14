@@ -11,7 +11,7 @@ from dataclasses import replace
 import pytest
 
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, NotRecorded, Role, WriterNotAllowed
-from hyperloom.contracts.blackboard.peers import BranchLogEntry, BranchLogType
+from hyperloom.contracts.branch_log import BranchLogEntry, BranchLogType
 from hyperloom.contracts.blackboard.records import (
     JudgementWrite,
     BaselineRecord,

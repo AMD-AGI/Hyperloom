@@ -11,7 +11,8 @@ from collections.abc import Mapping
 
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.exhausted import EXHAUSTED_PREFIX, ExhaustedWhy, latest_exhausted
-from hyperloom.contracts.blackboard.peers import Intent, IntentLayer, TestKind, Validity
+from hyperloom.contracts.intent import Intent, IntentLayer
+from hyperloom.contracts.measurement import TestKind, Validity
 from hyperloom.contracts.blackboard.records import (
     BlackboardSnapshot,
     BranchLogRecord,

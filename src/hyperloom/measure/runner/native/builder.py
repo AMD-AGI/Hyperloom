@@ -35,7 +35,8 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom.contracts.recipe import ComponentPatches
-from hyperloom.measure.compile import BlobStore, EnvRoot, PackageBase, apply_patch_stack
+from hyperloom.measure.compile import BlobStore, PackageBase, apply_patch_stack
+from hyperloom.measure.jit.native.needs import EnvRoot
 from hyperloom.measure.runner.native.harvest import HarvestError, harvest, require_executables
 from hyperloom.measure.runner.native.process_group import run_in_group
 from hyperloom.measure.jit.native.key import BuildInputs, native_digest

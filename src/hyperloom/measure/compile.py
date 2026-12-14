@@ -906,8 +906,6 @@ __all__ = [
     "CompileError",
     "CompiledEnvironment",
     "ComponentLayout",
-    "EnvEntry",
-    "EnvRoot",
     "EnvironmentCompiler",
     "KernelLoadError",
     "LocalBlobStore",

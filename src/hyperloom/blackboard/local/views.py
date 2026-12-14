@@ -17,7 +17,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from hyperloom.contracts.blackboard.interfaces import NotRecorded
-from hyperloom.contracts.blackboard.peers import Purpose, TestKind, TestResult, Validity
+from hyperloom.contracts.measurement import Purpose, TestKind, TestResult, Validity
 from hyperloom.contracts.blackboard.records import (
     JudgementWrite,
     BranchNode,

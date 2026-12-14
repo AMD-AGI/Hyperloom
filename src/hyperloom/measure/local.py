@@ -35,7 +35,12 @@ from typing import Any
 import yaml
 from inference_suite.contracts import FailedStep
 
-from hyperloom.common.benchmark_config import BenchmarkPoint, BenchmarkPointError, read_benchmark_point
+from hyperloom.common.benchmark_config import (
+    DATASET_PATH_ENV,
+    BenchmarkPoint,
+    BenchmarkPointError,
+    read_benchmark_point,
+)
 from hyperloom_common.env import is_truthy
 from hyperloom.common.env_safety import filter_untrusted_env_mapping, is_allowed_variant_env_key
 from hyperloom.common.outside_facts import (
@@ -46,7 +51,6 @@ from hyperloom.common.outside_facts import (
     ENV_TP,
     ROCR_VISIBLE_DEVICES_ENV,
 )
-from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.contracts.measurement import SandboxFacts
 from hyperloom.frameworks.framework_registry import SESSION_FRAMEWORK_ENV
 from hyperloom.measure.boot_watch import BootGuard, boot_limit_sec

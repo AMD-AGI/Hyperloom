@@ -16,7 +16,8 @@ from pathlib import Path
 
 from hyperloom.contracts.recipe import ComponentPatches, PatchRef
 from hyperloom.measure import signing
-from hyperloom.measure.compile import BlobStore, EnvRoot, LocalBlobStore
+from hyperloom.measure.compile import BlobStore, LocalBlobStore
+from hyperloom.measure.jit.native.needs import EnvRoot
 from hyperloom.measure.runner.native.builder import BuildMachine, BuildRequest, compile_laid, lay_tree, plan
 from hyperloom.measure.runner.native.preflight import Preflight
 from hyperloom.measure.runner.native.recipes import NativeRecipe

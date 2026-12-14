@@ -52,7 +52,8 @@ from hyperloom.toolbox.tests.fake_model import (
 from hyperloom.toolbox.pending_builds import BuildDriver
 from hyperloom.toolbox.queue import QueuePolicy
 from hyperloom.toolbox.submission_log import SubmissionLog
-from hyperloom.toolbox.toolbox import AcceptanceSetup, RealToolbox, ToolboxStores, ToolboxTuning
+from hyperloom.toolbox.toolbox import RealToolbox, ToolboxStores, ToolboxTuning
+from hyperloom.toolbox.acceptance import AcceptanceSetup
 
 
 class ToolboxBlackboard(Protocol):

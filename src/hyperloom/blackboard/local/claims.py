@@ -19,7 +19,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from hyperloom.contracts.blackboard.interfaces import ClaimLost
-from hyperloom.contracts.blackboard.peers import Validity
+from hyperloom.contracts.measurement import Validity
 from hyperloom.contracts.blackboard.records import CLAIM_TOKEN_LENGTH, Claim, ClaimKey
 from hyperloom.contracts.blackboard.vocab import ClaimStatus
 from hyperloom.blackboard import codec

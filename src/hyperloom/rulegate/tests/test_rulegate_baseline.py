@@ -25,7 +25,7 @@ from hyperloom.contracts.blackboard.records import BaselineRecord
 from hyperloom.blackboard import LocalBlackboard, codec
 from hyperloom.blackboard.tests.factories import delta, result
 from hyperloom.rulegate.accuracy import BaselineAccuracyError
-from hyperloom.rulegate.agentx import AgentXObjective
+from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.rulegate.baseline import (
     BaselinePowerError,
     write_agentx_baseline,

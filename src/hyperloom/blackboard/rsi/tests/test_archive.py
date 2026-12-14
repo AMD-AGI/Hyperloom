@@ -17,7 +17,7 @@ import pytest
 
 from hyperloom.contracts.judgement import AccuracyVerdict
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, NotRecorded
-from hyperloom.contracts.blackboard.peers import IntentLayer
+from hyperloom.contracts.intent import IntentLayer
 from hyperloom.contracts.blackboard.records import REPLAY_TARGET, BlackboardSnapshot, Probation, TestRecord
 from hyperloom.contracts.blackboard.vocab import BranchDriver, CommitOrigin, LineageKind
 from hyperloom.blackboard.families import Mechanism, family_of

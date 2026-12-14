@@ -31,7 +31,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, TypeVar
 
-from hyperloom.common.env_safety import GPU_MASK_ENV_NAMES
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom_common.child_env import without_credentials
 from hyperloom.common.outside_facts import ROCR_VISIBLE_DEVICES_ENV, kernel_knobs
 from hyperloom.common.outside_facts.kernel_knob import KnobSpecError

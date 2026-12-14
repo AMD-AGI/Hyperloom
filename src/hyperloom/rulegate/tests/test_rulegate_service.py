@@ -22,7 +22,7 @@ from hyperloom.contracts.blackboard.vocab import INTEGRATION_BRANCH, LineageKind
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.blackboard.tests.factories import delta
 from hyperloom.rulegate import regression
-from hyperloom.rulegate.agentx import DECODE_SPEED_BELOW_ROOT, AgentXObjective
+from hyperloom.common.agentx_objective import DECODE_SPEED_BELOW_ROOT, AgentXObjective
 from hyperloom.rulegate.power import PowerBudget
 from hyperloom.rulegate.rules import AgentXRule, InferenceXRule, root_values
 from hyperloom.rulegate.service import GateService

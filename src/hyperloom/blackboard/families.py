@@ -27,7 +27,7 @@ from enum import Enum
 from typing import TypeVar
 
 from hyperloom.contracts.recipe import KernelKind, RecipeDelta
-from hyperloom.contracts.blackboard.peers import IntentLayer
+from hyperloom.contracts.intent import IntentLayer
 from hyperloom.contracts.blackboard.records import REPLAY_TARGET, MapDirection
 
 #: The op families a target names, each with what its words or op names look like, the more specific first. A short

@@ -11,7 +11,8 @@ import shlex
 from collections.abc import Mapping
 from typing import Any
 
-from hyperloom.common.env_safety import redact_secret_values, valid_env_key
+from hyperloom.common.env_safety import valid_env_key
+from hyperloom_common.secret_values import redact_secret_values
 from hyperloom_common.credential_names import CONTROL_PLANE_CREDENTIAL_ENV_NAMES, is_declared_credential
 from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from inference_suite.argv import reserialize_json_blobs

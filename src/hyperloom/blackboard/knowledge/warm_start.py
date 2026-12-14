@@ -68,7 +68,7 @@ from hyperloom.recipe_kb.models import (
 )
 from hyperloom.recipe_kb.document import knowledge_to_warm_recipe
 from hyperloom_common.kb_store import FRAMEWORK_VERSION_LABEL, KBStoreError, labels_of
-from hyperloom.contracts.blackboard.peers import IntentLayer
+from hyperloom.contracts.intent import IntentLayer
 from hyperloom.contracts.blackboard.records import REPLAY_TOOL, SessionProfile, WarmReplay
 from hyperloom.blackboard.changes import same_recipe
 from hyperloom.blackboard.knowledge.lessons import listed

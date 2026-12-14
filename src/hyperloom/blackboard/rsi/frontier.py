@@ -48,7 +48,7 @@ from dataclasses import dataclass, field, replace
 
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, NotRecorded
 from hyperloom.contracts.blackboard.interfaces import ProgressQuery, SnapshotQuery
-from hyperloom.contracts.blackboard.peers import IntentLayer
+from hyperloom.contracts.intent import IntentLayer
 from hyperloom.contracts.blackboard.records import (
     BranchProgress,
     FrontierScore,

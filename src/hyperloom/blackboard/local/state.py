@@ -10,12 +10,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from hyperloom.contracts.blackboard.interfaces import UnknownRequest
-from hyperloom.contracts.blackboard.peers import (
-    BranchLogEntry,
-    Intent,
-    TestRequest,
-    TestResult,
-)
+from hyperloom.contracts.branch_log import BranchLogEntry
+from hyperloom.contracts.intent import Intent
+from hyperloom.contracts.measurement import TestRequest, TestResult
 from hyperloom.contracts.blackboard.records import (
     AgentManifestRecord,
     BaselineRecord,

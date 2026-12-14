@@ -39,7 +39,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
 from hyperloom_common.shared_storage import make_shared_dirs
-from hyperloom.measure.runner.cache_build import CacheBuildError, WheelTarget, runner_wheel_target
+from hyperloom.measure.runner.cache_build import WheelTarget, runner_wheel_target
+from hyperloom.measure.runner.cache_build_lock import CacheBuildError
 from hyperloom_common.amd_smi import AmdSmiError
 from hyperloom_common.gpu_card import GpuCard, cards_of, one_kind
 from hyperloom_common.git_safety import git_argv, git_env
@@ -55,7 +56,8 @@ if TYPE_CHECKING:
     from hyperloom.measure.hosted_spec import SpecContext
     from hyperloom.blackboard import LocalBlackboard
     from hyperloom.toolbox.hosted_toolbox import HostedToolboxInputs
-    from hyperloom.toolbox.toolbox import AcceptanceSetup, RealToolbox
+    from hyperloom.toolbox.toolbox import RealToolbox
+    from hyperloom.toolbox.acceptance import AcceptanceSetup
 
 #: The toolbox's inputs for the session's layout and the workload's tensor-parallel size: the hosted entry binds the
 #: host's inputs and the runner cache pin into it (:class:`PinnedToolboxInputs`).

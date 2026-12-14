@@ -39,16 +39,9 @@ from hyperloom.contracts.blackboard.interfaces import (
     BlackboardError,
     StartupBriefProvider,
 )
-from hyperloom.contracts.intent import intent_fingerprint
-from hyperloom.contracts.blackboard.peers import (
-    BranchLogEntry,
-    BranchLogType,
-    HypothesisStatus,
-    Intent,
-    IntentLayer,
-    Purpose,
-    Validity,
-)
+from hyperloom.contracts.intent import Intent, IntentLayer, intent_fingerprint
+from hyperloom.contracts.branch_log import BranchLogEntry, BranchLogType, HypothesisStatus
+from hyperloom.contracts.measurement import Purpose, Validity
 from hyperloom.contracts.blackboard.records import (
     BlackboardSnapshot,
     BranchLogRecord,

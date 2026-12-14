@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, ClaimHeld, Role, Writer
-from hyperloom.contracts.blackboard.peers import IntentLayer
+from hyperloom.contracts.intent import IntentLayer
 from hyperloom.contracts.blackboard.records import InboxItem, JudgementWrite, Learning, LineageEvent
 from hyperloom.contracts.blackboard.vocab import Conclusion, InboxKind, LearningKind, LineageKind
 from hyperloom.blackboard import STALL_TESTS, BriefTriggers, LocalBlackboard

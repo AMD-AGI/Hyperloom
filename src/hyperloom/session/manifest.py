@@ -13,15 +13,40 @@ shape and one owner.
 
 from __future__ import annotations
 
+import importlib.metadata
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
 from hyperloom_common.io import WriteOptions, atomic_write_json
 from hyperloom_common.jsonio import read_json_strict
 from hyperloom.blackboard.codec import decode, encode
-from hyperloom.contracts.build import CodeVersion, code_version
+from hyperloom.common.provenance import detect_code_revision
 from hyperloom.session.launch_isolation import LaunchIsolation
 from hyperloom.session.settings import RunSettings
+
+#: The distribution this package ships in (pyproject.toml ``[project] name``).
+_DISTRIBUTION = "hyperloom-inference_optimizer"
+
+
+@dataclass(frozen=True)
+class CodeVersion:
+    """The build a session ran on: the installed package version and the source revision
+    :func:`detect_code_revision` reports: the source tree's commit, else the revision baked into the image; empty
+    where there is none. A resume compares it with the build that resumes."""
+
+    package: str
+    git_sha: str
+
+
+def code_version() -> CodeVersion:
+    """This process's :class:`CodeVersion`. Blocks on git."""
+
+    try:
+        package = importlib.metadata.version(_DISTRIBUTION)
+    except importlib.metadata.PackageNotFoundError:
+        package = ""
+    return CodeVersion(package, detect_code_revision(os.environ))
 
 
 @dataclass(frozen=True)

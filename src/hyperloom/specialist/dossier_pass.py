@@ -33,16 +33,15 @@ from hyperloom.contracts.blackboard.vocab import LeaseKind
 from hyperloom.contracts.repo import ExperimentRepo
 from hyperloom.contracts.toolbox import BranchLease, LeaseCharge, RequestRejected
 from hyperloom.specialist.agent_onboarding import (
-    ROOT_PROFILE_SOURCE,
     START_SECONDS,
     AgentSandbox,
-    AgentSpec,
     ModelRefused,
     OnboardingSetup,
     ReadyAgent,
     make_ready,
     tail,
 )
+from hyperloom.specialist.agent_spec import ROOT_PROFILE_SOURCE, AgentSpec
 from hyperloom.specialist.component_agent import (
     DOSSIER_PASS,
     EXIT_REFUSED,

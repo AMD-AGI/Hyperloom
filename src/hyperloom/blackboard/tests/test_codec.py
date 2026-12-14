@@ -9,8 +9,21 @@ import json
 import pytest
 
 from hyperloom.contracts.recipe import ComponentChange, ConfigDelta, PatchRef, RecipeDelta
-from hyperloom.contracts.judgement import AccuracyVerdict
-from hyperloom.contracts.blackboard import peers, records
+from hyperloom.contracts.intent import Intent, IntentLayer
+from hyperloom.contracts.judgement import AccuracyVerdict, Judgement, Verdict
+from hyperloom.contracts.measurement import (
+    AccuracyValue,
+    Attempt,
+    FailureClass,
+    Purpose,
+    RoundValue,
+    SandboxFacts,
+    TestKind,
+    TestRequest,
+    TestResult,
+    Validity,
+)
+from hyperloom.contracts.blackboard import records
 from hyperloom.contracts.blackboard.vocab import ClaimStatus, Conclusion, LineageKind, MergeOutcome
 from hyperloom.blackboard import codec
 from hyperloom.blackboard.tests.factories import profile
@@ -21,9 +34,9 @@ def _record() -> records.TestRecord:
         config=ConfigDelta(server_args="--max-num-seqs 256", envs={"VLLM_ROCM_USE_AITER": "1"}),
         components=(ComponentChange("vllm", add_patches=(PatchRef("patch/vllm/0001.patch", "a" * 64),)),),
     )
-    request = peers.TestRequest(
-        kind=peers.TestKind.TEST,
-        purpose=peers.Purpose.EXPLORE,
+    request = TestRequest(
+        kind=TestKind.TEST,
+        purpose=Purpose.EXPLORE,
         branch_id="s1",
         parent_commit="c0",
         delta=delta,
@@ -32,20 +45,18 @@ def _record() -> records.TestRecord:
         accuracy=True,
         request_id="r1",
     )
-    lost = peers.SandboxFacts("sandbox-0", node_name="node-0", gpu_ids=(0, 1))
-    result = peers.TestResult(
+    lost = SandboxFacts("sandbox-0", node_name="node-0", gpu_ids=(0, 1))
+    result = TestResult(
         request_id="r1",
-        validity=peers.Validity.SUCCEEDED,
-        rounds=(peers.RoundValue("measure", concurrency=64, metrics={"output_tps": 1010.5}),),
-        accuracy=(peers.AccuracyValue("gsm8k", "exact_match", 0.91, version="lm_eval=0.4.13;gsm8k=3"),),
-        sandbox=peers.SandboxFacts("sandbox-1", node_name="node-1", gpu_ids=(0, 1), power_cap_w=750.0, backend="local"),
-        attempts=(peers.Attempt(lost, peers.FailureClass.INFRA, "node lost", 10.0, 20.0),),
+        validity=Validity.SUCCEEDED,
+        rounds=(RoundValue("measure", concurrency=64, metrics={"output_tps": 1010.5}),),
+        accuracy=(AccuracyValue("gsm8k", "exact_match", 0.91, version="lm_eval=0.4.13;gsm8k=3"),),
+        sandbox=SandboxFacts("sandbox-1", node_name="node-1", gpu_ids=(0, 1), power_cap_w=750.0, backend="local"),
+        attempts=(Attempt(lost, FailureClass.INFRA, "node lost", 10.0, 20.0),),
         manifest_sha256="a" * 64,
         gpu_seconds=1200.0,
     )
-    judgement = peers.Judgement(
-        peers.Verdict.IMPROVED, 4.5, 1.1, ("r1", "r2"), {"output_tps": 1.045}, AccuracyVerdict.PASSED
-    )
+    judgement = Judgement(Verdict.IMPROVED, 4.5, 1.1, ("r1", "r2"), {"output_tps": 1.045}, AccuracyVerdict.PASSED)
     return records.TestRecord(request, result, judgement, Conclusion.COMMITTED, "c1")
 
 
@@ -71,7 +82,7 @@ def test_a_judgement_on_throughput_alone_survives_json_as_not_measured() -> None
 
 
 def test_numbers_come_back_as_the_type_their_field_declares() -> None:
-    intent = peers.Intent("s1", "c0", "moe gemm", "tuned kernel", peers.IntentLayer.KERNEL)
+    intent = Intent("s1", "c0", "moe gemm", "tuned kernel", IntentLayer.KERNEL)
     key = records.ClaimKey("c0", intent.fingerprint)
     claim = records.Claim(key, "s1", intent, "a" * 64, 60, 1, 2, 62, ClaimStatus.HELD)
 

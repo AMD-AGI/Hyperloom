@@ -11,7 +11,8 @@ from dataclasses import replace
 import pytest
 
 from hyperloom.contracts.blackboard import Role
-from hyperloom.contracts.blackboard.peers import TestRequest, Verdict
+from hyperloom.contracts.measurement import TestRequest
+from hyperloom.contracts.judgement import Verdict
 from hyperloom.contracts.blackboard.records import (
     JudgementWrite,
     BaselineRecord,

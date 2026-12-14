@@ -14,7 +14,8 @@ import pytest
 
 from hyperloom.contracts.blackboard.records import OpShares
 from hyperloom.scheduling.agent_plans import GENERATED_MAP, agent_plans, component_agents
-from hyperloom.specialist.agent_onboarding import PROFILE_FILE, ROOT_PROFILE_SOURCE
+from hyperloom.specialist.agent_onboarding import PROFILE_FILE
+from hyperloom.specialist.agent_spec import ROOT_PROFILE_SOURCE
 from hyperloom.tests.agent_rig import CHECKOUT_FILES, MAP, _committed, _write, install_stand_in
 
 #: The root's op shares as PRELUDE's profile reports them, in percent.

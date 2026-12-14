@@ -27,7 +27,7 @@ from hyperloom.contracts.judgement import ACCURACY_SCORE
 from hyperloom.contracts.blackboard.interfaces import CommitQuery, GateRecords
 from hyperloom.contracts.blackboard.records import BaselineRecord, TestRecord
 from hyperloom.rulegate.accuracy import baseline_accuracy
-from hyperloom.rulegate.agentx import AgentXObjective
+from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.rulegate.inferencex import DispersionThreshold, InferenceXBaseline
 from hyperloom.rulegate.power import PowerBudget, PowerReading
 from hyperloom.rulegate.readings import (

@@ -16,10 +16,7 @@ from hyperloom.common.agentx_objective import (
     BELOW_THRESHOLD,
     DECODE_SPEED_BELOW_ROOT,
     DECODE_SPEED_FLOOR_PCT,
-    P50_BELOW_THRESHOLD,
-    TOTAL_BELOW_THRESHOLD,
     AgentXObjective,
-    Guard,
 )
 from hyperloom.common.gain_math import gain_pct
 from hyperloom.common.perf_metric import (
@@ -237,15 +234,8 @@ def confirm(
 
 __all__ = [
     "Against",
-    "BELOW_THRESHOLD",
     "CHECKPOINT_TRAILED",
-    "DECODE_SPEED_BELOW_ROOT",
-    "DECODE_SPEED_FLOOR_PCT",
-    "P50_BELOW_THRESHOLD",
     "SPEED_GATES",
-    "TOTAL_BELOW_THRESHOLD",
-    "AgentXObjective",
-    "Guard",
     "compare",
     "confirm",
     "partial_window",

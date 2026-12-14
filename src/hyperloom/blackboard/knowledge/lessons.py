@@ -22,7 +22,9 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import Enum
 
-from hyperloom.contracts.blackboard.peers import BranchLogType, HypothesisStatus, Validity, Verdict
+from hyperloom.contracts.branch_log import BranchLogType, HypothesisStatus
+from hyperloom.contracts.measurement import Validity
+from hyperloom.contracts.judgement import Verdict
 from hyperloom.contracts.blackboard.records import BlackboardSnapshot, SessionProfile, TestRecord
 from hyperloom.contracts.blackboard.vocab import COMMITTING, Conclusion
 from hyperloom.contracts.toolbox import WorkloadKind

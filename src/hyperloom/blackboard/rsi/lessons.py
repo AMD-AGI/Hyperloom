@@ -41,7 +41,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TypeVar
 
-from hyperloom.contracts.blackboard.peers import IntentLayer
+from hyperloom.contracts.intent import IntentLayer
 from hyperloom.contracts.blackboard.records import LESSON_ID, is_lesson_id
 from hyperloom.contracts.blackboard.vocab import LearningKind
 from hyperloom.blackboard.codec import decode, encode

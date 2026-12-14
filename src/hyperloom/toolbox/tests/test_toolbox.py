@@ -17,7 +17,7 @@ from hyperloom.blackboard.tests.factories import TTL, intent
 from hyperloom.toolbox.attempts import TestJob
 from hyperloom.toolbox.queue import QueuePolicy
 from hyperloom.toolbox.toolbox import RealToolbox
-from hyperloom.toolbox.tools import JobStatus, ToolJobs, ToolRequest
+from hyperloom.toolbox.tools.base import JobStatus, ToolJobs, ToolRequest
 from hyperloom.toolbox.tools.tests.sinks import ScriptedTool
 from hyperloom.toolbox.tests.helpers import (
     PARENT,

@@ -68,8 +68,10 @@ from hyperloom.toolbox.queue import QueuePolicy
 from hyperloom.toolbox.resume_guard import MeasuredOn
 from hyperloom.toolbox.native_builds import base_bins_env, native_builds, with_native_plan
 from hyperloom.toolbox.long_context import environment_long_context, sees_runner_cache
-from hyperloom.toolbox.tools import AsyncTool, trace_tool
-from hyperloom.toolbox.toolbox import AcceptanceSetup, ToolboxTuning
+from hyperloom.toolbox.tools.base import AsyncTool
+from hyperloom.toolbox.tools.trace import trace_tool
+from hyperloom.toolbox.toolbox import ToolboxTuning
+from hyperloom.toolbox.acceptance import AcceptanceSetup
 
 __all__ = [
     "DEV_TEMPLATES",
@@ -488,7 +490,7 @@ def build_hosted_toolbox(
             searched when a restart recovers unfinished tests.
         acceptance: The repository the parent recipes are read from, the planner (its ``plan`` must return a
             ``hyperloom.measure.points.AcceptedMeasurement``; ``HostedPlanner`` does), the active framework image
-            and the campaign's workload, see :class:`~hyperloom.toolbox.toolbox.AcceptanceSetup`.
+            and the campaign's workload, see :class:`~hyperloom.toolbox.acceptance.AcceptanceSetup`.
         spec: What the instruction sheet needs besides the call: image, GPU type, commits, blob store.
         options: Everything else, see :class:`HostedOptions`.
 

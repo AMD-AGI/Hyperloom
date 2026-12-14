@@ -34,7 +34,7 @@ from hyperloom.repo.git_repo import GitExperimentRepo
 from hyperloom.rulegate.gate import RuleGate
 from hyperloom.rulegate import inferencex
 from hyperloom.rulegate.inferencex import BASELINE_TESTS, DROPPED_REQUESTS, GAIN_BELOW_THRESHOLD
-from hyperloom.rulegate.agentx import AgentXObjective
+from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.rulegate.power import GPU_POWER_BUDGET_EXCEEDED, POWER_BUDGET_EXCEEDED, POWER_UNMEASURED
 from hyperloom.rulegate.rules import AgentXRule, InferenceXRule, ScriptableRule
 from hyperloom.rulegate.service import GateService

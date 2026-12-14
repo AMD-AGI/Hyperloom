@@ -10,7 +10,8 @@ from typing import Any
 
 
 from hyperloom.contracts.blackboard.records import MAX_OP_SHARES
-from hyperloom.toolbox.tools import JobStatus, ToolJobs, ToolRequest, trace_tool
+from hyperloom.toolbox.tools.base import JobStatus, ToolJobs, ToolRequest
+from hyperloom.toolbox.tools.trace import trace_tool
 from hyperloom.toolbox.tools.executor_tool import ScratchHandlerTool
 from hyperloom.toolbox.tools.op_shares import KERNEL_SHARES_KEY
 from hyperloom.toolbox.tools.tests.sinks import RecordingSink

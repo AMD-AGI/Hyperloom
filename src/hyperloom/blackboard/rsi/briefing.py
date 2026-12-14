@@ -54,7 +54,7 @@ from typing import Protocol
 
 from hyperloom.contracts.recipe import Recipe, RecipeDelta, RecipeError, apply
 from hyperloom.contracts.blackboard.interfaces import Blackboard, StartupBriefProvider
-from hyperloom.contracts.blackboard.peers import Intent, IntentLayer
+from hyperloom.contracts.intent import Intent, IntentLayer
 from hyperloom.contracts.blackboard.records import (
     BlackboardSnapshot,
     FocusBranch,

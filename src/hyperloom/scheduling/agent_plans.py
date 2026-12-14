@@ -37,12 +37,8 @@ from pathlib import Path
 
 from hyperloom_common.io import atomic_write_json
 from hyperloom.contracts.blackboard.records import OpShares
-from hyperloom.specialist.agent_onboarding import (
-    ROOT_PROFILE_SOURCE,
-    AttemptFailed,
-    fetch_source,
-    root_profile,
-)
+from hyperloom.specialist.agent_onboarding import AttemptFailed, fetch_source, root_profile
+from hyperloom.specialist.agent_spec import ROOT_PROFILE_SOURCE
 from hyperloom.specialist.component_agent import SplitFailed, adapter_for, agent_of
 
 logger = logging.getLogger(__name__)

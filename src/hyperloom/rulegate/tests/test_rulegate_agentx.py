@@ -17,17 +17,14 @@ from hyperloom.common.perf_metric import (
     TPOT_P50_MS,
 )
 from hyperloom.contracts.judgement import AccuracyVerdict, Verdict
-from hyperloom.rulegate.agentx import (
+from hyperloom.rulegate.agentx import SPEED_GATES, Against, compare, confirm
+from hyperloom.common.agentx_objective import (
     BELOW_THRESHOLD,
     DECODE_SPEED_BELOW_ROOT,
     DECODE_SPEED_FLOOR_PCT,
     P50_BELOW_THRESHOLD,
-    SPEED_GATES,
     TOTAL_BELOW_THRESHOLD,
     AgentXObjective,
-    compare,
-    Against,
-    confirm,
 )
 from hyperloom.rulegate.decision import Action, decide
 from hyperloom.rulegate.power import (

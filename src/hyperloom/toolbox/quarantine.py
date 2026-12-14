@@ -24,7 +24,7 @@ from dataclasses import replace
 
 from hyperloom.contracts.blackboard.records import QuarantineEvent
 from hyperloom.contracts.blackboard.vocab import QuarantineAction
-from hyperloom.contracts.toolbox import NodeHealth
+from hyperloom.contracts.blackboard.interfaces import NodeHealth
 from hyperloom.toolbox.attempts import node_unquarantined
 
 

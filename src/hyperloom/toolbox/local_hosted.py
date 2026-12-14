@@ -124,14 +124,12 @@ from hyperloom.toolbox.native_builds import (
     native_builds,
     with_native_plan,
 )
-from hyperloom.toolbox.tools import (
-    KNOB_TUNE_TOOL,
-    AsyncTool,
-    UpstreamPrSearch,
-    knob_tune_tool,
-    trace_tool,
-)
-from hyperloom.toolbox.toolbox import AcceptanceSetup, ToolboxTuning
+from hyperloom.toolbox.tools.knob_tune import KNOB_TUNE_TOOL, knob_tune_tool
+from hyperloom.toolbox.tools.base import AsyncTool
+from hyperloom.toolbox.tools.upstream_pr import UpstreamPrSearch
+from hyperloom.toolbox.tools.trace import trace_tool
+from hyperloom.toolbox.toolbox import ToolboxTuning
+from hyperloom.toolbox.acceptance import AcceptanceSetup
 
 __all__ = [
     "DEFAULT_JIT_STORE",
@@ -839,7 +837,7 @@ def build_local_toolbox(
             searched when a restart recovers unfinished tests.
         acceptance: The repository the parent recipes are read from, the planner (its ``plan`` must return a
             ``hyperloom.measure.points.AcceptedMeasurement``; ``HostedPlanner`` does), the active framework image
-            and the campaign's workload, see :class:`~hyperloom.toolbox.toolbox.AcceptanceSetup`.
+            and the campaign's workload, see :class:`~hyperloom.toolbox.acceptance.AcceptanceSetup`.
         spec: What the instruction sheet needs besides the call: image, GPU type, commits, blob store.
         options: Everything else, see :class:`LocalOptions`.
 

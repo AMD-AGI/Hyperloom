@@ -49,7 +49,7 @@ from hyperloom.toolbox.local_hosted import (
 )
 from hyperloom.toolbox.planner import HostedPlanner
 from hyperloom.toolbox.tests.gpu_session import freeze_gpu_session_base, gpu_inputs_missing
-from hyperloom.toolbox.toolbox import AcceptanceSetup
+from hyperloom.toolbox.acceptance import AcceptanceSetup
 from hyperloom.toolbox.tests.helpers import FakeRepo, req
 from hyperloom.toolbox.tools.op_shares import DEGRADED_NOTICE
 

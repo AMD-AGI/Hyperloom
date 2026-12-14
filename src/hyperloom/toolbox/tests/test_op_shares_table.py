@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.contracts.blackboard.records import MAX_OP_SHARES
-from hyperloom.toolbox.tools import ToolOutput, ToolRequest
+from hyperloom.toolbox.tools.base import ToolOutput, ToolRequest
 from hyperloom.toolbox.tools.executor_tool import _copy_back
 from hyperloom.toolbox.tools.op_shares import (
     DEGRADED_NOTICE,

@@ -59,7 +59,8 @@ from hyperloom.toolbox.tests.fake import FakeExecutor
 from hyperloom.toolbox.tests.fake_model import FakeToolboxConfig, NoiseModel
 from hyperloom.toolbox.mcp_tools import McpSpecialistTokens, register_specialist_tools
 from hyperloom.toolbox.submission_log import SubmissionLog
-from hyperloom.toolbox.toolbox import AcceptanceSetup, RealToolbox, ToolboxStores, ToolboxTuning
+from hyperloom.toolbox.toolbox import RealToolbox, ToolboxStores, ToolboxTuning
+from hyperloom.toolbox.acceptance import AcceptanceSetup
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32", reason="the AI work socket starts the CLI as a POSIX process group"

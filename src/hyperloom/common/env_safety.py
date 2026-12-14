@@ -846,7 +846,6 @@ __all__ = [
     "launch_settings_naming_path_under",
     "operator_extra_env",
     "redact_secret_env_values",
-    "redact_secret_values",
     "ungrounded_env_file_reason",
     "valid_env_key",
 ]

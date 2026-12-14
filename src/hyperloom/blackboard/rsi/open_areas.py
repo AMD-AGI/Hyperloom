@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.blackboard.exhausted import Exhausted, ExhaustedWhy, latest_exhausted
-from hyperloom.contracts.blackboard.peers import TestKind, Validity
+from hyperloom.contracts.measurement import TestKind, Validity
 from hyperloom.contracts.blackboard.records import (
     BlackboardSnapshot,
     BranchNode,

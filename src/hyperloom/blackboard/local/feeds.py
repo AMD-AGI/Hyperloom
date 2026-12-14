@@ -31,7 +31,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from hyperloom.contracts.recipe import RecipeDelta
-from hyperloom.contracts.blackboard.peers import Intent, TestKind, TestResult, Validity
+from hyperloom.contracts.intent import Intent
+from hyperloom.contracts.measurement import TestKind, TestResult, Validity
 from hyperloom.contracts.blackboard.records import (
     JudgementWrite,
     SHORT_COMMIT,

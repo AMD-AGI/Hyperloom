@@ -12,7 +12,8 @@ import pytest
 
 from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
-from hyperloom.contracts.blackboard.peers import Purpose, TestKind, Validity, Verdict
+from hyperloom.contracts.measurement import Purpose, TestKind, Validity
+from hyperloom.contracts.judgement import Verdict
 from hyperloom.contracts.blackboard.records import (
     JudgementWrite,
     BranchProgress,

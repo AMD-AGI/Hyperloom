@@ -12,13 +12,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from hyperloom.agent_runtime.agent_runner import (
-    AgentLaunchSpec,
-    AgentStatus,
-    LocalAgentRunner,
-    RunnerHost,
-    McpEndpoint,
-)
+from hyperloom.agent_runtime.agent_runner import AgentStatus, LocalAgentRunner, RunnerHost
+from hyperloom.agent_runtime.agent_backend import AgentLaunchSpec, McpEndpoint
 from hyperloom.specialist.backends import BACKENDS
 
 TOKEN = "tok-" + secrets.token_hex(12)  # built at run time: no key-shaped literal in the repo

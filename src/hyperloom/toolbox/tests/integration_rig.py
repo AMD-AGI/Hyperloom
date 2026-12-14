@@ -45,7 +45,7 @@ from hyperloom.toolbox.mcp_tools import (
 )
 from hyperloom.toolbox.planner import HostedPlanner
 from hyperloom.toolbox.queue import QueuePolicy
-from hyperloom.toolbox.toolbox import AcceptanceSetup
+from hyperloom.toolbox.acceptance import AcceptanceSetup
 
 Planner = Callable[[HostedPlanner], Any]
 

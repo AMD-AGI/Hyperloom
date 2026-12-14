@@ -100,11 +100,10 @@ from hyperloom.specialist.agent_knowledge import NOTES_FILE, IntegrationNotes
 from hyperloom.specialist.agent_ledger import read_findings
 from hyperloom.specialist.agent_manifest import WORKSPACE, AgentManifest, LedgerSource, read_field
 from hyperloom.specialist.agent_onboarding import (
-    AgentProcess,
-    AgentSandbox,
     ENCODING,
     SOURCE_DIR,
-    AgentSpec,
+    AgentProcess,
+    AgentSandbox,
     AttemptFailed,
     OnboardingSetup,
     agent_env,
@@ -112,6 +111,7 @@ from hyperloom.specialist.agent_onboarding import (
     make_ready,
     tail,
 )
+from hyperloom.specialist.agent_spec import AgentSpec
 from hyperloom.specialist.agent_session import BranchPlace
 from hyperloom.specialist.agent_spend import AgentSpend, newest_write
 from hyperloom.specialist.component_agent import EXIT_REFUSED, exit_reason, refused_reasons, served_config

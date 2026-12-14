@@ -21,7 +21,7 @@ from types import MappingProxyType
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from hyperloom.common.env_safety import redact_secret_values
+from hyperloom_common.secret_values import redact_secret_values
 from hyperloom.common.session_files import shared_options
 from hyperloom.common.url_userinfo import strip_url_userinfo
 from hyperloom.common.workspace import session_dir

@@ -42,7 +42,7 @@ from hyperloom.toolbox.queue import QueuePolicy
 from hyperloom.toolbox.tests.helpers import IMAGE, FakeRepo, freeze_base_at, req, settled_result
 from hyperloom.toolbox.tests.test_hosted_executor import PointPlanner
 from hyperloom.toolbox.tests.test_local_hosted import _require_tool_checkout
-from hyperloom.toolbox.toolbox import AcceptanceSetup
+from hyperloom.toolbox.acceptance import AcceptanceSetup
 
 _BASE_URL = "http://127.0.0.1:8123"
 

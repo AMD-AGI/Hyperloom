@@ -58,6 +58,12 @@ it.
   (`compute_roofline_breakdown_from_state` is `compute_roofline_breakdown` with explicit arguments). See
   [Upgrade](reference/upgrade.md#required-python-names-nothing-in-hyperloom-called-are-removed).
 
+- **Each Python name is imported from the module that defines it.** No command, flag, setting or session file
+  changes. `hyperloom.contracts.blackboard.peers` and `hyperloom.contracts.build` are deleted, `hyperloom_kb` keeps
+  thirteen names at its top level, `hyperloom.toolbox.tools` exports nothing, and the AgentX workload readers are in
+  `hyperloom.common.benchmark_config`; out-of-tree Python that imported a name through a module that only passed it on
+  fails. See [Upgrade](reference/upgrade.md#required-each-python-name-is-imported-from-the-module-that-defines-it).
+
 - **A multi-branch command can set the power cap and the performance level its session declares, and puts them
   back.** `hyperloom-multibranch run`, `run --resume`, `final-only` and `conc-sweep` take
   `--apply-gpu-power-settings`, the option `hyperloom optimize` had. On the cards of the command's integer

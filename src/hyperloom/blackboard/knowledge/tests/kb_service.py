@@ -11,16 +11,11 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from hyperloom_kb import (
-    ExperienceDeclaration,
-    ExperienceHTTPService,
-    HTTPServiceConfig,
-    LLMQueryPlanner,
-    PlannerConfiguration,
-    RemoteClient,
-    RemoteConfig,
-    create_http_server,
-)
+from hyperloom_kb import RemoteClient, RemoteConfig
+from hyperloom_kb.schema import ExperienceDeclaration
+from hyperloom_kb.experience_service import ExperienceHTTPService, HTTPServiceConfig
+from hyperloom_kb.knowledge_read import LLMQueryPlanner, PlannerConfiguration
+from hyperloom_kb.http_service import create_http_server
 from hyperloom_kb.database import open_database
 
 TOKEN = "multibranch-test-token"

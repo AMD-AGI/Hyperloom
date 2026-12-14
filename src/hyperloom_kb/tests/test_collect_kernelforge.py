@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from hyperloom_kb import repeat_group_key
+from hyperloom_kb.query_view import repeat_group_key
 from hyperloom_kb.collect import collect, load_mapping
 from hyperloom_kb.schema import CATEGORIES, TEXT_MAX_BYTES, FieldKind, FieldRole
 

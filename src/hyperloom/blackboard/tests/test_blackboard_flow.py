@@ -11,8 +11,8 @@ from dataclasses import dataclass
 import pytest
 
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, ClaimKey, Role
-from hyperloom.contracts.measurement import AttachmentRef
-from hyperloom.contracts.blackboard.peers import Purpose, TestKind, Validity, Verdict
+from hyperloom.contracts.measurement import AttachmentRef, Purpose, TestKind, Validity
+from hyperloom.contracts.judgement import Verdict
 from hyperloom.contracts.blackboard.records import (
     JudgementWrite,
     BaselineRecord,

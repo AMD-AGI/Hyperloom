@@ -12,7 +12,7 @@ import pytest
 from hyperloom_kb import RemoteReadResult
 
 from hyperloom.common.perf_metric import TOTAL_TOKEN_THROUGHPUT
-from hyperloom.contracts.blackboard.peers import IntentLayer
+from hyperloom.contracts.intent import IntentLayer
 from hyperloom.contracts.blackboard.records import SessionProfile
 from hyperloom.blackboard.knowledge.recall import (
     DECISION,

@@ -25,7 +25,7 @@ from hyperloom.contracts.toolbox import RequestRejected
 from hyperloom.toolbox.local_hosted import LocalOptions, LocalSession, _runner_template
 from hyperloom.toolbox.tests.test_analysis_route import _Analysis
 from hyperloom.toolbox.tests.test_local_analysis import Local, serve
-from hyperloom.toolbox.tools import JobStatus
+from hyperloom.toolbox.tools.base import JobStatus
 
 SGLANG = "https://github.com/sgl-project/sglang"
 GITHUB_API = "https://api.github.com/"

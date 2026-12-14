@@ -22,7 +22,7 @@ from inference_suite.contracts import FailedStep, RunLayout
 from inference_suite.server_log import death_excerpt
 
 from hyperloom.common.deadline import Deadline
-from hyperloom.common.env_safety import redact_secret_values
+from hyperloom_common.secret_values import redact_secret_values
 
 from hyperloom.rounds import failure_evidence
 from ..stop_attribution import (

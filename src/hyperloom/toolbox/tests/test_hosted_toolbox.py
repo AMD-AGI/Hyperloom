@@ -80,8 +80,8 @@ from hyperloom.toolbox.queue import QueuePolicy
 from hyperloom.toolbox.resume_guard import MeasuredOn
 from hyperloom.toolbox.tests.helpers import IMAGE, FakeRepo, req, lineage_blackboard, settled_result
 from hyperloom.toolbox.tests.test_hosted_executor import PointPlanner
-from hyperloom.toolbox.toolbox import AcceptanceSetup
-from hyperloom.toolbox.tools import TRACE_TOOL
+from hyperloom.toolbox.acceptance import AcceptanceSetup
+from hyperloom.toolbox.tools.trace import TRACE_TOOL
 
 #: Template names are opaque (no card count in them): a template's cards are its key in the template list.
 _RUNNERS = ("tpl-runner-a", "tpl-runner-b")

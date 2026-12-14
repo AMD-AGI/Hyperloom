@@ -23,7 +23,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from hyperloom.contracts.recipe import DIGEST_PREFIX, RecipeDelta
-from hyperloom.contracts.intent import intent_fingerprint
+from hyperloom.contracts.intent import Intent, intent_fingerprint
 from hyperloom.contracts.blackboard.interfaces import (
     AlreadyTested,
     BranchLogStore,
@@ -51,15 +51,8 @@ from hyperloom.contracts.blackboard.interfaces import (
     UsageSink,
     WriterNotAllowed,
 )
-from hyperloom.contracts.blackboard.peers import (
-    BranchLogEntry,
-    BranchLogType,
-    Intent,
-    Purpose,
-    TestRequest,
-    TestResult,
-    Validity,
-)
+from hyperloom.contracts.branch_log import BranchLogEntry, BranchLogType
+from hyperloom.contracts.measurement import Purpose, TestRequest, TestResult, Validity
 from hyperloom.contracts.blackboard.records import (
     JudgementWrite,
     LESSON_ID,

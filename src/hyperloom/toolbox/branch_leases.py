@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 
-from hyperloom.common.env_safety import GPU_MASK_ENV_NAMES
+from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom_common.child_env import without_credentials
 from hyperloom.common.path_segment import fs_safe_id
 from hyperloom.measure.sandboxes import DEFAULT_RUNNER_START_TIMEOUT_SEC

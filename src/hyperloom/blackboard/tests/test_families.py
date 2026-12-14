@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 
 from hyperloom.contracts.recipe import ConfigDelta, KernelArtifact, KernelKind, RecipeDelta
-from hyperloom.contracts.blackboard.peers import IntentLayer
+from hyperloom.contracts.intent import IntentLayer
 from hyperloom.contracts.blackboard.records import REPLAY_TARGET, MapDirection
 from hyperloom.blackboard.families import (
     OTHER_TARGET,

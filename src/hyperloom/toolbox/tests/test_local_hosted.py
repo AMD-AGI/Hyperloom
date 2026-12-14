@@ -58,7 +58,7 @@ from hyperloom.toolbox.local_hosted import (
     max_parallel_tests,
     runner_plan,
 )
-from hyperloom.toolbox.toolbox import AcceptanceSetup
+from hyperloom.toolbox.acceptance import AcceptanceSetup
 from hyperloom.toolbox.queue import QueuePolicy
 from hyperloom.toolbox.tests.helpers import (
     IMAGE,

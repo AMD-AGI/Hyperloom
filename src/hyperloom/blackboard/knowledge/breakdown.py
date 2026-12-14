@@ -57,8 +57,9 @@ from pathlib import Path
 from hyperloom_common.io import atomic_write_json
 from hyperloom_common.jsonio import read_json, read_json_strict, read_jsonl
 from hyperloom_common.timeutil import epoch_iso, iso_z
-from hyperloom.common.perf_metric import GRADED_AXIS_KEYS, GRADED_OUTPUT, graded_axes_of, is_agentx_mode, snapshot_axis
-from hyperloom.contracts.measurement import BuildPayment
+from hyperloom.common.perf_metric import GRADED_AXIS_KEYS, GRADED_OUTPUT, graded_axes_of, snapshot_axis
+from hyperloom.common.benchmark_config import is_agentx_mode
+from hyperloom.contracts.measurement import BuildPayment, SandboxFacts
 from hyperloom.recipe_kb.models import RemoteWriteResult
 from hyperloom.launch.session_base import base_launch_metadata
 from hyperloom.agent_runtime.resources import (
@@ -67,7 +68,6 @@ from hyperloom.agent_runtime.resources import (
     SPECIALIST_RECORD_KIND,
 )
 from hyperloom.measure.pins import IMAGE_REF_VAR
-from hyperloom.contracts.blackboard.peers import SandboxFacts
 from hyperloom.contracts.blackboard.records import (
     SECONDS_PER_HOUR,
     BlackboardSnapshot,

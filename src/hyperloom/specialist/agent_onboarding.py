@@ -690,7 +690,6 @@ __all__ = [
     "PROFILE_FILE",
     "AgentProcess",
     "AgentSandbox",
-    "AgentSpec",
     "AttemptFailed",
     "ConfigRefused",
     "CommandResult",

@@ -105,7 +105,7 @@ from hyperloom.contracts.repo import (
 from hyperloom.contracts.toolbox import RequestRejected
 from hyperloom.blackboard.knowledge.warm_start import ChampionOutcome, PreparedReplay
 from hyperloom.blackboard.rsi.stranded import StrandedLead
-from hyperloom.rulegate.agentx import BELOW_THRESHOLD
+from hyperloom.common.agentx_objective import BELOW_THRESHOLD
 from hyperloom.rulegate.inferencex import GAIN_BELOW_THRESHOLD, GAIN_NOT_CONFIRMED
 from hyperloom.scheduling.candidates import NOT_STACKABLE_ANSWERS, Candidates, no_longer_offered
 from hyperloom.session.clock import Clock

@@ -16,7 +16,7 @@ import sys
 from collections.abc import Mapping, MutableMapping
 from pathlib import Path
 
-from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV, benchmark_config_path
+from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV, agentx_enabled, benchmark_config_path
 from hyperloom.common.preflight import PreflightRefused
 from hyperloom.common.preflight.credentials import check_credentials
 from hyperloom.common.preflight.model_catalog import require_model_in_catalog
@@ -33,7 +33,6 @@ from hyperloom_common.env import EnvValueError, knowledge_local_root
 from hyperloom.recipe_kb.kb_store_local import LocalKBStore
 from hyperloom_common.llm.llm_config import AGENT_BACKEND_CLAUDE, expand_custom_header_env_refs, resolve_agent_backend
 from hyperloom_common.shared_storage import make_shared_dirs, setgid_warnings, writable_problems
-from hyperloom.common.perf_metric import agentx_enabled
 from hyperloom.measure.long_context.staging import CACHE_ENV as RUNNER_CACHE_ENV
 from hyperloom.recipe_kb.client import RemoteRecipeClient, RemoteRecipeConfigurationError
 from hyperloom.contracts.llm_prices import price_of

@@ -19,10 +19,9 @@ from hyperloom.contracts.measurement import Purpose
 from hyperloom.contracts.recipe import ConfigDelta, KernelArtifact, KernelKind, Recipe, RecipeDelta
 from hyperloom.measure.tests.tunableop_table import TUNABLEOP_ENV, TUNABLEOP_TABLE
 from hyperloom.contracts.toolbox import REJECTION_CODES, RequestRejected, WorkloadKind
-from hyperloom.toolbox.acceptance import ONLINE_TUNING_CODE, Acceptance
+from hyperloom.toolbox.acceptance import ONLINE_TUNING_CODE, Acceptance, AcceptanceSetup
 from hyperloom.toolbox.kernel_artifacts import mint_kernel_artifact
 from hyperloom.toolbox.tests.helpers import IMAGE, FakePlanner, FakeRepo, build, req
-from hyperloom.toolbox.toolbox import AcceptanceSetup
 
 AITER_TABLE_ENV = "AITER_CONFIG_GEMM_BF16"
 #: The envs of a candidate that runs TunableOp with its tuning on.

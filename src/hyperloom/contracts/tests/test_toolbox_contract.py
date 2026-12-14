@@ -60,10 +60,3 @@ def test_the_toolbox_protocol_is_its_seven_calls() -> None:
         "put_kernel_artifact",
     }
     assert {o.value for o in CancelOutcome} == {"withdrawn", "finished"}
-
-
-def test_the_blackboard_writer_protocols_are_re_exported() -> None:
-    from hyperloom.contracts.blackboard.interfaces import NodeHealth, TestRecordSink
-
-    assert toolbox.TestRecordSink is TestRecordSink
-    assert toolbox.NodeHealth is NodeHealth

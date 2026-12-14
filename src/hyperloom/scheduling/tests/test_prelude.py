@@ -47,7 +47,7 @@ from hyperloom.scheduling.events import PROFILE_UNAVAILABLE, PROFILED, Integrati
 from hyperloom.scheduling.forks import ForkDesk
 from hyperloom.session.layout import SessionLayout, create_session
 from hyperloom.rulegate.inferencex import BASELINE_TESTS, FLOOR_PCT
-from hyperloom.rulegate.agentx import AgentXObjective
+from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.rulegate.rules import AgentXRule, Rule
 from hyperloom.rulegate.service import GateService
 from hyperloom.scheduling import prelude as prelude_module

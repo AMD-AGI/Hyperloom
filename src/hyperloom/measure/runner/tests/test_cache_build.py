@@ -29,12 +29,12 @@ import pytest
 from hyperloom.measure.runner import cache_build
 from hyperloom.measure.runner.cache_build import (
     BuildOptions,
-    CacheBuildError,
     CacheConflict,
     WheelSource,
     WheelTarget,
     ensure_runner_cache,
 )
+from hyperloom.measure.runner.cache_build_lock import CacheBuildError
 from hyperloom.measure.runner.cache_layout import (
     CACHE_ENV,
     MANIFEST_NAME,

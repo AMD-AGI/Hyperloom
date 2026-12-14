@@ -36,13 +36,11 @@ from hyperloom.measure.compile import (
     COMPONENT_LAYOUTS,
     BlobStore,
     ComponentLayout,
-    EnvEntry,
-    EnvRoot,
     PatchApplyError,
     UnsupportedComponentError,
     patch_targets,
 )
-from hyperloom.measure.jit.native.needs import EXECUTABLE_ROOT, NativeStack
+from hyperloom.measure.jit.native.needs import EXECUTABLE_ROOT, EnvEntry, EnvRoot, NativeStack
 from hyperloom.measure.jit.native.key import BuildInputs
 from hyperloom.measure.jit.native.store import BuildInfraError
 from hyperloom.measure.runner.native.builder import BuildMachine, BuildRequest, LaidTree, lay_tree, plan

@@ -7,13 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.toolbox.tools import (
-    InvalidRequest,
-    JobStatus,
-    ToolJobs,
-    ToolRequest,
-    trace_tool,
-)
+from hyperloom.toolbox.tools.base import InvalidRequest, JobStatus, ToolJobs, ToolRequest
+from hyperloom.toolbox.tools.trace import trace_tool
 from hyperloom.toolbox.tools.tests.sinks import RecordingSink
 
 

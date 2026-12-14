@@ -8,21 +8,18 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from hyperloom.contracts.recipe import ConfigDelta, RecipeDelta
-from hyperloom.contracts.measurement import AttachmentRef
-from hyperloom.contracts.judgement import AccuracyVerdict
-from hyperloom.contracts.blackboard.peers import (
+from hyperloom.contracts.measurement import (
+    AttachmentRef,
     FailureClass,
-    Intent,
-    IntentLayer,
-    Judgement,
     Purpose,
     SandboxFacts,
     TestKind,
     TestRequest,
     TestResult,
     Validity,
-    Verdict,
 )
+from hyperloom.contracts.judgement import AccuracyVerdict, Judgement, Verdict
+from hyperloom.contracts.intent import Intent, IntentLayer
 from hyperloom.contracts.blackboard.records import SessionProfile
 
 START = 1_800_000_000.0

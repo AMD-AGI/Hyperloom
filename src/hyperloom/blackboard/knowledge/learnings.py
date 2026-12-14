@@ -22,7 +22,7 @@ from pathlib import Path
 from hyperloom_common.timeutil import epoch_iso
 from hyperloom_kb.collect import CollectionTarget, CollectReport, collect
 from hyperloom.contracts.blackboard import NotRecorded
-from hyperloom.contracts.blackboard.peers import Validity
+from hyperloom.contracts.measurement import Validity
 from hyperloom.contracts.blackboard.records import LearningRecord, BlackboardSnapshot, TestRecord
 from hyperloom.blackboard.knowledge.experience import experience_identity
 from hyperloom.blackboard.learning_search import current_learnings, outcome_of

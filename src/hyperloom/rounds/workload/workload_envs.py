@@ -28,7 +28,7 @@ from typing import Any, ClassVar, Mapping, NamedTuple
 
 import yaml
 
-from hyperloom.common.benchmark_config import BenchmarkPoint
+from hyperloom.common.benchmark_config import DATASET_PATH_ENV, BenchmarkPoint, is_agentx_mode
 from hyperloom.common.outside_facts import (
     ENV_CONC,
     ENV_EP,
@@ -47,7 +47,6 @@ from hyperloom_common.coerce import to_str_list
 from hyperloom_common.io import atomic_write_text
 from inference_suite.argv import sglang_graph_disabled
 from hyperloom_common import gpu_card
-from hyperloom.common.perf_metric import DATASET_PATH_ENV, is_agentx_mode
 from hyperloom.common.env_safety import (
     BLOCKED_EXTERNAL_ENV_NAMES,
     filter_untrusted_env_mapping,

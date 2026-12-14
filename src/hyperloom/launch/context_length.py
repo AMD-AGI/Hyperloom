@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 import sys
 
-from hyperloom.common.perf_metric import DATASET_PATH_ENV, agentx_enabled
+from hyperloom.common.benchmark_config import DATASET_PATH_ENV, agentx_enabled
 from hyperloom.model_facts.model_config_utils import load_model_max_position_embeddings
 from hyperloom_common.coerce import optional_positive_int
 

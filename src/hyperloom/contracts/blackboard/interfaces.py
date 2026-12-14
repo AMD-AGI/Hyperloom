@@ -18,13 +18,9 @@ from typing import Protocol, runtime_checkable
 
 from hyperloom.contracts.recipe import RecipeDelta
 
-from hyperloom.contracts.blackboard.peers import (
-    BranchLogEntry,
-    BranchLogType,
-    Intent,
-    TestRequest,
-    TestResult,
-)
+from hyperloom.contracts.branch_log import BranchLogEntry, BranchLogType
+from hyperloom.contracts.intent import Intent
+from hyperloom.contracts.measurement import TestRequest, TestResult
 from hyperloom.contracts.blackboard.records import (
     BaselineRecord,
     BranchLogRecord,

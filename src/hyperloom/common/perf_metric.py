@@ -5,22 +5,16 @@
 
 from __future__ import annotations
 
-from hyperloom.common.benchmark_config import DATASET_PATH_ENV, configured_benchmark, is_agentx
+from hyperloom.common.benchmark_config import agentx_enabled, is_agentx_mode
 from hyperloom_common.coerce import optional_positive_float
 
 import argparse
-import os
 from math import isfinite
 from typing import Any, Iterable, Mapping
 
-from hyperloom_common.env import env_bool, env_float, env_str
+from hyperloom_common.env import env_float, env_str
 
 INTVTY_V1 = "intvty_v1"
-
-_AGENTX_ENV = "HYPERLOOM_AGENTX"
-
-# The ``benchmark_mode`` a session records for an AgentX workload, so it outlives the shell that started the run.
-_AGENTX_MODE = "agentx"
 
 # Graded axis names, which are also the snapshot keys they are read from. InferenceX publishes a 2-D Pareto frontier
 # with interactivity on x and per-chip throughput on y, and no fixed interactivity target, so trading one for the
@@ -107,32 +101,6 @@ _DEFAULT_INTVTY_NOISE_PCT = 5.0
 GRADED_INTVTY_P50_CHECKPOINT = "e2e_norm_intvty_p50_1800s"
 AGENTX_CHECKPOINT_SEC = 1800.0
 AGENTX_CHECKPOINT_MAX_DROP_PCT = 2.0
-
-
-def agentx_enabled(env: Mapping[str, str] | None = None) -> bool:
-    """Return whether CLI workload translation or a bound YAML selects AgentX."""
-    return is_agentx(configured_benchmark(env)) or env_bool(_AGENTX_ENV, env=env)
-
-
-def prompt_dataset(env: Mapping[str, str] | None = None) -> str:
-    """The prompt dataset the fixed rounds send, as given: ``DATASET_PATH`` exported, else set in the bound YAML's
-    envs. Empty when they send random prompts, and for AgentX, whose rounds replay traces whatever it is set to."""
-    if agentx_enabled(env):
-        return ""
-    envs = configured_benchmark(env).get("envs")
-    bound = envs.get(DATASET_PATH_ENV) if isinstance(envs, Mapping) else None
-    return str((os.environ if env is None else env).get(DATASET_PATH_ENV) or bound or "").strip()
-
-
-def request_lengths_from_data(env: Mapping[str, str] | None = None) -> bool:
-    """Whether a round's requests take their lengths from a corpus (AgentX traces, a prompt dataset), so that ISL and
-    OSL do not bound them."""
-    return agentx_enabled(env) or bool(prompt_dataset(env))
-
-
-def is_agentx_mode(benchmark_mode: Any) -> bool:
-    """Whether a ``benchmark_mode`` names the agentic workload."""
-    return str(benchmark_mode or "").strip().lower() == _AGENTX_MODE
 
 
 def intvty_grading_enabled(*, benchmark_mode: str = "") -> bool:
@@ -461,7 +429,6 @@ __all__ = [
     "BASELINE_OVER_LATENCY_BUDGET",
     "BASELINE_OVER_LATENCY_BUDGET_EXPLANATION",
     "CONSTRAINT_FIELDS",
-    "DATASET_PATH_ENV",
     "DECODE_SPEED_P50",
     "DURATION_DRIFT_PCT",
     "E2EL_MEAN_MS",
@@ -492,11 +459,8 @@ __all__ = [
     "holds_within_band",
     "incomparability_reason",
     "intvty_grading_enabled",
-    "is_agentx_mode",
     "constraint_fields",
     "latency_veto_reason",
-    "prompt_dataset",
-    "request_lengths_from_data",
     "parse_intvty_noise_pct",
     "perf_snapshot_from_mapping",
     "snapshot_axis",

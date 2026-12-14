@@ -49,11 +49,10 @@ from dataclasses import dataclass, replace
 from functools import cache, partial
 from typing import TYPE_CHECKING, ClassVar, NamedTuple, Protocol
 
-from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
+from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV, DATASET_PATH_ENV
 from hyperloom_common.llm.llm_config import resolve_agent_backend, resolve_forge_llm_model
 from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom.frameworks.framework_registry import model_name_env, names, native_component, torch_profiled
-from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.launch.agentx_benchmark import AgentXWorkload, write_agentx_benchmark
 from hyperloom_common import gpu_card
 from hyperloom_common.amd_smi import AmdSmiError
@@ -92,7 +91,7 @@ from hyperloom.specialist.runtime import RuntimePacing, SpecialistRuntime
 
 if TYPE_CHECKING:
     from hyperloom.rounds.spec_decode_golden import GoldenLookup
-    from hyperloom.specialist.agent_onboarding import AgentSpec
+    from hyperloom.specialist.agent_spec import AgentSpec
     from hyperloom.specialist.gate_client import GateClient
     from hyperloom.specialist.prompts import RoleWorkload
     from pathlib import Path
@@ -112,7 +111,8 @@ if TYPE_CHECKING:
     from hyperloom.specialist.tools import WorktreeFor
     from hyperloom.toolbox.mcp_tools import SpecialistToolOptions
     from hyperloom.toolbox.option_reviews import OptionReviews
-    from hyperloom.toolbox.toolbox import AcceptanceSetup, RealToolbox
+    from hyperloom.toolbox.toolbox import RealToolbox
+    from hyperloom.toolbox.acceptance import AcceptanceSetup
 
 logger = logging.getLogger(__name__)
 
@@ -130,7 +130,7 @@ BENCHMARK_FILE = "benchmark.yaml"
 CLAIM_TTL_SECONDS = 1800.0
 _RUNTIME_PACING = RuntimePacing(claim_ttl_seconds=CLAIM_TTL_SECONDS)
 #: The switch the round library and the measurement renderer read an AgentX workload from
-#: (``hyperloom.common.perf_metric.agentx_enabled``).
+#: (``hyperloom.common.benchmark_config.agentx_enabled``).
 AGENTX_ENV = "HYPERLOOM_AGENTX"
 #: What an AgentX test spends outside its trace window: the server's boot, which takes minutes for a large model at
 #: low tensor parallelism, the replay client's cold-cache warmup before the window opens, and the drain after it. An
@@ -600,7 +600,7 @@ def _toolbox(
     from hyperloom.toolbox.agentx_checkpoint import CheckpointReferences
     from hyperloom.toolbox.planner import HostedPlanner
     from hyperloom.toolbox.quality_reference import session_quality_reference
-    from hyperloom.toolbox.toolbox import AcceptanceSetup
+    from hyperloom.toolbox.acceptance import AcceptanceSetup
 
     layout, workload, image = setup.layout, setup.workload, host.image
     compiler = EnvironmentCompiler(setup.blobs, image.digest)
@@ -1030,7 +1030,7 @@ def _agent_spec(
     each branch's own. Its workload names an InferenceX one's request shape and an AgentX one's trace window
     (``duration_s``)."""
 
-    from hyperloom.specialist.agent_onboarding import AgentSpec
+    from hyperloom.specialist.agent_spec import AgentSpec
 
     shape = workload.inferencex
     requests = {"kind": workload.kind.value, "conc": workload.conc}

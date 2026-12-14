@@ -28,14 +28,8 @@ from pathlib import Path
 
 from hyperloom_common.env import env_bool
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, NotRecorded
-from hyperloom.contracts.blackboard.peers import (
-    Intent,
-    IntentLayer,
-    Purpose,
-    SandboxFacts,
-    TestKind,
-    Validity,
-)
+from hyperloom.contracts.intent import Intent, IntentLayer
+from hyperloom.contracts.measurement import Purpose, SandboxFacts, TestKind, Validity
 from hyperloom.contracts.blackboard.records import (
     REPLAY_TARGET,
     BranchNode,

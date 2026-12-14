@@ -13,7 +13,8 @@ from pathlib import Path
 import pytest
 
 from hyperloom.contracts.recipe import ConfigDelta, RecipeDelta
-from hyperloom.contracts.blackboard.peers import Intent, IntentLayer, Verdict
+from hyperloom.contracts.intent import Intent, IntentLayer
+from hyperloom.contracts.judgement import Verdict
 from hyperloom.contracts.blackboard.records import (
     BlackboardSnapshot,
     MapDirection,

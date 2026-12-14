@@ -30,7 +30,8 @@ from pathlib import Path
 from typing import Protocol
 
 from hyperloom_common.io import append_shared_jsonl
-from hyperloom.contracts.blackboard.peers import Intent, Validity
+from hyperloom.contracts.intent import Intent
+from hyperloom.contracts.measurement import Validity
 from hyperloom.contracts.blackboard.records import Learning, LearningRecord, BlackboardSnapshot, TestRecord
 from hyperloom.blackboard.codec import key_sorted
 from hyperloom.blackboard.families import Family, family_of, note_family

@@ -40,7 +40,8 @@ from hyperloom.toolbox.tests.test_card_placement import (
     _PointPerBranch,
     _until,
 )
-from hyperloom.toolbox.toolbox import AcceptanceSetup, RealToolbox
+from hyperloom.toolbox.toolbox import RealToolbox
+from hyperloom.toolbox.acceptance import AcceptanceSetup
 from hyperloom.toolbox.branch_leases import BranchLeases
 from hyperloom.toolbox.tests.fake import FakeToolbox
 from hyperloom.toolbox.hosted_leases import HostedBranchLeases

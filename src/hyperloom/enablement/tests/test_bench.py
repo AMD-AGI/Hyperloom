@@ -36,11 +36,12 @@ from hyperloom.session.local_peers import (
     workload_environment,
 )
 from hyperloom.specialist import worktree as worktree_module
-from hyperloom.specialist.agent_session import DONE_FILE, AgentCommand, AgentLaunchSpec
+from hyperloom.specialist.agent_session import DONE_FILE, AgentCommand
+from hyperloom.agent_runtime.agent_backend import AgentLaunchSpec
 from hyperloom.specialist.worktree import Upstream
 from hyperloom.toolbox.tests.fake import FakeToolbox, FakeWiring
 from hyperloom.toolbox.tests.fake_model import FakeToolboxConfig
-from hyperloom.toolbox.toolbox import AcceptanceSetup
+from hyperloom.toolbox.acceptance import AcceptanceSetup
 from inference_suite import INFERENCEX_CLIENT_COMMIT
 
 INSTALLED = "def load():\n    return 1\n"

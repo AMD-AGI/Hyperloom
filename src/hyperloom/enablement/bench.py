@@ -68,9 +68,9 @@ from hyperloom.specialist.agent_session import (
     PROMPT_FILE,
     ROLE_FILE,
     AgentCommand,
-    AgentLaunchSpec,
     local_runner,
 )
+from hyperloom.agent_runtime.agent_backend import AgentLaunchSpec
 from hyperloom.specialist.model_sessions import SESSION_DIR, WORKTREE_DIR
 from hyperloom.specialist.tools import sync_to_commit
 from hyperloom.specialist.worktree import (

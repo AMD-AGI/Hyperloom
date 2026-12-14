@@ -27,7 +27,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 
 from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom.contracts.judgement import AccuracyVerdict
-from hyperloom.contracts.blackboard.peers import Purpose, TestKind
+from hyperloom.contracts.measurement import Purpose, TestKind
 from hyperloom.contracts.blackboard.records import (
     REPLAY_TARGET,
     Claim,

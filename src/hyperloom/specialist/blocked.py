@@ -21,7 +21,7 @@ from hyperloom.contracts.fork import ForkAdmission
 from hyperloom.contracts.intent import Intent
 from hyperloom.contracts.judgement import Judgement, Verdict
 from hyperloom.contracts.blackboard.interfaces import RecordSearch, SnapshotQuery
-from hyperloom.contracts.blackboard.peers import TestRequest
+from hyperloom.contracts.measurement import TestRequest
 from hyperloom.contracts.blackboard.records import ClaimKey, BlackboardSnapshot, TestRecord
 from hyperloom.contracts.blackboard.vocab import Conclusion
 from hyperloom.contracts.toolbox import SCOPE_SPECIALIST

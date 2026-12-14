@@ -23,7 +23,7 @@ from hyperloom.common.tests.test_run_as import _account_exists
 from hyperloom.common.isolation import agent_isolation
 from hyperloom_common.proctree import REAP_MARK_ENV
 from hyperloom.agent_runtime import agent_runner
-from hyperloom.agent_runtime.agent_runner import AgentConfigError
+from hyperloom.agent_runtime.agent_backend import AgentConfigError, McpEndpoint
 from hyperloom.agent_runtime.launch_env import (
     CLAUDE_LOGIN_REFUSAL,
     CLAUDE_LOGIN_UNCONFINED,
@@ -31,7 +31,6 @@ from hyperloom.agent_runtime.launch_env import (
     LaunchStatus,
     SandboxedProcess,
 )
-from hyperloom.agent_runtime.agent_runner import McpEndpoint
 from hyperloom.agent_runtime.tests._agent_fixtures import TOKEN_ENV, make_runner, make_spec, wait_finished
 
 _USER_ENV = "HYPERLOOM_SPECIALIST_USER"

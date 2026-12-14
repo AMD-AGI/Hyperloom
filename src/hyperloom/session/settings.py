@@ -19,7 +19,7 @@ from hyperloom.frameworks.framework_paths import framework_root_env_names
 from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom_common.fs_utils import lies_within
 from hyperloom.contracts.toolbox import WorkloadKind
-from hyperloom.rulegate.agentx import AgentXObjective
+from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.rulegate.power import PowerBudget
 from hyperloom.session.reference import ReferenceSource
 from inference_suite.contracts import AGENTX_DEFAULT_DURATION_SEC

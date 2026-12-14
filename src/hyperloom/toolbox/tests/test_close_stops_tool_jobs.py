@@ -19,8 +19,7 @@ import pytest
 from hyperloom.rounds.tests.cancellable_child import run_until_cancelled
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.toolbox.tests.helpers import build
-from hyperloom.toolbox.tools import JobStatus, ToolJobs, ToolOutput, ToolRequest
-from hyperloom.toolbox.tools.base import InvalidRequest
+from hyperloom.toolbox.tools.base import InvalidRequest, JobStatus, ToolJobs, ToolOutput, ToolRequest
 
 CHILD = "child.pid"
 GRANDCHILD = "grandchild.pid"

@@ -26,7 +26,8 @@ import re
 from collections.abc import Mapping
 from urllib.parse import urlsplit, urlunsplit
 
-from hyperloom.common.env_safety import redact_secret_env_values, redact_secret_values
+from hyperloom.common.env_safety import redact_secret_env_values
+from hyperloom_common.secret_values import redact_secret_values
 from hyperloom_common.credential_names import is_declared_credential
 
 CREDENTIAL_WORDS = frozenset({"key", "apikey", "token", "secret", "password", "passwd", "credential"})
@@ -69,7 +70,7 @@ def _redacted(value: object) -> object:
 
 def redacted_command(command: str) -> str:
     """``command`` with every credential replaced by :data:`REDACTED`: those
-    :func:`~hyperloom.common.env_safety.redact_secret_values` recognises, a URL's user and password, and the value of
+    :func:`~hyperloom_common.secret_values.redact_secret_values` recognises, a URL's user and password, and the value of
     every credential it assigns or passes as a flag."""
 
     def replaced(match: re.Match[str]) -> str:

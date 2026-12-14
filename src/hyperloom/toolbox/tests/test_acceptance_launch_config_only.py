@@ -27,9 +27,8 @@ from hyperloom.contracts.recipe import (
     RecipeDelta,
 )
 from hyperloom.contracts.toolbox import LAUNCH_CONFIG_ONLY_CODE, REJECTION_CODES, RequestRejected
-from hyperloom.toolbox.acceptance import Acceptance
+from hyperloom.toolbox.acceptance import Acceptance, AcceptanceSetup
 from hyperloom.toolbox.tests.helpers import IMAGE, FakePlanner, FakeRepo, build, req
-from hyperloom.toolbox.toolbox import AcceptanceSetup
 
 FRAMEWORK_REPO = "https://github.com/sgl-project/sglang"
 FRAMEWORK_REF = "9f5d8712" + "0" * 32

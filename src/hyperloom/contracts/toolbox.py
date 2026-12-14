@@ -10,8 +10,7 @@ refused here and never queues. The result does not come back through this interf
 blackboard, which pushes it to the submitting branch's inbox. The writer protocols it uses are the blackboard's
 :class:`~hyperloom.contracts.blackboard.interfaces.TestRecordSink` (``write_request`` when it accepts,
 ``write_result`` when the result is in, ``write_withdrawal`` when it takes a test back unmeasured) and
-:class:`~hyperloom.contracts.blackboard.interfaces.NodeHealth` (the quarantine list); both are re-exported
-so a toolbox is wired against one module.
+:class:`~hyperloom.contracts.blackboard.interfaces.NodeHealth` (the quarantine list).
 
 Like the blackboard's interfaces, every method is a coroutine.
 """
@@ -26,7 +25,6 @@ from typing import Literal, Protocol
 
 from hyperloom.contracts.measurement import PRIORITY_HIGHEST, PRIORITY_LOWEST, AttachmentRef, TestRequest
 from hyperloom.contracts.recipe import KernelArtifact, KernelKind
-from hyperloom.contracts.blackboard.interfaces import NodeHealth, TestRecordSink
 from hyperloom.contracts.blackboard.vocab import LeaseKind
 
 
@@ -400,13 +398,11 @@ __all__ = [
     "BuildStatus",
     "CancelOutcome",
     "MeasurementCapacity",
-    "NodeHealth",
     "QueueState",
     "RequestRejected",
     "SpecialistGrant",
     "SpecialistTokens",
     "TestProgress",
-    "TestRecordSink",
     "TestWithdrawn",
     "Toolbox",
     "ToolboxError",

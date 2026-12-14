@@ -22,16 +22,10 @@ import pytest
 
 from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
-from hyperloom.contracts.blackboard.peers import (
-    BranchLogEntry,
-    BranchLogType,
-    HypothesisStatus,
-    Intent,
-    IntentLayer,
-    TestResult,
-    Validity,
-    Verdict,
-)
+from hyperloom.contracts.branch_log import BranchLogEntry, BranchLogType, HypothesisStatus
+from hyperloom.contracts.intent import Intent, IntentLayer
+from hyperloom.contracts.measurement import TestResult, Validity
+from hyperloom.contracts.judgement import Verdict
 from hyperloom.contracts.blackboard.records import (
     JudgementWrite,
     BaselineRecord,

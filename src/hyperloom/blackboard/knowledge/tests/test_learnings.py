@@ -13,7 +13,7 @@ from hyperloom_kb import RemoteExperienceKB
 from hyperloom_kb.collect import collect, load_mapping
 
 from hyperloom.contracts.blackboard import NotRecorded
-from hyperloom.contracts.blackboard.peers import IntentLayer
+from hyperloom.contracts.intent import IntentLayer
 from hyperloom.contracts.blackboard.records import Learning, LearningRecord, BlackboardSnapshot
 from hyperloom.contracts.blackboard.vocab import Conclusion, LearningKind
 from hyperloom.blackboard.knowledge.experience import MAPPING_PATH as EXPERIENCE_MAPPING

@@ -24,14 +24,9 @@ from typing import Any
 
 import pytest
 
-from hyperloom_kb import (
-    ExperienceHTTPService,
-    HTTPServiceConfig,
-    RemoteClient,
-    RemoteClientError,
-    RemoteConfig,
-    file_ref,
-)
+from hyperloom_kb import RemoteClient, RemoteClientError, RemoteConfig
+from hyperloom_kb.experience_service import ExperienceHTTPService, HTTPServiceConfig
+from hyperloom_kb.files import file_ref
 from hyperloom_kb.database import SQLITE_FILE, Database
 from hyperloom_kb.http_service import create_http_server, serve_until_stopped
 from hyperloom_kb.observability import JsonLogFormatter, event

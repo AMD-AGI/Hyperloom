@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.contracts.blackboard.peers import IntentLayer
+from hyperloom.contracts.intent import IntentLayer
 from hyperloom.contracts.blackboard.records import LESSON_ID
 from hyperloom.contracts.blackboard.vocab import LearningKind
 from hyperloom.blackboard.rsi.archive import ARCHIVE_ENV, WRITE_ONLY_ENV, TreeArchive

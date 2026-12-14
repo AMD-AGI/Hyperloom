@@ -441,7 +441,7 @@ def inject_sglang_context_length(
     # trace corpus, so ISL/OSL are placeholders there and the ISL+OSL+headroom ceiling (8192 at the 1024/1024 defaults)
     # would pin sglang's window two orders of magnitude below what the corpus needs -- every oversized trace then 4xxs.
     # A prompt dataset is the same case.
-    from hyperloom.common.perf_metric import request_lengths_from_data
+    from hyperloom.common.benchmark_config import request_lengths_from_data
 
     max_model_len = optional_positive_int(window.max_model_len)
     if max_model_len is not None:

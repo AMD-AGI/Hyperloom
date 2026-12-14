@@ -24,13 +24,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from hyperloom.contracts.recipe import KernelArtifact, LaunchConfig
-from hyperloom.measure.compile import (
-    DEVICE_ORDINALS,
-    PER_DEVICE_TABLE_ENVS,
-    KernelLoadError,
-    kernel_load_env,
-    kernel_rows_only,
-)
+from hyperloom.measure.compile import PER_DEVICE_TABLE_ENVS, KernelLoadError, kernel_load_env, kernel_rows_only
+from hyperloom_common.tunableop import DEVICE_ORDINALS
 from hyperloom.measure.framework.rows import DEFAULT_TABLE_PLACEHOLDER, RowsOnlyRefused, lay_rows_over
 from hyperloom.measure.framework.table_modules import default_tables
 from hyperloom.measure.framework.tables import read_variables

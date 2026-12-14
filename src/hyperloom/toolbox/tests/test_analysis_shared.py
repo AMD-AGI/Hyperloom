@@ -25,9 +25,8 @@ from hyperloom.toolbox.local_hosted import LocalHostedToolbox
 from hyperloom.toolbox.tests.helpers import PARENT, FakeRepo, req
 from hyperloom.toolbox.tests.test_analysis_route import SHARES
 from hyperloom.toolbox.tests.test_local_analysis import LOCATION, _toolbox
-from hyperloom.toolbox.tools import JobStatus, ToolJobs, ToolRequest
 from hyperloom.toolbox.tools import op_shares as op_shares_module
-from hyperloom.toolbox.tools.base import ToolFailure, ToolOutput
+from hyperloom.toolbox.tools.base import JobStatus, ToolFailure, ToolJobs, ToolOutput, ToolRequest
 from hyperloom.toolbox.tools.op_shares import with_op_shares
 from hyperloom.toolbox.tools.shared_jobs import SHARED_JOBS_FILE
 

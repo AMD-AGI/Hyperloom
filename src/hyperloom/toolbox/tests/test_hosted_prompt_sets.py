@@ -46,7 +46,8 @@ from hyperloom.toolbox.check_triggers import MODEL_PATH_ENV
 from hyperloom.toolbox.submission_log import SubmissionLog
 from hyperloom.toolbox.tests.helpers import IMAGE, FakeRepo, req, settled_result
 from hyperloom.toolbox.tests.test_hosted_executor import POLICY, PointPlanner
-from hyperloom.toolbox.toolbox import AcceptanceSetup, RealToolbox, ToolboxStores, ToolboxTuning
+from hyperloom.toolbox.toolbox import RealToolbox, ToolboxStores, ToolboxTuning
+from hyperloom.toolbox.acceptance import AcceptanceSetup
 
 #: The model's own limit: its long-context set is built at ``LENGTH`` tokens, the test tokenizer's set.
 _MODEL_LIMIT = LENGTH + REPLY_HEADROOM

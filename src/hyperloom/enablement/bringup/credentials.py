@@ -18,7 +18,7 @@ from typing import Any, Iterable, Mapping
 from urllib.parse import urlsplit
 
 from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE, VCS_SCHEME_PREFIXES
-from hyperloom.common.env_safety import redact_secret_values
+from hyperloom_common.secret_values import redact_secret_values
 from hyperloom_common.credential_names import is_credential_env_name
 
 #: Installer families the setup allowlist admits, keyed by the token that

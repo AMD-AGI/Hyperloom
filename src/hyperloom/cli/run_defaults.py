@@ -24,7 +24,7 @@ import os
 from pathlib import Path
 
 from hyperloom.common.model_paths import resolve_serving_model_path
-from hyperloom.common.perf_metric import agentx_enabled
+from hyperloom.common.benchmark_config import agentx_enabled
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_EP, DEFAULT_ISL, DEFAULT_OSL, DEFAULT_TP
 from hyperloom.launch.resolve import BaseLaunchUnresolved, resolve_server_base
 from hyperloom.model_facts.model_config_utils import detect_checkpoint_precision

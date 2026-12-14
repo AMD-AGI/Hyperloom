@@ -34,7 +34,7 @@ from hyperloom.recipe_kb.document import (
     RECORD_KIND_HYPERLOOM_RECIPE,
 )
 from hyperloom_common.kb_store import IDENTITY_LABELS, KBStoreError, labels_of
-from hyperloom.contracts.blackboard.peers import IntentLayer
+from hyperloom.contracts.intent import IntentLayer
 from hyperloom.contracts.blackboard.records import BlackboardSnapshot
 from hyperloom.blackboard.knowledge.recipe_kb import overlay_ref
 from hyperloom.blackboard.knowledge.recipe_writeback import FinalRecipe, knowledge_document, recipe_identity

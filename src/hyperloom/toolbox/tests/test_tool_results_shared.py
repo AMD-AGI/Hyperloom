@@ -15,8 +15,7 @@ from pathlib import Path
 
 from hyperloom_common.shared_storage import SHARED_DIR_MODE, SHARED_FILE_MODE
 from hyperloom.contracts.blackboard.records import BuildNotice, ToolResultPointer
-from hyperloom.toolbox.tools import ToolJobs
-from hyperloom.toolbox.tools.base import RESULT_FILE, ToolOutput, ToolRequest
+from hyperloom.toolbox.tools.base import RESULT_FILE, ToolJobs, ToolOutput, ToolRequest
 from hyperloom.toolbox.tools.executor_tool import _copy_back
 from hyperloom.toolbox.tools.shared_jobs import SHARED_JOBS_FILE
 

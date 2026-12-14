@@ -11,7 +11,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from hyperloom_kb import Experience, RemoteExperienceKB
+from hyperloom_kb import RemoteExperienceKB
+from hyperloom_kb.schema import Experience
 from hyperloom_kb import tests as kb_tests
 from hyperloom_kb.collect import CollectReport, collect, load_mapping
 
@@ -24,16 +25,10 @@ from hyperloom.contracts.recipe import (
     PatchRef,
     RecipeDelta,
 )
-from hyperloom.contracts.measurement import AttachmentRef
+from hyperloom.contracts.measurement import AccuracyValue, AttachmentRef, TestKind, Validity
 from hyperloom.contracts.judgement import AccuracyVerdict
 from hyperloom.contracts.blackboard import NotRecorded
-from hyperloom.contracts.blackboard.peers import (
-    AccuracyValue,
-    BranchLogEntry,
-    BranchLogType,
-    TestKind,
-    Validity,
-)
+from hyperloom.contracts.branch_log import BranchLogEntry, BranchLogType
 from hyperloom.contracts.blackboard.records import (
     BranchLogRecord,
     Learning,
@@ -490,7 +485,7 @@ def test_a_commit_whose_explore_skipped_its_eval_exports_the_accuracy_its_confir
 
 
 def test_a_blocked_gain_sent_for_repair_exports_the_accuracy_it_failed() -> None:
-    from hyperloom.contracts.blackboard.peers import Verdict
+    from hyperloom.contracts.judgement import Verdict
     from hyperloom.blackboard.knowledge import experience
     from hyperloom.blackboard.tests.factories import intent, judgement, request
 

@@ -29,7 +29,7 @@ import yaml
 
 from inference_suite import INFERENCEX_CLIENT_COMMIT
 from inference_suite.staging import INFERENCEX_REQUIRED
-from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV, benchmark_config_path, is_agentx
+from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV, agentx_enabled, benchmark_config_path, is_agentx
 from hyperloom.common.isolation import agent_isolation, bwrap as bwrap_module
 from hyperloom.common import codex_session
 from hyperloom.common.isolation.agent_isolation import BWRAP, NONE
@@ -45,7 +45,6 @@ from hyperloom_common.env import forge_explicitly_enabled
 from hyperloom_common.llm import llm_config
 from hyperloom_common.llm.llm_config import DEFAULT_DEEPSEEK_HARNESS_MODEL
 from hyperloom.common.gpu_power_settings import GPU_POWER_SAMPLING_ENV, DeclaredPowerSettings
-from hyperloom.common.perf_metric import agentx_enabled
 from hyperloom_common import kfd
 from hyperloom_common.visible_devices import VISIBLE_DEVICE_VARS
 from hyperloom.measure import compile as compile_module
@@ -95,7 +94,7 @@ from hyperloom.repo.git_repo import GitExperimentRepo
 from hyperloom.rulegate.fix_case import FIX_CASE_ID, FixCase, read_case
 from hyperloom.rulegate.gate import RuleGate
 from hyperloom.rulegate.regression import RegressionSet
-from hyperloom.rulegate.agentx import AgentXObjective
+from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.rulegate.power import PowerBudget
 from hyperloom.rulegate.rules import AgentXRule, InferenceXRule, ScriptableRule
 from hyperloom.rulegate.inferencex import BASELINE_TESTS

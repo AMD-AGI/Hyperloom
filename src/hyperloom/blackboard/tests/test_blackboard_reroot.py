@@ -10,7 +10,7 @@ from dataclasses import replace
 
 import pytest
 
-from hyperloom.contracts.measurement import RoundValue
+from hyperloom.contracts.measurement import Purpose, RoundValue, TestRequest, TestResult
 from hyperloom.contracts.blackboard import (
     INTEGRATION_BRANCH,
     ConflictingWrite,
@@ -18,7 +18,7 @@ from hyperloom.contracts.blackboard import (
     Role,
     WriterNotAllowed,
 )
-from hyperloom.contracts.blackboard.peers import Purpose, TestRequest, TestResult, Verdict
+from hyperloom.contracts.judgement import Verdict
 from hyperloom.contracts.blackboard.records import (
     JudgementWrite,
     BaselineRecord,

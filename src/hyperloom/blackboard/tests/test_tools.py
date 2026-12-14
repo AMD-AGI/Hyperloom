@@ -16,7 +16,8 @@ import pytest
 from hyperloom.contracts.recipe import ConfigDelta, KernelArtifact, KernelKind, RecipeDelta
 from hyperloom.contracts.blackboard import Role, Writer
 from hyperloom.contracts.intent import Intent, IntentLayer, intent_fingerprint
-from hyperloom.contracts.blackboard.peers import Validity, Verdict
+from hyperloom.contracts.measurement import Validity
+from hyperloom.contracts.judgement import Verdict
 from hyperloom.contracts.blackboard.records import (
     REPLAY_TARGET,
     Claim,

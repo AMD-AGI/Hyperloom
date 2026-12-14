@@ -18,7 +18,8 @@ from typing import NamedTuple
 from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom.frameworks.framework_registry import is_scriptable, is_supported, model_name_env
 from hyperloom.frameworks.framework_registry import names as framework_names
-from hyperloom.common.perf_metric import DATASET_PATH_ENV, add_latency_budget_argument
+from hyperloom.common.perf_metric import add_latency_budget_argument
+from hyperloom.common.benchmark_config import DATASET_PATH_ENV
 from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_EP, DEFAULT_ISL, DEFAULT_OSL
 from hyperloom.common.concurrencies import parse_concurrencies
@@ -28,7 +29,7 @@ from hyperloom.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
 from hyperloom.contracts.toolbox import WorkloadKind
 from hyperloom.enablement.settings import EnablementSettings
 from hyperloom.cli.operator_options import OPERATOR_OPTIONS, operator_script
-from hyperloom.rulegate.agentx import AgentXObjective
+from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.rulegate.power import PowerBudget
 from hyperloom.cli.run_defaults import (
     SCRIPTABLE_CONC,

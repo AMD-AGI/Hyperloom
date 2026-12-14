@@ -86,6 +86,7 @@ from hyperloom.scheduling.integrator import (
     not_stackable_reason,
 )
 from hyperloom.contracts.llm import STOPPED_AT_MAX_TOKENS, CompletionFailed, CompletionReply
+from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.rulegate import agentx
 from hyperloom.rulegate.inferencex import BASELINE_TESTS
 from hyperloom.rulegate.power import (
@@ -699,7 +700,7 @@ def test_an_agentx_foundation_fix_whose_p50_falls_with_its_guards_intact_may_be_
         {**AGENTX_PARENT, GRADED_INTVTY_P50: 50.0},
         agentx.Against(AGENTX_PARENT),
         "r1",
-        agentx.AgentXObjective.P50_INTERACTIVITY,
+        AgentXObjective.P50_INTERACTIVITY,
     )
 
     assert judged.verdict is Verdict.REGRESSED and judged.accuracy is AccuracyVerdict.PASSED
@@ -711,7 +712,7 @@ def test_an_agentx_foundation_fix_that_breaks_a_guard_is_not_stackable() -> None
         {**AGENTX_PARENT, TOTAL_TOKEN_THROUGHPUT: 2500.0},
         agentx.Against(AGENTX_PARENT),
         "r1",
-        agentx.AgentXObjective.P50_INTERACTIVITY,
+        AgentXObjective.P50_INTERACTIVITY,
     )
 
     assert judged.verdict is Verdict.REGRESSED and judged.accuracy is AccuracyVerdict.PASSED
@@ -725,7 +726,7 @@ def test_an_agentx_foundation_fix_that_breaks_the_power_budget_is_not_stackable(
         {**AGENTX_PARENT, GRADED_INTVTY_P50: 50.0, **drawn},
         agentx.Against(AGENTX_PARENT, budget=PowerBudget(per_gpu_w=800.0)),
         "r1",
-        agentx.AgentXObjective.P50_INTERACTIVITY,
+        AgentXObjective.P50_INTERACTIVITY,
     )
 
     assert judged.verdict is Verdict.REGRESSED and judged.accuracy is AccuracyVerdict.PASSED

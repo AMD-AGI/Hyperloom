@@ -22,7 +22,7 @@ from hyperloom.measure.tests.test_hosted_real_runner import _point
 from hyperloom.contracts.blackboard import Role, Writer
 from hyperloom.contracts.toolbox import REJECTION_CODES, RequestRejected, WorkloadKind
 from hyperloom.blackboard import LocalBlackboard
-from hyperloom.toolbox.acceptance import check_kind
+from hyperloom.toolbox.acceptance import AcceptanceSetup, check_kind
 from hyperloom.toolbox.tests.fake import FakeToolbox
 from hyperloom.toolbox.local_hosted import (
     LocalHostedToolbox,
@@ -38,7 +38,6 @@ from hyperloom.toolbox.mcp_tools import (
 from hyperloom.toolbox.tests.helpers import IMAGE, PARENT, FakeRepo, req
 from hyperloom.toolbox.tests.test_analysis_route import SHARES, Stack, _Analysis
 from hyperloom.toolbox.tests.test_hosted_executor import PointPlanner
-from hyperloom.toolbox.toolbox import AcceptanceSetup
 from hyperloom.toolbox.tools import op_shares as op_shares_module
 
 LOCATION = "tests/p1/attempt-1/trace"

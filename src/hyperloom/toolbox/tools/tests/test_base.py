@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.toolbox.tools import (
+from hyperloom.toolbox.tools.base import (
     InvalidRequest,
     JobStatus,
     ToolFailure,

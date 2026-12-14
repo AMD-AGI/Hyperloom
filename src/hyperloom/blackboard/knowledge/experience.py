@@ -42,7 +42,9 @@ from hyperloom_common.timeutil import epoch_iso
 from hyperloom_kb.collect import CollectionTarget, CollectReport, collect
 from hyperloom.contracts.judgement import AccuracyVerdict
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, NotRecorded
-from hyperloom.contracts.blackboard.peers import BranchLogType, HypothesisStatus, Intent, TestKind, Validity
+from hyperloom.contracts.branch_log import BranchLogType, HypothesisStatus
+from hyperloom.contracts.intent import Intent
+from hyperloom.contracts.measurement import TestKind, Validity
 from hyperloom.contracts.blackboard.records import (
     BranchLogRecord,
     LearningRecord,

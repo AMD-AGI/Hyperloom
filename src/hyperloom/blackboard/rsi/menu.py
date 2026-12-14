@@ -57,7 +57,8 @@ from hyperloom_common.io import append_shared_jsonl
 from hyperloom_common.jsonio import read_jsonl
 from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
-from hyperloom.contracts.blackboard.peers import Intent, IntentLayer, Purpose, TestKind
+from hyperloom.contracts.intent import Intent, IntentLayer
+from hyperloom.contracts.measurement import Purpose, TestKind
 from hyperloom.contracts.blackboard.records import (
     BlackboardSnapshot,
     MapDirection,

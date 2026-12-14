@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role
-from hyperloom.contracts.blackboard.peers import Purpose, Validity
+from hyperloom.contracts.measurement import Purpose, Validity
 from hyperloom.contracts.blackboard.records import (
     LineageEvent,
     MergeAttempt,

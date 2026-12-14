@@ -13,6 +13,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Protocol
 
+from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.common.perf_metric import GRADED_ERROR_RATE, latency_veto_reason
 from hyperloom.contracts.long_context import LONG_CONTEXT_COMPLETE, refuses
 from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest, TestResult
@@ -162,7 +163,7 @@ class AgentXRule(Rule):
     takes 75 to 90 minutes, too long to spend on a confirm the judgement may not need.
     """
 
-    objective: agentx.AgentXObjective
+    objective: AgentXObjective
     power_budget: PowerBudget = PowerBudget()
     accuracy_round = False
     speed_gates = agentx.SPEED_GATES

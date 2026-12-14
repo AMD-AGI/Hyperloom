@@ -21,7 +21,6 @@ from hyperloom.specialist.agent_onboarding import (
     ATTEMPTS,
     GATEWAY_PAUSE_SECONDS,
     RETRY_SECONDS,
-    AgentSpec,
     AttemptFailed,
     CommandResult,
     ModelRefused,
@@ -33,6 +32,7 @@ from hyperloom.specialist.agent_onboarding import (
     onboarding_prompt,
     split_source,
 )
+from hyperloom.specialist.agent_spec import AgentSpec
 from hyperloom.specialist.agent_session import AgentCommand
 from hyperloom.specialist.component_agent import AgentCheckout
 from hyperloom.specialist.geak_interface import MAX_BUDGET_SECONDS, RESULT_CONFIG, with_geak_interface

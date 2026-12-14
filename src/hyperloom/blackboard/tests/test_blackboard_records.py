@@ -24,18 +24,10 @@ from hyperloom.contracts.blackboard import (
     WriterNotAllowed,
     interfaces,
 )
-from hyperloom.contracts.blackboard.peers import (
-    BranchLogEntry,
-    BranchLogType,
-    HypothesisStatus,
-    IntentLayer,
-    Purpose,
-    TestKind,
-    TestRequest,
-    TestResult,
-    Validity,
-    Verdict,
-)
+from hyperloom.contracts.branch_log import BranchLogEntry, BranchLogType, HypothesisStatus
+from hyperloom.contracts.intent import IntentLayer
+from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest, TestResult, Validity
+from hyperloom.contracts.judgement import Verdict
 from hyperloom.contracts.llm_prices import TokenCounts
 from hyperloom.contracts.repo import ResolvedPatch
 from hyperloom.contracts.blackboard.records import (

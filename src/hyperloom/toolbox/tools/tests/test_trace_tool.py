@@ -18,8 +18,8 @@ import pytest
 
 from hyperloom.trace_analysis.tracelens import report as tl
 from hyperloom.trace_analysis.hl_trace.tests import final_probe as probe
-from hyperloom.toolbox.tools import ToolRequest, trace_tool
-from hyperloom.toolbox.tools.trace import trace_handler
+from hyperloom.toolbox.tools.base import ToolRequest
+from hyperloom.toolbox.tools.trace import trace_handler, trace_tool
 
 HINTS = {"split_conc": "64", "split_isl": "1024", "split_osl": "1024"}
 

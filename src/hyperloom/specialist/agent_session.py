@@ -70,15 +70,12 @@ from hyperloom.agent_runtime.agent_runner import (
     STATE_LOST,
     AgentEnded,
     AgentHandle,
-    AgentLaunchSpec,
     AgentStatus,
-    Beat,
-    HeartbeatSink,
     InteractiveAgentRunner,
     Liveness,
     LocalAgentRunner,
-    McpEndpoint,
 )
+from hyperloom.agent_runtime.agent_backend import AgentLaunchSpec, Beat, HeartbeatSink, McpEndpoint
 from hyperloom.agent_runtime.reap_watch import PROCESS_LOG_NAME
 from hyperloom.contracts.branch_log import BranchLogEntry, BranchLogType
 from hyperloom.contracts.llm_prices import TokenCounts
@@ -1012,7 +1009,6 @@ __all__ = [
     "MIN_SESSION_S",
     "SPECIALIST_LOST_AFTER_S",
     "AgentCommand",
-    "AgentLaunchSpec",
     "AgentSession",
     "AgentSetup",
     "BranchPlace",

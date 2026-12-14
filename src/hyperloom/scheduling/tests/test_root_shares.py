@@ -5,7 +5,7 @@
 from hyperloom.contracts.blackboard.records import OpShares
 from hyperloom.session.clock import Clock
 from hyperloom.scheduling.root_shares import WAIT_SECONDS, ShareSources, root_shares
-from hyperloom.specialist.agent_onboarding import ROOT_PROFILE_SOURCE
+from hyperloom.specialist.agent_spec import ROOT_PROFILE_SOURCE
 from hyperloom.toolbox.tools.base import JobStatus
 
 ROOT, JOB = "c0ffee", "prelude:p1"

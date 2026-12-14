@@ -10,14 +10,9 @@ import pytest
 
 from hyperloom.contracts.toolbox import RequestRejected, UnknownTestRequest
 from hyperloom.toolbox.tests.helpers import build, settle
-from hyperloom.toolbox.tools import (
-    JobStatus,
-    ToolJobs,
-    ToolOutput,
-    ToolRequest,
-    UpstreamPrSearch,
-    trace_tool,
-)
+from hyperloom.toolbox.tools.base import JobStatus, ToolJobs, ToolOutput, ToolRequest
+from hyperloom.toolbox.tools.upstream_pr import UpstreamPrSearch
+from hyperloom.toolbox.tools.trace import trace_tool
 
 
 class Slow:

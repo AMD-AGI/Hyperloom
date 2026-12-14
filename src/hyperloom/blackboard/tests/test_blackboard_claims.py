@@ -24,7 +24,8 @@ from hyperloom.contracts.blackboard import (
     UnknownRequest,
     WriterNotAllowed,
 )
-from hyperloom.contracts.blackboard.peers import Intent, IntentLayer, Purpose, TestKind, Validity
+from hyperloom.contracts.intent import Intent, IntentLayer
+from hyperloom.contracts.measurement import Purpose, TestKind, Validity
 from hyperloom.contracts.blackboard.records import (
     JudgementWrite,
     REPLAY_TARGET,

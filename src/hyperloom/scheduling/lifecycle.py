@@ -163,7 +163,8 @@ from hyperloom.scheduling.session_types import (
 )
 from hyperloom.scheduling.similarity import BranchSimilarity
 from hyperloom.scheduling.widening import Widening
-from hyperloom.specialist.agent_onboarding import ROOT_PROFILE_SOURCE, AttemptFailed
+from hyperloom.specialist.agent_onboarding import AttemptFailed
+from hyperloom.specialist.agent_spec import ROOT_PROFILE_SOURCE
 from hyperloom.specialist.component_agent import REVIEW_HOST, REVIEW_OFF, SplitFailed
 from hyperloom.specialist.prompts import prompt_versions
 

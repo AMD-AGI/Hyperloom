@@ -26,7 +26,7 @@ from hyperloom.contracts.judgement import ACCURACY_SCORE, AccuracyVerdict, Judge
 from hyperloom.contracts.blackboard.records import BaselineRecord, TestRecord
 from hyperloom.blackboard.tests.factories import intent, request, result
 from hyperloom.rulegate.decision import Action, decide
-from hyperloom.rulegate.agentx import P50_BELOW_THRESHOLD, AgentXObjective
+from hyperloom.common.agentx_objective import P50_BELOW_THRESHOLD, AgentXObjective
 from hyperloom.rulegate.fix_case import FIX_CASE_ID
 from hyperloom.rulegate.inferencex import DROPPED_REQUESTS, GAIN_BELOW_THRESHOLD, LONG_CONTEXT_DROPPED
 from hyperloom.rulegate.power import (

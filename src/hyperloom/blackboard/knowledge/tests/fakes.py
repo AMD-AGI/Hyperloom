@@ -11,7 +11,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from hyperloom_kb import RemoteClientError, RemoteReadResult, RenderedRef
+from hyperloom_kb import RemoteClientError, RemoteReadResult
+from hyperloom_kb.schema import RenderedRef
 
 SEARCH_PAGE = 2
 

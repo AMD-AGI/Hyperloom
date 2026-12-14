@@ -561,6 +561,41 @@ passes or reads a removed parameter or attribute fails with `TypeError` or
   `hyperloom.rounds.spec_decode_golden.synthetic_draft_refusal` (the toolbox
   applies `context_copy_refusal` and `golden_acceptance_refusal`).
 
+### Required: each Python name is imported from the module that defines it
+
+No command, flag, setting or session file changes. Modules that only passed
+another module's names on are gone or no longer list them, so out-of-tree
+Python that imported a name through one fails with `ImportError`; import it
+from the module that defines it.
+
+- `hyperloom.contracts.blackboard.peers` is deleted: its names are in
+  `hyperloom.contracts.measurement`, `.intent`, `.judgement` and `.branch_log`.
+  `hyperloom.contracts.build` is deleted: `CodeVersion` and `code_version` are
+  in `hyperloom.session.manifest`.
+- `hyperloom_kb` keeps at the top level only `PACKAGED_DECLARATION`,
+  `load_declaration`, `LocalService`, `LocalServiceError`,
+  `ensure_local_service`, `ReadStatus`, `NoOpExperienceKB`, `RemoteClient`,
+  `RemoteClientError`, `RemoteConfig`, `RemoteExperienceKB`,
+  `RemoteReadResult` and `is_loopback`; every other name is imported from its
+  submodule (`hyperloom_kb.schema`, `.storage`, `.retrieval`, `.remote`, ...).
+- `hyperloom.toolbox.tools` exports nothing: import from `tools.base`,
+  `tools.trace`, `tools.knob_tune` and `tools.upstream_pr`.
+- `agentx_enabled`, `prompt_dataset`, `request_lengths_from_data`,
+  `is_agentx_mode` and `DATASET_PATH_ENV` are in
+  `hyperloom.common.benchmark_config`, not `common.perf_metric`.
+- Also no longer passed on: `agent_runtime.agent_runner`'s
+  `agent_backend` names (`McpEndpoint`, `AgentLaunchSpec`, ...);
+  `common.env_safety.redact_secret_values`
+  (`hyperloom_common.secret_values`); `measure.compile.EnvEntry`/`EnvRoot`
+  (`measure.jit.native.needs`); `measure.runner.cache_build`'s
+  `CacheBuildError`, `build_lock` and `exclusive`
+  (`measure.runner.cache_build_lock`); `contracts.toolbox`'s `NodeHealth` and
+  `TestRecordSink` (`contracts.blackboard.interfaces`); `rulegate.agentx`'s
+  `hyperloom.common.agentx_objective` names; `specialist.agent_onboarding`'s
+  `AgentSpec` (`specialist.agent_spec`); `specialist.agent_session`'s
+  `AgentLaunchSpec`; `toolbox.toolbox.AcceptanceSetup`
+  (`toolbox.acceptance`).
+
 ### Required: `hyperloom conc-sweep` sweeps a multi-branch session
 
 `hyperloom conc-sweep SESSION_DIR` is now `hyperloom-multibranch conc-sweep

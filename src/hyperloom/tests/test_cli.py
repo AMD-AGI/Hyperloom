@@ -86,7 +86,7 @@ from hyperloom.measure.pins import ActiveImage, PinnedImage
 from hyperloom.measure.points import PointError
 from hyperloom.measure.long_context.staging import cache_root
 from hyperloom.measure.runner import hardware as runner_hardware
-from hyperloom.measure.runner.cache_build import CacheBuildError
+from hyperloom.measure.runner.cache_build_lock import CacheBuildError
 from hyperloom.measure.runner.hardware import check_settings
 from hyperloom.measure.runner.tests.test_hardware import answering, node_amd_smi
 from hyperloom.measure.stack_identity import StackIdentity
@@ -132,7 +132,7 @@ from hyperloom.scheduling.resumption import (
 )
 from hyperloom.session.image import record_stack
 from hyperloom.scheduling.session_types import SessionOutcome
-from hyperloom.rulegate.agentx import AgentXObjective
+from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.rulegate.power import PowerBudget
 from hyperloom.rulegate.critic import CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS
 from hyperloom.session.manifest import SessionManifest, code_version, read_manifest

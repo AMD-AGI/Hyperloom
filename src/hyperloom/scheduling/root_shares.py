@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 from hyperloom.contracts.blackboard.records import OpShares
 from hyperloom.session.clock import Clock
-from hyperloom.specialist.agent_onboarding import ROOT_PROFILE_SOURCE
+from hyperloom.specialist.agent_spec import ROOT_PROFILE_SOURCE
 
 if TYPE_CHECKING:
     from hyperloom.contracts.blackboard.interfaces import RecordSearch

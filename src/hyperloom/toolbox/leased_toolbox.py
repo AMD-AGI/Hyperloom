@@ -28,8 +28,9 @@ from hyperloom.toolbox.pending_builds import BuildDriver
 from hyperloom.toolbox.queue import QueuePolicy
 from hyperloom.toolbox.long_context import LongContextSetup, ServedLongContext
 from hyperloom.toolbox.submission_log import SubmissionLog
-from hyperloom.toolbox.tools import AsyncTool, ToolJobs
-from hyperloom.toolbox.toolbox import AcceptanceSetup, RealToolbox, ToolboxStores
+from hyperloom.toolbox.tools.base import AsyncTool, ToolJobs
+from hyperloom.toolbox.toolbox import RealToolbox, ToolboxStores
+from hyperloom.toolbox.acceptance import AcceptanceSetup
 
 __all__ = [
     "LeaseBook",

@@ -16,10 +16,10 @@ import pytest
 
 from hyperloom.measure.second_tracer import CHECK_FILE, MODULE_SHARES_FILE, OUTPUT_DIR
 from hyperloom.trace_analysis.hl_trace.tests import final_probe as probe
-from hyperloom.toolbox.tools import ToolRequest, trace_tool
+from hyperloom.toolbox.tools.base import ToolRequest
 from hyperloom.toolbox.tools import trace as report
 from hyperloom.toolbox.tools.op_shares import MODULE_SHARES_KEY
-from hyperloom.toolbox.tools.trace import trace_handler
+from hyperloom.toolbox.tools.trace import trace_handler, trace_tool
 
 HINTS = {"split_conc": "64", "split_isl": "1024", "split_osl": "1024"}
 COLUMNS = ("kind", "module", "gpu_ms", "share_percent", "steps")

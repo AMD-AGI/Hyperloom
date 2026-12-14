@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom_common.jsonio import read_jsonl
-from hyperloom.contracts.blackboard.peers import TestKind
+from hyperloom.contracts.measurement import TestKind
 from hyperloom.contracts.blackboard.records import Learning, BlackboardSnapshot, Writer, is_lesson_id
 from hyperloom.contracts.blackboard.vocab import COMMITTING, LearningKind, Role
 from hyperloom.blackboard.families import Family, Mechanism, family_of

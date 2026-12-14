@@ -36,7 +36,9 @@ from hyperloom.contracts.blackboard.interfaces import (
     ClaimService,
     ConflictingWrite,
     LeaseSink,
+    NodeHealth,
     RecordSearch,
+    TestRecordSink,
     UnknownRequest,
 )
 from hyperloom.contracts.blackboard.records import BuildNotice, ClaimKey, Withdrawal
@@ -45,11 +47,9 @@ from hyperloom.contracts.toolbox import (
     CancelOutcome,
     LeaseCharge,
     MeasurementCapacity,
-    NodeHealth,
     QueueState,
     RequestRejected,
     TestProgress,
-    TestRecordSink,
     TestWithdrawn,
     ToolboxError,
     UnknownTestRequest,
@@ -87,7 +87,7 @@ from hyperloom.toolbox.long_context import with_root_reading
 from hyperloom.toolbox.queue import QueuedTest, QueuePolicy, State, WorkQueue
 from hyperloom.toolbox.resume_guard import MeasuredOn
 from hyperloom.toolbox.submission_log import LogEntry, SubmissionLog
-from hyperloom.toolbox.tools import JobStatus, ToolJobs, ToolRequest
+from hyperloom.toolbox.tools.base import JobStatus, ToolJobs, ToolRequest
 from hyperloom.toolbox.tools.op_shares import PROFILE_REQUEST_PARAM
 
 logger = logging.getLogger(__name__)
@@ -875,4 +875,4 @@ class RealToolbox:
                 logger.warning("a tick failed; the next one runs in %.0f s", self._tick_seconds, exc_info=True)
 
 
-__all__ = ["AcceptanceSetup", "RealToolbox", "ToolboxStores", "ToolboxTuning"]
+__all__ = ["RealToolbox", "ToolboxStores", "ToolboxTuning"]

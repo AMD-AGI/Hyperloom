@@ -77,7 +77,7 @@ from hyperloom.toolbox.build_preflight import (
     signing_key_problem,
 )
 from hyperloom.toolbox.store_builds import StoreBuildDriver
-from hyperloom.toolbox.toolbox import AcceptanceSetup
+from hyperloom.toolbox.acceptance import AcceptanceSetup
 
 __all__ = [
     "BUILD_CMAKE_ARGS_ENV",

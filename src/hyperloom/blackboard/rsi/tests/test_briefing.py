@@ -28,7 +28,9 @@ from hyperloom.contracts.recipe import (
 )
 from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role, UnknownRequest, Writer
 from hyperloom.contracts.blackboard.exhausted import EXHAUSTED_PREFIX
-from hyperloom.contracts.blackboard.peers import BranchLogEntry, BranchLogType, IntentLayer, Verdict
+from hyperloom.contracts.branch_log import BranchLogEntry, BranchLogType
+from hyperloom.contracts.intent import IntentLayer
+from hyperloom.contracts.judgement import Verdict
 from hyperloom.contracts.blackboard.records import (
     BaselineRecord,
     Learning,

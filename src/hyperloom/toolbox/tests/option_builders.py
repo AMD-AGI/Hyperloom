@@ -25,7 +25,7 @@ from hyperloom.toolbox.queue import QueuePolicy
 from hyperloom.toolbox.tests.helpers import IMAGE, FakeRepo, lineage_blackboard
 from hyperloom.toolbox.tests.test_hosted_executor import PointPlanner
 from hyperloom.toolbox.tests.test_hosted_toolbox import _inputs
-from hyperloom.toolbox.toolbox import AcceptanceSetup
+from hyperloom.toolbox.acceptance import AcceptanceSetup
 
 _RUNNER = "runner-1"
 

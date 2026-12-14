@@ -16,18 +16,10 @@ from hyperloom.contracts.recipe import KernelArtifact, RecipeDelta
 from hyperloom.contracts.llm_prices import TokenCounts
 from hyperloom.contracts.repo import ResolvedPatch
 from hyperloom.contracts.blackboard.exhausted import Exhausted
-from hyperloom.contracts.blackboard.peers import (
-    BranchLogEntry,
-    Intent,
-    IntentLayer,
-    Judgement,
-    SandboxFacts,
-    TestKind,
-    TestRequest,
-    TestResult,
-    Validity,
-    Verdict,
-)
+from hyperloom.contracts.branch_log import BranchLogEntry
+from hyperloom.contracts.intent import Intent, IntentLayer
+from hyperloom.contracts.judgement import Judgement, Verdict
+from hyperloom.contracts.measurement import SandboxFacts, TestKind, TestRequest, TestResult, Validity
 from hyperloom.contracts.blackboard.vocab import (
     BranchDriver,
     BuildOutcome,

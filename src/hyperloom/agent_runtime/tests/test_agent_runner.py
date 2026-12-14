@@ -26,13 +26,8 @@ from hyperloom.agent_runtime import resources
 from hyperloom.agent_runtime import reap as reap_module
 from hyperloom.agent_runtime.reap import ReapPolicy, reap
 from hyperloom.agent_runtime.reap_watch import ReapWatch
-from hyperloom.agent_runtime.agent_runner import (
-    LOST_AFTER_SEC,
-    AgentConfigError,
-    AgentEnded,
-    Liveness,
-    McpEndpoint,
-)
+from hyperloom.agent_runtime.agent_runner import LOST_AFTER_SEC, AgentEnded, Liveness
+from hyperloom.agent_runtime.agent_backend import AgentConfigError, McpEndpoint
 from hyperloom.agent_runtime.tests._agent_fixtures import (
     child_argv,
     make_runner,

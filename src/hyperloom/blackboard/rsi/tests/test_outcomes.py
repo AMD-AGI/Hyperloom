@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.contracts.blackboard.peers import IntentLayer
+from hyperloom.contracts.intent import IntentLayer
 from hyperloom.contracts.blackboard.records import BlackboardSnapshot
 from hyperloom.blackboard.families import Family, Mechanism
 from hyperloom.blackboard.rsi.archive import TreeArchive, TreeDirection

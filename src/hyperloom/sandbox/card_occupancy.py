@@ -88,7 +88,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from hyperloom.common import kfd_topology
-from hyperloom.common.env_safety import redact_secret_values
+from hyperloom_common.secret_values import redact_secret_values
 from hyperloom.common.kfd_topology import GpuNode, KfdUnreadable, list_names, read_number, render_minor, select_gpus
 from hyperloom.common.outside_facts import (
     INITIAL_PID_NAMESPACE,

@@ -71,7 +71,7 @@ def default_benchmark_timeout_sec(env: Mapping[str, str] | None = None) -> float
         is_mlperf_backend,
         mlperf_benchmark_timeout_sec,
     )
-    from hyperloom.common.perf_metric import agentx_enabled
+    from hyperloom.common.benchmark_config import agentx_enabled
 
     source = os.environ if env is None else env
     stock = 7800.0

@@ -49,7 +49,7 @@ from hyperloom.contracts.fork import RepairRequest
 from hyperloom.contracts.blackboard.records import BranchLogRecord, InboxItem
 from hyperloom.contracts.sources import NativeTree
 from hyperloom.contracts.toolbox import LAUNCH_CONFIG_ONLY_CODE, WorkloadKind
-from hyperloom.rulegate.agentx import DECODE_SPEED_BELOW_ROOT, DECODE_SPEED_FLOOR_PCT, AgentXObjective
+from hyperloom.common.agentx_objective import DECODE_SPEED_BELOW_ROOT, DECODE_SPEED_FLOOR_PCT, AgentXObjective
 from hyperloom.rulegate.fix_case import CASE_SCRIPT
 from hyperloom.rulegate.power import (
     GPU_POWER_BUDGET_EXCEEDED,

@@ -35,7 +35,7 @@ from hyperloom.toolbox.tests.card_list import CardList
 from hyperloom.toolbox.tests.helpers import IMAGE, FakeRepo, build, req
 from hyperloom.toolbox.tests.test_hosted_executor import PointPlanner
 from hyperloom.measure.tests.test_hosted_real_runner import _point
-from hyperloom.toolbox.toolbox import AcceptanceSetup
+from hyperloom.toolbox.acceptance import AcceptanceSetup
 
 NODE = "node-under-test"
 

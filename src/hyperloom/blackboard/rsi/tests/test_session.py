@@ -17,7 +17,7 @@ from hyperloom_kb.collect.engine import CollectReport, FailedUnit
 
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.measure.pins import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
-from hyperloom.contracts.blackboard.peers import IntentLayer
+from hyperloom.contracts.intent import IntentLayer
 from hyperloom.contracts.blackboard.records import Learning, LearningRecord, BlackboardSnapshot
 from hyperloom.contracts.blackboard.vocab import LearningKind
 from hyperloom.blackboard.codec import encode

@@ -35,7 +35,7 @@ from hyperloom.toolbox.tests.helpers import IMAGE, FakeRepo, freeze_base_at, req
 from hyperloom.toolbox.tests.test_analysis_route import _Analysis
 from hyperloom.toolbox.tests.test_hosted_executor import PointPlanner
 from hyperloom.toolbox.tests.test_local_hosted import _require_tool_checkout
-from hyperloom.toolbox.toolbox import AcceptanceSetup
+from hyperloom.toolbox.acceptance import AcceptanceSetup
 from hyperloom.toolbox.tools import op_shares as op_shares_module
 
 PROFILE_POINT = """\
