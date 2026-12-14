@@ -8,6 +8,9 @@ plan, then passes over the block's jobs until every one has ended, then the bloc
 once at each job that runs, and starts each job that can start: one whose earlier jobs have ended, on a node no
 job holds. Between two passes it sleeps. So one process watches every job, however long the jobs run.
 
+``run`` is that driver for a caller with nothing else to do, and ``arun`` is the same driver as a coroutine, for a
+caller that has an event loop: between two passes it awaits, and the loop's other tasks run.
+
 The Snakemake rules in ``snakemake/`` are a second driver for the same steps and the same files, so a run started
 by one can be carried on by the other.
 
@@ -17,6 +20,7 @@ a booked block is not run again, a planned block keeps its plan, and a started j
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import fcntl
 import functools
@@ -224,11 +228,28 @@ def run(flow: Flow, poll: float = steps.POLL_S, spawn_fn=None, max_loops: int | 
     return code
 
 
+async def arun(flow: Flow, poll: float = steps.POLL_S, spawn_fn=None, max_loops: int | None = None, stop=None) -> int:
+    """``run`` as a coroutine, for a caller with an event loop of its own: the same drive and the same exit codes,
+    and between two passes it awaits, so the loop's other tasks run while the jobs do.
+
+    A pass is made on the loop and awaits nothing: it reads a few small files and launches what can start, so no
+    other task of the loop finds a block half looked at, and ``spawn_fn`` may start a job as a task of the loop.
+    Keep ``poll`` short when jobs are such tasks: the driver learns that one ended at its next pass.
+
+    Cancelling it ends the driver as a kill ends ``run``: the workdir is free again, the jobs it launched go on,
+    and a driver started again finds every record. ``stop()`` is asked on the loop, before each block."""
+    with driving(flow, spawn_fn, max_loops, stop) as more:
+        while (code := more()) is None:
+            await asyncio.sleep(poll)
+    return code
+
+
 __all__ = [
     "EXIT_HELD",
     "EXIT_PASSES",
     "EXIT_STOPPED",
     "HandedOver",
+    "arun",
     "changed",
     "driving",
     "one_pass",

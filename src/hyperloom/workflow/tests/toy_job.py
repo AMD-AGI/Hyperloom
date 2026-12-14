@@ -12,7 +12,8 @@ kinds:
 - ``hand`` ends with 75 its first runs (the config's ``times``), as a job that hands itself over at its hand-off
   time, and with 0 after them;
 - ``wait`` leaves ``ready`` in its folder and waits for the file the config names (``until``). A SIGTERM ends it
-  in its own way: a moment later, with 7.
+  in its own way: a moment later, with 7. With no file after the config's ``most`` seconds (120 without one) it
+  gives up, with 9.
 """
 
 from __future__ import annotations
@@ -44,9 +45,13 @@ def _wait(config: dict, out: Path) -> int:
     stopped: list[int] = []
     signal.signal(signal.SIGTERM, lambda number, _frame: stopped.append(number))
     (out / "ready").write_text("")
-    until = Path(config["until"])
-    while not until.exists() and not stopped:
+    until, turns = Path(config["until"]), int(config.get("most", 120) / 0.01)
+    while not until.exists() and not stopped and turns:
         time.sleep(0.01)
+        turns -= 1
+    if not turns:  # nobody wrote the file: a test that failed leaves no job behind
+        _leave(out, {"status": "gave up"})
+        return 9
     if not stopped:
         _leave(out, {"status": "waited"})
         return 0
