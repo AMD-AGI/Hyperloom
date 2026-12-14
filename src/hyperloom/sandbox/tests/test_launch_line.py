@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.sandbox import RunSettings, SandboxGone, SandboxUnavailable
-from hyperloom.sandbox.launch_line import TEMPLATE, LaunchLineSandbox
+from hyperloom.sandbox.launch_line import NOT_HELD, NOT_HELD_EXIT, TEMPLATE, LaunchLineSandbox, held_on_node
 from hyperloom.sandbox.socket import NODE_NAME_KEY, DirEntry
 
 #: A line that carries nothing of this process's environment across but a PATH.
@@ -43,14 +43,14 @@ def test_a_command_runs_in_the_directory_and_the_environment_it_is_given(tmp_pat
 
 
 def test_the_environment_and_the_command_are_never_arguments_of_the_launch_line(tmp_path):
-    """A process list shows arguments to every account; the environment holds credentials."""
+    """A process list shows arguments to every account of both machines."""
     seen = tmp_path / "arguments"
     wrapper = tmp_path / "line.sh"
     wrapper.write_text(f'printf "%s\\n" "$@" > {seen}\nexec "$@"\n')
 
-    done = _node(("bash", str(wrapper))).run("echo $KEY", settings=RunSettings(envs={"KEY": "a-secret"}))
+    done = _node(("bash", str(wrapper))).run("echo $OWN", settings=RunSettings(envs={"OWN": "its value"}))
 
-    assert done.stdout == "a-secret\n"
+    assert done.stdout == "its value\n"
     assert seen.read_text() == "bash\n-s\n"
 
 
@@ -220,3 +220,76 @@ def test_whoever_asked_is_told_once_when_the_node_is_gone():
             node.run("true")
 
     assert len(told) == 1 and told[0][0] == "node-b" and "no call reached node-b for 600 s" in told[0][1]
+
+
+def _holding(crossed: Path, **held: str) -> tuple[str, ...]:
+    """A line to a node whose own environment holds ``held`` and nothing else of this process's, which keeps what the
+    line carried to it in ``crossed``."""
+    own = (f"{name}={value}" for name, value in held.items())
+    return ("env", "-i", f"PATH={os.environ['PATH']}", *own, "bash", "-c", 'tee "$0" | "$@"', str(crossed))
+
+
+def test_a_credential_is_named_to_the_node_and_its_value_never_crosses(tmp_path):
+    """A line may be anything, a relay through files included: what it carries holds no credential's value, whoever
+    put the credential in the command's environment. The command gets the node's own."""
+    crossed = tmp_path / "crossed"
+    proxy = "http://user:home-password@proxy:3128"
+    envs = {"ANTHROPIC_API_KEY": "home-key", "HF_TOKEN": "home-token", "OWN": "plain", "HTTPS_PROXY": proxy}
+    line = _holding(crossed, ANTHROPIC_API_KEY="node-key", HF_TOKEN="node-token", HTTPS_PROXY="http://node-proxy")
+    said = 'echo "$ANTHROPIC_API_KEY $HF_TOKEN $OWN $HTTPS_PROXY"'
+
+    done = _node(line).run(said, settings=RunSettings(envs=envs))
+
+    assert (done.exit_code, done.stdout) == (0, "node-key node-token plain http://node-proxy\n")
+    carried = crossed.read_text()
+    assert "home-key" not in carried and "home-token" not in carried and "home-password" not in carried
+    assert "export OWN=plain" in carried and "for name in ANTHROPIC_API_KEY HF_TOKEN HTTPS_PROXY;" in carried
+
+
+def test_a_node_that_lacks_a_named_credential_refuses_the_command_and_says_that_name_alone(tmp_path):
+    ran = tmp_path / "ran"
+    envs = {"ANTHROPIC_API_KEY": "home-key", "HF_TOKEN": "home-token"}
+
+    done = _node(_holding(tmp_path / "crossed", HF_TOKEN="node-token")).run(
+        f"touch {ran}", settings=RunSettings(envs=envs)
+    )
+
+    assert done.exit_code == NOT_HELD_EXIT and not ran.exists()
+    assert f"{NOT_HELD}: ANTHROPIC_API_KEY (" in done.stderr
+    said = done.stdout + done.stderr
+    assert "HF_TOKEN" not in said and "node-token" not in said and "home-key" not in said and "home-token" not in said
+
+
+def test_a_command_in_a_directory_and_one_in_the_background_are_refused_the_same_way(tmp_path):
+    ran = tmp_path / "ran"
+    line = _holding(tmp_path / "crossed")
+    settings = RunSettings(envs={"HF_TOKEN": "home-token"}, cwd=str(tmp_path))
+
+    assert _node(line).run(f"touch {ran}", settings=settings).exit_code == NOT_HELD_EXIT
+    assert _node(line).run(f"touch {ran}", background=True, settings=settings).exit_code == NOT_HELD_EXIT
+
+    time.sleep(0.3)
+    assert not ran.exists()
+
+
+def test_a_credential_that_is_empty_here_is_left_to_the_node(tmp_path):
+    crossed = tmp_path / "crossed"
+    envs = {"ANTHROPIC_CUSTOM_HEADERS": "", "OPENAI_API_KEY": ""}
+
+    done = _node(_holding(crossed, ANTHROPIC_CUSTOM_HEADERS="node-own")).run(
+        'echo "$ANTHROPIC_CUSTOM_HEADERS,${OPENAI_API_KEY-unset}."', settings=RunSettings(envs=envs)
+    )
+
+    assert (done.exit_code, done.stdout) == (0, "node-own,unset.\n")
+    assert "export" not in crossed.read_text() and "for name in" not in crossed.read_text()
+
+
+def test_a_node_holds_what_is_named_as_a_credential_and_no_setting():
+    held = ("ANTHROPIC_API_KEY", "ANTHROPIC_CUSTOM_HEADERS", "AWS_PROFILE", "HF_TOKEN", "MY_SECRET", "KEY")
+    sent = ("ANTHROPIC_BASE_URL", "HL_COMMAND", "GIT_AUTHOR_NAME", "GIT_CONFIG_KEY_0", "MAX_NUM_BATCHED_TOKENS", "PATH")
+
+    assert all(map(held_on_node, held)) and not any(map(held_on_node, sent))
+    assert held_on_node("HTTPS_PROXY", "http://user:password@proxy:3128")
+    assert held_on_node("ANTHROPIC_BASE_URL", "https://team:password@gateway.example/v1")
+    plain = ("http://proxy:3128", "https://user@gateway.example", "a:b@c", "http://[not-a-host", "")
+    assert not any(held_on_node("HTTPS_PROXY", value) for value in plain)

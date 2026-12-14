@@ -9,8 +9,14 @@ gave the session the words that run a command in it (a scheduler's step, ``ssh``
 :class:`LaunchLineSandbox` makes those words a :class:`~hyperloom.sandbox.socket.Sandbox`.
 
 A command and its environment reach the node on the launch line's standard input, never in its arguments: a process
-list shows arguments to every account of both machines, and the environment holds the LLM gateway's credentials. The
-line therefore has to pass its standard input on (``docker exec -i``, not ``docker exec``).
+list shows arguments to every account of both machines. The line therefore has to pass its standard input on
+(``docker exec -i``, not ``docker exec``).
+
+A credential does not cross at all, since a line may be anything, a relay through files on shared storage included.
+A variable whose name is a credential's, or whose value is a URL with a password in it (:func:`held_on_node`), is
+named to the node and its value stays here: the node's own environment must hold it, given by whoever started the
+node's container, or the node's shell refuses the command with :data:`NOT_HELD_EXIT` and says which names it lacks,
+and nothing else.
 
 The node's own shell answers with the command's exit code on a line of its own after the command's standard error. A
 call that brings no such line did not reach the node, or lost it: it raises
@@ -29,10 +35,13 @@ import secrets
 import shlex
 import subprocess
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
+from hyperloom.common.env_safety import AGENT_CLI_SECRET_ENV_NAMES
+from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom.sandbox.socket import (
     NODE_NAME_KEY,
     CommandResult,
@@ -45,7 +54,15 @@ from hyperloom.sandbox.socket import (
     SandboxUnavailable,
 )
 
-__all__ = ["GONE_AFTER_SEC", "TEMPLATE", "LaunchLineSandbox", "NodeUnreached"]
+__all__ = [
+    "GONE_AFTER_SEC",
+    "NOT_HELD",
+    "NOT_HELD_EXIT",
+    "TEMPLATE",
+    "LaunchLineSandbox",
+    "NodeUnreached",
+    "held_on_node",
+]
 
 #: The template a node's sandbox reports: it was made from none.
 TEMPLATE = "node"
@@ -55,8 +72,28 @@ GONE_AFTER_SEC = 600.0
 _EXIT_MARK = "__hyperloom_launch_line_exit__"
 #: The node's shell reads the command from this descriptor, so the command's own standard input is empty.
 _COMMAND_FD = 3
+#: How a command ends that named a credential the node's own environment does not hold, and what its standard error
+#: then says before the names.
+NOT_HELD_EXIT = 78
+NOT_HELD = "this node's environment does not hold"
 _KINDS: Mapping[str, EntryKind] = {"f": "file", "d": "dir", "l": "link"}
 _ENCODING = "utf-8"
+
+
+def held_on_node(name: str, value: str = "") -> bool:
+    """Whether a variable is one a node holds itself, whose value never crosses a launch line: ``name`` is a
+    credential's, or ``value`` is a URL with a password in it, as a proxy's or a gateway's address may be."""
+
+    return name in AGENT_CLI_SECRET_ENV_NAMES or is_credential_env_name(name) or _has_password(value)
+
+
+def _has_password(value: str) -> bool:
+    if "://" not in value:
+        return False
+    try:
+        return bool(urlsplit(value).password)
+    except ValueError:
+        return False
 
 
 class NodeUnreached(SandboxError):
@@ -210,15 +247,33 @@ class LaunchLineSandbox:
         return SandboxUnavailable(f"{self.node} was not reached: {why}")
 
 
+def _unless_held(names: Sequence[str]) -> list[str]:
+    """The lines that open the node's refusal of a command whose environment names the credentials ``names``: it runs
+    only where the node's own environment holds each of them, and the refusal says the missing names alone."""
+
+    return [
+        "missing=",
+        f'for name in {" ".join(names)}; do [ -n "${{!name:-}}" ] || missing="$missing $name"; done',
+        'if [ -n "$missing" ]; then',
+        f'echo "{NOT_HELD}:$missing (a credential is never sent to a node: whoever starts its container gives it)" >&2',
+        f"code={NOT_HELD_EXIT}",
+        "else",
+    ]
+
+
 def _script(cmd: str, background: bool, settings: RunSettings) -> str:
     """What the node's shell reads on its standard input: the environment, the directory, the command on a descriptor
-    of its own, and the line that says how it ended."""
+    of its own, and the line that says how it ended. A credential that has a value here is named, never sent
+    (:func:`held_on_node`); one that is empty here is left to the node."""
 
-    lines = []
+    lines, held = [], []
     for name, value in (settings.envs or {}).items():
         if not name.isidentifier():
             raise ValueError(f"{name!r} is no name a shell can export")
-        lines.append(f"export {name}={shlex.quote(value)}")
+        if not held_on_node(name, value):
+            lines.append(f"export {name}={shlex.quote(value)}")
+        elif value:
+            held.append(name)
     delimiter = f"__hl_command_{secrets.token_hex(8)}__"
     fd = _COMMAND_FD
     if background:
@@ -230,4 +285,6 @@ def _script(cmd: str, background: bool, settings: RunSettings) -> str:
     run = [shell, cmd, delimiter, ended]
     if settings.cwd is not None:
         run = [f"if cd -- {shlex.quote(settings.cwd)}; then", *run, "else code=1; fi"]
+    if held:
+        run = [*_unless_held(held), *run, "fi"]
     return "\n".join([*lines, *run, f"printf '\\n%s %s\\n' {_EXIT_MARK} \"$code\" >&2", 'exit "$code"', ""])

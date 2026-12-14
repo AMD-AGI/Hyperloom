@@ -8,12 +8,13 @@ import os
 import signal
 import stat
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from hyperloom.sandbox import SandboxGone
-from hyperloom.sandbox.launch_line import LaunchLineSandbox, NodeUnreached
+from hyperloom.sandbox.launch_line import LaunchLineSandbox, NodeUnreached, held_on_node
 from hyperloom.common.outside_facts import SGLANG_JIT_CACHE_ENV
 from hyperloom.specialist.agent_sandbox import TIMED_OUT
 from hyperloom.specialist.agent_watch import MARKER, marked_pids
@@ -97,30 +98,51 @@ async def test_a_branch_in_a_nodes_container_is_pinned_to_the_cards_it_was_given
 
 async def test_a_nodes_container_entered_by_its_launch_line_runs_and_ends_a_branchs_commands(tmp_path):
     """The sandbox of a branch placed on another node: the same launcher and kill scripts, started by the node's launch
-    line, which carries nothing of this host's environment across."""
-    node = LaunchLineSandbox("node-b", ("env", "-i", f"PATH={os.environ['PATH']}"))
+    line, which carries nothing of this host's environment across. The node holds its credentials itself: a
+    forwarded one, and one a caller put in a command's environment, are named to it and their values stay here."""
+    crossed = tmp_path / "crossed"
+    held = ("ANTHROPIC_API_KEY=node-key", "HF_TOKEN=node-token")
+    line = ("env", "-i", f"PATH={os.environ['PATH']}", *held, "bash", "-c", 'tee -a "$0" | "$@"', str(crossed))
     remote = RemoteAgentSandbox(
-        node,
+        LaunchLineSandbox("node-b", line),
         tmp_path / "sandbox",
         (),
         cards=1,
         node_cards=(3,),
-        forwarded={"ANTHROPIC_API_KEY": "forwarded"},
+        forwarded={"ANTHROPIC_API_KEY": "forwarded", "ANTHROPIC_BASE_URL": "https://gateway"},
         grace_seconds=1.0,
         poll_seconds=0.05,
         probe_seconds=0.0,
     )
+    said = "echo $ROCR_VISIBLE_DEVICES $ANTHROPIC_API_KEY $HF_TOKEN $ANTHROPIC_BASE_URL; exit 3"
 
-    done = await remote.run("echo $ROCR_VISIBLE_DEVICES $ANTHROPIC_API_KEY; exit 3", tmp_path, {}, timeout=20)
+    done = await remote.run(said, tmp_path, {"HF_TOKEN": "a-caller's"}, timeout=20)
     first = await remote.start("sleep 300", tmp_path, {})
     second = await remote.start("setsid sleep 300 & wait", tmp_path, {})
     await first.kill()
 
-    assert (done.returncode, done.output.strip()) == (3, "3 forwarded")
+    assert (done.returncode, done.output.strip()) == (3, "3 node-key node-token https://gateway")
     assert first.returncode == 128 + signal.SIGTERM and second.returncode is None
     await remote.stop()
     await _ended(second)
     assert marked_pids(str(remote.root)) == []
+    carried = crossed.read_text()
+    assert "forwarded" not in carried and "a-caller's" not in carried and "https://gateway" in carried
+
+
+async def test_a_branch_s_command_does_not_start_on_a_node_that_lacks_its_credential(tmp_path):
+    """The refusal names the credential the node lacks, and no value; nothing of the sandbox's own is taken for one."""
+    node = LaunchLineSandbox("node-b", ("env", "-i", f"PATH={os.environ['PATH']}", "HF_TOKEN=node-token"))
+    forwarded = {"ANTHROPIC_API_KEY": "forwarded", "HF_TOKEN": "home-token"}
+    remote = RemoteAgentSandbox(node, tmp_path / "sandbox", (), cards=1, node_cards=(3,), forwarded=forwarded)
+
+    with pytest.raises(OSError, match="does not hold: ANTHROPIC_API_KEY \\(") as refused:
+        await remote.start("sleep 300", tmp_path, {})
+
+    assert not any(value in str(refused.value) for value in ("forwarded", "home-token", "node-token", "HF_TOKEN"))
+    assert marked_pids(str(remote.root)) == []
+    own = replace(remote, forwarded={}).env({"PATH": "/opt/tool/bin"})
+    assert [name for name in own if held_on_node(name)] == []
 
 
 def test_two_branches_in_one_nodes_container_have_a_temporary_directory_each(tmp_path):
