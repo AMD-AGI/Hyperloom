@@ -12,9 +12,9 @@ name: checks
 #            (gitleaks, with the tree's `.gitleaks.toml`). This repository is public: a secret that reaches it is
 #            out, whatever a later commit does. Scan before you push; this job is the net, not the gate.
 #   imports  the architecture contracts in `.importlinter`.
-#   tests    the tree's own tests, the carried installer's, the contract tests of the carried suite and every
-#            test of the carried knowledge base, on the lowest Python the package supports and on the one most
-#            hosts run.
+#   tests    the tree's own tests, the carried installer's and the carried quantizer's, the contract tests of the
+#            carried suite and every test of the carried knowledge base, on the lowest Python the package
+#            supports and on the one most hosts run.
 #   package  the wheel, built without the engine: what it holds (`tests/wheel_contents.py`), and its commands
 #            started in an environment that has nothing but it.
 #   lint     Hyperloom 1.x's lint rules and its format on the tree's own code (`ruff check .` and
