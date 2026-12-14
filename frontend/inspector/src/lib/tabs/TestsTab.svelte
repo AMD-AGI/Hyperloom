@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <script lang="ts">
   import { fmtTime } from "../format";
-  import { testTone, toneClass } from "../health";
+  import { healthLabel, testTone, toneClass } from "../health";
   import type { InspectorStore } from "../store.svelte";
   import type { Test } from "../types";
   import type { UiState } from "../ui.svelte";
@@ -19,7 +19,7 @@
     { head: "branch", text: (t) => t.branch },
     { head: "kind", text: (t) => t.kind },
     { head: "purpose", text: (t) => t.purpose },
-    { head: "health", text: (t) => t.health, cls: (t) => toneClass(testTone(t.health)) },
+    { head: "health", text: (t) => healthLabel(t.health), cls: (t) => toneClass(testTone(t.health)) },
     { head: "state", text: (t) => t.state },
     { head: "conclusion", text: (t) => t.conclusion },
     { head: "requested", text: (t) => fmtTime(t.requested_at) },

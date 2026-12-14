@@ -78,6 +78,8 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
 
 ### The page
 
+- **Times** are in UTC, and say so: `13:22:36 UTC`, with the month and day before a time more than a day from now
+  (`12-14 13:22:36 UTC`). Run information shows the manifest's start and deadline and the report's close the same way.
 - **Header**: the session id, the furthest phase, the scheduler's state, the run's end, the spend and the badges.
   "Run information" unfolds the manifest, the baseline, the report and the agent resources.
   - **Scheduler state**: `running since <time>` or `ended`, read from the newest scheduler the session's pid file
@@ -99,12 +101,19 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
   since its specialist last wrote its process log or its `dsh` session log. A specialist waiting for a test or on a
   long tool call writes nothing meanwhile, so a quiet log alone does not mean it stopped working. Picking a branch
   filters the tabs to it.
-- **Timeline**: a lane per branch, the root branch first, coloured by the branch's health; a bar per test from its
-  request to its measurement or withdrawal, growing while it runs, coloured by the test's health; a dot per decision;
-  the phase bands; and a line at the run's end. Idle stretches can be compressed.
-  - **Test health**: `running`, `ok` (measured), `withdrawn`, `candidate_failed` (the candidate failed),
-    `infra_failed` (the measurement's infrastructure failed) or `unclear` (failed for a reason the toolbox could not
-    tell).
+- **Timeline**: a lane per branch, the root branch first, coloured by the branch's health; a bar per test, coloured by
+  the test's health; a dot per decision; the phase bands; and a line at the run's end. Idle stretches can be
+  compressed.
+  - **A test's bar**: a measured test runs from its measurement's start to its finish, as its result says, with the
+    wait from its request drawn lighter before it; a test whose result does not say, or that was withdrawn, runs from
+    its request to its measurement or withdrawal. A test in flight is hatched from its request and grows with the
+    clock: the session does not record when a test leaves the queue, so it may be queued or running. Once the run has
+    ended, a test still without a result stops growing at the run's end.
+  - **Test health**: `in_flight` ("in flight": requested and not measured yet, queued or running), `unfinished`
+    ("unfinished: run ended": the run ended, live by its end and in a replay by its report's close, before the test was
+    measured, as when its scheduler was killed), `ok` (measured), `withdrawn`, `candidate_failed` (the candidate
+    failed), `infra_failed` (the measurement's infrastructure failed) or `unclear` (failed for a reason the toolbox
+    could not tell).
   - **Host metrics strip**, live only: memory (from the container's cgroup) and per-GPU use and VRAM (from
     `amd-smi`) of the machine the Inspector runs on, sampled every few seconds. They are the run's figures only when
     the run uses the same machine; while the scheduler runs in another environment none are sampled and the strip
@@ -134,8 +143,11 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
   cannot be told, and in replay.
 - **Tests**: one entry per test on the blackboard, with its branch, kind, purpose, parent commit and state:
   `in_flight` (requested, not yet measured), `measured`, `judged` (with the gate's conclusion and the commit it made)
-  or `withdrawn`; the times it was requested, measured, judged or withdrawn; and its validity and failure reason once
-  measured.
+  or `withdrawn`; its health, as the timeline shows it; the times it was requested, measured, judged or withdrawn, and
+  when its measurement started and finished (`started_at`, `finished_at`, from its result; `null` when the result
+  does not say); and its validity and failure reason once measured. The timeline's bars are
+  `{request_id, branch, queued, start, end, health}`, where `queued` is the request and `start` and `end` the run as
+  above.
 - **Summary**: the phase the decision log last records the session entering (`prelude`, `explore`, `final`, `resume`,
   `close`), the baseline, the committed commits, and the spend: LLM dollars, GPU hours of the tests and card hours held
   outside them.
@@ -178,6 +190,8 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
     included: the failure is logged at WARNING with its traceback once per distinct error and appears as
     `run.watcher_error` until a poll succeeds, and what is shown meanwhile is the last good poll (nothing, before the
     first). The server starts all the same; `inspect` ends with "cannot serve" only when it cannot listen.
+  - the page's own error when it cannot fetch the artifact list, with the server's answer; the next view fetches it
+    again. The page fetches the list only when a view's `artifact_count` differs from the count it last fetched it at.
 
 - **Narrator**: `GET /api/narrator` says whether the narrator is on (`available`, and `reason` when it is not) and
   lists its narrations and answers at or before the clock. `POST /api/narrate?force=` (JSON `{focus}`) asks for a

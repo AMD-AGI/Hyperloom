@@ -5,6 +5,7 @@
   import { slide } from "svelte/transition";
   import { fmtBytes, fmtDur, fmtNum, fmtTime } from "./format";
   import { ms } from "./motion";
+  import { runFacts } from "./run";
   import DataTable from "./tabs/DataTable.svelte";
   import type { Col } from "./tabs/rows";
   import type { SpecialistResources, View } from "./types";
@@ -13,26 +14,7 @@
 
   let open = $state(false);
 
-  const flat = (v: unknown): string =>
-    v && typeof v === "object"
-      ? Object.entries(v)
-          .map(([k, x]) => `${k}=${x && typeof x === "object" ? JSON.stringify(x) : x}`)
-          .join("  ")
-      : String(v);
-
-  const rows = $derived.by(() => {
-    const { run, summary } = view;
-    const out: [string, string][] = [["session dir", run.session_dir]];
-    for (const [k, v] of Object.entries(run.manifest ?? {})) out.push([k, flat(v)]);
-    if (run.scheduler) out.push(["scheduler started", fmtTime(run.scheduler.started_at)]);
-    if (summary.baseline) out.push(["baseline", flat(summary.baseline.values)]);
-    if (run.report) {
-      for (const k of ["closed_at", "stop_reason", "error"]) out.push([`report ${k}`, flat(run.report[k])]);
-      const final = run.report.final;
-      if (final && typeof final === "object" && "reason" in final) out.push(["final choice", String(final.reason)]);
-    }
-    return out;
-  });
+  const rows = $derived(runFacts(view.run, view.summary.baseline));
   const resources = $derived(view.agent_resources);
   const container = $derived(resources.container);
   const cols: Col<SpecialistResources>[] = [

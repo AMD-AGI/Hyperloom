@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import json
 import os
 import shutil
 import time
@@ -17,7 +18,7 @@ from hyperloom.agent_runtime.dsh_launch import dsh_home
 from hyperloom.agent_runtime.reap_watch import PROCESS_LOG_NAME
 from hyperloom.contracts.measurement import FailureClass, RoundValue, Validity
 from hyperloom.blackboard.local.blackboard import SEGMENTS_DIR
-from hyperloom.blackboard.tests.factories import FakeClock, delta, intent, result
+from hyperloom.blackboard.tests.factories import START, FakeClock, delta, intent, request, result
 from hyperloom.blackboard.tests.sessions import METRIC, Writers, scripted_session
 from hyperloom.contracts.blackboard import Role
 from hyperloom.contracts.blackboard.records import LlmUsage
@@ -123,8 +124,14 @@ def test_the_branch_graph_draws_every_fork_and_merge_and_each_test_as_a_bar_on_i
         ("s1", "integration", "merge", "c1"),
     ]
     tests = {t["request_id"]: t for t in snap["tests"]}
-    bars = {b["request_id"]: (b["branch"], b["start"], b["end"], b["health"]) for b in snap["timeline"]["bars"]}
-    assert bars == {rid: (t["branch"], t["requested_at"], t["measured_at"], t["health"]) for rid, t in tests.items()}
+    bars = {
+        r["request_id"]: (r["branch"], r["queued"], r["start"], r["end"], r["health"]) for r in snap["timeline"]["bars"]
+    }
+    requested_to_measured = {
+        rid: (t["branch"], t["requested_at"], t["requested_at"], t["measured_at"], t["health"])
+        for rid, t in tests.items()
+    }
+    assert bars == requested_to_measured, "a result that does not say when it ran is drawn from its request"
     assert (tests["r3"]["health"], tests["m1"]["health"]) == ("candidate_failed", "ok")
 
 
@@ -132,7 +139,7 @@ def test_the_branch_graph_draws_every_fork_and_merge_and_each_test_as_a_bar_on_i
     ("withdrawn_at", "validity", "failure_class", "health"),
     [
         (1.0, Validity.SUCCEEDED, None, TestHealth.WITHDRAWN),
-        (None, None, None, TestHealth.RUNNING),
+        (None, None, None, TestHealth.IN_FLIGHT),
         (None, Validity.SUCCEEDED, None, TestHealth.OK),
         (None, Validity.CANDIDATE_FAILED, FailureClass.CANDIDATE, TestHealth.CANDIDATE_FAILED),
         (None, Validity.MEASUREMENT_FAILED, FailureClass.INFRA, TestHealth.INFRA_FAILED),
@@ -144,6 +151,59 @@ def test_a_test_s_health_says_whose_failure_it_was(withdrawn_at, validity, failu
     result = None if validity is None else SimpleNamespace(validity=validity, failure_class=failure_class)
 
     assert TestHealth.of(SimpleNamespace(withdrawn_at=withdrawn_at, result=result)) is health
+
+
+def test_a_measured_test_s_bar_runs_when_its_measurement_ran_after_its_queue(tmp_path):
+    session, clock = tmp_path / "MB-session", FakeClock()
+    root = SessionLayout(session).blackboard
+    asyncio.run(scripted_session(root, clock))
+    ran = dataclasses.replace(result("r6"), started_at=START + 300.0, finished_at=START + 900.0)
+    asyncio.run(Writers(root, clock).measure("s1", "r6", intent("s1", "c1", "sampler", "top-k"), delta("--a"), ran))
+
+    snap = _polled(session).snapshot()
+
+    [test] = [t for t in snap["tests"] if t["request_id"] == "r6"]
+    [bar] = [b for b in snap["timeline"]["bars"] if b["request_id"] == "r6"]
+    assert (bar["queued"], bar["start"], bar["end"]) == (test["requested_at"], START + 300.0, START + 900.0)
+
+
+def _in_flight(tmp_path: Path, ran_session: Path) -> Path:
+    """The scripted session with the run's manifest, graded in the scripted metric, and one test, ``r9``, requested and
+    never measured."""
+    session, clock = tmp_path / "MB-session", FakeClock()
+    root = SessionLayout(session).blackboard
+    asyncio.run(scripted_session(root, clock))
+    asyncio.run(Writers(root, clock).as_role(Role.TOOLBOX).write_request(request("r9", intent("s1", "c1"))))
+    manifest = json.loads(SessionLayout(ran_session).manifest.read_text(encoding="utf-8"))
+    SessionLayout(session).manifest.write_text(json.dumps({**manifest, "metric": METRIC}), encoding="utf-8")
+    return session
+
+
+def _r9(snap: dict) -> tuple[str, float]:
+    [test] = [t for t in snap["tests"] if t["request_id"] == "r9"]
+    [bar] = [b for b in snap["timeline"]["bars"] if b["request_id"] == "r9"]
+    assert bar["queued"] == bar["start"] == test["requested_at"] and bar["health"] == test["health"]
+    return test["health"], bar["end"]
+
+
+def test_a_test_without_a_result_is_in_flight_until_the_run_ends_then_unfinished_at_its_end(tmp_path, ran_session):
+    session = _in_flight(tmp_path, ran_session)
+    watcher = _polled(session)
+    before = time.time()
+    health, end = _r9(watcher.snapshot())
+    assert health == "in_flight" and before <= end <= time.time(), "live, an unmeasured test runs to the clock"
+
+    closed_at = START + 100.0
+    SessionLayout(session).reports.mkdir()
+    SessionLayout(session).report.write_text(json.dumps({"closed_at": closed_at}), encoding="utf-8")
+    watcher.poll()
+    assert _r9(watcher.snapshot()) == ("unfinished", closed_at), "the run ended without measuring it"
+
+    replay = _polled(session, replay=True)
+    for at, shown in ((START + 50.0, ("in_flight", START + 50.0)), (closed_at, ("unfinished", closed_at))):
+        replay.clock.seek(at, paused=True)
+        replay.poll()
+        assert _r9(replay.snapshot()) == shown, f"a replay at {at - START:.0f} s ends the run at the report's close"
 
 
 def test_an_open_branch_says_when_its_specialist_last_wrote_its_process_log_or_dsh_session_log(tmp_path):

@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <script lang="ts">
   import { fmtTime } from "../format";
-  import { testTone, toneClass } from "../health";
+  import { healthLabel, testTone, toneClass } from "../health";
   import JsonTree from "../JsonTree.svelte";
   import type { InspectorStore } from "../store.svelte";
   import DataTable from "../tabs/DataTable.svelte";
@@ -21,6 +21,8 @@
     (
       [
         ["requested", test.requested_at],
+        ["started", test.started_at],
+        ["finished", test.finished_at],
         ["measured", test.measured_at],
         ["judged", test.judged_at],
         ["withdrawn", test.withdrawn_at],
@@ -37,7 +39,7 @@
 </script>
 
 <p class="head">
-  <b class={toneClass(testTone(test.health))}>{test.health}</b>
+  <b class={toneClass(testTone(test.health))}>{healthLabel(test.health)}</b>
   <span>{test.kind} · {test.purpose} · {test.state}{test.validity ? ` (${test.validity})` : ""}</span>
   <span
     >on <button class="link" onclick={() => ui.follow({ kind: "branch", id: test.branch })}>{test.branch}</button></span

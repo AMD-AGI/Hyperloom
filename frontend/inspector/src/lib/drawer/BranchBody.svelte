@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <script lang="ts">
   import { fmtNum, fmtTime } from "../format";
-  import { branchTone, testTone, toneClass } from "../health";
+  import { branchTone, healthLabel, testTone, toneClass } from "../health";
   import JsonTree from "../JsonTree.svelte";
   import type { InspectorStore } from "../store.svelte";
   import DataTable from "../tabs/DataTable.svelte";
@@ -22,7 +22,7 @@
   const testCols: Col<Test>[] = [
     { head: "test", text: (t) => shortId(t.request_id), cls: "mono" },
     { head: "purpose", text: (t) => t.purpose },
-    { head: "health", text: (t) => t.health, cls: (t) => toneClass(testTone(t.health)) },
+    { head: "health", text: (t) => healthLabel(t.health), cls: (t) => toneClass(testTone(t.health)) },
     { head: "conclusion", text: (t) => t.conclusion },
   ];
   const edgeCols: Col<BranchEdge>[] = [

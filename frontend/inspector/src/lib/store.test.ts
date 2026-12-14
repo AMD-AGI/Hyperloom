@@ -42,10 +42,14 @@ function harness() {
   const server = {
     snapshot: { ...view(), streams: {} } as Record<string, unknown>,
     hits: {} as Record<string, number>,
+    /** What /api/artifacts answers with an error, or null for the list. */
+    artifactsError: null as string | null,
   };
   const fetcher = (async (url: string) => {
     const path = url.split("?")[0];
     server.hits[path] = (server.hits[path] ?? 0) + 1;
+    if (path === "api/artifacts" && server.artifactsError != null)
+      return new Response(JSON.stringify({ error: server.artifactsError }), { status: 500 });
     const body = path === "api/artifacts" ? { artifacts: [{ path: "MB-manifest.json" }] } : server.snapshot;
     return new Response(JSON.stringify(body), { status: 200 });
   }) as typeof fetch;
@@ -164,6 +168,22 @@ describe("InspectorStore", () => {
     h.flush();
     await tick();
     expect(h.server.hits["api/artifacts"]).toBe(2);
+  });
+
+  it("shows a failed artifact fetch as an error badge, and the next view fetches again", async () => {
+    const h = harness();
+    await h.store.start();
+    h.server.artifactsError = "disk full";
+    h.sources[0].emit("view", view({ artifact_count: 2 }));
+    h.flush();
+    await tick();
+    expect(h.store.badges).toContainEqual({ level: "error", text: "Could not load the artifact list: disk full" });
+    h.server.artifactsError = null;
+    h.sources[0].emit("view", view({ artifact_count: 2 }));
+    h.flush();
+    await tick();
+    expect(h.server.hits["api/artifacts"]).toBe(3);
+    expect(h.store.badges).toEqual([]);
   });
 
   it("reports a failed start", async () => {

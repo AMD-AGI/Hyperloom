@@ -50,15 +50,11 @@ describe("format", () => {
       "3h05m",
     ]);
   });
-  it("adds the date only far from now", () => {
+  it("gives times in UTC, naming the zone, and adds the date only far from now", () => {
     expect(fmtTime(null)).toBe("–");
-    expect(fmtTime(1000, 1000)).toMatch(/^\d{2}:\d{2}:\d{2}$/);
-    expect(fmtTime(1000, 1000 + 2 * 86400)).toMatch(/^\d{2}:\d{2}:\d{2} \S+$/);
-    const t = 1790347662;
-    const d = new Date(t * 1000);
-    const time = d.toLocaleTimeString([], { hour12: false });
-    expect(fmtTime(t, t)).toBe(time);
-    expect(fmtTime(t, t + 2 * 86400)).toBe(`${time} ${d.toLocaleDateString([], { month: "2-digit", day: "2-digit" })}`);
+    const t = Date.UTC(2026, 11, 14, 13, 2, 6) / 1000;
+    expect(fmtTime(t, t)).toBe("13:02:06 UTC");
+    expect(fmtTime(t, t + 2 * 86400)).toBe("12-14 13:02:06 UTC");
     expect(fmtNum(1234.56, 0)).toBe((1234.56).toLocaleString(undefined, { maximumFractionDigits: 0 }));
   });
   it("previews values", () => {
