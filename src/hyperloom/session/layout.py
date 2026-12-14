@@ -27,6 +27,7 @@ SESSION_SUFFIX_BYTES = 4
 
 MANIFEST_FILE = "MB-manifest.json"
 SCHEDULING_DIR = "MB-scheduling"
+FLOW_DIR = "MB-flow"
 PRELUDE_DIR = "MB-prelude"
 BLACKBOARD_DIR = "MB-blackboard"
 REFERENCE_DIR = "MB-reference"
@@ -61,6 +62,7 @@ STACK_IDENTITY_FILE = "stack-identity.json"
 
 SESSION_SUBDIRS: tuple[str, ...] = (
     SCHEDULING_DIR,
+    FLOW_DIR,
     PRELUDE_DIR,
     BLACKBOARD_DIR,
     REFERENCE_DIR,
@@ -91,6 +93,12 @@ class SessionLayout:
     @property
     def scheduling(self) -> Path:
         return self.root / SCHEDULING_DIR
+
+    @property
+    def flow(self) -> Path:
+        """The record of the session as a flow: which phase it is in, and how each one ended
+        (:mod:`hyperloom.scheduling.session_flow`)."""
+        return self.root / FLOW_DIR
 
     @property
     def prelude(self) -> Path:

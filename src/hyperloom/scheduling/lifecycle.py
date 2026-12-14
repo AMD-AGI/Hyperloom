@@ -3,6 +3,9 @@
 
 """One multi-branch session, PRELUDE -> EXPLORE -> FINAL -> CLOSE, on the peers a factory builds for it.
 
+The phases themselves are the entries of the session's flow (:mod:`.phases`). This module wires the session, bounds
+it by its deadline and its stop signals, and closes it.
+
 PRELUDE roots the session and measures its baseline (:mod:`.prelude`); EXPLORE then runs until the longest baseline
 test and one CLOSE grace are left before the deadline. EXPLORE and CLOSE score the branches with the frontier's
 defaults for the session's budget. Once the baseline is established, a session with an RSI archive plays the
@@ -33,9 +36,8 @@ import math
 import os
 from collections.abc import Awaitable
 from dataclasses import replace
-from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any
 
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.measure.compile import LocalBlobStore
@@ -48,7 +50,6 @@ from hyperloom.contracts.blackboard.vocab import LineageKind, UsageSource
 from hyperloom.contracts.repo import ExperimentRepo
 from hyperloom.contracts.toolbox import WorkloadKind
 from hyperloom.blackboard import LocalBlackboard
-from hyperloom.blackboard.codec import encode
 from hyperloom.blackboard.knowledge.reference_leads import (
     INFERENCEX_REFERENCE,
     ReferenceLead,
@@ -84,13 +85,12 @@ from hyperloom.scheduling.agent_plans import (
 )
 from hyperloom.scheduling.branches import BranchControl
 from hyperloom.scheduling.budget import ExploreCap, HardStop, SessionBudget, budget_seconds
-from hyperloom.scheduling.budget import explore_gpu_seconds
 from hyperloom.scheduling.checkpoint_tally import CheckpointScope
 from hyperloom.scheduling.close import CloseReport, Closer
 from hyperloom.scheduling.context import SchedulerContext
 from hyperloom.scheduling.decisions import Decision, DecisionKind, DecisionLog, downtime_until
 from hyperloom.scheduling.events import IntegrationProfiler, SessionEvents
-from hyperloom.scheduling.explore import Explorer, ExploreWindow, Steering
+from hyperloom.scheduling.explore import Explorer, Steering
 from hyperloom.blackboard.knowledge.breakdown import claw_session_id, leg_claw_session_id
 from hyperloom.scheduling.exports import CloseAuthoring, ExportServices, ExportSources, SessionExports
 from hyperloom.scheduling.final import (
@@ -98,7 +98,6 @@ from hyperloom.scheduling.final import (
     FinalCandidates,
     FinalSelector,
     SweepPlan,
-    session_candidates,
     sweep_tests_at_once,
 )
 from hyperloom.scheduling.forks import ForkDesk
@@ -110,6 +109,7 @@ from hyperloom.scheduling.judge_prompt import (
     JUDGE_PROMPT_VERSION,
     PLAYBOOK_JUDGE_PROMPT_VERSION,
 )
+from hyperloom.scheduling.phases import NO_CARDS_LEFT, AgentBranches, SessionPhases
 from hyperloom.session.launch_isolation import LaunchIsolation
 from hyperloom.session.llm import recorded
 from hyperloom.session.manifest import (
@@ -122,7 +122,6 @@ from hyperloom.session.peers import PeerFactory, Peers, PeerSetup
 from hyperloom.scheduling.policy import SCHEDULING_POLICY, policy_version
 from hyperloom.scheduling.prelude import (
     Prelude,
-    PreludeFailed,
     PreludeResult,
     PreludeServices,
     WarmStartSource,
@@ -175,15 +174,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class AgentBranches(NamedTuple):
-    """The agents EXPLORE opens a branch for at once, each one's share of the directions, and the component agents a
-    mapping branch maps for (empty for none)."""
-
-    agents: tuple[str, ...]
-    plans: tuple[str, ...]
-    map_for: tuple[str, ...] = ()
-
-
 SCHEDULER_WRITER = "scheduler"
 INTEGRATOR_WRITER = "integrator"
 POLICY_VERSIONS = {
@@ -210,7 +200,6 @@ LESSONS_KEY = "lessons"
 MINUTE = 60.0
 CUT_SHORT = "CLOSE was cut short after a stop signal"
 CONC_SWEEP = "conc_sweep"
-NO_CARDS_LEFT = "the toolbox has fewer usable cards than one test needs, so FINAL could not run"
 #: Why FINAL over a session that ended before its baseline was recorded chose nothing.
 NO_BASELINE = "no candidate: the session ended before PRELUDE recorded its baseline, so FINAL had nothing to validate"
 #: Why a session that was to stop after its map kept none.
@@ -218,7 +207,7 @@ NO_AGENT_TO_MAP = "no map: no agent named is a component agent whose directions 
 NO_MAP = "no map: the dossier pass set none and none could be generated from the root's shares"
 
 
-class Session:
+class Session(SessionPhases):
     """Wires one session's scheduler, integrator and blackboard handles onto the peers ``peer_factory`` builds."""
 
     def __init__(
@@ -593,24 +582,6 @@ class Session:
         elif not phases.cancelled():
             phases.result()
 
-    async def _phases(self, budget: SessionBudget) -> SessionOutcome:
-        await self._toolbox.start()
-        await self._branches.push_quota()
-        self._phase("prelude")
-        self._decisions.record(
-            Decision(DecisionKind.PRELUDE, "scheduling policy", detail={"values": dict(SCHEDULING_POLICY)})
-        )
-        try:
-            prelude = await self._root_session()
-        except PreludeFailed as exc:
-            return SessionOutcome(SessionStopReason.PRELUDE_FAILED, None, None, str(exc))
-        await self._adopt_playbook()
-        await self._record_versions()
-        if self._settings.stop_after_map:
-            # Its stop is the review point: the map is kept and reviewed offline, so the session does not pause.
-            return await self._stop_after_map(prelude)
-        return await self._explore_and_final(prelude, budget)
-
     async def _resumed_phases(self, budget: SessionBudget, ended: SessionStopReason) -> SessionOutcome:
         await self._take_up(ended)
         await self._stopper.end_exploration(ended)
@@ -623,39 +594,6 @@ class Session:
         await self._adopt_playbook()
         await self._record_versions()
         return await self._explore_and_final(prelude, budget)
-
-    async def _explore_and_final(self, prelude: PreludeResult, budget: SessionBudget) -> SessionOutcome:
-        self._prelude = prelude
-        try:
-            opening = await self._agent_branches(prelude)
-        except ReviewRejected as exc:
-            logger.info("the agent map was rejected at its review: %s", exc)
-            return SessionOutcome(SessionStopReason.REVIEW_REJECTED, None, None, "")
-        budget = self._budget or budget  # a review's pause moved the deadline
-        final_cap = partial(self._final_cap, prelude.longest_root_test)
-        cap = await final_cap()
-        now = self._clock.now()
-        explore_end = self._explore_end = budget.explore_end(now, prelude.longest_root_test, cap)
-        self._phase("explore", explore_end=explore_end, **({"explore_cap": cap} if math.isfinite(cap) else {}))
-        window = ExploreWindow(
-            prelude.root_commit,
-            prelude.start_commit,
-            explore_end,
-            budget.deadline,
-            prelude.longest_root_test,
-            explore_gpu_seconds(self._settings.max_gpu_hours),
-            self._settings.max_llm_usd or math.inf,
-            self._settings.user_directions,
-            opening.agents,
-            opening.plans,
-            opening.map_for,
-            final_cap,
-            source_changes=self._settings.source_changes,
-        )
-        reason = await self._explorer().run(window)
-        if reason is SessionStopReason.NO_MEASUREMENT_CARDS:
-            return SessionOutcome(reason, None, None, NO_CARDS_LEFT)
-        return await self._final(await self._final_candidates(), reason)
 
     async def _record_versions(self) -> None:
         """The policy versions the session runs, once PRELUDE settled its playbook: in the manifest, and with the
@@ -940,13 +878,6 @@ class Session:
         await self._toolbox.start()
         await self._toolbox.withdraw_all(ended.value)
 
-    async def _final(self, candidates: FinalCandidates, reason: SessionStopReason) -> SessionOutcome:
-        self._in_final = True
-        self._phase("final", candidates=encode(candidates.each))
-        final = await self._selector.select(candidates)
-        self._decisions.record(Decision(DecisionKind.FINAL, final.reason, detail={"chosen": encode(final.chosen)}))
-        return SessionOutcome(reason, final, None, "")
-
     async def _adopt_playbook(self) -> None:
         """Play the scheduling playbook ``--playbook`` asks for from the pool beside the RSI archive, read off the event
         loop, and record it as a scheduler decision: the champion, or in a challenger session the oldest playbook on
@@ -1008,15 +939,6 @@ class Session:
         closing = SessionExports(self._layout, sources, self._metric, self._budget_seconds, services)
         return Closer(self._layout, self._stopper, closing, self._clock, self._agent_isolation)
 
-    async def _root_session(self) -> PreludeResult:
-        """PRELUDE: the root commit with its baseline, the commit EXPLORE opens on and the warm-start leads every
-        specialist is briefed on."""
-
-        prelude = await self._prelude.root(self._settings.workload, self._base_image_digest)
-        self._briefs.warm = prelude.warm_leads
-        self._briefs.references = await asyncio.to_thread(self._reference_leads, prelude.profile)
-        return prelude
-
     async def _open_integration(self, root: str) -> None:
         """Put the integration branch at ``root`` on the roster with its workload's K, which the toolbox is then given."""
 
@@ -1033,16 +955,6 @@ class Session:
         if source is None:
             return ()
         return reference_leads(self._reference_dirs()[source.name], profile, source.revision)
-
-    async def _final_cap(self, test_seconds: float) -> float:
-        """:attr:`_explore_cap` of the FINAL the session would run now, one test taking ``test_seconds``."""
-
-        if self._explore_cap is None:
-            return math.inf
-        return self._explore_cap(await self._selector.planned_work(await self._final_candidates(), test_seconds))
-
-    async def _final_candidates(self) -> FinalCandidates:
-        return await session_candidates(self._blackboard, self._repo, self._settings.workload.metric)
 
     async def _close(self, ending: SessionOutcome, hard_stop: HardStop) -> SessionOutcome:
         if ending.stop_reason is SessionStopReason.ABORTED:
@@ -1098,9 +1010,6 @@ class Session:
         closer.write_report(report)
         logger.error("%s; the toolbox was released and every registered process killed", CUT_SHORT)
         return replace(ending, close=report, error=error)
-
-    def _phase(self, name: str, **detail: object) -> None:
-        self._decisions.record(Decision(DecisionKind.PHASE, name, detail=detail))
 
     def _write_manifest(self, budget: SessionBudget, version: CodeVersion) -> None:
         SessionManifest(
