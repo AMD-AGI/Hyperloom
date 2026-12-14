@@ -331,6 +331,10 @@ AFTER: tuple[tuple[str, str, str], ...] = (
     (ACCURACY, "accuracy", "accuracy check"),
     (SWEEP, "sweep", "concurrency sweep"),
 )
+#: A step's state in the manifest when it did not end: cut at a job's hand-off time, which the next job carries
+#: on, or left by a flow that another call drives or that a signal stopped. A resume carries both on without the
+#: engine: a campaign that ended before its hours would go on.
+HANDED, NOT_ENDED = "handed over", "not ended"
 #: The line a kept launch that lost accuracy gets: the check's verdict against it.
 DROPPED = "the launch the campaign kept scores more than {tolerance} below the one it began with: its speed is not a result to use as it stands"
 
@@ -347,11 +351,15 @@ def _followed(session_dir: Path, document: dict, environ: Mapping[str, str]) -> 
     The runner keeps the run's record in the session, and a later call carries a run on that a job's hand-off time
     cut.
 
-    Returns the command's exit code. 75 when a step was handed over, or the flow was stopped before a step: the
-    next ``--resume-from`` carries it on without the engine. Else the session is asked whether it has a result to
-    deliver (``deliver.no_result``): a campaign whose kept launch failed the accuracy check has none, and the
-    command fails. Hyperloom 1.x never delivers such a launch. A step that fails or is refused takes nothing from
-    a campaign that finished, and the sweep runs also after a drop: its figures are the session's."""
+    Returns the command's exit code. 75 when a step was handed over: the next job's ``--resume-from`` carries it
+    on without the engine. Else the session is asked whether it has a result to deliver (``deliver.no_result``): a
+    campaign whose kept launch failed the accuracy check has none, and the command fails. Hyperloom 1.x never
+    delivers such a launch. A step that fails or is refused takes nothing from a campaign that finished, and the
+    sweep runs also after a drop: its figures are the session's.
+
+    A flow that did not end and was not handed over is not 75: another call drives the same run and its reports
+    are that call's to write, or a signal stopped it before a step. A next job would meet the same. The command
+    says so and exits as the campaign did; the step is left not ended, for a later ``--resume-from``."""
     from hyperloom.workflow import after  # the workflow's jobs run the front door: imported where it is used
 
     owed = [
@@ -376,6 +384,7 @@ def _followed(session_dir: Path, document: dict, environ: Mapping[str, str]) -> 
         return engine.COMPLETED
     for line in got.refused:
         _say(f"what follows the campaign was refused: {line}")
+    handed = got.exit_code == after.HANDED_OVER
     cut = False
     for key, step, name in owed:
         left = got.steps.get(step) or {}
@@ -385,10 +394,10 @@ def _followed(session_dir: Path, document: dict, environ: Mapping[str, str]) -> 
         if got.refused:
             continue
         if code is None or code == engine.HANDED_OVER:
-            # Cut at this job's hand-off time, or not started: the first such step says the next job carries the
-            # flow on; a step behind it waits for it and holds no state.
+            # Cut at this job's hand-off time, or not started: the first such step says a resume carries the flow
+            # on; a step behind it waits for it and holds no state.
             if not cut:
-                document[key] = {**document[key], "state": "handed over"}
+                document[key] = {**document[key], "state": HANDED if handed else NOT_ENDED}
             cut = True
             continue
         if left.get("status"):
@@ -404,8 +413,18 @@ def _followed(session_dir: Path, document: dict, environ: Mapping[str, str]) -> 
         deliver.write(session_dir)  # the reports again, with what the steps left in them
     except Exception as error:  # noqa: BLE001
         _say(f"the session's reports were not written again ({type(error).__name__}: {error})")
-    if cut:
+    if cut and handed:
         return engine.HANDED_OVER
+    if cut:
+        why = (
+            "another call drives it, and the reports are that call's to write"
+            if got.exit_code == after.driver.EXIT_HELD
+            else f"it was stopped before a step ended (the flow exited {got.exit_code})"
+        )
+        _say(
+            f"what follows the campaign did not end here: {why}; its record is {got.run_dir}, and "
+            f"hyperloom optimize --resume-from {session_dir} carries it on"
+        )
     return engine.FAILED if _no_result(session_dir) else engine.COMPLETED
 
 
@@ -528,7 +547,7 @@ def start(argv: Sequence[str], environ: Mapping[str, str] | None = None) -> tupl
         )
         clock = _time_of_a_resume(session_dir, document, settings)
         # The campaign finished in an earlier job, and what follows it was handed over: this job carries that on.
-        cut = any(document[key].get("state") == "handed over" for key, _, _ in AFTER) and bool(_owed(document))
+        cut = any(document[key].get("state") in (HANDED, NOT_ENDED) for key, _, _ in AFTER) and bool(_owed(document))
         if not cut:
             for key, _, _ in AFTER:  # the engine runs again: what followed the campaign follows it again
                 document[key].pop("state", None)

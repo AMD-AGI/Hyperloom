@@ -753,6 +753,31 @@ def test_a_sweep_that_is_handed_over_is_carried_on_by_the_next_job_without_the_e
     assert json.loads((session_dir / "manifest.json").read_text())["conc_sweep"]["state"] == "ended"
 
 
+@pytest.mark.parametrize(("code", "said"), [(4, "another call drives it"), (7, "it was stopped before a step ended")])
+def test_a_flow_that_did_not_end_and_was_not_handed_over_leaves_the_campaigns_own_exit_code(
+    tmp_path, served, environ, swept, capfd, monkeypatch, code, said
+):
+    """Another call drives the same run, or a signal stopped it before a step: a next job would meet the same, so
+    the command does not exit 75. The step is left for a later resume, which carries it on without the engine."""
+    from hyperloom.workflow import after
+
+    real = after.after
+    monkeypatch.setattr(
+        after, "after", lambda session_dir, listed, **_: after.Followed(exit_code=code, run_dir=tmp_path)
+    )
+    assert optimize.main(_argv(served, "--enable-conc-sweep")) == 0
+    session_dir = _session(tmp_path)
+    assert swept.calls == []
+    assert json.loads((session_dir / "manifest.json").read_text())["conc_sweep"]["state"] == "not ended"
+    out = capfd.readouterr().out
+    assert f"what follows the campaign did not end here: {said}" in out and "handed over, not ended" not in out
+
+    monkeypatch.setattr(after, "after", real)
+    assert optimize.main(["--resume-from", str(session_dir)]) == 0
+    assert len(swept.calls) == 1 and not (session_dir / "engine" / "seen-2.json").exists()
+    assert json.loads((session_dir / "manifest.json").read_text())["conc_sweep"]["state"] == "ended"
+
+
 def test_the_stand_in_engine_can_keep_a_launch(tmp_path, served, environ, monkeypatch):
     """For the tests of what reads a kept launch: a reading, a sweep, the reports."""
     monkeypatch.setenv("STAND_IN_KEPT", "--kept-flag 1")
