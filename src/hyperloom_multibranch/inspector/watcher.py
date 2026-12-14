@@ -130,12 +130,13 @@ class Stream:
 @dataclass(frozen=True)
 class SessionFiles:
     """What the session's own files said at the last poll: its manifest, or why it could not be read, its report once
-    written, and why parts of its blackboard cannot be read."""
+    written, why parts of its blackboard cannot be read, and when the blackboard's latest entry was written."""
 
     manifest: SessionManifest | None = None
     manifest_error: str | None = None
     report: dict | None = None
     unreadable: tuple[str, ...] = ()
+    board_last_entry_at: float | None = None
 
 
 @dataclass(frozen=True)
@@ -228,20 +229,24 @@ class Watcher:
                 self.version += 1
 
     def _read_files(self) -> SessionFiles:
-        report, unreadable = self.session.report(), self.session.unreadable()
+        session = self.session
+        report, unreadable, last_entry = session.report(), session.unreadable(), session.board_last_entry_at
         try:
-            return SessionFiles(self.session.manifest(), None, report, unreadable)
+            return SessionFiles(session.manifest(), None, report, unreadable, last_entry)
         except (OSError, ValueError, TypeError, KeyError) as exc:
-            why = f"cannot read the run's manifest {self.session.layout.manifest}: {type(exc).__name__}: {exc}"
-            return SessionFiles(None, why, report, unreadable)
+            why = f"cannot read the run's manifest {session.layout.manifest}: {type(exc).__name__}: {exc}"
+            return SessionFiles(None, why, report, unreadable, last_entry)
 
     def _update_range(self) -> None:
-        """The replay runs from the run's start to its last record: a decision, a judge call or the report's close."""
+        """The replay runs from the run's start to its last record: a decision, a judge call, a blackboard entry or the
+        report's close."""
         decisions = self.streams[DECISION].times
         ends = [*decisions[-1:], *(float(c["at"]) for c in self.judge_calls[-1:])]
-        report, manifest = self.files.report, self.files.manifest
+        report, manifest, last_entry = self.files.report, self.files.manifest, self.files.board_last_entry_at
         if report is not None:
             ends.append(float(report["closed_at"]))
+        if last_entry is not None:
+            ends.append(last_entry)
         start = manifest.started_at if manifest is not None else (decisions[0] if decisions else None)
         self.clock.set_range(start, max(ends, default=start))
 

@@ -67,6 +67,23 @@ def test_a_replay_shows_nothing_later_than_its_clock_and_the_report_once_the_ses
     assert counts[0] < counts[SAMPLES] == len(_live(ran_session).snapshot()["tests"])
 
 
+def test_a_replay_of_a_session_without_a_report_ends_at_its_last_blackboard_entry(ran_session, tmp_path):
+    session = copy_of(ran_session, tmp_path)
+    layout = SessionLayout(session)
+    layout.report.unlink()
+    last_measured = max(t["measured_at"] for t in _live(session).snapshot()["tests"] if t["measured_at"] is not None)
+    for log in (layout.decisions, layout.judge):
+        rows = [row for row in log.read_text(encoding="utf-8").splitlines() if json.loads(row)["at"] < last_measured]
+        log.write_text("".join(f"{row}\n" for row in rows), encoding="utf-8")
+    live = _live(session).snapshot()
+
+    replay = _replay_at(session, float("inf")).snapshot()
+
+    assert replay["tests"] == live["tests"]
+    assert replay["summary"]["gpu_hours"] == live["summary"]["gpu_hours"]
+    assert replay["clock"]["now"] == replay["clock"]["end"] >= last_measured
+
+
 def test_a_replay_seek_back_shows_no_blackboard_until_the_watcher_has_read_it_at_the_clock(ran_session):
     watcher = _replay_at(ran_session, float("inf"))
     watcher.clock.seek(watcher.clock.start, paused=True)

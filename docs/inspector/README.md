@@ -97,9 +97,10 @@ For a replay next to the live view, start a second Inspector with `--port 8766 -
 
 ### Replay
 
-`--replay` runs a clock from the manifest's start to the session's last record (a decision, a judge call or the
-report's close); `POST /api/replay?t=&speed=&paused=` moves it. At the clock it shows the blackboard as it stood then,
-the decisions and judge calls up to then, and files whose modification time has passed. Its limits:
+`--replay` runs a clock from the manifest's start to the session's last record (a decision, a judge call, a
+blackboard entry or the report's close); `POST /api/replay?t=&speed=&paused=` moves it. At the clock it shows the
+blackboard as it stood then, the decisions and judge calls up to then, and files whose modification time has passed.
+Its limits:
 
 - It shows no claims: the session keeps only each claim's current state, not its history. A badge says so.
 - The report is hidden until the clock passes its `closed_at`.
