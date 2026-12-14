@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 """Profile-trace analysis. This package finds, reads and self-certifies a profile's trace files; ``hl_trace`` is
-Hyperloom's trace digest, the analysis every reader uses, and ``tracelens`` keeps TraceLens's analysis, run beside it as
-optional reference material."""
+Hyperloom's trace digest, the analysis every reader uses."""
 
 from __future__ import annotations
 

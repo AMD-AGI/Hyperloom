@@ -335,9 +335,6 @@ omit = [
     "scripts/*",
     # Subprocess wrappers.
     "src/hyperloom/rounds/subprocess_kill.py",
-    # Kernel tools that need real traces or a live framework install.
-    "src/hyperloom/trace_analysis/tracelens/tracelens_analysis.py",
-    "src/hyperloom/trace_analysis/tracelens/tracelens_skill_runner.py",
     # quantization_agent CLI driver (argparse entrypoint).
     "src/hyperloom/agents/quantization/cli.py",
     # lm-eval model class, imported only inside the eval process; CI does not install lm-eval.
@@ -537,7 +534,6 @@ extend-exclude = [
     "_audit_artifacts",
     "build",
     ".venv",
-    "TraceLens-internal",
     "InferenceX",
     # Local-wiki resources and example drivers are not source whose style this
     # repository owns.
