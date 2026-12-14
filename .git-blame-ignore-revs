@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+# Commits that change only the format, for `git blame --ignore-revs-file .git-blame-ignore-revs` to pass over.
+959ccc2877c38254677b4aa6cacce947d2715ab6
