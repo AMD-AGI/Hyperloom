@@ -731,6 +731,23 @@ def sweep_unfinished(layout: SessionLayout, settings: RunSettings) -> bool:
     return summary is None or summary["status"] not in SETTLED
 
 
+def points_left_for_time(report: Mapping[str, Any]) -> int:
+    """How many points of a sweep's ``report`` ended without a test of theirs having ended: those not started because
+    they would have ended past the sweep's deadline (:data:`SKIPPED_BUDGET`), and those whose test was taken back
+    before it ended, which leave no row. A later run with more time measures them. A point that was measured and
+    failed, or whose test the toolbox refused, is none of them: its test ended, and the report says how.
+
+    It tells two sweeps apart that both end ``partial``: one that ran out of time, which a run that follows can go
+    on with, and one that is as done as it gets. A sweep that measured nothing (``skipped``) has none."""
+
+    arms = [BASELINE] if report[OPTIMIZED].get("commit") is None else [BASELINE, OPTIMIZED]
+    left = 0
+    for arm in arms:
+        rows = {point["conc"]: point["status"] for point in report[arm]["points"]}
+        left += sum(1 for conc in report.get("concs", ()) if rows.get(conc, SKIPPED_BUDGET) == SKIPPED_BUDGET)
+    return left
+
+
 def _header(layout: SessionLayout, workload: Workload) -> dict[str, Any]:
     shape = workload.inferencex
     return {
@@ -1086,6 +1103,7 @@ __all__ = [
     "SweepPlan",
     "choose_candidates",
     "pick_final",
+    "points_left_for_time",
     "points_of",
     "session_candidates",
     "sweep_curve",

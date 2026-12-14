@@ -545,6 +545,29 @@ def test_a_point_that_would_end_past_the_deadline_is_skipped_and_not_started(
         ("optimized", 4),
         ("optimized", 32),
     ]
+    assert final.points_left_for_time(payload) == 3
+
+    later = asyncio.run(_sweep(sweep.layout, _settings(AGENTX, sweep_parallel=1), _Counting(clock)).run(_never()))
+
+    assert final.points_left_for_time(later) == 0, "a run with the time measures what the first one left"
+
+
+def test_only_a_point_no_test_ended_for_is_left_for_time(tmp_path: Path, inferencex_base: None):
+    """A sweep that ran out of time and one whose points failed can both end without every point measured. What
+    tells them apart is whether a later run has anything it could still measure."""
+
+    failed = asyncio.run(_sweep(_layout(tmp_path / "failed"), _settings(), _Tests(frozenset({"c0ffee"}))).run(_never()))
+    assert failed["status"] == "failed" and final.points_left_for_time(failed) == 0, "its tests ended"
+
+    stopped = _layout(tmp_path / "stopped")
+    _stopped_after_its_first_test(stopped)
+    assert final.points_left_for_time(_summary(stopped)) == 5, "one point of six landed before the stop"
+
+    alone = asyncio.run(_sweep(_layout(tmp_path / "alone", ROOT), _settings(AGENTX), _Tests()).run(_never()))
+    assert alone["status"] == "succeeded" and final.points_left_for_time(alone) == 0, "a sweep of the root alone"
+
+    skipped = final.write_skipped(_layout(tmp_path / "skipped"), WORKLOAD, final.NO_SWEEP_POINTS)
+    assert final.points_left_for_time(skipped) == 0
 
 
 def _per_conc_base(monkeypatch: pytest.MonkeyPatch, by_conc: dict[int, str]) -> None:
