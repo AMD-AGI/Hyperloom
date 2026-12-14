@@ -12,10 +12,10 @@ import os
 import sys
 from pathlib import Path
 
-from hyperloom_multibranch.inspector.server import ServeOptions, serve
-from hyperloom_multibranch.inspector.watcher import WatchOptions
-from hyperloom_multibranch.scheduling.layout import SessionLayout
-from hyperloom_multibranch.scheduling.session_environment import EnvironmentIncomplete, load_operator_env, single_call
+from hyperloom.inspector.server import ServeOptions, serve
+from hyperloom.inspector.watcher import WatchOptions
+from hyperloom.session.layout import SessionLayout
+from hyperloom.session.environment import EnvironmentIncomplete, load_operator_env, single_call
 
 COMMAND = "inspect"
 _SEARCH_DEPTH = 3

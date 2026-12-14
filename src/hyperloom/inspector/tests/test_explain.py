@@ -9,12 +9,12 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom_multibranch.inspector import explain
-from hyperloom_multibranch.inspector.explain import ItemKind, ItemNotFound, ItemRef
-from hyperloom_multibranch.inspector.redact import MASK
-from hyperloom_multibranch.inspector.tests.conftest import FAKE_KEY, FAKE_SECRET, copy_of
-from hyperloom_multibranch.inspector.tests.test_watcher import _live, _replay_at
-from hyperloom_multibranch.scheduling.layout import SessionLayout
+from hyperloom.inspector import explain
+from hyperloom.inspector.explain import ItemKind, ItemNotFound, ItemRef
+from hyperloom.inspector.redact import MASK
+from hyperloom.inspector.tests.conftest import FAKE_KEY, FAKE_SECRET, copy_of
+from hyperloom.inspector.tests.test_watcher import _live, _replay_at
+from hyperloom.session.layout import SessionLayout
 
 SECRET_REASON = f"key {FAKE_KEY}"
 

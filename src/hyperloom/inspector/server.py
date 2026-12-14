@@ -44,18 +44,18 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 
-from hyperloom_multibranch.blackboard.codec import encode
-from hyperloom_multibranch.contracts.llm import CompletionFailed
-from hyperloom_multibranch.inspector import artifacts
-from hyperloom_multibranch.inspector.explain import ItemNotFound, ItemRef
-from hyperloom_multibranch.inspector.narrator import Narrator, NarratorBusy, NarratorStatus
-from hyperloom_multibranch.inspector.redact import redact_text
-from hyperloom_multibranch.inspector.watcher import Watcher, WatchOptions
+from hyperloom.blackboard.codec import encode
+from hyperloom.contracts.llm import CompletionFailed
+from hyperloom.inspector import artifacts
+from hyperloom.inspector.explain import ItemNotFound, ItemRef
+from hyperloom.inspector.narrator import Narrator, NarratorBusy, NarratorStatus
+from hyperloom.inspector.redact import redact_text
+from hyperloom.inspector.watcher import Watcher, WatchOptions
 
 if TYPE_CHECKING:
     from importlib.resources.abc import Traversable
 
-    from hyperloom_multibranch.specialist.backends import SingleCall
+    from hyperloom.specialist.backends import SingleCall
 
 log = logging.getLogger(__name__)
 

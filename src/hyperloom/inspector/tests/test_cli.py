@@ -10,12 +10,12 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom_multibranch.cli_options import build_parser
-from hyperloom_multibranch.inspector import cli
-from hyperloom_multibranch.inspector.cli import resolve_session_dir
-from hyperloom_multibranch.inspector.server import InspectorServer
-from hyperloom_multibranch.scheduling.layout import SessionLayout
-from hyperloom_multibranch.scheduling.session_environment import EnvironmentIncomplete
+from hyperloom.cli.options import build_parser
+from hyperloom.inspector import cli
+from hyperloom.inspector.cli import resolve_session_dir
+from hyperloom.inspector.server import InspectorServer
+from hyperloom.session.layout import SessionLayout
+from hyperloom.session.environment import EnvironmentIncomplete
 
 
 def _session(path: Path, written: float) -> Path:

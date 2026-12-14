@@ -11,12 +11,12 @@ import time
 
 import pytest
 
-from hyperloom_multibranch.contracts.llm import CompletionFailed, CompletionReply
-from hyperloom_multibranch.contracts.llm_prices import TokenCounts
-from hyperloom_multibranch.inspector import digest
-from hyperloom_multibranch.inspector import narrator as narrator_mod
-from hyperloom_multibranch.inspector.explain import ItemKind, ItemRef
-from hyperloom_multibranch.inspector.narrator import (
+from hyperloom.contracts.llm import CompletionFailed, CompletionReply
+from hyperloom.contracts.llm_prices import TokenCounts
+from hyperloom.inspector import digest
+from hyperloom.inspector import narrator as narrator_mod
+from hyperloom.inspector.explain import ItemKind, ItemRef
+from hyperloom.inspector.narrator import (
     SYSTEM_EXPLAIN,
     SYSTEM_NARRATE,
     Narrator,
@@ -24,17 +24,17 @@ from hyperloom_multibranch.inspector.narrator import (
     NarratorReply,
     Operation,
 )
-from hyperloom_multibranch.inspector.server import NARRATOR_OFF, InspectorServer
-from hyperloom_multibranch.inspector.tests.conftest import FAKE_KEY, copy_of
-from hyperloom_multibranch.inspector.tests.test_server import _stop
-from hyperloom_multibranch.inspector.tests.test_watcher import _live, _replay_at, record_scheduler
-from hyperloom_multibranch.specialist.backends import SingleCall
+from hyperloom.inspector.server import NARRATOR_OFF, InspectorServer
+from hyperloom.inspector.tests.conftest import FAKE_KEY, copy_of
+from hyperloom.inspector.tests.test_server import _stop
+from hyperloom.inspector.tests.test_watcher import _live, _replay_at, record_scheduler
+from hyperloom.specialist.backends import SingleCall
 
 MODEL = "a-model"
 
 
 class FakeModel:
-    """What :func:`~hyperloom_multibranch.scheduling.llm.completion` would build, answering without a network."""
+    """What :func:`~hyperloom.session.llm.completion` would build, answering without a network."""
 
     def __init__(self) -> None:
         self.asked: list[tuple[Operation, str, str]] = []

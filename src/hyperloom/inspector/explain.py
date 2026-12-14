@@ -17,8 +17,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
-from hyperloom_multibranch.inspector import artifacts
-from hyperloom_multibranch.inspector.digest import (
+from hyperloom.inspector import artifacts
+from hyperloom.inspector.digest import (
     ago,
     branch_line,
     clip,
@@ -30,10 +30,10 @@ from hyperloom_multibranch.inspector.digest import (
     short,
     test_line,
 )
-from hyperloom_multibranch.inspector.redact import redact_text
+from hyperloom.inspector.redact import redact_text
 
 if TYPE_CHECKING:
-    from hyperloom_multibranch.inspector.watcher import Watcher
+    from hyperloom.inspector.watcher import Watcher
 
 MAX_CHARS = 6_000
 MAX_ID = 200

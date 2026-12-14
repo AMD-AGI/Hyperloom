@@ -4,8 +4,8 @@
 """The narrator: a short LLM-written summary of the run at the clock, and answers to questions about it.
 
 It asks the model a ``hyperloom run`` session asks its single questions of (:func:`single_call` on the environment
-:func:`~hyperloom_multibranch.scheduling.session_environment.load_operator_env` filled), through the scheduler's own
-:func:`~hyperloom_multibranch.scheduling.llm.completion`, which records nothing. Each call runs on its own event loop
+:func:`~hyperloom.session.environment.load_operator_env` filled), through the scheduler's own
+:func:`~hyperloom.session.llm.completion`, which records nothing. Each call runs on its own event loop
 in the request's thread. Narrations are kept in memory with the clock they describe; in replay only those at or before
 the clock are shown or fed back to the model.
 """
@@ -23,16 +23,16 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING
 
-from hyperloom_multibranch.blackboard.codec import encode
-from hyperloom_multibranch.contracts.llm import STOPPED_AT_MAX_TOKENS
-from hyperloom_multibranch.inspector import digest, explain
-from hyperloom_multibranch.inspector.redact import redact_text
-from hyperloom_multibranch.inspector.session import INSPECTOR
-from hyperloom_multibranch.scheduling.llm import completion
+from hyperloom.blackboard.codec import encode
+from hyperloom.contracts.llm import STOPPED_AT_MAX_TOKENS
+from hyperloom.inspector import digest, explain
+from hyperloom.inspector.redact import redact_text
+from hyperloom.inspector.session import INSPECTOR
+from hyperloom.session.llm import completion
 
 if TYPE_CHECKING:
-    from hyperloom_multibranch.inspector.watcher import Watcher
-    from hyperloom_multibranch.specialist.backends import SingleCall
+    from hyperloom.inspector.watcher import Watcher
+    from hyperloom.specialist.backends import SingleCall
 
 MAX_QUESTION = 500
 MAX_FOCUS = 300

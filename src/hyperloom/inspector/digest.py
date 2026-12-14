@@ -16,7 +16,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from hyperloom_multibranch.inspector.redact import redact_text
+from hyperloom.inspector.redact import redact_text
 
 MAX_CHARS = 24_000
 LINE = 240
