@@ -37,6 +37,7 @@ if TYPE_CHECKING:
 
 MAX_CHARS = 6_000
 MAX_ID = 200
+_QUOTED_INPUT = 40
 _TRUNCATED = "\n[section truncated]"
 _RELATED_FILES = 15
 _LOG_LINES = 40
@@ -69,12 +70,12 @@ class ItemRef:
         kind, item_id = obj["kind"], obj["id"]
         if kind not in {k.value for k in ItemKind}:
             raise ValueError(
-                f"unknown item kind {clip(str(kind), 40)!r}; expected one of {[k.value for k in ItemKind]}"
+                f"unknown item kind {clip(str(kind), _QUOTED_INPUT)!r}; expected one of {[k.value for k in ItemKind]}"
             )
         if not isinstance(item_id, str) or not 0 < len(item_id) <= MAX_ID:
             raise ValueError(f"item.id must be a string of 1 to {MAX_ID} characters")
         if kind in (ItemKind.DECISION, ItemKind.JUDGE_CALL) and not item_id.isdigit():
-            raise ValueError(f"item.id of a {kind} is its number, got {clip(item_id, 40)!r}")
+            raise ValueError(f"item.id of a {kind} is its number, got {clip(item_id, _QUOTED_INPUT)!r}")
         return cls(ItemKind(kind), item_id)
 
 
