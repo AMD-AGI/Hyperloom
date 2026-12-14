@@ -12,7 +12,7 @@
 #
 #   tree      CHECKS_REUSE     reuse 6.3.0
 #   secrets   CHECKS_GITLEAKS  gitleaks 8.28.0
-#   lint      CHECKS_RUFF      ruff 0.16.2
+#   lint      CHECKS_RUFF      ruff 0.16.2 (the lint rules, and the format: `ruff format .` before a commit)
 #   imports   CHECKS_PYTHON    a Python with import-linter 2.15
 #   tests     CHECKS_PYTHON    a Python with the tree and its development extras: pip install -e ".[dev]"
 #   package   CHECKS_PYTHON    a Python with build 1.2.2.post1; the build fetches its own tools over the network
@@ -76,9 +76,17 @@ check_secrets() {
   fi
 }
 
-# Hyperloom 1.x's lint rules on the tree's own code. The rules are in pyproject.toml. The format is not held yet.
+# Hyperloom 1.x's lint rules and its format, on the tree's own code. The rules are in pyproject.toml, and so is what
+# the format leaves alone. Both are run, so that one run says all there is to mend.
 check_lint() {
-  "$ruff" check --no-cache .
+  local bad=0
+  "$ruff" check --no-cache . || bad=1
+  if ! "$ruff" format --check --no-cache .; then
+    echo "A file is off the format (above). \`ruff format .\` from the root of the tree puts it on,"
+    echo "with the ruff this script's head names."
+    bad=1
+  fi
+  return "$bad"
 }
 
 # The architecture contracts in .importlinter, read from the source tree: nothing of the project is installed.

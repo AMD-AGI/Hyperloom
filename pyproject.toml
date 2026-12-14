@@ -150,8 +150,8 @@ markers = [
 
 # Hyperloom 1.x's lint rules, for the code that is this tree's own: hyperloom/, tests/ and setup.py. The copy of
 # 1.x has its own file and the engine is another repository. The four packages carried from 1.x are held to the
-# same rules there, with exceptions that name 1.x's paths. The `checks` workflow runs `ruff check .` with the ruff
-# it pins; the format is not held yet.
+# same rules there, with exceptions that name 1.x's paths. The `checks` workflow runs `ruff check .` and
+# `ruff format --check .` with the ruff it pins.
 [tool.ruff]
 target-version = "py310"
 line-length = 120

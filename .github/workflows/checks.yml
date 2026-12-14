@@ -17,8 +17,9 @@ name: checks
 #            hosts run.
 #   package  the wheel, built without the engine: what it holds (`tests/wheel_contents.py`), and its commands
 #            started in an environment that has nothing but it.
-#   lint     Hyperloom 1.x's lint rules on the tree's own code (`ruff check .`, the rules in `pyproject.toml`). The
-#            format is not held yet.
+#   lint     Hyperloom 1.x's lint rules and its format on the tree's own code (`ruff check .` and
+#            `ruff format --check .`, the rules in `pyproject.toml`). `ruff format .` with the ruff this job pins
+#            puts a file on the format.
 #   docs     the documentation site builds (Sphinx, the requirements in `docs/sphinx/`), and no warning names a
 #            page of this tree. Built and never published. It needs the network as it builds, so a failure may
 #            be the network's: read it before you take it for the page's.
@@ -112,7 +113,7 @@ jobs:
       - name: Install ruff
         run: python -m pip install --quiet "ruff==0.16.2"
 
-      - name: The lint rules, on the tree's own code
+      - name: The lint rules and the format, on the tree's own code
         run: bash .github/checks.sh lint
 
   imports:
