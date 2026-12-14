@@ -1014,9 +1014,7 @@ def _run_errors(args: argparse.Namespace) -> list[str]:
     return [
         *refused,
         *_limit_errors(args),
-        *cli_power_options.declared_errors(args),
-        *cli_power_options.apply_errors(args, hosted=args.measurement == HOSTED_MEASUREMENT),
-        *cli_power_options.power_budget_errors(args),
+        *cli_power_options.run_errors(args, hosted=args.measurement == HOSTED_MEASUREMENT),
     ]
 
 

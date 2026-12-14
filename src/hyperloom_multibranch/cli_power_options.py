@@ -242,6 +242,13 @@ def power_budget_errors(args: argparse.Namespace) -> list[str]:
     return [error for option, watts in given for error in _positive_error(option, watts, "a positive number of watts")]
 
 
+def run_errors(args: argparse.Namespace, *, hosted: bool) -> list[str]:
+    """What is wrong with the power options ``run`` takes: the GPU settings it declares, the permission to set them
+    (refused when ``hosted``) and its power budget."""
+
+    return [*declared_errors(args), *apply_errors(args, hosted=hosted), *power_budget_errors(args)]
+
+
 __all__ = [
     "add_apply_option",
     "add_gpu_settings_options",
@@ -252,4 +259,5 @@ __all__ = [
     "declared_hardware",
     "establish_declared_power",
     "power_budget_errors",
+    "run_errors",
 ]
