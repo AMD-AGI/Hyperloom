@@ -65,6 +65,15 @@ class AgentBranches(NamedTuple):
 Entry = Callable[[], Awaitable["SessionOutcome | None"]]
 
 
+class TakenUp(NamedTuple):
+    """How a session is taken up again: the reason its earlier run ended for; why its EXPLORE had ended, when this
+    run enters at FINAL (else ``None``); and whether its baseline was measured on the node this run is on."""
+
+    ended: SessionStopReason
+    explored: str | None
+    here: bool
+
+
 class SessionPhases:
     """The phases of one session. Everything an entry reads is the session's own, built when the session was made;
     ``_rooted``, ``_opening`` and ``_explored`` are what one phase leaves for the next, in this run of the session's
@@ -79,9 +88,12 @@ class SessionPhases:
 
         return await self._drive(session_flow.open_flow(self._layout.flow), budget, self._enter_prelude)
 
-    def _taken_up(self, budget: SessionBudget, ended: SessionStopReason) -> Awaitable[SessionOutcome]:
+    def _taken_up(
+        self, budget: SessionBudget, ended: SessionStopReason, here: bool = True
+    ) -> Awaitable[SessionOutcome]:
         """The phases of a session taken up again, which ended for ``ended`` in an earlier run: they go on from
-        where its flow stands, with a round of their own when the last one was over.
+        where its flow stands, with a round of their own when the last one was over. ``here`` is whether the
+        session's baseline was measured on the node this run is on.
 
         Where it stands is read here, before the session's deadline is watched: a run that enters at FINAL is in
         FINAL from its start, and FINAL is not cut by the deadline."""
@@ -92,33 +104,53 @@ class SessionPhases:
             flow = session_flow.add_round(flow)
         explored = standing.explored if standing.next == session_flow.FINAL else None
         self._in_final = explored is not None
-        return self._resumed_phases(flow, budget, ended, explored)
+        return self._resumed_phases(flow, budget, TakenUp(ended, explored, here))
 
-    async def _resumed_phases(
-        self, flow: Flow, budget: SessionBudget, ended: SessionStopReason, explored: str | None
-    ) -> SessionOutcome:
+    async def _resumed_phases(self, flow: Flow, budget: SessionBudget, taken: TakenUp) -> SessionOutcome:
         """Take the session up, then drive its flow on. The earlier run's unfinished tests are withdrawn. Before
         EXPLORE, that run's open branches are stopped and the roster and the integration branch open again; before
-        FINAL alone (``explored`` is why EXPLORE had ended), the quota is FINAL's."""
+        FINAL alone, the quota is FINAL's. A baseline that another node measured is measured here first, and a run
+        that cannot measure it ends there, with the flow as it stood."""
 
-        await self._take_up(ended)
-        if explored is None:
-            await self._reopen(ended)
-        else:
-            await self._toolbox.set_policy(final_quota(self._settings.caps))
-            self._explored = SessionStopReason(explored)
+        await self._take_up(taken.ended)
+        failed = await (self._reopen(taken) if taken.explored is None else self._before_final(taken))
+        if failed is not None:
+            return failed
         return await self._drive(flow, budget, self._landed)
 
-    async def _reopen(self, ended: SessionStopReason) -> None:
-        await self._stopper.end_exploration(ended)
-        if self._roster.reopen():
-            reopen = LineageEvent(LineageKind.REOPEN, INTEGRATION_BRANCH, reason=f"resumed after {ended.value}")
-            await self._blackboard.record_lineage(reopen)
-        await self._branches.push_quota()
+    async def _reopen(self, taken: TakenUp) -> SessionOutcome | None:
+        failed = await self._on_this_node(taken)
+        if failed is not None:
+            return failed
         self._rooted = await self._prelude.landed()
         self._briefs.references = await asyncio.to_thread(self._reference_leads, self._rooted.profile)
         await self._adopt_playbook()
         await self._record_versions()
+        return None
+
+    async def _on_this_node(self, taken: TakenUp) -> SessionOutcome | None:
+        """The earlier run's open branches are stopped, in every record of them; the integration branch opens
+        again, with its quota; and a baseline that another node measured is measured on this one, which takes tests
+        of the integration branch."""
+
+        await self._stopper.end_exploration(taken.ended)
+        if self._roster.reopen():
+            reopen = LineageEvent(LineageKind.REOPEN, INTEGRATION_BRANCH, reason=f"resumed after {taken.ended.value}")
+            await self._blackboard.record_lineage(reopen)
+        await self._branches.push_quota()
+        return None if taken.here else await self._baseline_here()
+
+    async def _before_final(self, taken: TakenUp) -> SessionOutcome | None:
+        """FINAL alone, in a run that enters at it. FINAL reads a candidate's gain over the baseline, so a baseline
+        of another node is measured here first; then the quota is FINAL's, and FINAL ends the session for the reason
+        its EXPLORE ended."""
+
+        failed = None if taken.here else await self._on_this_node(taken)
+        if failed is not None:
+            return failed
+        await self._toolbox.set_policy(final_quota(self._settings.caps))
+        self._explored = SessionStopReason(str(taken.explored))
+        return None
 
     async def _drive(self, flow: Flow, budget: SessionBudget, prelude: Entry) -> SessionOutcome:
         """Drive the session's flow on from where it stands, each phase awaited here, in this task: a stop cancels
@@ -264,4 +296,4 @@ class SessionPhases:
         self._decisions.record(Decision(DecisionKind.PHASE, name, detail=detail))
 
 
-__all__ = ["NO_CARDS_LEFT", "AgentBranches", "SessionPhases"]
+__all__ = ["NO_CARDS_LEFT", "AgentBranches", "SessionPhases", "TakenUp"]

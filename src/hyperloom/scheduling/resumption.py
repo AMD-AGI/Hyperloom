@@ -9,6 +9,10 @@ it up to.
 adds (:func:`resume_deadline`); a hosted restart admits it with
 :func:`~hyperloom.scheduling.hosted_run.hosted_resume_deadline` and gives nothing back. Both refuse with
 :class:`ResumeRefused`, which leaves the session to be finished instead.
+
+A session whose tests run on this machine's cards is held to one thing more, which only the resumed session itself can
+name: what its baseline was measured on (:func:`baseline_is_here`). On another node of the same kind it measures the
+baseline again before it explores; in another image, or on another count of cards, it is refused.
 """
 
 from __future__ import annotations
@@ -36,6 +40,7 @@ from hyperloom.session.manifest import SessionManifest, code_version, read_manif
 from hyperloom.scheduling.prelude import baseline_decision
 from hyperloom.session.settings import RunSettings
 from hyperloom.scheduling.stops import SessionStopReason
+from hyperloom.toolbox.resume_guard import BaselineNotReusable, MeasuredOn, check_local_baseline
 
 logger = logging.getLogger(__name__)
 
@@ -164,6 +169,34 @@ def resumable_run(root: Path, extend_hours: float | None = None) -> PersistedRun
     return persisted
 
 
+def baseline_is_here(layout: SessionLayout, measured_on: MeasuredOn | None) -> bool:
+    """Whether a resume of the session in ``layout`` may judge its next tests against the baseline as it is recorded;
+    ``False`` when the session must first measure it again on this node
+    (:class:`~hyperloom.scheduling.node_baseline.NodeBaseline`).
+
+    ``measured_on`` is what the resumed session's own toolbox knows of where its tests run, with the image it was
+    built on and the cards it holds, which :func:`resumable_run` cannot name: it admits the resume before the image is
+    pinned and the peers are built. So this is asked by the session, before it writes anything. A session measured in
+    a grant's sandboxes has its own guard, at its restart, and a toolbox that records nothing has nothing to hold the
+    baseline to: both go on as they are. Reads only. Blocks.
+
+    Raises:
+        ResumeRefused: The baseline was measured in another image, on another count of cards or from another base
+            launch than this run's, or the record that says so cannot be read: no test measured here could be judged
+            against it.
+    """
+
+    if measured_on is None or layout.runner_source.exists():
+        return True
+    try:
+        return check_local_baseline(layout.toolbox, measured_on.node, measured_on.cards)
+    except BaselineNotReusable as exc:
+        raise ResumeRefused(
+            f"the session in {layout.root} cannot be resumed on this machine: {exc.reason}. Finish it with"
+            " final-only, or start a new session"
+        ) from exc
+
+
 @dataclass(frozen=True)
 class ResumeDeadline:
     """The deadline a resume runs a session up to, and the seconds of it ``--extend-hours`` added."""
@@ -221,6 +254,7 @@ __all__ = [
     "PersistedRun",
     "ResumeDeadline",
     "ResumeRefused",
+    "baseline_is_here",
     "held_lock",
     "manifest_of_run",
     "persisted_run",

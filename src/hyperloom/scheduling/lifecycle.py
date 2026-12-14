@@ -103,6 +103,7 @@ from hyperloom.scheduling.final import (
 from hyperloom.scheduling.forks import ForkDesk
 from hyperloom.scheduling.integrator import BundlingIntegrator, Integrator, LlmPatchResolver, MergeRecords
 from hyperloom.scheduling.judge import GRACE_KEY, Judge, session_grace
+from hyperloom.scheduling.node_baseline import NodeBaseline, NodeBaselineFailed
 from hyperloom.scheduling.judge_prompt import (
     AGENTX_JUDGE_PROMPT_VERSION,
     AGENTX_PLAYBOOK_JUDGE_PROMPT_VERSION,
@@ -146,7 +147,7 @@ from hyperloom.scheduling.review import (
 )
 from hyperloom.scheduling.root_shares import RootShares, ShareSources, root_shares
 from hyperloom.session.requests import SessionChecks, SessionTests
-from hyperloom.scheduling.resumption import ResumeDeadline, recorded_baseline
+from hyperloom.scheduling.resumption import ResumeDeadline, baseline_is_here, recorded_baseline
 from hyperloom.scheduling.roster import QUOTA_POLICY_VERSION, Roster, final_quota
 from hyperloom.session.settings import PlaybookMode, RunSettings
 from hyperloom.scheduling.stops import (
@@ -246,9 +247,9 @@ class Session(SessionPhases):
         self._toolbox, self._dossier_pass = peers.toolbox, peers.dossier_pass
         self._briefs = peers.briefs
         self._base_image_digest = peers.base_image_digest
-        tests = SessionTests(peers.toolbox, self._clock)
-        self._tests = tests
+        tests = self._tests = SessionTests(peers.toolbox, self._clock)
         checks = SessionChecks(tests, peers.gate, peers.regression)
+        self._node_baseline = NodeBaseline(checks, peers.repo, self._decisions, peers.toolbox.measured_on)
         self._metric = settings.workload.metric
         self._budget_seconds = budget_seconds(settings.max_hours)
         self._score_with_defaults()
@@ -462,14 +463,24 @@ class Session(SessionPhases):
         (:func:`~hyperloom.scheduling.resumption.resume_deadline`) or not, so that its budget counts
         from the original start (:func:`~hyperloom.scheduling.hosted_run.hosted_resume_deadline`). That run's tests are withdrawn and its
         open branches stopped, the roster and the integration branch open again, and EXPLORE opens new branches on the
-        integration head. ``explore_cap`` is :meth:`run`'s."""
+        integration head. ``explore_cap`` is :meth:`run`'s.
 
+        A session whose tests run on this machine's cards is first held to what its baseline was measured on
+        (:func:`~hyperloom.scheduling.resumption.baseline_is_here`), before anything is written: on another node of
+        the same kind it measures its root and its integration head again before EXPLORE (:meth:`_baseline_here`).
+
+        Raises:
+            ResumeRefused: The baseline was measured in another image, on another count of cards or from another base
+                launch than this run's. Nothing was written and nothing started: the session is as it was left.
+        """
+
+        here = await asyncio.to_thread(baseline_is_here, self._layout, self._toolbox.measured_on)
         budget = self._resumed_budget(ended, deadline)
         self._explore_cap = explore_cap
         self._processes.record_scheduler()
         hard_stop = HardStop(budget, self._clock)
         aborted = SessionOutcome(SessionStopReason.ABORTED, None, None, "")
-        return await self._run_and_close(self._taken_up(budget, ended), aborted, budget, hard_stop)
+        return await self._run_and_close(self._taken_up(budget, ended, here), aborted, budget, hard_stop)
 
     def _resumed_budget(self, ended: SessionStopReason, deadline: ResumeDeadline) -> SessionBudget:
         """The session's budget up to ``deadline``, written to the manifest and recorded as a ``resume`` phase with the
@@ -584,6 +595,22 @@ class Session(SessionPhases):
             logger.error("the cancelled phases did not unwind in time; CLOSE goes ahead without them")
         elif not phases.cancelled():
             phases.result()
+
+    async def _baseline_here(self) -> SessionOutcome | None:
+        """Measure the session's baseline again on this node, before anything of this leg is judged
+        (:class:`~hyperloom.scheduling.node_baseline.NodeBaseline`): the earlier leg measured it on another. ``None``
+        once it is this node's; how the leg ends when it could not be measured. Such a leg explored nothing and
+        chose nothing, and its stop reason keeps the session one that ended before FINAL, to be resumed again or
+        finished: its record of where the baseline is names no node, so the next resume measures it again."""
+
+        root = (await self._blackboard.baseline()).root_commit
+        logger.info("the baseline was measured on another node: measuring the root and the integration head here")
+        try:
+            await self._node_baseline.measure(root)
+        except NodeBaselineFailed as exc:
+            logger.error("the baseline could not be measured on this node: %s", exc)
+            return SessionOutcome(SessionStopReason.ABORTED, None, None, f"{type(exc).__name__}: {exc}")
+        return None
 
     async def _record_versions(self) -> None:
         """The policy versions the session runs, once PRELUDE settled its playbook: in the manifest, and with the

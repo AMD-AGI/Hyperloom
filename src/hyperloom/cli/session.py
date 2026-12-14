@@ -254,6 +254,7 @@ from hyperloom.session.processes import ProcessRegistry, adopting_orphans
 from hyperloom.scheduling.resumption import (
     PersistedRun,
     ResumeDeadline,
+    ResumeRefused,
     held_lock,
     manifest_of_run,
     persisted_run,
@@ -906,7 +907,7 @@ def main(argv: list[str] | None = None) -> int:
             require_specialist_reach(persisted.layout.branches)
             return resume(persisted, ready, deadline, None, announce)
         return _start(settings, grant, announce, pinned, kb)
-    except (EnvironmentIncomplete, PeersUnavailable, CacheBuildError, ToolboxInputsError) as exc:
+    except (EnvironmentIncomplete, PeersUnavailable, CacheBuildError, ToolboxInputsError, ResumeRefused) as exc:
         print(f"{PROG}: cannot run a session, {exc}", file=sys.stderr)
         return EXIT_FAILED
     finally:

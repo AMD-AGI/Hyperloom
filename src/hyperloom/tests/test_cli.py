@@ -2913,6 +2913,25 @@ def test_a_resume_of_a_path_that_is_no_directory_exits_two(
 
 
 @pytest.mark.usefixtures("ready_environment")
+def test_a_resume_refused_once_the_session_is_built_exits_one_with_its_reason(
+    agent_cli: list[RunSettings], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    layout = _ended_before_final(tmp_path / "session")
+    why = "the session's baseline was measured in another image; finish it with final-only, or start a new session"
+
+    def refused(*_leg: object) -> int:
+        raise ResumeRefused(why)
+
+    monkeypatch.setattr(cli, "resume", refused)
+
+    assert cli.main(["run", "--resume", str(layout.root)]) == cli.EXIT_FAILED
+
+    captured = capsys.readouterr()
+    assert f"cannot run a session, {why}" in captured.err and captured.out == ""
+    assert agent_cli == []
+
+
+@pytest.mark.usefixtures("ready_environment")
 def test_a_resume_takes_no_other_run_option(
     agent_cli: list[RunSettings], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
